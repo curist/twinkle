@@ -2,7 +2,7 @@ local source = arg[0]
 local base = source:match("^(.*[/\\])") or ""
 local harness = assert(loadfile(base .. "harness.lua"))()
 local compat = assert(loadfile(base .. "compat.lua"))()
-local names = { "smoke", "mandelbrot", "sieve", "queens", "permute", "towers", "list", "bounce", "storage", "nbody", "json" }
+local names = { "bubble", "smoke", "mandelbrot", "sieve", "queens", "permute", "towers", "list", "bounce", "storage", "nbody", "json" }
 local selected = os.getenv("AWFY_BENCH")
 local language = os.getenv("AWFY_LANG") or "lua-redbean"
 

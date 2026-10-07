@@ -1,0 +1,36 @@
+pub warmup := 2
+pub iters := 10
+pub size := 2000
+pub expected := 2657177200
+
+fn bubble(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    j := 0
+    for j < n - i - 1 {
+      if arr[j] > arr[j + 1] {
+        tmp := arr[j]
+        arr[j] = arr[j + 1]
+        arr[j + 1] = tmp
+      }
+      j = .inc()
+    }
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  arr: Vector<Int> = collect i in 0..size {
+    (i * i * 48271 + i * 12345 + 67) % size
+  }
+  sorted := bubble(arr)
+  checksum := 0
+  k := 0
+  for k < size {
+    checksum = checksum + k * sorted[k]
+    k = .inc()
+  }
+  checksum
+}

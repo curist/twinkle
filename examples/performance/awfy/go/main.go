@@ -2,6 +2,7 @@ package main
 
 func main() {
 	benches := []Bench{
+		bubbleBench,
 		smokeBench,
 		mandelbrotBench,
 		sieveBench,

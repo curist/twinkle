@@ -1,5 +1,7 @@
 use .bounce
 use .bounce_mut
+use .bubble
+use .bubble_direct
 use .harness
 use .harness.{Benchmark}
 use .json
@@ -17,6 +19,22 @@ use .storage
 use .towers
 
 harness.run_all([
+  Benchmark.{
+    name: "bubble",
+    warmup: bubble.warmup,
+    iters: bubble.iters,
+    size: bubble.size,
+    expected: bubble.expected,
+    run: bubble.run,
+  },
+  Benchmark.{
+    name: "bubble_direct",
+    warmup: bubble_direct.warmup,
+    iters: bubble_direct.iters,
+    size: bubble_direct.size,
+    expected: bubble_direct.expected,
+    run: bubble_direct.run,
+  },
   Benchmark.{
     name: "smoke",
     warmup: smoke.warmup,

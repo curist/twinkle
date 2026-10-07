@@ -1,4 +1,5 @@
 import { runBench } from "./harness.mjs";
+import * as bubble from "./bubble.mjs";
 import * as smoke from "./smoke.mjs";
 import * as mandelbrot from "./mandelbrot.mjs";
 import * as sieve from "./sieve.mjs";
@@ -12,6 +13,7 @@ import * as nbody from "./nbody.mjs";
 import * as json from "./json.mjs";
 
 const benches = [
+  { name: "bubble", warmup: bubble.warmup, iters: bubble.iters, size: bubble.size, expected: bubble.expected, run: bubble.run },
   { name: "smoke", warmup: smoke.warmup, iters: smoke.iters, size: smoke.size, expected: smoke.expected, run: smoke.run },
   { name: "mandelbrot", warmup: mandelbrot.warmup, iters: mandelbrot.iters, size: mandelbrot.size, expected: mandelbrot.expected, run: mandelbrot.run },
   { name: "sieve", warmup: sieve.warmup, iters: sieve.iters, size: sieve.size, expected: sieve.expected, run: sieve.run },
