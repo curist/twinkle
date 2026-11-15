@@ -774,6 +774,50 @@ fn test_match_module_global_sum_scrutinee() Result<Void, String> {
 // These desugar to a temp binding plus positional `._N` field reads in
 // lower_stmts; run the generated Wasm to confirm binding order, nesting,
 // and single-evaluation of the RHS (not just that it type-checks).
+// ── Reconstruction-projection moves vs successor liveness ────────────
+// `reconstruction_projection_dead` (ownership.tw) licenses a field projection
+// to MOVE out of its record when the old shell dies in the same block. Its
+// no-rebind path only consulted the terminator and the outgoing edge args, so a
+// base still live in a *successor block* slipped through: the projected vector
+// was then treated as uniquely owned and `set_at` mutated the backing the old
+// record still reads. These run the generated Wasm, because the miscompile is
+// invisible in WAT shape assertions.
+fn test_projection_move_sibling_read_in_successor() Result<Void, String> {
+  // `st.values.set_at(...)` is projected inside the reconstruction; the `if`
+  // arm then reads `st.values[0]` from the next block. Correct: 9. Unsound
+  // move: 99 (the arm reads the mutated element).
+  assert_runs_to(
+    "use @std.proc\ntype State = .{ values: Vector<Int>, count: Int }\nfn go(flag: Bool) Int {\n  values: Vector<Int> = collect _ in range(1) { 0 }\n  st := State.{ values, count: 0 }\n  next := State.{\n    values: st.values.set_at(0, 9),\n    count: st.count,\n  }\n  if flag {\n    st.values[0] * 10 + next.values[0]\n  } else {\n    next.values[0]\n  }\n}\nproc.exit(go(true))\n",
+    9,
+    "projection move: sibling read in successor",
+  )
+}
+
+fn test_projection_move_after_bound_intermediate() Result<Void, String> {
+  // The projected slice is bound to `v` first, then `set_at`, then the
+  // reconstruction of a *fresh* record `t`. `s` is read only in the successor
+  // block, so the projection must not be licensed to move: correct 99001,
+  // unsound 99099.
+  assert_runs_to(
+    "type State = .{ values: Vector<Int>, count: Int }\nfn make(n: Int) State {\n  values: Vector<Int> = collect i in range(n) { i + 1 }\n  State.{ values, count: n }\n}\nfn run(n: Int) Int {\n  s := make(n)\n  v := s.values\n  v2 := v.set_at(0, 99)\n  t := State.{ values: v2, count: s.count + 1 }\n  if t.count > 0 {\n    s.values[0] + t.values[0] * 1000\n  } else { 0 }\n}\ncode := run(3)\nif code != 99001 { error(\"bad\") }\n",
+    0,
+    "projection move: bound intermediate rebinds a fresh record",
+  )
+}
+
+fn test_projection_move_rebound_shell_reads_fresh_record() Result<Void, String> {
+  // The rebind path: `st` is rebound to the record the reconstruction built, so
+  // the successor's `st.values` reads the NEW record even though `st` is
+  // live-out. A fix that consulted successor liveness on this path too would
+  // only lose the move (same value); one that got the liveness wrong would
+  // return the old element. Pins 9 either way.
+  assert_runs_to(
+    "type State = .{ values: Vector<Int>, count: Int }\nfn run() Int {\n  values: Vector<Int> = collect i in range(3) { i + 1 }\n  st := State.{ values, count: 0 }\n  next := State.{ values: st.values.set_at(0, 9), count: st.count }\n  st = next\n  if st.count == 0 {\n    st.values[0]\n  } else { 0 }\n}\ncode := run()\nif code != 9 { error(\"bad\") }\n",
+    0,
+    "projection move: rebound shell reads the fresh record",
+  )
+}
+
 fn test_let_pattern_flat_destructure() Result<Void, String> {
   // (q, r) := dm(17, 5) — flat tuple destructure binds each element by
   // position from an ordinary function return value.
@@ -1295,6 +1339,18 @@ pub fn suite() runner.Suite {
     .test(
       "tuple pattern: byte field rebound re-match",
       test_tuple_pattern_byte_field_rebound_rematch,
+    )
+    .test(
+      "projection move: sibling read in successor",
+      test_projection_move_sibling_read_in_successor,
+    )
+    .test(
+      "projection move: bound intermediate rebinds a fresh record",
+      test_projection_move_after_bound_intermediate,
+    )
+    .test(
+      "projection move: rebound shell reads the fresh record",
+      test_projection_move_rebound_shell_reads_fresh_record,
     )
     .test("match: module-global sum scrutinee", test_match_module_global_sum_scrutinee)
     .test("let-pattern: flat destructure", test_let_pattern_flat_destructure)

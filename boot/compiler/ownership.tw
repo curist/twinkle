@@ -498,7 +498,10 @@ fn recognize_quartet_moves(
 // A reconstruction may read scalar siblings after taking an owned field. Prove
 // the old shell cannot expose that field again: until its rebind only sibling
 // projections may mention it, and the rebind must replace it with a fresh record
-// constructed in this block. Without a rebind the old shell must die here.
+// constructed in this block. Without a rebind the old shell must die here — in
+// the terminator/edge args AND by being live-out of the block. The edge-arg test
+// alone misses a base that a successor merely reads while still in scope (an
+// `if` arm reading `st.values[0]` crosses no argument).
 // This only licenses the projection; field_own still has to prove ownership,
 // and the ordinary transfer checks every later use of the projected value.
 fn reconstruction_projection_dead(blk: CfgBlock, i: Int, base: Int, field: Int) Bool {
@@ -525,7 +528,8 @@ fn reconstruction_projection_dead(blk: CfgBlock, i: Int, base: Int, field: Int) 
       }
     }
   }
-  !records.is_empty() and !exit_mentions_local(blk, base)
+  !records.is_empty()
+    and !exit_mentions_local(blk, base) and !live_contains_int(blk.exit.live, base)
 }
 
 fn quartet_has(q: Dict<Int, Bool>, id: Int) Bool {
