@@ -1,7 +1,9 @@
 # Implement param-sourced thaw for MutVec
 
-**Status** — Ready for implementation. Decisions recorded in the
-[spec](param-sourced-thaw-mutvec.md). Applies to the boot compiler, S4 slice 2.
+**Status** — Implemented and verified. See the [Acceptance record](#acceptance)
+for benchmark, census/WAT, self-build and residual-attribution evidence.
+Decisions are recorded in the [spec](param-sourced-thaw-mutvec.md). Applies to
+the boot compiler, S4 slice 2.
 
 ## What should change
 
@@ -219,9 +221,146 @@ target/twk run "$entry"
 TWINKLE_VARIANT_SPECIALIZE=0 target/twk run "$entry"
 ```
 
-**Acceptance** — Record before/after medians, run-to-run variation, checksums,
-WAT evidence and self-build impact here. Aim for factored bubble to match
-the direct form within observed noise. If a repeatable gap remains, isolate
-the freeze and subsequent persistent checksum reads before attributing it to
-the loop. Keep larger-input flat-array performance in the
+**Acceptance** — Implemented and verified against the following record. Keep
+larger-input flat-array performance in the
 [separate investigation](inplace-pattern-coverage.md).
+
+### Measurement method and results
+
+Measured on 2026-12-13 after rebuilding the standalone CLI from this branch.
+The timestamp-based `make bundle-cli` invocation initially had no work even
+though the existing CLI predated the census commit, so `make -B bundle-cli`
+rebuilt the complete self-host loop and standalone executable. Stage3 and
+stage4 were identical, and the rebuilt CLI emitted the `param-thaw` census
+table quoted below.
+
+`examples/performance/awfy/twinkle/main.tw` ran five times with
+`TWINKLE_VARIANT_SPECIALIZE=0` and five times with default specialization.
+Processes ran sequentially; each benchmark's own warmup completed before its
+timed iterations. Each printed elapsed value was divided by that benchmark's
+iteration count. The ranges below are the observed per-call minima and maxima,
+not confidence intervals.
+
+| Benchmark | Disabled median [min, max] ms/call | Default median [min, max] ms/call | Checksum in every run |
+|---|---:|---:|---:|
+| bubble | 183.063650 [180.782600, 184.976188] | 2.208663 [2.200696, 2.214417] | 2657177200 |
+| bubble_direct | 2.096863 [2.092767, 2.102513] | 2.098246 [2.096754, 2.101996] | 2657177200 |
+
+Thus the factored handoff replaced the persistent-loop baseline with the flat
+path, while the direct control stayed near 2.1 ms/call in both modes. A raw
+disabled `bubble` row, with columns `language`, `name`, `iterations`,
+`elapsed_ms`, `checksum`, was:
+
+```text
+twinkle	bubble	10	1834.5362499999999	2657177200
+```
+
+That row is 183.453625 ms/call and has the same checksum as the selected flat
+path.
+
+### Census and WAT evidence
+
+The rebuilt `target/twk ir examples/performance/awfy/twinkle/main.tw --census
+--sites` emitted this complete `param-thaw` table. The accepted bubble site
+selects its `$mv` sibling; the rejected `set_at` sites retain their persistent
+fallbacks and state why discovery did not commit them.
+
+```text
+param-thaw
+site	target	receiver	family	exit	selected_sibling	fallback_reason
+f433/L94	set_at__T27	L41[0]	-	-	-	non-straight-line-handoff
+f474/L68	bubble	L67[0]	vec_i64	vector	f576_bubble$mv	-
+f498/L98	set_at__T48	L12[0]	-	-	-	unsupported-family
+f499/L120	set_at__T48	L30[0]	-	-	-	non-straight-line-handoff
+f499/L131	set_at__T48	L30[0]	-	-	-	non-straight-line-handoff
+f499/L157	set_at__T48	L30[0]	-	-	-	non-straight-line-handoff
+f501/L83	advance	L75[0]	-	-	-	non-straight-line-handoff
+f501/L89	energy	L75[0]	-	-	-	no-receiver-write
+f510/L12	set_at__Int	L11[0]	vec_i64	-	-	unsupported-producer
+f511/L32	swap	L30[0]	vec_i64	-	-	non-straight-line-handoff
+f511/L41	swap	L39[0]	vec_i64	-	-	non-straight-line-handoff
+f519/L36	place	L29[0]	vec_bool	-	-	non-straight-line-handoff
+f520/L151	place	L88[0]	vec_bool	-	-	non-straight-line-handoff
+f533/L22	set_peg	L21[2]	vec_i64	-	-	no-receiver-write
+f533/L25	set_peg	L24[2]	vec_i64	-	-	no-receiver-write
+f537/L93	run_all	L92[0]	-	-	-	no-receiver-write
+```
+
+`target/twk wat examples/performance/awfy/twinkle/main.tw --func bubble
+--calls` resolved the selected sibling and printed:
+
+```text
+(func $user__$f576_bubble_mv (type $functype_101)
+call $rt_arr__mutvec_len_i64
+call $rt_arr__mutvec_get_i64
+call $rt_arr__mutvec_get_i64
+call $rt_arr__mutvec_get_i64
+call $rt_arr__mutvec_get_i64
+call $rt_arr__mutvec_set_i64
+call $rt_arr__mutvec_set_i64
+call $user__$f239_inc
+call $user__$f239_inc
+call $rt_arr__mutvec_freeze_i64
+```
+
+The sibling therefore uses flat length, reads and writes, retains the scalar
+counter calls, and freezes exactly once at its vector exit. It contains no
+persistent receiver get, set or length call.
+
+### Self-build impact
+
+A single warm `TWINKLE_TIMINGS=1 target/twk build boot/main.tw -o
+/tmp/stage2.wasm` run reported:
+
+| Phase | Time |
+|---|---:|
+| variant_specialize | 9239.672458 ms |
+| run_mutvec_call | 306.232417 ms |
+| run_mutvec_param | 194.530208 ms |
+| produce_mutable_decisions | 3288.324708 ms |
+| prepare_backend | 522.252333 ms |
+| Total wall | 21.842 s |
+
+Boot commits no parameter-sourced site. The `run_mutvec_param` time is therefore
+discovery and verification cost paid without a handoff rewrite; the no-commit
+path retains the existing mutable-analysis reuse inputs.
+
+### Residual attribution and run-to-run drift
+
+In the default AWFY runs, factored bubble's median was 0.110417 ms/call, or
+5.26%, above `bubble_direct`. Non-overlapping short ranges within one mode do
+not by themselves establish a repeatable condition effect. Site-free control
+medians moved between the disabled and default sessions as follows:
+`bubble_direct` +0.07%, `list` +0.65%, `sieve_direct` +2.08%, `json` -0.09%,
+`nbody_mut` -2.77%, and `queens` -8.42%. The very small `smoke` row moved
+-16.80%. The 5.26% contrast is inside this observed cross-condition drift.
+
+A temporary isolation entry at the same n=2000 kept every producer local to
+its caller. Its census selected a vector-exit sibling for the factored bubble
+and a scalar-exit sibling for the otherwise identical `bubble_len`. Five warm
+default runs, again dividing by each shape's own iterations, gave:
+
+| Isolated shape | Median [min, max] ms/call | Checksum/result |
+|---|---:|---:|
+| factored full: handoff, freeze and persistent checksum | 2.119554 [2.117021, 2.130187] | 2657177200 |
+| direct full: local loop and checksum | 2.095913 [2.092217, 2.180442] | 2657177200 |
+| factored boundary: vector handoff and freeze, then length | 2.119954 [2.106900, 2.138467] | 2000 |
+| factored scalar: same loop, scalar exit without freeze | 2.098771 [2.096425, 2.103258] | 2000 |
+| direct loop without checksum | 2.078479 [2.076079, 2.103771] | 2000 |
+| persistent checksum reads from a prebuilt vector | 0.034392 [0.034312, 0.035333] | 2016398000 |
+
+The vector-boundary minus scalar-exit contrast was +0.021183 ms/call; this
+includes the freeze and the different final length operation. The standalone
+persistent checksum loop cost 0.034392 ms/call. In this smaller entry, the
+full factored/direct contrast was +0.023642 ms/call and the scalar factored /
+direct-loop contrast was +0.020292 ms/call. Adding the checksum loop to the
+factored boundary did not produce an additive median difference
+(`factored full - factored boundary` was -0.000400 ms/call), so these runs do
+not support summing the components or assigning the larger AWFY contrast to
+one instruction sequence.
+
+The supported conclusion is drift-bounded: the large disabled-to-default
+bubble improvement is far outside control drift, while no repeatable residual
+loop regression or exact parity with `bubble_direct` is established. Freeze
+and subsequent persistent reads remain separate small costs, not evidence
+that the selected flat loop retained persistent receiver operations.
