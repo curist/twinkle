@@ -411,11 +411,11 @@ fn atoms_uses(items: Vector<Atom>, l: LocalId) Int {
   n
 }
 
-// Fixture restriction: the read witness must be unconditional after the site.
-// Skip only plain local copies and sole CFG successors (including break to its
-// actual loop exit). Other intervening work may not complete. An unsupported
-// shape is a test error, not evidence for either a positive or a negative.
-fn has_read_after(site: CallSite, l: LocalId, b: BuiltinRegistry) Result<Bool, String> {
+type HandoffPosition = .{ graph: cfg.CfgFunction, block_id: Int, next_inst: Int }
+
+// Both witnesses require a unique call on a CFG path from entry. build_loop
+// builds the exit continuation even when no break connects it to the loop.
+fn reachable_handoff(site: CallSite, b: BuiltinRegistry) Result<HandoffPosition, String> {
   one := AnfModule.{
     functions: [site.caller],
     init_func_id: .None,
@@ -444,6 +444,39 @@ fn has_read_after(site: CallSite, l: LocalId, b: BuiltinRegistry) Result<Bool, S
   if block_id < 0 {
     return .Err("handoff absent from CFG")
   }
+
+  // Walk predecessors back to entry (the first block allocated by build_function).
+  // A predecessor alone is not enough: it might itself be disconnected.
+  pending := [block_id]
+  seen := Vector.make(graph.blocks.len(), false)
+  seen[block_id] = true
+  i := 0
+  for i < pending.len() {
+    id := pending[i]
+    if id == 0 {
+      return .Ok(.{ graph, block_id, next_inst: start })
+    }
+    for edge in graph.blocks[id].preds {
+      pred := edge.target.id
+      if !seen[pred] {
+        pending = .append(pred)
+        seen[pred] = true
+      }
+    }
+    i = .inc()
+  }
+  .Err("handoff unreachable from CFG entry")
+}
+
+// Fixture restriction: the read witness must be unconditional after the site.
+// Skip only plain local copies and sole CFG successors (including break to its
+// actual loop exit). Other intervening work may not complete. An unsupported
+// shape is a test error, not evidence for either a positive or a negative.
+fn has_read_after(site: CallSite, l: LocalId, b: BuiltinRegistry) Result<Bool, String> {
+  pos := try site.reachable_handoff(b)
+  graph := pos.graph
+  block_id := pos.block_id
+  start := pos.next_inst
   if site.result.id == l.id {
     return .Err("handoff overwrites the receiver local")
   }
@@ -574,7 +607,8 @@ fn step_defines(s: Step, l: LocalId) Bool {
 // Only claim producer facts at calls on the outer let chain. Every step on that
 // chain precedes the call whenever it executes; do not linearize the bodies of
 // its branches or loops. In particular a returning arm cannot supply a def.
-fn outer_prefix(site: CallSite) Vector<Step> {
+fn outer_prefix(site: CallSite, b: BuiltinRegistry) Result<Vector<Step>, String> {
+  try site.reachable_handoff(b)
   e := site.caller.body
   prefix: Vector<Step> = []
   for true {
@@ -582,7 +616,7 @@ fn outer_prefix(site: CallSite) Vector<Step> {
       .Let(local, op, _, rest) => {
         case op {
           .ACall(.AGlobalFunc(f), _) => if local.id == site.result.id and f.id == site.target.id {
-            return prefix
+            return .Ok(prefix)
           },
           _ => {},
         }
@@ -592,7 +626,7 @@ fn outer_prefix(site: CallSite) Vector<Step> {
       _ => break,
     }
   }
-  error("producer witness requires a handoff on the outer let chain")
+  .Err("producer witness requires a handoff on the outer let chain")
 }
 
 // A nested write can KILL a known definition, never establish one. This
@@ -963,6 +997,42 @@ fn synth_loop_exit_read(breaks: Bool) AnfFunctionDef {
   )
 }
 
+// append; rebind; loop { break | continue }; handoff; read. Only the loop
+// terminator differs; the call and both pieces of evidence exist in either ANF.
+fn synth_post_loop_handoff(b: BuiltinRegistry, breaks: Bool) AnfFunctionDef {
+  h := LocalId.{ id: 1 }
+  a := LocalId.{ id: 2 }
+  read := AnfExpr.Let(
+    .{ id: 6 },
+    .AIndex(.ALocal(h), .ALitInt(0), .Array, .Int),
+    span.unknown(),
+    .Atom(.ALocal(h)),
+  )
+  call := AnfExpr.Let(
+    .{ id: 5 },
+    .ACall(.AGlobalFunc(.{ id: 999999 }), [.ALocal(h)]),
+    span.unknown(),
+    read,
+  )
+  loop_body := if breaks {
+    AnfExpr.Break(.None)
+  } else {
+    AnfExpr.Continue
+  }
+  body := AnfExpr.Let(
+    a,
+    .ACall(.AGlobalFunc(b.id("vector$append")), [.ALocal(h), .ALitInt(1)]),
+    span.unknown(),
+    .Let(
+      .{ id: 3 },
+      .AAssign(h, .ALocal(a)),
+      span.unknown(),
+      .Let(.{ id: 4 }, .ALoop(loop_body), span.unknown(), call),
+    ),
+  )
+  synth_vector_fn("post_loop_handoff", [.{ local: h, ty: .Vector(.Int) }], body)
+}
+
 // The handoff site of a constructed function: its last call.
 fn handoff_site(func: AnfFunctionDef) CallSite {
   calls := all_calls(func)
@@ -1303,7 +1373,12 @@ pub fn suite() runner.Suite {
         prime_site := try sole_call_to(st.prime, prime_run, "shift")
         receiver := try prime_site.arg_local(0)
         try assert.ok(
-          rebind_from_builtin(prime_site.outer_prefix(), receiver, "vector$append", st.builtins),
+          rebind_from_builtin(
+            try prime_site.outer_prefix(st.builtins),
+            receiver,
+            "vector$append",
+            st.builtins,
+          ),
           "the receiver's reaching definition must be an append rebind",
         )
         .Ok({})
@@ -1470,7 +1545,7 @@ pub fn suite() runner.Suite {
         // first vector after constructing a second one is the mistake this pins.
         // The same-builder shape has no source form and is covered by the
         // constructed case below.
-        prefix := site.outer_prefix()
+        prefix := try site.outer_prefix(st.builtins)
         freezes := builtin_call_indices(prefix, "vector$builder_freeze", st.builtins)
         try assert.equal(freezes.len(), 2)
         produced_at := last_def_index(prefix, prefix.len(), receiver)
@@ -1605,11 +1680,11 @@ pub fn suite() runner.Suite {
 
         overwritten := handoff_site(synth_joined_rebind_func(b, true))
         try assert.is_false(
-          rebind_from_builtin(overwritten.outer_prefix(), recv, "vector$append", b),
+          rebind_from_builtin(try overwritten.outer_prefix(b), recv, "vector$append", b),
         )
 
         live := handoff_site(synth_joined_rebind_func(b, false))
-        try assert.is_true(rebind_from_builtin(live.outer_prefix(), recv, "vector$append", b))
+        try assert.is_true(rebind_from_builtin(try live.outer_prefix(b), recv, "vector$append", b))
         .Ok({})
       },
     )
@@ -1619,7 +1694,9 @@ pub fn suite() runner.Suite {
         b := make_builtin_registry()
         site := handoff_site(synth_returning_rebind(b))
         receiver := try site.arg_local(0)
-        try assert.is_false(rebind_from_builtin(site.outer_prefix(), receiver, "vector$append", b))
+        try assert.is_false(
+          rebind_from_builtin(try site.outer_prefix(b), receiver, "vector$append", b),
+        )
         .Ok({})
       },
     )
@@ -1631,6 +1708,28 @@ pub fn suite() runner.Suite {
         try assert.is_true(try site.has_read_after(try site.arg_local(0), b))
         returns := handoff_site(synth_loop_exit_read(false))
         try assert.is_false(try returns.has_read_after(try returns.arg_local(0), b))
+        .Ok({})
+      },
+    )
+    .test(
+      "a handoff after a no-break loop supports neither witness",
+      fn() {
+        b := make_builtin_registry()
+        for breaks in [true, false] {
+          site := handoff_site(synth_post_loop_handoff(b, breaks))
+          h := try site.arg_local(0)
+          prefix := site.outer_prefix(b)
+          read := site.has_read_after(h, b)
+          if breaks {
+            try assert.is_true(rebind_from_builtin(try prefix, h, "vector$append", b))
+            try assert.is_true(try read)
+          } else {
+            try assert.ok(
+              prefix.is_err() and read.is_err(),
+              "unreachable handoff: producer rejected=${prefix.is_err()}, read rejected=${read.is_err()}",
+            )
+          }
+        }
         .Ok({})
       },
     )
