@@ -194,15 +194,22 @@ fn func_name(anf: AnfModule, id: FuncId) String {
 // holds atoms bound in terminal position, so use counting sees a returned or
 // broken local too; `calls` holds each direct call with the two facts an
 // after-the-call assertion needs:
-//   `before` — the steps evaluated before it ON ITS OWN PATH (the same-arm
+//   `before` — the definitions evaluated before it ON ITS OWN PATH (the same-arm
 //              prefix, then its enclosing prefixes). A step in a sibling arm or
 //              in a later iteration is not here, so a definition that does not
 //              reach the call cannot be mistaken for its reaching definition.
-//   `after`  — the continuations of its enclosing lets. These are the exprs
-//              evaluated after the call on its own path, so a read in a sibling
-//              arm is not "after" it. Outer continuations contain inner ones; a
-//              read may therefore be counted once per enclosing level, which is
-//              why the queries answer existence rather than exact counts.
+//              Assignments performed INSIDE a structured op belong to that op's
+//              continuation as well: they write an outer local, so a branch or
+//              loop that rebinds the receiver is on the path of everything after
+//              the join. Let-bound locals inside the op are branch-local and stay
+//              out.
+//   `after`  — the continuations the call can actually reach. A call inside an
+//              arm inherits the enclosing continuation only when that arm can
+//              fall through to it (`diverges`); an arm that returns, breaks or
+//              continues cannot, so the read after the `if` is not "after" a
+//              call that never reaches it. Outer continuations contain inner
+//              ones; a read may therefore be counted once per enclosing level,
+//              which is why the queries answer existence, not exact counts.
 // `at` is the flattened offset, used only for whole-body order where there is no
 // sibling arm to confuse (the builder chain of one collect).
 type Step = .{ local: LocalId, op: AnfOp }
@@ -245,13 +252,25 @@ fn walk_in(e: AnfExpr, path: Vector<Step>, after: Vector<AnfExpr>, w: Walk) Walk
         }),
         _ => w.calls,
       }
+      first_nested := w.steps.len() + 1
       nested := walk_in_op(
         op,
         path,
         after.append(rest),
         .{ steps: w.steps.append(step), tails: w.tails, calls },
       )
-      walk_in(rest, path.append(step), after, nested)
+
+      // The op's own assignments are on the path of the continuation: a branch
+      // or loop body that rebinds an outer local leaves that local rebound at the
+      // join. Without them, a rebind performed inside the op would be invisible
+      // and an earlier definition would look like it still reaches the call.
+      inner_assigns := nested.steps[first_nested..nested.steps.len()].filter(fn(s) {
+        case s.op {
+          .AAssign(_, _) => true,
+          _ => false,
+        }
+      })
+      walk_in(rest, path.concat([step]).concat(inner_assigns), after, nested)
     },
     .Atom(a) => .{ steps: w.steps, tails: w.tails.append(a), calls: w.calls },
     .Return(.Some(a)) => .{ steps: w.steps, tails: w.tails.append(a), calls: w.calls },
@@ -262,21 +281,57 @@ fn walk_in(e: AnfExpr, path: Vector<Step>, after: Vector<AnfExpr>, w: Walk) Walk
   }
 }
 
-// Sibling arms and loop bodies are walked with the SAME path they were entered
-// with: steps taken inside one arm are never on the path of its siblings.
+// Sibling arms are walked with the SAME path they were entered with: steps taken
+// inside one arm are never on the path of its siblings. An arm also inherits the
+// enclosing continuations only when it can fall through to them. A loop body and
+// a defer body keep them: the loop can exit and the defer runs at scope exit.
 fn walk_in_op(op: AnfOp, path: Vector<Step>, after: Vector<AnfExpr>, w: Walk) Walk {
   case op {
-    .AIf(_, t, e) => walk_in(e, path, after, walk_in(t, path, after, w)),
+    .AIf(_, t, e) => walk_in(
+      e,
+      path,
+      reachable_after(after, e),
+      walk_in(t, path, reachable_after(after, t), w),
+    ),
     .AMatch(_, arms) => {
       cur := w
       for arm in arms {
-        cur = walk_in(arm.body, path, after, cur)
+        cur = walk_in(arm.body, path, reachable_after(after, arm.body), cur)
       }
       cur
     },
     .ALoop(b) => walk_in(b, path, after, w),
     .ADefer(b) => walk_in(b, path, after, w),
     _ => w,
+  }
+}
+
+// Control leaving an arm through `return`, `break` or `continue` never reaches
+// whatever follows the enclosing op, so such an arm inherits no continuation.
+fn reachable_after(after: Vector<AnfExpr>, arm: AnfExpr) Vector<AnfExpr> {
+  if diverges(arm) {
+    []
+  } else {
+    after
+  }
+}
+
+// Does every path through `e` leave it abnormally (return/break/continue)?
+fn diverges(e: AnfExpr) Bool {
+  case e {
+    .Let(_, op, _, rest) => diverges(rest) or op_never_returns(op),
+    .Atom(_) => false,
+    .Return(_) => true,
+    .Break(_) => true,
+    .Continue => true,
+  }
+}
+
+fn op_never_returns(op: AnfOp) Bool {
+  case op {
+    .AIf(_, t, e) => diverges(t) and diverges(e),
+    .AMatch(_, arms) => arms.len() > 0 and arms.all(fn(a) { diverges(a.body) }),
+    _ => false,
   }
 }
 
@@ -521,11 +576,11 @@ fn closure_captures(func: AnfFunctionDef) Vector<LocalId> {
   out
 }
 
-// Positions of calls to builtin `name` in `func`, in program order.
-fn builtin_call_positions(func: AnfFunctionDef, name: String, b: BuiltinRegistry) Vector<Int> {
+// Positions of calls to builtin `name` in `steps`, in path order.
+fn builtin_call_indices(steps: Vector<Step>, name: String, b: BuiltinRegistry) Vector<Int> {
   target := b.id(name)
   out: Vector<Int> = []
-  for s, i in steps_of(func) {
+  for s, i in steps {
     case s.op {
       .ACall(.AGlobalFunc(f), _) => if f.id == target.id {
         out = .append(i)
@@ -534,6 +589,10 @@ fn builtin_call_positions(func: AnfFunctionDef, name: String, b: BuiltinRegistry
     }
   }
   out
+}
+
+fn builtin_call_positions(func: AnfFunctionDef, name: String, b: BuiltinRegistry) Vector<Int> {
+  builtin_call_indices(steps_of(func), name, b)
 }
 
 // Does this step define `l`? Either it binds `l` as a let result (a producer,
@@ -773,6 +832,95 @@ fn synth_sibling_arm_func(b: BuiltinRegistry, read_in_then: Bool) AnfFunctionDef
     AnfExpr.Atom(Atom.ALitVoid),
   )
   synth_vector_fn("synth_sibling_arm", [Param.{ local: h, ty: .Vector(.Int) }], body)
+}
+
+// let v = if true
+//   then { append(h, 0); return h }
+//   else { void }
+// h[0]
+// The handoff sits in an arm that LEAVES, so the read after the `if` is reachable
+// only from the other arm. With `then_returns = false` the arm falls through and
+// the read really is after the handoff.
+fn synth_returning_arm_func(b: BuiltinRegistry, then_returns: Bool) AnfFunctionDef {
+  h := LocalId.{ id: 1 }
+  then_tail := if then_returns {
+    AnfExpr.Return(.Some(Atom.ALocal(h)))
+  } else {
+    AnfExpr.Atom(Atom.ALitVoid)
+  }
+  then_body := AnfExpr.Let(
+    LocalId.{ id: 2 },
+    AnfOp.ACall(Atom.AGlobalFunc(b.id("vector$append")), [Atom.ALocal(h), Atom.ALitInt(0)]),
+    span.unknown(),
+    then_tail,
+  )
+  body := AnfExpr.Let(
+    LocalId.{ id: 4 },
+    AnfOp.AIf(Atom.ALitBool(true), then_body, AnfExpr.Atom(Atom.ALitVoid)),
+    span.unknown(),
+    AnfExpr.Let(
+      LocalId.{ id: 3 },
+      AnfOp.AIndex(Atom.ALocal(h), Atom.ALitInt(0), .Array, .Int),
+      span.unknown(),
+      AnfExpr.Atom(Atom.ALitVoid),
+    ),
+  )
+  synth_vector_fn("synth_returning_arm", [Param.{ local: h, ty: .Vector(.Int) }], body)
+}
+
+// let a = append(h, 0); assign h = a
+// if true
+//   then { let m = make(2, 0); assign h = m }
+//   else { let m = make(2, 0); assign h = m }
+// call callee(h)
+// Both arms rebind the receiver, so the append no longer reaches the handoff —
+// but the rebinds live INSIDE the `if`, which is what the path has to carry.
+fn synth_joined_rebind_func(b: BuiltinRegistry, arms_overwrite: Bool) AnfFunctionDef {
+  h := LocalId.{ id: 1 }
+  appended := LocalId.{ id: 2 }
+  arm := if arms_overwrite {
+    AnfExpr.Let(
+      LocalId.{ id: 3 },
+      AnfOp.ACall(Atom.AGlobalFunc(b.id("vector$make")), [Atom.ALitInt(2), Atom.ALitInt(0)]),
+      span.unknown(),
+      AnfExpr.Let(
+        LocalId.{ id: 5 },
+        AnfOp.AAssign(h, Atom.ALocal(LocalId.{ id: 3 })),
+        span.unknown(),
+        AnfExpr.Atom(Atom.ALitVoid),
+      ),
+    )
+  } else {
+    AnfExpr.Atom(Atom.ALitVoid)
+  }
+  body := AnfExpr.Let(
+    appended,
+    AnfOp.ACall(Atom.AGlobalFunc(b.id("vector$append")), [Atom.ALocal(h), Atom.ALitInt(1)]),
+    span.unknown(),
+    AnfExpr.Let(
+      LocalId.{ id: 4 },
+      AnfOp.AAssign(h, Atom.ALocal(appended)),
+      span.unknown(),
+      AnfExpr.Let(
+        LocalId.{ id: 6 },
+        AnfOp.AIf(Atom.ALitBool(true), arm, arm),
+        span.unknown(),
+        AnfExpr.Let(
+          LocalId.{ id: 9 },
+          AnfOp.ACall(Atom.AGlobalFunc(FuncId.{ id: 999999 }), [Atom.ALocal(h)]),
+          span.unknown(),
+          AnfExpr.Atom(Atom.ALitVoid),
+        ),
+      ),
+    ),
+  )
+  synth_vector_fn("synth_joined_rebind", [Param.{ local: h, ty: .Vector(.Int) }], body)
+}
+
+// The handoff site of a constructed function: its last call.
+fn handoff_site(func: AnfFunctionDef) CallSite {
+  calls := all_calls(func)
+  calls[calls.len() - 1]
 }
 
 // ── Compiled-run mirrors of the fixtures ────────────────────────────────
@@ -1287,19 +1435,17 @@ pub fn suite() runner.Suite {
         // Source can only freeze two DIFFERENT builders once each, so this is the
         // two-chain shape: the later collect builds its handle by reading the
         // earlier one's frozen vector, and both freezes are on the call's own
-        // path. The receiver is bound by the later freeze, so a pass that accepts
-        // "the single freeze of one construction chain" has two to choose from.
+        // path. The receiver must be bound by the SECOND freeze — handing over the
+        // first vector after constructing a second one is the mistake this pins.
         // The same-builder shape has no source form and is covered by the
         // constructed case below.
-        freezes := site.before.filter(fn(s) { is_call_to(st.builtins, s.op, "vector$builder_freeze") })
+        freezes := builtin_call_indices(site.before, "vector$builder_freeze", st.builtins)
         try assert.equal(freezes.len(), 2)
-        reaching := case site.reaching_def(receiver) {
-          .Some(op) => op,
-          .None => return .Err("the receiver has no reaching definition on the call path"),
-        }
+        produced_at := last_def_index(site.before, site.before.len(), receiver)
+        try assert.equal(produced_at, freezes[1])
         try assert.ok(
-          is_call_to(st.builtins, reaching, "vector$builder_freeze"),
-          "the receiver's reaching definition is the later freeze",
+          is_call_to(st.builtins, site.before[produced_at].op, "vector$builder_freeze"),
+          "the receiver is bound by the second freeze on the call's path",
         )
         .Ok({})
       },
@@ -1386,6 +1532,51 @@ pub fn suite() runner.Suite {
           same_arm_site.index_reads_after(recv) >= 1,
           "a read in the call's own arm, after it, is live past the handoff",
         )
+        .Ok({})
+      },
+    )
+    .test(
+      "a read after the `if` is not live past a handoff in an arm that leaves (constructed ANF)",
+      fn() Result<Void, String> {
+        // The then arm calls the helper and returns; the read sits after the
+        // `if`, reachable only from the else arm. No execution goes from the
+        // call to that read, so the enclosing continuation must not be inherited.
+        // The falling-through variant is the control: same shape minus the
+        // return, where the read really is after the handoff.
+        st := stage("sort_return")
+        b := st.builtins
+        recv := LocalId.{ id: 1 }
+
+        leaving := synth_returning_arm_func(b, true)
+        leaving_site := all_calls(leaving)[0]
+        try assert.equal(leaving_site.index_reads_after(recv), 0)
+
+        falling := synth_returning_arm_func(b, false)
+        falling_site := all_calls(falling)[0]
+        try assert.ok(
+          falling_site.index_reads_after(recv) >= 1,
+          "an arm that falls through does reach the read after the `if`",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "a rebind inside both arms hides an earlier append from the joined handoff",
+      fn() Result<Void, String> {
+        // The append is assigned to the receiver before the `if`, and BOTH arms
+        // rebind it again before the handoff after the join. The append no longer
+        // reaches the call, so it must not be credited — which only works if the
+        // walker carries the op's own assignments onto the continuation's path.
+        // Without an overwrite in the arms the same shape must still say yes.
+        st := stage("append_after_freeze")
+        b := st.builtins
+        recv := LocalId.{ id: 1 }
+
+        overwritten := handoff_site(synth_joined_rebind_func(b, true))
+        try assert.is_false(overwritten.rebind_from_builtin(recv, "vector$append", b))
+
+        live := handoff_site(synth_joined_rebind_func(b, false))
+        try assert.is_true(live.rebind_from_builtin(recv, "vector$append", b))
         .Ok({})
       },
     )
