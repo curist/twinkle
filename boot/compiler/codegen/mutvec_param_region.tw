@@ -9,6 +9,14 @@
 //! Direct calls are visited in module/ANF program order. Rejections remain in
 //! the result so the census can explain why a site stayed persistent. Dicts are
 //! used for identity lookup only, never to produce candidate order.
+//!
+//! Inline collect lowering can leave semantic no-ops of the form `L = init L`.
+//! Ownership's ordinary init hinge treats a live source as an alias and demotes
+//! it to Shared, so discovery removes only those instructions from its analysis
+//! CFG. `canonicalized_view` records every verdict whose proof used that CFG.
+//! Every consumer re-verifying ownership for such a verdict MUST apply the same
+//! self-copy canonicalization; the unmodified pruned view will not reproduce
+//! the proof. No emitted ANF is changed.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.builder_region_detect.{atom_is_local, op_references_deep}
@@ -57,6 +65,8 @@ pub type MutVecParamVerdict = { Accept, Reject(MutVecParamRejectReason) }
 // VariantRoute and the ownership records. A missing original identity uses -1
 // and always carries a rejection. `producer_local` is the direct make/freeze
 // result; in particular it is before the inline-argument self-copy chain.
+// `canonicalized_view` means the ownership proof was computed after the
+// analysis-only removal of `L = init L` described in the module header.
 pub type MutVecParamCandidate = .{
   site_key: Int,
   caller: Int,
@@ -69,6 +79,7 @@ pub type MutVecParamCandidate = .{
   producer_local: LocalId?,
   vector_mono: MonoType?,
   family: ElemFamily?,
+  canonicalized_view: Bool,
   verdict: MutVecParamVerdict,
 }
 
@@ -195,13 +206,30 @@ fn cfg_index(functions: Vector<CfgFunction>) Dict<Int, CfgFunction> {
   out
 }
 
+type CanonicalOwnershipView = .{ function: CfgFunction, canonicalized: Bool }
+
+fn has_self_copy(f: CfgFunction) Bool {
+  for block in f.blocks {
+    for inst in block.instructions {
+      case inst.op {
+        .AInit(.ALocal(src)) => if src.id == inst.anf_local.id {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
+}
+
 // `L = init L` is a representation no-op emitted by ANF lowering. Ownership's
 // general init hinge conservatively treats it as an alias (the source is still
 // live), which would make the inline-collect handoff Shared before the call.
 // Drop only those no-op instructions in the analysis CFG. Blocks, site locals,
 // callees and argument lists remain exactly those of spec.pruned_view; nothing
 // in the emitted module is rewritten.
-fn ownership_view(f: CfgFunction) CfgFunction {
+fn ownership_view(f: CfgFunction) CanonicalOwnershipView {
+  canonicalized := has_self_copy(f)
   f.blocks = collect block in f.blocks {
     block.instructions = .filter(
       fn(inst) {
@@ -213,7 +241,7 @@ fn ownership_view(f: CfgFunction) CfgFunction {
     )
     block
   }
-  f
+  .{ function: f, canonicalized }
 }
 
 // A one-function artifact hash lets discovery avoid any caller whose body an
@@ -430,6 +458,7 @@ fn base_candidate(caller: Int, site: DirectSite, generic: Int) MutVecParamCandid
     producer_local: .None,
     vector_mono: .None,
     family: .None,
+    canonicalized_view: false,
     verdict: .Reject(.Incomplete),
   }
 }
@@ -547,6 +576,16 @@ fn analyze_site(
   }
   key := vid.site_key(current_caller.func_id.id, current.result.id)
   original := original_index.site_at(key)
+  generic_def: AnfFunctionDef? = .None
+  case original {
+    .Some(site) => {
+      generic_def = originals.func_at(site.target.id)
+      if generic_def.is_none() {
+        return no_analysis() // builtin and other non-user callees are not candidates
+      }
+    },
+    .None => {},
+  }
   generic := case original {
     .Some(s) => s.target.id,
     .None => -1,
@@ -589,7 +628,7 @@ fn analyze_site(
     return c.rejected_analysis(.MultipleReceivers)
   }
 
-  generic_func := case originals.func_at(generic) {
+  generic_func := case generic_def {
     .Some(f) => f,
     .None => return c.rejected_analysis(.StaleCall),
   }
@@ -1197,11 +1236,14 @@ pub fn discover_param_regions(
 
     needs_proof := analyses.any(fn(a) { a.pending.is_some() })
     proofs: Vector<ownership.SitedCallUniq> = []
+    canonicalized := false
     if needs_proof {
       case views.get(caller_id) {
         .Some(view) => {
+          canonical := ownership_view(view)
+          canonicalized = canonical.canonicalized
           proofs = ownership.call_uniques_sited(
-            ownership_view(view),
+            canonical.function,
             dec.spec.summary,
             b,
             sem,
@@ -1214,7 +1256,10 @@ pub fn discover_param_regions(
     }
     for analysis in analyses {
       case analysis.pending {
-        .Some(pending) => out = .append(finalize_pending(original_caller, pending, proofs, b)),
+        .Some(pending) => {
+          pending.candidate.canonicalized_view = canonicalized
+          out = .append(finalize_pending(original_caller, pending, proofs, b))
+        },
         .None => case analysis.rejected {
           .Some(c) => out = .append(c),
           .None => {},

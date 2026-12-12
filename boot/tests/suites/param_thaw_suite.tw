@@ -1136,6 +1136,22 @@ fn candidate_at(d: DiscoveryRun, caller_name: String, base: String) Result<
   .Ok(found[0])
 }
 
+fn assert_builtin_sites_absent(d: DiscoveryRun, caller_name: String, builtin_name: String) Result<
+  Void,
+  String,
+> {
+  caller := find_func(d.decision.module, caller_name)
+  target_id := d.stage.builtins.id(builtin_name).id
+  sites := all_calls(caller).filter(fn(site) { site.target.id == target_id })
+  try assert.ok(sites.len() > 0, "expected the fixture to call ${builtin_name}")
+  for site in sites {
+    found := d.candidates.filter(fn(c) { c.caller == caller.func_id.id
+      and c.result.id == site.result.id })
+    try assert.equal(found.len(), 0)
+  }
+  .Ok({})
+}
+
 fn verdict_name(v: mutvec_param_region.MutVecParamVerdict) String {
   case v {
     .Accept => "accept",
@@ -1212,7 +1228,7 @@ fn candidate_signature(candidates: Vector<mutvec_param_region.MutVecParamCandida
     }
     "${c.site_key}:${c.caller}:${c.result.id}:${c.generic_target}:${c.actual_target}:${c.receiver_index}:${c.receiver.id}:${producer_name(
       c.producer,
-    )}:${family}:${verdict_name(c.verdict)}"
+    )}:${family}:${c.canonicalized_view}:${verdict_name(c.verdict)}"
   }
   rows.join("|")
 }
@@ -1289,7 +1305,7 @@ fn insert_outer_before(e: AnfExpr, result: LocalId, inserted: AnfOp) AnfExpr {
   }
 }
 
-fn insert_freeze_before_handoff(module: AnfModule, caller: Int, result: LocalId, inserted: AnfOp) AnfModule {
+fn insert_op_before_handoff(module: AnfModule, caller: Int, result: LocalId, inserted: AnfOp) AnfModule {
   module.functions = collect f in module.functions {
     if f.func_id.id == caller {
       f.body = insert_outer_before(f.body, result, inserted)
@@ -2011,6 +2027,7 @@ pub fn suite() runner.Suite {
         c := try d.assert_positive("run", "inc_all_total", "make")
         try assert.equal(c.actual_target, c.generic_target)
         try assert.equal(d.decision.spec.routes.len(), 0)
+        try assert.is_false(c.canonicalized_view)
         .Ok({})
       },
     )
@@ -2033,6 +2050,17 @@ pub fn suite() runner.Suite {
         site := try sole_call_to(d.stage.spec.anf, run, "add_index")
         try assert.ok(!is_routed(d.stage, run, site), "this positive must not depend on a route")
         try assert.is_true(c.producer_local.unwrap_or(.{ id: -1 }).id != c.receiver.id)
+        try assert.is_true(c.canonicalized_view)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::ordinary vector builtins do not become stale-call candidates",
+      fn() Result<Void, String> {
+        d := try discovery_run("append_after_freeze")
+        try d.assert_rejected("run", "shift", "unsupported-producer")
+        try d.assert_builtin_sites_absent("run", "vector$append")
+        try d.assert_builtin_sites_absent("run", "vector$len")
         .Ok({})
       },
     )
@@ -2115,7 +2143,7 @@ pub fn suite() runner.Suite {
         source := accepted.producer_local.unwrap_or(.{ id: -1 })
         original_run := find_func(control.stage.prime, "run")
         freeze := defs_of(original_run, source)[0]
-        prime := insert_freeze_before_handoff(
+        prime := insert_op_before_handoff(
           control.stage.prime,
           accepted.caller,
           accepted.result,
@@ -2125,6 +2153,26 @@ pub fn suite() runner.Suite {
         synthetic.stage.prime = prime
         synthetic.candidates = discover_with(synthetic.stage, synthetic.decision)
         try synthetic.assert_rejected("run", "add_index", "multiple-freezes")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::an escaping builder alias fails the complete use-chain scan",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        accepted := try d.assert_positive("run", "add_index", "collect")
+        source := accepted.producer_local.unwrap_or(.{ id: -1 })
+        original_run := find_func(d.stage.prime, "run")
+        freeze := defs_of(original_run, source)[0]
+        builder := try builtin_call_arg(d.stage.builtins, freeze, "vector$builder_freeze").ok_or(
+          "the accepted producer must be a boxed builder freeze",
+        )
+        foreign := AnfOp.ACall(.AGlobalFunc(.{ id: 999999 }), [.ALocal(builder)])
+        prime := insert_op_before_handoff(d.stage.prime, accepted.caller, accepted.result, foreign)
+        synthetic := d
+        synthetic.stage.prime = prime
+        synthetic.candidates = discover_with(synthetic.stage, synthetic.decision)
+        try synthetic.assert_rejected("run", "add_index", "producer-use-chain")
         .Ok({})
       },
     )
