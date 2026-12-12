@@ -60,10 +60,18 @@
 //                           receiver after the handoff.
 //   loop_handoff.tw       a receiver constructed outside a loop is passed to
 //                           the helper inside that loop.
+//   early_return.tw       a nested return needs its own vector exit.
+//   optional_read.tw      a mutating scalar reduction with `Vector.get`.
+//   zero_iterations.tw    a conditional write whose loop executes zero times.
+//   recursive.tw          a self-recursive receiver mutation.
+//   mutual_recursive.tw   two receiver-mutating functions in one SCC.
 // Two inputs have no source form and are built as ANF in this suite, labelled
 // constructed and only ever walked (never compiled or run):
 //   `synth_double_freeze_func`  a SECOND freeze of the SAME builder.
 //   `synth_sibling_arm_func`    a handoff whose sibling arm reads the receiver.
+// Structured verification also replaces one accepted callee with constructed
+// ANF for outer returns, match arms, break/continue, defer, escaping write
+// results, stale reads, foreign rebinds, aliases and invalid exits.
 //
 // What the assertions pin today (all of it pre-rewrite behavior):
 //   - the post-specialization call is still a direct `ACall(.AGlobalFunc …)`
@@ -112,11 +120,14 @@
 //   sort_return 2657177200         sum_scalar 80
 //   two_callers 7331419000         two_receivers 84
 //   captured_producer 811          loop_handoff 4
+//   early_return -18               optional_read 8
+//   zero_iterations 4              recursive 1
+//   mutual_recursive 6
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom}
 use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.cfg
@@ -125,6 +136,7 @@ use compiler.codegen.emit.helpers.{sanitize_name}
 use compiler.codegen.mutvec_call_phase
 use compiler.codegen.mutvec_call_region
 use compiler.codegen.mutvec_param_region
+use compiler.codegen.mutvec_param_verify
 use compiler.codegen.mutvec_region
 use compiler.codegen.variant_specialize
 use compiler.core_ir.{FuncId, LocalId, Param}
@@ -1317,6 +1329,242 @@ fn insert_op_before_handoff(module: AnfModule, caller: Int, result: LocalId, ins
   module
 }
 
+// ── Structured callee verification ─────────────────────────────────────
+// Discovery rejections are not body-verification evidence. Negative tests that
+// discovery already excludes explicitly force a local copy of the candidate to
+// Accept, so the structured verifier still has to reject the callee itself.
+fn force_accept(c: mutvec_param_region.MutVecParamCandidate) mutvec_param_region.MutVecParamCandidate {
+  c.verdict = .Accept
+  c
+}
+
+fn verify_candidates(d: DiscoveryRun, candidates: Vector<mutvec_param_region.MutVecParamCandidate>) Vector<
+  mutvec_param_verify.MutVecParamVerification,
+> {
+  mutvec_param_verify.verify_param_candidates(d.decision, candidates, d.stage.builtins)
+}
+
+fn sole_verification(results: Vector<mutvec_param_verify.MutVecParamVerification>, site_key: Int) Result<
+  mutvec_param_verify.MutVecParamVerification,
+  String,
+> {
+  found := results.filter(fn(v) { v.candidate.site_key == site_key })
+  if found.len() == 1 {
+    .Ok(found[0])
+  } else {
+    .Err(
+      "expected one body verdict for site ${site_key.to_string()}, found ${found.len().to_string()}",
+    )
+  }
+}
+
+fn verify_one(d: DiscoveryRun, c: mutvec_param_region.MutVecParamCandidate) Result<
+  mutvec_param_verify.MutVecParamVerification,
+  String,
+> {
+  sole_verification(d.verify_candidates([c]), c.site_key)
+}
+
+fn assert_body_accept(v: mutvec_param_verify.MutVecParamVerification) Result<
+  mutvec_param_verify.MutVecParamBody,
+  String,
+> {
+  case v.verdict {
+    .Accept(body) => .Ok(body),
+    .Reject(reason) => .Err("expected body acceptance, got ${reason.verify_reason_name()}"),
+  }
+}
+
+fn assert_body_reject(v: mutvec_param_verify.MutVecParamVerification, expected: String) Result<
+  Void,
+  String,
+> {
+  case v.verdict {
+    .Accept(_) => .Err("expected body rejection ${expected}"),
+    .Reject(reason) => assert.equal(reason.verify_reason_name(), expected),
+  }
+}
+
+fn op_kind_name(kind: mutvec_param_verify.MutVecParamOpKind) String {
+  case kind {
+    .Write => "write",
+    .IndexRead => "index-read",
+    .OptionalRead => "optional-read",
+    .Length => "length",
+  }
+}
+
+fn op_count(body: mutvec_param_verify.MutVecParamBody, wanted: String) Int {
+  n := 0
+  for op in body.ops {
+    if op_kind_name(op.kind) == wanted {
+      n = .inc()
+    }
+  }
+  n
+}
+
+fn assert_approved_ops(
+  actual: AnfFunctionDef,
+  body: mutvec_param_verify.MutVecParamBody,
+  b: BuiltinRegistry,
+) Result<Void, String> {
+  for approved in body.ops {
+    defs := placed_defs(actual, approved.result)
+    try assert.equal(defs.len(), 1)
+    op := defs[0].op
+    case approved.kind {
+      .Write => try assert.ok(
+        is_call_to(b, op, "vector$set_unsafe"),
+        "write key must resolve to set_unsafe",
+      ),
+      .OptionalRead => try assert.ok(
+        is_call_to(b, op, "vector$get"),
+        "optional key must resolve to Vector.get",
+      ),
+      .Length => try assert.ok(is_call_to(b, op, "vector$len"), "length key must resolve to len"),
+      .IndexRead => case op {
+        .AIndex(.ALocal(base), _, .Array, _) => try assert.equal(base.id, body.receiver.id),
+        _ => return .Err("approved indexed read does not resolve to AIndex"),
+      },
+    }
+  }
+  .Ok({})
+}
+
+fn exit_name(kind: mutvec_param_verify.MutVecParamExit) String {
+  case kind {
+    .VectorReturn => "vector",
+    .ScalarReturn => "scalar",
+  }
+}
+
+fn replace_target_body(module: AnfModule, target: Int, body: AnfExpr, return_ty: MonoType) AnfModule {
+  module.functions = collect f in module.functions {
+    if f.func_id.id == target {
+      f.body = body
+      f.return_ty = return_ty
+      f
+    } else {
+      f
+    }
+  }
+  module
+}
+
+// Constructed malformed bodies keep the candidate and caller fixed and replace
+// only the generic/actual callee pair. This reaches the body verifier instead
+// of relying on an optimizer shape or an earlier discovery rejection.
+fn verify_synthetic(d: DiscoveryRun, c: mutvec_param_region.MutVecParamCandidate, shape: String) Result<
+  mutvec_param_verify.MutVecParamVerification,
+  String,
+> {
+  actual := try target_func(d.decision.module, .{ id: c.actual_target })
+  h := actual.params[c.receiver_index].local
+  t := LocalId.{ id: 910001 }
+  reclaim := LocalId.{ id: 910002 }
+  scratch := LocalId.{ id: 910003 }
+  set_call := AnfOp.ACall(
+    .AGlobalFunc(d.stage.builtins.id("vector$set_unsafe")),
+    [.ALocal(h), .ALitInt(0), .ALitInt(1)],
+  )
+  write_pair := fn(rest: AnfExpr) AnfExpr {
+    .Let(t, set_call, span.unknown(), .Let(reclaim, .AAssign(h, .ALocal(t)), span.unknown(), rest))
+  }
+  vector_tail := AnfExpr.Atom(.ALocal(h))
+  body := case shape {
+    "return" => write_pair(.Return(.Some(.ALocal(h)))),
+    "escape" => write_pair(.Atom(.ALocal(t))),
+    "stale" => .Let(
+      t,
+      set_call,
+      span.unknown(),
+      .Let(
+        scratch,
+        .AIndex(.ALocal(h), .ALitInt(0), .Array, .Int),
+        span.unknown(),
+        .Let(reclaim, .AAssign(h, .ALocal(t)), span.unknown(), vector_tail),
+      ),
+    ),
+    "rebind" => write_pair(
+      .Let(
+        scratch,
+        .ACall(.AGlobalFunc(d.stage.builtins.id("vector$make")), [.ALitInt(0), .ALitInt(0)]),
+        span.unknown(),
+        .Let(LocalId.{ id: 910004 }, .AAssign(h, .ALocal(scratch)), span.unknown(), vector_tail),
+      ),
+    ),
+    "alias" => .Let(scratch, .AInit(.ALocal(h)), span.unknown(), write_pair(vector_tail)),
+    "branch" => write_pair(
+      .Let(
+        scratch,
+        .AIf(.ALitBool(true), .Atom(.ALocal(h)), .Atom(.ALocal(h))),
+        span.unknown(),
+        vector_tail,
+      ),
+    ),
+    "match" => .Let(
+      scratch,
+      .AMatch(
+        .ALitBool(true),
+        [
+          AnfMatchArm.{ pattern: .LitBool(true), body: write_pair(.Atom(.ALitVoid)) },
+          AnfMatchArm.{ pattern: .Wildcard, body: .Atom(.ALitVoid) },
+        ],
+      ),
+      span.unknown(),
+      vector_tail,
+    ),
+    "loop" => .Let(
+      scratch,
+      .ALoop(
+        write_pair(
+          .Let(
+            LocalId.{ id: 910005 },
+            .AIf(.ALitBool(true), .Break(.None), .Continue),
+            span.unknown(),
+            .Atom(.ALitVoid),
+          ),
+        ),
+      ),
+      span.unknown(),
+      vector_tail,
+    ),
+    "defer" => write_pair(.Let(scratch, .ADefer(.Atom(.ALitVoid)), span.unknown(), vector_tail)),
+    "defer-handle" => .Let(
+      scratch,
+      .ADefer(write_pair(.Atom(.ALitVoid))),
+      span.unknown(),
+      vector_tail,
+    ),
+    "pending" => .Let(
+      t,
+      set_call,
+      span.unknown(),
+      .Let(
+        scratch,
+        .AIf(.ALitBool(true), .Atom(.ALitVoid), .Atom(.ALitVoid)),
+        span.unknown(),
+        .Let(reclaim, .AAssign(h, .ALocal(t)), span.unknown(), vector_tail),
+      ),
+    ),
+    "no-write" => vector_tail,
+    "bad-exit" => write_pair(.Atom(.ALitStr("wrong"))),
+    _ => error("unknown synthetic body shape ${shape}"),
+  }
+  return_ty := if shape == "bad-exit" {
+    MonoType.String
+  } else {
+    MonoType.Vector(.Int)
+  }
+  dec := d.decision
+  dec.spec.anf = replace_target_body(dec.spec.anf, c.generic_target, body, return_ty)
+  dec.module = replace_target_body(dec.module, c.actual_target, body, return_ty)
+  synthetic := d
+  synthetic.decision = dec
+  synthetic.verify_one(c)
+}
+
 // ── Compiled-run mirrors of the fixtures ────────────────────────────────
 // The suite binary is built by the compiler under test and run by the test
 // runner, so these numbers are produced by the code path the parameter pass
@@ -2286,6 +2534,171 @@ pub fn suite() runner.Suite {
         d := try discovery_run("sort_return")
         again := discover_with(d.stage, d.decision)
         try assert.equal(candidate_signature(d.candidates), candidate_signature(again))
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::nested swap loops certify writes reads length and vector exit",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        c := try d.assert_positive("run", "bubble", "collect")
+        body := try assert_body_accept(try d.verify_one(c))
+        actual := try target_func(d.decision.module, .{ id: c.actual_target })
+        try assert.equal(body.generic_target, c.generic_target)
+        try assert.equal(body.actual_target, c.actual_target)
+        try assert.equal(body.receiver.id, actual.params[c.receiver_index].local.id)
+        try assert_approved_ops(actual, body, d.stage.builtins)
+        try assert.equal(op_count(body, "write"), 2)
+        try assert.equal(op_count(body, "index-read"), 4)
+        try assert.equal(op_count(body, "length"), 1)
+        try assert.equal(exit_name(body.exit), "vector")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::scalar reduction certifies its writes without a vector exit",
+      fn() Result<Void, String> {
+        d := try discovery_run("sum_scalar")
+        c := try d.assert_positive("run", "inc_all_total", "make")
+        body := try assert_body_accept(try d.verify_one(c))
+        actual := try target_func(d.decision.module, .{ id: c.actual_target })
+        try assert_approved_ops(actual, body, d.stage.builtins)
+        try assert.equal(op_count(body, "write"), 1)
+        try assert.equal(op_count(body, "index-read"), 2)
+        try assert.equal(op_count(body, "length"), 1)
+        try assert.equal(exit_name(body.exit), "scalar")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::conditional writes accept a loop that runs zero times",
+      fn() Result<Void, String> {
+        d := try discovery_run("zero_iterations")
+        c := try d.assert_positive("run", "fill_even", "make")
+        body := try assert_body_accept(try d.verify_one(c))
+        try assert.equal(op_count(body, "write"), 1)
+        try assert.ok(
+          op_count(body, "index-read") >= 2,
+          "the conditional swap shape must be present",
+        )
+        try assert.equal(exit_name(body.exit), "vector")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::a routed clone keeps its generic lineage and actual body identity",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        c := try d.assert_positive("run", "add_index", "collect")
+        try assert.ok(
+          c.actual_target != c.generic_target,
+          "this fixture must exercise an actual clone",
+        )
+        body := try assert_body_accept(try d.verify_one(c))
+        try assert.equal(body.generic_target, c.generic_target)
+        try assert.equal(body.actual_target, c.actual_target)
+        try assert.equal(exit_name(body.exit), "vector")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::optional lookup is distinct from indexed read and length",
+      fn() Result<Void, String> {
+        d := try discovery_run("optional_read")
+        c := try d.assert_positive("run", "mutate_get", "make")
+        body := try assert_body_accept(try d.verify_one(c))
+        actual := try target_func(d.decision.module, .{ id: c.actual_target })
+        try assert_approved_ops(actual, body, d.stage.builtins)
+        try assert.equal(op_count(body, "write"), 1)
+        try assert.equal(op_count(body, "index-read"), 1)
+        try assert.equal(op_count(body, "optional-read"), 1)
+        try assert.equal(op_count(body, "length"), 0)
+        try assert.equal(exit_name(body.exit), "scalar")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::early returns and receiver captures reject in the callee",
+      fn() Result<Void, String> {
+        early := try discovery_run("early_return")
+        early_candidate := try early.assert_positive("run", "early", "collect")
+        try assert_body_reject(try early.verify_one(early_candidate), "nested-return")
+
+        captured := try discovery_run("captured_receiver")
+        captured_candidate := try captured.assert_positive("run", "bump", "collect")
+        try assert_body_reject(try captured.verify_one(captured_candidate), "capture")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::a second receiver and a forwarded handle reject even past discovery",
+      fn() Result<Void, String> {
+        two := try discovery_run("two_receivers")
+        second := force_accept(try two.candidate_at("run", "merge_min"))
+        try assert_body_reject(try two.verify_one(second), "multiple-receivers")
+
+        forwarded := try discovery_run("forwarded_handle")
+        escaped := force_accept(try forwarded.candidate_at("run", "outer"))
+        try assert_body_reject(try forwarded.verify_one(escaped), "handle-call")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::self and mutual recursion reject from original-view SCCs",
+      fn() Result<Void, String> {
+        recursive := try discovery_run("recursive")
+        self := force_accept(try recursive.candidate_at("run", "recur"))
+        try assert_body_reject(try recursive.verify_one(self), "recursive-callee")
+
+        mutual := try discovery_run("mutual_recursive")
+        component := force_accept(try mutual.candidate_at("run", "even"))
+        try assert_body_reject(try mutual.verify_one(component), "recursive-callee")
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::outer return match arms loop exits and defer bodies are structured accepts",
+      fn() Result<Void, String> {
+        d := try discovery_run("sum_scalar")
+        c := try d.assert_positive("run", "inc_all_total", "make")
+        for shape in ["return", "match", "loop", "defer"] {
+          body := try assert_body_accept(try d.verify_synthetic(c, shape))
+          try assert.equal(op_count(body, "write"), 1)
+          try assert.equal(exit_name(body.exit), "vector")
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "verification::constructed write-boundary and escape violations fail closed",
+      fn() Result<Void, String> {
+        d := try discovery_run("sum_scalar")
+        c := try d.assert_positive("run", "inc_all_total", "make")
+        for shape in [
+          "escape",
+          "stale",
+          "pending",
+          "rebind",
+          "alias",
+          "branch",
+          "no-write",
+          "bad-exit",
+          "defer-handle",
+        ] {
+          expected := case shape {
+            "escape" => "temporary-escape",
+            "stale" => "write-reclaim",
+            "pending" => "write-reclaim",
+            "rebind" => "receiver-rebind",
+            "alias" => "alias",
+            "branch" => "handle-control-exit",
+            "no-write" => "no-verified-write",
+            "bad-exit" => "invalid-exit",
+            "defer-handle" => "unclassified-use",
+            _ => error("missing synthetic expectation"),
+          }
+          try assert_body_reject(try d.verify_synthetic(c, shape), expected)
+        }
         .Ok({})
       },
     )

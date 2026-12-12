@@ -1,0 +1,18 @@
+// Negative: a self-recursive callee would require a proof at every recursive
+// entry and a single freeze at the outermost exit.
+fn recur(xs: Vector<Int>, n: Int) Vector<Int> {
+  if n > 0 {
+    xs[0] = n
+    next := recur(xs, n - 1)
+    xs = next
+  }
+  xs
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = Vector.make(size, 0)
+  out := recur(xs, 3)
+  out[0]
+}
+
+println(run(2))

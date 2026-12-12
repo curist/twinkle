@@ -1,0 +1,654 @@
+//! Structured-body verification for parameter-sourced MutVec handoffs.
+//!
+//! Discovery proves the caller's producer and last-use ownership. This module
+//! independently proves that the actual callee body can keep the receiver flat:
+//! the receiver parameter is the only live handle at every statement boundary,
+//! each persistent write is immediately reclaimed onto that same parameter, and
+//! the only function exit is the outer vector or primitive-scalar tail.
+//!
+//! The accepted operation list is rewrite data, not merely a Boolean verdict.
+//! In particular optional `Vector.get` is distinct from trapping indexed read:
+//! its Option result needs a bounds-preserving expansion in the rewrite. Until
+//! that expansion is implemented and verified, the rewrite must reject a body
+//! containing `OptionalRead` rather than retargeting it to `mutvec_get`.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.builder_region_detect.{atom_is_local, op_references_deep}
+use compiler.builtins
+use compiler.builtins.{BuiltinRegistry}
+use compiler.cfg.{CfgFunction, CfgView}
+use compiler.codegen.mutvec_call_phase.{MutVecCallDecision}
+use compiler.codegen.mutvec_param_region.{MutVecParamCandidate, verdict_is_accept}
+use compiler.core_ir.{CorePattern, LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.summary
+
+pub type MutVecParamOpKind = { Write, IndexRead, OptionalRead, Length }
+
+pub type MutVecParamOp = .{ result: LocalId, kind: MutVecParamOpKind }
+
+pub type MutVecParamExit = { VectorReturn, ScalarReturn }
+
+// The generic identity proves clone lineage and selects the original-view SCC;
+// the actual identity and receiver local select the body the parameter rewrite
+// must change.
+pub type MutVecParamBody = .{
+  generic_target: Int,
+  actual_target: Int,
+  receiver: LocalId,
+  ops: Vector<MutVecParamOp>,
+  exit: MutVecParamExit,
+}
+
+pub type MutVecParamVerifyRejectReason = {
+  StaleIdentity,
+  RecursiveCallee,
+  MissingReceiverParameter,
+  MultipleReceivers,
+  ReceiverTypeMismatch,
+  ReceiverRebind,
+  Alias,
+  Capture,
+  HandleCall,
+  UnclassifiedUse,
+  WriteReclaim,
+  TemporaryEscape,
+  NestedReturn,
+  HandleControlExit,
+  InvalidTerminal,
+  InvalidExit,
+  NoVerifiedWrite,
+}
+
+pub type MutVecParamBodyVerdict = { Accept(MutVecParamBody), Reject(MutVecParamVerifyRejectReason) }
+
+// The discovery record is carried unchanged. A body rejection does not rewrite
+// its Accept verdict into a different candidate shape; consumers select the
+// paired body verdict instead.
+pub type MutVecParamVerification = .{
+  candidate: MutVecParamCandidate,
+  verdict: MutVecParamBodyVerdict,
+}
+
+pub fn verify_reason_name(reason: MutVecParamVerifyRejectReason) String {
+  case reason {
+    .StaleIdentity => "stale-identity",
+    .RecursiveCallee => "recursive-callee",
+    .MissingReceiverParameter => "missing-receiver-parameter",
+    .MultipleReceivers => "multiple-receivers",
+    .ReceiverTypeMismatch => "receiver-type-mismatch",
+    .ReceiverRebind => "receiver-rebind",
+    .Alias => "alias",
+    .Capture => "capture",
+    .HandleCall => "handle-call",
+    .UnclassifiedUse => "unclassified-use",
+    .WriteReclaim => "write-reclaim",
+    .TemporaryEscape => "temporary-escape",
+    .NestedReturn => "nested-return",
+    .HandleControlExit => "handle-control-exit",
+    .InvalidTerminal => "invalid-terminal",
+    .InvalidExit => "invalid-exit",
+    .NoVerifiedWrite => "no-verified-write",
+  }
+}
+
+type FuncIndex = .{ by_id: Dict<Int, AnfFunctionDef> }
+
+fn index_funcs(functions: Vector<AnfFunctionDef>) FuncIndex {
+  by_id: Dict<Int, AnfFunctionDef> = Dict.new()
+  for f in functions {
+    by_id[f.func_id.id] = f
+  }
+  .{ by_id }
+}
+
+fn func_at(index: FuncIndex, id: Int) AnfFunctionDef? {
+  index.by_id.get(id)
+}
+
+type RecursiveMembership = .{ known: Dict<Int, Bool>, recursive: Dict<Int, Bool> }
+
+// Compute the call-graph components once for the whole verification batch.
+// Only original generic ids occur in this view; clone lineage is checked
+// separately before the actual clone body is scanned.
+fn recursive_membership(view: CfgView) RecursiveMembership {
+  index: Dict<Int, CfgFunction> = Dict.new()
+  user_ids: Dict<Int, Bool> = Dict.new()
+  for f in view.functions {
+    index[f.func_id] = f
+    user_ids[f.func_id] = true
+  }
+  recursive: Dict<Int, Bool> = Dict.new()
+  components := summary.order_sccs(view, index, user_ids)
+  for component in components {
+    if component.len() > 1 {
+      for id in component {
+        recursive[id] = true
+      }
+    } else if component.len() == 1 {
+      id := component[0]
+      case index.get(id) {
+        .Some(f) => if summary.callee_ids(f, user_ids).contains(id) {
+          recursive[id] = true
+        },
+        .None => {},
+      }
+    }
+  }
+  known: Dict<Int, Bool> = Dict.new()
+  for id, _ in index {
+    known[id] = true
+  }
+  .{ known, recursive }
+}
+
+fn clone_lineage(dec: MutVecCallDecision, candidate: MutVecParamCandidate) Bool {
+  if candidate.actual_target == candidate.generic_target {
+    return true
+  }
+  matches := dec.spec.routes.filter(fn(route) { route.route_sites.contains(candidate.site_key)
+    and route.generic_func == candidate.generic_target
+    and route.clone_func == candidate.actual_target })
+  if matches.len() != 1 {
+    return false
+  }
+  matches[0].fallback_reason.is_none()
+}
+
+fn vector_param_count(f: AnfFunctionDef) Int {
+  n := 0
+  for p in f.params {
+    case p.ty {
+      .Vector(_) => n = .inc(),
+      _ => {},
+    }
+  }
+  n
+}
+
+type VerifyIds = .{ set_unsafe: Int, get: Int, len: Int }
+
+fn verify_ids(b: BuiltinRegistry) VerifyIds {
+  .{
+    set_unsafe: builtins.id(b, "vector$set_unsafe").id,
+    get: builtins.id(b, "vector$get").id,
+    len: builtins.id(b, "vector$len").id,
+  }
+}
+
+type BodyCtx = .{ whole: AnfExpr, receiver: LocalId, receiver_ty: MonoType, ids: VerifyIds }
+
+type BodyScan = .{
+  ops: Vector<MutVecParamOp>,
+  writes: Int,
+  exit: MutVecParamExit?,
+  reason: MutVecParamVerifyRejectReason?,
+}
+
+fn empty_scan() BodyScan {
+  .{ ops: [], writes: 0, exit: .None, reason: .None }
+}
+
+fn scan_reject(scan: BodyScan, reason: MutVecParamVerifyRejectReason) BodyScan {
+  case scan.reason {
+    .Some(_) => scan,
+    .None => {
+      scan.reason = .Some(reason)
+      scan
+    },
+  }
+}
+
+fn scan_op(scan: BodyScan, result: LocalId, kind: MutVecParamOpKind) BodyScan {
+  scan.ops = .append(.{ result, kind })
+  case kind {
+    .Write => scan.writes = .inc(),
+    _ => {},
+  }
+  scan
+}
+
+fn atom_uses(atom: Atom, local: LocalId) Int {
+  if atom_is_local(atom, local) {
+    1
+  } else {
+    0
+  }
+}
+
+fn atoms_uses(atoms: Vector<Atom>, local: LocalId) Int {
+  n := 0
+  for atom in atoms {
+    n = n + atom_uses(atom, local)
+  }
+  n
+}
+
+// Lexical use count over the complete actual body. A write result must occur
+// exactly once, as the source of its immediately following reclaim assignment.
+fn expr_uses(e: AnfExpr, local: LocalId) Int {
+  case e {
+    .Let(_, op, _, rest) => op_uses(op, local) + expr_uses(rest, local),
+    .Atom(atom) => atom_uses(atom, local),
+    .Return(.Some(atom)) => atom_uses(atom, local),
+    .Break(.Some(atom)) => atom_uses(atom, local),
+    .Return(.None) => 0,
+    .Break(.None) => 0,
+    .Continue => 0,
+  }
+}
+
+fn op_uses(op: AnfOp, local: LocalId) Int {
+  case op {
+    .ACall(callee, args) => atom_uses(callee, local) + atoms_uses(args, local),
+    .AIf(condition, then_e, else_e) => atom_uses(condition, local)
+      + expr_uses(then_e, local) + expr_uses(else_e, local),
+    .AMatch(scrutinee, arms) => {
+      n := atom_uses(scrutinee, local)
+      for arm in arms {
+        n = n + expr_uses(arm.body, local)
+      }
+      n
+    },
+    .ALoop(body) => expr_uses(body, local),
+    .ADefer(body) => expr_uses(body, local),
+    .ABinOp(_, left, right, _) => atom_uses(left, local) + atom_uses(right, local),
+    .AUnOp(_, inner, _) => atom_uses(inner, local),
+    .AMakeClosure(_, captures) => {
+      n := 0
+      for capture in captures {
+        if capture.id == local.id {
+          n = .inc()
+        }
+      }
+      n
+    },
+    .ARecord(_, fields) => {
+      n := 0
+      for field in fields {
+        n = n + atom_uses(field.value, local)
+      }
+      n
+    },
+    .ARecordGet(base, _, _) => atom_uses(base, local),
+    .ARecordUpdate(base, _, value, _, _) => atom_uses(base, local) + atom_uses(value, local),
+    .AVariant(_, _, args) => atoms_uses(args, local),
+    .AArrayLit(elements) => atoms_uses(elements, local),
+    .AIndex(base, index, _, _) => atom_uses(base, local) + atom_uses(index, local),
+    .AInit(value) => atom_uses(value, local),
+    .AAssign(_, value) => atom_uses(value, local),
+    .AGlobalSet(_, value) => atom_uses(value, local),
+    .AWrapAnyref(value, _) => atom_uses(value, local),
+    .AUnwrapAnyref(value, _) => atom_uses(value, local),
+  }
+}
+
+fn is_receiver_write(ctx: BodyCtx, op: AnfOp) Bool {
+  case op {
+    .ACall(.AGlobalFunc(target), args) => target.id == ctx.ids.set_unsafe
+      and args.len() == 3 and atom_is_local(args[0], ctx.receiver),
+    _ => false,
+  }
+}
+
+fn pattern_binds(pattern: CorePattern, local: LocalId) Bool {
+  case pattern {
+    .Var(bound) => bound.id == local.id,
+    .Variant(_, _, fields) => {
+      for field in fields {
+        if pattern_binds(field, local) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+fn param_mono(f: AnfFunctionDef, local: LocalId) MonoType? {
+  for p in f.params {
+    if p.local.id == local.id {
+      return .Some(p.ty)
+    }
+  }
+  .None
+}
+
+fn atom_mono(f: AnfFunctionDef, ctx: BodyCtx, atom: Atom) MonoType? {
+  case atom {
+    .ALocal(local) => if local.id == ctx.receiver.id {
+      .Some(ctx.receiver_ty)
+    } else {
+      case param_mono(f, local) {
+        .Some(ty) => .Some(ty),
+        .None => f.op_result_mono.get(local.id),
+      }
+    },
+    .ALitInt(_) => .Some(.Int),
+    .ALitFloat(_) => .Some(.Float),
+    .ALitBool(_) => .Some(.Bool),
+    .ALitStr(_) => .Some(.String),
+    .ALitVoid => .Some(.Void),
+    _ => .None,
+  }
+}
+
+fn primitive_scalar(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .Float => true,
+    .Bool => true,
+    .Byte => true,
+    _ => false,
+  }
+}
+
+fn scan_outer_tail(f: AnfFunctionDef, ctx: BodyCtx, atom: Atom, scan: BodyScan) BodyScan {
+  if atom_is_local(atom, ctx.receiver) {
+    if f.return_ty == ctx.receiver_ty {
+      scan.exit = .Some(.VectorReturn)
+      scan
+    } else {
+      scan.scan_reject(.InvalidExit)
+    }
+  } else {
+    case atom_mono(f, ctx, atom) {
+      .Some(ty) => if primitive_scalar(ty) and f.return_ty == ty {
+        scan.exit = .Some(.ScalarReturn)
+        scan
+      } else {
+        scan.scan_reject(.InvalidExit)
+      },
+      .None => scan.scan_reject(.InvalidExit),
+    }
+  }
+}
+
+fn scan_expr(
+  f: AnfFunctionDef,
+  ctx: BodyCtx,
+  e: AnfExpr,
+  top: Bool,
+  loop_depth: Int,
+  scan: BodyScan,
+) BodyScan {
+  case scan.reason {
+    .Some(_) => scan,
+    .None => scan_live(f, ctx, e, top, loop_depth, scan),
+  }
+}
+
+fn scan_live(
+  f: AnfFunctionDef,
+  ctx: BodyCtx,
+  e: AnfExpr,
+  top: Bool,
+  loop_depth: Int,
+  scan: BodyScan,
+) BodyScan {
+  case e {
+    .Let(local, op, _, rest) => {
+      if local.id == ctx.receiver.id {
+        return scan.scan_reject(.ReceiverRebind)
+      }
+      if ctx.is_receiver_write(op) {
+        return scan_write(f, ctx, local, op, rest, top, loop_depth, scan)
+      }
+      next := scan_operation(f, ctx, local, op, loop_depth, scan)
+      scan_expr(f, ctx, rest, top, loop_depth, next)
+    },
+    .Atom(atom) => cond {
+      top => scan_outer_tail(f, ctx, atom, scan),
+      atom_is_local(atom, ctx.receiver) => scan.scan_reject(.HandleControlExit),
+      _ => scan,
+    },
+    .Return(.Some(atom)) => if top {
+      scan_outer_tail(f, ctx, atom, scan)
+    } else {
+      scan.scan_reject(.NestedReturn)
+    },
+    .Return(.None) => if top {
+      scan.scan_reject(.InvalidExit)
+    } else {
+      scan.scan_reject(.NestedReturn)
+    },
+    .Break(.Some(atom)) => if atom_is_local(atom, ctx.receiver) {
+      scan.scan_reject(.HandleControlExit)
+    } else {
+      scan.scan_reject(.InvalidTerminal)
+    },
+    .Break(.None) => if !top and loop_depth > 0 {
+      scan
+    } else {
+      scan.scan_reject(.InvalidTerminal)
+    },
+    .Continue => if !top and loop_depth > 0 {
+      scan
+    } else {
+      scan.scan_reject(.InvalidTerminal)
+    },
+  }
+}
+
+fn scan_write(
+  f: AnfFunctionDef,
+  ctx: BodyCtx,
+  result: LocalId,
+  op: AnfOp,
+  rest: AnfExpr,
+  top: Bool,
+  loop_depth: Int,
+  scan: BodyScan,
+) BodyScan {
+  args := case op {
+    .ACall(_, values) => values,
+    _ => return scan.scan_reject(.WriteReclaim),
+  }
+  if atom_is_local(args[1], ctx.receiver) or atom_is_local(args[2], ctx.receiver) {
+    return scan.scan_reject(.UnclassifiedUse)
+  }
+  if expr_uses(ctx.whole, result) != 1 {
+    return scan.scan_reject(.TemporaryEscape)
+  }
+  case rest {
+    .Let(reclaim, .AAssign(target, .ALocal(source)), _, after) => {
+      if reclaim.id == result.id or reclaim.id == ctx.receiver.id {
+        return scan.scan_reject(.WriteReclaim)
+      }
+      if target.id != ctx.receiver.id or source.id != result.id {
+        return scan.scan_reject(.WriteReclaim)
+      }
+      next := scan.scan_op(result, .Write)
+      scan_expr(f, ctx, after, top, loop_depth, next)
+    },
+    _ => scan.scan_reject(.WriteReclaim),
+  }
+}
+
+fn scan_operation(
+  f: AnfFunctionDef,
+  ctx: BodyCtx,
+  local: LocalId,
+  op: AnfOp,
+  loop_depth: Int,
+  scan: BodyScan,
+) BodyScan {
+  case op {
+    .ACall(.AGlobalFunc(target), args) => cond {
+      target.id == ctx.ids.len and args.len() == 1 and atom_is_local(args[0], ctx.receiver) => scan.scan_op(
+        local,
+        .Length,
+      ),
+      target.id == ctx.ids.get
+        and args.len() == 2 and atom_is_local(args[0], ctx.receiver)
+        and !atom_is_local(args[1], ctx.receiver) => scan.scan_op(local, .OptionalRead),
+      op_references_deep(op, ctx.receiver) => scan.scan_reject(.HandleCall),
+      _ => scan,
+    },
+    .ACall(_, _) => if op_references_deep(op, ctx.receiver) {
+      scan.scan_reject(.HandleCall)
+    } else {
+      scan
+    },
+    .AIndex(base, index, .Array, _) => cond {
+      atom_is_local(base, ctx.receiver) and !atom_is_local(index, ctx.receiver) => scan.scan_op(
+        local,
+        .IndexRead,
+      ),
+      op_references_deep(op, ctx.receiver) => scan.scan_reject(.UnclassifiedUse),
+      _ => scan,
+    },
+    .AIf(condition, then_e, else_e) => if atom_is_local(condition, ctx.receiver) {
+      scan.scan_reject(.UnclassifiedUse)
+    } else {
+      after_then := scan_expr(f, ctx, then_e, false, loop_depth, scan)
+      scan_expr(f, ctx, else_e, false, loop_depth, after_then)
+    },
+    .AMatch(scrutinee, arms) => {
+      if atom_is_local(scrutinee, ctx.receiver) {
+        return scan.scan_reject(.UnclassifiedUse)
+      }
+      for arm in arms {
+        if pattern_binds(arm.pattern, ctx.receiver) {
+          return scan.scan_reject(.ReceiverRebind)
+        }
+      }
+      cur := scan
+      for arm in arms {
+        cur = scan_expr(f, ctx, arm.body, false, loop_depth, cur)
+      }
+      cur
+    },
+    .ALoop(body) => scan_expr(f, ctx, body, false, loop_depth + 1, scan),
+    // Freeze ordering around a deferred receiver mutation is outside this
+    // proof. Handle-free defer bodies remain visitable; any receiver use rejects.
+    .ADefer(body) => if expr_uses(body, ctx.receiver) > 0 {
+      scan.scan_reject(.UnclassifiedUse)
+    } else {
+      scan_expr(f, ctx, body, false, 0, scan)
+    },
+    .AInit(_) => if op_references_deep(op, ctx.receiver) {
+      scan.scan_reject(.Alias)
+    } else {
+      scan
+    },
+    .AAssign(target, _) => cond {
+      target.id == ctx.receiver.id => scan.scan_reject(.ReceiverRebind),
+      op_references_deep(op, ctx.receiver) => scan.scan_reject(.Alias),
+      _ => scan,
+    },
+    .AMakeClosure(_, _) => if op_references_deep(op, ctx.receiver) {
+      scan.scan_reject(.Capture)
+    } else {
+      scan
+    },
+    _ => if op_references_deep(op, ctx.receiver) {
+      scan.scan_reject(.UnclassifiedUse)
+    } else {
+      scan
+    },
+  }
+}
+
+fn verify_body(
+  generic: AnfFunctionDef,
+  actual: AnfFunctionDef,
+  candidate: MutVecParamCandidate,
+  b: BuiltinRegistry,
+) MutVecParamBodyVerdict {
+  if vector_param_count(generic) != 1 or vector_param_count(actual) != 1 {
+    return .Reject(.MultipleReceivers)
+  }
+  index := candidate.receiver_index
+  if index < 0 or index >= generic.params.len() or index >= actual.params.len() {
+    return .Reject(.MissingReceiverParameter)
+  }
+  generic_param := generic.params[index]
+  actual_param := actual.params[index]
+  vector_mono := case candidate.vector_mono {
+    .Some(ty) => ty,
+    .None => return .Reject(.ReceiverTypeMismatch),
+  }
+  if generic_param.ty != vector_mono or actual_param.ty != vector_mono {
+    return .Reject(.ReceiverTypeMismatch)
+  }
+  if generic.return_ty != actual.return_ty {
+    return .Reject(.StaleIdentity)
+  }
+
+  ctx := BodyCtx.{
+    whole: actual.body,
+    receiver: actual_param.local,
+    receiver_ty: actual_param.ty,
+    ids: verify_ids(b),
+  }
+  scan := scan_expr(actual, ctx, actual.body, true, 0, empty_scan())
+  case scan.reason {
+    .Some(reason) => .Reject(reason),
+    .None => if scan.writes == 0 {
+      .Reject(.NoVerifiedWrite)
+    } else {
+      case scan.exit {
+        .Some(exit) => .Accept(
+          .{
+            generic_target: candidate.generic_target,
+            actual_target: candidate.actual_target,
+            receiver: actual_param.local,
+            ops: scan.ops,
+            exit,
+          },
+        ),
+        .None => .Reject(.InvalidExit),
+      }
+    },
+  }
+}
+
+fn verify_one(
+  dec: MutVecCallDecision,
+  originals: FuncIndex,
+  current: FuncIndex,
+  recursion: RecursiveMembership,
+  candidate: MutVecParamCandidate,
+  b: BuiltinRegistry,
+) MutVecParamVerification {
+  generic := case originals.func_at(candidate.generic_target) {
+    .Some(f) => f,
+    .None => return .{ candidate, verdict: .Reject(.StaleIdentity) },
+  }
+  actual := case current.func_at(candidate.actual_target) {
+    .Some(f) => f,
+    .None => return .{ candidate, verdict: .Reject(.StaleIdentity) },
+  }
+  if !recursion.known.has(candidate.generic_target) {
+    return .{ candidate, verdict: .Reject(.StaleIdentity) }
+  }
+  if recursion.recursive.has(candidate.generic_target) {
+    return .{ candidate, verdict: .Reject(.RecursiveCallee) }
+  }
+  if !clone_lineage(dec, candidate) {
+    return .{ candidate, verdict: .Reject(.StaleIdentity) }
+  }
+  .{ candidate, verdict: verify_body(generic, actual, candidate, b) }
+}
+
+// Verify only candidates discovery accepted. Rejected discovery records remain
+// available to the census in the original vector and are intentionally omitted
+// here. Every output retains its input candidate unchanged and in input order.
+pub fn verify_param_candidates(
+  dec: MutVecCallDecision,
+  candidates: Vector<MutVecParamCandidate>,
+  b: BuiltinRegistry,
+) Vector<MutVecParamVerification> {
+  originals := index_funcs(dec.spec.anf.functions)
+  current := index_funcs(dec.module.functions)
+  recursion := recursive_membership(dec.spec.pruned_view)
+  out: Vector<MutVecParamVerification> = []
+  for candidate in candidates {
+    if verdict_is_accept(candidate.verdict) {
+      out = .append(verify_one(dec, originals, current, recursion, candidate, b))
+    }
+  }
+  out
+}

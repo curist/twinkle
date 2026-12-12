@@ -1,0 +1,27 @@
+// Negative: mutual recursion is one nontrivial call-graph component even when
+// each individual body has an ordinary vector tail.
+fn odd(xs: Vector<Int>, n: Int) Vector<Int> {
+  xs[0] = xs[0] + 1
+  if n > 0 {
+    even(xs, n - 1)
+  } else {
+    xs
+  }
+}
+
+fn even(xs: Vector<Int>, n: Int) Vector<Int> {
+  xs[0] = xs[0] + 2
+  if n > 0 {
+    odd(xs, n - 1)
+  } else {
+    xs
+  }
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = Vector.make(size, 0)
+  out := even(xs, 3)
+  out[0]
+}
+
+println(run(2))
