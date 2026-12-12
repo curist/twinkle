@@ -128,9 +128,16 @@
 //   mutual_recursive 6
 //   multi_sites 2520             function_value 20
 //   runtime_matrix 396
-// Run the expected traps independently, in both modes:
+// Run the expected traps independently, in both modes. Pass criterion: each
+// command exits 1 and writes the expected first error line to stderr:
 //   target/twk run boot/tests/fixtures/cfg/param_thaw_traps/trap_read.tw
+//     default / TWINKLE_VARIANT_SPECIALIZE=0: error: index 3 out of bounds for length 3
 //   target/twk run boot/tests/fixtures/cfg/param_thaw_traps/trap_write.tw
+//     default:   error: index -1 out of bounds for length 3
+//     TWINKLE_VARIANT_SPECIALIZE=0: error: unreachable
+// The trap_write suite assertion below independently requires a committed
+// scalar-exit sibling, so the message difference is a regression signal rather
+// than the only evidence that the flat path ran.
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -165,6 +172,10 @@ fn fixtures_dir() String {
 
 pub fn fixture_path(name: String) String {
   "${fixtures_dir()}/${name}.tw"
+}
+
+fn trap_fixture_path(name: String) String {
+  "${loader.find_project_root("boot")}/tests/fixtures/cfg/param_thaw_traps/${name}.tw"
 }
 
 // The reproduced pre-S4 insertion point for one fixture: `prime` is the
@@ -3174,6 +3185,25 @@ pub fn suite() runner.Suite {
           ir.render_census_report(artifacts, true),
           "vec_i64\tscalar\t-\toptional-read",
         )
+        .Ok({})
+      },
+    )
+    .test(
+      "trap::indexed write selects a committed scalar-exit sibling",
+      fn() Result<Void, String> {
+        artifacts := case pipeline.compile_entry_path(trap_fixture_path("trap_write")) {
+          .Ok(a) => a,
+          .Err(e) => return .Err(format_compile_error(e)),
+        }
+        pc := prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+        decision := try prepared_site(pc, "run")
+        try assert.is_true(decision.selected_sibling >= 0)
+        try assert.equal(decision.fallback_reason, "")
+        case decision.exit {
+          .Some(.ScalarReturn) => {},
+          _ => return .Err("trap_write must select a scalar-exit sibling"),
+        }
+        try assert_prepared_handoff(pc, "run", "write_then_read", "scalar")
         .Ok({})
       },
     )
