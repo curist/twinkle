@@ -1,9 +1,8 @@
 // Param-sourced thaw harness + fixtures — S4 (interprocedural MutVec) slice 2.
 //
-// Scaffolding only: this suite makes no compiler behavior change. It pins the
-// INPUT the parameter pass will consume and the FALLBACK it must leave alone, so
-// the discovery pass (docs/plans/param-sourced-thaw-mutvec.md, section 2) and the
-// rewriter (section 4) have a fixed target to prove themselves against.
+// The suite pins the pass input, rejection fallback, and the committed handoff:
+// discovery, structured verification, caller/sibling rewrites, receiver-only ABI
+// upgrades, and the prepared physical slots seen by the emitter.
 //
 // Stage harness: `mutvec_call_stage` (mutvec_call_suite) reproduces
 // `link_program`'s pass order up to `variant_specialize`, which is the module an
@@ -65,6 +64,8 @@
 //   zero_iterations.tw    a conditional write whose loop executes zero times.
 //   recursive.tw          a self-recursive receiver mutation.
 //   mutual_recursive.tw   two receiver-mutating functions in one SCC.
+//   multi_sites.tw       two fresh callers share one committed sibling.
+//   function_value.tw    a direct fresh call coexists with a function value.
 // Two inputs have no source form and are built as ANF in this suite, labelled
 // constructed and only ever walked (never compiled or run):
 //   `synth_double_freeze_func`  a SECOND freeze of the SAME builder.
@@ -73,14 +74,13 @@
 // ANF for outer returns, match arms, break/continue, defer, escaping write
 // results, stale reads, foreign rebinds, aliases and invalid exits.
 //
-// What the assertions pin today (all of it pre-rewrite behavior):
+// What the input assertions pin (pre-rewrite behavior for the stage harness):
 //   - the post-specialization call is still a direct `ACall(.AGlobalFunc …)`
 //     whose target resolves, BY NAME, to the helper definition or one of its
 //     `$`-suffixed clones — never a literal function number;
 //   - the call consumes a receiver local distinct from the local it binds;
-//   - the callee the call actually targets still reads and writes through the
-//     persistent array ops in emitted WAT (resolved from the call's target
-//     FuncId, not from the first same-named definition in the module);
+//   - emitted-WAT checks resolve the call's actual target FuncId, so a
+//     persistent generic cannot stand in for a selected flat sibling;
 //   - an indexed read of the surviving alias follows the call on an unconditional
 //     CFG path. An append rebind must reach the call on the caller's outer let
 //     chain; a write inside a structured op can invalidate but never prove it;
@@ -123,12 +123,13 @@
 //   early_return -18               optional_read 8
 //   zero_iterations 4              recursive 1
 //   mutual_recursive 6
+//   multi_sites 2520             function_value 20
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom}
-use compiler.backend.prepared_ir.{PreparedFunc}
+use compiler.backend.prepared_ir.{PreparedFunc, SlotInfo}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.cfg
 use compiler.codegen.codegen.{PreparedCodegen, prepare_codegen}
@@ -136,9 +137,11 @@ use compiler.codegen.emit.helpers.{sanitize_name}
 use compiler.codegen.mutvec_call_phase
 use compiler.codegen.mutvec_call_region
 use compiler.codegen.mutvec_param_region
+use compiler.codegen.mutvec_param_rewrite
 use compiler.codegen.mutvec_param_verify
 use compiler.codegen.mutvec_region
 use compiler.codegen.variant_specialize
+use compiler.codegen.wasm_layout.{mutvec_wasm_type, pvec_wasm_type}
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType}
 use compiler.pipeline
@@ -1067,6 +1070,18 @@ type DiscoveryRun = .{
   candidates: Vector<mutvec_param_region.MutVecParamCandidate>,
 }
 
+fn args_equal_for_test(a: Vector<Atom>, b: Vector<Atom>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for atom, i in a {
+    if atom != b[i] {
+      return false
+    }
+  }
+  true
+}
+
 fn same_ints(a: Vector<Int>, b: Vector<Int>) Bool {
   if a.len() != b.len() {
     return false
@@ -1565,6 +1580,154 @@ fn verify_synthetic(d: DiscoveryRun, c: mutvec_param_region.MutVecParamCandidate
   synthetic.verify_one(c)
 }
 
+// ── Committed caller/sibling rewrite and prepared ABI ───────────────────
+type RewriteRun = .{ discovery: DiscoveryRun, rewrite: mutvec_param_rewrite.MutVecParamRewrite }
+
+fn rewrite_run(name: String) Result<RewriteRun, String> {
+  d := try discovery_run(name)
+  verified := d.verify_candidates(d.candidates)
+  rewrite := mutvec_param_rewrite.rewrite_verified_param_regions(
+    d.stage.prime,
+    d.decision,
+    verified,
+    d.stage.builtins,
+    d.stage.sem,
+  )
+  .Ok(.{ discovery: d, rewrite })
+}
+
+fn assert_rewrite_unchanged(
+  expected: mutvec_call_phase.MutVecCallDecision,
+  rewrite: mutvec_param_rewrite.MutVecParamRewrite,
+) Result<Void, String> {
+  try assert.is_false(rewrite.changed)
+  try assert.equal(rewrite.commits.len(), 0)
+  try assert.equal(
+    mutvec_call_suite.anf_fingerprint(rewrite.decision.module),
+    mutvec_call_suite.anf_fingerprint(expected.module),
+  )
+  try assert.ok(
+    same_upgrades(rewrite.decision.abi_upgrades, expected.abi_upgrades),
+    "a rejected parameter group must preserve every existing S4 upgrade",
+  )
+  .Ok({})
+}
+
+fn commit_at(rewrite: mutvec_param_rewrite.MutVecParamRewrite, site_key: Int) Result<
+  mutvec_param_rewrite.MutVecParamCommit,
+  String,
+> {
+  found := rewrite.commits.filter(fn(c) { c.site_key == site_key })
+  if found.len() == 1 {
+    .Ok(found[0])
+  } else {
+    .Err("expected one committed handoff for site ${site_key.to_string()}")
+  }
+}
+
+fn assert_committed_site(r: RewriteRun, caller_name: String, base: String) Result<Int, String> {
+  c := try r.discovery.candidate_at(caller_name, base)
+  commit := try commit_at(r.rewrite, c.site_key)
+  caller := find_func(r.rewrite.decision.module, caller_name)
+  site := try sole_call_to(r.rewrite.decision.module, caller, base)
+  try assert.equal(site.target.id, commit.sibling)
+  target := try target_func(r.rewrite.decision.module, site.target)
+  try assert.ok(target.name.contains("$mv"), "the selected target must be a private flat sibling")
+  upgrades := r.rewrite.decision.abi_upgrades.filter(fn(u) { u.clone_func == commit.sibling })
+  try assert.equal(upgrades.len(), 1)
+  try assert.is_false(upgrades[0].return_mutvec)
+  .Ok(commit.sibling)
+}
+
+fn slot_for_source(pf: PreparedFunc, local: LocalId) Result<SlotInfo, String> {
+  for _, info in pf.slots {
+    if info.source_local.id == local.id {
+      return .Ok(info)
+    }
+  }
+  .Err("no prepared slot for L${local.id.to_string()} in ${pf.name}")
+}
+
+fn assert_mutvec_i64(info: SlotInfo) Result<Void, String> {
+  case info.repr {
+    .MutVec(.I64) => .Ok({}),
+    _ => .Err("expected a flat i64 MutVec slot in ${info.slot.id.to_string()}"),
+  }
+}
+
+// Inspect the same prepared slots the emitter sees: the argument and sibling
+// receiver are flat, while the helper return and caller call-result obey the
+// declared persistent-vector or scalar ABI.
+fn assert_prepared_handoff(pc: PreparedCodegen, caller_name: String, base: String, exit: String) Result<
+  Void,
+  String,
+> {
+  module := pc.mutvec_call_decision.module
+  caller := find_func(module, caller_name)
+  site := try sole_call_to(module, caller, base)
+  target := try target_func(module, site.target)
+  try assert.ok(target.name.contains("$mv"), "the prepared call must select the flat sibling")
+  sibling := try prepared_func(pc.prepared.funcs, target.name)
+  receiver := target.params[0].local
+  try assert_mutvec_i64(try slot_for_source(sibling, receiver))
+
+  prepared_caller := try prepared_func(pc.prepared.funcs, caller_name)
+  argument := try site.arg_local(0)
+  try assert_mutvec_i64(try slot_for_source(prepared_caller, argument))
+  result := try slot_for_source(prepared_caller, site.result)
+  case exit {
+    "vector" => {
+      try assert.ok(
+        sibling.phys_return == .Some(pvec_wasm_type(.I64)),
+        "a vector exit returns the routed persistent PVec, never its MutVec input",
+      )
+      try assert.ok(
+        sibling.phys_return != .Some(mutvec_wasm_type(.I64)),
+        "the persistent return must not use the MutVec ABI",
+      )
+      case result.repr {
+        .TypedVec(.I64) => {},
+        _ => return .Err("the vector call result must follow typed persistent-vector routing"),
+      }
+    },
+    "scalar" => {
+      try assert.ok(sibling.phys_return.is_none(), "a scalar exit needs no vector return override")
+      case result.repr {
+        .I64 => {},
+        _ => return .Err("the scalar call result must remain an i64 slot"),
+      }
+    },
+    _ => return .Err("unknown handoff exit ${exit}"),
+  }
+  upgrades := pc.mutvec_call_decision.abi_upgrades.filter(fn(u) { u.clone_func == target.func_id.id })
+  try assert.equal(upgrades.len(), 1)
+  try assert.is_false(upgrades[0].return_mutvec)
+  .Ok({})
+}
+
+fn replace_outer_op_expr(e: AnfExpr, local: LocalId, replacement: AnfOp) AnfExpr {
+  case e {
+    .Let(bound, op, sp, rest) => if bound.id == local.id {
+      .Let(bound, replacement, sp, rest)
+    } else {
+      .Let(bound, op, sp, replace_outer_op_expr(rest, local, replacement))
+    },
+    _ => e,
+  }
+}
+
+fn replace_outer_op(module: AnfModule, caller: Int, local: LocalId, replacement: AnfOp) AnfModule {
+  module.functions = collect f in module.functions {
+    if f.func_id.id == caller {
+      f.body = replace_outer_op_expr(f.body, local, replacement)
+      f
+    } else {
+      f
+    }
+  }
+  module
+}
+
 // ── Compiled-run mirrors of the fixtures ────────────────────────────────
 // The suite binary is built by the compiler under test and run by the test
 // runner, so these numbers are produced by the code path the parameter pass
@@ -1658,26 +1821,18 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "sort_return: the callee the call targets still runs on the persistent array ops",
+      "sort_return: the selected sibling swaps through flat ops and freezes once",
       fn() Result<Void, String> {
-        // Baseline evidence the parameter pass has to move: today both sides of
-        // the swap read through rt.arr and write through rt.arr, and no flat
-        // (mutvec) op appears anywhere in the target definition. The body is
-        // resolved from the call's target FuncId, so an unused same-named
-        // definition cannot stand in for it.
-        st := stage("sort_return")
-        run := find_func(st.spec.anf, "run")
-        site := try sole_call_to(st.spec.anf, run, "bubble")
-        body := try target_wat_body(emitted_wat("sort_return"), st.spec.anf, site.target)
-        try assert.ok(
-          body_calls(body, "rt_arr__get") >= 1,
-          "the callee's indexed reads must still go through rt.arr__get",
-        )
-        try assert.ok(
-          body_calls(body, "rt_arr__set") >= 1,
-          "the callee's indexed writes must still go through rt.arr__set",
-        )
-        try assert.equal(body_calls(body, "mutvec"), 0)
+        pc := prepared_codegen("sort_return")
+        module := pc.mutvec_call_decision.module
+        run := find_func(module, "run")
+        site := try sole_call_to(module, run, "bubble")
+        body := try target_wat_body(emitted_wat("sort_return"), module, site.target)
+        try assert.ok(body_calls(body, "mutvec_get_i64") >= 4, "both swap reads must be flat")
+        try assert.equal(body_calls(body, "mutvec_set_i64"), 2)
+        try assert.equal(body_calls(body, "mutvec_freeze_i64"), 1)
+        try assert.equal(body_calls(body, "rt_arr__get"), 0)
+        try assert.equal(body_calls(body, "rt_arr__set"), 0)
         .Ok({})
       },
     )
@@ -1723,20 +1878,18 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "sum_scalar: the reduction's target definition still performs the indexed write",
+      "sum_scalar: the scalar sibling writes flat and never freezes",
       fn() Result<Void, String> {
-        // Result type and slot shape do not say what the callee does. This pins
-        // the actual target: today it mutates through the persistent
-        // `rt.arr.set`, which is what the flat sibling has to replace.
-        st := stage("sum_scalar")
-        run := find_func(st.spec.anf, "run")
-        site := try sole_call_to(st.spec.anf, run, "inc_all_total")
-        body := try target_wat_body(emitted_wat("sum_scalar"), st.spec.anf, site.target)
-        try assert.ok(
-          body_calls(body, "rt_arr__set") >= 1,
-          "the reduction callee must still index-write through rt.arr__set",
-        )
-        try assert.equal(body_calls(body, "mutvec"), 0)
+        pc := prepared_codegen("sum_scalar")
+        module := pc.mutvec_call_decision.module
+        run := find_func(module, "run")
+        site := try sole_call_to(module, run, "inc_all_total")
+        body := try target_wat_body(emitted_wat("sum_scalar"), module, site.target)
+        try assert.equal(body_calls(body, "mutvec_set_i64"), 1)
+        try assert.ok(body_calls(body, "mutvec_get_i64") >= 2, "reduction reads must be flat")
+        try assert.equal(body_calls(body, "mutvec_freeze_i64"), 0)
+        try assert.equal(body_calls(body, "rt_arr__get"), 0)
+        try assert.equal(body_calls(body, "rt_arr__set"), 0)
         .Ok({})
       },
     )
@@ -2699,6 +2852,242 @@ pub fn suite() runner.Suite {
           }
           try assert_body_reject(try d.verify_synthetic(c, shape), expected)
         }
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::vector exit commits a flat sibling with a persistent return ABI",
+      fn() Result<Void, String> {
+        r := try rewrite_run("sort_return")
+        try r.assert_committed_site("run", "bubble")
+        try assert_prepared_handoff(prepared_codegen("sort_return"), "run", "bubble", "vector")
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::scalar exit commits the producer without a vector return or result",
+      fn() Result<Void, String> {
+        r := try rewrite_run("sum_scalar")
+        try r.assert_committed_site("run", "inc_all_total")
+        try assert_prepared_handoff(
+          prepared_codegen("sum_scalar"),
+          "run",
+          "inc_all_total",
+          "scalar",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::canonicalized inline collect repeats its ownership proof and commits",
+      fn() Result<Void, String> {
+        r := try rewrite_run("collect_inline_arg")
+        c := try r.discovery.assert_positive("run", "add_index", "collect")
+        try assert.is_true(c.canonicalized_view)
+        try r.assert_committed_site("run", "add_index")
+        try assert_prepared_handoff(
+          prepared_codegen("collect_inline_arg"),
+          "run",
+          "add_index",
+          "vector",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::mixed callers retarget only the proven site",
+      fn() Result<Void, String> {
+        r := try rewrite_run("two_callers")
+        fresh_id := try r.assert_committed_site("fresh_caller", "bubble")
+        before_shared := find_func(r.discovery.decision.module, "shared_caller")
+        before := try sole_call_to(r.discovery.decision.module, before_shared, "bubble")
+        after_shared := find_func(r.rewrite.decision.module, "shared_caller")
+        after := try sole_call_to(r.rewrite.decision.module, after_shared, "bubble")
+        try assert.equal(after.target.id, before.target.id)
+        try assert.ok(
+          after.target.id != fresh_id,
+          "the rejected caller must not select the sibling",
+        )
+        try assert.ok(
+          args_equal_for_test(after.args, before.args),
+          "the rejected call keeps its operands",
+        )
+
+        pc := prepared_codegen("two_callers")
+        try assert_prepared_handoff(pc, "fresh_caller", "bubble", "vector")
+        module := pc.mutvec_call_decision.module
+        persistent := try target_func(module, after.target)
+        pf := try prepared_func(pc.prepared.funcs, persistent.name)
+        try assert.ok(!has_mutvec_slot(pf), "the aliased caller's target stays persistent")
+        result := try slot_for_source(
+          try prepared_func(pc.prepared.funcs, "shared_caller"),
+          after.result,
+        )
+        case result.repr {
+          .MutVec(_) => return .Err("a rejected call result must not become MutVec"),
+          _ => {},
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::multiple accepted sites share one deterministic sibling",
+      fn() Result<Void, String> {
+        r := try rewrite_run("multi_sites")
+        first := try r.assert_committed_site("first", "bump")
+        second := try r.assert_committed_site("second", "bump")
+        try assert.equal(first, second)
+        paired := find_func(r.rewrite.decision.module, "paired")
+        paired_sites := calls_to(r.rewrite.decision.module, paired, "bump")
+        try assert.equal(paired_sites.len(), 2)
+        for site in paired_sites {
+          key := vid.site_key(paired.func_id.id, site.result.id)
+          commit := try commit_at(r.rewrite, key)
+          try assert.equal(commit.sibling, first)
+          try assert.equal(site.target.id, first)
+        }
+        siblings := r.rewrite.decision.module.functions.filter(fn(f) { f.func_id.id == first })
+        try assert.equal(siblings.len(), 1)
+        try assert.ok(
+          siblings[0].name.ends_with("$mv"),
+          "the shared sibling has a deterministic name",
+        )
+        again := try rewrite_run("multi_sites")
+        try assert.equal(
+          mutvec_call_suite.anf_fingerprint(again.rewrite.decision.module),
+          mutvec_call_suite.anf_fingerprint(r.rewrite.decision.module),
+        )
+        try assert.equal(again.rewrite.commits.len(), r.rewrite.commits.len())
+        for commit, i in again.rewrite.commits {
+          try assert.equal(commit.site_key, r.rewrite.commits[i].site_key)
+          try assert.equal(commit.sibling, first)
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::a full variant budget refuses the whole group without an orphan",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        c := try d.assert_positive("run", "add_index", "collect")
+        verified := try d.verify_one(c)
+        dec := d.decision
+        route := dec.spec.routes[0]
+        padded := dec.spec.routes
+        for padded.len() < variant_specialize.variant_cap {
+          extra := route
+          extra.clone_func = 990000 + padded.len()
+          extra.clone_name = "cap${padded.len().to_string()}"
+          padded = .append(extra)
+        }
+        dec.spec.routes = padded
+        rewrite := mutvec_param_rewrite.rewrite_verified_param_regions(
+          d.stage.prime,
+          dec,
+          [verified],
+          d.stage.builtins,
+          d.stage.sem,
+        )
+        try assert_rewrite_unchanged(dec, rewrite)
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::a failed producer rewrite discards the sibling retarget and upgrade",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        c := try d.assert_positive("run", "bubble", "collect")
+        verified := try d.verify_one(c)
+        source := c.producer_local.unwrap_or(.{ id: -1 })
+        dec := d.decision
+        dec.module = replace_outer_op(dec.module, c.caller, source, .AInit(.ALitVoid))
+        rewrite := mutvec_param_rewrite.rewrite_verified_param_regions(
+          d.stage.prime,
+          dec,
+          [verified],
+          d.stage.builtins,
+          d.stage.sem,
+        )
+        try assert_rewrite_unchanged(dec, rewrite)
+        try assert.equal(
+          rewrite.decision.module.functions.filter(fn(f) { f.name.contains("$mv") }).len(),
+          dec.module.functions.filter(fn(f) { f.name.contains("$mv") }).len(),
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::overlap and a later failed site roll back the entire group",
+      fn() Result<Void, String> {
+        d := try discovery_run("multi_sites")
+        first := try d.assert_positive("first", "bump", "collect")
+        first_verified := try d.verify_one(first)
+        overlap := mutvec_param_rewrite.rewrite_verified_param_regions(
+          d.stage.prime,
+          d.decision,
+          [first_verified, first_verified],
+          d.stage.builtins,
+          d.stage.sem,
+        )
+        try assert_rewrite_unchanged(d.decision, overlap)
+
+        second := try d.assert_positive("second", "bump", "make")
+        source := second.producer_local.unwrap_or(.{ id: -1 })
+        broken := d.decision
+        broken.module = replace_outer_op(broken.module, second.caller, source, .AInit(.ALitVoid))
+        failed := mutvec_param_rewrite.rewrite_verified_param_regions(
+          d.stage.prime,
+          broken,
+          d.verify_candidates(d.candidates),
+          d.stage.builtins,
+          d.stage.sem,
+        )
+        try assert_rewrite_unchanged(broken, failed)
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::optional reads reject the candidate and preserve existing S4 decisions",
+      fn() Result<Void, String> {
+        r := try rewrite_run("optional_read")
+        try assert_rewrite_unchanged(r.discovery.decision, r.rewrite)
+        pc := prepared_codegen("optional_read")
+        run := find_func(pc.mutvec_call_decision.module, "run")
+        site := try sole_call_to(pc.mutvec_call_decision.module, run, "mutate_get")
+        target := try target_func(pc.mutvec_call_decision.module, site.target)
+        try assert.ok(
+          !target.name.contains("$mv"),
+          "optional get must retain its persistent target",
+        )
+        try assert.ok(
+          !has_mutvec_slot(try prepared_func(pc.prepared.funcs, target.name)),
+          "optional get must retain persistent receiver slots",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "rewrite::a generic function used as a value keeps its public persistent ABI",
+      fn() Result<Void, String> {
+        r := try rewrite_run("function_value")
+        try r.assert_committed_site("direct", "bump")
+        original := find_func(r.discovery.decision.module, "bump")
+        holder := find_func(r.rewrite.decision.module, "as_value")
+        try assert.ok(
+          walk_of(holder).tails.any(fn(atom) {
+            case atom {
+              .AGlobalFunc(id) => id.id == original.func_id.id,
+              _ => false,
+            }
+          }),
+          "the function value must still reference the original definition",
+        )
+        pc := prepared_codegen("function_value")
+        try assert_prepared_handoff(pc, "direct", "bump", "vector")
+        try assert.ok(
+          !has_mutvec_slot(try prepared_func(pc.prepared.funcs, original.name)),
+          "the first-class function keeps persistent parameter and return slots",
+        )
         .Ok({})
       },
     )

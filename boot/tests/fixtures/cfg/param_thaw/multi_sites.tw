@@ -1,0 +1,37 @@
+// Two independent fresh producers reach one helper. Both direct sites must share
+// the single private flat sibling allocated for their verified group.
+fn bump(xs: Vector<Int>) Vector<Int> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = xs[i] + 1
+    i = .inc()
+  }
+  xs
+}
+
+fn first(n: Int) Int {
+  xs := collect i in 0..n {
+    i
+  }
+  bump(xs)[n - 1]
+}
+
+fn second(n: Int) Int {
+  xs: Vector<Int> = Vector.make(n, 4)
+  ys := bump(xs)
+  ys[0] * 100 + ys[n - 1]
+}
+
+// Two disjoint producers in one caller exercise edit composition within the
+// same group rather than only across independent callers.
+fn paired(n: Int) Int {
+  xs := collect i in 0..n {
+    i + 1
+  }
+  a := bump(xs)
+  ys: Vector<Int> = Vector.make(n, 8)
+  b := bump(ys)
+  a[0] * 1000 + b[0]
+}
+
+println(first(6) + second(3) + paired(2))

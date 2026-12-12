@@ -33,6 +33,7 @@ use compiler.codegen.linker_dce.{eliminate_dead_wasm}
 use compiler.codegen.mutable_produce
 use compiler.codegen.mutable_select
 use compiler.codegen.mutvec_call_phase
+use compiler.codegen.mutvec_param_rewrite
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -182,12 +183,27 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // regions over the post-specialize module and rewrite any accepted region's
   // caller + upgraded clone body to flat `mutvec_*` ops. Byte-identical when no
   // region is claimed (boot claims none), so self-host stays at the fixed point.
-  decision := mutvec_call_phase.run_mutvec_call(spec, builtins)
-  anf_spec := decision.module
+  base_decision := mutvec_call_phase.run_mutvec_call(spec, builtins)
   t_mvc := date.now()
 
   if timed {
     log_time("run_mutvec_call", t_mvc - tvs)
+  }
+
+  // Parameter-sourced handoffs run last within S4. The result carries the
+  // original decision byte-for-byte when no complete group commits.
+  param_rewrite := mutvec_param_rewrite.run_mutvec_param_rewrite(
+    anf_prime,
+    base_decision,
+    builtins,
+    sem_env,
+  )
+  decision := param_rewrite.decision
+  anf_spec := decision.module
+  t_mvp := date.now()
+
+  if timed {
+    log_time("run_mutvec_param", t_mvp - t_mvc)
   }
 
   // Final closure conversion.
@@ -206,16 +222,32 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // the prepared-site selector validates that the closure-converted site still
   // matches the recorded shape.
   log_phase("begin produce_mutable_decisions")
+
+  // A committed parameter rewrite changes callers after 8G's reusable analysis
+  // was computed. Keep its owned seeds, but rebuild the view, summary and
+  // fixpoint cache rather than joining stale facts to the rewritten module.
   produced_decisions := if mutable_produce_enabled() {
     mutable_produce.produce_mutable_decisions_seeded_with_sem(
       anf_spec,
       builtins,
       spec.seeds,
       sem_env,
-      spec.summary,
-      spec.pruned_view,
+      if param_rewrite.changed {
+        variant_specialize.no_reuse_summary()
+      } else {
+        spec.summary
+      },
+      if param_rewrite.changed {
+        variant_specialize.no_reuse_view()
+      } else {
+        spec.pruned_view
+      },
       spec.changed_funcs,
-      spec.fix_cache,
+      if param_rewrite.changed {
+        variant_specialize.no_reuse_fix_cache()
+      } else {
+        spec.fix_cache
+      },
     )
   } else {
     mutable_produce.ProducedDecisions.{

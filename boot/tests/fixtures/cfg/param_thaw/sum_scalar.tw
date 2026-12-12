@@ -1,7 +1,7 @@
 // Positive, scalar exit: a `Vector.make` receiver handed at last use to a
 // helper that rewrites every element in place and returns only a reduction.
-// The parameter-thaw sibling must drop its handle instead of freezing, while
-// this caller still materializes an ordinary persistent vector.
+// The parameter-thaw sibling drops its handle instead of freezing, and the
+// caller passes that handle directly without a producer-boundary freeze.
 fn inc_all_total(xs: Vector<Int>) Int {
   n := xs.len()
   sum := 0

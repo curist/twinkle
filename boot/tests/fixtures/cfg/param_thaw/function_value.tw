@@ -1,0 +1,29 @@
+// The direct fresh call can use a private sibling, but the same generic function
+// remains available as a first-class value with its original persistent ABI.
+fn bump(xs: Vector<Int>) Vector<Int> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = xs[i] + 2
+    i = .inc()
+  }
+  xs
+}
+
+fn as_value() fn(Vector<Int>) Vector<Int> {
+  bump
+}
+
+fn direct(n: Int) Int {
+  xs := collect i in 0..n {
+    i * 3
+  }
+  sorted := bump(xs)
+  sorted[0] + sorted[n - 1]
+}
+
+fn indirect() Int {
+  f := as_value()
+  f(Vector.make(3, 5))[1]
+}
+
+println(direct(4) + indirect())
