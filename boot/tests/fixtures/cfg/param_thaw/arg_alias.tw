@@ -25,13 +25,18 @@ fn bubble(arr: Vector<Int>) Vector<Int> {
 }
 
 pub fn run(size: Int) Int {
+  if size <= 0 {
+    return 0
+  }
   arr: Vector<Int> = collect i in 0..size {
     (i * 48271 + 67) % size
   }
   original := arr
   sorted := bubble(arr)
-  checksum := 0
-  k := 0
+
+  // Peel k = 0 so the alias read is unconditional after the handoff.
+  checksum := arr[0]
+  k := 1
   for k < size {
     checksum = checksum + (k + 1) * original[k] + k * sorted[k]
     k = .inc()
