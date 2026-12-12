@@ -34,4 +34,4 @@ pub fn run(size: Int) Int {
   checksum
 }
 
-println(run(2000).to_string())
+println(run(2000))

@@ -13,40 +13,65 @@
 // them.
 //
 // Fixture roster (boot/tests/fixtures/cfg/param_thaw/):
-//   sort_return.tw         positive, vector exit — the AWFY `bubble` nested swap
-//                          loop; the caller's `collect` dies at the call.
-//   sum_scalar.tw          positive, scalar exit — `Vector.make` receiver, the
-//                          helper returns only a reduction (no freeze).
-//   collect_local.tw       positive — the freeze result flows into the handoff
-//                          with no `AInit` copy. (8G routes this shape.)
-//   collect_inline_arg.tw  positive — the collect is written inline as the
-//                          argument, so the lowering inserts an `AInit` copy
-//                          between the freeze and the call. (No 8G clone here,
-//                          so discovery must not depend on a route.)
-//   inlined_local.tw       control — the sort loop lives in the function that
-//                          built the vector, so there is no call to hand over
-//                          and local MutVec (S2) owns the region. This is the
-//                          shape a param-thaw site degrades to if an earlier
-//                          optimization inlines the helper.
-//   arg_alias.tw           negative — a surviving pre-call alias of the receiver.
-//   two_callers.tw         negative/positive mix — one eligible caller and one
-//                          aliased caller of the SAME helper definition, both
-//                          exercised in one executable.
-//   two_receivers.tw       negative — the helper takes two vectors of the family.
-//   append_after_freeze.tw negative — an `append` rebinds the handle between the
-//                          collect's freeze and the handoff.
+//   sort_return.tw          positive, vector exit — the AWFY `bubble` nested
+//                           swap loop; the caller's `collect` dies at the call.
+//   sum_scalar.tw           positive, scalar exit — `Vector.make` receiver, the
+//                           helper returns only a reduction (no freeze).
+//   collect_local.tw        positive — the freeze result flows into the handoff
+//                           with no `AInit` copy. (8G routes this shape.)
+//   collect_inline_arg.tw   positive — the collect is written inline as the
+//                           argument, so the lowering inserts an `AInit` copy
+//                           between the freeze and the call. (No 8G clone here,
+//                           so discovery must not depend on a route.)
+//   inlined_local.tw        control — the sort loop lives in the function that
+//                           built the vector, so there is no call to hand over
+//                           and local MutVec (S2) owns the region. This is the
+//                           shape a param-thaw site degrades to if an earlier
+//                           optimization inlines the helper.
+//
+// Rejection shapes the discovery pass must leave on the persistent path. Each is
+// a runnable program: its checksum is the observable proof that the shape still
+// runs, and it changes if the receiver is mutated behind a surviving reader.
+//   arg_alias.tw            a surviving pre-call alias of the receiver, read by
+//                           position after the call.
+//   two_callers.tw          one eligible caller and one aliased caller of the
+//                           SAME helper definition, both in one executable.
+//   two_receivers.tw        the helper takes two vectors of the family.
+//   append_after_freeze.tw  an `append` rebinds the handle between the
+//                           collect's freeze and the handoff.
+//   incoming_pvec.tw        an arbitrary incoming PVec: the receiver comes back
+//                           from another function, so this caller has no
+//                           construction chain to thaw.
+//   boxed_elements.tw       `Vector<String>` — GC-reference elements rather than
+//                           an unboxed family.
+//   record_carrier.tw       the vector is a record field, so the handoff passes
+//                           the carrier and the callee reads the vector through
+//                           a field.
+//   captured_receiver.tw    the helper captures its receiver in a closure.
+//   forwarded_handle.tw     the direct callee forwards the receiver to a second
+//                           helper instead of indexing it.
+//   second_freeze.tw        the construction chain feeding the call crosses a
+//                           second `collect` freeze.
+//   call_in_construction.tw the collect's fill loop calls a helper, so the chain
+//                           is not straight-line builder traffic.
 //
 // What the assertions pin today (all of it pre-rewrite behavior):
 //   - the post-specialization call is still a direct `ACall(.AGlobalFunc …)`
 //     whose target resolves, BY NAME, to the helper definition or one of its
 //     `$`-suffixed clones — never a literal function number;
 //   - the call consumes a receiver local distinct from the local it binds;
-//   - the helper's loop still reads and writes through the persistent array ops
-//     and carries no flat handle slot;
+//   - the callee the call actually targets still reads and writes through the
+//     persistent array ops in emitted WAT (resolved from the call's target
+//     FuncId, not from the first same-named definition in the module);
+//   - caller-side facts are read off ONE ordered traversal of the function, so
+//     they are positional: a surviving alias is an indexed read of the receiver
+//     AFTER the handoff, and a foreign rebind is a reaching definition BEFORE it;
 //   - the producer chain difference between `collect_local` and
 //     `collect_inline_arg`, and whether 8G already owns a clone at each site;
 //   - each negative fixture's disqualifying fact is actually present in the
-//     compiled module (surviving alias, second receiver, post-freeze rebind).
+//     compiled module (surviving alias, second receiver, post-freeze rebind,
+//     foreign producer, boxed elements, record carrier, capture, forwarding,
+//     second freeze, call inside construction).
 // Eligibility verdicts (`mutvec_param_region`) are section 2's job and are
 // deliberately absent here.
 //
@@ -65,12 +90,15 @@
 //     TWINKLE_VARIANT_SPECIALIZE=0 target/twk run "$f"
 //   done
 //
-// Expected (identical to the default run):
-//   append_after_freeze 121      arg_alias 2666666000
-//   collect_inline_arg 30        collect_local 30
-//   inlined_local 2664667000     sort_return 2657177200
-//   sum_scalar 80                two_callers 5331333000
-//   two_receivers 84
+// Expected (identical to the default run, one line each):
+//   append_after_freeze 121        arg_alias 4666752000
+//   boxed_elements 10              call_in_construction 24
+//   captured_receiver 25           collect_inline_arg 30
+//   collect_local 30               forwarded_handle 20
+//   incoming_pvec 45               inlined_local 2664667000
+//   record_carrier 15              second_freeze 40
+//   sort_return 2657177200         sum_scalar 80
+//   two_callers 7331419000         two_receivers 84
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -79,6 +107,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.codegen.{PreparedCodegen, prepare_codegen}
+use compiler.codegen.emit.helpers.{sanitize_name}
 use compiler.codegen.mutvec_call_region
 use compiler.codegen.mutvec_region
 use compiler.core_ir.{FuncId, LocalId}
@@ -119,7 +148,7 @@ fn emitted_wat(name: String) String {
   }
 }
 
-// ── Definition and call-site lookup (by name, never by a literal id) ──────
+// ── Definition lookup (by name, never by a literal id) ───────────────────
 fn find_func(anf: AnfModule, base: String) AnfFunctionDef {
   for f in anf.functions {
     if f.name == base {
@@ -148,36 +177,76 @@ fn func_name(anf: AnfModule, id: FuncId) String {
   ""
 }
 
-type CallSite = .{ result: LocalId, target: FuncId, args: Vector<Atom> }
+// ── One ordered traversal of a function body ────────────────────────────
+// Every structural query below reads this traversal instead of re-walking the
+// nested ANF. `steps` is the let-chain in program order (a let, then whatever
+// its op nests, then its continuation); a nested branch or loop body is
+// flattened in source order, which is the order the assertions need. `tails`
+// holds the atoms bound in terminal position, so use counting sees a returned or
+// broken local too.
+type Step = .{ local: LocalId, op: AnfOp }
 
-// Every call in `e`, in program order, including calls nested in branches,
-// loops, match arms and defer bodies.
-fn calls_in(e: AnfExpr) Vector<CallSite> {
+type Walk = .{ steps: Vector<Step>, tails: Vector<Atom> }
+
+fn walk_of(func: AnfFunctionDef) Walk {
+  walk_in(func.body, .{ steps: [], tails: [] })
+}
+
+fn walk_in(e: AnfExpr, w: Walk) Walk {
   case e {
-    .Let(res, op, _, rest) => calls_in_op(res, op).concat(calls_in(rest)),
-    _ => [],
+    .Let(l, op, _, rest) => walk_in(
+      rest,
+      walk_in_op(op, .{ steps: w.steps.append(Step.{ local: l, op }), tails: w.tails }),
+    ),
+    .Atom(a) => .{ steps: w.steps, tails: w.tails.append(a) },
+    .Return(.Some(a)) => .{ steps: w.steps, tails: w.tails.append(a) },
+    .Break(.Some(a)) => .{ steps: w.steps, tails: w.tails.append(a) },
+    .Return(.None) => w,
+    .Break(.None) => w,
+    .Continue => w,
   }
 }
 
-fn calls_in_op(res: LocalId, op: AnfOp) Vector<CallSite> {
+fn walk_in_op(op: AnfOp, w: Walk) Walk {
   case op {
-    .ACall(.AGlobalFunc(f), args) => [CallSite.{ result: res, target: f, args }],
-    .AIf(_, t, e) => calls_in(t).concat(calls_in(e)),
+    .AIf(_, t, e) => walk_in(e, walk_in(t, w)),
     .AMatch(_, arms) => {
-      out: Vector<CallSite> = []
+      cur := w
       for arm in arms {
-        out = .concat(calls_in(arm.body))
+        cur = walk_in(arm.body, cur)
       }
-      out
+      cur
     },
-    .ALoop(b) => calls_in(b),
-    .ADefer(b) => calls_in(b),
-    _ => [],
+    .ALoop(b) => walk_in(b, w),
+    .ADefer(b) => walk_in(b, w),
+    _ => w,
   }
+}
+
+fn steps_of(func: AnfFunctionDef) Vector<Step> {
+  walk_of(func).steps
+}
+
+// ── Call sites ──────────────────────────────────────────────────────────
+// `at` is the position of the binding let in the ordered traversal, which is the
+// boundary every post-call / pre-call assertion is measured against.
+type CallSite = .{ result: LocalId, target: FuncId, args: Vector<Atom>, at: Int }
+
+fn all_calls(func: AnfFunctionDef) Vector<CallSite> {
+  out: Vector<CallSite> = []
+  for s, i in steps_of(func) {
+    case s.op {
+      .ACall(.AGlobalFunc(f), args) => {
+        out = .append(CallSite.{ result: s.local, target: f, args, at: i })
+      },
+      _ => {},
+    }
+  }
+  out
 }
 
 fn calls_to(anf: AnfModule, caller: AnfFunctionDef, base: String) Vector<CallSite> {
-  calls_in(caller.body).filter(fn(s) { derives_from(func_name(anf, s.target), base) })
+  all_calls(caller).filter(fn(s) { derives_from(func_name(anf, s.target), base) })
 }
 
 fn sole_call_to(anf: AnfModule, caller: AnfFunctionDef, base: String) Result<CallSite, String> {
@@ -208,35 +277,29 @@ fn result_mono(caller: AnfFunctionDef, result: LocalId) Result<MonoType, String>
   }
 }
 
-// ── Local defs, uses and assignments ─────────────────────────────────────
-type LocalDef = .{ local: LocalId, op: AnfOp }
-
-// Every `let` in `e`, in program order (nested ops before their continuation).
-fn defs_in(e: AnfExpr, out: Vector<LocalDef>) Vector<LocalDef> {
-  case e {
-    .Let(l, op, _, rest) => defs_in(rest, defs_in_op(op, out.append(LocalDef.{ local: l, op }))),
-    _ => out,
+fn is_vector_mono(m: MonoType) Bool {
+  case m {
+    .Vector(_) => true,
+    _ => false,
   }
 }
 
-fn defs_in_op(op: AnfOp, out: Vector<LocalDef>) Vector<LocalDef> {
-  case op {
-    .AIf(_, t, e) => defs_in(e, defs_in(t, out)),
-    .AMatch(_, arms) => {
-      cur := out
-      for arm in arms {
-        cur = defs_in(arm.body, cur)
-      }
-      cur
-    },
-    .ALoop(b) => defs_in(b, out),
-    .ADefer(b) => defs_in(b, out),
-    _ => out,
+// ── Local defs, uses and indexed reads (over the ordered traversal) ─────
+type Placed = .{ at: Int, op: AnfOp }
+
+// Every definition of `l`, in program order, with its traversal position.
+fn placed_defs(func: AnfFunctionDef, l: LocalId) Vector<Placed> {
+  out: Vector<Placed> = []
+  for s, i in steps_of(func) {
+    if s.local.id == l.id {
+      out = .append(Placed.{ at: i, op: s.op })
+    }
   }
+  out
 }
 
 fn defs_of(func: AnfFunctionDef, l: LocalId) Vector<AnfOp> {
-  defs_in(func.body, []).filter(fn(d) { d.local.id == l.id }).map(fn(d) { d.op })
+  placed_defs(func, l).map(fn(p) { p.op })
 }
 
 fn is_call_to(b: BuiltinRegistry, op: AnfOp, name: String) Bool {
@@ -248,60 +311,28 @@ fn is_call_to(b: BuiltinRegistry, op: AnfOp, name: String) Bool {
 }
 
 // How many times `l` is used anywhere in the function — as a call argument, an
-// index base, an assignment source, a condition and so on. A receiver that is
-// eligible for a last-use handoff is used exactly once.
+// index base, an assignment source, a condition, a captured free variable and so
+// on. A receiver that is eligible for a last-use handoff is used exactly once.
 fn uses_of(func: AnfFunctionDef, l: LocalId) Int {
-  expr_uses(func.body, l)
-}
-
-fn expr_uses(e: AnfExpr, l: LocalId) Int {
-  case e {
-    .Let(_, op, _, rest) => op_uses(op, l) + expr_uses(rest, l),
-    .Atom(a) => atom_uses(a, l),
-    .Return(a) => opt_atom_uses(a, l),
-    .Break(a) => opt_atom_uses(a, l),
-    .Continue => 0,
-  }
-}
-
-fn opt_atom_uses(a: Atom?, l: LocalId) Int {
-  case a {
-    .Some(x) => atom_uses(x, l),
-    .None => 0,
-  }
-}
-
-fn atom_uses(a: Atom, l: LocalId) Int {
-  case a {
-    .ALocal(x) => if x.id == l.id {
-      1
-    } else {
-      0
-    },
-    _ => 0,
-  }
-}
-
-fn atoms_uses(items: Vector<Atom>, l: LocalId) Int {
+  w := walk_of(func)
   n := 0
-  for a in items {
+  for s in w.steps {
+    n = n + op_uses(s.op, l)
+  }
+  for a in w.tails {
     n = n + atom_uses(a, l)
   }
   n
 }
 
+// Atom uses inside ONE op. Nested sub-expressions are separate steps of the same
+// walk, so they are not counted here.
 fn op_uses(op: AnfOp, l: LocalId) Int {
   case op {
     .ACall(t, args) => atom_uses(t, l) + atoms_uses(args, l),
-    .AIf(c, t, e) => atom_uses(c, l) + expr_uses(t, l) + expr_uses(e, l),
-    .AMatch(s, arms) => {
-      n := atom_uses(s, l)
-      for arm in arms {
-        n = n + expr_uses(arm.body, l)
-      }
-      n
-    },
-    .ALoop(b) => expr_uses(b, l),
+    .AIf(c, _, _) => atom_uses(c, l),
+    .AMatch(s, _) => atom_uses(s, l),
+    .ALoop(_) => 0,
     .ABinOp(_, a, b, _) => atom_uses(a, l) + atom_uses(b, l),
     .AUnOp(_, a, _) => atom_uses(a, l),
     .AMakeClosure(_, captures) => {
@@ -328,81 +359,146 @@ fn op_uses(op: AnfOp, l: LocalId) Int {
     .AInit(a) => atom_uses(a, l),
     .AAssign(_, a) => atom_uses(a, l),
     .AGlobalSet(_, a) => atom_uses(a, l),
-    .ADefer(b) => expr_uses(b, l),
+    .ADefer(_) => 0,
     .AWrapAnyref(a, _) => atom_uses(a, l),
     .AUnwrapAnyref(a, _) => atom_uses(a, l),
   }
 }
 
-// Count array-index reads of `l` (`l[i]`), the evidence that a caller still
-// reads the receiver after handing it over.
-fn index_reads_of(func: AnfFunctionDef, l: LocalId) Int {
-  expr_index_reads(func.body, l)
-}
-
-fn expr_index_reads(e: AnfExpr, l: LocalId) Int {
-  case e {
-    .Let(_, op, _, rest) => op_index_reads(op, l) + expr_index_reads(rest, l),
-    _ => 0,
-  }
-}
-
-fn op_index_reads(op: AnfOp, l: LocalId) Int {
-  case op {
-    .AIndex(.ALocal(base), _, .Array, _) => if base.id == l.id {
+fn atom_uses(a: Atom, l: LocalId) Int {
+  case a {
+    .ALocal(x) => if x.id == l.id {
       1
     } else {
       0
     },
-    .AIf(_, t, e) => expr_index_reads(t, l) + expr_index_reads(e, l),
-    .AMatch(_, arms) => {
-      n := 0
-      for arm in arms {
-        n = n + expr_index_reads(arm.body, l)
-      }
-      n
-    },
-    .ALoop(b) => expr_index_reads(b, l),
-    .ADefer(b) => expr_index_reads(b, l),
     _ => 0,
   }
 }
 
-// Count every array-index op (`v[i]`) left in `e`. In a caller whose region S2
-// already claimed, its indexed accesses are flat mutvec ops and none remain.
-fn array_index_ops(e: AnfExpr) Int {
-  case e {
-    .Let(_, op, _, rest) => array_index_ops_op(op) + array_index_ops(rest),
-    _ => 0,
+fn atoms_uses(items: Vector<Atom>, l: LocalId) Int {
+  n := 0
+  for a in items {
+    n = n + atom_uses(a, l)
   }
+  n
 }
 
-fn array_index_ops_op(op: AnfOp) Int {
-  case op {
-    .AIndex(_, _, .Array, _) => 1,
-    .AIf(_, t, e) => array_index_ops(t) + array_index_ops(e),
-    .AMatch(_, arms) => {
-      n := 0
-      for arm in arms {
-        n = n + array_index_ops(arm.body)
-      }
-      n
-    },
-    .ALoop(b) => array_index_ops(b),
-    .ADefer(b) => array_index_ops(b),
-    _ => 0,
+// Positions of `l[i]` reads. The caller distinguishes "read anywhere" from "read
+// after the handoff" by comparing against the call's own position.
+fn index_read_positions(func: AnfFunctionDef, l: LocalId) Vector<Int> {
+  out: Vector<Int> = []
+  for s, i in steps_of(func) {
+    case s.op {
+      .AIndex(.ALocal(base), _, .Array, _) => if base.id == l.id {
+        out = .append(i)
+      },
+      _ => {},
+    }
   }
+  out
 }
 
-// Is any `assign l = src` in the function sourced from a call to builtin `name`?
-fn assigned_from_builtin(func: AnfFunctionDef, l: LocalId, name: String, b: BuiltinRegistry) Bool {
-  for a in assigns_in(func.body) {
-    if a.local.id == l.id {
-      case a.src {
-        .ALocal(src) => {
-          for op in defs_of(func, src) {
-            if is_call_to(b, op, name) {
-              return true
+// Indexed reads in the continuation of a call at position `after` — the only
+// reads that keep the receiver live PAST the handoff. A read before the call
+// says nothing about what happens to the vector afterwards.
+fn index_reads_after(func: AnfFunctionDef, l: LocalId, after: Int) Int {
+  index_read_positions(func, l).filter(fn(p) { p > after }).len()
+}
+
+// Every array-index op (`v[i]`) left in the function. In a caller whose region
+// S2 already claimed, its indexed accesses are flat mutvec ops and none remain.
+fn array_index_ops(func: AnfFunctionDef) Int {
+  n := 0
+  for s in steps_of(func) {
+    case s.op {
+      .AIndex(_, _, .Array, _) => n = .inc(),
+      _ => {},
+    }
+  }
+  n
+}
+
+// The base local of every array-index read in `func`, so a caller can ask where
+// the indexed value actually came from.
+fn index_bases(func: AnfFunctionDef) Vector<LocalId> {
+  out: Vector<LocalId> = []
+  for s in steps_of(func) {
+    case s.op {
+      .AIndex(.ALocal(base), _, .Array, _) => out = .append(base),
+      _ => {},
+    }
+  }
+  out
+}
+
+// The atoms `base` was read out of with a record field access (`base = r.field`).
+fn record_get_sources(func: AnfFunctionDef, base: LocalId) Vector<LocalId> {
+  out: Vector<LocalId> = []
+  for p in placed_defs(func, base) {
+    case p.op {
+      .ARecordGet(.ALocal(src), _, _) => out = .append(src),
+      _ => {},
+    }
+  }
+  out
+}
+
+// Every local captured by a closure built in `func`.
+fn closure_captures(func: AnfFunctionDef) Vector<LocalId> {
+  out: Vector<LocalId> = []
+  for s in steps_of(func) {
+    case s.op {
+      .AMakeClosure(_, captures) => {
+        for c in captures {
+          out = .append(c)
+        }
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+// Positions of calls to builtin `name` in `func`, in program order.
+fn builtin_call_positions(func: AnfFunctionDef, name: String, b: BuiltinRegistry) Vector<Int> {
+  target := b.id(name)
+  out: Vector<Int> = []
+  for s, i in steps_of(func) {
+    case s.op {
+      .ACall(.AGlobalFunc(f), _) => if f.id == target.id {
+        out = .append(i)
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+// Is any `assign l = src` BEFORE traversal position `before` sourced from a call
+// to builtin `name`? "Before the call" is what makes this a disqualifying rebind
+// rather than a rebind that happens after the handoff.
+fn assigned_from_builtin_before(
+  func: AnfFunctionDef,
+  l: LocalId,
+  name: String,
+  b: BuiltinRegistry,
+  before: Int,
+) Bool {
+  target := b.id(name)
+  steps := steps_of(func)
+  for s, i in steps {
+    if i < before {
+      case s.op {
+        .AAssign(dst, .ALocal(src)) => if dst.id == l.id {
+          for d, j in steps {
+            if j < i and d.local.id == src.id {
+              case d.op {
+                .ACall(.AGlobalFunc(f), _) => if f.id == target.id {
+                  return true
+                },
+                _ => {},
+              }
             }
           }
         },
@@ -411,32 +507,6 @@ fn assigned_from_builtin(func: AnfFunctionDef, l: LocalId, name: String, b: Buil
     }
   }
   false
-}
-
-type Assignment = .{ local: LocalId, src: Atom }
-
-fn assigns_in(e: AnfExpr) Vector<Assignment> {
-  case e {
-    .Let(_, op, _, rest) => assigns_in_op(op).concat(assigns_in(rest)),
-    _ => [],
-  }
-}
-
-fn assigns_in_op(op: AnfOp) Vector<Assignment> {
-  case op {
-    .AAssign(l, src) => [Assignment.{ local: l, src }],
-    .AIf(_, t, e) => assigns_in(t).concat(assigns_in(e)),
-    .AMatch(_, arms) => {
-      out: Vector<Assignment> = []
-      for arm in arms {
-        out = .concat(assigns_in(arm.body))
-      }
-      out
-    },
-    .ALoop(b) => assigns_in(b),
-    .ADefer(b) => assigns_in(b),
-    _ => [],
-  }
 }
 
 // ── Producer-chain and route inspection ─────────────────────────────────
@@ -449,6 +519,16 @@ fn producer_name(p: mutvec_region.MutVecProducer?) String {
       .ArrayLitSeed => "arraylit",
     },
   }
+}
+
+fn producer_of(st: mutvec_call_suite.MutVecCallStage, caller: AnfFunctionDef, receiver: LocalId) String {
+  producer_name(
+    mutvec_call_region.classify_producer_prime(
+      find_func(st.prime, caller.name),
+      receiver,
+      st.builtins,
+    ),
+  )
 }
 
 // The site key 8G routes on (`variant_route.route_sites`): caller func id paired
@@ -497,12 +577,26 @@ fn body_calls(body: String, op: String) Int {
   n
 }
 
-// The callee's still-persistent definition in emitted WAT: the generic function
-// or its 8G owned clone, never an S4 `$mv` sibling (which section 4 appends).
-fn persistent_callee_wat(wat: String, base: String) Result<String, String> {
-  case mutvec_call_suite.wat_func_body_where(wat, base, "_mv", false) {
+// The emitted symbol of a definition: `$f<id>_<sanitized name>`, the same
+// mapping `emit_module` builds (boot/compiler/codegen/emit.tw).
+fn symbol_of(anf: AnfModule, target: FuncId) Result<String, String> {
+  name := func_name(anf, target)
+  if name == "" {
+    return .Err("no definition for Fn${target.id.to_string()}")
+  }
+  .Ok("$f${target.id.to_string()}_${sanitize_name(name)}")
+}
+
+// The WAT body of the PRECISE definition a call targets. Matching by base name
+// alone would let an unused generic body satisfy the assertion while the caller
+// runs a `$mv` sibling, so the caller's resolved target FuncId decides which
+// body is inspected. The trailing space keeps `bubble` from matching
+// `bubble_v435`.
+fn target_wat_body(wat: String, anf: AnfModule, target: FuncId) Result<String, String> {
+  symbol := try symbol_of(anf, target)
+  case mutvec_call_suite.wat_func_body(wat, "${symbol} ") {
     .Some(body) => .Ok(body),
-    .None => .Err("no persistent ${base} definition in emitted WAT"),
+    .None => .Err("emitted WAT has no body for ${symbol}"),
   }
 }
 
@@ -590,35 +684,33 @@ pub fn suite() runner.Suite {
 
         // The vector exit arrives at the caller as an ordinary `Vector<Int>`:
         // the sibling freezes once and returns a persistent vector.
-        bound := site.result
-        mono := try result_mono(run, bound)
+        mono := try result_mono(run, site.result)
         try assert.ok(mono == .Vector(.Int), "the bubble call returns Vector<Int>")
 
         // The argument is a caller-born collect, not an arbitrary vector value.
-        prod := mutvec_call_region.classify_producer_prime(
-          find_func(st.prime, "run"),
-          receiver,
-          st.builtins,
-        )
-        try assert.equal(producer_name(prod), "collect")
+        try assert.equal(producer_of(st, run, receiver), "collect")
         .Ok({})
       },
     )
     .test(
-      "sort_return: the helper's swap loop still runs on the persistent array ops",
+      "sort_return: the callee the call targets still runs on the persistent array ops",
       fn() Result<Void, String> {
         // Baseline evidence the parameter pass has to move: today both sides of
         // the swap read through rt.arr and write through rt.arr, and no flat
-        // (mutvec) op appears anywhere in the helper.
-        wat := emitted_wat("sort_return")
-        body := try persistent_callee_wat(wat, "bubble")
+        // (mutvec) op appears anywhere in the target definition. The body is
+        // resolved from the call's target FuncId, so an unused same-named
+        // definition cannot stand in for it.
+        st := stage("sort_return")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "bubble")
+        body := try target_wat_body(emitted_wat("sort_return"), st.spec.anf, site.target)
         try assert.ok(
           body_calls(body, "rt_arr__get") >= 1,
-          "the helper's indexed reads must still go through rt.arr__get",
+          "the callee's indexed reads must still go through rt.arr__get",
         )
         try assert.ok(
           body_calls(body, "rt_arr__set") >= 1,
-          "the helper's indexed writes must still go through rt.arr__set",
+          "the callee's indexed writes must still go through rt.arr__set",
         )
         try assert.equal(body_calls(body, "mutvec"), 0)
         .Ok({})
@@ -636,15 +728,9 @@ pub fn suite() runner.Suite {
 
         // Scalar exit: the helper returns the reduction itself, so no vector
         // boundary needs freezing.
-        bound := site.result
-        mono := try result_mono(run, bound)
+        mono := try result_mono(run, site.result)
         try assert.ok(mono == .Int, "the reduction helper returns Int")
-        prod := mutvec_call_region.classify_producer_prime(
-          find_func(st.prime, "run"),
-          receiver,
-          st.builtins,
-        )
-        try assert.equal(producer_name(prod), "make")
+        try assert.equal(producer_of(st, run, receiver), "make")
         .Ok({})
       },
     )
@@ -672,6 +758,24 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "sum_scalar: the reduction's target definition still performs the indexed write",
+      fn() Result<Void, String> {
+        // Result type and slot shape do not say what the callee does. This pins
+        // the actual target: today it mutates through the persistent
+        // `rt.arr.set`, which is what the flat sibling has to replace.
+        st := stage("sum_scalar")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "inc_all_total")
+        body := try target_wat_body(emitted_wat("sum_scalar"), st.spec.anf, site.target)
+        try assert.ok(
+          body_calls(body, "rt_arr__set") >= 1,
+          "the reduction callee must still index-write through rt.arr__set",
+        )
+        try assert.equal(body_calls(body, "mutvec"), 0)
+        .Ok({})
+      },
+    )
+    .test(
       "collect_local: the freeze result flows into the handoff with no AInit copy",
       fn() Result<Void, String> {
         st := stage("collect_local")
@@ -689,12 +793,7 @@ pub fn suite() runner.Suite {
           is_call_to(st.builtins, defs[0], "vector$builder_freeze"),
           "the receiver local is bound directly by the builder freeze",
         )
-        try assert.equal(
-          producer_name(
-            mutvec_call_region.classify_producer_prime(prime_run, receiver, st.builtins),
-          ),
-          "collect",
-        )
+        try assert.equal(producer_of(st, run, receiver), "collect")
 
         // This is the shape 8G already owns: the call is retargeted to an owned
         // clone. Parameter discovery must join that route rather than ignore it.
@@ -748,36 +847,37 @@ pub fn suite() runner.Suite {
         // persistent indexed access survives in the caller at all.
         pc := prepared_codegen("inlined_local")
         run := find_func(pc.specialization.anf, "run")
-        try assert.equal(array_index_ops(run.body), 0)
+        try assert.equal(array_index_ops(run), 0)
         prepared := try prepared_func(pc.prepared.funcs, "run")
         try assert.ok(has_mutvec_slot(prepared), "S2 owns the local sort region")
         .Ok({})
       },
     )
     .test(
-      "arg_alias: the surviving alias keeps the receiver live past the call",
+      "arg_alias: the surviving alias is read after the handoff",
       fn() Result<Void, String> {
         st := stage("arg_alias")
         run := find_func(st.spec.anf, "run")
         site := try sole_call_to(st.spec.anf, run, "bubble")
         receiver := try site.arg_local(0)
 
-        // The alias keeps the receiver live: the call hands it over and the
-        // checksum loop reads it again. `arg_unique` cannot hold, so the site
-        // must stay on the persistent path.
+        // The alias keeps the receiver live past the call: the checksum loop
+        // reads it again AFTER the handoff. Measured from the call's own
+        // position, so a read that happened earlier could not satisfy this.
+        // `arg_unique` cannot hold, so the site must stay persistent.
+        try assert.ok(
+          index_reads_after(run, receiver, site.at) >= 1,
+          "the caller must read the original vector's contents after the call",
+        )
         try assert.ok(
           uses_of(run, receiver) > 1,
           "the receiver must be used more than once, so it is live past the handoff",
-        )
-        try assert.ok(
-          index_reads_of(run, receiver) >= 1,
-          "the caller must read the original vector's contents after the call",
         )
         .Ok({})
       },
     )
     .test(
-      "two_callers: both callers reach the same helper definition",
+      "two_callers: the shared caller reads its kept vector after the handoff",
       fn() Result<Void, String> {
         st := stage("two_callers")
         fresh := find_func(st.spec.anf, "fresh_caller")
@@ -794,7 +894,10 @@ pub fn suite() runner.Suite {
         fresh_receiver := try fresh_site.arg_local(0)
         shared_receiver := try shared_site.arg_local(0)
         try assert.equal(uses_of(fresh, fresh_receiver), 1)
-        try assert.ok(uses_of(shared, shared_receiver) > 1, "the shared caller keeps an alias")
+        try assert.ok(
+          index_reads_after(shared, shared_receiver, shared_site.at) >= 1,
+          "the shared caller must read its kept vector after the call",
+        )
         .Ok({})
       },
     )
@@ -808,33 +911,192 @@ pub fn suite() runner.Suite {
         xs := try site.arg_local(0)
         ys := try site.arg_local(1)
         try assert.ok(xs.id != ys.id, "the fixture passes two distinct vectors")
-        prime_run := find_func(st.prime, "run")
         for receiver in [xs, ys] {
-          try assert.equal(
-            producer_name(
-              mutvec_call_region.classify_producer_prime(prime_run, receiver, st.builtins),
-            ),
-            "collect",
+          try assert.equal(producer_of(st, run, receiver), "collect")
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "append_after_freeze: the handle is rebound from an append before the call",
+      fn() Result<Void, String> {
+        st := stage("append_after_freeze")
+        run := find_func(st.spec.anf, "run")
+        try sole_call_to(st.spec.anf, run, "shift")
+
+        // The ordering claim is made inside `prime`, where the reaching
+        // definition and the call position come from the same module: the
+        // collect's single freeze is followed by a persistent append that
+        // rebinds the handle BEFORE the handoff, so the argument is a foreign
+        // rebind of a second producer rather than the construction chain.
+        prime_run := find_func(st.prime, "run")
+        prime_site := try sole_call_to(st.prime, prime_run, "shift")
+        receiver := try prime_site.arg_local(0)
+        try assert.ok(
+          assigned_from_builtin_before(
+            prime_run,
+            receiver,
+            "vector$append",
+            st.builtins,
+            prime_site.at,
+          ),
+          "the receiver must be rebound from an append before the call",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "incoming_pvec: the receiver is a value returned by another function",
+      fn() Result<Void, String> {
+        // No construction chain in this caller at all: `make_seq` froze the
+        // vector, and `run` only receives it.
+        st := stage("incoming_pvec")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "add_index")
+        receiver := try site.arg_local(0)
+        mono := try result_mono(run, receiver)
+        try assert.ok(is_vector_mono(mono), "the receiver is a plain vector value")
+        try assert.equal(producer_of(st, run, receiver), "none")
+        for op in defs_of(find_func(st.prime, "run"), receiver) {
+          try assert.ok(
+            !is_call_to(st.builtins, op, "vector$builder_freeze"),
+            "an incoming value has no freeze of its own",
           )
         }
         .Ok({})
       },
     )
     .test(
-      "append_after_freeze: the handle is rebound between the freeze and the call",
+      "boxed_elements: the receiver's elements are GC references",
       fn() Result<Void, String> {
-        st := stage("append_after_freeze")
+        // Element representation, not the number of arguments, is what excludes
+        // this handoff: `Vector<String>` has no unboxed family.
+        st := stage("boxed_elements")
         run := find_func(st.spec.anf, "run")
-        site := try sole_call_to(st.spec.anf, run, "shift")
+        site := try sole_call_to(st.spec.anf, run, "stutter")
+        receiver := try site.arg_local(0)
+        try assert.ok(
+          try result_mono(run, receiver) == .Vector(.String),
+          "the receiver is a boxed vector",
+        )
+        try assert.ok(
+          try result_mono(run, site.result) == .Vector(.String),
+          "the callee returns a boxed vector",
+        )
+
+        // The callee still mutates through the persistent array ops.
+        body := try target_wat_body(emitted_wat("boxed_elements"), st.spec.anf, site.target)
+        try assert.ok(
+          body_calls(body, "rt_arr__set") >= 1,
+          "the boxed callee still index-writes through rt.arr__set",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "record_carrier: the handoff passes a record and the callee reads the field",
+      fn() Result<Void, String> {
+        st := stage("record_carrier")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "bump")
+        carrier := try site.arg_local(0)
+        try assert.ok(
+          !is_vector_mono(try result_mono(run, carrier)),
+          "the call passes the carrier record, not the vector",
+        )
+
+        // Inside the callee the indexed value comes out of a field read of the
+        // carrier parameter, so no vector parameter is there to flatten.
+        bump := find_func(st.spec.anf, "bump")
+        carried := index_bases(bump).filter(fn(base) {
+          record_get_sources(bump, base).any(fn(src) { src.id == bump.params[0].local.id })
+        })
+        try assert.ok(carried.len() >= 1, "the callee indexes a field of its carrier parameter")
+        .Ok({})
+      },
+    )
+    .test(
+      "captured_receiver: the callee captures its receiver in a closure",
+      fn() Result<Void, String> {
+        st := stage("captured_receiver")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "bump")
+        receiver := try site.arg_local(0)
+        try assert.equal(producer_of(st, run, receiver), "collect")
+
+        // The handle leaves the local world: the callee builds a closure over
+        // its own receiver parameter before the loop.
+        bump := find_func(st.spec.anf, "bump")
+        captures := closure_captures(bump)
+        try assert.ok(
+          captures.any(fn(c) { c.id == bump.params[0].local.id }),
+          "the callee's closure captures the receiver parameter",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "forwarded_handle: the callee forwards its receiver to another helper",
+      fn() Result<Void, String> {
+        st := stage("forwarded_handle")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "outer")
+        receiver := try site.arg_local(0)
+        try assert.equal(producer_of(st, run, receiver), "collect")
+
+        // The direct callee does no indexed work: it passes the handle on, which
+        // needs a proof for a second hop this pass does not have.
+        outer := find_func(st.spec.anf, "outer")
+        inner_site := try sole_call_to(st.spec.anf, outer, "inner")
+        forwarded := try inner_site.arg_local(0)
+        try assert.equal(forwarded.id, outer.params[0].local.id)
+        try assert.equal(array_index_ops(outer), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "second_freeze: the chain feeding the call crosses a second collect freeze",
+      fn() Result<Void, String> {
+        st := stage("second_freeze")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "add_index")
         receiver := try site.arg_local(0)
 
-        // The collect's single freeze is followed by a persistent append that
-        // rebinds the handle, so the argument is a foreign rebind of a second
-        // producer rather than the construction chain's handoff.
-        prime_run := find_func(st.prime, "run")
+        // Two freezes reach the handoff, and the receiver is bound by the later
+        // one: its construction reads an already-frozen vector, so the chain has
+        // more than the single freeze the pass may own.
+        freezes := builtin_call_positions(run, "vector$builder_freeze", st.builtins)
+        try assert.equal(freezes.len(), 2)
+        receiver_freeze := placed_defs(run, receiver).filter(fn(p) { is_call_to(
+          st.builtins,
+          p.op,
+          "vector$builder_freeze",
+        ) })
+        try assert.equal(receiver_freeze.len(), 1)
+        try assert.equal(receiver_freeze[0].at, freezes[1])
+        .Ok({})
+      },
+    )
+    .test(
+      "call_in_construction: a call sits inside the collect's construction chain",
+      fn() Result<Void, String> {
+        st := stage("call_in_construction")
+        run := find_func(st.spec.anf, "run")
+        site := try sole_call_to(st.spec.anf, run, "add_index")
+        receiver := try site.arg_local(0)
+        try assert.equal(producer_of(st, run, receiver), "collect")
+
+        // The fill loop calls a helper between the builder's initialization and
+        // its freeze, so the chain is not straight-line builder traffic.
+        news := builtin_call_positions(run, "vector$builder_new", st.builtins)
+        freezes := builtin_call_positions(run, "vector$builder_freeze", st.builtins)
+        try assert.equal(news.len(), 1)
+        try assert.equal(freezes.len(), 1)
+        helper_calls := calls_to(st.spec.anf, run, "scale")
+        try assert.equal(helper_calls.len(), 1)
         try assert.ok(
-          assigned_from_builtin(prime_run, receiver, "vector$append", st.builtins),
-          "the receiver must be rebound from an append before the call",
+          news[0] < helper_calls[0].at and helper_calls[0].at < freezes[0],
+          "the helper call must sit between the builder's init and its freeze",
         )
         .Ok({})
       },

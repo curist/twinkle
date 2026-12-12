@@ -25,4 +25,4 @@ pub fn run(size: Int) Int {
   sum
 }
 
-println(run(5).to_string())
+println(run(5))

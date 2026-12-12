@@ -19,4 +19,4 @@ pub fn run(size: Int) Int {
   inc_all_total(xs)
 }
 
-println(run(10).to_string())
+println(run(10))

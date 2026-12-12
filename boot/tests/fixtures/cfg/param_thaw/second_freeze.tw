@@ -1,0 +1,32 @@
+// Negative: second freeze. Two `collect` comprehensions run before the handoff
+// — the second one reads the first one's frozen vector while building its own
+// handle — so the construction chain feeding the call crosses a second freeze.
+// Only the single freeze of one construction chain may be thawed.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  base: Vector<Int> = collect i in 0..size {
+    i
+  }
+  tripled: Vector<Int> = collect i in 0..size {
+    base[i] * 3
+  }
+  out := add_index(tripled)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5))

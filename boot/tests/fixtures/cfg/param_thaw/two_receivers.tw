@@ -31,4 +31,4 @@ pub fn run(size: Int) Int {
   sum
 }
 
-println(run(8).to_string())
+println(run(8))

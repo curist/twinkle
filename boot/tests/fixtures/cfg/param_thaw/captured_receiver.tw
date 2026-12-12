@@ -1,0 +1,30 @@
+// Negative: capture. The helper captures its own receiver in a closure before
+// mutating, so the handle escapes into a closure environment. The parameter
+// pass can only own a handle that stays a plain local, so this stays
+// persistent.
+fn bump(xs: Vector<Int>) Vector<Int> {
+  twice := fn(i: Int) Int { xs[i] * 2 + 1 }
+  n := xs.len()
+  i := 0
+  for i < n {
+    xs[i] = twice(i)
+    i = .inc()
+  }
+  xs
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i
+  }
+  out := bump(xs)
+  sum := 0
+  k := 0
+  for k < out.len() {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5))

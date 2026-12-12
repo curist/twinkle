@@ -1,8 +1,11 @@
 // Negative: the caller keeps a second live name for the receiver across the
 // call. `arr` is no longer unique at its last use, so the handoff cannot be
-// proven and the call must stay on the persistent path. The checksum mixes the
-// untouched original with the sorted result, so a rewrite that mutated a shared
-// flat backing would be caught at runtime.
+// proven and the call must stay on the persistent path.
+//
+// The original is weighted by position (`(k + 1) * original[k]`): sorting is a
+// permutation, so an unweighted sum of the original would read the same number
+// whether or not the receiver was sorted in place. Positional weighting makes
+// any mutation of the shared backing change the checksum.
 fn bubble(arr: Vector<Int>) Vector<Int> {
   n := arr.len()
   i := 0
@@ -30,10 +33,10 @@ pub fn run(size: Int) Int {
   checksum := 0
   k := 0
   for k < size {
-    checksum = checksum + original[k] + k * sorted[k]
+    checksum = checksum + (k + 1) * original[k] + k * sorted[k]
     k = .inc()
   }
   checksum
 }
 
-println(run(2000).to_string())
+println(run(2000))

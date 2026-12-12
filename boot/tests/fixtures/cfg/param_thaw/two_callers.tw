@@ -3,6 +3,10 @@
 // Only the first site can ever be proven, and the shared helper means the
 // rewrite must produce a private sibling instead of changing the helper's ABI.
 // Both callers run in the same executable.
+//
+// The shared caller weights its kept vector by position, because sorting is a
+// permutation: an unweighted sum of `kept` would print the same number whether
+// or not the shared receiver was sorted in place.
 fn bubble(arr: Vector<Int>) Vector<Int> {
   n := arr.len()
   i := 0
@@ -44,7 +48,7 @@ fn shared_caller(size: Int) Int {
   checksum := 0
   k := 0
   for k < size {
-    checksum = checksum + kept[k] + k * sorted[k]
+    checksum = checksum + (k + 1) * kept[k] + k * sorted[k]
     k = .inc()
   }
   checksum
@@ -52,4 +56,4 @@ fn shared_caller(size: Int) Int {
 
 fresh := fresh_caller(2000)
 shared := shared_caller(2000)
-println((fresh + shared).to_string())
+println(fresh + shared)
