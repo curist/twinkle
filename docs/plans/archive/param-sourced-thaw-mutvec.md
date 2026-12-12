@@ -3,7 +3,9 @@
 **Status** — Implemented. Design decisions resolved on 2026-12-12; the
 boot-compiler implementation landed on branch `param-sourced-thaw-mutvec`
 (slice 2), with the acceptance record in the
-[implementation plan](param-sourced-thaw-mutvec-plan.md#measurement-method-and-results).
+[implementation plan](param-sourced-thaw-mutvec-plan.md#measurement-method-and-results);
+deferred work and defects found along the way live in
+[param-sourced-thaw-followups.md](../param-sourced-thaw-followups.md).
 See the [implementation plan](param-sourced-thaw-mutvec-plan.md) for tasks and gates.
 
 This extends the [caller-born wrapper optimization](2026-08-27-interprocedural-mutvec-slice1.md)

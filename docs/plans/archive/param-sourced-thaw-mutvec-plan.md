@@ -3,7 +3,9 @@
 **Status** — Implemented and verified. See the [Acceptance record](#measurement-method-and-results)
 for benchmark, census/WAT, self-build and residual-attribution evidence.
 Decisions are recorded in the [spec](param-sourced-thaw-mutvec.md). Applies to
-the boot compiler, S4 slice 2.
+the boot compiler, S4 slice 2. Everything deferred during implementation —
+including defects found along the way — is tracked in
+[param-sourced-thaw-followups.md](../param-sourced-thaw-followups.md).
 
 ## What should change
 
