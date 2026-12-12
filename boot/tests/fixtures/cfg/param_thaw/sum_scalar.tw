@@ -1,0 +1,22 @@
+// Positive, scalar exit: a `Vector.make` receiver handed at last use to a
+// helper that rewrites every element in place and returns only a reduction.
+// The parameter-thaw sibling must drop its handle instead of freezing, while
+// this caller still materializes an ordinary persistent vector.
+fn inc_all_total(xs: Vector<Int>) Int {
+  n := xs.len()
+  sum := 0
+  i := 0
+  for i < n {
+    xs[i] = xs[i] + 1
+    sum = sum + xs[i]
+    i = .inc()
+  }
+  sum
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = Vector.make(size, 7)
+  inc_all_total(xs)
+}
+
+println(run(10).to_string())

@@ -1,0 +1,28 @@
+// Positive: the collect is written inline as the call argument, so the lowering
+// inserts an `AInit` copy between the producer's freeze result and the argument
+// local it hands over. `collect_local.tw` is the same program with the vector
+// bound to a local first, which reaches the call without that copy.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  out := add_index(collect i in 0..size {
+    i * 2
+  })
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5).to_string())

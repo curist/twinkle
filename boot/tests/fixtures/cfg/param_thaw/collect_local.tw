@@ -1,0 +1,30 @@
+// Positive: the collect is bound to a local, and the optimizer lets the freeze
+// result flow straight into the handoff as the argument local — no `AInit` copy
+// between the producer's freeze and the call. Pairs with
+// `collect_inline_arg.tw`, where the collect is written inline as the argument
+// and the lowering does insert that copy.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i * 2
+  }
+  out := add_index(xs)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5).to_string())

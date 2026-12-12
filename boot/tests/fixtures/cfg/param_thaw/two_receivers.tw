@@ -1,0 +1,34 @@
+// Negative: the helper takes two vectors of the same family and reads the
+// second while writing the first. Parameter thaw is scoped to one receiver, so
+// this site must stay on the persistent path even though both arguments are
+// caller-born and dead after the call.
+fn merge_min(xs: Vector<Int>, ys: Vector<Int>) Vector<Int> {
+  n := xs.len()
+  i := 0
+  for i < n {
+    if xs[i] > ys[i] {
+      xs[i] = ys[i]
+    }
+    i = .inc()
+  }
+  xs
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i * 3
+  }
+  ys: Vector<Int> = collect i in 0..size {
+    100 - i
+  }
+  out := merge_min(xs, ys)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(8).to_string())

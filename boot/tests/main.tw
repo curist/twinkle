@@ -106,6 +106,7 @@ use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
 use .suites.opt_semantics_suite
+use .suites.param_thaw_suite
 use .suites.parser_suite
 use .suites.pathclass_suite
 use .suites.phys_plan_suite
@@ -343,6 +344,7 @@ runner.run_all([
   mutvec_region_suite.suite(),
   variant_specialize_suite.suite(),
   mutvec_call_suite.suite(),
+  param_thaw_suite.suite(),
   mutvec_boxed_runtime_suite.suite(),
   field_backed_collection_suite.suite(),
   return_field_ownership_suite.suite(),
