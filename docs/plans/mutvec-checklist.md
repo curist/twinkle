@@ -117,15 +117,15 @@ not in-place.
       `set_in_place_f64`, not persistent `set`
 - [ ] Gate: fixed point + boot-test + i64/bool byte-neutral (normalized WAT)
 
-### Phase 9 — Param-sourced owned vectors / thaw-from-`PVec` ◐ (cross-track)
+### Phase 9 — Param-sourced owned vectors / thaw-from-`PVec` ◑ (cross-track)
 S4 already handles thin wrappers and recursive aggregate carriers. The
-[next slice](param-sourced-thaw-mutvec.md) lets a caller produce a flat vector
-for a helper that contains the update loop. Materialized PVec inputs need
-a separate conversion strategy.
+[landed slice](archive/param-sourced-thaw-mutvec.md) lets a caller produce a
+flat vector for a helper that contains the update loop. Materialized PVec
+inputs still need a separate conversion strategy.
 
 - [x] Recursive aggregate carrier slice: flat helper propagation, dead-result
       zero-freeze exit, observed-result single-freeze exit, persistent fallback
-- [ ] [Bare parameter handoff](param-sourced-thaw-mutvec-plan.md) from caller-local `collect` or `Vector.make`
+- [x] [Bare parameter handoff](archive/param-sourced-thaw-mutvec-plan.md) from caller-local `collect` or `Vector.make`
 - [ ] General thaw from a materialized `PVec` (deferred)
 
 ---

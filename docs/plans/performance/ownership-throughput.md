@@ -2,7 +2,7 @@
 
 Goal — reduce the time the self-hosted compiler takes to compile
 `boot/main.tw` while preserving ownership decisions and emitted Wasm.
-This work is separate from [param-sourced thaw](../param-sourced-thaw-mutvec.md),
+This work is separate from [param-sourced thaw](../archive/param-sourced-thaw-mutvec.md),
 which targets generated user programs.
 
 | Priority | Work | State |
