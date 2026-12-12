@@ -118,17 +118,15 @@ not in-place.
 - [ ] Gate: fixed point + boot-test + i64/bool byte-neutral (normalized WAT)
 
 ### Phase 9 — Param-sourced owned vectors / thaw-from-`PVec` ◐ (cross-track)
-The detector requires locally-born vectors so ownership is trivial. Claiming an
-owned vector arriving as a `PVec` **parameter** needs a cross-function uniqueness
-proof + an owned-specialized mutable ABI (caller hands off ownership; callee
-thaws → mutates → refreezes). Lives on the **sound-uniqueness storage S4** track;
-The first S4 customer has landed: recursive aggregate carriers with one vector
-field and one scalar field stay flat across recursive/helper edges. General bare
-param-sourced thawing and broader carrier shapes remain deferred.
+S4 already handles thin wrappers and recursive aggregate carriers. The
+[next slice](param-sourced-thaw-mutvec.md) lets a caller produce a flat vector
+for a helper that contains the update loop. Materialized PVec inputs need
+a separate conversion strategy.
 
 - [x] Recursive aggregate carrier slice: flat helper propagation, dead-result
       zero-freeze exit, observed-result single-freeze exit, persistent fallback
-- [ ] General bare param-sourced / thaw-from-`PVec` coverage
+- [ ] [Bare parameter handoff](param-sourced-thaw-mutvec-plan.md) from caller-local `collect` or `Vector.make`
+- [ ] General thaw from a materialized `PVec` (deferred)
 
 ---
 
