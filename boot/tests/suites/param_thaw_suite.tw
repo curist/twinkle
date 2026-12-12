@@ -56,7 +56,10 @@
 //                           builder once).
 //   call_in_construction.tw the collect's fill loop calls a helper, so the chain
 //                           is not straight-line builder traffic.
-//
+//   captured_producer.tw  the caller retains and invokes a closure over the
+//                           receiver after the handoff.
+//   loop_handoff.tw       a receiver constructed outside a loop is passed to
+//                           the helper inside that loop.
 // Two inputs have no source form and are built as ANF in this suite, labelled
 // constructed and only ever walked (never compiled or run):
 //   `synth_double_freeze_func`  a SECOND freeze of the SAME builder.
@@ -79,8 +82,10 @@
 //     compiled module (surviving alias, second receiver, post-freeze rebind,
 //     foreign producer, boxed elements, record carrier, capture, forwarding,
 //     second freeze, call inside construction).
-// Eligibility verdicts (`mutvec_param_region`) are section 2's job and are
-// deliberately absent here.
+// Discovery verdicts (`mutvec_param_region`) are section 2's analysis-only
+// continuation of these structural checks. The discovery helper compares the
+// module fingerprint and ABI upgrades with an independently computed S4 result,
+// so accepting or rejecting a site cannot itself rewrite the module.
 //
 // Compiled-run checks: `sort_checksum`, `alias_preserved` and `scalar_exit_total`
 // below run in the suite binary itself, which the compiler under test builds and
@@ -106,6 +111,7 @@
 //   record_carrier 15              second_freeze 40
 //   sort_return 2657177200         sum_scalar 80
 //   two_callers 7331419000         two_receivers 84
+//   captured_producer 811          loop_handoff 4
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -116,8 +122,11 @@ use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.cfg
 use compiler.codegen.codegen.{PreparedCodegen, prepare_codegen}
 use compiler.codegen.emit.helpers.{sanitize_name}
+use compiler.codegen.mutvec_call_phase
 use compiler.codegen.mutvec_call_region
+use compiler.codegen.mutvec_param_region
 use compiler.codegen.mutvec_region
+use compiler.codegen.variant_specialize
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType}
 use compiler.pipeline
@@ -1039,6 +1048,259 @@ fn handoff_site(func: AnfFunctionDef) CallSite {
   calls[calls.len() - 1]
 }
 
+// ── Discovery-only eligibility and inertness ────────────────────────────
+type DiscoveryRun = .{
+  stage: mutvec_call_suite.MutVecCallStage,
+  decision: mutvec_call_phase.MutVecCallDecision,
+  candidates: Vector<mutvec_param_region.MutVecParamCandidate>,
+}
+
+fn same_ints(a: Vector<Int>, b: Vector<Int>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for x, i in a {
+    if x != b[i] {
+      return false
+    }
+  }
+  true
+}
+
+fn same_upgrades(
+  a: Vector<mutvec_call_phase.MutVecCallAbiUpgrade>,
+  b: Vector<mutvec_call_phase.MutVecCallAbiUpgrade>,
+) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for x, i in a {
+    y := b[i]
+    if x.clone_func != y.clone_func
+      or !same_ints(x.param_slots, y.param_slots)
+      or x.return_mutvec != y.return_mutvec
+      or x.fam != y.fam
+      or x.vector_mono != y.vector_mono {
+      return false
+    }
+  }
+  true
+}
+
+fn discover_with(st: mutvec_call_suite.MutVecCallStage, dec: mutvec_call_phase.MutVecCallDecision) Vector<
+  mutvec_param_region.MutVecParamCandidate,
+> {
+  mutvec_param_region.discover_param_regions(st.prime, dec, st.builtins, st.sem)
+}
+
+fn discovery_run(name: String) Result<DiscoveryRun, String> {
+  st := stage(name)
+  expected := mutvec_call_phase.run_mutvec_call(st.spec, st.builtins)
+  dec := mutvec_call_phase.run_mutvec_call(st.spec, st.builtins)
+  module_before := mutvec_call_suite.anf_fingerprint(dec.module)
+  upgrades_before := dec.abi_upgrades
+  candidates := discover_with(st, dec)
+  try assert.equal(
+    mutvec_call_suite.anf_fingerprint(dec.module),
+    mutvec_call_suite.anf_fingerprint(expected.module),
+  )
+  try assert.equal(module_before, mutvec_call_suite.anf_fingerprint(expected.module))
+  try assert.ok(
+    same_upgrades(upgrades_before, expected.abi_upgrades),
+    "discovery must preserve the existing S4 ABI upgrade list",
+  )
+  .Ok(.{ stage: st, decision: dec, candidates })
+}
+
+fn candidates_at(d: DiscoveryRun, caller_name: String, base: String) Result<
+  Vector<mutvec_param_region.MutVecParamCandidate>,
+  String,
+> {
+  caller := find_func(d.decision.module, caller_name)
+  site := try sole_call_to(d.decision.module, caller, base)
+  .Ok(
+    d.candidates.filter(fn(c) { c.caller == caller.func_id.id and c.result.id == site.result.id }),
+  )
+}
+
+fn candidate_at(d: DiscoveryRun, caller_name: String, base: String) Result<
+  mutvec_param_region.MutVecParamCandidate,
+  String,
+> {
+  found := try d.candidates_at(caller_name, base)
+  if found.len() != 1 {
+    return .Err(
+      "expected one discovery record for ${base} in ${caller_name}, found ${found.len().to_string()}",
+    )
+  }
+  .Ok(found[0])
+}
+
+fn verdict_name(v: mutvec_param_region.MutVecParamVerdict) String {
+  case v {
+    .Accept => "accept",
+    .Reject(reason) => reason.reject_reason_name(),
+  }
+}
+
+fn check_candidate_identity(
+  d: DiscoveryRun,
+  c: mutvec_param_region.MutVecParamCandidate,
+  caller_name: String,
+  base: String,
+) Result<Void, String> {
+  current_caller := find_func(d.decision.module, caller_name)
+  current_site := try sole_call_to(d.decision.module, current_caller, base)
+  original_caller := find_func(d.stage.prime, caller_name)
+  original_site := try sole_call_to(d.stage.prime, original_caller, base)
+  try assert.equal(c.generic_target, original_site.target.id)
+  try assert.equal(c.actual_target, current_site.target.id)
+  try assert.equal(c.site_key, vid.site_key(current_caller.func_id.id, current_site.result.id))
+  if c.receiver_index < 0 or c.receiver_index >= current_site.args.len() {
+    return .Err("receiver index is outside the call argument list")
+  }
+  receiver := try current_site.arg_local(c.receiver_index)
+  try assert.equal(c.receiver.id, receiver.id)
+  .Ok({})
+}
+
+fn assert_positive(d: DiscoveryRun, caller_name: String, base: String, producer: String) Result<
+  mutvec_param_region.MutVecParamCandidate,
+  String,
+> {
+  c := try d.candidate_at(caller_name, base)
+  try d.check_candidate_identity(c, caller_name, base)
+  try assert.ok(
+    c.verdict.verdict_is_accept(),
+    "expected acceptance, got ${verdict_name(c.verdict)}",
+  )
+  try assert.equal(c.receiver_index, 0)
+  try assert.equal(producer_name(c.producer), producer)
+  try assert.ok(c.vector_mono == .Some(.Vector(.Int)), "the receiver must be Vector<Int>")
+  family := case c.family {
+    .Some(f) => f,
+    .None => return .Err("accepted candidate has no element family"),
+  }
+  try assert.equal(family.suffix, "_i64")
+  try assert.ok(
+    case family.elem_wasm {
+      .I64 => true,
+      _ => false,
+    },
+    "the physical representation must come from the Int family registry",
+  )
+  try assert.ok(c.producer_local.is_some(), "the direct producer local must be recorded")
+  .Ok(c)
+}
+
+fn assert_rejected(d: DiscoveryRun, caller_name: String, base: String, reason: String) Result<
+  mutvec_param_region.MutVecParamCandidate,
+  String,
+> {
+  c := try d.candidate_at(caller_name, base)
+  try d.check_candidate_identity(c, caller_name, base)
+  try assert.equal(verdict_name(c.verdict), reason)
+  try assert.is_false(c.verdict.verdict_is_accept())
+  .Ok(c)
+}
+
+fn candidate_signature(candidates: Vector<mutvec_param_region.MutVecParamCandidate>) String {
+  rows := collect c in candidates {
+    family := case c.family {
+      .Some(f) => f.suffix,
+      .None => "none",
+    }
+    "${c.site_key}:${c.caller}:${c.result.id}:${c.generic_target}:${c.actual_target}:${c.receiver_index}:${c.receiver.id}:${producer_name(
+      c.producer,
+    )}:${family}:${verdict_name(c.verdict)}"
+  }
+  rows.join("|")
+}
+
+fn retype_freeze_expr(e: AnfExpr, source: LocalId, target: FuncId) AnfExpr {
+  case e {
+    .Let(local, op, sp, rest) => {
+      next := if local.id == source.id {
+        case op {
+          .ACall(.AGlobalFunc(_), args) => AnfOp.ACall(.AGlobalFunc(target), args),
+          _ => op,
+        }
+      } else {
+        op
+      }
+      .Let(local, next, sp, retype_freeze_expr(rest, source, target))
+    },
+    _ => e,
+  }
+}
+
+fn retype_prime_freeze(prime: AnfModule, caller: Int, source: LocalId, target: FuncId) AnfModule {
+  prime.functions = collect f in prime.functions {
+    if f.func_id.id == caller {
+      f.body = retype_freeze_expr(f.body, source, target)
+      f
+    } else {
+      f
+    }
+  }
+  prime
+}
+
+fn duplicate_args_expr(e: AnfExpr, result: LocalId) AnfExpr {
+  case e {
+    .Let(local, op, sp, rest) => {
+      next := if local.id == result.id {
+        case op {
+          .ACall(.AGlobalFunc(target), args) => AnfOp.ACall(
+            .AGlobalFunc(target),
+            [args[0], args[0]],
+          ),
+          _ => op,
+        }
+      } else {
+        op
+      }
+      .Let(local, next, sp, duplicate_args_expr(rest, result))
+    },
+    _ => e,
+  }
+}
+
+fn duplicate_call_args(module: AnfModule, caller: Int, result: LocalId) AnfModule {
+  module.functions = collect f in module.functions {
+    if f.func_id.id == caller {
+      f.body = duplicate_args_expr(f.body, result)
+      f
+    } else {
+      f
+    }
+  }
+  module
+}
+
+fn insert_outer_before(e: AnfExpr, result: LocalId, inserted: AnfOp) AnfExpr {
+  case e {
+    .Let(local, op, sp, rest) => if local.id == result.id {
+      .Let(.{ id: 990001 }, inserted, span.unknown(), .Let(local, op, sp, rest))
+    } else {
+      .Let(local, op, sp, insert_outer_before(rest, result, inserted))
+    },
+    _ => e,
+  }
+}
+
+fn insert_freeze_before_handoff(module: AnfModule, caller: Int, result: LocalId, inserted: AnfOp) AnfModule {
+  module.functions = collect f in module.functions {
+    if f.func_id.id == caller {
+      f.body = insert_outer_before(f.body, result, inserted)
+      f
+    } else {
+      f
+    }
+  }
+  module
+}
+
 // ── Compiled-run mirrors of the fixtures ────────────────────────────────
 // The suite binary is built by the compiler under test and run by the test
 // runner, so these numbers are produced by the code path the parameter pass
@@ -1730,6 +1992,252 @@ pub fn suite() runner.Suite {
             )
           }
         }
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::sort_return accepts the caller-born collect handoff",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        c := try d.assert_positive("run", "bubble", "collect")
+        try assert.equal(c.actual_target, c.generic_target)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::sum_scalar accepts a direct Vector.make handoff without a route",
+      fn() Result<Void, String> {
+        d := try discovery_run("sum_scalar")
+        c := try d.assert_positive("run", "inc_all_total", "make")
+        try assert.equal(c.actual_target, c.generic_target)
+        try assert.equal(d.decision.spec.routes.len(), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::collect_local joins ownership to its exact 8G route",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        c := try d.assert_positive("run", "add_index", "collect")
+        try assert.ok(c.actual_target != c.generic_target, "the fixture must exercise an 8G clone")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::collect_inline_arg accepts the canonicalized self-copy chain without 8G",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_inline_arg")
+        c := try d.assert_positive("run", "add_index", "collect")
+        try assert.equal(c.actual_target, c.generic_target)
+        run := find_func(d.stage.spec.anf, "run")
+        site := try sole_call_to(d.stage.spec.anf, run, "add_index")
+        try assert.ok(!is_routed(d.stage, run, site), "this positive must not depend on a route")
+        try assert.is_true(c.producer_local.unwrap_or(.{ id: -1 }).id != c.receiver.id)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::two_callers accepts only the dead receiver",
+      fn() Result<Void, String> {
+        d := try discovery_run("two_callers")
+        try d.assert_positive("fresh_caller", "bubble", "collect")
+        try d.assert_rejected("shared_caller", "bubble", "receiver-not-unique")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::live aliases and captured producers fail closed",
+      fn() Result<Void, String> {
+        alias := try discovery_run("arg_alias")
+        try alias.assert_rejected("run", "bubble", "receiver-not-unique")
+        captured := try discovery_run("captured_producer")
+        try captured.assert_rejected("run", "add_index", "receiver-not-unique")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::multiple and duplicate receivers are rejected",
+      fn() Result<Void, String> {
+        d := try discovery_run("two_receivers")
+        c := try d.assert_rejected("run", "merge_min", "multiple-receivers")
+
+        // Constructed ANF: the same local in both receiver positions. The call
+        // identity and route remain intact; only the operand list changes.
+        prime := duplicate_call_args(d.stage.prime, c.caller, c.result)
+        dec := d.decision
+        dec.module = duplicate_call_args(dec.module, c.caller, c.result)
+        dec.spec.anf = dec.module
+        synthetic := d
+        synthetic.stage.prime = prime
+        synthetic.decision = dec
+        synthetic.candidates = discover_with(synthetic.stage, dec)
+        try synthetic.assert_rejected("run", "merge_min", "duplicate-receiver")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::foreign producers and post-freeze rebinds stay persistent",
+      fn() Result<Void, String> {
+        appended := try discovery_run("append_after_freeze")
+        try appended.assert_rejected("run", "shift", "unsupported-producer")
+        incoming := try discovery_run("incoming_pvec")
+        try incoming.assert_rejected("run", "add_index", "unsupported-producer")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::boxed elements and record carriers have no flat receiver",
+      fn() Result<Void, String> {
+        boxed := try discovery_run("boxed_elements")
+        try boxed.assert_rejected("run", "stutter", "unsupported-family")
+        carrier := try discovery_run("record_carrier")
+        found := try carrier.candidates_at("run", "bump")
+        try assert.equal(found.len(), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::forwarding is not a receiver write",
+      fn() Result<Void, String> {
+        d := try discovery_run("forwarded_handle")
+        try d.assert_rejected("run", "outer", "no-receiver-write")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::a second freeze rejects source and constructed ANF shapes",
+      fn() Result<Void, String> {
+        d := try discovery_run("second_freeze")
+        try d.assert_rejected("run", "add_index", "multiple-freezes")
+
+        control := try discovery_run("collect_local")
+        accepted := try control.assert_positive("run", "add_index", "collect")
+        source := accepted.producer_local.unwrap_or(.{ id: -1 })
+        original_run := find_func(control.stage.prime, "run")
+        freeze := defs_of(original_run, source)[0]
+        prime := insert_freeze_before_handoff(
+          control.stage.prime,
+          accepted.caller,
+          accepted.result,
+          freeze,
+        )
+        synthetic := control
+        synthetic.stage.prime = prime
+        synthetic.candidates = discover_with(synthetic.stage, synthetic.decision)
+        try synthetic.assert_rejected("run", "add_index", "multiple-freezes")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::foreign construction calls and loop handoffs are rejected",
+      fn() Result<Void, String> {
+        construction := try discovery_run("call_in_construction")
+        try construction.assert_rejected("run", "add_index", "foreign-construction-call")
+        looped := try discovery_run("loop_handoff")
+        try looped.assert_rejected("run", "add_index", "non-straight-line-handoff")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::typed builder freezes are outside the rewritable producer shape",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        accepted := try d.assert_positive("run", "add_index", "collect")
+        source := accepted.producer_local.unwrap_or(.{ id: -1 })
+        typed := d.stage.builtins.id("vector$builder_freeze_i64")
+        prime := retype_prime_freeze(d.stage.prime, accepted.caller, source, typed)
+        synthetic := d
+        synthetic.stage.prime = prime
+        synthetic.candidates = discover_with(synthetic.stage, synthetic.decision)
+        try synthetic.assert_rejected("run", "add_index", "unsupported-producer")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::stale conflicting recursive and capped routes fail closed",
+      fn() Result<Void, String> {
+        d := try discovery_run("collect_local")
+        accepted := try d.assert_positive("run", "add_index", "collect")
+        route := d.decision.spec.routes[0]
+
+        stale_dec := d.decision
+        stale_dec.spec.routes = []
+        stale := d
+        stale.decision = stale_dec
+        stale.candidates = discover_with(stale.stage, stale_dec)
+        try stale.assert_rejected("run", "add_index", "stale-route")
+
+        ambiguous_dec := d.decision
+        ambiguous_dec.spec.routes = [route, route]
+        ambiguous := d
+        ambiguous.decision = ambiguous_dec
+        ambiguous.candidates = discover_with(ambiguous.stage, ambiguous_dec)
+        try ambiguous.assert_rejected("run", "add_index", "ambiguous-route")
+
+        recursive_route := route
+        recursive_route.recursive_routes = [accepted.site_key]
+        recursive_dec := d.decision
+        recursive_dec.spec.routes = [recursive_route]
+        recursive := d
+        recursive.decision = recursive_dec
+        recursive.candidates = discover_with(recursive.stage, recursive_dec)
+        try recursive.assert_rejected("run", "add_index", "recursive-route")
+
+        inline := try discovery_run("collect_inline_arg")
+        inline_accepted := try inline.assert_positive("run", "add_index", "collect")
+        capped_route := route
+        capped_route.generic_func = inline_accepted.generic_target
+        capped_route.clone_func = -1
+        capped_route.clone_name = ""
+        capped_route.route_sites = [inline_accepted.site_key]
+        capped_route.recursive_routes = []
+        capped_route.fallback_reason = .Some(.OverCap)
+        capped_dec := inline.decision
+        capped_dec.spec.routes = [capped_route]
+        capped := inline
+        capped.decision = capped_dec
+        capped.candidates = discover_with(capped.stage, capped_dec)
+        try capped.assert_rejected("run", "add_index", "route-unavailable")
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::callers changed by an earlier S4 pass are skipped",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        accepted := try d.assert_positive("run", "bubble", "collect")
+        dec := d.decision
+        dec.module = duplicate_call_args(dec.module, accepted.caller, accepted.result)
+        synthetic := d
+        synthetic.decision = dec
+        synthetic.candidates = discover_with(synthetic.stage, dec)
+        found := try synthetic.candidates_at("run", "bubble")
+        try assert.equal(found.len(), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::no prior view or summary means no candidates",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        try d.assert_positive("run", "bubble", "collect")
+
+        no_view := d.decision
+        no_view.spec.pruned_view = variant_specialize.no_reuse_view()
+        try assert.equal(discover_with(d.stage, no_view).len(), 0)
+
+        no_summary := d.decision
+        no_summary.spec.summary = variant_specialize.no_reuse_summary()
+        try assert.equal(discover_with(d.stage, no_summary).len(), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "discovery::candidate order and verdicts are deterministic",
+      fn() Result<Void, String> {
+        d := try discovery_run("sort_return")
+        again := discover_with(d.stage, d.decision)
+        try assert.equal(candidate_signature(d.candidates), candidate_signature(again))
         .Ok({})
       },
     )

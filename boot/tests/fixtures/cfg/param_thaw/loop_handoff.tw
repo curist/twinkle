@@ -1,0 +1,27 @@
+// Negative: a receiver constructed outside a loop is handed over in the loop
+// body. A flat handoff would consume the same backing repeatedly.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i + 1
+  }
+  total := 0
+  i := 0
+  for i < 2 {
+    out := add_index(xs)
+    total = total + out[i]
+    i = .inc()
+  }
+  total
+}
+
+println(run(4))
