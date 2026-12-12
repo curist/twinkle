@@ -68,6 +68,22 @@ fn block0(f: cfg.CfgFunction) cfg.CfgBlock {
   f.blocks[0]
 }
 
+fn live_block(id: Int, term: cfg.Terminator) cfg.CfgBlock {
+  .{
+    id: .{ id },
+    name: "b${id}",
+    params: [],
+    bound: [],
+    payload_src: .None,
+    instructions: [],
+    terminator: .Some(term),
+    preds: [],
+    succs: [],
+    entry: cfg.empty_block_facts(),
+    exit: cfg.empty_block_facts(),
+  }
+}
+
 fn live_contains(live: Vector<Int>, id: Int) Bool {
   for x in live {
     if x == id {
@@ -174,6 +190,72 @@ fn analyze_source(src: String) Result<cfg.CfgView, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("cfg ownership facts")
+    .test(
+      "liveness revisits a disconnected self-loop until its rotated arguments stabilize",
+      fn() {
+        entry := live_block(0, .Return(.None))
+        edge := cfg.CfgEdge.{
+          target: .{ id: 17 },
+          args: [.ALocal(lid(2)), .ALocal(lid(3)), .ALocal(lid(1))],
+        }
+        header := live_block(17, .LoopBackEdge(edge.target, edge.args))
+        header.params = [lid(1), lid(2), lid(3)]
+        header.preds = [edge]
+        header.succs = [edge]
+
+        // Only L1 is used directly. Its back edge makes L2, then L3 live.
+        header.instructions = [.{ anf_local: lid(4), op: .AInit(.ALocal(lid(1))), text: "" }]
+        v := cfg.CfgView.{
+          functions: [.{ func_id: 1, name: "f", params: [], blocks: [entry, header] }],
+        }
+        loop_block := ownership.analyze(v, b_reg(), sem()).functions[0].blocks[1]
+        try assert.equal(loop_block.entry.live, [1, 2, 3])
+        assert.equal(loop_block.exit.live, [1, 2, 3])
+      },
+    )
+    .test(
+      "liveness translates a sparse join and retains a late live-out killed by assignment",
+      fn() {
+        left_id := cfg.BlockId.{ id: 1 }
+        right_id := cfg.BlockId.{ id: 9 }
+        join_id := cfg.BlockId.{ id: 41 }
+        entry := live_block(0, .CondBranch(.ALocal(lid(4)), left_id, [], right_id, []))
+        entry.succs = [.{ target: left_id, args: [] }, .{ target: right_id, args: [] }]
+        a := cfg.CfgEdge.{ target: join_id, args: [.ALocal(lid(6)), .ALocal(lid(5))] }
+        b := cfg.CfgEdge.{ target: join_id, args: [.ALocal(lid(5)), .ALocal(lid(6))] }
+        left := live_block(1, .Branch(join_id, a.args))
+        left.preds = [.{ target: entry.id, args: [] }]
+        left.succs = [a]
+        left.instructions = [.{ anf_local: lid(7), op: .AAssign(lid(5), .ALitInt(0)), text: "" }]
+        right := live_block(9, .Branch(join_id, b.args))
+        right.preds = left.preds
+        right.succs = [b]
+        join := live_block(41, .Return(.Some(.ALocal(lid(11)))))
+        join.params = [lid(10), lid(11)]
+        join.preds = [.{ target: left_id, args: a.args }, .{ target: right_id, args: b.args }]
+
+        // Reverse order sees the left arm before the join, despite its lower ID.
+        f := cfg.CfgFunction.{
+          func_id: 1,
+          name: "f",
+          params: [lid(4), lid(5), lid(6)],
+          blocks: [entry, right, join, left],
+        }
+        once := ownership.prune_dead_merge(.{ functions: [f] })
+        twice := ownership.prune_dead_merge(once)
+        try assert.equal(once.functions[0].blocks[2].params.len(), 1)
+        try assert.equal(once.render_view(), twice.render_view())
+        for view in [cfg.CfgView.{ functions: [f] }, twice] {
+          blocks := ownership.analyze(view, b_reg(), sem()).functions[0].blocks
+          try assert.equal(blocks[0].entry.live, [4, 6])
+          try assert.equal(blocks[1].exit.live, [6])
+          try assert.equal(blocks[2].entry.live, [11])
+          try assert.equal(blocks[3].exit.live, [5])
+          try assert.is_true(blocks[3].entry.live.is_empty())
+        }
+        .Ok({})
+      },
+    )
     .test(
       "phase2 t4: a live-through local is live across boundaries; a def is not live-in",
       fn() {

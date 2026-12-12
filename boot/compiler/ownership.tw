@@ -778,12 +778,16 @@ fn live_get(live: Dict<Int, BlockLive>, id: Int) BlockLive {
 }
 
 fn block_by_id(blocks: Vector<CfgBlock>, id: Int) CfgBlock {
+  blocks[block_index_by_id(blocks, id)]
+}
+
+fn block_index_by_id(blocks: Vector<CfgBlock>, id: Int) Int {
   if id >= 0 and id < blocks.len() and blocks[id].id.id == id {
-    return blocks[id]
+    return id
   }
-  for b in blocks {
+  for b, idx in blocks {
     if b.id.id == id {
-      return b
+      return idx
     }
   }
   error("ownership: unknown block ${id}")
@@ -3640,21 +3644,31 @@ fn compute_liveness_labeled(blocks: Vector<CfgBlock>, label: String) Dict<Int, B
   for b in blocks {
     live[b.id.id] = BlockLive.{ live_in: [], live_out: [] }
   }
-  changed := true
+
+  // The first sweep visits every block, including disconnected components.
+  // Keep only pending revisits in the set, keyed by actual block ID.
+  dirty: Dict<Int, Bool> = Dict.new()
   rounds := 0
   succ_edges_seen := 0
   lookup_steps_est := 0
   scans := 0
   snapshot_elems := 0
   max_live_width := 0
-  for changed {
-    changed = false
+  for rounds == 0 or dirty.len() > 0 {
     rounds = .inc()
 
-    // iterate in reverse block-id order (blocks are appended in ~RPO)
+    // Preserve reverse vector order. Clear before scanning so a self-edge
+    // can schedule the same block for the next sweep.
     idx := blocks.len() - 1
     for idx >= 0 {
       blk := blocks[idx]
+      if rounds > 1 {
+        if !dirty.has(blk.id.id) {
+          idx = .dec()
+          continue
+        }
+        dirty = .remove(blk.id.id)
+      }
 
       // live_out = ∪ over succ edges of edge_live_contribution
       lo: Vector<Int> = []
@@ -3685,9 +3699,20 @@ fn compute_liveness_labeled(blocks: Vector<CfgBlock>, label: String) Dict<Int, B
         }
       }
       prev := live_get(live, blk.id.id)
-      if !same_live(prev.live_in, li) or !same_live(prev.live_out, lo) {
-        changed = true
+      in_changed := !same_live(prev.live_in, li)
+      if in_changed or !same_live(prev.live_out, lo) {
+        // A local definition can kill a live-out change before entry.
         live[blk.id.id] = BlockLive.{ live_in: li, live_out: lo }
+      }
+      if in_changed {
+        for pe in blk.preds {
+          pred := pe.target.id
+
+          // Lower positions are already pending on the first sweep.
+          if rounds > 1 or block_index_by_id(blocks, pred) >= idx {
+            dirty[pred] = true
+          }
+        }
       }
       idx = .dec()
     }

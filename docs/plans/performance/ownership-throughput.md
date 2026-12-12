@@ -10,8 +10,8 @@ which targets generated user programs.
 | 1 | Land integer-set and liveness improvements | Implemented |
 | 2 | Land redundant fixed-point elimination | Implemented |
 | 3 | Optimize predecessor joins and widening | Implemented |
-| 4 | Investigate a dirty-predecessor liveness worklist | Next experiment |
-| 5 | Reduce speculative field-tier specialization | After the worklist decision |
+| 4 | Use a dirty-predecessor liveness worklist | Implemented |
+| 5 | Reduce speculative field-tier specialization | Next experiment |
 
 Work on one priority at a time. Record the measurements and the decision here
 before moving on. A negative result with a reproducible explanation closes
@@ -19,7 +19,7 @@ an investigation.
 
 ## Results
 
-The final implementation rebuilt a frozen copy of `90c6cda0` in
+Priorities 1–3 (`51c73ee1`) rebuilt a frozen copy of `90c6cda0` in
 **21.62–21.71 s**, down from **28.47–28.49 s** with the original compiler.
 That saves about 24% of build time. Both compilers produced identical Wasm
 for the same input. The new compiler also reached the self-host fixed point
@@ -57,7 +57,7 @@ ANF showed no hot primitive parameter update loop like AWFY bubble.
 
 ## Implemented changes
 
-All three changes live in [ownership.tw](../../../boot/compiler/ownership.tw).
+The ownership changes live in [ownership.tw](../../../boot/compiler/ownership.tw).
 
 1. **Integer sets and liveness.** Detect duplicate insertions before building
    a prefix and disjoint differences before copying. Use indexed block lookup
@@ -75,32 +75,57 @@ All three changes live in [ownership.tw](../../../boot/compiler/ownership.tw).
    next map unchanged when no lock exists or can be introduced. Read the
    previous value only for a changed key with history.
 
-## 4. Investigate a dirty-predecessor liveness worklist
+## 4. Backward liveness worklist
 
-**Hypothesis** — after the first backward sweep, many blocks have unchanged
-successor inputs. Skipping their scans may pay for maintaining a worklist.
+**Keep the worklist.** On 2026-12-12, the saved compiler reproduced itself
+byte-for-byte on frozen `51c73ee1`. The rebuilt worklist compiler then saved
+**0.61 s (2.8%)** at the median on that same input. All untraced runs used
+the same Deno driver and directory, in ABBA then BAAB order. A is the full
+sweep and B is the worklist. Each run produced the baseline Wasm.
 
-- [ ] Profile `compute_liveness_labeled` again after priorities 1–3. Separate
-  pruning, summary and analysis calls. Measure scans, changed live-in sets,
-  live-out-only changes and time spent on small versus large functions.
-- [ ] Preserve the current full sweep as a temporary differential reference.
-  Start every block dirty, including disconnected blocks. Visit blocks in the
-  current reverse vector order. Clear a block before processing it so a self
-  edge can enqueue it again. When live-in changes, mark each predecessor
-  dirty using its actual block ID. Process later positions in this sweep and
-  already visited positions in the next. Stop when no dirty blocks remain.
-- [ ] Always store changed live-out, even if a local definition kills the
-  difference before entry. Only live-in feeds predecessors through
-  `edge_live_contribution`. Preserve edge-argument translation, terminator
-  uses, assignment kills and pattern-bound locals. Leave the forward solver
-  and its widening order alone.
-- [ ] Compare both live sets for every block against the reference. Cover
-  self-loops, nested loops, joins with different positional arguments, a
-  live-out-only change, disconnected blocks and non-dense block IDs. Include
-  repeated pruning and the real self-build.
-- [ ] Apply the verification protocol below. Keep the change only if savings
-  survive repeated end-to-end measurements. If worklist bookkeeping dominates,
-  record the result and revert only the experiment.
+| Payload | Wall time | Median |
+|---|---|---|
+| A · full sweep | 21.38–21.56 s | 21.425 s |
+| B · worklist | 20.77–20.87 s | 20.815 s |
+
+The first reverse sweep visits every block, including disconnected blocks.
+Only a change to live-in can affect predecessors. Store changed live-out
+even when a definition kills the change before entry. Keep pending revisits
+in a dictionary keyed by predecessor ID. On the first sweep, skip enqueueing
+predecessors still to come, using their actual vector positions even for
+sparse IDs. Later sweeps clear each pending ID before scanning, so a self-edge
+can schedule another visit. This preserves the original order, edge argument
+translation and transfer rules. The forward solver and widening are unchanged.
+
+The initial `Set.new` prototype failed to bootstrap with Rust stage 0.
+The measurements above use the final `Dict<Int, Bool>` implementation.
+
+### Where the time went
+
+Separate `TWINKLE_TIMINGS=1` runs with temporary counters on every
+`compute_liveness_labeled` call show roughly half the scans disappeared.
+Live-in changes and live-out-only changes matched on every call. Times
+include instrumentation and can vary with GC.
+
+| Caller | Scans A → B | Live-in changes | Live-out only | Time A → B (ms) |
+|---|---:|---:|---:|---:|
+| Pruning | 271,440 → 141,895 | 127,560 | 3,076 | 453 → 296 |
+| Summary | 533,345 → 269,974 | 246,425 | 4,489 | 782 → 461 |
+| Call uniqueness | 63,971 → 32,877 | 31,350 | 98 | 132 → 77 |
+| Analysis | 84,632 → 46,196 | 43,677 | 178 | 261 → 136 |
+| Total | 953,388 → 490,942 | 449,012 | 7,841 | 1,629 → 970 |
+
+Functions with at least 32 blocks accounted for most of the saving
+(1,198 → 672 ms). Smaller functions also improved (431 → 298 ms).
+The split was for profiling only. The same algorithm handles both groups.
+
+A temporary copy of the original sweep compared both sorted live sets
+at every block during the frozen self-build and the CFG suites. All matched,
+including nested loops, a disconnected self-loop with rotating arguments,
+a sparse join with different positional arguments, an assignment killing a
+late live-out change and repeated pruning. The sorted FIXVERIFY census matched
+the baseline, including the existing mismatches listed above. Stage 3 and
+stage 4 produced identical Wasm. The full boot and Rust suites passed.
 
 ## 5. Reduce speculative field-tier specialization
 
@@ -132,10 +157,11 @@ additional field candidates and more expensive solves. Gating
 ## Verification protocol for each experiment
 
 1. Save a baseline compiler payload and freeze the input tree **before**
-   editing. Compare old and new compilers against the same source, in the
-   same directory, using `BOOT_WASM` with the Deno driver. Alternate runs
-   sequentially. Time builds without tracing and collect phase timings in
-   separate runs with `TWINKLE_TIMINGS=1`.
+   editing. If using `git archive`, also copy the generated
+   `boot/lib/module/core_lib.tw` into the frozen tree. Compare old and new
+   compilers against the same source in the same directory, using `BOOT_WASM`
+   with the Deno driver. Alternate runs sequentially. Time builds without
+   tracing and collect phase timings in separate runs with `TWINKLE_TIMINGS=1`.
 2. Require byte-identical output on that fixed input. For each compiler run
    with both `TWINKLE_FIXVERIFY=1` and `TWINKLE_FIXVERIFY_CENSUS=1`. Compare
    sorted unique `[fixverify:census]` rows against the baseline. Investigate

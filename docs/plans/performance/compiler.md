@@ -32,8 +32,10 @@ justifies a change on its own. For codegen/ownership work, gate every change on
 ## Ownership throughput (2026-12-12)
 
 See the [ownership throughput plan](ownership-throughput.md) for the current
-measurements and implementation queue. The next experiment is a backward
-liveness worklist. The forward ownership worklist is already in production.
+measurements and implementation queue. The backward liveness worklist reduced
+median self-build time by 0.61 s (2.8%) on frozen `51c73ee1`. It preserves
+reverse vector order and schedules predecessors only on live-in changes.
+The next experiment concerns speculative field-tier specialization.
 
 ## Earlier baseline (2026-09-30, after recursive-aggregate + boxed-reference MutVec)
 
