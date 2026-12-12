@@ -121,6 +121,8 @@ pub type PreparedCodegen = .{
   // `prepared` below — see `mutvec_repr.tw`'s header for why acting on
   // `abi_upgrades` needs that later rewrite first.
   mutvec_call_decision: mutvec_call_phase.MutVecCallDecision,
+  // Final parameter-handoff dispositions, including persistent fallbacks.
+  param_sites: Vector<mutvec_param_rewrite.MutVecParamSiteDecision>,
   closure_conversion: ClosureConversion,
   produced_decisions: mutable_produce.ProducedDecisions,
   prepared: PreparedModule,
@@ -297,6 +299,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     builder_anf: anf_prime,
     specialization: spec,
     mutvec_call_decision: decision,
+    param_sites: param_rewrite.sites,
     closure_conversion,
     produced_decisions,
     prepared,

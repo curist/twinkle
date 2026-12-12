@@ -34,10 +34,22 @@ use lib.source.span
 
 pub type MutVecParamCommit = .{ site_key: Int, sibling: Int }
 
+// The final disposition of one discovered call site. A selected sibling is
+// nonnegative; otherwise `fallback_reason` explains why the original persistent
+// call remains. The candidate is retained so reporting uses the committed
+// post-rewrite decision rather than discovery's preliminary accept/reject bit.
+pub type MutVecParamSiteDecision = .{
+  candidate: MutVecParamCandidate,
+  exit: mutvec_param_verify.MutVecParamExit?,
+  selected_sibling: Int,
+  fallback_reason: String,
+}
+
 pub type MutVecParamRewrite = .{
   decision: MutVecCallDecision,
   changed: Bool,
   commits: Vector<MutVecParamCommit>,
+  sites: Vector<MutVecParamSiteDecision>,
 }
 
 pub fn run_mutvec_param_rewrite(
@@ -48,7 +60,40 @@ pub fn run_mutvec_param_rewrite(
 ) MutVecParamRewrite {
   candidates := mutvec_param_region.discover_param_regions(prime, dec, b, sem)
   verified := mutvec_param_verify.verify_param_candidates(dec, candidates, b)
-  rewrite_verified_param_regions(prime, dec, verified, b, sem)
+  rewrite := rewrite_verified_param_regions(prime, dec, verified, b, sem)
+
+  // Body verification receives only discovery accepts. Merge their final
+  // outcomes back over the complete discovery order so census rows also cover
+  // producer, route and ownership rejections.
+  merged: Vector<MutVecParamSiteDecision> = []
+  for c in candidates {
+    case c.verdict {
+      .Reject(reason) => merged = .append(
+        .{
+          candidate: c,
+          exit: .None,
+          selected_sibling: -1,
+          fallback_reason: reason.reject_reason_name(),
+        },
+      ),
+      .Accept => {
+        found := rewrite.sites.find(fn(d) { d.candidate.site_key == c.site_key })
+        merged = .append(
+          case found {
+            .Some(d) => d,
+            .None => .{
+              candidate: c,
+              exit: .None,
+              selected_sibling: -1,
+              fallback_reason: "missing-body-verdict",
+            },
+          },
+        )
+      },
+    }
+  }
+  rewrite.sites = merged
+  rewrite
 }
 
 fn func_at(functions: Vector<AnfFunctionDef>, id: Int) AnfFunctionDef? {
@@ -239,6 +284,8 @@ fn same_body(a: MutVecParamBody, b: MutVecParamBody) Bool {
 
 type AcceptedSite = .{ verification: MutVecParamVerification, body: MutVecParamBody }
 
+type SiteGrouping = .{ groups: Vector<SiteGroup>, sites: Vector<MutVecParamSiteDecision> }
+
 type SiteGroup = .{
   generic: Int,
   receiver_index: Int,
@@ -262,29 +309,56 @@ fn group_sites(
   verified: Vector<MutVecParamVerification>,
   b: BuiltinRegistry,
   sem: OptimizerSemantics,
-) Vector<SiteGroup> {
+) SiteGrouping {
   groups: Vector<SiteGroup> = []
+  sites: Vector<MutVecParamSiteDecision> = []
   for v in verified {
     body := case v.verdict {
       .Accept(accepted) => accepted,
-      .Reject(_) => continue,
-    }
-
-    // Structural rejection, not a comment or a retarget to trapping mutvec_get.
-    if has_optional_read(body) {
-      continue
+      .Reject(reason) => {
+        sites = .append(
+          .{
+            candidate: v.candidate,
+            exit: .None,
+            selected_sibling: -1,
+            fallback_reason: reason.verify_reason_name(),
+          },
+        )
+        continue
+      },
     }
     c := v.candidate
-    if body.generic_target != c.generic_target or body.actual_target != c.actual_target {
+    early_reason := cond {
+      // Optional get needs an Option-preserving expansion, not mutvec_get.
+      has_optional_read(body) => "optional-read",
+      body.generic_target != c.generic_target or body.actual_target != c.actual_target => "stale-verified-body",
+      c.family.is_none() => "unsupported-family",
+      !ownership_reverified(prime, dec, c, b, sem) => "ownership-reverify",
+      _ => "",
+    }
+    if early_reason != "" {
+      sites = .append(
+        .{
+          candidate: c,
+          exit: .Some(body.exit),
+          selected_sibling: -1,
+          fallback_reason: early_reason,
+        },
+      )
       continue
     }
     family := case c.family {
       .Some(f) => f,
-      .None => continue,
+      .None => error("accepted parameter handoff lost its element family"),
     }
-    if !ownership_reverified(prime, dec, c, b, sem) {
-      continue
-    }
+    sites = .append(
+      .{
+        candidate: c,
+        exit: .Some(body.exit),
+        selected_sibling: -1,
+        fallback_reason: "not-committed",
+      },
+    )
     site := AcceptedSite.{ verification: v, body }
     found := -1
     for g, i in groups {
@@ -319,7 +393,35 @@ fn group_sites(
       groups[found] = g
     }
   }
-  groups
+  .{ groups, sites }
+}
+
+fn set_site_outcome(
+  sites: Vector<MutVecParamSiteDecision>,
+  site_key: Int,
+  sibling: Int,
+  reason: String,
+) Vector<MutVecParamSiteDecision> {
+  for d, i in sites {
+    if d.candidate.site_key == site_key {
+      d.selected_sibling = sibling
+      d.fallback_reason = reason
+      sites[i] = d
+    }
+  }
+  sites
+}
+
+fn set_group_outcome(
+  sites: Vector<MutVecParamSiteDecision>,
+  g: SiteGroup,
+  sibling: Int,
+  reason: String,
+) Vector<MutVecParamSiteDecision> {
+  for site in g.sites {
+    sites = set_site_outcome(sites, site.verification.candidate.site_key, sibling, reason)
+  }
+  sites
 }
 
 // Project the group representative back to the body record for exact comparison.
@@ -1062,24 +1164,33 @@ pub fn rewrite_verified_param_regions(
   b: BuiltinRegistry,
   sem: OptimizerSemantics,
 ) MutVecParamRewrite {
-  groups := group_sites(prime, dec, verified, b, sem)
+  grouping := group_sites(prime, dec, verified, b, sem)
   staged := dec.module
   upgrades := dec.abi_upgrades
   commits: Vector<MutVecParamCommit> = []
+  sites := grouping.sites
   used: Vector<Int> = []
   reserved: Dict<Int, Int> = Dict.new()
   changed := false
-  for g in groups {
-    if !g.valid or g.sites.len() == 0 or g.group_overlap(used) {
+  for g in grouping.groups {
+    rejection := cond {
+      !g.valid => "inconsistent-verified-body",
+      g.sites.len() == 0 or g.group_overlap(used) => "overlapping-site",
+      _ => "",
+    }
+    if rejection != "" {
+      sites = set_group_outcome(sites, g, -1, rejection)
       continue
     }
     existing := existing_variant_count(dec, g.generic)
     added := reserved.get(g.generic).unwrap_or(0)
     if existing + added >= variant_specialize.variant_cap {
+      sites = set_group_outcome(sites, g, -1, "variant-cap")
       continue
     }
     built := commit_group(staged, dec.module, g, b)
     if !built.ok {
+      sites = set_group_outcome(sites, g, -1, "rewrite-failed")
       continue
     }
     staged = built.module
@@ -1087,17 +1198,17 @@ pub fn rewrite_verified_param_regions(
     reserved[g.generic] = added + 1
     used = g.mark_group_keys(used)
     for site in g.sites {
-      commits = .append(
-        .{ site_key: site.verification.candidate.site_key, sibling: built.upgrade.clone_func },
-      )
+      key := site.verification.candidate.site_key
+      commits = .append(.{ site_key: key, sibling: built.upgrade.clone_func })
+      sites = set_site_outcome(sites, key, built.upgrade.clone_func, "")
     }
     changed = true
   }
   if !changed {
-    return .{ decision: dec, changed: false, commits: [] }
+    return .{ decision: dec, changed: false, commits: [], sites }
   }
   out := dec
   out.module = staged
   out.abi_upgrades = upgrades
-  .{ decision: out, changed: true, commits }
+  .{ decision: out, changed: true, commits, sites }
 }

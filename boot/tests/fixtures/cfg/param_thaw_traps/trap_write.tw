@@ -1,0 +1,12 @@
+// A selected scalar-exit sibling must preserve trapping indexed-write bounds.
+fn write_then_read(xs: Vector<Int>, index: Int) Int {
+  xs[index] = 9
+  xs[0]
+}
+
+pub fn run(index: Int) Int {
+  xs := Vector.make(3, 7)
+  write_then_read(xs, index)
+}
+
+println(run(-1))

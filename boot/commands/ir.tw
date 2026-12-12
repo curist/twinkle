@@ -3,6 +3,7 @@
 use @std.proc
 
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
+use compiler.anf.{AnfModule}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
@@ -14,6 +15,8 @@ use compiler.codegen.mutable_audit
 use compiler.codegen.mutable_produce
 use compiler.codegen.mutvec_aggregate_region
 use compiler.codegen.mutvec_aggregate_verify
+use compiler.codegen.mutvec_param_rewrite
+use compiler.codegen.mutvec_param_verify
 use compiler.codegen.mutvec_region
 use compiler.codegen.ownership_verdicts
 use compiler.codegen.variant_specialize
@@ -202,6 +205,54 @@ fn aggregate_verdict_reason(v: mutvec_aggregate_verify.AggregateVerdict) String 
   }
 }
 
+fn param_exit_name(exit: mutvec_param_verify.MutVecParamExit?) String {
+  case exit {
+    .Some(.VectorReturn) => "vector",
+    .Some(.ScalarReturn) => "scalar",
+    .None => "-",
+  }
+}
+
+fn param_func_name(m: AnfModule, id: Int) String {
+  for f in m.functions {
+    if f.func_id.id == id {
+      return f.name
+    }
+  }
+  "f${id.to_string()}"
+}
+
+// Report the committed disposition, not discovery's preliminary verdict: a
+// selected sibling names the emitted flat target, while every other row keeps
+// the fallback produced by the last gate that actually refused the handoff.
+fn render_param_rows(sites: Vector<mutvec_param_rewrite.MutVecParamSiteDecision>, m: AnfModule) String {
+  out := "\nparam-thaw\nsite\ttarget\treceiver\tfamily\texit\tselected_sibling\tfallback_reason\n"
+  for d in sites {
+    c := d.candidate
+    family := case c.family {
+      .Some(f) => f.mono_key,
+      .None => "-",
+    }
+    selected := if d.selected_sibling >= 0 {
+      "f${d.selected_sibling.to_string()}_${param_func_name(m, d.selected_sibling)}"
+    } else {
+      "-"
+    }
+    reason := if d.fallback_reason == "" {
+      "-"
+    } else {
+      d.fallback_reason
+    }
+    site := "f${c.caller.to_string()}/L${c.result.id.to_string()}"
+    receiver := "L${c.receiver.id.to_string()}[${c.receiver_index.to_string()}]"
+    target := param_func_name(m, c.generic_target)
+    out = .concat(
+      "${site}\t${target}\t${receiver}\t${family}\t${param_exit_name(d.exit)}\t${selected}\t${reason}\n",
+    )
+  }
+  out
+}
+
 fn render_aggregate_region_row(r: mutvec_aggregate_region.AggregateMutVecRegion, reason: String) String {
   scalar_ids := collect s in r.scalar_fields {
     ".f${s.field.id}"
@@ -256,7 +307,8 @@ pub fn render_mutvec_rows(artifacts: PipelineArtifacts) String {
 /// Replaces the old per-site `census.render_sites` listing.
 pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) String {
   sites := census.census_sites(artifacts.opt, artifacts.builtins)
-  out := census.tally_from_sites(sites).render_census()
+  out := "pre-specialization census\n"
+  out = .concat(census.tally_from_sites(sites).render_census())
   if include_sites {
     prepared_codegen := codegen.prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
     s := prepared_codegen.optimizer_semantics
@@ -276,8 +328,11 @@ pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) S
     produced := prepared_codegen.produced_decisions
     prepared := prepared_codegen.prepared
     audit_rows := mutable_audit.audit_prepared_calls(prepared, artifacts.env, artifacts.builtins)
-    out = .concat("\nmutable decisions\n")
+    out = .concat("\npost-S4 mutable decisions\n")
     out = .concat(mutable_audit.render_audit_rows(audit_rows))
+    out = .concat(
+      render_param_rows(prepared_codegen.param_sites, prepared_codegen.mutvec_call_decision.module),
+    )
 
     region_vs := region_fact.region_verdicts(artifacts.opt, artifacts.builtins)
 
