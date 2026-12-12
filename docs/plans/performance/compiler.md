@@ -29,7 +29,13 @@ justifies a change on its own. For codegen/ownership work, gate every change on
 **byte-identical output** (A/B diff) plus the `make stage2` fixed point
 (stage3 == stage4).
 
-## Current baseline (2026-09-30, after recursive-aggregate + boxed-reference MutVec)
+## Ownership throughput (2026-12-12)
+
+See the [ownership throughput plan](ownership-throughput.md) for the current
+measurements and implementation queue. The next experiment is a backward
+liveness worklist. The forward ownership worklist is already in production.
+
+## Earlier baseline (2026-09-30, after recursive-aggregate + boxed-reference MutVec)
 
 Compiling `boot/main.tw` (277 modules / ~4752 functions, `wanted` 4155) with the
 bundled CLI, sound-uniqueness codegen enabled (the default). After the

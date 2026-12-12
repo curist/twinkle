@@ -126,6 +126,33 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "merge_targeted own: first unlocked change replaces the domain exactly",
+      fn() {
+        old: LocalMap<Int> = local_map.local_map()
+        old = .set(3, 1)
+        old = .set(5, 0)
+        next: LocalMap<Int> = local_map.local_map()
+        next = .set(3, 0)
+        next = .set(7, 1)
+        res := ownership.merge_targeted(
+          old,
+          next,
+          local_map.local_map(),
+          [],
+          false,
+          false,
+          2,
+          ownership.join_own_tag,
+          ints_eq,
+        )
+        try assert.equal(res.locked.len(), 0)
+        try assert.equal(get_or_neg(res.map, 3), 0)
+        try assert.equal(get_or_neg(res.map, 5), -1)
+        try assert.equal(get_or_neg(res.map, 7), 1)
+        .Ok({})
+      },
+    )
+    .test(
       "merge_targeted own: oscillation back to prev locks + meets",
       fn() {
         old: LocalMap<Int> = local_map.local_map()

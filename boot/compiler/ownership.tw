@@ -708,12 +708,13 @@ fn live_contains_int(v: Vector<Int>, id: Int) Bool {
 }
 
 fn insert_sorted(v: Vector<Int>, id: Int) Vector<Int> {
+  // Duplicate insertions are common in key unions. Avoid building a discarded prefix.
+  if live_contains_int(v, id) {
+    return v
+  }
   out: Vector<Int> = []
   inserted := false
   for x in v {
-    if x == id {
-      return v
-    }
     if !inserted and id < x {
       out = .append(id)
       inserted = true
@@ -735,6 +736,16 @@ fn union_sorted(a: Vector<Int>, b: Vector<Int>) Vector<Int> {
 }
 
 fn diff_sorted(a: Vector<Int>, remove: Vector<Int>) Vector<Int> {
+  overlap := false
+  for id in remove {
+    if live_contains_int(a, id) {
+      overlap = true
+      break
+    }
+  }
+  if !overlap {
+    return a
+  }
   out: Vector<Int> = []
   for x in a {
     if !live_contains_int(remove, x) {
@@ -767,6 +778,9 @@ fn live_get(live: Dict<Int, BlockLive>, id: Int) BlockLive {
 }
 
 fn block_by_id(blocks: Vector<CfgBlock>, id: Int) CfgBlock {
+  if id >= 0 and id < blocks.len() and blocks[id].id.id == id {
+    return blocks[id]
+  }
   for b in blocks {
     if b.id.id == id {
       return b
@@ -780,15 +794,18 @@ fn block_by_id(blocks: Vector<CfgBlock>, id: Int) CfgBlock {
 fn edge_live_contribution(succ: CfgBlock, succ_live_in: Vector<Int>, edge_args: Vector<Atom>) Vector<
   Int,
 > {
+  if succ.params.len() == 0 {
+    return succ_live_in
+  }
   param_ids := collect p in succ.params {
     p.id
   }
 
-  // values live past the join, named directly (not a param)
+  // Filtering the sorted, unique live-in set preserves both properties.
   acc: Vector<Int> = []
   for id in succ_live_in {
     if !live_contains_int(param_ids, id) {
-      acc = insert_sorted(acc, id)
+      acc = .append(id)
     }
   }
 
@@ -3648,7 +3665,12 @@ fn compute_liveness_labeled(blocks: Vector<CfgBlock>, label: String) Dict<Int, B
         }
         succ := block_by_id(blocks, e.target.id)
         succ_in := live_get(live, succ.id.id).live_in
-        lo = union_sorted(lo, edge_live_contribution(succ, succ_in, e.args))
+        part := edge_live_contribution(succ, succ_in, e.args)
+        lo = if lo.len() == 0 {
+          part
+        } else {
+          union_sorted(lo, part)
+        }
       }
       scan := scan_block_backward(blk, lo)
       li := scan.live_in
@@ -5594,6 +5616,35 @@ fn collect_loop_seed_candidates(blocks: Vector<CfgBlock>) LoopSeedSet {
   seeds
 }
 
+// Resolve each predecessor once per join. Keep the edge positions aligned
+// even for unprocessed backedges. A processed empty map still contributes
+// default facts, whereas an unprocessed predecessor contributes nothing.
+fn predecessor_maps<T>(blk: CfgBlock, exits: BlockMap<LocalMap<T>>, processed: BlockMap<Bool>) Vector<
+  LocalMap<T>?,
+> {
+  collect edge in blk.preds {
+    if is_processed(processed, edge.target.id) {
+      .Some(nested_get(exits, edge.target.id))
+    } else {
+      .None
+    }
+  }
+}
+
+// Only sparse joins can skip all live locals when no input carries a fact.
+// Ownership and validity must still materialize their per-local defaults.
+fn all_sources_empty<T>(sources: Vector<LocalMap<T>?>) Bool {
+  for source in sources {
+    case source {
+      .Some(m) => if m.len() > 0 {
+        return false
+      },
+      .None => {},
+    }
+  }
+  true
+}
+
 // entry.ownership for every local live-in at blk:
 //  - a block param: positional join of fact(pred_exit, pred_edge.args[i]);
 //  - a live-through non-param local: same-id join of pred_exit.ownership[lid].
@@ -5601,25 +5652,31 @@ fn collect_loop_seed_candidates(blocks: Vector<CfgBlock>) LoopSeedSet {
 // uninitialized back-edge does not poison a loop header: Unique ⊔ Unknown = Unknown).
 fn join_entry_ownership(blk: CfgBlock, exits: OwnExits, processed: BlockMap<Bool>) LocalMap<Int> {
   entry: LocalMap<Int> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exits, processed)
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: Ownership? = .None
-    for pe in blk.preds {
+    for pe, pi in blk.preds {
       // pe.target holds the predecessor block id (see cfg.add_pred comment).
-      if is_processed(processed, pe.target.id) {
-        pred_exit := nested_get(exits, pe.target.id)
-        contributed := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            fact_of(pred_exit, pe.args[i])
-          } else {
-            .Unknown
-          },
-          .None => fact_of_local(pred_exit, lid),
-        }
-        acc = case acc {
-          .None => .Some(contributed),
-          .Some(prev) => .Some(prev.join_own(contributed)),
-        }
+      case sources[pi] {
+        .None => {},
+        .Some(pred_exit) => {
+          contributed := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              fact_of(pred_exit, pe.args[i])
+            } else {
+              .Unknown
+            },
+            .None => fact_of_local(pred_exit, lid),
+          }
+          acc = case acc {
+            .None => .Some(contributed),
+            .Some(prev) => .Some(prev.join_own(contributed)),
+          }
+        },
       }
     }
     case acc {
@@ -5691,13 +5748,17 @@ pub fn merge_targeted<T>(
 ) MergeOut<T> {
   out := next
   next_locked := locked
+
+  // No key can be locked yet, so the exact next map wins unchanged.
+  if !force_lock_changed and !has_prev and locked.len() == 0 {
+    return .{ map: next, locked }
+  }
   keys := int_keys_union(old.keys(), next.keys())
   for k in keys {
     old_x := lat_get(old, k, default_value)
     next_x := lat_get(next, k, default_value)
-    prev_x := lat_get(prev, k, default_value)
     changed := !eq(old_x, next_x)
-    oscillates := has_prev and changed and eq(next_x, prev_x)
+    oscillates := has_prev and changed and eq(next_x, lat_get(prev, k, default_value))
     if live_contains_int(next_locked, k) or oscillates or force_lock_changed and changed {
       next_locked = insert_sorted(next_locked, k)
       out = .set(k, join(old_x, next_x))
@@ -5779,26 +5840,32 @@ fn valid_of_local(pv: LocalMap<Bool>, id: Int) Bool {
 // live-through non-param locals meet the same id's validity. Absent => valid.
 fn join_entry_valid(blk: CfgBlock, exit_valid: ValidExits, processed: BlockMap<Bool>) LocalMap<Bool> {
   entry: LocalMap<Bool> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exit_valid, processed)
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     ok := true
-    for pe in blk.preds {
-      if is_processed(processed, pe.target.id) {
-        pv := nested_get(exit_valid, pe.target.id)
-        contributed := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            case atom_local_id(pe.args[i]) {
-              .Some(src) => valid_of_local(pv, src),
-              .None => true, // non-local feed is always valid
-            }
-          } else {
-            true
-          },
-          .None => valid_of_local(pv, lid),
-        }
-        if !contributed {
-          ok = false
-        }
+    for pe, pi in blk.preds {
+      case sources[pi] {
+        .None => {},
+        .Some(pv) => {
+          contributed := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              case atom_local_id(pe.args[i]) {
+                .Some(src) => valid_of_local(pv, src),
+                .None => true, // non-local feed is always valid
+              }
+            } else {
+              true
+            },
+            .None => valid_of_local(pv, lid),
+          }
+          if !contributed {
+            ok = false
+          }
+        },
       }
     }
     entry = .set(lid, ok)
@@ -5814,24 +5881,33 @@ fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool
   Vector<Int>,
 > {
   entry: LocalMap<Vector<Int>> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exit_prov, processed)
+  if all_sources_empty(sources) {
+    return entry
+  }
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: Vector<Int> = []
-    for pe in blk.preds {
-      if is_processed(processed, pe.target.id) {
-        pv := nested_get(exit_prov, pe.target.id)
-        src := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            prov_of(pv, pe.args[i])
-          } else {
-            []
-          },
-          .None => case pv.get(lid) {
-            .Some(v) => v,
-            .None => [],
-          },
-        }
-        acc = union_sorted(acc, src)
+    for pe, pi in blk.preds {
+      case sources[pi] {
+        .None => {},
+        .Some(pv) => {
+          src := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              prov_of(pv, pe.args[i])
+            } else {
+              []
+            },
+            .None => case pv.get(lid) {
+              .Some(v) => v,
+              .None => [],
+            },
+          }
+          acc = union_sorted(acc, src)
+        },
       }
     }
     if acc.len() > 0 {
@@ -5860,30 +5936,39 @@ fn join_entry_projected(blk: CfgBlock, exits: ProjectedExits, processed: BlockMa
   pb.ProjectedBorrow,
 > {
   entry: LocalMap<pb.ProjectedBorrow> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exits, processed)
+  if all_sources_empty(sources) {
+    return entry
+  }
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     candidate: pb.ProjectedBorrow? = .None
     seen := false
-    for pe in blk.preds {
-      if is_processed(processed, pe.target.id) {
-        source := nested_get(exits, pe.target.id)
-        next := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            case atom_local_id(pe.args[i]) {
-              .Some(id) => source.get(id),
-              .None => .None,
-            }
+    for pe, pi in blk.preds {
+      case sources[pi] {
+        .None => {},
+        .Some(source) => {
+          next := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              case atom_local_id(pe.args[i]) {
+                .Some(id) => source.get(id),
+                .None => .None,
+              }
+            } else {
+              .None
+            },
+            .None => source.get(lid),
+          }
+          candidate = if seen {
+            pb.meet(candidate, next)
           } else {
-            .None
-          },
-          .None => source.get(lid),
-        }
-        candidate = if seen {
-          pb.meet(candidate, next)
-        } else {
-          next
-        }
-        seen = true
+            next
+          }
+          seen = true
+        },
       }
     }
     case reproject(candidate) {
@@ -5980,24 +6065,33 @@ fn join_entry_field_own(
   processed: BlockMap<Bool>,
 ) LocalMap<ff.FieldMap> {
   entry: LocalMap<ff.FieldMap> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exit_field, processed)
+  if all_sources_empty(sources) {
+    return entry
+  }
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: ff.FieldMap? = .None
-    for pe in blk.preds {
-      if is_processed(processed, pe.target.id) {
-        fo := nested_get(exit_field, pe.target.id)
-        src := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            field_of_atom(fo, pe.args[i])
-          } else {
-            ff.empty()
-          },
-          .None => field_of(fo, lid),
-        }
-        acc = case acc {
-          .Some(cur) => .Some(cur.merge(src)),
-          .None => .Some(src),
-        }
+    for pe, pi in blk.preds {
+      case sources[pi] {
+        .None => {},
+        .Some(fo) => {
+          src := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              field_of_atom(fo, pe.args[i])
+            } else {
+              ff.empty()
+            },
+            .None => field_of(fo, lid),
+          }
+          acc = case acc {
+            .Some(cur) => .Some(cur.merge(src)),
+            .None => .Some(src),
+          }
+        },
       }
     }
     case acc {
@@ -6041,24 +6135,33 @@ fn join_entry_path_prov(blk: CfgBlock, exit_pp: PathExits, processed: BlockMap<B
   Dict<Int, PathProvenance>,
 > {
   entry: LocalMap<Dict<Int, PathProvenance>> = local_map.local_map()
+  if blk.entry.live.len() == 0 {
+    return entry
+  }
+  sources := predecessor_maps(blk, exit_pp, processed)
+  if all_sources_empty(sources) {
+    return entry
+  }
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: Dict<Int, PathProvenance>? = .None
-    for pe in blk.preds {
-      if is_processed(processed, pe.target.id) {
-        pp := nested_get(exit_pp, pe.target.id)
-        src := case pidx {
-          .Some(i) => if i < pe.args.len() {
-            pp_of_atom(pp, pe.args[i])
-          } else {
-            Dict.new()
-          },
-          .None => pp_of(pp, lid),
-        }
-        acc = case acc {
-          .Some(cur) => .Some(meet_path_prov(cur, src)),
-          .None => .Some(src),
-        }
+    for pe, pi in blk.preds {
+      case sources[pi] {
+        .None => {},
+        .Some(pp) => {
+          src := case pidx {
+            .Some(i) => if i < pe.args.len() {
+              pp_of_atom(pp, pe.args[i])
+            } else {
+              Dict.new()
+            },
+            .None => pp_of(pp, lid),
+          }
+          acc = case acc {
+            .Some(cur) => .Some(meet_path_prov(cur, src)),
+            .None => .Some(src),
+          }
+        },
       }
     }
     case acc {
@@ -6225,7 +6328,7 @@ type FixRun = .{ fx: FixResult, state: FixState, widened: Bool }
 // Stabilized loop-seed set, the rerun count, and whether reruns actually used
 // incremental re-propagation (false = fell back to cold: no reruns or
 // allow_incremental off). Reported in the fixpoint_validated diagnostic.
-type SeedRun = .{ seeds: LoopSeedSet, reruns: Int, warmed: Bool }
+type SeedRun = .{ seeds: LoopSeedSet, reruns: Int, warmed: Bool, fx: FixResult }
 
 // Reuse cache: func_id -> the generic (analyze-equivalent) FixResult captured
 // during the summary pass. Consumed by the analyze pass to skip re-running the
@@ -6985,10 +7088,11 @@ fn stabilize_seeds(
   cc_suppress: Dict<Int, Bool>,
   unique_seed: Dict<Int, Bool>,
   label: String,
+  initial_seeds: LoopSeedSet,
   allow_incremental: Bool,
   resolve: VariantResolver,
 ) SeedRun {
-  seeds := collect_loop_seed_candidates(blocks)
+  seeds := initial_seeds
   first := run_fixpoint(
     blocks,
     params,
@@ -7047,7 +7151,7 @@ fn stabilize_seeds(
       vstate = rr.state
     }
   }
-  .{ seeds, reruns, warmed: allow_incremental and reruns > 0 }
+  .{ seeds, reruns, warmed: allow_incremental and reruns > 0, fx: vfx }
 }
 
 fn run_fixpoint_validated(
@@ -7070,7 +7174,7 @@ fn run_fixpoint_validated(
     0.0
   }
   initial_seeds := collect_loop_seed_candidates(blocks)
-  initial_seed_count := initial_seeds.keys().len()
+  initial_seed_count := initial_seeds.len()
   initial_seed_stats := if timed {
     loop_seed_stats(blocks, initial_seeds)
   } else {
@@ -7092,6 +7196,7 @@ fn run_fixpoint_validated(
       cc_suppress,
       unique_seed,
       label,
+      initial_seeds,
       false,
       resolve,
     )
@@ -7105,6 +7210,7 @@ fn run_fixpoint_validated(
       cc_suppress,
       unique_seed,
       label,
+      initial_seeds,
       true,
       resolve,
     )
@@ -7123,6 +7229,7 @@ fn run_fixpoint_validated(
       cc_suppress,
       unique_seed,
       label,
+      initial_seeds,
       true,
       resolve,
     )
@@ -7130,22 +7237,29 @@ fn run_fixpoint_validated(
   seeds := sr.seeds
   reruns := sr.reruns
   warmed := sr.warmed
-  fx := run_fixpoint(
-    blocks,
-    params,
-    table,
-    b,
-    sem,
-    suppress,
-    cc_suppress,
-    unique_seed,
-    field_seed,
-    seeds,
-    label,
-    .None,
-    .None,
-    resolve,
-  ).fx
+
+  // Stabilization starts cold with empty field seeds. Only that first solve
+  // has identical inputs when no loop seed was removed and no field is seeded.
+  fx := if reruns == 0 and field_seed.len() == 0 {
+    sr.fx
+  } else {
+    run_fixpoint(
+      blocks,
+      params,
+      table,
+      b,
+      sem,
+      suppress,
+      cc_suppress,
+      unique_seed,
+      field_seed,
+      seeds,
+      label,
+      .None,
+      .None,
+      resolve,
+    ).fx
+  }
   if timed {
     t_done := date.now()
     if reruns > 3 or t_done - t0 > 75.0 {
