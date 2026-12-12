@@ -1,7 +1,12 @@
-// Negative: second freeze. Two `collect` comprehensions run before the handoff
-// — the second one reads the first one's frozen vector while building its own
-// handle — so the construction chain feeding the call crosses a second freeze.
-// Only the single freeze of one construction chain may be thawed.
+// Negative: two construction chains reach the handoff, so two freezes sit on the
+// call's own path. The second `collect` builds its handle by reading the first
+// one's already-frozen vector, so the argument is not "the single freeze of one
+// construction chain" the pass may own.
+//
+// Source `collect` freezes each builder exactly once, so this is the strongest
+// source-expressible version of the shape. A second freeze of the SAME builder
+// cannot be written in Twinkle at all; the harness covers that input as
+// constructed ANF (`synth_double_freeze_func` in param_thaw_suite.tw).
 fn add_index(arr: Vector<Int>) Vector<Int> {
   n := arr.len()
   i := 0
