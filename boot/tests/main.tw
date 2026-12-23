@@ -44,6 +44,7 @@ use .suites.core_fold_suite
 use .suites.core_ir_suite
 use .suites.dce_funcs_suite
 use .suites.debug_section_suite
+use .suites.defer_block_suite
 use .suites.defer_closure_suite
 use .suites.defer_suite
 use .suites.demangle_suite
@@ -331,6 +332,7 @@ runner.run_all([
   typed_record_fields_suite.suite(),
   receiver_shorthand_suite.suite(),
   defer_suite.suite(),
+  defer_block_suite.suite(),
   defer_closure_suite.suite(),
   top_level_capture_suite.suite(),
   demangle_suite.suite(),

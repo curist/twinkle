@@ -562,6 +562,16 @@ Expected `x`, `in`, `after`; prints `x`, `after`, `in`. Release 0.20.0 does the 
 Cover bare blocks used as values, nested blocks, early return, `try`, `break` and
 `continue` out of the block, and top level.
 
+**Fixed.** Lowering to ANF merges a bare block into the statements around it, so
+`defer_elim` never saw where the block ended. `lower_core` now lowers a bare block
+that contains a `defer` to a single-arm match, which already is a scope for `defer`,
+and `defer_elim` splices the arm back afterwards. Stage0 still runs such a defer
+late; no boot source, stdlib module or example has one.
+
+Release note: a `defer` inside a bare `{ ... }` block now runs when that block ends,
+as the specification says, instead of when the enclosing function, branch or loop
+iteration ends.
+
 ## Task 23: A function reads an unset variable that is reassigned later
 
 ```tw

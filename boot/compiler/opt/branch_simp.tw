@@ -35,7 +35,7 @@ pub fn branch_simplify(expr: AnfExpr) SimpResult {
 // Splice a selected branch into the continuation.
 // If the branch ends in Atom(a), rewrite to Let(result_local, AInit(a), continuation).
 // If the branch ends in a terminal (Return/Break/Continue), drop continuation.
-fn splice_branch(branch: AnfExpr, result_local: LocalId, continuation: AnfExpr) AnfExpr {
+pub fn splice_branch(branch: AnfExpr, result_local: LocalId, continuation: AnfExpr) AnfExpr {
   case branch {
     .Atom(a) => .Let(result_local, .AInit(a), span.unknown(), continuation),
     .Return(_) => branch,

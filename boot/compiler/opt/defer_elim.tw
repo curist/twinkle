@@ -24,6 +24,7 @@ use compiler.anf_analysis.{closure_sites, collect_free_locals}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
+use compiler.opt.branch_simp.{splice_branch}
 use lib.source.span
 
 // ── Public entry point ─────────────────────────────────────────────
@@ -78,6 +79,7 @@ fn eliminate_function_defers(func: AnfFunctionDef, next: Cell<Int>) AnfFunctionD
 // A closure body names its captures by the locals of the function that creates
 // it, and the capture list at the creation site repeats those names. Pointing the
 // list at a snapshot therefore has to rename the same locals in the body.
+//
 // The names each capturing closure's body uses, keyed by FuncId. Taken before any
 // snapshot exists, when every creator still agrees with the body.
 fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
@@ -345,7 +347,12 @@ fn elim(
           type_map,
           snap_types,
         )
-        .Let(local, new_op, sp, new_body)
+
+        // A bare block is a scope only for its defers, which are in place now.
+        case bare_block_body(new_op) {
+          .Some(block) => splice_branch(block, local, new_body),
+          .None => .Let(local, new_op, sp, new_body),
+        }
       },
     },
     // ── Return: prepend all defers (LIFO) ──────────────────────
@@ -371,6 +378,21 @@ fn elim(
         prepend_defers(all, .Atom(a))
       },
     },
+  }
+}
+
+// The body of a bare block that lowering kept apart as a single-arm match.
+fn bare_block_body(op: AnfOp) AnfExpr? {
+  case op {
+    .AMatch(.ALitVoid, arms) => if arms.len() == 1 {
+      case arms[0].pattern {
+        .Wildcard => .Some(arms[0].body),
+        _ => .None,
+      }
+    } else {
+      .None
+    },
+    _ => .None,
   }
 }
 

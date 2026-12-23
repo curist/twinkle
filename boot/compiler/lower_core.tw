@@ -7,7 +7,7 @@
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
 
-use .ast.{Block, CondArm, Expr, Module, Pattern, pattern_leaf_idents}
+use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, pattern_leaf_idents}
 use .builtins.{BuiltinRegistry}
 use .checker.{CheckResult}
 use .core_ir.{
@@ -18,7 +18,7 @@ use .lower_core.closures.{lower_closure}
 use .lower_core.context.{ExprOut, LowerCtx, new_ctx}
 use .lower_core.control_flow.{lower_if}
 use .lower_core.functions.{lower_function}
-use .lower_core.helpers.{local_expr, record_get_expr, void_expr}
+use .lower_core.helpers.{is_terminal, local_expr, record_get_expr, void_expr}
 use .lower_core.iteration.{lower_collect, lower_for}
 use .lower_core.lvalues.{lower_lvalue_assign}
 use .lower_core.operators.{lower_binary, lower_unary}
@@ -162,7 +162,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
       lower_expr,
       lower_block,
     ),
-    .BlockExpr(block) => lower_block(ctx, block),
+    .BlockExpr(block) => lower_block_expr(ctx, block),
     .Closure(params, _, body) => lower_closure(ctx, params, body, ty, s, lower_block),
     .StringInterp(parts) => lower_string_interp(ctx, parts, ty, s, lower_expr),
     .Collect(ce) => lower_collect(ctx, ce, ty, s, lower_expr, lower_block),
@@ -218,6 +218,29 @@ fn lower_block(ctx: LowerCtx, block: Block) ExprOut {
   ctx = result.ctx
   ctx = .pop_scope()
   .{ expr: result.expr, ctx }
+}
+
+// A block that is an expression of its own, not the body of a function, branch, or
+// loop. Lowering to ANF merges its statements into the ones around it, which would
+// lose the place where its defers run. A single-arm match keeps them apart, because
+// an arm is a scope for `defer`. Defer elimination dissolves the match again.
+fn lower_block_expr(ctx: LowerCtx, block: Block) ExprOut {
+  r := lower_block(ctx, block)
+
+  if is_terminal(r.expr) or !block.stmts.any(is_defer) {
+    return r
+  }
+
+  body := r.expr
+  r.expr.kind = .Match(void_expr(block.span), [.{ pattern: .Wildcard, body }])
+  r
+}
+
+fn is_defer(stmt: Stmt) Bool {
+  case stmt {
+    .Defer(_) => true,
+    _ => false,
+  }
 }
 
 // ── Module lowering (entry point) ───────────────────────────────────
