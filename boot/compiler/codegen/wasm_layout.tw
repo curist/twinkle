@@ -105,8 +105,12 @@ pub fn mono_to_key(ty: MonoType) String {
 /// The wasm struct symbol for a nominal type (record or sum), from its source
 /// name and full `Named` monotype. The single source of truth for this format,
 /// shared by layout emission and lib-export record marshalling.
+///
+/// A source name cannot contain `$`, so the second `$` marks where it ends. Without it,
+/// `Aa<X>` and a type that the user calls `Aa_t25` could get the same symbol, and so could
+/// `Option<X>` and a type called `Option_opt`.
 pub fn nominal_struct_sym(name: String, ty: MonoType) String {
-  "$${name}_${mono_to_key(ty)}"
+  "$${name}$${mono_to_key(ty)}"
 }
 
 // ── layout_of ───────────────────────────────────────────────────────

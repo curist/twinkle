@@ -1356,6 +1356,33 @@ fn test_index_write_and_mutvec_emit_panic_oob() Result<Void, String> {
   .Ok({})
 }
 
+// The type ids are not known here, so there is a type for every id near them.
+fn test_types_named_like_symbols() Result<Void, String> {
+  src :=
+    \\use @std.proc
+    \\type Rec<T> = .{ v: T, n: Int }
+    \\type Sum<T> = { No, Yes(T, Int) }
+    \\type Option_opt = .{ s: String, n: Int }
+    \\x: Option_opt? = .Some(.{ s: "q", n: 3 })
+    \\if x.unwrap().n != 3 { proc.exit(1) }
+    \\
+  suffixes := 10..60
+
+  for n in suffixes {
+    src = .concat("type Rec_t${n} = .{ s: String }\ntype Sum_t${n} = { None_, Some_(String) }\n")
+  }
+
+  for n in suffixes {
+    src = .concat("r${n} := Rec.{ v: Rec_t${n}.{ s: \"r\" }, n: 1 }\n").concat(
+      "if r${n}.v.s != \"r\" { proc.exit(2) }\n",
+    ).concat("s${n}: Sum<Sum_t${n}> = .Yes(.Some_(\"s\"), 1)\n").concat(
+      "case s${n} { .Yes(.Some_(\"s\"), 1) => {}, _ => proc.exit(3) }\n",
+    )
+  }
+
+  assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("codegen integration (M11)")
@@ -1547,6 +1574,7 @@ pub fn suite() runner.Suite {
       test_structural_option_produces_typed_sum_struct,
     )
     .test("dict index materializes typed Option", test_dict_index_materializes_typed_option)
+    .test("types named like struct symbols", test_types_named_like_symbols)
     .test(
       "anon record variant compiles to WAT",
       fn() {
