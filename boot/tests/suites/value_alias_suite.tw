@@ -24,6 +24,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("alias_param_or_shared") },
     )
     .test(
+      "a builder started from a value in use does not make its result exclusive",
+      fn() Result<Void, String> { assert_fixture_runs("alias_builder_seed") },
+    )
+    .test(
       "a value whose earlier name is dead is still updated in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("alias_moves_in_place")

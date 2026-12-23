@@ -207,12 +207,16 @@ pub fn make_prelude_optimizer_semantics(b: BuiltinRegistry) OptimizerSemantics {
     in_place_equivalent: .None,
     retained_args: .Some([]),
   }
+
+  // A builder started from a vector shares that vector's tree, and freezing hands the
+  // builder's tree on. Either result is exclusive only if its source was, and nothing
+  // else uses the source afterwards.
   calls[builder.builder_from_id.id] = CallSemantics.{
-    effect: .Allocate,
-    fresh_result: true,
-    cow_base_arg: .None,
+    effect: .Update,
+    fresh_result: false,
+    cow_base_arg: .Some(0),
     in_place_equivalent: .None,
-    retained_args: .Some([0]),
+    retained_args: .Some([]),
   }
   calls[builder.builder_push_id.id] = CallSemantics.{
     effect: .Update,
@@ -222,11 +226,11 @@ pub fn make_prelude_optimizer_semantics(b: BuiltinRegistry) OptimizerSemantics {
     retained_args: .Some([1]),
   }
   calls[builder.builder_freeze_id.id] = CallSemantics.{
-    effect: .Allocate,
-    fresh_result: true,
-    cow_base_arg: .None,
+    effect: .Update,
+    fresh_result: false,
+    cow_base_arg: .Some(0),
     in_place_equivalent: .None,
-    retained_args: .Some([0]),
+    retained_args: .Some([]),
   }
 
   // String builder family. `String.concat` is registered exactly like

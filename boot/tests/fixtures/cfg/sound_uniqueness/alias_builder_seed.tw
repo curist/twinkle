@@ -1,0 +1,309 @@
+// Growing a vector in a loop starts a builder from the vector it had before. The
+// builder shares that vector, so while another name still uses it, neither the
+// grown vector nor the original may be updated in place.
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn mkp(n: Int) P {
+  P.{ a: mk(n), n: 0 }
+}
+
+// Order and values of every entry, so a damaged entry list shows up.
+fn digest(d: Dict<Int, Int>) Int {
+  s := 0
+  for k, v in d {
+    s = (s * 7 + k * 3 + v) % 100003
+  }
+  s * 100 + d.len()
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+type T = .{ v: Vector<Int>, all: Vector<Vector<Int>> }
+
+fn grown(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn original(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..2 {
+    w = .append(i)
+  }
+  v[0] = 999
+  v[0] * 1000 + w[0]
+}
+
+fn no_growth(n: Int, k: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..k {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn much_growth(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..100 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[n - 1] = 5
+  w[0] * 1000 + v[0] + v[n - 1] - n
+}
+
+fn merged(a: Vector<Int>, b: Vector<Int>) Vector<Int> {
+  out := a
+  for x in b {
+    out = .append(x)
+  }
+  out[0] = 999
+  out
+}
+
+fn from_param(n: Int) Int {
+  v := mk(n)
+  w := merged(v, [1, 2])
+  w[0] * 1000 + v[0]
+}
+
+fn from_param_old(n: Int) Int {
+  v := mk(n)
+  w := merged(v, [1, 2])
+  v[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn from_field(n: Int) Int {
+  p := mkp(n)
+  w := p.a
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + p.a[0]
+}
+
+fn from_field_old(n: Int) Int {
+  p := mkp(n)
+  w := p.a
+  for i in 0..2 {
+    w = .append(i)
+  }
+  p.a[0] = 999
+  p.a[0] * 1000 + w[0]
+}
+
+fn field_grown(n: Int) Int {
+  p := mkp(n)
+  v := p.a
+  for i in 0..2 {
+    p.a = .append(i)
+  }
+  p.a[0] = 999
+  p.a[0] * 1000 + v[0]
+}
+
+fn from_element(n: Int) Int {
+  rows := [mk(n), mk(n)]
+  w := rows[0]
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + rows[0][0]
+}
+
+fn from_branch(n: Int, c: Bool) Int {
+  v := mk(n)
+  w := if c {
+    v
+  } else {
+    [4]
+  }
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn from_version(n: Int) Int {
+  v := mk(n)
+  w := v.set_at(1, 9)
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0] * 10 + v[1]
+}
+
+fn boxed(n: Int) Int {
+  rows := collect _ in 0..n {
+    mk(3)
+  }
+  more := rows
+  for i in 0..2 {
+    more = .append([i])
+  }
+  more[0][0] = 77
+  more[1] = [8]
+  more[0][0] * 1000 + rows[0][0] * 10 + rows[1][0]
+}
+
+fn boxed_original(n: Int) Int {
+  rows := collect _ in 0..n {
+    mk(3)
+  }
+  more := rows
+  for i in 0..2 {
+    more = .append([i])
+  }
+  rows[0][0] = 77
+  rows[1] = [8]
+  rows[0][0] * 1000 + more[0][0] * 10 + more[1][0]
+}
+
+fn chunks(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..2 {
+    w = .concat([i, i])
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn filtered(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..6 {
+    if i % 2 == 0 {
+      w = .append(i)
+    }
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn repeated(n: Int) Int {
+  v := mk(n)
+  s := 0
+  for k in 0..3 {
+    w := v
+    for i in 0..2 {
+      w = .append(i)
+    }
+    w[0] = 990 + k
+    s = s + v[0]
+  }
+  s
+}
+
+fn in_case(n: Int, o: Int?) Int {
+  v := mk(n)
+  w := v
+  case o {
+    .Some(k) => {
+      for i in 0..k {
+        w = .append(i)
+      }
+    },
+    .None => {},
+  }
+  w[0] = 999
+  w[0] * 1000 + v[0]
+}
+
+fn tried(n: Int, o: Int?) Int? {
+  v := mk(n)
+  w := v
+  for _ in 0..2 {
+    k := try o
+    w = .append(k)
+  }
+  w[0] = 999
+  .Some(w[0] * 1000 + v[0])
+}
+
+fn collected(n: Int) Int {
+  v := mk(n)
+  ws := collect k in 0..3 {
+    w := v
+    for i in 0..2 {
+      w = .append(i)
+    }
+    w[0] = 990 + k
+    w
+  }
+  ws[0][0] * 1000 + v[0]
+}
+
+fn stored(n: Int) Int {
+  v := mk(n)
+  t := T.{ v, all: [v] }
+  w := t.v
+  for i in 0..2 {
+    w = .append(i)
+  }
+  w[0] = 999
+  w[0] * 1000 + t.all[0][0] * 10 + v[0]
+}
+
+for n in [3, 32, 40, 1100] {
+  show("grown ${n}", grown(n), 999001)
+  show("original ${n}", original(n), 999001)
+  show("no_growth ${n}", no_growth(n, 0), 999001)
+  show("much_growth ${n}", much_growth(n), 999001)
+  show("from_param ${n}", from_param(n), 999001)
+  show("from_param_old ${n}", from_param_old(n), 999077)
+  show("from_field ${n}", from_field(n), 999001)
+  show("from_field_old ${n}", from_field_old(n), 999001)
+  show("field_grown ${n}", field_grown(n), 999001)
+  show("from_element ${n}", from_element(n), 999001)
+  show("from_branch ${n}", from_branch(n, true), 999001)
+  show("from_version ${n}", from_version(n), 999012)
+  show("boxed ${n}", boxed(n), 77011)
+  show("boxed_original ${n}", boxed_original(n), 77011)
+  show("chunks ${n}", chunks(n), 999001)
+  show("filtered ${n}", filtered(n), 999001)
+  show("repeated ${n}", repeated(n), 3)
+  show("in_case ${n}", in_case(n, .Some(3)), 999001)
+  show("tried ${n}", tried(n, .Some(3)).unwrap_or(0), 999001)
+  show("collected ${n}", collected(n), 990001)
+  show("stored ${n}", stored(n), 999011)
+}
+
+if failed.get() > 0 {
+  error("an update through one name changed another")
+}
