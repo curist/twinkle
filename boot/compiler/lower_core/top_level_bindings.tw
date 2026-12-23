@@ -12,9 +12,8 @@
 
 use compiler.ast.{Module, pattern_leaf_idents}
 use compiler.core_ir.{CoreExpr, LocalId}
-use compiler.lower_core.context.{LowerCtx, StaleGuard}
-use compiler.lower_core.helpers.{global_func_expr}
-use compiler.mono_type.{MonoType}
+use compiler.lower_core.context.{LowerCtx, StaleGuard, trap}
+use compiler.mono_type.{MonoType, result_type, stored_type}
 use lib.source.span.{Span}
 
 /// `slots` holds the global behind each name a top-level statement binds, in source
@@ -70,7 +69,7 @@ pub fn allocate_top_level_bindings(
     }
 
     for name, i in names {
-      ty := tys.get(i).unwrap_or(.Void)
+      ty := result_type(tys.get(i).unwrap_or(.Void))
       known := storage[name].unwrap_or([])
       current := case known.find(fn(s) { s.ty == ty }) {
         .Some(found) => found,
@@ -123,7 +122,7 @@ pub fn enter_named_functions(
       .Some(guard) => {
         guard.imported = case imported[name] {
           .Some(gid) => if !bindings.retyped.has(name)
-            and ctx.env.value_bindings[name] == .Some(current.ty) {
+            and ctx.env.value_bindings[name].map(stored_type) == .Some(current.ty) {
             .Some(.{ id: gid.id })
           } else {
             .None
@@ -169,17 +168,6 @@ pub fn read_module_variable(ctx: LowerCtx, name: String, slot: LocalId, ty: Mono
   }
   stale := CoreExpr.{ kind: .GlobalLocal(guard.flag), ty: .Bool, span }
   .{ kind: .If(stale, other, own), ty, span }
-}
-
-fn trap(message: String, ctx: LowerCtx, span: Span) CoreExpr {
-  .{
-    kind: .Call(
-      global_func_expr(ctx.builtins.id("__error_string"), span),
-      [.{ kind: .LitStr(message), ty: .String, span }],
-    ),
-    ty: .Never,
-    span,
-  }
 }
 
 /// The statement that records whether the variable now holds something a named

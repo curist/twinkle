@@ -14,7 +14,7 @@ use .core_ir.{
   CoreExpr, CoreModule, ExternalValueRef, FieldId, FuncId, FunctionDef, GlobalId, LocalId,
 }
 use .lower_core.calls.{lower_call}
-use .lower_core.closures.{lower_closure, promise_result}
+use .lower_core.closures.{lower_closure, promise_result, stopping_function_value}
 use .lower_core.context.{ExprOut, LowerCtx, new_ctx}
 use .lower_core.control_flow.{lower_if}
 use .lower_core.functions.{lower_function}
@@ -32,7 +32,7 @@ use .lower_core.top_level_bindings.{
 use .lower_core.top_level_captures.{capture_top_level_values}
 use .lower_core.types.{tuple_field_types}
 use .lower_core.variants.{lower_array, lower_case, lower_index, lower_variant}
-use .mono_type.{MonoType}
+use .mono_type.{MonoType, result_type, stored_type}
 use .resolver.{FunctionOrigin}
 
 // ── Result types ────────────────────────────────────────────────────
@@ -123,9 +123,16 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
       // Lower the function itself, and only then adapt it.
       ctx.never_returning = .remove(expr.id)
 
-      if ty != own_ty {
-        ctx.type_map[expr.id] = own_ty
-        return promise_result(lower_expr(ctx, expr), ty)
+      ctx.type_map[expr.id] = own_ty
+      func := lower_expr(ctx, expr)
+
+      return case func.expr.kind {
+        .GlobalFunc(func_id) => stopping_function_value(func.ctx, func_id, ty, s),
+        _ => if ty == func.expr.ty {
+          func
+        } else {
+          promise_result(func, ty)
+        },
       }
     },
     .None => {},
@@ -139,6 +146,35 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
     .None => {},
   }
 
+  if ty == .Never and yields_value(expr) {
+    r := lower_operation(ctx, expr, stored_type(ty))
+
+    return if r.expr.ty == .Never {
+      r
+    } else {
+      r.stop_after()
+    }
+  }
+
+  lower_operation(ctx, expr, ty)
+}
+
+// Whether an expression gets its type from an operation and not from its parts. If that
+// type is `Never`, the operation still yields a value as far as compiled code can tell.
+fn yields_value(expr: Expr) Bool {
+  case expr.kind {
+    .Ident(_) => true,
+    .Call(_, _) => true,
+    .Field(_, _) => true,
+    .Index(_, _) => true,
+    .Unary(_, _) => true,
+    _ => false,
+  }
+}
+
+fn lower_operation(ctx: LowerCtx, expr: Expr, ty: MonoType) ExprOut {
+  s := expr.span
+
   case expr.kind {
     .IntLit(n) => .{ expr: .{ kind: .LitInt(n), ty, span: s }, ctx },
     .FloatLit(f) => .{ expr: .{ kind: .LitFloat(f), ty, span: s }, ctx },
@@ -147,7 +183,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
     .Ident(name) => case ctx.lookup_local(name) {
       .Some(local_id) => .{ expr: .{ kind: .Local(local_id), ty, span: s }, ctx },
       .None => case ctx.module_globals[name] {
-        .Some(gid) => .{ expr: read_module_variable(ctx, name, gid, ty, s), ctx },
+        .Some(gid) => .{ expr: read_module_variable(ctx, name, gid, ctx.expr_type(expr), s), ctx },
         .None => case ctx.lookup_func(name) {
           .Some(func_id) => .{ expr: .{ kind: .GlobalFunc(func_id), ty, span: s }, ctx },
           .None => {
@@ -336,8 +372,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
         ctx.extern_imports[r.func_id.id] = .{
           wasm_module,
           wasm_name,
-          param_tys: sig.params,
-          return_ty: sig.ret,
+          param_tys: sig.params.map(stored_type),
+          return_ty: sig.ret.map(result_type),
         }
         continue
       },
@@ -450,6 +486,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
       _ => {},
     }
   }
+
+  ctx = .note_stopping_functions()
 
   // Lower each function
   functions: Vector<FunctionDef> = []

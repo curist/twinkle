@@ -4,7 +4,7 @@ use compiler.ast.{Block, Expr}
 use compiler.builtin_refs
 use compiler.core_fold.{map_children}
 use compiler.core_ir.{CoreExpr, CorePattern, MatchArm}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.lower_core.context.{ExprOut, LowerCtx, trap}
 use compiler.lower_core.helpers.{local_expr, return_expr, variant_expr, variant_pattern, void_expr}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
@@ -98,7 +98,13 @@ pub fn lower_try(
         ret_ty,
         s,
       )
-      err_arm := MatchArm.{ pattern: err_pattern, body: return_expr(.Some(err_value), s) }
+
+      // An error that cannot exist needs no place in the result of this function.
+      err_body := case r.ctx.type_map[operand.id] {
+        .Some(.Result(_, .Never)) => trap("unreachable", ctx, s),
+        _ => return_expr(.Some(err_value), s),
+      }
+      err_arm := MatchArm.{ pattern: err_pattern, body: err_body }
       .{ expr: .{ kind: .Match(r.expr, [ok_arm, err_arm]), ty: ok_ty, span: s }, ctx }
     },
     .Optional(inner_ty) => {

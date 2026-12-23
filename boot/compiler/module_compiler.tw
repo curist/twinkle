@@ -24,7 +24,7 @@ use compiler.core_linker
 use compiler.imports
 use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
-use compiler.mono_type.{MonoType, ty_to_string}
+use compiler.mono_type.{MonoType, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
 use compiler.opt.dce_funcs
 use compiler.opt.pipeline.{optimize_module}
@@ -270,6 +270,7 @@ pub fn compile_analyzed_graph(
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
   t0 := date.now()
+  env = .with_stored_types()
   core := core_linker.link(compiled_modules, canonical_entry, env, builtins.next_id)
   t1 := date.now()
 
@@ -393,7 +394,7 @@ pub fn select_lib_exports(
         unsupported := ""
 
         for ty in sig.params {
-          case lib_type(ty, env) {
+          case lib_type(stored_type(ty), env) {
             .Some(p) => params = .append(p),
             .None => if unsupported == "" {
               unsupported = "${ty_to_string(ty)} parameters are not yet supported in lib exports"
@@ -405,7 +406,7 @@ pub fn select_lib_exports(
           .Some(t) => t,
           .None => MonoType.Void,
         }
-        ret := case lib_type(ret_ty, env) {
+        ret := case lib_type(result_type(ret_ty), env) {
           .Some(p) => p,
           .None => {
             if unsupported == "" {

@@ -251,7 +251,7 @@ pub fn lower_call(
                   ty: callee_ty,
                   span: callee_expr.span,
                 }
-                .{ expr: .{ kind: .Call(callee_core, lowered_args), ty, span: s }, ctx: cur_ctx }
+                .{ expr: cur_ctx.call_expr(callee_core, lowered_args, ty, s), ctx: cur_ctx }
               },
               _ => lower_call_generic(ctx, callee_expr, args, ty, s, lower_expr_fn),
             }
@@ -271,7 +271,7 @@ pub fn lower_call(
               ty: callee_ty,
               span: callee_expr.span,
             }
-            .{ expr: .{ kind: .Call(callee_core, lowered_args), ty, span: s }, ctx: cur_ctx }
+            .{ expr: cur_ctx.call_expr(callee_core, lowered_args, ty, s), ctx: cur_ctx }
           }
         },
         .None => lower_call_generic(ctx, callee_expr, args, ty, s, lower_expr_fn),
@@ -299,5 +299,5 @@ pub fn lower_call_generic(
     cur_ctx = ar.ctx
   }
 
-  .{ expr: .{ kind: .Call(cr.expr, lowered_args), ty, span: s }, ctx: cur_ctx }
+  .{ expr: cur_ctx.call_expr(cr.expr, lowered_args, ty, s), ctx: cur_ctx }
 }

@@ -255,8 +255,8 @@ sections, so a stripped artifact reports only the trap message with no
 source-mapped trace.
 
 `error(...)` and `@std.proc`'s `exit(...)` have return type `Never` — the type of
-expressions that never complete normally. `Never` has no values and is only ever a
-return type; a `Never`-typed expression contributes no type to a surrounding
+expressions that never complete normally. `Never` has no values, so it is mostly used
+as a return type; a `Never`-typed expression contributes no type to a surrounding
 multi-branch expression (see §12, "Diverging branches").
 
 ---
@@ -1118,9 +1118,16 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
   after a trap). Nothing that would be evaluated after it runs.
 * If every branch of an `if` with an `else`, a `cond` with a `_` arm, or a `case` never
   completes, neither does the whole expression.
+* Where `Never` is expected, only an expression that never completes fits. So
+  `fn f() Never { 5 }` is a type error, as is a body that can run to its end.
+* `for true { ... }` is an infinite loop if no `break` in its body belongs to it. Other
+  conditions are not examined.
 * A function value whose calls never return can be used where a function with the same
-  parameters and any result type is expected. Inside another type the two stay different:
-  `Vector<fn() Never>` is not `Vector<fn() Int>`.
+  parameters and any result type is expected. The reverse is a type error. Inside another
+  type the two stay different: `Vector<fn() Never>` is not `Vector<fn() Int>`.
+* `Never` can be a type argument, written or inferred. No value of it can exist, so a
+  `Vector<Never>` is always empty and a `Result<Int, Never>` is always `.Ok`. `Never`
+  satisfies `Stringify`, `Eq` and `Ord`.
 * A condition that is known at compile time, such as `if true { ... }`, is checked like
   any other and never changes what a program means.
 * The condition of a `for` or `collect` is not part of its body: a `break` or `continue`

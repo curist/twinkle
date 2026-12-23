@@ -13,7 +13,7 @@ use .ast.{
   VariantDecl, type_param_names,
 }
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
-use .mono_type.{MonoType, TypeId}
+use .mono_type.{MonoType, TypeId, mentions_never, stored_type}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -449,6 +449,31 @@ fn with_functions_impl(env: ResolvedEnv, functions: Vector<FunctionSig>, bind_al
   env.function_bindings = bindings
   env.function_origins = origins
   env.func_index = idx
+  env
+}
+
+/// The environment that compiled code is laid out with: no field or payload is a `Never`.
+pub fn with_stored_types(env: ResolvedEnv) ResolvedEnv {
+  for entry, i in env.types {
+    case entry.def {
+      .Some(.Record(name, params, fields)) => if fields.any(fn(f) { f.ty.mentions_never() }) {
+        stored := collect f in fields {
+          f.ty = stored_type(f.ty)
+          f
+        }
+        env.types[i].def = .Some(.Record(name, params, stored))
+      },
+      .Some(.Sum(name, params, variants)) => if variants.any(fn(v) { v.fields.any(mentions_never) }) {
+        stored := collect v in variants {
+          v.fields = .map(stored_type)
+          v
+        }
+        env.types[i].def = .Some(.Sum(name, params, stored))
+      },
+      _ => {},
+    }
+  }
+
   env
 }
 

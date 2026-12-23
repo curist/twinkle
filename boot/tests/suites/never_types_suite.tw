@@ -1,0 +1,259 @@
+// `Never` as a part of types: which values fit where it is expected, and what a type
+// argument that is `Never` means. A program must work or get an ordinary compile error.
+use @std.testing as runner
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\type Holder<T> = .{ run: fn(Int) T, tag: Int }
+  \\type Box<T> = { Full(T), Empty(Int) }
+  \\type Bag<T> = .{ items: Vector<T>, id: Int }
+  \\type StopFn = fn(Int) Never
+  \\fn stop(n: Int) Never { proc.exit(n) }
+  \\fn inc(n: Int) Int { n + 1 }
+  \\fn hold<T>(g: fn(Int) T) Holder<T> { .{ run: g, tag: 1 } }
+  \\fn call<T>(g: fn(Int) T, n: Int) T { g(n) }
+  \\fn maybe<T>(gs: Vector<fn(Int) T>, n: Int) T? { if n > 0 { .Some(gs[0](n)) } else { .None } }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\
+
+fn assert_runs(body: String, code: Int) Result<Void, String> {
+  case codegen_harness.run_exit_code(header.concat(body)) {
+    .Ok(got) => if got == code {
+      .Ok({})
+    } else {
+      .Err("exit code ${got}, not ${code}: ${body}")
+    },
+    .Err(message) => .Err("${message}: ${body}"),
+  }
+}
+
+// `code` must get the error `message`, and nothing else.
+fn assert_rejected(code: String, message: String) Result<Void, String> {
+  source := "fn stop(n: Int) Never { stop(n) }\nfn inc(n: Int) Int { n + 1 }\n".concat(code)
+  parsed := parser.parse(source, 0)
+
+  if parsed.diagnostics.len() > 0 {
+    return .Err("${parsed.diagnostics[0].message()}: ${code}")
+  }
+
+  resolved := base_env.builtin_env().resolve(parsed.value)
+  found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
+    d.message()
+  }
+
+  if found == [message] {
+    .Ok({})
+  } else {
+    .Err("${found}, not ${message}: ${code}")
+  }
+}
+
+fn mismatch(expected: String, found: String) String {
+  "type mismatch: expected ${expected}, found ${found}"
+}
+
+fn test_function_that_can_complete() Result<Void, String> {
+  for body in [
+    "{ }",
+    "{ inc(1)\n for n > 0 { stop(n) } }",
+    "{ if n > 0 { stop(1) } }",
+    "{ for n > 0 { stop(1) } }",
+    "{ for true { if n > 3 { break }\n stop(n) } }",
+    "{ if n > 0 { return }\n stop(1) }",
+    "{ if n > 0 { stop(1) } else { } }",
+  ] {
+    try assert_rejected("fn f(n: Int) Never ".concat(body), mismatch("Never", "Void"))
+  }
+
+  for body in [
+    "{ 5 }",
+    "{ inc(n) }",
+    "{ if n > 0 { return 5 }\n stop(1) }",
+    "{ if n > 0 { stop(1) } else { n } }",
+    "{ case n { 1 => stop(1), _ => n } }",
+    "{ cond { n > 1 => stop(1), _ => n } }",
+  ] {
+    try assert_rejected("fn f(n: Int) Never ".concat(body), mismatch("Never", "Int"))
+  }
+
+  try assert_rejected("fn f<T>(x: T) Never { x }", mismatch("Never", "T"))
+  assert_rejected("f := fn(n: Int) Never { n }", mismatch("Never", "Int"))
+}
+
+fn test_function_that_never_completes() Result<Void, String> {
+  for body in [
+    "{ stop(n) }",
+    "{ stop(n)\n 5 }",
+    "{ 1 + stop(n) }",
+    "{ println(\"\${stop(n)}\") }",
+    "{ if stop(n) { 1 } else { 2 } }",
+    "{ if n > 9 { stop(1) } else { stop(n) } }",
+    "{ case stop(n) { 1 => 1, _ => 2 } }",
+    "{ case n { 1 => stop(1), _ => { stop(n) } } }",
+    "{ for true { stop(n) } }",
+    "{ for true { for true { break }\n stop(n) } }",
+    "{ if n > 9 { return stop(1) }\n stop(n) }",
+    "{ call(stop, n) }",
+    "{ hold(stop).run(n) }",
+    "{ g := fn() { for true { stop(n) } }\n g() }",
+  ] {
+    try assert_runs("fn f(n: Int) Never ${body}\nf(4)\n", 4)
+  }
+
+  // A `break` in a branch still ends the loop around it.
+  for leaves in [
+    "if n > 3 { break }",
+    "case n { 4 => break, _ => {} }",
+    "x := cond { n > 3 => { break }, _ => 1 }",
+  ] {
+    try assert_runs(
+      "fn f() Int { n := 0\n for true { ${leaves}\n n = n + 1 }\n n + 1 }\nproc.exit(f())\n",
+      5,
+    )
+  }
+
+  // Nothing follows an endless loop, so it needs no value for the result.
+  assert_runs(
+    \\fn find(xs: Vector<Int>) Int { i := 0
+    \\ for true { if xs[i] > 2 { return xs[i] }
+    \\ i = i + 1 } }
+    \\fn wait() { for true { return } }
+    \\wait()
+    \\proc.exit(find([1, 2, 6, 3]))
+    \\
+    ,
+    6,
+  )
+}
+
+fn test_value_where_never_is_expected() Result<Void, String> {
+  number := mismatch("Never", "Int")
+
+  for code in [
+    "x: Never = 5",
+    "fn f(n: Never) Int { 1 }\nf(5)",
+    "fn f<T>(g: fn(Int) T, x: T) Int { 1 }\nfn mk() fn(Int) Never { stop }\nh: fn(fn(Int) Never, Never) Int = f\nh(stop, 5)",
+    "xs: Vector<Never> = [1]",
+    "o: Option<Never> = .Some(1)",
+    "r: Result<Int, Never> = .Err(1)",
+    "g: fn(Int) Never = inc",
+    "g: fn(Int) Never = fn(n) { n }",
+    "g: fn(Int) Never = stop\ng = inc",
+    "gs: Vector<fn(Int) Never> = [stop, inc]",
+    "fn f(g: fn(Int) Never) Void { }\nf(inc)",
+    "gs: Vector<fn(Int) Int> = [inc]\nhs: Vector<fn(Int) Never> = gs",
+  ] {
+    try assert_rejected(code, number)
+  }
+
+  assert_rejected(
+    "gs: Vector<fn(Int) Never> = [stop]\nhs: Vector<fn(Int) Int> = gs",
+    mismatch("Int", "Never"),
+  )
+}
+
+fn test_written_type_arguments() Result<Void, String> {
+  assert_runs(
+    \\type Hook = .{ run: StopFn, last: Never?, id: Int }
+    \\type Event = { Go(Int), Halt(Never) }
+    \\fn whole(n: Int) Result<Int, Never> { .Ok(n + 1) }
+    \\fn twice(n: Int) Result<Int, String> { a := try whole(n)
+    \\ .Ok(a * 2) }
+    \\fn unused(x: Never, n: Int) Int { x + n }
+    \\fn sizes(a: Vector<Never>, b: Dict<String, Never>, c: Set<Never>) Int { a.len() + b.len() + c.len() }
+    \\expect((case whole(3) { .Ok(n) => n, .Err(e) => e }) == 4, 1)
+    \\expect((case twice(3) { .Ok(n) => n, .Err(_) => 0 }) == 8, 2)
+    \\expect(sizes([], Dict.new(), Set.new()) == 0, 3)
+    \\none: Option<Never> = .None
+    \\expect(none == .None, 4)
+    \\expect((case none { .Some(x) => x, .None => "n" }) == "n", 5)
+    \\failed: Result<Never, String> = .Err("e")
+    \\expect((case failed { .Ok(x) => x, .Err(e) => e }) == "e", 6)
+    \\box: Box<Never> = .Empty(7)
+    \\expect((case box { .Full(x) => x, .Empty(n) => n }) == 7, 7)
+    \\bag: Bag<Never> = .{ items: [], id: 8 }
+    \\for x in bag.items { println(x) }
+    \\expect((collect x in bag.items { x }).len() + bag.id == 8, 8)
+    \\hook: Hook = .{ run: stop, last: .None, id: 9 }
+    \\expect(hook.id == 9 and hook.last.is_none(), 9)
+    \\event: Event = .Go(10)
+    \\expect((case event { .Go(n) => n, .Halt(x) => x }) == 10, 10)
+    \\task: Task<Never> = Task.spawn(fn() { hook.run(11) })
+    \\task.await()
+    \\expect(unused(proc.exit(12), 1) == 0, 13)
+    \\
+    ,
+    11,
+  )
+}
+
+fn test_inferred_type_arguments() Result<Void, String> {
+  try assert_runs(
+    "none: Option<Never> = .None\nexpect(\"\${none}\" == \"None\", 1)\nproc.exit(5)\n",
+    5,
+  )
+  try assert_runs(
+    \\fn stops() Vector<StopFn> { [stop] }
+    \\expect((case maybe(stops(), 0) { .Some(x) => 1, .None => 2 }) == 2, 1)
+    \\expect((case maybe([stop], 0) { .Some(x) => x, .None => 3 }) == 3, 2)
+    \\holder: Holder<Never> = .{ run: stop, tag: 4 }
+    \\expect(holder.tag == 4 and hold(stop).tag == 1, 3)
+    \\proc.exit(5)
+    \\
+    ,
+    5,
+  )
+
+  for code in [
+    "maybe([stop], 6)",
+    "gs: Vector<StopFn> = [stop]\nx := maybe(gs, 6)\nproc.exit(1)",
+    "h: Holder<Never> = .{ run: stop, tag: 1 }\ncall(h.run, 6)\nproc.exit(1)",
+    "h: Holder<Never> = .{ run: stop, tag: 1 }\nx := h.run(6)\nproc.exit(1)",
+    "println(stop(6))",
+  ] {
+    try assert_runs(code.concat("\n"), 6)
+  }
+
+  .Ok({})
+}
+
+fn test_other_holders_bound_again() Result<Void, String> {
+  for code in [
+    "h := Holder.{ run: stop, tag: 1 }\nh.run = inc\nproc.exit(h.run(6))",
+    "gs := [stop]\ngs = .append(inc)\nproc.exit(gs[1](6))",
+    "gs := [stop, inc]\ngs[0] = inc\nproc.exit(gs[0](6))",
+    "c := Cell.new(stop)\nc.set(inc)\nproc.exit(call(c.get(), 6))",
+    "p := (stop, 1)\np = (inc, 2)\nproc.exit(p._0(6))",
+    "fn f(g: fn(Int) Int) Int { g = inc\n g(6) }\nproc.exit(f(stop))",
+  ] {
+    try assert_runs(code.concat("\n"), 7)
+  }
+
+  .Ok({})
+}
+
+fn test_error_texts() Result<Void, String> {
+  try assert_rejected(
+    "fn end() Never { end() }\nx := \"\${end}\"",
+    "cannot interpolate fn() Never: to_string type fn() Never does not satisfy Stringify",
+  )
+  try assert_rejected("x: String = stop", mismatch("String", "fn(Int) Never"))
+  assert_rejected("x: Vector<Int> = [stop]", mismatch("Int", "fn(Int) Never"))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("Never as a type")
+    .test("a function that can complete", test_function_that_can_complete)
+    .test("a function that never completes", test_function_that_never_completes)
+    .test("a value where Never is expected", test_value_where_never_is_expected)
+    .test("written type arguments", test_written_type_arguments)
+    .test("inferred type arguments", test_inferred_type_arguments)
+    .test("other holders bound again", test_other_holders_bound_again)
+    .test("error texts", test_error_texts)
+}

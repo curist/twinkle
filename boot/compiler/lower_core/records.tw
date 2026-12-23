@@ -1,7 +1,7 @@
 //! Record construction and field access lowering.
 
 use compiler.ast as ast
-use compiler.ast.{Expr}
+use compiler.ast.{Expr, punned_value}
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{
   CoreExpr, CoreExprKind, FieldId, FieldInit, FuncId, GlobalId, MatchArm, VariantId,
@@ -10,10 +10,8 @@ use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, va
 use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern, void_expr}
-use compiler.lower_core.top_level_bindings.{read_module_variable}
 use compiler.lower_core.types.{
-  find_field_index, find_field_index_in_type, find_field_type_in_type, find_variant_index,
-  resolve_type_id, type_id_from_mono,
+  find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv, ResolvedVariant}
@@ -91,32 +89,9 @@ pub fn lower_record_fields(
         ctx = r.ctx
       },
       .None => {
-        // Field punning: `name` means `name: name`
-        // Resolution mirrors the .Ident path: local → module global → function
-        val_ty := find_field_type_in_type(ctx.env, ty, entry.name)
-
-        case ctx.lookup_local(entry.name) {
-          .Some(local_id) => {
-            val := CoreExpr.{ kind: .Local(local_id), ty: val_ty, span: entry.span }
-            fields = .append(.{ field, value: val })
-          },
-          .None => case ctx.module_globals[entry.name] {
-            .Some(gid) => {
-              val := read_module_variable(ctx, entry.name, gid, val_ty, entry.span)
-              fields = .append(.{ field, value: val })
-            },
-            .None => case ctx.lookup_func(entry.name) {
-              .Some(func_id) => {
-                val := CoreExpr.{ kind: .GlobalFunc(func_id), ty: val_ty, span: entry.span }
-                fields = .append(.{ field, value: val })
-              },
-              .None => {
-                ctx = .emit_error(entry.span, "undefined variable: ${entry.name}")
-                fields = .append(.{ field, value: void_expr(entry.span) })
-              },
-            },
-          },
-        }
+        r := lower_expr_fn(ctx, punned_value(entry))
+        fields = .append(.{ field, value: r.expr })
+        ctx = r.ctx
       },
     }
   }
@@ -317,10 +292,10 @@ fn lower_method_value(
     fn(args, ret) {
       kind := case contract {
         .Some(c) => CoreExprKind.ContractCall(c, method_name, self, args),
-        .None => .Call(
-          .{ kind: .GlobalFunc(target_fid.unwrap()), ty: .Void, span: s },
-          [self].concat(args),
-        ),
+        .None => {
+          callee := CoreExpr.{ kind: .GlobalFunc(target_fid.unwrap()), ty: .Void, span: s }
+          return ctx.call_expr(callee, [self].concat(args), ret, s)
+        },
       }
       .{ kind, ty: ret, span: s }
     },

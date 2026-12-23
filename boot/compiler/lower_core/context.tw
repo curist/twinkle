@@ -4,7 +4,7 @@ use compiler.ast.{Expr}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.checker.{CheckResult, IterableLoweringInfo, MethodCallInfo}
 use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, LocalId}
-use compiler.mono_type.{MonoType}
+use compiler.mono_type.{MonoType, result_type}
 use compiler.resolver.{FunctionOrigin, ResolvedEnv}
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
@@ -34,6 +34,9 @@ pub type LowerCtx = .{
   method_calls: Dict<Int, MethodCallInfo>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   never_returning: Dict<Int, MonoType>,
+  unreached_rebinds: Dict<Int, Bool>,
+  // The functions, by id, that are declared or inferred to return `Never`.
+  stopping: Dict<Int, Bool>,
   imported_func_origins: Dict<Int, FunctionOrigin>,
   origin_cache: Dict<String, FuncId>,
   extern_imports: Dict<Int, ExternImport>,
@@ -58,7 +61,7 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
 
   .{
     type_map: check_result.type_map,
-    env: check_result.env,
+    env: check_result.env.with_stored_types(),
     builtins: reg,
     func_table,
     locals: [Dict.new()],
@@ -74,6 +77,8 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     method_calls: check_result.method_calls,
     iterable_lowering: check_result.iterable_lowering,
     never_returning: check_result.never_returning,
+    unreached_rebinds: check_result.unreached_rebinds,
+    stopping: Dict.new(),
     imported_func_origins: Dict.new(),
     origin_cache: Dict.new(),
     extern_imports: Dict.new(),
@@ -147,9 +152,11 @@ pub fn lookup_func(ctx: LowerCtx, name: String) FuncId? {
   ctx.func_table[name]
 }
 
+/// The type that `expr` is compiled with. `Never` is only ever the whole type: nested in
+/// another one it is replaced by the type that stands for it.
 pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
   case ctx.type_map[expr.id] {
-    .Some(ty) => ty,
+    .Some(ty) => result_type(ty),
     .None => .Void,
   }
 }
@@ -157,4 +164,55 @@ pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
 pub fn emit_error(ctx: LowerCtx, s: Span, msg: String) LowerCtx {
   ctx.errors = .append(.Error(.LowerError(.{ span: s, message: msg, help_lines: [] })))
   ctx
+}
+
+pub fn note_stopping_functions(ctx: LowerCtx) LowerCtx {
+  for sig in ctx.env.functions {
+    case sig.ret {
+      .Some(.Never) => case ctx.func_table[sig.name] {
+        .Some(func_id) => ctx.stopping[func_id.id] = true,
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+
+  ctx
+}
+
+/// A call whose result has type `ty`, unless the callee itself never returns.
+pub fn call_expr(ctx: LowerCtx, callee: CoreExpr, args: Vector<CoreExpr>, ty: MonoType, s: Span) CoreExpr {
+  stops := case callee.kind {
+    .GlobalFunc(func_id) => ctx.stopping.has(func_id.id),
+    _ => false,
+  }
+  .{
+    kind: .Call(callee, args),
+    ty: if stops {
+      .Never
+    } else {
+      ty
+    },
+    span: s,
+  }
+}
+
+pub fn trap(message: String, ctx: LowerCtx, span: Span) CoreExpr {
+  callee := CoreExpr.{ kind: .GlobalFunc(ctx.builtins.id("__error_string")), ty: .Void, span }
+  .{ kind: .Call(callee, [.{ kind: .LitStr(message), ty: .String, span }]), ty: .Never, span }
+}
+
+/// An expression whose type says that it never completes, although its compiled form does
+/// yield a value, such as a call of a closure. Control stops after it.
+pub fn stop_after(value: ExprOut) ExprOut {
+  s := value.expr.span
+  tmp := value.ctx.alloc_anon_local()
+  .{
+    expr: .{
+      kind: .Let(tmp.local, value.expr, trap("unreachable", tmp.ctx, s)),
+      ty: .Never,
+      span: s,
+    },
+    ctx: tmp.ctx,
+  }
 }

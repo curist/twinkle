@@ -56,6 +56,14 @@ pub fn lower_stmts(
       .Let(ls) => if ls.is_rebind {
         // x = expr  →  Let(_, Assign(x_local, lower(expr)), rest)
         r := lower_expr_fn(cur_ctx, ls.value)
+
+        if cur_ctx.unreached_rebinds.has(ls.value.id) {
+          lowered = .append(.AnonLet(r.expr, ls.span))
+          cur_ctx = r.ctx
+          i = .inc()
+          continue
+        }
+
         target := case r.ctx.lookup_local_or_global(ls.name) {
           .Some(id) => id,
           .None => {
@@ -157,6 +165,13 @@ pub fn lower_stmts(
       },
       .For(for_stmt) => {
         r := lower_for(cur_ctx, for_stmt, lower_expr_fn, lower_block_fn)
+
+        if for_stmt.is_endless_loop() {
+          terminal = .Some(r.stop_after())
+          stopped = true
+          continue
+        }
+
         lowered = .append(.AnonLet(r.expr, for_stmt.span))
         cur_ctx = r.ctx
       },

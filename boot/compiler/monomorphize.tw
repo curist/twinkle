@@ -10,7 +10,7 @@ use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
-use .mono_type.{MonoType, type_key}
+use .mono_type.{MonoType, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 
 // ── Type helpers ──────────────────────────────────────────────────
@@ -423,13 +423,24 @@ fn infer_call_subst(ctx: MonoCtx, gf: FunctionDef, args: Vector<CoreExpr>, call_
   subst: Dict<String, MonoType> = Dict.new()
   i := 0
 
+  // An argument that never arrives says nothing about its type.
   for i < gf.params.len() and i < args.len() {
-    subst = match_type_against(gf.params[i].ty, args[i].ty, subst)
+    if args[i].ty != .Never {
+      subst = match_type_against(gf.params[i].ty, args[i].ty, subst)
+    }
+
     i = .inc()
   }
 
-  if !subst_covers(type_params, subst) {
+  if !subst_covers(type_params, subst) and call_ty != .Never {
     subst = match_type_against(gf.return_ty, call_ty, subst)
+  }
+
+  // Any type does if nothing else determines it.
+  for arg, k in args {
+    if arg.ty == .Never and k < gf.params.len() {
+      subst = match_type_against(gf.params[k].ty, stored_type(.Never), subst)
+    }
   }
 
   // Recover type params that appear only in a contract bound (e.g. `E` in

@@ -733,9 +733,8 @@ nothing else can assign a top-level variable while it waits.
 Release note: a function running in a task now uses the value a top-level variable had
 when it was read, as in `total + wait()`, also if the variable changes during the wait.
 
-Two related checks: `fn f() Never { 5 }` is accepted and traps when called, and should be
-a type error. A line after `break` is read as its value, so the program gets a confusing
-parse error; the line break should end the statement.
+A related check: a line after `break` is read as its value, so the program gets a
+confusing parse error; the line break should end the statement.
 
 ## Task 27: A nested update evaluates its index twice
 
@@ -792,6 +791,13 @@ positions, and a top-level variable took its type from a store that never happen
 expression that never completes now fits any type in every position, and what follows it is
 dropped. That includes function values that never return, whose type could leak into
 another branch and make a valid call trap. The spec states the rule in section 12.
+
+The rule also needed its other half. Where `Never` is expected, only an expression that
+never completes fits, so `fn f() Never { 5 }` and a value for a parameter of type `Never`
+are type errors. A type nested in another one must match exactly. `Never` works as a type argument: compiled code uses
+`Int` for it wherever a value would be stored, so later passes only see `Never` where
+control stops.
+
 Programs without such expressions compile to the same code as before. Left as they were: a
 value on the line after `break` is still parsed as its operand, and an operand that is a
 block or a branch is still bound to its local twice, because in-place updates are decided

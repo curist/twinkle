@@ -12,7 +12,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
 | `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2) |
-| `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used only as a return type |
+| `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types
 
