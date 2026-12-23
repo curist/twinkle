@@ -465,6 +465,9 @@ rows[f()][g()] = x
 // rows = Vector.set_unsafe(rows, i, Vector.set_unsafe(row, j, x))
 ```
 
+Variables in the target, `rows` included, keep the value they had when they were
+reached, so if an index itself rebinds the target, that rebinding is overwritten.
+
 For a receiver whose type is a generic parameter bounded by `IndexWrite<E>` (§10),
 indexed assignment lowers through the contract's `set_at` instead of a concrete
 builtin.

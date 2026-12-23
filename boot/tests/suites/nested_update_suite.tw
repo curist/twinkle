@@ -185,6 +185,118 @@ fn test_rebinding_in_an_index() Result<Void, String> {
   )
 }
 
+// The root of the target can be a record, a tuple or a dict in a record.
+fn test_rebinding_a_record_root_in_an_index() Result<Void, String> {
+  assert_checks_pass(
+    \\t := Table.{ rows: [row(1), row(2)], names: Dict.new() }
+    \\t.rows[{ t.names[7] = 5
+    \\  1 }].id = 9
+    \\expect(t.rows[1].id == 9 and t.names.len() == 0, 1)
+    \\t.rows[at(log, 0)].items[{ t.rows = []
+    \\  1 }] = .max(8)
+    \\expect(t.rows.len() == 2 and t.rows[0].items == [1, 8, 3] and ran(log) == [0], 2)
+    \\t.rows[{ t.rows[1].id = 6
+    \\  0 }].items = .append(4)
+    \\expect(t.rows[1].id == 9 and t.rows[0].items == [1, 8, 3, 4], 3)
+    \\t.names[{ t.names[1] = 1
+    \\  2 }] = .unwrap_or(3)
+    \\expect(t.names.len() == 1 and t.names[2].unwrap_or(0) == 3, 4)
+    \\t.rows[{ t = .{ rows: [row(5), row(6)], names: Dict.new() }
+    \\  1 }].items[0] = 7
+    \\expect(t.rows[0].id == 1 and t.rows[1].items == [7, 3, 4] and t.names.len() == 1, 5)
+    \\p := ([[1], [2]], 0)
+    \\p._0[{ p._1 = 5
+    \\  1 }][0] = 9
+    \\expect(p._0 == [[1], [9]] and p._1 == 0, 6)
+    \\p._0[{ p._1 = 5
+    \\  0 }] = .append(3)
+    \\expect(p._0 == [[1, 3], [9]] and p._1 == 0, 7)
+    \\empty: Dict<Int, Int> = Dict.new()
+    \\ds := (0, [empty, empty])
+    \\ds._1[{ ds._0 = 4
+    \\  1 }][at(log, 3)] = 2
+    \\expect(ds._0 == 0 and ds._1[1][3].unwrap_or(0) == 2 and ran(log) == [3], 8)
+    \\
+    ,
+  )
+}
+
+waiting_header: String =
+  \\gate := Cell.new(false)
+  \\fn wait() Int {
+  \\  for !gate.get() { Task.yield() }
+  \\  0
+  \\}
+  \\
+
+// Run `update` on a variable `v` in a task, from a named function and from a closure
+// made in one. While it waits, top-level code changes `n` and `m`. `m` is also bound at
+// another type, which makes functions check it before each read.
+fn assert_index_kept(start: String, update: String, expected: String) Result<Void, String> {
+  body := "  v := ${start}\n  ${update}\n  (${expected})\n"
+  code := try codegen_harness.run_exit_code(
+    header
+      .concat(waiting_header)
+      .concat("n := 1\nm := \"\"\nm := 1\n")
+      .concat("fn work() Bool {\n${body}}\nfn make() fn() Bool { fn() {\n${body}} }\n")
+      .concat("a := Task.spawn(work)\nb := Task.spawn(make())\nTask.yield()\n")
+      .concat("n = 2\nm = 2\ngate.set(true)\n")
+      .concat("expect(a.await(), 1)\nexpect(b.await(), 2)\n"),
+  )
+
+  if code == 0 {
+    .Ok({})
+  } else {
+    .Err("${update}: exit code ${code}")
+  }
+}
+
+fn test_index_variables_across_a_suspension() Result<Void, String> {
+  rows := "[row(1), row(2), row(3)]"
+  same_id := "v[1].id == 9 and v[2].id == 3"
+  empty := "[0, 1, 2].map(fn(_) { d: Dict<Int, Int> = Dict.new()\n d })"
+  try assert_index_kept("[[1], [2], [3]]", "v[n][wait()] = .max(9)", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[m][wait()] = .max(9)", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[n][wait()] = 9", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[n] = .append(wait())", "v == [[1], [2, 0], [3]]")
+  try assert_index_kept(
+    "[[[1]], [[2]], [[3]]]",
+    "v[n][wait()][0] = 9",
+    "v == [[[1]], [[9]], [[3]]]",
+  )
+  try assert_index_kept(
+    "[[[1]], [[2]], [[3]]]",
+    "v[m][wait()][0] = 9",
+    "v == [[[1]], [[9]], [[3]]]",
+  )
+  try assert_index_kept(
+    "[[row(1)], [row(2)], [row(3)]]",
+    "v[n][wait()].id = 9",
+    "v[1][0].id == 9 and v[2][0].id == 3",
+  )
+  try assert_index_kept(rows, "v[n].items[wait()] = .max(9)", "v[1].items[0] == 9")
+  try assert_index_kept(rows, "v[n].id = wait() + 9", same_id)
+  try assert_index_kept(
+    "([[1], [2], [3]], 0)",
+    "v._0[n][wait()] = .max(9)",
+    "v._0 == [[1], [9], [3]]",
+  )
+  assert_index_kept(empty, "v[n][wait()] = .unwrap_or(4)", "v[1].len() == 1 and v[2].len() == 0")
+}
+
+// Only top-level code assigns top-level variables, so a target there cannot change
+// while an index waits.
+fn test_top_level_targets_across_a_suspension() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header
+      .concat(waiting_header)
+      .concat(
+        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  n = 2\n  w = []\n  t.rows = []\n  gate.set(true)\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
+      ),
+  )
+  assert.equal(code, 0)
+}
+
 // A target can hold another update, and the older value stays what it was.
 fn test_nested_statements_and_sharing() Result<Void, String> {
   assert_checks_pass(
@@ -214,5 +326,8 @@ pub fn suite() runner.Suite {
     .test("dict keys", test_dict_keys)
     .test("receiver shorthand", test_receiver_shorthand)
     .test("rebinding in an index", test_rebinding_in_an_index)
+    .test("rebinding a record root in an index", test_rebinding_a_record_root_in_an_index)
+    .test("index variables across a suspension", test_index_variables_across_a_suspension)
+    .test("top-level targets across a suspension", test_top_level_targets_across_a_suspension)
     .test("nested statements and sharing", test_nested_statements_and_sharing)
 }

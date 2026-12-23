@@ -717,8 +717,8 @@ Follow-up: an operand can also go out of date without an assignment in the same
 function. A function that runs in a task may be suspended by a call in a later operand,
 and top-level code then assigns the variable, so `total + wait()` used the new `total`.
 In functions, a top-level variable that is assigned again somewhere and is followed by an
-operand with a call is now copied where it is read. Top-level code needs no such copy: nothing else can assign a top-level variable
-while it waits.
+operand with a call is now copied where it is read. Top-level code needs no such copy:
+nothing else can assign a top-level variable while it waits.
 
 Release note: a function running in a task now uses the value a top-level variable had
 when it was read, as in `total + wait()`, also if the variable changes during the wait.
@@ -740,8 +740,10 @@ field at two and three levels, including the receiver shorthand (`w[i()] = .appe
 
 Fixed. An index that is not a literal or a plain variable is now evaluated into a local
 before the update, in order, together with the value it applies to, and both the read and
-the write use that local. The update itself keeps its form, so it still happens in place
-where it did before. Spec 7.6 states the rule.
+the write use that local. A variable in the target is copied first if a later index
+assigns it, or if it is a top-level variable used as an index and a later index contains
+a call that could suspend the task. The update itself keeps its form, so it still happens
+in place where it did before. Spec 7.6 states the rule.
 
 Release note: `rows[f()][0] = x` and `rows[f()] = .append(x)` now call `f` once; before,
 they called it again for the write and could change the wrong row.

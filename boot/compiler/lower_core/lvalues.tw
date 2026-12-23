@@ -13,7 +13,7 @@
 //!     w = set(w, a, set(row, b, set(row[b], 0, x)))
 //!
 //! What an index applies to is read before it, so `w[a]` fails before `g` runs. A
-//! variable in the target that a later index assigns is copied first.
+//! variable in the target that may change while a later index runs is copied first.
 
 use compiler.ast.{Expr}
 use compiler.core_fold.{fold_children}
@@ -28,7 +28,8 @@ type LvalueOut = .{ root: LocalId, update: CoreExpr, ctx: LowerCtx }
 type Binding = .{ local: LocalId, value: CoreExpr }
 
 // A variable in a target, by its expression id, and the bindings in front of it.
-type TargetVariable = .{ expr_id: Int, read: CoreExpr, position: Int }
+// `shared` is true if other code can assign the variable during a call.
+type TargetVariable = .{ expr_id: Int, read: CoreExpr, position: Int, shared: Bool }
 
 // What to evaluate before the update, in order. `ctx.evaluated` has the locals.
 type TargetBindings = .{
@@ -103,7 +104,7 @@ fn bind_target(
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) TargetBindings {
   case target.kind {
-    .Ident(_) => out.note_variable(target, lower_expr_fn),
+    .Ident(_) => out.note_variable(target, false, lower_expr_fn),
     .Field(base, _) => out.bind_target(base, true, lower_expr_fn),
     .Index(base, index) => {
       out = .bind_target(base, true, lower_expr_fn)
@@ -113,7 +114,7 @@ fn bind_target(
       }
 
       if is_literal_or_variable(index) {
-        return out.note_variable(index, lower_expr_fn)
+        return out.note_variable(index, true, lower_expr_fn)
       }
 
       case base.kind {
@@ -128,11 +129,15 @@ fn bind_target(
       ir := lower_expr_fn(out.ctx, index)
       out.ctx = ir.ctx
 
+      calls := has_call(ir.expr)
+
       // Last to first, so that inserting a copy keeps the earlier positions valid.
       for i in 0..out.variables.len() {
         v := out.variables[out.variables.len() - 1 - i]
 
-        if !out.ctx.evaluated.has(v.expr_id) and assigns(ir.expr, v.read) {
+        may_change := assigns(ir.expr, v.read) or v.shared and calls
+
+        if may_change and !out.ctx.evaluated.has(v.expr_id) {
           out = .bind(v.expr_id, v.read, v.position)
         }
       }
@@ -143,17 +148,25 @@ fn bind_target(
   }
 }
 
-fn note_variable(out: TargetBindings, expr: Expr, lower_expr_fn: fn(LowerCtx, Expr) ExprOut) TargetBindings {
-  r := lower_expr_fn(out.ctx, expr)
-  out.ctx = r.ctx
-
-  case r.expr.kind {
-    .Local(_) => {},
-    .GlobalLocal(_) => {},
+// A function that runs in a task may be suspended by a call, and top-level code then
+// assigns its variables. That matters for a variable used as an index. The target's
+// root is not affected: only top-level code can assign to a top-level variable, and
+// nothing else changes that variable while the assignment waits.
+fn note_variable(
+  out: TargetBindings,
+  expr: Expr,
+  is_index: Bool,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) TargetBindings {
+  name := case expr.kind {
+    .Ident(name) => name,
     _ => return out,
   }
-
-  out.variables = .append(.{ expr_id: expr.id, read: r.expr, position: out.bindings.len() })
+  in_function := out.ctx.current_fn_return_type != .None
+  shared := is_index and in_function and out.ctx.lookup_local(name) == .None
+  r := lower_expr_fn(out.ctx, expr)
+  out.ctx = r.ctx
+  out.variables = .append(.{ expr_id: expr.id, read: r.expr, position: out.bindings.len(), shared })
   out
 }
 
@@ -211,6 +224,27 @@ fn assigns(expr: CoreExpr, read: CoreExpr) Bool {
   fold_children(expr, false, fn(found, child) { found or assigns(child, read) })
 }
 
+fn has_call(expr: CoreExpr) Bool {
+  case expr.kind {
+    .Call(_, _) => true,
+    .ContractCall(_, _, _, _) => true,
+    _ => fold_children(expr, false, fn(found, child) { found or has_call(child) }),
+  }
+}
+
+// Read the variable a target starts from. A local or parameter shadows a module
+// variable of the same name, as in any other read of the name.
+fn read_root(ctx: LowerCtx, base: Expr, name: String, root: LocalId, s: Span) CoreExpr {
+  kind: CoreExprKind = case ctx.evaluated[base.id] {
+    .Some(copy) => .Local(copy),
+    .None => case ctx.lookup_local(name) {
+      .Some(_) => .Local(root),
+      .None => .GlobalLocal(GlobalId.{ id: root.id }),
+    },
+  }
+  .{ kind, ty: ctx.expr_type(base), span: s }
+}
+
 // Recursively lower an lvalue assignment: r.field = v, xs[i] = v, m[k] = v
 // Returns the root local and the update expression to assign to it.
 fn lower_lvalue_assign(
@@ -237,16 +271,8 @@ fn lower_lvalue_assign(
             }
             fid_idx := find_field_index_in_type(ctx.env, base_ty, field_name)
             fid := FieldId.{ id: fid_idx }
-
-            // Decide base kind local-first so a local/param shadows a
-            // same-named module global (mirrors the Ident read path in
-            // lower_core.tw). A by-name module_globals check ignores shadowing.
-            base_kind: CoreExprKind = case ctx.lookup_local(name) {
-              .Some(_) => .Local(root_local),
-              .None => .GlobalLocal(GlobalId.{ id: root_local.id }),
-            }
             update := CoreExpr.{
-              kind: .RecordUpdate(.{ kind: base_kind, ty: base_ty, span: s }, fid, rhs_core),
+              kind: .RecordUpdate(read_root(ctx, base, name, root_local, s), fid, rhs_core),
               ty: base_ty,
               span: s,
             }
@@ -294,21 +320,10 @@ fn lower_lvalue_assign(
               .Dict(_, _) => ctx.builtins.method_id("Dict", "set"),
               _ => ctx.builtins.id("vector$set_unsafe"),
             }
-
-            // Decide base kind local-first so a local/param shadows a
-            // same-named module global (mirrors the Ident read path in
-            // lower_core.tw). A by-name module_globals check ignores shadowing.
-            base_kind: CoreExprKind = case ctx.evaluated[base.id] {
-              .Some(copy) => .Local(copy),
-              .None => case ctx.lookup_local(name) {
-                .Some(_) => .Local(root_local),
-                .None => .GlobalLocal(GlobalId.{ id: root_local.id }),
-              },
-            }
             update := CoreExpr.{
               kind: .Call(
                 .{ kind: .GlobalFunc(func_id), ty: .Void, span: s },
-                [CoreExpr.{ kind: base_kind, ty: base_ty, span: s }, ir.expr, rhs_core],
+                [read_root(ctx, base, name, root_local, s), ir.expr, rhs_core],
               ),
               ty: base_ty,
               span: s,
