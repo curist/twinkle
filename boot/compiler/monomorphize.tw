@@ -10,6 +10,9 @@ use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
+use .equality.{
+  EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, mentions, types_with_own_eq,
+}
 use .mono_type.{MonoType, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 
@@ -345,6 +348,8 @@ type MonoCtx = .{
   env: ResolvedEnv,
   func_table: Dict<String, FuncId>,
   method_table: Dict<String, FuncId>,
+  // Nominal types that have their own `eq`, or a part that does.
+  own_eq: Dict<Int, Bool>,
 }
 
 fn type_params_of(ctx: MonoCtx, fid: FuncId) Vector<String> {
@@ -371,6 +376,9 @@ type InstQueue = .{
   items: Vector<InstItem>,
   // Functions without a body in the module that are used as values, by `value_key`.
   bodiless_values: Dict<String, BodilessValue>,
+  // Generated comparisons of types that have a part with its own `eq`, by `parts_eq_key`.
+  // The function ids are assigned at the end.
+  parts_eqs: Dict<String, FunctionDef>,
 }
 
 type BodilessValue = .{ func_id: FuncId, ty: MonoType, span: Span }
@@ -886,14 +894,121 @@ fn vector_sort_f64_fid(ctx: MonoCtx) FuncId? {
   ctx.func_table["vector$sort_f64"]
 }
 
+// How values of a concrete type are compared.
+type Equality = {
+  // By the `eq` method of the type.
+  Method(FuncId),
+  // By an instruction or the string comparison.
+  Primitive,
+  // Part by part, because a part has its own `eq`.
+  Parts,
+  // Part by part, in the runtime.
+  Runtime,
+}
+
+fn equality_of(ctx: MonoCtx, ty: MonoType) Equality {
+  if has_primitive_eq(ty) {
+    return .Primitive
+  }
+
+  case ctx.eq_method_id(ty) {
+    .Some(fid) => .Method(fid),
+    .None => if mentions(ty, ctx.own_eq) {
+      .Parts
+    } else {
+      .Runtime
+    },
+  }
+}
+
+fn eq_method_id(ctx: MonoCtx, ty: MonoType) FuncId? {
+  fid := try resolve_contract_target_id(ty, "eq", ctx)
+  sig := try ctx.lookup_method_sig(ty, "eq")
+
+  if is_eq_signature(sig, ty) {
+    .Some(fid)
+  } else {
+    .None
+  }
+}
+
+fn parts_eq_key(ty: MonoType) String {
+  "eq|${type_key(ty)}"
+}
+
+fn equality_ops(ctx: MonoCtx) EqualityOps {
+  .{
+    vector_len: builtin_id(ctx.method_table, "Vector::len"),
+    dict_len: builtin_id(ctx.method_table, "Dict::len"),
+    dict_has: builtin_id(ctx.method_table, "Dict::has"),
+    dict_keys: builtin_id(ctx.method_table, "Dict::keys"),
+    dict_get_unsafe: builtin_id(ctx.func_table, "dict$get_unsafe"),
+  }
+}
+
+fn builtin_id(table: Dict<String, FuncId>, name: String) FuncId {
+  case table[name] {
+    .Some(fid) => fid,
+    .None => error("monomorphize: missing builtin ${name}"),
+  }
+}
+
+// Generate the comparison of a type part by part, and those of its parts.
+fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
+  key := parts_eq_key(ty)
+
+  if queue.parts_eqs.has(key) {
+    return queue
+  }
+
+  parts := case compare_parts(ctx.env, ctx.equality_ops(), ty, span) {
+    .Some(found) => found,
+    .None => error("monomorphize: ${ctx.env.ty_to_string_env(ty)} has no parts to compare"),
+  }
+  queue.parts_eqs[key] = .{
+    func_id: .{ id: -1 },
+    name: "eq__${type_key(ty)}",
+    is_init: false,
+    type_params: [],
+    params: parts.params,
+    body: parts.body,
+    return_ty: .Bool,
+  }
+  collect_instantiations(parts.body, ctx, queue)
+}
+
+fn contract_target_id(
+  contract: BuiltinContract,
+  method_name: String,
+  receiver_ty: MonoType,
+  ctx: MonoCtx,
+) FuncId? {
+  case contract {
+    .Eq => ctx.eq_method_id(receiver_ty),
+    _ => resolve_contract_target_id(receiver_ty, method_name, ctx),
+  }
+}
+
+// The concrete operation behind a contract call.
 fn lower_resolved_contract_call(
   parent: CoreExpr,
+  contract: BuiltinContract,
   method_name: String,
   receiver: CoreExpr,
   args: Vector<CoreExpr>,
+  spec_map: Dict<String, FuncId>,
   ctx: MonoCtx,
 ) CoreExprKind {
-  fid := case resolve_contract_target_id(receiver.ty, method_name, ctx) {
+  target := case contract {
+    .Eq => case ctx.equality_of(receiver.ty) {
+      .Method(fid) => .Some(fid),
+      .Primitive => return .BinOp(.Eq, receiver, args[0]),
+      .Parts => spec_map[parts_eq_key(receiver.ty)],
+      .Runtime => ctx.func_table["core_eq"],
+    },
+    _ => resolve_contract_target_id(receiver.ty, method_name, ctx),
+  }
+  fid := case target {
     .Some(id) => id,
     .None => error(
       "monomorphize: unresolved contract call for ${ctx.env.ty_to_string_env(receiver.ty)}.${method_name}",
@@ -936,8 +1051,16 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
         fn(q, arg) { collect_instantiations(arg, ctx, q) },
       ),
     },
-    .ContractCall(_, method_name, receiver, args) => {
-      case resolve_contract_target_id(receiver.ty, method_name, ctx) {
+    .ContractCall(contract, method_name, receiver, args) => {
+      case contract {
+        .Eq => case ctx.equality_of(receiver.ty) {
+          .Parts => queue = ctx.collect_parts_eq(receiver.ty, expr.span, queue),
+          _ => {},
+        },
+        _ => {},
+      }
+
+      case contract_target_id(contract, method_name, receiver.ty, ctx) {
         .Some(fid) => if ctx.type_params.has(fid.id) {
           case ctx.func_map[fid.id] {
             .Some(gf) => {
@@ -1383,7 +1506,7 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
         _ => .Call(rewrite_calls(callee, spec_map, ctx), new_args),
       }
     },
-    .ContractCall(_, method_name, receiver, args) => {
+    .ContractCall(contract, method_name, receiver, args) => {
       new_receiver := rewrite_calls(receiver, spec_map, ctx)
       new_args: Vector<CoreExpr> = []
 
@@ -1391,7 +1514,15 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
         new_args = .append(rewrite_calls(a, spec_map, ctx))
       }
 
-      parent.kind = lower_resolved_contract_call(parent, method_name, new_receiver, new_args, ctx)
+      parent.kind = lower_resolved_contract_call(
+        parent,
+        contract,
+        method_name,
+        new_receiver,
+        new_args,
+        spec_map,
+        ctx,
+      )
       rewrite_calls_kind(parent, spec_map, ctx)
     },
     .GlobalFunc(fid) => {
@@ -1628,10 +1759,11 @@ pub fn monomorphize(module: CoreModule) CoreModule {
     env: module.type_env,
     func_table: module.func_table,
     method_table: module.method_table,
+    own_eq: types_with_own_eq(module.type_env, module.method_table),
   }
 
   // Seed: collect instantiations from non-generic functions.
-  queue := InstQueue.{ items: [], bodiless_values: Dict.new() }
+  queue := InstQueue.{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() }
 
   for func in module.functions {
     if !ctx.type_params.has(func.func_id.id) {
@@ -1740,12 +1872,23 @@ pub fn monomorphize(module: CoreModule) CoreModule {
 
   ctx.subst = Dict.new()
   rewritten: Vector<FunctionDef> = []
+  parts_eqs := collect key, func in queue.parts_eqs {
+    func.func_id = .{ id: next_func_id }
+    next_func_id = .inc()
+    spec_map[key] = func.func_id
+    func
+  }
 
   for key, value in queue.bodiless_values {
     wrapper_id := FuncId.{ id: next_func_id }
     next_func_id = .inc()
     spec_map[key] = wrapper_id
     rewritten = .append(value.bodiless_value_wrapper(wrapper_id))
+  }
+
+  for func in parts_eqs {
+    func.body = rewrite_calls(func.body, spec_map, ctx)
+    rewritten = .append(func)
   }
 
   // Rewrite all non-generic functions

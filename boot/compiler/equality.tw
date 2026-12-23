@@ -1,0 +1,345 @@
+//! What `==` and `eq` compile to for a concrete type.
+//!
+//! The runtime compares any two values part by part, but it knows only their Wasm
+//! structs. It cannot tell a type that has its own `eq` from another type of the same
+//! shape. So wherever a type with its own `eq` is part of a larger one, the larger type
+//! gets a generated function that compares its parts, each by its own rule.
+
+use compiler.builtin_refs
+use compiler.core_ir.{
+  CoreExpr, CoreExprKind, CorePattern, FieldId, FuncId, LocalId, MatchArm, Param, VariantId,
+}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeDef}
+use compiler.type_util.{subst_type_params}
+use lib.source.span.{Span}
+
+/// The operations a generated comparison calls.
+pub type EqualityOps = .{
+  vector_len: FuncId,
+  dict_len: FuncId,
+  dict_has: FuncId,
+  dict_keys: FuncId,
+  dict_get_unsafe: FuncId,
+}
+
+/// A generated comparison of two values: the parameters and the body of a function.
+pub type EqualityFunction = .{ params: Vector<Param>, body: CoreExpr }
+
+/// Types that compile to a Wasm instruction or, for String, to a direct call.
+pub fn has_primitive_eq(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .Byte => true,
+    .Float => true,
+    .Bool => true,
+    .String => true,
+    _ => false,
+  }
+}
+
+/// Whether `sig`, a method called `eq` of the type `ty`, is the one that the `Eq`
+/// contract asks for. A type may have another method of that name.
+pub fn is_eq_signature(sig: FunctionSig, ty: MonoType) Bool {
+  if sig.params.len() != 2 or sig.ret != .Some(.Bool) {
+    return false
+  }
+
+  args := case ty {
+    .Named(_, type_args) => type_args,
+    _ => return false,
+  }
+  declared := case sig.params[0] {
+    .Named(_, type_args) => type_args,
+    _ => return false,
+  }
+  bound: Dict<String, MonoType> = Dict.new()
+
+  for d, i in declared {
+    case d {
+      .Var(name) => bound[name] = args[i],
+      _ => {},
+    }
+  }
+
+  type_args := collect tp in sig.type_params {
+    bound[tp.name].unwrap_or(.Void)
+  }
+  sig.params.all(fn(p) { subst_type_params(p, sig.type_params, type_args) == ty })
+}
+
+/// The nominal types that have an `eq` method, or a part of such a type.
+pub fn types_with_own_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) Dict<Int, Bool> {
+  found: Dict<Int, Bool> = Dict.new()
+
+  for entry in env.types {
+    case MonoType.Named(entry.id, []).method_table_key("eq") {
+      .Some(key) => if method_table.has(key) {
+        found[entry.id.id] = true
+      },
+      .None => {},
+    }
+  }
+
+  changed := found.len() > 0
+
+  for changed {
+    changed = false
+
+    for entry in env.types {
+      if found.has(entry.id.id) {
+        continue
+      }
+
+      case entry.def {
+        .Some(def) => if part_types(def).any(fn(ty) { mentions(ty, found) }) {
+          found[entry.id.id] = true
+          changed = true
+        },
+        .None => {},
+      }
+    }
+  }
+
+  found
+}
+
+fn part_types(def: ResolvedTypeDef) Vector<MonoType> {
+  case def {
+    .Record(_, _, fields) => fields.map(fn(f) { f.ty }),
+    .Sum(_, _, variants) => variants.fold([], fn(out, v) { out.concat(v.fields) }),
+    .Alias(_, _, target) => [target],
+  }
+}
+
+/// Whether one of the nominal types in `found` occurs in `ty`.
+pub fn mentions(ty: MonoType, found: Dict<Int, Bool>) Bool {
+  case ty {
+    .Named(tid, args) => found.has(tid.id) or args.any(fn(a) { mentions(a, found) }),
+    .Vector(elem) => mentions(elem, found),
+    .Dict(k, v) => mentions(k, found) or mentions(v, found),
+    .Optional(inner) => mentions(inner, found),
+    .Result(ok, err) => mentions(ok, found) or mentions(err, found),
+    _ => false,
+  }
+}
+
+/// Compare `left` and `right`, by the rule of their type.
+pub fn eq_expr(left: CoreExpr, right: CoreExpr) CoreExpr {
+  .{ kind: .ContractCall(.Eq, "eq", left, [right]), ty: .Bool, span: left.span }
+}
+
+type EqualityBuilder = .{ env: ResolvedEnv, ops: EqualityOps, span: Span }
+
+// The parameters of a generated function.
+left_id: LocalId = .{ id: 0 }
+right_id: LocalId = .{ id: 1 }
+first_free_local := 2
+
+/// The function that compares two values of type `ty` part by part. Returns None for a
+/// type without parts.
+pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Span) EqualityFunction? {
+  b := EqualityBuilder.{ env, ops, span }
+  left := b.local(left_id, ty)
+  right := b.local(right_id, ty)
+  body := case ty {
+    .Vector(elem) => b.compare_vectors(left, right, elem),
+    .Dict(key, value) => b.compare_dicts(left, right, key, value),
+    .Optional(inner) => {
+      none := builtin_refs.option_none(env)
+      some := builtin_refs.option_some(env)
+      b.compare_variants(left, right, none.tid, [(none.vid, []), (some.vid, [inner])])
+    },
+    .Result(ok_ty, err_ty) => {
+      ok := builtin_refs.result_ok(env)
+      err := builtin_refs.result_err(env)
+      b.compare_variants(left, right, ok.tid, [(ok.vid, [ok_ty]), (err.vid, [err_ty])])
+    },
+    .Named(tid, args) => case try env.lookup_type_def(tid) {
+      .Record(_, type_params, fields) => {
+        pairs := collect f, i in fields {
+          field_ty := subst_type_params(f.ty, type_params, args)
+          field := FieldId.{ id: i }
+          (b.expr(.RecordGet(left, field), field_ty), b.expr(.RecordGet(right, field), field_ty))
+        }
+        b.all_equal(pairs)
+      },
+      .Sum(_, type_params, variants) => {
+        shapes := collect v, i in variants {
+          (i, v.fields.map(fn(f) { subst_type_params(f, type_params, args) }))
+        }
+        b.compare_variants(left, right, tid, shapes)
+      },
+      .Alias(_, type_params, target) => {
+        target_ty := subst_type_params(target, type_params, args)
+        eq_expr(b.local(left_id, target_ty), b.local(right_id, target_ty))
+      },
+    },
+    _ => return .None,
+  }
+
+  .Some(.{ params: [.{ local: left_id, ty }, .{ local: right_id, ty }], body })
+}
+
+fn expr(b: EqualityBuilder, kind: CoreExprKind, ty: MonoType) CoreExpr {
+  .{ kind, ty, span: b.span }
+}
+
+fn local(b: EqualityBuilder, id: LocalId, ty: MonoType) CoreExpr {
+  b.expr(.Local(id), ty)
+}
+
+fn bool_lit(b: EqualityBuilder, value: Bool) CoreExpr {
+  b.expr(.LitBool(value), .Bool)
+}
+
+fn call(b: EqualityBuilder, func: FuncId, args: Vector<CoreExpr>, ty: MonoType) CoreExpr {
+  b.expr(.Call(b.expr(.GlobalFunc(func), .Void), args), ty)
+}
+
+// Compare the pairs in order and stop at the first that differs.
+fn all_equal(b: EqualityBuilder, pairs: Vector<(CoreExpr, CoreExpr)>) CoreExpr {
+  result := b.bool_lit(true)
+
+  for i in 0..pairs.len() {
+    (left, right) := pairs[pairs.len() - 1 - i]
+    result = if i == 0 {
+      eq_expr(left, right)
+    } else {
+      b.expr(.If(eq_expr(left, right), result, b.bool_lit(false)), .Bool)
+    }
+  }
+
+  result
+}
+
+fn compare_variants(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  tid: TypeId,
+  variants: Vector<(Int, Vector<MonoType>)>,
+) CoreExpr {
+  next_local := first_free_local
+  different := MatchArm.{ pattern: .Wildcard, body: b.bool_lit(false) }
+  arms := collect variant in variants {
+    (vid, payload) := variant
+    pairs := collect ty, i in payload {
+      (b.local(.{ id: next_local + i }, ty), b.local(.{ id: next_local + payload.len() + i }, ty))
+    }
+    left_pattern := variant_of_locals(tid, vid, next_local, payload.len())
+    right_pattern := variant_of_locals(tid, vid, next_local + payload.len(), payload.len())
+    next_local = next_local + 2 * payload.len()
+    same := MatchArm.{ pattern: right_pattern, body: b.all_equal(pairs) }
+    right_arms := if variants.len() == 1 {
+      [same]
+    } else {
+      [same, different]
+    }
+    MatchArm.{ pattern: left_pattern, body: b.expr(.Match(right, right_arms), .Bool) }
+  }
+  b.expr(.Match(left, arms), .Bool)
+}
+
+fn variant_of_locals(tid: TypeId, vid: Int, first: Int, count: Int) CorePattern {
+  .Variant(
+    tid,
+    VariantId.{ id: vid },
+    collect i in 0..count {
+      CorePattern.Var(.{ id: first + i })
+    },
+  )
+}
+
+fn compare_vectors(b: EqualityBuilder, left: CoreExpr, right: CoreExpr, elem: MonoType) CoreExpr {
+  index := LocalId.{ id: first_free_local }
+  i := b.local(index, .Int)
+  b.compare_counted(
+    index,
+    b.call(b.ops.vector_len, [left], .Int),
+    b.call(b.ops.vector_len, [right], .Int),
+    eq_expr(b.expr(.Index(left, i), elem), b.expr(.Index(right, i), elem)),
+  )
+}
+
+// Two dicts are equal if they have the same keys, in any order, with equal values.
+fn compare_dicts(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  key_ty: MonoType,
+  value_ty: MonoType,
+) CoreExpr {
+  index := LocalId.{ id: first_free_local }
+  keys := LocalId.{ id: first_free_local + 1 }
+  key := LocalId.{ id: first_free_local + 2 }
+  keys_ty := MonoType.Vector(key_ty)
+  same_entry := b.expr(
+    .Let(
+      key,
+      b.expr(.Index(b.local(keys, keys_ty), b.local(index, .Int)), key_ty),
+      b.expr(
+        .If(
+          b.call(b.ops.dict_has, [right, b.local(key, key_ty)], .Bool),
+          eq_expr(
+            b.call(b.ops.dict_get_unsafe, [left, b.local(key, key_ty)], value_ty),
+            b.call(b.ops.dict_get_unsafe, [right, b.local(key, key_ty)], value_ty),
+          ),
+          b.bool_lit(false),
+        ),
+        .Bool,
+      ),
+    ),
+    .Bool,
+  )
+  counted := b.compare_counted(
+    index,
+    b.call(b.ops.dict_len, [left], .Int),
+    b.call(b.ops.dict_len, [right], .Int),
+    same_entry,
+  )
+  b.expr(.Let(keys, b.call(b.ops.dict_keys, [left], keys_ty), counted), .Bool)
+}
+
+// Whether the lengths are equal and `same_at` holds for every index below them.
+fn compare_counted(
+  b: EqualityBuilder,
+  index: LocalId,
+  left_len: CoreExpr,
+  right_len: CoreExpr,
+  same_at: CoreExpr,
+) CoreExpr {
+  void_ty := MonoType.Void
+  i := b.local(index, .Int)
+  count := LocalId.{ id: first_free_local + 3 }
+  step := b.expr(.Assign(index, b.expr(.BinOp(.Add, i, b.expr(.LitInt(1), .Int)), .Int)), void_ty)
+  differs := b.expr(.Return(.Some(b.bool_lit(false))), void_ty)
+  body := b.expr(
+    .If(
+      b.expr(.BinOp(.Ge, i, b.local(count, .Int)), .Bool),
+      b.expr(.Break(.None), void_ty),
+      b.expr(.If(same_at, step, differs), void_ty),
+    ),
+    void_ty,
+  )
+  unused := LocalId.{ id: first_free_local + 4 }
+  walk := b.expr(
+    .Let(
+      index,
+      b.expr(.LitInt(0), .Int),
+      b.expr(.Let(unused, b.expr(.Loop(body), void_ty), b.bool_lit(true)), .Bool),
+    ),
+    .Bool,
+  )
+  b.expr(
+    .Let(
+      count,
+      left_len,
+      b.expr(
+        .If(b.expr(.BinOp(.Eq, b.local(count, .Int), right_len), .Bool), walk, b.bool_lit(false)),
+        .Bool,
+      ),
+    ),
+    .Bool,
+  )
+}

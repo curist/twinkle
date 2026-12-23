@@ -17,6 +17,7 @@ use .ast.{
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
+use .equality.{is_eq_signature}
 use .lint.{LintFinding}
 use .mono_type.{MonoType, TypeId, type_key}
 use .resolver.{
@@ -1225,6 +1226,18 @@ fn try_auto_derive_eq(ty: MonoType, ctx: InferCtx, active: Dict<String, Bool>) R
   }
 }
 
+fn has_eq_witness(ctx: InferCtx, ty: MonoType) Bool {
+  fn_name := case resolve_method_func_name(ty, "eq", ctx.env) {
+    .Some(name) => name,
+    .None => return false,
+  }
+
+  case ctx.env.lookup_registered_function(fn_name) {
+    .Some(sig) => is_eq_signature(sig, ty),
+    .None => false,
+  }
+}
+
 fn prove_contract(
   ty: MonoType,
   contract: BuiltinContract,
@@ -1345,6 +1358,7 @@ fn prove_contract(
   // Try explicit method lookup first (user-defined eq takes priority)
   cur_ctx := ctx
   method_ok := true
+  method_reason := ""
 
   for req in contract.methods() {
     proof := prove_contract_method(zonked, contract, req, cur_ctx, active, elem_hint)
@@ -1353,8 +1367,9 @@ fn prove_contract(
       .Ok(next_ctx) => {
         cur_ctx = next_ctx
       },
-      .Err(_) => {
+      .Err(reason) => {
         method_ok = false
+        method_reason = reason
       },
     }
   }
@@ -1369,6 +1384,16 @@ fn prove_contract(
 
   // Fall back to auto-derive for contracts that support it (currently Eq only)
   if contract_supports_auto_derive(contract) {
+    // The type's own `eq` is the only rule for its values, also where the bounds of
+    // that `eq` do not hold.
+    if ctx.has_eq_witness(zonked) {
+      if cache_enabled {
+        ctx.contract_cache[cache_key] = false
+      }
+
+      return .Err(method_reason)
+    }
+
     case try_auto_derive_eq(zonked, ctx, active) {
       .Some(result) => case result {
         .Ok(ok_ctx) => {

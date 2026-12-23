@@ -40,6 +40,7 @@ use .suites.checker_coverage_suite
 use .suites.checker_suite
 use .suites.codegen_emit_suite
 use .suites.codegen_integration_suite
+use .suites.contract_method_suite
 use .suites.core_fold_suite
 use .suites.core_ir_suite
 use .suites.dce_funcs_suite
@@ -233,6 +234,7 @@ runner.run_all([
   resolver_suite.suite(),
   never_completes_suite.suite(),
   never_types_suite.suite(),
+  contract_method_suite.suite(),
   function_value_suite.suite(),
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),

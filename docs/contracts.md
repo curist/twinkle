@@ -118,7 +118,17 @@ Auto-derivation:
 
 Explicit satisfaction:
 
-- A user-defined inherent `eq(self, other: Self) -> Bool` can witness `Eq`.
+- A user-defined inherent `eq(self, other: Self) -> Bool` witnesses `Eq` and replaces the
+  derived rule for that type. It applies wherever a value of the type is compared: with
+  `==`, on a type parameter, and as a part of a record, enum, tuple, `Vector`, `Option`,
+  `Result` or `Dict` value. (The keys of a `Dict` are looked up as usual.)
+- If the bounds of such an `eq` do not hold for some type arguments, the type does not
+  satisfy `Eq` with them.
+- A method called `eq` with other parameters or another result has no effect on `Eq`.
+
+`x.eq(y)` is available on a type parameter with an `Eq` bound, as a call and as the
+function value `x.eq`, and means `x == y`. On a concrete type, `eq` is a method only if the
+type defines one.
 
 ## `Ord`
 

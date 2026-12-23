@@ -1,0 +1,249 @@
+// The methods of a contract, called or used as a value on a type parameter, mean the same
+// as the method or the operator on the concrete type. `==` looks at a type's own `eq`
+// wherever a value of that type occurs, and derives the rest.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\
+
+eq_header: String = header.concat(
+  \\type Plain = .{ a: Int, s: String }
+  \\type Shape = { Dot, Line(Int, String), Many(Vector<Int>) }
+  \\type Box<T> = .{ v: T, n: Int }
+  \\type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
+  \\fn op<T: Eq>(x: T, y: T) Bool { x == y }
+  \\fn call<T: Eq>(x: T, y: T) Bool { x.eq(y) }
+  \\fn value<T: Eq>(x: T, y: T) Bool {
+  \\  f := x.eq
+  \\  f(y)
+  \\}
+  \\fn agree<T: Eq>(x: T, y: T, want: Bool, n: Int) Void {
+  \\  expect(op(x, y) == want, n)
+  \\  expect((x != y) != want, n)
+  \\  expect(call(x, y) == want, n)
+  \\  expect(value(x, y) == want, n)
+  \\  expect(([x, x] == [x, y]) == want, n)
+  \\  expect([x].contains(y) == want, n)
+  \\  expect((Box.{ v: x, n: 1 } == Box.{ v: y, n: 1 }) == want, n)
+  \\}
+  \\
+  ,
+)
+
+// A type with its own `eq`. A module can have one function of that name.
+id_type: String =
+  \\type Id = .{ key: Int, note: String }
+  \\fn eq(a: Id, b: Id) Bool { a.key == b.key }
+  \\fn id(key: Int, note: String) Id { .{ key, note } }
+  \\
+
+fn assert_checks_pass(src: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
+fn test_eq_derived() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\agree(3, 3, true, 1)
+      \\agree(3, 4, false, 2)
+      \\agree(1.5, 1.5, true, 3)
+      \\agree("a", "b", false, 4)
+      \\agree(true, true, true, 5)
+      \\agree(Plain.{ a: 1, s: "x" }, .{ a: 1, s: "x" }, true, 6)
+      \\agree(Plain.{ a: 1, s: "x" }, .{ a: 1, s: "y" }, false, 7)
+      \\agree(Shape.Line(1, "l"), .Line(1, "l"), true, 8)
+      \\agree(Shape.Many([1]), .Many([2]), false, 9)
+      \\agree(Shape.Dot, .Many([]), false, 10)
+      \\agree([[1], []], [[1], []], true, 11)
+      \\agree((1, "a"), (1, "b"), false, 12)
+      \\some: Int? = .Some(1)
+      \\none: Int? = .None
+      \\agree(some, .Some(1), true, 13)
+      \\agree(some, none, false, 14)
+      \\leaf: Tree<Int> = .Leaf
+      \\agree(Tree.Node(leaf, 1, leaf), .Node(leaf, 1, leaf), true, 15)
+      \\agree(Tree.Node(leaf, 1, leaf), .Node(leaf, 2, leaf), false, 16)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_eq_own() Result<Void, String> {
+  assert_checks_pass(
+    eq_header
+      .concat(id_type)
+      .concat(
+        "a := id(1, \"a\")\nb := id(1, \"b\")\nc := id(2, \"a\")\nagree(a, b, true, 1)\nagree(a, c, false, 2)\nexpect(a == b and a != c, 3)\n",
+      ),
+  )
+}
+
+fn test_eq_own_nested() Result<Void, String> {
+  assert_checks_pass(
+    eq_header
+      .concat(id_type)
+      .concat(
+        "a := id(1, \"a\")\nb := id(1, \"b\")\nc := id(2, \"a\")\ntype Owner = .{ id: Id, tags: Vector<Id> }\ntype Event = { None_, Pair(Id, Int), All(Vector<Id>) }\ntype Ids = Vector<Id>\ntype Team = .{ ids: Ids }\nagree([a, c], [b, c], true, 1)\nagree([a, c], [b, b], false, 2)\nagree([a], [a, a], false, 3)\nagree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [c] }, true, 4)\nagree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [a] }, false, 5)\nagree(Event.Pair(a, 1), .Pair(b, 1), true, 6)\nagree(Event.Pair(a, 1), .Pair(b, 2), false, 7)\nagree(Event.All([a]), .All([b]), true, 8)\nagree(Event.None_, .None_, true, 9)\nagree(Event.None_, .All([]), false, 10)\nagree(Team.{ ids: [a] }, .{ ids: [b] }, true, 11)\nagree((a, 1), (b, 1), true, 12)\nsa: Id? = .Some(a)\nsb: Id? = .Some(b)\nno: Id? = .None\nagree(sa, sb, true, 13)\nagree(sa, no, false, 14)\nagree(no, no, true, 15)\nra: Result<Id, Int> = .Ok(a)\nrb: Result<Id, Int> = .Ok(b)\nre: Result<Id, Int> = .Err(1)\nagree(ra, rb, true, 16)\nagree(ra, re, false, 17)\nleaf: Tree<Id> = .Leaf\nagree(Tree.Node(leaf, a, .Node(leaf, b, leaf)), .Node(leaf, b, .Node(leaf, a, leaf)), true, 18)\nagree(Tree.Node(leaf, a, leaf), .Node(leaf, c, leaf), false, 19)\nda: Dict<Int, Id> = Dict.new()\nda[1] = a\nda[2] = c\ndb: Dict<Int, Id> = Dict.new()\ndb[2] = c\ndb[1] = b\nagree(da, db, true, 20)\ndb[2] = a\nagree(da, db, false, 21)\ndb = .remove(2)\nagree(da, db, false, 22)\ndb[3] = c\nagree(da, db, false, 23)\n",
+      ),
+  )
+}
+
+fn test_eq_own_of_plain_enum() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\type Hue = { Red, Pink, Blue }
+      \\fn is_warm(h: Hue) Bool { case h { .Blue => false, _ => true } }
+      \\fn eq(a: Hue, b: Hue) Bool { is_warm(a) == is_warm(b) }
+      \\red := Hue.Red
+      \\expect(red == .Pink and red == Hue.Pink and Hue.Pink == red and red != .Blue, 1)
+      \\agree(red, .Pink, true, 2)
+      \\agree(red, .Blue, false, 3)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_eq_own_generic() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\type Entry<K, V> = .{ k: K, v: V }
+      \\fn eq<K: Eq, V>(a: Entry<K, V>, b: Entry<K, V>) Bool { a.k == b.k }
+      \\agree(Entry.{ k: 1, v: "a" }, .{ k: 1, v: "b" }, true, 1)
+      \\agree(Entry.{ k: [Entry.{ k: 1, v: 1 }], v: 1.5 }, .{ k: [.{ k: 1, v: 2 }], v: 2.5 }, true, 2)
+      \\agree(Entry.{ k: 1, v: "a" }, .{ k: 2, v: "a" }, false, 3)
+      \\
+      ,
+    ),
+  )
+}
+
+// A method that is only called `eq` has nothing to do with the contract.
+fn test_eq_other_method() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\type Meters = .{ x: Float }
+      \\fn eq(a: Meters, limit: Float) Bool { a.x < limit }
+      \\a := Meters.{ x: 1.0 }
+      \\expect(a.eq(2.0), 1)
+      \\expect(a == Meters.{ x: 1.0 } and a != Meters.{ x: 1.5 }, 2)
+      \\agree(a, .{ x: 1.0 }, true, 3)
+      \\agree(a, .{ x: 1.5 }, false, 4)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_eq_own_with_open_bound() Result<Void, String> {
+  src := eq_header.concat(
+    \\type Ranked<T> = .{ v: T }
+    \\fn eq<T: Ord>(a: Ranked<T>, b: Ranked<T>) Bool { !(a.v < b.v) and !(b.v < a.v) }
+    \\println(op(Ranked.{ v: 1 }, .{ v: 1 }))
+    \\println(op(Ranked.{ v: true }, .{ v: true }))
+    \\
+    ,
+  )
+  try assert.err_contains(codegen_harness.codegen_src(src), "does not satisfy `Eq`")
+  .Ok({})
+}
+
+fn test_stringify_and_ord() Result<Void, String> {
+  assert_checks_pass(
+    header.concat(
+      \\type P = .{ n: Int }
+      \\fn to_string(p: P) String { "P".concat(p.n.to_string()) }
+      \\fn compare(a: P, b: P) Order { b.n.compare(a.n) }
+      \\fn text<T: Stringify>(x: T, want: String, n: Int) Void {
+      \\  f := x.to_string
+      \\  expect(x.to_string() == want and f() == want, n)
+      \\}
+      \\fn less<T: Ord>(x: T, y: T, n: Int) Void {
+      \\  f := x.compare
+      \\  expect(x.compare(y) == .Lt and f(y) == .Lt and f(x) == .Eq and x < y and !(y <= x), n)
+      \\}
+      \\text(1, "1", 1)
+      \\text(1.5, "1.5", 2)
+      \\text(true, "true", 3)
+      \\text("s", "s", 4)
+      \\text([P.{ n: 1 }], "[P1]", 5)
+      \\some: P? = .Some(P.{ n: 2 })
+      \\text(some, "Some(P2)", 6)
+      \\text((1, P.{ n: 3 }), "(1, P3)", 7)
+      \\less(1, 2, 11)
+      \\less(1.5, 2.5, 12)
+      \\less("a", "b", 13)
+      \\less([1, 2], [1, 3], 14)
+      \\less((1, "b"), (2, "a"), 15)
+      \\less(P.{ n: 2 }, .{ n: 1 }, 16)
+      \\less([P.{ n: 2 }], [.{ n: 1 }], 17)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_access_contracts() Result<Void, String> {
+  assert_checks_pass(
+    header.concat(
+      \\use @std.view
+      \\type Log = .{ xs: Vector<Int> }
+      \\fn len(l: Log) Int { l.xs.len() }
+      \\fn at(l: Log, i: Int) Int { l.xs[i] }
+      \\fn set_at(l: Log, i: Int, v: Int) Log { .{ xs: l.xs.set_at(i, v) } }
+      \\fn append(l: Log, v: Int) Log { .{ xs: l.xs.append(v) } }
+      \\fn slice(l: Log, a: Int, b: Int) Log { .{ xs: l.xs[a..b] } }
+      \\fn iter(l: Log) Iterator<Int> { view.from(l.xs).iter() }
+      \\fn read<C: IndexRead<E>, E>(c: C) (Int, E) {
+      \\  len := c.len
+      \\  at := c.at
+      \\  expect(len() == c.len(), 90)
+      \\  (c.len(), at(1))
+      \\}
+      \\fn write<C: IndexWrite<E>, E>(c: C, e: E) C {
+      \\  set := c.set_at
+      \\  add := set(0, e).append
+      \\  add(e).set_at(1, e).append(e)
+      \\}
+      \\fn cut<C: Sliceable>(c: C) C {
+      \\  f := c.slice
+      \\  f(1, 4).slice(0, 2)
+      \\}
+      \\fn count<C: IntoIterator<E>, E>(c: C) Int {
+      \\  f := c.iter
+      \\  n := 0
+      \\  for _ in f() { n = .inc() }
+      \\  for _ in c.iter() { n = .inc() }
+      \\  n
+      \\}
+      \\l := Log.{ xs: [1, 2, 3, 4] }
+      \\expect(read(l) == (4, 2) and read([1, 2]) == (2, 2) and read(view.from([5, 6])) == (2, 6), 1)
+      \\expect(write(l, 9).xs == [9, 9, 3, 4, 9, 9] and write(["a", "b"], "c") == ["c", "c", "c", "c"], 2)
+      \\expect(cut(l).xs == [2, 3] and cut([1, 2, 3, 4]) == [2, 3] and cut("abcd") == "bc", 3)
+      \\expect(cut(view.from([1, 2, 3, 4])).to_vector() == [2, 3], 4)
+      \\expect(count(l) == 8 and count(Set.from_vector([1, 2])) == 4, 5)
+      \\
+      ,
+    ),
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("contract methods")
+    .test("derived equality", test_eq_derived)
+    .test("own equality", test_eq_own)
+    .test("own equality of a part", test_eq_own_nested)
+    .test("own equality of an enum without payloads", test_eq_own_of_plain_enum)
+    .test("own equality of a generic type", test_eq_own_generic)
+    .test("another method called eq", test_eq_other_method)
+    .test("own equality whose bound does not hold", test_eq_own_with_open_bound)
+    .test("Stringify and Ord", test_stringify_and_ord)
+    .test("access contracts", test_access_contracts)
+}
