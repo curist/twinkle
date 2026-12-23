@@ -3579,11 +3579,48 @@ pub fn with_dedupe_helpers(
 // Per-block analysis inputs that depend ONLY on block structure + the fixed
 // liveness scan (never on the dataflow state). Computing these once — rather than
 // per fixpoint visit — keeps the O(n^2) quartet recognizer off the iteration path.
-type BlockPrep = .{ scan: BlockScan, moves: Dict<Int, Bool>, transport: Dict<Int, Bool> }
+type BlockPrep = .{
+  scan: BlockScan,
+  moves: Dict<Int, Bool>,
+  transport: Dict<Int, Bool>,
+  // Locals whose value gets a second name on the way into a successor block.
+  shared_on_exit: Vector<Int>,
+}
+
+// A successor's parameter is a new name for the argument passed to it. The argument
+// moves into it only if the successor cannot reach the value any other way: under
+// the argument's own name, or through another parameter fed by the same local.
+fn edge_shared_locals(blk: CfgBlock, blocks: Vector<CfgBlock>) Vector<Int> {
+  out: Vector<Int> = []
+  for e in blk.succs {
+    if e.args.len() == 0 {
+      continue
+    }
+    succ := block_by_id(blocks, e.target.id)
+    fed: Vector<Int> = []
+    for p, i in succ.params {
+      if i < e.args.len() and live_contains_int(succ.entry.live, p.id) {
+        case atom_local_id(e.args[i]) {
+          .Some(src) => {
+            own_name_live := live_contains_int(succ.entry.live, src)
+              and param_index(succ, src) == .None
+            if own_name_live or live_contains_int(fed, src) {
+              out = insert_sorted(out, src)
+            }
+            fed = insert_sorted(fed, src)
+          },
+          .None => {},
+        }
+      }
+    }
+  }
+  out
+}
 
 // `blocks` is the whole function's block list — the transport recognizer needs it
-// for the field-path cross-block conditions. Summary/seed callers pass `[]` (no
-// transport moves; conservative). Only `ownership_stage` passes the real list.
+// for the field-path cross-block conditions, and the edge aliases are read from the
+// successors. A caller that only replays a block body from known entry facts passes
+// `[]`: it gets no transport moves (conservative) and must not drive `forward_block`.
 fn block_prep(
   blk: CfgBlock,
   sem: OptimizerSemantics,
@@ -3595,6 +3632,11 @@ fn block_prep(
     scan,
     moves: recognize_quartet_moves(blk, scan, sem, resolve),
     transport: recognize_transport_moves(blk, scan, blocks),
+    shared_on_exit: if blocks.len() == 0 {
+      []
+    } else {
+      edge_shared_locals(blk, blocks)
+    },
   }
 }
 
@@ -3613,12 +3655,13 @@ fn prep_blocks(blocks: Vector<CfgBlock>, sem: OptimizerSemantics, resolve: Varia
 fn prep_get(
   preps: Dict<Int, BlockPrep>,
   blk: CfgBlock,
+  blocks: Vector<CfgBlock>,
   sem: OptimizerSemantics,
   resolve: VariantResolver,
 ) BlockPrep {
   case preps.get(blk.id.id) {
     .Some(p) => p,
-    .None => block_prep(blk, sem, [], resolve),
+    .None => block_prep(blk, sem, blocks, resolve),
   }
 }
 
@@ -5596,7 +5639,8 @@ fn forward_block_body(
 }
 
 // Drive the transfer over a block, then apply terminator publication for the
-// value leaving on this block's exit edge.
+// value leaving on this block's exit edge, and give up ownership of values that
+// gain a second name there.
 fn forward_block(
   blk: CfgBlock,
   entry: ForwardState,
@@ -5618,6 +5662,9 @@ fn forward_block(
       st = .publish_atom(a)
     },
     _ => {},
+  }
+  for id in prep.shared_on_exit {
+    st = .share_local(id)
   }
   st
 }
@@ -7029,7 +7076,7 @@ fn run_fixpoint(
         st = forward_block(
           blk,
           st,
-          prep_get(preps, blk, sem, resolve),
+          prep_get(preps, blk, blocks, sem, resolve),
           table,
           b,
           sem,
