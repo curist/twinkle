@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 10, 11, 15, 14, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 10, 11, 15, 14, 26, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -650,6 +650,19 @@ Pin every result type class (Int, Float, Bool, Byte, references, Void), with the
 the last statement, inside the last `if` or `case`, and after a `defer`. The backend
 verifier accepts the module, so add the check that would have caught it.
 
+## Task 26: Assignments the spec forbids are accepted
+
+- Rebinding a captured variable inside a closure changes a local copy. The spec calls it
+  a compile error, and one test relies on the current behaviour.
+- Assigning a top-level variable inside a named function has no effect. The spec calls it
+  a compile error.
+- `y[0] = v` on an imported value changes the exporting module's variable, although
+  `y = v` on the same import is rejected.
+
+Report each as an error naming the variable, and suggest `Cell<T>` for shared state, as
+the spec does. Shadowing with `:=` stays valid. Update code in this repository that
+relied on the old behaviour.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does
@@ -657,14 +670,8 @@ not already break a rule:
 
 - A generic function that calls itself at an ever-growing type makes the compiler hang
   instead of reporting an error.
-- Rebinding a captured variable inside a closure is accepted and changes a local copy.
-  The spec calls it a compile error, and one test relies on the current behaviour.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
 - Joining vectors past 2^31 - 1 elements overflows the length without an error.
-- Assigning a top-level variable inside a named function is accepted and has no effect,
-  and `y[0] = v` on an imported value changes the exporting module's variable. The spec
-  makes the first a compile error. New errors for programs that compile today belong in
-  a minor release, not a patch.
 - A closure created inside a named function reads a top-level variable's current value
   and does not capture it. Read literally, 7.7 says it should capture. Capturing would
   break programs that create the closure before the variable is set, so the behaviour
