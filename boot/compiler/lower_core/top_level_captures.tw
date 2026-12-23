@@ -5,9 +5,9 @@
 //! would see the new value.
 //!
 //! So where a closure or a `defer` is created, each global that is stored to more than
-//! once and that it mentions is copied into a local, and the closure or deferred expression uses that local.
-//! From there it is an ordinary capture. Globals that are never written again keep
-//! being read directly and cost nothing.
+//! once and that it mentions is copied into a local, and the closure or deferred
+//! expression uses that local. From there it is an ordinary capture. Globals that are
+//! never written again keep being read directly and cost nothing.
 //!
 //! Named functions are not closures. They, and the closures they create, go on
 //! reading the module's variables when they run.

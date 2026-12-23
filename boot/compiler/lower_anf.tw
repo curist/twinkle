@@ -12,12 +12,20 @@ use lib.source.span.{Span}
 use .anf.{
   AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, IndexKind, OpKind,
 }
+use .core_fold.{fold_children, fold_let_chain}
 use .core_ir.{CoreExpr, CoreModule, CorePattern, FunctionDef, LocalId}
 use .mono_type.{MonoType, TypeId, ty_to_string}
 
 // ── State ───────────────────────────────────────────────────────────
-// `assigned` lists every variable assigned so far, oldest first.
-type LowerState = .{ next_temp: Int, op_result_mono: Dict<Int, MonoType>, assigned: Vector<Atom> }
+// `assigned` lists every variable assigned so far, oldest first, and `calls` counts the
+// calls. `unstable` holds the globals that other code can assign during a call.
+type LowerState = .{
+  next_temp: Int,
+  op_result_mono: Dict<Int, MonoType>,
+  assigned: Vector<Atom>,
+  calls: Int,
+  unstable: Dict<Int, Bool>,
+}
 
 type FreshResult = .{ local: LocalId, state: LowerState }
 
@@ -344,9 +352,22 @@ pub fn lower_module(module: CoreModule) AnfModule {
     global_monos = collect_global_monos_expr(func.body, global_monos)
   }
 
+  rebound := rebound_globals(module)
+
   for func in module.functions {
     next_temp := max_local_id_in_func(func) + 1
-    state := LowerState.{ next_temp, op_result_mono: Dict.new(), assigned: [] }
+    state := LowerState.{
+      next_temp,
+      op_result_mono: Dict.new(),
+      assigned: [],
+      calls: 0,
+      // Only top-level code assigns globals, so none changes while it waits itself.
+      unstable: if func.is_init {
+        Dict.new()
+      } else {
+        rebound
+      },
+    }
     result := lower_expr_top(func.body, state)
     fdef := AnfFunctionDef.{
       func_id: func.func_id,
@@ -366,6 +387,40 @@ pub fn lower_module(module: CoreModule) AnfModule {
     extern_imports: module.extern_imports,
     global_monos,
     lib_exports: module.lib_exports,
+  }
+}
+
+// The globals that top-level code stores to again after their definition.
+fn rebound_globals(module: CoreModule) Dict<Int, Bool> {
+  stores: Dict<Int, Int> = Dict.new()
+
+  for func in module.functions {
+    if func.is_init {
+      stores = count_global_stores(func.body, stores)
+    }
+  }
+
+  rebound: Dict<Int, Bool> = Dict.new()
+
+  for gid, count in stores {
+    if count > 1 {
+      rebound[gid] = true
+    }
+  }
+
+  rebound
+}
+
+fn count_global_stores(expr: CoreExpr, stores: Dict<Int, Int>) Dict<Int, Int> {
+  walk := fn(acc: Dict<Int, Int>, e: CoreExpr) { count_global_stores(e, acc) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, stores, walk),
+    .GlobalSet(gid, value) => {
+      stores[gid.id] = stores[gid.id].unwrap_or(0) + 1
+      walk(stores, value)
+    },
+    _ => fold_children(expr, stores, walk),
   }
 }
 
@@ -438,11 +493,12 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     .Call(callee, args) => {
       ca := atomize(callee, state, accum)
+      evaluated := ca.state.moment()
       ops := atomize_operands(args, ca.state, ca.accum)
       callee_atom := ca.atom
 
       // The callee is an operand too, but nearly always a function that cannot change.
-      if ops.state.assigned_since(ca.atom, ca.state.assigned.len()) {
+      if ops.state.may_change_since(ca.atom, evaluated) {
         copied := ops.copy_operand(ca.atom, callee.ty, callee.span, ca.accum.len())
         callee_atom = copied.atom
         ops.state = copied.state
@@ -452,6 +508,7 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
       r := ops.state.fresh()
       tmp := r.local
       st := r.state
+      st.calls = .inc()
       pa := push_accum(ops.accum, st, tmp, .ACall(callee_atom, ops.atoms), expr.ty, expr.span)
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
@@ -736,14 +793,21 @@ fn lower_if_else_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBindi
 type OperandsResult = .{ atoms: Vector<Atom>, state: LowerState, accum: Vector<LetBinding> }
 
 // An operand that names a variable: which one it is, the bindings in front of it, and
-// the assignments made before it.
-type VariableOperand = .{ index: Int, position: Int, assigned_before: Int }
+// when it was evaluated.
+type VariableOperand = .{ index: Int, position: Int, evaluated: Moment }
+
+// A point in the evaluation order: how much was assigned and called before it.
+type Moment = .{ assigned: Int, calls: Int }
+
+fn moment(state: LowerState) Moment {
+  .{ assigned: state.assigned.len(), calls: state.calls }
+}
 
 // Atomize the operands of one operation from left to right.
 //
 // An operand that is a plain variable stays a reference to it, and the operation reads
-// that reference only after the later operands have run. If one of them assigns the
-// variable, the operand has to be a copy, bound where the operand is evaluated.
+// that reference only after the later operands have run. If the variable may change in
+// one of them, the operand has to be a copy, bound where the operand is evaluated.
 fn atomize_operands(exprs: Vector<CoreExpr>, state: LowerState, accum: Vector<LetBinding>) OperandsResult {
   ops := OperandsResult.{ atoms: [], state, accum }
   variables: Vector<VariableOperand> = []
@@ -755,21 +819,15 @@ fn atomize_operands(exprs: Vector<CoreExpr>, state: LowerState, accum: Vector<Le
     ops.accum = r.accum
 
     if index + 1 < exprs.len() and is_variable(r.atom) {
-      variables = .append(
-        .{ index, position: r.accum.len(), assigned_before: r.state.assigned.len() },
-      )
+      variables = .append(.{ index, position: r.accum.len(), evaluated: r.state.moment() })
     }
-  }
-
-  if ops.state.assigned.len() == state.assigned.len() {
-    return ops
   }
 
   // Last to first, so that inserting a copy keeps the earlier positions valid.
   for i in 0..variables.len() {
     v := variables[variables.len() - 1 - i]
 
-    if ops.state.assigned_since(ops.atoms[v.index], v.assigned_before) {
+    if ops.state.may_change_since(ops.atoms[v.index], v.evaluated) {
       e := exprs[v.index]
       copied := ops.copy_operand(ops.atoms[v.index], e.ty, e.span, v.position)
       ops.atoms[v.index] = copied.atom
@@ -789,8 +847,22 @@ fn is_variable(atom: Atom) Bool {
   }
 }
 
-fn assigned_since(state: LowerState, variable: Atom, start: Int) Bool {
-  for i in start..state.assigned.len() {
+// Whether `variable` may have changed since `before`.
+//
+// This function's own assignments are in the log. An unstable global can also change
+// during any call: if this function runs in a task, the call may suspend it, and
+// top-level code goes on and assigns the global.
+fn may_change_since(state: LowerState, variable: Atom, before: Moment) Bool {
+  if state.calls > before.calls {
+    case variable {
+      .AGlobalLocal(gid) => if state.unstable.has(gid.id) {
+        return true
+      },
+      _ => {},
+    }
+  }
+
+  for i in before.assigned..state.assigned.len() {
     if state.assigned[i] == variable {
       return true
     }
@@ -867,11 +939,12 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
     },
     .Call(callee, args) => {
       ca := atomize(callee, state, accum)
+      evaluated := ca.state.moment()
       ops := atomize_operands(args, ca.state, ca.accum)
       callee_atom := ca.atom
 
       // The callee is an operand too, but nearly always a function that cannot change.
-      if ops.state.assigned_since(ca.atom, ca.state.assigned.len()) {
+      if ops.state.may_change_since(ca.atom, evaluated) {
         copied := ops.copy_operand(ca.atom, callee.ty, callee.span, ca.accum.len())
         callee_atom = copied.atom
         ops.state = copied.state
@@ -881,6 +954,7 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
       r := ops.state.fresh()
       tmp := r.local
       st := r.state
+      st.calls = .inc()
       pa := push_accum(ops.accum, st, tmp, .ACall(callee_atom, ops.atoms), expr.ty, expr.span)
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },

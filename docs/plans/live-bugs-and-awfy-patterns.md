@@ -706,6 +706,16 @@ Release note: the operands of an expression are now evaluated strictly from left
 right, so `f(n, { n = 5; n })` passes the old `n` first; an update such as
 `v[i] = { ... }` whose block also changes `v` now discards that inner change.
 
+Follow-up: an operand can also go out of date without an assignment in the same
+function. A function that runs in a task may be suspended by a call in a later operand,
+and top-level code then assigns the variable, so `total + wait()` used the new `total`.
+In functions, a top-level variable that is assigned again somewhere and is followed by an
+operand with a call is now copied where it is read. Top-level code needs no such copy: nothing else can assign a top-level variable
+while it waits.
+
+Release note: a function running in a task now uses the value a top-level variable had
+when it was read, as in `total + wait()`, also if the variable changes during the wait.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw

@@ -260,6 +260,108 @@ fn test_parameters() Result<Void, String> {
   assert.equal(code, 0)
 }
 
+// A task can wait inside a call while top-level code goes on. An operand evaluated
+// before that call keeps the value the variable had then.
+suspension_header: String =
+  \\use @std.proc
+  \\type Q = .{ v: Vector<Int>, b: Int }
+  \\type S = { Pair(Int, Int), Held(Vector<Int>, Int) }
+  \\n := 1
+  \\v := [1, 2, 3]
+  \\fs := [1.5, 2.5]
+  \\f := fn(a: Int) Int { a + 100 }
+  \\gate := Cell.new(false)
+  \\fn wait() Int {
+  \\  for !gate.get() { Task.yield() }
+  \\  1
+  \\}
+  \\fn two(a: Int, b: Int) Int { a * 10 + b }
+  \\fn code(a: Vector<Int>, b: Int) Int { a[0] * 1000 + a[1] * 100 + a[2] * 10 + b }
+  \\fn apply<T>(a: T, b: Int, g: fn(T, Int) Int) Int { g(a, b) }
+  \\
+
+suspension_updates: String =
+  \\Task.yield()
+  \\n = 5
+  \\for i in 0..3 { v[i] = 7 + i }
+  \\fs[1] = 9.5
+  \\f = fn(a: Int) Int { a + 900 }
+  \\gate.set(true)
+  \\
+
+// Start `expression` in a task from a named function, rebind everything it reads while
+// it waits, and expect the result it has for the old values.
+fn assert_unchanged_by_wait(expression: String, expected: String) Result<Void, String> {
+  source := suspension_header
+    .concat("fn work() Bool { (${expression}) == ${expected} }\n")
+    .concat("fn make() fn() Bool { fn() { (${expression}) == ${expected} } }\n")
+    .concat("a := Task.spawn(work)\nb := Task.spawn(make())\n")
+    .concat(suspension_updates)
+    .concat("if !a.await() { proc.exit(1) }\nif !b.await() { proc.exit(2) }\n")
+  code := try codegen_harness.run_exit_code(source)
+
+  if code == 0 {
+    .Ok({})
+  } else {
+    .Err("${expression}: exit code ${code}")
+  }
+}
+
+fn test_suspension_int() Result<Void, String> {
+  try assert_unchanged_by_wait("n + wait()", "2")
+  try assert_unchanged_by_wait("two(n, wait())", "11")
+  try assert_unchanged_by_wait("apply(n, wait(), two)", "11")
+  try assert_unchanged_by_wait("f(wait())", "101")
+  try assert_unchanged_by_wait("[n, wait()]", "[1, 1]")
+  try assert_unchanged_by_wait("{ t := (n, wait())\n two(t._0, t._1) }", "11")
+  try assert_unchanged_by_wait("case S.Pair(n, wait()) { .Pair(a, b) => two(a, b), _ => 0 }", "11")
+  try assert_unchanged_by_wait("two(n, if wait() == 1 { 2 } else { 3 })", "12")
+  assert_unchanged_by_wait("two(n, two(n, wait()))", "21")
+}
+
+fn test_suspension_vector() Result<Void, String> {
+  try assert_unchanged_by_wait("v[wait()]", "2")
+  try assert_unchanged_by_wait("fs[wait()]", "2.5")
+  try assert_unchanged_by_wait("code(v, wait())", "1231")
+  try assert_unchanged_by_wait("apply(v, wait(), code)", "1231")
+  try assert_unchanged_by_wait("v.concat([wait()])", "[1, 2, 3, 1]")
+  try assert_unchanged_by_wait("v.append(wait())", "[1, 2, 3, 1]")
+  try assert_unchanged_by_wait("v[0..wait()]", "[1]")
+  try assert_unchanged_by_wait("[v, [wait()]]", "[[1, 2, 3], [1]]")
+  try assert_unchanged_by_wait("{ q := Q.{ v: v, b: wait() }\n code(q.v, q.b) }", "1231")
+  try assert_unchanged_by_wait("{ t := (v, wait())\n code(t._0, t._1) }", "1231")
+  try assert_unchanged_by_wait(
+    "case S.Held(v, wait()) { .Held(a, b) => code(a, b), _ => 0 }",
+    "1231",
+  )
+  try assert_unchanged_by_wait("{ held := v\n code(held, wait()) }", "1231")
+  assert_unchanged_by_wait("{ w := v\n w[0] = wait() + 5\n code(w, 0) }", "6230")
+}
+
+// Only top-level code assigns a top-level variable, so its own operands cannot change
+// while it waits, whatever the tasks it waits for do.
+fn test_suspension_in_top_level_code() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    suspension_header.concat(
+      \\t := Task.spawn(fn() {
+      \\  n = 7
+      \\  v[0] = 7
+      \\  gate.set(true)
+      \\  n
+      \\})
+      \\if two(n, wait()) != 11 { proc.exit(1) }
+      \\if code(v, t.await()) != 1237 { proc.exit(2) }
+      \\if n != 1 { proc.exit(3) }
+      \\n = 2
+      \\v[0] = 2
+      \\if two(n, wait()) != 21 or code(v, wait()) != 2231 { proc.exit(4) }
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("operand order")
@@ -274,4 +376,7 @@ pub fn suite() runner.Suite {
     .test("update statements", test_update_statements)
     .test("nesting and control flow", test_nesting_and_control_flow)
     .test("parameters", test_parameters)
+    .test("numbers across a suspension", test_suspension_int)
+    .test("vectors across a suspension", test_suspension_vector)
+    .test("suspension in top-level code", test_suspension_in_top_level_code)
 }
