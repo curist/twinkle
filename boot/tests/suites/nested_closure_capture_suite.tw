@@ -1,0 +1,444 @@
+// Closures nested inside closures that capture variables from any enclosing
+// function. Each program is compiled and run, and its checks compare the values
+// the innermost closure sees.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+// Runs `body` with an `expect(ok, n)` helper in scope. A failed check exits with
+// its own number, so a failure names the capture that broke.
+fn assert_checks_pass(body: String) Result<Void, String> {
+  header := "use @std.proc\nfn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }\n"
+  code := try codegen_harness.run_exit_code(header.concat(body))
+  assert.equal(code, 0)
+}
+
+fn test_scalar_captures() Result<Void, String> {
+  assert_checks_pass(
+    \\fn int2(n: Int) fn() fn() Int { fn() { fn() { n + 1 } } }
+    \\fn bool2(b: Bool) fn() fn() Bool { fn() { fn() { !b } } }
+    \\fn float2(x: Float) fn() fn() Float { fn() { fn() { x * 2.0 } } }
+    \\fn byte2(b: Byte) fn() fn() Int { fn() { fn() { b.to_int() + 1 } } }
+    \\fn int3(n: Int) fn() fn() fn() Int { fn() { fn() { fn() { n + 1 } } } }
+    \\fn bool3(b: Bool) fn() fn() fn() Bool { fn() { fn() { fn() { !b } } } }
+    \\fn float3(x: Float) fn() fn() fn() Float { fn() { fn() { fn() { x * 2.0 } } } }
+    \\fn byte3(b: Byte) fn() fn() fn() Int { fn() { fn() { fn() { b.to_int() + 1 } } } }
+    \\expect(int2(41)()() == 42, 1)
+    \\expect(bool2(false)()(), 2)
+    \\expect(float2(1.5)()() == 3.0, 3)
+    \\expect(byte2('a')()() == 98, 4)
+    \\expect(int3(41)()()() == 42, 5)
+    \\expect(bool3(false)()()(), 6)
+    \\expect(float3(1.5)()()() == 3.0, 7)
+    \\expect(byte3('a')()()() == 98, 8)
+    \\
+    ,
+  )
+}
+
+fn test_reference_captures() Result<Void, String> {
+  assert_checks_pass(
+    \\type P = .{ x: Int, name: String }
+    \\fn str2(s: String) fn() fn() String { fn() { fn() { s.concat("!") } } }
+    \\fn ints2(v: Vector<Int>) fn() fn() Int { fn() { fn() { v[0] + v.len() } } }
+    \\fn floats2(v: Vector<Float>) fn() fn() Float { fn() { fn() { v[1] + 0.5 } } }
+    \\fn strs2(v: Vector<String>) fn() fn() String { fn() { fn() { v[1].concat("!") } } }
+    \\fn rec2(p: P) fn() fn() String { fn() { fn() { p.name.concat(p.x.to_string()) } } }
+    \\fn call2(g: fn(Int) Int) fn() fn() Int { fn() { fn() { g(20) + 1 } } }
+    \\fn opt2(o: Int?) fn() fn() Int { fn() { fn() { case o { .Some(n) => n + 1, .None => -1 } } } }
+    \\fn dict2(d: Dict<String, Int>) fn() fn() Int { fn() { fn() { d["k"].unwrap_or(0) + 1 } } }
+    \\fn tup2(t: (Int, String)) fn() fn() String { fn() { fn() { t._1.concat(t._0.to_string()) } } }
+    \\fn str3(s: String) fn() fn() fn() String { fn() { fn() { fn() { s.concat("!") } } } }
+    \\fn ints3(v: Vector<Int>) fn() fn() fn() Int { fn() { fn() { fn() { v[0] + v.len() } } } }
+    \\fn rec3(p: P) fn() fn() fn() Int { fn() { fn() { fn() { p.x + 1 } } } }
+    \\fn call3(g: fn(Int) Int) fn() fn() fn() Int { fn() { fn() { fn() { g(20) + 1 } } } }
+    \\fn opt3(o: Int?) fn() fn() fn() Int { fn() { fn() { fn() { o.unwrap_or(0) + 1 } } } }
+    \\fn dict3(d: Dict<Int, Bool>) fn() fn() fn() Bool { fn() { fn() { fn() { d.has(3) } } } }
+    \\fn tup3(t: (Int, Float)) fn() fn() fn() Float { fn() { fn() { fn() { t._1 + 1.0 } } } }
+    \\p := P.{ x: 4, name: "p" }
+    \\d: Dict<String, Int> = Dict.new()
+    \\d["k"] = 6
+    \\seen: Dict<Int, Bool> = Dict.new()
+    \\seen[3] = true
+    \\expect(str2("a")()() == "a!", 1)
+    \\expect(ints2([40, 1])()() == 42, 2)
+    \\expect(floats2([0.0, 1.0])()() == 1.5, 3)
+    \\expect(strs2(["a", "b"])()() == "b!", 4)
+    \\expect(rec2(p)()() == "p4", 5)
+    \\expect(call2(fn(n) { n * 2 })()() == 41, 6)
+    \\expect(opt2(.Some(7))()() == 8, 7)
+    \\expect(opt2(.None)()() == -1, 8)
+    \\expect(dict2(d)()() == 7, 9)
+    \\expect(tup2((3, "t"))()() == "t3", 10)
+    \\expect(str3("a")()()() == "a!", 11)
+    \\expect(ints3([40, 1])()()() == 42, 12)
+    \\expect(rec3(p)()()() == 5, 13)
+    \\expect(call3(fn(n) { n * 2 })()()() == 41, 14)
+    \\expect(opt3(.Some(7))()()() == 8, 15)
+    \\expect(dict3(seen)()()(), 16)
+    \\expect(tup3((3, 1.5))()()() == 2.5, 17)
+    \\
+    ,
+  )
+}
+
+fn test_generic_captures() Result<Void, String> {
+  assert_checks_pass(
+    \\fn pass2<T>(x: T) fn() fn() T { fn() { fn() { x } } }
+    \\fn pass3<T>(x: T) fn() fn() fn() T { fn() { fn() { fn() { x } } } }
+    \\fn count_eq<T: Eq>(xss: Vector<Vector<T>>, want: T) Int {
+    \\  xss.filter(fn(xs) { xs.any(fn(x) { x == want }) }).len()
+    \\}
+    \\fn apply_all<A, B>(xss: Vector<Vector<A>>, f: fn(A) B) Vector<Vector<B>> {
+    \\  xss.map(fn(xs) { xs.map(fn(x) { f(x) }) })
+    \\}
+    \\expect(pass2(41)()() + 1 == 42, 1)
+    \\expect(pass2(1.5)()() + 1.0 == 2.5, 2)
+    \\expect(pass2("s")()().concat("t") == "st", 3)
+    \\expect(pass3(41)()()() + 1 == 42, 4)
+    \\expect(pass3([7, 8])()()()[1] == 8, 5)
+    \\expect(count_eq([[1, 2], [3], [2]], 2) == 2, 6)
+    \\expect(count_eq([["a"], ["b"]], "b") == 1, 7)
+    \\expect(apply_all([[1, 2], [3]], fn(n) { n.to_string() })[0][1] == "2", 8)
+    \\
+    ,
+  )
+}
+
+fn test_capture_combinations() Result<Void, String> {
+  assert_checks_pass(
+    \\fn used_by_both(n: Int) fn() fn() Int {
+    \\  fn() {
+    \\    k := n * 2
+    \\    fn() { n + k }
+    \\  }
+    \\}
+    \\fn reordered(a: Int, s: String, x: Float) fn() fn() String {
+    \\  fn() {
+    \\    head := s.concat(x.to_string())
+    \\    fn() { x.to_string().concat(a.to_string()).concat(s).concat(head) }
+    \\  }
+    \\}
+    \\fn each_level(a: Int) fn(Int) fn(Int) fn(Int) Int {
+    \\  fn(b) { fn(c) { fn(d) { a * 1000 + b * 100 + c * 10 + d } } }
+    \\}
+    \\fn siblings(n: Int, s: String) fn() Int {
+    \\  fn() {
+    \\    f := fn() { n + 1 }
+    \\    g := fn() { s.len() + n }
+    \\    f() * g()
+    \\  }
+    \\}
+    \\fn shadowed(n: Int) fn() fn() Int {
+    \\  fn() {
+    \\    m := n
+    \\    n := m * 10
+    \\    fn() { n + m }
+    \\  }
+    \\}
+    \\expect(used_by_both(14)()() == 42, 1)
+    \\expect(reordered(7, "s", 1.5)()() == "1.57ss1.5", 2)
+    \\expect(each_level(1)(2)(3)(4) == 1234, 3)
+    \\expect(siblings(2, "abcd")() == 18, 4)
+    \\expect(shadowed(4)()() == 44, 5)
+    \\
+    ,
+  )
+}
+
+fn test_capture_origins() Result<Void, String> {
+  assert_checks_pass(
+    \\type Shape = { Circle(Float), Tagged(String, Int) }
+    \\fn from_loop(n: Int) Vector<fn() fn() Int> {
+    \\  fs: Vector<fn() fn() Int> = []
+    \\  for i in 0..n {
+    \\    fs = .append(fn() { fn() { i * 10 } })
+    \\  }
+    \\  fs
+    \\}
+    \\fn from_items(xs: Vector<String>) Vector<fn() fn() String> {
+    \\  collect x, i in xs { fn() { fn() { x.concat(i.to_string()) } } }
+    \\}
+    \\fn from_while(n: Int) Vector<fn() fn() Int> {
+    \\  fs: Vector<fn() fn() Int> = []
+    \\  i := 0
+    \\  for i < n {
+    \\    fs = .append(fn() { fn() { i } })
+    \\    i = .inc()
+    \\  }
+    \\  fs
+    \\}
+    \\fn from_pattern(s: Shape) fn() fn() String {
+    \\  case s {
+    \\    .Circle(r) => fn() { fn() { "circle ".concat((r + 0.5).to_string()) } },
+    \\    .Tagged(tag, n) => fn() { fn() { tag.concat((n + 1).to_string()) } },
+    \\  }
+    \\}
+    \\fn from_tuple(t: (Int, String)) fn() fn() String {
+    \\  (n, s) := t
+    \\  fn() { fn() { s.concat((n + 1).to_string()) } }
+    \\}
+    \\fn from_local(n: Int) fn() fn() Int {
+    \\  if n > 0 {
+    \\    k := n * 2
+    \\    fn() { fn() { k + 1 } }
+    \\  } else {
+    \\    fn() { fn() { n } }
+    \\  }
+    \\}
+    \\fs := from_loop(3)
+    \\expect(fs[0]()() == 0 and fs[1]()() == 10 and fs[2]()() == 20, 1)
+    \\gs := from_items(["a", "b"])
+    \\expect(gs[0]()() == "a0" and gs[1]()() == "b1", 2)
+    \\hs := from_while(3)
+    \\expect(hs[0]()() == 0 and hs[2]()() == 2, 3)
+    \\expect(from_pattern(.Circle(1.0))()() == "circle 1.5", 4)
+    \\expect(from_pattern(.Tagged("t", 3))()() == "t4", 5)
+    \\expect(from_tuple((1, "s"))()() == "s2", 6)
+    \\expect(from_local(4)()() == 9, 7)
+    \\expect(from_local(-4)()() == -4, 8)
+    \\if fs.len() == 3 {
+    \\  block_local := fs.len()
+    \\  top := fn() { fn() { block_local + 1 } }
+    \\  expect(top()() == 4, 9)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_closures_in_data() Result<Void, String> {
+  assert_checks_pass(
+    \\type Ops = .{ get: fn() Int, step: fn(Int) fn() Int }
+    \\fn mk_ops(n: Int) fn() Ops {
+    \\  fn() { .{ get: fn() { n }, step: fn(k) { fn() { n + k } } } }
+    \\}
+    \\fn mk_list(n: Int, s: String) fn() Vector<fn() Int> {
+    \\  fn() { [fn() { n + 1 }, fn() { s.len() }, fn() { n * s.len() }] }
+    \\}
+    \\fn closure_of_closure(n: Int) fn() fn() Int {
+    \\  add := fn(k: Int) { n + k }
+    \\  twice := fn(k: Int) { add(add(k)) }
+    \\  fn() { fn() { twice(1) + add(2) } }
+    \\}
+    \\ops := mk_ops(5)()
+    \\get := ops.get
+    \\step := ops.step
+    \\expect(get() == 5, 1)
+    \\expect(step(3)() == 8, 2)
+    \\fs := mk_list(4, "abc")()
+    \\expect(fs[0]() == 5 and fs[1]() == 3 and fs[2]() == 12, 3)
+    \\expect(closure_of_closure(10)()() == 33, 4)
+    \\
+    ,
+  )
+}
+
+fn test_nested_callbacks() Result<Void, String> {
+  assert_checks_pass(
+    \\type Row = .{ id: Int, cells: Vector<Int> }
+    \\fn in_set(wanted: Dict<Int, Bool>, id: Int) Bool { wanted.has(id) }
+    \\fn pick(sccs: Vector<Vector<Int>>, wanted: Dict<Int, Bool>) Vector<Vector<Int>> {
+    \\  sccs.filter(fn(scc) { scc.any(fn(id) { in_set(wanted, id) }) })
+    \\}
+    \\fn scale(rows: Vector<Row>, k: Int) Vector<Vector<Int>> {
+    \\  rows.map(fn(row) { row.cells.map(fn(c) { c * k + row.id }) })
+    \\}
+    \\fn total(rows: Vector<Vector<Int>>, w: Int) Int {
+    \\  rows.fold(0, fn(acc, row) { row.fold(acc, fn(a, c) { a + c * w }) })
+    \\}
+    \\fn deep(xsss: Vector<Vector<Vector<Int>>>, lim: Int) Int {
+    \\  xsss.filter(fn(xss) { xss.any(fn(xs) { xs.any(fn(x) { x > lim }) }) }).len()
+    \\}
+    \\wanted: Dict<Int, Bool> = Dict.new()
+    \\wanted[2] = true
+    \\picked := pick([[1, 2], [3], [2]], wanted)
+    \\expect(picked.len() == 2 and picked[1][0] == 2, 1)
+    \\scaled := scale([.{ id: 1, cells: [1, 2] }, .{ id: 2, cells: [3] }], 10)
+    \\expect(scaled[0][1] == 21 and scaled[1][0] == 32, 2)
+    \\expect(total([[1, 2], [3]], 7) == 42, 3)
+    \\expect(deep([[[1], [2, 9]], [[3]], [[8]]], 7) == 2, 4)
+    \\
+    ,
+  )
+}
+
+fn test_control_flow_in_inner_closure() Result<Void, String> {
+  assert_checks_pass(
+    \\fn sums(xs: Vector<Int>, k: Int) fn() fn() Int {
+    \\  fn() {
+    \\    fn() {
+    \\      s := k
+    \\      for x in xs { s = s + x }
+    \\      s
+    \\    }
+    \\  }
+    \\}
+    \\fn cases(r: Result<Int, String>, k: Int) fn() fn() Int {
+    \\  fn() { fn() { case r { .Ok(n) => n + k, .Err(e) => e.len() * k } } }
+    \\}
+    \\fn tries(d: Dict<String, Int>, key: String) fn() fn() Result<Int, String> {
+    \\  fn() {
+    \\    fn() {
+    \\      n := try d[key].ok_or("no ".concat(key))
+    \\      .Ok(n + 1)
+    \\    }
+    \\  }
+    \\}
+    \\fn case_builds(o: Int?, k: Int) fn() fn() Int {
+    \\  fn() { case o { .Some(n) => fn() { n * k }, .None => fn() { k } } }
+    \\}
+    \\expect(sums([1, 2], 5)()() == 8, 2)
+    \\expect(cases(.Ok(1), 5)()() == 6, 3)
+    \\expect(cases(.Err("ab"), 5)()() == 10, 4)
+    \\d: Dict<String, Int> = Dict.new()
+    \\d["a"] = 1
+    \\expect(tries(d, "a")()() == .Ok(2), 5)
+    \\expect(tries(d, "b")()() == .Err("no b"), 6)
+    \\expect(case_builds(.Some(3), 5)()() == 15, 7)
+    \\expect(case_builds(.None, 5)()() == 5, 8)
+    \\
+    ,
+  )
+}
+
+// A pattern-bound capture takes its type from the scrutinee, which may itself be
+// a capture, a module global or a tuple.
+fn test_pattern_captures() Result<Void, String> {
+  assert_checks_pass(
+    \\type Tree = { Leaf(Int), Node(Tree, Tree) }
+    \\fn tuple1(t: (Int?, (Int, String))) fn() Int {
+    \\  case t { (.Some(n), (k, s)) => fn() { n * k + s.len() }, _ => fn() { 0 } }
+    \\}
+    \\fn tuple2(t: (Int?, (Int, String))) fn() fn() Int {
+    \\  fn() { case t { (.Some(n), (k, s)) => fn() { n * k + s.len() }, _ => fn() { 0 } } }
+    \\}
+    \\fn tuple_through(t: (Int, String)) fn() fn() Int {
+    \\  case t { (n, s) => fn() { fn() { n + s.len() } } }
+    \\}
+    \\fn nested_case(t: Tree) fn() fn() Int {
+    \\  fn() {
+    \\    case t {
+    \\      .Leaf(n) => fn() { n },
+    \\      .Node(l, r) => case l {
+    \\        .Leaf(a) => fn() { case r { .Leaf(b) => a * 10 + b, .Node(_, _) => a } },
+    \\        .Node(_, _) => fn() { 0 },
+    \\      },
+    \\    }
+    \\  }
+    \\}
+    \\fn result2(r: Result<Vector<Int>, String>) fn() fn() Int {
+    \\  fn() { case r { .Ok(v) => fn() { v[0] + 1 }, .Err(e) => fn() { e.len() } } }
+    \\}
+    \\o: Int? = .Some(3)
+    \\fn global1() fn() Int { case o { .Some(n) => fn() { n * 2 }, .None => fn() { 0 } } }
+    \\fn global2() fn() fn() Int { fn() { case o { .Some(n) => fn() { n * 2 }, .None => fn() { 0 } } } }
+    \\expect(tuple1((.Some(3), (4, "a")))() == 13, 1)
+    \\expect(tuple2((.Some(3), (4, "a")))()() == 13, 2)
+    \\expect(tuple_through((3, "ab"))()() == 5, 3)
+    \\expect(nested_case(.Node(.Leaf(4), .Leaf(2)))()() == 42, 4)
+    \\expect(result2(.Ok([6]))()() == 7, 5)
+    \\expect(result2(.Err("abc"))()() == 3, 6)
+    \\expect(global1()() == 6, 7)
+    \\expect(global2()()() == 6, 8)
+    \\
+    ,
+  )
+}
+
+// A closure captures a value, not a variable. Updating the outer name afterwards
+// must leave every closure's copy alone, however deep it sits.
+fn test_captured_values_stay_frozen() Result<Void, String> {
+  assert_checks_pass(
+    \\type Acc = .{ items: Vector<Int>, n: Int }
+    \\fn vec1(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() { v[0] + v.len() }
+    \\  v[0] = 100
+    \\  v = .append(7)
+    \\  f() * 1000 + v[0] + v.len()
+    \\}
+    \\fn vec2(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() { fn() { v[0] + v.len() } }
+    \\  v[0] = 100
+    \\  v = .append(7)
+    \\  f()() * 1000 + v[0] + v.len()
+    \\}
+    \\fn vec3(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() { fn() { fn() { v[0] + v.len() } } }
+    \\  g := f()
+    \\  for i in 0..n { v[i] = 100 + i }
+    \\  h := g()
+    \\  v[0] = 200
+    \\  h() * 1000 + v[0]
+    \\}
+    \\fn rec2(n: Int) Int {
+    \\  acc := Acc.{ items: collect i in 0..n { i }, n }
+    \\  f := fn() { fn() { acc.items[1] + acc.n } }
+    \\  acc.items[1] = 50
+    \\  acc.n = 9
+    \\  f()() * 1000 + acc.items[1] + acc.n
+    \\}
+    \\fn dict2() Int {
+    \\  d: Dict<Int, Int> = Dict.new()
+    \\  d[1] = 5
+    \\  f := fn() { fn() { d[1].unwrap_or(0) + d.len() } }
+    \\  d[1] = 50
+    \\  d[2] = 1
+    \\  f()() * 1000 + d[1].unwrap_or(0) + d.len()
+    \\}
+    \\fn middle_updates(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() {
+    \\    before := fn() { v[0] }
+    \\    w := v
+    \\    w[0] = 30
+    \\    after := fn() { w[0] }
+    \\    before() * 100 + after()
+    \\  }
+    \\  f() * 1000 + f() + v[0]
+    \\}
+    \\fn inner_updates(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() {
+    \\    fn() {
+    \\      w := v
+    \\      w[0] = w[0] + 1
+    \\      w[0]
+    \\    }
+    \\  }
+    \\  g := f()
+    \\  g() * 100 + g() * 10 + v[0]
+    \\}
+    \\expect(vec1(3) == 3104, 1)
+    \\expect(vec2(3) == 3104, 2)
+    \\expect(vec3(40) == 40200, 3)
+    \\expect(rec2(3) == 4059, 4)
+    \\expect(dict2() == 6052, 5)
+    \\expect(middle_updates(3) == 30030, 6)
+    \\expect(inner_updates(3) == 110, 7)
+    \\
+    ,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("nested closure captures")
+    .test("scalars at two and three levels", test_scalar_captures)
+    .test("reference values at two and three levels", test_reference_captures)
+    .test("type-parameter values", test_generic_captures)
+    .test("captures used, reordered and shadowed by the middle closure", test_capture_combinations)
+    .test("loop, pattern, tuple and block locals", test_capture_origins)
+    .test("closures stored in records, vectors and other closures", test_closures_in_data)
+    .test("callbacks inside callbacks", test_nested_callbacks)
+    .test("for, case and try in the inner closure", test_control_flow_in_inner_closure)
+    .test("pattern locals of captured, global and tuple scrutinees", test_pattern_captures)
+    .test(
+      "captured values stay frozen when the outer name is updated",
+      test_captured_values_stay_frozen,
+    )
+}
