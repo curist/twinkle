@@ -184,6 +184,15 @@ concrete operands, the type must satisfy the contract through the rules above.
 their direct positional read, and keyed `Dict<K, V>[K] -> V?` stays a separate
 special case (a future `KeyedRead<K, V>`).
 
+`c[i] = v` desugars to `c = IndexWrite.set_at(c, i, v)` when `c` is a type variable
+bounded `IndexWrite<E>`. A nested target such as `c[i][j] = v` and the shorthand
+`c[i] = .f()` also read `c[i]`, so they need `IndexRead<E>` as well. Evaluation order and
+nesting follow [spec §7.6](spec.md#76-update-syntax-desugaring). A missing bound is
+reported at the target.
+
+The indexing syntax is for `Vector`, `String`, `Dict` and type parameters. On a value of a
+user-defined type, call its `at` and `set_at` methods.
+
 `c[a..b]` desugars to `Sliceable.slice(c, a, b)` (returns `Self`, the half-open
 `[a, b)` sub-sequence). The index must be a literal range `a..b`; a stepped or
 stored `Range` value in index position is not accepted.
@@ -198,6 +207,18 @@ A general positional-access pattern over collections is provided by
 type with matching `len`/`at` inherent methods conforms. It backs the `c[i]`
 syntax hook above and lets generic algorithms (`find`/`position`/`region_eq`/
 `starts_with`) be written once over the bound and monomorphized to direct reads.
+
+**`IndexWrite<E>`** is implemented: `set_at(self, Int, E) Self` and
+`append(self, E) Self`. `Vector<T>` satisfies it (`E = T`), and so does any type with both
+inherent methods. It does not include reading; ask for `IndexRead<E> + IndexWrite<E>`
+where a function does both. `Dict<K, V>` is keyed and satisfies neither. Generic code over
+these two contracts compiles to the same operations as code written for `Vector`, in-place
+updates included.
+
+**`IntoIterator<E>`** is implemented: `iter(self) Iterator<E>`. `Set<T>` and `View<C>`
+satisfy it, and so does any type with a matching `iter`. `Vector`, `String` and `Dict` have
+no `iter` method: `for` handles them directly, and generic code can bound them by
+`IndexRead<E>` (not `Dict`).
 
 **`Sliceable`** is implemented: `slice(self, Int, Int) Self`. It is `Self`-only
 (no element type), so it needs none of the parameterized-contract machinery.

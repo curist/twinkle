@@ -854,6 +854,24 @@ Two more defects in the same area:
 - The Wasm symbol of a generic record or enum can equal that of a user type whose name
   looks like it, such as `Aa_t25`. Make the symbols unambiguous.
 
+**Outcome:** `c[i] = e` on a type parameter needs `IndexWrite`, and `IndexRead` too where
+the target or the shorthand reads. It goes through the same target machinery as concrete
+code, and an error names the missing bound. On a `Vector`, `at` and `set_at` now become the
+builtin index operations when the function is specialised, so it compiles to the same
+operations as a function written for that vector, updates in place included.
+
+The two forms of generic equality disagreed: `x.eq(y)` failed for a derived equality, and
+`==` ignored a type's own `eq`. An own `eq` was also ignored on parts of a larger value, in
+concrete code too, such as `[a] == [b]`. All of them now use the rule of each value's own
+type. The methods of the other contracts already worked, as calls and as values.
+
+Struct symbols mark where the type name ends (`Aa$t25`), and the helpers that libraries
+export for records are named by type instead of by the bare name, which two modules can share.
+
+Release note: `==` and `Vector.contains` can give another result for values that contain a
+type with its own `eq`. Assigning to an element of a slice, `xs[1..3][0] = x`, is now a
+compile error; it crashed the compiler before.
+
 ## Task 31: Ordinary vector operations slow down unrelated reads
 
 Taking two slices of a record's vector stores that field boxed in the whole program, so a

@@ -900,30 +900,59 @@ fn vector_sort_f64_fid(ctx: MonoCtx) FuncId? {
   ctx.func_table["vector$sort_f64"]
 }
 
-// How values of a concrete type are compared.
-type Equality = {
-  // By the `eq` method of the type.
-  Method(FuncId),
-  // By an instruction or the string comparison.
-  Primitive,
-  // Part by part, because a part has its own `eq`.
-  Parts,
-  // Part by part, in the runtime.
-  Runtime,
+// What a method of a contract is for a concrete type.
+type ContractOp = {
+  // A function: a method of the type, or a builtin.
+  Function(FuncId),
+  // Compare by an instruction, or compare strings.
+  ComparePrimitive,
+  // Compare part by part, because a part has its own `eq`.
+  CompareParts,
+  // Read an element of a builtin collection.
+  ReadElement,
+  Unresolved,
 }
 
-fn equality_of(ctx: MonoCtx, ty: MonoType) Equality {
-  if has_primitive_eq(ty) {
-    return .Primitive
+// `at` and `set_at` of a builtin collection are its indexing, so generic code that uses
+// them compiles to what `c[i]` and `c[i] = x` compile to on that collection.
+fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty: MonoType) ContractOp {
+  target := case contract {
+    .Eq => cond {
+      has_primitive_eq(ty) => return .ComparePrimitive,
+      _ => case ctx.eq_method_id(ty) {
+        .Some(fid) => .Some(fid),
+        .None => if mentions(ty, ctx.own_eq) {
+          return .CompareParts
+        } else {
+          // The runtime compares the parts of any other type.
+          ctx.func_table["core_eq"]
+        },
+      },
+    },
+    .IndexRead => if method_name == "at" and has_builtin_index(ty) {
+      return .ReadElement
+    } else {
+      resolve_contract_target_id(ty, method_name, ctx)
+    },
+    .IndexWrite => if method_name == "set_at" and has_builtin_index(ty) {
+      ctx.func_table["vector$set_unsafe"]
+    } else {
+      resolve_contract_target_id(ty, method_name, ctx)
+    },
+    _ => resolve_contract_target_id(ty, method_name, ctx),
   }
 
-  case ctx.eq_method_id(ty) {
-    .Some(fid) => .Method(fid),
-    .None => if mentions(ty, ctx.own_eq) {
-      .Parts
-    } else {
-      .Runtime
-    },
+  case target {
+    .Some(fid) => .Function(fid),
+    .None => .Unresolved,
+  }
+}
+
+fn has_builtin_index(ty: MonoType) Bool {
+  case ty {
+    .Vector(_) => true,
+    .String => true,
+    _ => false,
   }
 }
 
@@ -988,18 +1017,6 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   collect_instantiations(parts.body, ctx, queue)
 }
 
-fn contract_target_id(
-  contract: BuiltinContract,
-  method_name: String,
-  receiver_ty: MonoType,
-  ctx: MonoCtx,
-) FuncId? {
-  case contract {
-    .Eq => ctx.eq_method_id(receiver_ty),
-    _ => resolve_contract_target_id(receiver_ty, method_name, ctx),
-  }
-}
-
 // The concrete operation behind a contract call.
 fn lower_resolved_contract_call(
   parent: CoreExpr,
@@ -1010,14 +1027,12 @@ fn lower_resolved_contract_call(
   spec_map: Dict<String, FuncId>,
   ctx: MonoCtx,
 ) CoreExprKind {
-  target := case contract {
-    .Eq => case ctx.equality_of(receiver.ty) {
-      .Method(fid) => .Some(fid),
-      .Primitive => return .BinOp(.Eq, receiver, args[0]),
-      .Parts => spec_map[parts_eq_key(receiver.ty)],
-      .Runtime => ctx.func_table["core_eq"],
-    },
-    _ => resolve_contract_target_id(receiver.ty, method_name, ctx),
+  target := case ctx.contract_op(contract, method_name, receiver.ty) {
+    .Function(fid) => .Some(fid),
+    .ComparePrimitive => return .BinOp(.Eq, receiver, args[0]),
+    .CompareParts => spec_map[parts_eq_key(receiver.ty)],
+    .ReadElement => return .Index(receiver, args[0]),
+    .Unresolved => .None,
   }
   fid := case target {
     .Some(id) => id,
@@ -1066,16 +1081,8 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
       ),
     },
     .ContractCall(contract, method_name, receiver, args) => {
-      case contract {
-        .Eq => case ctx.equality_of(receiver.ty) {
-          .Parts => queue = ctx.collect_parts_eq(receiver.ty, expr.span, queue),
-          _ => {},
-        },
-        _ => {},
-      }
-
-      case contract_target_id(contract, method_name, receiver.ty, ctx) {
-        .Some(fid) => if ctx.type_params.has(fid.id) {
+      case ctx.contract_op(contract, method_name, receiver.ty) {
+        .Function(fid) => if ctx.type_params.has(fid.id) {
           case ctx.func_map[fid.id] {
             .Some(gf) => {
               call_args := [receiver].concat(args)
@@ -1089,7 +1096,8 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
             .None => {},
           }
         },
-        .None => {},
+        .CompareParts => queue = ctx.collect_parts_eq(receiver.ty, expr.span, queue),
+        _ => {},
       }
 
       queue = collect_instantiations(receiver, ctx, queue)

@@ -4805,6 +4805,39 @@ fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
   }
 }
 
+// Assigning to a part of `base` also replaces each element that `base` goes through, so a
+// type parameter on the way needs `IndexWrite` for that.
+fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vector<DiagKind> {
+  case base.kind {
+    .Field(inner, _) => ctx.check_rebuilt_parts(inner, diags),
+    .Index(inner, index) => {
+      out := ctx.check_rebuilt_parts(inner, diags)
+
+      // A slice is a new value and not a part that can be replaced.
+      case index.kind {
+        .Binary(.Range, _, _) => return out.append(
+          .Error(.InvalidAssignTarget(.{ span: base.span })),
+        ),
+        _ => {},
+      }
+
+      ty := case ctx.type_map[inner.id] {
+        .Some(found) => expand_alias(zonk(found, ctx.subst), ctx.env, 0),
+        .None => return out,
+      }
+
+      case ty {
+        .Var(_) => case lookup_scoped_contract_bound(ty, .IndexWrite, ctx.type_var_scope) {
+          .Some(_) => out,
+          .None => out.append(not_indexable(ty, .IndexWrite, inner.span)),
+        },
+        _ => out,
+      }
+    },
+    _ => diags,
+  }
+}
+
 fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   case lhs.kind {
     .Ident(name) => {
@@ -4830,6 +4863,7 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
     },
     .Field(base, field_name) => {
       br := ctx.synth(base, diags)
+      br.diags = br.ctx.check_rebuilt_parts(base, br.diags)
       zonked_base := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
 
       case zonked_base {
@@ -4882,6 +4916,7 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
     },
     .Index(base, idx) => {
       br := ctx.synth(base, diags)
+      br.diags = br.ctx.check_rebuilt_parts(base, br.diags)
       zonked_base := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
 
       case zonked_base {
@@ -4900,10 +4935,18 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
           rr := ir.ctx.synth(rhs, ir.diags)
           .{ ty: .Never, ctx: rr.ctx, diags: rr.diags }
         },
-        _ => .{
-          ty: MonoType.Void,
-          ctx: br.ctx,
-          diags: br.diags.append(.Error(.NotIndexable(.{ span: base.span, ty: zonked_base }))),
+        _ => case lookup_scoped_contract_bound(zonked_base, .IndexWrite, br.ctx.type_var_scope) {
+          // `c[i] = v` on a type parameter calls the contract's `set_at(c, i, v)`.
+          .Some(bound) => {
+            ir := br.ctx.check_expr(idx, MonoType.Int, br.diags)
+            rr := ir.ctx.check_expr(rhs, bound.type_args[0], ir.diags)
+            .{ ty: MonoType.Void, ctx: rr.ctx, diags: rr.diags }
+          },
+          .None => .{
+            ty: MonoType.Void,
+            ctx: br.ctx,
+            diags: br.diags.append(not_indexable(zonked_base, .IndexWrite, base.span)),
+          },
         },
       }
     },
@@ -5489,6 +5532,15 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
   }
 }
 
+// Indexing a type parameter takes a bound, so the message names the missing one.
+fn not_indexable(ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
+  missing_bound: String? = case ty {
+    .Var(_) => .Some(contract_name(contract)),
+    _ => .None,
+  }
+  .Error(.NotIndexable(.{ span, ty, missing_bound }))
+}
+
 fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   // `foo[a..b]` — a range literal in index position is a `Sliceable` slice, not
   // an element read. Desugar to `foo.slice(a, b)`, which returns `Self`. Only the
@@ -5538,21 +5590,13 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
       },
       .None => {
         m := ir.ctx.fresh_meta()
-        .{
-          ty: m.ty,
-          ctx: m.ctx,
-          diags: ir.diags.append(.Error(.NotIndexable(.{ span: s, ty: zonked_base }))),
-        }
+        .{ ty: m.ty, ctx: m.ctx, diags: ir.diags.append(not_indexable(zonked_base, .IndexRead, s)) }
       },
     },
     .Never => .{ ty: .Never, ctx: ir.ctx, diags: ir.diags },
     _ => {
       m := ir.ctx.fresh_meta()
-      .{
-        ty: m.ty,
-        ctx: m.ctx,
-        diags: ir.diags.append(.Error(.NotIndexable(.{ span: s, ty: zonked_base }))),
-      }
+      .{ ty: m.ty, ctx: m.ctx, diags: ir.diags.append(not_indexable(zonked_base, .IndexRead, s)) }
     },
   }
 }
@@ -5598,7 +5642,7 @@ fn synth_slice(
     .{
       ty: zonked_base,
       ctx: cur_ctx,
-      diags: cur_diags.append(.Error(.NotIndexable(.{ span: s, ty: zonked_base }))),
+      diags: cur_diags.append(not_indexable(zonked_base, .Sliceable, s)),
     }
   }
 }

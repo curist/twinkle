@@ -468,9 +468,24 @@ rows[f()][g()] = x
 Variables in the target, `rows` included, keep the value they had when they were
 reached, so if an index itself rebinds the target, that rebinding is overwritten.
 
-For a receiver whose type is a generic parameter bounded by `IndexWrite<E>` (§10),
-indexed assignment lowers through the contract's `set_at` instead of a concrete
-builtin.
+A slice is a new value and not a part of the target: `xs[1..3][0] = x` is an error.
+
+If the type of `c` is a generic parameter, `c[i] = x` needs the bound `IndexWrite<E>`
+(§10) and means `c = c.set_at(i, x)`, under the same rules. A target that goes through
+an element also reads that element, and the shorthand below reads the assigned part, so
+these need `IndexRead<E>` as well:
+
+```tw
+fn put<C: IndexWrite<E>, E>(c: C, i: Int, x: E) C {
+  c[i] = x                       // only IndexWrite
+  c
+}
+
+fn bump<C: IndexRead<D> + IndexWrite<D>, D: IndexRead<Int> + IndexWrite<Int>>(c: C) C {
+  c[0][1] = .inc()               // reads c[0] and c[0][1], each once
+  c
+}
+```
 
 #### Rebinding receiver shorthand
 
@@ -836,8 +851,13 @@ fn first<C: IndexRead<E>, E>(c: C) E? {
 ```
 
 Builtin types satisfy the relevant access contracts: `Vector`, `String`, and
-`View<C>` are `Sliceable`; `Vector`/`String`/`Dict`/`Set`/`Range` iterate via
-`for` (§12); `@std.view`'s `View<C>` satisfies `IndexRead`/`IntoIterator`.
+`View<C>` are `Sliceable` and satisfy `IndexRead`; `Vector` satisfies `IndexWrite`;
+`Set` and `View<C>` satisfy `IntoIterator`. `Vector`/`String`/`Dict`/`Set`/`Range`
+iterate via `for` (§12) without a contract. `Dict` is indexed by key, so it satisfies
+neither `IndexRead` nor `IndexWrite`.
+
+A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
+enums and collections. All other parts are compared structurally.
 
 ### 10.2 Capability Records
 

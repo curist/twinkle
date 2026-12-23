@@ -12,12 +12,15 @@
 //!     b := g()
 //!     w = set(w, a, set(row, b, set(row[b], 0, x)))
 //!
+//! In generic code, `c[i]` may call the `at` of a user's type, and `c[i] = x` its `set_at`.
+//! A part of the target that `at` returns is therefore also kept in a local.
+//!
 //! What an index applies to is read before it, so `w[a]` fails before `g` runs. A
 //! variable in the target that may change while a later index runs is copied first.
 
 use compiler.ast.{Expr}
 use compiler.core_fold.{fold_children}
-use compiler.core_ir.{CoreExpr, CoreExprKind, FieldId, GlobalId, LocalId}
+use compiler.core_ir.{CoreExpr, CoreExprKind, FieldId, FuncId, GlobalId, LocalId}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.types.{find_field_index_in_type, type_id_from_mono}
 use compiler.mono_type.{MonoType}
@@ -105,9 +108,9 @@ fn bind_target(
 ) TargetBindings {
   case target.kind {
     .Ident(_) => out.note_variable(target, false, lower_expr_fn),
-    .Field(base, _) => out.bind_target(base, true, lower_expr_fn),
+    .Field(base, _) => out.bind_base(base, lower_expr_fn),
     .Index(base, index) => {
-      out = .bind_target(base, true, lower_expr_fn)
+      out = .bind_base(base, lower_expr_fn)
 
       if !repeat_last {
         return out
@@ -119,11 +122,7 @@ fn bind_target(
 
       case base.kind {
         .Ident(_) => {},
-        _ => {
-          br := lower_expr_fn(out.ctx, base)
-          out.ctx = br.ctx
-          out = .bind(base.id, br.expr, out.bindings.len())
-        },
+        _ => out = .bind_read(base, lower_expr_fn),
       }
 
       ir := lower_expr_fn(out.ctx, index)
@@ -146,6 +145,32 @@ fn bind_target(
     },
     _ => out,
   }
+}
+
+// Bind what is evaluated to reach `base`, the part of the target that an index or a
+// field applies to.
+fn bind_base(out: TargetBindings, base: Expr, lower_expr_fn: fn(LowerCtx, Expr) ExprOut) TargetBindings {
+  out = .bind_target(base, true, lower_expr_fn)
+
+  // The `at` of a contract can be a function of the program, so it runs once.
+  case base.kind {
+    .Index(collection, _) => case out.ctx.expr_type(collection) {
+      .Var(_) => out.bind_read(base, lower_expr_fn),
+      _ => out,
+    },
+    _ => out,
+  }
+}
+
+// Read the part `base` of the target now and keep it in a local.
+fn bind_read(out: TargetBindings, base: Expr, lower_expr_fn: fn(LowerCtx, Expr) ExprOut) TargetBindings {
+  if out.ctx.evaluated.has(base.id) {
+    return out
+  }
+
+  r := lower_expr_fn(out.ctx, base)
+  out.ctx = r.ctx
+  out.bind(base.id, r.expr, out.bindings.len())
 }
 
 // A function that runs in a task may be suspended by a call, and top-level code then
@@ -245,6 +270,20 @@ fn read_root(ctx: LowerCtx, base: Expr, name: String, root: LocalId, s: Span) Co
   .{ kind, ty: ctx.expr_type(base), span: s }
 }
 
+// The collection `old` with `value` at `index`.
+fn replace_at(ctx: LowerCtx, old: CoreExpr, index: CoreExpr, value: CoreExpr, s: Span) CoreExpr {
+  builtin := fn(func_id: FuncId) {
+    CoreExprKind.Call(.{ kind: .GlobalFunc(func_id), ty: .Void, span: s }, [old, index, value])
+  }
+  ty := old.ty
+  kind := case ty {
+    .Var(_) => CoreExprKind.ContractCall(.IndexWrite, "set_at", old, [index, value]),
+    .Dict(_, _) => builtin(ctx.builtins.method_id("Dict", "set")),
+    _ => builtin(ctx.builtins.id("vector$set_unsafe")),
+  }
+  .{ kind, ty, span: s }
+}
+
 // Recursively lower an lvalue assignment: r.field = v, xs[i] = v, m[k] = v
 // Returns the root local and the update expression to assign to it.
 fn lower_lvalue_assign(
@@ -309,45 +348,21 @@ fn lower_lvalue_assign(
     .Index(base, index) => {
       // xs[i] = val → Assign(xs_local, Call(VECTOR_SET_UNSAFE, [xs, i, val]))
       // m[k] = val  → Assign(m_local, Call(DICT_SET, [m, k, val]))
+      // c[i] = val  → Assign(c_local, ContractCall(IndexWrite.set_at, [c, i, val]))
       case base.kind {
         .Ident(name) => case ctx.lookup_local_or_global(name) {
           .Some(root_local) => {
-            base_ty := ctx.expr_type(base)
             ir := lower_expr_fn(ctx, index)
-
-            // Dispatch on base type: Vector vs Dict
-            func_id := case base_ty {
-              .Dict(_, _) => ctx.builtins.method_id("Dict", "set"),
-              _ => ctx.builtins.id("vector$set_unsafe"),
-            }
-            update := CoreExpr.{
-              kind: .Call(
-                .{ kind: .GlobalFunc(func_id), ty: .Void, span: s },
-                [read_root(ctx, base, name, root_local, s), ir.expr, rhs_core],
-              ),
-              ty: base_ty,
-              span: s,
-            }
+            old := read_root(ctx, base, name, root_local, s)
+            update := replace_at(ctx, old, ir.expr, rhs_core, s)
             .Some(LvalueOut.{ root: root_local, update, ctx: ir.ctx })
           },
           .None => .None,
         },
         _ => {
-          base_ty := ctx.expr_type(base)
           br := lower_expr_fn(ctx, base)
           ir := lower_expr_fn(br.ctx, index)
-          func_id := case base_ty {
-            .Dict(_, _) => ctx.builtins.method_id("Dict", "set"),
-            _ => ctx.builtins.id("vector$set_unsafe"),
-          }
-          inner_update := CoreExpr.{
-            kind: .Call(
-              .{ kind: .GlobalFunc(func_id), ty: .Void, span: s },
-              [br.expr, ir.expr, rhs_core],
-            ),
-            ty: base_ty,
-            span: s,
-          }
+          inner_update := replace_at(ctx, br.expr, ir.expr, rhs_core, s)
           lower_lvalue_assign(ir.ctx, base, inner_update, s, lower_expr_fn)
         },
       }

@@ -154,11 +154,18 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("not iterable"),
     ),
-    .NotIndexable(d) => simple_error(
-      "cannot index into `${fmt_ty(d.ty, ctx)}`",
-      d.span,
-      .Some("not indexable"),
-    ),
+    .NotIndexable(d) => {
+      message := "cannot index into `${fmt_ty(d.ty, ctx)}`"
+
+      case d.missing_bound {
+        .Some(bound) => simple_error(
+          "${message} without the bound `${bound}`",
+          d.span,
+          .Some("missing bound `${bound}`"),
+        ),
+        .None => simple_error(message, d.span, .Some("not indexable")),
+      }
+    },
     .NoMethod(d) => simple_error(
       "type `${fmt_ty(d.ty, ctx)}` has no method `${d.name}`",
       d.span,

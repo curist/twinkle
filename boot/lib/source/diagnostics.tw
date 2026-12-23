@@ -36,7 +36,8 @@ pub type ErrorDiag = {
   InfiniteType(.{ span: Span }),
   NoField(.{ span: Span, name: String, ty: MonoType }),
   NotIterable(.{ span: Span, ty: MonoType }),
-  NotIndexable(.{ span: Span, ty: MonoType }),
+  // `missing_bound` is the contract that a type parameter would need.
+  NotIndexable(.{ span: Span, ty: MonoType, missing_bound: String? }),
   NoMethod(.{ span: Span, ty: MonoType, name: String }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String }),
@@ -199,7 +200,14 @@ pub fn message(kind: DiagKind) String {
       .InfiniteType(_) => "infinite type (occurs check)",
       .NoField(d) => "no field `${d.name}` on type ${ty_to_string(d.ty)}",
       .NotIterable(d) => "cannot iterate over ${ty_to_string(d.ty)}",
-      .NotIndexable(d) => "cannot index into ${ty_to_string(d.ty)}",
+      .NotIndexable(d) => {
+        message := "cannot index into ${ty_to_string(d.ty)}"
+
+        case d.missing_bound {
+          .Some(bound) => "${message} without the bound ${bound}",
+          .None => message,
+        }
+      },
       .NoMethod(d) => "type ${ty_to_string(d.ty)} has no method '${d.name}'",
       .MissingField(d) => "missing field '${d.name}' in record literal for ${ty_to_string(d.ty)}",
       .ContractViolation(d) => "type argument ${ty_to_string(d.ty)} does not satisfy ${d.contract} required by ${d.owner}: ${d.reason}",
