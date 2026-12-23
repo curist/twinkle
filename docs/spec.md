@@ -1081,6 +1081,25 @@ x := case opt {
 }
 ```
 
+The same holds outside branches. An expression that never completes may stand wherever
+an expression may, and fits any type:
+
+```tw
+total := add(first(), { return 0 }, last())   // first() runs, add and last() do not
+```
+
+* Operands evaluated before it still run, in order, and so do pending defers (except
+  after a trap). Nothing that would be evaluated after it runs.
+* If every branch of an `if` with an `else`, a `cond` with a `_` arm, or a `case` never
+  completes, neither does the whole expression.
+* A function value whose calls never return can be used where a function with the same
+  parameters and any result type is expected. Inside another type the two stay different:
+  `Vector<fn() Never>` is not `Vector<fn() Int>`.
+* A condition that is known at compile time, such as `if true { ... }`, is checked like
+  any other and never changes what a program means.
+* The condition of a `for` or `collect` is not part of its body: a `break` or `continue`
+  in the condition belongs to the loop around it.
+
 ### `defer`
 
 `defer expr` schedules an expression to run when the **enclosing block** exits. It

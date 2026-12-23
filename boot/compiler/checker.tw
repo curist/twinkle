@@ -31,6 +31,12 @@ pub type InferCtx = .{
   module_aliases: Dict<String, Bool>,
   locals: Vector<Dict<String, MonoType>>,
   subst: Dict<Int, MonoType>,
+  // Types that only an expression without a value was given for. See `note_unreached`.
+  unreached: Vector<Unreached>,
+  // Contracts that such types need. They are proved once the types are settled.
+  unreached_proofs: Vector<UnreachedProof>,
+  // Interpolated expressions whose type was not known yet.
+  open_interpolations: Dict<Int, Expr>,
   next_meta: Int,
   current_ret: MonoType?,
   loop_depth: Int,
@@ -42,11 +48,18 @@ pub type InferCtx = .{
   method_calls: Dict<Int, MethodCallInfo>,
   contract_cache: Dict<String, Bool>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
+  // Expressions, by id, that yield a function which never returns, with its own type.
+  // The recorded type of the expression can promise a result instead.
+  never_returning: Dict<Int, MonoType>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
 }
+
+pub type Unreached = .{ ty: MonoType, span: Span }
+
+pub type UnreachedProof = .{ ty: MonoType, contract: BuiltinContract, span: Span }
 
 pub type MethodCallInfo = .{
   func_name: String,
@@ -89,6 +102,9 @@ pub type CheckResult = .{
   // spells them, and so does an imported value the name takes over.
   top_level_types: Dict<Int, Vector<MonoType>>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
+  // Expressions, by id, that yield a function which never returns, with its own type.
+  // The recorded type of the expression can promise a result instead.
+  never_returning: Dict<Int, MonoType>,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
   timing: CheckTiming,
@@ -116,6 +132,9 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     module_aliases,
     locals: [Dict.new()],
     subst: Dict.new(),
+    unreached: [],
+    unreached_proofs: [],
+    open_interpolations: Dict.new(),
     next_meta: 0,
     current_ret: .None,
     loop_depth: 0,
@@ -127,6 +146,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     method_calls: Dict.new(),
     contract_cache: Dict.new(),
     iterable_lowering: Dict.new(),
+    never_returning: Dict.new(),
     lint_mode,
     rewrites: [],
     lints: [],
@@ -194,6 +214,73 @@ fn set_subst(ctx: InferCtx, id: Int, ty: MonoType) InferCtx {
   ctx
 }
 
+// An expression that never completes stands where a value of type `ty` is expected. It
+// fits, but says nothing about `ty`. If nothing else determines the type either, then no
+// value of it ever exists, as in `v := [error("no")]`, and `settle_unreached` picks one.
+fn note_unreached(ctx: InferCtx, ty: MonoType, span: Span) InferCtx {
+  if contains_meta(ty) {
+    ctx.unreached = .append(.{ ty, span })
+  }
+
+  ctx
+}
+
+// The type of a part whose only source is an expression that never completes.
+fn unreached_type(ctx: InferCtx, span: Span) SynthOut {
+  m := ctx.fresh_meta()
+  .{ ty: m.ty, ctx: m.ctx.note_unreached(m.ty, span), diags: [] }
+}
+
+fn find_unreached(ctx: InferCtx, meta: Int) Unreached? {
+  ctx.unreached.find(fn(u) { metas_of(zonk(u.ty, ctx.subst), []).contains(meta) })
+}
+
+// Any type does for a value that never exists. `Int` satisfies the value contracts, so
+// it also fits a bounded type parameter.
+fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  for u in ctx.unreached {
+    for id in metas_of(zonk(u.ty, ctx.subst), []) {
+      ctx = .set_subst(id, .Int)
+    }
+  }
+
+  for need in ctx.unreached_proofs {
+    case satisfies_contract(need.ty, need.contract, ctx) {
+      .Ok(next_ctx) => ctx = next_ctx,
+      .Err(reason) => diags = .append(
+        .Error(
+          .ContractViolation(
+            .{
+              span: need.span,
+              ty: zonk(need.ty, ctx.subst),
+              contract: contract_name(need.contract),
+              owner: "this expression",
+              reason,
+            },
+          ),
+        ),
+      ),
+    }
+  }
+
+  .{ ctx, diags }
+}
+
+fn metas_of(ty: MonoType, out: Vector<Int>) Vector<Int> {
+  args: Vector<MonoType> = case ty {
+    .MetaVar(id) => return out.append(id),
+    .Vector(inner) => [inner],
+    .Dict(k, v) => [k, v],
+    .Function(params, ret) => params.append(ret),
+    .Optional(inner) => [inner],
+    .Result(ok, err) => [ok, err],
+    .Named(_, named_args) => named_args,
+    _ => [],
+  }
+
+  args.fold(out, fn(acc, arg) { metas_of(arg, acc) })
+}
+
 // Resolve a Pass-0 inferred-return meta without overwriting constraints that
 // earlier call sites attached to it. Never is the one exception to ordinary
 // unification: it is compatible with every type, so bind only an unresolved
@@ -211,6 +298,29 @@ fn bind_inferred_return(
       _ => .{ ctx, diags },
     },
     _ => ctx.unify(declared, inferred, s, diags),
+  }
+}
+
+// The results of two function types. A function that never returns is compiled differently
+// from one that yields a value, so here `Never` only matches itself.
+fn unify_results(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKind>) UnifyOut {
+  za := zonk(a, ctx.subst)
+  zb := zonk(b, ctx.subst)
+
+  if za != .Never and zb != .Never {
+    return ctx.unify(za, zb, s, diags)
+  }
+
+  other := if za == .Never {
+    zb
+  } else {
+    za
+  }
+
+  case other {
+    .Never => .{ ctx, diags },
+    .MetaVar(id) => .{ ctx: ctx.set_subst(id, .Never), diags },
+    _ => .{ ctx, diags: diags.append(.Error(.TypeMismatch(.{ span: s, expected: za, found: zb }))) },
   }
 }
 
@@ -376,12 +486,12 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
 
   // Never unifies with anything
   case za {
-    .Never => return .{ ctx, diags },
+    .Never => return .{ ctx: ctx.note_unreached(zb, s), diags },
     _ => {},
   }
 
   case zb {
-    .Never => return .{ ctx, diags },
+    .Never => return .{ ctx: ctx.note_unreached(za, s), diags },
     _ => {},
   }
 
@@ -493,7 +603,7 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
           cur_diags = r.diags
         }
 
-        return cur_ctx.unify(ra, rb, s, cur_diags)
+        return cur_ctx.unify_results(ra, rb, s, cur_diags)
       },
       _ => {},
     },
@@ -1056,6 +1166,18 @@ fn prove_contract(
   elem_hint: MonoType?,
 ) Result<InferCtx, String> {
   zonked := expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+
+  case zonked {
+    .MetaVar(id) => case ctx.find_unreached(id) {
+      .Some(u) => {
+        ctx.unreached_proofs = .append(.{ ty: zonked, contract, span: u.span })
+        return .Ok(ctx)
+      },
+      .None => {},
+    },
+    _ => {},
+  }
+
   base_key := "${ctx.env.ty_to_string_env(zonked)}::${contract_name(contract)}"
 
   // Parameterized contracts (IndexRead<E> / IndexWrite<E> / IntoIterator<E>)
@@ -1548,7 +1670,34 @@ fn expand_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
 // ── Synthesis ───────────────────────────────────────────────────────
 fn synth(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth_inner(expr, diags)
+
+  case r.ty {
+    .Function(params, .Never) => r = .open_result(expr, params),
+    _ => {},
+  }
+
   .{ ty: r.ty, ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, r.ty), diags: r.diags }
+}
+
+// Like `synth`, for a function that is called or bound to a name rather than passed on:
+// it keeps the knowledge that it never returns.
+fn synth_exact(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+  r := ctx.synth_inner(expr, diags)
+  .{ ty: r.ty, ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, r.ty), diags: r.diags }
+}
+
+// A function that never returns can stand for one with any result.
+fn open_result(r: SynthOut, expr: Expr, params: Vector<MonoType>) SynthOut {
+  m := r.ctx.unreached_type(expr.span)
+  ctx := m.ctx
+
+  case expr.kind {
+    // A closure is compiled with the type it is used at.
+    .Closure(_, _, _) => {},
+    _ => ctx.never_returning[expr.id] = r.ty,
+  }
+
+  .{ ty: .Function(params, m.ty), ctx, diags: r.diags }
 }
 
 fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
@@ -1816,7 +1965,7 @@ fn synth_call_general(
   call_expected: MonoType?,
 ) SynthOut {
   // Synth the callee
-  callee_r := ctx.synth(callee, diags)
+  callee_r := ctx.synth_exact(callee, diags)
   cur_ctx := callee_r.ctx
   cur_diags := callee_r.diags
 
@@ -1854,6 +2003,10 @@ fn synth_call_general(
     cur_ctx = ar.ctx
     cur_diags = ar.diags
     arg_tys = .append(ar.ty)
+  }
+
+  if callee_ty == .Never {
+    return .{ ty: .Never, ctx: cur_ctx, diags: cur_diags }
   }
 
   ret_m := cur_ctx.fresh_meta()
@@ -2710,6 +2863,7 @@ fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Ve
         },
       }
     },
+    .Never => .{ ty: .Never, ctx: br.ctx, diags: br.diags },
     _ => {
       method_r := try_synth_method_value(zonked_base, field_name, s, br.ctx, br.diags)
 
@@ -2918,17 +3072,29 @@ fn synth_array(elems: Vector<Expr>, s: Span, ctx: InferCtx, diags: Vector<DiagKi
 
   // Synth first element, unify rest against it
   first := ctx.synth(elems[0], diags)
+  elem_ty := first.ty
   cur_ctx := first.ctx
   cur_diags := first.diags
 
   for i in 1..elems.len() {
     r := cur_ctx.synth(elems[i], cur_diags)
-    u := r.ctx.unify(r.ty, first.ty, elems[i].span, r.diags)
+    u := r.ctx.unify(r.ty, elem_ty, elems[i].span, r.diags)
     cur_ctx = u.ctx
     cur_diags = u.diags
+
+    // An element that never completes does not determine the type.
+    if elem_ty == .Never {
+      elem_ty = r.ty
+    }
   }
 
-  .{ ty: .Vector(first.ty), ctx: cur_ctx, diags: cur_diags }
+  if elem_ty == .Never {
+    m := cur_ctx.unreached_type(s)
+    elem_ty = m.ty
+    cur_ctx = m.ctx
+  }
+
+  .{ ty: .Vector(elem_ty), ctx: cur_ctx, diags: cur_diags }
 }
 
 // Synthesize a tuple literal `(a, b, ...)` as construction of the compiler-known
@@ -3105,11 +3271,17 @@ fn synth_closure(
       .{ ty: .Function(param_tys, ann.ty), ctx: cur_ctx, diags: body_r.diags }
     },
     .None => {
+      // The type comes from the body's value and from the `return`s in it.
+      m := cur_ctx.fresh_meta()
+      cur_ctx = m.ctx
+      cur_ctx.current_ret = .Some(m.ty)
       body_r := synth_block(body, cur_ctx, cur_diags)
-      cur_ctx = body_r.ctx.pop_scope()
+      ret_r := body_r.ctx.bind_inferred_return(m.ty, body_r.ty, body.span, body_r.diags)
+      cur_ctx = ret_r.ctx.pop_scope()
       cur_ctx.current_ret = prev_ret
       cur_ctx.loop_depth = prev_loop_depth
-      .{ ty: .Function(param_tys, body_r.ty), ctx: cur_ctx, diags: body_r.diags }
+      ret_ty := zonk(m.ty, cur_ctx.subst)
+      .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
     },
   }
 }
@@ -3196,6 +3368,15 @@ fn check_closure(
     _ => {
       // Fallback: synth then unify
       r := synth_closure(params, ret_ty_expr, body, s, ctx, diags)
+
+      case r.ty {
+        .Function(param_tys, .Never) => {
+          m := r.ctx.unreached_type(s)
+          r = .{ ty: .Function(param_tys, m.ty), ctx: m.ctx, diags: r.diags }
+        },
+        _ => {},
+      }
+
       u := r.ctx.unify(r.ty, expected, s, r.diags)
       .{ ctx: u.ctx, diags: u.diags }
     },
@@ -3374,7 +3555,13 @@ fn synth_cond(arms: Vector<CondArm>, s: Span, ctx: InferCtx, diags: Vector<DiagK
         return .{ ty: MonoType.Void, ctx: cur_ctx, diags: cur_diags }
       }
 
-      .{ ty: MonoType.Void, ctx: cur_ctx, diags: cur_diags }
+      // Without a default arm, the conditions can all fail and the `cond` completes.
+      ty := if has_default {
+        MonoType.Never
+      } else {
+        MonoType.Void
+      }
+      .{ ty, ctx: cur_ctx, diags: cur_diags }
     },
   }
 }
@@ -3421,6 +3608,9 @@ fn is_case_scrutinee_supported(ty: MonoType, ctx: InferCtx) Bool {
     .Bool => true,
     .String => true,
     .Byte => true,
+    .Never => true,
+    // The patterns decide what a value that never exists would be.
+    .MetaVar(id) => ctx.find_unreached(id).is_some(),
     .Optional(_) => true,
     .Result(_, _) => true,
     .Named(tid, _) => {
@@ -3506,6 +3696,11 @@ fn synth_case(scrut: Expr, arms: Vector<CaseArm>, s: Span, ctx: InferCtx, diags:
     }
   }
 
+  // No arm is ever chosen.
+  if sr.ty == .Never {
+    return .{ ty: .Never, ctx: cur_ctx, diags: cur_diags }
+  }
+
   cur_diags = check_unreachable_arms(sr.ty, arms, cur_ctx, cur_diags)
   cur_diags = check_exhaustiveness(sr.ty, arms, s, cur_ctx, cur_diags)
 
@@ -3572,11 +3767,24 @@ fn check_case(
     cur_diags = arm_r.diags
   }
 
+  if sr.ty == .Never {
+    return .{ ctx: cur_ctx, diags: cur_diags }
+  }
+
   cur_diags = check_unreachable_arms(sr.ty, arms, cur_ctx, cur_diags)
   .{ ctx: cur_ctx, diags: check_exhaustiveness(sr.ty, arms, s, cur_ctx, cur_diags) }
 }
 
 fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  // Nothing is ever matched or bound here, so the pattern may have any shape.
+  if expected == .Never {
+    for name in pattern_variables(pat) {
+      ctx = .bind_local(name, .Never)
+    }
+
+    return .{ ctx, diags }
+  }
+
   case pat.kind {
     .Wildcard => .{ ctx, diags },
     .Ident(name) => .{ ctx: ctx.bind_local(name, expected), diags },
@@ -3639,6 +3847,17 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
     },
     .ErrorPattern => .{ ctx, diags },
   }
+}
+
+fn pattern_variables(pat: Pattern) Vector<String> {
+  subs: Vector<Pattern> = case pat.kind {
+    .Ident(name) => return [name],
+    .Tuple(elems) => elems,
+    .Variant(_, args) => args,
+    .QualifiedVariant(_, _, args) => args,
+    _ => [],
+  }
+  subs.fold([], fn(names: Vector<String>, sub) { names.concat(pattern_variables(sub)) })
 }
 
 // Returns a display name for a scrutinee type, if it's a named/sum type.
@@ -4148,6 +4367,13 @@ fn iterable_binding_info_of(ty: MonoType, s: Span, ctx: InferCtx, diags: Vector<
       kind: .ConcreteIndexed,
       diags,
     },
+    .Never => .{
+      elem_ty: .Never,
+      secondary_ty: .Some(.Never),
+      secondary_allowed: true,
+      kind: .ConcreteIndexed,
+      diags,
+    },
     .Dict(k, v) => .{
       elem_ty: k,
       secondary_ty: .Some(v),
@@ -4242,7 +4468,14 @@ fn synth_collect(ce: CollectExpr, s: Span, ctx: InferCtx, diags: Vector<DiagKind
   body_r := synth_block(ce.body, body_ctx, cur_diags)
   out_ctx := body_r.ctx.pop_scope()
   out_ctx.loop_depth = ctx.loop_depth
-  .{ ty: MonoType.Vector(body_r.ty), ctx: out_ctx, diags: body_r.diags }
+
+  // A body that never completes adds no element.
+  elem := if body_r.ty == .Never {
+    out_ctx.unreached_type(s)
+  } else {
+    .{ ty: body_r.ty, ctx: out_ctx, diags: [] }
+  }
+  .{ ty: MonoType.Vector(elem.ty), ctx: elem.ctx, diags: body_r.diags }
 }
 
 fn check_collect(
@@ -4285,6 +4518,7 @@ fn check_collect(
 // ── Operators ───────────────────────────────────────────────────────
 fn is_numeric(ty: MonoType) Bool {
   case ty {
+    .Never => true,
     .Int => true,
     .Float => true,
     .Byte => true,
@@ -4405,6 +4639,10 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
             },
           }
         },
+        .Never => {
+          rr := br.ctx.synth(rhs, br.diags)
+          .{ ty: .Never, ctx: rr.ctx, diags: rr.diags }
+        },
         _ => .{
           ty: MonoType.Void,
           ctx: br.ctx,
@@ -4426,6 +4664,11 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
           ir := br.ctx.check_expr(idx, k_ty, br.diags)
           rr := ir.ctx.check_expr(rhs, v_ty, ir.diags)
           .{ ty: MonoType.Void, ctx: rr.ctx, diags: rr.diags }
+        },
+        .Never => {
+          ir := br.ctx.synth(idx, br.diags)
+          rr := ir.ctx.synth(rhs, ir.diags)
+          .{ ty: .Never, ctx: rr.ctx, diags: rr.diags }
         },
         _ => .{
           ty: MonoType.Void,
@@ -4454,6 +4697,7 @@ fn is_int_or_byte(ty: MonoType) Bool {
   case ty {
     .Int => true,
     .Byte => true,
+    .Never => true,
     _ => false,
   }
 }
@@ -4529,7 +4773,11 @@ fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
   }
 
   u := cur_ctx.unify(lr.ty, rr.ty, s, cur_diags)
-  unified_ty := zonk(lr.ty, u.ctx.subst)
+  unified_ty := if left_z == .Never {
+    right_z
+  } else {
+    zonk(lr.ty, u.ctx.subst)
+  }
   check_ord_contract(unified_ty, op, u.ctx, u.diags, s)
 }
 
@@ -4578,6 +4826,19 @@ fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags
       ty: MonoType.String,
       ctx: cur_ctx,
       diags: cur_diags.append(.Error(.StringConcatOperator(.{ span: s }))),
+    }
+  }
+
+  // An operand that never completes takes the type of the other one.
+  if left_z == .Never or right_z == .Never {
+    ty := if left_z == .Never {
+      right_z
+    } else {
+      left_z
+    }
+
+    if ty == .Never or is_numeric(ty) or is_meta_var(ty) {
+      return .{ ty, ctx: cur_ctx, diags: cur_diags }
     }
   }
 
@@ -4678,6 +4939,17 @@ fn try_eq_directional(
     return .None
   }
 
+  // One that never completes says nothing about the other side.
+  if lr.ty == .Never {
+    rr := lr.ctx.synth(check_side, lr.diags)
+
+    return if rr.diags.len() == pre_len {
+      .Some(.{ operand_ty: rr.ty, ctx: rr.ctx, diags: rr.diags })
+    } else {
+      .None
+    }
+  }
+
   cr := lr.ctx.check_expr(check_side, lr.ty, lr.diags)
 
   if cr.diags.len() == pre_len {
@@ -4755,6 +5027,7 @@ fn is_primitive_eq(ty: MonoType) Bool {
     .Byte => true,
     .String => true,
     .Void => true,
+    .Never => true,
     _ => false,
   }
 }
@@ -4810,6 +5083,27 @@ fn try_check_cf_operand(operand: Expr, ctx: InferCtx, diags: Vector<DiagKind>) S
     },
     .None => .None,
   }
+}
+
+// `try` returns early, so it determines what an unannotated closure returns: an option,
+// or a result with the operand's error type.
+fn shape_open_return(ctx: InferCtx, operand_ty: MonoType, s: Span) InferCtx {
+  ret_ty := case ctx.current_ret {
+    .Some(ty) => zonk(ty, ctx.subst),
+    .None => return ctx,
+  }
+
+  if !is_meta_var(ret_ty) {
+    return ctx
+  }
+
+  m := ctx.fresh_meta()
+  shape := case operand_ty {
+    .Optional(_) => MonoType.Optional(m.ty),
+    .Result(_, err_ty) => MonoType.Result(m.ty, err_ty),
+    _ => return ctx,
+  }
+  m.ctx.unify(ret_ty, shape, s, []).ctx
 }
 
 fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
@@ -4893,6 +5187,7 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
           }
           r := try_ctx.synth(operand, diags)
           zonked := zonk(r.ty, r.ctx.subst)
+          r.ctx = .shape_open_return(zonked, s)
 
           case zonked {
             .Optional(inner) => {
@@ -4938,6 +5233,7 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
               }
               try_result
             },
+            .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
             _ => {
               m := r.ctx.fresh_meta()
               .{
@@ -5009,6 +5305,7 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
         }
       },
     },
+    .Never => .{ ty: .Never, ctx: ir.ctx, diags: ir.diags },
     _ => {
       m := ir.ctx.fresh_meta()
       .{
@@ -5048,6 +5345,7 @@ fn synth_slice(
       .Some(_) => true,
       .None => false,
     },
+    .Never => true,
     _ => case resolve_method_func_name(zonked_base, "slice", cur_ctx.env) {
       .Some(_) => true,
       .None => false,
@@ -5070,8 +5368,17 @@ fn check_interpolation_expr(expr: Expr, expr_ty: MonoType, ctx: InferCtx, diags:
 
   case zonked {
     .String => return .{ ctx, diags },
-    .MetaVar(_) => return .{ ctx, diags },
+    .Never => return .{ ctx, diags },
+    // The type is only settled later, so the check waits until then.
+    .MetaVar(_) => {
+      ctx.open_interpolations[expr.id] = expr
+      return .{ ctx, diags }
+    },
     _ => {},
+  }
+
+  if ctx.open_interpolations.len() > 0 {
+    ctx.open_interpolations = .remove(expr.id)
   }
 
   proof := satisfies_contract(zonked, .Stringify, ctx)
@@ -5155,9 +5462,8 @@ fn synth_block(block: Block, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
       .{ ty: r.ty, ctx: r.ctx.pop_scope(), diags: r.diags }
     },
     .None => {
-      // If the last statement diverges, the block type is Never, not Void
-      block_ty := if block.stmts.len() > 0
-        and stmt_diverges(block.stmts[block.stmts.len() - 1], cur_ctx) {
+      // If a statement diverges, the block type is Never, not Void
+      block_ty := if stmts_diverge(block.stmts, cur_ctx) {
         MonoType.Never
       } else {
         MonoType.Void
@@ -5183,104 +5489,132 @@ fn check_block(block: Block, expected: MonoType, ctx: InferCtx, diags: Vector<Di
       .{ ctx: r.ctx.pop_scope(), diags: r.diags }
     },
     .None => {
-      // If the last statement diverges, don't unify Void with expected
-      diverges := if block.stmts.len() > 0 {
-        stmt_diverges(block.stmts[block.stmts.len() - 1], cur_ctx)
+      // If a statement diverges, the block fits any type
+      block_ty := if expected != .Void and stmts_diverge(block.stmts, cur_ctx) {
+        MonoType.Never
       } else {
-        false
+        MonoType.Void
       }
-
-      if diverges {
-        .{ ctx: cur_ctx.pop_scope(), diags: cur_diags }
-      } else {
-        u := cur_ctx.unify(MonoType.Void, expected, block.span, cur_diags)
-        .{ ctx: u.ctx.pop_scope(), diags: u.diags }
-      }
+      u := cur_ctx.unify(block_ty, expected, block.span, cur_diags)
+      .{ ctx: u.ctx.pop_scope(), diags: u.diags }
     },
   }
 }
 
-// Check if a statement definitely diverges (all control paths return/error).
+// Whether a block without a trailing expression never completes: control leaves it, or
+// stops, in one of its statements.
+fn stmts_diverge(stmts: Vector<Stmt>, ctx: InferCtx) Bool {
+  stmts.any(fn(stmt) { stmt_diverges(stmt, ctx) })
+}
+
 fn stmt_diverges(stmt: Stmt, ctx: InferCtx) Bool {
   case stmt {
     .Return(_) => true,
     .Break(_) => true,
     .Continue(_) => true,
     .Expr(es) => expr_diverges(es.expr, ctx),
+    .Let(ls) => expr_diverges(ls.value, ctx),
+    .LetPattern(lp) => expr_diverges(lp.value, ctx),
+    .For(fs) => case fs.iter {
+      .Some(iter) => expr_diverges(iter, ctx),
+      .None => false,
+    },
     _ => false,
   }
 }
 
-// Check if an expression definitely diverges.
-fn returns_never(sig: FunctionSig) Bool {
-  case sig.ret {
-    .Some(.Never) => true,
-    _ => false,
-  }
-}
-
-// Check if an expression definitely diverges.
-fn call_diverges(callee: Expr, ctx: InferCtx) Bool {
-  case callee.kind {
-    .Ident(name) => {
-      if name == "error" {
+// Whether evaluating an already checked expression never completes, because of the
+// expression itself or of a part that is always evaluated.
+//
+// This cannot be read off its type: a type that was expected from the context is
+// recorded even if no branch ever yields a value of it.
+fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
+  case e.kind {
+    .Call(callee, args) => {
+      never_returns := case ctx.type_map[e.id] {
+        .Some(ty) => zonk(ty, ctx.subst) == .Never,
+        .None => callee_never_returns(callee, ctx),
+      }
+      never_returns or expr_diverges(callee, ctx) or args.any(fn(arg) { expr_diverges(arg, ctx) })
+    },
+    .If(cond_e, then_block, else_expr) => {
+      if expr_diverges(cond_e, ctx) {
         return true
       }
 
-      case ctx.env.lookup_function(name) {
-        .Some(sig) => returns_never(sig),
+      case else_expr {
+        .Some(else_e) => block_diverges(then_block, ctx) and expr_diverges(else_e, ctx),
         .None => false,
       }
     },
-    .Field(base, method_name) => case base.kind {
-      .Ident(alias) => {
-        if !ctx.is_module_alias(alias) {
-          return false
-        }
-
-        fn_name := case ctx.env.lookup_method(alias, method_name) {
-          .Some(found) => found,
-          .None => return false,
-        }
-
-        case ctx.env.lookup_registered_function(fn_name) {
-          .Some(sig) => returns_never(sig),
-          .None => false,
-        }
-      },
-      _ => false,
+    .Case(scrut, arms) => expr_diverges(scrut, ctx)
+      or arms.len() > 0 and arms.all(fn(arm) { expr_diverges(arm.expr, ctx) }),
+    .Cond(arms) => has_cond_default(arms) and arms.all(fn(arm) { expr_diverges(arm.body, ctx) }),
+    .BlockExpr(block) => block_diverges(block, ctx),
+    .Binary(.LogicalAnd, lhs, _) => expr_diverges(lhs, ctx),
+    .Binary(.LogicalOr, lhs, _) => expr_diverges(lhs, ctx),
+    .Binary(_, lhs, rhs) => expr_diverges(lhs, ctx) or expr_diverges(rhs, ctx),
+    .Unary(_, operand) => expr_diverges(operand, ctx),
+    .Field(base, _) => expr_diverges(base, ctx),
+    .Index(base, idx) => expr_diverges(base, ctx) or expr_diverges(idx, ctx),
+    .Variant(_, args) => args.any(fn(arg) { expr_diverges(arg, ctx) }),
+    .Array(elems) => elems.any(fn(elem) { expr_diverges(elem, ctx) }),
+    .Tuple(elems) => elems.any(fn(elem) { expr_diverges(elem, ctx) }),
+    .Record(entries) => entries_diverge(entries, ctx),
+    .NamedRecord(_, entries) => entries_diverge(entries, ctx),
+    .StringInterp(parts) => parts.any(fn(part) {
+      case part {
+        .Interpolation(expr) => expr_diverges(expr, ctx),
+        .Literal(_) => false,
+      }
+    }),
+    .Collect(ce) => case ce.iter {
+      .Some(iter) => expr_diverges(iter, ctx),
+      .None => false,
     },
     _ => false,
   }
 }
 
-// Check if an expression definitely diverges.
-fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
-  case e.kind {
-    .Call(callee, _) => call_diverges(callee, ctx),
-    // if cond { ... } else { ... } diverges if both branches diverge
-    .If(_, then_block, else_expr) => {
-      then_div := block_diverges(then_block, ctx)
-      else_div := case else_expr {
-        .Some(eb) => expr_diverges(eb, ctx),
-        .None => false,
-      }
-      then_div and else_div
+// What the name of the callee says, before the call itself has been checked.
+fn callee_never_returns(callee: Expr, ctx: InferCtx) Bool {
+  sig := case callee.kind {
+    .Ident(name) => ctx.env.lookup_function(name),
+    .Field(base, name) => case base.kind {
+      .Ident(alias) => if ctx.is_module_alias(alias) {
+        case ctx.env.lookup_method(alias, name) {
+          .Some(target) => ctx.env.lookup_registered_function(target),
+          .None => ctx.env.lookup_function("${alias}.${name}"),
+        }
+      } else {
+        .None
+      },
+      _ => .None,
     },
-    .BlockExpr(block) => block_diverges(block, ctx),
-    _ => false,
+    _ => .None,
   }
+
+  case sig {
+    .Some(found) => found.ret == .Some(.Never),
+    .None => false,
+  }
+}
+
+fn entries_diverge(entries: Vector<RecordEntry>, ctx: InferCtx) Bool {
+  entries.any(fn(entry) {
+    case entry.value {
+      .Some(value) => expr_diverges(value, ctx),
+      .None => false,
+    }
+  })
 }
 
 fn block_diverges(block: Block, ctx: InferCtx) Bool {
-  case block.tail {
+  tail_diverges := case block.tail {
     .Some(tail) => expr_diverges(tail, ctx),
-    .None => if block.stmts.len() > 0 {
-      stmt_diverges(block.stmts[block.stmts.len() - 1], ctx)
-    } else {
-      false
-    },
+    .None => false,
   }
+  tail_diverges or stmts_diverge(block.stmts, ctx)
 }
 
 fn invalid_control_flow(span_in: Span, message: String, help_lines: Vector<String>) DiagKind {
@@ -5432,7 +5766,7 @@ fn check_let(ls: LetStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     },
     .None => {
       // Inferred: x := value
-      val_r := ctx.synth(ls.value, diags)
+      val_r := ctx.synth_exact(ls.value, diags)
       .{ ctx: val_r.ctx.bind_local(ls.name, val_r.ty), diags: val_r.diags }
     },
   }
@@ -5544,7 +5878,11 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
           bound_ctx := bound.ctx
           updated_fns := collect f in bound_ctx.env.functions {
             if f.name == decl.name {
-              f.ret = .Some(inferred_ret)
+              // A body that always ends in `return` got its type from those.
+              f.ret = case inferred_ret {
+                .Never => f.ret.map(fn(ret_ty) { zonk(ret_ty, bound_ctx.subst) }),
+                _ => .Some(inferred_ret),
+              }
             }
 
             f
@@ -5556,6 +5894,60 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
     },
     .None => .{ ctx, diags },
   }
+}
+
+// Give the functions that never return their type before anything else is checked.
+//
+// Top-level statements and earlier functions are checked first. They would take the open
+// result type of such a function for that of a value, and fix it at their first use.
+fn settle_never_returning(module: Module, ctx: InferCtx) InferCtx {
+  candidates := collect item in module.items {
+    case item {
+      .Function(decl) => {
+        if decl.return_type.is_some() {
+          continue
+        }
+
+        decl
+      },
+      _ => continue,
+    }
+  }
+  found := true
+
+  // One such function can be recognized by its call to another.
+  for found {
+    found = false
+    rest: Vector<FunctionDecl> = []
+
+    for decl in candidates {
+      if !block_diverges(decl.body, ctx) {
+        rest = .append(decl)
+        continue
+      }
+
+      // The names in the body may be shadowed, and it may `return` a value.
+      trial := check_function(decl, ctx, []).ctx
+
+      case trial.env.lookup_function(decl.name) {
+        .Some(sig) => if sig.ret == .Some(.Never) {
+          ctx.env.functions = collect f in ctx.env.functions {
+            if f.name == decl.name {
+              f.ret = sig.ret
+            }
+
+            f
+          }
+          found = true
+        },
+        .None => {},
+      }
+    }
+
+    candidates = rest
+  }
+
+  ctx
 }
 
 // Check every function body in source order, threading ctx and diagnostics.
@@ -5733,6 +6125,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   } else {
     ctx.env = .with_functions(pass0_fns)
   }
+
+  ctx = settle_never_returning(module, ctx)
   t_setup := date.now()
 
   // Diagnostics are accumulated in three independent streams — top-level
@@ -5877,6 +6271,16 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   cur_diags := pass1_diags.concat(fn_diags).concat(pass3_diags)
 
+  settled := ctx.settle_unreached(cur_diags)
+  ctx = settled.ctx
+  cur_diags = settled.diags
+
+  for id, expr in ctx.open_interpolations {
+    r := check_interpolation_expr(expr, ctx.type_map[id].unwrap_or(.Never), ctx, cur_diags)
+    ctx = r.ctx
+    cur_diags = r.diags
+  }
+
   // Zonk all type_map entries and detect unsolved MetaVars.
   // Deduplicate by span_start so one root ambiguity emits at most one diagnostic.
   final_map: Dict<Int, MonoType> = Dict.new()
@@ -5910,6 +6314,13 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
         .None => {},
       }
     }
+  }
+
+  iterable_lowering: Dict<Int, IterableLoweringInfo> = Dict.new()
+
+  for id, info in ctx.iterable_lowering {
+    info.elem_ty = zonk(info.elem_ty, ctx.subst)
+    iterable_lowering[id] = info
   }
 
   // Resolve inferred (meta-var) function return types so lowering reads
@@ -5947,7 +6358,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     method_calls: ctx.method_calls,
     pub_values,
     top_level_types: ctx.canonical_top_level_types(top_level),
-    iterable_lowering: ctx.iterable_lowering,
+    iterable_lowering,
+    never_returning: ctx.never_returning,
     rewrites: ctx.rewrites,
     lints: ctx.lints,
     timing: .{

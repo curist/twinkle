@@ -14,7 +14,7 @@ use .core_ir.{
   CoreExpr, CoreModule, ExternalValueRef, FieldId, FuncId, FunctionDef, GlobalId, LocalId,
 }
 use .lower_core.calls.{lower_call}
-use .lower_core.closures.{lower_closure}
+use .lower_core.closures.{lower_closure, promise_result}
 use .lower_core.context.{ExprOut, LowerCtx, new_ctx}
 use .lower_core.control_flow.{lower_if}
 use .lower_core.functions.{lower_function}
@@ -118,6 +118,27 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
     }
   }
 
+  case ctx.never_returning[expr.id] {
+    .Some(own_ty) => {
+      // Lower the function itself, and only then adapt it.
+      ctx.never_returning = .remove(expr.id)
+
+      if ty != own_ty {
+        ctx.type_map[expr.id] = own_ty
+        return promise_result(lower_expr(ctx, expr), ty)
+      }
+    },
+    .None => {},
+  }
+
+  // Nothing can be done with an operand that never completes, so only it is lowered.
+  case first_operand(expr) {
+    .Some(operand) => if ctx.expr_type(operand) == .Never {
+      return lower_expr(ctx, operand)
+    },
+    .None => {},
+  }
+
   case expr.kind {
     .IntLit(n) => .{ expr: .{ kind: .LitInt(n), ty, span: s }, ctx },
     .FloatLit(f) => .{ expr: .{ kind: .LitFloat(f), ty, span: s }, ctx },
@@ -181,6 +202,20 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
       ctx = .emit_error(s, "unsupported expression kind: ${expr.kind.name()}")
       .{ expr: void_expr(s), ctx }
     },
+  }
+}
+
+// The operand that decides how an operation is lowered. It is also evaluated first.
+fn first_operand(expr: Expr) Expr? {
+  case expr.kind {
+    .Call(callee, _) => .Some(callee),
+    .Field(base, _) => .Some(base),
+    .Index(base, _) => .Some(base),
+    .Case(scrut, _) => .Some(scrut),
+    .Binary(.Assign, _, _) => .None,
+    .Binary(_, lhs, _) => .Some(lhs),
+    .Unary(_, operand) => .Some(operand),
+    _ => .None,
   }
 }
 

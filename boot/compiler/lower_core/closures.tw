@@ -190,3 +190,42 @@ pub fn lower_closure(
   // 8. Emit MakeClosure
   .{ expr: .{ kind: .MakeClosure(lambda_func_id, free_vars), ty, span: s }, ctx }
 }
+
+/// Turn a function that never returns into one whose type has a result, by calling it from
+/// a closure of that type.
+pub fn promise_result(func: ExprOut, ty: MonoType) ExprOut {
+  s := func.expr.span
+  tmp := func.ctx.alloc_anon_local()
+  fid := tmp.ctx.alloc_func_id()
+  ctx := fid.ctx
+  signature := case expand_alias_for_iter(ty, ctx.env, 0) {
+    .Function(param_tys, ret) => (param_tys, ret),
+    _ => return .{ expr: func.expr, ctx },
+  }
+  (param_tys, return_ty) := signature
+  params: Vector<Param> = []
+
+  for param_ty in param_tys {
+    lo := ctx.alloc_anon_local()
+    ctx = lo.ctx
+    params = .append(.{ local: lo.local, ty: param_ty })
+  }
+
+  args := collect p in params {
+    CoreExpr.{ kind: .Local(p.local), ty: p.ty, span: s }
+  }
+  callee := CoreExpr.{ kind: .Local(tmp.local), ty: func.expr.ty, span: s }
+  ctx.hoisted = .append(
+    .{
+      func_id: fid.func_id,
+      name: "__lambda",
+      is_init: false,
+      type_params: [],
+      params,
+      body: .{ kind: .Call(callee, args), ty: .Never, span: s },
+      return_ty,
+    },
+  )
+  closure := CoreExpr.{ kind: .MakeClosure(fid.func_id, [tmp.local]), ty, span: s }
+  .{ expr: .{ kind: .Let(tmp.local, func.expr, closure), ty, span: s }, ctx }
+}

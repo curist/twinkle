@@ -9,6 +9,21 @@ use compiler.lower_core.lvalues.{lower_update}
 use compiler.lower_core.pattern_bindings.{LoweredStmt, lower_pattern_bindings, wrap_lowered}
 use lib.source.span.{Span}
 
+fn unreached_value(ctx: LowerCtx, stmt: Stmt) Expr? {
+  value := case stmt {
+    .Let(ls) => ls.value,
+    .LetPattern(lp) => lp.value,
+    .Expr(es) => es.expr,
+    _ => return .None,
+  }
+
+  if ctx.expr_type(value) == .Never {
+    .Some(value)
+  } else {
+    .None
+  }
+}
+
 pub fn lower_stmts(
   ctx: LowerCtx,
   stmts: Vector<Stmt>,
@@ -26,6 +41,16 @@ pub fn lower_stmts(
 
   for i < stmts.len() and !stopped {
     stmt := stmts[i]
+
+    // A statement whose value never arrives is the last one that runs.
+    case unreached_value(cur_ctx, stmt) {
+      .Some(value) => {
+        terminal = .Some(lower_expr_fn(cur_ctx, value))
+        stopped = true
+        continue
+      },
+      .None => {},
+    }
 
     case stmt {
       .Let(ls) => if ls.is_rebind {

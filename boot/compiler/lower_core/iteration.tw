@@ -770,6 +770,11 @@ pub fn lower_collect(
 
   case ce.iter {
     .Some(iter_expr) => {
+      // Without a collection there is no loop.
+      if ctx.expr_type(iter_expr) == .Never {
+        return lower_expr_fn(ctx, iter_expr)
+      }
+
       setup := setup_indexed_iter(
         ctx,
         iter_expr,
@@ -821,6 +826,10 @@ pub fn lower_for(
 
   case for_stmt.iter {
     .Some(iter_expr) => {
+      if ctx.expr_type(iter_expr) == .Never {
+        return lower_expr_fn(ctx, iter_expr)
+      }
+
       setup := setup_indexed_iter(
         ctx,
         iter_expr,
