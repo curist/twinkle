@@ -32,6 +32,92 @@ for _ in range(8) {
 }
 "#;
 
+/// Return how many children (or elements, for a leaf) `$node` has. Trap if two
+/// neighbours inside it fit into one node, unless one of them is the first or last node
+/// of its whole level. `$first` and `$last` say whether `$node` itself is.
+const CHECK_NEIGHBOURS: &str = r#"
+(func $check_neighbours
+  (param $node (ref null eq)) (param $shift i32) (param $first i32) (param $last i32)
+  (result i32)
+  (local $count i32) (local $i i32) (local $previous i32) (local $current i32)
+  local.get $shift
+  i32.eqz
+  if
+    local.get $node
+    ref.cast (ref $rt_types__Array)
+    array.len
+    return
+  end
+  local.get $node
+  ref.cast (ref $rt_types__VecInternal)
+  call $rt_arr__child_count
+  local.set $count
+  loop $next
+    local.get $node
+    ref.cast (ref $rt_types__VecInternal)
+    struct.get $rt_types__VecInternal 0
+    local.get $i
+    array.get $rt_types__VecChildren
+    local.get $shift
+    i32.const 5
+    i32.sub
+    (i32.and (local.get $first) (i32.eqz (local.get $i)))
+    (i32.and (local.get $last)
+      (i32.eq (local.get $i) (i32.sub (local.get $count) (i32.const 1))))
+    call $check_neighbours
+    local.set $current
+    (i32.gt_s (local.get $i) (i32.const 0))
+    (i32.le_s (i32.add (local.get $previous) (local.get $current)) (i32.const 32))
+    i32.and
+    (i32.eqz (i32.and (local.get $first) (i32.eq (local.get $i) (i32.const 1))))
+    i32.and
+    (i32.eqz (i32.and (local.get $last)
+      (i32.eq (local.get $i) (i32.sub (local.get $count) (i32.const 1)))))
+    i32.and
+    if
+      unreachable
+    end
+    local.get $current
+    local.set $previous
+    (local.tee $i (i32.add (local.get $i) (i32.const 1)))
+    local.get $count
+    i32.lt_s
+    br_if $next
+  end
+  local.get $count)
+"#;
+
+/// Trap if a root of nodes has one child, or too few grandchildren to need its level.
+const CHECK_ROOT: &str = r#"
+(func $check_root (param $root (ref $rt_types__VecInternal)) (param $shift i32)
+  (local $count i32) (local $i i32) (local $grandchildren i32)
+  (i32.le_s (local.get $shift) (i32.const 5))
+  if
+    return
+  end
+  (local.set $count (call $rt_arr__child_count (local.get $root)))
+  loop $next
+    (struct.get $rt_types__VecInternal 0 (local.get $root))
+    local.get $i
+    array.get $rt_types__VecChildren
+    ref.cast (ref $rt_types__VecInternal)
+    call $rt_arr__child_count
+    local.get $grandchildren
+    i32.add
+    local.set $grandchildren
+    (local.tee $i (i32.add (local.get $i) (i32.const 1)))
+    local.get $count
+    i32.lt_s
+    br_if $next
+  end
+  (i32.lt_s (local.get $count) (i32.const 2))
+  (i32.le_s (local.get $grandchildren) (i32.const 16))
+  i32.or
+  if
+    unreachable
+  end)
+"#;
+
 /// Compile `src` with stage0 and run it under the project's JS runtime. A Wasm
 /// trap or an `error(...)` call in the program fails the test.
 fn assert_runs(name: &str, src: &str) {
@@ -144,29 +230,96 @@ fn repeated_joins_and_cuts_keep_every_element_readable() {
     assert_runs("join-and-cut", JOIN_AND_CUT);
 }
 
-/// Reads stay correct at any height, so a program cannot observe that a vector is too
-/// tall. This makes `get` trap instead, once the trie exceeds the height its length
-/// allows. Only the joined vectors are read by index, and their 1440 elements must
-/// fit two levels of nodes, which is a shift of 10.
-#[test]
-fn repeated_joins_and_cuts_keep_the_trie_short() {
+/// Run `src` with `check` at the start of every read by index, and with the functions
+/// in `helpers` added to the module. Reads stay correct whatever shape the trie has, so
+/// a program cannot observe a broken layout rule without this. `check` may use local 0,
+/// the vector, which can be null.
+fn run_with_read_check(name: &str, src: &str, helpers: &str, check: &str) -> Result<(), String> {
     let wasm =
-        std::env::temp_dir().join(format!("twinkle-vector-height-{}.wasm", std::process::id()));
-    let wat = compile_to_wat("height", JOIN_AND_CUT);
-
+        std::env::temp_dir().join(format!("twinkle-vector-{name}-{}.wasm", std::process::id()));
+    let wat = compile_to_wat(name, src);
     let get = wat
         .find("(func $rt_arr__get\n")
         .or_else(|| wat.find("(func $rt_arr__get "));
     let start = get.expect("`get` is not in the emitted module");
     let body = start + wat[start..].find("local.get").expect("`get` has no body");
-    let checked = format!(
-        "{}local.get 0\nstruct.get $rt_types__PVec 1\ni32.const 10\ni32.gt_s\n\
-         if\nunreachable\nend\n{}",
-        &wat[..body],
-        &wat[body..]
-    );
+    let end = wat.rfind(')').expect("the module is not closed");
+    let checked = format!("{}{check}\n{}{helpers})", &wat[..body], &wat[body..end]);
     fs::write(&wasm, wat::parse_str(&checked).expect("invalid WAT")).expect("failed to write Wasm");
-    run(&wasm);
+    try_run(&wasm)
+}
+
+/// Only the joined vectors are read by index. Their 1440 elements must fit two levels of
+/// nodes, which is a shift of 10.
+#[test]
+fn repeated_joins_and_cuts_keep_the_trie_short() {
+    let check = "(i32.gt_s (struct.get $rt_types__PVec 1 (local.get 0)) (i32.const 10))\n\
+                 if\nunreachable\nend";
+    run_with_read_check("height", JOIN_AND_CUT, "", check).unwrap();
+}
+
+/// Joining merges small neighbours at its seam. The root rule alone keeps these tries
+/// short enough, so the height does not show when merging stops.
+#[test]
+fn joins_leave_no_small_neighbours() {
+    let check = "(struct.get $rt_types__PVec 2 (local.get 0))\nref.is_null\ni32.eqz\nif\n\
+                 (call $check_neighbours (struct.get $rt_types__PVec 2 (local.get 0))\n\
+                 (struct.get $rt_types__PVec 1 (local.get 0)) (i32.const 1) (i32.const 1))\n\
+                 drop\nend";
+    run_with_read_check("neighbours", JOIN_AND_CUT, CHECK_NEIGHBOURS, check).unwrap();
+}
+
+/// A root with few grandchildren gives way to one node. Merging alone keeps joined
+/// vectors short enough, so the height does not show when this stops. Here an evenly
+/// filled vector is cut around the split in its root, then shortened from either end.
+#[test]
+fn cuts_drop_a_root_with_few_grandchildren() {
+    let src = r#"
+fn check(v: Vector<Int>, first: Int) Void {
+  if v[0] != first { error("wrong element") }
+}
+
+source: Vector<Int> = collect i in range(2200) { i }
+for width in [33, 60, 300, 700] {
+  check(source.slice(1000, 1000 + width), 1000)
+  check(source.slice(1000, 2200).slice(0, width), 1000)
+  check(source.slice(0, 1000 + width).slice(1000, 1000 + width), 1000)
+}
+v := source.slice(1000, 1700)
+for v.len() > 33 {
+  v = v.drop_last()
+  check(v, 1000)
+}
+v = source.slice(400, 1060)
+for i in range_from(401, 1020) {
+  v = v.drop_first()
+  check(v, i)
+}
+"#;
+    let check = "(struct.get $rt_types__PVec 2 (local.get 0))\nref.is_null\ni32.eqz\nif\n\
+                 (call $check_root (ref.as_non_null (struct.get $rt_types__PVec 2 (local.get 0)))\n\
+                 (struct.get $rt_types__PVec 1 (local.get 0)))\nend";
+    run_with_read_check("root", src, CHECK_ROOT, check).unwrap();
+}
+
+/// No length allows a shift above 35. The step that descends a node with a size table
+/// traps there, so losing the bound on the height cannot only cost speed.
+#[test]
+fn a_trie_taller_than_any_length_allows_traps() {
+    let src = r#"
+v := (collect i in range(3) { i }).concat(collect i in range(40) { i })
+if v[0] != 0 { error("wrong element") }
+"#;
+    let descend = |shift: i32| {
+        let check = format!(
+            "(call $rt_arr__vi_nav (ref.as_non_null (struct.get $rt_types__PVec 2 (local.get 0)))\n\
+             (i32.const 0) (i32.const {shift}))\ndrop\ndrop"
+        );
+        run_with_read_check(&format!("shift-{shift}"), src, "", &check)
+    };
+    descend(35).unwrap();
+    let trap = descend(40).expect_err("a shift of 40 was accepted");
+    assert!(trap.contains("unreachable"), "unexpected failure:\n{trap}");
 }
 
 /// Every window of up to 33 elements near a leaf or node boundary, of evenly filled

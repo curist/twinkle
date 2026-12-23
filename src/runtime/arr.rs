@@ -12,6 +12,9 @@ const ROOT_FILL: i32 = 16;
 /// From this shift on, a full child would exceed every 32-bit length, so every node
 /// carries a size table and index shifts no longer apply.
 const WIDE_SHIFT: i32 = 30;
+/// The tallest trie that the layout rules allow for any 32-bit length. Descending from a
+/// higher one traps.
+const MAX_SHIFT: i32 = 35;
 
 fn ref_eq() -> ValType {
     ValType::Ref {
@@ -197,7 +200,16 @@ fn vi_nav_fn() -> FuncDef {
                             Instr::I32And,
                             Instr::LocalSet(4),
                         ],
-                        else_body: vec![],
+                        else_body: vec![
+                            Instr::LocalGet(2),
+                            Instr::I32Const(MAX_SHIFT),
+                            Instr::I32GtS,
+                            Instr::If {
+                                result: None,
+                                then_body: vec![Instr::Unreachable],
+                                else_body: vec![],
+                            },
+                        ],
                     },
                     Instr::Block {
                         label: "sbrk".into(),

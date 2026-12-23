@@ -307,6 +307,16 @@ fn test_slice_never_copies_the_whole_source() Result<Void, String> {
   .Ok({})
 }
 
+// The height rules keep every shift at 35 or below. Descending from a higher one traps,
+// so losing them fails a test instead of only making reads slower.
+fn test_vector_descent_rejects_an_impossible_height() Result<Void, String> {
+  linked := try link(runtime_modules(empty_eq_layouts()), .None).map_err(fn(_) { "link should succeed" })
+  after := emit_wat(linked).split("(func $rt_arr__vi_nav ")
+  try assert.equal(after.len(), 2)
+  words := after[1].split("(func ")[0].split("\n").map(fn(line) { line.trim() }).join(" ")
+  assert.str_contains(words, "i32.const 35 i32.gt_s (if (then unreachable")
+}
+
 fn test_link_runtime_host_imports_preserved() Result<Void, String> {
   mods := runtime_modules(empty_eq_layouts())
 
@@ -1404,6 +1414,10 @@ pub fn suite() runner.Suite {
     .test("linking runtime resolves all inter-module imports", test_link_runtime_resolves_imports)
     .test("linked runtime emits valid WAT with qualified names", test_link_runtime_emits_valid_wat)
     .test("slice never copies the whole source", test_slice_never_copies_the_whole_source)
+    .test(
+      "vector descent rejects an impossible height",
+      test_vector_descent_rejects_an_impossible_height,
+    )
     .test("linked runtime preserves host imports", test_link_runtime_host_imports_preserved)
     .test("runtime-only link has no start function", test_link_runtime_no_start_function)
     .test("vector index emits checked i64→i32 narrowing", test_checked_narrowing_vector_index)

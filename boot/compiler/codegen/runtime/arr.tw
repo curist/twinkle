@@ -34,8 +34,8 @@
 //! holds at least 16 times as many elements as the one beneath it. The root rule
 //! leaves room for at least six such pairs two levels down. With `h = shift / 5`
 //! and h >= 2, the trie therefore holds at least 198 * 16^(h - 2) elements. No
-//! 32-bit length reaches a shift above 35. Every extra level slows all reads, so
-//! an operation must not rely on a tall trie merely being navigable.
+//! 32-bit length reaches a shift above 35 (rt_MAX_SHIFT). Every extra level slows all
+//! reads, so an operation must not rely on a tall trie merely being navigable.
 //!   - `concat_trees` joins every pair its seam brings together (`merge_small`).
 //!   - `collapse_root` restores the root rule after a join or a removal.
 //!   - Trimming and `pop_tail` only shorten nodes that lie on an outer edge.
@@ -88,6 +88,9 @@ rt_ROOT_FILL := 16
 
 // From this shift on, a full child would exceed every 32-bit length.
 rt_WIDE_SHIFT := 30
+
+// The tallest trie that the layout rules allow for any 32-bit length.
+rt_MAX_SHIFT := 35
 
 // ── Qualified type names (after linking) ────────────────────────────
 t_ARRAY := "rt_types__Array"
@@ -550,7 +553,8 @@ fn tailoff_fn() FuncDef {
 // every relaxed node re-derives its subtree-relative index from scratch.
 //
 // From rt_WIDE_SHIFT on, every node is relaxed. The index then has no high bits to
-// clear, because relaxed ancestors subtracted them, and the guess is slot 0.
+// clear, because relaxed ancestors subtracted them, and the guess is slot 0. A shift
+// above rt_MAX_SHIFT means that the height rules were broken, so it traps.
 //
 // Hot get/set inline the regular branch and only *call* this for the rare
 // relaxed case, so the size-table tax never touches append-built vectors.
@@ -594,7 +598,7 @@ fn vi_nav_fn() FuncDef {
               .I32And,
               .LocalSet(4),
             ],
-            [],
+            [.LocalGet(2), .I32Const(rt_MAX_SHIFT), .I32GtS, .If(.None, [.Unreachable], [])],
           ),
           .Block(
             "sbrk",
