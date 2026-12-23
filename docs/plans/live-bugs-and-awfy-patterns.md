@@ -22,7 +22,8 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27, 10, 11, 15, 14, 26, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27, 11,
+28, 29, 10, 15, 14, 26, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -194,30 +195,28 @@ and compare compiled output with an independent value model, checking both names
 each alias. Comparing against `TWINKLE_MUTABLE_PRODUCE=0` alone would miss defects
 common to both paths.
 
-## Task 11: Valid programs rejected by the backend verifier
+## Task 11: Two representations of one vector disagree
 
-Two small programs that type-check fail with a physical vector representation
-mismatch, at an assignment and at an index base. Pin both and fix the cause. The
-verifier is right to reject the code it was given.
+A `Vector<Int>` can be stored boxed, unboxed or as a flat mutable buffer. Valid
+programs fail when two places that share a value choose differently:
 
-Two related programs get past the verifier. `w[0] = w.get(2).unwrap_or(1)` emits
-invalid Wasm. `w := v.append(9).drop_last()` with `v` updated afterwards traps with an
-illegal cast, with or without in-place updates. Check whether they share the cause, and
-why the verifier misses them.
+- `v = id(a.set_at(0, 27))`, where `v` started as an unboxed `collect` result, is
+  rejected at the assignment. Expected `5` from the pinned program.
+- `v := collect ..; w := v.append(1); v[0] = 77; w[0]` is rejected: the base of an
+  index is a flat buffer. Expected `0`.
+- `w[0] = w.get(2).unwrap_or(1)` on an appended helper result emits invalid Wasm.
+  Expected `2`.
+- `w := v.append(9).drop_last()`, then updating `v`, traps with an illegal cast, with or
+  without in-place updates. Expected `7`.
+- `p.items = v`, where `v` is a top-level vector, is rejected. Expected `1`.
+- A closure nested three deep that captures an unboxed vector is rejected.
 
-A third family: `type_key` in `monomorphize.tw` gives `fn(Int, fn(Int) Int) Int` and
-`fn(Int) fn(Int, Int) Int` the same key, so using one generic function with both types
-is rejected. Including the parameter count separates them.
-
-A fourth family has values of the diverging type. `if !c { k = error("boom") }` is
-rejected with "init value for dead placeholder has mono Int, expected Never", and a bare
-block inside `collect` that always ends in `continue`, `break` or `return` crashes
-lowering with "terminal in operand position".
-
-Two more rejections involve unboxed vectors: `p.items = v` where `v` is a top-level
-vector, and a closure nested three deep that captures one.
-
-At top level, `y = error("..")` and `y: Int = error("..")` are still rejected as well.
+The choice is made in and around `route_typed_vec.tw`. Fix how the choice is made or add
+the missing conversion, so that every place a vector flows through agrees; do not patch
+the listed forms one at a time. The verifier is right to reject this code and must stay
+strict. Find out why it misses the invalid Wasm and the illegal cast, and make it catch
+them. Cover `Float`, `Bool` and `Byte` elements as well as `Int`, and assignment, record
+fields, captures, arguments, returns, branches and loops.
 
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
@@ -738,6 +737,40 @@ where it did before. Spec 7.6 states the rule.
 
 Release note: `rows[f()][0] = x` and `rows[f()] = .append(x)` now call `f` once; before,
 they called it again for the write and could change the wrong row.
+
+## Task 28: Branches that never produce a value, and constant conditions
+
+Valid programs fail when a branch ends in `error`, `return`, `break` or `continue`, or
+when a condition is known at compile time:
+
+- `r := if true { error("no") } else { a }` and `return if true { error("no") } else { a }`
+  are rejected: a dead placeholder is used.
+- `if 9 % 3 == 0 { tr(77) }` as a statement, where `tr` returns `Int`, is rejected: the
+  value should be dropped once the condition is folded.
+- A bare block inside `collect` that always ends in `continue`, `break` or `return`
+  crashes lowering with "terminal in operand position".
+- A `case` whose first arm is a `cond` that always exits is a type mismatch in the
+  checker. The type should come from the arms that do produce a value.
+- At top level, `y = error("..")` and `y: Int = error("..")` are rejected.
+- `return { println("x"); return n }` is rejected.
+
+The type of an expression that never returns must fit any expected type, in the checker
+and in every later pass, and folding a condition must leave the code as well typed as it
+was before.
+
+## Task 29: Functions used as values
+
+- `c.set(inc)`, where `c` is a `Cell` holding a function and `inc` is a named function,
+  emits invalid Wasm: the function is not wrapped as a closure. Expected `2`. Check every
+  other builtin that takes a generic value, such as `append`, `Dict.set` and `Vector.make`.
+- `f := String.len` is rejected as "not closure-materializable yet". Expected `3`. Cover
+  the other builtin methods, or report the ones that cannot be values as a normal
+  compile error at the source location.
+- `type_key` in `monomorphize.tw` gives `fn(Int, fn(Int) Int) Int` and
+  `fn(Int) fn(Int, Int) Int` the same key, so one generic function used with both types
+  is rejected. Including the parameter count separates them. Expected `11` then `123`.
+- Failures in the backend verifier and `stack_check.tw` should say that they are internal
+  compiler errors, and `stack_check.tw` should state what it does not check.
 
 ## Noted for later
 
