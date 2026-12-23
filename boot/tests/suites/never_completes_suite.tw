@@ -84,9 +84,28 @@ fn test_operands() Result<Void, String> {
   )
 }
 
+fn test_loops() Result<Void, String> {
+  assert_checks_pass(
+    \\fn slices(xs: Vector<Int>) Int { sum := 0
+    \\ for x, i in xs { sum = sum + xs[(if x == 2 { continue } else { i })..3].len() }
+    \\ sum }
+    \\expect(slices([1, 2, 3]) == 4, 1)
+    \\fn condition(n: Int) Int { count := 0
+    \\ for i in 0..n { count = count + 1
+    \\  k := 0
+    \\  for (if i == 1 { continue } else { if i == 3 { break } else { k < 2 } }) { k = k + 1 }
+    \\  note("k") }
+    \\ count }
+    \\expect(condition(9) == 4 and ran("kk"), 2)
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("expressions that never complete")
     .test("constant conditions", test_constant_conditions)
     .test("operands", test_operands)
+    .test("loops", test_loops)
 }

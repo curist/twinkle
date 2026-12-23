@@ -2,7 +2,8 @@
 
 use compiler.ast.{Block, Expr}
 use compiler.builtin_refs
-use compiler.core_ir.{CoreExpr, CorePattern, FieldInit, MatchArm}
+use compiler.core_fold.{map_children}
+use compiler.core_ir.{CoreExpr, CorePattern, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{local_expr, return_expr, variant_expr, variant_pattern, void_expr}
 use compiler.mono_type.{MonoType}
@@ -30,170 +31,29 @@ pub fn lower_if(
   }
 }
 
+/// Run `before_continue` in front of every `continue` that belongs to the loop with this
+/// body, wherever it stands in an expression.
 pub fn rewrite_index_loop_continue(expr: CoreExpr, before_continue: CoreExpr, ctx: LowerCtx) ExprOut {
   case expr.kind {
     .Continue => {
       ao := ctx.alloc_anon_local()
-      cont := CoreExpr.{ kind: .Continue, ty: expr.ty, span: expr.span }
       .{
-        expr: .{ kind: .Let(ao.local, before_continue, cont), ty: expr.ty, span: expr.span },
+        expr: .{ kind: .Let(ao.local, before_continue, expr), ty: expr.ty, span: expr.span },
         ctx: ao.ctx,
       }
     },
-    .Let(local, value, body) => {
-      value_r := rewrite_index_loop_continue(value, before_continue, ctx)
-      body_r := rewrite_index_loop_continue(body, before_continue, value_r.ctx)
-      .{
-        expr: .{ kind: .Let(local, value_r.expr, body_r.expr), ty: expr.ty, span: expr.span },
-        ctx: body_r.ctx,
-      }
-    },
-    .Assign(local, value) => {
-      value_r := rewrite_index_loop_continue(value, before_continue, ctx)
-      .{
-        expr: .{ kind: .Assign(local, value_r.expr), ty: expr.ty, span: expr.span },
-        ctx: value_r.ctx,
-      }
-    },
-    .BinOp(op, left, right) => {
-      left_r := rewrite_index_loop_continue(left, before_continue, ctx)
-      right_r := rewrite_index_loop_continue(right, before_continue, left_r.ctx)
-      .{
-        expr: .{ kind: .BinOp(op, left_r.expr, right_r.expr), ty: expr.ty, span: expr.span },
-        ctx: right_r.ctx,
-      }
-    },
-    .UnOp(op, inner) => {
-      inner_r := rewrite_index_loop_continue(inner, before_continue, ctx)
-      .{ expr: .{ kind: .UnOp(op, inner_r.expr), ty: expr.ty, span: expr.span }, ctx: inner_r.ctx }
-    },
-    .Call(callee, args) => {
-      callee_r := rewrite_index_loop_continue(callee, before_continue, ctx)
-      new_args: Vector<CoreExpr> = []
-      cur := callee_r.ctx
-
-      for arg in args {
-        arg_r := rewrite_index_loop_continue(arg, before_continue, cur)
-        new_args = .append(arg_r.expr)
-        cur = arg_r.ctx
-      }
-
-      .{ expr: .{ kind: .Call(callee_r.expr, new_args), ty: expr.ty, span: expr.span }, ctx: cur }
-    },
-    .If(cond_e, then_e, else_e) => {
-      cond_r := rewrite_index_loop_continue(cond_e, before_continue, ctx)
-      then_r := rewrite_index_loop_continue(then_e, before_continue, cond_r.ctx)
-      else_r := rewrite_index_loop_continue(else_e, before_continue, then_r.ctx)
-      .{
-        expr: .{ kind: .If(cond_r.expr, then_r.expr, else_r.expr), ty: expr.ty, span: expr.span },
-        ctx: else_r.ctx,
-      }
-    },
-    .Match(scrutinee, arms) => {
-      scrutinee_r := rewrite_index_loop_continue(scrutinee, before_continue, ctx)
-      new_arms: Vector<MatchArm> = []
-      cur := scrutinee_r.ctx
-
-      for arm in arms {
-        body_r := rewrite_index_loop_continue(arm.body, before_continue, cur)
-        new_arms = .append(MatchArm.{ pattern: arm.pattern, body: body_r.expr })
-        cur = body_r.ctx
-      }
-
-      .{
-        expr: .{ kind: .Match(scrutinee_r.expr, new_arms), ty: expr.ty, span: expr.span },
-        ctx: cur,
-      }
-    },
-    .Break(value) => case value {
-      .Some(v) => {
-        value_r := rewrite_index_loop_continue(v, before_continue, ctx)
-        .{
-          expr: .{ kind: .Break(.Some(value_r.expr)), ty: expr.ty, span: expr.span },
-          ctx: value_r.ctx,
-        }
-      },
-      .None => .{ expr, ctx },
-    },
-    .Return(value) => case value {
-      .Some(v) => {
-        value_r := rewrite_index_loop_continue(v, before_continue, ctx)
-        .{
-          expr: .{ kind: .Return(.Some(value_r.expr)), ty: expr.ty, span: expr.span },
-          ctx: value_r.ctx,
-        }
-      },
-      .None => .{ expr, ctx },
-    },
-    .Defer(inner) => {
-      inner_r := rewrite_index_loop_continue(inner, before_continue, ctx)
-      .{ expr: .{ kind: .Defer(inner_r.expr), ty: expr.ty, span: expr.span }, ctx: inner_r.ctx }
-    },
-    .Record(tid, fields) => {
-      new_fields: Vector<FieldInit> = []
-      cur := ctx
-
-      for field in fields {
-        value_r := rewrite_index_loop_continue(field.value, before_continue, cur)
-        new_fields = .append(FieldInit.{ field: field.field, value: value_r.expr })
-        cur = value_r.ctx
-      }
-
-      .{ expr: .{ kind: .Record(tid, new_fields), ty: expr.ty, span: expr.span }, ctx: cur }
-    },
-    .RecordGet(target, fid) => {
-      target_r := rewrite_index_loop_continue(target, before_continue, ctx)
-      .{
-        expr: .{ kind: .RecordGet(target_r.expr, fid), ty: expr.ty, span: expr.span },
-        ctx: target_r.ctx,
-      }
-    },
-    .RecordUpdate(target, fid, value) => {
-      target_r := rewrite_index_loop_continue(target, before_continue, ctx)
-      value_r := rewrite_index_loop_continue(value, before_continue, target_r.ctx)
-      .{
-        expr: .{
-          kind: .RecordUpdate(target_r.expr, fid, value_r.expr),
-          ty: expr.ty,
-          span: expr.span,
-        },
-        ctx: value_r.ctx,
-      }
-    },
-    .Variant(tid, vid, args) => {
-      new_args: Vector<CoreExpr> = []
-      cur := ctx
-
-      for arg in args {
-        arg_r := rewrite_index_loop_continue(arg, before_continue, cur)
-        new_args = .append(arg_r.expr)
-        cur = arg_r.ctx
-      }
-
-      .{ expr: .{ kind: .Variant(tid, vid, new_args), ty: expr.ty, span: expr.span }, ctx: cur }
-    },
-    .ArrayLit(items) => {
-      new_items: Vector<CoreExpr> = []
-      cur := ctx
-
-      for item in items {
-        item_r := rewrite_index_loop_continue(item, before_continue, cur)
-        new_items = .append(item_r.expr)
-        cur = item_r.ctx
-      }
-
-      .{ expr: .{ kind: .ArrayLit(new_items), ty: expr.ty, span: expr.span }, ctx: cur }
-    },
-    .Index(base, index) => {
-      base_r := rewrite_index_loop_continue(base, before_continue, ctx)
-      index_r := rewrite_index_loop_continue(index, before_continue, base_r.ctx)
-      .{
-        expr: .{ kind: .Index(base_r.expr, index_r.expr), ty: expr.ty, span: expr.span },
-        ctx: index_r.ctx,
-      }
-    },
     .Loop(_) => .{ expr, ctx },
-    _ => .{ expr, ctx },
+    _ => {
+      r := map_children(
+        expr,
+        ctx,
+        fn(cur, child) {
+          out := rewrite_index_loop_continue(child, before_continue, cur)
+          .{ expr: out.expr, state: out.ctx }
+        },
+      )
+      .{ expr: r.expr, ctx: r.state }
+    },
   }
 }
 
