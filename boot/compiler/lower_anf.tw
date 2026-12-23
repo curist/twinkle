@@ -16,13 +16,15 @@ use .core_ir.{CoreExpr, CoreModule, CorePattern, FunctionDef, LocalId}
 use .mono_type.{MonoType, TypeId, ty_to_string}
 
 // ── State ───────────────────────────────────────────────────────────
-type LowerState = .{ next_temp: Int, op_result_mono: Dict<Int, MonoType> }
+// `assigned` lists every variable assigned so far, oldest first.
+type LowerState = .{ next_temp: Int, op_result_mono: Dict<Int, MonoType>, assigned: Vector<Atom> }
 
 type FreshResult = .{ local: LocalId, state: LowerState }
 
 fn fresh(state: LowerState) FreshResult {
   id := state.next_temp
-  .{ local: .{ id }, state: .{ next_temp: id + 1, op_result_mono: state.op_result_mono } }
+  state.next_temp = id + 1
+  .{ local: .{ id }, state }
 }
 
 // ── Let accumulator ─────────────────────────────────────────────────
@@ -53,10 +55,8 @@ fn push_accum(
   ty: MonoType,
   span: Span,
 ) PushResult {
-  new_accum := accum.append(.{ local, op, span })
-  new_mono := state.op_result_mono
-  new_mono[local.id] = ty
-  .{ accum: new_accum, state: .{ next_temp: state.next_temp, op_result_mono: new_mono } }
+  state.op_result_mono[local.id] = ty
+  .{ accum: accum.append(.{ local, op, span }), state }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -346,7 +346,7 @@ pub fn lower_module(module: CoreModule) AnfModule {
 
   for func in module.functions {
     next_temp := max_local_id_in_func(func) + 1
-    state := LowerState.{ next_temp, op_result_mono: Dict.new() }
+    state := LowerState.{ next_temp, op_result_mono: Dict.new(), assigned: [] }
     result := lower_expr_top(func.body, state)
     fdef := AnfFunctionDef.{
       func_id: func.func_id,
@@ -413,12 +413,18 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     .BinOp(op, left, right) => {
       kind := op_kind_from(left.ty)
-      la := atomize(left, state, accum)
-      ra := atomize(right, la.state, la.accum)
-      r := ra.state.fresh()
+      ops := atomize_operands([left, right], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(ra.accum, st, tmp, .ABinOp(op, la.atom, ra.atom, kind), expr.ty, expr.span)
+      pa := push_accum(
+        ops.accum,
+        st,
+        tmp,
+        .ABinOp(op, ops.atoms[0], ops.atoms[1], kind),
+        expr.ty,
+        expr.span,
+      )
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .UnOp(op, inner) => {
@@ -432,39 +438,35 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     .Call(callee, args) => {
       ca := atomize(callee, state, accum)
-      cur_state := ca.state
-      cur_accum := ca.accum
-      arg_atoms: Vector<Atom> = []
+      ops := atomize_operands(args, ca.state, ca.accum)
+      callee_atom := ca.atom
 
-      for a in args {
-        aa := atomize(a, cur_state, cur_accum)
-        arg_atoms = .append(aa.atom)
-        cur_state = aa.state
-        cur_accum = aa.accum
+      // The callee is an operand too, but nearly always a function that cannot change.
+      if ops.state.assigned_since(ca.atom, ca.state.assigned.len()) {
+        copied := ops.copy_operand(ca.atom, callee.ty, callee.span, ca.accum.len())
+        callee_atom = copied.atom
+        ops.state = copied.state
+        ops.accum = copied.accum
       }
 
-      r := cur_state.fresh()
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .ACall(ca.atom, arg_atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .ACall(callee_atom, ops.atoms), expr.ty, expr.span)
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .Record(type_id, fields) => {
-      cur_state := state
-      cur_accum := accum
-      field_atoms: Vector<FieldAtom> = []
-
-      for f in fields {
-        fa := atomize(f.value, cur_state, cur_accum)
-        field_atoms = .append(FieldAtom.{ field: f.field, value: fa.atom })
-        cur_state = fa.state
-        cur_accum = fa.accum
+      values := collect f in fields {
+        f.value
       }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(values, state, accum)
+      field_atoms := collect f, i in fields {
+        FieldAtom.{ field: f.field, value: ops.atoms[i] }
+      }
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .ARecord(type_id, field_atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .ARecord(type_id, field_atoms), expr.ty, expr.span)
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .RecordGet(target, field) => {
@@ -478,76 +480,54 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     .RecordUpdate(base, field, value) => {
       tid := type_id_from(base.ty)
-      ba := atomize(base, state, accum)
-      va := atomize(value, ba.state, ba.accum)
-      r := va.state.fresh()
+      ops := atomize_operands([base, value], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        va.accum,
+        ops.accum,
         st,
         tmp,
-        .ARecordUpdate(ba.atom, field, va.atom, false, tid),
+        .ARecordUpdate(ops.atoms[0], field, ops.atoms[1], false, tid),
         expr.ty,
         expr.span,
       )
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .Variant(type_id, variant, args) => {
-      cur_state := state
-      cur_accum := accum
-      arg_atoms: Vector<Atom> = []
-
-      for a in args {
-        aa := atomize(a, cur_state, cur_accum)
-        arg_atoms = .append(aa.atom)
-        cur_state = aa.state
-        cur_accum = aa.accum
-      }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(args, state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        cur_accum,
+        ops.accum,
         st,
         tmp,
-        .AVariant(type_id, variant, arg_atoms),
+        .AVariant(type_id, variant, ops.atoms),
         expr.ty,
         expr.span,
       )
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .ArrayLit(elements) => {
-      cur_state := state
-      cur_accum := accum
-      atoms: Vector<Atom> = []
-
-      for e in elements {
-        ea := atomize(e, cur_state, cur_accum)
-        atoms = .append(ea.atom)
-        cur_state = ea.state
-        cur_accum = ea.accum
-      }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(elements, state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .AArrayLit(atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .AArrayLit(ops.atoms), expr.ty, expr.span)
       .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
     },
     .Index(base, index) => {
       bty := index_kind_from(base.ty)
-      ba := atomize(base, state, accum)
-      ia := atomize(index, ba.state, ba.accum)
-      r := ia.state.fresh()
+      ops := atomize_operands([base, index], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        ia.accum,
+        ops.accum,
         st,
         tmp,
-        .AIndex(ba.atom, ia.atom, bty, expr.ty),
+        .AIndex(ops.atoms[0], ops.atoms[1], bty, expr.ty),
         expr.ty,
         expr.span,
       )
@@ -575,6 +555,7 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
       st := r.state
 
       st.op_result_mono[local.id] = value.ty
+      st.assigned = .append(.ALocal(local))
       pa := push_accum(va.accum, st, tmp, .AAssign(local, va.atom), .Void, expr.span)
       .{ expr: .Atom(.ALitVoid), state: pa.state, accum: pa.accum }
     },
@@ -583,6 +564,7 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
       r := va.state.fresh()
       tmp := r.local
       st := r.state
+      st.assigned = .append(.AGlobalLocal(gid))
       pa := push_accum(va.accum, st, tmp, .AGlobalSet(gid, va.atom), .Void, expr.span)
       .{ expr: .Atom(.ALitVoid), state: pa.state, accum: pa.accum }
     },
@@ -729,6 +711,84 @@ fn lower_if_else_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBindi
   .{ expr: .Atom(.ALocal(tmp)), state: pa.state, accum: pa.accum }
 }
 
+// ── Operands ────────────────────────────────────────────────────────
+type OperandsResult = .{ atoms: Vector<Atom>, state: LowerState, accum: Vector<LetBinding> }
+
+// An operand that names a variable: which one it is, the bindings in front of it, and
+// the assignments made before it.
+type VariableOperand = .{ index: Int, position: Int, assigned_before: Int }
+
+// Atomize the operands of one operation from left to right.
+//
+// An operand that is a plain variable stays a reference to it, and the operation reads
+// that reference only after the later operands have run. If one of them assigns the
+// variable, the operand has to be a copy, bound where the operand is evaluated.
+fn atomize_operands(exprs: Vector<CoreExpr>, state: LowerState, accum: Vector<LetBinding>) OperandsResult {
+  ops := OperandsResult.{ atoms: [], state, accum }
+  variables: Vector<VariableOperand> = []
+
+  for e, index in exprs {
+    r := atomize(e, ops.state, ops.accum)
+    ops.atoms = .append(r.atom)
+    ops.state = r.state
+    ops.accum = r.accum
+
+    if index + 1 < exprs.len() and is_variable(r.atom) {
+      variables = .append(
+        .{ index, position: r.accum.len(), assigned_before: r.state.assigned.len() },
+      )
+    }
+  }
+
+  if ops.state.assigned.len() == state.assigned.len() {
+    return ops
+  }
+
+  // Last to first, so that inserting a copy keeps the earlier positions valid.
+  for i in 0..variables.len() {
+    v := variables[variables.len() - 1 - i]
+
+    if ops.state.assigned_since(ops.atoms[v.index], v.assigned_before) {
+      e := exprs[v.index]
+      copied := ops.copy_operand(ops.atoms[v.index], e.ty, e.span, v.position)
+      ops.atoms[v.index] = copied.atom
+      ops.state = copied.state
+      ops.accum = copied.accum
+    }
+  }
+
+  ops
+}
+
+fn is_variable(atom: Atom) Bool {
+  case atom {
+    .ALocal(_) => true,
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+}
+
+fn assigned_since(state: LowerState, variable: Atom, start: Int) Bool {
+  for i in start..state.assigned.len() {
+    if state.assigned[i] == variable {
+      return true
+    }
+  }
+
+  false
+}
+
+// Bind a copy of `atom` in front of the binding at `position`.
+fn copy_operand(ops: OperandsResult, atom: Atom, ty: MonoType, span: Span, position: Int) AtomAccumResult {
+  r := ops.state.fresh()
+  before := push_accum(ops.accum.slice(0, position), r.state, r.local, .AInit(atom), ty, span)
+  .{
+    atom: .ALocal(r.local),
+    state: before.state,
+    accum: before.accum.concat(ops.accum.slice(position, ops.accum.len())),
+  }
+}
+
 // ── atomize ─────────────────────────────────────────────────────────
 fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAccumResult {
   case expr.kind {
@@ -761,12 +821,18 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
     },
     .BinOp(op, left, right) => {
       kind := op_kind_from(left.ty)
-      la := atomize(left, state, accum)
-      ra := atomize(right, la.state, la.accum)
-      r := ra.state.fresh()
+      ops := atomize_operands([left, right], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(ra.accum, st, tmp, .ABinOp(op, la.atom, ra.atom, kind), expr.ty, expr.span)
+      pa := push_accum(
+        ops.accum,
+        st,
+        tmp,
+        .ABinOp(op, ops.atoms[0], ops.atoms[1], kind),
+        expr.ty,
+        expr.span,
+      )
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .UnOp(op, inner) => {
@@ -780,39 +846,35 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
     },
     .Call(callee, args) => {
       ca := atomize(callee, state, accum)
-      cur_state := ca.state
-      cur_accum := ca.accum
-      arg_atoms: Vector<Atom> = []
+      ops := atomize_operands(args, ca.state, ca.accum)
+      callee_atom := ca.atom
 
-      for a in args {
-        aa := atomize(a, cur_state, cur_accum)
-        arg_atoms = .append(aa.atom)
-        cur_state = aa.state
-        cur_accum = aa.accum
+      // The callee is an operand too, but nearly always a function that cannot change.
+      if ops.state.assigned_since(ca.atom, ca.state.assigned.len()) {
+        copied := ops.copy_operand(ca.atom, callee.ty, callee.span, ca.accum.len())
+        callee_atom = copied.atom
+        ops.state = copied.state
+        ops.accum = copied.accum
       }
 
-      r := cur_state.fresh()
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .ACall(ca.atom, arg_atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .ACall(callee_atom, ops.atoms), expr.ty, expr.span)
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .Record(type_id, fields) => {
-      cur_state := state
-      cur_accum := accum
-      field_atoms: Vector<FieldAtom> = []
-
-      for f in fields {
-        fa := atomize(f.value, cur_state, cur_accum)
-        field_atoms = .append(FieldAtom.{ field: f.field, value: fa.atom })
-        cur_state = fa.state
-        cur_accum = fa.accum
+      values := collect f in fields {
+        f.value
       }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(values, state, accum)
+      field_atoms := collect f, i in fields {
+        FieldAtom.{ field: f.field, value: ops.atoms[i] }
+      }
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .ARecord(type_id, field_atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .ARecord(type_id, field_atoms), expr.ty, expr.span)
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .RecordGet(target, field) => {
@@ -826,76 +888,54 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
     },
     .RecordUpdate(base, field, value) => {
       tid := type_id_from(base.ty)
-      ba := atomize(base, state, accum)
-      va := atomize(value, ba.state, ba.accum)
-      r := va.state.fresh()
+      ops := atomize_operands([base, value], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        va.accum,
+        ops.accum,
         st,
         tmp,
-        .ARecordUpdate(ba.atom, field, va.atom, false, tid),
+        .ARecordUpdate(ops.atoms[0], field, ops.atoms[1], false, tid),
         expr.ty,
         expr.span,
       )
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .Variant(type_id, variant, args) => {
-      cur_state := state
-      cur_accum := accum
-      arg_atoms: Vector<Atom> = []
-
-      for a in args {
-        aa := atomize(a, cur_state, cur_accum)
-        arg_atoms = .append(aa.atom)
-        cur_state = aa.state
-        cur_accum = aa.accum
-      }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(args, state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        cur_accum,
+        ops.accum,
         st,
         tmp,
-        .AVariant(type_id, variant, arg_atoms),
+        .AVariant(type_id, variant, ops.atoms),
         expr.ty,
         expr.span,
       )
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .ArrayLit(elements) => {
-      cur_state := state
-      cur_accum := accum
-      atoms: Vector<Atom> = []
-
-      for e in elements {
-        ea := atomize(e, cur_state, cur_accum)
-        atoms = .append(ea.atom)
-        cur_state = ea.state
-        cur_accum = ea.accum
-      }
-
-      r := cur_state.fresh()
+      ops := atomize_operands(elements, state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
-      pa := push_accum(cur_accum, st, tmp, .AArrayLit(atoms), expr.ty, expr.span)
+      pa := push_accum(ops.accum, st, tmp, .AArrayLit(ops.atoms), expr.ty, expr.span)
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .Index(base, index) => {
       bty := index_kind_from(base.ty)
-      ba := atomize(base, state, accum)
-      ia := atomize(index, ba.state, ba.accum)
-      r := ia.state.fresh()
+      ops := atomize_operands([base, index], state, accum)
+      r := ops.state.fresh()
       tmp := r.local
       st := r.state
       pa := push_accum(
-        ia.accum,
+        ops.accum,
         st,
         tmp,
-        .AIndex(ba.atom, ia.atom, bty, expr.ty),
+        .AIndex(ops.atoms[0], ops.atoms[1], bty, expr.ty),
         expr.ty,
         expr.span,
       )
@@ -911,6 +951,7 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
       tmp := r.local
       st := r.state
       st.op_result_mono[local.id] = value.ty
+      st.assigned = .append(.ALocal(local))
       pa := push_accum(va.accum, st, tmp, .AAssign(local, va.atom), .Void, expr.span)
       .{ atom: .ALitVoid, state: pa.state, accum: pa.accum }
     },
@@ -919,6 +960,7 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
       r := va.state.fresh()
       tmp := r.local
       st := r.state
+      st.assigned = .append(.AGlobalLocal(gid))
       pa := push_accum(va.accum, st, tmp, .AGlobalSet(gid, va.atom), .Void, expr.span)
       .{ atom: .ALitVoid, state: pa.state, accum: pa.accum }
     },

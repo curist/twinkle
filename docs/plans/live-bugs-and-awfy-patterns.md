@@ -663,6 +663,26 @@ Report each as an error naming the variable, and suggest `Cell<T>` for shared st
 the spec does. Shadowing with `:=` stays valid. Update code in this repository that
 relied on the old behaviour.
 
+**Fixed.** Lowering to ANF keeps an operand that is a plain variable as a reference, and
+the operation reads it only after all its operands have run. If a later operand assigns
+that variable, the earlier one is now copied where it is evaluated. All operations with
+several operands share this, and code without such an assignment is unchanged. The
+left-to-right rule is in §7.5 of the spec.
+
+Update statements follow the same rule, because `v[i] = x` stands for
+`v = set(v, i, x)`: if `x` contains a block that also updates `v`, that inner update is
+overwritten. Before, `v[0] = { v[1] = 7; 9 }` kept both. §7.6 says so now.
+
+Stage0 still has this defect. No boot source has such an expression: the compiler built
+from the same sources is byte-identical before and after the fix.
+
+Found on the way and not fixed: a closure nested three deep that captures a vector can be
+rejected by the backend verifier, in this and earlier releases.
+
+Release note: the operands of an expression are now evaluated strictly from left to
+right, so `f(n, { n = 5; n })` passes the old `n` first; an update such as
+`v[i] = { ... }` whose block also changes `v` now discards that inner change.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does

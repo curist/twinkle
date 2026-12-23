@@ -419,6 +419,20 @@ case opt {
 // outer x is unchanged (1)
 ```
 
+The operands of an expression (a callee and its arguments, a method receiver, the sides
+of an operator, the elements of a literal or an interpolation, an indexed value and its
+index) are evaluated from left to right. Each keeps the value it had when it was
+evaluated, even if a block in a later operand rebinds the variable it came from:
+
+```tw
+n := 1
+sum := n + {
+  n = 5
+  n
+}
+// sum is 6, n is 5
+```
+
 ### 7.6 Update Syntax (Desugaring)
 
 Update-like syntax is ergonomic sugar; every update is **rebinding to a newly
@@ -430,6 +444,9 @@ r.field = expr    // r = RecordUpdate(r, field, expr)
 arr[i]  = value   // arr = Vector.set_unsafe(arr, i, value)   (traps OOB)
 m[k]    = v       // m = Dict.set(m, k, v)
 ```
+
+The old value is the first operand, so it is read before the new one is computed: if
+`value` itself rebinds `arr`, that rebinding is overwritten.
 
 Nested field chains desugar recursively from the inside out; the root must be a
 local identifier (`foo().x = 1` is not allowed):

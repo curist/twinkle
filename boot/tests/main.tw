@@ -106,6 +106,7 @@ use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
 use .suites.opt_const_fold_suite
+use .suites.operand_order_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
@@ -337,6 +338,7 @@ runner.run_all([
   defer_closure_suite.suite(),
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
+  operand_order_suite.suite(),
   demangle_suite.suite(),
   first_class_method_suite.suite(),
   byte_suite.suite(),
