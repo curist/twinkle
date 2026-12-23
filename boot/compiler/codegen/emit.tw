@@ -2017,10 +2017,7 @@ fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr>
       .Some(gentry) => buf.append(.GlobalGet(gentry.sym)),
       .None => error("emit_atom: unknown module-global local L${lid.id}"),
     },
-    .AGlobalFunc(fid) => case ctx.func_sym_map[fid.id] {
-      .Some(sym) => buf.append(.RefFunc(sym)),
-      .None => emit_make_closure(fid, [], ctx, buf),
-    },
+    .AGlobalFunc(fid) => error("emit_atom: function F${fid.id} used as a value without a closure"),
   }
 }
 

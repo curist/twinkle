@@ -843,13 +843,6 @@ fn infer_atom_val_type(ctx: VerifyCtx, atom: PreparedAtom) ValType? {
   }
 }
 
-fn is_closure_abi_val_type(vt: ValType) Bool {
-  case vt {
-    .Ref(_, .Named(name)) => name == "rt_types__Closure",
-    _ => false,
-  }
-}
-
 fn can_emit_coerce_stack(from: ValType, to: ValType) Bool {
   if val_type_eq(from, to) {
     return true
@@ -888,13 +881,6 @@ fn verify_atom_coercible_to_val_type(
   expected_vt: ValType,
   context: String,
 ) Result<Void, String> {
-  case atom {
-    .AGlobalFunc(_) => if is_closure_abi_val_type(expected_vt) {
-      return .Ok({})
-    },
-    _ => {},
-  }
-
   actual_vt := case ctx.infer_atom_val_type(atom) {
     .Some(vt) => vt,
     .None => return .Ok({}),
@@ -1149,7 +1135,10 @@ fn verify_variant_payloads_for_types(
 }
 
 fn verify_call_callee(ctx: VerifyCtx, atom: PreparedAtom) Result<Void, String> {
-  try ctx.verify_atom_use(atom, "call callee")
+  case atom {
+    .AGlobalFunc(_) => return .Ok({}),
+    _ => try ctx.verify_atom_use(atom, "call callee"),
+  }
 
   case atom {
     .ASlot(sid) => {
@@ -1178,6 +1167,7 @@ fn verify_atom_mapped(ctx: VerifyCtx, atom: PreparedAtom, context: String) Resul
       .Some(_) => .Ok({}),
       .None => fail_func(ctx.pf, "${context} references unknown module global L${lid.id}"),
     },
+    .AGlobalFunc(_) => ctx.verify_atom_use(atom, context),
     _ => .Ok({}),
   }
 }
@@ -1192,6 +1182,10 @@ fn verify_atom_use(ctx: VerifyCtx, atom: PreparedAtom, context: String) Result<V
       .Some(_) => .Ok({}),
       .None => fail_func(ctx.pf, "${context} references unknown module global L${lid.id}"),
     },
+    .AGlobalFunc(fid) => fail_func(
+      ctx.pf,
+      "${context} uses function F${fid.id} as a value without making a closure",
+    ),
     _ => .Ok({}),
   }
 }

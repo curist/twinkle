@@ -657,6 +657,23 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a function used as a value without a closure is rejected",
+      fn() {
+        prepared := prepared_module(
+          [],
+          .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10)))),
+          mk_mono_map([10], [MonoType.Int]),
+          .Int,
+        )
+        pf := first_func(prepared)
+        pf.body = case pf.body {
+          .Let(sid, _, sp, rest) => .Let(sid, .AInit(.AGlobalFunc(fid(1))), sp, rest),
+          _ => return .Err("expected a let"),
+        }
+        verify_err(replace_func(prepared, pf), "without making a closure")
+      },
+    )
+    .test(
       "an Int literal is rejected in a Byte slot",
       fn() {
         env := base_env.builtin_env()

@@ -21,6 +21,92 @@ fn runs(body: String) Result<Void, String> {
   assert.equal(code, 0)
 }
 
+fn test_builtin_arguments() Result<Void, String> {
+  runs(
+    \\c: Cell<fn(Int) Int> = Cell.new(dbl)
+    \\expect(c.get()(5) == 10, 1)
+    \\c.set(inc)
+    \\expect(c.get()(5) == 6, 2)
+    \\c.update(fn(_) { dbl })
+    \\expect(c.get()(5) == 10, 3)
+    \\v: Vector<fn(Int) Int> = Vector.make(2, inc)
+    \\v = v.append(dbl)
+    \\v = v.set_at(0, dbl)
+    \\expect(v[0](5) + v[1](5) + v[2](5) == 26, 4)
+    \\d: Dict<String, fn(Int) Int> = Dict.new()
+    \\d = d.set("inc", inc)
+    \\d["dbl"] = dbl
+    \\expect(d.get("inc").unwrap()(5) == 6, 5)
+    \\expect(d.get("dbl").unwrap()(5) == 10, 6)
+    \\none: Option<fn(Int) Int> = .None
+    \\expect(none.unwrap_or(inc)(5) == 6, 7)
+    ,
+  )
+}
+
+fn test_tasks_and_channels() Result<Void, String> {
+  runs(
+    \\fn five() Int { 5 }
+    \\expect(Task.spawn(five).await() == 5, 1)
+    \\ch: Channel<fn(Int) Int> = Channel.bounded(1)
+    \\_ := ch.send(inc)
+    \\case ch.recv() {
+    \\  .Some(f) => expect(f(5) == 6, 2),
+    \\  .None => expect(false, 3),
+    \\}
+    ,
+  )
+}
+
+fn test_literals() Result<Void, String> {
+  runs(
+    \\type Ops = .{ f: fn(Int) Int, n: Int }
+    \\type Step = { Run(fn(Int) Int), Stop }
+    \\ops := Ops.{ f: inc, n: 1 }
+    \\expect((ops.f)(5) == 6, 1)
+    \\ops.f = dbl
+    \\expect((ops.f)(5) == 10, 2)
+    \\(f, n) := (inc, 5)
+    \\expect(f(n) == 6, 3)
+    \\fs := [inc, dbl]
+    \\expect(fs[0](5) + fs[1](5) == 16, 4)
+    \\step := Step.Run(inc)
+    \\case step {
+    \\  .Run(g) => expect(g(5) == 6, 5),
+    \\  .Stop => expect(false, 6),
+    \\}
+    ,
+  )
+}
+
+fn test_chosen_by_a_branch() Result<Void, String> {
+  runs(
+    \\fn choose(n: Int) fn(Int) Int {
+    \\  if n == 0 { return inc }
+    \\  case n { 1 => dbl, _ => inc }
+    \\}
+    \\fn call(up: Bool, n: Int) Int { (if up { inc } else { dbl })(n) }
+    \\expect(call(true, 5) == 6, 1)
+    \\expect(call(false, 5) == 10, 2)
+    \\expect(choose(0)(5) == 6, 3)
+    \\expect(choose(1)(5) == 10, 4)
+    \\expect(choose(2)(5) == 6, 5)
+    ,
+  )
+}
+
+fn test_top_level_variables_and_captures() Result<Void, String> {
+  runs(
+    \\f := inc
+    \\h := apply
+    \\fn later(n: Int) Int { h(f, n) + h(dbl, n) }
+    \\expect(later(5) == 16, 1)
+    \\fn compose(a: fn(Int) Int, b: fn(Int) Int) fn(Int) Int { fn(n) { b(a(n)) } }
+    \\expect(compose(inc, dbl)(5) == 12, 2)
+    ,
+  )
+}
+
 fn test_builtins_and_externs() Result<Void, String> {
   runs(
     \\use @std.math
@@ -75,6 +161,11 @@ fn test_arguments_stay_unchanged() Result<Void, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("functions as values")
+    .test("arguments of builtins", test_builtin_arguments)
+    .test("tasks and channels", test_tasks_and_channels)
+    .test("literals", test_literals)
+    .test("chosen by a branch", test_chosen_by_a_branch)
+    .test("top-level variables and captures", test_top_level_variables_and_captures)
     .test("builtins and externs", test_builtins_and_externs)
     .test("arguments stay unchanged", test_arguments_stay_unchanged)
 }
