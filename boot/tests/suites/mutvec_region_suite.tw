@@ -594,6 +594,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a write whose result does not go back into the handle is not a region",
+      fn() {
+        kept_append := "fn f() Int {\n  v := collect i in 0..5 { i }\n  w := v.append(1)\n  v[0] = 7\n  w[0]\n}\nprintln(f())\n"
+        kept_set := "fn f() Int {\n  v := collect i in 0..5 { i }\n  w := v.set_at(0, 9)\n  v[1] = 7\n  v[0] + w[1]\n}\nprintln(f())\n"
+        temporary := "fn f() Int {\n  v := collect i in 0..5 { i }\n  n := v.append(1).len()\n  v[0] = 7\n  v[0] + n\n}\nprintln(f())\n"
+        rebound := "fn f() Int {\n  v := collect i in 0..5 { i }\n  v = v.append(1)\n  v[0] = 7\n  v[0]\n}\nprintln(f())\n"
+        try assert.equal(region_count(kept_append), 0)
+        try assert.equal(region_count(kept_set), 0)
+        try assert.equal(region_count(temporary), 0)
+        assert.equal(region_count(rebound), 1)
+      },
+    )
+    .test(
       "census: mutvec row records id, family, op sites, freeze exit, consumed",
       fn() {
         txt := mutvec_census(

@@ -1,0 +1,85 @@
+// A primitive vector may be stored boxed, unboxed or as a flat mutable buffer. The
+// choice must never be visible: every place one vector flows through has to agree on
+// it, whatever the program does with the value. Each program runs for every element
+// type that has an unboxed form; `e(n)` makes an element and `n(e)` reads it back.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+type Elem = .{ name: String, make: String, read: String }
+
+elems: Vector<Elem> = [
+  .{ name: "Int", make: "n", read: "x" },
+  .{ name: "Float", make: "Int.to_float(n)", read: "Float.to_int(x)" },
+  .{ name: "Bool", make: "n % 2 == 1", read: "if x { 1 } else { 0 }" },
+  .{
+    name: "Byte",
+    make: "case Byte.from_int(n) { .Some(b) => b, .None => error(\"byte\") }",
+    read: "x.to_int()",
+  },
+]
+
+fn header(elem: Elem) String {
+  t := elem.name
+  "use @std.proc\ntype X = ${t}\nfn e(n: Int) ${t} { ${elem.make} }\nfn n(x: ${t}) Int { ${elem.read} }\n"
+    .concat(
+      "fn id<T>(x: T) T { x }\nfn expect(ok: Bool, code: Int) Void { if !ok { proc.exit(code) } }\n",
+    )
+    .concat("fn fresh(k: Int) Vector<${t}> { collect i in 0..k { e(i) } }\n")
+    .concat("type Row = .{ id: Int, items: Vector<${t}> }\n")
+    .concat("type Slot = { Empty, Full(Vector<${t}>) }\n")
+}
+
+// Elements are only ever 0 or 1, so that Bool can carry them too.
+fn assert_runs(body: String) Result<Void, String> {
+  for elem in elems {
+    code := try codegen_harness.run_exit_code(header(elem).concat(body).concat("run()\n"))
+    try assert.ok(code == 0, "${elem.name}: check ${code} failed")
+  }
+
+  .Ok({})
+}
+
+fn test_kept_originals() Result<Void, String> {
+  assert_runs(
+    \\fn appended() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.append(e(1))
+    \\  v[0] = e(1)
+    \\  n(w[0]) * 10 + n(v[0])
+    \\}
+    \\fn dropped() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.append(e(1)).drop_last()
+    \\  v[0] = e(1)
+    \\  n(w[0]) * 10 + n(v[0])
+    \\}
+    \\fn updated() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.set_at(0, e(1))
+    \\  v[1] = e(1)
+    \\  n(w[0]) * 1000 + n(w[1]) * 100 + n(v[0]) * 10 + n(v[1])
+    \\}
+    \\fn measured() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  k := v.append(e(1)).len()
+    \\  v[0] = e(1)
+    \\  k * 100 + v.len() * 10 + n(v[0])
+    \\}
+    \\fn run() Void {
+    \\  expect(appended() == 1, 1)
+    \\  expect(dropped() == 1, 2)
+    \\  expect(updated() == 1001, 3)
+    \\  expect(measured() == 651, 4)
+    \\}
+    \\
+    ,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("vector representation agreement")
+    .test("an updated copy leaves the original alone", test_kept_originals)
+}

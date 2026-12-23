@@ -182,6 +182,7 @@ use .suites.value_alias_suite
 use .suites.value_semantics_suite
 use .suites.variant_specialize_suite
 use .suites.vector_model_suite
+use .suites.vector_repr_agreement_suite
 use .suites.wasm_ir_suite
 use .suites.wasm_layout_suite
 use .suites.wasm_plan_suite
@@ -284,6 +285,7 @@ runner.run_all([
   helper_alias_suite.suite(),
   value_alias_suite.suite(),
   vector_model_suite.suite(),
+  vector_repr_agreement_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
   debug_section_suite.suite(),
