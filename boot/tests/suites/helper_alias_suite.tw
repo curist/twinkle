@@ -1,31 +1,14 @@
-use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use commands.common.{format_compile_error}
-use commands.ir
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.cfg
 use compiler.opt.semantics as semantics
 use compiler.ownership
-use compiler.pipeline
 use compiler.resolver
 use compiler.summary
-use lib.module.loader
-
-fn compile_fixture(name: String) Result<PipelineArtifacts, String> {
-  root := loader.find_project_root("boot")
-  case pipeline.compile_entry_path("${root}/tests/fixtures/cfg/sound_uniqueness/${name}.tw") {
-    .Ok(a) => .Ok(a),
-    .Err(e) => .Err(format_compile_error(e)),
-  }
-}
-
-// The fixture prints each mismatch and traps if there was one.
-fn assert_fixture_runs(name: String) Result<Void, String> {
-  artifacts := try compile_fixture(name)
-  code := proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")
-  assert.equal(code, 0)
+use tests.helpers.ownership_fixture.{
+  assert_fixture_runs, assert_in_place_updates, assert_runs_clean, compile_fixture,
 }
 
 // The rendered summary line of each function in a compiled fixture.
@@ -56,15 +39,6 @@ fn assert_shares(summaries: Dict<String, String>, func: String, shares: String) 
   } else {
     .Err("${func} publishes no shared field: ${line}")
   }
-}
-
-fn assert_in_place_update(sites: String, func: String) Result<Void, String> {
-  for line in sites.split("\n") {
-    if line.starts_with("${func}\t") and line.contains("MutableSelected") {
-      return .Ok({})
-    }
-  }
-  .Err("${func} no longer updates in place")
 }
 
 pub fn suite() runner.Suite {
@@ -105,12 +79,8 @@ pub fn suite() runner.Suite {
       "a helper that shares nothing leaves the caller's update in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("helper_keeps_field_owned")
-        code := proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")
-        try assert.equal(code, 0)
-        sites := ir.render_census_report(artifacts, true)
-        try assert_in_place_update(sites, "after_reader")
-        try assert_in_place_update(sites, "after_row")
-        assert_in_place_update(sites, "after_handoff")
+        try assert_runs_clean(artifacts)
+        assert_in_place_updates(artifacts, ["after_reader", "after_row", "after_handoff"])
       },
     )
 }

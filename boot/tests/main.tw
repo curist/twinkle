@@ -169,6 +169,7 @@ use .suites.uniqueness_census_suite
 use .suites.uniqueness_guard_suite
 use .suites.unused_imports_suite
 use .suites.utf16_suite
+use .suites.value_alias_suite
 use .suites.value_semantics_suite
 use .suites.variant_specialize_suite
 use .suites.wasm_ir_suite
@@ -268,6 +269,7 @@ runner.run_all([
   graph_scc_suite.suite(),
   group_resolution_suite.suite(),
   helper_alias_suite.suite(),
+  value_alias_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
   debug_section_suite.suite(),

@@ -1,0 +1,167 @@
+// Each value here has one name at the point of the update, because the name it came
+// from is not used again. The update must stay in place.
+fn check(got: Int, want: Int) {
+  if got != want {
+    error("got ${got}, want ${want}")
+  }
+}
+
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn rebound(n: Int) Int {
+  v := mk(n)
+  w := [4]
+  s := w[0]
+  w = v
+  w[0] = 77
+  w[0] + s
+}
+
+fn rebound_in_loop(n: Int) Int {
+  v := mk(n)
+  for i in 0..3 {
+    next := mk(n)
+    v = next
+    v[0] = i
+  }
+  v[0]
+}
+
+fn branch_result(n: Int, c: Bool) Int {
+  v := mk(n)
+  w := if c {
+    v
+  } else {
+    mk(2)
+  }
+  w[0] = 77
+  w[0]
+}
+
+fn case_result(n: Int, o: Int?) Int {
+  v := mkd(n)
+  w := case o {
+    .Some(_) => v,
+    .None => mkd(1),
+  }
+  w[0] = 77
+  w[0].unwrap_or(0)
+}
+
+fn append_result(n: Int) Int {
+  v := mk(n)
+  w := v.append(1)
+  w[0] = 77
+  w[0] + w[n]
+}
+
+fn append_then_set(n: Int) Int {
+  v := mk(n)
+  for i in 0..3 {
+    v = .append(i)
+    v[0] = i
+  }
+  v[0]
+}
+
+fn dict_versions(n: Int) Int {
+  d := mkd(n)
+  e := d.set(1, 9)
+  e[2] = 8
+  e[1].unwrap_or(0) * 10 + e[2].unwrap_or(0)
+}
+
+fn record_versions(n: Int) Int {
+  p := P.{ a: mk(n), n: 0 }
+  q := p
+  q.n = 5
+  q.a[0] = 77
+  q.a[0] + q.n
+}
+
+fn fresh_or(d: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    mk(4)
+  } else {
+    d
+  }
+}
+
+fn fresh_or_given(n: Int, c: Bool) Int {
+  v := fresh_or(mk(n), c)
+  v[0] = 77
+  v[0]
+}
+
+// The branch that fails never hands anything back.
+fn checked(v: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    v
+  } else {
+    error("rejected")
+  }
+}
+
+fn checked_result(n: Int) Int {
+  v := checked(mk(n), true)
+  v[0] = 77
+  v[0]
+}
+
+fn grown(n: Int) Int {
+  v := mk(n)
+  for i in 0..3 {
+    v = .append(i)
+  }
+  v[0] = 77
+  v[0] + v[n + 1]
+}
+
+fn grown_other_name(n: Int) Int {
+  v := mk(n)
+  w := v
+  for i in 0..3 {
+    w = .append(i)
+  }
+  w[0] = 77
+  w[0] + w[n + 1]
+}
+
+fn grown_from_empty(n: Int) Int {
+  v: Vector<Int> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      v = .append(i)
+    }
+  }
+  v[0] = 77
+  v[0]
+}
+
+check(rebound(40), 81)
+check(rebound_in_loop(40), 2)
+check(branch_result(40, true), 77)
+check(case_result(40, .Some(1)), 77)
+check(append_result(40), 78)
+check(append_then_set(40), 2)
+check(dict_versions(40), 98)
+check(record_versions(40), 82)
+check(fresh_or_given(40, false), 77)
+check(checked_result(40), 77)
+check(grown(40), 78)
+check(grown_other_name(40), 78)
+check(grown_from_empty(40), 77)

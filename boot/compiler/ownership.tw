@@ -3943,6 +3943,10 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
     },
     .None => {},
   }
+  st.publish_path_origins(pp)
+}
+
+fn publish_path_origins(st: ForwardState, pp: Dict<Int, PathProvenance>) ForwardState {
   for k, provenance in pp {
     for o in provenance.origins {
       st = .set_own_st(o, .Shared)
@@ -3962,6 +3966,20 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
     }
   }
   st
+}
+
+// `id` stops being the only name for its value: another local of this function now
+// holds the same value, or a version that shares its structure. Nothing leaves the
+// function, so the parameters `id` comes from are not published. Its field facts are
+// dropped with the shell, so what they said about parameters held inside is
+// published now.
+fn share_local(st: ForwardState, id: Int) ForwardState {
+  if !own_is_unique(st.own, id) {
+    return st
+  }
+  pp := st.path_prov_get(id)
+  st = .set_own_st(id, .Unknown)
+  st.publish_path_origins(pp)
 }
 
 fn publish_projected(st: ForwardState, id: Int) ForwardState {
@@ -5174,7 +5192,17 @@ fn transfer_op(
       st.set_prov_st(result, prov_of(st.prov, a))
     },
     .AAssign(local, a) => {
-      // rebind: result local's fact = fact(a); binding becomes valid again
+      // rebind: a source that is dead afterwards moves its facts to `local`; one that is
+      // still used leaves two names for the value, and neither owns it. The binding
+      // becomes valid again.
+      st = case atom_local_id(a) {
+        .Some(src) => if src == local.id or local_valid_at_last(st.valid, src, last) {
+          st
+        } else {
+          st.share_local(src)
+        },
+        .None => st,
+      }
       o := fact_of(st.own, a)
       projected := st.projected_atom(a)
       st = .set_own_st(local.id, o)

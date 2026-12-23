@@ -1,0 +1,236 @@
+// `w = v` leaves two names for one value while `v` is still used. An update through
+// either name must not be visible through the other.
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn mkp(n: Int) P {
+  P.{ a: mk(n), n: 0 }
+}
+
+// Order and values of every entry, so a damaged entry list shows up.
+fn digest(d: Dict<Int, Int>) Int {
+  s := 0
+  for k, v in d {
+    s = (s * 7 + k * 3 + v) % 100003
+  }
+  s * 100 + d.len()
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn new_name(n: Int) Int {
+  v := mk(n)
+  w := [4]
+  w = v
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn old_name(n: Int) Int {
+  v := mk(n)
+  w := [4]
+  w = v
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn dict_new_name(n: Int) Int {
+  d := mkd(n)
+  e: Dict<Int, Int> = Dict.new()
+  e = d
+  e[0] = 77
+  e = .remove(1)
+  digest(d)
+}
+
+fn dict_old_name(n: Int) Int {
+  d := mkd(n)
+  e: Dict<Int, Int> = Dict.new()
+  e = d
+  d = .remove(1)
+  d[0] = 77
+  digest(e)
+}
+
+fn record_new_name(n: Int) Int {
+  p := mkp(n)
+  q := mkp(1)
+  q = p
+  q.a[0] = 77
+  q.n = 5
+  q.a[0] * 1000 + p.a[0] + p.n
+}
+
+fn record_old_name(n: Int) Int {
+  p := mkp(n)
+  q := mkp(1)
+  q = p
+  p.a[0] = 77
+  p.n = 5
+  p.a[0] * 1000 + q.a[0] + q.n
+}
+
+fn field(n: Int) Int {
+  p := mkp(n)
+  v := mk(n)
+  p.a = v
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn nested(n: Int) Int {
+  rows := collect _ in 0..n {
+    mk(3)
+  }
+  other: Vector<Vector<Int>> = []
+  other = rows
+  other[0][0] = 77
+  other[1] = [8]
+  other[0][0] * 1000 + rows[0][0] * 10 + rows[1][0]
+}
+
+// The longest prefix seen so far is kept while the running value goes on changing.
+fn keep_best(n: Int) Int {
+  v := mk(n)
+  best := mk(1)
+  for i in 0..5 {
+    v[0] = i
+    if i == 2 {
+      best = v
+    }
+  }
+  best[0] * 1000 + v[0]
+}
+
+fn keep_previous(n: Int) Int {
+  v := mk(n)
+  prev := mk(n)
+  s := 0
+  for i in 0..4 {
+    prev = v
+    v[0] = v[0] + 10
+    s = s * 100 + prev[0]
+  }
+  s
+}
+
+fn nested_branch(n: Int, a: Bool, b: Bool) Int {
+  v := mk(n)
+  w := [4]
+  if a {
+    if b {
+      w = v
+    } else {
+      w = [5]
+    }
+  }
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn in_case(n: Int, o: Int?) Int {
+  v := mk(n)
+  w := [4]
+  case o {
+    .Some(k) => {
+      w = v
+      w[0] = k
+    },
+    .None => w[0] = 5,
+  }
+  w[0] * 1000 + v[0]
+}
+
+fn in_cond(n: Int, k: Int) Int {
+  v := mk(n)
+  w := [4]
+  cond {
+    k < 0 => w = [6],
+    k == 0 => w = v,
+    _ => w = [7],
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn tried(n: Int, o: Int?) Int? {
+  v := mk(n)
+  w := [4]
+  w = v
+  w[0] = try o
+  .Some(w[0] * 1000 + v[0])
+}
+
+fn collected(n: Int) Int {
+  v := mk(n)
+  w := [4]
+  firsts := collect i in 0..3 {
+    w = v
+    w[0] = 70 + i
+    v[0]
+  }
+  firsts[2] * 1000 + w[0]
+}
+
+fn three_names(n: Int) Int {
+  v := mk(n)
+  w := [4]
+  x := [5]
+  w = v
+  x = w
+  w[0] = 77
+  x[0] = 88
+  w[0] * 10000 + x[0] * 100 + v[0]
+}
+
+// A name assigned to itself stays the only holder of its value.
+fn same_name(n: Int) Int {
+  v := mk(n)
+  v = v
+  v[0] = 77
+  v[0]
+}
+
+for n in [3, 40, 1100] {
+  show("new_name ${n}", new_name(n), 77001)
+  show("old_name ${n}", old_name(n), 77001)
+  show("dict_new_name ${n}", dict_new_name(n), digest(mkd(n)))
+  show("dict_old_name ${n}", dict_old_name(n), digest(mkd(n)))
+  show("record_new_name ${n}", record_new_name(n), 77001)
+  show("record_old_name ${n}", record_old_name(n), 77001)
+  show("field ${n}", field(n), 77001)
+  show("nested ${n}", nested(n), 77011)
+  show("keep_best ${n}", keep_best(n), 2004)
+  show("keep_previous ${n}", keep_previous(n), 1112131)
+  show("nested_branch ${n}", nested_branch(n, true, true), 77001)
+  show("in_case ${n}", in_case(n, .Some(77)), 77001)
+  show("in_cond ${n}", in_cond(n, 0), 77001)
+  show("tried ${n}", tried(n, .Some(77)).unwrap_or(0), 77001)
+  show("collected ${n}", collected(n), 1072)
+  show("three_names ${n}", three_names(n), 778801)
+  show("same_name ${n}", same_name(n), 77)
+}
+
+if failed.get() > 0 {
+  error("an update through one name changed another")
+}

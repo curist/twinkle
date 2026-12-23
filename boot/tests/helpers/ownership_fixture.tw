@@ -1,0 +1,42 @@
+//! Compiles the programs under `fixtures/cfg/sound_uniqueness` and checks what they
+//! do when run, or which of their updates were chosen to happen in place.
+
+use @std.proc
+use @std.testing.assert as assert
+
+use commands.common.{format_compile_error}
+use commands.ir
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.pipeline
+use lib.module.loader
+
+pub fn compile_fixture(name: String) Result<PipelineArtifacts, String> {
+  root := loader.find_project_root("boot")
+  case pipeline.compile_entry_path("${root}/tests/fixtures/cfg/sound_uniqueness/${name}.tw") {
+    .Ok(a) => .Ok(a),
+    .Err(e) => .Err(format_compile_error(e)),
+  }
+}
+
+// The fixture prints each mismatch and traps if there was one.
+pub fn assert_fixture_runs(name: String) Result<Void, String> {
+  assert_runs_clean(try compile_fixture(name))
+}
+
+pub fn assert_runs_clean(artifacts: PipelineArtifacts) Result<Void, String> {
+  assert.equal(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], ""), 0)
+}
+
+// `funcs` are functions of the fixture whose updates must all stay in place.
+pub fn assert_in_place_updates(artifacts: PipelineArtifacts, funcs: Vector<String>) Result<
+  Void,
+  String,
+> {
+  sites := ir.render_census_report(artifacts, true).split("\n")
+  for func in funcs {
+    if !sites.any(fn(line) { line.starts_with("${func}\t") and line.contains("MutableSelected") }) {
+      return .Err("${func} no longer updates in place")
+    }
+  }
+  .Ok({})
+}
