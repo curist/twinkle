@@ -504,8 +504,22 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
           module_let_index = .inc()
           r := lower_expr(ctx, ls.value)
           ctx = r.ctx
+          value := r.expr
+
+          // The store never happens, but it still tells the type of the global.
+          if value.ty == .Never {
+            tlo := ctx.alloc_anon_local()
+            ctx = tlo.ctx
+            ty := bindings.slot_types[gid.id].unwrap_or(.Never)
+            value = .{
+              kind: .Let(tlo.local, value, local_expr(tlo.local, ty, ls.span)),
+              ty,
+              span: ls.span,
+            }
+          }
+
           init_stmts = .append(
-            .{ kind: .GlobalSet(GlobalId.{ id: gid.id }, r.expr), ty: .Void, span: ls.span },
+            .{ kind: .GlobalSet(GlobalId.{ id: gid.id }, value), ty: .Void, span: ls.span },
           )
           ctx.module_globals[ls.name] = gid
           bound_names = [ls.name]

@@ -775,6 +775,19 @@ The type of an expression that never returns must fit any expected type, in the 
 and in every later pass, and folding a condition must leave the code as well typed as it
 was before.
 
+**Outcome.** The programs had five separate causes, fixed one by one: folding a constant
+`if` did not convert the value of the chosen branch, ANF lowering needed a value from
+every operand, `break` and `continue` in a slice bound or a loop condition reached the
+wrong loop or skipped the index step, the checker accepted `Never` only in some
+positions, and a top-level variable took its type from a store that never happens. An
+expression that never completes now fits any type in every position, and what follows it is
+dropped. That includes function values that never return, whose type could leak into
+another branch and make a valid call trap. The spec states the rule in section 12.
+Programs without such expressions compile to the same code as before. Left as they were: a
+value on the line after `break` is still parsed as its operand, and an operand that is a
+block or a branch is still bound to its local twice, because in-place updates are decided
+by that shape.
+
 ## Task 29: Functions used as values
 
 - `c.set(inc)`, where `c` is a `Cell` holding a function and `inc` is a named function,

@@ -294,6 +294,33 @@ fn test_functions_used_before_their_body_is_checked() Result<Void, String> {
   )
 }
 
+fn test_top_level() Result<Void, String> {
+  try assert_checks_pass(
+    \\fn get() Int { y }
+    \\if 1 > 2 { y: Int = proc.exit(3) }
+    \\y := 4
+    \\if y > 5 { y = proc.exit(3) }
+    \\y = if y > 5 { proc.exit(3) } else { y + 1 }
+    \\expect(y == 5 and get() == 5, 1)
+    \\
+    ,
+  )
+
+  for stops in [
+    "y: Int = leave()\nnote(\"\${y}\")\n",
+    "y := leave()\nnote(\"\${y}\")\n",
+    "y := 3\ny = leave()\nproc.exit(get())\nfn get() Int { y }\n",
+    "y: Int = leave()\nproc.exit(get())\nfn get() Int { y }\n",
+    "y: Int = if true { leave() } else { 1 }\nproc.exit(y)\n",
+    "(a, b): (Int, Int) = leave()\nproc.exit(a)\n",
+  ] {
+    program := "use @std.proc\nfn leave() Never { proc.exit(5) }\nfn note(s: String) Void { println(s) }\n"
+    try assert.equal(try codegen_harness.run_exit_code(program.concat(stops)), 5)
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("expressions that never complete")
@@ -310,4 +337,5 @@ pub fn suite() runner.Suite {
       "functions used before they are checked",
       test_functions_used_before_their_body_is_checked,
     )
+    .test("top-level variables", test_top_level)
 }

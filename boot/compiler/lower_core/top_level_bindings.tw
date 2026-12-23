@@ -149,6 +149,11 @@ pub fn enter_top_level_code(ctx: LowerCtx, imported: Dict<String, LocalId>) Lowe
 
 /// What a use of the module variable `name` evaluates to. `slot` is its global.
 pub fn read_module_variable(ctx: LowerCtx, name: String, slot: LocalId, ty: MonoType, span: Span) CoreExpr {
+  // A variable whose value never arrives cannot be read once its statement has run.
+  if ty == .Never {
+    return trap("top-level variable `${name}` is read before it has a value", ctx, span)
+  }
+
   own := CoreExpr.{ kind: .GlobalLocal(.{ id: slot.id }), ty, span }
   guard := case ctx.stale_guards[name] {
     .Some(g) => g,
@@ -156,20 +161,25 @@ pub fn read_module_variable(ctx: LowerCtx, name: String, slot: LocalId, ty: Mono
   }
   other: CoreExpr = case guard.imported {
     .Some(gid) => .{ kind: .GlobalLocal(gid), ty, span },
-    .None => {
-      message := "top-level variable `${name}` holds a value of another type at this point"
-      .{
-        kind: .Call(
-          global_func_expr(ctx.builtins.id("__error_string"), span),
-          [.{ kind: .LitStr(message), ty: .String, span }],
-        ),
-        ty: .Never,
-        span,
-      }
-    },
+    .None => trap(
+      "top-level variable `${name}` holds a value of another type at this point",
+      ctx,
+      span,
+    ),
   }
   stale := CoreExpr.{ kind: .GlobalLocal(guard.flag), ty: .Bool, span }
   .{ kind: .If(stale, other, own), ty, span }
+}
+
+fn trap(message: String, ctx: LowerCtx, span: Span) CoreExpr {
+  .{
+    kind: .Call(
+      global_func_expr(ctx.builtins.id("__error_string"), span),
+      [.{ kind: .LitStr(message), ty: .String, span }],
+    ),
+    ty: .Never,
+    span,
+  }
 }
 
 /// The statement that records whether the variable now holds something a named
