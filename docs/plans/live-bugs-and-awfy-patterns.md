@@ -654,6 +654,36 @@ Release 0.20.0 does the same. Cover call arguments, operators, method receivers,
 tuple and vector literals, string interpolation, index bases and conditions, with locals
 and top-level variables. State the left-to-right rule in the spec.
 
+**Fixed.** Lowering to ANF keeps an operand that is a plain variable as a reference, and
+the operation reads it only after all its operands have run. If a later operand assigns
+that variable, the earlier one is now copied where it is evaluated. All operations with
+several operands share this, and code without such an assignment is unchanged. The
+left-to-right rule is in §7.5 of the spec.
+
+Update statements follow the same rule, because `v[i] = x` stands for
+`v = set(v, i, x)`: if `x` contains a block that also updates `v`, that inner update is
+overwritten. Before, `v[0] = { v[1] = 7; 9 }` kept both. §7.6 says so now.
+
+Stage0 still has this defect. No boot source has such an expression: the compiler built
+from the same sources is byte-identical before and after the fix.
+
+Found on the way and not fixed: a closure nested three deep that captures a vector can be
+rejected by the backend verifier, in this and earlier releases.
+
+Release note: the operands of an expression are now evaluated strictly from left to
+right, so `f(n, { n = 5; n })` passes the old `n` first; an update such as
+`v[i] = { ... }` whose block also changes `v` now discards that inner change.
+
+Follow-up: an operand can also go out of date without an assignment in the same
+function. A function that runs in a task may be suspended by a call in a later operand,
+and top-level code then assigns the variable, so `total + wait()` used the new `total`.
+In functions, a top-level variable that is assigned again somewhere and is followed by an
+operand with a call is now copied where it is read. Top-level code needs no such copy:
+nothing else can assign a top-level variable while it waits.
+
+Release note: a function running in a task now uses the value a top-level variable had
+when it was read, as in `total + wait()`, also if the variable changes during the wait.
+
 ## Task 25: `return g(a)` through a function value emits invalid Wasm
 
 ```tw
@@ -702,36 +732,6 @@ still drops the call in `return log(x)`; the compiler's own source has no such r
 Report each as an error naming the variable, and suggest `Cell<T>` for shared state, as
 the spec does. Shadowing with `:=` stays valid. Update code in this repository that
 relied on the old behaviour.
-
-**Fixed.** Lowering to ANF keeps an operand that is a plain variable as a reference, and
-the operation reads it only after all its operands have run. If a later operand assigns
-that variable, the earlier one is now copied where it is evaluated. All operations with
-several operands share this, and code without such an assignment is unchanged. The
-left-to-right rule is in §7.5 of the spec.
-
-Update statements follow the same rule, because `v[i] = x` stands for
-`v = set(v, i, x)`: if `x` contains a block that also updates `v`, that inner update is
-overwritten. Before, `v[0] = { v[1] = 7; 9 }` kept both. §7.6 says so now.
-
-Stage0 still has this defect. No boot source has such an expression: the compiler built
-from the same sources is byte-identical before and after the fix.
-
-Found on the way and not fixed: a closure nested three deep that captures a vector can be
-rejected by the backend verifier, in this and earlier releases.
-
-Release note: the operands of an expression are now evaluated strictly from left to
-right, so `f(n, { n = 5; n })` passes the old `n` first; an update such as
-`v[i] = { ... }` whose block also changes `v` now discards that inner change.
-
-Follow-up: an operand can also go out of date without an assignment in the same
-function. A function that runs in a task may be suspended by a call in a later operand,
-and top-level code then assigns the variable, so `total + wait()` used the new `total`.
-In functions, a top-level variable that is assigned again somewhere and is followed by an
-operand with a call is now copied where it is read. Top-level code needs no such copy:
-nothing else can assign a top-level variable while it waits.
-
-Release note: a function running in a task now uses the value a top-level variable had
-when it was read, as in `total + wait()`, also if the variable changes during the wait.
 
 A related check: a line after `break` is read as its value, so the program gets a
 confusing parse error; the line break should end the statement.
@@ -845,6 +845,14 @@ In a generic function with `C: IndexRead<E> + IndexWrite<E>`, `c[i] = e` is reje
 "cannot index into `C`". Spec 7.6 says it lowers through `set_at`. Accept it, together with
 the receiver shorthand and nested targets where the contracts allow them, and evaluate
 each index once as for concrete types.
+
+Two more defects in the same area:
+
+- `x.eq(y)` for `x: T` with `T: Eq` is rejected with "monomorphize: unresolved contract
+  call" when the equality of the type is derived, and so is `x.eq` as a value. `==` works.
+  Check the methods of every other contract the same way.
+- The Wasm symbol of a generic record or enum can equal that of a user type whose name
+  looks like it, such as `Aa_t25`. Make the symbols unambiguous.
 
 ## Task 31: Ordinary vector operations slow down unrelated reads
 
