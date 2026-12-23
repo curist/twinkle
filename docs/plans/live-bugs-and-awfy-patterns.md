@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 10, 11, 15, 14, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 10, 11, 15, 14, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -208,6 +208,11 @@ why the verifier misses them.
 A third family: `type_key` in `monomorphize.tw` gives `fn(Int, fn(Int) Int) Int` and
 `fn(Int) fn(Int, Int) Int` the same key, so using one generic function with both types
 is rejected. Including the parameter count separates them.
+
+A fourth family has values of the diverging type. `if !c { k = error("boom") }` is
+rejected with "init value for dead placeholder has mono Int, expected Never", and a bare
+block inside `collect` that always ends in `continue`, `break` or `return` crashes
+lowering with "terminal in operand position".
 
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
@@ -599,6 +604,24 @@ Expected `f(1, 5)` and 6: an earlier operand is evaluated first and keeps its va
 Release 0.20.0 does the same. Cover call arguments, operators, method receivers, record,
 tuple and vector literals, string interpolation, index bases and conditions, with locals
 and top-level variables. State the left-to-right rule in the spec.
+
+## Task 25: `return g(a)` through a function value emits invalid Wasm
+
+```tw
+fn f(g: fn(Int) Int, a: Int) Int {
+  return g(a)
+}
+println("${f(fn(q) { q + 1 }, 1)}")
+```
+
+Expected `2`. The module fails to load: "expected 1 elements on the stack for fallthru,
+found 0". A local closure fails the same way, and so does `r := g(a)` followed by
+`return r`. Leaving out `return`, or returning early from inside an `if`, works.
+Release 0.20.0 is affected.
+
+Pin every result type class (Int, Float, Bool, Byte, references, Void), with the call as
+the last statement, inside the last `if` or `case`, and after a `defer`. The backend
+verifier accepts the module, so add the check that would have caught it.
 
 ## Noted for later
 
