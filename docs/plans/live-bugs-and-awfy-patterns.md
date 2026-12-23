@@ -452,6 +452,12 @@ deferred block ends.
 Stage0 has both defects. It either rejects the program or traps with an illegal cast, so
 boot sources must not create a capturing closure or another `defer` inside `defer`.
 
+Review then found valid programs still rejected in generic functions. A closure that
+depends on no type parameter is shared by every specialization, and each one named its
+own snapshots, so only one creator could match the shared body. The first now keeps the
+closure, and each creator with a different capture list gets a copy of it and of the
+capturing closures nested in it.
+
 ## Task 19: About twenty short top-level statements exhaust the compiler stack
 
 Twenty lines of `println("0 ${t(collect i in 0..6 { i })}")` fail with "compiler stack

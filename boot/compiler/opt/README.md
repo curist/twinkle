@@ -150,8 +150,9 @@ snapshot-bound to fresh locals (`let snap = init(src)`). The deferred body is re
 to use the snapshots, ensuring it observes values at declaration time, not execution
 time. A closure created by the deferred expression is a function of its own whose body
 names what it captures, so the same snapshots are renamed there and in the closures
-nested in it. Fresh locals start above `analysis.tw`'s `next_local_id` of every function,
-because a snapshot can be named in more than one.
+nested in it. When several specializations of a function create the same closure, each
+capture list gets its own copy. Fresh locals start above `analysis.tw`'s `next_local_id`
+of every function, because a snapshot can be named in more than one.
 
 ## Support modules
 

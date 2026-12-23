@@ -49,18 +49,15 @@ pub fn eliminate_defers(functions: Vector<AnfFunctionDef>) Vector<AnfFunctionDef
     },
   )
   next := Cell.new(first_free)
-  renames: Vector<CaptureRename> = []
-  functions = collect func in functions {
+  rewritten := collect func in functions {
     if has_defer(func.body) {
-      rewritten := eliminate_function_defers(func, next)
-      renames = .concat(capture_renames(func.body, rewritten.body))
-      rewritten
+      eliminate_function_defers(func, next)
     } else {
       func
     }
   }
 
-  rename_captures(functions, renames)
+  settle_captures(rewritten, capture_names(functions))
 }
 
 fn eliminate_function_defers(func: AnfFunctionDef, next: Cell<Int>) AnfFunctionDef {
@@ -81,75 +78,135 @@ fn eliminate_function_defers(func: AnfFunctionDef, next: Cell<Int>) AnfFunctionD
 // A closure body names its captures by the locals of the function that creates
 // it, and the capture list at the creation site repeats those names. Pointing the
 // list at a snapshot therefore has to rename the same locals in the body.
-type CaptureRename = .{ func_id: FuncId, remap: Dict<Int, Int> }
+// The names each capturing closure's body uses, keyed by FuncId. Taken before any
+// snapshot exists, when every creator still agrees with the body.
+fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
+  out: Dict<Int, Vector<LocalId>> = Dict.new()
 
-// Closures whose capture list differs between two versions of one body. A
-// deferred expression is copied to every exit, but all copies agree.
-fn capture_renames(before: AnfExpr, after: AnfExpr) Vector<CaptureRename> {
-  old_vars: Dict<Int, Vector<LocalId>> = Dict.new()
-
-  for site in closure_sites(before) {
-    if site.free_vars.len() > 0 {
-      old_vars[site.func_id.id] = site.free_vars
-    }
-  }
-
-  out: Vector<CaptureRename> = []
-
-  for site in closure_sites(after) {
-    case old_vars[site.func_id.id] {
-      .Some(olds) => {
-        remap: Dict<Int, Int> = Dict.new()
-
-        for old, i in olds {
-          if site.free_vars[i].id != old.id {
-            remap[old.id] = site.free_vars[i].id
-          }
-        }
-
-        if remap.len() > 0 {
-          out = .append(.{ func_id: site.func_id, remap })
-        }
-
-        // One rename per closure: later copies are the same.
-        old_vars = .remove(site.func_id.id)
-      },
-      .None => {},
+  for func in functions {
+    for site in closure_sites(func.body) {
+      if site.free_vars.len() > 0 {
+        out[site.func_id.id] = site.free_vars
+      }
     }
   }
 
   out
 }
 
-// Renaming a capture in a closure's body changes the capture lists of closures
-// nested in it, so follow the renames inwards.
-fn rename_captures(functions: Vector<AnfFunctionDef>, renames: Vector<CaptureRename>) Vector<
+// Locals and closures to replace in one function body.
+type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
+
+// A function to finish: where it goes in the output, which body it starts from,
+// and what its captures are called now.
+type PendingFunction = .{ index: Int, source: AnfFunctionDef, locals: Dict<Int, Int> }
+
+// Make every closure body use the names in the capture list that creates it.
+//
+// A closure that depends on no type parameter is shared by all specializations of
+// the function around it, and each of those takes its own snapshots. The first
+// capture list keeps the closure; one that names other locals gets a copy.
+//
+// Renaming a closure's captures changes the capture lists inside it, so a closure
+// is handled only after the function that creates it.
+fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<LocalId>>) Vector<
   AnfFunctionDef,
 > {
   index_of: Dict<Int, Int> = Dict.new()
+  queue: Vector<PendingFunction> = []
+
+  // Only a specialized creator leads to a copy, and specialization hands out ids
+  // above every other function and extern, so the highest one here is the highest
+  // in use.
+  next_func_id := 0
 
   for func, i in functions {
     index_of[func.func_id.id] = i
-  }
 
-  next := 0
+    if func.func_id.id >= next_func_id {
+      next_func_id = func.func_id.id + 1
+    }
 
-  for next < renames.len() {
-    rename := renames[next]
-    next = .inc()
-
-    case index_of[rename.func_id.id] {
-      .Some(i) => {
-        before := functions[i].body
-        after := remap_expr(before, rename.remap)
-        functions[i].body = after
-        renames = .concat(capture_renames(before, after))
-      },
-      .None => {},
+    if !names.has(func.func_id.id) {
+      queue = .append(.{ index: i, source: func, locals: Dict.new() })
     }
   }
 
-  functions
+  out := functions
+
+  // The function that serves each closure and capture list seen so far, and the
+  // closures whose original is taken.
+  versions: Dict<String, FuncId> = Dict.new()
+  taken: Dict<Int, Bool> = Dict.new()
+  next := 0
+
+  for next < queue.len() {
+    item := queue[next]
+    next = .inc()
+    closures: Dict<Int, FuncId> = Dict.new()
+
+    for site in closure_sites(item.source.body) {
+      fid := site.func_id.id
+      index := case index_of[fid] {
+        .Some(i) => i,
+        .None => continue,
+      }
+
+      if site.free_vars.len() == 0 {
+        continue
+      }
+
+      captured := collect v in site.free_vars {
+        remap_local(v.id, item.locals)
+      }
+      key := version_key(fid, captured)
+
+      if !versions.has(key) {
+        source := functions[index]
+
+        if taken.has(fid) {
+          source.func_id = .{ id: next_func_id }
+          next_func_id = .inc()
+          index = out.len()
+          out = .append(source)
+        }
+
+        taken[fid] = true
+        versions[key] = source.func_id
+        locals := name_changes(names[fid].unwrap_or([]), captured)
+        queue = .append(.{ index, source, locals })
+      }
+
+      case versions[key] {
+        .Some(version) => if version.id != fid {
+          closures[fid] = version
+        },
+        .None => {},
+      }
+    }
+
+    if item.locals.len() > 0 or closures.len() > 0 {
+      out[item.index].body = remap_expr(item.source.body, .{ locals: item.locals, closures })
+    }
+  }
+
+  out
+}
+
+fn version_key(func_id: Int, captured: Vector<Int>) String {
+  captured.fold(func_id.to_string(), fn(key, id) { key.concat(",").concat(id.to_string()) })
+}
+
+fn name_changes(names: Vector<LocalId>, captured: Vector<Int>) Dict<Int, Int> {
+  out: Dict<Int, Int> = Dict.new()
+
+  for name, i in names {
+    if captured[i] != name.id {
+      out[name.id] = captured[i]
+    }
+  }
+
+  out
 }
 
 fn local_type_map(func: AnfFunctionDef) Dict<Int, MonoType> {
@@ -233,7 +290,7 @@ fn elim(
         deferred := if captures.remap.len() == 0 {
           d
         } else {
-          remap_expr(d, captures.remap)
+          remap_expr(d, .{ locals: captures.remap, closures: Dict.new() })
         }
 
         // The deferred expression is a block of its own: defers inside it fire
@@ -438,73 +495,73 @@ fn remap_local(id: Int, remap: Dict<Int, Int>) Int {
   remap[id].unwrap_or(id)
 }
 
-fn remap_atom(atom: Atom, remap: Dict<Int, Int>) Atom {
+fn remap_atom(atom: Atom, renames: Renames) Atom {
   case atom {
-    .ALocal(id) => .ALocal(LocalId.{ id: remap_local(id.id, remap) }),
+    .ALocal(id) => .ALocal(LocalId.{ id: remap_local(id.id, renames.locals) }),
     other => other,
   }
 }
 
-fn remap_expr(expr: AnfExpr, remap: Dict<Int, Int>) AnfExpr {
+fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
   case expr {
-    .Let(local, op, sp, body) => .Let(local, remap_op(op, remap), sp, remap_expr(body, remap)),
-    .Atom(a) => .Atom(remap_atom(a, remap)),
-    .Return(.Some(a)) => .Return(.Some(remap_atom(a, remap))),
+    .Let(local, op, sp, body) => .Let(local, remap_op(op, renames), sp, remap_expr(body, renames)),
+    .Atom(a) => .Atom(remap_atom(a, renames)),
+    .Return(.Some(a)) => .Return(.Some(remap_atom(a, renames))),
     .Return(.None) => .Return(.None),
-    .Break(.Some(a)) => .Break(.Some(remap_atom(a, remap))),
+    .Break(.Some(a)) => .Break(.Some(remap_atom(a, renames))),
     .Break(.None) => .Break(.None),
     .Continue => .Continue,
   }
 }
 
-fn remap_op(op: AnfOp, remap: Dict<Int, Int>) AnfOp {
+fn remap_op(op: AnfOp, renames: Renames) AnfOp {
   case op {
     .ACall(callee, args) => .ACall(
-      remap_atom(callee, remap),
+      remap_atom(callee, renames),
       collect a in args {
-        remap_atom(a, remap)
+        remap_atom(a, renames)
       },
     ),
     .AIf(cond_e, then_e, else_e) => .AIf(
-      remap_atom(cond_e, remap),
-      remap_expr(then_e, remap),
-      remap_expr(else_e, remap),
+      remap_atom(cond_e, renames),
+      remap_expr(then_e, renames),
+      remap_expr(else_e, renames),
     ),
     .AMatch(scrutinee, arms) => .AMatch(
-      remap_atom(scrutinee, remap),
+      remap_atom(scrutinee, renames),
       collect arm in arms {
-        AnfMatchArm.{ pattern: arm.pattern, body: remap_expr(arm.body, remap) }
+        AnfMatchArm.{ pattern: arm.pattern, body: remap_expr(arm.body, renames) }
       },
     ),
-    .ALoop(body) => .ALoop(remap_expr(body, remap)),
+    .ALoop(body) => .ALoop(remap_expr(body, renames)),
     .ABinOp(binop, left, right, kind) => .ABinOp(
       binop,
-      remap_atom(left, remap),
-      remap_atom(right, remap),
+      remap_atom(left, renames),
+      remap_atom(right, renames),
       kind,
     ),
-    .AUnOp(unop, inner, kind) => .AUnOp(unop, remap_atom(inner, remap), kind),
+    .AUnOp(unop, inner, kind) => .AUnOp(unop, remap_atom(inner, renames), kind),
     .AMakeClosure(func_id, free_vars) => {
       new_vars := collect v in free_vars {
-        LocalId.{ id: remap_local(v.id, remap) }
+        LocalId.{ id: remap_local(v.id, renames.locals) }
       }
-      .AMakeClosure(func_id, new_vars)
+      .AMakeClosure(renames.closures[func_id.id].unwrap_or(func_id), new_vars)
     },
     .ARecord(type_id, fields) => .ARecord(
       type_id,
       collect f in fields {
-        FieldAtom.{ field: f.field, value: remap_atom(f.value, remap) }
+        FieldAtom.{ field: f.field, value: remap_atom(f.value, renames) }
       },
     ),
     .ARecordGet(target, field_id, type_id) => .ARecordGet(
-      remap_atom(target, remap),
+      remap_atom(target, renames),
       field_id,
       type_id,
     ),
     .ARecordUpdate(base, field_id, value, can_reuse, type_id) => .ARecordUpdate(
-      remap_atom(base, remap),
+      remap_atom(base, renames),
       field_id,
-      remap_atom(value, remap),
+      remap_atom(value, renames),
       can_reuse,
       type_id,
     ),
@@ -512,28 +569,28 @@ fn remap_op(op: AnfOp, remap: Dict<Int, Int>) AnfOp {
       type_id,
       variant_id,
       collect a in args {
-        remap_atom(a, remap)
+        remap_atom(a, renames)
       },
     ),
     .AArrayLit(elems) => .AArrayLit(
       collect a in elems {
-        remap_atom(a, remap)
+        remap_atom(a, renames)
       },
     ),
     .AIndex(base, index, kind, mono) => .AIndex(
-      remap_atom(base, remap),
-      remap_atom(index, remap),
+      remap_atom(base, renames),
+      remap_atom(index, renames),
       kind,
       mono,
     ),
-    .AInit(value) => .AInit(remap_atom(value, remap)),
+    .AInit(value) => .AInit(remap_atom(value, renames)),
     .AAssign(local, value) => .AAssign(
-      LocalId.{ id: remap_local(local.id, remap) },
-      remap_atom(value, remap),
+      LocalId.{ id: remap_local(local.id, renames.locals) },
+      remap_atom(value, renames),
     ),
-    .AGlobalSet(gid, value) => .AGlobalSet(gid, remap_atom(value, remap)),
-    .ADefer(body) => .ADefer(remap_expr(body, remap)),
-    .AWrapAnyref(a, mono) => .AWrapAnyref(remap_atom(a, remap), mono),
-    .AUnwrapAnyref(a, mono) => .AUnwrapAnyref(remap_atom(a, remap), mono),
+    .AGlobalSet(gid, value) => .AGlobalSet(gid, remap_atom(value, renames)),
+    .ADefer(body) => .ADefer(remap_expr(body, renames)),
+    .AWrapAnyref(a, mono) => .AWrapAnyref(remap_atom(a, renames), mono),
+    .AUnwrapAnyref(a, mono) => .AUnwrapAnyref(remap_atom(a, renames), mono),
   }
 }

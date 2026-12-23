@@ -745,6 +745,71 @@ fn test_deferred_closure_renames_captures() Result<Void, String> {
   }
 }
 
+// ── Test: creators of one closure each capture their own snapshot ──
+fn test_shared_closure_gets_a_copy_per_creator() Result<Void, String> {
+  // F1 and F4 (two specializations of one function):
+  //      let 0 = init(1)
+  //      let 1 = defer { let 2 = make_closure(F2, [0]); void }
+  //      atom(void)
+  // F2:  let 5 = make_closure(F3, [0]); atom(void)
+  // F3:  atom(local 0)
+  deferred: AnfExpr = .Let(
+    lid(2),
+    .AMakeClosure(fid(2), [lid(0)]),
+    span.unknown(),
+    .Atom(.ALitVoid),
+  )
+  creator := make_func(
+    .Let(
+      lid(0),
+      .AInit(.ALitInt(1)),
+      span.unknown(),
+      .Let(lid(1), .ADefer(deferred), span.unknown(), .Atom(.ALitVoid)),
+    ),
+  )
+  other := creator
+  other.func_id = fid(4)
+  middle := make_func(
+    .Let(lid(5), .AMakeClosure(fid(3), [lid(0)]), span.unknown(), .Atom(.ALitVoid)),
+  )
+  middle.func_id = fid(2)
+  inner := make_func(.Atom(.ALocal(lid(0))))
+  inner.func_id = fid(3)
+  result := eliminate_defers([inner, middle, creator, other])
+
+  // One extra copy of the closure and one of the closure nested in it.
+  try assert.equal(result.len(), 6)
+  seen: Dict<Int, Bool> = Dict.new()
+
+  for f in result.filter(fn(f) { f.func_id.id == 1 or f.func_id.id == 4 }) {
+    case let_op(let_body(let_body(f.body))) {
+      .AMakeClosure(target, vars) => {
+        copy := try result.find(fn(g) { g.func_id.id == target.id }).ok_or("missing closure")
+        try assert.is_true(!seen.has(vars[0].id))
+        seen[vars[0].id] = true
+
+        case let_op(copy.body) {
+          .AMakeClosure(inner_target, inner_vars) => {
+            try assert.equal(inner_vars[0].id, vars[0].id)
+            leaf := try result
+              .find(fn(g) { g.func_id.id == inner_target.id })
+              .ok_or("missing nested closure")
+
+            case leaf.body {
+              .Atom(.ALocal(local)) => try assert.equal(local.id, vars[0].id),
+              _ => return .Err("expected the nested body to read its capture"),
+            }
+          },
+          _ => return .Err("expected the nested closure"),
+        }
+      },
+      _ => return .Err("expected the deferred closure after the snapshot"),
+    }
+  }
+
+  .Ok({})
+}
+
 // ── Suite ──────────────────────────────────────────────────────────
 pub fn suite() runner.Suite {
   s := runner.suite("Opt: Defer Elimination")
@@ -759,6 +824,7 @@ pub fn suite() runner.Suite {
   s = .test("defer does not fire in if branch", test_defer_no_fire_in_if_branch)
   s = .test("capture semantics snapshot", test_capture_semantics)
   s = .test("deferred closures capture the snapshot", test_deferred_closure_renames_captures)
+  s = .test("a shared closure is copied per creator", test_shared_closure_gets_a_copy_per_creator)
   s = .test("fn defer not at loop iteration end", test_fn_defer_not_at_loop_iteration_end)
   s = .test("defer in if branch block-scoped", test_defer_in_if_branch_block_scoped)
   s = .test("break fires only loop defers", test_break_fires_only_loop_defers)
