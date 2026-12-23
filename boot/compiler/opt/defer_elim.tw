@@ -350,7 +350,7 @@ fn elim(
 
         // A bare block is a scope only for its defers, which are in place now.
         case bare_block_body(new_op) {
-          .Some(block) => splice_branch(block, local, new_body),
+          .Some(block) => splice_branch(block, local, new_body, type_map),
           .None => .Let(local, new_op, sp, new_body),
         }
       },

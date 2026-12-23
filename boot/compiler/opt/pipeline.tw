@@ -12,6 +12,7 @@ use compiler.anf_analysis.{
   collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
 }
 use compiler.builtins.{make_builtin_registry}
+use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
 use compiler.opt.copy_prop.{copy_propagate_with_pinned}
@@ -194,13 +195,13 @@ fn optimize_function_with_context(func: AnfFunctionDef, ctx: OptimizerContext) F
     return .{ func, timing, rounds: 0, at_cap: false }
   }
 
-  fixed := run_fixed_point_simplifications(func.body, ctx)
+  fixed := run_fixed_point_simplifications(func.body, func.op_result_mono, ctx)
   timing = .add_pass_timing(fixed.timing)
   optimized := rebuild_func_with_body(func, fixed.expr)
   .{ func: optimized, timing, rounds: fixed.rounds, at_cap: fixed.at_cap }
 }
 
-fn run_fixed_point_simplifications(expr: AnfExpr, ctx: OptimizerContext) FixedPointResult {
+fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ctx: OptimizerContext) FixedPointResult {
   timing := zero_pass_timing()
   cur := expr
   round := 0
@@ -224,7 +225,7 @@ fn run_fixed_point_simplifications(expr: AnfExpr, ctx: OptimizerContext) FixedPo
     cur = r3.expr
     td := date.now()
     timing.const_fold = timing.const_fold + (td - tc)
-    r4 := branch_simplify(cur)
+    r4 := branch_simplify(cur, types)
     cur = r4.expr
     te := date.now()
     timing.branch_simp = timing.branch_simp + (te - td)

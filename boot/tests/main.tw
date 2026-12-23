@@ -103,6 +103,7 @@ use .suites.mutvec_call_suite
 use .suites.mutvec_region_suite
 use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
+use .suites.never_completes_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
@@ -228,6 +229,7 @@ runner.run_all([
   parser_suite.suite(),
   resolver_passes_suite.suite(),
   resolver_suite.suite(),
+  never_completes_suite.suite(),
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),
   checker_suite.suite(),

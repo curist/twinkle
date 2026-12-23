@@ -1,0 +1,68 @@
+// Expressions that never produce a value, because control leaves them: `return`, `break`,
+// `continue`, and calls that never return. They fit any type in any position. What was
+// evaluated before them still runs, in order, and nothing after them does. Folding a
+// constant condition must not change any of that. Each program is compiled and run.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\type P = .{ x: Int, s: String, v: Vector<Int> }
+  \\type E = { A, B(Int), C(Int, Int) }
+  \\log := Cell.new("")
+  \\fn note(s: String) Void { log.set(log.get().concat(s)) }
+  \\fn say(n: Int) Int { note(n.to_string())
+  \\ n }
+  \\fn yes(n: Int) Bool { say(n) > 0 }
+  \\fn add(a: Int, b: Int, c: Int) Int { note("+")
+  \\ a + b + c }
+  \\fn second<T>(a: T, b: T) T { b }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\fn ran(want: String) Bool { l := log.get()
+  \\ log.set("")
+  \\ if l != want { eprintln(l.concat(" is not ").concat(want)) }
+  \\ l == want }
+  \\
+
+fn assert_checks_pass(body: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code(header.concat(body)), 0)
+}
+
+fn test_constant_conditions() Result<Void, String> {
+  assert_checks_pass(
+    \\fn value(n: Int) Int { x := if true { n } else { return 0 }
+    \\ y := if 1 > 2 { return 1 } else { x + 1 }
+    \\ y + if false { error("no") } else { 1 } }
+    \\expect(value(3) == 5, 1)
+    \\fn unused(n: Int) Int { if true { say(n) } else { 0 }
+    \\ if false { 0 } else { say(n + 1) }
+    \\ cond { 2 > 1 => say(n + 2), _ => 0 }
+    \\ case 1 { 1 => say(n + 3), _ => return 0 }
+    \\ n }
+    \\expect(unused(1) == 1 and ran("1234"), 2)
+    \\fn only_effect(n: Int) Void { if true { say(n) }
+    \\ if 1 > 2 { 0 } }
+    \\only_effect(4)
+    \\expect(ran("4"), 3)
+    \\fn no_value(n: Int) Int { if n > 0 { if true { return n } else { error("no") } }
+    \\ if true { return 7 }
+    \\ note("x")
+    \\ 8 }
+    \\expect(no_value(1) == 1 and no_value(0) == 7 and ran(""), 4)
+    \\fn deferred(n: Int) Int { defer { note("d") }
+    \\ if true { defer { note("e") }
+    \\ return say(n) }
+    \\ 0 }
+    \\expect(deferred(5) == 5 and ran("5ed"), 5)
+    \\
+    ,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("expressions that never complete")
+    .test("constant conditions", test_constant_conditions)
+}

@@ -3,6 +3,7 @@ use @std.testing as runner
 
 use compiler.anf.{AnfExpr}
 use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
 use lib.source.span
@@ -257,7 +258,7 @@ fn test_branch_true_selects_then() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   try assert.is_true(r.changed)
 
   case r.expr {
@@ -273,7 +274,7 @@ fn test_branch_false_selects_else() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   try assert.is_true(r.changed)
 
   case r.expr {
@@ -291,7 +292,7 @@ fn test_branch_diverging_drops_continuation() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   try assert.is_true(r.changed)
 
   case r.expr {
@@ -309,12 +310,52 @@ fn test_branch_true_diverging_drops_body() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   try assert.is_true(r.changed)
 
   case r.expr {
     .Return(.Some(.ALitInt(n))) => assert.equal(n, 99),
     _ => .Err("expected Return(99)"),
+  }
+}
+
+// The result of the `AIf` is `Void`, so the value of the branch must not be stored in it.
+fn test_branch_value_that_is_discarded() Result<Void, String> {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Atom(.ALocal(lid(1))), .Atom(.ALitVoid)),
+    span.unknown(),
+    .Atom(.ALitVoid),
+  )
+  types: Dict<Int, MonoType> = Dict.new()
+  types[0] = .Void
+  types[1] = .Int
+
+  case branch_simplify(expr, types).expr {
+    .Let(_, .AInit(.ALitVoid), _, _) => .Ok({}),
+    _ => .Err("expected Let(0, AInit(void), ...)"),
+  }
+}
+
+// The branch traps, so its local never holds a value for the continuation to use.
+fn test_branch_that_traps_drops_continuation() Result<Void, String> {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(
+      .ALitBool(true),
+      .Let(lid(1), .ACall(.AGlobalFunc(.{ id: 3 }), []), span.unknown(), .Atom(.ALocal(lid(1)))),
+      .Atom(.ALitInt(0)),
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  types: Dict<Int, MonoType> = Dict.new()
+  types[0] = .Int
+  types[1] = .Never
+
+  case branch_simplify(expr, types).expr {
+    .Let(called, .ACall(_, _), _, .Atom(.ALocal(last))) => assert.is_true(called == last),
+    _ => .Err("expected the call and nothing after it"),
   }
 }
 
@@ -325,7 +366,7 @@ fn test_branch_non_literal_cond_unchanged() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   assert.is_false(r.changed)
 }
 
@@ -343,7 +384,7 @@ fn test_branch_nested_let_in_branch() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(0))),
   )
-  r := branch_simplify(expr)
+  r := branch_simplify(expr, Dict.new())
   try assert.is_true(r.changed)
 
   // Should start with Let(1, ...)
@@ -379,6 +420,8 @@ pub fn suite() runner.Suite {
   s = .test("branch: false selects else", test_branch_false_selects_else)
   s = .test("branch: false with diverging then", test_branch_diverging_drops_continuation)
   s = .test("branch: true diverging drops body", test_branch_true_diverging_drops_body)
+  s = .test("branch: discarded value", test_branch_value_that_is_discarded)
+  s = .test("branch: trap drops continuation", test_branch_that_traps_drops_continuation)
   s = .test("branch: non-literal unchanged", test_branch_non_literal_cond_unchanged)
   s = .test("branch: nested let in branch", test_branch_nested_let_in_branch)
   s
