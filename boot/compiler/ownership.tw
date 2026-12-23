@@ -3875,6 +3875,36 @@ fn set_projected(st: ForwardState, id: Int, b: pb.ProjectedBorrow?) ForwardState
 // from an ordinary fresh subtree. No ownership is derived from this channel.
 type PathProvenance = .{ origins: Vector<Int>, projected: Vector<Int>? }
 
+// An origin that is not a parameter: a field or element borrowed from one, a global, or
+// a call result nobody proved fresh. An empty origin list covers both that and a fresh
+// value, and the ownership fact tells the two apart. Joining values with different
+// origins loses that distinction, so a value that is neither fresh nor a whole
+// parameter then contributes this origin instead of silently disappearing.
+foreign_origin: Int = -1
+
+// Whether an empty origin list stands for a value that is not fresh.
+fn is_untracked(own: LocalMap<Int>, a: Atom, origins: Vector<Int>) Bool {
+  if origins.len() > 0 {
+    return false
+  }
+  case a {
+    .ALocal(l) => !own_is_unique(own, l.id),
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+}
+
+// Widening sees two visits of one block without their ownership facts, so an origin
+// list that was or became empty counts as untracked.
+fn widen_origins(a: Vector<Int>, b: Vector<Int>) Vector<Int> {
+  joined := union_sorted(a, b)
+  if joined.len() > 0 and (a.len() == 0 or b.len() == 0) {
+    insert_sorted(joined, foreign_origin)
+  } else {
+    joined
+  }
+}
+
 fn ordinary_path(origins: Vector<Int>) PathProvenance {
   .{ origins, projected: .None }
 }
@@ -3981,7 +4011,7 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
   case st.prov.get(id) {
     .Some(origins) => {
       for o in origins {
-        st = .set_own_st(o, .Shared)
+        st = .publish_origin(o)
       }
     },
     .None => {},
@@ -3989,16 +4019,24 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
   st.publish_path_origins(pp)
 }
 
+fn publish_origin(st: ForwardState, origin: Int) ForwardState {
+  if origin == foreign_origin {
+    st
+  } else {
+    st.set_own_st(origin, .Shared)
+  }
+}
+
 fn publish_path_origins(st: ForwardState, pp: Dict<Int, PathProvenance>) ForwardState {
   for k, provenance in pp {
     for o in provenance.origins {
-      st = .set_own_st(o, .Shared)
+      st = .publish_origin(o)
     }
     case provenance.projected {
       .Some(roots) => {
         for root in roots {
           path := ff.path_of_key(k)
-          if path.segs.len() > 0 {
+          if root != foreign_origin and path.segs.len() > 0 {
             seg := path.segs[path.segs.len() - 1]
             st = .set_field_own(root, st.field_own_get(root).remove_prefix(seg))
             st = .set_path_prov(root, remove_prefix_pp(st.path_prov_get(root), seg))
@@ -4029,6 +4067,9 @@ fn publish_projected(st: ForwardState, id: Int) ForwardState {
   case st.projected_of(id) {
     .Some(borrow) => if borrow.path.segs.len() > 0 {
       for root in borrow.roots {
+        if root == foreign_origin {
+          continue
+        }
         seg := borrow.path.segs[0]
         st = .set_field_own(root, st.field_own_get(root).remove_prefix(seg))
         st = .set_path_prov(root, remove_prefix_pp(st.path_prov_get(root), seg))
@@ -4451,7 +4492,11 @@ fn transfer_builtin_call(
     // borrow: result not owned, but carries the cow_base_arg's provenance.
     .ReadOnly => st.set_own_st(result, .Unknown).carry_base_prov(result, cs, args),
     .Pure => st.set_own_st(result, .Unknown),
-    .Control => st.set_own_st(result, .Unknown),
+    .Control => if cs.fresh_result {
+      st.set_own_st(result, .Unique)
+    } else {
+      st.set_own_st(result, .Unknown)
+    },
   }
 }
 
@@ -4520,11 +4565,18 @@ fn transfer_summarized_call(
         st = .set_prov_st(result, prov_of(pre_prov, args[k]))
       } else {
         origins: Vector<Int> = []
+        foreign := false
         for k in idxs {
           if k < args.len() {
             st = .publish_atom(args[k])
             origins = union_sorted(origins, prov_of(st.prov, args[k]))
+            if !arg_unique[k] and is_untracked(st.own, args[k], prov_of(st.prov, args[k])) {
+              foreign = true
+            }
           }
+        }
+        if foreign and origins.len() > 0 {
+          origins = insert_sorted(origins, foreign_origin)
         }
         st = .set_own_st(result, .Shared)
         st = .set_prov_st(result, origins)
@@ -5388,7 +5440,11 @@ fn transport_origin_text(origins: Vector<Int>) String {
     "from(fresh)"
   } else {
     parts := collect o in origins {
-      "p${o}"
+      if o == foreign_origin {
+        "elsewhere"
+      } else {
+        "p${o}"
+      }
     }
     "from ${parts.join(",")}"
   }
@@ -6075,8 +6131,9 @@ fn join_entry_valid(blk: CfgBlock, exit_valid: ValidExits, processed: BlockMap<B
 // ── Provenance join (param-origin sets) ─────────────────────────────
 // entry.prov for every live-in local (mirroring the ownership join): a block
 // param unions the origins its positional edge arg carries; a live-through
-// non-param local unions the same id's origins. Absent => empty.
-fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool>) LocalMap<
+// non-param local unions the same id's origins. Absent => empty. A union that names a
+// parameter also records whether another predecessor brings in a foreign value.
+fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, exits: OwnExits, processed: BlockMap<Bool>) LocalMap<
   Vector<Int>,
 > {
   entry: LocalMap<Vector<Int>> = local_map.local_map()
@@ -6090,6 +6147,7 @@ fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: Vector<Int> = []
+    saw_empty := false
     for pe, pi in blk.preds {
       case sources[pi] {
         .None => {},
@@ -6105,15 +6163,49 @@ fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool
               .None => [],
             },
           }
+          if src.len() == 0 {
+            saw_empty = true
+          }
           acc = union_sorted(acc, src)
         },
       }
     }
     if acc.len() > 0 {
+      if saw_empty and brings_foreign_value(blk, pidx, lid, sources, exits) {
+        acc = insert_sorted(acc, foreign_origin)
+      }
       entry = .set(lid, acc)
     }
   }
   entry
+}
+
+fn brings_foreign_value(
+  blk: CfgBlock,
+  pidx: Int?,
+  lid: Int,
+  sources: Vector<LocalMap<Vector<Int>>?>,
+  exits: OwnExits,
+) Bool {
+  for pe, pi in blk.preds {
+    case sources[pi] {
+      .None => {},
+      .Some(pv) => {
+        a: Atom = case pidx {
+          .Some(i) => if i < pe.args.len() {
+            pe.args[i]
+          } else {
+            .ALitVoid
+          },
+          .None => .ALocal(.{ id: lid }),
+        }
+        if is_untracked(nested_get(exits, pe.target.id), a, prov_of(pv, a)) {
+          return true
+        }
+      },
+    }
+  }
+  false
 }
 
 // The joined `candidate` is an `Option<ProjectedBorrow>` threaded across the
@@ -6329,10 +6421,14 @@ fn pp_of_atom(pp: LocalMap<Dict<Int, PathProvenance>>, a: Atom) Dict<Int, PathPr
 // Only processed preds contribute. A (local, PathKey) survives only if present on
 // EVERY contributing pred; on origin conflict across preds, keep the UNION of the
 // origin vectors (a divergent origin makes the path multi-origin, which a later
-// classifier drops — sound).
-fn join_entry_path_prov(blk: CfgBlock, exit_pp: PathExits, processed: BlockMap<Bool>) LocalMap<
-  Dict<Int, PathProvenance>,
-> {
+// classifier drops — sound). A path holding a foreign value on one predecessor and a
+// parameter on another is divergent too.
+fn join_entry_path_prov(
+  blk: CfgBlock,
+  exit_pp: PathExits,
+  exit_field: FieldExits,
+  processed: BlockMap<Bool>,
+) LocalMap<Dict<Int, PathProvenance>> {
   entry: LocalMap<Dict<Int, PathProvenance>> = local_map.local_map()
   if blk.entry.live.len() == 0 {
     return entry
@@ -6365,12 +6461,61 @@ fn join_entry_path_prov(blk: CfgBlock, exit_pp: PathExits, processed: BlockMap<B
     }
     case acc {
       .Some(m) => if m.keys().len() > 0 {
+        for k, provenance in m {
+          if provenance.origins.len() > 0
+            and path_brings_foreign_value(blk, pidx, lid, k, sources, exit_field) {
+            provenance.origins = insert_sorted(provenance.origins, foreign_origin)
+            m[k] = provenance
+          }
+        }
         entry = .set(lid, m)
       },
       .None => {},
     }
   }
   entry
+}
+
+fn path_is_untracked(pp: Dict<Int, PathProvenance>, fields: ff.FieldMap, key: Int) Bool {
+  case pp.get(key) {
+    .Some(provenance) => provenance.origins.len() == 0 and !fields.is_unique(ff.path_of_key(key)),
+    .None => false,
+  }
+}
+
+fn path_brings_foreign_value(
+  blk: CfgBlock,
+  pidx: Int?,
+  lid: Int,
+  key: Int,
+  sources: Vector<LocalMap<Dict<Int, PathProvenance>>?>,
+  exit_field: FieldExits,
+) Bool {
+  for pe, pi in blk.preds {
+    case sources[pi] {
+      .None => {},
+      .Some(pp) => {
+        id := case pidx {
+          .Some(i) => if i < pe.args.len() {
+            atom_local_id(pe.args[i])
+          } else {
+            .None
+          },
+          .None => .Some(lid),
+        }
+        case id {
+          .Some(id) => {
+            fields := field_of(nested_get(exit_field, pe.target.id), id)
+            if path_is_untracked(pp_of(pp, id), fields, key) {
+              return true
+            }
+          },
+          .None => {},
+        }
+      },
+    }
+  }
+  false
 }
 
 // Meet two per-local path_prov maps: a PathKey survives only if present in BOTH;
@@ -6439,6 +6584,8 @@ fn same_pp_local(a: Dict<Int, PathProvenance>, b: Dict<Int, PathProvenance>) Boo
 fn merge_path_prov_exit(
   old: LocalMap<Dict<Int, PathProvenance>>,
   next: LocalMap<Dict<Int, PathProvenance>>,
+  old_field: LocalMap<ff.FieldMap>,
+  next_field: LocalMap<ff.FieldMap>,
 ) LocalMap<Dict<Int, PathProvenance>> {
   result: LocalMap<Dict<Int, PathProvenance>> = local_map.local_map()
   for k in old.keys() {
@@ -6446,6 +6593,14 @@ fn merge_path_prov_exit(
       .Some(old_pp) => case next.get(k) {
         .Some(next_pp) => {
           merged := meet_path_prov(old_pp, next_pp)
+          for key, provenance in merged {
+            if provenance.origins.len() > 0
+              and (path_is_untracked(old_pp, field_of(old_field, k), key)
+                or path_is_untracked(next_pp, field_of(next_field, k), key)) {
+              provenance.origins = insert_sorted(provenance.origins, foreign_origin)
+              merged[key] = provenance
+            }
+          }
           if merged.keys().len() > 0 {
             result = .set(k, merged)
           }
@@ -7072,7 +7227,7 @@ fn run_fixpoint(
         }
         entry_own := join_entry_ownership_assumed(blk, exits, processed, seeds)
         entry_valid := join_entry_valid(blk, exit_valid, processed)
-        entry_prov := join_entry_prov(blk, exit_prov, processed)
+        entry_prov := join_entry_prov(blk, exit_prov, exits, processed)
         if blk.id.id == 0 {
           entry_prov = seed_param_prov(entry_prov, params)
           entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -7081,7 +7236,7 @@ fn run_fixpoint(
         if blk.id.id == 0 {
           entry_field = seed_param_field_own(entry_field, field_seed, params)
         }
-        entry_pp := join_entry_path_prov(blk, exit_path_prov, processed)
+        entry_pp := join_entry_path_prov(blk, exit_path_prov, exit_field_own, processed)
         entry_projected := join_entry_projected(blk, exit_projected, processed)
         st := ForwardState.{
           own: entry_own,
@@ -7167,7 +7322,7 @@ fn run_fixpoint(
             has_prev,
             force_lock_changed,
             [],
-            union_sorted,
+            widen_origins,
             same_live,
           )
           next_own = own_merge.map
@@ -7181,7 +7336,7 @@ fn run_fixpoint(
           next_field = merge_field_own_exit(old_field, st.field_own)
 
           // path_prov widening in lockstep: same conservative meet shape.
-          next_pp = merge_path_prov_exit(old_pp, st.path_prov)
+          next_pp = merge_path_prov_exit(old_pp, st.path_prov, old_field, st.field_own)
           next_projected = merge_projected_exit(old_projected, st.projected_shell)
         }
         if timed {
@@ -7871,7 +8026,7 @@ fn call_uniques_sited_with_live(
   for blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, f.params)
       entry_own = seed_param_own(entry_own, unique_seed, f.params)
@@ -7880,7 +8035,7 @@ fn call_uniques_sited_with_live(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, f.params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -8246,7 +8401,7 @@ fn ownership_stage(
   collect blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, params)
       entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -8255,7 +8410,7 @@ fn ownership_stage(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -9122,7 +9277,7 @@ fn collect_move_recovered_params(
   for blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, params)
       entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -9131,7 +9286,7 @@ fn collect_move_recovered_params(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -9643,7 +9798,7 @@ fn summarize_seeded(
       .Some(a) => {
         entry_own := join_entry_ownership(blk, fx.exits, done)
         entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-        entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+        entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
         if blk.id.id == 0 {
           entry_prov = seed_param_prov(entry_prov, f.params)
           entry_own = seed_param_own(entry_own, unique_seed, f.params)
@@ -9652,7 +9807,7 @@ fn summarize_seeded(
         if blk.id.id == 0 {
           entry_field = seed_param_field_own(entry_field, field_seed, f.params)
         }
-        entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+        entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
         entry_projected := join_entry_projected(blk, fx.exit_projected, done)
         st := ForwardState.{
           own: entry_own,
@@ -9694,11 +9849,12 @@ fn summarize_seeded(
         // shell prov -> OwnedFresh; only a directly-returned param (return x, shell
         // prov non-empty) aliases a param. Deep/field origins are the caller's
         // concern via the return hand-off, not the shell alias set.
-        idxs := prov_to_indices(f.params, prov_of(body.prov, a))
+        ret_prov := prov_of(body.prov, a)
+        idxs := prov_to_indices(f.params, ret_prov)
         borrow_here: ProjectedReturn? = case body.projected_atom(a) {
           .Some(borrow) => {
             roots := prov_to_indices(f.params, borrow.roots)
-            if roots.len() == 1 {
+            if roots.len() == 1 and borrow.roots.len() == 1 {
               .Some(.{ param: roots[0], path: borrow.path })
             } else {
               .None
@@ -9711,13 +9867,13 @@ fn summarize_seeded(
         } else {
           borrow_here
         }
-        r: ReturnEffect = if idxs.len() > 0 {
-          .MayAliasParams(idxs)
-        } else {
-          case fact_of(body.own, a) {
+        r: ReturnEffect = cond {
+          live_contains_int(ret_prov, foreign_origin) => .Shared,
+          idxs.len() > 0 => .MayAliasParams(idxs),
+          _ => case fact_of(body.own, a) {
             .Unique => .OwnedFresh,
             _ => .Shared,
-          }
+          },
         }
         ret = if seen {
           ret.join_return(r)

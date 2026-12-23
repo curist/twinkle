@@ -439,24 +439,54 @@ fn scc_callers(
   callers
 }
 
-// Monotone dataflow worklist over one SCC. Round 1 summarizes every member once
-// from the conservative seed; thereafter only members whose in-SCC callees
-// changed are recomputed. The role/return lattices only move down
-// (Published->Consumed->Borrowed, Shared->alias->fresh, plus the alias set only grows), so
-// this reaches the exact same least fixed point as recomputing every member every
-// pass -- but in O(edges * lattice-height) analyses instead of O(members^2).
-// Hitting the safety cap leaves each member at its current (still-sound, only
-// more conservative) summary. Determinism: members and each round's dirty set are
-// processed in ascending id order.
-// run_scc threads a FixCache accumulator so the caller can collect reusable
-// members' FixResults captured during the summary fixpoint.
-type SccResult = .{ table: SummaryTable, cache: FixCache, live_cache: LiveCache }
+type SccResult = .{ table: SummaryTable, cache: FixCache, live_cache: LiveCache, converged: Bool }
 
 // compute_for_roots_cached returns the summary table plus the reuse cache built
 // for the candidate roots. See docs/plans/performance/fixresult-reuse-design.md.
 pub type SummaryCacheResult = .{ table: SummaryTable, fix_cache: FixCache, live_cache: LiveCache }
 
+// Summarize one SCC. A recursive call returns whatever the other returns of its SCC
+// supply, so a member that hands its parameter back through the recursion can only be
+// recognized by assuming that the recursive call adds nothing of its own, and checking
+// the assumption: a converged solution holds for every recursion depth by induction.
+// Starting from "returns something shared" would confirm itself instead. Without
+// convergence nothing was checked, and the conservative start is used.
 fn run_scc(
+  scc: Vector<Int>,
+  index: Dict<Int, CfgFunction>,
+  user_ids: Dict<Int, Bool>,
+  table: SummaryTable,
+  b: BuiltinRegistry,
+  sem: OptimizerSemantics,
+  cache_ids: Dict<Int, Bool>,
+  cache_in: FixCache,
+  live_in: LiveCache,
+) SccResult {
+  seeded := table
+  for id in scc {
+    s := conservative_summary(index[id].unwrap())
+    s.ret = .OwnedFresh
+    seeded = table_put(seeded, id, s)
+  }
+  out := solve_scc(scc, index, user_ids, seeded, b, sem, cache_ids, cache_in, live_in)
+  if out.converged {
+    out
+  } else {
+    solve_scc(scc, index, user_ids, table, b, sem, cache_ids, cache_in, live_in)
+  }
+}
+
+// Dataflow worklist over one SCC. Round 1 summarizes every member once from the seed
+// in `table`; thereafter only members whose in-SCC callees changed are recomputed.
+// This reaches the same fixed point as recomputing every member every pass -- but in
+// O(edges * lattice-height) analyses instead of O(members^2). From the conservative
+// seed the role/return lattices only move down (Published->Consumed->Borrowed,
+// Shared->alias->fresh, plus the alias set only grows), so hitting the safety cap
+// leaves each member at its current (still-sound, only more conservative) summary.
+// Determinism: members and each round's dirty set are processed in ascending id order.
+// A FixCache accumulator is threaded so the caller can collect reusable members'
+// FixResults captured during the summary fixpoint.
+fn solve_scc(
   scc: Vector<Int>,
   index: Dict<Int, CfgFunction>,
   user_ids: Dict<Int, Bool>,
@@ -584,7 +614,7 @@ fn run_scc(
       )
     }
   }
-  .{ table, cache, live_cache: live_acc }
+  .{ table, cache, live_cache: live_acc, converged: worklist.len() == 0 }
 }
 
 // ── Variant (ownership-specialized) summaries ───────────────────────
@@ -2435,7 +2465,14 @@ pub fn compute_for_roots_reusing(
     // fixed point) and roots keep the carried fix.
     if in_wanted and (!all_safe or root_missing_fix) {
       run_sccs = .inc()
-      r := run_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+
+      // Carried summaries are already the fixed point; running from them only
+      // recovers the missing fixes.
+      r := if all_safe {
+        solve_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+      } else {
+        run_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+      }
       table = r.table
       cache = r.cache
     } else {

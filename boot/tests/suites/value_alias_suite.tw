@@ -20,6 +20,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("alias_update_base") },
     )
     .test(
+      "a helper returning its parameter or a shared value does not return ownership",
+      fn() Result<Void, String> { assert_fixture_runs("alias_param_or_shared") },
+    )
+    .test(
       "a value whose earlier name is dead is still updated in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("alias_moves_in_place")

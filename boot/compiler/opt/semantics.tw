@@ -124,6 +124,15 @@ pub fn make_prelude_optimizer_semantics(b: BuiltinRegistry) OptimizerSemantics {
     in_place_equivalent: .None,
     retained_args: .Some([]),
   }
+
+  // Never returns, so nothing can be shared through its result.
+  calls[b.id("__error_string").id] = CallSemantics.{
+    effect: .Control,
+    fresh_result: true,
+    cow_base_arg: .None,
+    in_place_equivalent: .None,
+    retained_args: .Some([]),
+  }
   calls[b.id("vector$set_unsafe").id] = CallSemantics.{
     effect: .Update,
     fresh_result: false,
