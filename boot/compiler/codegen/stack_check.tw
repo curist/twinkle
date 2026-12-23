@@ -5,10 +5,21 @@
 //! The backend verifier sees prepared IR, where `return` is an expression and a body
 //! always has a value, so it cannot tell whether an emitter left that value on the
 //! Wasm stack. This check runs on the linked module and therefore covers every
-//! emitter, trampoline and runtime function. It counts values and does not compare
-//! their types.
+//! emitter, trampoline and runtime function.
+//!
+//! It only counts values, so a module that passes can still be invalid. It does not check:
+//! - the types of values: operands, call arguments, results, struct fields, locals and
+//!   globals;
+//! - that locals and globals, the labels of branches and the fields of structs exist, that
+//!   a local which cannot be null is set before it is read, or that an immutable global or
+//!   field is left alone;
+//! - that a tail call returns what the calling function promises;
+//! - initial values of globals, imports, exports, data and element segments.
+//! The Wasm engine checks these when it compiles the module. The check does not run at the
+//! basic verify level.
 
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, TypeDef, ValType}
+use compiler.internal_error.{internal_error_message}
 
 type Arity = .{ params: Int, results: Int }
 
@@ -143,14 +154,14 @@ fn value_count(result: ValType?) Int {
 fn arity_of(arities: Dict<String, Arity>, sym: String) Arity {
   case arities[sym] {
     .Some(arity) => arity,
-    .None => error("wasm stack check: no signature for ${sym}"),
+    .None => error(internal_error_message("Wasm stack check", "no signature for ${sym}")),
   }
 }
 
 fn struct_size(ctx: StackCheck, sym: String) Int {
   case ctx.struct_sizes[sym] {
     .Some(size) => size,
-    .None => error("wasm stack check: no struct type ${sym}"),
+    .None => error(internal_error_message("Wasm stack check", "no struct type ${sym}")),
   }
 }
 

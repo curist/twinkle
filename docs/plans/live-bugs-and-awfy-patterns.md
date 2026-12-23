@@ -813,6 +813,24 @@ by that shape.
 - Failures in the backend verifier and `stack_check.tw` should say that they are internal
   compiler errors, and `stack_check.tw` should state what it does not check.
 
+**Outcome.** A function named without arguments is now a value everywhere. One rule at the
+end of the pipeline turns the name into a closure wherever it is not the function being
+called, in place of rules for particular positions, so direct calls stay direct. Builtins
+and extern functions have no body for a closure to call; used as a value, each gets a small
+function that calls it, and none of them is left that cannot be a value. Constructors with
+a payload, `from_tag` and methods from a contract bound work the same way. The bounds of a
+generic function used as a value are now checked, where they used to fail inside the
+compiler.
+
+There was a silent error too: a function used as a value was
+analyzed as if only its direct calls existed, so it could change its argument in place while
+the caller still held it. Type keys now carry the parameter count, in the names of Wasm
+types as well, and the checker's proof cache no longer mixes types of the same name from
+two modules or type parameters of two functions.
+
+Left as they were: a type that is no valid `Dict` key, such as a function, a `Cell` or a
+record, is accepted by the checker and traps at run time.
+
 ## Task 30: Indexed assignment through `IndexWrite` is rejected
 
 In a generic function with `C: IndexRead<E> + IndexWrite<E>`, `c[i] = e` is rejected with

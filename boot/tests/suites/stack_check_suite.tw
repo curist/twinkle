@@ -4,6 +4,7 @@ use @std.testing as runner
 
 use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
+use compiler.internal_error.{internal_error_message}
 
 fn check_body(results: Vector<ValType>, body: Vector<Instr>) Result<Void, String> {
   types := [
@@ -83,6 +84,13 @@ fn test_operand_counts_from_signatures() Result<Void, String> {
   assert_fault([.Anyref], [.LocalGet(0), .StructNew("Pair")], "needs 1 more values")
 }
 
+fn test_message_of_a_fault() Result<Void, String> {
+  message := internal_error_message("Wasm stack check", "function f: a body ends with 0 values")
+  try assert.ok(message.starts_with("internal compiler error: the Wasm stack check"), message)
+  try assert.str_contains(message, "function f: a body ends with 0 values")
+  assert.str_contains(message, "not a mistake in your program")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("wasm stack check")
@@ -91,4 +99,5 @@ pub fn suite() runner.Suite {
     .test("nested bodies", test_nested_bodies)
     .test("code after a jump", test_code_after_a_jump)
     .test("operand counts from signatures", test_operand_counts_from_signatures)
+    .test("a fault is reported as one of the compiler", test_message_of_a_fault)
 }

@@ -51,6 +51,7 @@ use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
 use compiler.core_ir.{LibType}
+use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
 use compiler.resolver.{ResolvedEnv, build_ref_field_table}
@@ -332,7 +333,7 @@ fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builti
   log_phase("begin verify")
   case verify_prepared_module_with_level(prepared, backend_ctx, builtins, verify_level_from_env()) {
     .Ok(_) => {},
-    .Err(msg) => error(msg),
+    .Err(msg) => error(internal_error_message("backend verifier", msg)),
   }
 
   t3 := date.now()
@@ -456,7 +457,7 @@ fn verify_stack(linked: LinkedModule) Void {
 
   case check_stack(linked.types, linked.imports, linked.funcs) {
     .Ok(_) => {},
-    .Err(msg) => error(msg),
+    .Err(msg) => error(internal_error_message("Wasm stack check", msg)),
   }
 
   if timings_enabled() {
