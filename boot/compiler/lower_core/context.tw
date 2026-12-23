@@ -25,6 +25,9 @@ pub type LowerCtx = .{
   module_globals: Dict<String, LocalId>,
   // Set only while named functions are lowered: top-level code knows what it reads.
   stale_guards: Dict<String, StaleGuard>,
+  // Expressions, by id, whose value is already in a local, because the update being
+  // lowered needs it more than once.
+  evaluated: Dict<Int, LocalId>,
   next_global: Int,
   current_fn_return_type: MonoType?,
   errors: Vector<DiagKind>,
@@ -63,6 +66,7 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     hoisted: [],
     module_globals: Dict.new(),
     stale_guards: Dict.new(),
+    evaluated: Dict.new(),
     next_global: 0,
     current_fn_return_type: .None,
     errors: [],

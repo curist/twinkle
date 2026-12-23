@@ -6,7 +6,7 @@ use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
 use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func}
 use compiler.lower_core.control_flow.{lower_try}
 use compiler.lower_core.helpers.{global_func_expr, variant_pattern, void_expr}
-use compiler.lower_core.lvalues.{lower_lvalue_assign}
+use compiler.lower_core.lvalues.{lower_update}
 use compiler.lower_core.types.{type_id_from_mono}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
@@ -379,12 +379,10 @@ pub fn lower_binary(
         _ => {},
       }
 
-      rr := lower_expr_fn(ctx, rhs)
-
-      case lower_lvalue_assign(rr.ctx, lhs, rr.expr, s, lower_expr_fn) {
-        .Some(lv) => .{ expr: .{ kind: .Assign(lv.root, lv.update), ty, span: s }, ctx: lv.ctx },
+      case lower_update(ctx, lhs, rhs, ty, s, lower_expr_fn) {
+        .Some(r) => r,
         .None => {
-          bad_ctx := rr.ctx.emit_error(s, "invalid assignment target")
+          bad_ctx := ctx.emit_error(s, "invalid assignment target")
           .{ expr: void_expr(s), ctx: bad_ctx }
         },
       }

@@ -20,7 +20,7 @@ use .lower_core.control_flow.{lower_if}
 use .lower_core.functions.{lower_function}
 use .lower_core.helpers.{is_terminal, local_expr, record_get_expr, void_expr}
 use .lower_core.iteration.{lower_collect, lower_for}
-use .lower_core.lvalues.{lower_lvalue_assign}
+use .lower_core.lvalues.{lower_update}
 use .lower_core.operators.{lower_binary, lower_unary}
 use .lower_core.records.{lower_anon_record, lower_field, lower_named_record, lower_tuple}
 use .lower_core.statements.{lower_stmts}
@@ -110,6 +110,13 @@ fn lower_module_pattern_set(ctx: LowerCtx, base: CoreExpr, pat: Pattern, span: S
 fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
   ty := ctx.expr_type(expr)
   s := expr.span
+
+  if ctx.evaluated.len() > 0 {
+    case ctx.evaluated[expr.id] {
+      .Some(local) => return .{ expr: local_expr(local, ty, s), ctx },
+      .None => {},
+    }
+  }
 
   case expr.kind {
     .IntLit(n) => .{ expr: .{ kind: .LitInt(n), ty, span: s }, ctx },
@@ -504,23 +511,23 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
 
           // Handle lvalue assigns at module level (x.field = val)
           case es.expr.kind {
-            .Binary(.Assign, lhs, rhs) => {
-              rhs_r := lower_expr(ctx, rhs)
-              ctx = rhs_r.ctx
-
-              case lower_lvalue_assign(ctx, lhs, rhs_r.expr, es.span, lower_expr) {
-                .Some(lv) => {
-                  ctx = lv.ctx
-                  init_stmts = .append(
-                    .{ kind: .Assign(lv.root, lv.update), ty: .Void, span: es.span },
-                  )
-                },
-                .None => {
-                  r := lower_expr(ctx, es.expr)
-                  ctx = r.ctx
-                  init_stmts = .append(r.expr)
-                },
-              }
+            .Binary(.Assign, lhs, rhs) => case lower_update(
+              ctx,
+              lhs,
+              rhs,
+              .Void,
+              es.span,
+              lower_expr,
+            ) {
+              .Some(r) => {
+                ctx = r.ctx
+                init_stmts = .append(r.expr)
+              },
+              .None => {
+                r := lower_expr(ctx, es.expr)
+                ctx = r.ctx
+                init_stmts = .append(r.expr)
+              },
             },
             _ => {
               r := lower_expr(ctx, es.expr)

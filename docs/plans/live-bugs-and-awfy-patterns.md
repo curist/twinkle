@@ -731,6 +731,14 @@ does the same.
 Evaluate each index and key once, left to right, for every mix of index, dict key and
 field at two and three levels, including the receiver shorthand (`w[i()] = .append(x)`).
 
+Fixed. An index that is not a literal or a plain variable is now evaluated into a local
+before the update, in order, together with the value it applies to, and both the read and
+the write use that local. The update itself keeps its form, so it still happens in place
+where it did before. Spec 7.6 states the rule.
+
+Release note: `rows[f()][0] = x` and `rows[f()] = .append(x)` now call `f` once; before,
+they called it again for the write and could change the wrong row.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does

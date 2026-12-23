@@ -102,6 +102,7 @@ use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_call_suite
 use .suites.mutvec_region_suite
 use .suites.nested_closure_capture_suite
+use .suites.nested_update_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
@@ -343,6 +344,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   operand_order_suite.suite(),
+  nested_update_suite.suite(),
   demangle_suite.suite(),
   first_class_method_suite.suite(),
   byte_suite.suite(),

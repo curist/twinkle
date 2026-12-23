@@ -456,6 +456,15 @@ a.b.c = x
 // a = RecordUpdate(a, b, RecordUpdate(a.b, c, x))
 ```
 
+The desugared form mentions parts of the target more than once, but each index and key
+in the target is evaluated once, from left to right, before the new value:
+
+```tw
+rows[f()][g()] = x
+// i := f(); row := rows[i]; j := g()
+// rows = Vector.set_unsafe(rows, i, Vector.set_unsafe(row, j, x))
+```
+
 For a receiver whose type is a generic parameter bounded by `IndexWrite<E>` (§10),
 indexed assignment lowers through the contract's `set_at` instead of a concrete
 builtin.
@@ -470,6 +479,8 @@ xs = .append(item)              // xs = xs.append(item)
 state.items = .append(entry)    // state.items = state.items.append(entry)
 items = .filter(f).map(g)       // items = items.filter(f).map(g)  (chain is part of RHS)
 ```
+
+Here too an index in the target is evaluated once: `rows[f()] = .append(x)` calls `f` once.
 
 The shorthand is valid **only** at the head of a rebinding RHS — not in `:=`
 bindings or other expression positions. Disambiguation by leading token:
