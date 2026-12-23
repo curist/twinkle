@@ -606,11 +606,32 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     .Continue => .{ expr: .Continue, state, accum },
     .Return(val) => case val {
-      .Some(v) => {
-        va := atomize(v, state, accum)
-        .{ expr: .Return(.Some(va.atom)), state: va.state, accum: va.accum }
-      },
+      .Some(v) => lower_return_operand(v, state, accum),
       .None => .{ expr: .Return(.None), state, accum },
+    },
+  }
+}
+
+// `return operand`. An operand without a value still has effects, as in
+// `return log(x)`, so it runs before a bare return. One that never completes, because
+// it traps or itself returns, leaves nothing for this `return` to do. Monomorphization
+// can produce both from `return f(x)` in a generic function.
+fn lower_return_operand(operand: CoreExpr, state: LowerState, accum: Vector<LetBinding>) ExprAccumResult {
+  case operand.ty {
+    .Void => {
+      r := lower_expr(operand, state, accum)
+
+      case r.expr {
+        .Atom(_) => r.expr = .Return(.None),
+        _ => {},
+      }
+
+      r
+    },
+    .Never => lower_expr(operand, state, accum),
+    _ => {
+      va := atomize(operand, state, accum)
+      .{ expr: .Return(.Some(va.atom)), state: va.state, accum: va.accum }
     },
   }
 }

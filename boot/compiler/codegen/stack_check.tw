@@ -1,0 +1,298 @@
+//! Checks the operand stack of emitted Wasm: every instruction finds its operands, and
+//! every function, block and branch body ends with exactly the values its type
+//! promises.
+//!
+//! The backend verifier sees prepared IR, where `return` is an expression and a body
+//! always has a value, so it cannot tell whether an emitter left that value on the
+//! Wasm stack. This check runs on the linked module and therefore covers every
+//! emitter, trampoline and runtime function. It counts values and does not compare
+//! their types.
+
+use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, TypeDef, ValType}
+
+type Arity = .{ params: Int, results: Int }
+
+type StackCheck = .{
+  funcs: Dict<String, Arity>,
+  func_types: Dict<String, Arity>,
+  struct_sizes: Dict<String, Int>,
+  // Result count of the function being checked, which `return` must supply.
+  results: Int,
+}
+
+// How many values an instruction takes from the stack and puts back.
+type Effect = .{ pops: Int, pushes: Int }
+
+pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<FuncDef>) Result<
+  Void,
+  String,
+> {
+  ctx := StackCheck.{
+    funcs: Dict.new(),
+    func_types: Dict.new(),
+    struct_sizes: Dict.new(),
+    results: 0,
+  }
+
+  for td in types {
+    case td {
+      .Struct(name, fields, _, _) => ctx.struct_sizes[name] = fields.len(),
+      .FuncType(name, params, results) => ctx.func_types[name] = .{
+        params: params.len(),
+        results: results.len(),
+      },
+      .Array(_, _) => {},
+    }
+  }
+
+  for imp in imports {
+    ctx.funcs[imp.as_sym] = .{ params: imp.params.len(), results: imp.results.len() }
+  }
+
+  for f in funcs {
+    ctx.funcs[f.name] = .{ params: f.params.len(), results: f.results.len() }
+  }
+
+  for f in funcs {
+    ctx.results = f.results.len()
+
+    case ctx.body_fault(f.body, ctx.results) {
+      .Some(fault) => return .Err("wasm stack check: function ${f.name}: ${fault}"),
+      .None => {},
+    }
+  }
+
+  .Ok({})
+}
+
+// Checks one body, which starts with an empty stack and must end with `promised`
+// values. Code after a jump never runs and may take operands that are not there, as in
+// Wasm validation.
+fn body_fault(ctx: StackCheck, body: Vector<Instr>, promised: Int) String? {
+  height := 0
+  reachable := true
+
+  for instr in body {
+    case ctx.nested_fault(instr) {
+      .Some(fault) => return .Some(fault),
+      .None => {},
+    }
+
+    effect := ctx.effect_of(instr)
+    height = height - effect.pops
+
+    if height < 0 {
+      if reachable {
+        return .Some("an instruction needs ${0 - height} more values than the stack holds")
+      }
+
+      height = 0
+    }
+
+    height = height + effect.pushes
+
+    if is_jump(instr) {
+      reachable = false
+      height = 0
+    }
+  }
+
+  if height > promised or reachable and height < promised {
+    .Some("a body ends with ${height} values on the stack, its type promises ${promised}")
+  } else {
+    .None
+  }
+}
+
+fn nested_fault(ctx: StackCheck, instr: Instr) String? {
+  case instr {
+    .If(result, then_body, else_body) => {
+      promised := value_count(result)
+
+      case ctx.body_fault(then_body, promised) {
+        .Some(fault) => .Some(fault),
+        .None => ctx.body_fault(else_body, promised),
+      }
+    },
+    .Block(_, result, body) => ctx.body_fault(body, value_count(result)),
+    .Loop(_, result, body) => ctx.body_fault(body, value_count(result)),
+    _ => .None,
+  }
+}
+
+// Instructions after which control never continues in the same body.
+fn is_jump(instr: Instr) Bool {
+  case instr {
+    .Return => true,
+    .ReturnCall(_) => true,
+    .ReturnCallRef(_) => true,
+    .Unreachable => true,
+    .Br(_) => true,
+    .BrTable(_, _) => true,
+    _ => false,
+  }
+}
+
+fn value_count(result: ValType?) Int {
+  case result {
+    .Some(_) => 1,
+    .None => 0,
+  }
+}
+
+fn arity_of(arities: Dict<String, Arity>, sym: String) Arity {
+  case arities[sym] {
+    .Some(arity) => arity,
+    .None => error("wasm stack check: no signature for ${sym}"),
+  }
+}
+
+fn struct_size(ctx: StackCheck, sym: String) Int {
+  case ctx.struct_sizes[sym] {
+    .Some(size) => size,
+    .None => error("wasm stack check: no struct type ${sym}"),
+  }
+}
+
+// `extra` counts the function reference that an indirect call takes besides its
+// arguments.
+fn call_effect(callee: Arity, extra: Int) Effect {
+  .{ pops: callee.params + extra, pushes: callee.results }
+}
+
+// A tail call takes its arguments and leaves the function.
+fn tail_call_effect(callee: Arity, extra: Int) Effect {
+  .{ pops: callee.params + extra, pushes: 0 }
+}
+
+// The emitted module has no labels with results, so jumps carry no values.
+fn effect_of(ctx: StackCheck, instr: Instr) Effect {
+  case instr {
+    .LocalGet(_) => .{ pops: 0, pushes: 1 },
+    .LocalSet(_) => .{ pops: 1, pushes: 0 },
+    .LocalTee(_) => .{ pops: 1, pushes: 1 },
+    .GlobalGet(_) => .{ pops: 0, pushes: 1 },
+    .GlobalSet(_) => .{ pops: 1, pushes: 0 },
+    .I32Const(_) => .{ pops: 0, pushes: 1 },
+    .I64Const(_) => .{ pops: 0, pushes: 1 },
+    .F64Const(_) => .{ pops: 0, pushes: 1 },
+    .I32Add => .{ pops: 2, pushes: 1 },
+    .I32Sub => .{ pops: 2, pushes: 1 },
+    .I32Mul => .{ pops: 2, pushes: 1 },
+    .I32DivS => .{ pops: 2, pushes: 1 },
+    .I32RemS => .{ pops: 2, pushes: 1 },
+    .I32Eqz => .{ pops: 1, pushes: 1 },
+    .I32Eq => .{ pops: 2, pushes: 1 },
+    .I32Ne => .{ pops: 2, pushes: 1 },
+    .I32LtS => .{ pops: 2, pushes: 1 },
+    .I32GtS => .{ pops: 2, pushes: 1 },
+    .I32LeS => .{ pops: 2, pushes: 1 },
+    .I32GeS => .{ pops: 2, pushes: 1 },
+    .I32LtU => .{ pops: 2, pushes: 1 },
+    .I32GtU => .{ pops: 2, pushes: 1 },
+    .I32LeU => .{ pops: 2, pushes: 1 },
+    .I32GeU => .{ pops: 2, pushes: 1 },
+    .I32And => .{ pops: 2, pushes: 1 },
+    .I32Or => .{ pops: 2, pushes: 1 },
+    .I32Xor => .{ pops: 2, pushes: 1 },
+    .I32Shl => .{ pops: 2, pushes: 1 },
+    .I32ShrU => .{ pops: 2, pushes: 1 },
+    .I32Popcnt => .{ pops: 1, pushes: 1 },
+    .I64Add => .{ pops: 2, pushes: 1 },
+    .I64Sub => .{ pops: 2, pushes: 1 },
+    .I64Mul => .{ pops: 2, pushes: 1 },
+    .I64DivS => .{ pops: 2, pushes: 1 },
+    .I64RemS => .{ pops: 2, pushes: 1 },
+    .I64Eqz => .{ pops: 1, pushes: 1 },
+    .I64Eq => .{ pops: 2, pushes: 1 },
+    .I64Ne => .{ pops: 2, pushes: 1 },
+    .I64LtS => .{ pops: 2, pushes: 1 },
+    .I64GtS => .{ pops: 2, pushes: 1 },
+    .I64LeS => .{ pops: 2, pushes: 1 },
+    .I64GeS => .{ pops: 2, pushes: 1 },
+    .I64And => .{ pops: 2, pushes: 1 },
+    .I64Or => .{ pops: 2, pushes: 1 },
+    .I64Xor => .{ pops: 2, pushes: 1 },
+    .I64Shl => .{ pops: 2, pushes: 1 },
+    .I64ShrS => .{ pops: 2, pushes: 1 },
+    .I64ShrU => .{ pops: 2, pushes: 1 },
+    .F64Add => .{ pops: 2, pushes: 1 },
+    .F64Sub => .{ pops: 2, pushes: 1 },
+    .F64Mul => .{ pops: 2, pushes: 1 },
+    .F64Div => .{ pops: 2, pushes: 1 },
+    .F64Eq => .{ pops: 2, pushes: 1 },
+    .F64Ne => .{ pops: 2, pushes: 1 },
+    .F64Lt => .{ pops: 2, pushes: 1 },
+    .F64Gt => .{ pops: 2, pushes: 1 },
+    .F64Le => .{ pops: 2, pushes: 1 },
+    .F64Ge => .{ pops: 2, pushes: 1 },
+    .F64Neg => .{ pops: 1, pushes: 1 },
+    .F64Abs => .{ pops: 1, pushes: 1 },
+    .F64Ceil => .{ pops: 1, pushes: 1 },
+    .F64Floor => .{ pops: 1, pushes: 1 },
+    .F64Trunc => .{ pops: 1, pushes: 1 },
+    .F64Sqrt => .{ pops: 1, pushes: 1 },
+    .F64Min => .{ pops: 2, pushes: 1 },
+    .F64Max => .{ pops: 2, pushes: 1 },
+    .Select => .{ pops: 3, pushes: 1 },
+    .I32WrapI64 => .{ pops: 1, pushes: 1 },
+    .I64ExtendI32S => .{ pops: 1, pushes: 1 },
+    .I64ExtendI32U => .{ pops: 1, pushes: 1 },
+    .F64ConvertI64S => .{ pops: 1, pushes: 1 },
+    .I64TruncF64S => .{ pops: 1, pushes: 1 },
+    .F64ReinterpretI32 => .{ pops: 1, pushes: 1 },
+    .I64ReinterpretF64 => .{ pops: 1, pushes: 1 },
+    .F64ReinterpretI64 => .{ pops: 1, pushes: 1 },
+    .RefNull(_) => .{ pops: 0, pushes: 1 },
+    .RefIsNull => .{ pops: 1, pushes: 1 },
+    .RefAsNonNull => .{ pops: 1, pushes: 1 },
+    .RefEq => .{ pops: 2, pushes: 1 },
+    .RefI31 => .{ pops: 1, pushes: 1 },
+    .I31GetS => .{ pops: 1, pushes: 1 },
+    .I31GetU => .{ pops: 1, pushes: 1 },
+    .RefCast(_, _) => .{ pops: 1, pushes: 1 },
+    .RefTest(_, _) => .{ pops: 1, pushes: 1 },
+    .RefFunc(_) => .{ pops: 0, pushes: 1 },
+    .AnyConvertExtern => .{ pops: 1, pushes: 1 },
+    .ExternConvertAny => .{ pops: 1, pushes: 1 },
+    .StructNew(sym) => .{ pops: ctx.struct_size(sym), pushes: 1 },
+    .StructGet(_, _) => .{ pops: 1, pushes: 1 },
+    .StructGetS(_, _) => .{ pops: 1, pushes: 1 },
+    .StructSet(_, _) => .{ pops: 2, pushes: 0 },
+    .ArrayNew(_) => .{ pops: 2, pushes: 1 },
+    .ArrayNewDefault(_) => .{ pops: 1, pushes: 1 },
+    .ArrayNewFixed(_, n) => .{ pops: n, pushes: 1 },
+    .ArrayNewData(_, _) => .{ pops: 2, pushes: 1 },
+    .ArrayGet(_) => .{ pops: 2, pushes: 1 },
+    .ArrayGetU(_) => .{ pops: 2, pushes: 1 },
+    .ArraySet(_) => .{ pops: 3, pushes: 0 },
+    .ArrayLen => .{ pops: 1, pushes: 1 },
+    .ArrayCopy(_, _) => .{ pops: 5, pushes: 0 },
+    .Call(sym) => arity_of(ctx.funcs, sym).call_effect(0),
+    .CallRef(ty) => arity_of(ctx.func_types, ty).call_effect(1),
+    .CallIndirect(ty, _) => arity_of(ctx.func_types, ty).call_effect(1),
+    .ReturnCall(sym) => arity_of(ctx.funcs, sym).tail_call_effect(0),
+    .ReturnCallRef(ty) => arity_of(ctx.func_types, ty).tail_call_effect(1),
+    .Drop => .{ pops: 1, pushes: 0 },
+    .Return => .{ pops: ctx.results, pushes: 0 },
+    .Unreachable => .{ pops: 0, pushes: 0 },
+    .Nop => .{ pops: 0, pushes: 0 },
+    .If(result, _, _) => .{ pops: 1, pushes: value_count(result) },
+    .Block(_, result, _) => .{ pops: 0, pushes: value_count(result) },
+    .Loop(_, result, _) => .{ pops: 0, pushes: value_count(result) },
+    .Br(_) => .{ pops: 0, pushes: 0 },
+    .BrIf(_) => .{ pops: 1, pushes: 0 },
+    .BrTable(_, _) => .{ pops: 1, pushes: 0 },
+    .I32Load8U(_, _) => .{ pops: 1, pushes: 1 },
+    .I32Store8(_, _) => .{ pops: 2, pushes: 0 },
+    .I32Load(_, _) => .{ pops: 1, pushes: 1 },
+    .I32Store(_, _) => .{ pops: 2, pushes: 0 },
+    .I64Load(_, _) => .{ pops: 1, pushes: 1 },
+    .I64Store(_, _) => .{ pops: 2, pushes: 0 },
+    .F64Load(_, _) => .{ pops: 1, pushes: 1 },
+    .F64Store(_, _) => .{ pops: 2, pushes: 0 },
+    .MemoryGrow => .{ pops: 1, pushes: 1 },
+    .MemorySize => .{ pops: 0, pushes: 1 },
+    .SpanMark(_) => .{ pops: 0, pushes: 0 },
+  }
+}

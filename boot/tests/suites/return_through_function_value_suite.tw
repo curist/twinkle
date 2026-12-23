@@ -1,0 +1,508 @@
+// `return g(a)` where `g` is a function value. The call may become a tail call, and
+// every construct whose branches all return has to end the function body for the Wasm
+// validator too. Each program covers all result types crossed with all places a
+// function value can come from, for one position of the call.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\type P = .{ x: Int, name: String }
+  \\type Holder<T> = .{ run: fn(Int) T }
+  \\type Pick = { First(Int), Second, Third }
+  \\log: Cell<Int> = Cell.new(0)
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\fn pick(a: Int) Pick { if a == 6 { .First(a) } else if a == 7 { .Second } else { .Third } }
+  \\fn mk_int(q: Int) Int { q * 3 }
+  \\fn mk_float(q: Int) Float { q.to_float() + 0.5 }
+  \\fn mk_bool(q: Int) Bool { q == 6 }
+  \\fn mk_byte(q: Int) Byte { "abcdefghijklmnopqrstuvwxyz".utf8_bytes()[q] }
+  \\fn mk_string(q: Int) String { "s".concat(q.to_string()) }
+  \\fn mk_ints(q: Int) Vector<Int> { collect i in 0..q { i * q } }
+  \\fn mk_strings(q: Int) Vector<String> { collect i in 0..q { "e".concat(i.to_string()) } }
+  \\fn mk_record(q: Int) P { .{ x: q, name: "r".concat(q.to_string()) } }
+  \\fn mk_option(q: Int) Int? { if q == 7 { .None } else { .Some(q) } }
+  \\fn mk_result(q: Int) Result<String, Int> { if q == 7 { .Err(q) } else { .Ok("k".concat(q.to_string())) } }
+  \\fn mk_function(q: Int) fn(Int) Int { fn(z: Int) Int { z * 10 + q } }
+  \\fn mk_void(q: Int) Void { log.set(log.get() * 10 + q) }
+  \\
+
+type Class = .{ name: String, ty: String }
+
+fn classes() Vector<Class> {
+  [
+    .{ name: "int", ty: "Int" },
+    .{ name: "float", ty: "Float" },
+    .{ name: "bool", ty: "Bool" },
+    .{ name: "byte", ty: "Byte" },
+    .{ name: "string", ty: "String" },
+    .{ name: "ints", ty: "Vector<Int>" },
+    .{ name: "strings", ty: "Vector<String>" },
+    .{ name: "record", ty: "P" },
+    .{ name: "option", ty: "Int?" },
+    .{ name: "result", ty: "Result<String, Int>" },
+    .{ name: "function", ty: "fn(Int) Int" },
+    .{ name: "void", ty: "Void" },
+  ]
+}
+
+// `setup` runs at the start of the function and `callee` names the function value.
+type Source = .{ name: String, setup: String, callee: String }
+
+fn sources() Vector<Source> {
+  [
+    .{ name: "capture", setup: "  g := fn(q: Int) TY { MK(q + b) }\n", callee: "g" },
+    .{ name: "plain", setup: "  g := fn(q: Int) TY { MK(q) }\n", callee: "g" },
+    .{ name: "param", setup: "", callee: "p" },
+    .{ name: "field", setup: "  h: Holder<TY> = .{ run: p }\n", callee: "h.run" },
+    .{ name: "element", setup: "  gs: Vector<fn(Int) TY> = [p, MK]\n", callee: "gs[0]" },
+    .{ name: "top_level", setup: "", callee: "top_NAME" },
+  ]
+}
+
+fn fill(template: String, class: Class, source: Source) String {
+  template
+    .replace("CALLEE", source.callee)
+    .replace("SRC", source.name)
+    .replace("MK", "mk_NAME")
+    .replace("TY", class.ty)
+    .replace("NAME", class.name)
+}
+
+fn check(class: Class, call: String, arg: Int, code: Int) String {
+  want := "mk_${class.name}(${arg})"
+
+  case class.name {
+    "void" => "log.set(0)\n${call}\nexpect(log.get() == ${arg}, ${code})\n",
+    "function" => "expect(${call}(4) == ${want}(4), ${code})\n",
+    _ => "expect(${call} == ${want}, ${code})\n",
+  }
+}
+
+// `body` is the function body, using CALL(a) for the call. Exits with a code naming the
+// failing combination, or 0. `b` is always 0, so every source gives the same result.
+fn matrix_program(body: String, wanted: Vector<Class>) String {
+  functions := ""
+  calls := ""
+
+  for class, ci in wanted {
+    functions = .concat("top_${class.name} := fn(q: Int) ${class.ty} { mk_${class.name}(q) }\n")
+    checks := ""
+
+    for source, si in sources() {
+      text := "fn f_NAME_SRC(p: fn(Int) TY, a: Int, b: Int) TY {\n"
+        .concat(source.setup)
+        .concat(body.replace("CALL", "CALLEE"))
+        .concat("}\n")
+      functions = .concat(fill(text, class, source))
+
+      for arg in 6..9 {
+        call := "f_${class.name}_${source.name}(mk_${class.name}, ${arg}, 0)"
+        checks = .concat(class.check(call, arg, 1 + ci * 10 + si))
+      }
+    }
+
+    functions = .concat("fn check_${class.name}() Void {\n${checks}}\n")
+    calls = .concat("check_${class.name}()\n")
+  }
+
+  header.concat(functions).concat(calls)
+}
+
+fn assert_position(body: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code(matrix_program(body, classes())), 0)
+}
+
+// For bodies that bind the call's result, which a Void call has none of.
+fn assert_value_position(body: String) Result<Void, String> {
+  wanted := classes().filter(fn(c) { c.name != "void" })
+  assert.equal(try codegen_harness.run_exit_code(matrix_program(body, wanted)), 0)
+}
+
+fn test_last_statement() Result<Void, String> {
+  assert_position("  return CALL(a)\n")
+}
+
+fn test_last_expression() Result<Void, String> {
+  assert_position("  CALL(a)\n")
+}
+
+fn test_bound_then_returned() Result<Void, String> {
+  assert_value_position("  r := CALL(a)\n  return r\n")
+}
+
+fn test_in_last_if() Result<Void, String> {
+  try assert_position("  if a == 6 { return CALL(a) } else { return CALL(a + b) }\n")
+  try assert_position("  if a == 6 { return CALL(a) }\n  return CALL(a + b)\n")
+  try assert_position("  return if a == 6 { CALL(a) } else { MK(a) }\n")
+  assert_value_position("  r := if a == 6 { CALL(a) } else { MK(a) }\n  return r\n")
+}
+
+fn test_in_last_case() Result<Void, String> {
+  try assert_position(
+    \\  case pick(a) {
+    \\    .First(n) => return CALL(n),
+    \\    .Second => return CALL(a),
+    \\    .Third => return MK(a),
+    \\  }
+    \\
+    ,
+  )
+  try assert_value_position(
+    \\  r := case pick(a) {
+    \\    .First(n) => CALL(n),
+    \\    .Second => MK(a),
+    \\    .Third => CALL(a),
+    \\  }
+    \\  return r
+    \\
+    ,
+  )
+  assert_value_position(
+    \\  r := case a {
+    \\    6 => CALL(a),
+    \\    7 => MK(a),
+    \\    _ => CALL(a),
+    \\  }
+    \\  return r
+    \\
+    ,
+  )
+}
+
+fn test_in_last_cond() Result<Void, String> {
+  try assert_position(
+    \\  cond {
+    \\    a == 6 => return CALL(a),
+    \\    a == 7 => return MK(a),
+    \\    _ => return CALL(a),
+    \\  }
+    \\
+    ,
+  )
+  assert_value_position(
+    \\  r := cond {
+    \\    a == 6 => CALL(a),
+    \\    a == 7 => MK(a),
+    \\    _ => CALL(a),
+    \\  }
+    \\  return r
+    \\
+    ,
+  )
+}
+
+fn test_in_loop() Result<Void, String> {
+  try assert_position(
+    \\  for i in 0..20 {
+    \\    if i == a { return CALL(i) }
+    \\  }
+    \\  return CALL(a)
+    \\
+    ,
+  )
+  assert_value_position(
+    \\  i := 0
+    \\  for true {
+    \\    i = i + 1
+    \\    if i == a {
+    \\      r := CALL(i)
+    \\      return r
+    \\    }
+    \\  }
+    \\  return CALL(0)
+    \\
+    ,
+  )
+}
+
+fn test_in_nested_closure() Result<Void, String> {
+  try assert_position(
+    \\  inner := fn(z: Int) TY { return CALL(z + b) }
+    \\  return inner(a)
+    \\
+    ,
+  )
+  assert_value_position(
+    \\  outer := fn(z: Int) fn(Int) TY {
+    \\    return fn(w: Int) TY {
+    \\      r := CALL(z + w)
+    \\      return r
+    \\    }
+    \\  }
+    \\  return outer(a)(b)
+    \\
+    ,
+  )
+}
+
+fn test_after_defer() Result<Void, String> {
+  wanted := classes().filter(fn(c) { c.name != "void" })
+  try assert.equal(
+    try codegen_harness.run_exit_code(
+      matrix_program("  defer { log.set(a) }\n  return CALL(a)\n", wanted),
+    ),
+    0,
+  )
+
+  // The digits record the order in which the call, the defers and the caller run.
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn note(n: Int) Void { log.set(log.get() * 10 + n) }
+      \\fn once(g: fn(Int) Int, a: Int) Int {
+      \\  defer { note(2) }
+      \\  return g(a)
+      \\}
+      \\fn bound(g: fn(Int) Int, a: Int) Int {
+      \\  defer { note(3) }
+      \\  defer { note(2) }
+      \\  r := g(a)
+      \\  return r
+      \\}
+      \\fn branch(g: fn(Int) Int, a: Int) Int {
+      \\  defer { note(2) }
+      \\  if a > 5 { return g(a) } else { return g(a + 1) }
+      \\}
+      \\fn nothing(g: fn(Int) Void, a: Int) Void {
+      \\  defer { note(2) }
+      \\  return g(a)
+      \\}
+      \\g := fn(q: Int) Int {
+      \\  note(1)
+      \\  q + 1
+      \\}
+      \\expect(once(g, 1) == 2 and log.get() == 12, 1)
+      \\log.set(0)
+      \\expect(bound(g, 1) == 2 and log.get() == 123, 2)
+      \\log.set(0)
+      \\expect(branch(g, 6) == 7 and branch(g, 1) == 3 and log.get() == 1212, 3)
+      \\log.set(0)
+      \\nothing(fn(q) { note(q) }, 1)
+      \\expect(log.get() == 12, 4)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+fn test_generic_functions() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn last<T>(g: fn(Int) T, a: Int) T { return g(a) }
+      \\fn bound<T>(g: fn(Int) T, a: Int) T {
+      \\  r := g(a)
+      \\  return r
+      \\}
+      \\fn either<T>(g: fn(Int) T, h: fn(Int) T, a: Int) T {
+      \\  r := if a > 5 { g(a) } else { h(a) }
+      \\  return r
+      \\}
+      \\fn apply<A, B>(g: fn(A) B, a: A) B { return g(a) }
+      \\expect(last(mk_int, 6) == 18 and bound(mk_int, 6) == 18, 1)
+      \\expect(last(mk_float, 6) == 6.5 and bound(mk_float, 6) == 6.5, 2)
+      \\expect(last(mk_bool, 6) and bound(mk_bool, 6), 3)
+      \\expect(last(mk_byte, 6) == 'g' and bound(mk_byte, 6) == 'g', 4)
+      \\expect(last(mk_string, 6) == "s6" and bound(mk_string, 6) == "s6", 5)
+      \\expect(last(mk_ints, 3) == [0, 3, 6] and bound(mk_ints, 3) == [0, 3, 6], 6)
+      \\expect(last(mk_strings, 1) == ["e0"] and bound(mk_strings, 1) == ["e0"], 7)
+      \\expect(last(mk_record, 6).name == "r6" and bound(mk_record, 6).x == 6, 8)
+      \\expect(last(mk_option, 6) == .Some(6) and bound(mk_option, 7) == .None, 9)
+      \\expect(last(mk_function, 6)(1) == 16 and bound(mk_function, 6)(1) == 16, 10)
+      \\expect(either(mk_ints, fn(q) { [q] }, 5) == [5], 11)
+      \\expect(either(fn(q) { [q] }, mk_ints, 6) == [6], 12)
+      \\expect(apply(fn(s: String) Int { s.len() }, "four") == 4, 13)
+      \\expect(apply(fn(v: Vector<Int>) Vector<Int> { v.append(1) }, [2]) == [2, 1], 14)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+// Builtin functions used as values have no typed entry point and take the erased call.
+fn test_builtin_function_values() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn text(g: fn(Int) String, a: Int) String { return g(a) }
+      \\fn decimal(g: fn(Float) String, a: Float) String {
+      \\  r := g(a)
+      \\  return r
+      \\}
+      \\expect(text(Int.to_string, 12) == "12", 1)
+      \\expect(decimal(Float.to_string, 1.5) == "1.5", 2)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+// A function that also returns a freshly built vector may return it unboxed, while a
+// function value always returns the boxed form.
+fn test_vectors_built_on_another_path() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn built(g: fn(Int) Vector<Int>, a: Int) Vector<Int> {
+      \\  if a > 5 { return collect i in 0..a { i } }
+      \\  return g(a)
+      \\}
+      \\fn floats(g: fn(Int) Vector<Float>, a: Int) Vector<Float> {
+      \\  xs := collect i in 0..a { i.to_float() }
+      \\  r := if a > 5 { xs } else { g(a) }
+      \\  return r
+      \\}
+      \\fn bytes(g: fn(Int) Vector<Byte>, a: Int) Vector<Byte> {
+      \\  xs := collect i in 0..a { mk_byte(i) }
+      \\  if a > 5 { return xs }
+      \\  return g(a)
+      \\}
+      \\fn total(xs: Vector<Int>) Int {
+      \\  sum := 0
+      \\  for i in 0..xs.len() { sum = sum + xs[i] }
+      \\  sum
+      \\}
+      \\expect(total(built(mk_ints, 6)) == 15 and total(built(mk_ints, 3)) == 9, 1)
+      \\expect(floats(fn(q) { [1.5] }, 6)[5] == 5.0, 2)
+      \\expect(floats(fn(q) { [1.5] }, 3)[0] == 1.5, 3)
+      \\expect(bytes(fn(q) { [mk_byte(q)] }, 6)[5] == 'f', 4)
+      \\expect(bytes(fn(q) { [mk_byte(q)] }, 3)[0] == 'd', 5)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+// No function value involved: any `if` or `case` whose result is bound and then
+// returned at the end of a function has branches that all return.
+fn test_bound_branches_without_calls() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn by_if(a: Int) Int {
+      \\  r := if a > 5 { a + 1 } else { a * 3 }
+      \\  return r
+      \\}
+      \\fn by_variant(k: Pick) String {
+      \\  r := case k { .First(n) => "f".concat(n.to_string()), .Second => "s", .Third => "t" }
+      \\  return r
+      \\}
+      \\fn by_table(k: Int) Int {
+      \\  r := case k { 0 => 11, 1 => 22, 2 => 13, 3 => 44, 4 => 5, 5 => 16, 6 => 71, 7 => 8, _ => 0 }
+      \\  return r
+      \\}
+      \\fn by_string(s: String) Int {
+      \\  r := case s { "a" => 1, "b" => 2, "cc" => 3, "dd" => 4, "e" => 5, _ => 0 }
+      \\  return r
+      \\}
+      \\expect(by_if(6) == 7 and by_if(2) == 6, 1)
+      \\expect(by_variant(pick(6)) == "f6" and by_variant(pick(8)) == "t", 2)
+      \\expect(by_table(4) == 5 and by_table(20) == 0, 3)
+      \\expect(by_string("dd") == 4 and by_string("zz") == 0, 4)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+fn test_deep_mutual_recursion() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\type Step = .{ even: fn(Step, Int) Bool, odd: fn(Step, Int) Bool }
+      \\step: Step = .{
+      \\  even: fn(s: Step, n: Int) Bool {
+      \\    if n == 0 { return true }
+      \\    f := s.odd
+      \\    return f(s, n - 1)
+      \\  },
+      \\  odd: fn(s: Step, n: Int) Bool {
+      \\    if n == 0 { return false }
+      \\    r := s.even(s, n - 1)
+      \\    return r
+      \\  },
+      \\}
+      \\expect(step.even(step, 1000000), 1)
+      \\expect(!step.even(step, 1000001), 2)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+// `return` of an expression without a value still runs it, whatever it calls.
+fn test_void_operands_keep_their_effects() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header.concat(
+      \\fn direct(a: Int) Void { return mk_void(a) }
+      \\fn method(c: Cell<Int>) Void { return c.set(5) }
+      \\fn guard(a: Int) Void {
+      \\  if a == 6 { return mk_void(a) }
+      \\  mk_void(9)
+      \\}
+      \\fn looped() Void {
+      \\  for i in 0..5 { if i == 3 { return mk_void(i) } }
+      \\}
+      \\fn branches(a: Int) Void { return if a > 5 { mk_void(a) } }
+      \\fn last<T>(g: fn(Int) T, a: Int) T { return g(a) }
+      \\fn bound<T>(g: fn(Int) T, a: Int) T {
+      \\  r := g(a)
+      \\  return r
+      \\}
+      \\fn empty() Void { return {} }
+      \\direct(1)
+      \\guard(6)
+      \\looped()
+      \\branches(7)
+      \\last(mk_void, 8)
+      \\bound(mk_void, 2)
+      \\empty()
+      \\expect(log.get() == 163782, 1)
+      \\method(log)
+      \\expect(log.get() == 5, 2)
+      \\
+      ,
+    ),
+  )
+  assert.equal(code, 0)
+}
+
+fn test_operands_that_never_complete() Result<Void, String> {
+  stops := "fn(q) { proc.exit(q) }"
+
+  for body in [
+    "fn f(g: fn(Int) Never, a: Int) Int { return g(a) }\nf(${stops}, 7)\n",
+    "fn f(g: fn(Int) Never, a: Int) Int { g(a) }\nf(${stops}, 7)\n",
+    "fn f(a: Int) Int { return proc.exit(a) }\nf(7)\n",
+    "fn f(a: Int) Int { return if a > 5 { return a } else { return 2 } }\nproc.exit(f(7))\n",
+    "fn f(a: Int) Int { return { return a } }\nproc.exit(f(7))\n",
+  ] {
+    try assert.equal(try codegen_harness.run_exit_code("use @std.proc\n".concat(body)), 7)
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("return through a function value")
+    .test("last statement", test_last_statement)
+    .test("last expression without return", test_last_expression)
+    .test("bound and then returned", test_bound_then_returned)
+    .test("inside the last if", test_in_last_if)
+    .test("inside the last case", test_in_last_case)
+    .test("inside the last cond", test_in_last_cond)
+    .test("inside a loop", test_in_loop)
+    .test("inside a nested closure", test_in_nested_closure)
+    .test("after a defer", test_after_defer)
+    .test("generic functions", test_generic_functions)
+    .test("builtin function values", test_builtin_function_values)
+    .test("vectors built on another path", test_vectors_built_on_another_path)
+    .test("bound branches without calls", test_bound_branches_without_calls)
+    .test("deep mutual recursion", test_deep_mutual_recursion)
+    .test("void operands keep their effects", test_void_operands_keep_their_effects)
+    .test("operands that never complete", test_operands_that_never_complete)
+}

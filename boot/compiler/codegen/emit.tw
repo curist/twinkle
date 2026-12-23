@@ -1608,6 +1608,11 @@ fn phys_abi_eq(a: ValType?, b: ValType?) Bool {
   }
 }
 
+// The emitted code always leaves the function, so nothing may follow it. Wasm
+// validation does not infer that from branches: the end of an `if` or `block` counts
+// as reachable even when every path inside returns. Each such construct is therefore
+// followed by `unreachable`; otherwise a function ending there would appear to fall
+// through without its result.
 fn try_emit_tail_op(
   op: PreparedOp,
   body: PreparedExpr,
@@ -1722,7 +1727,7 @@ fn try_emit_tail_op(
         out := emit_atom(cond_e, ctx, buf)
         then_instrs := emit_tail_expr(then_e, expected(result_mono, ctx.env), ctx, [])
         else_instrs := emit_tail_expr(else_e, expected(result_mono, ctx.env), ctx, [])
-        .Some(out.append(.If(.None, then_instrs, else_instrs)))
+        .Some(out.append(.If(.None, then_instrs, else_instrs)).append(.Unreachable))
       },
     },
     .AMatch(scrutinee, arms) => {

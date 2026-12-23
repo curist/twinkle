@@ -41,6 +41,7 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
+use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.variant_route
 use compiler.codegen.variant_specialize
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
@@ -440,7 +441,27 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     log_time("wasm_dce", t7 - t6)
   }
 
+  verify_stack(result)
   result
+}
+
+// Skipped at the basic verify level, so that `twk wat` can show a rejected module.
+fn verify_stack(linked: LinkedModule) Void {
+  case verify_level_from_env() {
+    .Basic => return,
+    .Full => {},
+  }
+
+  t0 := date.now()
+
+  case check_stack(linked.types, linked.imports, linked.funcs) {
+    .Ok(_) => {},
+    .Err(msg) => error(msg),
+  }
+
+  if timings_enabled() {
+    log_time("stack_check", date.now() - t0)
+  }
 }
 
 /// Marshal kind for an extern arg/return MonoType, for the twinkle.externs

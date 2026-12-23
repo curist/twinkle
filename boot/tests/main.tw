@@ -105,8 +105,8 @@ use .suites.nested_closure_capture_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
-use .suites.opt_const_fold_suite
 use .suites.operand_order_suite
+use .suites.opt_const_fold_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
@@ -132,6 +132,7 @@ use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
 use .suites.resolver_suite
 use .suites.return_field_ownership_suite
+use .suites.return_through_function_value_suite
 use .suites.rewrite_suite
 use .suites.route_typed_vec_suite
 use .suites.runtime_suite
@@ -147,6 +148,7 @@ use .suites.signature_drift_suite
 use .suites.signature_loader_suite
 use .suites.slot_assign_suite
 use .suites.source_suite
+use .suites.stack_check_suite
 use .suites.stack_parse_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
@@ -224,6 +226,8 @@ runner.run_all([
   parser_suite.suite(),
   resolver_passes_suite.suite(),
   resolver_suite.suite(),
+  return_through_function_value_suite.suite(),
+  stack_check_suite.suite(),
   checker_suite.suite(),
   checker_coverage_suite.suite(),
   core_fold_suite.suite(),

@@ -91,22 +91,8 @@ pub fn lower_stmts(
         .Some(val_expr) => {
           r := lower_expr_fn(cur_ctx, val_expr)
 
-          // `return {}` in a void function: treat as bare return
           terminal = .Some(
-            .{
-              expr: .{
-                kind: .Return(
-                  if r.expr.ty == .Void {
-                    .None
-                  } else {
-                    .Some(r.expr)
-                  },
-                ),
-                ty: .Void,
-                span: rs.span,
-              },
-              ctx: r.ctx,
-            },
+            .{ expr: .{ kind: .Return(.Some(r.expr)), ty: .Void, span: rs.span }, ctx: r.ctx },
           )
           stopped = true
         },

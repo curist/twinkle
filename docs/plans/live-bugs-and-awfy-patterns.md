@@ -655,6 +655,23 @@ Pin every result type class (Int, Float, Bool, Byte, references, Void), with the
 the last statement, inside the last `if` or `case`, and after a `defer`. The backend
 verifier accepts the module, so add the check that would have caught it.
 
+**Fixed.** The cause was wider than function values. A call, `if` or `case` whose result
+is returned puts a `return` in every branch, but Wasm treats the end of an `if` or
+`block` as reachable anyway, so a function ending there also needs `unreachable`.
+`r := if c { 1 } else { 2 }` followed by `return r` failed the same way, as did a
+function value whose type returns `Never`. Three related defects are fixed with it:
+
+- `return log(x)` in a `Void` function never ran `log(x)`.
+- `return error("...")`, and `return g(a)` in a generic function used at `Void`, were
+  rejected by the backend verifier.
+- Tail recursion through a function value kept one stack frame per call.
+
+The verifier sees prepared IR, which has no operand stack, so the new check
+(`codegen/stack_check.tw`) runs on the linked module and covers runtime functions and
+trampolines as well. It counts values and does not compare their types.
+`TWINKLE_VERIFY_LEVEL=basic` skips it. Stage0 never emitted the invalid module, but it
+still drops the call in `return log(x)`; the compiler's own source has no such return.
+
 ## Task 26: Assignments the spec forbids are accepted
 
 - Rebinding a captured variable inside a closure changes a local copy. The spec calls it
