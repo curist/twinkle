@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 10, 11, 14, 2, 8,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 10, 11, 15, 14, 2, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -195,6 +195,11 @@ Two small programs that type-check fail with a physical vector representation
 mismatch, at an assignment and at an index base. Pin both and fix the cause. The
 verifier is right to reject the code it was given.
 
+Two related programs get past the verifier. `w[0] = w.get(2).unwrap_or(1)` emits
+invalid Wasm. `w := v.append(9).drop_last()` with `v` updated afterwards traps with an
+illegal cast, with or without in-place updates. Check whether they share the cause, and
+why the verifier misses them.
+
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
 A valid program fails to compile when an inner closure captures a variable from
@@ -254,3 +259,24 @@ must take its next leaf from a trie with uneven node sizes.
 `d: Dict<K, Int>` with a record `K` is accepted, then `d[k] = 1` traps with an illegal
 cast. Report a clear error at the type or at the first use, including when the key type
 is only known after a generic function is specialized.
+
+## Task 15: A short-lived second version makes every later write copy
+
+The Task 9 fixes are correct but permanent: once a vector has shared its structure, it
+stays persistent even after the other version is dead. These forms were safely in
+place before:
+
+- `s := v.append(9).len()`, then a loop that writes `v[i]`
+- `t := v.append(i)` or `e := d.set(i, 1)`, used briefly in a loop, then `v[i] = ..`
+- `m := if c { a } else { b }`, read once, then a loop that writes `a[i]`
+
+Review measured about 11x on a loop over 10,000 elements. That is a wall caused by
+style, so it must not wait for the Task 4 redesign if a small sound fix exists.
+
+- Pin the forms above as in-place, next to negatives where the other version is read
+  later: in a successor block, on the next iteration, on one branch, or through a
+  record field, a helper result or a third name.
+- Options: let the base regain ownership once every version sharing with it is dead, or
+  make one private copy before the writes. Prefer the smaller soundness argument.
+- If neither can be proven sound as a contained change, leave the behaviour as it is,
+  record why, and carry the forms into the Task 4 acceptance matrix.
