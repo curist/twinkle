@@ -230,7 +230,116 @@ fn check_family<T: Eq>(make: fn(Int) T) Result<Void, String> {
   for seed in 1..13 {
     try random_edits(seed, 25, seed % 2 == 0, make)
   }
+  for seed in 1..4 {
+    try grow_and_cut(seed, 10, make)
+  }
   .Ok({})
+}
+
+type Version<T> = .{ xs: Vector<T>, model: Model }
+
+fn repeat<T>(xs: Vector<T>, times: Int) Vector<T> {
+  out := xs
+  for _ in 1..times {
+    out = .concat(xs)
+  }
+  out
+}
+
+fn repeat_model(m: Model, times: Int) Model {
+  out := m
+  for _ in 1..times {
+    out = .join_model(m)
+  }
+  out
+}
+
+// Long enough that the join of several copies has a tall trie. The cut keeps a few
+// elements on each side of a root split, so the short result starts out tall too.
+fn cut_at_root_split<T>(make: fn(Int) T) Version<T> {
+  xs := repeat(build(1100, 0, make), 17).slice(9339, 9384)
+  .{ xs, model: build_model(1100, 0).narrow(539, 584) }
+}
+
+// Join a short vector with itself until its root splits, then keep about one copy at
+// the split. That window touches two root children, so each round tries to add a trie
+// level without adding elements. Every version stays live and is checked again at the
+// end.
+fn grow_and_cut<T: Eq>(seed: Int, rounds: Int, make: fn(Int) T) Result<Void, String> {
+  start := cut_at_root_split(make)
+  xs := start.xs
+  m := start.model
+  kept: Vector<Version<T>> = [start]
+  for round in 0..rounds {
+    context := "seed ${seed} round ${round}"
+    seed = next_seed(seed)
+    times := 32 + pick(seed, 3)
+    copy := m.size
+    xs = repeat(xs, times)
+    m = .repeat_model(times)
+    try matches(xs, m, make, "${context}, joined")
+    kept = .append(.{ xs, model: m })
+    seed = next_seed(seed)
+    case pick(seed, 4) {
+      0 => {
+        for i in 0..40 {
+          xs = .append(make(9000 + i))
+          m = .push_key(9000 + i)
+        }
+      },
+      1 => {
+        for _ in 0..40 {
+          xs = .drop_last()
+          m.size = m.size - 1
+        }
+      },
+      _ => {},
+    }
+    seed = next_seed(seed)
+
+    // Adding 33 children to a root splits it after the seventeenth.
+    from := 16 * copy + pick(seed, 2)
+    to := from + copy + pick(seed, 3)
+    xs = .slice(from, to)
+    m = .narrow(from, to)
+    try matches(xs, m, make, "${context}, cut")
+    at := pick(seed, m.size)
+    xs[at] = make(7000 + round)
+    m = .put_key(at, 7000 + round)
+    kept = .append(.{ xs, model: m })
+  }
+  for version, i in kept {
+    try matches(version.xs, version.model, make, "version ${i} after ${rounds} rounds")
+  }
+  .Ok({})
+}
+
+// The sequence that first showed the defect, without generic helpers. The model is
+// the window itself, since every join only repeats it. Returns the wrong reads.
+fn wrong_reads_after_cuts() Int {
+  base: Vector<Int> = collect i in 0..1100 {
+    i
+  }
+  long := base
+  for _ in 1..17 {
+    long = .concat(base)
+  }
+  xs := long.slice(9339, 9384)
+  wrong := 0
+  for _ in 0..8 {
+    joined := xs
+    for _ in 1..32 {
+      joined = .concat(xs)
+    }
+    for x, i in joined {
+      want := 539 + i % 45
+      if x != want or joined[i] != want {
+        wrong = .inc()
+      }
+    }
+    xs = joined.slice(720, 765)
+  }
+  wrong
 }
 
 // The plain form of the drain, with a write before each pass and no generic
@@ -309,5 +418,9 @@ pub fn suite() runner.Suite {
     .test(
       "a concrete Int vector drains after a join",
       fn() { assert.equal(drain_ints(), drained_total()) },
+    )
+    .test(
+      "repeated joins and cuts keep every element readable",
+      fn() { assert.equal(wrong_reads_after_cuts(), 0) },
     )
 }

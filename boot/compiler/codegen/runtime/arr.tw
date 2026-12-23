@@ -22,7 +22,30 @@
 //!   - Leaves hold 1 to rt_BF elements and all sit at the same depth, `shift`.
 //!   - A node without a size table has only full children, except the last. Its
 //!     last child may be relaxed. A size table has one running total per child.
-//!   - A root may have a single child. Extra height costs time, not correctness.
+//!   - Two neighbouring children of one node never fit into a single node (or
+//!     leaf): their sizes, counted in direct children (or elements), add up to
+//!     more than rt_BF. A pair is exempt when one of the two is the first or last
+//!     node of its whole level, because `slice` cuts those short.
+//!   - A root whose children are nodes has at least two of them, and more than
+//!     rt_ROOT_FILL grandchildren.
+//!
+//! The last two rules bound the height relative to the length. Below the exempt
+//! edges, a neighbouring pair has at least 16 pairs of children, so each level
+//! holds at least 16 times as many elements as the one beneath it. The root rule
+//! leaves room for at least six such pairs two levels down. With `h = shift / 5`
+//! and h >= 2, the trie therefore holds at least 198 * 16^(h - 2) elements. No
+//! 32-bit length reaches a shift above 35. Every extra level slows all reads, so
+//! an operation must not rely on a tall trie merely being navigable.
+//!   - `concat_trees` joins every pair its seam brings together (`merge_small`).
+//!   - `collapse_root` restores the root rule after a join or a removal.
+//!   - Trimming and `pop_tail` only shorten nodes that lie on an outer edge.
+//!   - Typed vectors and tries built by appending full leaves satisfy the rules.
+//! Each repair copies nodes on one path from the root, so it is O(log N) and needs
+//! no rebuild, however often a vector is joined and cut.
+//!
+//! A boxed node at shift 30 or above always has a size table: no 32-bit length fills
+//! a child there, and `idx >> shift` and `1 << (shift + 5)` stop working. Typed tries
+//! are packed, so they never pass shift 30, where a plain `idx >> shift` still works.
 //!
 //! ## Representation families
 //! The same trie backs several element representations:
@@ -57,6 +80,14 @@ rt_BITS := 5 // bits per level
 rt_BF := 32 // branching factor = 1 << 5
 
 rt_MASK := 31 // rt_BF - 1
+
+// A root with at most this many grandchildren is replaced by one node holding them
+// all. Half of rt_BF leaves room to grow, so a vector whose length moves back and
+// forth across the limit does not gain and lose a level each time.
+rt_ROOT_FILL := 16
+
+// From this shift on, a full child would exceed every 32-bit length.
+rt_WIDE_SHIFT := 30
 
 // ── Qualified type names (after linking) ────────────────────────────
 t_ARRAY := "rt_types__Array"
@@ -259,6 +290,7 @@ pub fn module() WasmModule {
     node_total_size_fn(),
     make_relaxed_fn(),
     pack_children_fn(),
+    merge_small_fn(),
     append_centre_fn(),
     concat_trees_fn(),
     wrap_leaf_fn(),
@@ -277,7 +309,7 @@ pub fn module() WasmModule {
     slice_trim_right_fn(),
     slice_trim_left_fn(),
     slice_last_leaf_fn(),
-    slice_collapse_root_fn(),
+    collapse_root_fn(),
     slice_from_full_tree_fn(),
     slice_fn(),
     slice_take_fast_fn(),
@@ -516,6 +548,9 @@ fn tailoff_fn() FuncDef {
 // preceding cumulative size. Mixed regular/relaxed paths stay correct because
 // every relaxed node re-derives its subtree-relative index from scratch.
 //
+// From rt_WIDE_SHIFT on, every node is relaxed. The index then has no high bits to
+// clear, because relaxed ancestors subtracted them, and the guess is slot 0.
+//
 // Hot get/set inline the regular branch and only *call* this for the rare
 // relaxed case, so the size-table tax never touches append-built vectors.
 fn vi_nav_fn() FuncDef {
@@ -535,22 +570,31 @@ fn vi_nav_fn() FuncDef {
         .None,
         [.LocalGet(1), .LocalGet(2), .I32ShrU, .I32Const(rt_MASK), .I32And, .LocalSet(4)],
         [
-          .LocalGet(1),
-          .I32Const(1),
           .LocalGet(2),
-          .I32Const(rt_BITS),
-          .I32Add,
-          .I32Shl,
-          .I32Const(1),
-          .I32Sub,
-          .I32And,
-          .LocalSet(1),
-          .LocalGet(1),
-          .LocalGet(2),
-          .I32ShrU,
-          .I32Const(rt_MASK),
-          .I32And,
-          .LocalSet(4),
+          .I32Const(rt_WIDE_SHIFT),
+          .I32LtS,
+          .If(
+            .None,
+            [
+              .LocalGet(1),
+              .I32Const(1),
+              .LocalGet(2),
+              .I32Const(rt_BITS),
+              .I32Add,
+              .I32Shl,
+              .I32Const(1),
+              .I32Sub,
+              .I32And,
+              .LocalSet(1),
+              .LocalGet(1),
+              .LocalGet(2),
+              .I32ShrU,
+              .I32Const(rt_MASK),
+              .I32And,
+              .LocalSet(4),
+            ],
+            [],
+          ),
           .Block(
             "sbrk",
             .None,
@@ -603,7 +647,7 @@ fn vi_nav_fn() FuncDef {
 // child_count(node: VecInternal) -> i32
 // Number of live children. Relaxed nodes carry sizes whose length is exactly the
 // child count; regular nodes are filled left-to-right, so scan to the first null
-// (or the full branching factor).
+// (or the full branching factor). Most regular nodes are full, so that is tried first.
 fn child_count_fn() FuncDef {
   // p0=node; L1=sizes, L2=i
   .{
@@ -620,6 +664,13 @@ fn child_count_fn() FuncDef {
       .If(
         .Some(.I32),
         [
+          .LocalGet(0),
+          .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
+          .I32Const(rt_MASK),
+          .ArrayGet(t_VEC_CHILDREN),
+          .RefIsNull,
+          .I32Eqz,
+          .If(.None, [.I32Const(rt_BF), .Return], []),
           .I32Const(0),
           .LocalSet(2),
           .Block(
@@ -630,10 +681,6 @@ fn child_count_fn() FuncDef {
                 "lp",
                 .None,
                 [
-                  .LocalGet(2),
-                  .I32Const(rt_BF),
-                  .I32GeS,
-                  .BrIf("brk"),
                   .LocalGet(0),
                   .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
                   .LocalGet(2),
@@ -817,7 +864,8 @@ fn node_total_size_fn() FuncDef {
 // make_relaxed(children: VecChildren, count: i32, node_shift: i32) -> VecInternal
 // Build an internal node from `count` children (at level node_shift-5). Computes
 // a cumulative size table; canonicalizes to a regular node (sizes=null) when
-// every child but the last is full for the level. `children` is referenced as-is.
+// every child but the last is full for the level. A node at rt_WIDE_SHIFT or above
+// keeps its size table. `children` is referenced as-is.
 fn make_relaxed_fn() FuncDef {
   // p0=children, p1=count, p2=node_shift; L3=sizes, L4=acc, L5=i, L6=regular, L7=csize
   .{
@@ -834,7 +882,9 @@ fn make_relaxed_fn() FuncDef {
       .LocalSet(4),
       .I32Const(0),
       .LocalSet(5),
-      .I32Const(1),
+      .LocalGet(2),
+      .I32Const(rt_WIDE_SHIFT),
+      .I32LtS,
       .LocalSet(6),
       .Block(
         "brk",
@@ -1282,6 +1332,10 @@ fn push_fn() FuncDef {
               .Call("wrap_leaf"),
               .I32Const(rt_BITS),
               .Call("concat_trees"),
+              .LocalSet(l_new_shift),
+              .RefCast(true, .Named(t_VEC_INTERNAL)),
+              .LocalGet(l_new_shift),
+              .Call("collapse_root"),
               .LocalSet(l_new_shift),
               .LocalSet(l_new_root),
             ],
@@ -3255,6 +3309,212 @@ fn unbox_byte_fn() FuncDef {
   }
 }
 
+// merge_small(children: VecChildren, count: i32, from: i32, to: i32, shift: i32) -> i32
+// Join neighbours among children[from..=to] that fit into one node, and return the
+// new child count. `shift` is the level of the children; 0 means they are leaves.
+// `children` must be private to the caller: it is updated in place and its unused
+// slots are cleared. The nodes in it may be shared, so a join always builds a new one.
+//
+// Joining two internal nodes makes the last child of one a neighbour of the first
+// child of the other, so that one pair is checked a level down. This drops at most one
+// child, so a joined node is never smaller than either part and earlier pairs still
+// hold. The work is one path per join, and callers pass a window of a few children.
+fn merge_small_fn() FuncDef {
+  vc := t_VEC_CHILDREN
+  vi := t_VEC_INTERNAL
+  ta := t_ARRAY
+
+  p_children := 0
+  p_count := 1
+  p_i := 2
+  p_to := 3
+  p_shift := 4
+  l_left := 5
+  l_right := 6
+  l_left_len := 7
+  l_right_len := 8
+  l_merged := 9
+  l_leaf := 10
+  l_joined := 11
+
+  slots := fn(node: Int) Vector<Instr> {
+    [
+      .LocalGet(p_shift),
+      .I32Eqz,
+      .If(
+        .Some(.I32),
+        [.LocalGet(node), .RefCast(false, .Named(ta)), .ArrayLen],
+        [.LocalGet(node), .RefCast(false, .Named(vi)), .Call("child_count")],
+      ),
+    ]
+  }
+
+  load_pair: Vector<Instr> = [
+    .LocalGet(p_i),
+    .LocalGet(p_to),
+    .I32GeS,
+    .BrIf("brk"),
+    .LocalGet(p_i),
+    .I32Const(1),
+    .I32Add,
+    .LocalGet(p_count),
+    .I32GeS,
+    .BrIf("brk"),
+    .LocalGet(p_children),
+    .LocalGet(p_i),
+    .ArrayGet(vc),
+    .LocalSet(l_left),
+    .LocalGet(p_children),
+    .LocalGet(p_i),
+    .I32Const(1),
+    .I32Add,
+    .ArrayGet(vc),
+    .LocalSet(l_right),
+  ]
+  join_pair: Vector<Instr> = [
+    .LocalGet(l_left_len),
+    .LocalGet(l_right_len),
+    .I32Add,
+    .I32Const(rt_BF),
+    .I32GtS,
+    .If(.None, [.LocalGet(p_i), .I32Const(1), .I32Add, .LocalSet(p_i), .Br("lp")], []),
+    .LocalGet(p_shift),
+    .I32Eqz,
+    .If(
+      .None,
+      [
+        .RefNull(.None_),
+        .LocalGet(l_left_len),
+        .LocalGet(l_right_len),
+        .I32Add,
+        .ArrayNew(ta),
+        .LocalSet(l_leaf),
+        .LocalGet(l_leaf),
+        .RefAsNonNull,
+        .I32Const(0),
+        .LocalGet(l_left),
+        .RefCast(false, .Named(ta)),
+        .I32Const(0),
+        .LocalGet(l_left_len),
+        .ArrayCopy(ta, ta),
+        .LocalGet(l_leaf),
+        .RefAsNonNull,
+        .LocalGet(l_left_len),
+        .LocalGet(l_right),
+        .RefCast(false, .Named(ta)),
+        .I32Const(0),
+        .LocalGet(l_right_len),
+        .ArrayCopy(ta, ta),
+        .LocalGet(l_leaf),
+        .LocalSet(l_joined),
+      ],
+      [
+        .RefNull(.Eq),
+        .I32Const(rt_BF),
+        .ArrayNew(vc),
+        .LocalSet(l_merged),
+        .LocalGet(l_merged),
+        .RefAsNonNull,
+        .I32Const(0),
+        .LocalGet(l_left),
+        .RefCast(false, .Named(vi)),
+        .StructGet(vi, vi_CHILDREN),
+        .I32Const(0),
+        .LocalGet(l_left_len),
+        .ArrayCopy(vc, vc),
+        .LocalGet(l_merged),
+        .RefAsNonNull,
+        .LocalGet(l_left_len),
+        .LocalGet(l_right),
+        .RefCast(false, .Named(vi)),
+        .StructGet(vi, vi_CHILDREN),
+        .I32Const(0),
+        .LocalGet(l_right_len),
+        .ArrayCopy(vc, vc),
+        .LocalGet(l_merged),
+        .RefAsNonNull,
+        .LocalGet(l_merged),
+        .RefAsNonNull,
+        .LocalGet(l_left_len),
+        .LocalGet(l_right_len),
+        .I32Add,
+        .LocalGet(l_left_len),
+        .I32Const(1),
+        .I32Sub,
+        .LocalGet(l_left_len),
+        .LocalGet(p_shift),
+        .I32Const(rt_BITS),
+        .I32Sub,
+        .Call("merge_small"),
+        .LocalGet(p_shift),
+        .Call("make_relaxed"),
+        .LocalSet(l_joined),
+      ],
+    ),
+    // Store the joined node and close the gap after it.
+    .LocalGet(p_children),
+    .LocalGet(p_i),
+    .LocalGet(l_joined),
+    .ArraySet(vc),
+    .LocalGet(p_children),
+    .LocalGet(p_i),
+    .I32Const(1),
+    .I32Add,
+    .LocalGet(p_children),
+    .LocalGet(p_i),
+    .I32Const(2),
+    .I32Add,
+    .LocalGet(p_count),
+    .LocalGet(p_i),
+    .I32Sub,
+    .I32Const(2),
+    .I32Sub,
+    .ArrayCopy(vc, vc),
+    .LocalGet(p_count),
+    .I32Const(1),
+    .I32Sub,
+    .LocalSet(p_count),
+    .LocalGet(p_children),
+    .LocalGet(p_count),
+    .RefNull(.Eq),
+    .ArraySet(vc),
+    .LocalGet(p_to),
+    .I32Const(1),
+    .I32Sub,
+    .LocalSet(p_to),
+    .Br("lp"),
+  ]
+  step := load_pair
+    .concat(slots(l_left))
+    .append(.LocalSet(l_left_len))
+    .concat(slots(l_right))
+    .append(.LocalSet(l_right_len))
+    .concat(join_pair)
+
+  .{
+    name: "merge_small",
+    params: [vec_children_ref(), .I32, .I32, .I32, .I32],
+    results: [.I32],
+    locals: [
+      ref_eq_null(),
+      ref_eq_null(),
+      .I32,
+      .I32,
+      vec_children_null(),
+      arr_null(),
+      ref_eq_null(),
+    ],
+    body: [
+      .LocalGet(p_i),
+      .I32Const(0),
+      .I32LtS,
+      .If(.None, [.I32Const(0), .LocalSet(p_i)], []),
+      .Block("brk", .None, [.Loop("lp", .None, step)]),
+      .LocalGet(p_count),
+    ],
+  }
+}
+
 // append_centre(scratch: VecChildren, k: i32, centre: eqref, cs: i32,
 //                seam_shift: i32) -> i32
 // Append the seam subtree `centre` to scratch[k..]. When centre already sits at
@@ -3306,9 +3566,12 @@ fn append_centre_fn() FuncDef {
 
 // concat_trees(l: VecInternal, sl: i32, r: VecInternal, sr: i32) -> (node, shift)
 // RRB spine-merge: recurse along l's right edge and r's left edge to the common
-// level, merge the seam, then greedily repack the boundary children into nodes of
-// at most 32 (growing a level when the repacked count exceeds 32). Produces
-// relaxed seam nodes; make_relaxed canonicalizes back to regular where it can.
+// level, join the neighbours at the seam that fit into one node, then repack the
+// children into nodes of at most 32 (growing a level when more than 32 remain).
+// Produces relaxed seam nodes; make_relaxed canonicalizes back to regular where it can.
+//
+// Pairs are checked from the second-last child of l to the second child of r. The
+// outermost children of l and r may be short, and the seam moves them inside.
 fn concat_trees_fn() FuncDef {
   vc := t_VEC_CHILDREN
   vi := t_VEC_INTERNAL
@@ -3316,25 +3579,12 @@ fn concat_trees_fn() FuncDef {
 
   // p0=l, p1=sl, p2=r, p3=sr
   // L4=centre, L5=cs, L6=scratch, L7=k, L8=countL, L9=countR, L10=resnode, L11=resshift
-  // L12=left_leaf, L13=right_leaf, L14=merged_len, L15=merged_leaf
+  // L12=last index of the seam window; it starts at countL - 2
   .{
     name: "concat_trees",
     params: [vir, .I32, vir, .I32],
     results: [ref_eq_(), .I32],
-    locals: [
-      ref_eq_null(),
-      .I32,
-      vec_children_null(),
-      .I32,
-      .I32,
-      .I32,
-      ref_eq_null(),
-      .I32,
-      arr_null(),
-      arr_null(),
-      .I32,
-      arr_null(),
-    ],
+    locals: [ref_eq_null(), .I32, vec_children_null(), .I32, .I32, .I32, ref_eq_null(), .I32, .I32],
     body: [
       .RefNull(.Eq),
       .I32Const(96),
@@ -3360,133 +3610,30 @@ fn concat_trees_fn() FuncDef {
               .LocalGet(2),
               .Call("child_count"),
               .LocalSet(9),
+              .LocalGet(6),
+              .RefAsNonNull,
+              .I32Const(0),
               .LocalGet(0),
               .StructGet(vi, vi_CHILDREN),
+              .I32Const(0),
               .LocalGet(8),
-              .I32Const(1),
-              .I32Sub,
-              .ArrayGet(vc),
-              .RefCast(true, .Named(t_ARRAY)),
-              .LocalSet(12),
+              .ArrayCopy(vc, vc),
+              .LocalGet(6),
+              .RefAsNonNull,
+              .LocalGet(8),
               .LocalGet(2),
               .StructGet(vi, vi_CHILDREN),
               .I32Const(0),
-              .ArrayGet(vc),
-              .RefCast(true, .Named(t_ARRAY)),
-              .LocalSet(13),
-              .LocalGet(12),
-              .RefAsNonNull,
-              .ArrayLen,
-              .LocalGet(13),
-              .RefAsNonNull,
-              .ArrayLen,
+              .LocalGet(9),
+              .ArrayCopy(vc, vc),
+              .LocalGet(8),
+              .I32Const(1),
               .I32Add,
-              .LocalSet(14),
-              .LocalGet(14),
-              .I32Const(rt_BF),
-              .I32LeS,
-              .If(
-                .None,
-                [
-                  .RefNull(.None_),
-                  .LocalGet(14),
-                  .ArrayNew(t_ARRAY),
-                  .LocalSet(15),
-                  .LocalGet(15),
-                  .RefAsNonNull,
-                  .I32Const(0),
-                  .LocalGet(12),
-                  .RefAsNonNull,
-                  .I32Const(0),
-                  .LocalGet(12),
-                  .RefAsNonNull,
-                  .ArrayLen,
-                  .ArrayCopy(t_ARRAY, t_ARRAY),
-                  .LocalGet(15),
-                  .RefAsNonNull,
-                  .LocalGet(12),
-                  .RefAsNonNull,
-                  .ArrayLen,
-                  .LocalGet(13),
-                  .RefAsNonNull,
-                  .I32Const(0),
-                  .LocalGet(13),
-                  .RefAsNonNull,
-                  .ArrayLen,
-                  .ArrayCopy(t_ARRAY, t_ARRAY),
-                  .LocalGet(6),
-                  .RefAsNonNull,
-                  .I32Const(0),
-                  .LocalGet(0),
-                  .StructGet(vi, vi_CHILDREN),
-                  .I32Const(0),
-                  .LocalGet(8),
-                  .I32Const(1),
-                  .I32Sub,
-                  .ArrayCopy(vc, vc),
-                  .LocalGet(8),
-                  .I32Const(1),
-                  .I32Sub,
-                  .LocalSet(7),
-                  .LocalGet(6),
-                  .RefAsNonNull,
-                  .LocalGet(7),
-                  .LocalGet(15),
-                  .RefAsNonNull,
-                  .ArraySet(vc),
-                  .LocalGet(7),
-                  .I32Const(1),
-                  .I32Add,
-                  .LocalSet(7),
-                  .LocalGet(6),
-                  .RefAsNonNull,
-                  .LocalGet(7),
-                  .LocalGet(2),
-                  .StructGet(vi, vi_CHILDREN),
-                  .I32Const(1),
-                  .LocalGet(9),
-                  .I32Const(1),
-                  .I32Sub,
-                  .ArrayCopy(vc, vc),
-                  .LocalGet(7),
-                  .LocalGet(9),
-                  .I32Add,
-                  .I32Const(1),
-                  .I32Sub,
-                  .LocalSet(7),
-                ],
-                [
-                  .LocalGet(6),
-                  .RefAsNonNull,
-                  .I32Const(0),
-                  .LocalGet(0),
-                  .StructGet(vi, vi_CHILDREN),
-                  .I32Const(0),
-                  .LocalGet(8),
-                  .ArrayCopy(vc, vc),
-                  .LocalGet(8),
-                  .LocalSet(7),
-                  .LocalGet(6),
-                  .RefAsNonNull,
-                  .LocalGet(7),
-                  .LocalGet(2),
-                  .StructGet(vi, vi_CHILDREN),
-                  .I32Const(0),
-                  .LocalGet(9),
-                  .ArrayCopy(vc, vc),
-                  .LocalGet(7),
-                  .LocalGet(9),
-                  .I32Add,
-                  .LocalSet(7),
-                ],
-              ),
-              .LocalGet(6),
-              .RefAsNonNull,
-              .LocalGet(7),
-              .LocalGet(1),
-              .Call("pack_children"),
-              .LocalSet(11),
-              .LocalSet(10),
+              .LocalSet(12),
+              .LocalGet(8),
+              .LocalGet(9),
+              .I32Add,
+              .LocalSet(7),
             ],
             [
               .LocalGet(0),
@@ -3540,6 +3687,8 @@ fn concat_trees_fn() FuncDef {
               .I32Sub,
               .Call("append_centre"),
               .LocalSet(7),
+              .LocalGet(7),
+              .LocalSet(12),
               .LocalGet(2),
               .Call("child_count"),
               .LocalSet(9),
@@ -3559,13 +3708,6 @@ fn concat_trees_fn() FuncDef {
               .I32Const(1),
               .I32Sub,
               .LocalSet(7),
-              .LocalGet(6),
-              .RefAsNonNull,
-              .LocalGet(7),
-              .LocalGet(1),
-              .Call("pack_children"),
-              .LocalSet(11),
-              .LocalSet(10),
             ],
           ),
         ],
@@ -3620,13 +3762,8 @@ fn concat_trees_fn() FuncDef {
               .I32Sub,
               .Call("append_centre"),
               .LocalSet(7),
-              .LocalGet(6),
-              .RefAsNonNull,
               .LocalGet(7),
-              .LocalGet(1),
-              .Call("pack_children"),
-              .LocalSet(11),
-              .LocalSet(10),
+              .LocalSet(12),
             ],
             [
               .LocalGet(0),
@@ -3654,6 +3791,8 @@ fn concat_trees_fn() FuncDef {
               .I32Sub,
               .Call("append_centre"),
               .LocalSet(7),
+              .LocalGet(7),
+              .LocalSet(12),
               .LocalGet(2),
               .Call("child_count"),
               .LocalSet(9),
@@ -3673,17 +3812,35 @@ fn concat_trees_fn() FuncDef {
               .I32Const(1),
               .I32Sub,
               .LocalSet(7),
-              .LocalGet(6),
-              .RefAsNonNull,
-              .LocalGet(7),
-              .LocalGet(3),
-              .Call("pack_children"),
-              .LocalSet(11),
-              .LocalSet(10),
             ],
           ),
         ],
       ),
+      // The taller side sets the level of the result.
+      .LocalGet(1),
+      .LocalGet(3),
+      .LocalGet(1),
+      .LocalGet(3),
+      .I32GtS,
+      .Select,
+      .LocalSet(11),
+      .LocalGet(6),
+      .RefAsNonNull,
+      .LocalGet(6),
+      .RefAsNonNull,
+      .LocalGet(7),
+      .LocalGet(8),
+      .I32Const(2),
+      .I32Sub,
+      .LocalGet(12),
+      .LocalGet(11),
+      .I32Const(rt_BITS),
+      .I32Sub,
+      .Call("merge_small"),
+      .LocalGet(11),
+      .Call("pack_children"),
+      .LocalSet(11),
+      .LocalSet(10),
       .LocalGet(10),
       .RefAsNonNull,
       .LocalGet(11),
@@ -3817,6 +3974,10 @@ fn concat_fn() FuncDef {
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_SHIFT),
                   .Call("concat_trees"),
+                  .LocalSet(l_merged_shift),
+                  .RefCast(true, .Named(vi)),
+                  .LocalGet(l_merged_shift),
+                  .Call("collapse_root"),
                   .LocalSet(l_merged_shift),
                   .LocalSet(l_merged),
                   .LocalGet(p_a),
@@ -4241,17 +4402,79 @@ fn slice_last_leaf_fn() FuncDef {
   }
 }
 
-// slice_collapse_root(root, shift) -> (root, shift)
-fn slice_collapse_root_fn() FuncDef {
+// collapse_root(root: VecInternal?, shift: i32) -> (root, shift)
+// Drop levels the trie no longer needs. A root with one child gives way to it. A root
+// with at most rt_ROOT_FILL grandchildren gives way to one node holding them all;
+// children of different parents become neighbours there, so every pair is checked.
+// Costs at most rt_BF steps when nothing changes, and O(rt_BF) per level removed.
+fn collapse_root_fn() FuncDef {
   vi := t_VEC_INTERNAL
   vc := t_VEC_CHILDREN
 
-  // p0=root, p1=shift; L2=count
+  p_root := 0
+  p_shift := 1
+  l_count := 2
+  l_i := 3
+  l_total := 4
+  l_child := 5
+  l_children := 6
+  l_child_count := 7
+
+  load_child: Vector<Instr> = [
+    .LocalGet(p_root),
+    .RefAsNonNull,
+    .StructGet(vi, vi_CHILDREN),
+    .LocalGet(l_i),
+    .ArrayGet(vc),
+    .RefCast(true, .Named(vi)),
+    .LocalSet(l_child),
+    .LocalGet(l_child),
+    .RefAsNonNull,
+    .Call("child_count"),
+    .LocalSet(l_child_count),
+  ]
+  next_child: Vector<Instr> = [
+    .LocalGet(l_total),
+    .LocalGet(l_child_count),
+    .I32Add,
+    .LocalSet(l_total),
+    .LocalGet(l_i),
+    .I32Const(1),
+    .I32Add,
+    .LocalSet(l_i),
+  ]
+  count_grandchildren := load_child
+    .concat(next_child)
+    .concat([
+      .LocalGet(l_total),
+      .I32Const(rt_ROOT_FILL),
+      .I32GtS,
+      .BrIf("brk"),
+      .LocalGet(l_i),
+      .LocalGet(l_count),
+      .I32LtS,
+      .BrIf("count"),
+    ])
+  copy_grandchildren := load_child
+    .concat([
+      .LocalGet(l_children),
+      .RefAsNonNull,
+      .LocalGet(l_total),
+      .LocalGet(l_child),
+      .RefAsNonNull,
+      .StructGet(vi, vi_CHILDREN),
+      .I32Const(0),
+      .LocalGet(l_child_count),
+      .ArrayCopy(vc, vc),
+    ])
+    .concat(next_child)
+    .concat([.LocalGet(l_i), .LocalGet(l_count), .I32LtS, .BrIf("copy")])
+
   .{
-    name: "slice_collapse_root",
+    name: "collapse_root",
     params: [vec_internal_null(), .I32],
     results: [vec_internal_null(), .I32],
-    locals: [.I32],
+    locals: [.I32, .I32, .I32, vec_internal_null(), vec_children_null(), .I32],
     body: [
       .Block(
         "brk",
@@ -4261,39 +4484,81 @@ fn slice_collapse_root_fn() FuncDef {
             "lp",
             .None,
             [
-              .LocalGet(0),
+              .LocalGet(p_root),
               .RefIsNull,
               .BrIf("brk"),
-              .LocalGet(1),
+              .LocalGet(p_shift),
               .I32Const(rt_BITS),
               .I32LeS,
               .BrIf("brk"),
-              .LocalGet(0),
+              .LocalGet(p_root),
               .RefAsNonNull,
               .Call("child_count"),
-              .LocalSet(2),
-              .LocalGet(2),
+              .LocalSet(l_count),
+              .LocalGet(l_count),
               .I32Const(1),
-              .I32Ne,
+              .I32Eq,
+              .If(
+                .None,
+                [
+                  .LocalGet(p_root),
+                  .RefAsNonNull,
+                  .StructGet(vi, vi_CHILDREN),
+                  .I32Const(0),
+                  .ArrayGet(vc),
+                  .RefCast(true, .Named(vi)),
+                  .LocalSet(p_root),
+                  .LocalGet(p_shift),
+                  .I32Const(rt_BITS),
+                  .I32Sub,
+                  .LocalSet(p_shift),
+                  .Br("lp"),
+                ],
+                [],
+              ),
+              .LocalGet(l_count),
+              .I32Const(rt_ROOT_FILL),
+              .I32GtS,
               .BrIf("brk"),
-              .LocalGet(0),
-              .RefAsNonNull,
-              .StructGet(vi, vi_CHILDREN),
               .I32Const(0),
-              .ArrayGet(vc),
-              .RefCast(true, .Named(vi)),
-              .LocalSet(0),
-              .LocalGet(1),
+              .LocalSet(l_i),
+              .I32Const(0),
+              .LocalSet(l_total),
+              .Loop("count", .None, count_grandchildren),
+              .RefNull(.Eq),
+              .I32Const(rt_BF),
+              .ArrayNew(vc),
+              .LocalSet(l_children),
+              .I32Const(0),
+              .LocalSet(l_i),
+              .I32Const(0),
+              .LocalSet(l_total),
+              .Loop("copy", .None, copy_grandchildren),
+              .LocalGet(p_shift),
               .I32Const(rt_BITS),
               .I32Sub,
-              .LocalSet(1),
+              .LocalSet(p_shift),
+              .LocalGet(l_children),
+              .RefAsNonNull,
+              .LocalGet(l_children),
+              .RefAsNonNull,
+              .LocalGet(l_total),
+              .I32Const(0),
+              .LocalGet(l_total),
+              .LocalGet(p_shift),
+              .I32Const(rt_BITS),
+              .I32Sub,
+              .Call("merge_small"),
+              .LocalGet(p_shift),
+              .Call("make_relaxed"),
+              .LocalSet(p_root),
               .Br("lp"),
             ],
           ),
         ],
       ),
-      .LocalGet(0),
-      .LocalGet(1),
+      .LocalGet(p_root),
+      .LocalGet(p_shift),
     ],
   }
 }
@@ -4340,7 +4605,7 @@ fn slice_from_full_tree_fn() FuncDef {
           .LocalSet(5),
           .LocalGet(4),
           .LocalGet(5),
-          .Call("slice_collapse_root"),
+          .Call("collapse_root"),
           .LocalSet(5),
           .LocalSet(4),
           .LocalGet(2),
@@ -4527,7 +4792,7 @@ fn slice_fn() FuncDef {
                   .LocalGet(0),
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_SHIFT),
-                  .Call("slice_collapse_root"),
+                  .Call("collapse_root"),
                   .LocalSet(10),
                   .LocalSet(9),
                   .LocalGet(3),
@@ -5466,36 +5731,12 @@ fn drop_last_fn() FuncDef {
                     ],
                     [],
                   ),
+                  .LocalGet(l_new_root),
+                  .RefCast(true, .Named(t_VEC_INTERNAL)),
                   .LocalGet(l_shift),
-                  .I32Const(rt_BITS),
-                  .I32GtS,
-                  .If(
-                    .None,
-                    [
-                      .LocalGet(l_new_root),
-                      .RefCast(false, .Named(t_VEC_INTERNAL)),
-                      .Call("child_count"),
-                      .I32Const(1),
-                      .I32Eq,
-                      .If(
-                        .None,
-                        [
-                          .LocalGet(l_new_root),
-                          .RefCast(false, .Named(t_VEC_INTERNAL)),
-                          .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
-                          .I32Const(0),
-                          .ArrayGet(t_VEC_CHILDREN),
-                          .LocalSet(l_new_root),
-                          .LocalGet(l_shift),
-                          .I32Const(rt_BITS),
-                          .I32Sub,
-                          .LocalSet(l_new_shift),
-                        ],
-                        [],
-                      ),
-                    ],
-                    [],
-                  ),
+                  .Call("collapse_root"),
+                  .LocalSet(l_new_shift),
+                  .LocalSet(l_new_root),
                 ],
               ),
               .LocalGet(l_len),
@@ -5571,6 +5812,10 @@ fn promote_full_tail_fn() FuncDef {
           .Call("wrap_leaf"),
           .I32Const(rt_BITS),
           .Call("concat_trees"),
+          .LocalSet(l_shift),
+          .RefCast(true, .Named(t_VEC_INTERNAL)),
+          .LocalGet(l_shift),
+          .Call("collapse_root"),
           .LocalSet(l_shift),
           .LocalSet(l_new_root),
         ],
