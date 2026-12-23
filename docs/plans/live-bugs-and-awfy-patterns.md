@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 10, 11, 15, 14, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 10, 11, 15, 14, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -562,6 +562,34 @@ Expected `x`, `in`, `after`; prints `x`, `after`, `in`. Release 0.20.0 does the 
 Cover bare blocks used as values, nested blocks, early return, `try`, `break` and
 `continue` out of the block, and top level.
 
+## Task 23: A function reads an unset variable that is reassigned later
+
+```tw
+y := 1
+fn get() Int { y }
+println(get())
+y = 2
+println(get())
+```
+
+Expected `1`, `2`; prints `0`, `2`. With a vector the first call traps on a null pointer.
+Release 0.20.0 does the same. Each top-level rebinding gets its own storage and named
+functions read the last one, which is still empty when an earlier call runs.
+
+A named function must read the variable's current value at the time of the call. Cover
+`=` and `:=`, rebinding inside blocks and loops, several rebindings, records, dicts,
+functions called through other functions, `pub` functions and importing modules. Decide
+from the spec what a function sees when `:=` reuses the name at a different type, and
+report it before changing results.
+
+## Task 24: An argument read before a later argument rebinds it
+
+`f(n, { n = 5; n })` with `n := 1` passes 5 twice, and `n + { n = 5; n }` gives 10.
+Expected `f(1, 5)` and 6: an earlier operand is evaluated first and keeps its value.
+Release 0.20.0 does the same. Cover call arguments, operators, method receivers, record,
+tuple and vector literals, string interpolation, index bases and conditions, with locals
+and top-level variables. State the left-to-right rule in the spec.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does
@@ -573,3 +601,11 @@ not already break a rule:
   The spec calls it a compile error, and one test relies on the current behaviour.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
 - Joining vectors past 2^31 - 1 elements overflows the length without an error.
+- Assigning a top-level variable inside a named function is accepted and has no effect,
+  and `y[0] = v` on an imported value changes the exporting module's variable. The spec
+  makes the first a compile error. New errors for programs that compile today belong in
+  a minor release, not a patch.
+- A closure created inside a named function reads a top-level variable's current value
+  and does not capture it. Read literally, 7.7 says it should capture. Capturing would
+  break programs that create the closure before the variable is set, so the behaviour
+  stays, pending a decision, and the spec needs a sentence either way.
