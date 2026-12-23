@@ -7,6 +7,7 @@ use compiler.builtin_refs
 use compiler.builtins.{make_builtin_registry}
 use compiler.checker
 use compiler.contracts.{BuiltinContract}
+use compiler.core_fold.{fold_children}
 use compiler.core_ir
 use compiler.core_linker.dce
 use compiler.core_linker
@@ -264,6 +265,23 @@ fn join_names(names: Vector<String>) String {
   }
 
   result
+}
+
+fn init_body(lr: lower_core.LowerResult) Result<core_ir.CoreExpr, String> {
+  for f in lr.module.functions {
+    if f.is_init {
+      return .Ok(f.body)
+    }
+  }
+
+  .Err("expected an init function")
+}
+
+fn closure_capture_count(expr: core_ir.CoreExpr) Int {
+  case expr.kind {
+    .MakeClosure(_, captures) => captures.len(),
+    _ => fold_children(expr, 0, fn(n, child) { n + closure_capture_count(child) }),
+  }
 }
 
 fn has_global_local(expr: core_ir.CoreExpr) Bool {
@@ -1049,6 +1067,15 @@ pub fn suite() runner.Suite {
           !has_make_closure_capture(f_body, 0),
           "module global add5 should remain a GlobalLocal, not a closure capture",
         )
+        .Ok({})
+      },
+    )
+    .test(
+      "top-level closure captures only globals that are written again",
+      fn() Result<Void, String> {
+        src := "a := 1\nb := 2\nc := 3\nc = 4\nf := fn() Int { a + b + c }\nif true { b = 5 }"
+        init := try init_body(try lower_src_with_builtin_env(src))
+        try assert.equal(closure_capture_count(init), 1)
         .Ok({})
       },
     )

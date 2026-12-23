@@ -8,7 +8,9 @@ use @std.date
 use @std.proc
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-use compiler.anf_analysis.{collect_free_locals, collect_init_binding_locals, set_has}
+use compiler.anf_analysis.{
+  collect_assigned_locals, collect_free_locals, collect_init_binding_locals, set_has,
+}
 use compiler.builtins.{make_builtin_registry}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
@@ -68,10 +70,31 @@ fn compute_pinned(module: AnfModule) Dict<Int, Bool> {
   pinned
 }
 
+// Module globals assigned after their definition. Only init functions write them, and
+// name them by the same ids as locals, so a local that is assigned there can stand
+// for an unrelated global. That only keeps a copy that could have been removed.
+fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
+  written: Dict<Int, Bool> = Dict.new()
+
+  for f in module.functions {
+    if f.is_init {
+      for id in collect_assigned_locals(f.body).keys() {
+        written[id] = true
+      }
+    }
+  }
+
+  written
+}
+
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{ pinned: Dict<Int, Bool>, semantics: OptimizerSemantics? }
+type OptimizerContext = .{
+  pinned: Dict<Int, Bool>,
+  written_globals: Dict<Int, Bool>,
+  semantics: OptimizerSemantics?,
+}
 
 type PassTiming = .{
   dead_let: Float,
@@ -151,7 +174,7 @@ fn anf_depth_exceeds(expr: AnfExpr, limit: Int) Bool {
 }
 
 fn optimizer_context(module: AnfModule, semantics: OptimizerSemantics?) OptimizerContext {
-  .{ pinned: compute_pinned(module), semantics }
+  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module), semantics }
 }
 
 // ── optimize_function_with_context ──────────────────────────────────
@@ -189,7 +212,7 @@ fn run_fixed_point_simplifications(expr: AnfExpr, ctx: OptimizerContext) FixedPo
     cur = r1.expr
     tb := date.now()
     timing.dead_let = timing.dead_let + (tb - ta)
-    r2 := copy_propagate_with_pinned(cur, ctx.pinned)
+    r2 := copy_propagate_with_pinned(cur, ctx.pinned, ctx.written_globals)
     cur = r2.expr
     tc := date.now()
     timing.copy_prop = timing.copy_prop + (tc - tb)

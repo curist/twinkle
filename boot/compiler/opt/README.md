@@ -85,6 +85,8 @@ Propagation rules:
   `ALitVoid`, `AGlobalFunc`): always safe to duplicate, propagated at any use count >= 1.
 - **Local-to-local** (`ALocal(u)`): propagated only when `t` is used exactly once and
   neither `t` nor `u` is reassigned (`AAssign` target), to avoid observing stale values.
+- **Module globals** (`AGlobalLocal(g)`): propagated at any use count unless top-level code
+  assigns `g` after its definition, because a later read could see the newer value.
 
 Uses `count_uses_excluding_free_vars` so that closure free var positions (which cannot
 accept arbitrary atoms) don't inflate the use count. `ARecordUpdate.can_reuse` is a

@@ -507,6 +507,42 @@ closures passed to functions, stored in globals, nested, and created in loops, a
 variables imported from another module. Search boot sources, the standard library,
 examples and tests for code that relies on the current behaviour.
 
+**Fixed.** A top-level variable is a module global. A top-level `y = 2` makes a new global,
+so a closure that reads the old one stays correct. A rebinding inside a block, or an
+index or field update, writes the existing global, and the closure read it when it ran.
+Lowering now copies such a global into a local where the closure or `defer` is created,
+and from there it is an ordinary capture. A global that is never written again is still
+read directly, and the output for such programs is unchanged.
+
+A second cause gave the same wrong values without a closure. After
+`if true { a := y; y = 2 }`, reading `a` gave 2, because copy propagation replaced `a`
+with the global. It no longer does that for a global that is written again.
+
+`top_level_capture_suite.tw` pins this. Random programs also gave the same output at top
+level and inside a function, with in-place updates on and off. Nothing in the boot
+sources, standard library, examples or tests relied on the old behaviour, and stage0
+already captured by value.
+
+Release note: closures and `defer` written at top level now keep the values their
+variables had when they were created, as they already did inside functions; use a `Cell`
+where a closure should see later changes.
+
+Named functions still read the module's variables when they run, and so do the closures
+they create. Still open:
+
+- `y := [1]; fn mk() fn() Int { fn() { y[0] } }; g := mk(); y[0] = 2; g()` gives 2, and
+  7.7 read literally says 1. Capturing there is not a plain fix: `mk` may run before `y`
+  has a value, where reading it late works today.
+- A named function uses the last top-level binding of a name. Called before that
+  statement runs, it reads an unset variable: `y := 1; fn f() Int { y }; f(); y = 2`
+  gives 0, and a vector traps with a null pointer.
+- An importing module can update an imported value with `y[0] = 2`, and the exporting
+  module then sees it, although exported names cannot be rebound.
+- `y[0] = 2` or `y = 2` on a module variable inside a named function is accepted and has
+  no effect.
+- An argument is read after a later argument's block has run: `f(n, { n = 5; n })`
+  passes 5 twice, also inside a function.
+
 ## Task 22: A `defer` in a bare block runs at function exit
 
 `docs/spec.md` ties a `defer` to the nearest enclosing `{ ... }`.

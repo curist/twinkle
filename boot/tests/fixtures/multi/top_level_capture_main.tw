@@ -1,0 +1,23 @@
+//! Fixture: closures over variables that come from another module. Exits with
+//! the number of the first failed check.
+
+use @std.proc
+
+use .top_level_capture_lib as lib
+use .top_level_capture_lib.{later, shared, start}
+
+fn expect(ok: Bool, n: Int) Void {
+  if !ok {
+    proc.exit(n)
+  }
+}
+
+expect(start() == 1, 1)
+expect(later() == 2 and lib.current() == 2, 2)
+
+direct := fn() Int { shared[0] + lib.shared[0] }
+copy := shared
+copied := fn() Int { copy[0] }
+copy[0] = 7
+expect(direct() == 2, 3)
+expect(copied() == 1 and copy[0] == 7, 4)
