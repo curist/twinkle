@@ -475,6 +475,12 @@ element family. The cost of a small slice must not grow with the source length b
 the trie's depth. Check `drop_first`, string and `View` paths for the same shortcut, and
 stage0's copy.
 
+**Fixed.** The short path turned the whole vector into an array and cut the window out
+of it. `slice_small` now finds the leaves under the window by descending the trie, and
+copies only the wanted elements into a new tail, in boot and stage0. `take`, `drop`,
+`drop_first` and windows of unboxed vectors all go through `slice`, so they gain too.
+`String` slices and `View` never had this copy. A range outside the vector still traps.
+
 ## Task 21: Closures and defers do not capture top-level variables by value
 
 `docs/spec.md` 7.7 says a closure captures each variable's value where it is defined,

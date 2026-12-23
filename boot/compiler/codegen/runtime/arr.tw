@@ -311,6 +311,7 @@ pub fn module() WasmModule {
     slice_last_leaf_fn(),
     collapse_root_fn(),
     slice_from_full_tree_fn(),
+    slice_small_fn(),
     slice_fn(),
     slice_take_fast_fn(),
     pop_tail_fn(),
@@ -4712,27 +4713,144 @@ fn slice_take_fast_fn() FuncDef {
   }
 }
 
+// slice_small(vec: PVec, start: i32, count: i32) -> PVec
+// Copy a window of 1 to rt_BF elements into a new tail. Only the leaves the window
+// touches are read. Away from the outer edges, two neighbouring leaves hold more than
+// rt_BF elements together, so there are few of them, and the cost depends on the trie's
+// depth and not on its length. The result shares nothing with the source.
+//
+// `slice` does not check its range. A window past the end finds too few elements in
+// the tail, and a negative start compares as a large position, so the copy from the
+// tail traps in both cases. A negative count traps when the new tail is allocated.
+fn slice_small_fn() FuncDef {
+  p_vec := 0
+  p_start := 1
+  p_count := 2
+  l_out := 3
+  l_filled := 4
+  l_trie_count := 5
+  l_leaf := 6
+  l_offset := 7
+  l_chunk := 8
+
+  ta := t_ARRAY
+
+  .{
+    name: "slice_small",
+    params: [pvec_ref(), .I32, .I32],
+    results: [pvec_ref()],
+    locals: [arr_null(), .I32, .I32, arr_null(), .I32, .I32],
+    body: [
+      .RefNull(.None_),
+      .LocalGet(p_count),
+      .ArrayNew(ta),
+      .LocalSet(l_out),
+      .LocalGet(p_vec),
+      .StructGet(t_PVEC, pv_LEN),
+      .LocalGet(p_vec),
+      .StructGet(t_PVEC, pv_TAIL),
+      .ArrayLen,
+      .I32Sub,
+      .LocalSet(l_trie_count),
+      .Block(
+        "brk",
+        .None,
+        [
+          .Loop(
+            "lp",
+            .None,
+            [
+              .LocalGet(l_filled),
+              .LocalGet(p_count),
+              .I32GeS,
+              .BrIf("brk"),
+              .LocalGet(p_start),
+              .LocalGet(l_filled),
+              .I32Add,
+              .LocalGet(l_trie_count),
+              .I32GeU,
+              .BrIf("brk"),
+              .LocalGet(p_vec),
+              .LocalGet(p_start),
+              .LocalGet(l_filled),
+              .I32Add,
+              .Call("get_leaf"),
+              .LocalSet(l_offset),
+              .LocalSet(l_leaf),
+              // Take the rest of this leaf, or less if the window ends inside it.
+              .LocalGet(l_leaf),
+              .RefAsNonNull,
+              .ArrayLen,
+              .LocalGet(l_offset),
+              .I32Sub,
+              .LocalSet(l_chunk),
+              .LocalGet(p_count),
+              .LocalGet(l_filled),
+              .I32Sub,
+              .LocalGet(l_chunk),
+              .I32LtS,
+              .If(.None, [.LocalGet(p_count), .LocalGet(l_filled), .I32Sub, .LocalSet(l_chunk)], []),
+              .LocalGet(l_out),
+              .RefAsNonNull,
+              .LocalGet(l_filled),
+              .LocalGet(l_leaf),
+              .RefAsNonNull,
+              .LocalGet(l_offset),
+              .LocalGet(l_chunk),
+              .ArrayCopy(ta, ta),
+              .LocalGet(l_filled),
+              .LocalGet(l_chunk),
+              .I32Add,
+              .LocalSet(l_filled),
+              .Br("lp"),
+            ],
+          ),
+        ],
+      ),
+      .LocalGet(l_filled),
+      .LocalGet(p_count),
+      .I32LtS,
+      .If(
+        .None,
+        [
+          .LocalGet(l_out),
+          .RefAsNonNull,
+          .LocalGet(l_filled),
+          .LocalGet(p_vec),
+          .StructGet(t_PVEC, pv_TAIL),
+          .LocalGet(p_start),
+          .LocalGet(l_filled),
+          .I32Add,
+          .LocalGet(l_trie_count),
+          .I32Sub,
+          .LocalGet(p_count),
+          .LocalGet(l_filled),
+          .I32Sub,
+          .ArrayCopy(ta, ta),
+        ],
+        [],
+      ),
+      .LocalGet(p_count),
+      .I32Const(0),
+      .RefNull(.Named(t_VEC_INTERNAL)),
+      .LocalGet(l_out),
+      .RefAsNonNull,
+      .StructNew(t_PVEC),
+    ],
+  }
+}
+
 // slice(vec: PVec?, start: i32, end: i32) -> PVec
 fn slice_fn() FuncDef {
-  ta := t_ARRAY
   vi := t_VEC_INTERNAL
 
-  // p0=vec, p1=start, p2=end; L3=len, L4=tmp_array, L5=tmp_leaf,
-  // L6=full_node, L7=full_shift, L8=trimmed, L9=new_root, L10=new_shift
+  // p0=vec, p1=start, p2=end; L3=count, L4=full_node, L5=full_shift, L6=trimmed,
+  // L7=new_root, L8=new_shift
   .{
     name: "slice",
     params: [pvec_null(), .I32, .I32],
     results: [pvec_ref()],
-    locals: [
-      .I32,
-      arr_null(),
-      arr_null(),
-      ref_eq_null(),
-      .I32,
-      ref_eq_null(),
-      vec_internal_null(),
-      .I32,
-    ],
+    locals: [.I32, ref_eq_null(), .I32, ref_eq_null(), vec_internal_null(), .I32],
     body: [
       .LocalGet(2),
       .LocalGet(1),
@@ -4793,11 +4911,11 @@ fn slice_fn() FuncDef {
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_SHIFT),
                   .Call("collapse_root"),
-                  .LocalSet(10),
-                  .LocalSet(9),
+                  .LocalSet(8),
+                  .LocalSet(7),
                   .LocalGet(3),
-                  .LocalGet(10),
-                  .LocalGet(9),
+                  .LocalGet(8),
+                  .LocalGet(7),
                   .LocalGet(0),
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_TAIL),
@@ -4825,23 +4943,10 @@ fn slice_fn() FuncDef {
                         .Some(pvec_ref()),
                         [
                           .LocalGet(0),
-                          .Call("to_array"),
-                          .LocalSet(4),
-                          .RefNull(.None_),
-                          .LocalGet(3),
-                          .ArrayNew(ta),
-                          .LocalSet(5),
-                          .LocalGet(5),
-                          .RefAsNonNull,
-                          .I32Const(0),
-                          .LocalGet(4),
                           .RefAsNonNull,
                           .LocalGet(1),
                           .LocalGet(3),
-                          .ArrayCopy(ta, ta),
-                          .LocalGet(5),
-                          .RefAsNonNull,
-                          .Call("from_array"),
+                          .Call("slice_small"),
                         ],
                         [
                           .LocalGet(0),
@@ -4855,9 +4960,9 @@ fn slice_fn() FuncDef {
                               .RefAsNonNull,
                               .StructGet(t_PVEC, pv_TAIL),
                               .RefCast(false, .Eq),
-                              .LocalSet(6),
+                              .LocalSet(4),
                               .I32Const(0),
-                              .LocalSet(7),
+                              .LocalSet(5),
                             ],
                             [
                               .LocalGet(0),
@@ -4873,11 +4978,11 @@ fn slice_fn() FuncDef {
                                   .StructGet(t_PVEC, pv_ROOT),
                                   .RefAsNonNull,
                                   .RefCast(false, .Eq),
-                                  .LocalSet(6),
+                                  .LocalSet(4),
                                   .LocalGet(0),
                                   .RefAsNonNull,
                                   .StructGet(t_PVEC, pv_SHIFT),
-                                  .LocalSet(7),
+                                  .LocalSet(5),
                                 ],
                                 [
                                   .LocalGet(0),
@@ -4893,35 +4998,35 @@ fn slice_fn() FuncDef {
                                   .Call("wrap_leaf"),
                                   .I32Const(rt_BITS),
                                   .Call("concat_trees"),
-                                  .LocalSet(7),
-                                  .LocalSet(6),
+                                  .LocalSet(5),
+                                  .LocalSet(4),
                                 ],
                               ),
                             ],
                           ),
-                          .LocalGet(6),
+                          .LocalGet(4),
                           .RefAsNonNull,
-                          .LocalGet(7),
+                          .LocalGet(5),
                           .LocalGet(2),
                           .Call("slice_trim_right"),
-                          .LocalSet(8),
+                          .LocalSet(6),
                           .LocalGet(1),
                           .I32Eqz,
                           .If(
                             .None,
                             [],
                             [
-                              .LocalGet(8),
+                              .LocalGet(6),
                               .RefAsNonNull,
-                              .LocalGet(7),
+                              .LocalGet(5),
                               .LocalGet(1),
                               .Call("slice_trim_left"),
-                              .LocalSet(8),
+                              .LocalSet(6),
                             ],
                           ),
-                          .LocalGet(8),
+                          .LocalGet(6),
                           .RefAsNonNull,
-                          .LocalGet(7),
+                          .LocalGet(5),
                           .LocalGet(3),
                           .Call("slice_from_full_tree"),
                         ],

@@ -380,6 +380,71 @@ fn drained_total() Int {
   total
 }
 
+// Take short windows around leaf and node boundaries, then change each window and the
+// source. No version may see a change made to another.
+fn check_windows<T: Eq>(source: Version<T>, label: String, make: fn(Int) T) Result<Void, String> {
+  size := source.model.size
+  kept: Vector<Version<T>> = []
+  for edge in [0, 32, 64, 1024, 1056, size] {
+    for from in edge - 34..edge + 5 {
+      for width in [0, 1, 2, 3, 16, 31, 32, 33] {
+        to := from + width
+        if from >= 0 and to <= size {
+          window := Version.{ xs: source.xs.slice(from, to), model: source.model.narrow(from, to) }
+          try matches(window.xs, window.model, make, "${label} ${from}..${to}")
+          kept = .append(window)
+        }
+      }
+    }
+  }
+  for window, i in kept {
+    xs := window.xs
+    if xs.len() > 0 {
+      xs[0] = make(90001)
+      xs[xs.len() - 1] = make(90002)
+    }
+    xs = .append(make(90003)).drop_first()
+    if xs.len() > 0 {
+      xs[0] = make(90004)
+    }
+    try matches(window.xs, window.model, make, "${label} window ${i} after edits to a copy")
+  }
+  changed := source.xs
+  model := source.model
+  for at in 0..size {
+    changed[at] = make(80000 + at)
+    model = .put_key(at, 80000 + at)
+  }
+  try matches(changed, model, make, "${label} edited source")
+  for window, i in kept {
+    try matches(window.xs, window.model, make, "${label} window ${i} after edits to the source")
+  }
+  matches(source.xs, source.model, make, "${label} source")
+}
+
+fn joined<T>(a: Int, b: Int, make: fn(Int) T) Version<T> {
+  .{
+    xs: build(a, 0, make).concat(build(b, 5000, make)),
+    model: build_model(a, 0).join_model(build_model(b, 5000)),
+  }
+}
+
+// Evenly filled tries come from building in one go, uneven ones from joining.
+fn check_small_windows<T: Eq>(make: fn(Int) T) Result<Void, String> {
+  for size in [20, 33, 70, 1056, 1100] {
+    even := Version.{ xs: build(size, 0, make), model: build_model(size, 0) }
+    try even.check_windows("even ${size}", make)
+  }
+  for sizes in [(3, 40), (1, 33), (3, 1090), (1030, 70)] {
+    (a, b) := sizes
+    try joined(a, b, make).check_windows("joined ${a}+${b}", make)
+  }
+  short := cut_at_root_split(make)
+  tall := Version.{ xs: repeat(short.xs, 32), model: short.model.repeat_model(32) }
+  try short.check_windows("cut", make)
+  tall.check_windows("repeated", make)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector model")
@@ -411,6 +476,38 @@ pub fn suite() runner.Suite {
       "String vectors match the model",
       fn() {
         check_family(fn(key) {
+          "k${key}"
+        })
+      },
+    )
+    .test(
+      "short windows of Int vectors match the model",
+      fn() {
+        check_small_windows(fn(key) { key })
+      },
+    )
+    .test(
+      "short windows of Float vectors match the model",
+      fn() {
+        check_small_windows(fn(key) { key.to_float() })
+      },
+    )
+    .test(
+      "short windows of Bool vectors match the model",
+      fn() {
+        check_small_windows(fn(key) { key % 3 == 0 })
+      },
+    )
+    .test(
+      "short windows of Byte vectors match the model",
+      fn() {
+        check_small_windows(fn(key) { Byte.from_int(key % 251).unwrap_or(0) })
+      },
+    )
+    .test(
+      "short windows of String vectors match the model",
+      fn() {
+        check_small_windows(fn(key) {
           "k${key}"
         })
       },
