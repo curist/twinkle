@@ -113,6 +113,12 @@ pub fn nominal_struct_sym(name: String, ty: MonoType) String {
   "$${name}$${mono_to_key(ty)}"
 }
 
+/// Identifies a record towards the host of a library, in the names of the exported
+/// helpers that read and build it. Records of two modules can have the same name.
+pub fn lib_record_id(struct_sym: String) String {
+  struct_sym.slice(1, struct_sym.len())
+}
+
 // ── layout_of ───────────────────────────────────────────────────────
 pub fn layout_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
   layout_of_with_facts(ty, env, env.typed_vector_fields, env.typed_vector_payloads)

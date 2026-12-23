@@ -60,7 +60,7 @@ use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, ImportDef, Instr, TypeDef, ValType, WasmModule,
 }
-use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, val_type_of_mono}
+use compiler.codegen.wasm_layout.{layout_of_backend, lib_record_id, mono_to_key, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
@@ -573,23 +573,16 @@ fn emit_lib_exports(
     }
   }
 
-  for name, rec in records {
+  for _, rec in records {
     case rec {
-      .Rec(rec_name, sym, fields) => {
-        funcs = .append(emit_record_read(rec_name, sym, fields, base_ctx)).append(
-          emit_record_make(rec_name, sym, fields, base_ctx),
+      .Rec(_, sym, fields) => {
+        funcs = .append(emit_record_read(sym, fields, base_ctx)).append(
+          emit_record_make(sym, fields, base_ctx),
         )
+        id := lib_record_id(sym)
         exports = .append(
-          ExportDef.{
-            wasm_name: "__lib_read_rec_${rec_name}",
-            func_sym: "__lib_read_rec_${rec_name}",
-          },
-        ).append(
-          ExportDef.{
-            wasm_name: "__lib_make_rec_${rec_name}",
-            func_sym: "__lib_make_rec_${rec_name}",
-          },
-        )
+          ExportDef.{ wasm_name: "__lib_read_rec_${id}", func_sym: "__lib_read_rec_${id}" },
+        ).append(ExportDef.{ wasm_name: "__lib_make_rec_${id}", func_sym: "__lib_make_rec_${id}" })
       },
       _ => {},
     }
@@ -750,9 +743,9 @@ fn collect_records(t: LibType, acc: Dict<String, LibType>) Dict<String, LibType>
   case t {
     .Vec(e) => collect_records(e, acc),
     .Dct(k, v) => collect_records(v, collect_records(k, acc)),
-    .Rec(name, _, fields) => {
+    .Rec(_, sym, fields) => {
       out := acc
-      out[name] = t
+      out[sym] = t
       for f in fields {
         out = collect_records(f.ty, out)
       }
@@ -762,10 +755,10 @@ fn collect_records(t: LibType, acc: Dict<String, LibType>) Dict<String, LibType>
   }
 }
 
-// `__lib_read_rec_<name>(s: anyref) -> rt_types__Array`: box each struct field
+// `__lib_read_rec_<id>(s: anyref) -> rt_types__Array`: box each struct field
 // into a flat array (compound/ref fields pass through as anyref for the host to
 // recurse into).
-fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
+fn emit_record_read(sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
   field_vts := struct_field_val_types(sym, ctx)
   body: Vector<Instr> = []
   idx := 0
@@ -779,7 +772,7 @@ fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, ctx: Em
 
   body = .append(.ArrayNewFixed("rt_types__Array", fields.len()))
   .{
-    name: "__lib_read_rec_${name}",
+    name: "__lib_read_rec_${lib_record_id(sym)}",
     params: [.Anyref],
     results: [.Ref(false, .Named("rt_types__Array"))],
     locals: [],
@@ -787,9 +780,9 @@ fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, ctx: Em
   }
 }
 
-// `__lib_make_rec_<name>(a: rt_types__Array) -> (ref struct)`: unbox each array
+// `__lib_make_rec_<id>(a: rt_types__Array) -> (ref struct)`: unbox each array
 // element to its field type and build the struct.
-fn emit_record_make(name: String, sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
+fn emit_record_make(sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
   field_vts := struct_field_val_types(sym, ctx)
   body: Vector<Instr> = []
   idx := 0
@@ -803,7 +796,7 @@ fn emit_record_make(name: String, sym: String, fields: Vector<LibField>, ctx: Em
 
   body = .append(.StructNew(sym))
   .{
-    name: "__lib_make_rec_${name}",
+    name: "__lib_make_rec_${lib_record_id(sym)}",
     params: [.Ref(false, .Named("rt_types__Array"))],
     results: [.Ref(false, .Named(sym))],
     locals: [],

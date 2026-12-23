@@ -179,6 +179,14 @@ test("loadLib round-trips a record", async () => {
   assert.deepEqual(lib.swap({ x: 3n, y: 4n }), { x: 4n, y: 3n });
 });
 
+test("loadLib tells records of the same name apart", async () => {
+  const lib = await loadLib(await compile(join(here, "fixtures", "same_name_records", "main.tw"), { lib: true }));
+  assert.deepEqual(lib.size(1n, 2n), { w: 1n, h: 2n });
+  assert.equal(lib.area({ w: 3n, h: 4n }), 12n);
+  assert.deepEqual(lib.label("a"), { text: "a" });
+  assert.equal(lib.text({ text: "b" }), "b");
+});
+
 test("loadLib round-trips a record whose vector fields are stored unboxed", async () => {
   // Building each field with `collect` and only indexing it lets the compiler keep
   // the vector unboxed inside the record; the host still sees plain arrays.

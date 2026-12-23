@@ -304,8 +304,8 @@ pub fn suite() runner.Suite {
           "{\"kind\":\"dict\",\"key\":\"str\",\"val\":\"int\"}",
         )
         try assert.equal(
-          codegen.export_type_json(.Rec("Pt", "", [.{ name: "x", ty: .Int }])),
-          "{\"kind\":\"rec\",\"name\":\"Pt\",\"fields\":[[\"x\",\"int\"]]}",
+          codegen.export_type_json(.Rec("Pt", "$Pt$t30", [.{ name: "x", ty: .Int }])),
+          "{\"kind\":\"rec\",\"name\":\"Pt\",\"id\":\"Pt$t30\",\"fields\":[[\"x\",\"int\"]]}",
         )
         .Ok({})
       },

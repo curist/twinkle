@@ -46,7 +46,7 @@ use compiler.codegen.variant_route
 use compiler.codegen.variant_specialize
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
-use compiler.codegen.wasm_layout.{EqTypeLayouts, collect_eq_type_layouts}
+use compiler.codegen.wasm_layout.{EqTypeLayouts, collect_eq_type_layouts, lib_record_id}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
@@ -525,13 +525,15 @@ pub fn export_type_json(t: LibType) String {
     },
     .Vec(e) => "{\"kind\":\"vec\",\"elem\":${export_type_json(e)}}",
     .Dct(k, v) => "{\"kind\":\"dict\",\"key\":${export_type_json(k)},\"val\":${export_type_json(v)}}",
-    .Rec(name, _, fields) => {
+    .Rec(name, sym, fields) => {
       // Record and field names are identifiers, so no JSON escaping is needed.
-      // The wasm struct sym is codegen-internal and stays out of the descriptor.
+      // The host finds the helpers of the record by `id`.
       parts := collect f in fields {
         "[\"${f.name}\",${export_type_json(f.ty)}]"
       }
-      "{\"kind\":\"rec\",\"name\":\"${name}\",\"fields\":[${parts.join(",")}]}"
+      "{\"kind\":\"rec\",\"name\":\"${name}\",\"id\":\"${lib_record_id(sym)}\",\"fields\":[${parts.join(
+        ",",
+      )}]}"
     },
   }
 }

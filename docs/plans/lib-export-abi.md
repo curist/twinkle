@@ -164,7 +164,8 @@ JS makes one top-level call per direction, then walks the **recursive
 
 * `{"kind":"vec","elem":D}` → JS array;
 * `{"kind":"dict","key":D,"val":D}` → JS object (String keys) / Map (otherwise);
-* `{"kind":"rec","name":N,"fields":[[name,D],…]}` → JS object.
+* `{"kind":"rec","name":N,"id":I,"fields":[[name,D],…]}` → JS object. `I` names the
+  helpers, because records of two modules can share the name `N`.
 
 Records: the classifier runs post-typecheck, where field names and declaration
 order are in the `ResolvedEnv`; make/read use `StructNew`/`StructGet` in

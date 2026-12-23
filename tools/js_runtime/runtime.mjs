@@ -1532,6 +1532,12 @@ function jsElemToGuest(value, desc, b, instance) {
     : boxedJsToGuest(value, desc, b);
 }
 
+// Two records can share a name, so their helpers are named by id. A library built
+// before descriptors had one uses the name.
+function recId(desc) {
+  return desc.id ?? desc.name;
+}
+
 // Convert a guest compound (its GC ref) into a plain JS value, walking the
 // recursive descriptor in parallel with the flat-array tree the guest helpers
 // produce. Extended for dict/rec in later tasks.
@@ -1549,7 +1555,7 @@ function guestToJs(ref, desc, b, instance) {
     return out;
   }
   if (desc.kind === "rec") {
-    const flat = instance.exports["__lib_read_rec_" + desc.name](ref);
+    const flat = instance.exports["__lib_read_rec_" + recId(desc)](ref);
     const out = {};
     for (let i = 0; i < desc.fields.length; i++) {
       const [fname, fdesc] = desc.fields[i];
@@ -1611,7 +1617,7 @@ function jsToGuest(value, desc, b, instance) {
       const [fname, fdesc] = desc.fields[i];
       b.array_set(flat, i, jsElemToGuest(value[fname], fdesc, b, instance));
     }
-    return instance.exports["__lib_make_rec_" + desc.name](flat);
+    return instance.exports["__lib_make_rec_" + recId(desc)](flat);
   }
   if (desc.kind === "dict") {
     let d = instance.exports.__lib_dict_new();
