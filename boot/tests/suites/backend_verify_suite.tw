@@ -3,9 +3,10 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
-use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, SlotInfo}
+use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, ReprKind, SlotInfo}
+use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.verify.{verify_prepared_module, verify_prepared_module_with_level}
 use compiler.base_env
 use compiler.builtins.{BuiltinClosurePolicy, BuiltinRegistry, make_builtin_registry}
@@ -228,6 +229,42 @@ fn slots_with_wasm_type(pf: PreparedFunc, target_sid: Int, wasm_type: ValType) D
   }
 
   out
+}
+
+// `f(v: Vector<Int>)` with `v` stored as `repr`, whose body calls `callee` on it
+// and returns the result.
+fn call_on_vector(
+  callee: String,
+  extra: Vector<Atom>,
+  ret: MonoType,
+  repr: ReprKind,
+  expected: String,
+) Result<Void, String> {
+  env := base_env.builtin_env()
+  builtins := empty_builtins()
+  args: Vector<Atom> = [.ALocal(lid(0))]
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(builtins.id(callee)), args.concat(extra)),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  func := mk_func_def(1, "f", [mk_param(0, .Vector(.Int))], ret, body, mk_mono_map([10], [ret]))
+  prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
+  try verify_ok_with_env(prepared, env, builtins)
+  pf := first_func(prepared)
+  sid := pf.params[0]
+  slots := pf.slots
+
+  case slots[sid.id] {
+    .Some(info) => {
+      info.repr = repr
+      info.wasm_type = wasm_type_of_repr(repr, info.mono, env)
+      slots[sid.id] = info
+    },
+    .None => return .Err("missing slot"),
+  }
+  verify_err_with_env(replace_func(prepared, rewrite_func(pf, slots)), env, builtins, expected)
 }
 
 pub fn suite() runner.Suite {
@@ -739,6 +776,50 @@ pub fn suite() runner.Suite {
         )
         prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
         verify_err_with_env(prepared, env, builtins, "must not capture locals")
+      },
+    )
+    .test(
+      "an intrinsic read of an unboxed vector is rejected",
+      fn() {
+        // `vector$get` reads the boxed struct directly; nothing converts its operand.
+        call_on_vector(
+          "vector$get",
+          [.ALitInt(0)],
+          .Optional(.Int),
+          .TypedVec(.I64),
+          "vector repr mismatch at vector$get",
+        )
+      },
+    )
+    .test(
+      "a flat buffer passed where a persistent vector is expected is rejected",
+      fn() {
+        // Both are references, but no cast turns one struct into the other.
+        call_on_vector("vector$drop_last", [], .Vector(.Int), .MutVec(.I64), "MutVecI64")
+      },
+    )
+    .test(
+      "a flat buffer cannot be appended to as a persistent vector",
+      fn() {
+        call_on_vector(
+          "vector$append",
+          [.ALitInt(0)],
+          .Vector(.Int),
+          .MutVec(.I64),
+          "vector repr mismatch",
+        )
+      },
+    )
+    .test(
+      "an append result keeps the representation of its base",
+      fn() {
+        call_on_vector(
+          "vector$append",
+          [.ALitInt(0)],
+          .Vector(.Int),
+          .TypedVec(.I64),
+          "vector repr mismatch at result of vector$append",
+        )
       },
     )
 }

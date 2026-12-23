@@ -218,6 +218,14 @@ strict. Find out why it misses the invalid Wasm and the illegal cast, and make i
 them. Cover `Float`, `Bool` and `Byte` elements as well as `Int`, and assignment, record
 fields, captures, arguments, returns, branches and loops.
 
+**Fixed.** There were four causes. Routing now decides for a vector, its copies and its
+updated copies together, and leaves them all boxed when any use needs that. A global
+stored into a record field counts as a boxed producer of that field. An update is done
+in place only when its result goes straight back into the same variable; `w := v.append(x)`
+keeps both vectors. An unboxed argument to an `extern` function is now boxed. The verifier
+checks the vector form at calls, intrinsics, returns, branches, globals and erased storage,
+and with the old routing it rejects the two programs it used to miss.
+
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
 A valid program fails to compile when an inner closure captures a variable from
