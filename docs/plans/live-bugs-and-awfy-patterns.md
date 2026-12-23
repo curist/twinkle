@@ -23,7 +23,8 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 19, 10, 15, 31, 14, 26, 2, 8,
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 33, 19, 10, 15, 31, 14, 26, 2,
+32, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -882,6 +883,30 @@ reads in another. Give these operations an unboxed form, or convert at the opera
 keep the field unboxed when its other uses gain from it. Compare whole-vector conversion
 cost against the reads it saves, so that a loop of slices does not get slower.
 
+## Task 32: The formatter repeats comments in a right operand
+
+A comment anywhere inside the right operand of a binary operator is printed again in front
+of the operator each time `twk fmt` runs, so the file keeps growing:
+
+```tw
+x := 1 + case 1 {
+  // A comment.
+  _ => 2,
+}
+```
+
+Print each comment once, where it stands. Check every operator, nested operands, blocks,
+calls and closures, comments at the end of a line and at the end of the operand, and that
+a second run changes nothing.
+
+## Task 33: Two valid or plainly wrong programs end in internal errors
+
+- A program fails to link with "imported FuncId .. targets missing function" when only an
+  imported module uses `Task`. Check the other builtins that are linked on demand.
+- `x: fn(Int) Int = fn(a: Int, b: Int) { a + b }` passes the checker and fails in the
+  backend verifier. Report a type error, also for too few parameters and in every position
+  where a function type is expected.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does
@@ -895,3 +920,5 @@ not already break a rule:
   and does not capture it. Read literally, 7.7 says it should capture. Capturing would
   break programs that create the closure before the variable is set, so the behaviour
   stays, pending a decision, and the spec needs a sentence either way.
+- In a library, `pub x` next to `pub fn __get_x` exports one name twice and gives invalid
+  Wasm. The getter name is part of how a host reads an exported value.
