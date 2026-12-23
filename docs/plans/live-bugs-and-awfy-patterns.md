@@ -62,6 +62,11 @@ Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
 - Extend the liveness condition already used by `reconstruction_projection_dead`.
 - Confirm that existing in-place fixtures and AWFY checksums are unchanged.
 
+**Fixed.** Both recognizers now require the record to be dead when the block ends,
+including in successor blocks. No source program reaches the gap today, because every
+record update that lowering emits is either rebound at once or made on a temporary. It is
+pinned on raw ANF instead. Generated code for AWFY and for the compiler is unchanged.
+
 ## Task 4: In-place updates that do not depend on style
 
 Replaces the towers-only design. General mechanisms, in order: in-place append and

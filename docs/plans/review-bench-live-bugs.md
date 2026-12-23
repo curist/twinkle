@@ -170,16 +170,33 @@ condition (`ownership.tw:528`):
   the removed move", which timing cannot establish.
 - `blk.exit.live` population: verified on every path into `block_prep` (A2).
 
-### Follow-up surfaced by review
+### Follow-up surfaced by review — FIXED
 
-`quartet_ok` (`ownership.tw:466`) ends with the same terminator/edge-only no-rebind
-check, so it carries the same gap: reconstructed-`ARecordUpdate` shape followed by a
-successor read of the original field still licenses the projection as Unique (reproduced
-at the raw-ANF analysis seam: `projected value Unique: true` with live-out 1). No
-end-to-end source-level miscompile has been demonstrated for it yet — the repro needs an
-`ARecordUpdate` carrier rather than the `ARecord` reconstruction used here. Treat as a
-separate entry: write the source-level fixture first, then extend the same liveness
-condition.
+`quartet_ok` ended with the same terminator/edge-only check when the record is not
+rebound. A field that is projected, updated and written back with `ARecordUpdate`
+could be moved although a successor block still read the original record. Both
+recognizers now share one condition, `dead_at_exit`, which also requires the record
+not to be live-out.
+
+This was a latent gap, not a miscompile. No source program reaches it today:
+
+- `ARecordUpdate` comes only from field assignment syntax. Its base is the assigned
+  variable, which the next instruction rebinds; an unnamed temporary read only for
+  that update; or a module global, which is not a local.
+- Copy propagation never replaces a variable that is assigned somewhere, so it cannot
+  put another name in the base position.
+- An instrumented compiler never took the no-rebind path while compiling itself, its
+  test suite, the AWFY programs, the fixtures and the examples.
+
+A new lowering, an inliner or a record-update expression could make it reachable. The
+defect is therefore pinned on raw ANF in `cfg_field_facts_suite.tw`, next to a positive
+test where the successor reads only the new record. `alias_update_base.tw` checks
+printed values for the nearest source forms: a later branch, a loop, an early return, a
+helper and a nested record.
+
+The third caller of `exit_mentions_local`, the transport check, does not share the
+defect. It looks for mentions of the record in every block of the function, so a read
+in a successor is already seen.
 
 ---
 

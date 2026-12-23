@@ -106,6 +106,41 @@ fn record_get(base: LocalId, fid: Int) AnfOp {
   .ARecordGet(.ALocal(base), FieldId.{ id: fid }, TypeId.{ id: 0 })
 }
 
+// The write-back shape with no rebind of the record, followed by a branch:
+//   env := Ctx.{ types: Dict.new() }
+//   t := env.types; t2 := Dict.set(t, 1, 2); env2 := (env.types = t2)
+//   if true { <read_later>.types }
+// Reading L1 sees the old record in a successor block, reading L4 the new one.
+fn write_back_then_branch(b: builtins.BuiltinRegistry, read_later: LocalId) AnfExpr {
+  build: AnfOp = .ARecord(TypeId.{ id: 0 }, [field_atom(0, lid(0))])
+  set: AnfOp = .ACall(
+    .AGlobalFunc(b.method_id("Dict", "set")),
+    [.ALocal(lid(2)), .ALitInt(1), .ALitInt(2)],
+  )
+  write_back: AnfOp = .ARecordUpdate(
+    .ALocal(lid(1)),
+    FieldId.{ id: 0 },
+    .ALocal(lid(3)),
+    false,
+    TypeId.{ id: 0 },
+  )
+  read: AnfExpr = .Let(lid(6), record_get(read_later, 0), span.unknown(), .Atom(.ALitInt(0)))
+  steps: Vector<(LocalId, AnfOp)> = [
+    (lid(0), dict_new_call(b)),
+    (lid(1), build),
+    (lid(2), record_get(lid(1), 0)),
+    (lid(3), set),
+    (lid(4), write_back),
+    (lid(5), .AIf(.ALitBool(true), read, .Atom(.ALitInt(0)))),
+  ]
+  body: AnfExpr = .Atom(.ALitInt(0))
+  for i in 0..steps.len() {
+    (local, op) := steps[steps.len() - 1 - i]
+    body = .Let(local, op, span.unknown(), body)
+  }
+  body
+}
+
 fn is_shell_unique(f: cfg.CfgFunction, local_id: Int) Bool {
   case f.blocks[0].exit.ownership.get(local_id) {
     .Some(t) => t == 0,
@@ -730,6 +765,24 @@ pub fn suite() runner.Suite {
 
         // Base env (lid1) escapes via return -> escape guard fires -> t (lid2) is a borrow, not Unique.
         try assert.is_false(is_shell_unique(f, 2))
+        .Ok({})
+      },
+    )
+    .test(
+      "a field written back into a record that a successor block reads is not moved",
+      fn() {
+        f := analyzed_func(module_of("f", write_back_then_branch(b_reg(), lid(1))))
+        try assert.is_false(is_shell_unique(f, 2))
+        try assert.is_false(field_backing_reusable(f, 4))
+        .Ok({})
+      },
+    )
+    .test(
+      "a field written back is moved when a successor block reads only the new record",
+      fn() {
+        f := analyzed_func(module_of("f", write_back_then_branch(b_reg(), lid(4))))
+        try assert.is_true(is_shell_unique(f, 2))
+        try assert.is_true(field_backing_reusable(f, 4))
         .Ok({})
       },
     )

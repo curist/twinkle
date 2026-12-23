@@ -2,6 +2,8 @@
 // structure. Updating either version must leave the other one as it was.
 type P = .{ a: Vector<Int>, n: Int }
 
+type O = .{ p: P, d: Dict<Int, Int> }
+
 fn mk(n: Int) Vector<Int> {
   collect i in 0..n {
     i + 1
@@ -18,6 +20,16 @@ fn mkd(n: Int) Dict<Int, Int> {
 
 fn mkp(n: Int) P {
   P.{ a: mk(n), n: 0 }
+}
+
+fn mko(n: Int) O {
+  O.{ p: mkp(n), d: mkd(n) }
+}
+
+// Returns a second version of its argument, which the caller may still read.
+fn with_first(p: P, x: Int) P {
+  p.a[0] = x
+  p
 }
 
 fn mkrows(n: Int) Vector<Vector<Int>> {
@@ -195,6 +207,59 @@ fn record_new(n: Int) Int {
   q.a[0] * 1000 + p.a[0] + p.n
 }
 
+// The old record is read only in a later block.
+fn record_read_in_branch(n: Int, c: Bool) Int {
+  p := mkp(n)
+  q := p
+  q.a[0] = 77
+  if c {
+    q.a[0] * 1000 + p.a[0]
+  } else {
+    q.n
+  }
+}
+
+fn nested_read_in_branch(n: Int, c: Bool) Int {
+  o := mko(n)
+  q := o
+  q.p.a[0] = 77
+  q.d[0] = 78
+  if c {
+    q.p.a[0] * 1000 + o.p.a[0] + o.d[0].unwrap_or(0)
+  } else {
+    q.p.n
+  }
+}
+
+fn helper_read_in_branch(n: Int, o: Int?) Int {
+  p := mkp(n)
+  q := with_first(p, 77)
+  case o {
+    .Some(_) => q.a[0] * 1000 + p.a[0],
+    .None => q.n,
+  }
+}
+
+fn helper_read_in_loop(n: Int) Int {
+  p := mkp(n)
+  s := 0
+  for _ in 0..2 {
+    q := with_first(p, 77)
+    s = s + q.a[0] * 1000 + p.a[0]
+  }
+  s
+}
+
+fn read_after_early_return(n: Int, c: Bool) Int {
+  p := mkp(n)
+  q := p
+  q.a = p.a.set_at(0, 77)
+  if c {
+    return q.a[0] * 1000 + p.a[0]
+  }
+  q.n
+}
+
 fn field_old(n: Int) Int {
   p := mkp(n)
   w := p.a.append(1)
@@ -322,6 +387,11 @@ for n in [3, 40, 1100] {
   show("dict_remove_new ${n}", dict_remove_new(n), digest(mkd(n)))
   show("record_old ${n}", record_old(n), 77001)
   show("record_new ${n}", record_new(n), 77001)
+  show("record_read_in_branch ${n}", record_read_in_branch(n, true), 77001)
+  show("nested_read_in_branch ${n}", nested_read_in_branch(n, true), 77002)
+  show("helper_read_in_branch ${n}", helper_read_in_branch(n, .Some(1)), 77001)
+  show("helper_read_in_loop ${n}", helper_read_in_loop(n), 154002)
+  show("read_after_early_return ${n}", read_after_early_return(n, true), 77001)
   show("field_old ${n}", field_old(n), 77001)
   show("field_new ${n}", field_new(n), 77001)
   show("boxed_old ${n}", boxed_old(n), 77011)
