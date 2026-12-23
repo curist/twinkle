@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 10, 11, 15, 14, 2, 8,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 10, 11, 15, 14, 2, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -299,3 +299,25 @@ style, so it must not wait for the Task 4 redesign if a small sound fix exists.
   make one private copy before the writes. Prefer the smaller soundness argument.
 - If neither can be proven sound as a contained change, leave the behaviour as it is,
   record why, and carry the forms into the Task 4 acceptance matrix.
+
+## Task 16: Repeated `concat` and `slice` make a vector too tall to read
+
+Found by review of Task 13. A small vector that has been joined and sliced many times
+returns wrong elements without an error, then traps. In-place updates are not involved,
+and release 0.20.0 is affected. The sequence repeats a 45-element slice 32 times, then
+slices across the root's first boundary; by the third round nearly every read of a
+1440-element vector is wrong.
+
+Reported cause: a slice across that boundary keeps the full trie height, so each round
+adds a level. Once the shift reaches 30, `1 << (shift + 5)` in `vi_nav` wraps.
+
+- Pin the sequence, and extend the random vector tests with repeated join and slice
+  windows that cross the root boundary. Keep every older version and re-check it at the
+  end, not just the version before each edit.
+- Bound the height that `slice` and `concat` can produce, relative to the length.
+  Masking alone is not enough, because the extra levels also slow every read.
+- Correct the header line in `arr.tw` saying extra height costs only time, and state
+  the limit.
+- Assert that results of `concat`, `slice` and `drop_last` are never updated through
+  `rt_arr__set_in_place` while that operation is untested on uneven tries.
+- Apply the same fix to stage0, which uses the same expression.
