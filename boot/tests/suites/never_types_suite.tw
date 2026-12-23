@@ -1,5 +1,6 @@
-// `Never` as a part of types: which values fit where it is expected, and what a type
-// argument that is `Never` means. A program must work or get an ordinary compile error.
+// `Never` as a part of types: which values fit where it is expected, what a type argument
+// that is `Never` means, and what a variable can hold after it was first bound to a function
+// that never returns. A program must work or get an ordinary compile error.
 use @std.testing as runner
 
 use compiler.base_env
@@ -222,6 +223,28 @@ fn test_inferred_type_arguments() Result<Void, String> {
   .Ok({})
 }
 
+fn test_variable_bound_again() Result<Void, String> {
+  closure := "fn(n: Int) { proc.exit(n) }"
+
+  for first in ["stop", closure, "hold(stop).run", "[stop][0]"] {
+    for code in [
+      "g := ${first}\ng = inc\nproc.exit(g(6))\n",
+      "g := ${first}\ng = fn(n: Int) { n + 1 }\nproc.exit(g(6))\n",
+      "g := ${first}\nif inc(1) == 2 { g = hold(inc).run }\nproc.exit(g(6))\n",
+      "g := ${first}\nfor i in 0..2 { if i > 0 { proc.exit(g(6)) }\n g = inc }\n",
+      "fn f(n: Int) Int { g := ${first}\n case n { 6 => { g = inc }, _ => {} }\n x := g(n)\n x }\nproc.exit(f(6))\n",
+      "fn now(n: Int) Int { g(n) }\ng := ${first}\ng = inc\nproc.exit(now(6))\n",
+    ] {
+      try assert_runs(code, 7)
+    }
+
+    // Still a function that never returns.
+    try assert_runs("g := ${first}\ng = ${closure}\nx := g(3)\nproc.exit(1)\n", 3)
+  }
+
+  .Ok({})
+}
+
 fn test_other_holders_bound_again() Result<Void, String> {
   for code in [
     "h := Holder.{ run: stop, tag: 1 }\nh.run = inc\nproc.exit(h.run(6))",
@@ -232,6 +255,18 @@ fn test_other_holders_bound_again() Result<Void, String> {
     "fn f(g: fn(Int) Int) Int { g = inc\n g(6) }\nproc.exit(f(stop))",
   ] {
     try assert_runs(code.concat("\n"), 7)
+  }
+
+  .Ok({})
+}
+
+// A variable that only ever holds functions that never return can be used at any type.
+fn test_variable_used_at_two_types() Result<Void, String> {
+  for rebind in ["", "g = fn(n: Int) { proc.exit(n) }\n", "if inc(1) == 3 { g = stop }\n"] {
+    try assert_runs(
+      "g := stop\n${rebind}a: Int = if inc(1) == 3 { g(1) } else { 5 }\nb: String = if inc(1) == 3 { g(1) } else { \"b\" }\nexpect(b == \"b\", 1)\nproc.exit(a)\n",
+      5,
+    )
   }
 
   .Ok({})
@@ -254,6 +289,8 @@ pub fn suite() runner.Suite {
     .test("a value where Never is expected", test_value_where_never_is_expected)
     .test("written type arguments", test_written_type_arguments)
     .test("inferred type arguments", test_inferred_type_arguments)
+    .test("a variable bound again", test_variable_bound_again)
     .test("other holders bound again", test_other_holders_bound_again)
+    .test("a variable used at two types", test_variable_used_at_two_types)
     .test("error texts", test_error_texts)
 }

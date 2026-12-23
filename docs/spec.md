@@ -1125,6 +1125,10 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
 * A function value whose calls never return can be used where a function with the same
   parameters and any result type is expected. The reverse is a type error. Inside another
   type the two stay different: `Vector<fn() Never>` is not `Vector<fn() Int>`.
+* A variable that is bound to such a function without a type annotation, and bound again
+  later, can hold functions that do return. All its bindings and uses then share one
+  result type. The same goes for a record field, an element or any other place whose type
+  is inferred. If `Never` is written, as in `g: fn(Int) Never = stop`, it is kept.
 * `Never` can be a type argument, written or inferred. No value of it can exist, so a
   `Vector<Never>` is always empty and a `Result<Int, Never>` is always `.Ok`. `Never`
   satisfies `Stringify`, `Eq` and `Ord`.
@@ -1132,6 +1136,11 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
   any other and never changes what a program means.
 * The condition of a `for` or `collect` is not part of its body: a `break` or `continue`
   in the condition belongs to the loop around it.
+
+```tw
+handler := fn(n: Int) { error("no handler") }
+if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
+```
 
 ### `defer`
 

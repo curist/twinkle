@@ -287,6 +287,51 @@ fn expr_breaks(found: Bool, expr: Expr) Bool {
   }
 }
 
+/// The values that the statements `stmts` and the expression `tail` after them give the
+/// variable `name` with `name = value`. A new variable with that name ends its scope.
+pub fn rebound_values(stmts: Vector<Stmt>, tail: Expr?, name: String) Vector<Expr> {
+  in_expr := fn(found: Vector<Expr>, expr: Expr) { expr.rebound_in_expr(name, found) }
+  in_block := fn(found: Vector<Expr>, block: Block) { found.concat(
+    rebound_values(block.stmts, block.tail, name),
+  ) }
+  values: Vector<Expr> = []
+
+  for stmt in stmts {
+    values = stmt.fold_stmt(values, in_expr, in_block)
+
+    case stmt {
+      .Let(ls) => if ls.name == name {
+        if !ls.is_rebind {
+          return values
+        }
+
+        values = .append(ls.value)
+      },
+      .LetPattern(lp) => if lp.pattern.pattern_leaf_idents().contains(name) {
+        return values
+      },
+      _ => {},
+    }
+  }
+
+  fold_optional(tail, values, in_expr)
+}
+
+fn rebound_in_expr(expr: Expr, name: String, found: Vector<Expr>) Vector<Expr> {
+  case expr.kind {
+    .Binary(.Assign, target, value) => if target.kind == .Ident(name) {
+      found = .append(value)
+    },
+    _ => {},
+  }
+
+  expr.fold_parts(
+    found,
+    fn(acc, part) { part.rebound_in_expr(name, acc) },
+    fn(acc, block) { acc.concat(rebound_values(block.stmts, block.tail, name)) },
+  )
+}
+
 fn fold_optional<A>(expr: Expr?, acc: A, on_expr: fn(A, Expr) A) A {
   case expr {
     .Some(e) => on_expr(acc, e),

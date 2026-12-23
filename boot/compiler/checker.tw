@@ -13,7 +13,7 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, ContinueStmt, Expr, ForStmt, FunctionDecl,
   LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt, Stmt, StringPart,
-  TypeExpr, UnOp, pattern_leaf_idents, punned_value,
+  TypeExpr, UnOp, pattern_leaf_idents, punned_value, rebound_values,
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
@@ -54,6 +54,8 @@ pub type InferCtx = .{
   // Expressions, by id, that yield a function which never returns, with its own type.
   // The recorded type of the expression can promise a result instead.
   never_returning: Dict<Int, MonoType>,
+  // The result types that `open_rebound` made, by the id of the bound expression.
+  rebound_results: Dict<Int, MonoType>,
   // The values, by id, that are assigned to a variable of type `Never`.
   unreached_rebinds: Dict<Int, Bool>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
@@ -162,6 +164,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     contract_cache: Dict.new(),
     iterable_lowering: Dict.new(),
     never_returning: Dict.new(),
+    rebound_results: Dict.new(),
     unreached_rebinds: Dict.new(),
     lint_mode,
     rewrites: [],
@@ -1801,6 +1804,49 @@ fn note_never_returning(ctx: InferCtx, expr: Expr, own_ty: MonoType) InferCtx {
   }
 
   ctx
+}
+
+// `g := stop` keeps the knowledge that `g` never returns. If `g` is bound again later, it
+// can hold a function that does return, so then the result type is left open, and the
+// other bindings and uses decide it. `rest` and `tail` follow the binding in its scope.
+fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?) InferCtx {
+  ls := case stmt {
+    .Let(ls) => if ls.is_rebind or ls.ty.is_some() {
+      return ctx
+    } else {
+      ls
+    },
+    _ => return ctx,
+  }
+  params := case ctx.lookup_local(ls.name) {
+    .Some(.Function(params, .Never)) => params,
+    _ => return ctx,
+  }
+
+  // One that is only bound to other functions that never return is still known not to.
+  stays := rebound_values(rest(), tail, ls.name).all(fn(value) {
+    case ctx.synth_exact(value, []).ty {
+      .Function(_, .Never) => true,
+      _ => false,
+    }
+  })
+
+  if stays {
+    return ctx
+  }
+
+  // A top-level binding is checked more than once, but functions have used its first type.
+  opened := case ctx.rebound_results[ls.value.id] {
+    .Some(ty) => ty,
+    .None => {
+      m := ctx.unreached_type(ls.value.span)
+      ctx = m.ctx
+      ctx.rebound_results[ls.value.id] = m.ty
+      m.ty
+    },
+  }
+  ty := MonoType.Function(params, opened)
+  ctx.set_type_map_span(ls.value.id, ls.value.span.start, ty).bind_local(ls.name, ty)
 }
 
 fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
@@ -5623,9 +5669,13 @@ fn synth_block(block: Block, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   cur_ctx := ctx.push_scope()
   cur_diags := diags
 
-  for stmt in block.stmts {
+  for stmt, i in block.stmts {
     r := check_stmt(stmt, cur_ctx, cur_diags)
-    cur_ctx = r.ctx
+    cur_ctx = r.ctx.open_rebound(
+      stmt,
+      fn() { block.stmts.slice(i + 1, block.stmts.len()) },
+      block.tail,
+    )
     cur_diags = r.diags
   }
 
@@ -5650,9 +5700,13 @@ fn check_block(block: Block, expected: MonoType, ctx: InferCtx, diags: Vector<Di
   cur_ctx := ctx.push_scope()
   cur_diags := diags
 
-  for stmt in block.stmts {
+  for stmt, i in block.stmts {
     r := check_stmt(stmt, cur_ctx, cur_diags)
-    cur_ctx = r.ctx
+    cur_ctx = r.ctx.open_rebound(
+      stmt,
+      fn() { block.stmts.slice(i + 1, block.stmts.len()) },
+      block.tail,
+    )
     cur_diags = r.diags
   }
 
@@ -6222,6 +6276,15 @@ fn top_level_binding(ctx: InferCtx, value: Expr, names: Vector<String>) TopLevel
   .{ value_id: value.id, names, types }
 }
 
+fn statements_after(module: Module, index: Int) Vector<Stmt> {
+  collect item in module.items.slice(index + 1, module.items.len()) {
+    case item {
+      .Stmt(stmt) => stmt,
+      _ => continue,
+    }
+  }
+}
+
 fn canonical_top_level_types(ctx: InferCtx, bindings: Vector<TopLevelBinding>) Dict<
   Int,
   Vector<MonoType>,
@@ -6333,7 +6396,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Void). Pass 3 re-checks these with full type information.
   pass1_diags: Vector<DiagKind> = []
 
-  for item in module.items {
+  for item, i in module.items {
     case item {
       .Stmt(stmt) => {
         r := case stmt {
@@ -6342,7 +6405,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
             .None => {
               // Suppress diagnostics — re-checked in Pass 3
               trial := check_let(ls, ctx, [])
-              .{ ctx: trial.ctx, diags: pass1_diags }
+              .{
+                ctx: trial.ctx.open_rebound(stmt, fn() { statements_after(module, i) }, .None),
+                diags: pass1_diags,
+              }
             },
           },
           .LetPattern(lp) => case lp.ty {
@@ -6378,12 +6444,13 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   pass3_diags: Vector<DiagKind> = []
   top_level: Vector<TopLevelBinding> = []
 
-  for item in module.items {
+  for item, i in module.items {
     case item {
       .Stmt(.Let(ls)) => {
         case ls.ty {
           .None => {
             r := check_let(ls, ctx, pass3_diags)
+            r.ctx = .open_rebound(.Let(ls), fn() { statements_after(module, i) }, .None)
 
             // Check if the type changed from Pass 1
             case r.ctx.lookup_local(ls.name) {

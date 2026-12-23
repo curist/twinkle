@@ -794,7 +794,9 @@ another branch and make a valid call trap. The spec states the rule in section 1
 
 The rule also needed its other half. Where `Never` is expected, only an expression that
 never completes fits, so `fn f() Never { 5 }` and a value for a parameter of type `Never`
-are type errors. A type nested in another one must match exactly. `Never` works as a type argument: compiled code uses
+are type errors. A type nested in another one must match exactly. A variable that is first
+bound to a function that never returns, and bound again later, has an open result type, so
+it can hold functions that do return. `Never` works as a type argument: compiled code uses
 `Int` for it wherever a value would be stored, so later passes only see `Never` where
 control stops.
 
