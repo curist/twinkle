@@ -426,6 +426,24 @@ Expected `3` twice. The verifier reports an unknown module global. Reported caus
 lambda body keeps the original name. Pin capture by value at the `defer` statement,
 rebinding afterwards, several defers, and early return.
 
+**Fixed.** The reported cause was right. `defer` copies what it captures into snapshot
+locals, and a closure body names its captures by the outer function's locals, so
+pointing the capture list at a snapshot broke the match. Defer elimination now works on
+the whole module and renames the same locals in the closure's body and in the closures
+nested in it. Snapshot ids are unused in every function, because a snapshot is now named
+in more than one.
+
+A second cause appeared once the names agreed: a snapshot of a variable bound by a `case`
+pattern had no recorded type, so its closure was typed Void. A copy now takes the type of
+its source.
+
+Deferred closures see the values at the `defer` statement, as the spec requires, also
+when a vector, record or dict is updated in place afterwards. `defer_closure_suite.tw`
+pins this.
+
+Stage0 has the same defect. It either rejects the program or traps with an illegal cast,
+so boot sources must not create a capturing closure inside `defer`.
+
 ## Task 19: About twenty short top-level statements exhaust the compiler stack
 
 Twenty lines of `println("0 ${t(collect i in 0..6 { i })}")` fail with "compiler stack

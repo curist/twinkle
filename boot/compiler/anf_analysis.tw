@@ -3,7 +3,7 @@
 //! Uses Dict<Int, Bool> as a set (Twinkle has no HashSet).
 
 use .anf.{AnfExpr, AnfOp, Atom}
-use .core_ir.{CorePattern}
+use .core_ir.{CorePattern, FuncId, LocalId}
 
 // ── Set helpers (Dict<Int, Bool> as set) ────────────────────────────
 pub fn set_has(s: Dict<Int, Bool>, k: Int) Bool {
@@ -343,6 +343,51 @@ fn collect_bound_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
     },
     .ALoop(body) => collect_bound_expr(body, out),
     .ADefer(body) => collect_bound_expr(body, out),
+    _ => out,
+  }
+}
+
+// ── closure_sites ──────────────────────────────────────────────────
+/// Where a function body creates a closure, and the locals it captures there.
+pub type ClosureSite = .{ func_id: FuncId, free_vars: Vector<LocalId> }
+
+pub fn closure_sites(expr: AnfExpr) Vector<ClosureSite> {
+  add_closure_sites(expr, [])
+}
+
+// Walk the Let spine iteratively (long chains are the stack-overflow risk) and
+// recurse only into control-flow branch bodies, whose nesting is shallow. Keeps
+// native-call speed without per-node GC boxing into a Vector worklist.
+fn add_closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  cur := expr
+  done := false
+
+  for !done {
+    case cur {
+      .Let(_, op, _, body) => {
+        out = add_closure_sites_op(op, out)
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  out
+}
+
+fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  case op {
+    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
+    .AIf(_, then_e, else_e) => add_closure_sites(else_e, add_closure_sites(then_e, out)),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        out = add_closure_sites(arm.body, out)
+      }
+
+      out
+    },
+    .ALoop(body) => add_closure_sites(body, out),
+    .ADefer(body) => add_closure_sites(body, out),
     _ => out,
   }
 }

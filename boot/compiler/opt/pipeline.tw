@@ -163,20 +163,13 @@ fn rebuild_func_with_body(func: AnfFunctionDef, body: AnfExpr) AnfFunctionDef {
 fn optimize_function_with_context(func: AnfFunctionDef, ctx: OptimizerContext) FunctionOptimizeResult {
   timing := zero_pass_timing()
 
-  // eliminate_defers first: branch_simplify would otherwise hoist ADefer nodes
-  // out of constant-condition branches, breaking block-scoped defer semantics.
-  ta0 := date.now()
-  deferred := eliminate_defers(func)
-  tb0 := date.now()
-  timing.defer_elim = timing.defer_elim + (tb0 - ta0)
-
-  if anf_depth_exceeds(deferred.body, max_stack_safe_opt_depth) {
-    return .{ func: deferred, timing, rounds: 0, at_cap: false }
+  if anf_depth_exceeds(func.body, max_stack_safe_opt_depth) {
+    return .{ func, timing, rounds: 0, at_cap: false }
   }
 
-  fixed := run_fixed_point_simplifications(deferred.body, ctx)
+  fixed := run_fixed_point_simplifications(func.body, ctx)
   timing = .add_pass_timing(fixed.timing)
-  optimized := rebuild_func_with_body(deferred, fixed.expr)
+  optimized := rebuild_func_with_body(func, fixed.expr)
   .{ func: optimized, timing, rounds: fixed.rounds, at_cap: fixed.at_cap }
 }
 
@@ -238,15 +231,20 @@ pub fn optimize_module_with_semantics(module: AnfModule, semantics: OptimizerSem
     }
   }
 
+  // Defers go before the peephole passes: branch_simplify would otherwise hoist
+  // ADefer nodes out of constant-condition branches, breaking block-scoped defer
+  // semantics.
+  ta := date.now()
+  module.functions = eliminate_defers(module.functions)
+  tb := date.now()
+
   if deep_module {
-    module.functions = collect f in module.functions {
-      eliminate_defers(f)
-    }
     return module
   }
 
   ctx := optimizer_context(module, semantics)
   timing := zero_pass_timing()
+  timing.defer_elim = tb - ta
   total_rounds: Int = 0
   funcs_at_cap: Int = 0
   new_funcs: Vector<AnfFunctionDef> = collect f in module.functions {

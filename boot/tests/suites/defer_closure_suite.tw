@@ -1,0 +1,405 @@
+// Closures created by a deferred expression. `defer` captures by value when the
+// statement runs, so such a closure must see the values of that moment, not the
+// ones its enclosing block ends with. Each program is compiled and run.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+// Runs `body` with a log that deferred closures write to. `expect_log` compares
+// and clears it; a failed check exits with its own number.
+fn assert_logs(body: String) Result<Void, String> {
+  header :=
+    \\use @std.proc
+    \\type P = .{ x: Int, items: Vector<Int> }
+    \\log := Cell.new("")
+    \\fn note(s: String) Void { log.set(log.get().concat(s).concat(" ")) }
+    \\fn run(f: fn() String) Void { note(f()) }
+    \\fn run_int(f: fn() Int) Void { note(f().to_string()) }
+    \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+    \\fn expect_log(want: String, n: Int) Void {
+    \\  expect(log.get() == want, n)
+    \\  log.set("")
+    \\}
+    \\
+  code := try codegen_harness.run_exit_code(header.concat(body))
+  assert.equal(code, 0)
+}
+
+fn test_capture_kinds() Result<Void, String> {
+  assert_logs(
+    \\fn int1(n: Int) Int {
+    \\  defer run_int(fn() { n })
+    \\  n
+    \\}
+    \\fn several(n: Int, s: String, x: Float, b: Byte, p: P, o: Int?) Void {
+    \\  defer run(fn() { s.concat(n.to_string()).concat(x.to_string()) })
+    \\  defer run_int(fn() { b.to_int() + p.x + p.items[1] + o.unwrap_or(0) })
+    \\  note("body")
+    \\}
+    \\fn block(n: Int) Void {
+    \\  k := n * 2
+    \\  defer {
+    \\    j := k + n
+    \\    f := fn() { j * 100 + k * 10 + n }
+    \\    run_int(f)
+    \\    note(n.to_string())
+    \\  }
+    \\  note("body")
+    \\}
+    \\fn generic<T: Eq>(xs: Vector<T>, w: T) Void {
+    \\  defer run_int(fn() { xs.filter(fn(x) { x == w }).len() })
+    \\  note("g")
+    \\}
+    \\expect(int1(3) == 3, 1)
+    \\expect_log("3 ", 2)
+    \\several(1, "s", 1.5, 'a', .{ x: 10, items: [1, 100] }, .Some(1000))
+    \\expect_log("body 1207 s11.5 ", 3)
+    \\block(1)
+    \\expect_log("body 321 1 ", 4)
+    \\generic([1, 2, 1], 1)
+    \\generic(["a"], "b")
+    \\expect_log("g 2 g 0 ", 5)
+    \\
+    ,
+  )
+}
+
+fn test_rebinding_after_defer() Result<Void, String> {
+  assert_logs(
+    \\fn scalar(n: Int) Int {
+    \\  defer run_int(fn() { n })
+    \\  n = n + 10
+    \\  note("body")
+    \\  n
+    \\}
+    \\fn twice(n: Int) Int {
+    \\  defer run_int(fn() { n })
+    \\  n = n + 10
+    \\  defer run_int(fn() { n })
+    \\  n = n + 10
+    \\  n
+    \\}
+    \\fn from_case(o: Int?) Void {
+    \\  case o {
+    \\    .Some(v) => {
+    \\      defer run_int(fn() { v })
+    \\      v = v + 10
+    \\      note(v.to_string())
+    \\    },
+    \\    .None => {},
+    \\  }
+    \\}
+    \\fn from_tuple(t: (Int, String)) Void {
+    \\  case t {
+    \\    (n, s) => {
+    \\      defer run(fn() { s.concat(n.to_string()) })
+    \\      n = 0
+    \\      s = "z"
+    \\      note(s.concat(n.to_string()))
+    \\    },
+    \\  }
+    \\}
+    \\fn in_closure(n: Int, s: String) fn() Void {
+    \\  fn() {
+    \\    m := n
+    \\    defer run(fn() { s.concat((m + n).to_string()) })
+    \\    m = 50
+    \\    note("body")
+    \\  }
+    \\}
+    \\fn plain_and_closure(n: Int) Void {
+    \\  defer {
+    \\    note(n.to_string())
+    \\    run_int(fn() { n + 1 })
+    \\    n = n + 5
+    \\    run_int(fn() { n })
+    \\  }
+    \\  n = 90
+    \\  note(n.to_string())
+    \\}
+    \\expect(scalar(1) == 11, 1)
+    \\expect_log("body 1 ", 2)
+    \\expect(twice(1) == 21, 3)
+    \\expect_log("11 1 ", 4)
+    \\from_case(.Some(3))
+    \\expect_log("13 3 ", 5)
+    \\from_tuple((3, "s"))
+    \\expect_log("z0 s3 ", 6)
+    \\in_closure(3, "c")()
+    \\expect_log("body c6 ", 7)
+    \\plain_and_closure(1)
+    \\expect_log("90 1 2 6 ", 8)
+    \\
+    ,
+  )
+}
+
+fn test_exits() Result<Void, String> {
+  assert_logs(
+    \\fn early(n: Int) Int {
+    \\  defer run_int(fn() { n })
+    \\  if n > 5 {
+    \\    n = 100
+    \\    defer run(fn() { "inner".concat(n.to_string()) })
+    \\    return n
+    \\  }
+    \\  n = 200
+    \\  defer run(fn() { "late".concat(n.to_string()) })
+    \\  n
+    \\}
+    \\fn tries(o: Int?, n: Int) Int? {
+    \\  defer run_int(fn() { n })
+    \\  n = n + 1
+    \\  v := try o
+    \\  defer run_int(fn() { v * 10 + n })
+    \\  n = n + 1
+    \\  .Some(v + n)
+    \\}
+    \\fn tries_result(r: Result<Int, String>, s: String) Result<Int, String> {
+    \\  defer run(fn() { s })
+    \\  v := try r
+    \\  s = "changed"
+    \\  .Ok(v + s.len())
+    \\}
+    \\fn loops(xs: Vector<Int>) Int {
+    \\  total := 0
+    \\  defer run(fn() { "total".concat(total.to_string()) })
+    \\  for x, i in xs {
+    \\    defer run_int(fn() { x * 10 + i })
+    \\    if x == 2 { continue }
+    \\    if x == 4 { break }
+    \\    total = total + x
+    \\    x = 0
+    \\    if x + total == 100 { return -1 }
+    \\  }
+    \\  total
+    \\}
+    \\fn returns_from_loop(n: Int) Int {
+    \\  k := n
+    \\  defer run_int(fn() { k })
+    \\  for i in 0..n {
+    \\    k = k + 1
+    \\    defer run_int(fn() { k * 10 + i })
+    \\    if i == 1 { return k }
+    \\  }
+    \\  0
+    \\}
+    \\expect(early(9) == 100, 1)
+    \\expect_log("inner100 9 ", 2)
+    \\expect(early(1) == 200, 3)
+    \\expect_log("late200 1 ", 4)
+    \\expect(tries(.Some(4), 1) == .Some(7), 5)
+    \\expect_log("42 1 ", 6)
+    \\expect(tries(.None, 1) == .None, 7)
+    \\expect_log("1 ", 8)
+    \\expect(tries_result(.Err("e"), "s") == .Err("e"), 9)
+    \\expect(tries_result(.Ok(1), "t") == .Ok(8), 10)
+    \\expect_log("s t ", 11)
+    \\expect(loops([1, 2, 3, 4, 5]) == 4, 12)
+    \\expect_log("10 21 32 43 total0 ", 13)
+    \\expect(returns_from_loop(3) == 5, 14)
+    \\expect_log("40 51 3 ", 15)
+    \\
+    ,
+  )
+}
+
+fn test_recursion_and_top_level() Result<Void, String> {
+  assert_logs(
+    \\fn rec(n: Int) Int {
+    \\  defer run_int(fn() { n })
+    \\  if n == 0 { return 0 }
+    \\  m := rec(n - 1)
+    \\  defer run_int(fn() { m + n * 10 })
+    \\  n = 50
+    \\  m + 1
+    \\}
+    \\expect(rec(2) == 2, 1)
+    \\expect_log("0 10 1 21 2 ", 2)
+    \\x := 1
+    \\if x == 1 {
+    \\  y := x * 10
+    \\  defer run_int(fn() { y + x })
+    \\  y = 0
+    \\  note(y.to_string())
+    \\}
+    \\expect_log("0 11 ", 3)
+    \\for i in 0..2 {
+    \\  z := i
+    \\  defer run_int(fn() { fn() { z }() })
+    \\  z = 40
+    \\}
+    \\expect_log("0 1 ", 4)
+    \\
+    ,
+  )
+}
+
+fn test_nested_closures() Result<Void, String> {
+  assert_logs(
+    \\fn two(n: Int) Void {
+    \\  defer run_int(fn() {
+    \\    f := fn() { n + 1 }
+    \\    f() * 10
+    \\  })
+    \\  n = 70
+    \\  note(n.to_string())
+    \\}
+    \\fn three(n: Int, s: String) Void {
+    \\  defer {
+    \\    f := fn() { fn() { fn() { s.concat(n.to_string()) } } }
+    \\    run(f()())
+    \\  }
+    \\  n = 70
+    \\  s = "z"
+    \\  note(s)
+    \\}
+    \\fn defers_inside(n: Int) Void {
+    \\  defer run_int(fn() {
+    \\    defer run_int(fn() { n * 2 })
+    \\    m := n
+    \\    n = n + 1
+    \\    defer run_int(fn() { fn() { n * 100 + m }() })
+    \\    n
+    \\  })
+    \\  n = 70
+    \\  note("body")
+    \\}
+    \\fn siblings(n: Int) Void {
+    \\  defer {
+    \\    run_int(fn() { n })
+    \\    run_int(fn() { n + 1 })
+    \\  }
+    \\  n = 5
+    \\  defer run_int(fn() { n })
+    \\  n = 6
+    \\  g := fn() { n }
+    \\  run_int(g)
+    \\}
+    \\two(3)
+    \\expect_log("70 40 ", 1)
+    \\three(3, "s")
+    \\expect_log("z s3 ", 2)
+    \\defers_inside(3)
+    \\expect_log("body 403 6 4 ", 3)
+    \\siblings(1)
+    \\expect_log("6 5 1 2 ", 4)
+    \\
+    ,
+  )
+}
+
+// The closure's vector must stay as it was at the `defer`, even when the function
+// goes on to update its own copy in place.
+fn test_vectors_updated_after_defer() Result<Void, String> {
+  assert_logs(
+    \\fn built(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  defer run_int(fn() { v[0] * 1000 + v[1] * 100 + v.len() })
+    \\  v[0] = 7
+    \\  v = .append(9)
+    \\  for i in 0..n { v[i] = v[i] + 20 }
+    \\  v[0] + v.len()
+    \\}
+    \\fn reads_plain(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  defer note((v[0] * 100 + v.len()).to_string())
+    \\  v[0] = 7
+    \\  v[0]
+    \\}
+    \\fn floats(n: Int) Float {
+    \\  v := collect i in 0..n { if i > 1 { 1.5 } else { 0.5 } }
+    \\  defer run(fn() { (v[0] + v[2]).to_string() })
+    \\  v[0] = 9.0
+    \\  v[0]
+    \\}
+    \\fn record(n: Int) Int {
+    \\  p := P.{ x: n, items: collect i in 0..n { i } }
+    \\  defer run_int(fn() { p.items[1] * 10 + p.x })
+    \\  p.items[1] = 50
+    \\  p.x = 60
+    \\  p.items[1] + p.x
+    \\}
+    \\fn dict(n: Int) Int {
+    \\  d: Dict<Int, Int> = Dict.new()
+    \\  d[1] = n
+    \\  defer run_int(fn() { d[1].unwrap_or(0) * 10 + d.len() })
+    \\  d[1] = 50
+    \\  d[2] = 1
+    \\  d[1].unwrap_or(0) + d.len()
+    \\}
+    \\fn per_iteration(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  for i in 0..n {
+    \\    defer run_int(fn() { fn() { v[i] }() })
+    \\    v[i] = v[i] + 40
+    \\  }
+    \\  v[0] + v[n - 1]
+    \\}
+    \\fn updates_in_closure(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  defer run_int(fn() {
+    \\    w := v
+    \\    w[0] = 3
+    \\    w[0] * 10 + v[0]
+    \\  })
+    \\  v[0] = 8
+    \\  v[0]
+    \\}
+    \\fn matched(o: Vector<Int>?) Int {
+    \\  case o {
+    \\    .Some(v) => {
+    \\      defer run_int(fn() { v[0] * 10 + v.len() })
+    \\      v[0] = 9
+    \\      v = .append(4)
+    \\      for i in 0..3 { v[i] = v[i] + 1 }
+    \\      v[0] + v.len()
+    \\    },
+    \\    .None => 0,
+    \\  }
+    \\}
+    \\fn captured(v: Vector<Int>) fn() Int {
+    \\  fn() {
+    \\    defer run_int(fn() { fn() { v[0] * 10 + v.len() }() })
+    \\    v[0] = 9
+    \\    v = .append(4)
+    \\    v[0] + v.len()
+    \\  }
+    \\}
+    \\expect(built(3) == 31, 1)
+    \\expect_log("103 ", 2)
+    \\expect(built(40) == 68, 3)
+    \\expect_log("140 ", 4)
+    \\expect(reads_plain(3) == 7, 5)
+    \\expect_log("3 ", 6)
+    \\expect(floats(3) == 9.0, 7)
+    \\expect_log("2 ", 8)
+    \\expect(record(3) == 110, 9)
+    \\expect_log("13 ", 10)
+    \\expect(dict(5) == 52, 11)
+    \\expect_log("51 ", 12)
+    \\expect(per_iteration(3) == 82, 13)
+    \\expect_log("0 1 2 ", 14)
+    \\expect(updates_in_closure(3) == 8, 15)
+    \\expect_log("30 ", 16)
+    \\expect(matched(.Some(collect i in 0..3 { i + 1 })) == 14, 17)
+    \\expect_log("13 ", 18)
+    \\again := captured(collect i in 0..4 { i + 1 })
+    \\expect(again() == 14 and again() == 14, 19)
+    \\expect_log("14 14 ", 20)
+    \\
+    ,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("defer closures")
+    .test("captured parameters, locals and generics", test_capture_kinds)
+    .test("rebinding after the defer", test_rebinding_after_defer)
+    .test("return, try, break and continue", test_exits)
+    .test("recursion and top-level blocks", test_recursion_and_top_level)
+    .test("closures nested in the deferred closure", test_nested_closures)
+    .test("collections updated after the defer", test_vectors_updated_after_defer)
+}

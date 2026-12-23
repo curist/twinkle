@@ -1,10 +1,10 @@
 //! Types of the locals in one ANF function.
 //!
 //! Let-bound locals and params carry their type; a local bound by a `case`
-//! pattern does not, so its type is derived from the scrutinee. Closure
-//! conversion types captures with this and slot assignment types slots with it.
-//! Both must reach the same answer, or a closure disagrees with the function
-//! that creates it about what it captures.
+//! pattern does not, so its type is derived from the scrutinee. A copy of such a
+//! local takes the same type. Closure conversion types captures with this and slot
+//! assignment types slots with it. Both must reach the same answer, or a closure
+//! disagrees with the function that creates it about what it captures.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.core_ir.{CorePattern, LocalId, VariantId}
@@ -27,9 +27,11 @@ pub fn resolve_local_mono(func: AnfFunctionDef, lid: LocalId) MonoType {
   }
 }
 
-// Adds the type of every pattern-bound local in `expr` to `out`. A caller may
-// seed `out` with locals that `func` uses but does not declare, such as the
-// captures of a closure whose body still names the outer locals.
+// Adds the type of every pattern-bound local in `expr` to `out`, and of every copy
+// whose type is not recorded: `defer` copies what it captures, but only knows the
+// types of locals its function declares. A caller may seed `out` with locals that
+// `func` uses but does not declare, such as the captures of a closure whose body
+// still names the outer locals.
 pub fn collect_pattern_monos(
   expr: AnfExpr,
   func: AnfFunctionDef,
@@ -38,8 +40,14 @@ pub fn collect_pattern_monos(
   out: Dict<Int, MonoType>,
 ) Dict<Int, MonoType> {
   case expr {
-    .Let(_, op, _, body) => {
-      out = collect_pattern_monos_op(op, func, env, global_monos, out)
+    .Let(local, op, _, body) => {
+      case op {
+        .AInit(source) => if !func.op_result_mono.has(local.id) {
+          out[local.id] = atom_mono(func, source, out, global_monos)
+        },
+        _ => out = collect_pattern_monos_op(op, func, env, global_monos, out),
+      }
+
       collect_pattern_monos(body, func, env, global_monos, out)
     },
     _ => out,

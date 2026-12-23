@@ -12,9 +12,10 @@
 //! that path remains transitional and should be absorbed here later.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom}
+use compiler.anf_analysis.{ClosureSite, closure_sites}
 use compiler.backend.local_monos.{collect_pattern_monos, resolve_local_mono}
 use compiler.backend.prepared_ir.{CaptureParam}
-use compiler.core_ir.{CorePattern, FuncId, LocalId, Param}
+use compiler.core_ir.{CorePattern, LocalId, Param}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -32,7 +33,7 @@ pub type ClosureConversion = .{ anf: AnfModule, captures: Dict<Int, Vector<Captu
 // creates it. The order of anf.functions says nothing about nesting.
 pub fn convert_closures(anf: AnfModule, env: ResolvedEnv) ClosureConversion {
   sites := collect func in anf.functions {
-    closure_sites(func.body, [])
+    closure_sites(func.body)
   }
   capturing: Dict<Int, Bool> = Dict.new()
 
@@ -73,7 +74,7 @@ pub fn convert_closures(anf: AnfModule, env: ResolvedEnv) ClosureConversion {
     for site in func_sites {
       fid := site.func_id.id
       first_site := !state.captures.has(fid)
-      state = site.record_captures(func, known, state)
+      state = record_captures(site, func, known, state)
 
       if first_site and capturing.has(fid) {
         case index_of[fid] {
@@ -90,46 +91,6 @@ pub fn convert_closures(anf: AnfModule, env: ResolvedEnv) ClosureConversion {
 }
 
 type ConversionState = .{ captures: Dict<Int, Vector<CaptureParam>>, next_local: Int }
-
-/// Where a function body creates a closure, and the locals it captures there.
-type ClosureSite = .{ func_id: FuncId, free_vars: Vector<LocalId> }
-
-// Walk the Let spine iteratively (long chains are the stack-overflow risk) and
-// recurse only into control-flow branch bodies, whose nesting is shallow. Keeps
-// native-call speed without per-node GC boxing into a Vector worklist.
-fn closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite> {
-  cur := expr
-  done := false
-
-  for !done {
-    case cur {
-      .Let(_, op, _, body) => {
-        out = closure_sites_op(op, out)
-        cur = body
-      },
-      _ => done = true,
-    }
-  }
-
-  out
-}
-
-fn closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
-  case op {
-    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
-    .AIf(_, then_e, else_e) => closure_sites(else_e, closure_sites(then_e, out)),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        out = closure_sites(arm.body, out)
-      }
-
-      out
-    },
-    .ALoop(body) => closure_sites(body, out),
-    .ADefer(body) => closure_sites(body, out),
-    _ => out,
-  }
-}
 
 // Types of the captures `func` itself receives, keyed by the outer locals its
 // body still names at this point.

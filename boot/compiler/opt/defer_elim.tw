@@ -20,34 +20,136 @@
 //! After this pass no ADefer nodes remain.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Atom, FieldAtom}
-use compiler.anf_analysis.{collect_free_locals}
-use compiler.core_ir.{LocalId}
+use compiler.anf_analysis.{closure_sites, collect_free_locals}
+use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
 use lib.source.span
 
 // ── Public entry point ─────────────────────────────────────────────
-pub fn eliminate_defers(func: AnfFunctionDef) AnfFunctionDef {
-  if !has_defer(func.body) {
-    return func
+// Takes the whole module, because a deferred expression can create closures whose
+// bodies are functions of their own.
+pub fn eliminate_defers(functions: Vector<AnfFunctionDef>) Vector<AnfFunctionDef> {
+  if !functions.any(fn(f) { has_defer(f.body) }) {
+    return functions
   }
 
-  next := Cell.new(next_local_id(func))
+  // A snapshot may end up named in another function's body, so its id has to be
+  // unused in every function, not just the one that takes the snapshot.
+  first_free := functions.fold(
+    0,
+    fn(m, f) {
+      n := next_local_id(f)
+
+      if n > m {
+        n
+      } else {
+        m
+      }
+    },
+  )
+  next := Cell.new(first_free)
+  renames: Vector<CaptureRename> = []
+  functions = collect func in functions {
+    if has_defer(func.body) {
+      rewritten := eliminate_function_defers(func, next)
+      renames = .concat(capture_renames(func.body, rewritten.body))
+      rewritten
+    } else {
+      func
+    }
+  }
+
+  rename_captures(functions, renames)
+}
+
+fn eliminate_function_defers(func: AnfFunctionDef, next: Cell<Int>) AnfFunctionDef {
   snap_types: Cell<Dict<Int, MonoType>> = Cell.new(Dict.new())
   type_map := local_type_map(func)
   body := elim(func.body, [], [], .None, false, next, type_map, snap_types)
 
   // Merge snapshot local types into op_result_mono
-  new_mono := func.op_result_mono
-  st := snap_types.get()
-
-  for k, ty in st {
-    new_mono[k] = ty
+  for k, ty in snap_types.get() {
+    func.op_result_mono[k] = ty
   }
 
-  func.op_result_mono = new_mono
   func.body = body
   func
+}
+
+// ── Closures created by deferred expressions ───────────────────────
+// A closure body names its captures by the locals of the function that creates
+// it, and the capture list at the creation site repeats those names. Pointing the
+// list at a snapshot therefore has to rename the same locals in the body.
+type CaptureRename = .{ func_id: FuncId, remap: Dict<Int, Int> }
+
+// Closures whose capture list differs between two versions of one body. A
+// deferred expression is copied to every exit, but all copies agree.
+fn capture_renames(before: AnfExpr, after: AnfExpr) Vector<CaptureRename> {
+  old_vars: Dict<Int, Vector<LocalId>> = Dict.new()
+
+  for site in closure_sites(before) {
+    if site.free_vars.len() > 0 {
+      old_vars[site.func_id.id] = site.free_vars
+    }
+  }
+
+  out: Vector<CaptureRename> = []
+
+  for site in closure_sites(after) {
+    case old_vars[site.func_id.id] {
+      .Some(olds) => {
+        remap: Dict<Int, Int> = Dict.new()
+
+        for old, i in olds {
+          if site.free_vars[i].id != old.id {
+            remap[old.id] = site.free_vars[i].id
+          }
+        }
+
+        if remap.len() > 0 {
+          out = .append(.{ func_id: site.func_id, remap })
+        }
+
+        // One rename per closure: later copies are the same.
+        old_vars = .remove(site.func_id.id)
+      },
+      .None => {},
+    }
+  }
+
+  out
+}
+
+// Renaming a capture in a closure's body changes the capture lists of closures
+// nested in it, so follow the renames inwards.
+fn rename_captures(functions: Vector<AnfFunctionDef>, renames: Vector<CaptureRename>) Vector<
+  AnfFunctionDef,
+> {
+  index_of: Dict<Int, Int> = Dict.new()
+
+  for func, i in functions {
+    index_of[func.func_id.id] = i
+  }
+
+  next := 0
+
+  for next < renames.len() {
+    rename := renames[next]
+    next = .inc()
+
+    case index_of[rename.func_id.id] {
+      .Some(i) => {
+        before := functions[i].body
+        after := remap_expr(before, rename.remap)
+        functions[i].body = after
+        renames = .concat(capture_renames(before, after))
+      },
+      .None => {},
+    }
+  }
+
+  functions
 }
 
 fn local_type_map(func: AnfFunctionDef) Dict<Int, MonoType> {
