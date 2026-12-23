@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 10, 11, 15, 14, 2, 8,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 10, 11, 15, 14, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -346,3 +346,62 @@ adds a level. Once the shift reaches 30, `1 << (shift + 5)` in `vi_nav` wraps.
 - Assert that results of `concat`, `slice` and `drop_last` are never updated through
   `rt_arr__set_in_place` while that operation is untested on uneven tries.
 - Apply the same fix to stage0, which uses the same expression.
+
+## Task 17: A closure in a generic function forgets captured type parameters
+
+When a type parameter reaches a closure only through a captured variable, the program
+is rejected. All of these are valid and fail in release 0.20.0:
+
+```tw
+fn one<T: Eq>(ids: Vector<Int>, xs: Vector<T>, w: T) Int {
+  ids.filter(fn(j) { xs[j] == w }).len()
+}
+
+fn count<T: Eq>(xs: Vector<T>, w: T) fn() Int {
+  fn() { xs.filter(fn(x) { x == w }).len() }
+}
+
+fn g<T, U>(x: T, f: fn(T) U) fn() fn() U { fn() { fn() { f(x) } } }
+
+fn keep<T>(x: T) fn() Int {
+  fn() {
+    y := x
+    1
+  }
+}
+```
+
+`keep` fails when it is called with two different types. Reported cause: `is_func_generic`
+and `collect_type_params` in `monomorphize.tw` look at a lambda's own signature and not
+at its captures. The cause of the `count` form is not traced.
+
+- Pin each form with several element types and at two depths, and add them to the
+  nested closure suite.
+- Count type variables from captured locals, including those passed through to an
+  inner closure.
+
+## Task 18: A capturing closure created inside `defer` is rejected
+
+```tw
+fn call(f: fn() Int) Void { println("${f()}") }
+fn d(n: Int) Int {
+  defer call(fn() { n })
+  n
+}
+println(d(3))
+```
+
+Expected `3` twice. The verifier reports an unknown module global. Reported cause:
+`opt/defer_elim.tw` renames the closure's capture list to the snapshot local while the
+lambda body keeps the original name. Pin capture by value at the `defer` statement,
+rebinding afterwards, several defers, and early return.
+
+## Task 19: About twenty short top-level statements exhaust the compiler stack
+
+Twenty lines of `println("0 ${t(collect i in 0..6 { i })}")` fail with "compiler stack
+exhausted"; fifteen compile. [compiler-stack-safety.md](compiler-stack-safety.md)
+covers the general problem, and this is a much smaller trigger than the ones it lists.
+
+Find which pass overflows and how much stack each statement costs. Fix it here only if
+the change is contained. Otherwise record the finding in that plan. It does not block
+the correctness work.
