@@ -228,6 +228,23 @@ fn test_arguments_stay_unchanged() Result<Void, String> {
   )
 }
 
+fn test_unlike_function_types() Result<Void, String> {
+  runs(
+    \\type Box<T> = .{ v: T, n: Int }
+    \\fn two(n: Int, g: fn(Int) Int) Int { g(n) }
+    \\fn one(n: Int) fn(Int, Int) Int { fn(a, b) { a + b + n } }
+    \\f := same(two)
+    \\g := same(one)
+    \\expect(f(10, inc) == 11, 1)
+    \\expect(g(100)(20, 3) == 123, 2)
+    \\a := Box.{ v: two, n: 1 }
+    \\b := Box.{ v: one, n: 2 }
+    \\expect((a.v)(10, inc) == 11, 3)
+    \\expect((b.v)(100)(20, 3) == 123, 4)
+    ,
+  )
+}
+
 // The bounds of a generic function hold for its use as a value too.
 fn test_bounds_of_a_generic_value() Result<Void, String> {
   source :=
@@ -235,6 +252,16 @@ fn test_bounds_of_a_generic_value() Result<Void, String> {
     \\f: fn(fn(Int) Int) String = show
     \\println(f(inc))
   rejects(source, "does not satisfy `Stringify`")
+}
+
+// What is proved for a type parameter in one function says nothing about another.
+fn test_bounds_of_another_function() Result<Void, String> {
+  source :=
+    \\fn a<T: Stringify>(x: T) String { "${dollar}{[x]}" }
+    \\fn b<T>(x: T) String { "${dollar}{[x]}" }
+    \\println(a(1))
+    \\println(b(1))
+  rejects(source, "cannot interpolate")
 }
 
 pub fn suite() runner.Suite {
@@ -251,5 +278,7 @@ pub fn suite() runner.Suite {
     .test("bound methods", test_bound_methods)
     .test("functions that never return", test_function_that_never_returns)
     .test("arguments stay unchanged", test_arguments_stay_unchanged)
+    .test("unlike function types", test_unlike_function_types)
     .test("bounds of a generic value", test_bounds_of_a_generic_value)
+    .test("bounds of another function", test_bounds_of_another_function)
 }

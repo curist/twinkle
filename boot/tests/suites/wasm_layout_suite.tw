@@ -426,7 +426,7 @@ fn test_mono_to_key_dict() Result<Void, String> {
 
 fn test_mono_to_key_function() Result<Void, String> {
   k := mono_to_key(.Function([.Int, .Float], .Bool))
-  try assert.equal(k, "fn_i64_f64_i32")
+  try assert.equal(k, "fn2_i64_f64_i32")
   .Ok({})
 }
 

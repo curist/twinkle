@@ -60,6 +60,7 @@ pub type WasmClosureLayout = .{
 pub type WasmIteratorLayout = .{ state_sym: String, step_sym: String, yield_layout: WasmLayout }
 
 // ── mono_to_key ─────────────────────────────────────────────────────
+// Names the Wasm types and helpers that belong to a type, so no two types share a key.
 pub fn mono_to_key(ty: MonoType) String {
   case ty {
     .Int => "i64",
@@ -89,7 +90,9 @@ pub fn mono_to_key(ty: MonoType) String {
       parts := collect p in params {
         mono_to_key(p)
       }
-      "fn_${parts.join("_")}_${mono_to_key(ret)}"
+
+      // With the count, a parameter of function type cannot be read as two parameters.
+      "fn${params.len()}_${parts.append(mono_to_key(ret)).join("_")}"
     },
     .Optional(inner) => "opt_${mono_to_key(inner)}",
     .Result(ok, err) => "res_${mono_to_key(ok)}_${mono_to_key(err)}",

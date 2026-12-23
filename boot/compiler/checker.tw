@@ -18,7 +18,7 @@ use .ast.{
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
 use .lint.{LintFinding}
-use .mono_type.{MonoType, TypeId}
+use .mono_type.{MonoType, TypeId, type_key}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant, is_tuple_type_name,
   plain_resolved_type_params, resolved_type_param_names,
@@ -1190,7 +1190,8 @@ fn prove_contract(
     _ => {},
   }
 
-  base_key := "${ctx.env.ty_to_string_env(zonked)}::${contract_name(contract)}"
+  // Types of two modules can have the same name, so the key uses their ids.
+  base_key := "${type_key(zonked)}::${contract_name(contract)}"
 
   // Parameterized contracts (IndexRead<E> / IndexWrite<E> / IntoIterator<E>)
   // must cache per element type: a bare `ty::contract` key cannot tell
@@ -1207,12 +1208,14 @@ fn prove_contract(
   } else {
     .None
   }
+
+  // A type parameter has no fixed answer either: it depends on the bounds in scope.
   cache_enabled := case elem_zonked {
-    .Some(zh) => !contains_meta(zh),
-    .None => true,
+    .Some(zh) => !contains_meta(zh) and !contains_type_var(zonked),
+    .None => !contains_type_var(zonked),
   }
   cache_key := case elem_zonked {
-    .Some(zh) => "${base_key}::${ctx.env.ty_to_string_env(zh)}",
+    .Some(zh) => "${base_key}::${type_key(zh)}",
     .None => base_key,
   }
 

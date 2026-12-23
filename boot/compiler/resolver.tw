@@ -3140,7 +3140,11 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
     .MetaVar(id) => "?${id}",
     .Vector(inner) => "Vector<${env.ty_to_string_env(inner)}>",
     .Dict(k, v) => "Dict<${env.ty_to_string_env(k)}, ${env.ty_to_string_env(v)}>",
-    .Optional(inner) => "${env.ty_to_string_env(inner)}?",
+    .Optional(inner) => case inner {
+      // `fn(Int) Int?` is a function that returns an option.
+      .Function(_, _) => "Option<${env.ty_to_string_env(inner)}>",
+      _ => "${env.ty_to_string_env(inner)}?",
+    },
     .Result(ok, err) => "Result<${env.ty_to_string_env(ok)}, ${env.ty_to_string_env(err)}>",
     .Named(tid, args) => {
       name := case env.find_type_name(tid) {

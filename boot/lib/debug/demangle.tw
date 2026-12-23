@@ -14,17 +14,16 @@ fn is_digit(c: Int) Bool {
 }
 
 // True when `seg` begins a monomorphization type key as produced by
-// `monomorphize.tw`'s `type_key`: a primitive (`Int`, `Float`, …) at a token
-// boundary, a composite prefix (`Vec_`, `Dict_`, `Opt_`, `Res_`, `Fn_`), or an
-// id-shaped key (`T<n>`, `M<n>`, `Ext<n>`). Emitted functions are fully
+// `mono_type.tw`'s `type_key`: a primitive (`Int`, `Float`, …) at a token
+// boundary, a composite prefix (`Vec_`, `Dict_`, `Opt_`, `Res_`), or a
+// key with a number (`T<n>`, `M<n>`, `Fn<n>`, `Ext<n>`). Emitted functions are fully
 // monomorphized, so a real suffix always starts with one of these — letting a
 // user identifier that merely contains `__Upper` (e.g. `parse__Http`) survive.
 fn is_mono_key_start(seg: String) Bool {
   if seg.starts_with("Vec_")
     or seg.starts_with("Dict_")
     or seg.starts_with("Opt_")
-    or seg.starts_with("Res_")
-    or seg.starts_with("Fn_") {
+    or seg.starts_with("Res_") {
     return true
   }
 
@@ -39,6 +38,11 @@ fn is_mono_key_start(seg: String) Bool {
   // `T<digit>` / `M<digit>` (user-type and metavar ids).
   if bytes.len() >= 2
     and (bytes[0].to_int() == 84 or bytes[0].to_int() == 77) and is_digit(bytes[1].to_int()) {
+    return true
+  }
+
+  // `Fn<digit>` (functions, with their number of parameters).
+  if seg.starts_with("Fn") and bytes.len() >= 3 and is_digit(bytes[2].to_int()) {
     return true
   }
 

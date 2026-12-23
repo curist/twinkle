@@ -1,0 +1,8 @@
+use .same_type_name_function
+use .same_type_name_plain
+
+a := same_type_name_plain.Item.{ v: 1 }
+b := same_type_name_function.Item.{ v: fn(n) { n } }
+
+println(a == a)
+println(b == b)

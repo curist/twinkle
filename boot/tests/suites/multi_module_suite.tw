@@ -168,6 +168,15 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "types of the same name are told apart when a contract is proved",
+      fn() {
+        case module_compiler.compile_entry("${dir}/same_type_name_main.tw") {
+          .Ok(_) => .Err("a record that holds a function was accepted by `==`"),
+          .Err(err) => assert.str_contains(format_compile_error(err), "does not satisfy `Eq`"),
+        }
+      },
+    )
+    .test(
       "compile direct terminal case arms",
       fn() {
         result := module_compiler.compile_entry("${dir}/direct_terminal_arms.tw")

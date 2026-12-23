@@ -763,7 +763,7 @@ fn test_tail_closure_call_emits_return_call_ref() Result<Void, String> {
 
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
-  try assert.str_contains(wat, "return_call_ref $$ft_fn_i64_i64")
+  try assert.str_contains(wat, "return_call_ref $$ft_fn1_i64_i64")
 
   // The ref.test fallback path still uses the universal call_ref
   try assert.str_contains(wat, "ref.test")

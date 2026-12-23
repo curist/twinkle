@@ -10,7 +10,7 @@ use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
-use .mono_type.{MonoType}
+use .mono_type.{MonoType, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 
 // ── Type helpers ──────────────────────────────────────────────────
@@ -288,64 +288,6 @@ fn collect_module_type_params(functions: Vector<FunctionDef>, func_map: Dict<Int
   }
 
   out
-}
-
-// Type key for naming specializations and spec_map keys.
-fn type_key(ty: MonoType) String {
-  case ty {
-    .Int => "Int",
-    .Float => "Float",
-    .Bool => "Bool",
-    .Byte => "Byte",
-    .String => "String",
-    .Void => "Void",
-    .Anyref_ => "Anyref",
-    .ExternRef(tid) => "Ext${tid.id}",
-    .Never => "Never",
-    .Var(name) => name,
-    .MetaVar(id) => "M${id}",
-    .Vector(e) => "Vec_${type_key(e)}",
-    .Dict(k, v) => "Dict_${type_key(k)}_${type_key(v)}",
-    .Named(tid, args) => if args.len() == 0 {
-      "T${tid.id}"
-    } else {
-      parts: Vector<String> = []
-
-      for a in args {
-        parts = .append(type_key(a))
-      }
-
-      "T${tid.id}_${join_parts(parts)}"
-    },
-    .Function(params, ret) => {
-      parts: Vector<String> = []
-
-      for p in params {
-        parts = .append(type_key(p))
-      }
-
-      "Fn_${join_parts(parts)}_${type_key(ret)}"
-    },
-    .Optional(inner) => "Opt_${type_key(inner)}",
-    .Result(ok, err) => "Res_${type_key(ok)}_${type_key(err)}",
-    .ErrorType => "Error",
-  }
-}
-
-fn join_parts(parts: Vector<String>) String {
-  if parts.len() == 0 {
-    return ""
-  }
-
-  result := parts[0]
-  i := 1
-
-  for i < parts.len() {
-    result = .concat("_").concat(parts[i])
-    i = .inc()
-  }
-
-  result
 }
 
 // Serialize a (FuncId, type_args) key for the spec_map.
@@ -1750,7 +1692,7 @@ pub fn monomorphize(module: CoreModule) CoreModule {
           suffix_parts = .append(type_key(ta))
         }
 
-        spec_name := gf.name.concat("__").concat(join_parts(suffix_parts))
+        spec_name := "${gf.name}__${suffix_parts.join("_")}"
 
         // Clone and substitute
         new_params: Vector<Param> = []
