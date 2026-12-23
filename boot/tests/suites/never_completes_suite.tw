@@ -61,8 +61,32 @@ fn test_constant_conditions() Result<Void, String> {
   )
 }
 
+fn test_operands() Result<Void, String> {
+  assert_checks_pass(
+    \\fn some(n: Int) Int { c := collect i in 0..n { { if i == 1 { continue }
+    \\ if i == 3 { break }
+    \\ i } }
+    \\ c.len() }
+    \\expect(some(9) == 2, 1)
+    \\fn argument(n: Int) Int { defer { note("d") }
+    \\ add(say(n), { say(2)
+    \\ return 7 }, say(3)) }
+    \\expect(argument(1) == 7 and ran("12d"), 2)
+    \\fn index() Int { w := [[1], [2, 3]]
+    \\ w[1][{ return 8 }] = 5
+    \\ w[1][0] }
+    \\expect(index() == 8, 3)
+    \\fn twice(n: Int) Int { return { note("r")
+    \\ return n } }
+    \\expect(twice(3) == 3 and ran("r"), 4)
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("expressions that never complete")
     .test("constant conditions", test_constant_conditions)
+    .test("operands", test_operands)
 }
