@@ -6,6 +6,7 @@
 use lib.source.span.{Span}
 
 use .contracts.{BuiltinContract}
+use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
@@ -40,20 +41,6 @@ pub fn contains_var(ty: MonoType) Bool {
     .Result(ok, err) => contains_var(ok) or contains_var(err),
     _ => false,
   }
-}
-
-pub fn is_func_generic(func: FunctionDef) Bool {
-  if func.type_params.len() > 0 {
-    return true
-  }
-
-  for p in func.params {
-    if contains_var(p.ty) {
-      return true
-    }
-  }
-
-  contains_var(func.return_ty)
 }
 
 // Match a generic type pattern against a concrete type,
@@ -159,27 +146,15 @@ fn apply_subst(ty: MonoType, subst: Dict<String, MonoType>) MonoType {
   }
 }
 
-// Collect type parameter names in order from the function signature only.
-// Body expression annotations are implementation details of earlier phases and
-// must not affect the specialization key space.
-fn collect_type_params(func: FunctionDef) Vector<String> {
-  if func.type_params.len() > 0 {
-    return collect tp in func.type_params {
-      tp.name
-    }
-  }
-
-  seen: Dict<String, Bool> = Dict.new()
-  result: Vector<String> = []
+// Type parameter names in the signature, in order.
+fn collect_signature_vars(func: FunctionDef) VarCollectState {
+  st := VarCollectState.{ seen: Dict.new(), result: [] }
 
   for p in func.params {
-    r := collect_vars_in_order(p.ty, seen, result)
-    seen = r.seen
-    result = r.result
+    st = collect_vars_in_order(p.ty, st.seen, st.result)
   }
 
-  r2 := collect_vars_in_order(func.return_ty, seen, result)
-  r2.result
+  collect_vars_in_order(func.return_ty, st.seen, st.result)
 }
 
 type VarCollectState = .{ seen: Dict<String, Bool>, result: Vector<String> }
@@ -219,86 +194,100 @@ fn collect_vars_in_order(ty: MonoType, seen: Dict<String, Bool>, result: Vector<
   }
 }
 
-fn collect_vars_in_expr_types(expr: CoreExpr, seen: Dict<String, Bool>, result: Vector<String>) VarCollectState {
-  st := collect_vars_in_order(expr.ty, seen, result)
+// Type parameters mentioned anywhere in `expr`, including inside the closures it
+// creates.
+fn collect_vars_in_expr(expr: CoreExpr, func_map: Dict<Int, FunctionDef>, st: ClosureVarState) ClosureVarState {
+  cur := expr
+  done := false
 
-  case expr.kind {
-    .Let(_, value, body) => {
-      st = collect_vars_in_expr_types(value, st.seen, st.result)
-      collect_vars_in_expr_types(body, st.seen, st.result)
-    },
-    .Assign(_, value) => collect_vars_in_expr_types(value, st.seen, st.result),
-    .GlobalSet(_, value) => collect_vars_in_expr_types(value, st.seen, st.result),
-    .BinOp(_, lhs, rhs) => {
-      st = collect_vars_in_expr_types(lhs, st.seen, st.result)
-      collect_vars_in_expr_types(rhs, st.seen, st.result)
-    },
-    .UnOp(_, inner) => collect_vars_in_expr_types(inner, st.seen, st.result),
-    .Call(callee, args) => {
-      st = collect_vars_in_expr_types(callee, st.seen, st.result)
+  for !done {
+    st.vars = collect_vars_in_order(cur.ty, st.vars.seen, st.vars.result)
 
-      for arg in args {
-        st = collect_vars_in_expr_types(arg, st.seen, st.result)
-      }
-
-      st
-    },
-    .If(cond_e, then_e, else_e) => {
-      st = collect_vars_in_expr_types(cond_e, st.seen, st.result)
-      st = collect_vars_in_expr_types(then_e, st.seen, st.result)
-      collect_vars_in_expr_types(else_e, st.seen, st.result)
-    },
-    .Match(scrut, arms) => {
-      st = collect_vars_in_expr_types(scrut, st.seen, st.result)
-
-      for arm in arms {
-        st = collect_vars_in_expr_types(arm.body, st.seen, st.result)
-      }
-
-      st
-    },
-    .Loop(body) => collect_vars_in_expr_types(body, st.seen, st.result),
-    .Break(val) => case val {
-      .Some(v) => collect_vars_in_expr_types(v, st.seen, st.result),
-      .None => st,
-    },
-    .Return(val) => case val {
-      .Some(v) => collect_vars_in_expr_types(v, st.seen, st.result),
-      .None => st,
-    },
-    .Defer(inner) => collect_vars_in_expr_types(inner, st.seen, st.result),
-    .Record(_, fields) => {
-      for field in fields {
-        st = collect_vars_in_expr_types(field.value, st.seen, st.result)
-      }
-
-      st
-    },
-    .RecordGet(target, _) => collect_vars_in_expr_types(target, st.seen, st.result),
-    .RecordUpdate(base, _, value) => {
-      st = collect_vars_in_expr_types(base, st.seen, st.result)
-      collect_vars_in_expr_types(value, st.seen, st.result)
-    },
-    .Variant(_, _, args) => {
-      for arg in args {
-        st = collect_vars_in_expr_types(arg, st.seen, st.result)
-      }
-
-      st
-    },
-    .ArrayLit(elems) => {
-      for elem in elems {
-        st = collect_vars_in_expr_types(elem, st.seen, st.result)
-      }
-
-      st
-    },
-    .Index(base, idx) => {
-      st = collect_vars_in_expr_types(base, st.seen, st.result)
-      collect_vars_in_expr_types(idx, st.seen, st.result)
-    },
-    _ => st,
+    case cur.kind {
+      .Let(_, value, body) => {
+        st = collect_vars_in_expr(value, func_map, st)
+        cur = body
+      },
+      _ => done = true,
+    }
   }
+
+  case cur.kind {
+    .MakeClosure(fid, _) => {
+      case func_map[fid.id] {
+        .Some(closure) => st.closures = collect_closure_type_params(closure, func_map, st.closures),
+        .None => {},
+      }
+
+      for name in st.closures[fid.id].unwrap_or([]) {
+        st.vars = collect_vars_in_order(.Var(name), st.vars.seen, st.vars.result)
+      }
+
+      st
+    },
+    _ => fold_children(cur, st, fn(acc, child) { collect_vars_in_expr(child, func_map, acc) }),
+  }
+}
+
+type ClosureVarState = .{ vars: VarCollectState, closures: Dict<Int, Vector<String>> }
+
+// Record the type parameters of a hoisted closure, and of every closure nested in
+// it. A closure declares none of its own: it uses those of the function around
+// it, and may mention one only in a capture or in its body. Whatever it mentions
+// has to be concrete in the specialized copy, so all of it counts, not just the
+// signature.
+fn collect_closure_type_params(
+  func: FunctionDef,
+  func_map: Dict<Int, FunctionDef>,
+  out: Dict<Int, Vector<String>>,
+) Dict<Int, Vector<String>> {
+  if out.has(func.func_id.id) {
+    return out
+  }
+
+  vars := collect_signature_vars(func)
+  st := collect_vars_in_expr(func.body, func_map, .{ vars, closures: out })
+  st.closures[func.func_id.id] = st.vars.result
+  st.closures
+}
+
+// Type parameters of every generic function in the module, keyed by FuncId.
+fn collect_module_type_params(functions: Vector<FunctionDef>, func_map: Dict<Int, FunctionDef>) Dict<
+  Int,
+  Vector<String>,
+> {
+  closures: Dict<Int, Vector<String>> = Dict.new()
+
+  // Only a function with declared type parameters can put one in scope of a
+  // closure, so no other body needs searching.
+  for func in functions {
+    if func.type_params.len() > 0 {
+      st := collect_vars_in_expr(
+        func.body,
+        func_map,
+        .{ vars: .{ seen: Dict.new(), result: [] }, closures },
+      )
+      closures = st.closures
+    }
+  }
+
+  out: Dict<Int, Vector<String>> = Dict.new()
+
+  for func in functions {
+    names := if func.type_params.len() > 0 {
+      collect tp in func.type_params {
+        tp.name
+      }
+    } else {
+      closures[func.func_id.id].unwrap_or(collect_signature_vars(func).result)
+    }
+
+    if names.len() > 0 {
+      out[func.func_id.id] = names
+    }
+  }
+
+  out
 }
 
 // Type key for naming specializations and spec_map keys.
@@ -372,17 +361,43 @@ fn spec_key(func_id: FuncId, type_args: Vector<MonoType>) String {
 
 // ── Monomorphization context ─────────────────────────────────────
 type MonoCtx = .{
-  generic_ids: Dict<Int, Bool>,
+  // Type parameters each generic function is specialized by. A function with no
+  // entry is not generic.
+  type_params: Dict<Int, Vector<String>>,
+  // What the type parameters in scope stand for in the function being walked;
+  // empty in a function that is not a specialization.
+  subst: Dict<String, MonoType>,
   func_map: Dict<Int, FunctionDef>,
   env: ResolvedEnv,
   func_table: Dict<String, FuncId>,
   method_table: Dict<String, FuncId>,
 }
 
+fn type_params_of(ctx: MonoCtx, fid: FuncId) Vector<String> {
+  ctx.type_params[fid.id].unwrap_or([])
+}
+
+// A closure shares the type parameters of the function that creates it, so its
+// substitution is that function's, narrowed to the ones it mentions.
+fn closure_subst(ctx: MonoCtx, type_params: Vector<String>) Dict<String, MonoType> {
+  out: Dict<String, MonoType> = Dict.new()
+
+  for name in type_params {
+    case ctx.subst[name] {
+      .Some(ty) => out[name] = ty,
+      .None => {},
+    }
+  }
+
+  out
+}
+
 // ── Instantiation collection ─────────────────────────────────────
 type InstQueue = .{ items: Vector<InstItem> }
 
 type InstItem = .{ func_id: FuncId, subst: Dict<String, MonoType> }
+
+type Specialization = .{ func: FunctionDef, subst: Dict<String, MonoType> }
 
 type RewriteLetFrame = .{ local: LocalId, value: CoreExpr, ty: MonoType, span: Span }
 
@@ -412,7 +427,7 @@ fn infer_call_subst(ctx: MonoCtx, gf: FunctionDef, args: Vector<CoreExpr>, call_
   String,
   MonoType,
 > {
-  type_params := collect_type_params(gf)
+  type_params := ctx.type_params_of(gf.func_id)
   subst: Dict<String, MonoType> = Dict.new()
   i := 0
 
@@ -840,147 +855,6 @@ fn resolve_method_arg_from_sig(ctx: MonoCtx, recv: MonoType, method_name: String
   .Some(apply_subst(sig.params[arg_index], subst))
 }
 
-fn collect_local_types(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int, MonoType> {
-  case expr.kind {
-    .Local(id) => {
-      if !out.has(id.id) {
-        out[id.id] = expr.ty
-      }
-
-      out
-    },
-    .GlobalLocal(id) => {
-      if !out.has(id.id) {
-        out[id.id] = expr.ty
-      }
-
-      out
-    },
-    .Let(local, value, body) => {
-      out = collect_local_types(value, out)
-      out[local.id] = value.ty
-      collect_local_types(body, out)
-    },
-    .Assign(local, value) => {
-      if !out.has(local.id) {
-        out[local.id] = value.ty
-      }
-
-      collect_local_types(value, out)
-    },
-    .GlobalSet(gid, value) => {
-      if !out.has(gid.id) {
-        out[gid.id] = value.ty
-      }
-
-      collect_local_types(value, out)
-    },
-    .BinOp(_, lhs, rhs) => {
-      out = collect_local_types(lhs, out)
-      collect_local_types(rhs, out)
-    },
-    .UnOp(_, inner) => collect_local_types(inner, out),
-    .Call(callee, args) => {
-      out = collect_local_types(callee, out)
-
-      for arg in args {
-        out = collect_local_types(arg, out)
-      }
-
-      out
-    },
-    .If(cond_e, then_e, else_e) => {
-      out = collect_local_types(cond_e, out)
-      out = collect_local_types(then_e, out)
-      collect_local_types(else_e, out)
-    },
-    .Match(scrut, arms) => {
-      out = collect_local_types(scrut, out)
-
-      for arm in arms {
-        out = collect_local_types(arm.body, out)
-      }
-
-      out
-    },
-    .Loop(body) => collect_local_types(body, out),
-    .Break(val) => case val {
-      .Some(v) => collect_local_types(v, out),
-      .None => out,
-    },
-    .Return(val) => case val {
-      .Some(v) => collect_local_types(v, out),
-      .None => out,
-    },
-    .Defer(inner) => collect_local_types(inner, out),
-    .Record(_, fields) => {
-      for field in fields {
-        out = collect_local_types(field.value, out)
-      }
-
-      out
-    },
-    .RecordGet(target, _) => collect_local_types(target, out),
-    .RecordUpdate(base, _, value) => {
-      out = collect_local_types(base, out)
-      collect_local_types(value, out)
-    },
-    .Variant(_, _, args) => {
-      for arg in args {
-        out = collect_local_types(arg, out)
-      }
-
-      out
-    },
-    .ArrayLit(elems) => {
-      for elem in elems {
-        out = collect_local_types(elem, out)
-      }
-
-      out
-    },
-    .Index(base, idx) => {
-      out = collect_local_types(base, out)
-      collect_local_types(idx, out)
-    },
-    _ => out,
-  }
-}
-
-fn capture_subst_from_free_vars(
-  target: FunctionDef,
-  free_vars: Vector<LocalId>,
-  local_types: Dict<Int, MonoType>,
-  subst: Dict<String, MonoType>,
-) Dict<String, MonoType> {
-  refs := collect_local_types(target.body, Dict.new())
-  out := subst
-
-  for fv in free_vars {
-    case local_types[fv.id] {
-      .Some(concrete_ty) => case refs[fv.id] {
-        .Some(pattern_ty) => {
-          out = match_type_against(pattern_ty, concrete_ty, out)
-        },
-        .None => {},
-      },
-      .None => {},
-    }
-  }
-
-  out
-}
-
-fn collect_instantiations_func(func: FunctionDef, ctx: MonoCtx, queue: InstQueue) InstQueue {
-  local_types: Dict<Int, MonoType> = Dict.new()
-
-  for p in func.params {
-    local_types[p.local.id] = p.ty
-  }
-
-  collect_instantiations(func.body, ctx, queue, local_types)
-}
-
 fn resolve_contract_target_id(receiver_ty: MonoType, method_name: String, ctx: MonoCtx) FuncId? {
   case receiver_ty.method_table_key(method_name) {
     .Some(key) => ctx.method_table[key],
@@ -1034,19 +908,14 @@ fn lower_resolved_contract_call(
   )
 }
 
-fn collect_instantiations(
-  expr: CoreExpr,
-  ctx: MonoCtx,
-  queue: InstQueue,
-  local_types: Dict<Int, MonoType>,
-) InstQueue {
+fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQueue {
   case expr.kind {
     .Call(callee, args) => case callee.kind {
       .GlobalFunc(fid) => {
-        if ctx.generic_ids.has(fid.id) {
+        if ctx.type_params.has(fid.id) {
           case ctx.func_map[fid.id] {
             .Some(gf) => {
-              type_params := collect_type_params(gf)
+              type_params := ctx.type_params_of(gf.func_id)
               subst := ctx.infer_call_subst(gf, args, expr.ty)
 
               if subst_covers(type_params, subst) {
@@ -1057,20 +926,20 @@ fn collect_instantiations(
           }
         }
 
-        args.fold(queue, fn(q, arg) { collect_instantiations(arg, ctx, q, local_types) })
+        args.fold(queue, fn(q, arg) { collect_instantiations(arg, ctx, q) })
       },
       _ => args.fold(
-        collect_instantiations(callee, ctx, queue, local_types),
-        fn(q, arg) { collect_instantiations(arg, ctx, q, local_types) },
+        collect_instantiations(callee, ctx, queue),
+        fn(q, arg) { collect_instantiations(arg, ctx, q) },
       ),
     },
     .ContractCall(_, method_name, receiver, args) => {
       case resolve_contract_target_id(receiver.ty, method_name, ctx) {
-        .Some(fid) => if ctx.generic_ids.has(fid.id) {
+        .Some(fid) => if ctx.type_params.has(fid.id) {
           case ctx.func_map[fid.id] {
             .Some(gf) => {
               call_args := [receiver].concat(args)
-              type_params := collect_type_params(gf)
+              type_params := ctx.type_params_of(gf.func_id)
               subst := ctx.infer_call_subst(gf, call_args, expr.ty)
 
               if subst_covers(type_params, subst) {
@@ -1083,15 +952,15 @@ fn collect_instantiations(
         .None => {},
       }
 
-      queue = collect_instantiations(receiver, ctx, queue, local_types)
-      args.fold(queue, fn(q, a) { collect_instantiations(a, ctx, q, local_types) })
+      queue = collect_instantiations(receiver, ctx, queue)
+      args.fold(queue, fn(q, a) { collect_instantiations(a, ctx, q) })
     },
     .GlobalFunc(fid) => {
-      if ctx.generic_ids.has(fid.id) {
+      if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
             generic_fn_ty := generic_func_type(gf)
-            type_params := collect_type_params(gf)
+            type_params := ctx.type_params_of(gf.func_id)
             subst := match_type_against(generic_fn_ty, expr.ty, Dict.new())
 
             if subst_covers(type_params, subst) {
@@ -1105,12 +974,11 @@ fn collect_instantiations(
       queue
     },
     .MakeClosure(fid, free_vars) => {
-      if ctx.generic_ids.has(fid.id) {
+      if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
-            type_params := collect_type_params(gf)
-            subst := match_type_against(generic_func_type(gf), expr.ty, Dict.new())
-            subst = capture_subst_from_free_vars(gf, free_vars, local_types, subst)
+            type_params := ctx.type_params_of(gf.func_id)
+            subst := ctx.closure_subst(type_params)
 
             if subst_covers(type_params, subst) {
               queue.items = .append(InstItem.{ func_id: fid, subst })
@@ -1122,85 +990,64 @@ fn collect_instantiations(
 
       queue
     },
-    .Let(_, _, _) => collect_instantiations_let_spine(expr, ctx, queue, local_types),
-    .Assign(_, value) => collect_instantiations(value, ctx, queue, local_types),
-    .GlobalSet(_, value) => collect_instantiations(value, ctx, queue, local_types),
+    .Let(_, _, _) => collect_instantiations_let_spine(expr, ctx, queue),
+    .Assign(_, value) => collect_instantiations(value, ctx, queue),
+    .GlobalSet(_, value) => collect_instantiations(value, ctx, queue),
     .BinOp(_, lhs, rhs) => {
-      queue = collect_instantiations(lhs, ctx, queue, local_types)
-      collect_instantiations(rhs, ctx, queue, local_types)
+      queue = collect_instantiations(lhs, ctx, queue)
+      collect_instantiations(rhs, ctx, queue)
     },
-    .UnOp(_, inner) => collect_instantiations(inner, ctx, queue, local_types),
-    .If(_, _, _) => collect_instantiations_if_spine(expr, ctx, queue, local_types),
+    .UnOp(_, inner) => collect_instantiations(inner, ctx, queue),
+    .If(_, _, _) => collect_instantiations_if_spine(expr, ctx, queue),
     .Match(scrut, arms) => arms.fold(
-      collect_instantiations(scrut, ctx, queue, local_types),
-      fn(q, arm) { collect_instantiations(arm.body, ctx, q, local_types) },
+      collect_instantiations(scrut, ctx, queue),
+      fn(q, arm) { collect_instantiations(arm.body, ctx, q) },
     ),
-    .Loop(body) => collect_instantiations(body, ctx, queue, local_types),
+    .Loop(body) => collect_instantiations(body, ctx, queue),
     .Break(val) => case val {
-      .Some(v) => collect_instantiations(v, ctx, queue, local_types),
+      .Some(v) => collect_instantiations(v, ctx, queue),
       .None => queue,
     },
     .Return(val) => case val {
-      .Some(v) => collect_instantiations(v, ctx, queue, local_types),
+      .Some(v) => collect_instantiations(v, ctx, queue),
       .None => queue,
     },
-    .Record(_, fields) => fields.fold(
-      queue,
-      fn(q, fi) { collect_instantiations(fi.value, ctx, q, local_types) },
-    ),
-    .RecordGet(target, _) => collect_instantiations(target, ctx, queue, local_types),
+    .Record(_, fields) => fields.fold(queue, fn(q, fi) { collect_instantiations(fi.value, ctx, q) }),
+    .RecordGet(target, _) => collect_instantiations(target, ctx, queue),
     .RecordUpdate(base, _, value) => {
-      queue = collect_instantiations(base, ctx, queue, local_types)
-      collect_instantiations(value, ctx, queue, local_types)
+      queue = collect_instantiations(base, ctx, queue)
+      collect_instantiations(value, ctx, queue)
     },
-    .Variant(_, _, args) => args.fold(
-      queue,
-      fn(q, a) { collect_instantiations(a, ctx, q, local_types) },
-    ),
-    .ArrayLit(elems) => elems.fold(
-      queue,
-      fn(q, e) { collect_instantiations(e, ctx, q, local_types) },
-    ),
+    .Variant(_, _, args) => args.fold(queue, fn(q, a) { collect_instantiations(a, ctx, q) }),
+    .ArrayLit(elems) => elems.fold(queue, fn(q, e) { collect_instantiations(e, ctx, q) }),
     .Index(base, idx) => {
-      queue = collect_instantiations(base, ctx, queue, local_types)
-      collect_instantiations(idx, ctx, queue, local_types)
+      queue = collect_instantiations(base, ctx, queue)
+      collect_instantiations(idx, ctx, queue)
     },
-    .Defer(inner) => collect_instantiations(inner, ctx, queue, local_types),
+    .Defer(inner) => collect_instantiations(inner, ctx, queue),
     _ => queue,
   }
 }
 
-fn collect_instantiations_let_spine(
-  expr: CoreExpr,
-  ctx: MonoCtx,
-  queue: InstQueue,
-  local_types: Dict<Int, MonoType>,
-) InstQueue {
+fn collect_instantiations_let_spine(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQueue {
   cur_expr := expr
   cur_queue := queue
-  cur_local_types := local_types
   done := false
 
   for !done {
     case cur_expr.kind {
       .Let(local, value, body) => {
-        cur_queue = collect_instantiations(value, ctx, cur_queue, cur_local_types)
-        cur_local_types[local.id] = value.ty
+        cur_queue = collect_instantiations(value, ctx, cur_queue)
         cur_expr = body
       },
       _ => done = true,
     }
   }
 
-  collect_instantiations(cur_expr, ctx, cur_queue, cur_local_types)
+  collect_instantiations(cur_expr, ctx, cur_queue)
 }
 
-fn collect_instantiations_if_spine(
-  expr: CoreExpr,
-  ctx: MonoCtx,
-  queue: InstQueue,
-  local_types: Dict<Int, MonoType>,
-) InstQueue {
+fn collect_instantiations_if_spine(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQueue {
   cur_expr := expr
   cur_queue := queue
   done := false
@@ -1208,15 +1055,15 @@ fn collect_instantiations_if_spine(
   for !done {
     case cur_expr.kind {
       .If(cond_e, then_e, else_e) => {
-        cur_queue = collect_instantiations(cond_e, ctx, cur_queue, local_types)
-        cur_queue = collect_instantiations(then_e, ctx, cur_queue, local_types)
+        cur_queue = collect_instantiations(cond_e, ctx, cur_queue)
+        cur_queue = collect_instantiations(then_e, ctx, cur_queue)
         cur_expr = else_e
       },
       _ => done = true,
     }
   }
 
-  collect_instantiations(cur_expr, ctx, cur_queue, local_types)
+  collect_instantiations(cur_expr, ctx, cur_queue)
 }
 
 // ── Substitution application to expressions ──────────────────────
@@ -1441,51 +1288,31 @@ fn apply_subst_to_kind(kind: CoreExprKind, subst: Dict<String, MonoType>) CoreEx
 }
 
 // ── Call rewriting ───────────────────────────────────────────────
-fn rewrite_calls_func(func: FunctionDef, spec_map: Dict<String, FuncId>, ctx: MonoCtx) CoreExpr {
-  local_types: Dict<Int, MonoType> = Dict.new()
-
-  for p in func.params {
-    local_types[p.local.id] = p.ty
-  }
-
-  rewrite_calls(func.body, spec_map, ctx, local_types)
-}
-
-fn rewrite_calls(
-  expr: CoreExpr,
-  spec_map: Dict<String, FuncId>,
-  ctx: MonoCtx,
-  local_types: Dict<Int, MonoType>,
-) CoreExpr {
-  kind := rewrite_calls_kind(expr, spec_map, ctx, local_types)
+fn rewrite_calls(expr: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoCtx) CoreExpr {
+  kind := rewrite_calls_kind(expr, spec_map, ctx)
   expr.kind = kind
   expr
 }
 
-fn rewrite_calls_kind(
-  parent: CoreExpr,
-  spec_map: Dict<String, FuncId>,
-  ctx: MonoCtx,
-  local_types: Dict<Int, MonoType>,
-) CoreExprKind {
+fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoCtx) CoreExprKind {
   case parent.kind {
     .Call(callee, args) => {
       new_args: Vector<CoreExpr> = []
 
       for a in args {
-        new_args = .append(rewrite_calls(a, spec_map, ctx, local_types))
+        new_args = .append(rewrite_calls(a, spec_map, ctx))
       }
 
       case callee.kind {
         .GlobalFunc(fid) => {
-          if ctx.generic_ids.has(fid.id) {
+          if ctx.type_params.has(fid.id) {
             case ctx.func_map[fid.id] {
               .Some(gf) => {
-                type_params := collect_type_params(gf)
+                type_params := ctx.type_params_of(gf.func_id)
                 subst := ctx.infer_call_subst(gf, new_args, parent.ty)
 
                 if !subst_covers(type_params, subst) {
-                  return .Call(rewrite_calls(callee, spec_map, ctx, local_types), new_args)
+                  return .Call(rewrite_calls(callee, spec_map, ctx), new_args)
                 }
 
                 type_args: Vector<MonoType> = []
@@ -1537,28 +1364,28 @@ fn rewrite_calls_kind(
             }
           }
 
-          .Call(rewrite_calls(callee, spec_map, ctx, local_types), new_args)
+          .Call(rewrite_calls(callee, spec_map, ctx), new_args)
         },
-        _ => .Call(rewrite_calls(callee, spec_map, ctx, local_types), new_args),
+        _ => .Call(rewrite_calls(callee, spec_map, ctx), new_args),
       }
     },
     .ContractCall(_, method_name, receiver, args) => {
-      new_receiver := rewrite_calls(receiver, spec_map, ctx, local_types)
+      new_receiver := rewrite_calls(receiver, spec_map, ctx)
       new_args: Vector<CoreExpr> = []
 
       for a in args {
-        new_args = .append(rewrite_calls(a, spec_map, ctx, local_types))
+        new_args = .append(rewrite_calls(a, spec_map, ctx))
       }
 
       parent.kind = lower_resolved_contract_call(parent, method_name, new_receiver, new_args, ctx)
-      rewrite_calls_kind(parent, spec_map, ctx, local_types)
+      rewrite_calls_kind(parent, spec_map, ctx)
     },
     .GlobalFunc(fid) => {
-      if ctx.generic_ids.has(fid.id) {
+      if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
             generic_fn_ty := generic_func_type(gf)
-            type_params := collect_type_params(gf)
+            type_params := ctx.type_params_of(gf.func_id)
             subst := match_type_against(generic_fn_ty, parent.ty, Dict.new())
 
             if !subst_covers(type_params, subst) {
@@ -1590,12 +1417,11 @@ fn rewrite_calls_kind(
       parent.kind
     },
     .MakeClosure(fid, free_vars) => {
-      if ctx.generic_ids.has(fid.id) {
+      if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
-            type_params := collect_type_params(gf)
-            subst := match_type_against(generic_func_type(gf), parent.ty, Dict.new())
-            subst = capture_subst_from_free_vars(gf, free_vars, local_types, subst)
+            type_params := ctx.type_params_of(gf.func_id)
+            subst := ctx.closure_subst(type_params)
 
             if subst_covers(type_params, subst) {
               type_args: Vector<MonoType> = []
@@ -1623,62 +1449,59 @@ fn rewrite_calls_kind(
 
       parent.kind
     },
-    .Let(_, _, _) => rewrite_let_spine(parent, spec_map, ctx, local_types),
-    .Assign(local, value) => .Assign(local, rewrite_calls(value, spec_map, ctx, local_types)),
-    .GlobalSet(gid, value) => .GlobalSet(gid, rewrite_calls(value, spec_map, ctx, local_types)),
+    .Let(_, _, _) => rewrite_let_spine(parent, spec_map, ctx),
+    .Assign(local, value) => .Assign(local, rewrite_calls(value, spec_map, ctx)),
+    .GlobalSet(gid, value) => .GlobalSet(gid, rewrite_calls(value, spec_map, ctx)),
     .BinOp(op, lhs, rhs) => .BinOp(
       op,
-      rewrite_calls(lhs, spec_map, ctx, local_types),
-      rewrite_calls(rhs, spec_map, ctx, local_types),
+      rewrite_calls(lhs, spec_map, ctx),
+      rewrite_calls(rhs, spec_map, ctx),
     ),
-    .UnOp(op, inner) => .UnOp(op, rewrite_calls(inner, spec_map, ctx, local_types)),
-    .If(_, _, _) => rewrite_if_spine(parent, spec_map, ctx, local_types),
+    .UnOp(op, inner) => .UnOp(op, rewrite_calls(inner, spec_map, ctx)),
+    .If(_, _, _) => rewrite_if_spine(parent, spec_map, ctx),
     .Match(scrut, arms) => {
       new_arms: Vector<MatchArm> = []
 
       for arm in arms {
         new_arms = .append(
-          MatchArm.{
-            pattern: arm.pattern,
-            body: rewrite_calls(arm.body, spec_map, ctx, local_types),
-          },
+          MatchArm.{ pattern: arm.pattern, body: rewrite_calls(arm.body, spec_map, ctx) },
         )
       }
 
-      .Match(rewrite_calls(scrut, spec_map, ctx, local_types), new_arms)
+      .Match(rewrite_calls(scrut, spec_map, ctx), new_arms)
     },
-    .Loop(body) => .Loop(rewrite_calls(body, spec_map, ctx, local_types)),
+    .Loop(body) => .Loop(rewrite_calls(body, spec_map, ctx)),
     .Break(val) => case val {
-      .Some(v) => .Break(.Some(rewrite_calls(v, spec_map, ctx, local_types))),
+      .Some(v) => .Break(.Some(rewrite_calls(v, spec_map, ctx))),
       .None => parent.kind,
     },
     .Return(val) => case val {
-      .Some(v) => .Return(.Some(rewrite_calls(v, spec_map, ctx, local_types))),
+      .Some(v) => .Return(.Some(rewrite_calls(v, spec_map, ctx))),
       .None => parent.kind,
     },
-    .Defer(inner) => .Defer(rewrite_calls(inner, spec_map, ctx, local_types)),
+    .Defer(inner) => .Defer(rewrite_calls(inner, spec_map, ctx)),
     .Record(tid, fields) => {
       new_fields: Vector<FieldInit> = []
 
       for fi in fields {
         new_fields = .append(
-          FieldInit.{ field: fi.field, value: rewrite_calls(fi.value, spec_map, ctx, local_types) },
+          FieldInit.{ field: fi.field, value: rewrite_calls(fi.value, spec_map, ctx) },
         )
       }
 
       .Record(tid, new_fields)
     },
-    .RecordGet(target, fid) => .RecordGet(rewrite_calls(target, spec_map, ctx, local_types), fid),
+    .RecordGet(target, fid) => .RecordGet(rewrite_calls(target, spec_map, ctx), fid),
     .RecordUpdate(base, fid, value) => .RecordUpdate(
-      rewrite_calls(base, spec_map, ctx, local_types),
+      rewrite_calls(base, spec_map, ctx),
       fid,
-      rewrite_calls(value, spec_map, ctx, local_types),
+      rewrite_calls(value, spec_map, ctx),
     ),
     .Variant(tid, vid, args) => {
       new_args: Vector<CoreExpr> = []
 
       for a in args {
-        new_args = .append(rewrite_calls(a, spec_map, ctx, local_types))
+        new_args = .append(rewrite_calls(a, spec_map, ctx))
       }
 
       .Variant(tid, vid, new_args)
@@ -1687,43 +1510,36 @@ fn rewrite_calls_kind(
       new_elems: Vector<CoreExpr> = []
 
       for e in elems {
-        new_elems = .append(rewrite_calls(e, spec_map, ctx, local_types))
+        new_elems = .append(rewrite_calls(e, spec_map, ctx))
       }
 
       .ArrayLit(new_elems)
     },
     .Index(base, idx) => .Index(
-      rewrite_calls(base, spec_map, ctx, local_types),
-      rewrite_calls(idx, spec_map, ctx, local_types),
+      rewrite_calls(base, spec_map, ctx),
+      rewrite_calls(idx, spec_map, ctx),
     ),
     _ => parent.kind,
   }
 }
 
-fn rewrite_let_spine(
-  parent: CoreExpr,
-  spec_map: Dict<String, FuncId>,
-  ctx: MonoCtx,
-  local_types: Dict<Int, MonoType>,
-) CoreExprKind {
+fn rewrite_let_spine(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoCtx) CoreExprKind {
   frames: Vector<RewriteLetFrame> = []
   cur_expr := parent
-  cur_local_types := local_types
   done := false
 
   for !done {
     case cur_expr.kind {
       .Let(local, value, body) => {
-        new_value := rewrite_calls(value, spec_map, ctx, cur_local_types)
+        new_value := rewrite_calls(value, spec_map, ctx)
         frames = .append(.{ local, value: new_value, ty: cur_expr.ty, span: cur_expr.span })
-        cur_local_types[local.id] = value.ty
         cur_expr = body
       },
       _ => done = true,
     }
   }
 
-  result := rewrite_calls(cur_expr, spec_map, ctx, cur_local_types)
+  result := rewrite_calls(cur_expr, spec_map, ctx)
   i := frames.len() - 1
 
   for i >= 0 {
@@ -1735,12 +1551,7 @@ fn rewrite_let_spine(
   result.kind
 }
 
-fn rewrite_if_spine(
-  parent: CoreExpr,
-  spec_map: Dict<String, FuncId>,
-  ctx: MonoCtx,
-  local_types: Dict<Int, MonoType>,
-) CoreExprKind {
+fn rewrite_if_spine(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoCtx) CoreExprKind {
   frames: Vector<RewriteIfFrame> = []
   cur_expr := parent
   done := false
@@ -1750,8 +1561,8 @@ fn rewrite_if_spine(
       .If(cond_e, then_e, else_e) => {
         frames = .append(
           .{
-            condition: rewrite_calls(cond_e, spec_map, ctx, local_types),
-            then_expr: rewrite_calls(then_e, spec_map, ctx, local_types),
+            condition: rewrite_calls(cond_e, spec_map, ctx),
+            then_expr: rewrite_calls(then_e, spec_map, ctx),
             ty: cur_expr.ty,
             span: cur_expr.span,
           },
@@ -1762,7 +1573,7 @@ fn rewrite_if_spine(
     }
   }
 
-  result := rewrite_calls(cur_expr, spec_map, ctx, local_types)
+  result := rewrite_calls(cur_expr, spec_map, ctx)
   i := frames.len() - 1
 
   for i >= 0 {
@@ -1780,16 +1591,10 @@ fn rewrite_if_spine(
 
 // ── Main entry point ─────────────────────────────────────────────
 pub fn monomorphize(module: CoreModule) CoreModule {
-  // Build generic function set and lookup map.
-  generic_ids: Dict<Int, Bool> = Dict.new()
   func_map: Dict<Int, FunctionDef> = Dict.new()
 
   for func in module.functions {
     func_map[func.func_id.id] = func
-
-    if is_func_generic(func) {
-      generic_ids[func.func_id.id] = true
-    }
   }
 
   // Note: we do not early-return when there are no generics. The rewrite pass
@@ -1797,7 +1602,8 @@ pub fn monomorphize(module: CoreModule) CoreModule {
   // direct calls, and those can occur in a fully concrete program. With no
   // generics the specialization BFS simply stays empty.
   ctx := MonoCtx.{
-    generic_ids,
+    type_params: collect_module_type_params(module.functions, func_map),
+    subst: Dict.new(),
     func_map,
     env: module.type_env,
     func_table: module.func_table,
@@ -1808,15 +1614,15 @@ pub fn monomorphize(module: CoreModule) CoreModule {
   queue := InstQueue.{ items: [] }
 
   for func in module.functions {
-    if !generic_ids.has(func.func_id.id) {
-      queue = collect_instantiations_func(func, ctx, queue)
+    if !ctx.type_params.has(func.func_id.id) {
+      queue = collect_instantiations(func.body, ctx, queue)
     }
   }
 
   // BFS: process queue, specializing functions.
   spec_map: Dict<String, FuncId> = Dict.new()
   processed: Dict<String, Bool> = Dict.new()
-  new_functions: Vector<FunctionDef> = []
+  specializations: Vector<Specialization> = []
   next_func_id := 0
 
   // Find max FuncId
@@ -1840,7 +1646,7 @@ pub fn monomorphize(module: CoreModule) CoreModule {
 
     case func_map[item.func_id.id] {
       .Some(gf) => {
-        type_params := collect_type_params(gf)
+        type_params := ctx.type_params_of(gf.func_id)
 
         if !subst_covers(type_params, item.subst) {
           continue
@@ -1904,19 +1710,21 @@ pub fn monomorphize(module: CoreModule) CoreModule {
           )
         }
 
-        queue = collect_instantiations_func(specialized, ctx, queue)
-        new_functions = .append(specialized)
+        ctx.subst = item.subst
+        queue = collect_instantiations(specialized.body, ctx, queue)
+        specializations = .append(.{ func: specialized, subst: item.subst })
       },
       .None => {},
     }
   }
 
   // Rewrite all non-generic functions
+  ctx.subst = Dict.new()
   rewritten: Vector<FunctionDef> = []
 
   for func in module.functions {
-    if !generic_ids.has(func.func_id.id) {
-      new_body := rewrite_calls_func(func, spec_map, ctx)
+    if !ctx.type_params.has(func.func_id.id) {
+      new_body := rewrite_calls(func.body, spec_map, ctx)
       rewritten = .append(
         FunctionDef.{
           func_id: func.func_id,
@@ -1932,8 +1740,10 @@ pub fn monomorphize(module: CoreModule) CoreModule {
   }
 
   // Rewrite specialized functions too
-  for func in new_functions {
-    new_body := rewrite_calls_func(func, spec_map, ctx)
+  for spec in specializations {
+    func := spec.func
+    ctx.subst = spec.subst
+    new_body := rewrite_calls(func.body, spec_map, ctx)
     rewritten = .append(
       FunctionDef.{
         func_id: func.func_id,

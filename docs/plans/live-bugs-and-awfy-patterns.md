@@ -395,6 +395,21 @@ at its captures. The cause of the `count` form is not traced.
 - Count type variables from captured locals, including those passed through to an
   inner closure.
 
+**Fixed.** All the forms had one cause, including `count`. A closure was specialized by
+the type variables in its own signature, and their types were guessed by matching that
+signature and the captures it reads directly. A variable that only a capture or the body
+mentions was missed. In `count` the outer closure therefore looked concrete, stayed
+unspecialized, and asked for a `filter` over a type variable. Two closures with the same
+signature but different capture types also shared one copy.
+
+A closure has no type parameters of its own; it uses those of the function around it. It
+is now specialized by every one it mentions, including through closures inside it, and
+takes the types directly from the enclosing specialization. One that ignores a type
+parameter still gets a single copy across it. The compiler's own output is unchanged.
+
+Stage0 has the same defect: these forms compile there, then trap with an illegal cast or
+fail in ANF lowering. Boot sources must not use them.
+
 ## Task 18: A capturing closure created inside `defer` is rejected
 
 ```tw

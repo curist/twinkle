@@ -514,6 +514,292 @@ fn test_captured_values_stay_frozen() Result<Void, String> {
   )
 }
 
+// A closure in a generic function is specialized by every type parameter it
+// depends on, including one that only a capture mentions.
+fn test_capture_only_type_params() Result<Void, String> {
+  assert_checks_pass(
+    \\type P = .{ x: Int }
+    \\fn one<T: Eq>(ids: Vector<Int>, xs: Vector<T>, w: T) Int {
+    \\  ids.filter(fn(j) { xs[j] == w }).len()
+    \\}
+    \\fn count<T: Eq>(xs: Vector<T>, w: T) fn() Int {
+    \\  fn() { xs.filter(fn(x) { x == w }).len() }
+    \\}
+    \\fn count_annotated<T: Eq>(xs: Vector<T>, w: T) fn() Int {
+    \\  fn() Int {
+    \\    hits: Vector<T> = xs.filter(fn(x: T) Bool { x == w })
+    \\    hits.len()
+    \\  }
+    \\}
+    \\fn compose<T, U>(x: T, f: fn(T) U) fn() fn() U { fn() { fn() { f(x) } } }
+    \\fn keep<T>(x: T) fn() Int {
+    \\  fn() {
+    \\    y := x
+    \\    1
+    \\  }
+    \\}
+    \\p := P.{ x: 1 }
+    \\q := P.{ x: 2 }
+    \\ba: Byte = 'a'
+    \\bb: Byte = 'b'
+    \\expect(one([0, 1], [7, 8], 8) == 1, 1)
+    \\expect(one([0, 1], ["a", "b"], "b") == 1, 2)
+    \\expect(one([0, 1], [0.5, 1.5], 1.5) == 1, 3)
+    \\expect(one([0, 1], [ba, bb], bb) == 1, 4)
+    \\expect(one([0, 1], [p, q], q) == 1, 5)
+    \\expect(one([0, 1], [[1], [2]], [2]) == 1, 6)
+    \\expect(count([1, 2, 1], 1)() == 2, 7)
+    \\expect(count(["a", "b", "a"], "a")() == 2, 8)
+    \\expect(count([0.5, 1.5, 0.5], 0.5)() == 2, 9)
+    \\expect(count([ba, bb, ba], ba)() == 2, 10)
+    \\expect(count([p, q, p], p)() == 2, 11)
+    \\expect(count([[1], [2], [1]], [1])() == 2, 12)
+    \\expect(count_annotated([1, 2, 1], 1)() == 2, 13)
+    \\expect(count_annotated(["a", "b"], "a")() == 1, 14)
+    \\expect(compose(1, fn(x: Int) { x + 1 })()() == 2, 15)
+    \\expect(compose("a", fn(s: String) { s.concat("b") })()() == "ab", 16)
+    \\expect(compose(1.5, fn(x: Float) { x * 2.0 })()() == 3.0, 17)
+    \\expect(compose(ba, fn(b: Byte) { b.to_int() })()() == 97, 18)
+    \\expect(compose(q, fn(r: P) { r.x })()() == 2, 19)
+    \\expect(compose([4, 5], fn(v: Vector<Int>) { v[1] })()() == 5, 20)
+    \\expect(keep(41)() + keep("abc")() + keep(1.5)() + keep(ba)() + keep(p)() + keep([1])() == 6, 21)
+    \\
+    ,
+  )
+}
+
+fn test_capture_only_type_params_at_depth() Result<Void, String> {
+  assert_checks_pass(
+    \\type P = .{ x: Int, s: String }
+    \\fn has2<T: Eq>(xs: Vector<T>, w: T) fn() fn() Bool {
+    \\  fn() { fn() { xs.any(fn(x) { x == w }) } }
+    \\}
+    \\fn has3<T: Eq>(xs: Vector<T>, w: T) fn() fn() fn() Bool {
+    \\  fn() { fn() { fn() { xs.any(fn(x) { x == w }) } } }
+    \\}
+    \\fn through3<T, U>(x: T, f: fn(T) U) fn() fn(Int) fn() U {
+    \\  fn() { fn(n) { fn() { f(x) } } }
+    \\}
+    \\fn size2<T>(xs: Vector<T>) fn() fn() Int { fn() { fn() { xs.len() } } }
+    \\fn size3<T>(xs: Vector<T>) fn() fn() fn() Int { fn() { fn() { fn() { xs.len() } } } }
+    \\fn local_type<T>(x: T) fn() fn() Int {
+    \\  fn() {
+    \\    none: Vector<T> = []
+    \\    fn() { none.len() }
+    \\  }
+    \\}
+    \\fn unused_type<T>(x: T) fn() Int {
+    \\  fn() {
+    \\    none: Vector<T> = []
+    \\    none.len() + 1
+    \\  }
+    \\}
+    \\p := P.{ x: 1, s: "p" }
+    \\ba: Byte = 'a'
+    \\bb: Byte = 'b'
+    \\expect(has2([1, 2], 2)()() and !has2(["a"], "b")()(), 1)
+    \\expect(has2([1.5], 1.5)()() and has2([ba], ba)()(), 2)
+    \\expect(has2([p], p)()() and has2([[1]], [1])()(), 3)
+    \\expect(has3([1, 2], 2)()()() and !has3(["a"], "b")()()(), 4)
+    \\expect(has3([1.5], 1.5)()()() and has3([ba], ba)()()(), 5)
+    \\expect(has3([p], p)()()() and has3([[1]], [1])()()(), 6)
+    \\expect(through3(1, fn(x: Int) { x.to_string() })()(0)() == "1", 7)
+    \\expect(through3("ab", fn(s: String) { s.len() })()(0)() == 2, 8)
+    \\expect(through3(1.5, fn(x: Float) { x + 1.0 })()(0)() == 2.5, 9)
+    \\expect(through3(ba, fn(b: Byte) { b })()(0)() == ba, 10)
+    \\expect(through3(p, fn(r: P) { r.s })()(0)() == "p", 11)
+    \\expect(through3([1, 2], fn(v: Vector<Int>) { v.append(3) })()(0)()[2] == 3, 12)
+    \\expect(size2([1, 2])()() + size2(["a"])()() + size2([0.5])()() == 4, 13)
+    \\expect(size3([1, 2])()()() + size3(["a"])()()() + size3([ba])()()() == 4, 14)
+    \\expect(local_type(1)()() + local_type("a")()() == 0, 15)
+    \\expect(unused_type(1)() + unused_type("a")() == 2, 16)
+    \\
+    ,
+  )
+}
+
+// Two closures with the same signature must not share a body when a capture
+// makes them differ.
+fn test_captures_tell_specializations_apart() Result<Void, String> {
+  assert_checks_pass(
+    \\fn show_other<T, U>(x: T, y: U, show: fn(U) String) fn(T) String {
+    \\  fn(a: T) { show(y) }
+    \\}
+    \\fn len_of<T>(xs: Vector<T>) fn() Int { xs.len }
+    \\expect(show_other(1, 5, fn(n: Int) { n.to_string() })(2) == "5", 1)
+    \\expect(show_other(1, "s", fn(s: String) { s.concat("!") })(2) == "s!", 2)
+    \\expect(show_other(1, 1.5, fn(x: Float) { x.to_string() })(2) == "1.5", 3)
+    \\expect(show_other("k", 5, fn(n: Int) { (n + 1).to_string() })("z") == "6", 4)
+    \\expect(len_of([1])() + len_of(["a", "b"])() + len_of([0.5])() == 4, 5)
+    \\
+    ,
+  )
+}
+
+fn test_bounds_inside_closures() Result<Void, String> {
+  assert_checks_pass(
+    \\type P = .{ x: Int, s: String }
+    \\fn below<T: Ord>(xs: Vector<T>, lim: T) fn() Int {
+    \\  fn() { xs.filter(fn(x) { x < lim }).len() }
+    \\}
+    \\fn least<T: Ord>(xs: Vector<T>) fn() Bool {
+    \\  fn() { xs.sort()[0] == xs[0] }
+    \\}
+    \\fn shown<T: Stringify>(xs: Vector<T>, x: T) fn() fn() Int {
+    \\  fn() { fn() { xs.len().to_string().concat(":").concat(x.to_string()).len() } }
+    \\}
+    \\fn same<T: Eq>(a: T, b: T) fn() fn() Bool { fn() { fn() { a == b } } }
+    \\fn joined<T: Stringify, K: Eq>(x: T, k: K, ks: Vector<K>) fn() String {
+    \\  fn() {
+    \\    n := ks.filter(fn(j) { j == k }).len()
+    \\    x.to_string().concat("/").concat(n.to_string())
+    \\  }
+    \\}
+    \\expect(below([1, 5, 3], 4)() == 2, 1)
+    \\expect(below(["a", "c"], "b")() == 1, 2)
+    \\expect(below([0.5, 2.5], 1.5)() == 1, 3)
+    \\expect(least([1, 2])() and !least(["b", "a"])(), 4)
+    \\expect(shown([1], 234)()() == 5, 5)
+    \\expect(shown(["a", "b"], "xy")()() == 4, 6)
+    \\expect(shown([0.5], 1.5)()() == 5, 7)
+    \\expect(same(1, 1)()() and !same("a", "b")()() and same(1.5, 1.5)()(), 8)
+    \\p := P.{ x: 1, s: "p" }
+    \\expect(same(p, P.{ x: 1, s: "p" })()() and !same([1], [2])()(), 9)
+    \\expect(joined(7, "a", ["a", "b", "a"])() == "7/2", 10)
+    \\expect(joined("t", 1.5, [1.5])() == "t/1", 11)
+    \\
+    ,
+  )
+}
+
+fn test_generic_containers_in_closures() Result<Void, String> {
+  assert_checks_pass(
+    \\type Box<A> = .{ value: A, tags: Vector<A> }
+    \\fn opt<T: Eq>(o: T?, w: T) fn() Bool {
+    \\  fn() { case o { .Some(v) => v == w, .None => false } }
+    \\}
+    \\fn opt_arm<T>(o: T?) fn() Int {
+    \\  case o {
+    \\    .Some(v) => fn() {
+    \\      w := [v, v]
+    \\      w.len()
+    \\    },
+    \\    .None => fn() { 0 },
+    \\  }
+    \\}
+    \\fn res<T: Eq, E: Eq>(r: Result<T, E>, t: T, e: E) fn() fn() Int {
+    \\  fn() { fn() { case r { .Ok(v) => if v == t { 1 } else { 2 }, .Err(x) => if x == e { 3 } else { 4 } } } }
+    \\}
+    \\fn dict<V: Eq>(d: Dict<String, V>, w: V) fn() Int {
+    \\  fn() { d.keys().filter(fn(k) { d[k] == .Some(w) }).len() }
+    \\}
+    \\fn boxed<A: Eq>(b: Box<A>) fn() Int {
+    \\  fn() { b.tags.filter(fn(t) { t == b.value }).len() }
+    \\}
+    \\fn pair<A: Eq, B: Eq>(t: (A, B), a: A, b: B) fn() Bool { fn() { t._0 == a and t._1 == b } }
+    \\fn cell<T: Eq>(c: Cell<T>, w: T) fn() Bool { fn() { c.get() == w } }
+    \\fn funcs<T, U: Eq>(fs: Vector<fn(T) U>, x: T, w: U) fn() Int {
+    \\  fn() { fs.filter(fn(f) { f(x) == w }).len() }
+    \\}
+    \\ba: Byte = 'a'
+    \\bb: Byte = 'b'
+    \\expect(opt(.Some(1), 1)() and !opt(.None, "a")() and opt(.Some(1.5), 1.5)(), 1)
+    \\expect(opt_arm(.Some(1))() + opt_arm(.Some("a"))() + opt_arm(.Some(ba))() == 6, 2)
+    \\r1: Result<Int, String> = .Ok(1)
+    \\r2: Result<Int, String> = .Err("e")
+    \\r3: Result<String, Float> = .Err(0.5)
+    \\expect(res(r1, 1, "e")()() == 1 and res(r2, 1, "e")()() == 3, 3)
+    \\expect(res(r3, "a", 1.5)()() == 4, 4)
+    \\d: Dict<String, Int> = Dict.new()
+    \\d["a"] = 1
+    \\d["b"] = 2
+    \\e: Dict<String, Vector<Int>> = Dict.new()
+    \\e["a"] = [1]
+    \\expect(dict(d, 2)() == 1 and dict(e, [1])() == 1, 5)
+    \\expect(boxed(.{ value: 1, tags: [1, 2, 1] })() == 2, 6)
+    \\expect(boxed(.{ value: "a", tags: ["a", "b"] })() == 1, 7)
+    \\expect(boxed(.{ value: 0.5, tags: [0.5, 0.5] })() == 2, 8)
+    \\expect(pair((1, "a"), 1, "a")() and !pair(("b", 1.5), "b", 2.5)(), 9)
+    \\expect(cell(Cell.new(4), 4)() and cell(Cell.new("a"), "a")(), 10)
+    \\expect(funcs([fn(n: Int) { n + 1 }, fn(n: Int) { n * 2 }], 1, 2)() == 2, 11)
+    \\expect(funcs([fn(s: String) { s.len() }], "abc", 3)() == 1, 12)
+    \\
+    ,
+  )
+}
+
+fn test_generic_closures_in_callbacks() Result<Void, String> {
+  assert_checks_pass(
+    \\fn picks<T: Eq>(ids: Vector<Int>, xs: Vector<T>, w: T) Vector<Bool> {
+    \\  ids.map(fn(i) { xs[i] == w })
+    \\}
+    \\fn tally<T: Eq>(ids: Vector<Int>, xs: Vector<T>, w: T) Int {
+    \\  ids.fold(0, fn(acc, i) { if xs[i] == w { acc + 1 } else { acc } })
+    \\}
+    \\fn checks<T: Eq>(xs: Vector<T>) Vector<fn(Int) Bool> {
+    \\  collect x in xs { fn(i) { xs[i] == x } }
+    \\}
+    \\fn grid<T: Eq>(ids: Vector<Int>, xs: Vector<T>) Int {
+    \\  rows := ids.map(fn(i) { ids.filter(fn(j) { xs[i] == xs[j] }).len() })
+    \\  rows.fold(0, fn(a, b) { a * 10 + b })
+    \\}
+    \\fn deferred_eval<T>(xs: Vector<T>) Vector<fn() T> {
+    \\  collect x in xs { fn() { x } }
+    \\}
+    \\ba: Byte = 'a'
+    \\bb: Byte = 'b'
+    \\expect(picks([1, 0], [7, 8], 8) == [true, false], 1)
+    \\expect(picks([1, 0], ["a", "b"], "b") == [true, false], 2)
+    \\expect(picks([1, 0], [0.5, 1.5], 1.5) == [true, false], 3)
+    \\expect(tally([0, 1, 2], [7, 8, 7], 7) == 2, 4)
+    \\expect(tally([0, 1, 2], [ba, bb, ba], ba) == 2, 5)
+    \\cs := checks(["a", "b"])
+    \\first := cs[0]
+    \\second := cs[1]
+    \\expect(first(0) and !first(1) and second(1), 6)
+    \\expect(checks([1, 1])[0](1), 7)
+    \\expect(grid([0, 1, 2], [4, 5, 4]) == 212, 8)
+    \\expect(grid([0, 1, 2], ["a", "a", "a"]) == 333, 9)
+    \\expect(deferred_eval([1.5, 2.5])[1]() == 2.5, 10)
+    \\expect(deferred_eval([ba, bb])[1]() == bb, 11)
+    \\
+    ,
+  )
+}
+
+fn test_closures_in_recursive_generics() Result<Void, String> {
+  assert_checks_pass(
+    \\fn nth_matches<T: Eq>(xs: Vector<T>, w: T, n: Int) Int {
+    \\  hit := fn() { xs[n] == w }
+    \\  here := if hit() { 1 } else { 0 }
+    \\  if n == 0 { here } else { here + nth_matches(xs, w, n - 1) }
+    \\}
+    \\fn chain<T: Eq>(x: T, w: T, n: Int) fn() Int {
+    \\  if n == 0 {
+    \\    fn() { if x == w { 100 } else { 0 } }
+    \\  } else {
+    \\    rest := chain(x, w, n - 1)
+    \\    fn() { rest() + 1 }
+    \\  }
+    \\}
+    \\fn swap<A: Eq, B: Eq>(a: A, b: B, wa: A, n: Int) fn() Int {
+    \\  if n == 0 {
+    \\    fn() { if a == wa { 1 } else { 0 } }
+    \\  } else {
+    \\    other := swap(b, a, b, n - 1)
+    \\    fn() { other() * 10 + (if a == wa { 1 } else { 0 }) }
+    \\  }
+    \\}
+    \\expect(nth_matches([1, 2, 1], 1, 2) == 2, 1)
+    \\expect(nth_matches(["a", "b"], "b", 1) == 1, 2)
+    \\expect(nth_matches([0.5, 0.5], 0.5, 1) == 2, 3)
+    \\expect(chain(1, 1, 3)() == 103 and chain("a", "b", 2)() == 2, 4)
+    \\expect(swap(1, "s", 2, 2)() == 110, 5)
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("nested closure captures")
@@ -535,4 +821,11 @@ pub fn suite() runner.Suite {
       "captured values stay frozen when the outer name is updated",
       test_captured_values_stay_frozen,
     )
+    .test("type parameters that only a capture mentions", test_capture_only_type_params)
+    .test("capture-only type parameters at depth", test_capture_only_type_params_at_depth)
+    .test("captures tell specializations apart", test_captures_tell_specializations_apart)
+    .test("bounds used inside closures", test_bounds_inside_closures)
+    .test("generic containers in closures", test_generic_containers_in_closures)
+    .test("generic closures as callbacks", test_generic_closures_in_callbacks)
+    .test("closures in recursive generic functions", test_closures_in_recursive_generics)
 }

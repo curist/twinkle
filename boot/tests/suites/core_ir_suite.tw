@@ -1181,6 +1181,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "monomorphize clones a closure once per type it depends on",
+      fn() Result<Void, String> {
+        src := "fn keep<A, B>(a: A, b: B) fn() Int { fn() { x := a; 1 } }\nfn f() Int { keep(1, true)() + keep(1, 2)() + keep(true, 2)() }"
+        lr := try lower_src(src)
+        result := monomorphize.monomorphize(lr.module)
+        names := collect func in result.functions {
+          func.name
+        }
+        lambdas := names.filter(fn(n) { n.starts_with("__lambda") }).sort()
+
+        // keep is specialized three ways, but its closure only mentions A.
+        try assert.equal(lambdas, ["__lambda__Bool", "__lambda__Int"])
+        .Ok({})
+      },
+    )
+    .test(
       "end-to-end: generics + patterns",
       fn() Result<Void, String> {
         src := "fn first<T>(a: T, b: T) T { a }\nfn pick<T>(x: T) T { first(x, x) }\nfn f() Int { pick(42) }"
