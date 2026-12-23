@@ -113,6 +113,23 @@ value. Reconstruction helpers such as `P.{ a: p.a, n: p.n + k }` fail the same w
   demote that field at the caller.
 - Existing positive in-place fixtures keep their output. Compare self-build time.
 
+**Cause and fix.** The callee summary was incomplete; the caller applied it correctly.
+A borrowed read such as `p.a` has no ownership to prove, so the fixpoint drops its
+link to `p`. The summary then had nothing to report about the returned field, and
+callers read that silence as "not shared". The same gap covered fields stored in a
+closure, cell or container, parameters handed back in two places, and parameters
+stored into another record.
+
+`boot/compiler/param_shares.tw` now computes, for each function, which parts of its
+parameters the result or an escape may still alias. It only ever adds aliases, so a
+missing proof can no longer pass for a missing alias. Callers demote exactly those
+regions, and keep in-place updates after helpers that share nothing. When a function
+has very many shares the set is coarsened, which can cost an in-place update but
+never soundness.
+
+The aliases in Task 9 have other causes: they fail inside a single function, before
+any summary is involved.
+
 ## Task 8: Negating a `Byte` emits invalid Wasm
 
 Found while fixing Task 1. `b: Byte = 1; c := -b` type-checks as `Byte` but

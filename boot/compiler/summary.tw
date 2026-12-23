@@ -26,6 +26,7 @@ use compiler.ownership.{
   empty_summary_table, fix_cache_get, fix_cache_put, live_cache_put, summarize_function_cached,
   summarize_variant_resolved, summary_get, with_dedupe_helpers,
 }
+use compiler.param_shares
 use compiler.variant_id as vid
 
 fn timings_enabled() Bool {
@@ -1927,6 +1928,21 @@ fn render_summary_body(s: Summary) String {
   "${parts.join(" ")} ret=${ret}${render_ret_paths(s.ret_paths)}${render_borrow(s.ret_borrow)}"
 }
 
+// The parameter fields a function's result or escapes may still alias.
+fn render_shares(table: SummaryTable, func_id: Int) String {
+  case table.param_shares.get(func_id) {
+    .Some(s) => if s.fields.is_empty() {
+      ""
+    } else {
+      parts: Vector<String> = collect sp in s.fields {
+        sp.render_shared_path()
+      }
+      "  shares=${parts.sort().join(",")}"
+    },
+    .None => "",
+  }
+}
+
 pub fn render_summary(s: Summary) String {
   "summary: ${render_summary_body(s)}"
 }
@@ -1983,7 +1999,7 @@ pub fn render_cfg(
   headers: Dict<Int, String> = Dict.new()
   for f in generic_analyzed.functions {
     case summary_get(table, f.func_id) {
-      .Some(s) => headers[f.func_id] = render_summary(s),
+      .Some(s) => headers[f.func_id] = "${render_summary(s)}${render_shares(table, f.func_id)}",
       .None => {},
     }
   }
@@ -2025,7 +2041,9 @@ pub fn compute_cached(
 
   cache := empty_fix_cache()
   live_cache := empty_live_cache()
-  for scc in order_sccs(view, index, user_ids) {
+  sccs := order_sccs(view, index, user_ids)
+  table.param_shares = param_shares.compute(sccs, index, b, sem, Dict.new())
+  for scc in sccs {
     r := run_scc(scc, index, user_ids, table, b, sem, cache_ids, cache, live_cache)
     table = r.table
     cache = r.cache
@@ -2089,6 +2107,17 @@ pub fn dependency_closure(view: CfgView, roots: Dict<Int, Bool>) Dict<Int, Bool>
   }
 
   closed
+}
+
+// The components that touch `wanted`, in the same callee-first order.
+fn wanted_sccs(sccs: Vector<Vector<Int>>, wanted: Dict<Int, Bool>) Vector<Vector<Int>> {
+  out: Vector<Vector<Int>> = []
+  for scc in sccs {
+    if scc.any(fn(id) { in_set(wanted, id) }) {
+      out = .append(scc)
+    }
+  }
+  out
 }
 
 // Summaries scoped to the dependency closure of `roots`. Functions outside the
@@ -2168,6 +2197,7 @@ pub fn compute_for_roots_cached(
 
   cache := empty_fix_cache()
   sccs := order_sccs(view, index, user_ids)
+  table.param_shares = param_shares.compute(wanted_sccs(sccs, wanted), index, b, sem, Dict.new())
   t_order := if timed {
     date.now()
   } else {
@@ -2359,6 +2389,22 @@ pub fn compute_for_roots_reusing(
   }
 
   sccs := order_sccs(view, index, user_ids)
+
+  // A function outside `unsafe` reaches only unchanged bodies, so its carried result
+  // stands for the same reason its carried summary does.
+  recompute: Dict<Int, Bool> = Dict.new()
+  for id, _flag in wanted {
+    if in_set(unsafe, id) or !carried.param_shares.has(id) {
+      recompute[id] = true
+    }
+  }
+  table.param_shares = param_shares.compute(
+    wanted_sccs(sccs, recompute),
+    index,
+    b,
+    sem,
+    carried.param_shares,
+  )
   run_sccs := 0
   skipped_sccs := 0
   for scc in sccs {

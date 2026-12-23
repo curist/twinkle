@@ -23,6 +23,8 @@ use compiler.mono_type.{MonoType}
 use compiler.opt.semantics.{
   CallSemantics, OptimizerSemantics, call_info, container_kind, sem_field_is_primitive,
 }
+use compiler.param_shares
+use compiler.param_shares.{ParamShares}
 use compiler.projected_borrow as pb
 use compiler.variant_id as vid
 
@@ -125,16 +127,28 @@ pub type SummaryTable = .{
   // whole view during summary.compute). A func is certified iff it has an entry here — the
   // certificate records the proof evidence for its obligations (design §3, §5.1).
   dedupe_helpers: Dict<Int, DedupeCertificate>,
+  // What each function's result or escapes may still alias (see `param_shares`). A
+  // `Summary` states what is proven owned; when a proof is missing or lost at a join
+  // it says nothing, so a caller must read its demotions from here.
+  param_shares: Dict<Int, ParamShares>,
 }
 
 pub fn empty_summary_table() SummaryTable {
-  .{ by_func: Dict.new(), dedupe_helpers: Dict.new() }
+  .{ by_func: Dict.new(), dedupe_helpers: Dict.new(), param_shares: Dict.new() }
 }
 
 pub fn table_is_dedupe_helper(t: SummaryTable, func_id: Int) Bool {
   case t.dedupe_helpers.get(func_id) {
     .Some(_) => true,
     .None => false,
+  }
+}
+
+// A callee nothing is known about is assumed to share every argument.
+fn shares_of(t: SummaryTable, func_id: Int, arity: Int) ParamShares {
+  case t.param_shares.get(func_id) {
+    .Some(s) => s,
+    .None => param_shares.shares_every_param(arity),
   }
 }
 
@@ -1101,7 +1115,10 @@ fn cc_dict_writes(flat: Vector<CcFlatInst>, carrier: Int, ops: DictVecOps) Vecto
 
 // Whether the callee's return flows from param index `i` (aliases it or owns a return path
 // from it) — i.e. the source escapes through the helper's result.
-fn cc_ret_flows_from_param(s: Summary, i: Int) Bool {
+fn cc_ret_flows_from_param(s: Summary, shares: ParamShares, i: Int) Bool {
+  if shares.returns_param(i) {
+    return true
+  }
   aliased := case s.ret {
     .MayAliasParams(idxs) => live_contains_int(idxs, i),
     _ => false,
@@ -1324,7 +1341,7 @@ pub fn analyze_copy_carriers(
                     case cc_arg_pos_of(args, source) {
                       .Some(i) => case table.summary_get(f.id) {
                         .Some(s) => if i < s.params.len() {
-                          flows := s.cc_ret_flows_from_param(i)
+                          flows := s.cc_ret_flows_from_param(table.shares_of(f.id, args.len()), i)
                           borrowed := case s.params[i].base_role {
                             .Borrowed => true,
                             _ => false,
@@ -4211,10 +4228,11 @@ fn transfer_call(
       .None => {
         au := call_arg_unique(st.own, st.valid, args, last)
         paths := st.call_arg_paths(args, au)
+        shares := table.shares_of(fid.id, args.len())
         case resolve(fid.id, paths) {
-          .Some(vs) => st.transfer_summarized_call(result, vs, args, last, suppress, fid.id),
+          .Some(vs) => st.transfer_summarized_call(result, vs, shares, args, last, suppress, fid.id),
           .None => case table.summary_get(fid.id) {
-            .Some(s) => st.transfer_summarized_call(result, s, args, last, suppress, fid.id),
+            .Some(s) => st.transfer_summarized_call(result, s, shares, args, last, suppress, fid.id),
             .None => st.publish_call(result, args, cc_suppress),
           },
         }
@@ -4363,6 +4381,7 @@ fn transfer_summarized_call(
   st: ForwardState,
   result: Int,
   s: Summary,
+  shares: ParamShares,
   args: Vector<Atom>,
   last: Vector<Int>,
   suppress: Dict<Int, Bool>,
@@ -4418,6 +4437,24 @@ fn transfer_summarized_call(
     },
   }
 
+  // An argument handed back inside the result is judged per region below, starting
+  // from the facts it still has here.
+  handed := st
+
+  // Whatever the callee still shares is no longer exclusively the caller's. The
+  // claims above and below cover only what the callee proved, so this step cannot
+  // depend on them. An argument consumed here is dead and has no facts to correct.
+  for k in shares.whole {
+    if k < args.len() and !arg_unique[k] {
+      st = .publish_atom(args[k])
+    }
+  }
+  for sp in shares.fields {
+    if sp.param < args.len() {
+      st = .share_arg_path(args[sp.param], sp.path, sp.strict)
+    }
+  }
+
   st = .set_projected(result, .None)
   if !in_set(suppress, callee_id) {
     case s.ret_borrow {
@@ -4465,7 +4502,9 @@ fn transfer_summarized_call(
     own_here := case rp.own {
       .OwnedFresh => true,
       .OwnedFromParam(k) => if k < args.len() and arg_unique[k] {
-        true
+        // Another reference to the argument survives the call: the result may hold it
+        // but does not own it.
+        shares.hand_back(k, rp.ret_path_segs()).sole
       } else {
         // publish-on-fail: the result may alias args[k], so publish it rather
         // than leaving an unpublished alias.
@@ -4511,7 +4550,13 @@ fn transfer_summarized_call(
           .Some(fN) => case rp.own {
             .OwnedFromParam(k) => {
               arg := args[k]
-              result_fields = .graft(ff.PathSeg.Field(fN), st.atom_field_own(arg))
+
+              // Only regions the callee left where they were keep the argument's facts.
+              arg_fields := handed.atom_field_own(arg)
+              for lost in shares.hand_back(k, rp.ret_path_segs()).lost {
+                arg_fields = param_shares.without_shared(arg_fields, lost.path, lost.strict)
+              }
+              result_fields = .graft(ff.PathSeg.Field(fN), arg_fields)
               result_pp = graft_path_prov(result_pp, ff.PathSeg.Field(fN), st, arg)
             },
             .OwnedFresh => {},
@@ -4530,6 +4575,22 @@ fn transfer_summarized_call(
   }
 }
 
+// Drop the caller's facts about one region of an argument. The argument's own shell
+// and its provenance stand: only ownership of the shared region is lost.
+fn share_arg_path(st: ForwardState, a: Atom, path: Vector<ff.PathSeg>, strict: Bool) ForwardState {
+  case atom_local_id(a) {
+    .Some(id) => {
+      fields := st.field_own_get(id)
+      if fields.is_empty() {
+        st
+      } else {
+        st.set_field_own(id, param_shares.without_shared(fields, path, strict))
+      }
+    },
+    .None => st,
+  }
+}
+
 fn atom_local_path_origins(st: ForwardState, a: Atom, field: Int) Vector<Int>? {
   case atom_local_id(a) {
     .Some(id) => case st.path_prov_get(id).get(ff.path_key(ff.field_path(field))) {
@@ -4540,30 +4601,34 @@ fn atom_local_path_origins(st: ForwardState, a: Atom, field: Int) Vector<Int>? {
   }
 }
 
-type RetPathRecord = .{ fields: ff.FieldMap, pp: Dict<Int, PathProvenance> }
-
-// Write EXACTLY ONE key (the one this ret_path names) into both `fields` (tag
-// Unique=0) and `pp` (origins). The key is built from the ret_path's via/field:
+// Where inside the result a return path points:
 //   Direct + Some(f)          -> [.Field(f)]
 //   Variant(tag,i) + None     -> [.Payload(tag,i)]        (payload shell)
 //   Variant(tag,i) + Some(f)  -> [.Payload(tag,i), .Field(f)]
-// Never synthesize a sibling key.
+fn ret_path_segs(rp: ReturnPathOwn) Vector<ff.PathSeg> {
+  case rp.via {
+    .Direct => case rp.field {
+      .Some(f) => [.Field(f)],
+      .None => [],
+    },
+    .Variant(tag, i) => case rp.field {
+      .None => [.Payload(tag, i)],
+      .Some(f) => [.Payload(tag, i), .Field(f)],
+    },
+  }
+}
+
+type RetPathRecord = .{ fields: ff.FieldMap, pp: Dict<Int, PathProvenance> }
+
+// Write EXACTLY ONE key (the one this ret_path names, see `ret_path_segs`) into both
+// `fields` (tag Unique=0) and `pp` (origins). Never synthesize a sibling key.
 fn record_ret_path(
   fields: ff.FieldMap,
   pp: Dict<Int, PathProvenance>,
   rp: ReturnPathOwn,
   origins: Vector<Int>,
 ) RetPathRecord {
-  ap := case rp.via {
-    .Direct => case rp.field {
-      .Some(f) => ff.field_path(f),
-      .None => ff.AccessPath.{ segs: [] },
-    },
-    .Variant(tag, i) => case rp.field {
-      .None => ff.AccessPath.{ segs: [.Payload(tag, i)] },
-      .Some(f) => ff.AccessPath.{ segs: [.Payload(tag, i), .Field(f)] },
-    },
-  }
+  ap := ff.AccessPath.{ segs: rp.ret_path_segs() }
   k := ff.path_key(ap)
   fields2 := fields.set_path(ap, 0)
   pp[k] = ordinary_path(origins)

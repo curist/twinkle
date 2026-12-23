@@ -1,0 +1,246 @@
+// A helper hands its parameter back while another reference to it, or to one of its
+// fields, also survives. The caller must not treat the returned record as the sole
+// owner of the shared part.
+type P = .{ a: Vector<Int>, n: Int }
+
+type W = .{ x: Vector<Int>, y: Vector<Int> }
+
+type WR = .{ r: P, ys: Vector<P> }
+
+type WA = .{ x: Vector<Int>, y: Vector<Vector<Int>> }
+
+type S2 = .{ p: P, log: Vector<Vector<Int>> }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn mkp() P {
+  P.{ a: mk(4), n: 0 }
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn both(xs: Vector<Int>) W {
+  if xs.len() > 100 {
+    return W.{ x: [], y: [] }
+  }
+  W.{ x: xs, y: xs }
+}
+
+fn split(xs: Vector<Int>, c: Bool) W {
+  if c {
+    W.{ x: xs, y: [] }
+  } else {
+    W.{ x: [], y: xs }
+  }
+}
+
+fn both_arr(xs: Vector<Int>) WA {
+  WA.{ x: xs, y: [xs] }
+}
+
+fn both_rec(p: P) WR {
+  WR.{ r: p, ys: [p] }
+}
+
+fn fst(p: P) (P, Vector<Int>) {
+  v := p.a
+  (p, v)
+}
+
+fn t1() Int {
+  xs := mk(4)
+  w := both(xs)
+  xs[0] = 77
+  xs[0] * 1000 + w.y[0]
+}
+
+fn t2() Int {
+  xs := mk(4)
+  w := split(xs, false)
+  xs[0] = 77
+  xs[0] * 1000 + w.y[0]
+}
+
+fn t3() Int {
+  w := both_arr(mk(4))
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0][0]
+}
+
+fn t4() Int {
+  w := both_rec(mkp())
+  w.r.a[0] = 77
+  w.r.a[0] * 1000 + w.ys[0].a[0]
+}
+
+fn t5() Int {
+  (p, v) := fst(mkp())
+  p.a[0] = 77
+  p.a[0] * 1000 + v[0]
+}
+
+fn t6() Int {
+  w := both_rec(mkp())
+  r := w.r
+  r.a[0] = 77
+  r.a[0] * 1000 + w.ys[0].a[0]
+}
+
+fn t7() Int {
+  w := both_arr(mk(4))
+  x := w.x
+  x[0] = 77
+  x[0] * 1000 + w.y[0][0]
+}
+
+fn t8() Int {
+  w := both(mk(4))
+  x := w.x
+  x[0] = 77
+  x[0] * 1000 + w.y[0]
+}
+
+fn step(s: S2) S2 {
+  s.log = .append(s.p.a)
+  s
+}
+
+fn t9() Int {
+  s := S2.{ p: mkp(), log: [] }
+  s = step(s)
+  s.p.a[0] = 77
+  s.p.a[0] * 1000 + s.log[0][0]
+}
+
+fn swap(w: W) W {
+  t := w.x
+  w.y = t
+  w
+}
+
+fn t10() Int {
+  w := swap(W.{ x: mk(4), y: mk(3) })
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn t11() Int {
+  w := W.{ x: mk(4), y: mk(3) }
+  for i in 0..2 {
+    w = swap(w)
+    w.x[0] = 77 + i
+  }
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn apply(p: P, f: fn(Vector<Int>) Int) Int {
+  f(p.a)
+}
+
+fn t12() Int {
+  c := Cell.new(mk(1))
+  p := mkp()
+  z := apply(
+    p,
+    fn(v) {
+      c.set(v)
+      v[0]
+    },
+  )
+  p.a[0] = 77
+  p.a[0] * 1000 + c.get()[0] + z
+}
+
+type T = { Leaf(Vector<Int>), Node(T, T) }
+
+fn leftmost(t: T) Vector<Int> {
+  case t {
+    .Leaf(v) => v,
+    .Node(l, _) => leftmost(l),
+  }
+}
+
+type TT = .{ t: T, v: Vector<Int> }
+
+fn viat(t: TT) Vector<Int> {
+  leftmost(t.t)
+}
+
+fn t13() Int {
+  v := mk(4)
+  tt := TT.{ t: .Leaf(v), v: mk(2) }
+  q := viat(tt)
+  v[0] = 77
+  v[0] * 1000 + q[0]
+}
+
+fn pairs(p: P) Vector<Vector<Int>> {
+  [p.a, p.a]
+}
+
+fn t14() Int {
+  p := mkp()
+  q := pairs(p)
+  p.a[0] = 77
+  q[0][0] = 5
+  p.a[0] * 1000 + q[1][0]
+}
+
+fn inner(p: P) Vector<Int> {
+  q := P.{ a: p.a, n: 2 }
+  q.n = 5
+  q.a
+}
+
+fn t15() Int {
+  p := mkp()
+  q := inner(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn cons(p: P) P {
+  P.{ a: p.a, n: p.n + 1 }
+}
+
+fn t16() Int {
+  p := mkp()
+  acc := 0
+  for i in 0..3 {
+    q := cons(p)
+    p.a[0] = p.a[0] + 1
+    acc = acc * 10 + q.a[0]
+  }
+  acc * 100 + p.a[0]
+}
+
+show("both", t1(), 77000)
+show("split", t2(), 77000)
+show("both_arr", t3(), 77000)
+show("both_rec", t4(), 77000)
+show("fst", t5(), 77000)
+show("both_rec_proj", t6(), 77000)
+show("both_arr_proj", t7(), 77000)
+show("both_proj", t8(), 77000)
+show("step", t9(), 77000)
+show("swap", t10(), 77000)
+show("swaploop", t11(), 78077)
+show("apply", t12(), 77000)
+show("leftmost", t13(), 77000)
+show("pairs", t14(), 77000)
+show("inner", t15(), 77000)
+show("cons", t16(), 1203)
+if failed.get() > 0 {
+  error("an update through one reference changed another")
+}

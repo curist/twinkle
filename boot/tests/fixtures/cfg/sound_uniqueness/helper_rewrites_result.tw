@@ -1,0 +1,413 @@
+// A helper returns its parameter inside a wrapper after replacing or copying some of
+// its fields, or derives the result through collection operations that keep the
+// original storage. Facts the caller had about the original field must not survive.
+type P = .{ a: Vector<Int>, n: Int }
+
+type W = .{ x: Vector<Int>, y: Vector<Int> }
+
+type R = .{ w: W, k: Int }
+
+type S3 = .{ w: W, seen: Vector<Int> }
+
+type SV = .{ w: W, seen: Vector<Vector<Int>> }
+
+type D = .{ d: Dict<String, Vector<Int>>, n: Int }
+
+type G = .{ rows: Vector<Vector<Int>>, n: Int }
+
+type DI = .{ d: Dict<Int, Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn mkw() W {
+  W.{ x: mk(4), y: mk(4) }
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+glob: Vector<Int> = [0, 1, 2]
+
+fn dupfresh(w: W) R {
+  v := mk(4)
+  w.x = v
+  w.y = v
+  R.{ w, k: 1 }
+}
+
+fn t1() Int {
+  r := dupfresh(mkw())
+  r.w.x[0] = 77
+  r.w.x[0] * 1000 + r.w.y[0]
+}
+
+fn t1b() Int {
+  r := dupfresh(mkw())
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn setglob(w: W) R {
+  w.x = glob
+  R.{ w, k: 1 }
+}
+
+fn t2() Int {
+  r := setglob(mkw())
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + glob[0]
+}
+
+fn setparam(w: W, p: P) R {
+  w.x = p.a
+  R.{ w, k: 1 }
+}
+
+fn t3() Int {
+  p := P.{ a: mk(4), n: 0 }
+  r := setparam(mkw(), p)
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + p.a[0]
+}
+
+fn swapin(w: W) R {
+  t := w.x
+  w.x = w.y
+  w.y = t
+  R.{ w, k: 1 }
+}
+
+fn t4() Int {
+  r := swapin(mkw())
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn xtoy(w: W) R {
+  w.y = w.x
+  R.{ w, k: 1 }
+}
+
+fn t5() Int {
+  r := xtoy(mkw())
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn seenold(w: W) S3 {
+  o := w.x
+  w.x[0] = 5
+  S3.{ w, seen: o }
+}
+
+fn t6() Int {
+  r := seenold(mkw())
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + r.seen[0]
+}
+
+fn seenold2(w: W) S3 {
+  o := w.y
+  w.x[0] = 5
+  S3.{ w, seen: o }
+}
+
+fn t7() Int {
+  r := seenold2(mkw())
+  w := r.w
+  w.y[0] = 77
+  w.y[0] * 1000 + r.seen[0]
+}
+
+fn coll(w: W, n: Int) Vector<Vector<Int>> {
+  collect _ in 0..n {
+    w.x
+  }
+}
+
+fn t8() Int {
+  w := mkw()
+  c := coll(w, 2)
+  w.x[0] = 77
+  w.x[0] * 1000 + c[1][0]
+}
+
+fn collseen(w: W, n: Int) SV {
+  s := collect _ in 0..n {
+    w.x
+  }
+  SV.{ w, seen: s }
+}
+
+fn t9() Int {
+  r := collseen(mkw(), 2)
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + r.seen[1][0]
+}
+
+fn dget(d: D, k: String) Vector<Int> {
+  d.d[k].unwrap_or([])
+}
+
+fn t10() Int {
+  m: Dict<String, Vector<Int>> = Dict.new()
+  m["a"] = mk(4)
+  d := D.{ d: m, n: 0 }
+  v := dget(d, "a")
+  d.d["a"] = [77]
+  d.d["a"].unwrap_or([])[0] * 1000 + v[0]
+}
+
+fn dvals(d: D) Vector<Vector<Int>> {
+  collect _, v in d.d {
+    v
+  }
+}
+
+fn dself(d: D) Dict<String, Vector<Int>> {
+  e := d.d
+  e["z"] = [1]
+  e
+}
+
+fn t11() Int {
+  m: Dict<String, Vector<Int>> = Dict.new()
+  m["a"] = mk(4)
+  d := D.{ d: m, n: 0 }
+  e := dself(d)
+  d.d["b"] = [77]
+  d.d.len() * 1000 + e.len()
+}
+
+fn drop(d: DI) Dict<Int, Int> {
+  d.d.remove(1)
+}
+
+fn t12() Int {
+  m: Dict<Int, Int> = Dict.new()
+  m[1] = 1
+  m[2] = 2
+  d := DI.{ d: m, n: 0 }
+  e := drop(d)
+  d.d[2] = 77
+  d.d[2].unwrap_or(0) * 1000 + e[2].unwrap_or(0) - 2
+}
+
+fn conc(w: W) Vector<Int> {
+  w.x.concat([])
+}
+
+fn t13() Int {
+  w := mkw()
+  c := conc(w)
+  w.x[0] = 77
+  w.x[0] * 1000 + c[0]
+}
+
+fn app(w: W) Vector<Int> {
+  w.x.append(9)
+}
+
+fn t14() Int {
+  w := mkw()
+  c := app(w)
+  w.x[0] = 77
+  w.x[0] * 1000 + c[0]
+}
+
+fn dl(w: W) Vector<Int> {
+  w.x.drop_last()
+}
+
+fn big() W {
+  W.{ x: mk(100), y: mk(100) }
+}
+
+fn t15() Int {
+  w := big()
+  c := dl(w)
+  w.x[0] = 77
+  w.x[0] * 1000 + c[0]
+}
+
+fn t16() Int {
+  w := big()
+  c := app(w)
+  w.x[40] = 77
+  w.x[40] * 1000 + c[40] - 40
+}
+
+fn idt<T>(x: T) T {
+  x
+}
+
+fn gen(w: W) Vector<Int> {
+  idt(w.x)
+}
+
+fn t17() Int {
+  w := mkw()
+  c := gen(w)
+  w.x[0] = 77
+  w.x[0] * 1000 + c[0]
+}
+
+fn nested(w: W) Result<(Int, W?), String> {
+  if w.x.len() > 100 {
+    return .Err("x")
+  }
+  .Ok((1, .Some(W.{ x: w.x, y: [] })))
+}
+
+fn t18() Int {
+  w := mkw()
+  c := nested(w)
+  w.x[0] = 77
+  o := case c {
+    .Ok((_, .Some(q))) => q.x[0],
+    _ => 55,
+  }
+  w.x[0] * 1000 + o
+}
+
+fn tryit(w: W) Result<Vector<Int>, String> {
+  v := try nested(w)
+  case v {
+    (_, .Some(q)) => .Ok(q.x),
+    _ => .Err("no"),
+  }
+}
+
+fn t19() Int {
+  w := mkw()
+  c := tryit(w)
+  w.x[0] = 77
+  w.x[0] * 1000 + c.unwrap_or([5])[0]
+}
+
+fn put(g: G, i: Int, r: Vector<Int>) G {
+  g.rows[i] = r
+  g
+}
+
+fn t20() Int {
+  g := G.{
+    rows: collect _ in 0..3 {
+      mk(3)
+    },
+    n: 0,
+  }
+  r := mk(3)
+  g = put(g, 0, r)
+  g = put(g, 1, r)
+  g.rows[0][0] = 77
+  g.rows[0][0] * 1000 + g.rows[1][0] + r[0]
+}
+
+fn mapid(g: G) Vector<Vector<Int>> {
+  g.rows.map(fn(r) { r })
+}
+
+fn t21() Int {
+  g := G.{
+    rows: collect _ in 0..3 {
+      mk(3)
+    },
+    n: 0,
+  }
+  m := mapid(g)
+  g.rows[0][0] = 77
+  g.rows[0][0] * 1000 + m[0][0]
+}
+
+fn aload(w: W, c: Bool) Vector<Int> {
+  v := w.y
+  if c {
+    v = w.x
+  }
+  v[1] = 8
+  v
+}
+
+fn t22() Int {
+  w := mkw()
+  v := aload(w, true)
+  w.x[0] = 77
+  w.x[0] * 1000 + v[0]
+}
+
+fn wloop() Int {
+  w := mkw()
+  acc := 0
+  for i in 0..4 {
+    s := seenx(w)
+    w.x[0] = w.x[0] + 1
+    acc = acc * 10 + s[0]
+  }
+  acc
+}
+
+fn seenx(w: W) Vector<Int> {
+  w.x
+}
+
+fn thread(w: W, n: Int) S3 {
+  if n == 0 {
+    return S3.{ w, seen: w.x }
+  }
+  w.x[1] = n
+  thread(w, n - 1)
+}
+
+fn t23() Int {
+  r := thread(mkw(), 3)
+  w := r.w
+  w.x[0] = 77
+  w.x[0] * 1000 + r.seen[0]
+}
+
+show("dupfresh", t1(), 77000)
+show("dupfresh2", t1b(), 77000)
+show("glob", t2(), 77000)
+show("param", t3(), 77000)
+show("swapin", t4(), 77000)
+show("xtoy", t5(), 77000)
+show("seenold", t6(), 77000)
+show("seenold2", t7(), 77000)
+show("coll", t8(), 77000)
+show("collseen", t9(), 77000)
+show("dget", t10(), 77000)
+show("dself", t11(), 2002)
+show("drop", t12(), 77000)
+show("concat", t13(), 77000)
+show("append", t14(), 77000)
+show("droplast", t15(), 77000)
+show("append40", t16(), 77000)
+show("generic", t17(), 77000)
+show("nested", t18(), 77000)
+show("try", t19(), 77000)
+show("put", t20(), 77000)
+show("mapid", t21(), 77000)
+show("aload", t22(), 77000)
+show("wloop", wloop(), 123)
+show("thread", t23(), 77000)
+if failed.get() > 0 {
+  error("an update through one reference changed another")
+}

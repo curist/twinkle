@@ -1,0 +1,116 @@
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use commands.ir
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.cfg
+use compiler.opt.semantics as semantics
+use compiler.ownership
+use compiler.pipeline
+use compiler.resolver
+use compiler.summary
+use lib.module.loader
+
+fn compile_fixture(name: String) Result<PipelineArtifacts, String> {
+  root := loader.find_project_root("boot")
+  case pipeline.compile_entry_path("${root}/tests/fixtures/cfg/sound_uniqueness/${name}.tw") {
+    .Ok(a) => .Ok(a),
+    .Err(e) => .Err(format_compile_error(e)),
+  }
+}
+
+// The fixture prints each mismatch and traps if there was one.
+fn assert_fixture_runs(name: String) Result<Void, String> {
+  artifacts := try compile_fixture(name)
+  code := proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")
+  assert.equal(code, 0)
+}
+
+// The rendered summary line of each function in a compiled fixture.
+fn summaries_of(artifacts: PipelineArtifacts) Dict<String, String> {
+  b := artifacts.builtins
+  sem := semantics
+    .make_prelude_optimizer_semantics(b)
+    .with_ref_fields(resolver.build_ref_field_table(artifacts.env))
+  view := ownership.prune_dead_merge(cfg.build_view(artifacts.opt, b))
+  table := summary.compute(view, b, sem)
+  rendered := summary.render_cfg(view, view, b, sem, table, summary.empty_variant_table())
+  out: Dict<String, String> = Dict.new()
+  func := ""
+  for line in rendered.split("\n") {
+    if line.starts_with("fn ") {
+      func = line.split(" ")[1]
+    } else if line.contains("summary:") {
+      out[func] = line
+    }
+  }
+  out
+}
+
+fn assert_shares(summaries: Dict<String, String>, func: String, shares: String) Result<Void, String> {
+  line := try summaries[func].ok_or("missing function ${func}")
+  if line.split("shares=").len() == 2 {
+    assert.equal(line.split("shares=")[1], shares)
+  } else {
+    .Err("${func} publishes no shared field: ${line}")
+  }
+}
+
+fn assert_in_place_update(sites: String, func: String) Result<Void, String> {
+  for line in sites.split("\n") {
+    if line.starts_with("${func}\t") and line.contains("MutableSelected") {
+      return .Ok({})
+    }
+  }
+  .Err("${func} no longer updates in place")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("helper_alias")
+    .test(
+      "a field shared by a helper is not updated in place",
+      fn() Result<Void, String> { assert_fixture_runs("helper_shares_field") },
+    )
+    .test(
+      "a parameter shared twice is not returned as uniquely owned",
+      fn() Result<Void, String> { assert_fixture_runs("helper_shares_twice") },
+    )
+    .test(
+      "facts about a replaced or copied field do not survive the call",
+      fn() Result<Void, String> { assert_fixture_runs("helper_rewrites_result") },
+    )
+    .test(
+      "a summary names the parameter field its result or escapes share",
+      fn() Result<Void, String> {
+        s := summaries_of(try compile_fixture("helper_shares_field"))
+        try assert_shares(s, "get", "p0.f0")
+        try assert_shares(s, "bump", "p0.f0")
+        try assert_shares(s, "fwd", "p0.f0")
+        try assert_shares(s, "maybe", "p0.f0")
+        try assert_shares(s, "bump_maybe", "p0.f0")
+        try assert_shares(s, "deep", "p0.f0.f0")
+        try assert_shares(s, "lp", "p0.f0")
+        try assert_shares(s, "ma", "p0.f0")
+        try assert_shares(s, "clos", "p0.f0")
+        try assert_shares(s, "stash", "p1.f0")
+
+        // An element leaves the vector that held it alone.
+        assert_shares(s, "row", "p0.f0[]")
+      },
+    )
+    .test(
+      "a helper that shares nothing leaves the caller's update in place",
+      fn() Result<Void, String> {
+        artifacts := try compile_fixture("helper_keeps_field_owned")
+        code := proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")
+        try assert.equal(code, 0)
+        sites := ir.render_census_report(artifacts, true)
+        try assert_in_place_update(sites, "after_reader")
+        try assert_in_place_update(sites, "after_row")
+        assert_in_place_update(sites, "after_handoff")
+      },
+    )
+}

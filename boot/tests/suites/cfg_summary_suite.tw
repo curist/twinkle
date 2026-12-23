@@ -2599,7 +2599,11 @@ pub fn suite() runner.Suite {
         }
         tbl: Dict<Int, ownership.Summary> = Dict.new()
         tbl[7] = helper
-        table := ownership.SummaryTable.{ by_func: tbl, dedupe_helpers: Dict.new() }
+        table := ownership.SummaryTable.{
+          by_func: tbl,
+          dedupe_helpers: Dict.new(),
+          param_shares: Dict.new(),
+        }
 
         // fn g(env) { r1 := helper(env); r2 := helper(r1); r2 }  -- thread env through twice.
         body: AnfExpr = .Let(
@@ -2643,7 +2647,11 @@ pub fn suite() runner.Suite {
         }
         tbl: Dict<Int, ownership.Summary> = Dict.new()
         tbl[7] = helper
-        table := ownership.SummaryTable.{ by_func: tbl, dedupe_helpers: Dict.new() }
+        table := ownership.SummaryTable.{
+          by_func: tbl,
+          dedupe_helpers: Dict.new(),
+          param_shares: Dict.new(),
+        }
 
         // fn g(env) { r1 := helper(env); r1 }  -- r1 is fresh, origin none.
         body: AnfExpr = .Let(
@@ -3452,6 +3460,7 @@ pub fn suite() runner.Suite {
         carried_missing := ownership.SummaryTable.{
           by_func: carried.by_func.remove(root_id),
           dedupe_helpers: carried.dedupe_helpers,
+          param_shares: carried.param_shares,
         }
         reused2 := summary.compute_for_roots_reusing(
           view,

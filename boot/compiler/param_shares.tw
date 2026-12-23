@@ -1,0 +1,1089 @@
+//! Which parameter-rooted objects a function may still alias after it returns.
+//!
+//! The ownership fixpoint tracks what is proven unique. A borrowed projection such
+//! as `p.a` has nothing to prove about it, so its link to `p` is dropped there. That
+//! is safe inside the function, but the caller holds the field facts for `p` and
+//! has to be told when `p.a` is still reachable from the result, or was stored
+//! somewhere that outlives the call.
+//!
+//! This is a may-analysis: facts are only ever added, joins are unions, and the
+//! pass ignores control flow. Recursive functions start from "shares nothing" and
+//! grow to a fixed point. It is independent of ownership seeds, so one result
+//! covers a function and all its specialized variants.
+
+use @std.date
+use @std.proc
+
+use compiler.anf.{AnfOp, Atom}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.cfg.{CfgBlock, CfgFunction}
+use compiler.field_facts as ff
+use compiler.mono_type.{MonoType}
+use compiler.opt.semantics.{OptimizerSemantics, sem_field_is_primitive}
+
+// How precisely a two-segment path names its object.
+exact: Int = 0
+
+at_or_below: Int = 1
+
+strictly_below: Int = 2
+
+// "The object at `at` inside the holding value may be the object at `path` inside
+// parameter `param`." `param` is -1 for a value that does not come from a parameter:
+// it matters because it can replace a parameter's field.
+pub type Share = .{
+  at: Vector<ff.PathSeg>,
+  at_kind: Int,
+  param: Int,
+  path: Vector<ff.PathSeg>,
+  path_kind: Int,
+}
+
+// A field region of an argument that is no longer exclusively held. `strict` keeps
+// the object at `path` itself and gives up only what lies beneath it.
+pub type SharedPath = .{ param: Int, path: Vector<ff.PathSeg>, strict: Bool }
+
+pub type ParamShares = .{
+  raw: RawShares,
+  returned: Vector<Share>,
+  escaped: Vector<Share>,
+  // The two lists above, reduced to what a caller does with an argument that is
+  // still live after the call.
+  whole: Vector<Int>,
+  fields: Vector<SharedPath>,
+}
+
+// Distinct packed shares. Most sets hold a handful, so membership is a scan.
+type KeySet = .{ members: Vector<Int> }
+
+fn no_shares() KeySet {
+  .{ members: [] }
+}
+
+// `opaque` marks a function too wide for the codec: a caller treats it as unknown.
+type RawShares = .{ returned: KeySet, escaped: KeySet, opaque: Bool }
+
+// ── Share codec ─────────────────────────────────────────────────────
+// Two segments of 13 bits on each side, 2-bit kinds, and a 7-bit parameter pack
+// into one non-negative Int. Longer paths are cut to their first two segments and
+// marked `strictly_below`.
+seg_limit: Int = 8192
+
+param_limit: Int = 126
+
+// 0 means the segment does not fit the codec.
+fn seg_code(s: ff.PathSeg) Int {
+  code := case s {
+    .Elem => 1,
+    .Val => 2,
+    .Field(f) => 3 + f * 2,
+    .Payload(tag, i) => if i < 8 {
+      4 + (tag * 8 + i) * 2
+    } else {
+      seg_limit
+    },
+  }
+  if code < seg_limit {
+    code
+  } else {
+    0
+  }
+}
+
+fn seg_of_code(c: Int) ff.PathSeg {
+  cond {
+    c == 1 => .Elem,
+    c == 2 => .Val,
+    c % 2 == 1 => .Field((c - 3) / 2),
+    _ => {
+      packed := (c - 4) / 2
+      .Payload(packed / 8, packed % 8)
+    },
+  }
+}
+
+// A packed share, unpacked to segment codes (0 = no segment).
+type Code = .{ a1: Int, a2: Int, a_kind: Int, param: Int, p1: Int, p2: Int, p_kind: Int }
+
+fn pack(c: Code) Int {
+  if c.param < 0 {
+    // Where a foreign value lived before the call is not tracked.
+    c.p1 = 0
+    c.p2 = 0
+    c.p_kind = exact
+  }
+  at := (c.a1 * 8192 + c.a2) * 4 + c.a_kind
+  path := (c.p1 * 8192 + c.p2) * 4 + c.p_kind
+  (at * 128 + c.param + 1) * path_span + path
+}
+
+fn unpack(k: Int) Code {
+  path := k % path_span
+  rest := k / path_span
+  at := rest / 128
+  .{
+    a1: at / 32768,
+    a2: at / 4 % 8192,
+    a_kind: at % 4,
+    param: rest % 128 - 1,
+    p1: path / 32768,
+    p2: path / 4 % 8192,
+    p_kind: path % 4,
+  }
+}
+
+fn whole_param(k: Int) Code {
+  .{ a1: 0, a2: 0, a_kind: exact, param: k, p1: 0, p2: 0, p_kind: exact }
+}
+
+fn segs_of(a: Int, b: Int) Vector<ff.PathSeg> {
+  cond {
+    a == 0 => [],
+    b == 0 => [seg_of_code(a)],
+    _ => [seg_of_code(a), seg_of_code(b)],
+  }
+}
+
+fn share_of(k: Int) Share {
+  c := unpack(k)
+  .{
+    at: segs_of(c.a1, c.a2),
+    at_kind: c.a_kind,
+    param: c.param,
+    path: segs_of(c.p1, c.p2),
+    path_kind: c.p_kind,
+  }
+}
+
+// ── Set algebra ─────────────────────────────────────────────────────
+// Past this many shares a set is coarsened, in steps, until it is at most half full.
+// For parts of a parameter: forget where in the value they sit, then all but the first
+// segment of their path. Only then forget the rest, including where in the value a
+// whole parameter or a foreign object sits, which is what tells a caller that its
+// argument came back in one place. Whether an object may be the parameter itself is
+// never forgotten: callers treat that case far more strictly than a shared part.
+set_limit: Int = 48
+
+path_span: Int = 268435456
+
+fn is_foreign(k: Int) Bool {
+  k / path_span % 128 == 0
+}
+
+// The parameter itself: no path segments, and not only what lies beneath it.
+fn may_be_whole(k: Int) Bool {
+  k % path_span <= at_or_below
+}
+
+// A part of a parameter with its position in the value replaced by "anywhere".
+fn anywhere_key(k: Int) Int {
+  if is_foreign(k) or may_be_whole(k) {
+    return k
+  }
+  (at_or_below * 128 + k / path_span % 128) * path_span + k % path_span
+}
+
+// `anywhere_key` with a two-segment path cut to "somewhere beneath the first".
+fn field_key(k: Int) Int {
+  path := k % path_span
+  if path / 4 % 8192 == 0 {
+    return anywhere_key(k)
+  }
+  anywhere_key(k) - path + path / 32768 * 32768 + strictly_below
+}
+
+// Everything forgotten but the parameter and whether the object may be all of it.
+fn coarse_key(k: Int) Int {
+  kind := cond {
+    is_foreign(k) => exact,
+    may_be_whole(k) => at_or_below,
+    _ => strictly_below,
+  }
+  (at_or_below * 128 + k / path_span % 128) * path_span + kind
+}
+
+// Whether `k` is in the set, either as itself or under a coarser key.
+fn holds(set: KeySet, k: Int) Bool {
+  anywhere := anywhere_key(k)
+  field := field_key(k)
+  coarse := coarse_key(k)
+
+  // "The whole parameter or any part of it" includes every part.
+  widest := if is_foreign(k) {
+    coarse
+  } else {
+    coarse - coarse % path_span + at_or_below
+  }
+  for m in set.members {
+    if m == k or m == anywhere or m == field or m == coarse or m == widest {
+      return true
+    }
+  }
+  false
+}
+
+fn add(set: KeySet, c: Code) KeySet {
+  set.add_key(c.pack())
+}
+
+fn add_key(set: KeySet, k: Int) KeySet {
+  if set.holds(k) {
+    return set
+  }
+  set.members = .append(k)
+  if set.members.len() <= set_limit {
+    return set
+  }
+  out := set.coarsen(anywhere_key)
+  if out.members.len() * 2 > set_limit {
+    out = set.coarsen(field_key)
+  }
+  if out.members.len() * 2 > set_limit {
+    out = set.coarsen(coarse_key)
+  }
+  out
+}
+
+fn coarsen(set: KeySet, widen: fn(Int) Int) KeySet {
+  out := no_shares()
+  for k in set.members {
+    out = .insert(widen(k))
+  }
+  out
+}
+
+fn insert(set: KeySet, k: Int) KeySet {
+  if !set.members.contains(k) {
+    set.members = .append(k)
+  }
+  set
+}
+
+fn union(a: KeySet, b: KeySet) KeySet {
+  if a.members.is_empty() {
+    return b
+  }
+  for k in b.members {
+    a = .add_key(k)
+  }
+  a
+}
+
+fn includes(a: KeySet, b: KeySet) Bool {
+  b.members.all(fn(k) { a.holds(k) })
+}
+
+// ── Moving a value's shares through reads and construction ──────────
+fn step_path(c: Code, seg: Int) Code {
+  cond {
+    c.p_kind != exact or seg == 0 or c.p2 != 0 => {
+      c.p_kind = strictly_below
+      c
+    },
+    c.p1 == 0 => {
+      c.p1 = seg
+      c
+    },
+    _ => {
+      c.p2 = seg
+      c
+    },
+  }
+}
+
+// The common case of a value with no link to any parameter, whose parts have none
+// either.
+fn is_fresh_value(set: KeySet) Bool {
+  set.members.len() == 1 and set.members[0] == fresh_value.members[0]
+}
+
+// Shares of `v.seg`, given those of `v`.
+fn project(set: KeySet, s: ff.PathSeg) KeySet {
+  if set.is_fresh_value() {
+    return set
+  }
+  seg := seg_code(s)
+  out := no_shares()
+  for k in set.members {
+    c := unpack(k)
+    if c.a1 != 0 {
+      if c.a1 == seg {
+        c.a1 = c.a2
+        c.a2 = 0
+        out = .add(c)
+      }
+    } else {
+      if c.a_kind != strictly_below {
+        whole := c
+        whole.a_kind = exact
+        out = .add(whole.step_path(seg))
+      }
+      if c.a_kind != exact {
+        inner := c
+        inner.a_kind = at_or_below
+        out = .add(inner)
+      }
+    }
+  }
+  out
+}
+
+// Shares of some unidentified part of `v`, or of `v` itself.
+fn part_of(set: KeySet) KeySet {
+  if set.is_fresh_value() {
+    return set
+  }
+  out := no_shares()
+  for k in set.members {
+    c := unpack(k)
+    self := c.a1 == 0 and c.a_kind == exact
+    c.a1 = 0
+    c.a2 = 0
+    if self {
+      if c.p_kind == exact {
+        c.p_kind = at_or_below
+      }
+      out = .add(c)
+    } else {
+      holder := c
+      holder.a_kind = at_or_below
+      inside := c
+      inside.a_kind = exact
+      inside.p_kind = strictly_below
+      out = .add(holder).add(inside)
+    }
+  }
+  out
+}
+
+// Shares of a value holding `v` at `seg`.
+fn wrap(set: KeySet, s: ff.PathSeg) KeySet {
+  seg := seg_code(s)
+  out := no_shares()
+  for k in set.members {
+    c := unpack(k)
+    if c.a2 != 0 or seg == 0 {
+      c.a_kind = strictly_below
+    }
+    c.a2 = if seg == 0 {
+      0
+    } else {
+      c.a1
+    }
+    c.a1 = seg
+    out = .add(c)
+  }
+  out
+}
+
+// Shares of a value holding `v` at some unidentified position, or being `v`.
+fn hold_somewhere(set: KeySet) KeySet {
+  out := no_shares()
+  for k in set.members {
+    c := unpack(k)
+    if c.a1 != 0 {
+      c.a_kind = strictly_below
+    } else if c.a_kind == exact {
+      c.a_kind = at_or_below
+    }
+    c.a1 = 0
+    c.a2 = 0
+    out = .add(c)
+  }
+  out
+}
+
+fn single(c: Code) KeySet {
+  s := no_shares()
+  s.add(c)
+}
+
+// Shares of a value that does not come from a parameter.
+fresh_value: KeySet = whole_param(0 - 1).single()
+
+// ── Builtins ────────────────────────────────────────────────────────
+// What a builtin's result may alias. A builtin not listed here is assumed to keep
+// every argument somewhere.
+type BuiltinFlow = {
+  NoAlias,
+  SameBacking,
+  ReadPart(ff.PathSeg),
+  LookupPart(ff.PathSeg),
+  Store(ff.PathSeg, Int),
+  Fill(Int),
+  Push(Int),
+  Freeze,
+  KeepsArgs,
+}
+
+fn builtin_flow(name: String) BuiltinFlow {
+  scalar_family := name.starts_with("string$")
+    or name.starts_with("int$")
+    or name.starts_with("float$")
+    or name.starts_with("bool$")
+    or name.starts_with("byte$")
+    or name.starts_with("host_")
+    or name.starts_with("buf_")
+    or name.starts_with("range")
+    or name.starts_with("__")
+  cond {
+    scalar_family or name == "core_eq" => .NoAlias,
+    name == "dict$new" or name == "dict$len" or name == "dict$has" => .NoAlias,
+    // Keys are scalars or strings, so none can hold an updatable collection.
+    name == "dict$keys" => .NoAlias,
+    name == "dict$get" => .LookupPart(.Val),
+    name == "dict$get_unsafe" => .ReadPart(.Val),
+    name == "dict$set" or name == "dict$set_in_place" => .Store(.Val, 2),
+    name == "dict$remove" or name == "dict$remove_in_place" => .SameBacking,
+    name == "vector$get" => .LookupPart(.Elem),
+    name == "vector$append" => .Store(.Elem, 1),
+    name.starts_with("vector$set_unsafe")
+      or name.starts_with("vector$set_i64")
+      or name.starts_with("vector$set_in_place") => .Store(.Elem, 2),
+    name == "vector$concat"
+      or name == "vector$slice"
+      or name == "vector$drop_last"
+      or name.starts_with("vector$gather")
+      or name.starts_with("vector$sort_") => .SameBacking,
+    name.starts_with("vector$len") => .NoAlias,
+    name.starts_with("vector$get_") => .ReadPart(.Elem),
+    name == "vector$make" => .Fill(1),
+    name.starts_with("vector$builder_new") => .NoAlias,
+    name.starts_with("vector$builder_push") => .Push(1),
+    name == "vector$builder_from" or name.starts_with("vector$builder_freeze") => .Freeze,
+    name.starts_with("vector$__mutvec_new") => .NoAlias,
+    name.starts_with("vector$__mutvec_make") => .Fill(1),
+    name.starts_with("vector$__mutvec_push") => .Push(1),
+    name.starts_with("vector$__mutvec_set") => .Push(2),
+    name.starts_with("vector$__mutvec_get") => .ReadPart(.Elem),
+    name.starts_with("vector$__mutvec_len") => .NoAlias,
+    name.starts_with("vector$__mutvec_freeze") => .Freeze,
+    _ => .KeepsArgs,
+  }
+}
+
+pub type BuiltinFlows = .{ by_id: Dict<Int, BuiltinFlow> }
+
+pub fn builtin_flows(b: BuiltinRegistry) BuiltinFlows {
+  by_id: Dict<Int, BuiltinFlow> = Dict.new()
+  for e in b.entries {
+    by_id[e.func_id.id] = builtin_flow(e.name)
+  }
+  .{ by_id }
+}
+
+// ── Per-function pass ───────────────────────────────────────────────
+type Scan = .{
+  // A local with no entry has not been seen to hold anything that can be aliased:
+  // it is a scalar, or its definition has not been visited yet.
+  locals: Dict<Int, KeySet>,
+  // Values pushed into any builder of this function. A push has no result, so its
+  // operand is picked up again where a builder is frozen.
+  pushed: KeySet,
+  returned: KeySet,
+  escaped: KeySet,
+  changed: Bool,
+}
+
+fn atom_shares(sc: Scan, a: Atom) KeySet {
+  case a {
+    .ALocal(l) => case sc.locals.get(l.id) {
+      .Some(s) => s,
+      .None => no_shares(),
+    },
+    .AGlobalLocal(_) => fresh_value,
+    _ => no_shares(),
+  }
+}
+
+fn arg_shares(sc: Scan, args: Vector<Atom>, i: Int) KeySet {
+  if i >= 0 and i < args.len() {
+    sc.atom_shares(args[i])
+  } else {
+    no_shares()
+  }
+}
+
+fn put(sc: Scan, id: Int, set: KeySet) Scan {
+  if set.members.is_empty() {
+    return sc
+  }
+  old := case sc.locals.get(id) {
+    .Some(s) => s,
+    .None => no_shares(),
+  }
+  if !old.includes(set) {
+    sc.locals[id] = old.union(set)
+    sc.changed = true
+  }
+  sc
+}
+
+fn escape(sc: Scan, set: KeySet) Scan {
+  if !sc.escaped.includes(set) {
+    sc.escaped = .union(set)
+    sc.changed = true
+  }
+  sc
+}
+
+fn escape_args(sc: Scan, args: Vector<Atom>) Scan {
+  for a in args {
+    sc = .escape(sc.atom_shares(a))
+  }
+  sc
+}
+
+// The part of an argument a callee share names, as shares of the caller's own
+// parameters.
+fn shared_part(arg: KeySet, c: Code) KeySet {
+  part := arg
+  if c.p1 != 0 {
+    part = .project(seg_of_code(c.p1))
+  }
+  if c.p2 != 0 {
+    part = .project(seg_of_code(c.p2))
+  }
+  if c.p_kind == exact {
+    part
+  } else {
+    part.part_of()
+  }
+}
+
+fn user_call(sc: Scan, result: Int, args: Vector<Atom>, callee: RawShares) Scan {
+  out := no_shares()
+  for k in callee.returned.members {
+    c := unpack(k)
+    part := if c.param < 0 {
+      fresh_value
+    } else {
+      sc.arg_shares(args, c.param).shared_part(c)
+    }
+    if c.a_kind != exact {
+      part = .hold_somewhere()
+    }
+    if c.a2 != 0 {
+      part = .wrap(seg_of_code(c.a2))
+    }
+    if c.a1 != 0 {
+      part = .wrap(seg_of_code(c.a1))
+    }
+    out = .union(part)
+  }
+  for k in callee.escaped.members {
+    c := unpack(k)
+    if c.param >= 0 {
+      sc = .escape(sc.arg_shares(args, c.param).shared_part(c))
+    }
+  }
+  sc.put(result, out)
+}
+
+fn unknown_call(sc: Scan, result: Int, args: Vector<Atom>) Scan {
+  sc.escape_args(args).put(result, fresh_value)
+}
+
+fn builtin_call(sc: Scan, result: Int, args: Vector<Atom>, flow: BuiltinFlow) Scan {
+  case flow {
+    .NoAlias => sc.put(result, fresh_value),
+    .SameBacking => {
+      out := no_shares()
+      for a in args {
+        out = .union(sc.atom_shares(a))
+      }
+      sc.put(result, out)
+    },
+    .ReadPart(seg) => sc.put(result, sc.arg_shares(args, 0).project(seg)),
+    .LookupPart(seg) => sc.put(
+      result,
+      fresh_value.union(sc.arg_shares(args, 0).project(seg).hold_somewhere()),
+    ),
+    .Store(seg, value) => {
+      out := sc.arg_shares(args, 0).union(sc.arg_shares(args, value).wrap(seg))
+      sc.put(result, out)
+    },
+    .Fill(value) => sc.put(result, fresh_value.union(sc.arg_shares(args, value).wrap(.Elem))),
+    .Push(value) => {
+      stored := sc.arg_shares(args, value).wrap(.Elem)
+      if !sc.pushed.includes(stored) {
+        sc.pushed = .union(stored)
+        sc.changed = true
+      }
+      sc.put(result, sc.arg_shares(args, 0))
+    },
+    .Freeze => sc.put(result, fresh_value.union(sc.arg_shares(args, 0).union(sc.pushed))),
+    .KeepsArgs => sc.unknown_call(result, args),
+  }
+}
+
+fn scalar_ty(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .Float => true,
+    .Bool => true,
+    .Byte => true,
+    .Void => true,
+    .Never => true,
+    _ => false,
+  }
+}
+
+fn visit_op(
+  sc: Scan,
+  result: Int,
+  op: AnfOp,
+  known: Dict<Int, RawShares>,
+  flows: BuiltinFlows,
+  sem: OptimizerSemantics,
+) Scan {
+  case op {
+    .ACall(callee, args) => case callee {
+      .AGlobalFunc(fid) => case known.get(fid.id) {
+        .Some(s) => if s.opaque {
+          sc.unknown_call(result, args)
+        } else {
+          sc.user_call(result, args, s)
+        },
+        .None => case flows.by_id.get(fid.id) {
+          .Some(flow) => sc.builtin_call(result, args, flow),
+          .None => sc.unknown_call(result, args),
+        },
+      },
+      _ => sc.unknown_call(result, args),
+    },
+    .ARecord(_, fields) => {
+      out := fresh_value
+      for fa in fields {
+        out = .union(sc.atom_shares(fa.value).wrap(.Field(fa.field.id)))
+      }
+      sc.put(result, out)
+    },
+    .AVariant(_, vid, args) => {
+      out := fresh_value
+      for a, i in args {
+        out = .union(sc.atom_shares(a).wrap(.Payload(vid.id, i)))
+      }
+      sc.put(result, out)
+    },
+    .AArrayLit(elems) => {
+      out := fresh_value
+      for a in elems {
+        out = .union(sc.atom_shares(a).wrap(.Elem))
+      }
+      sc.put(result, out)
+    },
+    .ARecordGet(base, f, tid) => if sem_field_is_primitive(sem, tid, f) {
+      sc
+    } else {
+      sc.put(result, sc.atom_shares(base).project(.Field(f.id)))
+    },
+    .ARecordUpdate(base, f, v, _, _) => {
+      // Every other field is still the base's; the old value at `f` is not reachable.
+      seg := seg_code(.Field(f.id))
+      out := no_shares()
+      for k in sc.atom_shares(base).members {
+        if seg == 0 or unpack(k).a1 != seg {
+          out.members = .append(k)
+        }
+      }
+      sc.put(result, out.union(sc.atom_shares(v).wrap(.Field(f.id))))
+    },
+    .AIndex(base, _, kind, ty) => case kind {
+      .Array => if scalar_ty(ty) {
+        sc
+      } else {
+        sc.put(result, sc.atom_shares(base).project(.Elem))
+      },
+      .Dict => sc.put(
+        result,
+        fresh_value.union(sc.atom_shares(base).project(.Val).hold_somewhere()),
+      ),
+      .Str => sc,
+    },
+    .AInit(a) => sc.put(result, sc.atom_shares(a)),
+    .AWrapAnyref(a, _) => sc.put(result, sc.atom_shares(a)),
+    .AUnwrapAnyref(a, _) => sc.put(result, sc.atom_shares(a)),
+    .AAssign(local, a) => sc.put(local.id, sc.atom_shares(a)),
+    .AGlobalSet(_, a) => sc.escape(sc.atom_shares(a)),
+    .AMakeClosure(_, caps) => {
+      for c in caps {
+        sc = .escape(sc.atom_shares(.ALocal(c)))
+      }
+      sc.put(result, fresh_value)
+    },
+    .ABinOp(_, _, _, _) => sc,
+    .AUnOp(_, _, _) => sc,
+    // Structural ops are lowered to blocks before any ownership analysis runs.
+    .AIf(_, _, _) => error("param_shares: AIf in a block body"),
+    .AMatch(_, _) => error("param_shares: AMatch in a block body"),
+    .ALoop(_) => error("param_shares: ALoop in a block body"),
+    .ADefer(_) => error("param_shares: ADefer in a block body"),
+  }
+}
+
+// Locals bound by a match arm hold a part of the value that was matched.
+fn visit_arm_bindings(sc: Scan, blk: CfgBlock, scrutinees: Dict<Int, Atom>) Scan {
+  case blk.payload_src {
+    .Some(ps) => {
+      payload := case sc.locals.get(ps.scrutinee) {
+        .Some(s) => s.project(.Payload(ps.variant_tag, ps.payload_index)),
+        .None => no_shares(),
+      }
+      return sc.put(ps.binding, payload)
+    },
+    .None => {},
+  }
+  if blk.bound.is_empty() {
+    return sc
+  }
+  for pe in blk.preds {
+    case scrutinees.get(pe.target.id) {
+      .Some(a) => {
+        part := sc.atom_shares(a).part_of()
+        for id in blk.bound {
+          sc = .put(id, part)
+        }
+      },
+      .None => {},
+    }
+  }
+  sc
+}
+
+// Whether every block comes after all of its predecessors, so that one pass over
+// the blocks sees each value before its uses.
+fn preds_come_first(f: CfgFunction) Bool {
+  seen: Dict<Int, Bool> = Dict.new()
+  for blk in f.blocks {
+    for pe in blk.preds {
+      if !seen.has(pe.target.id) {
+        return false
+      }
+    }
+    seen[blk.id.id] = true
+  }
+  true
+}
+
+fn summarize(
+  f: CfgFunction,
+  known: Dict<Int, RawShares>,
+  flows: BuiltinFlows,
+  sem: OptimizerSemantics,
+) RawShares {
+  sc := Scan.{
+    locals: Dict.new(),
+    pushed: no_shares(),
+    returned: no_shares(),
+    escaped: no_shares(),
+    changed: true,
+  }
+  for p, i in f.params {
+    sc.locals[p.id] = whole_param(i).single()
+  }
+  scrutinees: Dict<Int, Atom> = Dict.new()
+  for blk in f.blocks {
+    case blk.terminator {
+      .Some(.Match(a, _)) => scrutinees[blk.id.id] = a,
+      _ => {},
+    }
+  }
+  one_pass := preds_come_first(f)
+  for sc.changed {
+    sc.changed = false
+    for blk in f.blocks {
+      for pe in blk.preds {
+        for a, i in pe.args {
+          if i < blk.params.len() {
+            sc = .put(blk.params[i].id, sc.atom_shares(a))
+          }
+        }
+      }
+      sc = .visit_arm_bindings(blk, scrutinees)
+      for inst in blk.instructions {
+        sc = .visit_op(inst.anf_local.id, inst.op, known, flows, sem)
+      }
+    }
+    if one_pass {
+      sc.changed = false
+    }
+  }
+  for blk in f.blocks {
+    case blk.terminator {
+      .Some(.Return(.Some(a))) => sc.returned = .union(sc.atom_shares(a)),
+      _ => {},
+    }
+  }
+  .{ returned: sc.returned, escaped: sc.escaped, opaque: false }
+}
+
+// ── Whole-program driver ────────────────────────────────────────────
+// `sccs` lists the call-graph components to analyze, callee first. `carried` holds
+// results that are already final; everything else a listed function calls must be
+// listed before it. A function missing from both is assumed to share everything.
+pub fn compute(
+  sccs: Vector<Vector<Int>>,
+  index: Dict<Int, CfgFunction>,
+  b: BuiltinRegistry,
+  sem: OptimizerSemantics,
+  carried: Dict<Int, ParamShares>,
+) Dict<Int, ParamShares> {
+  timed := proc.env("TWINKLE_TIMINGS") != .None
+  t0 := if timed {
+    date.now()
+  } else {
+    0.0
+  }
+  flows := builtin_flows(b)
+  known: Dict<Int, RawShares> = Dict.new()
+  for id, s in carried {
+    known[id] = s.raw
+  }
+  out := carried
+  for scc in sccs {
+    opaque := scc.any(fn(id) { index[id].unwrap().params.len() > param_limit })
+    for id in scc {
+      known[id] = RawShares.{ returned: no_shares(), escaped: no_shares(), opaque }
+    }
+
+    // Sets only grow within a finite domain, so this terminates.
+    changed := !opaque
+    for changed {
+      changed = false
+      for id in scc {
+        f := index[id].unwrap()
+        prev := known[id].unwrap()
+        next := summarize(f, known, flows, sem)
+        if !prev.returned.includes(next.returned) or !prev.escaped.includes(next.escaped) {
+          known[id] = RawShares.{
+            returned: prev.returned.union(next.returned),
+            escaped: prev.escaped.union(next.escaped),
+            opaque: false,
+          }
+          if scc.len() > 1 or calls(f, id) {
+            changed = true
+          }
+        }
+      }
+    }
+    for id in scc {
+      raw := known[id].unwrap()
+      out[id] = if raw.opaque {
+        shares_every_param(index[id].unwrap().params.len())
+      } else {
+        raw.finish()
+      }
+    }
+  }
+  if timed {
+    eprintln("[time:summary:shares] total=${date.now() - t0}ms sccs=${sccs.len()}")
+  }
+  out
+}
+
+fn calls(f: CfgFunction, id: Int) Bool {
+  for blk in f.blocks {
+    for inst in blk.instructions {
+      case inst.op {
+        .ACall(.AGlobalFunc(fid), _) => if fid.id == id {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
+}
+
+fn finish(raw: RawShares) ParamShares {
+  returned: Vector<Share> = collect k in raw.returned.members {
+    share_of(k)
+  }
+  escaped: Vector<Share> = collect k in raw.escaped.members {
+    share_of(k)
+  }
+  whole: Vector<Int> = []
+  fields: Vector<SharedPath> = []
+  for s in returned.concat(escaped) {
+    if s.param >= 0 {
+      if s.covers_param() and !whole.contains(s.param) {
+        whole = .append(s.param)
+      }
+      case s.shared_path() {
+        .Some(sp) => if !fields.contains(sp) {
+          fields = .append(sp)
+        },
+        .None => {},
+      }
+    }
+  }
+  .{ raw, returned, escaped, whole, fields }
+}
+
+// ── What a caller asks ──────────────────────────────────────────────
+// The answer for a callee that was never analyzed.
+pub fn shares_every_param(arity: Int) ParamShares {
+  all: Vector<Share> = collect i in 0..arity {
+    Share.{ at: [], at_kind: at_or_below, param: i, path: [], path_kind: at_or_below }
+  }
+  whole: Vector<Int> = collect i in 0..arity {
+    i
+  }
+  fields: Vector<SharedPath> = collect i in 0..arity {
+    SharedPath.{ param: i, path: [], strict: true }
+  }
+  .{
+    raw: .{ returned: no_shares(), escaped: no_shares(), opaque: true },
+    returned: all,
+    escaped: all,
+    whole,
+    fields,
+  }
+}
+
+// Whether the shared object may be the parameter itself rather than a part of it.
+fn covers_param(s: Share) Bool {
+  s.path.is_empty() and s.path_kind != strictly_below
+}
+
+fn shared_path(s: Share) SharedPath? {
+  if s.path.is_empty() and s.path_kind == exact {
+    .None
+  } else {
+    .Some(
+      .{ param: s.param, path: s.path, strict: s.path.is_empty() or s.path_kind == strictly_below },
+    )
+  }
+}
+
+fn starts_with_path(p: Vector<ff.PathSeg>, prefix: Vector<ff.PathSeg>) Bool {
+  if p.len() < prefix.len() {
+    return false
+  }
+  for s, i in prefix {
+    if !s.seg_eq(p[i]) {
+      return false
+    }
+  }
+  true
+}
+
+fn same_path(a: Vector<ff.PathSeg>, b: Vector<ff.PathSeg>) Bool {
+  a.len() == b.len() and starts_with_path(a, b)
+}
+
+// Two payloads of different variants are never both present in one result.
+fn exclusive_paths(a: Vector<ff.PathSeg>, b: Vector<ff.PathSeg>) Bool {
+  if a.is_empty() or b.is_empty() {
+    return false
+  }
+  case a[0] {
+    .Payload(ta, _) => case b[0] {
+      .Payload(tb, _) => ta != tb,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn names_one_location(p: Vector<ff.PathSeg>) Bool {
+  p.all(fn(s) {
+    case s {
+      .Elem => false,
+      .Val => false,
+      _ => true,
+    }
+  })
+}
+
+// The callee hands parameter `k` back at `dest` inside its result. `sole` says no
+// other reference to it survives the call. `lost` lists the regions of `k` whose
+// caller-side facts no longer describe the object now at `dest`.
+pub type HandBack = .{ sole: Bool, lost: Vector<SharedPath> }
+
+pub fn hand_back(ps: ParamShares, k: Int, dest: Vector<ff.PathSeg>) HandBack {
+  out := HandBack.{ sole: true, lost: [] }
+  for s in ps.escaped {
+    if s.param == k {
+      if s.covers_param() {
+        out.sole = false
+      }
+      out = .lose(s.shared_path())
+    }
+  }
+  for s in ps.returned {
+    if s.param == k and s.covers_param() {
+      is_dest := s.at_kind == exact and s.path_kind == exact and same_path(s.at, dest)
+      if !is_dest and !exclusive_paths(s.at, dest) {
+        out.sole = false
+      }
+    } else if !s.stays_in_place(k, dest) {
+      if s.param == k {
+        out = .lose(s.shared_path())
+      }
+
+      // Whatever now sits inside `dest` came from elsewhere, so the argument's own
+      // fact about that position says nothing about it.
+      if starts_with_path(s.at, dest) {
+        rest := s.at.slice(dest.len(), s.at.len())
+        out = .lose(.Some(.{ param: k, path: rest, strict: s.at_kind == strictly_below }))
+      } else if s.at_kind != exact and starts_with_path(dest, s.at) {
+        out = .lose(.Some(.{ param: k, path: [], strict: false }))
+      }
+    }
+  }
+  out
+}
+
+// The part of `k` at `path` is found at that same `path` inside `dest`. Elements are
+// excluded: one can be copied to another index.
+fn stays_in_place(s: Share, k: Int, dest: Vector<ff.PathSeg>) Bool {
+  s.param == k
+    and s.at_kind == exact and s.path_kind == exact and names_one_location(s.path)
+    and s.at.len() == dest.len() + s.path.len() and starts_with_path(s.at, dest)
+    and same_path(s.at.slice(dest.len(), s.at.len()), s.path)
+}
+
+fn lose(h: HandBack, sp: SharedPath?) HandBack {
+  case sp {
+    .Some(p) => h.lost = .append(p),
+    .None => {},
+  }
+  h
+}
+
+pub fn returns_param(ps: ParamShares, k: Int) Bool {
+  ps.returned.any(fn(s) { s.param == k and s.covers_param() })
+}
+
+// Remove the facts a shared region invalidates. A strict loss keeps the object at the
+// path itself; a path longer than the facts can express has nothing to remove.
+pub fn without_shared(fm: ff.FieldMap, path: Vector<ff.PathSeg>, strict: Bool) ff.FieldMap {
+  out := ff.empty()
+  for k, v in fm.paths {
+    segs := ff.path_of_key(k).segs
+    hit := starts_with_path(segs, path) and (!strict or segs.len() > path.len())
+    if !hit {
+      out.paths[k] = v
+    }
+  }
+  out
+}
+
+pub fn render_shared_path(sp: SharedPath) String {
+  segs: Vector<String> = collect seg in sp.path {
+    case seg {
+      .Elem => "[]",
+      .Val => "{}",
+      .Field(f) => ".f${f}",
+      .Payload(tag, i) => ".V${tag}[${i}]",
+    }
+  }
+  below := if sp.strict {
+    ".*"
+  } else {
+    ""
+  }
+  "p${sp.param}${segs.join("")}${below}"
+}

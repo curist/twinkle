@@ -64,6 +64,7 @@ use .suites.fixresult_reuse_suite
 use .suites.fmt_suite
 use .suites.graph_scc_suite
 use .suites.group_resolution_suite
+use .suites.helper_alias_suite
 use .suites.imports_suite
 use .suites.insert_boundaries_suite
 use .suites.lib_export_suite
@@ -266,6 +267,7 @@ runner.run_all([
   fmt_suite.suite(),
   graph_scc_suite.suite(),
   group_resolution_suite.suite(),
+  helper_alias_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
   debug_section_suite.suite(),
