@@ -245,10 +245,26 @@ fn collect_typed_return_call_results(
   }
 }
 
-// Free-var slot ids in `body` whose closure capture lands in a typeable PVecI64
-// capture slot (per capture_abi keyed by the target lambda's func id). Capturing
-// such a slot is not an escape (M1b): the trampoline downcasts it to PVecI64.
-fn collect_relaxed_captures(
+// Free-var slot ids in `body` that land in a typeable PVecI64 capture slot (per
+// capture_abi keyed by the target lambda's func id) at every closure capturing
+// them. Capturing such a slot is not an escape (M1b): the trampoline downcasts it
+// to PVecI64. A slot that even one closure captures boxed must stay boxed, since
+// all of those closures store the same value.
+fn relaxed_captures(body: PreparedExpr, src: EligSource, fam: ElemFamily) Dict<Int, Bool> {
+  out: Dict<Int, Bool> = Dict.new()
+
+  for sid, all_typed in collect_capture_typing(body, src, fam, Dict.new()) {
+    if all_typed {
+      out[sid] = true
+    }
+  }
+
+  out
+}
+
+// Every captured free-var slot id -> whether all of its captures so far are typed
+// in the active family.
+fn collect_capture_typing(
   body: PreparedExpr,
   src: EligSource,
   fam: ElemFamily,
@@ -256,46 +272,42 @@ fn collect_relaxed_captures(
 ) Dict<Int, Bool> {
   case body {
     .Let(_, op, _, rest) => {
-      acc = relaxed_captures_op(op, src, fam, acc)
-      collect_relaxed_captures(rest, src, fam, acc)
+      acc = capture_typing_op(op, src, fam, acc)
+      collect_capture_typing(rest, src, fam, acc)
     },
     _ => acc,
   }
 }
 
-fn relaxed_captures_op(op: PreparedOp, src: EligSource, fam: ElemFamily, acc: Dict<Int, Bool>) Dict<
+fn capture_typing_op(op: PreparedOp, src: EligSource, fam: ElemFamily, acc: Dict<Int, Bool>) Dict<
   Int,
   Bool,
 > {
   case op {
     .AMakeClosure(fid, free_vars) => {
-      // Bounded 0..len iteration: the oracle answers .None for any index with no
-      // typed capture, so this visits the same (index, family) pairs the Dict
-      // iteration did. acc is a Set, so iteration order is irrelevant.
-      for i in range(free_vars.len()) {
-        case src.elig_capture_family(fid.id, i) {
-          .Some(fk) => if fk == fam.mono_key and i < free_vars.len() {
-            acc[free_vars[i].id] = true
-          },
-          .None => {},
+      for fv, i in free_vars {
+        typed := case src.elig_capture_family(fid.id, i) {
+          .Some(fk) => fk == fam.mono_key,
+          .None => false,
         }
+        acc[fv.id] = typed and acc.get(fv.id).unwrap_or(true)
       }
 
       acc
     },
     .AIf(_, then_e, else_e) => {
-      acc = collect_relaxed_captures(then_e, src, fam, acc)
-      collect_relaxed_captures(else_e, src, fam, acc)
+      acc = collect_capture_typing(then_e, src, fam, acc)
+      collect_capture_typing(else_e, src, fam, acc)
     },
     .AMatch(_, arms) => {
       for arm in arms {
-        acc = collect_relaxed_captures(arm.body, src, fam, acc)
+        acc = collect_capture_typing(arm.body, src, fam, acc)
       }
 
       acc
     },
-    .ALoop(inner) => collect_relaxed_captures(inner, src, fam, acc),
-    .ADefer(inner) => collect_relaxed_captures(inner, src, fam, acc),
+    .ALoop(inner) => collect_capture_typing(inner, src, fam, acc),
+    .ADefer(inner) => collect_capture_typing(inner, src, fam, acc),
     _ => acc,
   }
 }
@@ -378,7 +390,7 @@ fn compute_eligible_v(
   // reading a captured key column) has no candidates/field/payload reads, so
   // include the capture set in the "anything to do" check.
   cap_slots := typeable_capture_slots(pf, src, fi.fam)
-  relaxed := collect_relaxed_captures(pf.body, src, fi.fam, Dict.new())
+  relaxed := relaxed_captures(pf.body, src, fi.fam)
 
   // A function whose return family is fi.fam gets a physical typed return ABI (the
   // typed-return bridge); its returned slot is retyped below like any other typed
@@ -525,8 +537,12 @@ fn compute_eligible_v(
   //      index/len only, so retype to PVecI64. The trampoline downcasts the
   //      anyref env slot to PVecI64 (no rebuild), and the enclosing free var is
   //      typed because its capture was relaxed (not an escape) in that function.
+  //      A copy (`w := captured`) joins the group: the capture was accepted only
+  //      because every alias is read typed-only.
   for sid in cap_slots {
-    eligible_v[sid] = true
+    for a in aliases_for(sid, copy_map).keys() {
+      eligible_v[a] = true
+    }
   }
 
   // 2d. Typed-gather results. `gather(v, idx)` produces a NEW typed vector when

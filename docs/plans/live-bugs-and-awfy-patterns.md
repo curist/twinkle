@@ -232,6 +232,31 @@ argument's type as `Void`. A single closure works. Release 0.20.0 is affected to
 - Check stage0 for the same defect, and report it without fixing it unless the
   bootstrap needs it.
 
+**Fixed.** A middle closure that only passes a variable on has no declaration for it.
+The type is known only from the middle closure's own capture list, and conversion read
+that list before the function creating the middle closure had been processed. Top-level
+closures worked because the variables involved were parameters of other closures, which
+came later in the function list and so were processed first. Conversion now handles a
+function before the closures it creates, whatever the list order.
+
+Covering the listed forms exposed four more defects in captures and function values.
+All but the first affected single closures or plain functions too, and all are fixed:
+
+- A `case` on a captured value gave its pattern variables no type when a nested closure
+  captured them.
+- So did a `case` on a tuple or a module global. Closure conversion had an outdated copy
+  of the pattern typing in slot assignment. Both now use `backend/local_monos.tw`.
+- A function that builds and returns an unboxed vector (`collect i in 0..n { i }`)
+  produced invalid Wasm when called through a function value.
+- Closures over one unboxed vector could disagree about how it is stored: after a
+  rename inside the closure (`w := v`), or when only some of the closures needed it
+  boxed.
+
+Programs: `nested_closure_capture_suite.tw`. The AWFY programs and the compiler itself
+compile to the same code as before. Stage0 handles the nested forms correctly, but traps
+on a `case` over a module-global `Option` inside a function, with no closure involved.
+The programs listed under Task 11 have other causes and still fail.
+
 ## Task 13: `drop_last` breaks a concatenated vector
 
 Valid code traps, with or without in-place updates, so this is a runtime defect and

@@ -266,6 +266,9 @@ fn test_nested_callbacks() Result<Void, String> {
 
 fn test_control_flow_in_inner_closure() Result<Void, String> {
   assert_checks_pass(
+    \\fn collects(xs: Vector<Int>, k: Int) fn() fn() Vector<Int> {
+    \\  fn() { fn() { collect x in xs { x * k } } }
+    \\}
     \\fn sums(xs: Vector<Int>, k: Int) fn() fn() Int {
     \\  fn() {
     \\    fn() {
@@ -289,6 +292,7 @@ fn test_control_flow_in_inner_closure() Result<Void, String> {
     \\fn case_builds(o: Int?, k: Int) fn() fn() Int {
     \\  fn() { case o { .Some(n) => fn() { n * k }, .None => fn() { k } } }
     \\}
+    \\expect(collects([1, 2], 5)()()[1] == 10, 1)
     \\expect(sums([1, 2], 5)()() == 8, 2)
     \\expect(cases(.Ok(1), 5)()() == 6, 3)
     \\expect(cases(.Err("ab"), 5)()() == 10, 4)
@@ -342,6 +346,91 @@ fn test_pattern_captures() Result<Void, String> {
     \\expect(result2(.Err("abc"))()() == 3, 6)
     \\expect(global1()() == 6, 7)
     \\expect(global2()()() == 6, 8)
+    \\
+    ,
+  )
+}
+
+// A vector built and returned in unboxed form must be converted when the function
+// is called as a value, whether the caller knows the element type or not.
+fn test_function_values_return_built_vectors() Result<Void, String> {
+  assert_checks_pass(
+    \\fn ints(n: Int) Vector<Int> { collect i in 0..n { i * 2 } }
+    \\fn floats(n: Int) Vector<Float> { collect i in 0..n { if i > 1 { 1.5 } else { 0.5 } } }
+    \\fn bools(n: Int) Vector<Bool> { collect i in 0..n { i > 1 } }
+    \\fn bytes(s: String) Vector<Byte> { collect i in 0..s.len() { s.utf8_bytes()[i] } }
+    \\fn call<A, B>(f: fn(A) B, x: A) B { f(x) }
+    \\fn scaled(k: Int) fn(Int) Vector<Int> { fn(n) { collect i in 0..n { i * k } } }
+    \\f := ints
+    \\g := floats
+    \\h := bools
+    \\b := bytes
+    \\expect(f(3)[2] == 4, 1)
+    \\expect(g(3)[2] == 1.5, 2)
+    \\expect(h(3)[2], 3)
+    \\expect(b("abc")[2].to_int() == 99, 4)
+    \\expect(call(ints, 3)[2] == 4, 5)
+    \\expect(call(floats, 3)[2] == 1.5, 6)
+    \\expect(call(bools, 3)[2], 7)
+    \\expect(call(bytes, "abc")[2].to_int() == 99, 8)
+    \\expect(scaled(5)(3)[2] == 10, 9)
+    \\expect([1, 4].map(scaled(5))[1][3] == 15, 10)
+    \\expect(ints(3)[2] + f(40)[39] == 82, 11)
+    \\c := Cell.new(ints(2))
+    \\c.update(fn(v) { collect x in v { x + 7 } })
+    \\expect(c.get()[1] == 9, 12)
+    \\
+    ,
+  )
+}
+
+// Closures over one built vector must agree on how it is stored, whether they
+// rename it, update their own copy, or hand it on to another closure.
+fn test_closures_share_one_vector() Result<Void, String> {
+  assert_checks_pass(
+    \\fn renamed(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() {
+    \\    w := v
+    \\    w[2] * 10 + w.len()
+    \\  }
+    \\  v = .append(11)
+    \\  f() * 100 + v.len()
+    \\}
+    \\fn renamed_floats(n: Int) Float {
+    \\  v := collect i in 0..n { if i > 1 { 1.5 } else { 0.5 } }
+    \\  f := fn() {
+    \\    w := v
+    \\    w[2] + w[0]
+    \\  }
+    \\  v = .append(4.0)
+    \\  f() + v[3]
+    \\}
+    \\fn read_and_nested(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() {
+    \\    g := fn() { v[1] + v.len() }
+    \\    g() * 10
+    \\  }
+    \\  h := fn() { v[2] + v.len() }
+    \\  v = .append(7)
+    \\  f() * 100 + h() * 10 + v.len()
+    \\}
+    \\fn read_and_update(n: Int) Int {
+    \\  v := collect i in 0..n { i }
+    \\  f := fn() { v[1] + v.len() }
+    \\  g := fn() {
+    \\    w := v
+    \\    w[0] = 9
+    \\    fn() { w[0] + v[0] }
+    \\  }
+    \\  v[1] = 5
+    \\  f() * 100 + g()() * 10 + v[1]
+    \\}
+    \\expect(renamed(3) == 2304, 1)
+    \\expect(renamed_floats(3) == 6.0, 2)
+    \\expect(read_and_nested(3) == 4054, 3)
+    \\expect(read_and_update(3) == 495, 4)
     \\
     ,
   )
@@ -435,7 +524,12 @@ pub fn suite() runner.Suite {
     .test("loop, pattern, tuple and block locals", test_capture_origins)
     .test("closures stored in records, vectors and other closures", test_closures_in_data)
     .test("callbacks inside callbacks", test_nested_callbacks)
-    .test("for, case and try in the inner closure", test_control_flow_in_inner_closure)
+    .test("collect, for, case and try in the inner closure", test_control_flow_in_inner_closure)
+    .test("closures sharing one built vector", test_closures_share_one_vector)
+    .test(
+      "function values that build and return vectors",
+      test_function_values_return_built_vectors,
+    )
     .test("pattern locals of captured, global and tuple scrutinees", test_pattern_captures)
     .test(
       "captured values stay frozen when the outer name is updated",
