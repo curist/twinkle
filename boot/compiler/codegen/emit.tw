@@ -171,10 +171,6 @@ pub fn emit_module(
     funcs = .append(t)
   }
 
-  for t in emit_builtin_trampolines(base_ctx) {
-    funcs = .append(t)
-  }
-
   iterator_helpers := collect_iterator_next_helpers(prepared.funcs, builtins)
 
   for mono in iterator_helpers {
@@ -4176,10 +4172,6 @@ fn emit_global_closure_call(
 
 fn emit_trampolines_for_func(func: PreparedFunc, ctx: EmitCtx) Vector<FuncDef> {
   closure_emit.emit_trampolines_for_func(func, ctx)
-}
-
-fn emit_builtin_trampolines(ctx: EmitCtx) Vector<FuncDef> {
-  closure_emit.emit_builtin_trampolines(ctx)
 }
 
 // ── Boxing / unboxing (AWrapAnyref / AUnwrapAnyref) ────────────────────

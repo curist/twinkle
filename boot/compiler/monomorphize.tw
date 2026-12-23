@@ -356,7 +356,39 @@ fn spec_key(func_id: FuncId, type_args: Vector<MonoType>) String {
     parts = .append(type_key(ta))
   }
 
-  "${func_id.id}|${join_parts(parts)}"
+  "${func_id.id}|${parts.join("_")}"
+}
+
+// The spec_map key of a function without a body used as a value of type `ty`.
+fn value_key(func_id: FuncId, ty: MonoType) String {
+  "${func_id.id}|value|${type_key(ty)}"
+}
+
+// A closure needs a compiled function to call. Builtins and extern functions have none,
+// so as values they are represented by a function that calls them. It has the concrete
+// type of the use, and one is made for each type.
+fn bodiless_value_wrapper(value: BodilessValue, func_id: FuncId) FunctionDef {
+  signature := case value.ty {
+    .Function(param_tys, ret) => (param_tys, ret),
+    _ => error("monomorphize: function F${value.func_id.id} is used as a value of another type"),
+  }
+  (param_tys, return_ty) := signature
+  params := collect ty, i in param_tys {
+    Param.{ local: .{ id: i }, ty }
+  }
+  args := collect p in params {
+    CoreExpr.{ kind: .Local(p.local), ty: p.ty, span: value.span }
+  }
+  callee := CoreExpr.{ kind: .GlobalFunc(value.func_id), ty: value.ty, span: value.span }
+  .{
+    func_id,
+    name: "__function_value",
+    is_init: false,
+    type_params: [],
+    params,
+    body: .{ kind: .Call(callee, args), ty: return_ty, span: value.span },
+    return_ty,
+  }
 }
 
 // ── Monomorphization context ─────────────────────────────────────
@@ -393,7 +425,13 @@ fn closure_subst(ctx: MonoCtx, type_params: Vector<String>) Dict<String, MonoTyp
 }
 
 // ── Instantiation collection ─────────────────────────────────────
-type InstQueue = .{ items: Vector<InstItem> }
+type InstQueue = .{
+  items: Vector<InstItem>,
+  // Functions without a body in the module that are used as values, by `value_key`.
+  bodiless_values: Dict<String, BodilessValue>,
+}
+
+type BodilessValue = .{ func_id: FuncId, ty: MonoType, span: Span }
 
 type InstItem = .{ func_id: FuncId, subst: Dict<String, MonoType> }
 
@@ -956,7 +994,13 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
       args.fold(queue, fn(q, a) { collect_instantiations(a, ctx, q) })
     },
     .GlobalFunc(fid) => {
-      if ctx.type_params.has(fid.id) {
+      if !ctx.func_map.has(fid.id) {
+        queue.bodiless_values[value_key(fid, expr.ty)] = .{
+          func_id: fid,
+          ty: expr.ty,
+          span: expr.span,
+        }
+      } else if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
             generic_fn_ty := generic_func_type(gf)
@@ -1364,7 +1408,13 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
             }
           }
 
-          .Call(rewrite_calls(callee, spec_map, ctx), new_args)
+          // A function without a body is called directly. Only as a value does it need one.
+          target := if ctx.func_map.has(fid.id) {
+            rewrite_calls(callee, spec_map, ctx)
+          } else {
+            callee
+          }
+          .Call(target, new_args)
         },
         _ => .Call(rewrite_calls(callee, spec_map, ctx), new_args),
       }
@@ -1381,6 +1431,13 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
       rewrite_calls_kind(parent, spec_map, ctx)
     },
     .GlobalFunc(fid) => {
+      if !ctx.func_map.has(fid.id) {
+        return case spec_map[value_key(fid, parent.ty)] {
+          .Some(wrapper) => .GlobalFunc(wrapper),
+          .None => parent.kind,
+        }
+      }
+
       if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
@@ -1611,7 +1668,7 @@ pub fn monomorphize(module: CoreModule) CoreModule {
   }
 
   // Seed: collect instantiations from non-generic functions.
-  queue := InstQueue.{ items: [] }
+  queue := InstQueue.{ items: [], bodiless_values: Dict.new() }
 
   for func in module.functions {
     if !ctx.type_params.has(func.func_id.id) {
@@ -1718,10 +1775,17 @@ pub fn monomorphize(module: CoreModule) CoreModule {
     }
   }
 
-  // Rewrite all non-generic functions
   ctx.subst = Dict.new()
   rewritten: Vector<FunctionDef> = []
 
+  for key, value in queue.bodiless_values {
+    wrapper_id := FuncId.{ id: next_func_id }
+    next_func_id = .inc()
+    spec_map[key] = wrapper_id
+    rewritten = .append(value.bodiless_value_wrapper(wrapper_id))
+  }
+
+  // Rewrite all non-generic functions
   for func in module.functions {
     if !ctx.type_params.has(func.func_id.id) {
       new_body := rewrite_calls(func.body, spec_map, ctx)

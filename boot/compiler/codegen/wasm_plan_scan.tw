@@ -27,7 +27,6 @@ pub type NullaryVariantReq = .{ mono: MonoType, vid: Int }
 pub type ScanResult = .{
   strings: Dict<String, Bool>,
   closure_materialized_funcs: Dict<Int, Bool>,
-  closure_materialized_monos: Dict<Int, MonoType>,
   direct_builtin_calls: Dict<Int, Bool>,
   module_globals: Dict<Int, Bool>,
   nullary_variants: Dict<String, NullaryVariantReq>,
@@ -39,7 +38,6 @@ pub fn scan_module_bodies(input: PreparedModule, builtins: BuiltinRegistry) Scan
   out := ScanResult.{
     strings: Dict.new(),
     closure_materialized_funcs: Dict.new(),
-    closure_materialized_monos: Dict.new(),
     direct_builtin_calls: Dict.new(),
     module_globals: Dict.new(),
     nullary_variants: Dict.new(),
@@ -50,10 +48,8 @@ pub fn scan_module_bodies(input: PreparedModule, builtins: BuiltinRegistry) Scan
     out = scan_expr(func.body, builtins, func.is_init, out)
   }
 
-  // Extract concrete monos from AMakeClosure slot info so that generic
-  // builtins (Cell.update, Iterator.unfold) get specialized signatures
   for func in input.funcs {
-    out = extract_closure_monos(func.body, func.slots, out)
+    out = collect_nullary_variants(func.body, func.slots, out)
   }
 
   out.register_mutable_targets(input.mutable_decisions, input.mutable_emit_policy)
@@ -262,11 +258,9 @@ fn scan_pattern(pattern: PreparedPattern, out: ScanResult) ScanResult {
   }
 }
 
-// ── Closure mono extraction ────────────────────────────────────────
-// Second pass: walk prepared bodies to extract the concrete MonoType
-// from the slot that each AMakeClosure result is bound to. This gives
-// the planner specialized types for generic builtins.
-fn extract_closure_monos(expr: PreparedExpr, slots: Dict<Int, SlotInfo>, out: ScanResult) ScanResult {
+// ── Payload-free variants ──────────────────────────────────────────
+// Second pass: such a literal's type is that of the slot it is bound to.
+fn collect_nullary_variants(expr: PreparedExpr, slots: Dict<Int, SlotInfo>, out: ScanResult) ScanResult {
   cur := out
   cur_expr := expr
   done := false
@@ -274,7 +268,7 @@ fn extract_closure_monos(expr: PreparedExpr, slots: Dict<Int, SlotInfo>, out: Sc
   for !done {
     case cur_expr {
       .Let(sid, op, _, body) => {
-        cur = extract_closure_monos_op(sid, op, slots, cur)
+        cur = collect_nullary_variants_op(sid, op, slots, cur)
         cur_expr = body
       },
       _ => done = true,
@@ -284,20 +278,13 @@ fn extract_closure_monos(expr: PreparedExpr, slots: Dict<Int, SlotInfo>, out: Sc
   cur
 }
 
-fn extract_closure_monos_op(
+fn collect_nullary_variants_op(
   sid: SlotId,
   op: PreparedOp,
   slots: Dict<Int, SlotInfo>,
   out: ScanResult,
 ) ScanResult {
   case op {
-    .AMakeClosure(fid, _) => case slots[sid.id] {
-      .Some(info) => {
-        out.closure_materialized_monos[fid.id] = info.mono
-        out
-      },
-      .None => out,
-    },
     // Payload-free variant literal: record its result mono (from the slot it
     // binds to) so the planner can hoist it to a shared module global.
     .AVariant(_, vid, args) => if args.len() == 0 {
@@ -313,20 +300,20 @@ fn extract_closure_monos_op(
       out
     },
     .AIf(_, then_e, else_e) => {
-      cur := extract_closure_monos(then_e, slots, out)
-      extract_closure_monos(else_e, slots, cur)
+      cur := collect_nullary_variants(then_e, slots, out)
+      collect_nullary_variants(else_e, slots, cur)
     },
     .AMatch(_, arms) => {
       cur := out
 
       for arm in arms {
-        cur = extract_closure_monos(arm.body, slots, cur)
+        cur = collect_nullary_variants(arm.body, slots, cur)
       }
 
       cur
     },
-    .ALoop(body) => extract_closure_monos(body, slots, out),
-    .ADefer(body) => extract_closure_monos(body, slots, out),
+    .ALoop(body) => collect_nullary_variants(body, slots, out),
+    .ADefer(body) => collect_nullary_variants(body, slots, out),
     _ => out,
   }
 }

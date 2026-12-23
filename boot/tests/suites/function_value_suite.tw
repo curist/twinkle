@@ -21,6 +21,30 @@ fn runs(body: String) Result<Void, String> {
   assert.equal(code, 0)
 }
 
+fn test_builtins_and_externs() Result<Void, String> {
+  runs(
+    \\use @std.math
+    \\extern Math { fn imul(a: Float, b: Float) Float }
+    \\len := String.len
+    \\expect(len("abc") == 3, 1)
+    \\expect(["a", "bcd"].map(String.len) == [1, 3], 2)
+    \\text: fn(Int) String = Int.to_string
+    \\expect(text(5) == "5", 3)
+    \\update_int: fn(Cell<Int>, fn(Int) Int) Void = Cell.update
+    \\update_text: fn(Cell<String>, fn(String) String) Void = Cell.update
+    \\n := Cell.new(5)
+    \\s := Cell.new("a")
+    \\update_int(n, fn(x) { x + 1 })
+    \\update_text(s, fn(t) { t.concat("b") })
+    \\expect(n.get() == 6 and s.get() == "ab", 4)
+    \\add: fn(Vector<Int>, Int) Vector<Int> = Vector.append
+    \\expect(add([1], 2) == [1, 2], 5)
+    \\area := Math.imul
+    \\expect(area(3.0, 4.0) == 12.0, 6)
+    ,
+  )
+}
+
 // A function that gets its argument from an unknown caller must not change it in place.
 fn test_arguments_stay_unchanged() Result<Void, String> {
   runs(
@@ -51,5 +75,6 @@ fn test_arguments_stay_unchanged() Result<Void, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("functions as values")
+    .test("builtins and externs", test_builtins_and_externs)
     .test("arguments stay unchanged", test_arguments_stay_unchanged)
 }

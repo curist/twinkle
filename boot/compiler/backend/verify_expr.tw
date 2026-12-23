@@ -209,25 +209,11 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
       }
 
       case target.builtin_name {
-        .Some(name) => {
-          if !target.closure_materializable {
-            return fail_slot(
-              ctx.pf,
-              result_info,
-              "AMakeClosure target ${name} (F${fid.id}) is not closure-materializable yet",
-            )
-          }
-
-          if free_vars.len() != 0 {
-            return fail_slot(
-              ctx.pf,
-              result_info,
-              "builtin AMakeClosure target ${name} (F${fid.id}) must not capture locals",
-            )
-          }
-
-          .Ok({})
-        },
+        .Some(name) => fail_slot(
+          ctx.pf,
+          result_info,
+          "AMakeClosure target ${name} (F${fid.id}) is a builtin, which has no compiled function",
+        ),
         .None => {
           caps := case ctx.closure_captures[fid.id] {
             .Some(caps) => caps,

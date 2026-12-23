@@ -1,17 +1,14 @@
 //! Closure and trampoline emission helpers.
 
-use compiler.backend.callable_targets as callable_targets
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId, SlotInfo}
-use compiler.builtins as bi
-use compiler.builtins.{BuiltinEntry, RuntimeInfo}
 use compiler.codegen.emit.anyref.{
   emit_box_to_anyref, emit_unbox_from_anyref, sum_to_variant_helper_sym, variant_to_sum_helper_sym,
 }
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, LocalEntry, lookup_func_sym, lookup_slot}
 use compiler.codegen.emit.helper_collectors.{is_sum_mono}
-use compiler.codegen.emit.layout_helpers.{cached_layout_of, cell_inner_mono, cell_struct_sym}
+use compiler.codegen.emit.layout_helpers.{cached_layout_of}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
@@ -49,16 +46,7 @@ pub fn emit_make_closure(fid: FuncId, free_vars: Vector<SlotId>, ctx: EmitCtx, b
     return emit_materialized_closure(fid, env_buf, ctx, buf)
   }
 
-  case callable_targets.callable_target(fid, ctx.prepared_funcs, ctx.builtins, ctx.env) {
-    .Some(info) => {
-      if !info.closure_materializable {
-        error("emit_make_closure: builtin ${fid.id} is not closure-materializable")
-      }
-
-      emit_materialized_closure(fid, env_buf, ctx, buf)
-    },
-    .None => error("emit_make_closure: unknown callable target F${fid.id}"),
-  }
+  error("emit_make_closure: F${fid.id} has no compiled function")
 }
 
 fn emit_materialized_closure(fid: FuncId, env_buf: Vector<Instr>, ctx: EmitCtx, buf: Vector<Instr>) Vector<
@@ -419,204 +407,6 @@ pub fn emit_trampolines_for_func(func: PreparedFunc, ctx: EmitCtx) Vector<FuncDe
       [emit_universal_trampoline(func, sig, ctx)]
     } else {
       []
-    },
-  }
-}
-
-pub fn emit_builtin_trampolines(ctx: EmitCtx) Vector<FuncDef> {
-  out: Vector<FuncDef> = []
-
-  for fid in ctx.registry.concrete_func_sigs.keys() {
-    if ctx.prepared_funcs.has(fid) {
-      continue
-    }
-
-    func_id := FuncId.{ id: fid }
-    target := case callable_targets.callable_target(
-      func_id,
-      ctx.prepared_funcs,
-      ctx.builtins,
-      ctx.env,
-    ) {
-      .Some(info) => info,
-      .None => continue,
-    }
-
-    if !target.closure_materializable {
-      continue
-    }
-
-    entry := case bi.entry(ctx.builtins, func_id) {
-      .Some(e) => e,
-      .None => continue,
-    }
-    sig := case ctx.registry.concrete_func_sigs[fid] {
-      .Some(s) => s,
-      .None => continue,
-    }
-    out = .append(emit_builtin_universal_trampoline(entry, sig, target.wrapper_kind, ctx))
-  }
-
-  out
-}
-
-fn builtin_import_sym(info: RuntimeInfo) String {
-  "${info.wasm_module}__${info.wasm_name}"
-}
-
-fn emit_builtin_universal_trampoline(
-  entry: BuiltinEntry,
-  sig: FuncSigEntry,
-  wrapper_kind: callable_targets.WrapperKind?,
-  ctx: EmitCtx,
-) FuncDef {
-  case wrapper_kind {
-    .Some(.CellUpdate) => emit_builtin_cell_update_universal_trampoline(entry, sig, ctx),
-    .Some(.IteratorUnfold) => emit_builtin_iterator_unfold_universal_trampoline(entry, sig, ctx),
-    .Some(.HostWriteBytes) => emit_builtin_host_write_bytes_universal_trampoline(entry, sig, ctx),
-    _ => {
-      tramp_sym := "$tramp_${entry.func_id.id}"
-      body: Vector<Instr> = []
-
-      for mono, i in sig.param_types {
-        body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-          .I32Const(i),
-        ).append(.ArrayGet("rt_types__Array"))
-        body = emit_unbox_from_anyref(mono, ctx.backend, body)
-      }
-
-      body = emit_builtin_trampoline_target(entry, wrapper_kind, ctx, body)
-
-      case sig.return_type {
-        .Void => {
-          body = .append(.I32Const(0)).append(.RefI31)
-        },
-        .Never => {},
-        _ => if is_sum_mono(sig.return_type, ctx.env) {
-          body = .append(.Call(sum_to_variant_helper_sym(sig.return_type)))
-        } else {
-          body = emit_box_to_anyref(sig.return_type, ctx.backend, body)
-        },
-      }
-
-      .{ name: tramp_sym, params: [.Anyref, .Anyref], results: [.Anyref], locals: [], body }
-    },
-  }
-}
-
-fn emit_builtin_cell_update_universal_trampoline(
-  entry: BuiltinEntry,
-  sig: FuncSigEntry,
-  ctx: EmitCtx,
-) FuncDef {
-  tramp_sym := "$tramp_${entry.func_id.id}"
-  cell_mono := sig.param_types[0]
-  closure_mono := sig.param_types[1]
-  inner_mono := cell_inner_mono(cell_mono)
-  sym := cell_struct_sym(inner_mono, ctx.env)
-  cell_vt := val_type_of_mono(cell_mono, ctx.env)
-  closure_vt := val_type_of_mono(closure_mono, ctx.env)
-  body: Vector<Instr> = []
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(0),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(cell_mono, ctx.backend, body)
-  body = .append(.LocalSet(2))
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(1),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(closure_mono, ctx.backend, body)
-  body = .append(.LocalSet(3))
-  body = .append(.LocalGet(2))
-  body = .append(.LocalGet(3)).append(.StructGet("rt_types__Closure", 1))
-  body = .append(.LocalGet(2)).append(.StructGet(sym, 0))
-  body = if sym != "$Cell_anyref" {
-    emit_box_to_anyref(inner_mono, ctx.backend, body)
-  } else {
-    body
-  }
-  body = .append(.ArrayNewFixed("rt_types__Array", 1))
-  body = .append(.LocalGet(3)).append(.StructGet("rt_types__Closure", 0)).append(
-    .CallRef("rt_types__ClosureFunc"),
-  )
-  body = if sym != "$Cell_anyref" {
-    emit_unbox_from_anyref(inner_mono, ctx.backend, body)
-  } else {
-    body
-  }
-  body = .append(.StructSet(sym, 0))
-  body = .append(.I32Const(0)).append(.RefI31)
-  .{
-    name: tramp_sym,
-    params: [.Anyref, .Anyref],
-    results: [.Anyref],
-    locals: [cell_vt, closure_vt],
-    body,
-  }
-}
-
-fn emit_builtin_iterator_unfold_universal_trampoline(
-  entry: BuiltinEntry,
-  sig: FuncSigEntry,
-  ctx: EmitCtx,
-) FuncDef {
-  tramp_sym := "$tramp_${entry.func_id.id}"
-  seed_mono := sig.param_types[0]
-  step_mono := sig.param_types[1]
-  body: Vector<Instr> = []
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(0),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(seed_mono, ctx.backend, body)
-  body = emit_box_to_anyref(seed_mono, ctx.backend, body)
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(1),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(step_mono, ctx.backend, body).append(
-    .StructNew("rt_types__IterState"),
-  )
-  .{ name: tramp_sym, params: [.Anyref, .Anyref], results: [.Anyref], locals: [], body }
-}
-
-fn emit_builtin_host_write_bytes_universal_trampoline(
-  entry: BuiltinEntry,
-  sig: FuncSigEntry,
-  ctx: EmitCtx,
-) FuncDef {
-  tramp_sym := "$tramp_${entry.func_id.id}"
-  path_mono := sig.param_types[0]
-  bytes_mono := sig.param_types[1]
-  body: Vector<Instr> = []
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(0),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(path_mono, ctx.backend, body)
-  body = .append(.LocalGet(1)).append(.RefCast(true, .Named("rt_types__Array"))).append(
-    .I32Const(1),
-  ).append(.ArrayGet("rt_types__Array"))
-  body = emit_unbox_from_anyref(bytes_mono, ctx.backend, body).append(.Call("rt_arr__to_array"))
-  body = emit_builtin_trampoline_target(entry, .Some(.HostWriteBytes), ctx, body)
-  body = .append(.I32Const(0)).append(.RefI31)
-  .{ name: tramp_sym, params: [.Anyref, .Anyref], results: [.Anyref], locals: [], body }
-}
-
-fn emit_builtin_trampoline_target(
-  entry: BuiltinEntry,
-  wrapper_kind: callable_targets.WrapperKind?,
-  ctx: EmitCtx,
-  body: Vector<Instr>,
-) Vector<Instr> {
-  case entry.kind {
-    .Runtime(info) => body.append(.Call(builtin_import_sym(info))),
-    .Intrinsic => case wrapper_kind {
-      .Some(.ByteToString) => body.append(.I64ExtendI32U).append(.Call("rt_str__from_i64")),
-      _ => if entry.func_id == ctx.builtins.method_id("String", "to_string") {
-        body
-      } else {
-        error(
-          "emit_builtin_trampoline_target: unsupported builtin trampoline target F${entry.func_id.id}",
-        )
-      },
     },
   }
 }
