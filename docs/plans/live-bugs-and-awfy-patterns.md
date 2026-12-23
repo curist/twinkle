@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 10, 11, 15, 14, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 10, 11, 15, 14, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -204,6 +204,10 @@ Two related programs get past the verifier. `w[0] = w.get(2).unwrap_or(1)` emits
 invalid Wasm. `w := v.append(9).drop_last()` with `v` updated afterwards traps with an
 illegal cast, with or without in-place updates. Check whether they share the cause, and
 why the verifier misses them.
+
+A third family: `type_key` in `monomorphize.tw` gives `fn(Int, fn(Int) Int) Int` and
+`fn(Int) fn(Int, Int) Int` the same key, so using one generic function with both types
+is rejected. Including the parameter count separates them.
 
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
@@ -470,3 +474,54 @@ of 0 to 33 elements at leaf and node boundaries, on strict and uneven tries, for
 element family. The cost of a small slice must not grow with the source length beyond
 the trie's depth. Check `drop_first`, string and `View` paths for the same shortcut, and
 stage0's copy.
+
+## Task 21: Closures and defers do not capture top-level variables by value
+
+`docs/spec.md` 7.7 says a closure captures each variable's value where it is defined,
+and that `defer` captures the same way. Inside a function that holds. At top level it
+depends on how the variable is updated later:
+
+| Top-level program | Spec | Actual |
+|---|---|---|
+| `y := 1; g := fn() { y }; y = 2; g()` | 1 | 1 |
+| `y := 1; g := fn() { y }; if true { y = 2 }; g()` | 1 | 2 |
+| `y := [1]; g := fn() { y[0] }; y[0] = 2; g()` | 1 | 2 |
+| `x := [1, 2, 3]; defer println(x[0]); x[0] = 2` | prints 1 | prints 2 |
+
+Release 0.20.0 does the same, with in-place updates on or off. Named functions are not
+closures: settle from the spec and existing tests what they see when a top-level
+variable they mention is rebound, pin it, and do not change it by accident. Cover
+closures passed to functions, stored in globals, nested, and created in loops, and
+variables imported from another module. Search boot sources, the standard library,
+examples and tests for code that relies on the current behaviour.
+
+## Task 22: A `defer` in a bare block runs at function exit
+
+`docs/spec.md` ties a `defer` to the nearest enclosing `{ ... }`.
+
+```tw
+fn f() Int {
+  {
+    defer println("in")
+    println("x")
+  }
+  println("after")
+  1
+}
+```
+
+Expected `x`, `in`, `after`; prints `x`, `after`, `in`. Release 0.20.0 does the same.
+Cover bare blocks used as values, nested blocks, early return, `try`, `break` and
+`continue` out of the block, and top level.
+
+## Noted for later
+
+Found by the same reviews, and none gives a wrong value in a valid program that does
+not already break a rule:
+
+- A generic function that calls itself at an ever-growing type makes the compiler hang
+  instead of reporting an error.
+- Rebinding a captured variable inside a closure is accepted and changes a local copy.
+  The spec calls it a compile error, and one test relies on the current behaviour.
+- `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
+- Joining vectors past 2^31 - 1 elements overflows the length without an error.
