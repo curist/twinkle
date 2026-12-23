@@ -156,6 +156,32 @@ Pin each form first, checking updates through either name. Fix each at its cause
 Likely sites, not yet confirmed: `.AAssign`, block-edge arguments, `consume_base`,
 the empty-origin case in summaries, and the `builder_from` semantics entry.
 
+**Fixed**, one cause per form:
+
+- Rebinding moves ownership only from a name that is dead afterwards.
+- A block argument that keeps another name after the join is shared on that edge.
+- A persistent update gives up ownership of a base that stays live. A record base
+  keeps its shell and the replaced field, because the struct itself is copied.
+- A returned value that is neither fresh nor a whole parameter is tracked as such,
+  so a join with a parameter no longer hides it. Recursive return summaries start
+  optimistic and count only if the fixpoint converges.
+- Starting and freezing a vector builder pass their source's ownership on, instead
+  of claiming a fresh vector.
+
+Programs: `value_alias_suite.tw` and the `alias_*` ownership fixtures. The AWFY
+programs compile to the same code as before. In the compiler itself, `clear_lines`
+(`codegen/wasm.tw`) now copies its record. That update happened to be safe, but its
+ownership claim had ignored a value of unknown origin.
+
+Random programs found two unrelated defects, both older than this work and both
+present with in-place updates disabled:
+
+- Repeated `drop_last` on a concatenated vector traps when it is read. Build
+  `mkv(3).concat(mkv(40))`, drop 11 elements, then iterate.
+- `w := mkv(5).append(16); w[0] = w.get(2).unwrap_or(1); w[2] = 7` emits invalid
+  Wasm: a boxed vector is read where an unboxed one is stored. Task 11 covers this
+  family.
+
 ## Task 10: Randomized value checks for ownership
 
 Generate small programs that alias, update and re-read vectors, dicts and records,
