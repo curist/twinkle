@@ -247,7 +247,7 @@ pub fn suite() runner.Suite {
       "typed payload gather routes to gather_i64 and retypes the receiver+result",
       fn() {
         p := try prepare_src(gather_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
         tp := analyze_typed_payloads(p.funcs, p.builtins, first_user_type_id(), Dict.new())
 
         // Sanity: the IntCol payload was decided typed.
@@ -315,7 +315,7 @@ pub fn suite() runner.Suite {
       "route sets repr = TypedVec and derives wasm_type",
       fn() {
         p := try prepare_src(gather_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
         tp := analyze_typed_payloads(p.funcs, p.builtins, first_user_type_id(), Dict.new())
 
         routed := route_typed_vectors(p.funcs, p.builtins, phys_plan.empty(), tf, tp)

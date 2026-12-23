@@ -26,8 +26,9 @@ use compiler.backend.phys_plan
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId}
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.backend.route_typed_vec.{
-  RouteIds, analyze_typed_fields, analyze_typed_payloads, bool_key_maps_equal, build_copy_map,
-  materialize_slot_repr, route_ids, slot_typed_after_route, stores_global_in_field, v_group,
+  EligSource, RouteIds, analyze_typed_fields, analyze_typed_payloads, bool_key_maps_equal,
+  build_copy_map, gather_group_typeable, materialize_slot_repr, relaxed_captures, route_ids,
+  slot_typed_after_route, stores_boxed_in_typed_field, stores_global_in_field, v_group,
   v_group_typeable,
 }
 use compiler.backend.tailify.{prep_op_diverges}
@@ -226,31 +227,147 @@ fn make_closure_sites_op(op: PreparedOp, acc: Vector<MakeClosureSite>) Vector<Ma
   }
 }
 
-// Condition 1 (M1b): per-lambda capture indices read typed-only inside the
-// closure body — the same predicate as a param, since a capture is a prepended
-// param. This set is independent of the capture ABI, so it is computed once and
-// reused as both the provisional fixpoint seed and the ceiling the support check
-// filters down from.
+// Condition 1 (M1b): per-lambda capture indices read typed-only inside the closure
+// body. A capture that the body passes on to an inner closure is judged by how that
+// closure reads it, at any depth, so the answer is a greatest fixpoint: start with
+// every capture of a vector family and drop those with an untyped use. `banned`
+// ("${lambda_id}:${index}") captures are never candidates.
+//
+// With empty typed sets, a store into any field or payload counts as an untyped use.
+// That is how the field analysis judges a direct field read.
 pub fn condition1_capture_candidates(
   funcs: Vector<PreparedFunc>,
   builtins: BuiltinRegistry,
   typed_fields: Dict<String, Bool>,
   typed_payloads: Dict<String, Bool>,
+  banned: Dict<String, Bool>,
 ) Dict<String, Dict<Int, String>> {
-  out: Dict<String, Dict<Int, String>> = Dict.new()
+  ids := route_ids(builtins)
+  cand: Dict<String, Dict<Int, String>> = Dict.new()
+  pending: Vector<PreparedFunc> = []
 
   for pf in funcs {
     idxs: Dict<Int, String> = Dict.new()
 
     for cap, i in pf.captures {
-      case param_uses_typed_only(pf, cap.id, builtins, typed_fields, typed_payloads) {
-        .Some(fam_key) => idxs[i] = fam_key,
+      case pf.slots[cap.id] {
+        .Some(info) => case family_key_of(info.mono) {
+          .Some(fam_key) => if !banned.has("${pf.func_id.id}:${i}") {
+            idxs[i] = fam_key
+          },
+          .None => {},
+        },
         .None => {},
       }
     }
 
     if idxs.keys().len() > 0 {
-      out["${pf.func_id.id}"] = idxs
+      cand["${pf.func_id.id}"] = idxs
+      pending = .append(pf)
+    }
+  }
+
+  changed := true
+
+  for changed {
+    changed = false
+    nested: Vector<PreparedFunc> = []
+
+    for pf in pending {
+      key := "${pf.func_id.id}"
+      idxs := cand[key].unwrap_or(Dict.new())
+      keep := typed_only_captures(pf, idxs, ids, builtins, typed_fields, typed_payloads, cand)
+
+      if keep.keys().len() < idxs.keys().len() {
+        cand[key] = keep
+        changed = true
+      }
+
+      // Only a body that builds closures can depend on another entry.
+      if keep.keys().len() > 0 and collect_make_closure_sites(pf.body, []).len() > 0 {
+        nested = .append(pf)
+      }
+    }
+
+    pending = nested
+  }
+
+  out: Dict<String, Dict<Int, String>> = Dict.new()
+
+  for key, idxs in cand {
+    if idxs.keys().len() > 0 {
+      out[key] = idxs
+    }
+  }
+
+  out
+}
+
+// The entries of `idxs` whose capture `pf` reads typed-only, given that the captures
+// in `cand` are typed.
+fn typed_only_captures(
+  pf: PreparedFunc,
+  idxs: Dict<Int, String>,
+  ids: RouteIds,
+  builtins: BuiltinRegistry,
+  typed_fields: Dict<String, Bool>,
+  typed_payloads: Dict<String, Bool>,
+  cand: Dict<String, Dict<Int, String>>,
+) Dict<Int, String> {
+  copy_map := build_copy_map(pf.body, Dict.new())
+  src: EligSource = .FromMaps(cand, Dict.new())
+  keep: Dict<Int, String> = Dict.new()
+
+  for i, fam_key in idxs {
+    slot := pf.captures[i].id
+
+    case pf.slots[slot] {
+      .Some(info) => case elem_family_of(info.mono) {
+        .Some(fam) => if gather_group_typeable(
+          pf.body,
+          v_group(pf.body, slot, copy_map, ids, fam),
+          relaxed_captures(pf.body, src, fam),
+          ids,
+          builtins,
+          pf.slots,
+          fam,
+          typed_fields,
+          typed_payloads,
+        ) {
+          keep[i] = fam_key
+        },
+        .None => {},
+      },
+      .None => {},
+    }
+  }
+
+  keep
+}
+
+// The captures ("${lambda_id}:${index}") to ban because the decided representations
+// disagree around them: a closure stores a typed vector into a boxed capture, or a
+// function that builds closures stores a boxed vector into a typed field. Neither
+// edge has a conversion. This can only happen when several functions build the same
+// closure from differently represented vectors.
+fn disagreeing_captures(
+  closure_funcs: Vector<PreparedFunc>,
+  r: ReprAnalysis,
+  typed_slots: Dict<String, Bool>,
+) Vector<String> {
+  out: Vector<String> = []
+
+  for pf in closure_funcs {
+    boxed_store := stores_boxed_in_typed_field(pf, r.typed_fields, typed_slots)
+
+    for site in collect_make_closure_sites(pf.body, []) {
+      typed := r.capture_abi["${site.lambda_id}"].unwrap_or(Dict.new())
+
+      for fv, i in site.free_vars {
+        if !typed.has(i) and (boxed_store or typed_slots.has("${pf.func_id.id}:${fv.id}")) {
+          out = .append("${site.lambda_id}:${i}")
+        }
+      }
     }
   }
 
@@ -520,14 +637,6 @@ pub fn analyze_typed_repr(
   first_user_tid: Int,
   never: Dict<Int, Bool>,
 ) ReprAnalysis {
-  // A record-field store is non-coercing, so a field producer must already be
-  // physically the field's type. Two producer kinds qualify: a local builder/make
-  // candidate (always typed), and a typed-return call result (physically the family
-  // PVec via route_func's typed-return bridge) — e.g. the dataframe
-  // `Column.{ nulls: no_nulls(n) }` where `no_nulls` returns Vector.make. The
-  // latter makes typed_fields depend on typeable_return, which itself depends on
-  // typed_fields (a function returning a typed field read), so field typing joins
-  // the fixpoint. Seed with builder-only fields (empty typeable_return).
   // Restrict every internal pass to functions that actually carry a typed-vector
   // slot. Skipped functions contribute no producers/consumers/params/returns/
   // payloads/captures, so the resulting dicts are identical to running over the
@@ -542,12 +651,69 @@ pub fn analyze_typed_repr(
     }
   }
 
+  banned: Dict<String, Bool> = Dict.new()
+
+  // The field analysis assumes that a capture read typed-only will be typed. That is
+  // confirmed afterwards; a capture that breaks the plan is banned and the analysis
+  // repeated. Every round bans at least one more, so this ends.
+  for true {
+    round := analyze_repr_round(rfuncs, builtins, first_user_tid, never, banned)
+    fresh := round.disagreeing.filter(fn(k) { !banned.has(k) })
+
+    if round.disagreeing.len() == 0 {
+      return round.repr
+    }
+
+    if fresh.len() == 0 {
+      eprintln(
+        "[typed-vector] captures disagree with the typed plan; falling back to boxed representation",
+      )
+      return boxed_repr()
+    }
+
+    for k in fresh {
+      banned[k] = true
+    }
+  }
+
+  boxed_repr()
+}
+
+fn boxed_repr() ReprAnalysis {
+  .{
+    typed_fields: Dict.new(),
+    typed_payloads: Dict.new(),
+    param_abi: .{ typeable_params: Dict.new(), typeable_return: Dict.new() },
+    capture_abi: Dict.new(),
+  }
+}
+
+type ReprRound = .{ repr: ReprAnalysis, disagreeing: Vector<String> }
+
+// One analysis under the assumption that every capture read typed-only, except the
+// banned ones, takes a typed vector.
+fn analyze_repr_round(
+  rfuncs: Vector<PreparedFunc>,
+  builtins: BuiltinRegistry,
+  first_user_tid: Int,
+  never: Dict<Int, Bool>,
+  banned: Dict<String, Bool>,
+) ReprRound {
+  // A record-field store is non-coercing, so a field producer must already be
+  // physically the field's type. Two producer kinds qualify: a local builder/make
+  // candidate (always typed), and a typed-return call result (physically the family
+  // PVec via route_func's typed-return bridge) — e.g. the dataframe
+  // `Column.{ nulls: no_nulls(n) }` where `no_nulls` returns Vector.make. The
+  // latter makes typed_fields depend on typeable_return, which itself depends on
+  // typed_fields (a function returning a typed field read), so field typing joins
+  // the fixpoint. Seed with builder-only fields (empty typeable_return).
   // `never` is supplied by the caller (see prepare.tw), computed once from the
   // full pre-tailify function list and shared with tailify_funcs. It must reflect
   // the full set, not `rfuncs`: a diverging call target (e.g. the `error` wrapper)
   // rarely carries a typed-vector slot itself, so it is absent from rfuncs, yet a
   // call to it inside an rfuncs body still diverges and must be recognized.
-  tf := analyze_typed_fields(rfuncs, builtins, Dict.new())
+  typed_reads := condition1_capture_candidates(rfuncs, builtins, Dict.new(), Dict.new(), banned)
+  tf := analyze_typed_fields(rfuncs, builtins, Dict.new(), typed_reads)
   tp_params := all_vec_int_param_indices(rfuncs)
   cap := rfuncs.len() + 4
   round := 0
@@ -559,7 +725,7 @@ pub fn analyze_typed_repr(
   for !done {
     tpay = analyze_typed_payloads(rfuncs, builtins, first_user_tid, tp_params)
     abi = analyze_typed_params(rfuncs, builtins, tf, tpay, never)
-    new_tf := analyze_typed_fields(rfuncs, builtins, abi.typeable_return)
+    new_tf := analyze_typed_fields(rfuncs, builtins, abi.typeable_return, typed_reads)
 
     stable := param_maps_equal(abi.typeable_params, tp_params) and bool_key_maps_equal(new_tf, tf)
 
@@ -613,7 +779,7 @@ pub fn analyze_typed_repr(
   // support check queries), keeping the per-round cost proportional to the
   // closure surface.
   ids := route_ids(builtins)
-  cand := condition1_capture_candidates(rfuncs, builtins, tf, tpay)
+  cand := condition1_capture_candidates(rfuncs, builtins, tf, tpay, banned)
 
   closure_funcs: Vector<PreparedFunc> = []
 
@@ -624,12 +790,13 @@ pub fn analyze_typed_repr(
   }
 
   capture_abi := cand
+  typed_slots: Dict<String, Bool> = Dict.new()
   cap_round := 0
   cap_done := false
   converged := false
 
   for !cap_done {
-    slot_repr := materialize_slot_repr(
+    typed_slots = materialize_slot_repr(
       closure_funcs,
       ids,
       builtins,
@@ -638,7 +805,7 @@ pub fn analyze_typed_repr(
       capture_abi,
       abi.typeable_return,
     )
-    new_cap := analyze_typed_captures(rfuncs, cand, slot_repr)
+    new_cap := analyze_typed_captures(rfuncs, cand, typed_slots)
 
     cond {
       // Converged: new_cap == capture_abi means the slot_repr that produced it was
@@ -670,7 +837,17 @@ pub fn analyze_typed_repr(
       "[typed-vector] capture typing did not converge within ${cap} rounds; falling back to boxed captures",
     )
     capture_abi = Dict.new()
+    typed_slots = materialize_slot_repr(
+      closure_funcs,
+      ids,
+      builtins,
+      tf,
+      tpay,
+      capture_abi,
+      abi.typeable_return,
+    )
   }
 
-  .{ typed_fields: tf, typed_payloads: tpay, param_abi: abi, capture_abi }
+  repr: ReprAnalysis = .{ typed_fields: tf, typed_payloads: tpay, param_abi: abi, capture_abi }
+  .{ repr, disagreeing: disagreeing_captures(closure_funcs, repr, typed_slots) }
 }

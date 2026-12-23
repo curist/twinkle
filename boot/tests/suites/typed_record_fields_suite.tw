@@ -37,7 +37,7 @@ fn analyze_src(src: String) Result<Dict<String, Bool>, String> {
   // Analyze the pre-routing prepared funcs: routing retypes producer slots to
   // PVecI64, which would hide them from this analysis pass.
   prepared := prepare_backend_preroute(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
-  .Ok(analyze_typed_fields(prepared.funcs, artifacts.builtins, Dict.new()))
+  .Ok(analyze_typed_fields(prepared.funcs, artifacts.builtins, Dict.new(), Dict.new()))
 }
 
 type RouteInputs = .{ funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry }
@@ -392,7 +392,7 @@ pub fn suite() runner.Suite {
       "routing with the typed-field set retypes producer + field-read slots to PVecI64",
       fn() {
         p := try prepare_src(positive_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
 
         // Sanity: the analysis flagged the column field as typed.
         try assert.equal(typed_count(tf), 1)
@@ -429,7 +429,7 @@ pub fn suite() runner.Suite {
         // The boxed source has no typed-routable producer, so analyze yields an
         // empty set and routing must leave everything boxed regardless.
         p := try prepare_src(boxed_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
         try assert.equal(typed_count(tf), 0)
 
         routed := route_typed_vectors(p.funcs, p.builtins, phys_plan.empty(), tf, Dict.new()).funcs
@@ -445,7 +445,7 @@ pub fn suite() runner.Suite {
         // PVecI64 stored straight into the PVec payload slot). Pass the analyzed
         // field set (empty here) just like the live pipeline does.
         p := try prepare_src(variant_payload_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
         routed := route_typed_vectors(p.funcs, p.builtins, phys_plan.empty(), tf, Dict.new()).funcs
         try assert.equal(pvec_i64_slot_count(routed), 0)
         .Ok({})
@@ -462,7 +462,7 @@ pub fn suite() runner.Suite {
         try assert.equal(typed_count(d), 1)
 
         p := try prepare_src(record_update_source)
-        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new())
+        tf := analyze_typed_fields(p.funcs, p.builtins, Dict.new(), Dict.new())
         try assert.equal(typed_count(tf), 1)
         routed := route_typed_vectors(p.funcs, p.builtins, phys_plan.empty(), tf, Dict.new()).funcs
         try assert.ok(

@@ -143,7 +143,7 @@ fn families_ids(builtins: BuiltinRegistry) Vector<FamilyIds> {
 // map semantics. Matched inside the helpers rather than dispatched through a
 // record of closures, so the hot analysis path allocates one oracle per query
 // group instead of a fresh closure per op.
-type EligSource = {
+pub type EligSource = {
   FromPlan(phys_plan.PhysPlan),
   FromMaps(Dict<String, Dict<Int, String>>, Dict<String, String>),
 }
@@ -250,7 +250,7 @@ fn collect_typed_return_call_results(
 // them. Capturing such a slot is not an escape (M1b): the trampoline downcasts it
 // to PVecI64. A slot that even one closure captures boxed must stay boxed, since
 // all of those closures store the same value.
-fn relaxed_captures(body: PreparedExpr, src: EligSource, fam: ElemFamily) Dict<Int, Bool> {
+pub fn relaxed_captures(body: PreparedExpr, src: EligSource, fam: ElemFamily) Dict<Int, Bool> {
   out: Dict<Int, Bool> = Dict.new()
 
   for sid, all_typed in collect_capture_typing(body, src, fam, Dict.new()) {
@@ -1519,8 +1519,9 @@ fn v_group_escapes(
   vuse.escapes or !all_in(vuse.field_keys, typed_fields) or vuse.payload_keys.len() > 0
 }
 
-// v_group_typeable for a gather result, which may itself feed another gather.
-fn gather_group_typeable(
+// v_group_typeable for a value that may itself feed a gather: a gather result, or a
+// vector read inside a closure that captured it.
+pub fn gather_group_typeable(
   body: PreparedExpr,
   group: Dict<Int, Bool>,
   relaxed: Dict<Int, Bool>,
@@ -2043,10 +2044,15 @@ fn stat_of(stats: Dict<String, FieldStat>, key: String) FieldStat {
 // typed field slot is invalid wasm. Typeable-param producers are therefore NOT
 // admitted here (they may arrive boxed pre-variant); only the payload analysis is
 // broadened by the cross-call fixpoint.
+//
+// `typed_captures` (lambda id -> capture index -> family) are the captures assumed to
+// take a typed vector. The caller must confirm that the final capture ABI keeps every
+// one that a field typed here depends on.
 pub fn analyze_typed_fields(
   funcs: Vector<PreparedFunc>,
   builtins: BuiltinRegistry,
   typeable_return: Dict<String, String>,
+  typed_captures: Dict<String, Dict<Int, String>>,
 ) Dict<String, Bool> {
   ids := route_ids(builtins)
 
@@ -2054,14 +2060,22 @@ pub fn analyze_typed_fields(
   // demotion pass. This lets a field with `no_nulls()` remain a candidate while a
   // later round proves a derived producer like `c.nulls.gather(idx)` is also
   // physically typed when `c.nulls` is typed.
-  seed_round := scan_typed_field_round(funcs, ids, builtins, typeable_return, Dict.new(), false)
+  seed_round := scan_typed_field_round(
+    funcs,
+    ids,
+    builtins,
+    typeable_return,
+    typed_captures,
+    Dict.new(),
+    false,
+  )
   tf := fields_from_stats(seed_round.stats)
   cap := funcs.len() + 4
   round := 0
   done := false
 
   for !done {
-    res := scan_typed_field_round(funcs, ids, builtins, typeable_return, tf, true)
+    res := scan_typed_field_round(funcs, ids, builtins, typeable_return, typed_captures, tf, true)
     next := fields_from_stats(res.stats)
 
     if bool_key_maps_equal(next, tf) or round >= cap {
@@ -2083,6 +2097,7 @@ fn scan_typed_field_round(
   ids: RouteIds,
   builtins: BuiltinRegistry,
   typeable_return: Dict<String, String>,
+  typed_captures: Dict<String, Dict<Int, String>>,
   typed_fields: Dict<String, Bool>,
   include_store_demotions: Bool,
 ) FieldRoundResult {
@@ -2094,7 +2109,15 @@ fn scan_typed_field_round(
 
   // Pass 1: producers (typed v-groups) + consumers.
   for pf in funcs {
-    res := scan_func_producers_consumers(pf, ids, builtins, typeable_return, typed_fields, stats)
+    res := scan_func_producers_consumers(
+      pf,
+      ids,
+      builtins,
+      typeable_return,
+      typed_captures,
+      typed_fields,
+      stats,
+    )
     stats = res.stats
     ok_per_func = .append(res.ok)
   }
@@ -2227,6 +2250,7 @@ fn collect_typed_field_derived_producers(
   builtins: BuiltinRegistry,
   fam: ElemFamily,
   copy_map: Dict<Int, Int>,
+  relaxed: Dict<Int, Bool>,
 ) Vector<Int> {
   eligible: Dict<Int, Bool> = Dict.new()
   out: Vector<Int> = []
@@ -2255,7 +2279,7 @@ fn collect_typed_field_derived_producers(
         if gather_group_typeable(
           body,
           group,
-          Dict.new(),
+          relaxed,
           ids,
           builtins,
           slots,
@@ -2358,6 +2382,7 @@ fn scan_func_producers_consumers(
   ids: RouteIds,
   builtins: BuiltinRegistry,
   typeable_return: Dict<String, String>,
+  typed_captures: Dict<String, Dict<Int, String>>,
   typed_fields: Dict<String, Bool>,
   stats0: Dict<String, FieldStat>,
 ) ScanResult {
@@ -2369,12 +2394,16 @@ fn scan_func_producers_consumers(
   stats := stats0
   ok_map: Dict<String, Dict<Int, Bool>> = Dict.new()
 
-  // Analysis path: return facts come from the in-flight typeable_return map
-  // (capture facts are unused by collect_typed_return_call_results).
-  src: EligSource = .FromMaps(Dict.new(), typeable_return)
+  // Analysis path: return and capture facts come from the in-flight maps.
+  src: EligSource = .FromMaps(typed_captures, typeable_return)
 
   for fam in all_families() {
     cands := collect_candidates(pf.body, pf.slots, ids, fam, [])
+
+    // Capturing a vector whose closure reads it typed-only is a read like any other,
+    // so a field read stays typed whether the closure captures the record or a local
+    // holding the field.
+    relaxed := relaxed_captures(pf.body, src, fam)
 
     // Producer v-slots: builder_freeze/make candidates PLUS slots bound from a
     // typed-return call. A typed-return call result is physically the family PVec
@@ -2398,6 +2427,7 @@ fn scan_func_producers_consumers(
       builtins,
       fam,
       copy_map,
+      relaxed,
     ) {
       producer_vs = .append(s)
     }
@@ -2407,7 +2437,7 @@ fn scan_func_producers_consumers(
     // won't re-flag the store as boxed.
     for v in producer_vs {
       group := v_group(pf.body, v, copy_map, ids, fam)
-      vuse := classify_v_group(pf.body, group, Dict.new(), ids, builtins, pf.slots, fam)
+      vuse := classify_v_group(pf.body, group, relaxed, ids, builtins, pf.slots, fam)
       keys := distinct_keys(vuse.field_keys)
 
       // A payload store beside the field store keeps that payload boxed (see
@@ -2445,7 +2475,7 @@ fn scan_func_producers_consumers(
     }
 
     // Consumers: every field read whose slot is in the family.
-    stats = scan_consumers(pf.body, pf, copy_map, ids, builtins, fam, stats)
+    stats = scan_consumers(pf.body, pf, copy_map, relaxed, ids, builtins, fam, stats)
   }
 
   .{ stats, ok: .{ map: ok_map } }
@@ -2458,6 +2488,7 @@ fn scan_consumers(
   expr: PreparedExpr,
   pf: PreparedFunc,
   copy_map: Dict<Int, Int>,
+  relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   fam: ElemFamily,
@@ -2473,7 +2504,7 @@ fn scan_consumers(
           if is_vec {
             key := "${tid.id}:${fid.id}"
 
-            scan_field_read(slot.id, key, pf, copy_map, ids, builtins, fam, stats0)
+            scan_field_read(slot.id, key, pf, copy_map, relaxed, ids, builtins, fam, stats0)
           } else {
             stats0
           }
@@ -2481,8 +2512,8 @@ fn scan_consumers(
         _ => stats0,
       }
 
-      stats = scan_consumers_op(op, pf, copy_map, ids, builtins, fam, stats)
-      scan_consumers(body, pf, copy_map, ids, builtins, fam, stats)
+      stats = scan_consumers_op(op, pf, copy_map, relaxed, ids, builtins, fam, stats)
+      scan_consumers(body, pf, copy_map, relaxed, ids, builtins, fam, stats)
     },
     _ => stats0,
   }
@@ -2494,6 +2525,7 @@ fn scan_field_read(
   key: String,
   pf: PreparedFunc,
   copy_map: Dict<Int, Int>,
+  relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   fam: ElemFamily,
@@ -2503,7 +2535,7 @@ fn scan_field_read(
     pf.body,
     read_slot,
     copy_map,
-    Dict.new(),
+    relaxed,
     ids,
     builtins,
     pf.slots,
@@ -2521,6 +2553,7 @@ fn scan_consumers_op(
   op: PreparedOp,
   pf: PreparedFunc,
   copy_map: Dict<Int, Int>,
+  relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   fam: ElemFamily,
@@ -2528,24 +2561,24 @@ fn scan_consumers_op(
 ) Dict<String, FieldStat> {
   case op {
     .AIf(_, then_e, else_e) => {
-      s := scan_consumers(then_e, pf, copy_map, ids, builtins, fam, stats0)
-      scan_consumers(else_e, pf, copy_map, ids, builtins, fam, s)
+      s := scan_consumers(then_e, pf, copy_map, relaxed, ids, builtins, fam, stats0)
+      scan_consumers(else_e, pf, copy_map, relaxed, ids, builtins, fam, s)
     },
     .AMatch(_, arms) => {
       cur := stats0
 
       for arm in arms {
         for read in pattern_field_reads(arm.pattern, pf.slots, fam, []) {
-          cur = scan_field_read(read.slot, read.key, pf, copy_map, ids, builtins, fam, cur)
+          cur = scan_field_read(read.slot, read.key, pf, copy_map, relaxed, ids, builtins, fam, cur)
         }
 
-        cur = scan_consumers(arm.body, pf, copy_map, ids, builtins, fam, cur)
+        cur = scan_consumers(arm.body, pf, copy_map, relaxed, ids, builtins, fam, cur)
       }
 
       cur
     },
-    .ALoop(inner) => scan_consumers(inner, pf, copy_map, ids, builtins, fam, stats0),
-    .ADefer(inner) => scan_consumers(inner, pf, copy_map, ids, builtins, fam, stats0),
+    .ALoop(inner) => scan_consumers(inner, pf, copy_map, relaxed, ids, builtins, fam, stats0),
+    .ADefer(inner) => scan_consumers(inner, pf, copy_map, relaxed, ids, builtins, fam, stats0),
     _ => stats0,
   }
 }
@@ -2614,6 +2647,27 @@ fn result_consumed_typed_only(
 ) Bool {
   group := v_group(expr, result_sid, copy_map, ids, fam)
   !v_group_escapes(expr, group, relaxed, ids, builtins, Dict.new(), slots, fam, true)
+}
+
+// True if `pf` stores a vector that stays boxed into a field decided typed.
+// `typed_slots` holds the "${func_id}:${slot_id}" of every slot routing will type.
+pub fn stores_boxed_in_typed_field(
+  pf: PreparedFunc,
+  typed_fields: Dict<String, Bool>,
+  typed_slots: Dict<String, Bool>,
+) Bool {
+  for fam in all_families() {
+    for site in field_store_sites(pf.body, pf.slots, fam, []) {
+      case site.value {
+        .ASlot(s) => if typed_fields.has(site.key) and !typed_slots.has("${pf.func_id.id}:${s.id}") {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+
+  false
 }
 
 type FieldStoreSite = .{ key: String, value: PreparedAtom }

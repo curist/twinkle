@@ -226,6 +226,11 @@ keeps both vectors. An unboxed argument to an `extern` function is now boxed. Th
 checks the vector form at calls, intrinsics, returns, branches, globals and erased storage,
 and with the old routing it rejects the two programs it used to miss.
 
+A vector bound by a tuple pattern counts as a read of that tuple field, at any depth, and
+the verifier checks what a pattern binds. A closure that only indexes a captured vector
+leaves it unboxed, whether it captures the record or a local that names the field, and
+also through nested closures. Naming a field in a local does not change how it is stored.
+
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
 A valid program fails to compile when an inner closure captures a variable from

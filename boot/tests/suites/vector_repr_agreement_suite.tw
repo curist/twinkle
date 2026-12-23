@@ -257,6 +257,41 @@ fn test_tuple_patterns() Result<Void, String> {
   )
 }
 
+// Naming a value in a local, or not, must not decide how it is stored. `body` reads
+// the vector `V`; the same program is compiled with `V` written as the field and as a
+// local that names it, and the function `total`, which only indexes the field, must
+// index it unboxed in both.
+fn assert_naming_is_free(body: String) Result<Void, String> {
+  program := fn(name: String, v: String) String { elems[0]
+    .header()
+    .concat("fn call(f: fn() Int) Int { f() }\n")
+    .concat(
+      "fn total(r: Row) Int {\n  s := 0\n  for i in 0..r.items.len() { s = s + n(r.items[i]) }\n  s\n}\n",
+    )
+    .concat("fn user(r: Row) Int {\n")
+    .concat(name)
+    .concat(body.replace("V", v))
+    .concat("}\n")
+    .concat("fn made(k: Int) Row { Row.{ id: k, items: collect i in 0..k { e(i) } } }\n")
+    .concat("println(total(made(4)) + user(made(4)))\n") }
+
+  for src in [program("", "r.items"), program("  named := r.items\n", "named")] {
+    wat := try codegen_harness.user_func_wat(src, "total")
+    unboxed := wat.contains("call $rt_arr__get_i64\n") and wat.contains("call $rt_arr__len_i64\n")
+    try assert.ok(unboxed, "`total` must index the field unboxed in:\n${src}")
+  }
+
+  .Ok({})
+}
+
+fn test_naming() Result<Void, String> {
+  try assert_naming_is_free("  V[1] + V.len()\n")
+  try assert_naming_is_free("  call(fn() { V[0] + V[1] })\n")
+  try assert_naming_is_free("  call(fn() { call(fn() { call(fn() { V[1] }) + V[0] }) })\n")
+  try assert_naming_is_free("  Task.spawn(fn() { V[0] + V[1] }).await()\n")
+  assert_naming_is_free("  g := fn() fn() Int { fn() Int { V[2] } }\n  h := g()\n  h()\n")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector representation agreement")
@@ -268,4 +303,5 @@ pub fn suite() runner.Suite {
     .test("arguments, returns, branches and loops", test_calls_and_loops)
     .test("extern arguments", test_extern_argument)
     .test("tuple patterns at every depth", test_tuple_patterns)
+    .test("a local naming a captured field keeps it unboxed", test_naming)
 }

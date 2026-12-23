@@ -21,6 +21,7 @@ use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp, SlotIn
 use compiler.backend.route_typed_vec.{route_typed_vectors}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.pipeline
+use tests.helpers.codegen_harness
 
 type RouteInputs = .{ funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry }
 
@@ -208,37 +209,6 @@ collect_return_set_append_source :=
   \\println(f(5).len().to_string())
   \\
 
-fn linked_wat_for_src(src: String) Result<String, String> {
-  artifacts := try pipeline.compile_source(src)
-  .Ok(pipeline.emit_wat(artifacts))
-}
-
-fn user_func_wat(src: String, name: String) Result<String, String> {
-  wat := try linked_wat_for_src(src)
-  out := ""
-  found := false
-  in_func := false
-
-  for line in wat.lines() {
-    if in_func {
-      if line.starts_with("  (func ") {
-        return .Ok(out)
-      }
-      out = .concat(line).concat("\n")
-    } else if line.contains("(func $user__$") and line.contains("_".concat(name).concat(" ")) {
-      found = true
-      in_func = true
-      out = .concat(line).concat("\n")
-    }
-  }
-
-  if found {
-    .Ok(out)
-  } else {
-    .Err("missing user WAT function for ${name}")
-  }
-}
-
 fn assert_call_present(fn_wat: String, wasm_name: String) Result<Void, String> {
   assert.str_contains(fn_wat, "call $".concat(wasm_name))
 }
@@ -354,7 +324,7 @@ pub fn suite() runner.Suite {
         // An owned collect + indexed set (+ append) that is read locally and never
         // published is a MutVec scratch region: it lowers to mutvec_* ops with no
         // boundary freeze (nothing escapes), replacing the boxed set path.
-        fn_wat := try user_func_wat(set_append_source, "typed_set_append")
+        fn_wat := try codegen_harness.user_func_wat(set_append_source, "typed_set_append")
         try assert_call_present(fn_wat, "rt_arr__mutvec_new_i64")
         try assert_call_present(fn_wat, "rt_arr__mutvec_set_i64")
         try assert_call_present(fn_wat, "rt_arr__mutvec_push_i64")
@@ -371,7 +341,7 @@ pub fn suite() runner.Suite {
     .test(
       "append-only accumulator stays boxed",
       fn() {
-        fn_wat := try user_func_wat(append_only_source, "append_only_acc")
+        fn_wat := try codegen_harness.user_func_wat(append_only_source, "append_only_acc")
         try assert_call_absent_exact(fn_wat, "rt_arr__push_i64")
         try assert.is_false(fn_wat.contains("$rt_types__PVecI64"))
         .Ok({})
@@ -380,7 +350,7 @@ pub fn suite() runner.Suite {
     .test(
       "Vector<Float> set plus append stays boxed",
       fn() {
-        fn_wat := try user_func_wat(float_set_append_source, "float_set_append")
+        fn_wat := try codegen_harness.user_func_wat(float_set_append_source, "float_set_append")
         try assert_call_absent_exact(fn_wat, "rt_arr__push_i64")
         try assert.is_false(fn_wat.contains("$rt_types__PVecI64"))
         .Ok({})
@@ -391,7 +361,10 @@ pub fn suite() runner.Suite {
       fn() {
         // The vector, its updated copies and the field are one group: either all of
         // them are unboxed or none is, and nothing converts in between.
-        fn_wat := try user_func_wat(record_escape_set_append_source, "record_escape_set_append")
+        fn_wat := try codegen_harness.user_func_wat(
+          record_escape_set_append_source,
+          "record_escape_set_append",
+        )
         try assert.ok(fn_wat.contains("$rt_types__PVecI64"), "expected the unboxed form")
         try assert.is_false(fn_wat.contains("$rt_types__PVec)"))
         try assert_call_absent_exact(fn_wat, "rt_arr__box_i64")
@@ -405,7 +378,7 @@ pub fn suite() runner.Suite {
         // An owned collect + indexed set (+ append) that is RETURNED is a MutVec
         // escaping region: it lowers to mutvec_* ops with exactly one boundary
         // freeze, and route keeps the frozen PVecI64 as the return without a rebox.
-        fn_wat := try user_func_wat(collect_return_set_append_source, "f")
+        fn_wat := try codegen_harness.user_func_wat(collect_return_set_append_source, "f")
         try assert.str_contains(fn_wat, "(result (ref null $rt_types__PVecI64))")
         try assert_call_present(fn_wat, "rt_arr__mutvec_new_i64")
         try assert_call_present(fn_wat, "rt_arr__mutvec_set_i64")

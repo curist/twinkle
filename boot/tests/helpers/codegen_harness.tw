@@ -65,3 +65,30 @@ pub fn codegen_linked(src: String) Result<LinkedModule, String> {
     .Err(_) => .Err("link failed"),
   }
 }
+
+// The WAT of the user function called `name` in the program `src`.
+pub fn user_func_wat(src: String, name: String) Result<String, String> {
+  wat := try codegen_src(src)
+  out := ""
+  found := false
+  in_func := false
+
+  for line in wat.lines() {
+    if in_func {
+      if line.starts_with("  (func ") {
+        return .Ok(out)
+      }
+      out = .concat(line).concat("\n")
+    } else if line.contains("(func $user__$") and line.contains("_".concat(name).concat(" ")) {
+      found = true
+      in_func = true
+      out = .concat(line).concat("\n")
+    }
+  }
+
+  if found {
+    .Ok(out)
+  } else {
+    .Err("missing user WAT function for ${name}")
+  }
+}
