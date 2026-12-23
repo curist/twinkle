@@ -125,9 +125,15 @@ fn test_reads_of_results() Result<Void, String> {
 
 fn test_fields_and_payloads() Result<Void, String> {
   assert_runs(
+    \\g := collect i in 0..3 { e(1) }
     \\fn row(k: Int) Row { Row.{ id: k, items: collect i in 0..k { e(0) } } }
+    \\fn with_global(r: Row) Row {
+    \\  r.items = g
+    \\  r
+    \\}
     \\fn run() Void {
     \\  expect(n(row(3).items[1]) == 0, 1)
+    \\  expect(n(with_global(row(3)).items[1]) == 1, 2)
     \\  v := collect i in 0..5 { e(i % 2) }
     \\  r := Row.{ id: 1, items: v }
     \\  s := Slot.Full(v)
@@ -135,7 +141,7 @@ fn test_fields_and_payloads() Result<Void, String> {
     \\    .Empty => 0,
     \\    .Full(q) => n(q[1]),
     \\  }
-    \\  expect(k == 1 and n(r.items[1]) == 1, 2)
+    \\  expect(k == 1 and n(r.items[1]) == 1, 3)
     \\}
     \\
     ,

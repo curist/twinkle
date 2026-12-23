@@ -2563,6 +2563,56 @@ fn result_consumed_typed_only(
 
 type FieldStoreSite = .{ key: String, value: PreparedAtom }
 
+// A module global always holds the boxed representation. Its type is not recorded
+// on the atom, so every global stored into a field counts as a site; the key of a
+// field that holds no vector never becomes typed anyway.
+fn is_field_store_value(value: PreparedAtom, slots: Dict<Int, SlotInfo>, fam: ElemFamily) Bool {
+  case value {
+    .AGlobalLocal(_) => true,
+    _ => atom_in_family(value, slots, fam),
+  }
+}
+
+// Whether the body stores a module global into a record field. Such a function
+// takes part in the field analysis even without a vector slot of its own.
+pub fn stores_global_in_field(expr: PreparedExpr) Bool {
+  cur := expr
+
+  for true {
+    case cur {
+      .Let(_, op, _, body) => {
+        if op_stores_global_in_field(op) {
+          return true
+        }
+
+        cur = body
+      },
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+fn op_stores_global_in_field(op: PreparedOp) Bool {
+  case op {
+    .ARecord(_, fields) => fields.any(fn(f) { is_global(f.value) }),
+    .ARecordUpdate(_, _, val, _, _) => is_global(val),
+    .AIf(_, then_e, else_e) => stores_global_in_field(then_e) or stores_global_in_field(else_e),
+    .AMatch(_, arms) => arms.any(fn(arm) { stores_global_in_field(arm.body) }),
+    .ALoop(inner) => stores_global_in_field(inner),
+    .ADefer(inner) => stores_global_in_field(inner),
+    _ => false,
+  }
+}
+
+fn is_global(atom: PreparedAtom) Bool {
+  case atom {
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+}
+
 // Collect all Vector<Int> field-store sites: ARecord field atoms whose field is
 // a Vector<Int> slot, and ARecordUpdate setting a Vector<Int> value.
 fn field_store_sites(
@@ -2589,7 +2639,7 @@ fn field_store_sites_op(
   case op {
     .ARecord(tid, fields) => {
       for f in fields {
-        if atom_in_family(f.value, slots, fam) {
+        if is_field_store_value(f.value, slots, fam) {
           key := "${tid.id}:${f.field.id}"
           acc = .append(.{ key, value: f.value })
         }
@@ -2597,7 +2647,7 @@ fn field_store_sites_op(
 
       acc
     },
-    .ARecordUpdate(_, fid, val, _, tid) => if atom_in_family(val, slots, fam) {
+    .ARecordUpdate(_, fid, val, _, tid) => if is_field_store_value(val, slots, fam) {
       key := "${tid.id}:${fid.id}"
       acc.append(.{ key, value: val })
     } else {

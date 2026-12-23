@@ -27,7 +27,8 @@ use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, Prep
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.backend.route_typed_vec.{
   RouteIds, analyze_typed_fields, analyze_typed_payloads, bool_key_maps_equal, build_copy_map,
-  materialize_slot_repr, route_ids, slot_typed_after_route, v_group, v_group_typeable,
+  materialize_slot_repr, route_ids, slot_typed_after_route, stores_global_in_field, v_group,
+  v_group_typeable,
 }
 use compiler.backend.tailify.{prep_op_diverges}
 use compiler.builtins.{BuiltinRegistry}
@@ -531,10 +532,12 @@ pub fn analyze_typed_repr(
   // slot. Skipped functions contribute no producers/consumers/params/returns/
   // payloads/captures, so the resulting dicts are identical to running over the
   // full set — but the per-function whole-body walks now run over a small subset.
+  // A function that stores a module global into a field is a producer without
+  // such a slot, so it is kept too.
   rfuncs: Vector<PreparedFunc> = []
 
   for pf in funcs {
-    if func_has_family_slot(pf) {
+    if func_has_family_slot(pf) or stores_global_in_field(pf.body) {
       rfuncs = .append(pf)
     }
   }
