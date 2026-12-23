@@ -441,8 +441,12 @@ Deferred closures see the values at the `defer` statement, as the spec requires,
 when a vector, record or dict is updated in place afterwards. `defer_closure_suite.tw`
 pins this.
 
-Stage0 has the same defect. It either rejects the program or traps with an illegal cast,
-so boot sources must not create a capturing closure inside `defer`.
+A `defer` inside a deferred block, as in `defer { defer a(); b() }`, was also rejected.
+The pass copied the inner one to the exits without rewriting it. It now runs when the
+deferred block ends.
+
+Stage0 has both defects. It either rejects the program or traps with an illegal cast, so
+boot sources must not create a capturing closure or another `defer` inside `defer`.
 
 ## Task 19: About twenty short top-level statements exhaust the compiler stack
 

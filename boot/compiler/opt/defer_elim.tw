@@ -236,6 +236,12 @@ fn elim(
           remap_expr(d, captures.remap)
         }
 
+        // The deferred expression is a block of its own: defers inside it fire
+        // when it ends, not at the exits it is copied to.
+        if has_defer(deferred) {
+          deferred = elim(deferred, [], [], .None, false, next, type_map, snap_types)
+        }
+
         // Register snapshot types
         register_snapshot_types(captures.snapshots, type_map, snap_types)
 

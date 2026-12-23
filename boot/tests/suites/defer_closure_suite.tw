@@ -236,6 +236,68 @@ fn test_recursion_and_top_level() Result<Void, String> {
   )
 }
 
+// A deferred expression is a block, and a `defer` inside it runs when that block
+// ends.
+fn test_defer_inside_defer() Result<Void, String> {
+  assert_logs(
+    \\fn plain(n: Int) Int {
+    \\  defer {
+    \\    defer note("inner".concat(n.to_string()))
+    \\    n = n + 1
+    \\    note("outer".concat(n.to_string()))
+    \\  }
+    \\  n = 70
+    \\  if n == 70 { return n }
+    \\  0
+    \\}
+    \\fn in_branch(n: Int) Void {
+    \\  defer {
+    \\    if n > 0 {
+    \\      defer run_int(fn() { n })
+    \\      note("then")
+    \\    }
+    \\    note("after")
+    \\  }
+    \\  n = 0
+    \\}
+    \\fn in_loop(n: Int) Void {
+    \\  defer {
+    \\    for i in 0..n {
+    \\      defer run_int(fn() { i * 10 + n })
+    \\      if i == 0 { continue }
+    \\      note("i")
+    \\    }
+    \\  }
+    \\  n = 9
+    \\}
+    \\fn matched(o: Int?) Void {
+    \\  case o {
+    \\    .Some(v) => {
+    \\      defer {
+    \\        defer {
+    \\          defer run_int(fn() { fn() { v }() })
+    \\          note("b")
+    \\        }
+    \\        note("a")
+    \\      }
+    \\      v = 9
+    \\    },
+    \\    .None => {},
+    \\  }
+    \\}
+    \\expect(plain(1) == 70, 1)
+    \\expect_log("outer2 inner1 ", 2)
+    \\in_branch(3)
+    \\expect_log("then 3 after ", 3)
+    \\in_loop(2)
+    \\expect_log("2 i 12 ", 4)
+    \\matched(.Some(5))
+    \\expect_log("a b 5 ", 5)
+    \\
+    ,
+  )
+}
+
 fn test_nested_closures() Result<Void, String> {
   assert_logs(
     \\fn two(n: Int) Void {
@@ -400,6 +462,7 @@ pub fn suite() runner.Suite {
     .test("rebinding after the defer", test_rebinding_after_defer)
     .test("return, try, break and continue", test_exits)
     .test("recursion and top-level blocks", test_recursion_and_top_level)
+    .test("defer inside a deferred block", test_defer_inside_defer)
     .test("closures nested in the deferred closure", test_nested_closures)
     .test("collections updated after the defer", test_vectors_updated_after_defer)
 }
