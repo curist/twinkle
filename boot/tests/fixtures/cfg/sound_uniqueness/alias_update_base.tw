@@ -1,0 +1,341 @@
+// A persistent update of a value that is still used gives two versions that share
+// structure. Updating either version must leave the other one as it was.
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn mkp(n: Int) P {
+  P.{ a: mk(n), n: 0 }
+}
+
+fn mkrows(n: Int) Vector<Vector<Int>> {
+  collect _ in 0..n {
+    mk(3)
+  }
+}
+
+fn mkps(n: Int) Vector<P> {
+  collect _ in 0..n {
+    mkp(3)
+  }
+}
+
+// Order and values of every entry, so a damaged entry list shows up.
+fn digest(d: Dict<Int, Int>) Int {
+  s := 0
+  for k, v in d {
+    s = (s * 7 + k * 3 + v) % 100003
+  }
+  s * 100 + d.len()
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn append_old(n: Int) Int {
+  v := mk(n)
+  w := v.append(1)
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn append_new(n: Int) Int {
+  v := mk(n)
+  w := v.append(1)
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn append_both(n: Int) Int {
+  v := mk(n)
+  a := v.append(1)
+  b := v.append(2)
+  a[n] = 5
+  b[0] = 77
+  v[0] = 88
+  (b[0] * 100 + v[0]) * 100 + a[0] * 10 + b[n]
+}
+
+fn set_at_old(n: Int) Int {
+  v := mk(n)
+  w := v.set_at(1, 9)
+  v[0] = 77
+  v[1] = 78
+  v[0] * 1000 + w[0] * 10 + w[1]
+}
+
+fn set_at_new(n: Int) Int {
+  v := mk(n)
+  w := v.set_at(1, 9)
+  w[0] = 77
+  w[0] * 1000 + v[0] * 10 + v[1]
+}
+
+fn drop_last_old(n: Int) Int {
+  v := mk(n)
+  w := v.drop_last()
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn drop_last_new(n: Int) Int {
+  v := mk(n)
+  w := v.drop_last()
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn slice_old(n: Int) Int {
+  v := mk(n)
+  w := v.slice(0, n - 1)
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn slice_new(n: Int) Int {
+  v := mk(n)
+  w := v.slice(0, n - 1)
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn concat_left(n: Int) Int {
+  v := mk(n)
+  w := v.concat([1, 2])
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn concat_right(n: Int) Int {
+  v := mk(n)
+  empty: Vector<Int> = []
+  w := empty.concat(v)
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn concat_new(n: Int) Int {
+  v := mk(n)
+  w := v.concat([1, 2])
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn dict_set_old(n: Int) Int {
+  d := mkd(n)
+  e := d.set(1, 9)
+  d = .remove(0)
+  d[1] = 77
+  digest(e)
+}
+
+fn dict_set_new(n: Int) Int {
+  d := mkd(n)
+  e := d.set(1, 9)
+  e = .remove(0)
+  e[1] = 77
+  digest(d)
+}
+
+fn dict_insert_old(n: Int) Int {
+  d := mkd(n)
+  e := d.set(5000, 9)
+  d[0] = 77
+  d[6000] = 8
+  e[0].unwrap_or(0) * 10000 + e.len()
+}
+
+fn dict_remove_old(n: Int) Int {
+  d := mkd(n)
+  e := d.remove(1)
+  d[0] = 77
+  d = .remove(0)
+  e[0].unwrap_or(0) * 10000 + e.len()
+}
+
+fn dict_remove_new(n: Int) Int {
+  d := mkd(n)
+  e := d.remove(1)
+  e[0] = 77
+  e = .remove(0)
+  digest(d)
+}
+
+fn record_old(n: Int) Int {
+  p := mkp(n)
+  q := p
+  q.n = 5
+  p.a[0] = 77
+  p.a[0] * 1000 + q.a[0] + p.n
+}
+
+fn record_new(n: Int) Int {
+  p := mkp(n)
+  q := p
+  q.n = 5
+  q.a[0] = 77
+  q.a[0] * 1000 + p.a[0] + p.n
+}
+
+fn field_old(n: Int) Int {
+  p := mkp(n)
+  w := p.a.append(1)
+  p.a[0] = 77
+  p.a[0] * 1000 + w[0]
+}
+
+fn field_new(n: Int) Int {
+  p := mkp(n)
+  w := p.a.append(1)
+  w[0] = 77
+  w[0] * 1000 + p.a[0]
+}
+
+fn boxed_old(n: Int) Int {
+  rows := mkrows(n)
+  more := rows.append([6])
+  rows[0][0] = 77
+  rows[1] = [8]
+  rows[0][0] * 1000 + more[0][0] * 10 + more[1][0]
+}
+
+fn boxed_new(n: Int) Int {
+  rows := mkrows(n)
+  more := rows.append([6])
+  more[0][0] = 77
+  more[1] = [8]
+  more[0][0] * 1000 + rows[0][0] * 10 + rows[1][0]
+}
+
+fn boxed_records(n: Int) Int {
+  ps := mkps(n)
+  more := ps.append(mkp(1))
+  ps[0].a[0] = 77
+  ps[1].n = 5
+  ps[0].a[0] * 1000 + more[0].a[0] * 10 + more[1].n
+}
+
+fn in_branch(n: Int, c: Bool) Int {
+  v := mk(n)
+  s := 0
+  if c {
+    w := v.append(1)
+    v[0] = 77
+    s = w[0]
+  }
+  v[0] * 1000 + s
+}
+
+fn across_branch(n: Int, c: Bool) Int {
+  v := mk(n)
+  w := [4]
+  if c {
+    w = v.append(1)
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn branch_value(n: Int, o: Int?) Int {
+  v := mk(n)
+  w := case o {
+    .Some(k) => v.append(k),
+    .None => [4],
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn cond_value(n: Int, k: Int) Int {
+  v := mk(n)
+  w := cond {
+    k < 0 => [4],
+    k == 0 => v.set_at(1, 9),
+    _ => [5],
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn history(n: Int) Int {
+  v := mk(n)
+  all: Vector<Vector<Int>> = []
+  for i in 0..4 {
+    all = .append(v.append(i))
+    v[0] = v[0] + 10
+  }
+  all[0][0] * 10000 + all[2][0] * 100 + v[0]
+}
+
+fn tried(n: Int, o: Int?) Int? {
+  v := mk(n)
+  w := v.append(1)
+  v[0] = try o
+  .Some(v[0] * 1000 + w[0])
+}
+
+fn collected(n: Int) Int {
+  v := mk(n)
+  ws := collect i in 0..3 {
+    w := v.append(i)
+    v[0] = v[0] + 10
+    w
+  }
+  ws[0][0] * 10000 + ws[1][0] * 100 + ws[2][0]
+}
+
+for n in [3, 40, 1100] {
+  show("append_old ${n}", append_old(n), 77001)
+  show("append_new ${n}", append_new(n), 77001)
+  show("append_both ${n}", append_both(n), 778812)
+  show("set_at_old ${n}", set_at_old(n), 77019)
+  show("set_at_new ${n}", set_at_new(n), 77012)
+  show("drop_last_old ${n}", drop_last_old(n), 77001)
+  show("drop_last_new ${n}", drop_last_new(n), 77001)
+  show("slice_old ${n}", slice_old(n), 77001)
+  show("slice_new ${n}", slice_new(n), 77001)
+  show("concat_left ${n}", concat_left(n), 77001)
+  show("concat_right ${n}", concat_right(n), 77001)
+  show("concat_new ${n}", concat_new(n), 77001)
+  show("dict_set_old ${n}", dict_set_old(n), digest(mkd(n).set(1, 9)))
+  show("dict_set_new ${n}", dict_set_new(n), digest(mkd(n)))
+  show("dict_insert_old ${n}", dict_insert_old(n), 10000 + n + 1)
+  show("dict_remove_old ${n}", dict_remove_old(n), 10000 + n - 1)
+  show("dict_remove_new ${n}", dict_remove_new(n), digest(mkd(n)))
+  show("record_old ${n}", record_old(n), 77001)
+  show("record_new ${n}", record_new(n), 77001)
+  show("field_old ${n}", field_old(n), 77001)
+  show("field_new ${n}", field_new(n), 77001)
+  show("boxed_old ${n}", boxed_old(n), 77011)
+  show("boxed_new ${n}", boxed_new(n), 77011)
+  show("boxed_records ${n}", boxed_records(n), 77010)
+  show("in_branch ${n}", in_branch(n, true), 77001)
+  show("across_branch ${n}", across_branch(n, true), 77001)
+  show("branch_value ${n}", branch_value(n, .Some(1)), 77001)
+  show("cond_value ${n}", cond_value(n, 0), 77001)
+  show("history ${n}", history(n), 12141)
+  show("tried ${n}", tried(n, .Some(77)).unwrap_or(0), 77001)
+  show("collected ${n}", collected(n), 11121)
+}
+
+if failed.get() > 0 {
+  error("an update through one name changed another")
+}

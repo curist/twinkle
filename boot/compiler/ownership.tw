@@ -4109,31 +4109,65 @@ fn field_store(st: ForwardState, a: Atom, last: Vector<Int>) ForwardState {
   }
 }
 
-// Consuming-op hinge on a named base (ARecordUpdate: base is the shell).
+// Consuming-op hinge on a named base. When the base cannot be consumed the update is
+// persistent, and the old and new versions share structure: neither owns it.
 fn consume_base(st: ForwardState, result: Int, base: Atom, last: Vector<Int>) ForwardState {
   case atom_local_id(base) {
     .Some(bid) => if local_reusable(st.own, st.valid, bid, last) {
       st = .set_own_st(result, .Unique)
       st.set_valid(bid, false)
     } else {
-      st.set_own_st(result, .Unknown)
+      st.share_local(bid).set_own_st(result, .Unknown)
     },
     .None => st.set_own_st(result, .Unknown),
   }
 }
 
+// The record form of `consume_base`. A persistent record update copies the struct, so
+// a base that stays live still owns its shell. The copy holds the same value in every
+// field but the updated one, so only that field can still be owned through the base.
+fn consume_record_base(st: ForwardState, result: Int, base: Atom, field: Int, last: Vector<Int>) ForwardState {
+  case atom_local_id(base) {
+    .Some(bid) => if own_is_unique(st.own, bid) and !st.shell_reusable(base, last) {
+      kept := ff.empty()
+      for k, v in st.field_own_get(bid).paths {
+        if ff.path_of_key(k).segs[0].seg_eq(.Field(field)) {
+          kept.paths[k] = v
+        }
+      }
+      st.set_field_own(bid, kept).set_own_st(result, .Unknown)
+    } else {
+      st.consume_base(result, base, last)
+    },
+    .None => st.set_own_st(result, .Unknown),
+  }
+}
+
+// An update whose result never shares structure with a base that stays live. A string
+// concatenation copies both operands, and a builder push writes to the builder itself.
+fn update_keeps_base_apart(sem: OptimizerSemantics, fid: FuncId) Bool {
+  fid.id == sem.string_builder.push_id.id
+    or fid.id == sem.string_builder.builder_push_id.id
+    or fid.id == sem.builder.builder_push_id.id
+}
+
 fn consume_call_base(
   st: ForwardState,
   result: Int,
+  fid: FuncId,
   cs: CallSemantics,
   args: Vector<Atom>,
   last: Vector<Int>,
+  sem: OptimizerSemantics,
 ) ForwardState {
   case cs.cow_base_arg {
-    .Some(k) => if k < args.len() {
-      st.consume_base(result, args[k], last)
-    } else {
-      st.set_own_st(result, .Unknown)
+    .Some(k) => cond {
+      k >= args.len() => st.set_own_st(result, .Unknown),
+      update_keeps_base_apart(sem, fid) and !st.shell_reusable(args[k], last) => st.set_own_st(
+        result,
+        .Unknown,
+      ),
+      _ => st.consume_base(result, args[k], last),
     },
     .None => st.set_own_st(result, .Unknown),
   }
@@ -4386,7 +4420,7 @@ fn transfer_builtin_call(
         .Some(x) => st.single_retention(x, last, retained_atoms(ri, args)),
         .None => false,
       }
-      st = .consume_call_base(result, cs, args, last).carry_base_prov(result, cs, args).escape_retained_call_args(
+      st = .consume_call_base(result, fid, cs, args, last, sem).carry_base_prov(result, cs, args).escape_retained_call_args(
         args,
         ri,
         last,
@@ -5207,7 +5241,7 @@ fn transfer_op(
       }
       pre_update := st
       value_moved := pre_update.single_retention(v, last, [base, v])
-      st = .consume_base(result, base, last) // sets result shell Unique (if base Unique+last-use) else Unknown
+      st = .consume_record_base(result, base, f.id, last) // sets result shell Unique (if base Unique+last-use) else Unknown
       st = .field_store(v, last)
       st = .set_prov_st(result, origins)
 
