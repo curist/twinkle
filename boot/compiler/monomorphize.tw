@@ -13,6 +13,7 @@ use .core_ir.{
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, mentions, types_with_own_eq,
 }
+use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 
@@ -315,7 +316,12 @@ fn value_key(func_id: FuncId, ty: MonoType) String {
 fn bodiless_value_wrapper(value: BodilessValue, func_id: FuncId) FunctionDef {
   signature := case value.ty {
     .Function(param_tys, ret) => (param_tys, ret),
-    _ => error("monomorphize: function F${value.func_id.id} is used as a value of another type"),
+    _ => error(
+      unexpected_program_message(
+        "monomorphization",
+        "function F${value.func_id.id} is used as a value of another type",
+      ),
+    ),
   }
   (param_tys, return_ty) := signature
   params := collect ty, i in param_tys {
@@ -949,7 +955,7 @@ fn equality_ops(ctx: MonoCtx) EqualityOps {
 fn builtin_id(table: Dict<String, FuncId>, name: String) FuncId {
   case table[name] {
     .Some(fid) => fid,
-    .None => error("monomorphize: missing builtin ${name}"),
+    .None => error(unexpected_program_message("monomorphization", "missing builtin ${name}")),
   }
 }
 
@@ -963,7 +969,12 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
 
   parts := case compare_parts(ctx.env, ctx.equality_ops(), ty, span) {
     .Some(found) => found,
-    .None => error("monomorphize: ${ctx.env.ty_to_string_env(ty)} has no parts to compare"),
+    .None => error(
+      unexpected_program_message(
+        "monomorphization",
+        "${ctx.env.ty_to_string_env(ty)} has no parts to compare",
+      ),
+    ),
   }
   queue.parts_eqs[key] = .{
     func_id: .{ id: -1 },
@@ -1011,7 +1022,10 @@ fn lower_resolved_contract_call(
   fid := case target {
     .Some(id) => id,
     .None => error(
-      "monomorphize: unresolved contract call for ${ctx.env.ty_to_string_env(receiver.ty)}.${method_name}",
+      unexpected_program_message(
+        "monomorphization",
+        "unresolved contract call for ${ctx.env.ty_to_string_env(receiver.ty)}.${method_name}",
+      ),
     ),
   }
   callee_ty := MonoType.Function(
@@ -1858,7 +1872,10 @@ pub fn monomorphize(module: CoreModule) CoreModule {
 
         if func_has_free_var(specialized) {
           error(
-            "monomorphize: specialized function '${spec_name}' still contains a free type variable",
+            unexpected_program_message(
+              "monomorphization",
+              "specialized function '${spec_name}' still contains a free type variable",
+            ),
           )
         }
 

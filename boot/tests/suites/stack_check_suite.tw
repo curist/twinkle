@@ -4,7 +4,7 @@ use @std.testing as runner
 
 use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
-use compiler.internal_error.{internal_error_message}
+use compiler.internal_error.{internal_error_message, unexpected_program_message}
 
 fn check_body(results: Vector<ValType>, body: Vector<Instr>) Result<Void, String> {
   types := [
@@ -91,6 +91,13 @@ fn test_message_of_a_fault() Result<Void, String> {
   assert.str_contains(message, "not a mistake in your program")
 }
 
+fn test_message_of_an_unexpected_program() Result<Void, String> {
+  message := unexpected_program_message("monomorphization", "unresolved contract call for P.eq")
+  try assert.ok(message.starts_with("internal compiler error: monomorphization"), message)
+  try assert.str_contains(message, "unresolved contract call for P.eq")
+  assert.str_contains(message, "not a mistake in your program")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("wasm stack check")
@@ -100,4 +107,5 @@ pub fn suite() runner.Suite {
     .test("code after a jump", test_code_after_a_jump)
     .test("operand counts from signatures", test_operand_counts_from_signatures)
     .test("a fault is reported as one of the compiler", test_message_of_a_fault)
+    .test("message of an unexpected program", test_message_of_an_unexpected_program)
 }

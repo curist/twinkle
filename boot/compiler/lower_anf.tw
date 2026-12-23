@@ -14,6 +14,7 @@ use .anf.{
 }
 use .core_fold.{fold_children, fold_let_chain}
 use .core_ir.{CoreExpr, CoreModule, CorePattern, FunctionDef, LocalId}
+use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, ty_to_string}
 
 // ── State ───────────────────────────────────────────────────────────
@@ -81,7 +82,12 @@ fn op_kind_from(ty: MonoType) OpKind {
     .Float => .Float,
     .Bool => .Bool,
     .String => .Str,
-    _ => error("op_kind_from: unexpected type ${ty_to_string(ty)}"),
+    _ => error(
+      unexpected_program_message(
+        "ANF lowering",
+        "op_kind_from: unexpected type ${ty_to_string(ty)}",
+      ),
+    ),
   }
 }
 
@@ -90,14 +96,19 @@ fn index_kind_from(ty: MonoType) IndexKind {
     .Vector(_) => .Array,
     .Dict(_, _) => .Dict,
     .String => .Str,
-    _ => error("index_kind_from: unexpected type ${ty_to_string(ty)}"),
+    _ => error(
+      unexpected_program_message(
+        "ANF lowering",
+        "index_kind_from: unexpected type ${ty_to_string(ty)}",
+      ),
+    ),
   }
 }
 
 fn type_id_from(ty: MonoType) TypeId {
   case ty {
     .Named(tid, _) => tid,
-    _ => error("type_id_from: expected Named type"),
+    _ => error(unexpected_program_message("ANF lowering", "type_id_from: expected Named type")),
   }
 }
 
@@ -530,7 +541,9 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowe
     .Local(id) => completed(.ALocal(id), state, accum),
     .GlobalLocal(id) => completed(.AGlobalLocal(id), state, accum),
     .GlobalFunc(id) => completed(.AGlobalFunc(id), state, accum),
-    .ContractCall(_, _, _, _) => error("lower_anf: unresolved contract call"),
+    .ContractCall(_, _, _, _) => error(
+      unexpected_program_message("ANF lowering", "unresolved contract call"),
+    ),
     // ── Non-atomic ops ──
     .MakeClosure(func_id, free_vars) => state.bind_value(
       accum,
