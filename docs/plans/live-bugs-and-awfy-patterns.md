@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 12, 10, 11, 2, 8,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 10, 11, 14, 2, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -221,3 +221,36 @@ argument's type as `Void`. A single closure works. Release 0.20.0 is affected to
   type during closure conversion. Fix it there and leave the verifier strict.
 - Check stage0 for the same defect, and report it without fixing it unless the
   bootstrap needs it.
+
+## Task 13: `drop_last` breaks a concatenated vector
+
+Valid code traps, with or without in-place updates, so this is a runtime defect and
+not an ownership one. Release 0.20.0 is affected.
+
+```tw
+fn mkv(n: Int) Vector<Int> { collect i in 0..n { i } }
+v := mkv(3).concat(mkv(40))
+for v.len() > 0 {
+  s := 0
+  for x in v { s = s + x }
+  println("${v.len()} ${s}")
+  v = v.drop_last()
+}
+```
+
+Expected: every length down to 1, with the matching sum. Actual: "array element access
+out of bounds" while iterating at length 32, when `drop_last` has emptied the tail and
+must take its next leaf from a trie with uneven node sizes.
+
+- Check `drop_last`, `append`, `set_at`, `get`, iteration and `slice` in random
+  sequences on concatenated and sliced vectors against a plain list, around lengths 0,
+  1, 31 to 33, 63 to 65 and 1023 to 1057, for each element family.
+- Fix the runtime operation in `boot/compiler/codegen/runtime/arr.tw`. Report whether
+  stage0's copy has the same defect.
+
+## Task 14: Unsupported `Dict` key types pass the type checker
+
+`docs/spec.md` limits `Dict` keys, and so `Set` elements, to a closed set of types.
+`d: Dict<K, Int>` with a record `K` is accepted, then `d[k] = 1` traps with an illegal
+cast. Report a clear error at the type or at the first use, including when the key type
+is only known after a generic function is specialized.
