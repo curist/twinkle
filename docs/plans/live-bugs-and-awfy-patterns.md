@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 10, 11, 2, 8,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 12, 10, 11, 2, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -168,3 +168,30 @@ common to both paths.
 Two small programs that type-check fail with a physical vector representation
 mismatch, at an assignment and at an index base. Pin both and fix the cause. The
 verifier is right to reject the code it was given.
+
+## Task 12: A closure inside a closure cannot capture an outer variable
+
+A valid program fails to compile when an inner closure captures a variable from
+outside the closure that contains it:
+
+```tw
+fn f(n: Int) fn() fn() Int {
+  fn() { fn() { n + 1 } }
+}
+g := f(41)
+h := g()
+println(h())
+```
+
+Expected `42`. The backend verifier instead rejects the inner lambda: "binary lhs has
+incompatible repr OpaqueAnyref for Int op". A vector capture fails the same way, and a
+callback inside a callback, such as `any` within `filter`, reports the captured
+argument's type as `Void`. A single closure works. Release 0.20.0 is affected too.
+
+- Pin Int, Bool, Float, Byte, String, vector, record and function captures, at two and
+  three levels, including a middle closure that uses the variable itself and one
+  that only passes it through. Check printed values.
+- Likely cause, not yet confirmed: the middle closure's copy of the capture loses its
+  type during closure conversion. Fix it there and leave the verifier strict.
+- Check stage0 for the same defect, and report it without fixing it unless the
+  bootstrap needs it.
