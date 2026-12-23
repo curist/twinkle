@@ -387,11 +387,15 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "set plus append vector stored in a record stays boxed",
+      "set plus append vector stored in a record shares the field's unboxed form",
       fn() {
+        // The vector, its updated copies and the field are one group: either all of
+        // them are unboxed or none is, and nothing converts in between.
         fn_wat := try user_func_wat(record_escape_set_append_source, "record_escape_set_append")
-        try assert_call_absent_exact(fn_wat, "rt_arr__push_i64")
-        try assert.is_false(fn_wat.contains("$rt_types__PVecI64"))
+        try assert.ok(fn_wat.contains("$rt_types__PVecI64"), "expected the unboxed form")
+        try assert.is_false(fn_wat.contains("$rt_types__PVec)"))
+        try assert_call_absent_exact(fn_wat, "rt_arr__box_i64")
+        try assert_call_absent_exact(fn_wat, "rt_arr__unbox_i64")
         .Ok({})
       },
     )

@@ -417,19 +417,20 @@ fn compute_eligible_v(
   eligible_b: Dict<Int, Bool> = Dict.new()
 
   for c in cands {
-    aliases := aliases_for(c.v, copy_map)
+    group := v_group(pf.body, c.v, copy_map, ids, fi.fam)
 
     if v_group_typeable(
       pf.body,
-      aliases,
+      group,
       relaxed,
       ids,
       builtins,
       pf.slots,
+      fi.fam,
       typed_fields,
       typed_payloads,
     ) {
-      for sid in aliases.keys() {
+      for sid in group.keys() {
         eligible_v[sid] = true
       }
 
@@ -473,7 +474,7 @@ fn compute_eligible_v(
   //     (bad_consumer_src `zs := b.xs; zs.append(0)` demotes the field to boxed),
   //     so a typed field read never has an escaping copy in its group.
   for sid in field_read_sids {
-    for a in aliases_for(sid, copy_map).keys() {
+    for a in v_group(pf.body, sid, copy_map, ids, fi.fam).keys() {
       eligible_v[a] = true
     }
   }
@@ -486,7 +487,7 @@ fn compute_eligible_v(
   //     it typed. Guard with the same consumer-escape check the field consumer
   //     scan uses.
   for sid in payload_read_sids {
-    aliases := aliases_for(sid, copy_map)
+    group := v_group(pf.body, sid, copy_map, ids, fi.fam)
 
     // Group-aware: a typed source copied into another local (`x := payload`)
     // must retype the copy too, else the copy store is an un-coerced
@@ -494,7 +495,7 @@ fn compute_eligible_v(
     // consumed typed-only (mirrors the builder-candidate handling above).
     if !v_group_escapes(
       pf.body,
-      aliases,
+      group,
       relaxed,
       ids,
       builtins,
@@ -503,7 +504,7 @@ fn compute_eligible_v(
       fi.fam,
       true,
     ) {
-      for a in aliases.keys() {
+      for a in group.keys() {
         eligible_v[a] = true
       }
     }
@@ -514,11 +515,11 @@ fn compute_eligible_v(
   //       typed-only, so it retypes like a payload read. Group-aware for the
   //       same reason: `keys := as_ints(col)` copies the call result into `keys`.
   for sid in call_result_sids {
-    aliases := aliases_for(sid, copy_map)
+    group := v_group(pf.body, sid, copy_map, ids, fi.fam)
 
     if !v_group_escapes(
       pf.body,
-      aliases,
+      group,
       relaxed,
       ids,
       builtins,
@@ -527,7 +528,7 @@ fn compute_eligible_v(
       fi.fam,
       true,
     ) {
-      for a in aliases.keys() {
+      for a in group.keys() {
         eligible_v[a] = true
       }
     }
@@ -540,69 +541,45 @@ fn compute_eligible_v(
   //      A copy (`w := captured`) joins the group: the capture was accepted only
   //      because every alias is read typed-only.
   for sid in cap_slots {
-    for a in aliases_for(sid, copy_map).keys() {
+    for a in v_group(pf.body, sid, copy_map, ids, fi.fam).keys() {
       eligible_v[a] = true
     }
   }
 
-  // 2d. Typed-gather results. `gather(v, idx)` produces a NEW typed vector when
-  //     its receiver v is already typed (eligible_v). Marking the result slot
-  //     eligible_v retypes it to PVecI64, so the call routes to gather_i64 and
-  //     stores/reads typed. A gather result can itself feed another gather, so
-  //     iterate to a fixpoint (bounded by slot count). Reaching an erased
-  //     boundary from here is coerced (boxed) by emit, preserving the invariant.
-  //
-  //     Group-aware: `gather_i64`'s result is physically PVecI64, so a plain copy
-  //     of it (`ga := amounts.gather(sorted)` binds the call result into a temp
-  //     then copies it into the named local) must retype too, else the copy is an
-  //     un-coerced PVecI64 -> PVec store. Like the field-read case (2b) this is
-  //     unconditional — the produced value is already PVecI64, and any real
-  //     (non-copy) boundary in the group is a declared emit coercion site.
+  // 2d. Typed-gather results. `gather(v, idx)` of a typed receiver produces a new
+  //     typed vector. The call converts its result to the destination slot's type,
+  //     so the result may stay boxed: it is retyped only when its whole group is
+  //     used in typed-compatible ways. A gather result can itself feed another
+  //     gather, so iterate to a fixpoint.
+  tried: Dict<Int, Bool> = Dict.new()
   gather_changed := true
-  gather_steps := 0
 
-  for gather_changed and gather_steps < 512 {
+  for gather_changed {
     gather_changed = false
-    new_results := collect_gather_results(pf.body, eligible_v, ids.gather, [])
 
-    for sid in new_results {
-      for a in aliases_for(sid, copy_map).keys() {
-        if !eligible_v.has(a) {
-          eligible_v[a] = true
+    for sid in collect_gather_results(pf.body, eligible_v, ids.gather, []) {
+      if !tried.has(sid) {
+        tried[sid] = true
+        group := v_group(pf.body, sid, copy_map, ids, fi.fam)
+
+        if gather_group_typeable(
+          pf.body,
+          group,
+          relaxed,
+          ids,
+          builtins,
+          pf.slots,
+          fi.fam,
+          typed_fields,
+          typed_payloads,
+        ) {
+          for a in group.keys() {
+            eligible_v[a] = true
+          }
+
           gather_changed = true
         }
       }
-    }
-
-    gather_steps = .inc()
-  }
-
-  // 2e. Write results. A `set_unsafe(base, i, x)` or `append(base, x)` whose base
-  //     is already eligible produces a PVecI64 result, so its result slot must join
-  //     eligible_v — else the ACall result store is an un-coerced PVecI64 -> PVec
-  //     (fact 9-i). Runs against the fully-populated eligible_v so it covers every
-  //     eligible base source (builder candidate, typed field/payload read,
-  //     typed-return call, gather result). A write result can be the base of a
-  //     later write, so iterate. i64-family + kill-switch gated; set results added
-  //     here correspond to calls rewrite_op will swap, while append remains an
-  //     intrinsic whose typed call is selected by the append emitter.
-  if fi.fam.mono_key == "vec_i64" and ids.set_unsafe >= 0 and ids.append >= 0 {
-    write_changed := true
-    write_steps := 0
-
-    for write_changed and write_steps < 512 {
-      write_changed = false
-
-      for sid in collect_write_call_results(pf.body, eligible_v, ids, []) {
-        for a in aliases_for(sid, copy_map).keys() {
-          if !eligible_v.has(a) {
-            eligible_v[a] = true
-            write_changed = true
-          }
-        }
-      }
-
-      write_steps = .inc()
     }
   }
 
@@ -842,24 +819,6 @@ fn slot_in_family_id(sid: Int, slots: Dict<Int, SlotInfo>, fam: ElemFamily) Bool
   }
 }
 
-// The element family of a slot-group `aliases`, derived from any member slot's
-// MonoType. A typed-vector group is homogeneous (all aliases share the same
-// vector element type), so any registered member determines the family. Returns
-// .None when no member maps to a registered family (not a typed-vector group).
-fn group_family(aliases: Dict<Int, Bool>, slots: Dict<Int, SlotInfo>) ElemFamily? {
-  for sid in aliases.keys() {
-    case slots[sid] {
-      .Some(info) => case elem_family_of(info.mono) {
-        .Some(f) => return .Some(f),
-        .None => {},
-      },
-      .None => {},
-    }
-  }
-
-  .None
-}
-
 fn slot_is(atom: PreparedAtom, sid: Int) Bool {
   case atom {
     .ASlot(s) => s.id == sid,
@@ -1036,20 +995,6 @@ fn collect_gather_results_op_branches(
   cur
 }
 
-fn union_slots(a: Dict<Int, Bool>, b: Dict<Int, Bool>) Dict<Int, Bool> {
-  out: Dict<Int, Bool> = Dict.new()
-
-  for k in a.keys() {
-    out[k] = true
-  }
-
-  for k in b.keys() {
-    out[k] = true
-  }
-
-  out
-}
-
 // Collect the result sids of `ACall(set_unsafe, [base, _, _])` whose base slot is
 // in `vs`. Single pass; the fixpoint (a write result feeding a later set) is the
 // caller's. Mirrors collect_gather_results.
@@ -1196,40 +1141,43 @@ fn collect_write_call_results(
   collect_append_results(body, vs, ids.append, cur)
 }
 
-// The write-result closure of group `vs`: every `set_unsafe(base, i, x)` or
-// `append(base, x)` result whose base is in `vs` (∪ prior results), to a fixpoint.
-// i64-family + kill-switch gated (returns empty otherwise). Used by the escape
-// classifier so an accepted in-region write and its rebind are non-escaping (fact
-// 9); the physical slot inclusion is compute_eligible_v's own fixpoint against
-// full eligible_v.
-fn collect_write_results(body: PreparedExpr, vs: Dict<Int, Bool>, ids: RouteIds, fam: ElemFamily) Dict<
-  Int,
-  Bool,
-> {
-  wr: Dict<Int, Bool> = Dict.new()
+// Every slot that has to share one physical representation with `root`: its plain
+// copies, the results of in-region writes (`set_unsafe`, `append`) based on any
+// member, and the copies of those results. The emitter inserts no conversion on
+// any of these links, so routing retypes the whole group or none of it, and every
+// analysis that asks how a value is used must ask about the whole group. Writes
+// on families without a typed write stay out: the classifier counts those as
+// escapes of the base.
+pub fn v_group(
+  body: PreparedExpr,
+  root: Int,
+  copy_map: Dict<Int, Int>,
+  ids: RouteIds,
+  fam: ElemFamily,
+) Dict<Int, Bool> {
+  group := aliases_for(root, copy_map)
 
-  if fam.mono_key != "vec_i64" or ids.set_unsafe < 0 or ids.append < 0 {
-    return wr
+  if fam.mono_key != "vec_i64" {
+    return group
   }
 
   changed := true
-  steps := 0
 
-  for changed and steps < 512 {
+  for changed {
     changed = false
-    vs_ext := union_slots(vs, wr)
 
-    for sid in collect_write_call_results(body, vs_ext, ids, []) {
-      if !wr.has(sid) {
-        wr[sid] = true
+    for sid in collect_write_call_results(body, group, ids, []) {
+      if !group.has(sid) {
         changed = true
+
+        for a in aliases_for(sid, copy_map).keys() {
+          group[a] = true
+        }
       }
     }
-
-    steps = .inc()
   }
 
-  wr
+  group
 }
 
 // The set sites this family pass will swap: `set_unsafe(base, i, x)` with base in
@@ -1529,21 +1477,24 @@ fn v_group_escapes(
   fam: ElemFamily,
   in_tail: Bool,
 ) Bool {
-  write_results := collect_write_results(expr, vs, ids, fam)
-  vs_ext := union_slots(vs, write_results)
-  vuse := classify_expr(
-    expr,
-    vs_ext,
-    write_results,
-    relaxed,
-    ids,
-    builtins,
-    slots,
-    fam,
-    in_tail,
-    true,
-  )
+  vuse := classify_expr(expr, vs, relaxed, ids, builtins, slots, fam, in_tail, true)
   vuse.escapes or !all_in(vuse.field_keys, typed_fields) or vuse.payload_keys.len() > 0
+}
+
+// v_group_typeable for a gather result, which may itself feed another gather.
+fn gather_group_typeable(
+  body: PreparedExpr,
+  group: Dict<Int, Bool>,
+  relaxed: Dict<Int, Bool>,
+  ids: RouteIds,
+  builtins: BuiltinRegistry,
+  slots: Dict<Int, SlotInfo>,
+  fam: ElemFamily,
+  typed_fields: Dict<String, Bool>,
+  typed_payloads: Dict<String, Bool>,
+) Bool {
+  vuse := classify_expr(body, group, relaxed, ids, builtins, slots, fam, true, true)
+  vuse.typeable_use(typed_fields, typed_payloads)
 }
 
 fn slot_in(atom: PreparedAtom, vs: Dict<Int, Bool>) Bool {
@@ -1616,7 +1567,6 @@ fn atom_in_family(atom: PreparedAtom, slots: Dict<Int, SlotInfo>, fam: ElemFamil
 fn classify_v_group(
   expr: PreparedExpr,
   vs: Dict<Int, Bool>,
-  write_results: Dict<Int, Bool>,
   relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
@@ -1626,10 +1576,10 @@ fn classify_v_group(
   // The whole function body starts in tail position: its trailing `.Atom` is a
   // function return (a typed-return boundary, not an escape). gather_read_ok is
   // false: this is the PRODUCER view, where a candidate feeding gather stays boxed.
-  classify_expr(expr, vs, write_results, relaxed, ids, builtins, slots, fam, true, false)
+  classify_expr(expr, vs, relaxed, ids, builtins, slots, fam, true, false)
 }
 
-// Shared eligibility predicate: a typed-vector slot group `aliases` is typeable
+// Shared eligibility predicate: a typed-vector slot group `group` is typeable
 // (safe to store physically as PVecI64) iff it never escapes except by
 // index/len/return/break and any record-field / variant-payload stores it makes
 // go into fields/payloads the whole-program analysis already decided are typed.
@@ -1637,23 +1587,24 @@ fn classify_v_group(
 // (typed_param_abi's cross-call analysis).
 pub fn v_group_typeable(
   body: PreparedExpr,
-  aliases: Dict<Int, Bool>,
+  group: Dict<Int, Bool>,
   relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   slots: Dict<Int, SlotInfo>,
+  fam: ElemFamily,
   typed_fields: Dict<String, Bool>,
   typed_payloads: Dict<String, Bool>,
 ) Bool {
-  // Derive the family from the group's own slots. A group whose members map to no
-  // registered family is not a typed-vector group, so it is not typeable.
-  fam := case group_family(aliases, slots) {
-    .Some(f) => f,
-    .None => return false,
-  }
-  write_results := collect_write_results(body, aliases, ids, fam)
-  aliases_ext := union_slots(aliases, write_results)
-  vuse := classify_v_group(body, aliases_ext, write_results, relaxed, ids, builtins, slots, fam)
+  vuse := classify_v_group(body, group, relaxed, ids, builtins, slots, fam)
+  vuse.typeable_use(typed_fields, typed_payloads)
+}
+
+fn typeable_use(
+  vuse: VGroupUse,
+  typed_fields: Dict<String, Bool>,
+  typed_payloads: Dict<String, Bool>,
+) Bool {
   all_field_keys_typed := vuse.field_keys.len() == 0 or all_in(vuse.field_keys, typed_fields)
 
   // A producer that flows into a variant payload is only routable if every such
@@ -1694,18 +1645,19 @@ pub fn free_var_typed_local(
   cands := collect_candidates(pf.body, pf.slots, ids, fam, [])
 
   for c in cands {
-    aliases := aliases_for(c.v, copy_map)
+    group := v_group(pf.body, c.v, copy_map, ids, fam)
 
-    if aliases.has(fv_slot) {
+    if group.has(fv_slot) {
       // Relax this producer's own captures so they don't count as escapes when
       // deciding whether it is otherwise typed-only.
       return v_group_typeable(
         pf.body,
-        aliases,
-        aliases,
+        group,
+        group,
         ids,
         builtins,
         pf.slots,
+        fam,
         typed_fields,
         typed_payloads,
       )
@@ -1771,7 +1723,6 @@ pub fn slot_typed_after_route(
 fn classify_expr(
   expr: PreparedExpr,
   vs: Dict<Int, Bool>,
-  write_results: Dict<Int, Bool>,
   relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
@@ -1785,21 +1736,10 @@ fn classify_expr(
       // An op binds a slot, so its sub-expressions (arm/loop/defer bodies) are
       // never a function return — classify_op passes them in_tail=false. The Let
       // body inherits this expression's tail position.
-      op_use := classify_op(
-        op,
-        vs,
-        write_results,
-        relaxed,
-        ids,
-        builtins,
-        slots,
-        fam,
-        gather_read_ok,
-      )
+      op_use := classify_op(op, vs, relaxed, ids, builtins, slots, fam, gather_read_ok)
       body_use := classify_expr(
         body,
         vs,
-        write_results,
         relaxed,
         ids,
         builtins,
@@ -1836,7 +1776,6 @@ fn classify_expr(
 fn classify_op(
   op: PreparedOp,
   vs: Dict<Int, Bool>,
-  write_results: Dict<Int, Bool>,
   relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
@@ -1876,7 +1815,6 @@ fn classify_op(
       then_use := classify_expr(
         then_e,
         vs,
-        write_results,
         relaxed,
         ids,
         builtins,
@@ -1888,7 +1826,6 @@ fn classify_op(
       else_use := classify_expr(
         else_e,
         vs,
-        write_results,
         relaxed,
         ids,
         builtins,
@@ -1906,7 +1843,6 @@ fn classify_op(
         arm_use := classify_expr(
           arm.body,
           vs,
-          write_results,
           relaxed,
           ids,
           builtins,
@@ -1923,7 +1859,6 @@ fn classify_op(
     .ALoop(inner) => classify_expr(
       inner,
       vs,
-      write_results,
       relaxed,
       ids,
       builtins,
@@ -1935,7 +1870,6 @@ fn classify_op(
     .ADefer(inner) => classify_expr(
       inner,
       vs,
-      write_results,
       relaxed,
       ids,
       builtins,
@@ -2018,17 +1952,10 @@ fn classify_op(
     // (boxed) value into a slot the group would retype to PVecI64 — e.g. a loop
     // `acc = acc.take(...)` where take returns the boxed family. Disqualify.
     //
-    // Exception: rebinding from an accepted in-region write result is legitimate:
-    // `xs = <set_unsafe(xs, i, x) result>` routes to set_i64, and
-    // `xs = <append(xs, x) result>` emits push_i64. Both sources are PVecI64 ->
-    // PVecI64 when their base is in the group, so the rebind is not a boxed store.
-    // write_results (not vs) is the discriminator: a `take`/`drop` combinator
-    // result is never a write result, so the original disqualification still fires.
-    .AAssign(dst, a) => if vs.has(dst.id) and slot_in(a, write_results) {
-      use_esc(false)
-    } else {
-      use_esc(slot_in(a, vs) or vs.has(dst.id))
-    },
+    // A rebind between two members of the group (`xs = xs.append(x)`) keeps the
+    // shared representation, so it is not a boxed store. Assigning a member to a
+    // slot outside the group is the same disagreement the other way round.
+    .AAssign(dst, a) => use_esc(vs.has(dst.id) != slot_in(a, vs)),
     .AGlobalSet(_, a) => use_esc(slot_in(a, vs)),
     .AWrapAnyref(a, _) => use_esc(slot_in(a, vs)),
     .AUnwrapAnyref(a, _) => use_esc(slot_in(a, vs)),
@@ -2259,6 +2186,7 @@ fn collect_typed_field_derived_producers(
   typed_fields: Dict<String, Bool>,
   slots: Dict<Int, SlotInfo>,
   ids: RouteIds,
+  builtins: BuiltinRegistry,
   fam: ElemFamily,
   copy_map: Dict<Int, Int>,
 ) Vector<Int> {
@@ -2267,32 +2195,44 @@ fn collect_typed_field_derived_producers(
   seen: Dict<Int, Bool> = Dict.new()
 
   for sid in collect_typed_field_reads(body, typed_fields, slots, fam, []) {
-    for a in aliases_for(sid, copy_map).keys() {
+    for a in v_group(body, sid, copy_map, ids, fam).keys() {
       eligible[a] = true
     }
   }
 
   changed := true
-  steps := 0
 
-  for changed and steps < 512 {
+  for changed {
     changed = false
 
     for sid in collect_gather_results(body, eligible, ids.gather, []) {
       if !seen.has(sid) {
         seen[sid] = true
         out = .append(sid)
-      }
+        group := v_group(body, sid, copy_map, ids, fam)
 
-      for a in aliases_for(sid, copy_map).keys() {
-        if !eligible.has(a) {
-          eligible[a] = true
+        // A further gather is typed only when this result is, by the rule
+        // routing applies. Typed payloads are not known here, so a result that
+        // also feeds one counts as boxed.
+        if gather_group_typeable(
+          body,
+          group,
+          Dict.new(),
+          ids,
+          builtins,
+          slots,
+          fam,
+          typed_fields,
+          Dict.new(),
+        ) {
+          for a in group.keys() {
+            eligible[a] = true
+          }
+
           changed = true
         }
       }
     }
-
-    steps = .inc()
   }
 
   out
@@ -2317,17 +2257,8 @@ fn scan_func_payload_producers(
     sources := producer_source_slots(pf, cands, typeable_params, fam)
 
     for v_slot in sources {
-      aliases := aliases_for(v_slot, copy_map)
-      vuse := classify_v_group(
-        pf.body,
-        aliases,
-        Dict.new(),
-        Dict.new(),
-        ids,
-        builtins,
-        pf.slots,
-        fam,
-      )
+      group := v_group(pf.body, v_slot, copy_map, ids, fam)
+      vuse := classify_v_group(pf.body, group, Dict.new(), ids, builtins, pf.slots, fam)
       keys := distinct_keys(user_payload_keys(vuse.payload_keys, first_user_tid))
 
       if keys.len() == 0 {
@@ -2426,6 +2357,7 @@ fn scan_func_producers_consumers(
       typed_fields,
       pf.slots,
       ids,
+      builtins,
       fam,
       copy_map,
     ) {
@@ -2436,20 +2368,13 @@ fn scan_func_producers_consumers(
     // is a clean typed producer; its alias slots are recorded as OK so pass 2
     // won't re-flag the store as boxed.
     for v in producer_vs {
-      aliases := aliases_for(v, copy_map)
-      vuse := classify_v_group(
-        pf.body,
-        aliases,
-        Dict.new(),
-        Dict.new(),
-        ids,
-        builtins,
-        pf.slots,
-        fam,
-      )
+      group := v_group(pf.body, v, copy_map, ids, fam)
+      vuse := classify_v_group(pf.body, group, Dict.new(), ids, builtins, pf.slots, fam)
       keys := distinct_keys(vuse.field_keys)
 
-      if !vuse.escapes and keys.len() == 1 {
+      // A payload store beside the field store keeps that payload boxed (see
+      // scan_func_payload_producers), and routing then keeps this producer boxed.
+      if !vuse.escapes and keys.len() == 1 and vuse.payload_keys.len() == 0 {
         // Single typed-field producer that doesn't otherwise escape: OK for key k.
         k := keys[0]
         st := stat_of(stats, k)
@@ -2463,7 +2388,7 @@ fn scan_func_producers_consumers(
           .None => Dict.new(),
         }
 
-        for sid in aliases.keys() {
+        for sid in group.keys() {
           existing[sid] = true
         }
 
@@ -2482,7 +2407,7 @@ fn scan_func_producers_consumers(
     }
 
     // Consumers: every ARecordGet whose result slot is in the family.
-    stats = scan_consumers(pf.body, pf, ids, builtins, fam, stats)
+    stats = scan_consumers(pf.body, pf, copy_map, ids, builtins, fam, stats)
   }
 
   .{ stats, ok: .{ map: ok_map } }
@@ -2494,6 +2419,7 @@ fn scan_func_producers_consumers(
 fn scan_consumers(
   expr: PreparedExpr,
   pf: PreparedFunc,
+  copy_map: Dict<Int, Int>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   fam: ElemFamily,
@@ -2512,6 +2438,7 @@ fn scan_consumers(
             if result_consumed_typed_only(
               pf.body,
               slot.id,
+              copy_map,
               Dict.new(),
               ids,
               builtins,
@@ -2532,8 +2459,8 @@ fn scan_consumers(
         _ => stats0,
       }
 
-      stats = scan_consumers_op(op, pf, ids, builtins, fam, stats)
-      scan_consumers(body, pf, ids, builtins, fam, stats)
+      stats = scan_consumers_op(op, pf, copy_map, ids, builtins, fam, stats)
+      scan_consumers(body, pf, copy_map, ids, builtins, fam, stats)
     },
     _ => stats0,
   }
@@ -2542,6 +2469,7 @@ fn scan_consumers(
 fn scan_consumers_op(
   op: PreparedOp,
   pf: PreparedFunc,
+  copy_map: Dict<Int, Int>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   fam: ElemFamily,
@@ -2549,20 +2477,20 @@ fn scan_consumers_op(
 ) Dict<String, FieldStat> {
   case op {
     .AIf(_, then_e, else_e) => {
-      s := scan_consumers(then_e, pf, ids, builtins, fam, stats0)
-      scan_consumers(else_e, pf, ids, builtins, fam, s)
+      s := scan_consumers(then_e, pf, copy_map, ids, builtins, fam, stats0)
+      scan_consumers(else_e, pf, copy_map, ids, builtins, fam, s)
     },
     .AMatch(_, arms) => {
       cur := stats0
 
       for arm in arms {
-        cur = scan_consumers(arm.body, pf, ids, builtins, fam, cur)
+        cur = scan_consumers(arm.body, pf, copy_map, ids, builtins, fam, cur)
       }
 
       cur
     },
-    .ALoop(inner) => scan_consumers(inner, pf, ids, builtins, fam, stats0),
-    .ADefer(inner) => scan_consumers(inner, pf, ids, builtins, fam, stats0),
+    .ALoop(inner) => scan_consumers(inner, pf, copy_map, ids, builtins, fam, stats0),
+    .ADefer(inner) => scan_consumers(inner, pf, copy_map, ids, builtins, fam, stats0),
     _ => stats0,
   }
 }
@@ -2617,21 +2545,20 @@ fn distinct_keys(keys: Vector<String>) Vector<String> {
   out
 }
 
-// True if `result_sid` is used only by `AIndex .Array` base reads and `len`.
-// Reuses the escape-shape logic via a singleton {result_sid} alias set: a
-// typed-friendly consumer is exactly one that does NOT escape under that set.
+// True if `result_sid`, together with every slot that must share its
+// representation, is used only in ways a typed vector supports.
 fn result_consumed_typed_only(
   expr: PreparedExpr,
   result_sid: Int,
+  copy_map: Dict<Int, Int>,
   relaxed: Dict<Int, Bool>,
   ids: RouteIds,
   builtins: BuiltinRegistry,
   slots: Dict<Int, SlotInfo>,
   fam: ElemFamily,
 ) Bool {
-  singleton: Dict<Int, Bool> = Dict.new()
-  singleton[result_sid] = true
-  !v_group_escapes(expr, singleton, relaxed, ids, builtins, Dict.new(), slots, fam, true)
+  group := v_group(expr, result_sid, copy_map, ids, fam)
+  !v_group_escapes(expr, group, relaxed, ids, builtins, Dict.new(), slots, fam, true)
 }
 
 type FieldStoreSite = .{ key: String, value: PreparedAtom }

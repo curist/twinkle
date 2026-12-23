@@ -41,6 +41,34 @@ fn assert_runs(body: String) Result<Void, String> {
   .Ok({})
 }
 
+fn test_rebinds() Result<Void, String> {
+  assert_runs(
+    \\fn from_call(a: Vector<X>) Int {
+    \\  v: Vector<X> = (collect i in 0..5 { e(0) }).append(e(1))
+    \\  v = id(a.set_at(0, e(1)))
+    \\  v.len() * 10 + n(v[0])
+    \\}
+    \\fn from_branch(flag: Bool, a: Vector<X>) Int {
+    \\  v := (collect i in 0..5 { e(0) }).append(e(1))
+    \\  v = if flag { id(a) } else { v }
+    \\  v.len() * 10 + n(v[1])
+    \\}
+    \\fn in_loop(a: Vector<X>) Int {
+    \\  v := (collect i in 0..5 { e(0) }).append(e(1))
+    \\  for i in 0..2 { v = id(a.append(e(i))) }
+    \\  v.len() * 10 + n(v[2])
+    \\}
+    \\fn run() Void {
+    \\  expect(from_call([e(0), e(1)]) == 21, 1)
+    \\  expect(from_branch(true, [e(0), e(1)]) == 21, 2)
+    \\  expect(from_branch(false, [e(0), e(1)]) == 60, 3)
+    \\  expect(in_loop([e(0), e(0)]) == 31, 4)
+    \\}
+    \\
+    ,
+  )
+}
+
 fn test_kept_originals() Result<Void, String> {
   assert_runs(
     \\fn appended() Int {
@@ -78,8 +106,94 @@ fn test_kept_originals() Result<Void, String> {
   )
 }
 
+fn test_reads_of_results() Result<Void, String> {
+  assert_runs(
+    \\fn run() Void {
+    \\  v := collect i in 0..4 { e(i % 2) }
+    \\  w := v.append(e(1))
+    \\  w[0] = w.get(1).unwrap_or(e(0))
+    \\  expect(n(w[0]) == 1 and n(v[0]) == 0, 1)
+    \\  t := w.slice(0, 3)
+    \\  expect(t.len() == 3 and n(t[0]) == 1, 2)
+    \\  c := w.concat(t)
+    \\  expect(c.len() == 8 and n(c[5]) == 1, 3)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_fields_and_payloads() Result<Void, String> {
+  assert_runs(
+    \\fn row(k: Int) Row { Row.{ id: k, items: collect i in 0..k { e(0) } } }
+    \\fn run() Void {
+    \\  expect(n(row(3).items[1]) == 0, 1)
+    \\  v := collect i in 0..5 { e(i % 2) }
+    \\  r := Row.{ id: 1, items: v }
+    \\  s := Slot.Full(v)
+    \\  k := case s {
+    \\    .Empty => 0,
+    \\    .Full(q) => n(q[1]),
+    \\  }
+    \\  expect(k == 1 and n(r.items[1]) == 1, 2)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_captures() Result<Void, String> {
+  assert_runs(
+    \\fn run() Void {
+    \\  r := Row.{ id: 1, items: collect i in 0..5 { e(i % 2) } }
+    \\  v := r.items
+    \\  f := fn() Int {
+    \\    g := fn() Int {
+    \\      h := fn() Int { n(v[1]) }
+    \\      h()
+    \\    }
+    \\    g() + n(v[0])
+    \\  }
+    \\  expect(f() == 1, 1)
+    \\  w := v.append(e(1))
+    \\  k := fn() Int { n(w[5]) + w.len() }
+    \\  expect(k() == 7, 2)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_calls_and_loops() Result<Void, String> {
+  assert_runs(
+    \\fn last(v: Vector<X>) Int { n(v[v.len() - 1]) }
+    \\fn mark(v: Vector<X>, i: Int) Vector<X> {
+    \\  v[i] = e(1)
+    \\  v
+    \\}
+    \\fn run() Void {
+    \\  v := collect i in 0..4 { e(0) }
+    \\  kept := v
+    \\  for i in 0..3 {
+    \\    w := v.append(e(1))
+    \\    expect(last(w) == 1, 1)
+    \\    v = if i == 1 { w } else { mark(v, i) }
+    \\  }
+    \\  expect(v.len() == 5 and n(v[0]) == 1 and n(v[2]) == 1 and n(v[1]) == 0, 2)
+    \\  expect(kept.len() == 4 and n(kept[0]) == 0, 3)
+    \\}
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector representation agreement")
+    .test("a vector rebound to a boxed result", test_rebinds)
     .test("an updated copy leaves the original alone", test_kept_originals)
+    .test("reads and bulk operations on an updated copy", test_reads_of_results)
+    .test("record fields and variant payloads", test_fields_and_payloads)
+    .test("nested closures", test_captures)
+    .test("arguments, returns, branches and loops", test_calls_and_loops)
 }

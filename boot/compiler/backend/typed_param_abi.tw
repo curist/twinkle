@@ -26,8 +26,8 @@ use compiler.backend.phys_plan
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId}
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.backend.route_typed_vec.{
-  RouteIds, aliases_for, analyze_typed_fields, analyze_typed_payloads, bool_key_maps_equal,
-  build_copy_map, materialize_slot_repr, route_ids, slot_typed_after_route, v_group_typeable,
+  RouteIds, analyze_typed_fields, analyze_typed_payloads, bool_key_maps_equal, build_copy_map,
+  materialize_slot_repr, route_ids, slot_typed_after_route, v_group, v_group_typeable,
 }
 use compiler.backend.tailify.{prep_op_diverges}
 use compiler.builtins.{BuiltinRegistry}
@@ -120,25 +120,26 @@ pub fn param_uses_typed_only(
   typed_payloads: Dict<String, Bool>,
 ) String? {
   case pf.slots[param_slot_id] {
-    .Some(info) => case family_key_of(info.mono) {
-      .Some(fam_key) => {
+    .Some(info) => case elem_family_of(info.mono) {
+      .Some(fam) => {
         ids := route_ids(builtins)
         copy_map := build_copy_map(pf.body, Dict.new())
-        aliases := aliases_for(param_slot_id, copy_map)
+        group := v_group(pf.body, param_slot_id, copy_map, ids, fam)
 
         // Empty `relaxed`: this analysis does not relax nested-capture escapes (a
         // param/capture re-captured into another closure stays conservative).
         if v_group_typeable(
           pf.body,
-          aliases,
+          group,
           Dict.new(),
           ids,
           builtins,
           pf.slots,
+          fam,
           typed_fields,
           typed_payloads,
         ) {
-          .Some(fam_key)
+          .Some(fam.mono_key)
         } else {
           .None
         }
