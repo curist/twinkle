@@ -22,9 +22,19 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new defects are found. Run them as 1, 7, 3, 2, 8,
-then 4, 5, 6: wrong output first, and all ownership soundness fixes before the
-ownership-dependent patterns.
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 10, 11, 2, 8,
+then the in-place work (4, 5, 6). Programs that silently give wrong answers come
+first. No in-place optimization is extended until the ownership facts it relies on
+are correct.
+
+Until these land, `TWINKLE_MUTABLE_PRODUCE=0` gives correct output for every known
+case, at a performance cost. Release 0.20.0 has the same defects.
+
+## Goal for the in-place work
+
+Users should not have to write code in a certain fashion to avoid a performance
+wall. Equivalent forms of a program should cost about the same: helper or inline,
+loop or recursion, one name or two. Benchmark scores are a side effect.
 
 ## Task 1: `Vector.make<Byte>` literal fill boxes as Int
 
@@ -52,19 +62,23 @@ Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
 - Extend the liveness condition already used by `reconstruction_projection_dead`.
 - Confirm that existing in-place fixtures and AWFY checksums are unchanged.
 
-## Task 4: Pattern A, vectors in a threaded record (`towers`)
+## Task 4: In-place updates that do not depend on style
 
-Design, plan and implement separately. The spec goes to
-`docs/plans/dynamic-field-ownership.md`; its implementation tasks are tracked there.
+Replaces the towers-only design. General mechanisms, in order: in-place append and
+`drop_last` on ordinary vectors; deciding ownership where a value is updated instead
+of where it is read; carrying ownership facts across calls; keeping flat storage
+when the vector is later iterated. The design needs another revision after review,
+and gets its own document before implementation.
 
-## Task 5: Pattern B, `Vector<record>` update loops (`nbody`)
+## Task 5: Record allocation in `Vector<record>` update loops (`nbody`)
 
-Establish why boxed MutVec does not fire on the owned spine, then choose a
-representation for the record allocation cost. Separate spec.
+The ownership half moves into Task 4. What remains is a representation choice, with
+its own spec.
 
-## Task 6: Pattern C, mutate-and-restore backtracking (`queens`)
+## Task 6: Mutate-and-restore backtracking (`queens`)
 
-Needs a new transient outcome and restore lowering. Separate spec, last.
+Needs a new transient outcome, because the old vectors really are read again.
+Separate spec, last.
 
 ## Task 7: A field returned by a helper is still treated as unique
 
@@ -104,3 +118,36 @@ value. Reconstruction helpers such as `P.{ a: p.a, n: p.n + k }` fail the same w
 Found while fixing Task 1. `b: Byte = 1; c := -b` type-checks as `Byte` but
 codegen produces an `Int`. Decide the intended rule from `docs/spec.md`, then
 make the checker and codegen agree.
+
+## Task 9: Aliases the ownership analysis misses
+
+Each program gives a wrong answer today. All expected values come from the
+persistent path.
+
+| Form | Program body | Expected | Actual |
+|---|---|---|---|
+| Rebinding to another name | `v := [1, 2, 3]; w := [4]; w = v; w[0] = 77; v[0]` | 1 | 77 |
+| Branch result (`if` and `case`) | `v := [1, 2, 3]; w := if c { v } else { [9] }; w[0] = 77; v[0]` | 1 | 77 |
+| Old base of a persistent update | `v := mkv(40); w := v.append(1); v[0] = 77; w[0]` | 0 | 77 |
+| Element out of an `Option` | `v := d[0].unwrap_or([7]); v[0] = 77; d[0].unwrap_or([7])[0]` | 1 | 77 |
+| Builder over an aliased vector | `w := v; for i in 0..2 { w = .append(i) }; w[0] = 999; v[0]` (40 elements) | 0 | 999 |
+
+The third form also affects `Dict`: after `e := d.set(5, 1); d = .remove(0)`,
+iterating `e` traps.
+
+Pin each form first, checking updates through either name. Fix each at its cause.
+Likely sites, not yet confirmed: `.AAssign`, block-edge arguments, `consume_base`,
+the empty-origin case in summaries, and the `builder_from` semantics entry.
+
+## Task 10: Randomized value checks for ownership
+
+Generate small programs that alias, update and re-read vectors, dicts and records,
+and compare compiled output with an independent value model, checking both names of
+each alias. Comparing against `TWINKLE_MUTABLE_PRODUCE=0` alone would miss defects
+common to both paths.
+
+## Task 11: Valid programs rejected by the backend verifier
+
+Two small programs that type-check fail with a physical vector representation
+mismatch, at an assignment and at an index base. Pin both and fix the cause. The
+verifier is right to reject the code it was given.
