@@ -214,6 +214,9 @@ rejected with "init value for dead placeholder has mono Int, expected Never", an
 block inside `collect` that always ends in `continue`, `break` or `return` crashes
 lowering with "terminal in operand position".
 
+Two more rejections involve unboxed vectors: `p.items = v` where `v` is a top-level
+vector, and a closure nested three deep that captures one.
+
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
 A valid program fails to compile when an inner closure captures a variable from
@@ -658,6 +661,7 @@ verifier accepts the module, so add the check that would have caught it.
   a compile error.
 - `y[0] = v` on an imported value changes the exporting module's variable, although
   `y = v` on the same import is rejected.
+- `pub y := 1; y := 2` is accepted, although an exported name may be bound only once.
 
 Report each as an error naming the variable, and suggest `Cell<T>` for shared state, as
 the spec does. Shadowing with `:=` stays valid. Update code in this repository that
