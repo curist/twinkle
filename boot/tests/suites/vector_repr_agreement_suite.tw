@@ -193,6 +193,31 @@ fn test_calls_and_loops() Result<Void, String> {
   )
 }
 
+// Compiles only when the import gets the boxed form its marshalling reads.
+fn test_extern_argument() Result<Void, String> {
+  case codegen_harness.codegen_src(
+    \\extern twinkle_runtime {
+    \\  fn write_bytes(path: String, bytes: Vector<Byte>) Void
+    \\}
+    \\fn byte(i: Int) Byte { case Byte.from_int(i) { .Some(b) => b, .None => error("byte") } }
+    \\fn save(k: Int) Int {
+    \\  b := collect i in 0..k { byte(i) }
+    \\  first := b[0]
+    \\  twinkle_runtime.write_bytes("out", b)
+    \\  first.to_int()
+    \\}
+    \\println(save(3))
+    \\
+    ,
+  ) {
+    .Ok(wat) => assert.ok(
+      wat.contains("call $rt_arr__box_byte"),
+      "an unboxed vector must be boxed for an extern call",
+    ),
+    .Err(msg) => .Err(msg),
+  }
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector representation agreement")
@@ -202,4 +227,5 @@ pub fn suite() runner.Suite {
     .test("record fields and variant payloads", test_fields_and_payloads)
     .test("nested closures", test_captures)
     .test("arguments, returns, branches and loops", test_calls_and_loops)
+    .test("extern arguments", test_extern_argument)
 }

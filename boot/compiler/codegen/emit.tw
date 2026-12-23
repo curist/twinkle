@@ -580,8 +580,8 @@ fn emit_lib_exports(
   for name, rec in records {
     case rec {
       .Rec(rec_name, sym, fields) => {
-        funcs = .append(emit_record_read(rec_name, sym, fields, base_ctx.backend)).append(
-          emit_record_make(rec_name, sym, fields, base_ctx.backend),
+        funcs = .append(emit_record_read(rec_name, sym, fields, base_ctx)).append(
+          emit_record_make(rec_name, sym, fields, base_ctx),
         )
         exports = .append(
           ExportDef.{
@@ -769,13 +769,15 @@ fn collect_records(t: LibType, acc: Dict<String, LibType>) Dict<String, LibType>
 // `__lib_read_rec_<name>(s: anyref) -> rt_types__Array`: box each struct field
 // into a flat array (compound/ref fields pass through as anyref for the host to
 // recurse into).
-fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, backend: BackendContext) FuncDef {
+fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
+  field_vts := struct_field_val_types(sym, ctx)
   body: Vector<Instr> = []
   idx := 0
 
   for f in fields {
     body = .append(.LocalGet(0)).append(.RefCast(false, .Named(sym))).append(.StructGet(sym, idx))
-    body = emit_box_lib_field(f.ty, backend, body)
+    body = emit_lib_vec_field(f.ty, field_vts[idx], lib_boundary_val_type(f.ty), ctx, body)
+    body = emit_box_lib_field(f.ty, ctx.backend, body)
     idx = .inc()
   }
 
@@ -791,13 +793,15 @@ fn emit_record_read(name: String, sym: String, fields: Vector<LibField>, backend
 
 // `__lib_make_rec_<name>(a: rt_types__Array) -> (ref struct)`: unbox each array
 // element to its field type and build the struct.
-fn emit_record_make(name: String, sym: String, fields: Vector<LibField>, backend: BackendContext) FuncDef {
+fn emit_record_make(name: String, sym: String, fields: Vector<LibField>, ctx: EmitCtx) FuncDef {
+  field_vts := struct_field_val_types(sym, ctx)
   body: Vector<Instr> = []
   idx := 0
 
   for f in fields {
     body = .append(.LocalGet(0)).append(.I32Const(idx)).append(.ArrayGet("rt_types__Array"))
-    body = emit_unbox_lib_field(f.ty, backend, body)
+    body = emit_unbox_lib_field(f.ty, ctx.backend, body)
+    body = emit_lib_vec_field(f.ty, lib_boundary_val_type(f.ty), field_vts[idx], ctx, body)
     idx = .inc()
   }
 
@@ -808,6 +812,32 @@ fn emit_record_make(name: String, sym: String, fields: Vector<LibField>, backend
     results: [.Ref(false, .Named(sym))],
     locals: [],
     body,
+  }
+}
+
+// The physical field types of a record struct, in declaration order.
+fn struct_field_val_types(sym: String, ctx: EmitCtx) Vector<ValType> {
+  for def in ctx.registry.type_defs {
+    case def {
+      .Struct(name, fields, _, _) => if name == sym {
+        return collect f in fields {
+          f.ty
+        }
+      },
+      _ => {},
+    }
+  }
+
+  error("lib export: unknown record struct ${sym}")
+}
+
+// The host sees every vector boxed, while the struct may keep the field unboxed.
+fn emit_lib_vec_field(ty: LibType, from: ValType, to: ValType, ctx: EmitCtx, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  case ty {
+    .Vec(_) => emit_coerce_stack(from, to, lib_type_to_mono(ty), ctx, buf),
+    _ => buf,
   }
 }
 
