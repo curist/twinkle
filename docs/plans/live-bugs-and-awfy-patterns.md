@@ -22,8 +22,8 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27, 11,
-28, 29, 30, 10, 15, 14, 26, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 19, 10, 15, 31, 14, 26, 2, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -480,15 +480,20 @@ own snapshots, so only one creator could match the shared body. The first now ke
 closure, and each creator with a different capture list gets a copy of it and of the
 capturing closures nested in it.
 
-## Task 19: About twenty short top-level statements exhaust the compiler stack
+## Task 19: Functions and programs of moderate size exhaust the compiler stack
 
-Twenty lines of `println("0 ${t(collect i in 0..6 { i })}")` fail with "compiler stack
-exhausted"; fifteen compile. [compiler-stack-safety.md](compiler-stack-safety.md)
-covers the general problem, and this is a much smaller trigger than the ones it lists.
+A function of 100 statements like `s = s * 3 % 1009 + v[0]` fails with "compiler stack
+exhausted while walking deeply nested IR"; 80 compile. At top level, twenty lines of
+`println("0 ${t(collect i in 0..6 { i })}")` fail and fifteen compile, and so does a
+40-line program with long string interpolations. Splitting a function to satisfy the
+compiler is a wall users should not meet.
 
-Find which pass overflows and how much stack each statement costs. Fix it here only if
-the change is contained. Otherwise record the finding in that plan. It does not block
-the correctness work.
+[compiler-stack-safety.md](compiler-stack-safety.md) and
+[stack-safety-transform.md](stack-safety-transform.md) cover the general problem. Measure
+which passes overflow first and how much stack each statement costs. Then choose between a
+larger host stack, flatter or iterative walks in the passes that overflow, and the general
+transform. Statement count alone should not decide whether a program compiles: aim for
+thousands of statements in one function and at top level, and state the limits that remain.
 
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
@@ -728,6 +733,10 @@ nothing else can assign a top-level variable while it waits.
 Release note: a function running in a task now uses the value a top-level variable had
 when it was read, as in `total + wait()`, also if the variable changes during the wait.
 
+Two related checks: `fn f() Never { 5 }` is accepted and traps when called, and should be
+a type error. A line after `break` is read as its value, so the program gets a confusing
+parse error; the line break should end the statement.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw
@@ -793,6 +802,8 @@ by that shape.
 - `c.set(inc)`, where `c` is a `Cell` holding a function and `inc` is a named function,
   emits invalid Wasm: the function is not wrapped as a closure. Expected `2`. Check every
   other builtin that takes a generic value, such as `append`, `Dict.set` and `Vector.make`.
+- `(if c { inc } else { inc })(n)`, a named function chosen by a branch and called, emits
+  invalid Wasm.
 - `f := String.len` is rejected as "not closure-materializable yet". Expected `3`. Cover
   the other builtin methods, or report the ones that cannot be values as a normal
   compile error at the source location.
@@ -808,6 +819,16 @@ In a generic function with `C: IndexRead<E> + IndexWrite<E>`, `c[i] = e` is reje
 "cannot index into `C`". Spec 7.6 says it lowers through `set_at`. Accept it, together with
 the receiver shorthand and nested targets where the contracts allow them, and evaluate
 each index once as for concrete types.
+
+## Task 31: Ordinary vector operations slow down unrelated reads
+
+Taking two slices of a record's vector stores that field boxed in the whole program, so a
+function elsewhere that only reads it takes about 2.3 times as long at 100,000 elements.
+One slice, storing the vector in an `Option`, or joining it with itself does the same when
+the vector is also returned. An operation in one function should not decide the cost of
+reads in another. Give these operations an unboxed form, or convert at the operation and
+keep the field unboxed when its other uses gain from it. Compare whole-vector conversion
+cost against the reads it saves, so that a loop of slices does not get slower.
 
 ## Noted for later
 
