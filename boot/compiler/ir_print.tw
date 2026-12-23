@@ -93,6 +93,7 @@ fn atom_string(atom: Atom) String {
     .AGlobalLocal(gid) => "G${gid.id}",
     .AGlobalFunc(func_id) => "Fn${func_id.id}",
     .ALitInt(n) => n.to_string(),
+    .ALitByte(n) => n.to_string(),
     .ALitFloat(f) => f.to_string(),
     .ALitBool(v) => bool_name(v),
     .ALitStr(s) => "\"${s}\"",

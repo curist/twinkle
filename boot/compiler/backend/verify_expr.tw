@@ -566,13 +566,8 @@ fn verify_call_arg_type(ctx: VerifyCtx, atom: PreparedAtom, expected: MonoType, 
   String,
 > {
   case atom {
-    .ALitInt(n) => case expected {
-      .Byte => if n >= 0 and n <= 255 {
-        return .Ok({})
-      } else {
-        return fail_func(ctx.pf, "${context} byte literal out of range")
-      },
-      _ => {},
+    .ALitByte(n) => if n < 0 or n > 255 {
+      return fail_func(ctx.pf, "${context} byte literal out of range")
     },
     _ => {},
   }
@@ -608,6 +603,7 @@ fn describe_atom(ctx: VerifyCtx, atom: PreparedAtom) String {
       .None => "AGlobalLocal(L${lid.id}, unknown)",
     },
     .ALitInt(n) => "ALitInt(${n})",
+    .ALitByte(n) => "ALitByte(${n})",
     .ALitFloat(f) => "ALitFloat(${f})",
     .ALitBool(b) => if b {
       "ALitBool(true)"
@@ -1119,13 +1115,8 @@ fn verify_value_for_slot(ctx: VerifyCtx, target: SlotInfo, atom: PreparedAtom, c
 > {
   case atom {
     .ALitVoid => return .Ok({}),
-    .ALitInt(n) => case target.mono {
-      .Byte => if n >= 0 and n <= 255 {
-        return .Ok({})
-      } else {
-        return fail_slot(ctx.pf, target, "${context} byte literal out of range")
-      },
-      _ => {},
+    .ALitByte(n) => if n < 0 or n > 255 {
+      return fail_slot(ctx.pf, target, "${context} byte literal out of range")
     },
     _ => {},
   }
@@ -1204,6 +1195,10 @@ fn verify_opkind_atom(ctx: VerifyCtx, atom: PreparedAtom, kind: OpKind, context:
       }
     },
     .ALitInt(_) => case kind {
+      .Int => .Ok({}),
+      _ => fail_func(ctx.pf, "${context} must match ${op_kind_name(kind)} op kind"),
+    },
+    .ALitByte(_) => case kind {
       .Int => .Ok({}),
       _ => fail_func(ctx.pf, "${context} must match ${op_kind_name(kind)} op kind"),
     },

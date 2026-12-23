@@ -182,12 +182,8 @@ fn byte_collect(n: Int) Int {
   byte_score(bump_bytes(xs))
 }
 
-one_byte: Byte = 1
-
 fn byte_make(n: Int) Int {
-  // A Byte-valued argument avoids the independent generic-make literal boxing
-  // defect while exercising the same direct-make producer shape.
-  xs := Vector.make(n, one_byte)
+  xs: Vector<Byte> = Vector.make(n, 1)
   byte_score(bump_bytes(xs))
 }
 

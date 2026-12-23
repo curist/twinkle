@@ -33,6 +33,22 @@ fn test_fold_int_add() Result<Void, String> {
   }
 }
 
+fn test_fold_byte_operands_widen_to_int() Result<Void, String> {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .ABinOp(.Add, .ALitByte(255), .ALitInt(1), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := constant_fold(expr)
+  try assert.is_true(r.changed)
+
+  case r.expr {
+    .Let(_, .AInit(.ALitInt(n)), _, _) => assert.equal(n, 256),
+    _ => .Err("expected folded to Int 256"),
+  }
+}
+
 fn test_fold_int_sub() Result<Void, String> {
   expr: AnfExpr = .Let(
     lid(0),
@@ -343,6 +359,7 @@ pub fn suite() runner.Suite {
 
   // constant folding
   s = .test("fold: int add", test_fold_int_add)
+  s = .test("fold: byte operands widen to int", test_fold_byte_operands_widen_to_int)
   s = .test("fold: int sub", test_fold_int_sub)
   s = .test("fold: int mul", test_fold_int_mul)
   s = .test("fold: int div", test_fold_int_div)

@@ -326,6 +326,7 @@ fn atom_mono(f: AnfFunctionDef, ctx: BodyCtx, atom: Atom) MonoType? {
       }
     },
     .ALitInt(_) => .Some(.Int),
+    .ALitByte(_) => .Some(.Byte),
     .ALitFloat(_) => .Some(.Float),
     .ALitBool(_) => .Some(.Bool),
     .ALitStr(_) => .Some(.String),

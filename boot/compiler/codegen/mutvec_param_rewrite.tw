@@ -131,6 +131,10 @@ fn atom_eq(a: Atom, b: Atom) Bool {
       .ALitInt(y) => x == y,
       _ => false,
     },
+    .ALitByte(x) => case b {
+      .ALitByte(y) => x == y,
+      _ => false,
+    },
     .ALitFloat(x) => case b {
       .ALitFloat(y) => x == y,
       _ => false,

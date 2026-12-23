@@ -90,6 +90,7 @@ pub type PreparedAtom = {
   AGlobalLocal(GlobalId),
   AGlobalFunc(FuncId),
   ALitInt(Int),
+  ALitByte(Int),
   ALitFloat(Float),
   ALitBool(Bool),
   ALitStr(String),

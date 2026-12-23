@@ -675,6 +675,121 @@ fn assert_runs_to(src: String, expected: Int, label: String) Result<Void, String
   assert.equal(code, expected)
 }
 
+// An integer literal checked in a `Byte` position is a Byte value from then on.
+// These programs send one across an erased (anyref) or typed boundary where the
+// only record of its type is the literal itself, then read it back as a Byte.
+fn assert_byte_literal_runs(body: String, expected: Int, label: String) Result<Void, String> {
+  prelude := "use @std.proc\ntype Box<T> = .{ v: T }\nfn id<T>(x: T) T { x }\nfn wrap<T>(x: T) Vector<T> { [x] }\nfn fill<T>(n: Int, x: T) Vector<T> { Vector.make(n, x) }\none: Byte = 1\n"
+  assert_runs_to(prelude.concat(body), expected, label)
+}
+
+fn test_byte_literal_vector_make() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = Vector.make(4, 7)\nproc.exit(xs[0].to_int())\n",
+    7,
+    "annotated Vector.make fill",
+  )
+  assert_byte_literal_runs(
+    "fn f() Vector<Byte> { Vector.make(4, 'a') }\nproc.exit(f()[3].to_int())\n",
+    97,
+    "character literal fill through a return type",
+  )
+}
+
+fn test_byte_literal_nested_vector_make() Result<Void, String> {
+  assert_byte_literal_runs(
+    "xs: Vector<Vector<Byte>> = [Vector.make(2, 5)]\nproc.exit(xs[0][1].to_int())\n",
+    5,
+    "Vector.make nested in a collection literal",
+  )
+}
+
+fn test_byte_literal_vector_mutators() Result<Void, String> {
+  assert_byte_literal_runs(
+    "ys: Vector<Byte> = []\nxs := ys.append(3)\nxs[0] = 4\nzs := xs.append(5)\nproc.exit(zs[0].to_int() * 10 + zs[1].to_int())\n",
+    45,
+    "append and index write",
+  )
+}
+
+fn test_byte_literal_collect() Result<Void, String> {
+  assert_byte_literal_runs(
+    "xs: Vector<Byte> = collect _ in 0..3 { 5 }\nproc.exit(xs[2].to_int())\n",
+    5,
+    "collect body",
+  )
+}
+
+fn test_byte_literal_cell() Result<Void, String> {
+  assert_byte_literal_runs(
+    "c: Cell<Byte> = Cell.new(2)\na := c.get().to_int()\nc.set(3)\nproc.exit(a * 10 + c.get().to_int())\n",
+    23,
+    "Cell.new and Cell.set",
+  )
+}
+
+fn test_byte_literal_dict() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "d: Dict<String, Byte> = Dict.new()\nd[\"a\"] = 6\nproc.exit(d.get(\"a\").unwrap_or(9).to_int())\n",
+    6,
+    "dict value",
+  )
+
+  // A mis-boxed key does not trap; it silently misses.
+  assert_byte_literal_runs(
+    "d: Dict<Byte, Int> = Dict.new()\nd[one] = 8\nproc.exit(d.get(1).unwrap_or(99))\n",
+    8,
+    "dict key",
+  )
+}
+
+fn test_byte_literal_closure_argument() Result<Void, String> {
+  assert_byte_literal_runs(
+    "f: fn(Byte) Int = fn(b) { b.to_int() }\nproc.exit(f(4))\n",
+    4,
+    "closure argument",
+  )
+}
+
+fn test_byte_literal_user_generics() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = fill(2, id(6))\nys: Vector<Byte> = wrap(2)\nproc.exit(xs[1].to_int() * 10 + ys[0].to_int())\n",
+    62,
+    "nested user-defined generic calls",
+  )
+  assert_byte_literal_runs(
+    "b: Box<Byte> = .{ v: 3 }\nb.v = 4\no: Byte? = .Some(5)\nproc.exit(b.v.to_int() * 10 + o.unwrap_or(9).to_int())\n",
+    45,
+    "generic record and variant payloads",
+  )
+}
+
+fn test_byte_literal_results() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "fn f(c: Bool) Byte {\n  if c { return 7 }\n  9\n}\nproc.exit(f(true).to_int() * 10 + f(false).to_int())\n",
+    79,
+    "early return and tail value",
+  )
+
+  // Enough constant arms to be a candidate for the Int lookup-table lowering.
+  assert_byte_literal_runs(
+    "fn f(x: Int) Byte {\n  case x { 0 => 1, 1 => 2, 2 => 3, 3 => 4, _ => 0 }\n}\nproc.exit(f(2).to_int())\n",
+    3,
+    "dense case with Byte results",
+  )
+}
+
+fn test_byte_literal_out_of_range_generic() Result<Void, String> {
+  // The direct annotation and the solved type variable report the same error.
+  for src in ["x: Byte = 300\n", "xs: Vector<Byte> = Vector.make(4, 300)\n"] {
+    case codegen_harness.codegen_src(src) {
+      .Ok(_) => return .Err("expected an out-of-range Byte literal error for: ${src}"),
+      .Err(msg) => try assert.is_true(msg.contains("300")),
+    }
+  }
+  .Ok({})
+}
+
 fn test_tuple_pattern_flat_irrefutable_bind() Result<Void, String> {
   // (a, b) => a * 10 + b — every element position is a plain identifier
   // (irrefutable), so this is a single unconditional binding, no tag/eq
@@ -1364,6 +1479,16 @@ pub fn suite() runner.Suite {
       test_for_element_pattern_destructure_with_index,
     )
     .test("collect: element-pattern destructure", test_collect_element_pattern_destructure)
+    .test("byte literal: Vector.make fill", test_byte_literal_vector_make)
+    .test("byte literal: nested Vector.make", test_byte_literal_nested_vector_make)
+    .test("byte literal: append and index write", test_byte_literal_vector_mutators)
+    .test("byte literal: collect body", test_byte_literal_collect)
+    .test("byte literal: Cell contents", test_byte_literal_cell)
+    .test("byte literal: dict key and value", test_byte_literal_dict)
+    .test("byte literal: closure argument", test_byte_literal_closure_argument)
+    .test("byte literal: user-defined generics", test_byte_literal_user_generics)
+    .test("byte literal: function and case results", test_byte_literal_results)
+    .test("byte literal: out of range through a generic", test_byte_literal_out_of_range_generic)
     .test("linked program exports host-callable entry", test_structural_linked_module_exports_entry)
     .test(
       "linked program includes runtime type definitions",

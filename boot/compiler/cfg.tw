@@ -140,6 +140,7 @@ fn atom_text(atom: Atom) String {
     .AGlobalLocal(gid) => "G${gid.id}",
     .AGlobalFunc(fid) => "Fn${fid.id}",
     .ALitInt(n) => n.to_string(),
+    .ALitByte(n) => n.to_string(),
     .ALitFloat(f) => f.to_string(),
     .ALitBool(v) => if v {
       "true"

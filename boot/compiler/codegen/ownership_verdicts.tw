@@ -133,6 +133,7 @@ fn hash_atom(a: Atom) Int {
     .AGlobalLocal(g) => mix_all([qkeys.hash_text("AGlobalLocal"), g.id]),
     .AGlobalFunc(f) => mix_all([qkeys.hash_text("AGlobalFunc"), f.id]),
     .ALitInt(n) => mix_all([qkeys.hash_text("ALitInt"), n]),
+    .ALitByte(n) => mix_all([qkeys.hash_text("ALitByte"), n]),
     .ALitFloat(f) => mix_all([qkeys.hash_text("ALitFloat"), qkeys.hash_text("${f}")]),
     .ALitBool(v) => mix_all([qkeys.hash_text("ALitBool"), bool_tag(v)]),
     .ALitStr(s) => mix_all([qkeys.hash_text("ALitStr"), qkeys.hash_text(s)]),

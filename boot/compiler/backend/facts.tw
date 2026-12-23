@@ -51,6 +51,7 @@ pub fn slot_by_source_local_result(func: PreparedFunc, local_id: Int, context: S
 pub fn atom_mono(atom: PreparedAtom, func: PreparedFunc) MonoType? {
   case atom {
     .ALitInt(_) => .Some(.Int),
+    .ALitByte(_) => .Some(.Byte),
     .ALitFloat(_) => .Some(.Float),
     .ALitBool(_) => .Some(.Bool),
     .ALitStr(_) => .Some(.String),
@@ -67,6 +68,7 @@ pub fn atom_mono(atom: PreparedAtom, func: PreparedFunc) MonoType? {
 pub fn atom_repr(atom: PreparedAtom, func: PreparedFunc) ReprKind? {
   case atom {
     .ALitInt(_) => .Some(.I64),
+    .ALitByte(_) => .Some(.I32),
     .ALitFloat(_) => .Some(.F64),
     .ALitBool(_) => .Some(.I32),
     .ALitStr(_) => .Some(.TypedRef(.String)),
@@ -83,6 +85,7 @@ pub fn atom_repr(atom: PreparedAtom, func: PreparedFunc) ReprKind? {
 pub fn atom_val_type(atom: PreparedAtom, func: PreparedFunc) ValType? {
   case atom {
     .ALitInt(_) => .Some(.I64),
+    .ALitByte(_) => .Some(.I32),
     .ALitFloat(_) => .Some(.F64),
     .ALitBool(_) => .Some(.I32),
     .ALitStr(_) => .Some(.Ref(true, .Named("rt_types__String"))),

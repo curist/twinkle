@@ -274,17 +274,6 @@ fn emit_direct_arg(
   buf: Vector<Instr>,
   fns: CallEmitFns,
 ) Vector<Instr> {
-  case expected {
-    .Some(exp) => case exp.mono {
-      .Byte => case a {
-        .ALitInt(n) => return buf.append(.I32Const(n)),
-        _ => {},
-      },
-      _ => {},
-    },
-    _ => {},
-  }
-
   out := fns.emit_atom(a, ctx, buf)
 
   case expected {

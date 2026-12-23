@@ -707,6 +707,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "an Int literal is rejected in a Byte slot",
+      fn() {
+        env := base_env.builtin_env()
+        builtins := empty_builtins()
+        body: AnfExpr = .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10))))
+        func := mk_func_def(1, "f", [], .Byte, body, mk_mono_map([10], [MonoType.Byte]))
+        prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
+        verify_err_with_env(prepared, env, builtins, "has mono Int, expected Byte")
+      },
+    )
+    .test(
       "builtin AMakeClosure with captures is rejected explicitly",
       fn() {
         env := base_env.builtin_env()

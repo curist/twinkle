@@ -500,6 +500,7 @@ fn atom_mono(func: AnfFunctionDef, atom: Atom, pattern_monos: Dict<Int, MonoType
     .AGlobalLocal(_) => .Anyref_,
     .AGlobalFunc(_) => .Anyref_,
     .ALitInt(_) => .Int,
+    .ALitByte(_) => .Byte,
     .ALitFloat(_) => .Float,
     .ALitBool(_) => .Bool,
     .ALitStr(_) => .String,

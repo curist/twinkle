@@ -127,15 +127,22 @@ and say so — either way the two predicates must agree.
 
 ## E — Pre-existing defects found along the way (not caused by this branch)
 
-### E1. `Vector.make<Byte>` with an Int literal fill is a boxing miscompile
+### E1. `Vector.make<Byte>` with an Int literal fill is a boxing miscompile — FIXED
 
-**Symptom.** A contextually Byte-typed `Vector.make` literal emits
-`struct.new $rt_types__BoxedInt` while the reads cast the element to `i31`, so
-the program traps. Found while building the runtime matrix (the Byte family
-needs a `Vector.make` producer). Worked around with a module-level Byte constant
-(`one_byte: Byte = 1`, `boot/tests/suites/param_thaw_runtime_suite.tw:185`) and a
-one-line comment — which is not a substitute for an issue and a known-failing
-fixture. **This is a real miscompile and deserves its own bug entry.**
+**Symptom.** `xs: Vector<Byte> = Vector.make(4, 1)` boxed the fill as
+`rt_types__BoxedInt` while reads cast the element to `i31`, so the read trapped.
+
+**Cause.** Not `Vector.make`, and not inference: the checker solves the literal
+to `Byte`. Lowering to ANF then dropped that type, because the literal atom had
+no way to say it was a `Byte`. Every consumer without another source for the type
+treated it as `Int`: vector append and index write, `collect`, `Cell` contents,
+dict values, closure arguments, early `return`, and dense `case` tables. A
+literal `Byte` dict key was the worst case, since it missed silently.
+
+**Fix.** ANF and the prepared IR carry a distinct `ALitByte` atom, and the
+verifier now rejects an Int literal in a `Byte` slot. Covered by the
+`byte literal:` fixtures in `codegen_integration_suite.tw`; the runtime matrix
+no longer needs its module-level Byte constant.
 
 ### E2. `ownership.init_hinge` demotes a self-copy
 

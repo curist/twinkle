@@ -166,6 +166,15 @@ fn test_literal_int() Result<Void, String> {
   }
 }
 
+fn test_literal_byte() Result<Void, String> {
+  body := try anf_body("fn f() Byte { 42 }")
+
+  case body {
+    .Atom(.ALitByte(n)) => assert.equal(n, 42),
+    _ => assert.fail("expected Atom(ALitByte(42))"),
+  }
+}
+
 fn test_literal_bool() Result<Void, String> {
   body := try anf_body("fn f() Bool { true }")
 
@@ -363,6 +372,7 @@ pub fn suite() runner.Suite {
 
   // M2: Atoms & simple ops
   s = .test("literal int", test_literal_int)
+  s = .test("literal byte", test_literal_byte)
   s = .test("literal bool", test_literal_bool)
   s = .test("literal string", test_literal_string)
   s = .test("literal void", test_literal_void)

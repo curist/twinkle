@@ -378,11 +378,20 @@ fn lower_expr_top(expr: CoreExpr, state: LowerState) ExprResult {
   .{ expr: build_lets(r.accum, r.expr), state: r.state }
 }
 
+// Atoms drop the CoreExpr type, so the Int/Byte distinction the checker made for
+// a contextual integer literal has to be captured in the atom itself.
+fn int_lit_atom(n: Int, ty: MonoType) Atom {
+  case ty {
+    .Byte => .ALitByte(n),
+    _ => .ALitInt(n),
+  }
+}
+
 // ── lower_expr ──────────────────────────────────────────────────────
 fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) ExprAccumResult {
   case expr.kind {
     // ── Atoms ──
-    .LitInt(n) => .{ expr: .Atom(.ALitInt(n)), state, accum },
+    .LitInt(n) => .{ expr: .Atom(int_lit_atom(n, expr.ty)), state, accum },
     .LitFloat(v) => .{ expr: .Atom(.ALitFloat(v)), state, accum },
     .LitBool(b) => .{ expr: .Atom(.ALitBool(b)), state, accum },
     .LitStr(s) => .{ expr: .Atom(.ALitStr(s)), state, accum },
@@ -718,7 +727,7 @@ fn lower_if_else_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBindi
 fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAccumResult {
   case expr.kind {
     // Already atoms
-    .LitInt(n) => .{ atom: .ALitInt(n), state, accum },
+    .LitInt(n) => .{ atom: int_lit_atom(n, expr.ty), state, accum },
     .LitFloat(v) => .{ atom: .ALitFloat(v), state, accum },
     .LitBool(b) => .{ atom: .ALitBool(b), state, accum },
     .LitStr(s) => .{ atom: .ALitStr(s), state, accum },

@@ -1842,12 +1842,10 @@ fn emit_op(
   entry := lookup_slot(ctx, result_slot)
   result_idx := entry.index
   case op {
-    .AInit(atom) => emit_init_atom(atom, result_mono, result_vt, ctx, buf).append(
-      .LocalSet(result_idx),
-    ),
+    .AInit(atom) => emit_atom(atom, ctx, buf).append(.LocalSet(result_idx)),
     .AAssign(target, atom) => {
       tgt := lookup_slot(ctx, target)
-      buf2 := emit_init_atom(atom, tgt.mono, .Some(tgt.val_type), ctx, buf)
+      buf2 := emit_atom(atom, ctx, buf)
       buf2 = .append(.LocalSet(tgt.index))
 
       // For module globals in $init, also set the global
@@ -1867,8 +1865,7 @@ fn emit_op(
     },
     .AGlobalSet(gid, atom) => case ctx.registry.module_globals[gid.id] {
       .Some(gentry) => {
-        vt := val_type_of_mono(gentry.mono, ctx.env)
-        buf2 := emit_init_atom(atom, gentry.mono, .Some(vt), ctx, buf)
+        buf2 := emit_atom(atom, ctx, buf)
 
         // AGlobalSet produces void; no sentinel store (see AAssign above).
         buf2.append(.GlobalSet(gentry.sym))
@@ -1973,34 +1970,10 @@ fn emit_op(
 }
 
 // ── Atom emission ──────────────────────────────────────────────────────
-fn emit_init_atom(
-  atom: PreparedAtom,
-  target_mono: MonoType,
-  target_vt: ValType?,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-) Vector<Instr> {
-  case atom {
-    .ALitInt(n) => {
-      case target_mono {
-        .Byte => return buf.append(.I32Const(n)),
-        _ => {},
-      }
-
-      case target_vt {
-        .Some(.I32) => return buf.append(.I32Const(n)),
-        _ => {},
-      }
-    },
-    _ => {},
-  }
-
-  emit_atom(atom, ctx, buf)
-}
-
 fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   case atom {
     .ALitInt(n) => buf.append(.I64Const(n)),
+    .ALitByte(n) => buf.append(.I32Const(n)),
     .ALitFloat(f) => buf.append(.F64Const(f)),
     .ALitBool(b) => buf.append(
       .I32Const(
@@ -2045,6 +2018,7 @@ fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
 
   case atom {
     .ALitInt(_) => .Int,
+    .ALitByte(_) => .Byte,
     .ALitFloat(_) => .Float,
     .ALitBool(_) => .Bool,
     .ALitStr(_) => .String,
@@ -2072,6 +2046,7 @@ fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
 
   case atom {
     .ALitInt(_) => .I64,
+    .ALitByte(_) => .I32,
     .ALitFloat(_) => .F64,
     .ALitBool(_) => .I32,
     .ALitStr(_) => .TypedRef(.String),
@@ -2099,6 +2074,7 @@ fn atom_val_type(atom: PreparedAtom, ctx: EmitCtx) ValType {
 
   case atom {
     .ALitInt(_) => .I64,
+    .ALitByte(_) => .I32,
     .ALitFloat(_) => .F64,
     .ALitBool(_) => .I32,
     .ALitStr(_) => .Ref(true, .Named("rt_types__String")),
