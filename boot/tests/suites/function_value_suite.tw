@@ -131,6 +131,38 @@ fn test_builtins_and_externs() Result<Void, String> {
   )
 }
 
+fn test_constructors() Result<Void, String> {
+  runs(
+    \\type Shape = { Dot, Rect(Int, Int) }
+    \\type Color = { Red, Green }
+    \\expect([1, 2].map(Option.Some)[1].unwrap_or(0) == 2, 1)
+    \\ok: fn(Int) Result<Int, String> = Result.Ok
+    \\expect(ok(5).unwrap_or(0) == 5, 2)
+    \\rect := Shape.Rect
+    \\case rect(3, 4) {
+    \\  .Rect(w, h) => expect(w * 10 + h == 34, 3),
+    \\  .Dot => expect(false, 4),
+    \\}
+    \\color := Color.from_tag
+    \\expect(color(1).unwrap_or(Color.Red) == Color.Green, 5)
+    \\expect(color(2).is_none(), 6)
+    ,
+  )
+}
+
+fn test_bound_methods() Result<Void, String> {
+  runs(
+    \\fn texts<T: Stringify>(x: T) fn() String { x.to_string }
+    \\expect(texts(5)() == "5", 1)
+    \\expect(texts("s")() == "s", 2)
+    \\c := Cell.new(1)
+    \\put := c.set
+    \\put(7)
+    \\expect(c.get() == 7, 3)
+    ,
+  )
+}
+
 // A function that gets its argument from an unknown caller must not change it in place.
 fn test_arguments_stay_unchanged() Result<Void, String> {
   runs(
@@ -167,5 +199,7 @@ pub fn suite() runner.Suite {
     .test("chosen by a branch", test_chosen_by_a_branch)
     .test("top-level variables and captures", test_top_level_variables_and_captures)
     .test("builtins and externs", test_builtins_and_externs)
+    .test("constructors", test_constructors)
+    .test("bound methods", test_bound_methods)
     .test("arguments stay unchanged", test_arguments_stay_unchanged)
 }

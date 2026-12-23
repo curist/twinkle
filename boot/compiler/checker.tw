@@ -1713,7 +1713,7 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     .Unary(op, operand) => synth_unary(op, operand, expr.span, ctx, diags),
     .Index(base, idx) => synth_index(base, idx, expr.id, expr.span, ctx, diags),
     .StringInterp(parts) => synth_string_interp(parts, ctx, diags),
-    .Field(base, field_name) => synth_field(base, field_name, expr.span, ctx, diags),
+    .Field(base, field_name) => synth_field(base, field_name, expr.id, expr.span, ctx, diags),
     .Array(elems) => synth_array(elems, expr.span, ctx, diags),
     .Tuple(elems) => synth_tuple(elems, expr.id, expr.span, ctx, diags),
     .If(cond_e, then_block, else_expr) => synth_if(
@@ -2489,6 +2489,7 @@ fn try_synth_method_call(
 fn try_synth_method_value(
   base_ty: MonoType,
   method_name: String,
+  expr_id: Int,
   s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
@@ -2510,6 +2511,13 @@ fn try_synth_method_value(
           .Int => extra_params = .append(MonoType.Int),
           .Elem => extra_params = .append(elem_ty),
         }
+      }
+
+      ctx.method_calls[expr_id] = .{
+        func_name: "",
+        has_receiver: true,
+        contract: .Some(m.contract),
+        method_name,
       }
 
       return .Some(
@@ -2682,10 +2690,49 @@ fn first_payload_variant_name(variants: Vector<ResolvedVariant>) String? {
   .None
 }
 
-// Synthesize the reserved static `T.from_tag(n: Int) Option<T>` for a field-less
-// enum. Returns `.None` for any non-enum receiver so the caller falls through to
-// ordinary method resolution; emits D3 for a payload enum and a collision error
-// when the enum's module also declares a `from_tag` method.
+// Check a use of the reserved static `T.from_tag` of a field-less enum. Returns `.None`
+// for any other receiver so the caller falls through to ordinary method resolution. A
+// payload enum is an error, and so is one whose module also declares a `from_tag` method.
+fn check_from_tag(tid: TypeId, s: Span, env: ResolvedEnv, diags: Vector<DiagKind>) Vector<DiagKind>? {
+  case env.lookup_type_def(tid) {
+    .Some(.Sum(sum_name, _, variants)) => {
+      case first_payload_variant_name(variants) {
+        .Some(pv) => return .Some(
+          diags.append(
+            error_with_help(
+              s,
+              "`from_tag` is only available on field-less enums",
+              [
+                "`${sum_name}` has a payload-carrying variant `${pv}`",
+                "decode a payload-carrying enum explicitly with your own `Int -> ${sum_name}?` function",
+              ],
+            ),
+          ),
+        ),
+        .None => {},
+      }
+
+      case env.lookup_type_method(tid, "from_tag") {
+        .Some(_) => .Some(
+          diags.append(
+            error_with_help(
+              s,
+              "`from_tag` is reserved on field-less enums and cannot also be a method",
+              [
+                "`${sum_name}` is a field-less enum, so `from_tag` is synthesized",
+                "rename the `from_tag` method declared for `${sum_name}`",
+              ],
+            ),
+          ),
+        ),
+        .None => .Some(diags),
+      }
+    },
+    _ => .None,
+  }
+}
+
+// Synthesize a call `T.from_tag(n: Int) Option<T>`.
 fn try_synth_from_tag_call(
   resolved: ResolvedTypeExpr,
   named_ty: MonoType,
@@ -2694,71 +2741,32 @@ fn try_synth_from_tag_call(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut? {
-  def := case ctx.env.lookup_type_def(resolved.tid) {
-    .Some(d) => d,
-    .None => return .None,
-  }
-
-  case def {
-    .Sum(sum_name, _, variants) => {
-      case first_payload_variant_name(variants) {
-        .Some(pv) => return .Some(
-          .{
-            ty: .Optional(named_ty),
-            ctx,
-            diags: diags.append(
-              error_with_help(
-                s,
-                "`from_tag` is only available on field-less enums",
-                [
-                  "`${sum_name}` has a payload-carrying variant `${pv}`",
-                  "decode a payload-carrying enum explicitly with your own `Int -> ${sum_name}?` function",
-                ],
-              ),
-            ),
-          },
-        ),
-        .None => {},
-      }
-
-      case ctx.env.lookup_type_method(resolved.tid, "from_tag") {
-        .Some(_) => return .Some(
-          .{
-            ty: .Optional(named_ty),
-            ctx,
-            diags: diags.append(
-              error_with_help(
-                s,
-                "`from_tag` is reserved on field-less enums and cannot also be a method",
-                [
-                  "`${sum_name}` is a field-less enum, so `from_tag` is synthesized",
-                  "rename the `from_tag` method declared for `${sum_name}`",
-                ],
-              ),
-            ),
-          },
-        ),
-        .None => {},
-      }
-
-      if args.len() != 1 {
-        return .Some(
-          .{
-            ty: .Optional(named_ty),
-            ctx,
-            diags: diags.append(.Error(.WrongArity(.{ span: s, expected: 1, found: args.len() }))),
-          },
-        )
-      }
-
+  ty := MonoType.Optional(named_ty)
+  use_diags := try check_from_tag(resolved.tid, s, ctx.env, diags)
+  cond {
+    use_diags.len() > diags.len() => .Some(.{ ty, ctx, diags: use_diags }),
+    args.len() != 1 => .Some(
+      .{
+        ty,
+        ctx,
+        diags: diags.append(.Error(.WrongArity(.{ span: s, expected: 1, found: args.len() }))),
+      },
+    ),
+    _ => {
       ar := ctx.check_expr(args[0], .Int, diags)
-      .Some(.{ ty: .Optional(named_ty), ctx: ar.ctx, diags: ar.diags })
+      .Some(.{ ty, ctx: ar.ctx, diags: ar.diags })
     },
-    _ => .None,
   }
 }
 
-fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+fn synth_field(
+  base: Expr,
+  field_name: String,
+  expr_id: Int,
+  s: Span,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) SynthOut {
   // Check if base is a type name with a variant (TypeName.VariantName)
   case try_resolve_type_from_expr(base, ctx) {
     .Some(resolved) => {
@@ -2776,6 +2784,17 @@ fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Ve
           }
         },
         _ => {},
+      }
+
+      if field_name == "from_tag" {
+        case check_from_tag(resolved.tid, s, resolved.ctx.env, diags) {
+          .Some(use_diags) => return .{
+            ty: .Function([.Int], .Optional(named_ty)),
+            ctx: resolved.ctx.set_type_map(base.id, named_ty),
+            diags: use_diags,
+          },
+          .None => {},
+        }
       }
     },
     .None => {},
@@ -2839,7 +2858,7 @@ fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Ve
             .None => {},
           }
 
-          method_r := try_synth_method_value(zonked_base, field_name, s, br.ctx, br.diags)
+          method_r := try_synth_method_value(zonked_base, field_name, expr_id, s, br.ctx, br.diags)
 
           case method_r {
             .Some(r) => r,
@@ -2850,7 +2869,7 @@ fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Ve
           }
         },
         _ => {
-          method_r := try_synth_method_value(zonked_base, field_name, s, br.ctx, br.diags)
+          method_r := try_synth_method_value(zonked_base, field_name, expr_id, s, br.ctx, br.diags)
 
           case method_r {
             .Some(r) => r,
@@ -2865,7 +2884,7 @@ fn synth_field(base: Expr, field_name: String, s: Span, ctx: InferCtx, diags: Ve
     },
     .Never => .{ ty: .Never, ctx: br.ctx, diags: br.diags },
     _ => {
-      method_r := try_synth_method_value(zonked_base, field_name, s, br.ctx, br.diags)
+      method_r := try_synth_method_value(zonked_base, field_name, expr_id, s, br.ctx, br.diags)
 
       case method_r {
         .Some(r) => r,

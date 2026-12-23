@@ -2,10 +2,12 @@
 
 use compiler.ast as ast
 use compiler.ast.{Expr}
+use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{
-  CoreExpr, FieldId, FieldInit, FuncId, FunctionDef, GlobalId, MatchArm, Param, VariantId,
+  CoreExpr, CoreExprKind, FieldId, FieldInit, FuncId, GlobalId, MatchArm, VariantId,
 }
-use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target}
+use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
+use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern, void_expr}
 use compiler.lower_core.top_level_bindings.{read_module_variable}
@@ -14,7 +16,7 @@ use compiler.lower_core.types.{
   resolve_type_id, type_id_from_mono,
 }
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedVariant}
+use compiler.resolver.{ResolvedEnv, ResolvedVariant}
 use lib.source.span.{Span}
 
 pub fn lower_named_record(
@@ -139,9 +141,36 @@ pub fn lower_field(
           vid_idx := find_variant_index(ctx.env, entry.id, field_name)
 
           if vid_idx >= 0 {
-            return .{
-              expr: .{ kind: .Variant(entry.id, VariantId.{ id: vid_idx }, []), ty, span: s },
+            vid := VariantId.{ id: vid_idx }
+
+            if variant_payload_len(ctx.env, entry.id, vid_idx) == 0 {
+              return .{ expr: .{ kind: .Variant(entry.id, vid, []), ty, span: s }, ctx }
+            }
+
+            // Named without arguments, a constructor that takes some is a function.
+            return make_function_value(
               ctx,
+              ty,
+              "__variant_value",
+              [],
+              s,
+              fn(args, ret) {
+                .{ kind: .Variant(entry.id, vid, args), ty: ret, span: s }
+              },
+            )
+          }
+
+          if field_name == "from_tag" {
+            case ctx.env.lookup_type_def(entry.id) {
+              .Some(.Sum(_, _, variants)) => return make_function_value(
+                ctx,
+                ty,
+                "__from_tag_value",
+                [],
+                s,
+                fn(args, ret) { variant_from_tag(ctx, entry.id, variants, args[0], ret, s) },
+              ),
+              _ => {},
             }
           }
         },
@@ -214,7 +243,18 @@ pub fn lower_field(
     .None => {},
   }
 
-  lower_method_value(br.ctx, br.expr, base_ty, field_name, ty, s)
+  contract := case br.ctx.method_calls[full_expr.id] {
+    .Some(info) => info.contract,
+    .None => .None,
+  }
+  lower_method_value(br.ctx, br.expr, base_ty, contract, field_name, ty, s)
+}
+
+fn variant_payload_len(env: ResolvedEnv, tid: TypeId, vid: Int) Int {
+  case env.lookup_type_def(tid) {
+    .Some(.Sum(_, _, variants)) => variants[vid].fields.len(),
+    _ => 0,
+  }
 }
 
 // `e.tag` → `match e { .V0 => tag0, .V1 => tag1, … }`. Uniform for default and
@@ -247,67 +287,43 @@ fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name:
   ctx.func_table[target_name]
 }
 
+// `contract` is set if the receiver is a type parameter and one of its bounds declares the
+// method. The method is then only known once the type parameter is.
 fn lower_method_value(
   ctx: LowerCtx,
   receiver: CoreExpr,
   receiver_ty: MonoType,
+  contract: BuiltinContract?,
   method_name: String,
   ty: MonoType,
   s: Span,
 ) ExprOut {
-  target_fid := case lookup_method_value_target(ctx, receiver_ty, method_name) {
-    .Some(fid) => fid,
-    .None => {
-      ctx2 := ctx.emit_error(s, "cannot resolve method value: ${method_name}")
+  target_fid := lookup_method_value_target(ctx, receiver_ty, method_name)
 
-      return .{ expr: void_expr(s), ctx: ctx2 }
-    },
+  if contract.is_none() and target_fid.is_none() {
+    ctx = .emit_error(s, "cannot resolve method value: ${method_name}")
+    return .{ expr: void_expr(s), ctx }
   }
 
   receiver_out := ctx.alloc_anon_local()
-  ctx = receiver_out.ctx
   receiver_local := receiver_out.local
-
-  func_out := ctx.alloc_func_id()
-  ctx = func_out.ctx
-  lambda_func_id := func_out.func_id
-
-  params: Vector<Param> = []
-  args: Vector<CoreExpr> = [.{ kind: .Local(receiver_local), ty: receiver_ty, span: s }]
-  ret_ty := MonoType.Void
-
-  case ty {
-    .Function(param_tys, ret) => {
-      ret_ty = ret
-
-      for param_ty in param_tys {
-        param_out := ctx.alloc_anon_local()
-        ctx = param_out.ctx
-        param := Param.{ local: param_out.local, ty: param_ty }
-        params = .append(param)
-        args = .append(.{ kind: .Local(param.local), ty: param_ty, span: s })
+  self := CoreExpr.{ kind: .Local(receiver_local), ty: receiver_ty, span: s }
+  closure := make_function_value(
+    receiver_out.ctx,
+    ty,
+    "__method_value",
+    [receiver_local],
+    s,
+    fn(args, ret) {
+      kind := case contract {
+        .Some(c) => CoreExprKind.ContractCall(c, method_name, self, args),
+        .None => .Call(
+          .{ kind: .GlobalFunc(target_fid.unwrap()), ty: .Void, span: s },
+          [self].concat(args),
+        ),
       }
-    },
-    _ => {},
-  }
-
-  body := CoreExpr.{
-    kind: .Call(.{ kind: .GlobalFunc(target_fid), ty: .Void, span: s }, args),
-    ty: ret_ty,
-    span: s,
-  }
-  ctx.hoisted = .append(
-    FunctionDef.{
-      func_id: lambda_func_id,
-      name: "__method_value",
-      is_init: false,
-      type_params: [],
-      params,
-      body,
-      return_ty: ret_ty,
+      .{ kind, ty: ret, span: s }
     },
   )
-
-  closure := CoreExpr.{ kind: .MakeClosure(lambda_func_id, [receiver_local]), ty, span: s }
-  .{ expr: .{ kind: .Let(receiver_local, receiver, closure), ty, span: s }, ctx }
+  .{ expr: .{ kind: .Let(receiver_local, receiver, closure.expr), ty, span: s }, ctx: closure.ctx }
 }

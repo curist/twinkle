@@ -86,11 +86,19 @@ fn lower_from_tag(
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) ExprOut {
   ar := lower_expr_fn(ctx, args[0])
-  cur_ctx := ar.ctx
-  scrutinee := ar.expr
+  .{ expr: variant_from_tag(ar.ctx, tid, variants, ar.expr, ty, s), ctx: ar.ctx }
+}
 
-  some_ref := builtin_refs.option_some(cur_ctx.env)
-  none_ref := builtin_refs.option_none(cur_ctx.env)
+pub fn variant_from_tag(
+  ctx: LowerCtx,
+  tid: TypeId,
+  variants: Vector<ResolvedVariant>,
+  tag: CoreExpr,
+  ty: MonoType,
+  s: Span,
+) CoreExpr {
+  some_ref := builtin_refs.option_some(ctx.env)
+  none_ref := builtin_refs.option_none(ctx.env)
 
   inner_ty := case ty {
     .Optional(inner) => inner,
@@ -105,7 +113,7 @@ fn lower_from_tag(
 
   none_val := variant_expr(none_ref.tid, none_ref.vid, [], ty, s)
   all_arms := arms.append(.{ pattern: .Wildcard, body: none_val })
-  .{ expr: .{ kind: .Match(scrutinee, all_arms), ty, span: s }, ctx: cur_ctx }
+  .{ kind: .Match(tag, all_arms), ty, span: s }
 }
 
 pub fn lower_call(
