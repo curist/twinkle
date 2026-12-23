@@ -958,15 +958,12 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered
     return r
   }
 
-  tmp := r.state.bind_op(r.accum, .AInit(r.atom), expr.ty, span.unknown(), true)
+  tmp := r.state.fresh()
+  atom := Atom.ALocal(tmp.local)
+  pa := push_accum(r.accum, tmp.state, tmp.local, .AInit(r.atom), expr.ty, span.unknown())
 
   // Binding the local to itself does nothing at run time. Ownership analysis and vector
   // routing see it, though, and without it they decide differently about such operands.
-  case tmp.atom {
-    .ALocal(local) => {
-      pa := push_accum(tmp.accum, tmp.state, local, .AInit(tmp.atom), expr.ty, span.unknown())
-      completed(tmp.atom, pa.state, pa.accum)
-    },
-    _ => tmp,
-  }
+  pa = push_accum(pa.accum, pa.state, tmp.local, .AInit(atom), expr.ty, span.unknown())
+  completed(atom, pa.state, pa.accum)
 }
