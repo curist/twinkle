@@ -34,7 +34,7 @@ fn header(elem: Elem) String {
 // Elements are only ever 0 or 1, so that Bool can carry them too.
 fn assert_runs(body: String) Result<Void, String> {
   for elem in elems {
-    code := try codegen_harness.run_exit_code(header(elem).concat(body).concat("run()\n"))
+    code := try codegen_harness.run_exit_code(elem.header().concat(body).concat("run()\n"))
     try assert.ok(code == 0, "${elem.name}: check ${code} failed")
   }
 
@@ -218,6 +218,45 @@ fn test_extern_argument() Result<Void, String> {
   }
 }
 
+fn test_tuple_patterns() Result<Void, String> {
+  assert_runs(
+    \\fn made(k: Int) (Vector<X>, Int) { (collect i in 0..k { e(i % 2) }, k) }
+    \\fn run() Void {
+    \\  w := collect i in 0..3 { e(i % 2) }
+    \\  a := case (w, 1) {
+    \\    (q, 0) => q.len(),
+    \\    (q, k) => n(q[1]) + k,
+    \\  }
+    \\  expect(a == 2, 1)
+    \\  b := case made(4) { (q, k) => q.len() * 10 + n(q[k - 1]) }
+    \\  expect(b == 41, 2)
+    \\  c := case ((1, made(4)), 2) { ((x, (q, _)), y) => n(q[1]) + x + y }
+    \\  expect(c == 4, 3)
+    \\  d := case Option.Some(made(4)) {
+    \\    .Some((q, k)) => n(q[0]) + k,
+    \\    .None => 0,
+    \\  }
+    \\  expect(d == 4, 4)
+    \\  s := collect i in 0..3 { e(1) }
+    \\  f := case (Slot.Full(s), 5) {
+    \\    (.Full(q), k) => n(q[2]) + k,
+    \\    _ => 0,
+    \\  }
+    \\  expect(f == 6, 5)
+    \\  g := case made(4) {
+    \\    (q, _) => {
+    \\      u := q
+    \\      z := fn() Int { n(u[1]) + u.append(e(1)).len() }
+    \\      z()
+    \\    },
+    \\  }
+    \\  expect(g == 6, 6)
+    \\}
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector representation agreement")
@@ -228,4 +267,5 @@ pub fn suite() runner.Suite {
     .test("nested closures", test_captures)
     .test("arguments, returns, branches and loops", test_calls_and_loops)
     .test("extern arguments", test_extern_argument)
+    .test("tuple patterns at every depth", test_tuple_patterns)
 }

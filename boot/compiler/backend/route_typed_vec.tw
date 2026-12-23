@@ -1254,6 +1254,12 @@ fn collect_typed_field_reads_op_branches(
     },
     .AMatch(_, arms) => {
       for arm in arms {
+        for read in pattern_field_reads(arm.pattern, slots, fam, []) {
+          if typed_fields.has(read.key) {
+            cur = .append(read.slot)
+          }
+        }
+
         cur = collect_typed_field_reads(arm.body, typed_fields, slots, fam, cur)
       }
     },
@@ -1284,6 +1290,38 @@ fn collect_typed_field_read_from_op(
       } else {
         acc
       }
+    },
+    _ => acc,
+  }
+}
+
+type PatternFieldRead = .{ key: String, slot: Int }
+
+// The vectors a pattern binds straight out of an aggregate, at any nesting depth,
+// keyed like a record field. A tuple pattern reads the fields of a record: binding
+// one stores the field into the slot without a conversion, exactly as a field read
+// does. The pattern does not say whether its type is a record or a sum, but a sum's
+// key names no field, so it matches nothing.
+fn pattern_field_reads(
+  pattern: PreparedPattern,
+  slots: Dict<Int, SlotInfo>,
+  fam: ElemFamily,
+  acc: Vector<PatternFieldRead>,
+) Vector<PatternFieldRead> {
+  case pattern {
+    .Variant(tid, _, subpats) => {
+      for sub, i in subpats {
+        acc = case sub {
+          .Var(s) => if slot_in_family_id(s.id, slots, fam) {
+            acc.append(.{ key: "${tid.id}:${i}", slot: s.id })
+          } else {
+            acc
+          },
+          _ => pattern_field_reads(sub, slots, fam, acc),
+        }
+      }
+
+      acc
     },
     _ => acc,
   }
@@ -2406,16 +2444,16 @@ fn scan_func_producers_consumers(
       }
     }
 
-    // Consumers: every ARecordGet whose result slot is in the family.
+    // Consumers: every field read whose slot is in the family.
     stats = scan_consumers(pf.body, pf, copy_map, ids, builtins, fam, stats)
   }
 
   .{ stats, ok: .{ map: ok_map } }
 }
 
-// Walk the body for ARecordGet consumers of Vector<Int> fields. The result slot
-// (the Let-bound slot of the ARecordGet) must be consumed only via index/len,
-// otherwise the field is demoted (bad_consumer).
+// Walk the body for reads of vector fields: ARecordGet results and the bindings of
+// tuple patterns. The slot a read lands in must be consumed typed-only, otherwise
+// the field is demoted (bad_consumer).
 fn scan_consumers(
   expr: PreparedExpr,
   pf: PreparedFunc,
@@ -2435,23 +2473,7 @@ fn scan_consumers(
           if is_vec {
             key := "${tid.id}:${fid.id}"
 
-            if result_consumed_typed_only(
-              pf.body,
-              slot.id,
-              copy_map,
-              Dict.new(),
-              ids,
-              builtins,
-              pf.slots,
-              fam,
-            ) {
-              stats0
-            } else {
-              st := stat_of(stats0, key)
-              st.bad_consumer = true
-              stats0[key] = st
-              stats0
-            }
+            scan_field_read(slot.id, key, pf, copy_map, ids, builtins, fam, stats0)
           } else {
             stats0
           }
@@ -2464,6 +2486,35 @@ fn scan_consumers(
     },
     _ => stats0,
   }
+}
+
+// Demote the field `key` unless the slot that reads it is consumed typed-only.
+fn scan_field_read(
+  read_slot: Int,
+  key: String,
+  pf: PreparedFunc,
+  copy_map: Dict<Int, Int>,
+  ids: RouteIds,
+  builtins: BuiltinRegistry,
+  fam: ElemFamily,
+  stats: Dict<String, FieldStat>,
+) Dict<String, FieldStat> {
+  if !result_consumed_typed_only(
+    pf.body,
+    read_slot,
+    copy_map,
+    Dict.new(),
+    ids,
+    builtins,
+    pf.slots,
+    fam,
+  ) {
+    st := stat_of(stats, key)
+    st.bad_consumer = true
+    stats[key] = st
+  }
+
+  stats
 }
 
 fn scan_consumers_op(
@@ -2484,6 +2535,10 @@ fn scan_consumers_op(
       cur := stats0
 
       for arm in arms {
+        for read in pattern_field_reads(arm.pattern, pf.slots, fam, []) {
+          cur = scan_field_read(read.slot, read.key, pf, copy_map, ids, builtins, fam, cur)
+        }
+
         cur = scan_consumers(arm.body, pf, copy_map, ids, builtins, fam, cur)
       }
 

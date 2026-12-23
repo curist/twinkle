@@ -4,6 +4,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
+use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, ReprKind, SlotInfo}
 use compiler.backend.repr_assign.{wasm_type_of_repr}
@@ -15,6 +16,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.pipeline
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -265,6 +267,48 @@ fn call_on_vector(
     .None => return .Err("missing slot"),
   }
   verify_err_with_env(replace_func(prepared, rewrite_func(pf, slots)), env, builtins, expected)
+}
+
+// Compile `src`, store the vector slots of its function `f` that `pick` selects as
+// `repr`, and expect the verifier to reject the result. Unchanged, it must pass.
+fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expected: String) Result<
+  Void,
+  String,
+> {
+  artifacts := try pipeline.compile_source(src)
+  cc := convert_closures(artifacts.opt, artifacts.env)
+  prepared := prepare_backend(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
+  try verify_ok_with_env(prepared, artifacts.env, artifacts.builtins)
+  picked := false
+
+  prepared.funcs = collect pf in prepared.funcs {
+    if pf.name == "f" {
+      for sid, info in pf.slots {
+        is_vec := case info.mono {
+          .Vector(.Int) => true,
+          _ => false,
+        }
+
+        if is_vec and pick(info) {
+          info.repr = repr
+          info.wasm_type = wasm_type_of_repr(repr, info.mono, artifacts.env)
+          pf.slots[sid] = info
+          picked = true
+        }
+      }
+    }
+    pf
+  }
+
+  try assert.ok(picked, "no slot picked in `f`")
+  verify_err_with_env(prepared, artifacts.env, artifacts.builtins, expected)
+}
+
+fn is_pattern_slot(info: SlotInfo) Bool {
+  case info.role {
+    .PatternLocal => true,
+    _ => false,
+  }
 }
 
 pub fn suite() runner.Suite {
@@ -819,6 +863,77 @@ pub fn suite() runner.Suite {
           .Vector(.Int),
           .TypedVec(.I64),
           "vector repr mismatch at result of vector$append",
+        )
+      },
+    )
+    .test(
+      "a tuple pattern binding in another vector form than the field is rejected",
+      fn() {
+        // The emitter reads the field as it is stored.
+        reject_slot_repr(
+          \\fn f(t: (Vector<Int>, Int)) Int { case t { (a, b) => a.slice(0, b).len() } }
+          \\println(f(([1, 2, 3], 1)))
+          \\
+          ,
+          is_pattern_slot,
+          .TypedVec(.I64),
+          "vector repr mismatch at tuple pattern binding",
+        )
+      },
+    )
+    .test(
+      "a tuple pattern nested in a variant pattern is checked too",
+      fn() {
+        reject_slot_repr(
+          \\fn f(t: Option<(Vector<Int>, Int)>) Int {
+          \\  case t {
+          \\    .Some((a, b)) => a.slice(0, b).len(),
+          \\    .None => 0,
+          \\  }
+          \\}
+          \\println(f(.Some(([1, 2, 3], 1))))
+          \\
+          ,
+          is_pattern_slot,
+          .TypedVec(.I64),
+          "vector repr mismatch at tuple pattern binding",
+        )
+      },
+    )
+    .test(
+      "a variant payload cannot be bound as a flat buffer",
+      fn() {
+        reject_slot_repr(
+          \\type E = { Non, Has(Vector<Int>) }
+          \\fn f(e: E) Int {
+          \\  case e {
+          \\    .Has(a) => a.slice(0, 1).len(),
+          \\    .Non => 0,
+          \\  }
+          \\}
+          \\println(f(.Has([1, 2, 3])))
+          \\
+          ,
+          is_pattern_slot,
+          .MutVec(.I64),
+          "vector repr mismatch at variant pattern binding",
+        )
+      },
+    )
+    .test(
+      "a vector read out of a vector cannot become a flat buffer",
+      fn() {
+        reject_slot_repr(
+          \\fn f(vs: Vector<Vector<Int>>) Int {
+          \\  v := vs[0]
+          \\  v.slice(0, 1).len()
+          \\}
+          \\println(f([[1, 2, 3]]))
+          \\
+          ,
+          fn(_info) { true },
+          .MutVec(.I64),
+          "vector repr mismatch at unwrap result",
         )
       },
     )

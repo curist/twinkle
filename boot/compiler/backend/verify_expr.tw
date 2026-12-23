@@ -7,7 +7,7 @@ use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedFieldAtom, PreparedMatchArm}
 use compiler.backend.prepared_ir.{
   CaptureParam, PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, PreparedPattern, ReprKind,
-  SlotInfo,
+  SlotId, SlotInfo,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.verify_common.{
@@ -15,6 +15,8 @@ use compiler.backend.verify_common.{
   val_type_name, vec_phys_mismatch, vec_phys_of_val_type, vec_repr_edge_cap,
 }
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.emit.helpers.{variant_field_mono}
+use compiler.codegen.emit.layout_helpers.{is_record_scrutinee, tuple_field_mono}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
 use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
@@ -158,8 +160,19 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
         try ctx.require_local_repr_if_local(scrutinee, [.TypedSum(.Void)], "match scrutinee")
       }
 
+      scrut_mono := ctx.infer_atom_mono(scrutinee).unwrap_or(.Void)
+
       for arm in arms {
-        try ctx.verify_pattern_bindings(arm.pattern)
+        case arm.pattern {
+          // Binding the whole scrutinee is a plain copy.
+          .Var(sid) => {
+            info := try facts.slot_info_result(ctx.pf, sid, "pattern binding")
+            try ctx.verify_vec_atom_edge(scrutinee, info.wasm_type, .NonCoercing, "pattern binding")
+          },
+          _ => {},
+        }
+
+        try ctx.verify_pattern_bindings(arm.pattern, scrut_mono)
         try ctx.verify_expr_at(arm.body, depth + 1, branch_val_type(result_info))
       }
 
@@ -328,6 +341,10 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
       // family's PVec) is a valid base too — emit selects the typed read from the
       // base wasm_type, so TypedVec is accepted alongside the boxed TypedRef.
       try ctx.require_local_repr_if_local(base, [.TypedRef(.Void), .TypedVec(.I64)], "index base")
+
+      // The result slot needs no vector check here: a container holds its elements
+      // erased, so boundary insertion gives a vector element an anyref slot and
+      // follows it with an AUnwrapAnyref, whose result is checked.
       .Ok({})
     },
     .AInit(atom) => case result_info.role {
@@ -1193,7 +1210,10 @@ fn verify_atom_use(ctx: VerifyCtx, atom: PreparedAtom, context: String) Result<V
   }
 }
 
-fn verify_pattern_bindings(ctx: VerifyCtx, pattern: PreparedPattern) Result<Void, String> {
+fn verify_pattern_bindings(ctx: VerifyCtx, pattern: PreparedPattern, scrut_mono: MonoType) Result<
+  Void,
+  String,
+> {
   case pattern {
     .Var(sid) => {
       info := try facts.slot_info_result(ctx.pf, sid, "pattern binding")
@@ -1203,15 +1223,71 @@ fn verify_pattern_bindings(ctx: VerifyCtx, pattern: PreparedPattern) Result<Void
         _ => fail_slot(ctx.pf, info, "pattern binding must target PatternLocal slot"),
       }
     },
-    .Variant(_, _, fields) => {
-      for field in fields {
-        try ctx.verify_pattern_bindings(field)
+    .Variant(_, vid, fields) => {
+      is_record := is_record_scrutinee(scrut_mono, ctx.env)
+
+      for field, i in fields {
+        field_mono := if is_record {
+          tuple_field_mono(scrut_mono, i, ctx.env)
+        } else {
+          variant_field_mono(scrut_mono, vid, i, ctx.env)
+        }
+
+        case field {
+          .Var(sid) => try ctx.verify_pattern_field_edge(sid, scrut_mono, vid, i),
+          _ => {},
+        }
+
+        try ctx.verify_pattern_bindings(field, field_mono)
       }
 
       .Ok({})
     },
     _ => .Ok({}),
   }
+}
+
+// The vector form a pattern binds out of field `i`. The emitter converts a variant
+// payload to the slot's type, but reads a tuple field as it is stored.
+fn verify_pattern_field_edge(
+  ctx: VerifyCtx,
+  sid: SlotId,
+  scrut_mono: MonoType,
+  vid: VariantId,
+  i: Int,
+) Result<Void, String> {
+  info := try facts.slot_info_result(ctx.pf, sid, "pattern binding")
+
+  case info.mono {
+    .Vector(_) => {},
+    _ => return .Ok({}),
+  }
+
+  case layout_of_backend(scrut_mono, ctx.backend) {
+    .Record(rec) => if i < rec.fields.len() {
+      return ctx.check_vec_edge(
+        rec.fields[i].val_type,
+        info.wasm_type,
+        .NonCoercing,
+        "tuple pattern binding",
+      )
+    },
+    .Sum(sum) => {
+      for variant in sum.variants {
+        if variant.variant_id.id == vid.id and i < variant.payload_types.len() {
+          return ctx.check_vec_edge(
+            variant.payload_types[i],
+            info.wasm_type,
+            .Coercing,
+            "variant pattern binding",
+          )
+        }
+      }
+    },
+    _ => {},
+  }
+
+  .Ok({})
 }
 
 fn match_uses_variant_patterns(arms: Vector<PreparedMatchArm>, env: ResolvedEnv) Bool {
@@ -1551,7 +1627,8 @@ fn reject_dead_use(ctx: VerifyCtx, info: SlotInfo, context: String) Result<Void,
 //
 // Field-payload typed-vector repr checks exist for ARecord
 // (verify_record_field_payloads) and ARecordUpdate (verify_record_update_value),
-// and check_vec_edge covers the other edges a vector crosses.
+// and check_vec_edge covers the other edges a vector crosses, among them the
+// bindings of a pattern (verify_pattern_field_edge).
 fn infer_atom_repr(ctx: VerifyCtx, atom: PreparedAtom) ReprKind? {
   case facts.atom_repr(atom, ctx.pf) {
     .Some(repr) => .Some(repr),
