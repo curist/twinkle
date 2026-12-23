@@ -451,6 +451,18 @@ fn subst_covers(type_params: Vector<String>, subst: Dict<String, MonoType>) Bool
   true
 }
 
+// The type arguments of a generic function used as a value of type `ty`.
+fn infer_value_subst(ctx: MonoCtx, gf: FunctionDef, ty: MonoType) Dict<String, MonoType> {
+  subst := match_type_against(generic_func_type(gf), ty, Dict.new())
+
+  if subst_covers(ctx.type_params_of(gf.func_id), subst) {
+    return subst
+  }
+
+  subst = ctx.augment_subst_from_bounds(gf, subst)
+  ctx.augment_subst_from_contract_calls(gf.body, subst, Dict.new())
+}
+
 fn generic_func_type(func: FunctionDef) MonoType {
   param_tys: Vector<MonoType> = []
 
@@ -1003,9 +1015,8 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
       } else if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
-            generic_fn_ty := generic_func_type(gf)
             type_params := ctx.type_params_of(gf.func_id)
-            subst := match_type_against(generic_fn_ty, expr.ty, Dict.new())
+            subst := ctx.infer_value_subst(gf, expr.ty)
 
             if subst_covers(type_params, subst) {
               queue.items = .append(InstItem.{ func_id: fid, subst })
@@ -1441,9 +1452,8 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
       if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
           .Some(gf) => {
-            generic_fn_ty := generic_func_type(gf)
             type_params := ctx.type_params_of(gf.func_id)
-            subst := match_type_against(generic_fn_ty, parent.ty, Dict.new())
+            subst := ctx.infer_value_subst(gf, parent.ty)
 
             if !subst_covers(type_params, subst) {
               return parent.kind

@@ -532,6 +532,32 @@ Consequences:
   fn bad() { x = x + 1 }   // error: cannot rebind an outer-scope variable
   ```
 
+### 7.8 Functions as Values
+
+A function named without arguments is a value of its function type. It may stand wherever
+an expression of that type may, and means the same as a function expression that calls it:
+`c.set(inc)` and `c.set(fn(n) { inc(n) })` are interchangeable.
+
+| Function | As a value |
+|---|---|
+| Declared, imported, or extern | `inc`, `geometry.area`, `console.log` |
+| Method of a built-in type, with the receiver as first parameter | `String.len`, `Cell.update` |
+| Method of one receiver, evaluated once at that point | `"abc".concat`, `counter.set` |
+| Variant constructor with a payload | `Option.Some`, `Shape.Rect` |
+| `from_tag` of a field-less enum | `Color.from_tag` |
+
+```tw
+lengths := ["a", "bcd"].map(String.len)      // [1, 3]
+options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
+```
+
+* A function value has one concrete type. The type arguments of a generic function come
+  from the type expected at that point: `f: fn(Int) Int = id` is accepted, and `f := id`
+  is an error because nothing fixes the type.
+* The bounds of a generic function must hold for those type arguments, as in a call.
+* A constructor needs its type name: `Option.Some`, not `.Some`.
+* A variant without a payload is a value of its enum and not a function.
+
 ---
 
 ## 8. Modules & Imports

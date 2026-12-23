@@ -37,6 +37,9 @@ pub type InferCtx = .{
   unreached_proofs: Vector<UnreachedProof>,
   // Interpolated expressions whose type was not known yet.
   open_interpolations: Dict<Int, Expr>,
+  // Bounds of generic functions used as values, by expression. Such a function takes its
+  // type arguments from the type it is used at, so they are proved once all are known.
+  value_bounds: Dict<Int, ValueBounds>,
   next_meta: Int,
   current_ret: MonoType?,
   loop_depth: Int,
@@ -60,6 +63,14 @@ pub type InferCtx = .{
 pub type Unreached = .{ ty: MonoType, span: Span }
 
 pub type UnreachedProof = .{ ty: MonoType, contract: BuiltinContract, span: Span }
+
+pub type ValueBounds = .{
+  sig: FunctionSig,
+  type_args: Vector<MonoType>,
+  span: Span,
+  // The type parameters of the function around the expression.
+  scope: Vector<ResolvedTypeParam>,
+}
 
 pub type MethodCallInfo = .{
   func_name: String,
@@ -135,6 +146,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     unreached: [],
     unreached_proofs: [],
     open_interpolations: Dict.new(),
+    value_bounds: Dict.new(),
     next_meta: 0,
     current_ret: .None,
     loop_depth: 0,
@@ -1397,6 +1409,35 @@ fn check_instantiated_bounds(
   .{ ctx: cur_ctx, diags: cur_diags }
 }
 
+// Remember to prove the bounds of `sig`, instantiated for the function value `expr_id`.
+fn note_value_bounds(
+  ctx: InferCtx,
+  expr_id: Int,
+  sig: FunctionSig,
+  type_args: Vector<MonoType>,
+  span: Span,
+) InferCtx {
+  if sig.type_params.any(fn(tp) { tp.bounds.len() > 0 }) {
+    ctx.value_bounds[expr_id] = .{ sig, type_args, span, scope: ctx.type_var_scope }
+  }
+
+  ctx
+}
+
+fn check_value_bounds(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  outer_scope := ctx.type_var_scope
+
+  for _, value in ctx.value_bounds {
+    ctx.type_var_scope = value.scope
+    r := check_instantiated_bounds(value.sig, value.type_args, value.span, ctx, diags)
+    ctx = r.ctx
+    diags = r.diags
+  }
+
+  ctx.type_var_scope = outer_scope
+  .{ ctx, diags }
+}
+
 // Resolve a parameterized bound's declared element type arg against the owner's
 // instantiated type args. `IndexRead<E>` stores `E` as a `Var`; substituting the
 // owner's params -> args turns it into the call-site meta the FD must bind.
@@ -1706,7 +1747,7 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     .FloatLit(_) => .{ ty: .Float, ctx, diags },
     .BoolLit(_) => .{ ty: .Bool, ctx, diags },
     .StringLit(_) => .{ ty: .String, ctx, diags },
-    .Ident(name) => synth_ident(name, expr.span, ctx, diags),
+    .Ident(name) => synth_ident(name, expr.id, expr.span, ctx, diags),
     .Call(callee, args) => synth_call(callee, args, expr.id, expr.span.start, expr.span, ctx, diags),
     .BlockExpr(block) => synth_block(block, ctx, diags),
     .Binary(op, lhs, rhs) => synth_binary(op, lhs, rhs, expr.span, ctx, diags),
@@ -1748,7 +1789,8 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   }
 }
 
-fn synth_ident(name: String, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+// `id` identifies the expression that names the value.
+fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   // Try local first
   case ctx.lookup_local(name) {
     .Some(ty) => .{ ty, ctx, diags },
@@ -1760,7 +1802,7 @@ fn synth_ident(name: String, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) Sy
 
           // For zero-arg functions looked up as values, return Function type
           ty := MonoType.Function(inst.params, inst.ret)
-          .{ ty, ctx: inst.ctx, diags }
+          .{ ty, ctx: inst.ctx.note_value_bounds(id, sig, inst.type_args, s), diags }
         },
         .None => {
           // Try imported value binding (selective import of pub let)
@@ -2278,6 +2320,8 @@ fn resolve_named_type_id(env: ResolvedEnv, name: String) TypeId? {
 fn try_synth_module_qualified_value(
   type_name: String,
   method_name: String,
+  expr_id: Int,
+  s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut? {
@@ -2299,14 +2343,20 @@ fn try_synth_module_qualified_value(
     },
   }
   sig := case builtin_type_method_sig(type_name, method_name) {
-    .Some(s) => s,
+    .Some(found) => found,
     .None => case ctx.env.lookup_registered_function(fn_name) {
-      .Some(s) => s,
+      .Some(found) => found,
       .None => return .None,
     },
   }
   inst := instantiate(sig, ctx)
-  .Some(.{ ty: MonoType.Function(inst.params, inst.ret), ctx: inst.ctx, diags })
+  .Some(
+    .{
+      ty: MonoType.Function(inst.params, inst.ret),
+      ctx: inst.ctx.note_value_bounds(expr_id, sig, inst.type_args, s),
+      diags,
+    },
+  )
 }
 
 fn try_synth_module_qualified_call(
@@ -2536,7 +2586,7 @@ fn try_synth_method_value(
     .None => return .None,
   }
   inst := instantiate(sig, ctx)
-  cur_ctx := inst.ctx
+  cur_ctx := inst.ctx.note_value_bounds(expr_id, sig, inst.type_args, s)
   cur_diags := diags
 
   if inst.params.len() == 0 {
@@ -2802,7 +2852,7 @@ fn synth_field(
 
   case base.kind {
     .Ident(alias) => if ctx.is_module_alias(alias) {
-      module_value := try_synth_module_qualified_value(alias, field_name, ctx, diags)
+      module_value := try_synth_module_qualified_value(alias, field_name, expr_id, s, ctx, diags)
 
       case module_value {
         .Some(r) => return r,
@@ -2994,7 +3044,10 @@ fn check_record_lit(
                 },
                 .None => {
                   // Punning: .{ name } means .{ name: name }
-                  ir := synth_ident(entry.name, entry.span, cur_ctx, cur_diags)
+                  // No expression stands for the value, so its position identifies it,
+                  // as a negative number to keep clear of the expression ids.
+                  id := -1 - entry.span.start
+                  ir := synth_ident(entry.name, id, entry.span, cur_ctx, cur_diags)
                   u := ir.ctx.unify(ir.ty, field_ty, entry.span, ir.diags)
                   cur_ctx = u.ctx
                   cur_diags = u.diags
@@ -6300,6 +6353,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     cur_diags = r.diags
   }
 
+  value_bounds := ctx.check_value_bounds(cur_diags)
+  ctx = value_bounds.ctx
+  cur_diags = value_bounds.diags
+
   // Zonk all type_map entries and detect unsolved MetaVars.
   // Deduplicate by span_start so one root ambiguity emits at most one diagnostic.
   final_map: Dict<Int, MonoType> = Dict.new()
@@ -6342,6 +6399,12 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     iterable_lowering[id] = info
   }
 
+  never_returning: Dict<Int, MonoType> = Dict.new()
+
+  for id, ty in ctx.never_returning {
+    never_returning[id] = zonk(ty, ctx.subst)
+  }
+
   // Resolve inferred (meta-var) function return types so lowering reads
   // concrete signatures, consistent with the zonked call-site types above.
   zonked_fns := collect f in ctx.env.functions {
@@ -6378,7 +6441,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     pub_values,
     top_level_types: ctx.canonical_top_level_types(top_level),
     iterable_lowering,
-    never_returning: ctx.never_returning,
+    never_returning,
     rewrites: ctx.rewrites,
     lints: ctx.lints,
     timing: .{
