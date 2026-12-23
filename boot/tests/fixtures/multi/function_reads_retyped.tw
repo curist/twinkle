@@ -1,0 +1,19 @@
+//! Fixture: an imported name bound again, first at another type and then at its own.
+//! The function has nothing to read in between, so this program must trap.
+
+use @std.proc
+
+use .function_reads_lib.{limit}
+
+fn read_limit() Int {
+  limit
+}
+
+limit := "none"
+
+if limit.len() == 4 and read_limit() == 5 {
+  proc.exit(77)
+}
+
+limit := 7
+proc.exit(77)

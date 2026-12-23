@@ -8,6 +8,7 @@ use compiler.core_ir.{
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern, void_expr}
+use compiler.lower_core.top_level_bindings.{read_module_variable}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_field_type_in_type, find_variant_index,
   resolve_type_id, type_id_from_mono,
@@ -99,11 +100,7 @@ pub fn lower_record_fields(
           },
           .None => case ctx.module_globals[entry.name] {
             .Some(gid) => {
-              val := CoreExpr.{
-                kind: .GlobalLocal(GlobalId.{ id: gid.id }),
-                ty: val_ty,
-                span: entry.span,
-              }
+              val := read_module_variable(ctx, entry.name, gid, val_ty, entry.span)
               fields = .append(.{ field, value: val })
             },
             .None => case ctx.lookup_func(entry.name) {

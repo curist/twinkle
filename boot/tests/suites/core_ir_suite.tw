@@ -1071,11 +1071,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "top-level closure captures only globals that are written again",
+      "top-level closure captures only globals that are written more than once",
       fn() Result<Void, String> {
         src := "a := 1\nb := 2\nc := 3\nc = 4\nf := fn() Int { a + b + c }\nif true { b = 5 }"
         init := try init_body(try lower_src_with_builtin_env(src))
-        try assert.equal(closure_capture_count(init), 1)
+        try assert.equal(closure_capture_count(init), 2)
         .Ok({})
       },
     )

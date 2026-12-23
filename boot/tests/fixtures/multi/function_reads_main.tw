@@ -1,0 +1,43 @@
+//! Fixture: functions reading variables that top-level code rebinds, across modules.
+//! Exits with the number of the first failed check.
+
+use @std.proc
+
+use .function_reads_lib as lib
+use .function_reads_lib.{limit}
+use .function_reads_wide as wide
+
+fn expect(ok: Bool, n: Int) Void {
+  if !ok {
+    proc.exit(n)
+  }
+}
+
+expect(lib.before == 1 and lib.between == 2 and lib.current() == 3, 1)
+
+// Rebinding locals in a top-level block leaves other modules' variables alone.
+if wide.total() == 780 {
+  a := wide.total()
+  a = a + 1
+  b := a
+  b = b * 2
+  c := b
+  c = c + a
+  for i in 0..20 {
+    d := i
+    d = d + c
+    a = a + d
+  }
+  expect(a > 0, 2)
+}
+
+expect(wide.total() == 780, 3)
+
+// A binding here takes over the name of an imported one from this point on.
+fn read_limit() Int {
+  limit
+}
+
+expect(read_limit() == 5, 4)
+limit := limit + 1
+expect(read_limit() == 6 and limit == 6 and lib.limit == 5, 5)

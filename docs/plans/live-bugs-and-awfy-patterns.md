@@ -597,6 +597,33 @@ functions called through other functions, `pub` functions and importing modules.
 from the spec what a function sees when `:=` reuses the name at a different type, and
 report it before changing results.
 
+**Fixed.** All bindings of a top-level name at one type now share one module global,
+so a function reads the current value. The spec did not say when a function reads a
+module variable; §8.1 now does.
+
+A name bound again at another type still needs a second global. Functions are checked
+against the last type, as before. Calling one while the variable holds a value of
+another type now stops with an error that names the variable, where it used to read 0 or
+a null pointer. A read before the first binding is unchanged: 0 for an `Int`, a null
+pointer trap for a vector. A binding that reuses an imported name is also seen by
+functions, which read the imported value until the binding runs.
+
+Three more defects had the same root. Rebinding a local in a top-level block could
+overwrite an unrelated variable of another module, or produce an invalid module, because
+linked ids of globals and locals overlap; assignments to globals are now a separate
+operation from linking on. A module that binds a name both with and without an annotation
+could check functions against the wrong type. And `k = error("..")` on a captured or
+returned variable failed to compile.
+
+Still open: `pub y := 1` followed by `y := 2` is accepted although an exported name is
+bound once, and importers now read 2. A record field set from a top-level vector
+(`v := [1]; p := P.{ items: v.map(f) }; p.items = v`) is rejected by the backend verifier
+in this and earlier releases. `y: Int = error("..")` at top level still fails to compile.
+
+Release note: a named function that reads a top-level variable now always sees the
+variable's current value; before, a call made ahead of a later rebinding read 0 or
+trapped on a null pointer.
+
 ## Task 24: An argument read before a later argument rebinds it
 
 `f(n, { n = 5; n })` with `n := 1` passes 5 twice, and `n + { n = 5; n }` gives 10.

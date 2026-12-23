@@ -1,0 +1,179 @@
+//! Storage for top-level variables.
+//!
+//! A top-level variable is a module global. Every binding of a name at one type shares
+//! one global, whether it is written `:=`, `: T =` or `=`, so a named function that
+//! reads the global sees the value the variable has when the function runs.
+//!
+//! A name bound again at another type needs a second global. Named functions are
+//! checked against the last type, and read that global. A flag records when the variable
+//! holds something else, so that reading it then is an error and not a stale or unset
+//! value. Taking over an imported name works the same way, except that until the
+//! binding runs there is a value to read: the imported one, if its type fits.
+
+use compiler.ast.{Module, pattern_leaf_idents}
+use compiler.core_ir.{CoreExpr, LocalId}
+use compiler.lower_core.context.{LowerCtx, StaleGuard}
+use compiler.lower_core.helpers.{global_func_expr}
+use compiler.mono_type.{MonoType}
+use lib.source.span.{Span}
+
+/// `slots` holds the global behind each name a top-level statement binds, in source
+/// order, `slot_types` the type of each global, and `last` each name's last binding.
+/// `retyped` lists the names that are bound at more than one type.
+pub type TopLevelBindings = .{
+  slots: Vector<LocalId>,
+  slot_types: Dict<Int, MonoType>,
+  last: Dict<String, Storage>,
+  guards: Dict<String, StaleGuard>,
+  retyped: Dict<String, Bool>,
+  next_global: Int,
+}
+
+pub type Storage = .{ slot: LocalId, ty: MonoType }
+
+/// Allocates the globals for all top-level variables.
+pub fn allocate_top_level_bindings(
+  ctx: LowerCtx,
+  module: Module,
+  types: Dict<Int, Vector<MonoType>>,
+) TopLevelBindings {
+  next_global := ctx.next_global
+  slots: Vector<LocalId> = []
+  slot_types: Dict<Int, MonoType> = Dict.new()
+  last: Dict<String, Storage> = Dict.new()
+  storage: Dict<String, Vector<Storage>> = Dict.new()
+
+  for item in module.items {
+    names: Vector<String> = []
+    tys: Vector<MonoType> = []
+
+    case item {
+      .Stmt(.Let(ls)) => {
+        if ls.is_rebind {
+          case last[ls.name] {
+            .Some(current) => {
+              slots = .append(current.slot)
+              continue
+            },
+            .None => {},
+          }
+        }
+
+        names = [ls.name]
+        tys = types[ls.value.id].unwrap_or([])
+      },
+      .Stmt(.LetPattern(lp)) => {
+        names = pattern_leaf_idents(lp.pattern)
+        tys = types[lp.value.id].unwrap_or([])
+      },
+      _ => {},
+    }
+
+    for name, i in names {
+      ty := tys.get(i).unwrap_or(.Void)
+      known := storage[name].unwrap_or([])
+      current := case known.find(fn(s) { s.ty == ty }) {
+        .Some(found) => found,
+        .None => {
+          fresh := Storage.{ slot: .{ id: next_global }, ty }
+          next_global = .inc()
+          slot_types[fresh.slot.id] = ty
+          storage[name] = known.append(fresh)
+          fresh
+        },
+      }
+
+      slots = .append(current.slot)
+      last[name] = current
+    }
+  }
+
+  guards: Dict<String, StaleGuard> = Dict.new()
+
+  retyped: Dict<String, Bool> = Dict.new()
+
+  for name, known in storage {
+    if known.len() > 1 {
+      retyped[name] = true
+    }
+
+    if retyped.has(name) or ctx.env.value_origins.has(name) {
+      guards[name] = .{ flag: .{ id: next_global }, imported: .None }
+      next_global = .inc()
+    }
+  }
+
+  .{ slots, slot_types, last, guards, retyped, next_global }
+}
+
+/// Makes names resolve the way a named function sees them: a top-level variable takes
+/// over the name of an imported value, and is read from the global of its last binding.
+pub fn enter_named_functions(
+  ctx: LowerCtx,
+  bindings: TopLevelBindings,
+  imported: Dict<String, LocalId>,
+) LowerCtx {
+  ctx.module_globals = imported
+  ctx.stale_guards = bindings.guards
+
+  for name, current in bindings.last {
+    ctx.module_globals[name] = current.slot
+
+    case bindings.guards[name] {
+      .Some(guard) => {
+        guard.imported = case imported[name] {
+          .Some(gid) => if !bindings.retyped.has(name)
+            and ctx.env.value_bindings[name] == .Some(current.ty) {
+            .Some(.{ id: gid.id })
+          } else {
+            .None
+          },
+          .None => .None,
+        }
+        ctx.stale_guards[name] = guard
+      },
+      .None => {},
+    }
+  }
+
+  ctx
+}
+
+/// Top-level code reads whatever is bound at each point, so it starts with the
+/// imported values and adds each variable as its statement is lowered.
+pub fn enter_top_level_code(ctx: LowerCtx, imported: Dict<String, LocalId>) LowerCtx {
+  ctx.module_globals = imported
+  ctx.stale_guards = Dict.new()
+  ctx
+}
+
+/// What a use of the module variable `name` evaluates to. `slot` is its global.
+pub fn read_module_variable(ctx: LowerCtx, name: String, slot: LocalId, ty: MonoType, span: Span) CoreExpr {
+  own := CoreExpr.{ kind: .GlobalLocal(.{ id: slot.id }), ty, span }
+  guard := case ctx.stale_guards[name] {
+    .Some(g) => g,
+    .None => return own,
+  }
+  other: CoreExpr = case guard.imported {
+    .Some(gid) => .{ kind: .GlobalLocal(gid), ty, span },
+    .None => {
+      message := "top-level variable `${name}` holds a value of another type at this point"
+      .{
+        kind: .Call(
+          global_func_expr(ctx.builtins.id("__error_string"), span),
+          [.{ kind: .LitStr(message), ty: .String, span }],
+        ),
+        ty: .Never,
+        span,
+      }
+    },
+  }
+  stale := CoreExpr.{ kind: .GlobalLocal(guard.flag), ty: .Bool, span }
+  .{ kind: .If(stale, other, own), ty, span }
+}
+
+/// The statement that records whether the variable now holds something a named
+/// function must not read from the variable's own global.
+pub fn set_stale(guard: StaleGuard, stale: Bool, span: Span) CoreExpr {
+  .{ kind: .GlobalSet(guard.flag, .{ kind: .LitBool(stale), ty: .Bool, span }), ty: .Void, span }
+}

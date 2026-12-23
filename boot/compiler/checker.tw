@@ -83,6 +83,11 @@ pub type CheckResult = .{
   diagnostics: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   pub_values: Dict<String, MonoType>,
+  // For each `:=` or annotated binding at top level, keyed by its value expression:
+  // the declared type of every name it binds, left to right. Two bindings of one name
+  // whose types are equal carry the identical `MonoType` here, however the source
+  // spells them, and so does an imported value the name takes over.
+  top_level_types: Dict<Int, Vector<MonoType>>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
@@ -5623,6 +5628,62 @@ fn collect_module_aliases(module: Module) Dict<String, Bool> {
   aliases
 }
 
+type TopLevelBinding = .{ value_id: Int, names: Vector<String>, types: Vector<MonoType> }
+
+// The names a top-level statement has just bound, with the types they got.
+fn top_level_binding(ctx: InferCtx, value: Expr, names: Vector<String>) TopLevelBinding {
+  types := collect name in names {
+    ctx.lookup_local(name).unwrap_or(.Void)
+  }
+  .{ value_id: value.id, names, types }
+}
+
+fn canonical_top_level_types(ctx: InferCtx, bindings: Vector<TopLevelBinding>) Dict<
+  Int,
+  Vector<MonoType>,
+> {
+  out: Dict<Int, Vector<MonoType>> = Dict.new()
+  known: Dict<String, Vector<MonoType>> = Dict.new()
+
+  for b in bindings {
+    types: Vector<MonoType> = []
+
+    for name, i in b.names {
+      ty := zonk(b.types[i], ctx.subst)
+      seen := case known[name] {
+        .Some(tys) => tys,
+        .None => case ctx.env.value_bindings[name] {
+          .Some(imported) => [imported],
+          .None => [],
+        },
+      }
+
+      case seen.find(fn(other) { ctx.same_type(other, ty) }) {
+        .Some(other) => types = .append(other),
+        .None => {
+          types = .append(ty)
+          seen = .append(ty)
+        },
+      }
+
+      known[name] = seen
+    }
+
+    out[b.value_id] = types
+  }
+
+  out
+}
+
+// `Never` unifies with every type but is only the same type as itself.
+fn same_type(ctx: InferCtx, a: MonoType, b: MonoType) Bool {
+  if a == .Never or b == .Never {
+    return a == b
+  }
+
+  ctx.unify(a, b, .{ file_id: 0, start: 0, end: 0 }, []).diags.len() == 0
+}
+
 pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Pass-boundary timestamps. Always sampled — six date.now() calls per module is
   // negligible — and folded into CheckTiming below; the frontend driver only reads
@@ -5729,41 +5790,18 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // bindings to get correct types and report real errors.
   any_type_updated := false
   pass3_diags: Vector<DiagKind> = []
+  top_level: Vector<TopLevelBinding> = []
 
   for item in module.items {
     case item {
-      .Stmt(.Let(ls)) => case ls.ty {
-        .None => {
-          r := check_let(ls, ctx, pass3_diags)
+      .Stmt(.Let(ls)) => {
+        case ls.ty {
+          .None => {
+            r := check_let(ls, ctx, pass3_diags)
 
-          // Check if the type changed from Pass 1
-          case r.ctx.lookup_local(ls.name) {
-            .Some(new_ty) => case ctx.lookup_local(ls.name) {
-              .Some(old_ty) => if old_ty != new_ty {
-                any_type_updated = true
-              },
-              .None => {
-                any_type_updated = true
-              },
-            },
-            .None => {},
-          }
-
-          ctx = r.ctx
-          pass3_diags = r.diags
-        },
-        _ => {},
-      },
-      .Stmt(.LetPattern(lp)) => case lp.ty {
-        .None => {
-          old_ctx := ctx
-          r := check_let_pattern(lp, ctx, pass3_diags)
-
-          // Re-checking may sharpen any leaf's type now that function return
-          // types are known; flag a change so stale Pass-2 fn diags recompute.
-          for name in pattern_leaf_idents(lp.pattern) {
-            case r.ctx.lookup_local(name) {
-              .Some(new_ty) => case old_ctx.lookup_local(name) {
+            // Check if the type changed from Pass 1
+            case r.ctx.lookup_local(ls.name) {
+              .Some(new_ty) => case ctx.lookup_local(ls.name) {
                 .Some(old_ty) => if old_ty != new_ty {
                   any_type_updated = true
                 },
@@ -5773,12 +5811,53 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
               },
               .None => {},
             }
-          }
 
-          ctx = r.ctx
-          pass3_diags = r.diags
-        },
-        _ => {},
+            ctx = r.ctx
+            pass3_diags = r.diags
+          },
+          .Some(ty_expr) => {
+            // Already checked, but the name takes this type again from here on.
+            ann := resolve_annotation(ty_expr, ctx, [])
+            ctx = ann.ctx.bind_local(ls.name, ann.ty)
+          },
+        }
+
+        if !ls.is_rebind {
+          top_level = .append(ctx.top_level_binding(ls.value, [ls.name]))
+        }
+      },
+      .Stmt(.LetPattern(lp)) => {
+        case lp.ty {
+          .None => {
+            old_ctx := ctx
+            r := check_let_pattern(lp, ctx, pass3_diags)
+
+            // Re-checking may sharpen any leaf's type now that function return
+            // types are known; flag a change so stale Pass-2 fn diags recompute.
+            for name in pattern_leaf_idents(lp.pattern) {
+              case r.ctx.lookup_local(name) {
+                .Some(new_ty) => case old_ctx.lookup_local(name) {
+                  .Some(old_ty) => if old_ty != new_ty {
+                    any_type_updated = true
+                  },
+                  .None => {
+                    any_type_updated = true
+                  },
+                },
+                .None => {},
+              }
+            }
+
+            ctx = r.ctx
+            pass3_diags = r.diags
+          },
+          .Some(ty_expr) => {
+            ann := resolve_annotation(ty_expr, ctx, [])
+            ctx = check_pattern(lp.pattern, ann.ty, ann.ctx, []).ctx
+          },
+        }
+
+        top_level = .append(ctx.top_level_binding(lp.value, pattern_leaf_idents(lp.pattern)))
       },
       _ => {},
     }
@@ -5867,6 +5946,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     diagnostics: cur_diags,
     method_calls: ctx.method_calls,
     pub_values,
+    top_level_types: ctx.canonical_top_level_types(top_level),
     iterable_lowering: ctx.iterable_lowering,
     rewrites: ctx.rewrites,
     lints: ctx.lints,

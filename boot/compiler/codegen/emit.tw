@@ -143,7 +143,6 @@ pub fn emit_module(
     func_sym_map,
     prepared_funcs,
     extern_imports: anf.extern_imports,
-    is_init_func: false,
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
@@ -1115,7 +1114,6 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     func_sym_map: base_ctx.func_sym_map,
     prepared_funcs: base_ctx.prepared_funcs,
     extern_imports: base_ctx.extern_imports,
-    is_init_func: func.is_init,
     loop_depth: 0,
     scratch_anyref_local,
     intrinsic_table: base_ctx.intrinsic_table,
@@ -1846,22 +1844,10 @@ fn emit_op(
     .AAssign(target, atom) => {
       tgt := lookup_slot(ctx, target)
       buf2 := emit_atom(atom, ctx, buf)
-      buf2 = .append(.LocalSet(tgt.index))
-
-      // For module globals in $init, also set the global
-      if ctx.is_init_func {
-        case ctx.registry.module_globals[tgt.source_local.id] {
-          .Some(gentry) => {
-            buf2 = .append(.LocalGet(tgt.index))
-            buf2 = .append(.GlobalSet(gentry.sym))
-          },
-          .None => {},
-        }
-      }
 
       // AAssign produces void; the result slot is never inspected, so skip
       // materializing the i31(0) sentinel (dead store in every rebinding).
-      buf2
+      buf2.append(.LocalSet(tgt.index))
     },
     .AGlobalSet(gid, atom) => case ctx.registry.module_globals[gid.id] {
       .Some(gentry) => {

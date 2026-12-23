@@ -529,6 +529,21 @@ regardless of source order, optionally `pub` for export, evaluated once at
 initialization. `pub` bindings cannot be rebound (each exported name is bound
 once); private bindings may be rebound at module scope following §7.4–7.5.
 
+A named function reads a module global when it runs, so it sees the value the
+variable has at the time of the call:
+
+```tw
+y := 1
+fn get() Int { y }
+get()   // 1
+y = 2
+get()   // 2
+```
+
+If top-level code binds the same name at several types, functions are checked against
+the last one. Reading the variable from a function while it holds a value of another
+type is a runtime error.
+
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
 statements execute top-to-bottom in source order, interleaved. Top-level

@@ -9,7 +9,7 @@ use @std.proc
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
 use compiler.anf_analysis.{
-  collect_assigned_locals, collect_free_locals, collect_init_binding_locals, set_has,
+  collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
 }
 use compiler.builtins.{make_builtin_registry}
 use compiler.opt.branch_simp.{branch_simplify}
@@ -70,16 +70,20 @@ fn compute_pinned(module: AnfModule) Dict<Int, Bool> {
   pinned
 }
 
-// Module globals assigned after their definition. Only init functions write them, and
-// name them by the same ids as locals, so a local that is assigned there can stand
-// for an unrelated global. That only keeps a copy that could have been removed.
+// Module globals that more than one statement stores to. Only init functions store to
+// globals, and the first store of each comes before anything that reads it there.
 fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
   written: Dict<Int, Bool> = Dict.new()
+  stored: Dict<Int, Bool> = Dict.new()
 
   for f in module.functions {
     if f.is_init {
-      for id in collect_assigned_locals(f.body).keys() {
-        written[id] = true
+      for id in collect_global_stores(f.body) {
+        if stored.has(id) {
+          written[id] = true
+        }
+
+        stored[id] = true
       }
     }
   }

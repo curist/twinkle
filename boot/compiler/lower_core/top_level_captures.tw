@@ -1,12 +1,11 @@
 //! Capture by value for closures and defers created by top-level code.
 //!
-//! A module variable is a global. `x := ...` and `x = ...` as top-level statements
-//! each make a new one, so a closure that read the old global keeps the old value.
-//! A rebinding inside a block, or an index or field update, writes the existing
-//! global instead, and a closure that reads the global when it runs would see it.
+//! A module variable is a global, and rebinding the variable or updating an index or
+//! a field stores to that global again. A closure that reads the global when it runs
+//! would see the new value.
 //!
-//! So where a closure or a `defer` is created, each such global it mentions is
-//! copied into a local, and the closure or deferred expression uses that local.
+//! So where a closure or a `defer` is created, each global that is stored to more than
+//! once and that it mentions is copied into a local, and the closure or deferred expression uses that local.
 //! From there it is an ordinary capture. Globals that are never written again keep
 //! being read directly and cost nothing.
 //!
@@ -25,9 +24,18 @@ pub type TopLevelCaptures = .{
 }
 
 // What stays fixed during the rewrite. `body_index` finds a closure's body in the
-// hoisted functions, `written` holds the globals assigned after their definition, and
-// `count` separates the two kinds of `Assign` target: ids below it are globals.
-type Globals = .{ count: Int, body_index: Dict<Int, Int>, written: Dict<Int, Bool> }
+// hoisted functions, `types` holds the declared types of this module's globals,
+// `written` the globals stored to after their definition, and `count` separates the
+// two kinds of `Assign` target: ids below it are globals.
+type Globals = .{
+  count: Int,
+  types: Dict<Int, MonoType>,
+  body_index: Dict<Int, Int>,
+  written: Dict<Int, Bool>,
+}
+
+// Globals stored to so far, and those stored to again.
+type Stores = .{ defined: Dict<Int, Bool>, written: Dict<Int, Bool> }
 
 type State = .{ hoisted: Vector<FunctionDef>, next_local: Int }
 
@@ -40,17 +48,22 @@ pub fn capture_top_level_values(
   init_stmts: Vector<CoreExpr>,
   hoisted: Vector<FunctionDef>,
   global_count: Int,
+  types: Dict<Int, MonoType>,
   next_local: Int,
 ) TopLevelCaptures {
-  globals := Globals.{ count: global_count, body_index: Dict.new(), written: Dict.new() }
+  globals := Globals.{ count: global_count, types, body_index: Dict.new(), written: Dict.new() }
 
   for def, i in hoisted {
     globals.body_index[def.func_id.id] = i
   }
 
+  stores := Stores.{ defined: Dict.new(), written: Dict.new() }
+
   for stmt in init_stmts {
-    globals.written = globals.collect_written(stmt, hoisted, globals.written)
+    stores = globals.collect_stores(stmt, hoisted, stores)
   }
+
+  globals.written = stores.written
 
   if globals.written.len() == 0 {
     return .{ init_stmts, hoisted, next_local }
@@ -69,28 +82,31 @@ pub fn capture_top_level_values(
   .{ init_stmts, hoisted: st.hoisted, next_local: st.next_local }
 }
 
-fn collect_written(
-  globals: Globals,
-  expr: CoreExpr,
-  hoisted: Vector<FunctionDef>,
-  written: Dict<Int, Bool>,
-) Dict<Int, Bool> {
-  walk := fn(acc: Dict<Int, Bool>, e: CoreExpr) { globals.collect_written(e, hoisted, acc) }
+fn collect_stores(globals: Globals, expr: CoreExpr, hoisted: Vector<FunctionDef>, stores: Stores) Stores {
+  walk := fn(acc: Stores, e: CoreExpr) { globals.collect_stores(e, hoisted, acc) }
 
   case expr.kind {
-    .Let(_, _, _) => fold_let_chain(expr, written, walk),
-    .Assign(target, value) => {
-      if target.id >= 0 and target.id < globals.count {
-        written[target.id] = true
+    .Let(_, _, _) => fold_let_chain(expr, stores, walk),
+    .GlobalSet(gid, value) => {
+      if stores.defined.has(gid.id) {
+        stores.written[gid.id] = true
       }
 
-      walk(written, value)
+      stores.defined[gid.id] = true
+      walk(stores, value)
+    },
+    .Assign(target, value) => {
+      if target.id >= 0 and target.id < globals.count {
+        stores.written[target.id] = true
+      }
+
+      walk(stores, value)
     },
     .MakeClosure(func_id, _) => case globals.body_index[func_id.id] {
-      .Some(i) => walk(written, hoisted[i].body),
-      .None => written,
+      .Some(i) => walk(stores, hoisted[i].body),
+      .None => stores,
     },
-    _ => fold_children(expr, written, walk),
+    _ => fold_children(expr, stores, walk),
   }
 }
 
@@ -126,7 +142,8 @@ fn mentions(
     },
     .Assign(target, value) => {
       if globals.written.has(target.id) and !found.has(target.id) {
-        found[target.id] = value.ty
+        // The value may be a diverging one, whose type is not the variable's.
+        found[target.id] = globals.types[target.id].unwrap_or(value.ty)
       }
 
       walk(found, value)

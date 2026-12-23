@@ -25,6 +25,10 @@ use .lower_core.operators.{lower_binary, lower_unary}
 use .lower_core.records.{lower_anon_record, lower_field, lower_named_record, lower_tuple}
 use .lower_core.statements.{lower_stmts}
 use .lower_core.strings.{lower_string_interp}
+use .lower_core.top_level_bindings.{
+  allocate_top_level_bindings, enter_named_functions, enter_top_level_code, read_module_variable,
+  set_stale,
+}
 use .lower_core.top_level_captures.{capture_top_level_values}
 use .lower_core.types.{tuple_field_types}
 use .lower_core.variants.{lower_array, lower_case, lower_index, lower_variant}
@@ -115,7 +119,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
     .Ident(name) => case ctx.lookup_local(name) {
       .Some(local_id) => .{ expr: .{ kind: .Local(local_id), ty, span: s }, ctx },
       .None => case ctx.module_globals[name] {
-        .Some(gid) => .{ expr: .{ kind: .GlobalLocal(GlobalId.{ id: gid.id }), ty, span: s }, ctx },
+        .Some(gid) => .{ expr: read_module_variable(ctx, name, gid, ty, s), ctx },
         .None => case ctx.lookup_func(name) {
           .Some(func_id) => .{ expr: .{ kind: .GlobalFunc(func_id), ty, span: s }, ctx },
           .None => {
@@ -349,41 +353,11 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
     }
   }
 
-  // Pre-pass 1: assign a distinct GlobalLocal ID to each module-level let.
-  // Keep the IDs in source order so $init can bind names sequentially and
-  // support top-level shadowing (e.g. `x := ...; ...; x := ...`).
-  module_let_globals: Vector<LocalId> = []
+  // Pre-pass 1: give every top-level variable its global. The slots are in source
+  // order, so $init can bind names one after the other as it is lowered.
+  bindings := allocate_top_level_bindings(ctx, module, check_result.top_level_types)
+  ctx.next_global = bindings.next_global
   pub_value_globals: Dict<String, LocalId> = Dict.new()
-
-  for item in module.items {
-    case item {
-      .Stmt(stmt) => case stmt {
-        .Let(ls) => {
-          gid := LocalId.{ id: ctx.next_global }
-          ctx.next_global = .inc()
-          ctx.module_globals[ls.name] = gid
-          module_let_globals = .append(gid)
-
-          if ls.is_pub {
-            pub_value_globals[ls.name] = gid
-          }
-        },
-        // Destructuring bind: allocate one global per leaf ident, in the same
-        // left-to-right order the emission pass will consume them. Destructured
-        // module bindings are never `pub`, so none feed `pub_value_globals`.
-        .LetPattern(lp) => {
-          for name in pattern_leaf_idents(lp.pattern) {
-            gid := LocalId.{ id: ctx.next_global }
-            ctx.next_global = .inc()
-            ctx.module_globals[name] = gid
-            module_let_globals = .append(gid)
-          }
-        },
-        _ => {},
-      },
-      _ => {},
-    }
-  }
 
   // Allocate phantom GlobalLocal IDs for imported module-level values.
   // These are resolved to their target module's actual IDs by the linker.
@@ -392,16 +366,17 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   defined_global_count := ctx.next_global
   imported_value_origins: Dict<Int, ExternalValueRef> = Dict.new()
   value_origin_cache: Dict<String, LocalId> = Dict.new()
+  imported_globals: Dict<String, LocalId> = Dict.new()
 
   for name, origin in ctx.env.value_origins {
     origin_key := "${origin.module_path}::${origin.func_name}"
 
     case value_origin_cache[origin_key] {
-      .Some(existing_gid) => ctx.module_globals[name] = existing_gid,
+      .Some(existing_gid) => imported_globals[name] = existing_gid,
       .None => {
         gid := LocalId.{ id: ctx.next_global }
         ctx.next_global = .inc()
-        ctx.module_globals[name] = gid
+        imported_globals[name] = gid
         value_origin_cache[origin_key] = gid
         imported_value_origins[gid.id] = ExternalValueRef.{
           module_path: origin.module_path,
@@ -410,6 +385,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
       },
     }
   }
+
+  ctx = enter_named_functions(ctx, bindings, imported_globals)
 
   // Ensure function-local ids do not collide with assigned module globals.
   if ctx.next_local < ctx.next_global {
@@ -459,26 +436,29 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   // top-level binding, not the final binding from the pre-pass.
   // Preserve imported value phantom entries so cross-module value access
   // works in top-level init code.
-  imported_globals: Dict<String, LocalId> = Dict.new()
-
-  for name in ctx.env.value_origins.keys() {
-    case ctx.module_globals[name] {
-      .Some(gid) => imported_globals[name] = gid,
-      .None => {},
-    }
-  }
-
-  ctx.module_globals = imported_globals
+  ctx = enter_top_level_code(ctx, imported_globals)
   module_let_index := 0
   init_stmts: Vector<CoreExpr> = []
   has_init := false
 
+  // Which guarded names currently hold something other than their last binding.
+  stale: Dict<String, Bool> = Dict.new()
+
+  for name, guard in bindings.guards {
+    if imported_globals.has(name) {
+      stale[name] = true
+      init_stmts = .append(set_stale(guard, true, Span.{ file_id: 0, start: 0, end: 0 }))
+    }
+  }
+
   for item in module.items {
+    bound_names: Vector<String> = []
+
     case item {
       .Stmt(stmt) => case stmt {
         .Let(ls) => {
           has_init = true
-          gid := module_let_globals[module_let_index]
+          gid := bindings.slots[module_let_index]
           module_let_index = .inc()
           r := lower_expr(ctx, ls.value)
           ctx = r.ctx
@@ -486,6 +466,11 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
             .{ kind: .GlobalSet(GlobalId.{ id: gid.id }, r.expr), ty: .Void, span: ls.span },
           )
           ctx.module_globals[ls.name] = gid
+          bound_names = [ls.name]
+
+          if ls.is_pub {
+            pub_value_globals[ls.name] = gid
+          }
         },
         .LetPattern(lp) => {
           has_init = true
@@ -495,10 +480,10 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
           // same order the pre-pass allocated them.
           r := lower_expr(ctx, lp.value)
           ctx = r.ctx
-          leaf_names := pattern_leaf_idents(lp.pattern)
+          bound_names = pattern_leaf_idents(lp.pattern)
 
-          for name in leaf_names {
-            gid := module_let_globals[module_let_index]
+          for name in bound_names {
+            gid := bindings.slots[module_let_index]
             module_let_index = .inc()
             ctx.module_globals[name] = gid
           }
@@ -560,9 +545,29 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
       },
       _ => {},
     }
+
+    for name in bound_names {
+      case bindings.guards[name] {
+        .Some(guard) => {
+          now := ctx.module_globals[name] != bindings.last[name].map(fn(b) { b.slot })
+
+          if now != stale[name].unwrap_or(false) {
+            stale[name] = now
+            init_stmts = .append(set_stale(guard, now, init_stmts[init_stmts.len() - 1].span))
+          }
+        },
+        .None => {},
+      }
+    }
   }
 
-  captured := capture_top_level_values(init_stmts, ctx.hoisted, ctx.next_global, ctx.next_local)
+  captured := capture_top_level_values(
+    init_stmts,
+    ctx.hoisted,
+    ctx.next_global,
+    bindings.slot_types,
+    ctx.next_local,
+  )
   init_stmts = captured.init_stmts
   ctx.hoisted = captured.hoisted
   ctx.next_local = captured.next_local

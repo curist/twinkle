@@ -517,6 +517,34 @@ pub fn collect_assigned_locals(expr: AnfExpr) Dict<Int, Bool> {
   out
 }
 
+/// The module globals `expr` stores to, one entry per store.
+pub fn collect_global_stores(expr: AnfExpr) Vector<Int> {
+  out: Vector<Int> = []
+  stack: Vector<AnfExpr> = [expr]
+
+  for stack.len() > 0 {
+    cur_expr := stack[stack.len() - 1]
+    stack = .drop_last()
+    done := false
+
+    for !done {
+      case cur_expr {
+        .Let(_, op, _, body) => {
+          case op {
+            .AGlobalSet(gid, _) => out = .append(gid.id),
+            _ => {},
+          }
+          stack = push_init_op_exprs(op, stack)
+          cur_expr = body
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  out
+}
+
 fn collect_assigned_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
   case expr {
     .Let(_, op, _, body) => {

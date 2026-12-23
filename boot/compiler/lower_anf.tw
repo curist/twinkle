@@ -251,8 +251,9 @@ fn max_local_id_in_pattern(pattern: CorePattern, max: Int) Int {
 // ── Entry points ────────────────────────────────────────────────────
 // Collect module-global types keyed by their linked GlobalId, by walking every
 // function body for GlobalSet stores. After linking+monomorphization each
-// defined global has exactly one store whose value type is concrete, so this is
-// a complete, authoritative oracle for backend type resolution.
+// defined global has at least one store. All its stores have the variable's type, which
+// is concrete, so this is a complete, authoritative oracle for backend type resolution.
+// A store of a diverging value never happens and only counts if it is the only one.
 fn collect_global_monos_expr(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int, MonoType> {
   cur := out
   stack: Vector<CoreExpr> = [expr]
@@ -263,7 +264,9 @@ fn collect_global_monos_expr(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int,
 
     case e.kind {
       .GlobalSet(gid, value) => {
-        cur[gid.id] = value.ty
+        if value.ty != .Never or !cur.has(gid.id) {
+          cur[gid.id] = value.ty
+        }
         stack = push_core_expr(stack, value)
       },
       .Let(_, value, body) => {
@@ -561,13 +564,16 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Expr
     },
     // ── Assign ──
     .Assign(local, value) => {
+      // Nothing is assigned when the value diverges.
+      if value.ty == .Never {
+        return lower_expr(value, state, accum)
+      }
+
       va := atomize(value, state, accum)
       r := va.state.fresh()
       tmp := r.local
       st := r.state
 
-      // Record the assign target's type in op_result_mono so the emitter
-      // can determine the mono type of module globals.
       st.op_result_mono[local.id] = value.ty
       pa := push_accum(va.accum, st, tmp, .AAssign(local, va.atom), .Void, expr.span)
       .{ expr: .Atom(.ALitVoid), state: pa.state, accum: pa.accum }
@@ -896,6 +902,10 @@ fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) AtomAcc
       .{ atom: .ALocal(tmp), state: pa.state, accum: pa.accum }
     },
     .Assign(local, value) => {
+      if value.ty == .Never {
+        return atomize(value, state, accum)
+      }
+
       va := atomize(value, state, accum)
       r := va.state.fresh()
       tmp := r.local

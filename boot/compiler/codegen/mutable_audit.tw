@@ -97,7 +97,6 @@ fn ctx_for_func(
     func_sym_map: Dict.new(),
     prepared_funcs: Dict.new(),
     extern_imports: Dict.new(),
-    is_init_func: false,
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table: Dict.new(),

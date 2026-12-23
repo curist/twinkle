@@ -1,0 +1,14 @@
+//! Fixture: a module whose functions run while its own top-level code is still
+//! rebinding the variables they read.
+
+level := 1
+pub before := current()
+level = 2
+pub between := current()
+level := 3
+
+pub fn current() Int {
+  level
+}
+
+pub limit := 5

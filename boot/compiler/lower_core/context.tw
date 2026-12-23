@@ -3,11 +3,15 @@
 use compiler.ast.{Expr}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.checker.{CheckResult, IterableLoweringInfo, MethodCallInfo}
-use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, LocalId}
+use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{FunctionOrigin, ResolvedEnv}
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
+
+/// Where a named function finds a variable whose own global may be out of date. While
+/// `flag` is set it reads `imported`, or stops with an error if there is none.
+pub type StaleGuard = .{ flag: GlobalId, imported: GlobalId? }
 
 pub type LowerCtx = .{
   type_map: Dict<Int, MonoType>,
@@ -19,6 +23,8 @@ pub type LowerCtx = .{
   next_func: Int,
   hoisted: Vector<FunctionDef>,
   module_globals: Dict<String, LocalId>,
+  // Set only while named functions are lowered: top-level code knows what it reads.
+  stale_guards: Dict<String, StaleGuard>,
   next_global: Int,
   current_fn_return_type: MonoType?,
   errors: Vector<DiagKind>,
@@ -56,6 +62,7 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     next_func: reg.next_id,
     hoisted: [],
     module_globals: Dict.new(),
+    stale_guards: Dict.new(),
     next_global: 0,
     current_fn_return_type: .None,
     errors: [],
