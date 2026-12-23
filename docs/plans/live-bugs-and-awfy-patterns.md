@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 10, 11, 15, 14, 26, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27, 10, 11, 15, 14, 26, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -216,6 +216,8 @@ lowering with "terminal in operand position".
 
 Two more rejections involve unboxed vectors: `p.items = v` where `v` is a top-level
 vector, and a closure nested three deep that captures one.
+
+At top level, `y = error("..")` and `y: Int = error("..")` are still rejected as well.
 
 ## Task 12: A closure inside a closure cannot capture an outer variable
 
@@ -686,6 +688,21 @@ rejected by the backend verifier, in this and earlier releases.
 Release note: the operands of an expression are now evaluated strictly from left to
 right, so `f(n, { n = 5; n })` passes the old `n` first; an update such as
 `v[i] = { ... }` whose block also changes `v` now discards that inner change.
+
+## Task 27: A nested update evaluates its index twice
+
+```tw
+w := [[1, 1], [2, 2], [3, 3]]
+w[next(c)][0] = 9
+```
+
+`next` returns 0, 1, 2 in turn from a `Cell`. Expected `[[9, 1], [2, 2], [3, 3]]` and one
+call. Prints `[[9, 2], [2, 2], [3, 3]]` after two calls: row 1 is read and row 0 written.
+Lowering in `lower_core/lvalues.tw` lowers the base again for the write. Release 0.20.0
+does the same.
+
+Evaluate each index and key once, left to right, for every mix of index, dict key and
+field at two and three levels, including the receiver shorthand (`w[i()] = .append(x)`).
 
 ## Noted for later
 
