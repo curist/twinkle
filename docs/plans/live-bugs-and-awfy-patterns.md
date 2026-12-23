@@ -347,6 +347,21 @@ adds a level. Once the shift reaches 30, `1 << (shift + 5)` in `vi_nav` wraps.
   `rt_arr__set_in_place` while that operation is untested on uneven tries.
 - Apply the same fix to stage0, which uses the same expression.
 
+**Fixed.** The reported cause was right, and there was a second way in: a join longer
+than 2^30 elements also needs shift 30, and also returned wrong elements.
+
+The height is now bounded by the trie's length instead of its history. `concat` joins
+neighbouring nodes at the seam when they fit into one, and `concat`, `slice`, `append`
+and `drop_last` drop root levels that hold too few nodes. Each repair touches one path
+from the root, so no operation rebuilds a vector. The rules and the resulting limit are
+in the header of `arr.tw`. Index arithmetic is also safe at the tallest trie the limit
+allows. Stage0 has the same fix.
+
+`vector_model_suite.tw` steers joins and cuts onto the root split for each element
+family and re-checks every version at the end. A tall trie now reads correctly, so a
+program cannot notice one; the stage0 test makes `get` trap on it instead. A fixture
+keeps writes to joined, cut and shortened vectors off `rt_arr__set_in_place`.
+
 ## Task 17: A closure in a generic function forgets captured type parameters
 
 When a type parameter reaches a closure only through a captured variable, the program
@@ -405,21 +420,6 @@ covers the general problem, and this is a much smaller trigger than the ones it 
 Find which pass overflows and how much stack each statement costs. Fix it here only if
 the change is contained. Otherwise record the finding in that plan. It does not block
 the correctness work.
-
-**Fixed.** The reported cause was right, and there was a second way in: a join longer
-than 2^30 elements also needs shift 30, and also returned wrong elements.
-
-The height is now bounded by the trie's length instead of its history. `concat` joins
-neighbouring nodes at the seam when they fit into one, and `concat`, `slice`, `append`
-and `drop_last` drop root levels that hold too few nodes. Each repair touches one path
-from the root, so no operation rebuilds a vector. The rules and the resulting limit are
-in the header of `arr.tw`. Index arithmetic is also safe at the tallest trie the limit
-allows. Stage0 has the same fix.
-
-`vector_model_suite.tw` steers joins and cuts onto the root split for each element
-family and re-checks every version at the end. A tall trie now reads correctly, so a
-program cannot notice one; the stage0 test makes `get` trap on it instead. A fixture
-keeps writes to joined, cut and shortened vectors off `rt_arr__set_in_place`.
 
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
