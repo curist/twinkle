@@ -1,0 +1,313 @@
+// Differential coverage for persistent vectors with uneven tries.
+//
+// `concat` and `slice` leave partially filled leaves inside the trie, so length
+// alone no longer says where an element lives. Each case applies the same edits
+// to a vector and to a model, then compares every element. The model is an
+// offset and a length over a Dict of keys, so it never relies on the vector
+// operations under test. Seeds are fixed, so a failure always reproduces.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+type Model = .{ cells: Dict<Int, Int>, start: Int, size: Int }
+
+fn build_model(n: Int, key: Int) Model {
+  cells: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    cells[i] = key + i
+  }
+  .{ cells, start: 0, size: n }
+}
+
+fn key_at(m: Model, i: Int) Int {
+  m.cells.get(m.start + i).unwrap_or(-1)
+}
+
+fn push_key(m: Model, key: Int) Model {
+  m.cells[m.start + m.size] = key
+  m.size = .inc()
+  m
+}
+
+fn put_key(m: Model, i: Int, key: Int) Model {
+  m.cells[m.start + i] = key
+  m
+}
+
+fn join_model(m: Model, other: Model) Model {
+  for i in 0..other.size {
+    m = .push_key(other.key_at(i))
+  }
+  m
+}
+
+fn narrow(m: Model, from: Int, to: Int) Model {
+  .{ cells: m.cells, start: m.start + from, size: to - from }
+}
+
+// Lengths around the tail, leaf and level boundaries.
+edge_sizes: Vector<Int> = [
+  0,
+  1,
+  2,
+  3,
+  31,
+  32,
+  33,
+  40,
+  63,
+  64,
+  65,
+  1023,
+  1024,
+  1025,
+  1055,
+  1056,
+  1057,
+]
+
+fn build<T>(n: Int, key: Int, make: fn(Int) T) Vector<T> {
+  collect i in 0..n {
+    make(key + i)
+  }
+}
+
+// Compare iteration, unchecked reads and checked reads with the model.
+fn matches<T: Eq>(xs: Vector<T>, m: Model, make: fn(Int) T, context: String) Result<Void, String> {
+  if xs.len() != m.size {
+    return .Err("${context}: length ${xs.len()}, expected ${m.size}")
+  }
+  seen := 0
+  for x, i in xs {
+    want := make(m.key_at(i))
+    if x != want {
+      return .Err("${context}: iteration differs at ${i} of ${m.size}")
+    }
+    if xs[i] != want {
+      return .Err("${context}: index differs at ${i} of ${m.size}")
+    }
+    seen = .inc()
+  }
+  if seen != m.size {
+    return .Err("${context}: iterated ${seen} of ${m.size}")
+  }
+  if m.size > 0 {
+    case xs.get(m.size - 1) {
+      .Some(x) => if x != make(m.key_at(m.size - 1)) {
+        return .Err("${context}: get differs at the last element of ${m.size}")
+      },
+      .None => return .Err("${context}: get found no last element"),
+    }
+  }
+  if xs.get(m.size) != .None {
+    return .Err("${context}: get past the end returned a value")
+  }
+  .Ok({})
+}
+
+fn next_seed(seed: Int) Int {
+  (seed * 1103515245 + 12345) % 2147483648
+}
+
+// A value in 0..n taken from the high bits, which vary most.
+fn pick(seed: Int, n: Int) Int {
+  seed / 65536 % n
+}
+
+fn near_edge(size: Int) Bool {
+  size <= 67 or size >= 1021 and size <= 1059
+}
+
+// Append every element of `ys` in a loop, which the compiler turns into a bulk
+// builder that starts from `xs`. Appending to `xs` itself keeps separate appends, so
+// the second name is deliberate.
+fn extend<T>(xs: Vector<T>, ys: Vector<T>) Vector<T> {
+  out := xs
+  for y in ys {
+    out = .append(y)
+  }
+  out
+}
+
+// Join two vectors, then remove elements one at a time until none are left.
+fn drain<T: Eq>(a: Int, b: Int, make: fn(Int) T) Result<Void, String> {
+  xs := build(a, 0, make).concat(build(b, 5000, make))
+  m := build_model(a, 0).join_model(build_model(b, 5000))
+  for m.size > 0 {
+    if near_edge(m.size) {
+      try matches(xs, m, make, "drain ${a}+${b}")
+    }
+    xs = .drop_last()
+    m.size = m.size - 1
+  }
+  matches(xs, m, make, "drain ${a}+${b}")
+}
+
+// Apply random edits. With `keep_old`, the version before each edit stays live
+// and is checked again afterwards; without it, edits may reuse the storage.
+fn random_edits<T: Eq>(seed: Int, steps: Int, keep_old: Bool, make: fn(Int) T) Result<Void, String> {
+  seed = next_seed(seed)
+  size := edge_sizes[pick(seed, edge_sizes.len())]
+  xs := build(size, 0, make)
+  m := build_model(size, 0)
+  for step in 0..steps {
+    old: Vector<T> = if keep_old {
+      xs
+    } else {
+      []
+    }
+    old_model := if keep_old {
+      m
+    } else {
+      build_model(0, 0)
+    }
+    key := (step + 1) * 10000
+    seed = next_seed(seed)
+    op := pick(seed, 9)
+    seed = next_seed(seed)
+    context := "step ${step} op ${op} size ${m.size}"
+    cond {
+      op == 0 and m.size < 1200 => {
+        n := edge_sizes[pick(seed, edge_sizes.len())]
+        xs = .concat(build(n, key, make))
+        m = .join_model(build_model(n, key))
+      },
+      op == 1 and m.size < 1200 => {
+        n := edge_sizes[pick(seed, edge_sizes.len())]
+        xs = build(n, key, make).concat(xs)
+        m = build_model(n, key).join_model(m)
+      },
+      op == 2 => {
+        from := pick(seed, m.size + 1)
+        seed = next_seed(seed)
+        to := from + pick(seed, m.size - from + 1)
+        xs = .slice(from, to)
+        m = .narrow(from, to)
+      },
+      op == 3 => {
+        from := pick(seed, 40).min(m.size)
+        xs = .slice(from, m.size)
+        m = .narrow(from, m.size)
+      },
+      op == 4 => {
+        for i in 0..pick(seed, 70) {
+          xs = .append(make(key + i))
+          m = .push_key(key + i)
+        }
+      },
+      op == 5 and m.size > 0 => {
+        for i in 0..8 {
+          seed = next_seed(seed)
+          at := pick(seed, m.size)
+          xs[at] = make(key + i)
+          m = .put_key(at, key + i)
+        }
+      },
+      op == 6 => {
+        n := pick(seed, 70)
+        xs = extend(xs, build(n, key, make))
+        m = .join_model(build_model(n, key))
+      },
+      _ => {
+        for _ in 0..pick(seed, 70).min(m.size) {
+          xs = .drop_last()
+          m.size = m.size - 1
+        }
+      },
+    }
+    try matches(xs, m, make, context)
+    if keep_old {
+      try matches(old, old_model, make, "${context}, earlier version")
+    }
+  }
+  .Ok({})
+}
+
+fn check_family<T: Eq>(make: fn(Int) T) Result<Void, String> {
+  for sizes in [(3, 40), (1, 33), (31, 33), (3, 1030), (40, 1024)] {
+    (a, b) := sizes
+    try drain(a, b, make)
+  }
+  for seed in 1..13 {
+    try random_edits(seed, 25, seed % 2 == 0, make)
+  }
+  .Ok({})
+}
+
+// The plain form of the drain, with a write before each pass and no generic
+// helpers between the join and the reads.
+fn drain_ints() Int {
+  xs: Vector<Int> = collect i in 0..3 {
+    i
+  }
+  tail: Vector<Int> = collect i in 0..40 {
+    i
+  }
+  xs = .concat(tail)
+  total := 0
+  for xs.len() > 0 {
+    xs[0] = xs[0] + 1
+    for x in xs {
+      total = total + x
+    }
+    xs = .drop_last()
+  }
+  total
+}
+
+fn drained_total() Int {
+  total := 0
+  for size in 1..44 {
+    // Every element left, plus one for each update made to the first so far.
+    total = total + 44 - size
+    for i in 0..size {
+      total = total
+        + if i < 3 {
+          i
+        } else {
+          i - 3
+        }
+    }
+  }
+  total
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("vector model")
+    .test(
+      "Int vectors match the model",
+      fn() {
+        check_family(fn(key) { key })
+      },
+    )
+    .test(
+      "Float vectors match the model",
+      fn() {
+        check_family(fn(key) { key.to_float() })
+      },
+    )
+    .test(
+      "Bool vectors match the model",
+      fn() {
+        check_family(fn(key) { key % 3 == 0 })
+      },
+    )
+    .test(
+      "Byte vectors match the model",
+      fn() {
+        check_family(fn(key) { Byte.from_int(key % 251).unwrap_or(0) })
+      },
+    )
+    .test(
+      "String vectors match the model",
+      fn() {
+        check_family(fn(key) {
+          "k${key}"
+        })
+      },
+    )
+    .test(
+      "a concrete Int vector drains after a join",
+      fn() { assert.equal(drain_ints(), drained_total()) },
+    )
+}

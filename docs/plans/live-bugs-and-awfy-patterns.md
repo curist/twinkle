@@ -258,6 +258,20 @@ must take its next leaf from a trie with uneven node sizes.
 - Fix the runtime operation in `boot/compiler/codegen/runtime/arr.tw`. Report whether
   stage0's copy has the same defect.
 
+**Fixed.** The tail was not the problem. A vector of at most 32 elements must keep all
+of them in its tail, and `get` skips the trie on that basis. An evenly filled trie runs
+out exactly at 32, so `drop_last` never checked. A concatenated one can reach 32 with
+elements still in small leaves, and then `get` either trapped or silently returned the
+wrong element. `drop_last` now rebuilds such a vector without a trie when it shrinks to
+32 elements.
+
+`drop_last` was the only operation that broke the rule. `vector_model_suite.tw` checks
+random sequences of joins, slices, appends, removals, writes and reads against an
+independent model, for each element family. Stage0 had the same defect and the same fix.
+On ordinary vectors, appends, reads and iteration cost the same as before. Each
+`drop_last` now also checks the length, which is measurable only when draining a large
+vector.
+
 ## Task 14: Unsupported `Dict` key types pass the type checker
 
 `docs/spec.md` limits `Dict` keys, and so `Set` elements, to a closed set of types.

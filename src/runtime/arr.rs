@@ -82,6 +82,7 @@ pub fn make() -> ModuleIR {
         slice_from_full_tree_fn(),
         slice_fn(),
         pop_tail_fn(),
+        flatten_to_tail_fn(),
         drop_last_fn(),
         gather_fn(),
         sort_i64_fn(),
@@ -3732,6 +3733,48 @@ fn sort_f64_fn() -> FuncDef {
     }
 }
 
+// flatten_to_tail(len, root, shift, tail) -> PVec
+// Build a vector of `len <= BF` elements from a trie and the tail after it, with
+// every element in the new tail and no root.
+fn flatten_to_tail_fn() -> FuncDef {
+    FuncDef {
+        name: "flatten_to_tail".into(),
+        params: vec![ValType::I32, ref_vec_internal(), ValType::I32, ref_array()],
+        results: vec![ref_pvec()],
+        locals: vec![ref_array_null(), ValType::I32],
+        body: vec![
+            Instr::RefNull(HeapType::None),
+            Instr::LocalGet(0),
+            Instr::ArrayNew(T_ARRAY.into()),
+            Instr::LocalSet(4),
+            Instr::LocalGet(1),
+            Instr::LocalGet(2),
+            Instr::LocalGet(4),
+            Instr::RefAsNonNull,
+            Instr::I32Const(0),
+            Instr::Call("copy_leaves".into()),
+            Instr::LocalSet(5),
+            Instr::LocalGet(4),
+            Instr::RefAsNonNull,
+            Instr::LocalGet(5),
+            Instr::LocalGet(3),
+            Instr::I32Const(0),
+            Instr::LocalGet(3),
+            Instr::ArrayLen,
+            Instr::ArrayCopy(T_ARRAY.into(), T_ARRAY.into()),
+            Instr::LocalGet(0),
+            Instr::I32Const(0),
+            Instr::RefNull(HeapType::Named(T_VEC_INTERNAL.into())),
+            Instr::LocalGet(4),
+            Instr::RefAsNonNull,
+            Instr::StructNew(T_PVEC.into()),
+        ],
+    }
+}
+
+// `get` reads vectors of at most BF elements from the tail alone. An evenly
+// filled trie loses its root exactly when it shrinks to that size; an uneven one
+// is moved into the tail by flatten_to_tail.
 fn drop_last_fn() -> FuncDef {
     FuncDef {
         name: "drop_last".into(),
@@ -3792,6 +3835,33 @@ fn drop_last_fn() -> FuncDef {
                             Instr::I32Const(1),
                             Instr::I32Sub,
                             Instr::ArrayCopy(T_ARRAY.into(), T_ARRAY.into()),
+                            Instr::LocalGet(1),
+                            Instr::I32Const(BF + 1),
+                            Instr::I32LeS,
+                            Instr::LocalGet(2),
+                            Instr::I32Const(0),
+                            Instr::I32GtS,
+                            Instr::I32And,
+                            Instr::If {
+                                result: None,
+                                then_body: vec![
+                                    Instr::LocalGet(1),
+                                    Instr::I32Const(1),
+                                    Instr::I32Sub,
+                                    Instr::LocalGet(0),
+                                    Instr::RefAsNonNull,
+                                    Instr::StructGet(T_PVEC.into(), PV_ROOT),
+                                    Instr::RefAsNonNull,
+                                    Instr::LocalGet(0),
+                                    Instr::RefAsNonNull,
+                                    Instr::StructGet(T_PVEC.into(), PV_SHIFT),
+                                    Instr::LocalGet(4),
+                                    Instr::RefAsNonNull,
+                                    Instr::Call("flatten_to_tail".into()),
+                                    Instr::Return,
+                                ],
+                                else_body: vec![],
+                            },
                             Instr::LocalGet(1),
                             Instr::I32Const(1),
                             Instr::I32Sub,
@@ -3869,6 +3939,28 @@ fn drop_last_fn() -> FuncDef {
                                 result: None,
                                 then_body: vec![Instr::I32Const(0), Instr::LocalSet(6)],
                                 else_body: vec![
+                                    Instr::LocalGet(1),
+                                    Instr::I32Const(BF + 1),
+                                    Instr::I32LeS,
+                                    Instr::If {
+                                        result: None,
+                                        then_body: vec![
+                                            Instr::LocalGet(1),
+                                            Instr::I32Const(1),
+                                            Instr::I32Sub,
+                                            Instr::LocalGet(5),
+                                            Instr::RefCast {
+                                                nullable: false,
+                                                heap: HeapType::Named(T_VEC_INTERNAL.into()),
+                                            },
+                                            Instr::LocalGet(7),
+                                            Instr::LocalGet(4),
+                                            Instr::RefAsNonNull,
+                                            Instr::Call("flatten_to_tail".into()),
+                                            Instr::Return,
+                                        ],
+                                        else_body: vec![],
+                                    },
                                     Instr::LocalGet(7),
                                     Instr::I32Const(B),
                                     Instr::I32GtS,

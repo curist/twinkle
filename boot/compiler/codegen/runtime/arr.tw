@@ -14,6 +14,16 @@
 //! Relaxed (RRB) nodes carry a size table so unbalanced concat/slice stay
 //! O(log N); typed vectors are radix-only and rebuild instead of relaxing.
 //!
+//! Every operation may assume the following, and must leave it true:
+//!   - `len` counts trie elements plus the tail, so `len - tail.len` is where the
+//!     tail starts. A trie position never follows from `len` alone.
+//!   - `root` is null exactly when `len <= rt_BF`. The tail then holds every
+//!     element, and `get` reads it without looking at the root.
+//!   - Leaves hold 1 to rt_BF elements and all sit at the same depth, `shift`.
+//!   - A node without a size table has only full children, except the last. Its
+//!     last child may be relaxed. A size table has one running total per child.
+//!   - A root may have a single child. Extra height costs time, not correctness.
+//!
 //! ## Representation families
 //! The same trie backs several element representations:
 //!   - boxed  `PVec`     — `anyref` (`Array`) leaves; the universal form.
@@ -272,6 +282,7 @@ pub fn module() WasmModule {
     slice_fn(),
     slice_take_fast_fn(),
     pop_tail_fn(),
+    flatten_to_tail_fn(),
     drop_last_fn(),
     gather_fn(),
     family_i64().pvec_gather_fn(),
@@ -5233,10 +5244,57 @@ fn sort_typed_fn(e: VecElem) FuncDef {
   }
 }
 
+// flatten_to_tail(len: i32, root: VecInternal, shift: i32, tail: Array) -> PVec
+// Build a vector of `len <= rt_BF` elements from a trie and the tail after it,
+// with every element in the new tail and no root.
+fn flatten_to_tail_fn() FuncDef {
+  ta := t_ARRAY
+
+  // p0=len, p1=root, p2=shift, p3=tail; L4=all, L5=trie_count
+  .{
+    name: "flatten_to_tail",
+    params: [.I32, .Ref(false, .Named(t_VEC_INTERNAL)), .I32, arr_ref()],
+    results: [pvec_ref()],
+    locals: [arr_null(), .I32],
+    body: [
+      .RefNull(.None_),
+      .LocalGet(0),
+      .ArrayNew(ta),
+      .LocalSet(4),
+      .LocalGet(1),
+      .LocalGet(2),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .I32Const(0),
+      .Call("copy_leaves"),
+      .LocalSet(5),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .LocalGet(5),
+      .LocalGet(3),
+      .I32Const(0),
+      .LocalGet(3),
+      .ArrayLen,
+      .ArrayCopy(ta, ta),
+      .LocalGet(0),
+      .I32Const(0),
+      .RefNull(.Named(t_VEC_INTERNAL)),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .StructNew(t_PVEC),
+    ],
+  }
+}
+
 // drop_last(vec: PVec?) -> PVec
 // Return vec without its last element; the empty vector if already empty.
 // O(1) amortized: shrinks the tail, pulling the last trie leaf back into the
-// tail only at a 32-boundary (then O(log n)). Inverse of push.
+// tail only when the tail runs out (then O(log n)). Inverse of push.
+//
+// An evenly filled trie loses its root exactly when it shrinks to rt_BF elements.
+// An uneven one can still hold elements in small leaves at that size, so it is
+// then moved into the tail by flatten_to_tail. That copies at most rt_BF elements
+// and happens once, because the result has no trie left.
 fn drop_last_fn() FuncDef {
   p_vec := 0
   l_len := 1
@@ -5303,6 +5361,33 @@ fn drop_last_fn() FuncDef {
               .I32Sub,
               .ArrayCopy(ta, ta),
               .LocalGet(l_len),
+              .I32Const(rt_BF + 1),
+              .I32LeS,
+              .LocalGet(l_trie_count),
+              .I32Const(0),
+              .I32GtS,
+              .I32And,
+              .If(
+                .None,
+                [
+                  .LocalGet(l_len),
+                  .I32Const(1),
+                  .I32Sub,
+                  .LocalGet(p_vec),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_ROOT),
+                  .RefAsNonNull,
+                  .LocalGet(p_vec),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_SHIFT),
+                  .LocalGet(l_new_tail),
+                  .RefAsNonNull,
+                  .Call("flatten_to_tail"),
+                  .Return,
+                ],
+                [],
+              ),
+              .LocalGet(l_len),
               .I32Const(1),
               .I32Sub,
               .LocalGet(p_vec),
@@ -5362,6 +5447,25 @@ fn drop_last_fn() FuncDef {
                 .None,
                 [.I32Const(0), .LocalSet(l_new_shift)],
                 [
+                  .LocalGet(l_len),
+                  .I32Const(rt_BF + 1),
+                  .I32LeS,
+                  .If(
+                    .None,
+                    [
+                      .LocalGet(l_len),
+                      .I32Const(1),
+                      .I32Sub,
+                      .LocalGet(l_new_root),
+                      .RefCast(false, .Named(t_VEC_INTERNAL)),
+                      .LocalGet(l_shift),
+                      .LocalGet(l_new_tail),
+                      .RefAsNonNull,
+                      .Call("flatten_to_tail"),
+                      .Return,
+                    ],
+                    [],
+                  ),
                   .LocalGet(l_shift),
                   .I32Const(rt_BITS),
                   .I32GtS,
