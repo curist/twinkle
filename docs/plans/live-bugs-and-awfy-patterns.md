@@ -22,7 +22,7 @@ detail and stay authoritative.
 
 ## Order
 
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 10, 11, 15, 14, 2, 8, 19,
+Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 10, 11, 15, 14, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -420,3 +420,16 @@ allows. Stage0 has the same fix.
 family and re-checks every version at the end. A tall trie now reads correctly, so a
 program cannot notice one; the stage0 test makes `get` trap on it instead. A fixture
 keeps writes to joined, cut and shortened vectors off `rt_arr__set_in_place`.
+
+## Task 20: A slice of 32 or fewer elements copies the whole source
+
+`slice` copies the entire source vector when the result has at most 32 elements, so
+its cost depends on the source and not on the result. Taking 2,000 slices of a
+300,000-element vector took about 500 ms at 32 elements and about 5 ms at 40. Release
+0.20.0 behaves the same. Small windows, chunks and prefixes are natural code.
+
+Copy only the leaves the window touches. Compare values with a list model for windows
+of 0 to 33 elements at leaf and node boundaries, on strict and uneven tries, for each
+element family. The cost of a small slice must not grow with the source length beyond
+the trie's depth. Check `drop_first`, string and `View` paths for the same shortcut, and
+stage0's copy.
