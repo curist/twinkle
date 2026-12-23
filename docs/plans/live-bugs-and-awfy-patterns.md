@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17, 18, 20, 21, 22, 23, 24, 25, 27, 11,
-28, 29, 10, 15, 14, 26, 2, 8, 19,
+28, 29, 30, 10, 15, 14, 26, 2, 8, 19,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
 are correct.
@@ -761,6 +761,8 @@ when a condition is known at compile time:
   checker. The type should come from the arms that do produce a value.
 - At top level, `y = error("..")` and `y: Int = error("..")` are rejected.
 - `return { println("x"); return n }` is rejected.
+- An index that never returns, as in `w[1][{ return 8 }] = 5`, crashes with "atomize:
+  Return in operand position". `break`, `continue` and `error` fail in related ways.
 
 The type of an expression that never returns must fit any expected type, in the checker
 and in every later pass, and folding a condition must leave the code as well typed as it
@@ -779,6 +781,13 @@ was before.
   is rejected. Including the parameter count separates them. Expected `11` then `123`.
 - Failures in the backend verifier and `stack_check.tw` should say that they are internal
   compiler errors, and `stack_check.tw` should state what it does not check.
+
+## Task 30: Indexed assignment through `IndexWrite` is rejected
+
+In a generic function with `C: IndexRead<E> + IndexWrite<E>`, `c[i] = e` is rejected with
+"cannot index into `C`". Spec 7.6 says it lowers through `set_at`. Accept it, together with
+the receiver shorthand and nested targets where the contracts allow them, and evaluate
+each index once as for concrete types.
 
 ## Noted for later
 
