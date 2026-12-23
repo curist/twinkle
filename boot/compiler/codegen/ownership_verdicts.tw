@@ -4,6 +4,7 @@ use @std.date
 use @std.proc
 
 use compiler.anf.{AnfExpr, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, IndexKind, OpKind}
+use compiler.anf_analysis.{collect_func_refs}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.cfg
 use compiler.codegen.variant_route
@@ -371,33 +372,8 @@ fn seed_param_indices(
   }
 }
 
-fn mark_closure_expr(e: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case e {
-    .Let(_, op, _, body) => mark_closure_expr(body, mark_closure_op(op, out)),
-    _ => out,
-  }
-}
-
-fn mark_closure_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case op {
-    .AMakeClosure(fid, _) => {
-      out[fid.id] = true
-      out
-    },
-    .AIf(_, t, e) => mark_closure_expr(e, mark_closure_expr(t, out)),
-    .AMatch(_, arms) => {
-      cur := out
-      for arm in arms {
-        cur = mark_closure_expr(arm.body, cur)
-      }
-      cur
-    },
-    .ALoop(body) => mark_closure_expr(body, out),
-    .ADefer(body) => mark_closure_expr(body, out),
-    _ => out,
-  }
-}
-
+// Functions that run with arguments the direct calls in the module do not show: exported
+// ones, and ones used as values, which any holder can call.
 fn unsafe_entry_funcs(opt: AnfModule) Dict<Int, Bool> {
   out: Dict<Int, Bool> = Dict.new()
   for ex in opt.lib_exports {
@@ -407,7 +383,7 @@ fn unsafe_entry_funcs(opt: AnfModule) Dict<Int, Bool> {
     }
   }
   for f in opt.functions {
-    out = mark_closure_expr(f.body, out)
+    out = collect_func_refs(f.body, false, out)
   }
   out
 }
@@ -465,7 +441,7 @@ fn all_func_targets(view: cfg.CfgView) Dict<Int, Bool> {
 // Whole-function owned-entry seeding for the current non-cloning codegen path.
 // A callee parameter may be seeded Unique only when every known direct call to
 // that callee passes a proven Unique + last-use argument for that consumed param,
-// and the callee is not exported or turned into a closure. Mixed caller shapes
+// and the callee is neither exported nor used as a value. Mixed caller shapes
 // must wait for true FunctionVariant cloning/dispatch; they keep the generic body.
 fn uniform_entry_seeds(
   opt: AnfModule,

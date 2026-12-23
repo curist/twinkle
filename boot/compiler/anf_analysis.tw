@@ -392,6 +392,78 @@ fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite>
   }
 }
 
+// ── function references ─────────────────────────────────────────────
+/// The functions `expr` refers to: stored, passed on or made into a closure in any
+/// position and, with `called`, the targets of direct calls too.
+///
+/// Every operation is listed, so a new one cannot be missed here.
+pub fn collect_func_refs(expr: AnfExpr, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case expr {
+    .Let(_, op, _, body) => collect_func_refs(body, called, op_func_refs(op, called, out)),
+    .Atom(a) => atom_func_ref(a, out),
+    .Return(.Some(a)) => atom_func_ref(a, out),
+    .Return(.None) => out,
+    .Break(.Some(a)) => atom_func_ref(a, out),
+    .Break(.None) => out,
+    .Continue => out,
+  }
+}
+
+fn op_func_refs(op: AnfOp, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case op {
+    .ACall(callee, args) => atoms_func_refs(
+      args,
+      if called {
+        atom_func_ref(callee, out)
+      } else {
+        out
+      },
+    ),
+    .AIf(c, then_e, else_e) => collect_func_refs(
+      else_e,
+      called,
+      collect_func_refs(then_e, called, atom_func_ref(c, out)),
+    ),
+    .AMatch(scrut, arms) => arms.fold(
+      atom_func_ref(scrut, out),
+      fn(acc, arm) { collect_func_refs(arm.body, called, acc) },
+    ),
+    .ALoop(inner) => collect_func_refs(inner, called, out),
+    .ABinOp(_, l, r, _) => atom_func_ref(r, atom_func_ref(l, out)),
+    .AUnOp(_, x, _) => atom_func_ref(x, out),
+    .AMakeClosure(fid, _) => {
+      out[fid.id] = true
+      out
+    },
+    .ARecord(_, fields) => fields.fold(out, fn(acc, f) { atom_func_ref(f.value, acc) }),
+    .ARecordGet(x, _, _) => atom_func_ref(x, out),
+    .ARecordUpdate(base, _, v, _, _) => atom_func_ref(v, atom_func_ref(base, out)),
+    .AVariant(_, _, atoms) => atoms_func_refs(atoms, out),
+    .AArrayLit(atoms) => atoms_func_refs(atoms, out),
+    .AIndex(x, i, _, _) => atom_func_ref(i, atom_func_ref(x, out)),
+    .AInit(x) => atom_func_ref(x, out),
+    .AAssign(_, x) => atom_func_ref(x, out),
+    .AGlobalSet(_, x) => atom_func_ref(x, out),
+    .ADefer(inner) => collect_func_refs(inner, called, out),
+    .AWrapAnyref(x, _) => atom_func_ref(x, out),
+    .AUnwrapAnyref(x, _) => atom_func_ref(x, out),
+  }
+}
+
+fn atoms_func_refs(atoms: Vector<Atom>, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  atoms.fold(out, fn(acc, a) { atom_func_ref(a, acc) })
+}
+
+fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case a {
+    .AGlobalFunc(fid) => {
+      out[fid.id] = true
+      out
+    },
+    _ => out,
+  }
+}
+
 // ── collect_init_binding_locals ─────────────────────────────────────
 // Collect locals introduced by AInit bindings. In $init these correspond to
 // source-level module bindings; other let-bound locals are compiler temporaries

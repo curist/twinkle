@@ -64,6 +64,7 @@ use .suites.first_class_method_suite
 use .suites.fix_suite
 use .suites.fixresult_reuse_suite
 use .suites.fmt_suite
+use .suites.function_value_suite
 use .suites.graph_scc_suite
 use .suites.group_resolution_suite
 use .suites.helper_alias_suite
@@ -230,6 +231,7 @@ runner.run_all([
   resolver_passes_suite.suite(),
   resolver_suite.suite(),
   never_completes_suite.suite(),
+  function_value_suite.suite(),
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),
   checker_suite.suite(),
