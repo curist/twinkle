@@ -1,6 +1,7 @@
 # Runtime uniqueness for in-place vector updates
 
-**Status:** Spec for a spike. Nothing here is adopted yet.
+**Status:** Spike done; the check works but cannot replace the analysis. See Findings.
+Nothing here is adopted.
 
 ## Goal
 
@@ -124,13 +125,172 @@ representation, and this document records why.
 
 ## Progress
 
-- [ ] Aliasing fixtures and benchmark, with a baseline
-- [ ] Ownership state on headers and nodes, always-copy mode
-- [ ] Clearing on aliasing, and borrowed parameters
-- [ ] Vectors in record fields
-- [ ] Measurements, including with the static proofs off
-- [ ] Recommendation, with each existing pass sorted into remove, reduce or keep
+- [x] Aliasing fixtures and benchmark, with a baseline
+- [x] Ownership state on headers and nodes, always-copy mode
+- [x] Clearing on aliasing, and borrowed parameters
+- [x] Vectors in record fields
+- [x] Measurements, including with the static proofs off
+- [x] Recommendation, with each existing pass sorted into remove, reduce or keep
 
 ## Findings
 
-None yet.
+### Recommendation
+
+**Do not remove the analysis on the strength of this check.** The check does what it was
+designed for: the forms that copied a path on every write are about ten times faster, with
+no wrong value found. But it cannot replace what the analysis is mostly used for today,
+which is choosing flat storage for a vector that is updated inside a helper. Without that,
+AWFY is 1.42x slower, against a limit of 1.10x, and keeping it keeps the analysis.
+
+Neither stop condition of this spec applies, but two of the continue conditions fail, so
+the plan as written should not go on. The question that decides whether it can be taken up
+again is about storage: can a helper such as `fn bubble(arr) { … arr }` get flat storage
+without a proof that its caller gave up the vector? One untested idea is to copy the
+parameter into flat storage on entry when the function loops over it. That needs no
+ownership, but it costs a copy per call, which suits `bubble` and not `permute`, whose
+`swap` is called for every exchange.
+
+### What was built
+
+`TWINKLE_RUNTIME_OWNERSHIP=on` or `copy` (always copy); off when unset.
+
+- `codegen/runtime/owned_vec.tw` adds the state and `set_owned` / `retire`.
+- `backend/runtime_ownership.tw` inserts them. It uses liveness and alias classes within a
+  function. Its only fact across functions is one bit per parameter: whether it is ever
+  more than read.
+- `TWINKLE_STATIC_SKIP` turns off single static passes: `region`, `call`, `param`,
+  `builder`, `vector`, `dict`, `record`.
+
+With the switch unset, generated code differs from before only in the function numbers in
+debug names.
+
+A fresh vector is not owned, so the first write to each part copies it once.
+
+### Results
+
+Medians in ms, with the range over runs. "Today" is static passes on, check off.
+
+Update forms, 5 runs:
+
+| Case | Today | Always copy | Check on | Check on, no static passes |
+|---|---|---|---|---|
+| Inline loop | 6.5 [6.3-6.8] | 7.0 | 6.4 [6.3-6.5] | 7.3 [6.8-7.6] |
+| Inline loop, stored boxed | 12.0 [11.9-12.7] | 13.6 | 12.0 [11.9-13.0] | 13.7 [12.4-14.8] |
+| Record helper | 148 [134-169] | 148 | 12.5 [12.4-12.9] | 14.1 [13.1-15.2] |
+| Nested record | 148 [117-155] | 124 | 14.7 [14.5-16.5] | 15.3 [14.4-17.2] |
+| Indirect call | 147 [121-150] | 146 | 13.2 [12.9-13.3] | 13.1 [12.5-14.2] |
+| Snapshot, then many writes | 74.7 [73.2-80.0] | 75.3 | 8.0 [7.5-8.5] | 8.2 [7.8-9.3] |
+| Read-only helper between writes | 835 [813-859] | 841 | 845 [817-855] | 851 [841-859] |
+| Old versions kept, few writes | 46.9 [40.3-49.4] | 42.2 | 43.6 [40.2-49.8] | 47.3 [39.8-48.4] |
+| Append, then write | 91.1 [86.6-97.2] | 96.8 | 90.3 [89.6-94.8] | 91.3 [89.6-99.7] |
+| Same, without the append | 3.3 [3.3-3.6] | 3.4 | 3.4 [3.3-3.4] | 3.9 [3.7-4.5] |
+| Same, without the write | 13.3 [12.9-14.6] | 14.3 | 13.5 [13.1-13.5] | 13.2 [13.0-15.3] |
+| Read-heavy | 26.0 [23.0-34.9] | 23.8 | 22.9 [22.7-23.6] | 23.5 [22.9-25.5] |
+
+The gap was path copying, not boxing. Boxing explains the step from 6.5 to 12 ms; path
+copying the step from 12 to 148.
+
+*Read-only helper* does not answer its question. The vector is stored unboxed and the
+helper takes it boxed, so every call converts all of it, today as well. That cost is large
+and exists without this work. A separate probe keeps the vector boxed in a record field and
+passes it to a reading helper before each write. It takes about 28 ms with the check and
+107 ms without, and its loop contains no `retire`, so borrowing holds.
+
+AWFY, ratio to today, all 17 benchmarks in the geometric mean:
+
+| Setting | Geometric mean | Losses above 10% |
+|---|---|---|
+| Check on, static passes on (5 runs) | 0.95x | `storage` 1.12x |
+| Check on, only the local flat-storage and builder passes (3 runs) | **1.42x** | `bubble` 18.8x, `sieve` 6.9x, `permute` 6.7x, `bounce` 1.17x, `storage` 1.17x |
+| Check on, only the builder pass (3 runs) | 1.99x | as above, and `bubble_direct` 14.6x, `sieve_direct` 9.4x, `queens` 1.21x |
+| Check off, only the local flat-storage and builder passes (3 runs) | 2.21x | `bubble` 98x, `sieve` 44x, `permute` 15.5x, `bounce` 9.0x, `queens` 1.17x |
+
+`nbody` runs in 0.4x of its time with the check on. Without `bubble`, `sieve` and `permute`
+the second row would be 0.94x.
+
+The compiler building itself, 8 interleaved runs per setting: 32.7 s [29.8-43.2] today,
+34.8 s [29.4-36.8] always copy, 34.1 s [30.1-37.0] with the check, 34.4 s [29.3-48.0] with
+the check and only the local passes. The medians differ by up to 6%, but comparing runs
+made next to each other gives 0.98x to 0.99x. Another session kept the machine busy, so
+this shows no slowdown and does not prove there is none.
+
+### What each loss is due to
+
+- `bubble`, `sieve`, `permute`: flat storage across calls. Removing the `call` and `param`
+  passes alone, or `variant_specialize` alone, costs 8x to 32x on each, with every other
+  pass on. `bubble_direct` and `sieve_direct` are the same programs without the helper and
+  lose nothing, because the local pass handles them.
+- `bubble_direct`, `sieve_direct`: the local flat-storage pass, which uses no ownership
+  facts. An owned tree is still 9 to 15 times slower than a flat array here, so the check
+  cannot make up for storage.
+- `storage`: the larger header. It allocates many small vectors, and the loss is there in
+  always-copy mode with the static passes on.
+- `bounce`: not isolated. The check recovers most of its 9x.
+
+The runs with one pass removed at a time were disturbed by other work on the machine.
+Only the losses of several times are used here; smaller ones say nothing.
+
+### What the switch-off measurement does not show
+
+- `TWINKLE_MUTABLE_PRODUCE=0` disables only the in-place decisions for vector writes, dict
+  writes and record updates. Flat storage, builders and specialization stay on. The rows
+  above use `TWINKLE_STATIC_SKIP` and `TWINKLE_VARIANT_SPECIALIZE=0` instead.
+- AWFY hardly uses `Dict`, so it says little about the in-place dict decisions.
+- Skipped passes do not produce results, but parts of the analysis may still run. The
+  compile time saved by removing it was not measured.
+
+### Short-lived append
+
+`append` copies a tail that has room, so only the tree stays shared and only its ownership
+is cleared. A full tail becomes a leaf of the result, and then both are cleared.
+
+The case runs in 90 ms with or without the check. Its two halves cost 3.4 and 13.5 ms, so
+the deferred local borrow rule could make it about five times faster at best. It is no
+slower than today.
+
+### Correctness
+
+- No difference in printed values between off, always-copy and on, with static passes on or
+  off: the new fixture `vector_versions.tw`, every program in both `sound_uniqueness`
+  fixture directories, and AWFY and benchmark checksums.
+- Random aliasing programs agree in all modes, and random `concat` / `slice` / `drop_last`
+  / `append` programs also agree with a separate model of the values. These generators are
+  not in the repository.
+- Taking out any one rule of the ownership pass makes the fixture or the random programs
+  fail. This found that vectors in globals had no test; the fixture now covers them.
+- The compiler built in each mode reaches a fixed point and emits the same bytes as today's.
+- The boot suite passes with the switch off. **With `on` four tests fail, and with `copy`
+  one of the same four.** All four look for a call named `rt_arr__set` in the generated
+  code, which is now `set_owned`; none checks a value. They are left failing.
+
+### Exit criteria
+
+| Continue if | Result |
+|---|---|
+| No output difference, no failing aliasing fixture | Met. The four failing tests above check code shape. |
+| Helper, nested, indirect and snapshot at least twice as fast | Met, by 9x to 12x. |
+| Read-heavy programs and the compiler at most 5% slower | Read-heavy: met. Compiler: no slowdown found, but the noise is wider than the 5% limit. |
+| Static proofs off: AWFY within 10%, larger losses traced | **Not met**: 1.42x. The large losses are traced; `bounce` is not. |
+| Majority of the analysis falls under remove | **Not met.** See below. |
+
+| Stop if | Result |
+|---|---|
+| Marking needs whole-program ownership facts | Does not apply. One read-only bit per parameter is enough. |
+| The gap is mostly boxing | Does not apply. |
+
+### Existing passes
+
+Lines are of the file, to show scale.
+
+| Pass | Sorted | Evidence |
+|---|---|---|
+| In-place vector writes, part of `mutable_produce` (1.4k) | Remove | The check matches it on every update form, and brings `bounce` from 9x to 1.17x. |
+| In-place dict writes and record updates, rest of `mutable_produce` | Keep for now | Out of scope: nothing here replaces them. AWFY and the compiler lost little without them, so whether they earn their place deserves its own test. |
+| `mutvec_region` (0.9k) | Keep | 9x to 15x on the direct benchmarks. Local, needs no ownership. |
+| `mutvec_call_*`, `mutvec_param_*`, `mutvec_aggregate_*`, `mutvec_propagate` (7.3k) | Keep | 7x to 19x on `bubble`, `sieve`, `permute`. The four parts were not separated. |
+| `variant_specialize` (0.9k) | Keep | The passes above are built on its result. |
+| `ownership`, `summary`, `param_shares`, `cfg`, `ownership_verdicts` (15.5k) | Keep, perhaps reduce | They feed the two rows above. How much only vector writes need was not determined. |
+| Builder regions | Keep | Different purpose; not affected. |
+
+The only part that can go is a fraction of `mutable_produce`. Against that, the check adds
+about 1.9k lines.
