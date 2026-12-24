@@ -1043,3 +1043,55 @@ compiler was shown to work without them.
 - The async host (`stdin` and `run_wasm` under JSPI), whose arrays have the same form.
 - `twk test` with the switch on for the programs it compiles, which needs the new expectations found
   in the second spike.
+
+## Principle: analysis is local and contained
+
+The run-time check gives correct and reasonably fast code by itself. Analysis may make it faster,
+under these rules:
+
+- **Local.** It looks at one function at a time, after inlining. The one fact that crosses
+  functions is the bit that says a parameter is only read.
+- **Contained.** No other pass depends on its result for correctness, and it can be switched off
+  or deleted alone.
+- **Cheap to miss.** Where it does not apply, the program is slower by a small constant factor and
+  prints the same.
+- **Bounded.** All such optimizations together stay within 1,500 lines, tests not counted. One that
+  needs an exception to these rules is left out, and its cost is accepted.
+
+## Fifth step: delete the old analysis
+
+**Status:** In progress, on `spike/runtime-uniqueness` only. `main` is not affected.
+
+Make flat storage the only form on the branch, then delete what it replaces, in stages: the storage
+passes, the passes that select `MutVec` across functions, variant specialization, the static
+in-place decisions, and last the core (`ownership`, `summary`, `param_shares`, `cfg`). Each stage
+is one commit that builds itself and passes the suite, so that it can be reverted alone. If another
+pass still needs something from a file, move that part or name the reason to keep it.
+
+Tests that check behavior stay. Tests of generated code get new expectations. Tests that only
+describe a deleted pass go with it, and are listed.
+
+Keep a build of today's compiler as the baseline for all comparisons. Report the lines really
+removed and added, the time and memory of the compiler building itself, and AWFY.
+
+Stop and report if output changes other than for `NaN` as described above, or if a large part of
+the core turns out to be needed.
+
+## Sixth step: recover speed locally
+
+Starts when the fifth step is done. First find out from generated code and profiles what each loss
+is due to; the causes given here are assumptions.
+
+1. **Check once per loop.** Where a loop neither shares nor resizes a vector, check before it that
+   the vector is flat and owned, and use the array directly inside. Otherwise run the normal loop.
+   Limit the size of loops that are duplicated. Aimed at `bubble` (1.83x) and `sieve` (1.49x).
+2. **Records in local variables.** Keep the fields of a record that does not escape in variables,
+   and build it only where it is needed whole, after inlining small helpers. Aimed at records in
+   loops (6.3x) and helpers (4.9x), and `permute` (3.05x).
+
+No ownership state is added to records. Updates through recursion (2.2x) are accepted.
+
+Keep an optimization only if it follows the principle above, gives at least 1.3x on what it is aimed
+at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
+build itself. The goal is AWFY at most 1.05x of today, and no single program above 2x. If that is
+missed, report what remains instead of adding a third optimization.
