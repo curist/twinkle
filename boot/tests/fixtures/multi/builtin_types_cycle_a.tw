@@ -1,0 +1,15 @@
+use .builtin_types_cycle_b as b
+
+pub type Node = .{ task: Task<Int>, seen: Set<Int>, next: b.Link }
+
+pub fn work(n: Int) Task<Int> {
+  if n == 0 {
+    Task.spawn(fn() { 40 })
+  } else {
+    b.work(n - 1)
+  }
+}
+
+pub fn wait(node: Node) Int {
+  node.task.await() + node.seen.len()
+}

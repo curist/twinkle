@@ -1,0 +1,19 @@
+use .builtin_types_cycle_a as a
+
+pub type Link = { End, Next(a.Node), Last(SendError) }
+
+pub fn work(n: Int) Task<Int> {
+  a.work(n)
+}
+
+pub fn node(n: Int) a.Node {
+  .{ task: work(n), seen: Set.from_vector([n]), next: .Last(.Closed) }
+}
+
+pub fn left(link: Link) Int {
+  case link {
+    .End => 0,
+    .Next(node) => node.seen.len(),
+    .Last(.Closed) => 1,
+  }
+}

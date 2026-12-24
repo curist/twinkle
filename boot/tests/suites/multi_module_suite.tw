@@ -151,6 +151,10 @@ fn has_call_to(expr: CoreExpr, target_id: Int) Bool {
   }
 }
 
+fn assert_exits_42(path: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_path_exit_code(path), 42)
+}
+
 pub fn suite() runner.Suite {
   dir := fixtures_dir()
   root := project_root()
@@ -901,6 +905,24 @@ pub fn suite() runner.Suite {
         } else {
           .Err("expected non-empty WAT from codegen")
         }
+      },
+    )
+    .test(
+      "a builtin type is the same type in every module",
+      fn() {
+        assert_exits_42("${dir}/builtin_types_main.tw")
+      },
+    )
+    .test(
+      "modules that use each other share the builtin types",
+      fn() {
+        assert_exits_42("${dir}/builtin_types_cycle_main.tw")
+      },
+    )
+    .test(
+      "only an imported module uses tasks",
+      fn() {
+        assert_exits_42("${dir}/task_only_in_import_main.tw")
       },
     )
 }

@@ -219,6 +219,11 @@ pub fn method_source_tid(env: ResolvedEnv, entry: TypeEntry) TypeId {
   }
 }
 
+// Whether values of this type have the methods of a builtin type. An alias can name one.
+fn has_builtin_methods(env: ResolvedEnv, entry: TypeEntry) Bool {
+  env.find_type_name(env.method_source_tid(entry)).map(is_builtin_type_name).unwrap_or(false)
+}
+
 fn me(method_name: String, function_name: String) MethodEntry {
   .{ method_name, function_name }
 }
@@ -844,6 +849,10 @@ pub fn extract_exports_for_module(
       methods: Dict.new(),
       values: [],
     }) {
+      if env.has_builtin_methods(exported.entry) {
+        continue
+      }
+
       entries: Vector<MethodEntry> = case env.lookup_type_methods(
         env.method_source_tid(exported.entry),
       ) {
@@ -903,6 +912,10 @@ pub fn extract_exports_for_module(
   exported_types := visible_types.concat(support_types)
 
   for exported in exported_types {
+    if env.has_builtin_methods(exported.entry) {
+      continue
+    }
+
     case env.lookup_type_methods(env.method_source_tid(exported.entry)) {
       .Some(entries) => {
         visible := collect entry in entries {
@@ -1370,16 +1383,26 @@ fn is_reserved_type_name(name: String) Bool {
     "Never" => true,
     "Vector" => true,
     "Dict" => true,
+    _ => is_builtin_type_name(name),
+  }
+}
+
+/// The named types that every module has from the start. Each is one type in the whole
+/// program, so a module neither exports them nor their methods.
+pub fn is_builtin_type_name(name: String) Bool {
+  case name {
     "Option" => true,
     "Result" => true,
     "Cell" => true,
-    "Channel" => true,
-    "SendError" => true,
     "Range" => true,
     "Iterator" => true,
     "IterItem" => true,
     "UnfoldStep" => true,
     "Order" => true,
+    "Task" => true,
+    "Set" => true,
+    "Channel" => true,
+    "SendError" => true,
     "Tuple2" => true,
     "Tuple3" => true,
     "Tuple4" => true,
@@ -2474,24 +2497,6 @@ fn plan_export_type_ids(env: ResolvedEnv, alias: String, exports: ModuleExports)
   ids
 }
 
-fn is_builtin_interface_type(name: String) Bool {
-  case name {
-    "Option" => true,
-    "Result" => true,
-    "Cell" => true,
-    "Channel" => true,
-    "Range" => true,
-    "Iterator" => true,
-    "IterItem" => true,
-    "UnfoldStep" => true,
-    "Order" => true,
-    "Tuple2" => true,
-    "Tuple3" => true,
-    "Tuple4" => true,
-    _ => false,
-  }
-}
-
 fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<String, Bool>) Dict<
   String,
   Bool,
@@ -2509,7 +2514,7 @@ fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<Str
         .None => return cur,
       }
 
-      if is_builtin_interface_type(name) or cur.has(name) {
+      if is_builtin_type_name(name) or cur.has(name) {
         return cur
       }
 
