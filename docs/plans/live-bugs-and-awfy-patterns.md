@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 33, 19, 10, 15, 31, 14, 26, 2,
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 10, 15, 31, 14, 26, 2,
 32, 8,
 then the in-place work (4, 5, 6). Programs that silently give wrong answers come
 first. No in-place optimization is extended until the ownership facts it relies on
@@ -804,8 +804,8 @@ control stops.
 The type of such an expression no longer depends on where it stands. Top-level statements
 used to be checked before the functions, so the first use of a function without a result
 annotation decided its type. The checker now finds these result types first, callees before
-callers. Only a result that depends on a top-level value, or on a cycle of such functions,
-is still decided by use. Top-level values are checked twice, and both times now share the
+callers. A result that depends on a top-level value, on a cycle of such functions, or on a
+container with an open element type, such as `[stop]` or `[]`, is still decided by use. Top-level values are checked twice, and both times now share the
 types that their uses decide, so `hs := [fn() { for true { .. } }]` works there as it does
 in a function. If nothing in a module decides the result type of a function that never
 returns, it is `Void`.
@@ -924,10 +924,47 @@ a second run changes nothing.
   `Task` value fails to link. Check the other builtin types in the same positions.
 - `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is rejected, although it is accepted
   with `C` declared before `D`. The order of type parameters must not matter.
-- A function without a result annotation that reads a top-level value is typed by its first
-  use, when that use comes before the value is known. With `fn f() { base }`, `base := "a"`
-  and `y: Int = f()`, a later `x := f()` hides the error and the module is invalid Wasm.
-  Report the type error wherever the use stands.
+- Annotated top-level statements are checked once, before all open types are known, and the
+  one error a later use reports is then dropped. This compiles a valid program wrongly:
+  with `fn f() { base[0] }`, `base := "abc".utf8_bytes()` and `x := f()`, a following
+  `if x < 98 { c := Cell.new(x) .. }` traps with "illegal cast", because `x` was taken for
+  an `Int`. It also accepts wrong ones, such as `y: String = x` after `x := f()` where `f`
+  returns `[stop]`, a top-level `Int`, or the result of a cycle of functions. The same code
+  must be accepted or rejected alike at top level and in a function. Checking the top level
+  again once the functions are done may be enough; that is untested.
+
+## Task 34: Short forms in vector literals, and the missing-arm hint
+
+Both are in 0.20.0 too.
+
+1. `[Shape.Circle(1.0), .Rect(2.0, 3.0)]` is rejected with "cannot synthesize type for this
+   expression", although the first element gives the type. `if` and `case` already accept the
+   short form in a later branch. The same holds for records: `[P.{ x: 1 }, .{ x: 2 }]`.
+   - Any element that names the type must be enough, wherever it stands, so
+     `[.Rect(2.0, 3.0), Shape.Circle(1.0)]` works too. Order must not matter.
+   - Cover nested literals, `Option`/`Result`, top level and in functions, generic element
+     types, and later elements that need the type inside (`[Shape.Circle(1.0), if c { .Dot } else { .Dot }]`).
+   - Check the reversed order in `if`, `case`, `cond` and `==` as well; make them agree
+     where the same mechanism serves, and report any that would need a different one.
+   - `[.Dot]` alone stays an error, with a message that names the fix. A wrong element is
+     still a normal type error at that element.
+   - Element evaluation order and generated code for programs accepted today do not change.
+2. The missing-arm hint always suggests `.Dot => {}`, which does not type check where the
+   `case` gives a value (boot/lib/source/diagnostics.tw:296, both the text and any LSP quick
+   fix built from it). Where a value is needed, suggest an arm that type checks as pasted;
+   keep `{}` where the result is Void. Test that applying the suggestion makes the program
+   check, for Float, String, record, Void and unknown result types.
+
+Update docs/spec.md where it describes contextual short forms. TDD, full gate, commit.
+
+Checked before starting:
+- Work today: `case n { 1 => .Dot, _ => Shape.Circle(1.0) }`, `.Dot == s`, named-first `if`
+  and `case`, `collect` with a named-first `if`, `.append(.Circle(1.0))`, annotated literals.
+- Rejected: `if c { .Dot } else { Shape.Circle(1.0) }`, `[Option.Some(1), .None]`,
+  `[[Shape.Dot], [.Circle(1.0)]]`, and every mixed literal, at top level and in functions.
+- `if` must therefore accept the reversed order as `case` already does. This is in scope.
+- `missing_arm_text` feeds `fixes`, the one source for both the terminal hint and the LSP
+  quick fix, so fix it there.
 
 ## Noted for later
 
