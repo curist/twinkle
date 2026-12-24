@@ -80,7 +80,18 @@ aliased briefly costs one copy of each path written later, and is then in place 
 Avoiding that copy takes decrements at every exit, on traps and suspended tasks, and
 through the children of each dropped value, on top of the garbage collector.
 
-The cost stays small unless the alias is created again on every iteration.
+The cost stays small unless the alias is created again on every iteration. Ordinary code
+does that:
+
+```tw
+for i in 0..n {
+  t := v.append(i) // used briefly
+  v[i] = t.len()
+}
+```
+
+`t` is a new vector that shares nodes with `v`, so each `append` clears the ownership of
+what they share, and the next write copies its path again.
 
 ### What static analysis is for
 
@@ -92,7 +103,7 @@ corrupts values, so each rule must be simple enough to check by hand.
 |---|---|
 | Last use of the variable | Move. In the spike. |
 | Argument to a function that only reads it | Borrow, by function summary. In the spike. |
-| Local alias that never escapes and is dead before the next write to either name | Could be a borrow. Deferred. |
+| Local alias, or a result that shares nodes, that never escapes and is dead before the next write to either name | Could be a borrow. Deferred. |
 | Stored in a container or closure that is later dropped | Clears. Its last reference is not known statically. |
 | Argument to an unknown function | Clears. |
 
@@ -131,6 +142,7 @@ and on.
 | Record helper, nested record, indirect call | Is the gap closed, and what does boxing leave? |
 | Snapshot, then many writes | Is a path copied once instead of on every write? |
 | Read-only helper called between writes | Does borrowing hold? |
+| A short-lived result sharing nodes, made on every iteration (`t := v.append(i)`) | How much does the deferred local borrow rule matter? |
 | Old versions kept, few writes | What does the bookkeeping cost? |
 | All of the above and AWFY, with the static proofs off and the check on | What would removing the analysis cost, and which pass is each loss due to? |
 | Read-heavy program, AWFY, the compiler building itself | Is there a regression? |
