@@ -4038,6 +4038,21 @@ fn synth_closure(
     },
     .None => {
       // The type comes from the body's value and from the `return`s in it.
+fn wrong_parameter_count(expected: Int, found: Int, span: Span) DiagKind {
+  parameters := fn(n: Int) {
+    if n == 1 {
+      "1 parameter"
+    } else {
+      "${n} parameters"
+    }
+  }
+  error_with_help(
+    span,
+    "expected a function with ${parameters(expected)}, found one with ${parameters(found)}",
+    [],
+  )
+}
+
       m := cur_ctx.fresh_meta()
       cur_ctx = m.ctx
       cur_ctx.current_ret = .Some(m.ty)
@@ -4072,7 +4087,10 @@ fn check_closure(
       prev_loop_depth := cur_ctx.loop_depth
       cur_ctx.current_ret = .Some(exp_ret)
       cur_ctx.loop_depth = 0
-      param_tys: Vector<MonoType> = []
+
+      if params.len() != exp_params.len() {
+        cur_diags = .append(wrong_parameter_count(exp_params.len(), params.len(), s))
+      }
 
       for i in 0..params.len() {
         p := params[i]
@@ -4082,7 +4100,6 @@ fn check_closure(
             ann := resolve_annotation(ty_expr, cur_ctx, cur_diags)
             cur_ctx = ann.ctx
             cur_diags = ann.diags
-            param_tys = .append(ann.ty)
 
             // Unify with expected param
             if i < exp_params.len() {
@@ -4098,11 +4115,11 @@ fn check_closure(
             pty := if i < exp_params.len() {
               exp_params[i]
             } else {
-              fm := cur_ctx.fresh_meta()
+              // The number of parameters is the error, not that this one has no type.
+              fm := cur_ctx.unreached_type(p.span)
               cur_ctx = fm.ctx
               fm.ty
             }
-            param_tys = .append(pty)
             cur_ctx = .bind_local(p.name, pty)
           },
         }

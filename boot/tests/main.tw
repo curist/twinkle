@@ -65,6 +65,7 @@ use .suites.first_class_method_suite
 use .suites.fix_suite
 use .suites.fixresult_reuse_suite
 use .suites.fmt_suite
+use .suites.function_parameter_count_suite
 use .suites.function_value_suite
 use .suites.graph_scc_suite
 use .suites.group_resolution_suite
@@ -359,6 +360,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   open_results_suite.suite(),
+  function_parameter_count_suite.suite(),
   operand_order_suite.suite(),
   nested_update_suite.suite(),
   demangle_suite.suite(),
