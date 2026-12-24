@@ -32,6 +32,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_versions") },
     )
     .test(
+      "how a vector is stored never shows, whatever its length and element type",
+      fn() Result<Void, String> { assert_fixture_runs("vector_storage") },
+    )
+    .test(
       "a value whose earlier name is dead is still updated in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("alias_moves_in_place")
