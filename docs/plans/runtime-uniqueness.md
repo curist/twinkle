@@ -3,8 +3,9 @@
 **Status:** Both spikes are done. The ownership check alone cannot replace the analysis. With
 flat storage as a run-time state most of the work across calls could go, but not every
 criterion holds. A third step showed that the type alone can decide how `Int` and `Bool`
-vectors are stored, which removes the boxing problem. See the findings of each. Nothing here
-is adopted.
+vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
+`Byte`, and the passes that choose storage are no longer needed with it. See the findings of
+each. Nothing here is adopted.
 
 ## Goal
 
@@ -823,7 +824,9 @@ boxed form today. Containers, closures and comparison would then need nothing ne
 
 ## Fourth step: `Float` and `Byte` vectors
 
-**Status:** In progress, on `spike/runtime-uniqueness`.
+**Status:** Done, on `spike/runtime-uniqueness`. The rule holds for every unboxed element type, and
+the passes that choose storage are not needed with it. One observable difference remains, for
+`NaN`; findings below.
 
 Give `Vector<Float>` and `Vector<Byte>` what `Int` and `Bool` vectors have: one unboxed form
 everywhere, decided by the type alone, with ownership and flat storage as run-time state. This is
@@ -852,3 +855,191 @@ analysis. `Float` can be kept without `Byte`; say what would then have to stay.
 
 No existing analysis is deleted in this step, and the switch stays off by default. Deleting the
 analysis on the spike branch, to replace the counted figures with real ones, comes after it.
+
+### Where byte vectors come from and go to
+
+Listed before anything was changed for `Byte`. "Host array" is the flat `$Array` of boxed values
+that every import and the JS bridge use; it is not a vector, and it keeps its form.
+
+| Place | Today | Needed for the unboxed form |
+|---|---|---|
+| `String.utf8_bytes` | string to host array, one element at a time, then `from_array` | Copy the string into a byte leaf (both are arrays of `i8`), and make that the flat vector |
+| `String.from_utf8` | `to_array`, then a check and a copy that read the host array | The same check and copy reading a byte leaf. A flat vector has that leaf already; a tree is copied into one |
+| `extern` parameter `Vector<Byte>` (`fs.write_bytes`, `stdout`/`stderr` `write_bytes`, `proc.run_wasm`, user externs) | `to_array` at the call | A `to_array` that reads a byte leaf |
+| `extern` result `Vector<Byte>` (`stdin.read_chunk`, `read_timeout`, user externs) | `from_array` at the call | A `from_array` that fills a byte leaf |
+| `extern` result `Result<Vector<Byte>, String>` (`fs.read_bytes`) | `from_read_file_result` changes the payload to a `PVec`; a generated helper builds the `Result` | The same with the other `from_array`; the helper names the type of the payload |
+| Library exports, both ways (`__lib_vec_to_array`, `__lib_vec_from_array`), and closures handed to JS | Boxed | The per-family forms that `Int` and `Bool` use. JS picks one by element type |
+| `Vector` operations and indexing, `collect`, literals, `Dict<Byte, _>.keys`, equality, `Channel`, `Task`, `Cell`, generic code | Boxed, or typed where the analysis allows it | Generated for the family, as for `Int`. Leaves are packed, so reads must be `array.get_u` |
+| `Vector<String>.join` in the prelude, `lib.json`, `@std.crypto`, `@std.buffer` `from_bytes`/`to_bytes`, the compiler's own Wasm writer | Twinkle code over the operations above | Nothing |
+| `String.get`, `slice`, `from_byte`, `from_char_code`, `builder_*`, `from_mem`, buffer loads and stores | Take or return single bytes or strings | Nothing |
+| Builtins `host_read_file`, `host_write_bytes`, `host_stdin_read_*`, `host_stdout_write_bytes`, `host_run_wasm` | Older form of the externs; no source name leads to them | Nothing |
+
+Every place knows from its type that it has a byte vector, so each can be decided by itself. No
+operation needs both forms of the vector, and none needs to know about the rest of the program.
+`Byte` can therefore go ahead.
+
+### Findings
+
+#### What changed
+
+- `Float` needed an entry in the family tables and nothing hand-written: the ownership word, `set`,
+  `append`, the in-place forms, flat state, `sort`, cutting and joining all come from the family or
+  from retyping the boxed code. The places that named `Int` and `Bool` now go through the family.
+- `Byte` needed the same entry, reads that do not extend the sign of a packed element, and the
+  conversions in the list above. A string now becomes a flat vector by one bulk copy. Reading a
+  string from bytes checks and copies the leaf of a flat vector directly; from a tree it copies
+  twice, as it does today.
+- The arrays given to and taken from a host are made straight from the unboxed vector, for `Int` and
+  `Bool` in library exports as well. The two conversions through a boxed vector that the third step
+  had left there are gone.
+
+#### The pipeline without the storage passes
+
+In flat mode, `prepare.tw` no longer calls `vector_storage.tw`, `route_typed_vec`, `typed_param_abi`
+or `tailify`. Nothing in them is still needed for code generation:
+
+- The compiler, the fixtures, the examples, AWFY and the benchmarks compile and pass.
+- The code is the same as with the passes in 74 of 76 programs compared, the compiler included. In
+  the other two, `tailify` had written a `return` where there is now a branch to the end of the
+  function.
+- What is left of `route_typed_vec` is one record type, `SwappedSetSite`, which
+  `typed_vector_ops.tw` uses to report the updates it chose. It would move there.
+
+The switch-off path still uses all four passes, so deleting them means making flat storage the only
+one.
+
+#### `NaN` in vectors that share content
+
+Two vectors that hold a `NaN` at the same place can compare differently than today:
+
+| Expression, with `a` holding a `NaN` | Today | Flat |
+| --- | --- | --- |
+| `a == a`, or a copy of `a` that was not updated | true | true |
+| `a == b`, built separately | false | false |
+| `a == a.append(x).drop_last()`, or `a` after an update that restored it | true | false |
+
+Today an element that both vectors share is one box, and `==` accepts a box as equal to itself.
+Unboxed elements have no identity, so they compare as numbers.
+
+Today's answer is not a fixed one either. It is false when both vectors happen to be stored unboxed.
+In this program the result of `r == s` changes from false to true when an unrelated `keep := [r.xs]`
+is added at the end:
+
+```tw
+type R = .{ xs: Vector<Float>, k: Int }
+r := R.{ xs: with_a_nan, k: 1 }
+s := bump(r)      // changes `k` and changes it back
+println("${r == s}")
+```
+
+The `Eq` contract in `docs/contracts.md` already covers this. `nan == nan` is false, a value compared
+with itself *may* skip its parts, and programs should not rely on either result. Both answers are
+within it, so this is a change in what some programs print, not a broken promise.
+
+With the type alone deciding, the answer no longer depends on other code. Matching today for all
+programs is not possible without boxes. Leaving `NaN` out, no difference was found; the bits of
+`NaN`, negative zero and subnormal elements are kept.
+
+#### Results
+
+All static passes that use ownership facts are off for flat storage. Median, with the range in
+brackets. Ratios are to today, on the same machine in interleaved runs.
+
+`boot/bench/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
+Five runs, load average 13 falling to 9:
+
+| Form (ms) | `Int` today | `Int` flat | `Float` today | `Float` flat | `Byte` today | `Byte` flat |
+| --- | --- | --- | --- | --- | --- | --- |
+| inline loop | 7.3 | 1.1 [1.1-1.1] | 18.5 | 1.1 [1.1-1.7] | 10.2 | 1.1 [1.1-3.2] |
+| record helper | 153.1 | 2.1 [2.1-5.2] | 129.7 | 2.1 [2.0-3.7] | 119.4 | 2.0 [2.0-2.2] |
+| nested record | 161.0 | 3.4 [3.2-7.3] | 187.1 | 3.7 [3.2-4.4] | 116.0 | 5.8 [3.2-9.6] |
+| indirect call | 149.1 | 2.7 [2.6-3.5] | 143.6 | 2.6 [2.6-2.8] | 94.9 | 2.6 [2.5-2.7] |
+| snapshot, then writes | 79.4 | 9.3 [7.6-13.6] | 174.3 | 7.9 [7.7-13.7] | 88.3 | 7.8 [7.3-11.9] |
+| append, then write | 86.6 | 96.4 [81.3-152.5] | 172.3 | 97.2 [84.7-137.3] | 120.3 | 76.6 [74.5-122.1] |
+| mostly reads | 27.1 | 3.1 [3.1-6.3] | 27.8 | 3.1 [3.1-6.0] | 27.2 | 3.1 [3.1-5.8] |
+| append in a helper | 3.0 | 3.1 [2.3-3.2] | 2.8 | 2.4 [2.3-3.2] | 2.8 | 2.1 [2.1-7.0] |
+
+After the third step the forms without an append took 12 to 25 ms for `Float` and `Byte`. The worst
+case against today is `Int` with an append before each write, 1.11x with overlapping ranges.
+
+`boot/bench/string_bytes_bench.tw`, seven runs, load average 7 to 8:
+
+| Case (ms) | Today | After the third step | Now | Ratio |
+| --- | --- | --- | --- | --- |
+| to bytes and back | 81.4 [79.7-84.8] | 80.0 | 4.0 [3.9-4.0] | 0.05x |
+| short strings | 11.9 [11.8-12.2] | 12.1 | 9.5 [9.4-9.6] | 0.80x |
+| scan bytes | 38.4 [37.9-40.7] | 38.5 | 2.5 [2.5-2.6] | 0.07x |
+| rebuild a string byte by byte | 80.9 [80.1-83.3] | 81.6 | 34.0 [33.7-34.5] | 0.42x |
+| lexer with bytes in a record | 36.0 [35.7-40.2] | 38.4 | 4.5 [4.4-5.2] | 0.12x |
+| cut and join | 49.1 [48.2-64.9] | 48.6 | 41.8 [41.3-42.3] | 0.85x |
+| join strings | 116.4 [115.2-122.9] | 119.6 | 89.7 [89.0-90.5] | 0.77x |
+| base64 | 27.8 [27.1-32.1] | 27.6 | 12.9 [12.5-13.8] | 0.46x |
+| SHA-256 | 25.4 [25.1-31.1] | 25.7 | 8.2 [8.1-8.7] | 0.32x |
+
+**Containers** (`Int` and `Bool`): 0.48x of today, the same as after the third step.
+
+**AWFY: unchanged from the third step.** Its 184 functions, runtime included, compile to the same
+code as before this step, once numbers in names are ignored. `nbody` had unboxed `Float` fields
+already. The timings of this step were too noisy to add anything.
+
+**The compiler building itself**, which the third step could not measure: compiled as today it takes
+37.8 s [32.9-40.0], and compiled flat without static passes 34.9 s [31.2-37.4]. In processor time
+that is 51.7 s [45.9-52.1] and 47.6 s [44.0-50.1]. These are six alternating runs of each at a load
+average of 6 to 10, both doing the same work with the same output. The ranges overlap, so the
+finding is that it is not slower. An attempt under a higher load was discarded.
+
+#### Correctness
+
+- Fixed points with the switch off, `on`, `flat`, `flat` without static passes, and `flat_copy`;
+  each of those compilers emits today's bytes. With the switch off, the code of the 70 programs
+  compared is that of the compiler before the spikes.
+- `twk test` with the switch off: 4128 passed. The suite compiled flat without static passes,
+  leaving out the five `dict_builder_shapes` tests as before: 4123 passed.
+- `vector_containers.tw` now also covers `NaN`, both zeros, infinities and a subnormal by their
+  bits, bytes 0 and 255, and lengths 64, 65 and 1056. `vector_bytes.tw` is new: strings, UTF-8
+  validation on flat vectors and trees, buffers, base64, hex, SHA-256 and streams, with updates
+  afterwards.
+- The random programs cover the four element types and agree in all eight modes, 40 of each kind in
+  the last round. The generated container programs are shorter than before: long ones exhausted the
+  stack of the compiler in every mode, today's included.
+- `independence.py` has a second program without updates and asks for the unboxed form in flat
+  modes. Before this step, 16 checks each failed for `Float` and `Byte`; now none does.
+- 192 out-of-range reads and writes give today's messages. Files, standard input and library exports
+  with `Float` and `Byte` vectors give the same results with the switch off, `flat` and `flat_copy`.
+- 796 fixtures and examples print what they print today, apart from timings and the function names
+  in the two traces already discussed in the second spike.
+
+One defect showed up, as a rejected program: the verifier expected byte vectors to be handed to an
+extern boxed. No wrong value was found.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Keeping a vector does not change other functions | met: 0 differences for all four types, 32 failed checks before |
+| Update forms cost what `Int` ones do, none above 1.2x of today | met: equal within the noise; 0.02x to 0.83x of today for `Float` and `Byte` |
+| No ordinary path converts a whole vector; strings copy once | met: no conversion in the generated code of AWFY, the fixtures, the container benchmark and the compiler. The verifier rejects one |
+| String and byte programs at most 1.2x of today; AWFY no worse than after the third step | met: 0.05x to 0.85x; AWFY has the same code |
+| Output the same in every mode, `NaN` and negative zero included | **not met for one case**: comparing vectors that share a `NaN`, see above. Met for everything else |
+| The two storage passes have nothing left to do | met: left out of the pipeline, along with `typed_param_abi` and `tailify` |
+
+Neither stop condition applies.
+
+**Recommendation: continue** with deleting the analysis on the spike branch. The `NaN` difference is
+allowed by the `Eq` contract, so it does not stand in the way; mention it in the release notes on
+adoption.
+
+#### Code
+
+This step adds 311 lines net to the compiler: 84 for `Float`, 227 for `Byte` and the pipeline. All
+steps together add about 5,180. The four passes left out, with the plan type they share, have 4,540
+lines, and the seven test suites written for them 2,745. That is counted, but unlike before the
+compiler was shown to work without them.
+
+#### What was not tested
+
+- Engines other than V8, and memory use.
+- User-written externs outside the standard library; they take the same path as `@std.fs`.
+- The async host (`stdin` and `run_wasm` under JSPI), whose arrays have the same form.
+- `twk test` with the switch on for the programs it compiles, which needs the new expectations found
+  in the second spike.
