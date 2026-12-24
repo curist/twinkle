@@ -340,6 +340,43 @@ fn test_large_types() Result<Void, String> {
   }
 }
 
+// Only a small part of the type grows, by one step in each round. The rest is large.
+fn test_slow_growth() Result<Void, String> {
+  large := collect i in 1..5 {
+    "b${i} := (b${i - 1}, b${i - 1}, b${i - 1}, b${i - 1})\n"
+  }
+
+  for (grown, base) in [
+    ("[@]", "[]"),
+    ("{ d := Dict.new()\n d[1] = @\n d }", "Dict.new()"),
+    ("fn() { @ }", "fn() { error(\"x\") }"),
+  ] {
+    for count in [1, 3] {
+      functions := collect i in 0..count {
+        next := grown.replace("@", "f${(i + 1) % count}(n - 1)._0")
+        "fn f${i}(n: Int) { b0 := (n, 1.0, \"s\", n)\n ${large.join("")} if n == 0 { (${base}, b4) } else { (${next}, b4) } }\n"
+      }
+      source := "${functions.join("")}f0(3)\n"
+      found := messages(source)
+
+      if found.len() != 1 or !found[0].contains("infinite type") {
+        return .Err("${found}: ${source}")
+      }
+    }
+  }
+
+  // Another error and an open value next to it.
+  found := messages(
+    "fn f(n: Int) { w := 1 + \"a\"\n if n == 0 { ([], n) } else { ([f(n - 1)._0], n) } }\nxs := []\nf(1)\n",
+  )
+
+  if found.len() == 2 and found.any(fn(m) { m.contains("infinite type") }) {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
 // The circle goes through a top-level value.
 fn test_endless_type_of_a_value() Result<Void, String> {
   for count in [2, 3, 24] {
@@ -358,6 +395,35 @@ fn test_endless_type_of_a_value() Result<Void, String> {
       if found.len() != 1 or !found[0].contains("infinite type") {
         return .Err("${found}: ${order}")
       }
+    }
+  }
+
+  .Ok({})
+}
+
+// Each place gets its type from the next one, and the last one is used at two types. So the
+// calls cannot share one type, and still the types settle in the end.
+fn test_many_rounds_without_shared_type() Result<Void, String> {
+  size := 20
+
+  for (place, first) in [("@", "[]"), ("[@]", "1")] {
+    params := collect i in 0..size + 1 {
+      "A${i}"
+    }
+    fields := collect i in 0..size + 1 {
+      "f${i}: A${i}"
+    }
+    values := collect i in 0..size - 1 {
+      "f${i}: ${place.replace("@", "r.f${i + 1}")}"
+    }
+    found := messages(
+      "type R<${params.join(", ")}> = .{ ${fields.join(", ")} }\nfn f(n: Int) { if n < 0 { error(\"x\") } else { r := f(n - 1)\n f(n).f${size}.append(1)\n f(n).f${size}.append(\"a\")\n R.{ ${values.join(
+        ", ",
+      )}, f${size - 1}: ${first}, f${size}: [] } } }\nfn go() { f(1).f0 }\n",
+    )
+
+    if found.len() > 0 {
+      return .Err("${place}: ${found}")
     }
   }
 
@@ -430,9 +496,11 @@ pub fn suite() runner.Suite {
     .test("errors", test_errors)
     .test("top-level values", test_top_level_values)
     .test("types that contain themselves", test_endless_types)
+    .test("a large type with a small part that grows", test_slow_growth)
     .test("a value whose type contains itself", test_endless_type_of_a_value)
     .test("large types", test_large_types)
     .test("types that take many rounds", test_many_rounds)
+    .test("many rounds without a type for all calls", test_many_rounds_without_shared_type)
     .test("type parameters with unusual names", test_names_like_inferred_ones)
     .test("the signature has the open parts as type parameters", test_signature)
 }

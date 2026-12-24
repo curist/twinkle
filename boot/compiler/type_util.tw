@@ -6,6 +6,19 @@
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedTypeParam}
 
+/// The types that `ty` is directly made of.
+pub fn type_parts(ty: MonoType) Vector<MonoType> {
+  case ty {
+    .Vector(inner) => [inner],
+    .Dict(k, v) => [k, v],
+    .Function(params, ret) => params.append(ret),
+    .Optional(inner) => [inner],
+    .Result(ok, err) => [ok, err],
+    .Named(_, named_args) => named_args,
+    _ => [],
+  }
+}
+
 pub fn subst_type_params(
   ty: MonoType,
   type_params: Vector<ResolvedTypeParam>,

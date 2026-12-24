@@ -59,8 +59,23 @@ pub fn is_inferred_type_param(param: ResolvedTypeParam) Bool {
   is_inferred_type_var(param.name)
 }
 
-/// The signature as one could write it: with ordinary names for the inferred type parameters.
+/// The name of a function in a module that does not import it but uses it as a method. No
+/// identifier looks like that. Use `shown_function_name` to show such a name.
+fn hidden_name(origin: FunctionOrigin) String {
+  "${origin.module_path}::${origin.func_name}"
+}
+
+/// The name that a function has in its own module.
+pub fn shown_function_name(name: String) String {
+  parts := name.split("::")
+  parts[parts.len() - 1]
+}
+
+/// The signature as one could write it: with the name that the function has in its module, and
+/// ordinary names for the inferred type parameters.
 pub fn as_shown(env: ResolvedEnv, sig: FunctionSig) FunctionSig {
+  sig.name = shown_function_name(sig.name)
+
   if !sig.type_params.any(is_inferred_type_param) {
     return sig
   }
@@ -1305,7 +1320,7 @@ pub fn with_methods_of_cycle(members: Vector<CycleEnv>) Vector<ResolvedEnv> {
 
       // An extern function keeps its name, which says what to import from the host.
       if sig.extern_module.is_none() {
-        sig.name = "${method.origin.module_path}::${method.origin.func_name}"
+        sig.name = method.origin.hidden_name()
       }
 
       if !env.func_index.has(sig.name) {

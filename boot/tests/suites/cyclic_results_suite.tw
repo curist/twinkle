@@ -7,6 +7,9 @@ use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.diagnostics
+use compiler.query.semantic
+use compiler.query.signature_help
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
@@ -531,6 +534,40 @@ fn test_open_short_form_in_import() Result<Void, String> {
   )
 }
 
+// The function of a method that is not imported has the name that its module gave it.
+fn test_shown_names() Result<Void, String> {
+  others: Program = [
+    ("b", "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n"),
+    (
+      "d",
+      "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\npub fn get(d: D, by: Int) { d.n * by }\npub fn cmp<T: Ord>(d: D, x: T) Bool { x < x }\n",
+    ),
+  ]
+  wrong := "use b\npub fn z() Int { 1 }\npub fn less() { b.mk().cmp(fn() { 1 }) }\n"
+  found := error_messages(analyzed(others.append(("a", wrong)), "a", cache.empty()))
+
+  if found.len() != 1 or !found[0].contains("required by cmp<T: Ord>") {
+    return .Err("${found}")
+  }
+
+  source := "use b\npub fn z() Int { 1 }\npub fn more() { b.mk().get(3) }\n"
+  documents := collect (name, text) in others.append(("a", source)) {
+    diagnostics.DocumentInput.{ uri: "file://${root()}/${name}.tw", version: .Some(1), text }
+  }
+  snapshot := semantic.snapshot_workspace(
+    cache.empty(),
+    .{ entry_uri: "file://${root()}/a.tw", project_root: root(), open_documents: documents },
+  )
+  at := try source.index_of("(3)").ok_or("no call")
+  help := try signature_help.signature_help(snapshot, at + 1, source).ok_or("no signature")
+
+  if help.name == "get" and help.label == "fn get(by: Int) Int" {
+    .Ok({})
+  } else {
+    .Err("${help.name}: ${help.label}")
+  }
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("cyclic_results")
@@ -545,6 +582,7 @@ pub fn suite() runner.Suite {
     .test("extern types", test_extern_types)
     .test("any order of imports", test_order_of_imports)
     .test("names do not arrive", test_names_do_not_arrive)
+    .test("names in errors and signatures", test_shown_names)
     .test("own names first", test_own_names_first)
     .test("a changed type of another module", test_changed_type_of_another_module)
     .test("an open short form in an import", test_open_short_form_in_import)
