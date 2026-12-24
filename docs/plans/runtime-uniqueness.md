@@ -24,6 +24,12 @@ own plan once the result is accepted.
 decision". This spec tests that choice. The non-goals stand until the spike is accepted;
 only then is that document changed.
 
+Why revisit it: the static approach was pushed as far as it would go, and each new shape
+of code needed more analysis. Whether a write copies then depends on what the optimizer
+recognizes, which a user cannot predict. With a check at run time it depends mostly on
+whether the program kept another reference to the value. That is expected to be smaller
+and easier to reason about; the spike has to show it.
+
 The "in-place updates that do not depend on style" task in
 `live-bugs-and-awfy-patterns.md` (branch `fix/live-bugs-and-awfy-patterns`) has the same
 goal by static means. Do not start its implementation before this spike has a result.
@@ -68,6 +74,43 @@ storage (`MutVec`) is the open question, because it is chosen at compile time an
 on ownership proofs. The spike must show how much speed depends on it, and whether the
 local analysis is enough to select it.
 
+### Why not a reference count
+
+A count would notice when an alias goes away; this state does not. A value that was
+aliased briefly costs one copy of each path written later, and is then in place again.
+Avoiding that copy takes decrements at every exit, on traps and suspended tasks, and
+through the children of each dropped value, on top of the garbage collector.
+
+The cost stays small unless the alias is created again on every iteration. Ordinary code
+does that:
+
+```tw
+for i in 0..n {
+  t := v.append(i) // used briefly
+  v[i] = t.len()
+}
+```
+
+`t` is a new vector that shares nodes with `v`, so each `append` clears the ownership of
+what they share, and the next write copies its path again.
+
+### What static analysis is for
+
+It keeps ownership from being cleared by an alias that is only temporary. When unsure, it
+clears, and the program pays for a copy. A wrong claim that a use only borrows still
+corrupts values, so each rule must be simple enough to check by hand.
+
+| Alias | Handling |
+|---|---|
+| Last use of the variable | Move. In the spike. |
+| Argument to a function that only reads it | Borrow, by function summary. In the spike. |
+| Local alias, or a result that shares nodes, that never escapes and is dead before the next write to either name | Could be a borrow. Deferred. |
+| Stored in a container or closure that is later dropped | Clears. Its last reference is not known statically. |
+| Argument to an unknown function | Clears. |
+
+Add the deferred rule only if measurements show real programs paying for those copies.
+Adding one more case at a time is how the present analysis grew.
+
 ## Scope of the spike
 
 `Vector<Int>` as a local, a parameter and a record field, including where it is stored
@@ -100,6 +143,7 @@ and on.
 | Record helper, nested record, indirect call | Is the gap closed, and what does boxing leave? |
 | Snapshot, then many writes | Is a path copied once instead of on every write? |
 | Read-only helper called between writes | Does borrowing hold? |
+| A short-lived result sharing nodes, made on every iteration (`t := v.append(i)`) | How much does the deferred local borrow rule matter? |
 | Old versions kept, few writes | What does the bookkeeping cost? |
 | All of the above and AWFY, with the static proofs off and the check on | What would removing the analysis cost, and which pass is each loss due to? |
 | Read-heavy program, AWFY, the compiler building itself | Is there a regression? |
@@ -294,3 +338,93 @@ Lines are of the file, to show scale.
 
 The only part that can go is a fraction of `mutable_produce`. Against that, the check adds
 about 1.9k lines.
+
+## Follow-up: flat storage at run time
+
+The spike left one question: can a vector stay flat across a call without a proof? A
+vector without a root already keeps all its elements in the tail. If the tail may have any
+length, flat becomes a state of the vector. A last use hands it on unchanged, and a write
+goes in place while it is owned.
+
+`examples/performance/compiler/flat_storage/bench.mjs` on `spike/runtime-uniqueness` tests
+this in hand-written Wasm GC. **It measures a model, not the compiler.** Ratios are of the
+fastest runs, over three repetitions, because the machine was busy.
+
+| Case | Proven flat | Owned tree | Flat at run time |
+|---|---|---|---|
+| `bubble` in a helper | 1x | 11-14x | 2.2-2.3x |
+| `sieve`, writes in a helper | 1x | 5.7-6.5x | 1.2-1.3x |
+
+`permute` has six elements and never becomes a tree, so flat storage is not what it needs.
+Against proven flat, unboxed elements without the state record take 1.6x, with the record
+2.0-2.1x, and boxed elements with the record 3.3-4.1x. Its loss is boxing and allocation.
+
+Reading a tree costs no more that could be seen. The branch on the root takes the place of
+the present one on the length.
+
+### Writing a shared flat vector
+
+| Case, against the owned tree | Convert to a tree | Copy flat |
+|---|---|---|
+| `bubble` after one share | 1.1-1.3x | 0.2x |
+| Snapshot, then write all | 1.2x | 0.25x |
+| Share before every write, 100 elements | 0.8-1.0x | 0.8-1.1x |
+| The same, 1000 | 0.7-1.2x | 5-7x |
+| The same, 10000 | 1.0x | 28-29x |
+| The same, 100000 | 0.9-1.0x | 65-72x |
+
+Converting is the safe rule. It must rewrite the shared header itself, which no program can
+observe. Otherwise writing repeatedly to one old version would convert it every time.
+Copying flat is faster when many writes follow, but the cost of a bad guess grows with the
+length. It suits only vectors of about a hundred elements.
+
+### What it means
+
+Putting these ratios for the three benchmarks into the AWFY result gives about 1.05x to
+1.08x. In the real compiler the tree lost up to twice as much as in this model; allowing
+for that gives about 1.15x. The limit is 1.10x, so this is **promising and not settled**.
+
+Not covered: append and spare capacity, `slice` and `concat` on flat vectors, element types
+other than `Int`, and code size from the wider inline paths.
+
+## Second spike: flat storage in the compiler
+
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+Build the design above into the compiler, behind the same kind of switch, to decide
+whether the analysis can go. It is only worth adopting if the result is **simpler** than
+what it replaces, at similar or better performance.
+
+Scope: `Vector<Int>` and `Vector<Bool>` (`sieve` needs the second), stored unboxed in
+record fields too, because `permute` loses to boxing. Every operation must accept a flat
+vector; one without a flat path may convert it to a tree first. A shared flat vector that
+is written becomes a tree, unless it is short. Other element types, nested vectors and
+`Dict` stay as they are, and nothing existing is deleted.
+
+"Static passes off" means without in-place vector decisions, flat storage across calls and
+variant specialization. The local flat-storage pass and the builders stay on, since they
+need no ownership facts.
+
+**Early gate.** With flat `Vector<Int>` working and static passes off, `bubble` must be at
+most 4x slower than today. The owned tree was 18.8x. If it is not, stop and say why.
+
+**Adopt** if all hold:
+
+- no difference in output between modes, and the test suite passes apart from tests that
+  only look for a function name;
+- static passes off: AWFY at most 1.10x of today overall, and every single loss above 1.5x
+  explained;
+- the record helper, nested record, indirect call and snapshot forms stay at least twice
+  as fast as today;
+- sharing before every write is at most 1.5x slower than today, at every length;
+- reading trees, and the compiler building itself, are at most 5% slower, measured on a
+  quiet machine;
+- the code that could then be removed clearly outweighs the code added.
+
+**Stop** if any of these fails for a reason that belongs to the design. The analysis then
+stays, and the ownership check alone becomes a separate decision.
+
+- [ ] Flat `Vector<Int>`, and the early gate
+- [ ] `Vector<Bool>`
+- [ ] Unboxed vectors in record fields
+- [ ] Measurements and recommendation
