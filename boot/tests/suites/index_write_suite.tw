@@ -193,6 +193,15 @@ fn test_missing_bounds() Result<Void, String> {
   assert_rejected("fn f<C: IndexWrite<Int>>(c: C) C { c[0..1] }\n", "without the bound `Sliceable`")
 }
 
+fn test_one_error_for_an_unreadable_part() Result<Void, String> {
+  src := "fn f<C: IndexWrite<Vector<Int>>>(c: C) C {\n  c[0][0] = .inc()\n  c\n}\n"
+
+  case codegen_harness.codegen_src(src) {
+    .Ok(_) => .Err("expected an error"),
+    .Err(message) => assert.equal(message.split("cannot index into").len() - 1, 1),
+  }
+}
+
 fn test_mismatches() Result<Void, String> {
   try assert_rejected(
     "fn f<C: IndexWrite<Int>>(c: C) C {\n  c[0] = \"a\"\n  c\n}\n",
@@ -256,6 +265,7 @@ pub fn suite() runner.Suite {
     .test("nested targets", test_nested_targets)
     .test("variables in the target", test_variables_in_the_target)
     .test("missing bounds", test_missing_bounds)
+    .test("one error for an unreadable part", test_one_error_for_an_unreadable_part)
     .test("mismatches", test_mismatches)
     .test("a slice in the target", test_slice_in_target)
     .test("same code as concrete", test_same_code_as_concrete)
