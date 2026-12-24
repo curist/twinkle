@@ -23,6 +23,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, mutvec_families}
+use compiler.ownership_mode.{ownership_mode}
 
 fn with_repr_wasm(info: SlotInfo, repr: ReprKind, wasm_type: ValType) SlotInfo {
   info.repr = repr
@@ -93,7 +94,7 @@ pub fn route_ids(builtins: BuiltinRegistry) RouteIds {
 // `result_entry.source_local` (emit/mutable_sites.tw site_for_result), NOT the
 // slot-assigned prepared id. Phase 3's decision remap consumes these to retarget
 // the owned-site in-place decision to set_in_place_i64.
-pub type SwappedSetSite = .{ func_id: Int, result_source_local: Int }
+pub type SwappedSetSite = .{ func_id: Int, result_source_local: Int, suffix: String }
 
 // Routed module: the rewritten funcs and every swapped set site. The typed-vector
 // slot overrides route applies land directly on each slot's SlotInfo.repr (the
@@ -108,9 +109,8 @@ type FamilyIds = .{
   len: Int,
   get: Int,
   gather: Int,
-  // Typed functional `set` id, populated only for the i64 family; `-1` for bool
-  // (no typed set in this sub-project). `rewrite_op` guards on `set >= 0`, so the
-  // bool family can never swap a `set_unsafe`.
+  // Typed functional `set` id, or `-1` for a family without one. `rewrite_op` guards
+  // on `set >= 0`, so such a family can never swap a `set_unsafe`.
   set: Int,
 }
 
@@ -124,10 +124,10 @@ fn families_ids(builtins: BuiltinRegistry) Vector<FamilyIds> {
       len: builtins.id("vector$len${f.suffix}").id,
       get: builtins.id("vector$get${f.suffix}").id,
       gather: builtins.id("vector$gather${f.suffix}").id,
-      set: if f.mono_key == "vec_i64" {
-        builtins.id("vector$set_i64").id
-      } else {
-        -1
+      set: cond {
+        f.mono_key == "vec_i64" => builtins.id("vector$set_i64").id,
+        f.mono_key == "vec_bool" and ownership_mode().is_flat() => builtins.id("vector$set_bool").id,
+        _ => -1,
       },
     }
   }
@@ -614,25 +614,15 @@ fn route_func(
   .{ func: cur, sites }
 }
 
-fn route_func_family(
+// Give the slots in `eligible_v` and the builders in `eligible_b` the storage of the
+// active family, and the operations on them its variants.
+fn apply_family(
   pf: PreparedFunc,
   fi: FamilyIds,
   ids: RouteIds,
-  builtins: BuiltinRegistry,
-  typed_fields: Dict<String, Bool>,
-  typed_payloads: Dict<String, Bool>,
-  src: EligSource,
-  plan: phys_plan.PhysPlan,
+  eligible_v: Dict<Int, Bool>,
+  eligible_b: Dict<Int, Bool>,
 ) FuncRoute {
-  sets := compute_eligible_v(pf, fi, ids, builtins, typed_fields, typed_payloads, src)
-  eligible_v := sets.eligible_v
-  eligible_b := sets.eligible_b
-  has_phys_return := sets.has_phys_return
-
-  if eligible_v.keys().len() == 0 {
-    return .{ func: pf, sites: [] }
-  }
-
   // Record the set sites this pass swaps (base in eligible_v) from the ORIGINAL
   // body, before rewrite retargets the callee — the scan keys on set_unsafe. Slot
   // ids are stable across rewrite, so the result-local site key is unchanged.
@@ -674,6 +664,110 @@ fn route_func_family(
 
   pf.slots = new_slots
   pf.body = new_body
+  .{ func: pf, sites }
+}
+
+// An index read yields a boxed element that is unboxed right after. A typed vector gives
+// the bare element, so the detour goes.
+fn read_bare(expr: PreparedExpr, vectors: Dict<Int, Bool>) PreparedExpr {
+  case expr {
+    .Let(slot, op, sp, body) => {
+      case op {
+        .AIndex(.ASlot(base), _, .Array, _) => if vectors.has(base.id) {
+          case body {
+            .Let(bare, .AUnwrapAnyref(.ASlot(boxed), _), _, rest) => if boxed.id == slot.id {
+              return .Let(bare, op, sp, read_bare(rest, vectors))
+            },
+            _ => {},
+          }
+        },
+        _ => {},
+      }
+      inner: PreparedOp = case op {
+        .AIf(c, a, b) => .AIf(c, read_bare(a, vectors), read_bare(b, vectors)),
+        .AMatch(scrutinee, arms) => .AMatch(
+          scrutinee,
+          collect arm in arms {
+            .{ pattern: arm.pattern, body: read_bare(arm.body, vectors) }
+          },
+        ),
+        .ALoop(b) => .ALoop(read_bare(b, vectors)),
+        .ADefer(b) => .ADefer(read_bare(b, vectors)),
+        _ => op,
+      }
+      .Let(slot, inner, sp, read_bare(body, vectors))
+    },
+    _ => expr,
+  }
+}
+
+/// Which slots of one function are typed, whatever their family.
+pub type FuncStorage = .{ vectors: Dict<Int, Bool>, builders: Dict<Int, Bool>, returns: Bool }
+
+/// Applies storage decided elsewhere. `storage` is keyed by function id.
+pub fn apply_storage(
+  funcs: Vector<PreparedFunc>,
+  builtins: BuiltinRegistry,
+  storage: Dict<Int, FuncStorage>,
+) RoutedModule {
+  ids := route_ids(builtins)
+  fis := families_ids(builtins)
+  swapped_sites: Vector<SwappedSetSite> = []
+  routed := collect pf in funcs {
+    case storage.get(pf.func_id.id) {
+      .Some(st) => {
+        for fi in fis {
+          in_family := fn(set: Dict<Int, Bool>) Dict<Int, Bool> {
+            out: Dict<Int, Bool> = Dict.new()
+            for sid, _ in set {
+              if slot_in_family_id(sid, pf.slots, fi.fam) {
+                out[sid] = true
+              }
+            }
+            out
+          }
+          vectors := in_family(st.vectors)
+          builders := in_family(st.builders)
+          if vectors.len() + builders.len() > 0 {
+            r := apply_family(pf, fi, ids, vectors, builders)
+            pf = r.func
+            pf.body = read_bare(pf.body, vectors)
+            swapped_sites = .concat(r.sites)
+          }
+        }
+        if st.returns {
+          pf.phys_return = candidate_typed_vec_family(pf.return_mono).map(pvec_wasm_type)
+        }
+      },
+      .None => {},
+    }
+    pf
+  }
+  .{ funcs: routed, swapped_sites }
+}
+
+fn route_func_family(
+  pf: PreparedFunc,
+  fi: FamilyIds,
+  ids: RouteIds,
+  builtins: BuiltinRegistry,
+  typed_fields: Dict<String, Bool>,
+  typed_payloads: Dict<String, Bool>,
+  src: EligSource,
+  plan: phys_plan.PhysPlan,
+) FuncRoute {
+  sets := compute_eligible_v(pf, fi, ids, builtins, typed_fields, typed_payloads, src)
+  eligible_v := sets.eligible_v
+  eligible_b := sets.eligible_b
+  has_phys_return := sets.has_phys_return
+
+  if eligible_v.keys().len() == 0 {
+    return .{ func: pf, sites: [] }
+  }
+
+  applied := apply_family(pf, fi, ids, eligible_v, eligible_b)
+  pf = applied.func
+  sites := applied.sites
 
   // Typed-return bridge: expose a physical typed result ABI, DERIVED from the
   // plan's returns entry (pvec_wasm_type(elem)) rather than hand-written — so a
@@ -1205,7 +1299,7 @@ fn collect_swapped_set_sites(
       .Some(info) => info.source_local.id,
       .None => sid,
     }
-    .{ func_id: func_id.id, result_source_local: src }
+    .{ func_id: func_id.id, result_source_local: src, suffix: fi.fam.suffix }
   }
 }
 

@@ -1958,7 +1958,8 @@ fn emit_op(
     },
     .AArrayLit(items) => {
       buf2 := emit_array_literal(items, result_mono, ctx, buf)
-      buf2.append(.LocalSet(result_idx))
+      boxed := ValType.Ref(true, .Named("rt_types__PVec"))
+      emit_coerce_stack(boxed, entry.val_type, result_mono, ctx, buf2).append(.LocalSet(result_idx))
     },
     .AIndex(base, index, kind, mono) => {
       buf2 := emit_index_op(base, index, kind, mono, result_vt, ctx, buf)
@@ -2584,11 +2585,11 @@ fn emit_intrinsic_vector_append(
   buf4 := emit_erased_container_ingress(args[1], ctx, buf3)
 
   case pvec_family_of(base_vt) {
-    .Some(fam) => if fam.mono_key == "vec_i64" {
-      buf4.append(.Call("rt_arr__push_i64")).append(.LocalSet(result_idx))
+    .Some(fam) => if fam.mono_key == "vec_i64" or fam.mono_key == "vec_bool" {
+      buf4.append(.Call("rt_arr__push${fam.suffix}")).append(.LocalSet(result_idx))
     } else {
       error(
-        "append emitter reached typed non-i64 vector base (${fam.mono_key}); routing should have demoted it",
+        "append emitter reached a typed vector base without push (${fam.mono_key}); routing should have demoted it",
       )
     },
     .None => buf4.append(.Call("rt_arr__push")).append(.LocalSet(result_idx)),

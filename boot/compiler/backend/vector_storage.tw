@@ -1,0 +1,531 @@
+//! Decides which vectors of a scalar element type store bare elements.
+//!
+//! Such a vector has its own struct type, so all places one vector can reach must agree:
+//! the slots it is copied to, the parameters, results and captures it is passed through,
+//! and the record fields and enum payloads it is stored in. This pass puts places that
+//! exchange a vector into one group. A group stores bare elements unless some place in it
+//! needs the boxed form: a generic container, a global, a function that is called through a
+//! value, or an operation that exists for boxed vectors only.
+//!
+//! Nothing is ever converted inside a group. Operations that go through all elements anyway
+//! (`gather`, sorting, literals, comparison) may convert at their edges instead.
+//!
+//! Used with flat storage only, in place of `typed_param_abi` and the eligibility part of
+//! `route_typed_vec`. Whether a vector is shared plays no part here.
+
+use compiler.backend.prepared_ir.{
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, PreparedPattern, SlotId,
+}
+use compiler.backend.route_typed_vec.{FuncStorage}
+use compiler.base_env.{first_user_type_id}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{FuncId, LibExport}
+use compiler.elem_family.{elem_family_of, mutvec_families}
+use compiler.mono_type.{TypeId}
+use compiler.resolver.{ResolvedEnv}
+
+pub type StoragePlan = .{
+  funcs: Dict<Int, FuncStorage>,
+  // "type:field" and "type:variant:index"
+  fields: Dict<String, Bool>,
+  payloads: Dict<String, Bool>,
+}
+
+type Pair = .{ a: Int, b: Int }
+
+type Groups = .{
+  // Places that hold the same vector at some time, or a builder and its result.
+  pairs: Vector<Pair>,
+  // Places that hold the same builder.
+  copies: Vector<Pair>,
+  boxed: Vector<Int>,
+  builders: Vector<Int>,
+  fields: Dict<String, Int>,
+  payloads: Dict<String, Int>,
+  count: Int,
+}
+
+type FuncPlaces = .{ pf: PreparedFunc, base: Int, result: Int }
+
+type OpKind = {
+  // Reads the vector and keeps nothing of it.
+  Reads,
+  // Returns a changed version of its first argument.
+  Updates,
+  // Creates a vector.
+  Creates,
+  NewBuilder,
+  Pushes,
+  Freezes,
+}
+
+type Ctx = .{
+  env: ResolvedEnv,
+  funcs: Dict<Int, FuncPlaces>,
+  known: Dict<Int, OpKind>,
+  builtins: BuiltinRegistry,
+}
+
+// Where a value goes: `result` for `return`, `loop_` for `break`.
+type Exits = .{ result: Int, loop_: Int }
+
+nowhere := -1
+
+pub fn plan_vector_storage(
+  funcs: Vector<PreparedFunc>,
+  exports: Vector<LibExport>,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+) StoragePlan {
+  g := Groups.{
+    pairs: [],
+    copies: [],
+    boxed: [],
+    builders: [],
+    fields: Dict.new(),
+    payloads: Dict.new(),
+    count: 0,
+  }
+  places: Dict<Int, FuncPlaces> = Dict.new()
+  for pf in funcs {
+    top := 0
+    for sid, _ in pf.slots {
+      top = .max(sid + 1)
+    }
+    result := if elem_family_of(pf.return_mono).is_some() {
+      g.count + top
+    } else {
+      nowhere
+    }
+    places[pf.func_id.id] = .{ pf, base: g.count, result }
+    g.count = g.count + top + 1
+  }
+
+  ctx := Ctx.{ env, funcs: places, known: known_ops(builtins), builtins }
+  for exp in exports {
+    case exp.target {
+      .Function(fid) => g = .box_signature(ctx, fid),
+      .Value(_) => {},
+    }
+  }
+  for pf in funcs {
+    case places.get(pf.func_id.id) {
+      .Some(f) => g = .add_expr(ctx, f, pf.body, f.result, .{ result: f.result, loop_: nowhere }),
+      .None => {},
+    }
+  }
+  g.solve(funcs, places)
+}
+
+fn known_ops(b: BuiltinRegistry) Dict<Int, OpKind> {
+  out: Dict<Int, OpKind> = Dict.new()
+  names: Vector<(String, OpKind)> = [
+    ("vector$len", .Reads),
+    ("vector$get", .Reads),
+    ("vector$gather", .Creates),
+    ("vector$sort_i64", .Creates),
+    ("vector$sort_f64", .Creates),
+    ("vector$make", .Creates),
+    ("vector$set_unsafe", .Updates),
+    ("vector$append", .Updates),
+    ("vector$builder_new", .NewBuilder),
+    ("vector$builder_push", .Pushes),
+    ("vector$builder_freeze", .Freezes),
+  ]
+  for n in names {
+    (name, kind) := n
+    out[b.id(name).id] = kind
+  }
+  out
+}
+
+// ── Places ──────────────────────────────────────────────────────────
+fn slot_place(f: FuncPlaces, sid: SlotId) Int {
+  case f.pf.slots.get(sid.id) {
+    .Some(info) => if elem_family_of(info.mono).is_some() {
+      f.base + sid.id
+    } else {
+      nowhere
+    },
+    .None => nowhere,
+  }
+}
+
+fn atom_place(f: FuncPlaces, a: PreparedAtom) Int {
+  case a {
+    .ASlot(sid) => f.slot_place(sid),
+    _ => nowhere,
+  }
+}
+
+fn need_boxed(g: Groups, place: Int) Groups {
+  if place != nowhere {
+    g.boxed = .append(place)
+  }
+  g
+}
+
+fn box_all(g: Groups, f: FuncPlaces, atoms: Vector<PreparedAtom>) Groups {
+  for a in atoms {
+    g = .need_boxed(f.atom_place(a))
+  }
+  g
+}
+
+fn join(g: Groups, a: Int, b: Int) Groups {
+  cond {
+    a == nowhere => g.need_boxed(b),
+    b == nowhere => g.need_boxed(a),
+    _ => {
+      g.pairs = .append(.{ a, b })
+      g
+    },
+  }
+}
+
+// The value of `a` is stored at `dst`. A global, the only other atom with a vector type,
+// holds the boxed form.
+fn flow(g: Groups, f: FuncPlaces, a: PreparedAtom, dst: Int) Groups {
+  src := f.atom_place(a)
+  if src != nowhere and dst != nowhere {
+    g.copies = .append(.{ a: src, b: dst })
+  }
+  g.join(src, dst)
+}
+
+type Keyed = .{ g: Groups, place: Int }
+
+fn field_place(g: Groups, tid: TypeId, field: Int) Keyed {
+  key := "${tid.id}:${field}"
+  case g.fields.get(key) {
+    .Some(place) => .{ g, place },
+    .None => {
+      place := g.count
+      g.fields[key] = place
+      g.count = place + 1
+      .{ g, place }
+    },
+  }
+}
+
+fn payload_place(g: Groups, tid: TypeId, variant: Int, index: Int) Keyed {
+  key := "${tid.id}:${variant}:${index}"
+  case g.payloads.get(key) {
+    .Some(place) => .{ g, place },
+    .None => {
+      place := g.count
+      g.payloads[key] = place
+      g.count = place + 1
+      .{ g, place }
+    },
+  }
+}
+
+fn store_field(g: Groups, f: FuncPlaces, tid: TypeId, field: Int, value: PreparedAtom) Groups {
+  src := f.atom_place(value)
+  is_global := case value {
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+  if src == nowhere and !is_global {
+    return g
+  }
+  k := g.field_place(tid, field)
+  k.g.join(src, k.place)
+}
+
+fn box_signature(g: Groups, ctx: Ctx, fid: FuncId) Groups {
+  case ctx.funcs.get(fid.id) {
+    .Some(target) => {
+      for p in target.pf.params {
+        g = .need_boxed(target.slot_place(p))
+      }
+      g.need_boxed(target.result)
+    },
+    .None => g,
+  }
+}
+
+// ── Walk ────────────────────────────────────────────────────────────
+fn add_expr(g: Groups, ctx: Ctx, f: FuncPlaces, body: PreparedExpr, dst: Int, exits: Exits) Groups {
+  cur := body
+  for true {
+    case cur {
+      .Let(sid, op, _, rest) => {
+        g = .add_op(ctx, f, f.slot_place(sid), op, exits)
+        cur = rest
+      },
+      .Atom(a) => return g.flow(f, a, dst),
+      .Return(.Some(a)) => return g.flow(f, a, exits.result),
+      .Break(.Some(a)) => return g.flow(f, a, exits.loop_),
+      _ => return g,
+    }
+  }
+  g
+}
+
+fn add_op(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, op: PreparedOp, exits: Exits) Groups {
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => g.add_call(ctx, f, dst, fid, args),
+    .ACall(callee, args) => g.box_all(f, args.append(callee)).need_boxed(dst),
+    .AIf(_, a, b) => g.add_expr(ctx, f, a, dst, exits).add_expr(ctx, f, b, dst, exits),
+    .AMatch(scrutinee, arms) => {
+      g = .box_all(f, [scrutinee])
+      for arm in arms {
+        g = .add_pattern(ctx, f, arm.pattern).add_expr(ctx, f, arm.body, dst, exits)
+      }
+      g
+    },
+    .ALoop(body) => g.add_expr(ctx, f, body, nowhere, .{ result: exits.result, loop_: dst }),
+    .ADefer(body) => g.add_expr(ctx, f, body, nowhere, exits),
+    .ABinOp(_, _, _, _) => g,
+    .AUnOp(_, a, _) => g.box_all(f, [a]),
+    .AMakeClosure(fid, captured) => {
+      g = .box_signature(ctx, fid)
+      case ctx.funcs.get(fid.id) {
+        .Some(target) => {
+          for sid, i in captured {
+            g = .join(f.slot_place(sid), target.slot_place(target.pf.captures[i]))
+          }
+          g
+        },
+        .None => g.box_all(
+          f,
+          collect sid in captured {
+            PreparedAtom.ASlot(sid)
+          },
+        ),
+      }
+    },
+    .ARecord(tid, fields) => {
+      for field in fields {
+        g = .store_field(f, tid, field.field.id, field.value)
+      }
+      g
+    },
+    .ARecordGet(_, field, tid) => if dst == nowhere {
+      g
+    } else {
+      k := g.field_place(tid, field.id)
+      k.g.join(k.place, dst)
+    },
+    .ARecordUpdate(_, field, value, _, tid) => g.store_field(f, tid, field.id, value),
+    .AVariant(tid, variant, args) => {
+      for a, i in args {
+        src := f.atom_place(a)
+        cond {
+          tid.id < first_user_type_id() => g = .need_boxed(src),
+          src != nowhere => {
+            k := g.payload_place(tid, variant.id, i)
+            g = k.g.join(src, k.place)
+          },
+          _ => case a {
+            .AGlobalLocal(_) => {
+              k := g.payload_place(tid, variant.id, i)
+              g = k.g.need_boxed(k.place)
+            },
+            _ => {},
+          },
+        }
+      }
+      g
+    },
+    .AArrayLit(items) => g.box_all(f, items),
+    .AIndex(base, index, kind, _) => case kind {
+      .Array => g.box_all(f, [index]).need_boxed(dst),
+      _ => g.box_all(f, [base, index]).need_boxed(dst),
+    },
+    .AInit(a) => g.flow(f, a, dst),
+    .AAssign(target, a) => g.flow(f, a, f.slot_place(target)),
+    .AGlobalSet(_, a) => g.box_all(f, [a]),
+    .AWrapAnyref(a, _) => g.box_all(f, [a]),
+    .AUnwrapAnyref(a, _) => g.box_all(f, [a]).need_boxed(dst),
+  }
+}
+
+fn add_call(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, fid: FuncId, args: Vector<PreparedAtom>) Groups {
+  if ctx.builtins.by_id.has(fid.id) {
+    return g.add_builtin(ctx, f, dst, fid, args)
+  }
+  case ctx.funcs.get(fid.id) {
+    .Some(target) => {
+      for a, i in args {
+        p := target.slot_place(target.pf.params[i])
+        g = .join(f.atom_place(a), p)
+      }
+      if dst == nowhere {
+        g
+      } else {
+        g.join(target.result, dst)
+      }
+    },
+    // An extern import takes and returns the boxed form.
+    .None => g.box_all(f, args).need_boxed(dst),
+  }
+}
+
+fn add_builtin(
+  g: Groups,
+  ctx: Ctx,
+  f: FuncPlaces,
+  dst: Int,
+  fid: FuncId,
+  args: Vector<PreparedAtom>,
+) Groups {
+  for m in mutvec_families() {
+    if fid.id == ctx.builtins.id("vector$__mutvec_freeze${m.suffix}").id {
+      return g.box_all(f, args)
+    }
+  }
+  case ctx.known.get(fid.id) {
+    .Some(.Reads) => g.need_boxed(dst),
+    .Some(.Creates) => g,
+    .Some(.Updates) => {
+      first := f.atom_place(args[0])
+      g = .box_all(f, args.slice(1, args.len())).join(first, dst)
+      if f.has_updates(args[0]) {
+        g
+      } else {
+        g.need_boxed(first)
+      }
+    },
+    .Some(.NewBuilder) => {
+      if dst != nowhere {
+        g.builders = .append(dst)
+      }
+      g
+    },
+    .Some(.Pushes) => g.box_all(f, args.slice(1, args.len())),
+    .Some(.Freezes) => g.join(f.atom_place(args[0]), dst),
+    .None => g.box_all(f, args).need_boxed(dst),
+  }
+}
+
+// Only these families have an update and an append for the typed form.
+fn has_updates(f: FuncPlaces, a: PreparedAtom) Bool {
+  case a {
+    .ASlot(sid) => case f.pf.slots.get(sid.id).map(fn(info) { info.mono }) {
+      .Some(.Vector(.Int)) => true,
+      .Some(.Vector(.Bool)) => true,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+// A tuple is matched like an enum, but its parts are the fields of a record.
+fn add_pattern(g: Groups, ctx: Ctx, f: FuncPlaces, pattern: PreparedPattern) Groups {
+  case pattern {
+    .Var(sid) => g.need_boxed(f.slot_place(sid)),
+    .Variant(tid, variant, parts) => {
+      is_record := case ctx.env.lookup_type_def(tid) {
+        .Some(.Record(_, _, _)) => true,
+        _ => false,
+      }
+      for part, i in parts {
+        g = case part {
+          .Var(sid) => {
+            dst := f.slot_place(sid)
+            cond {
+              dst == nowhere => g,
+              is_record => {
+                k := g.field_place(tid, i)
+                k.g.join(k.place, dst)
+              },
+              tid.id < first_user_type_id() => g.need_boxed(dst),
+              _ => {
+                k := g.payload_place(tid, variant.id, i)
+                k.g.join(k.place, dst)
+              },
+            }
+          },
+          _ => g.add_pattern(ctx, f, part),
+        }
+      }
+      g
+    },
+    _ => g,
+  }
+}
+
+// ── Groups ──────────────────────────────────────────────────────────
+fn root_of(parent: Vector<Int>, n: Int) Int {
+  for parent[n] != n {
+    n = parent[n]
+  }
+  n
+}
+
+fn union_all(pairs: Vector<Pair>, count: Int) Vector<Int> {
+  parent := collect i in 0..count {
+    i
+  }
+  size := Vector.make(count, 1)
+  for p in pairs {
+    a := root_of(parent, p.a)
+    b := root_of(parent, p.b)
+    if a != b {
+      if size[a] < size[b] {
+        parent[a] = b
+        size[b] = size[b] + size[a]
+      } else {
+        parent[b] = a
+        size[a] = size[a] + size[b]
+      }
+    }
+  }
+  collect i in 0..count {
+    root_of(parent, i)
+  }
+}
+
+fn marked(roots: Vector<Int>, places: Vector<Int>) Vector<Bool> {
+  out := Vector.make(roots.len(), false)
+  for p in places {
+    out[roots[p]] = true
+  }
+  collect r in roots {
+    out[r]
+  }
+}
+
+fn solve(g: Groups, funcs: Vector<PreparedFunc>, places: Dict<Int, FuncPlaces>) StoragePlan {
+  boxed := marked(union_all(g.pairs, g.count), g.boxed)
+  is_builder := marked(union_all(g.copies, g.count), g.builders)
+
+  out: Dict<Int, FuncStorage> = Dict.new()
+  for pf in funcs {
+    f := try_places(places, pf)
+    st := FuncStorage.{ vectors: Dict.new(), builders: Dict.new(), returns: false }
+    for sid, info in pf.slots {
+      place := f.slot_place(info.slot)
+      if place != nowhere and !boxed[place] {
+        if is_builder[place] {
+          st.builders[sid] = true
+        } else {
+          st.vectors[sid] = true
+        }
+      }
+    }
+    st.returns = f.result != nowhere and !boxed[f.result]
+    out[pf.func_id.id] = st
+  }
+  .{ funcs: out, fields: typed_keys(g.fields, boxed), payloads: typed_keys(g.payloads, boxed) }
+}
+
+fn try_places(places: Dict<Int, FuncPlaces>, pf: PreparedFunc) FuncPlaces {
+  case places.get(pf.func_id.id) {
+    .Some(f) => f,
+    .None => error("vector storage: unknown function ${pf.name}"),
+  }
+}
+
+fn typed_keys(keys: Dict<String, Int>, boxed: Vector<Bool>) Dict<String, Bool> {
+  out: Dict<String, Bool> = Dict.new()
+  for key, place in keys {
+    if !boxed[place] {
+      out[key] = true
+    }
+  }
+  out
+}

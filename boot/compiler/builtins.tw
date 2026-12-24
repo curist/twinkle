@@ -337,6 +337,13 @@ fn builtin_abi(name: String) AbiContract {
     "vector$retire_appended_i64" => abi([pvec_i64_n()], []),
     "vector$set_owned" => abi([pvec_n(), .I32, .Anyref], [pvec_()]),
     "vector$set_owned_i64" => abi([pvec_i64_n(), .I32, .Anyref], [pvec_i64_()]),
+    // With flat storage the value of `set_owned` is a bare element.
+    "vector$set_owned_raw_i64" => abi([pvec_i64_n(), .I32, .I64], [pvec_i64_()]),
+    "vector$retire_bool" => abi([pvec_bool_n()], []),
+    "vector$retire_appended_bool" => abi([pvec_bool_n()], []),
+    "vector$set_owned_raw_bool" => abi([pvec_bool_n(), .I32, .I32], [pvec_bool_()]),
+    "vector$set_bool" => abi([pvec_bool_n(), .I32, .Anyref], [pvec_bool_()]),
+    "vector$set_in_place_bool" => abi([pvec_bool_n(), .I32, .Anyref], [pvec_bool_()]),
     "vector$set_i64" => abi([pvec_i64_n(), .I32, .Anyref], [pvec_i64_()]),
     "vector$set_in_place_i64" => abi([pvec_i64_n(), .I32, .Anyref], [pvec_i64_()]),
     "vector$builder_new" => abi([], [arr_()]),
@@ -777,6 +784,13 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .append(rt("vector$retire_appended_i64", "rt.arr", "retire_appended_i64", .None))
     .append(rt("vector$set_owned", "rt.arr", "set_owned", .None))
     .append(rt("vector$set_owned_i64", "rt.arr", "set_owned_i64", .None))
+    // The same for flat storage, emitted only when it is switched on.
+    .append(rt("vector$set_owned_raw_i64", "rt.arr", "set_owned_i64", .None))
+    .append(rt("vector$retire_bool", "rt.arr", "retire_bool", .None))
+    .append(rt("vector$retire_appended_bool", "rt.arr", "retire_appended_bool", .None))
+    .append(rt("vector$set_owned_raw_bool", "rt.arr", "set_owned_bool", .None))
+    .append(rt("vector$set_bool", "rt.arr", "set_bool", .None))
+    .append(rt("vector$set_in_place_bool", "rt.arr", "set_in_place_bool", .None))
 }
 
 // ── Full registry ──

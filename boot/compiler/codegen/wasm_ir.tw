@@ -63,6 +63,7 @@ pub type Instr = {
   I64GtS,
   I64LeS,
   I64GeS,
+  I64LtU,
   I64And,
   I64Or,
   I64Xor,

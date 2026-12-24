@@ -1207,6 +1207,7 @@ fn encode_instr_cached(
     .I64GtS => .{ buf: buf.emit_u8(0x55), cache },
     .I64LeS => .{ buf: buf.emit_u8(0x57), cache },
     .I64GeS => .{ buf: buf.emit_u8(0x59), cache },
+    .I64LtU => .{ buf: buf.emit_u8(0x54), cache },
     .I64And => .{ buf: buf.emit_u8(0x83), cache },
     .I64Or => .{ buf: buf.emit_u8(0x84), cache },
     .I64Xor => .{ buf: buf.emit_u8(0x85), cache },

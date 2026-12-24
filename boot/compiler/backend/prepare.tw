@@ -22,16 +22,20 @@ use compiler.backend.context.{BackendContext}
 use compiler.backend.mutvec_repr
 use compiler.backend.prepared_ir.{CaptureParam, PreparedExpr, PreparedFunc, PreparedOp}
 use compiler.backend.repr_assign.{assign_repr_for_module}
-use compiler.backend.route_typed_vec.{SwappedSetSite, route_typed_vectors}
+use compiler.backend.route_typed_vec.{
+  RoutedModule, SwappedSetSite, apply_storage, route_typed_vectors,
+}
 use compiler.backend.slot_assign.{assign_slots_for_module}
 use compiler.backend.tailify.{never_returning_funcs, tailify_funcs}
 use compiler.backend.typed_param_abi.{analyze_typed_repr, phys_plan_from_analysis}
+use compiler.backend.vector_storage.{plan_vector_storage}
 use compiler.base_env.{first_user_type_id}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.insert_boundaries.{insert_boundaries}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FuncId}
+use compiler.ownership_mode.{ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 
 // PreparedModule is the codegen contract between optimized ANF and emission.
@@ -130,31 +134,31 @@ pub fn prepare_backend(
 }
 
 // Retarget one decision's persistent/mutable funcs from the boxed set family to
-// the typed i64 family. A no-op for any decision not recorded against set_unsafe
+// a typed family. A no-op for any decision not recorded against set_unsafe
 // / set_in_place (so a site's non-VectorSet decisions pass through unchanged).
 fn remap_set_decision(
   d: mutable_select.MutableDecision,
   set_unsafe_id: Int,
-  set_i64_id: Int,
+  set_typed_id: Int,
   set_in_place_id: Int,
-  set_in_place_i64_id: Int,
+  set_in_place_typed_id: Int,
 ) mutable_select.MutableDecision {
   case d.persistent_func {
     .Some(f) => if f.id == set_unsafe_id {
-      d.persistent_func = .Some(FuncId.{ id: set_i64_id })
+      d.persistent_func = .Some(FuncId.{ id: set_typed_id })
     },
     .None => {},
   }
   case d.mutable_func {
     .Some(f) => if f.id == set_in_place_id {
-      d.mutable_func = .Some(FuncId.{ id: set_in_place_i64_id })
+      d.mutable_func = .Some(FuncId.{ id: set_in_place_typed_id })
     },
     .None => {},
   }
   d
 }
 
-// Remap every swapped set site's decision(s) to the typed i64 targets. Keyed by
+// Remap every swapped set site's decision(s) to its family's targets. Keyed by
 // the set result's source local (site.result_source_local — what the emit
 // selector keys on, stable across the callee swap); other decision fields
 // (site, source/result local, base_arg_index, arg_count, family) are unchanged.
@@ -164,12 +168,12 @@ fn remap_swapped_set_decisions(
   builtins: BuiltinRegistry,
 ) mutable_select.MutableDecisionTable {
   set_unsafe_id := builtins.id("vector$set_unsafe").id
-  set_i64_id := builtins.id("vector$set_i64").id
   set_in_place_id := builtins.id("vector$set_in_place").id
-  set_in_place_i64_id := builtins.id("vector$set_in_place_i64").id
   t := table
 
   for site in sites {
+    set_typed_id := builtins.id("vector$set${site.suffix}").id
+    set_in_place_typed_id := builtins.id("vector$set_in_place${site.suffix}").id
     key := mutable_select.site_key(mutable_select.Site.{
       func: .{ id: site.func_id },
       local: .{ id: site.result_source_local },
@@ -177,7 +181,7 @@ fn remap_swapped_set_decisions(
 
     case t.by_site.get(key) {
       .Some(ds) => t.by_site[key] = collect d in ds {
-        remap_set_decision(d, set_unsafe_id, set_i64_id, set_in_place_id, set_in_place_i64_id)
+        remap_set_decision(d, set_unsafe_id, set_typed_id, set_in_place_id, set_in_place_typed_id)
       },
       .None => {},
     }
@@ -243,12 +247,26 @@ pub fn prepare_backend_with_mutable_decisions(
   never := never_returning_funcs(pre.funcs)
   funcs_t := tailify_funcs(pre.funcs, builtins, never)
   r1 := date.now()
-  repr := analyze_typed_repr(funcs_t, builtins, first_user_type_id(), never)
-  phys := phys_plan_from_analysis(repr)
-  r2 := date.now()
-  typed_fields := repr.typed_fields
-  typed_payloads := repr.typed_payloads
-  routed := route_typed_vectors(funcs_t, builtins, phys, typed_fields, typed_payloads)
+  typed_fields: Dict<String, Bool> = Dict.new()
+  typed_payloads: Dict<String, Bool> = Dict.new()
+  routed: RoutedModule = .{ funcs: funcs_t, swapped_sites: [] }
+  r2 := r1
+
+  if ownership_mode().is_flat() {
+    plan := plan_vector_storage(funcs_t, pre.anf.lib_exports, env, builtins)
+    r2 = date.now()
+    typed_fields = plan.fields
+    typed_payloads = plan.payloads
+    routed = apply_storage(funcs_t, builtins, plan.funcs)
+  } else {
+    repr := analyze_typed_repr(funcs_t, builtins, first_user_type_id(), never)
+    phys := phys_plan_from_analysis(repr)
+    r2 = date.now()
+    typed_fields = repr.typed_fields
+    typed_payloads = repr.typed_payloads
+    routed = route_typed_vectors(funcs_t, builtins, phys, typed_fields, typed_payloads)
+  }
+
   funcs3 := routed.funcs
 
   // Remap the mutable-codegen decision for every site routing swapped

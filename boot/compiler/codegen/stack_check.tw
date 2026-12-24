@@ -221,6 +221,7 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .I64GtS => .{ pops: 2, pushes: 1 },
     .I64LeS => .{ pops: 2, pushes: 1 },
     .I64GeS => .{ pops: 2, pushes: 1 },
+    .I64LtU => .{ pops: 2, pushes: 1 },
     .I64And => .{ pops: 2, pushes: 1 },
     .I64Or => .{ pops: 2, pushes: 1 },
     .I64Xor => .{ pops: 2, pushes: 1 },

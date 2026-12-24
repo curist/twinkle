@@ -340,7 +340,7 @@ pub fn module() WasmModule {
     family_i64().pvec_mutvec_get_fn(),
     family_i64().pvec_mutvec_len_fn(),
     family_i64().pvec_mutvec_freeze_fn(),
-    push_i64_fn(),
+    family_i64().pvec_push_fn(),
     family_i64().pvec_get_leaf_fn(),
     family_i64().pvec_set_in_place_fn(),
     family_i64().pvec_do_set_fn(),
@@ -2348,12 +2348,12 @@ fn pvec_make_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// push_i64(vec: PVecI64, val: anyref) -> PVecI64
-// Persistent typed append for Vector<Int>. The element crosses the public vector
-// ABI as BoxedInt, but storage stays ArrayI64 after a single unbox. Full tails
-// are promoted through promote_full_tail_i64 with a prefix whose length excludes
+// push_i64/push_bool(vec, val: anyref) -> vec
+// Persistent typed append. The element crosses the public vector ABI boxed, but
+// storage stays typed after a single unbox. Full tails
+// are promoted through promote_full_tail_<fam> with a prefix whose length excludes
 // that tail, matching the builder append path's length contract.
-fn push_i64_fn() FuncDef {
+fn pvec_push_fn(f: PVecFamily) FuncDef {
   p_vec := 0
   p_val := 1
   l_elem := 2
@@ -2365,99 +2365,116 @@ fn push_i64_fn() FuncDef {
   l_promoted := 8
 
   .{
-    name: "push_i64",
-    params: [pvec_i64_ref(), .Anyref],
-    results: [pvec_i64_ref()],
-    locals: [.I64, .I32, .I32, arr_i64_null(), arr_i64_null(), pvec_i64_null(), pvec_i64_null()],
-    body: [
-      .LocalGet(p_val),
-      .RefCast(false, .Named(t_BOXED_INT)),
-      .StructGet(t_BOXED_INT, 0),
-      .LocalSet(l_elem),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC_I64, pv_LEN),
-      .LocalSet(l_len),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC_I64, pv_TAIL),
-      .LocalSet(l_tail),
-      .LocalGet(l_tail),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(l_tail_len),
-      .LocalGet(l_tail_len),
-      .I32Const(rt_BF),
-      .I32LtS,
-      .If(
-        .Some(pvec_i64_ref()),
-        [
-          .I64Const(0),
-          .LocalGet(l_tail_len),
-          .I32Const(1),
-          .I32Add,
-          .ArrayNew(t_ARRAY_I64),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(l_tail),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(l_tail_len),
-          .ArrayCopy(t_ARRAY_I64, t_ARRAY_I64),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .LocalGet(l_tail_len),
-          .LocalGet(l_elem),
-          .ArraySet(t_ARRAY_I64),
-          .LocalGet(l_len),
-          .I32Const(1),
-          .I32Add,
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .StructNew(t_PVEC_I64),
-        ],
-        [
-          .LocalGet(l_len),
-          .I32Const(rt_BF),
-          .I32Sub,
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .GlobalGet("empty_leaf_i64"),
-          .StructNew(t_PVEC_I64),
-          .LocalSet(l_prefix),
-          .LocalGet(l_prefix),
-          .RefAsNonNull,
-          .LocalGet(l_tail),
-          .RefAsNonNull,
-          .Call("promote_full_tail_i64"),
-          .LocalSet(l_promoted),
-          .LocalGet(l_elem),
-          .ArrayNewFixed(t_ARRAY_I64, 1),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_LEN),
-          .I32Const(1),
-          .I32Add,
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .StructNew(t_PVEC_I64),
-        ],
-      ),
-    ],
+    name: "push${f.suffix}",
+    params: [f.pvec_ref, .Anyref],
+    results: [f.pvec_ref],
+    locals: [f.elem_ty, .I32, .I32, f.arr_null, f.arr_null, f.pvec_null, f.pvec_null],
+    body: ins([.LocalGet(p_val)])
+      .concat(f.leaf_store)
+      .concat([
+        .LocalSet(l_elem),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_LEN),
+        .LocalSet(l_len),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_TAIL),
+        .LocalSet(l_tail),
+        .LocalGet(l_tail),
+        .RefAsNonNull,
+        .ArrayLen,
+        .LocalSet(l_tail_len),
+        .LocalGet(l_tail_len),
+        .I32Const(rt_BF),
+        .I32LtS,
+        .If(
+          .Some(f.pvec_ref),
+          [
+            f.zero_value,
+            .LocalGet(l_tail_len),
+            .I32Const(1),
+            .I32Add,
+            .ArrayNew(f.arr_ty),
+            .LocalSet(l_new_tail),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .I32Const(0),
+            .LocalGet(l_tail),
+            .RefAsNonNull,
+            .I32Const(0),
+            .LocalGet(l_tail_len),
+            .ArrayCopy(f.arr_ty, f.arr_ty),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .LocalGet(l_tail_len),
+            .LocalGet(l_elem),
+            .ArraySet(f.arr_ty),
+            .LocalGet(l_len),
+            .I32Const(1),
+            .I32Add,
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .StructNew(f.pvec_ty),
+          ],
+          [
+            .LocalGet(l_len),
+            .I32Const(rt_BF),
+            .I32Sub,
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .GlobalGet(f.empty_leaf_global),
+            .StructNew(f.pvec_ty),
+            .LocalSet(l_prefix),
+            .LocalGet(l_prefix),
+            .RefAsNonNull,
+            .LocalGet(l_tail),
+            .RefAsNonNull,
+            .Call(f.promote_name),
+            .LocalSet(l_promoted),
+            .LocalGet(l_elem),
+            .ArrayNewFixed(f.arr_ty, 1),
+            .LocalSet(l_new_tail),
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_LEN),
+            .I32Const(1),
+            .I32Add,
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .StructNew(f.pvec_ty),
+          ],
+        ),
+      ]),
   }
+}
+
+// Gives a list literal its element type, so that it can start a chain of `concat`s.
+fn ins(body: Vector<Instr>) Vector<Instr> {
+  body
+}
+
+/// Updates of `Bool` vectors. Without runtime ownership these vectors are never updated
+/// while they are typed.
+pub fn bool_update_fns() Vector<FuncDef> {
+  f := family_bool()
+  [
+    f.pvec_get_leaf_fn(),
+    f.pvec_do_set_fn(),
+    f.pvec_set_fn(),
+    f.pvec_set_in_place_fn(),
+    f.pvec_push_fn(),
+  ]
 }
 
 // ── MutVec<Fam> — flat, unboxed, growable mutable vector (storage slice 1) ──

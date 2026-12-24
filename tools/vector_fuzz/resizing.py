@@ -10,6 +10,7 @@ import random
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+sys.dont_write_bytecode = True
 from modes import MODES, OUT, run
 
 wasm = sys.argv[1]

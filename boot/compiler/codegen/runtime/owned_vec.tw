@@ -1,4 +1,4 @@
-//! Runtime ownership for boxed and `Int` vectors.
+//! Runtime ownership for boxed and `Int` vectors, and with flat storage for `Bool` vectors.
 //!
 //! `with_ownership` adds a mutable `own` word to the vector header and to tree nodes,
 //! and the operations that read it. A header owns its tail (`own_TAIL`) and its root
@@ -10,25 +10,20 @@
 //! struct that was allocated by the same call. Clearing the header of a vector
 //! (`retire`) is therefore final, and is enough to protect everything below it.
 
+use compiler.codegen.runtime.arr.{bool_update_fns}
 use compiler.codegen.wasm_ir.{ExportDef, FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
 
-own_TAIL := 1
+pub own_TAIL := 1
 
 own_ROOT := 2
-
-t_NODE := "rt_types__VecInternal"
-
-t_CHILDREN := "rt_types__VecChildren"
-
-pv_LEN := 0
-
-pv_SHIFT := 1
-
-pv_ROOT := 2
-
-pv_TAIL := 3
-
-pv_OWN := 4
+pub own_FLAT := 4
+pub t_NODE := "rt_types__VecInternal"
+pub t_CHILDREN := "rt_types__VecChildren"
+pub pv_LEN := 0
+pub pv_SHIFT := 1
+pub pv_ROOT := 2
+pub pv_TAIL := 3
+pub pv_OWN := 4
 
 vi_CHILDREN := 0
 
@@ -36,76 +31,138 @@ vi_SIZES := 1
 
 vi_OWN := 2
 
-type Family = .{ suffix: String, vec: String, leaf: String, zero: Instr, unbox: Vector<Instr> }
+pub type Family = .{
+  suffix: String,
+  vec: String,
+  leaf: String,
+  elem: ValType,
+  zero: Instr,
+  // Between an element and its form in generic code.
+  box: Vector<Instr>,
+  unbox: Vector<Instr>,
+  // What an update is given: a boxed element (`.Anyref`) or the element itself.
+  val: ValType,
+}
 
-fn families() Vector<Family> {
-  [
-    .{
-      suffix: "",
-      vec: "rt_types__PVec",
-      leaf: "rt_types__Array",
-      zero: .RefNull(.None_),
-      unbox: [],
-    },
-    .{
-      suffix: "_i64",
-      vec: "rt_types__PVecI64",
-      leaf: "rt_types__ArrayI64",
-      zero: .I64Const(0),
-      unbox: [.RefCast(false, .Named("rt_types__BoxedInt")), .StructGet("rt_types__BoxedInt", 0)],
-    },
-  ]
+fn family_boxed() Family {
+  .{
+    suffix: "",
+    vec: "rt_types__PVec",
+    leaf: "rt_types__Array",
+    elem: .Anyref,
+    zero: .RefNull(.None_),
+    box: [],
+    unbox: [],
+    val: .Anyref,
+  }
+}
+
+fn family_i64() Family {
+  .{
+    suffix: "_i64",
+    vec: "rt_types__PVecI64",
+    leaf: "rt_types__ArrayI64",
+    elem: .I64,
+    zero: .I64Const(0),
+    box: [.StructNew("rt_types__BoxedInt")],
+    unbox: [.RefCast(false, .Named("rt_types__BoxedInt")), .StructGet("rt_types__BoxedInt", 0)],
+    val: .Anyref,
+  }
+}
+
+fn family_bool() Family {
+  .{
+    suffix: "_bool",
+    vec: "rt_types__PVecBool",
+    leaf: "rt_types__ArrayBool",
+    elem: .I32,
+    zero: .I32Const(0),
+    box: [.RefI31],
+    unbox: [.RefCast(false, .I31), .I31GetU],
+    val: .Anyref,
+  }
+}
+
+fn families(flat: Bool) Vector<Family> {
+  if flat {
+    [family_boxed()].concat(flat_families())
+  } else {
+    [family_boxed(), family_i64()]
+  }
+}
+
+pub fn flat_families() Vector<Family> {
+  collect f in [family_i64(), family_bool()] {
+    f.val = f.elem
+    f
+  }
+}
+
+// From the value given to an update to the element stored.
+fn store_val(f: Family) Vector<Instr> {
+  if f.val == ValType.Anyref {
+    f.unbox
+  } else {
+    []
+  }
 }
 
 // Gives a list literal its element type, so that it can start a chain of `concat`s.
-fn ins(body: Vector<Instr>) Vector<Instr> {
+pub fn ins(body: Vector<Instr>) Vector<Instr> {
   body
 }
 
-fn has_own(struct_name: String) Bool {
-  struct_name == t_NODE or families().any(fn(f) { f.vec == struct_name })
+fn has_own(struct_name: String, flat: Bool) Bool {
+  struct_name == t_NODE or families(flat).any(fn(f) { f.vec == struct_name })
 }
 
 /// Extend the runtime and the user module with ownership. With `always_copy` the checks
-/// always answer "not owned"; everything else, including the clearing, stays.
-pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool) Vector<WasmModule> {
+/// always answer "not owned"; everything else, including the clearing, stays. With `flat`
+/// the result still has to go through `with_flat_storage`.
+pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool, flat: Bool) Vector<WasmModule> {
   collect m in modules {
-    m.types = .map(add_own_field)
+    m.types = .map(fn(t) { add_own_field(t, flat) })
+    if flat and m.namespace == "rt.arr" {
+      m = add_functions(m, bool_update_fns())
+    }
     m.funcs = .map(
       fn(f) {
-        f.body = init_own(f.body)
+        f.body = init_own(f.body, flat)
         f
       },
     )
     m.globals = .map(
       fn(g) {
-        g.init = init_own(g.init)
+        g.init = init_own(g.init, flat)
         g
       },
     )
     if m.namespace == "rt.arr" {
       added: Vector<FuncDef> = [copy_node_fn()]
-      for f in families() {
+      for f in families(flat) {
         added = .concat(
           [f.node_set_fn(), f.set_owned_fn(always_copy), f.retire_fn(), f.retire_appended_fn()],
         )
       }
-      m.funcs = .concat(added)
-      m.exports = .concat(
-        collect f in added {
-          ExportDef.{ wasm_name: f.name, func_sym: f.name }
-        },
-      )
+      m = add_functions(m, added)
     }
     m
   }
 }
 
-fn add_own_field(t: TypeDef) TypeDef {
+pub fn add_functions(m: WasmModule, added: Vector<FuncDef>) WasmModule {
+  m.funcs = .concat(added)
+  m.exports = .concat(
+    collect f in added {
+      ExportDef.{ wasm_name: f.name, func_sym: f.name }
+    },
+  )
+  m
+}
+
+fn add_own_field(t: TypeDef, flat: Bool) TypeDef {
   case t {
-    .Struct(name, fields, sup, is_final) => if name == "VecInternal"
-      or name == "PVec"
-      or name == "PVecI64" {
+    .Struct(name, fields, sup, is_final) => if has_own("rt_types__${name}", flat) {
       own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
       .Struct(name, fields.append(own), sup, is_final)
     } else {
@@ -116,19 +173,19 @@ fn add_own_field(t: TypeDef) TypeDef {
 }
 
 // Give every construction of a struct with an `own` word its initial "owns nothing".
-fn init_own(body: Vector<Instr>) Vector<Instr> {
+fn init_own(body: Vector<Instr>, flat: Bool) Vector<Instr> {
   out: Vector<Instr> = []
 
   for instr in body {
     out = case instr {
-      .StructNew(name) => if has_own(name) {
+      .StructNew(name) => if has_own(name, flat) {
         out.append(.I32Const(0)).append(instr)
       } else {
         out.append(instr)
       },
-      .If(ty, a, b) => out.append(.If(ty, init_own(a), init_own(b))),
-      .Block(label, ty, a) => out.append(.Block(label, ty, init_own(a))),
-      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_own(a))),
+      .If(ty, a, b) => out.append(.If(ty, init_own(a, flat), init_own(b, flat))),
+      .Block(label, ty, a) => out.append(.Block(label, ty, init_own(a, flat))),
+      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_own(a, flat))),
       _ => out.append(instr),
     }
   }
@@ -136,7 +193,7 @@ fn init_own(body: Vector<Instr>) Vector<Instr> {
   out
 }
 
-fn vec_null(f: Family) ValType {
+pub fn vec_null(f: Family) ValType {
   .Ref(true, .Named(f.vec))
 }
 
@@ -179,7 +236,7 @@ fn retire_appended_fn(f: Family) FuncDef {
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(f.vec, pv_OWN),
-      .I32Const(own_TAIL),
+      .I32Const(own_TAIL + own_FLAT),
       .I32And,
       .I32Const(0),
       .LocalGet(0),
@@ -225,7 +282,8 @@ fn copy_node_fn() FuncDef {
   }
 }
 
-fn copy_leaf(f: Family, load: Vector<Instr>, dst: Int) Vector<Instr> {
+// Copies the array that `load` puts on the stack into the local `dst`.
+pub fn copy_leaf(f: Family, load: Vector<Instr>, dst: Int) Vector<Instr> {
   head: Vector<Instr> = [f.zero]
   head
     .concat(load)
@@ -309,7 +367,7 @@ fn node_set_fn(f: Family) FuncDef {
       ),
     )
     .concat(store)
-    .concat(f.unbox)
+    .concat(f.store_val())
     .concat([.ArraySet(f.leaf), .Return])
   body: Vector<Instr> = [
     .LocalGet(0),
@@ -327,7 +385,7 @@ fn node_set_fn(f: Family) FuncDef {
 
   .{
     name: "node_set${f.suffix}",
-    params: [node_null(), .I32, .I32, .Anyref],
+    params: [node_null(), .I32, .I32, f.val],
     results: [],
     locals: [.I32, leaf_ty, leaf_ty, node_null()],
     body: [
@@ -367,10 +425,16 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
   if always_copy {
     return .{
       name: "set_owned${f.suffix}",
-      params: [f.vec_null(), .I32, .Anyref],
+      params: [f.vec_null(), .I32, f.val],
       results: [.Ref(false, .Named(f.vec))],
       locals: [],
-      body: [.LocalGet(0), .LocalGet(1), .LocalGet(2), .Call("set${f.suffix}")],
+      body: ins([.LocalGet(0), .LocalGet(1), .LocalGet(2)])
+        .concat(if f.val == ValType.Anyref {
+          []
+        } else {
+          f.box
+        })
+        .append(.Call("set${f.suffix}")),
     }
   }
 
@@ -399,7 +463,7 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
       .I32Sub,
       .LocalGet(2),
     ]
-    at.concat(f.unbox).append(.ArraySet(f.leaf))
+    at.concat(f.store_val()).append(.ArraySet(f.leaf))
   }
   new_vec := fn(root: Vector<Instr>, tail: Vector<Instr>, own: Vector<Instr>) Vector<Instr> {
     field(pv_LEN)
@@ -433,7 +497,7 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
 
   .{
     name: "set_owned${f.suffix}",
-    params: [f.vec_null(), .I32, .Anyref],
+    params: [f.vec_null(), .I32, f.val],
     results: [.Ref(false, .Named(f.vec))],
     locals: [.I32, .I32, leaf_ty, leaf_ty, node_null()],
     body: oob

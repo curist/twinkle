@@ -2,6 +2,7 @@
 
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId}
 use compiler.builtins.{RuntimeInfo}
+use compiler.codegen.emit.arrays.{ArrayEmitFns, emit_flat_write}
 use compiler.codegen.emit.coercions.{adapt_runtime_result, emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, lookup_func_sym}
 use compiler.codegen.emit.defaults.{emit_default_value}
@@ -13,7 +14,9 @@ use compiler.codegen.emit.runtime_abi.{
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
+use compiler.elem_family.{ElemFamily, family_by_pvec_name}
 use compiler.mono_type.{MonoType}
+use compiler.ownership_mode.{ownership_mode}
 
 pub type CallEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -380,13 +383,36 @@ fn emit_runtime_call(
     .Some(e) => e.name,
     .None => "",
   }
-  out := buf
-
-  for a, i in args {
-    out = emit_runtime_arg(a, abi, i, entry_name, ctx, out, fns)
+  flat_write: ElemFamily? = cond {
+    ownership_mode().always_copies() => .None,
+    entry_name == "vector$set_owned_raw_i64" => family_by_pvec_name("rt_types__PVecI64"),
+    entry_name == "vector$set_owned_raw_bool" => family_by_pvec_name("rt_types__PVecBool"),
+    _ => .None,
   }
+  out := case flat_write {
+    .Some(fam) => emit_flat_write(
+      fam,
+      args,
+      ctx,
+      buf,
+      ArrayEmitFns.{
+        emit_atom: fns.emit_atom,
+        atom_val_type: fns.atom_val_type,
+        atom_mono: fns.atom_mono,
+        emit_checked_i32_narrow: fns.emit_checked_i32_narrow,
+        emit_erased_container_ingress: fns.emit_atom,
+      },
+    ),
+    .None => {
+      at := buf
 
-  out = .append(.Call(import_sym))
+      for a, i in args {
+        at = emit_runtime_arg(a, abi, i, entry_name, ctx, at, fns)
+      }
+
+      at.append(.Call(import_sym))
+    },
+  }
 
   // ABI shim: reshape host results back into PVec representation.
   out = emit_host_result_shim(entry_name, out)

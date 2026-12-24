@@ -20,44 +20,34 @@
 //! A missed opportunity costs a copy. A missed retire would corrupt a value, so every
 //! operation that is not known here counts as storing its arguments.
 
-use @std.proc
-
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, PreparedPattern, ReprKind,
   SlotId, SlotInfo,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
+use compiler.backend.repr_policy.{ElemRepr}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.{collect_vector_builder_slots}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
-use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
+use compiler.elem_family.{ElemFamily, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.ownership_mode.{ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
 use lib.source.span.{Span}
 
-pub type OwnershipMode = { Off, AlwaysCopy, On }
-
-/// `TWINKLE_RUNTIME_OWNERSHIP=on` checks ownership at run time; `copy` keeps all the
-/// bookkeeping but copies on every update.
-pub fn mode_from_env() OwnershipMode {
-  case proc.env("TWINKLE_RUNTIME_OWNERSHIP") {
-    .Some("on") => .On,
-    .Some("copy") => .AlwaysCopy,
-    _ => .Off,
-  }
-}
-
 // ── Types that can hold an owned vector ─────────────────────────────
+type Storage = { Boxed, Ints, Bools }
+
 type Shape = {
   // Holds no vector that is ever updated through `set_owned`, or only retired ones.
   Plain,
-  // `Vec(true)` is stored unboxed.
-  Vec(Bool),
+  Vec(Storage),
   Rec(TypeId, Vector<TrackedField>),
 }
 
@@ -74,7 +64,7 @@ type ShapeCtx = .{
 fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
   case ty {
     .Vector(elem) => if ctx.updated.has(elem.type_key()) {
-      .Vec(false)
+      .Vec(.Boxed)
     } else {
       .Plain
     },
@@ -114,12 +104,21 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
 fn field_shape(ctx: ShapeCtx, ty: MonoType, field_key: String) Shape {
   shape := ctx.shape_of(ty)
   case shape {
-    .Vec(_) => cond {
-      !ctx.typed_fields.has(field_key) => .Vec(false),
-      ty == MonoType.Vector(.Int) => .Vec(true),
-      _ => .Plain,
+    .Vec(_) => if ctx.typed_fields.has(field_key) {
+      typed_shape(elem_family_of(ty))
+    } else {
+      .Vec(.Boxed)
     },
     _ => shape,
+  }
+}
+
+// Updates of the other families are not supported while they are typed.
+fn typed_shape(fam: ElemFamily?) Shape {
+  case fam.map(fn(f) { f.mono_key }) {
+    .Some("vec_i64") => .Vec(.Ints),
+    .Some("vec_bool") => .Vec(.Bools),
+    _ => .Plain,
   }
 }
 
@@ -137,9 +136,8 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
   case shape {
     .Plain => .Plain,
     .Vec(_) => case info.wasm_type {
-      .Ref(_, .Named("rt_types__PVec")) => .Vec(false),
-      .Ref(_, .Named("rt_types__PVecI64")) => .Vec(true),
-      _ => .Plain,
+      .Ref(_, .Named("rt_types__PVec")) => .Vec(.Boxed),
+      _ => typed_shape(pvec_family_of(info.wasm_type)),
     },
     .Rec(_, _) => case info.wasm_type {
       .Ref(_, .Named(_)) => shape,
@@ -208,16 +206,16 @@ type Target = .{
 // One vector, or one tracked field of a record, taking part in an operation.
 type Use = .{ node: Int, kind: UseKind, target: Target }
 
+// The operations on vectors of one storage. `set` is what `owned` replaces.
+type VecIds = .{ set: Int, owned: FuncId, retire: FuncId, retire_appended: FuncId }
+
 type CallIds = .{
-  set_boxed: Int,
-  set_i64: Int,
+  boxed: VecIds,
+  ints: VecIds,
+  bools: VecIds,
   append: Int,
-  owned_boxed: FuncId,
-  owned_i64: FuncId,
-  retire_boxed: FuncId,
-  retire_i64: FuncId,
-  retire_appended_boxed: FuncId,
-  retire_appended_i64: FuncId,
+  // Whether `owned` of the typed storages takes a bare element.
+  raw_elements: Bool,
   readers: Dict<Int, Bool>,
 }
 
@@ -239,20 +237,55 @@ type Ctx = .{
 
 fn call_ids(b: BuiltinRegistry) CallIds {
   readers: Dict<Int, Bool> = Dict.new()
-  for name in ["vector$len", "vector$get", "vector$len_i64", "vector$get_i64"] {
-    readers[b.id(name).id] = true
+  for op in ["len", "get"] {
+    for suffix in ["", "_i64", "_bool"] {
+      readers[b.id("vector$${op}${suffix}").id] = true
+    }
   }
+  flat := ownership_mode().is_flat()
   .{
-    set_boxed: b.id("vector$set_unsafe").id,
-    set_i64: b.id("vector$set_i64").id,
+    boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
+    ints: vec_ids(
+      b,
+      "vector$set_i64",
+      if flat {
+        "vector$set_owned_raw_i64"
+      } else {
+        "vector$set_owned_i64"
+      },
+      "_i64",
+    ),
+    bools: vec_ids(b, "vector$set_bool", "vector$set_owned_raw_bool", "_bool"),
     append: b.id("vector$append").id,
-    owned_boxed: b.id("vector$set_owned"),
-    owned_i64: b.id("vector$set_owned_i64"),
-    retire_boxed: b.id("vector$retire"),
-    retire_i64: b.id("vector$retire_i64"),
-    retire_appended_boxed: b.id("vector$retire_appended"),
-    retire_appended_i64: b.id("vector$retire_appended_i64"),
+    raw_elements: flat,
     readers,
+  }
+}
+
+fn vec_ids(b: BuiltinRegistry, set: String, owned: String, suffix: String) VecIds {
+  .{
+    set: b.id(set).id,
+    owned: b.id(owned),
+    retire: b.id("vector$retire${suffix}"),
+    retire_appended: b.id("vector$retire_appended${suffix}"),
+  }
+}
+
+fn ids_for(ids: CallIds, s: Storage) VecIds {
+  case s {
+    .Boxed => ids.boxed,
+    .Ints => ids.ints,
+    .Bools => ids.bools,
+  }
+}
+
+// The storage whose persistent update `fid` is.
+fn updated_storage(ids: CallIds, fid: FuncId) Storage? {
+  cond {
+    fid.id == ids.boxed.set => .Some(.Boxed),
+    fid.id == ids.ints.set => .Some(.Ints),
+    fid.id == ids.bools.set => .Some(.Bools),
+    _ => .None,
   }
 }
 
@@ -419,7 +452,7 @@ fn builtin_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, args: Vector<Prepared
   first_kind: UseKind = cond {
     ctx.ids.readers.has(fid.id) => .Read,
     ctx.ids.append == fid.id => .Append,
-    fid.id == ctx.ids.set_boxed or fid.id == ctx.ids.set_i64 => .Consume,
+    ctx.ids.updated_storage(fid).is_some() => .Consume,
     _ => .Escape,
   }
   out: Vector<Use> = []
@@ -475,7 +508,7 @@ fn empty_places() FuncPlaces {
 // ── Which updates are left to the run-time check ────────────────────
 fn is_update(ids: CallIds, op: PreparedOp) Bool {
   case op {
-    .ACall(.AGlobalFunc(fid), _) => fid.id == ids.set_boxed or fid.id == ids.set_i64,
+    .ACall(.AGlobalFunc(fid), _) => ids.updated_storage(fid).is_some(),
     _ => false,
   }
 }
@@ -1192,19 +1225,18 @@ type RetireLets = .{ rw: Rewriter, lets: Vector<LetOp> }
 fn fresh_slot(rw: Rewriter, mono: MonoType, shape: Shape) NewSlot {
   env := rw.ctx.shapes.env
   sid := SlotId.{ id: rw.next_slot }
-  unboxed := case shape {
-    .Vec(u) => u,
-    _ => false,
+  typed: ElemRepr? = case shape {
+    .Vec(.Ints) => .Some(.I64),
+    .Vec(.Bools) => .Some(.I32),
+    _ => .None,
   }
-  repr: ReprKind = if unboxed {
-    .TypedVec(.I64)
-  } else {
-    repr_of_mono(mono, env)
+  repr: ReprKind = case typed {
+    .Some(elem) => .TypedVec(elem),
+    .None => repr_of_mono(mono, env),
   }
-  wasm_type: ValType = if unboxed {
-    .Ref(true, .Named("rt_types__PVecI64"))
-  } else {
-    val_type_of_mono(mono, env)
+  wasm_type: ValType = case typed {
+    .Some(elem) => pvec_wasm_type(elem),
+    .None => val_type_of_mono(mono, env),
   }
   rw.pf.slots[sid.id] = .{
     slot: sid,
@@ -1223,13 +1255,12 @@ fn fresh_slot(rw: Rewriter, mono: MonoType, shape: Shape) NewSlot {
 fn retire_value(rw: Rewriter, atom: PreparedAtom, shape: Shape, appended: Bool, out: Vector<LetOp>) RetireLets {
   case shape {
     .Plain => .{ rw, lets: out },
-    .Vec(unboxed) => {
-      ids := rw.ctx.ids
-      fid := cond {
-        appended and unboxed => ids.retire_appended_i64,
-        appended => ids.retire_appended_boxed,
-        unboxed => ids.retire_i64,
-        _ => ids.retire_boxed,
+    .Vec(storage) => {
+      ids := rw.ctx.ids.ids_for(storage)
+      fid := if appended {
+        ids.retire_appended
+      } else {
+        ids.retire
       }
       s := rw.fresh_slot(.Void, .Plain)
       .{ rw: s.rw, lets: out.append(.{ sid: s.sid, op: .ACall(.AGlobalFunc(fid), [atom]) }) }
@@ -1288,7 +1319,8 @@ fn rewrite_expr(rw: Rewriter, chain_key: Int, body: PreparedExpr) RewrittenExpr 
         }
         r := pre.rw.rewrite_op(sid, op)
         rw = r.rw
-        out = .append(.{ sid, op: r.op, at })
+        bare := rw.ctx.ids.with_bare_element(r.op, out)
+        out = bare.before.append(.{ sid, op: bare.op, at })
         key = key_after(sid)
         cur = rest
       },
@@ -1306,6 +1338,53 @@ fn rewrite_expr(rw: Rewriter, chain_key: Int, body: PreparedExpr) RewrittenExpr 
     i = .dec()
   }
   .{ body: cur, rw: pre.rw }
+}
+
+type BareUpdate = .{ op: PreparedOp, before: Vector<PlacedLet> }
+
+// An update boxes its element for the persistent operation. The typed one takes the element
+// itself, so the box that was made just before is dropped.
+fn with_bare_element(ids: CallIds, op: PreparedOp, before: Vector<PlacedLet>) BareUpdate {
+  as_is := BareUpdate.{ op, before }
+  if !ids.raw_elements {
+    return as_is
+  }
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => {
+      if fid.id != ids.ints.owned.id and fid.id != ids.bools.owned.id {
+        return as_is
+      }
+      boxed := case args[2] {
+        .ASlot(sid) => sid,
+        _ => return as_is,
+      }
+      i := before.len() - 1
+      for i >= 0 {
+        l := before[i]
+        if l.sid.id == boxed.id {
+          return case l.op {
+            .AWrapAnyref(elem, _) => .{
+              op: .ACall(.AGlobalFunc(fid), [args[0], args[1], elem]),
+              before: before.slice(0, i).concat(before.slice(i + 1, before.len())),
+            },
+            _ => as_is,
+          }
+        }
+
+        // Anything but a plain operation may assign the element's name in between.
+        case l.op {
+          .ACall(_, _) => {},
+          .AWrapAnyref(_, _) => {},
+          .ARecordGet(_, _, _) => {},
+          .AIndex(_, _, _, _) => {},
+          _ => return as_is,
+        }
+        i = .dec()
+      }
+      as_is
+    },
+    _ => as_is,
+  }
 }
 
 fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
@@ -1332,18 +1411,14 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
       r := rw.rewrite_expr(key_of_branch(sid, 0), b)
       .{ op: .ADefer(r.body), rw: r.rw }
     },
-    .ACall(.AGlobalFunc(fid), args) => {
-      ctx := rw.ctx
-      if ctx.ids.is_update(op) and !has_static_decision(ctx.decisions, ctx.policy, rw.pf, sid) {
-        owned := if fid.id == ctx.ids.set_i64 {
-          ctx.ids.owned_i64
-        } else {
-          ctx.ids.owned_boxed
-        }
-        .{ op: .ACall(.AGlobalFunc(owned), args), rw }
-      } else {
+    .ACall(.AGlobalFunc(fid), args) => case rw.ctx.ids.updated_storage(fid) {
+      .Some(storage) => if has_static_decision(rw.ctx.decisions, rw.ctx.policy, rw.pf, sid) {
         .{ op, rw }
-      }
+      } else {
+        owned := rw.ctx.ids.ids_for(storage).owned
+        .{ op: .ACall(.AGlobalFunc(owned), args), rw }
+      },
+      .None => .{ op, rw },
     },
     _ => .{ op, rw },
   }
