@@ -134,11 +134,11 @@ pub fn leaf_get(f: ElemFamily) Instr {
 
 /// The type of the elements of an unboxed family.
 pub fn elem_mono(f: ElemFamily) MonoType {
-  cond {
-    f.mono_key == "vec_i64" => .Int,
-    f.mono_key == "vec_bool" => .Bool,
-    f.mono_key == "vec_f64" => .Float,
-    f.mono_key == "vec_byte" => .Byte,
+  case f.mono_key {
+    "vec_i64" => .Int,
+    "vec_bool" => .Bool,
+    "vec_f64" => .Float,
+    "vec_byte" => .Byte,
     _ => error("elem_mono: ${f.mono_key} has elements of many types"),
   }
 }
