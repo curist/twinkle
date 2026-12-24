@@ -365,8 +365,15 @@ fn test_slow_growth() Result<Void, String> {
     }
   }
 
+  // Without any statement, with a result that would have been known in part.
+  found := messages("fn f(n: Int) { if n == 0 { ([], 1) } else { ([f(n - 1)._0], 1) } }")
+
+  if found.len() != 1 or !found[0].contains("infinite type") {
+    return .Err("${found}")
+  }
+
   // Another error and an open value next to it.
-  found := messages(
+  found = messages(
     "fn f(n: Int) { w := 1 + \"a\"\n if n == 0 { ([], n) } else { ([f(n - 1)._0], n) } }\nxs := []\nf(1)\n",
   )
 

@@ -626,20 +626,29 @@ type is a runtime error.
 statements execute top-to-bottom in source order, interleaved. Top-level
 expression statements introduce no name and must have type `Void`.
 
-**Type checking:** the statements are checked in source order, like those of a function
-body. A statement can use only the values bound before it, and where it needs a type, as
-in `a[0].len()`, the type must be known by then. It can come from an earlier statement or
-from the body of any function, wherever that function is declared and whatever else it uses.
-In a function, a top-level value has the type that it has in the end, whether or not that
-type is written:
+**Type checking:** the top-level statements are checked first, in source order, like those of
+a function body. A statement can use only the values bound before it. Where it needs a type,
+as in `a[0].len()`, the statements before it must tell that type. The bodies of functions are
+checked after all statements, wherever the functions are declared, and decide what is still
+open then:
 
 ```tw
 last := Cell.new([])
-fn put(n: Int) { last.set([n + step]) }   // last is a Cell<Vector<Int>>
-show := fn() { last.get()[0].to_string() }
+fn put(n: Int) Void { last.set([n + step]) }        // last is a Cell<Vector<Int>>
+fn show() Void { println(last.get()[0].to_string()) }
 step := 2
 put(3)
-println(show())
+show()
+```
+
+If only the body of a function tells the type that a statement needs, the value needs an
+annotation. It makes no difference what else is annotated:
+
+```tw
+names: Cell<Vector<String>> = Cell.new([])   // an error without the type
+fn add(name: String) Void { names.update(fn(all) { all.append(name) }) }
+add("ada")
+println("${names.get()[0].len()}")
 ```
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
