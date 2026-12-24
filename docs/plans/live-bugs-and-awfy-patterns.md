@@ -26,7 +26,7 @@ Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 1
 18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8. Then
 review the whole branch and merge it to main.
 
-Only correctness work goes on. The in-place work (4, 5, 6) and the two slowdowns (15, 31)
+Only correctness work goes on. The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
 are on hold: `spike/runtime-uniqueness` tests whether a check at run time can replace most
 of the ownership analysis, see `docs/plans/runtime-uniqueness.md` on main. Until it has a
 result, change the ownership analysis only to fix wrong output.
@@ -156,6 +156,12 @@ not. The order must not matter, in vector literals and `case` too.
 
 The same holds inside short forms: `[.Some(b), .Some(1), Option.None]` is accepted and
 `[.Some(1), .Some(b), Option.None]` is not.
+
+Task 37 settled the first part: unary `-` on a `Byte` is an `Int`.
+
+`%` on two `Float`s passes the type checker and stops the backend with "emit_float_binop:
+unsupported op". The two must agree. Wasm has no instruction for it, so either give it a correct
+implementation in both compilers or make it a type error, whichever the spec calls for.
 
 ## Task 9: Aliases the ownership analysis misses
 
@@ -522,6 +528,9 @@ smaller of two flags. Both are now 128 MB in the CLI and the npm package, so tho
 statements in a function or at top level compile in seconds. Nesting ends in an error after 1000
 branches or loops. Remaining: about a hundred loops in one function take seconds and a few hundred
 take a minute (ownership analysis, on hold), and browsers keep the engine's stack.
+
+A limit that long programs now reach: one function with more than 512 bindings turns off the
+optimizer and typed vectors for the whole program (Task 38).
 
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
@@ -1161,6 +1170,19 @@ fix that if the same change covers them, otherwise leave them as they are.
 Tests apply every suggestion they expect and check that the program compiles. No change to the
 ownership analysis. Keep the change small: if part A needs a general system of deferred
 constraints, stop and report the options first.
+
+**Outcome.** Every operator is checked against the final types of its operands. One whose operand
+type is not known waits and is then checked by the same rules. A top-level statement with only open
+operands gets the "not known here" error, so p1 needs an annotation. That error names the value the
+result depends on, and shows an annotation only if it compiles when pasted.
+
+## Task 38: One long function slows down the whole program
+
+On hold with the other speed work, but independent of the spike. A function with more than 512
+bindings makes `optimize_module_with_semantics` return the module as it is, and typed vectors are
+off for the module as well. A sieve next to a function that is called once took 4.3 s with 100
+lines in that function and 15.9 s with 300. The output is right. Give up on the one function only,
+or raise the limit where the stack is large.
 
 ## Noted for later
 
