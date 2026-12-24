@@ -157,6 +157,43 @@ fn test_import_hides_prelude() Result<Void, String> {
   )
 }
 
+// The compiler builds some prelude functions itself, and `error` never returns.
+fn test_import_hides_builtin_function() Result<Void, String> {
+  for (name, own, value, expected) in [
+    ("error", "(s: String) Void { println(s) }", "{ error(\"e\")\n 5 }", 5),
+    ("error", "(n: Int) Int { n + 1 }", "error(3) + 1", 5),
+    ("range", "(n: Int) Int { n * 10 }", "range(3)", 30),
+    (
+      "range",
+      "(n: Int) Range { 5..(5 + n) }",
+      "{ s := 0\n for i in range(2) { s = s + i }\n s }",
+      11,
+    ),
+    ("range_from", "(n: Int) Int { n * 10 }", "range_from(3)", 30),
+    ("range_step", "(n: Int) Int { n * 10 }", "{ f := range_step\n f(3) }", 30),
+  ] {
+    e := ("e", "pub fn ${name}${own}\npub fn other${own}\n")
+
+    for uses in ["use e.{${name}}\n", "use e.{other as ${name}}\n"] {
+      for cycle in ["", "use c\n"] {
+        a := ("a", "${uses}${cycle}pub fn z() Int { 1 }\npub fn g() Int { ${value} }\n")
+        c := ("c", "use a\npub fn y() Int { a.z() }\n")
+        try assert_exits([e, c, a, main_with("use a", "a.g()")], expected)
+      }
+    }
+  }
+
+  // Every other module still has the one of the prelude.
+  assert_exits(
+    [
+      ("e", "pub fn range(n: Int) Int { n * 10 }\n"),
+      ("a", "use e.{range}\npub fn g() Int { range(3) }\n"),
+      main_with("use a\nuse e", "{ s := a.g() + e.range(1)\n for i in range(3) { s = s + i }\n s }"),
+    ],
+    43,
+  )
+}
+
 fn test_two_imports_of_a_name() Result<Void, String> {
   store := prelude_cache()
   function := "pub fn x() Int { 1 }\n"
@@ -714,6 +751,7 @@ pub fn suite() runner.Suite {
       test_own_function_hides_import_for_others,
     )
     .test("an import hides the prelude", test_import_hides_prelude)
+    .test("an import hides a function that the compiler builds", test_import_hides_builtin_function)
     .test("two names of one module as one", test_two_names_of_one_module_as_one)
     .test("a method on an extern type and its alias", test_method_on_extern_type_and_alias)
     .test("the help for a private method", test_help_for_private_method)

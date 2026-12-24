@@ -170,6 +170,11 @@ pub fn emit_error(ctx: LowerCtx, s: Span, msg: String) LowerCtx {
 
 pub fn note_stopping_functions(ctx: LowerCtx) LowerCtx {
   for sig in ctx.env.functions {
+    // The name of a prelude function can stand for an imported one.
+    if ctx.env.function_bindings[sig.name].unwrap_or(sig.name) != sig.name {
+      continue
+    }
+
     case sig.ret {
       .Some(.Never) => case ctx.func_table[sig.name] {
         .Some(func_id) => ctx.stopping[func_id.id] = true,
