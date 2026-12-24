@@ -2833,7 +2833,12 @@ fn synth_call_general(
   .{ ty: ret_m.ty, ctx: u.ctx, diags: u.diags }
 }
 
+// Whether `name` stands for a module or a type here. A variable of the name hides it.
 fn is_module_alias(ctx: InferCtx, name: String) Bool {
+  if ctx.lookup_local(name).is_some() {
+    return false
+  }
+
   if ctx.module_aliases.has(name) {
     return true
   }

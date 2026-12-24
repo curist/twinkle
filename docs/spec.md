@@ -760,6 +760,9 @@ Wildcard imports (`use foo.*`) will never be supported.
 * So is giving one name to two imported things, of two modules or of one, as in
   `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
   type from two modules, as with a re-export. Otherwise rename one: `use e.{x as e_x}`.
+* A parameter, a local or a top-level binding with the name of an imported module hides the
+  module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
+  `point.x` is the field. The types of the module can still be named, as in `point.Point`.
 * Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
 
 ---

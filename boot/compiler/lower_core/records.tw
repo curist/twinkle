@@ -99,6 +99,18 @@ pub fn lower_record_fields(
   .{ ctx, expr: .{ kind: .Record(tid, fields), ty, span: s } }
 }
 
+// The type or module that the source names with `base`, unless that is a variable.
+fn qualifier(ctx: LowerCtx, base: Expr) String? {
+  case base.kind {
+    .Ident(name) => if ctx.is_own_variable(name) {
+      .None
+    } else {
+      .Some(name)
+    },
+    _ => extract_type_name_expr(base),
+  }
+}
+
 pub fn lower_field(
   ctx: LowerCtx,
   full_expr: Expr,
@@ -109,7 +121,7 @@ pub fn lower_field(
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) ExprOut {
   // TypeName.Variant (zero-arg variant construction)
-  case extract_type_name_expr(base_expr) {
+  case qualifier(ctx, base_expr) {
     .Some(name) => {
       case resolve_type_id(ctx.env, name) {
         .Some(tid) => {

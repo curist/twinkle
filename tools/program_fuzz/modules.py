@@ -180,7 +180,17 @@ class Unannotated:
         return Program(files)
 
 
-NAMES = ['get', 'size', 'len', 'print', 'value']
+# `print`, `error` and `range` are functions of the prelude, the last two known to the compiler.
+NAMES = ['get', 'size', 'len', 'print', 'value', 'error', 'range']
+
+# Ways to give a value of the type `T` of the module `@` the name of that module.
+HIDDEN = [
+    '{ @ := @.mk()\n@.n = 4\nprintln("ME ${@.n} ${@.name()}") }',
+    'for @ in [@.mk().with(4)] { println("ME ${@.n} ${@.name()}") }',
+    'println([@.mk().with(4)].map(fn(@) { "ME ${@.n} ${@.name()}" })[0])',
+    'println(case Option.Some(@.mk().with(4)) { .Some(@) => "ME ${@.n} ${@.name()}", .None => "" })',
+    'println({ f := fn(@: @.T) { "ME ${@.n} ${@.name()}" }\nf(@.mk().with(4)) })',
+]
 
 
 class SameNames:
@@ -239,6 +249,9 @@ class SameNames:
             # A type of the same name in every module. Its methods come with the value.
             shows.append(f'println("{me} ${{{m}.mk().name()}} ${{{m}.mk()}} ${{{m}.mk() == {m}.mk()}} ${{[{m}.mk()].map(fn(t) {{ t.name() }})}}")')
             lines.append(f'{me} T{m} text{m} {"false" if m == "b" else "true"} [T{m}]')
+            if r.random() < .5:
+                shows.append(r.choice(HIDDEN).replace('@', m).replace('ME', me))
+                lines.append(f'{me} 4 T{m}')
             if r.random() < .03:
                 shows.append(f'println({m}.mk().secret())')
                 self.wrong = True
@@ -249,7 +262,8 @@ class SameNames:
         for n, (function, public) in self.values[me].items():
             word = 'pub ' if public else ''
             parts.append(f'{word}fn {n}() String {{ "{me}.{n}" }}' if function else f'{word}{n} := "{me}.{n}"')
-        parts += ['pub type T = .{ n: Int }', 'pub fn mk() T { .{ n: 1 } }', f'pub fn name(t: T) String {{ "T{me}" }}',
+        parts += ['pub type T = .{ n: Int }', 'pub fn mk() T { .{ n: 1 } }', 'pub fn n() Int { 0 }',
+                  'pub fn with(t: T, n: Int) T { .{ n } }', f'pub fn name(t: T) String {{ "T{me}" }}',
                   f'fn secret(t: T) String {{ "secret{me}" }}', f'fn to_string(t: T) String {{ "text{me}" }}',
                   f'fn eq(x: T, y: T) Bool {{ {"false" if me == "b" else "true"} }}']
         shows = '\n'.join(self.shows[me])
@@ -266,6 +280,10 @@ class SameNames:
         files = {m: self.text(m) for m in self.modules}
         files['main'] = '\n'.join([f'use {m}' for m in order] + [f'{m}.show()' for m in order]) + '\n'
         printed = ''.join(line + '\n' for m in order for line in self.lines[m])
+        if self.r.random() < .5:
+            m = self.r.choice(order)
+            files['main'] += f'{m} := {m}.mk().with(4)\nfn last() {{ println("${{{m}.n}} ${{{m}.name()}}") }}\nlast()\n'
+            printed += f'4 T{m}\n'
         return Program(files, Rejected() if self.wrong else Ran(printed))
 
 

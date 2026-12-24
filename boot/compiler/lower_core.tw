@@ -443,6 +443,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   // Deduplicate by canonical origin so that qualified ("mod.val") and
   // unqualified ("val") aliases share a single phantom ID.
   defined_global_count := ctx.next_global
+  ctx.first_imported_global = defined_global_count
   imported_value_origins: Dict<Int, ExternalValueRef> = Dict.new()
   value_origin_cache: Dict<String, LocalId> = Dict.new()
   imported_globals: Dict<String, LocalId> = Dict.new()

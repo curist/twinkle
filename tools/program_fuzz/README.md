@@ -21,7 +21,7 @@ python3 tools/program_fuzz/run.py --help
 | `order` | operands, arguments and update targets that change the variables beside them, or wait while another task does | the same |
 | `exits` | `return`, `break`, `continue` and `error` in the place of a value, code that nothing reaches | the same |
 | `inference` | operators on values whose type is told later; functions without a result annotation, used at several types | the program with annotations; a known output |
-| `modules` | functions without annotations spread over an import cycle; names that several modules have | the same functions in one module; the name rules of the specification |
+| `modules` | functions without annotations spread over an import cycle; names that several modules or the prelude have, variables named like a module | the same functions in one module; the name rules of the specification |
 | `equality` | `==`, `!=` and `eq` on nested types with an own `eq`, NaN, cells and shared parts | a model of the types |
 | `tasks` | tasks, channels, failures and deadlocks | a model of the scheduler |
 

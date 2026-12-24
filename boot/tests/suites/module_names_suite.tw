@@ -480,6 +480,43 @@ fn test_method_on_extern_type_and_alias() Result<Void, String> {
   )
 }
 
+// ── Bindings that hide a module ─────────────────────────────────────
+fn test_binding_hides_module() Result<Void, String> {
+  modules := [
+    (
+      "e",
+      "pub type P = .{ x: Int, q: Q }\npub type Q = .{ y: Int }\npub x := 50\npub fn mk(n: Int) P { .{ x: n, q: .{ y: n } } }\npub fn ten(p: P) Int { p.x * 10 }\npub fn seven() Int { 7 }\n",
+    ),
+    ("f", "pub type R = .{ x: Int, seven: fn() Int }\npub fn ten(r: R) Int { r.x * 20 }\n"),
+  ]
+
+  for (declarations, value, expected) in [
+    ("fn k(e: e.P) Int { e.x + e.ten() }", "k(e.mk(3))", 33),
+    (
+      "fn k(e: f.R) Int { e.x + e.ten() + e.seven() }",
+      "k(.{ x: 1, seven: fn() { 100 } }) + e.seven()",
+      128,
+    ),
+    ("fn k(e: e.P) Int { e.x = 4\n e.q.y = 5\n e.x * 10 + e.q.y }", "k(e.mk(3))", 45),
+    ("fn k(e: e.P) Int { h := e.ten\n h() }", "k(e.mk(3))", 30),
+    ("", "{ r := { e := e.mk(3)\n e.x + e.ten() }\n r + e.seven() }", 40),
+    ("", "{ s := 0\n for e in [e.mk(1), e.mk(2)] { s = s + e.x }\n s + e.x }", 53),
+    ("", "case Option.Some(e.mk(2)) { .Some(e) => e.x + e.ten(), .None => 0 } + e.x", 72),
+    ("", "[e.mk(1), e.mk(2)].map(fn(e) { e.x + e.ten() })[1] + e.x", 72),
+    ("", "{ v := collect e in [e.mk(4)] { e.x }\n v[0] + e.x }", 54),
+    ("", "{ (e, _) := (e.mk(3), 1)\n e.x + e.ten() }", 33),
+    ("e := e.mk(3)", "e.x + e.ten()", 33),
+    ("e := e.mk(3)\ne.x = 4\ne.q.y = 5\nn := e.x * 10 + e.q.y", "n + e.x", 49),
+    ("n := e.x\ne := e.mk(3)\nfn k() { e.x }", "n + k()", 53),
+    ("fn k() { e.x }\ne := f.R.{ x: mk(), seven: fn() { 1 } }\nfn mk() { 6 }", "k() + e.seven()", 7),
+    ("(e, _) := (e.mk(3), 1)", "e.ten()", 30),
+  ] {
+    try assert_exits(modules.append(main_with("use e\nuse f\n${declarations}", value)), expected)
+  }
+
+  .Ok({})
+}
+
 // ── Functions without `pub` ─────────────────────────────────────────
 private_methods: String =
   \\pub type D = .{ n: Int }
@@ -754,6 +791,7 @@ pub fn suite() runner.Suite {
     .test("an import hides a function that the compiler builds", test_import_hides_builtin_function)
     .test("two names of one module as one", test_two_names_of_one_module_as_one)
     .test("a method on an extern type and its alias", test_method_on_extern_type_and_alias)
+    .test("a binding hides a module", test_binding_hides_module)
     .test("the help for a private method", test_help_for_private_method)
     .test("two imports of a name", test_two_imports_of_a_name)
     .test("two modules of a name", test_two_modules_of_a_name)
