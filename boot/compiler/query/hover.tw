@@ -194,6 +194,7 @@ fn type_name_span(decl: TypeDecl) Span {
 }
 
 fn sig_to_string(env: ResolvedEnv, sig: FunctionSig) String {
+  sig = env.as_shown(sig)
   parts: Vector<String> = []
 
   for i in 0..sig.params.len() {

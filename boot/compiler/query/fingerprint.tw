@@ -83,7 +83,8 @@ fn mix_exported_function(h: Int, f: ExportedFunction) Int {
   h
 }
 
-fn mix_sig(h: Int, sig: FunctionSig) Int {
+/// Mix the types of a signature into `h`.
+pub fn mix_sig(h: Int, sig: FunctionSig) Int {
   h = mix_word(h, keys.hash_text(sig.name))
 
   for tp in sig.type_params {

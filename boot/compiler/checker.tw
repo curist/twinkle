@@ -153,6 +153,9 @@ pub type CheckResult = .{
   expr_spans: Dict<Int, Int>,
   env: ResolvedEnv,
   diagnostics: Vector<DiagKind>,
+  // Errors at the uses of functions from an import cycle whose result type is not known. They
+  // count only if the modules of the cycle have no other error, which can be the reason.
+  open_imports: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
@@ -631,17 +634,29 @@ fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     if wrong[call.name] == .Some(true)
       or from_uses.any(fn(ty) { contains_type_var(zonk(ty, ctx.subst)) }) {
       ctx.open_functions[call.name] = .Failed
-      diags = .append(
-        error_with_help(
-          call.span,
-          "the body of `${call.name}` does not tell its result type",
-          ["add a result type to `${call.name}`"],
-        ),
-      )
+      diags = .append(call.unknown_result())
     }
   }
 
   .{ ctx, diags }
+}
+
+fn unknown_result(call: OpenCall) DiagKind {
+  error_with_help(
+    call.span,
+    "the body of `${call.name}` does not tell its result type",
+    ["add a result type to `${call.name}`"],
+  )
+}
+
+// Errors at the first use of each function in `names`.
+fn first_uses(ctx: InferCtx, names: Vector<String>) Vector<DiagKind> {
+  collect name in names {
+    case ctx.open_calls.find(fn(call) { call.name == name }) {
+      .Some(call) => call.unknown_result(),
+      .None => continue,
+    }
+  }
 }
 
 fn vars_of(ty: MonoType, out: Vector<String>) Vector<String> {
@@ -1005,6 +1020,25 @@ fn contains_meta(ty: MonoType) Bool {
   }
 }
 
+// `ty` would have to contain itself. One error at a place is enough, and what depends on the
+// type has none of its own.
+fn infinite_type(ctx: InferCtx, ty: MonoType, s: Span, diags: Vector<DiagKind>) UnifyOut {
+  known := diags.any(fn(d) {
+    case d {
+      .Error(.InfiniteType(other)) => other.span == s,
+      _ => false,
+    }
+  })
+  .{
+    ctx: ctx.note_unreached(ty, s),
+    diags: if known {
+      diags
+    } else {
+      diags.append(.Error(.InfiniteType(.{ span: s })))
+    },
+  }
+}
+
 // Match the type `a` that was found with the type `b` that is expected.
 fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKind>) UnifyOut {
   za := expand_alias(zonk(a, ctx.subst), ctx.env, 0)
@@ -1030,7 +1064,7 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
       }
 
       if occurs(id, zb, ctx.subst) {
-        return .{ ctx, diags: diags.append(.Error(.InfiniteType(.{ span: s }))) }
+        return ctx.infinite_type(zb, s, diags)
       }
 
       return .{ ctx: ctx.set_subst(id, zb), diags }
@@ -1041,7 +1075,7 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
   case zb {
     .MetaVar(id) => {
       if occurs(id, za, ctx.subst) {
-        return .{ ctx, diags: diags.append(.Error(.InfiniteType(.{ span: s }))) }
+        return ctx.infinite_type(za, s, diags)
       }
 
       return .{ ctx: ctx.set_subst(id, za), diags }
@@ -6834,12 +6868,13 @@ fn synth_body(ctx: InferCtx, body: Block, ret: MonoType?, diags: Vector<DiagKind
 // type parameter of the function. Every use then chooses it on its own.
 //
 // What is left here has an error, or depends on a top-level value whose type is still open.
-fn settle_results(module: Module, ctx: InferCtx) InferCtx {
+fn settle_results(module: Module, ctx: InferCtx) CheckOut {
   open: Dict<String, FunctionDecl> = Dict.new()
 
   for item in module.items {
     case item {
-      .Function(decl) => if decl.return_type.is_none() {
+      // `settle_cycle` can have found the type before.
+      .Function(decl) => if decl.return_type.is_none() and has_open_result(ctx.env, decl.name) {
         open[decl.name] = decl
       },
       _ => {},
@@ -6847,30 +6882,23 @@ fn settle_results(module: Module, ctx: InferCtx) InferCtx {
   }
 
   if open.len() == 0 {
-    return ctx
+    return .{ ctx, diags: [] }
   }
 
-  st := Settling.{
-    env: ctx.env,
-    top: ctx.with_unknown_top_level(statements_after(module, -1)),
-    open,
-    values: open_top_level_values(module),
-  }
-  found := true
+  top := ctx.with_unknown_top_level(statements_after(module, -1))
 
-  // A function can also be used without its name, by an interpolation or a loop. So what
-  // depends on another one may only be found after that one, in the next round.
-  for found {
-    before := st.open.len() + st.values.len()
-
-    for group in st.groups(st.open.keys()) {
-      st = .settle_group(group)
+  // Imported from a module of the same cycle, with a type that is not known.
+  for sig in ctx.env.functions {
+    case sig.ret {
+      .Some(.MetaVar(id)) => if !open.has(sig.name) {
+        top.metas = .append(id)
+      },
+      _ => {},
     }
-
-    found = st.open.len() > 0 and st.open.len() + st.values.len() < before
   }
 
-  ctx.env = st.env
+  st := top.settling(open, open_top_level_values(module)).settle_all()
+  ctx.env = st.tops[0].ctx.env
 
   for name in st.open.keys() {
     sig := case ctx.env.lookup_function(name) {
@@ -6884,15 +6912,236 @@ fn settle_results(module: Module, ctx: InferCtx) InferCtx {
     }
   }
 
-  ctx
+  // Their error is known. The bodies are checked without these types, which have no end.
+  for group in st.endless {
+    for f in group {
+      ctx.open_functions[f.key] = .Failed
+    }
+  }
+
+  .{ ctx, diags: st.endless.map(endless_type) }
 }
 
+// Functions that call each other in a way that makes their type contain itself.
+fn endless_type(group: Vector<OpenFunction>) DiagKind {
+  .Error(.InfiniteType(.{ span: first_function(group, [""]).decl.body.span }))
+}
+
+// The function to name in an error, whatever the order of the group and of the modules is.
+fn first_function(group: Vector<OpenFunction>, paths: Vector<String>) OpenFunction {
+  group.fold(
+    group[0],
+    fn(first, f) {
+      order := paths[f.module].compare(paths[first.module])
+
+      if order == .Lt or order == .Eq and f.decl.span.start < first.decl.span.start {
+        f
+      } else {
+        first
+      }
+    },
+  )
+}
+
+// The modules whose results are settled together, each with its top level: usually one, or all
+// that import each other.
 type Settling = .{
-  env: ResolvedEnv,
+  tops: Vector<UnknownTopLevel>,
+  // For each module, the keys of what a name in it can stand for.
+  keys: Vector<Dict<String, Vector<String>>>,
+  // The functions and the top-level values whose types are not known yet. Only a module that
+  // is alone has such values.
+  open: Dict<String, OpenFunction>,
+  values: Dict<String, TopLevelValue>,
+  // Groups of functions, still open, whose result type would have to contain itself.
+  endless: Vector<Vector<OpenFunction>>,
+}
+
+// A function without a result annotation, in the module at index `module`. `uses` are the
+// modules that know it, and its name there.
+type OpenFunction = .{ key: String, module: Int, decl: FunctionDecl, uses: Vector<(Int, String)> }
+
+// What is open in one module, with the names of the functions and values as keys.
+fn settling(
   top: UnknownTopLevel,
-  // The functions and the top-level values whose types are not known yet.
   open: Dict<String, FunctionDecl>,
   values: Dict<String, TopLevelValue>,
+) Settling {
+  keys: Dict<String, Vector<String>> = Dict.new()
+  functions: Dict<String, OpenFunction> = Dict.new()
+
+  for name, decl in open {
+    keys[name] = [name]
+    functions[name] = .{ key: name, module: 0, decl, uses: [(0, name)] }
+  }
+
+  // Values hide functions, so both can have the same name.
+  for key, value in values {
+    for name in value.names {
+      keys[name] = [value_key(key)]
+    }
+  }
+
+  .{ tops: [top], keys: [keys], open: functions, values, endless: [] }
+}
+
+// Settle all that is open. A function can also be used without its name, by an interpolation
+// or a loop. So what depends on another one may only be found after that one, in the next
+// round.
+fn settle_all(st: Settling) Settling {
+  found := true
+
+  for found {
+    before := st.open.len() + st.values.len()
+    st.endless = []
+
+    for group in st.groups(st.open.keys()) {
+      st = .settle_group(group)
+    }
+
+    found = st.open.len() > 0 and st.open.len() + st.values.len() < before
+  }
+
+  st
+}
+
+// ── Modules that import each other ──────────────────────────────────
+/// One of the modules of an import cycle, with the functions of the others in `env`.
+pub type CycleModule = .{ path: String, module: Module, env: ResolvedEnv }
+
+/// For each module, the environment with the result types of the functions, and errors in types
+/// that belong to several of the modules. `check` finds all other errors.
+pub type SettledCycle = .{ envs: Vector<ResolvedEnv>, diagnostics: Vector<Vector<DiagKind>> }
+
+/// Settle the results of functions without an annotation in modules that import each other.
+/// They are all found before any body is checked, as inside one module, so each module knows
+/// the types of what it imports.
+///
+/// Such modules have no top-level statements. What stays open has an error or needs an
+/// annotation: `CheckResult.open_imports` tells where another module uses it.
+pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
+  functions: Dict<String, OpenFunction> = Dict.new()
+
+  for m, i in modules {
+    for item in m.module.items {
+      case item {
+        .Function(decl) => if decl.return_type.is_none() {
+          key := "${m.path}::${decl.name}"
+          functions[key] = .{ key, module: i, decl, uses: [] }
+        },
+        _ => {},
+      }
+    }
+  }
+
+  if functions.len() == 0 {
+    return .{
+      envs: modules.map(fn(m) { m.env }),
+      diagnostics: modules.map(fn(_) {
+        []
+      }),
+    }
+  }
+
+  keys: Vector<Dict<String, Vector<String>>> = []
+
+  for m, i in modules {
+    known: Dict<String, Vector<String>> = Dict.new()
+
+    for sig in m.env.functions {
+      origin := m.env
+        .lookup_function_origin(sig.name)
+        .unwrap_or(.{ module_path: m.path, func_name: sig.name })
+      key := "${origin.module_path}::${origin.func_name}"
+
+      case functions[key] {
+        .Some(f) => {
+          f.uses = .append((i, sig.name))
+          functions[key] = f
+
+          // As a field or method, it is mentioned by the last part of its name.
+          known[f.decl.name] = .unwrap_or([]).append(key)
+        },
+        .None => {},
+      }
+    }
+
+    // An import can bind it to another name.
+    for name, target in m.env.function_bindings {
+      origin := case m.env.lookup_function_origin(target) {
+        .Some(origin) => origin,
+        .None => continue,
+      }
+      key := "${origin.module_path}::${origin.func_name}"
+
+      if functions.has(key) {
+        known[name] = .unwrap_or([]).append(key)
+      }
+    }
+
+    keys = .append(known)
+  }
+
+  tops := collect m in modules {
+    UnknownTopLevel.{
+      ctx: empty_ctx(m.env, collect_module_aliases(m.module), false),
+      metas: [],
+      live: [],
+    }
+  }
+
+  // The modules share the types that are unknown.
+  next := 0
+
+  for _, f in functions {
+    tops = f.with_result(tops, .{ ret: .MetaVar(next), type_params: [] })
+    next = .inc()
+  }
+
+  tops = collect top in tops {
+    top.ctx.next_meta = next
+    top
+  }
+
+  st := Settling.{ tops, keys, open: functions, values: Dict.new(), endless: [] }.settle_all()
+
+  for _, f in st.open {
+    for (i, name) in f.uses {
+      st.tops[i].ctx.env = with_open_result(st.tops[i].ctx.env, name)
+    }
+  }
+
+  diagnostics := collect _, i in modules {
+    collect group in st.endless {
+      f := first_function(group, modules.map(fn(m) { m.path }))
+
+      if f.module != i or group.all(fn(other) { other.module == i }) {
+        continue
+      }
+
+      DiagKind.Error(.InfiniteType(.{ span: f.decl.body.span }))
+    }
+  }
+  .{ envs: st.tops.map(fn(top) { top.ctx.env }), diagnostics }
+}
+
+// Whether the result type of the function `name` is not known.
+fn has_open_result(env: ResolvedEnv, name: String) Bool {
+  case env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+    .Some(.MetaVar(_)) => true,
+    _ => false,
+  }
+}
+
+fn with_open_result(env: ResolvedEnv, name: String) ResolvedEnv {
+  env.functions = collect sig in env.functions {
+    if sig.name == name {
+      sig.ret = .None
+    }
+
+    sig
+  }
+  env
 }
 
 // The values that a top-level statement binds. `rest` are the statements after it.
@@ -6968,35 +7217,33 @@ fn open_top_level_values(module: Module) Dict<String, TopLevelValue> {
 // The open functions `names`, and the open functions and values that they need, in groups that
 // use each other. A group comes after those that it uses.
 fn groups(st: Settling, names: Vector<String>) Vector<Vector<String>> {
-  // Values hide functions, so both can have the same name.
-  keys: Dict<String, String> = Dict.new()
+  left: Dict<String, Bool> = Dict.new()
 
-  for name in st.open.keys() {
-    keys[name] = name
+  for key in st.open.keys().concat(st.values.keys().map(value_key)) {
+    left[key] = true
   }
 
-  for key, value in st.values {
-    for name in value.names {
-      keys[name] = value_key(key)
-    }
-  }
+  uses := fn(module: Int, names: Vector<String>) {
+    out: Vector<String> = []
 
-  uses := fn(names: Vector<String>) {
-    collect name in names {
-      case keys[name] {
-        .Some(key) => key,
-        .None => continue,
+    for name in names {
+      for key in st.keys[module][name].unwrap_or([]) {
+        if left.has(key) {
+          out = .append(key)
+        }
       }
     }
+
+    out
   }
   edges: Dict<String, Vector<String>> = Dict.new()
 
-  for name, decl in st.open {
-    edges[name] = uses(decl.body.mentioned_names())
+  for key, f in st.open {
+    edges[key] = uses(f.module, f.decl.body.mentioned_names())
   }
 
   for key, value in st.values {
-    edges[value_key(key)] = uses(value.value.names_mentioned())
+    edges[value_key(key)] = uses(0, value.value.names_mentioned())
   }
 
   strongly_connected(names, edges)
@@ -7012,7 +7259,7 @@ fn value_key(name: String) String {
 fn settle_group(st: Settling, group: Vector<String>) Settling {
   functions := collect key in group {
     case st.open[key] {
-      .Some(decl) => decl,
+      .Some(f) => f,
       .None => continue,
     }
   }
@@ -7023,70 +7270,71 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
       continue
     }
   }
-  start := st.top
-  start.ctx.env = functions.fold(
-    st.env,
-    fn(env: ResolvedEnv, decl) { with_result(env, decl.name, any_result()) },
-  )
+  start := functions.fold(st.tops, fn(tops, f) { f.with_result(tops, any_result()) })
 
   // Other functions that are still open, and used without a name.
-  for name in st.open.keys() {
-    case start.ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
-      .Some(ret) => start.metas = metas_of(ret, start.metas),
-      .None => {},
+  for _, f in st.open {
+    for (i, name) in f.uses {
+      case start[i].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+        .Some(ret) => start[i].metas = metas_of(ret, start[i].metas),
+        .None => {},
+      }
     }
   }
 
-  found := start.infer_group(functions, values)
+  found := case infer_group(start, functions, values) {
+    .Some(found) => found,
+    // The types keep growing. So the uses in the group share one type, if there is one.
+    .None => if values.len() > 0 {
+      return st
+    } else {
+      case infer_shared(start, functions) {
+        .Types(found) => found,
+        .Endless => {
+          st.endless = .append(functions)
+          return st
+        },
+        .Failed => return st,
+      }
+    },
+  }
 
   // The result of a function that only gives the results of the group is not any type, but
   // none: it never returns.
-  endless := functions.filter(fn(decl) { found.is_clean(decl.name) and found.fits_everywhere(decl) })
+  endless := functions.filter(fn(f) { found.is_clean(f.key) and found.fits_everywhere(f) })
+  never := ResultType.{ ret: .Never, type_params: [] }
 
   for endless.len() > 0 {
-    tried := start
-    tried.ctx.env = endless.fold(
-      found.top.ctx.env,
-      fn(env: ResolvedEnv, decl) {
-        with_result(env, decl.name, .{ ret: .Never, type_params: [] })
-      },
-    )
-    left := endless.filter(fn(decl) { tried.infer_result(decl).ret == .Never })
+    tried := endless.fold(found.tops, fn(tops, f) { f.with_result(tops, never) })
+    left := endless.filter(fn(f) { tried[f.module].infer_result(f.decl).ret == .Never })
 
     if left.len() == endless.len() {
-      st = left.fold(
-        st,
-        fn(acc: Settling, decl) {
-          acc.settle(decl, .{ ret: .Never, type_params: [] })
-        },
-      )
-      return st.settle_group(group.filter(fn(key) { !left.any(fn(decl) { decl.name == key }) }))
+      st = left.fold(st, fn(acc: Settling, f) { acc.settle(f, never) })
+      return st.settle_group(group.filter(fn(key) { !left.any(fn(f) { f.key == key }) }))
     }
 
     endless = left
   }
 
   for value in values {
-    st = .settle_value(value, found)
+    st = .settle_value(value, found.tops[0])
   }
 
-  for decl in functions {
-    result := found.results[decl.name].unwrap_or(any_result())
-
-    if result.ret == .Never and result.type_params.len() == 0 {
-      st = .settle(decl, result)
+  for f in functions {
+    if found.result_of(f) == never {
+      st = .settle(f, never)
     }
   }
 
-  if !functions.all(fn(decl) { found.is_clean(decl.name) }) {
+  if !functions.all(fn(f) { found.is_clean(f.key) }) {
     return st
   }
 
   // The body must also hold with the open parts as type parameters, for instance if it
   // compares or prints them.
-  for decl in functions {
-    if found.results[decl.name].unwrap_or(any_result()).type_params.len() > 0 {
-      r := check_function(decl, found.top.ctx, [])
+  for f in functions {
+    if found.result_of(f).type_params.len() > 0 {
+      r := check_function(f.decl, found.tops[f.module].ctx, [])
 
       if r.ctx.check_postponed(r.diags).diags.len() > 0 {
         return st
@@ -7094,17 +7342,14 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
     }
   }
 
-  functions.fold(
-    st,
-    fn(acc: Settling, decl) { acc.settle(decl, found.results[decl.name].unwrap_or(any_result())) },
-  )
+  functions.fold(st, fn(acc: Settling, f) { acc.settle(f, found.result_of(f)) })
 }
 
 // A result type, and the type parameters for its open parts.
 type ResultType = .{ ret: MonoType, type_params: Vector<ResolvedTypeParam> }
 
 type GroupTypes = .{
-  top: UnknownTopLevel,
+  tops: Vector<UnknownTopLevel>,
   results: Dict<String, ResultType>,
   clean: Dict<String, Bool>,
 }
@@ -7114,28 +7359,40 @@ fn any_result() ResultType {
   .{ ret: .Var(p.name), type_params: [p] }
 }
 
-fn is_clean(found: GroupTypes, name: String) Bool {
-  found.clean[name].unwrap_or(false)
+fn is_clean(found: GroupTypes, key: String) Bool {
+  found.clean[key].unwrap_or(false)
 }
 
-fn fits_everywhere(found: GroupTypes, decl: FunctionDecl) Bool {
-  case found.results[decl.name] {
-    .Some(result) => result.ret == any_result().ret,
-    .None => false,
-  }
+fn result_of(found: GroupTypes, f: OpenFunction) ResultType {
+  found.results[f.key].unwrap_or(any_result())
 }
 
-fn settle(st: Settling, decl: FunctionDecl, result: ResultType) Settling {
-  st.env = with_result(st.env, decl.name, result)
-  st.open = .remove(decl.name)
+fn fits_everywhere(found: GroupTypes, f: OpenFunction) Bool {
+  found.results[f.key].map(fn(result) { result.ret == any_result().ret }).unwrap_or(false)
+}
+
+fn settle(st: Settling, f: OpenFunction, result: ResultType) Settling {
+  st.tops = f.with_result(st.tops, result)
+  st.open = .remove(f.key)
   st
 }
 
+// Give the function this result type in all modules that know it.
+fn with_result(f: OpenFunction, tops: Vector<UnknownTopLevel>, result: ResultType) Vector<
+  UnknownTopLevel,
+> {
+  for (i, name) in f.uses {
+    tops[i].ctx.env = with_result_type(tops[i].ctx.env, name, result)
+  }
+
+  tops
+}
+
 // Keep the type of a top-level value, whose open parts can only be told by its uses.
-fn settle_value(st: Settling, value: TopLevelValue, found: GroupTypes) Settling {
-  types := found.top.value_types(value)
+fn settle_value(st: Settling, value: TopLevelValue, found: UnknownTopLevel) Settling {
+  types := found.value_types(value)
   open_rets := collect name in st.open.keys() {
-    st.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
+    st.tops[0].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
   }
   waiting := open_rets.fold([], fn(ids: Vector<Int>, ret) { metas_of(ret, ids) })
 
@@ -7149,12 +7406,12 @@ fn settle_value(st: Settling, value: TopLevelValue, found: GroupTypes) Settling 
   }
 
   for name, i in value.names {
-    st.top.ctx = .bind_local(name, types[i])
-    st.top.metas = metas_of(types[i], st.top.metas)
+    st.tops[0].ctx = .bind_local(name, types[i])
+    st.tops[0].metas = metas_of(types[i], st.tops[0].metas)
   }
 
-  if found.top.ctx.next_meta > st.top.ctx.next_meta {
-    st.top.ctx.next_meta = found.top.ctx.next_meta
+  if found.ctx.next_meta > st.tops[0].ctx.next_meta {
+    st.tops[0].ctx.next_meta = found.ctx.next_meta
   }
 
   st.values = .remove(value.names[0])
@@ -7167,8 +7424,14 @@ fn value_types(top: UnknownTopLevel, value: TopLevelValue) Vector<MonoType> {
   }
 }
 
-fn infer_group(top: UnknownTopLevel, functions: Vector<FunctionDecl>, values: Vector<TopLevelValue>) GroupTypes {
-  found := GroupTypes.{ top, results: Dict.new(), clean: Dict.new() }
+// The types of a group, or none if they do not settle. A type can keep growing if a function
+// calls itself with a part of its own result.
+fn infer_group(
+  tops: Vector<UnknownTopLevel>,
+  functions: Vector<OpenFunction>,
+  values: Vector<TopLevelValue>,
+) GroupTypes? {
+  found := GroupTypes.{ tops, results: Dict.new(), clean: Dict.new() }
   changed := true
   rounds := 0
 
@@ -7176,37 +7439,139 @@ fn infer_group(top: UnknownTopLevel, functions: Vector<FunctionDecl>, values: Ve
     changed = false
 
     for value in values {
-      before := found.top.value_types(value).map(shape_of)
-      found.top = .infer_value(value)
+      before := found.tops[0].value_types(value).map(shape_of)
+      found.tops[0] = .infer_value(value)
+      types := found.tops[0].value_types(value)
 
-      if found.top.value_types(value).map(shape_of) != before {
+      if types.any(is_too_large) {
+        return .None
+      }
+
+      if types.map(shape_of) != before {
         changed = true
       }
     }
 
-    for decl in functions {
-      r := found.top.infer_result(decl)
+    for f in functions {
+      r := found.tops[f.module].infer_result(f.decl)
       result := ResultType.{ ret: r.ret, type_params: r.type_params }
 
-      if found.results[decl.name] != .Some(result) {
-        found.results[decl.name] = result
-        found.top.ctx.env = with_result(found.top.ctx.env, decl.name, result)
+      if found.results[f.key] != .Some(result) {
+        // Each function can double it, so the number of rounds alone is no limit.
+        if is_too_large(result.ret) {
+          return .None
+        }
+
+        found.results[f.key] = result
+        found.tops = f.with_result(found.tops, result)
         changed = true
       }
 
-      found.clean[decl.name] = r.clean
+      found.clean[f.key] = r.clean
     }
 
     rounds = .inc()
 
-    // A type can keep growing if a function calls itself with a part of its own result.
     if changed and rounds > 2 * (functions.len() + values.len()) + 4 {
-      found.clean = Dict.new()
-      changed = false
+      return .None
     }
   }
 
-  found
+  .Some(found)
+}
+
+fn is_too_large(ty: MonoType) Bool {
+  parts_left(ty, Dict.new(), 500) < 0
+}
+
+// `limit` without the number of parts that `ty` has. It stops counting below zero.
+fn parts_left(ty: MonoType, subst: Dict<Int, MonoType>, limit: Int) Int {
+  left := limit - 1
+  parts := case ty {
+    .MetaVar(id) => case subst[id] {
+      .Some(found) => [found],
+      .None => [],
+    },
+    _ => type_parts(ty),
+  }
+
+  for part in parts {
+    if left < 0 {
+      return left
+    }
+
+    left = parts_left(part, subst, left)
+  }
+
+  left
+}
+
+type SharedTypes = {
+  Types(GroupTypes),
+  // A type would have to contain itself.
+  Endless,
+  // There is another error.
+  Failed,
+}
+
+// The types of a group if all uses in it share one type for each function. One pass finds
+// them, since the bodies decide on them together.
+fn infer_shared(tops: Vector<UnknownTopLevel>, functions: Vector<OpenFunction>) SharedTypes {
+  next := tops.fold(0, fn(next, top) { next.max(top.ctx.next_meta) })
+  shared := collect f, i in functions {
+    ret := MonoType.MetaVar(next + i)
+    tops = f.with_result(tops, .{ ret, type_params: [] })
+    ret
+  }
+  found := GroupTypes.{ tops, results: Dict.new(), clean: Dict.new() }
+
+  // At the start, no module has found out anything that the others do not know.
+  subst := tops[0].ctx.subst
+  next = next + functions.len()
+
+  for f, i in functions {
+    top := tops[f.module]
+    top.ctx.subst = subst
+    top.ctx.next_meta = next
+    r := top.infer_body(f.decl, shared[i])
+
+    if r.diags.any(fn(d) {
+      case d {
+        .Error(.InfiniteType(_)) => true,
+        _ => false,
+      }
+    }) {
+      return .Endless
+    }
+
+    if r.diags.len() > 0 {
+      return .Failed
+    }
+
+    subst = r.ctx.subst
+    next = r.ctx.next_meta
+
+    // Before the last function closes the circle, each one can double the type.
+    if shared.any(fn(ty) { parts_left(ty, subst, 10000) < 0 }) {
+      return .Endless
+    }
+  }
+
+  for f, i in functions {
+    ctx := tops[f.module].ctx
+    ctx.subst = subst
+    r := tops[f.module].inferred_result(ctx, shared[i])
+    result := ResultType.{ ret: r.ret, type_params: r.type_params }
+    found.results[f.key] = result
+    found.clean[f.key] = r.clean
+    found.tops = f.with_result(found.tops, result)
+  }
+
+  found.tops = collect top in found.tops {
+    top.ctx.next_meta = next
+    top
+  }
+  .Types(found)
 }
 
 // `ty` with its open parts numbered from left to right, to compare it with another one.
@@ -7258,24 +7623,38 @@ type InferredResult = .{ ret: MonoType, type_params: Vector<ResolvedTypeParam>, 
 // error or on something that is not known. A wrong guess at a top-level type is an error in
 // the program, except for numbers: a literal is an `Int` only where nothing else is expected.
 fn infer_result(top: UnknownTopLevel, decl: FunctionDecl) InferredResult {
-  sig := case top.ctx.env.lookup_function(decl.name) {
-    .Some(sig) => sig,
-    .None => return .{ ret: .Void, type_params: [], clean: false },
-  }
   m := top.ctx.fresh_meta()
-  fn_ctx := m.ctx.push_scope()
+  top.ctx = m.ctx
+  body := top.infer_body(decl, m.ty)
+  result := top.inferred_result(body.ctx, m.ty)
+  result.clean = result.clean and body.diags.len() == 0
+  result
+}
 
-  for ty, i in sig.params {
-    fn_ctx = .bind_local(sig.param_names[i], ty)
+// Check the body with the result `ret`, which it can decide on.
+fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut {
+  fn_ctx := top.ctx.push_scope()
+
+  case top.ctx.env.lookup_function(decl.name) {
+    .Some(sig) => {
+      for ty, i in sig.params {
+        fn_ctx = .bind_local(sig.param_names[i], ty)
+      }
+
+      fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !is_inferred_type_param(tp) })
+    },
+    .None => {},
   }
 
-  fn_ctx.current_ret = .Some(m.ty)
-  fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !is_inferred_type_param(tp) })
-  body := fn_ctx.synth_body(decl.body, .Some(m.ty), [])
+  fn_ctx.current_ret = .Some(ret)
+  body := fn_ctx.synth_body(decl.body, .Some(ret), [])
   forms := body.ctx.check_known_short_forms(0, body.diags)
-  forms = forms.ctx.report_short_forms(0, [], forms.diags)
-  ctx := forms.ctx
-  ret := zonk(m.ty, ctx.subst)
+  forms.ctx.report_short_forms(0, [], forms.diags)
+}
+
+// The result type `ret` as `ctx` knows it after the body.
+fn inferred_result(top: UnknownTopLevel, ctx: InferCtx, ret: MonoType) InferredResult {
+  ret = zonk(ret, ctx.subst)
 
   // For the result of a function given as the result, `Never` is the type if it is open.
   case ret {
@@ -7310,7 +7689,7 @@ fn infer_result(top: UnknownTopLevel, decl: FunctionDecl) InferredResult {
   .{
     ret: result.ret,
     type_params: result.type_params,
-    clean: forms.diags.len() == 0 and !tied and (!top.is_guessed(ctx) or !has_number(ret)),
+    clean: !tied and (!top.is_guessed(ctx) or !has_number(ret)),
   }
 }
 
@@ -7335,7 +7714,7 @@ fn is_guessed(top: UnknownTopLevel, ctx: InferCtx) Bool {
     })
 }
 
-fn with_result(env: ResolvedEnv, name: String, result: ResultType) ResolvedEnv {
+fn with_result_type(env: ResolvedEnv, name: String, result: ResultType) ResolvedEnv {
   env.functions = collect sig in env.functions {
     if sig.name == name {
       sig.ret = .Some(result.ret)
@@ -7524,10 +7903,19 @@ fn seen_by_functions(ctx: InferCtx, module: Module, index: Int) UnknownTopLevel 
   top
 }
 
+// Whether the result type of the function `name` is open and has no error.
+fn may_settle(ctx: InferCtx, name: String) Bool {
+  case ctx.open_functions[name] {
+    .Some(.Failed) => false,
+    .Some(_) => true,
+    .None => false,
+  }
+}
+
 // Infer the results of the functions in `names` that are still open, before the statement at
 // `index` uses them.
 fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>) InferCtx {
-  used := names.filter(fn(name) { ctx.open_functions.has(name) })
+  used := names.filter(fn(name) { ctx.may_settle(name) })
 
   if used.len() == 0 {
     return ctx
@@ -7537,19 +7925,14 @@ fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>)
 
   for item in module.items {
     case item {
-      .Function(decl) => if ctx.open_functions.has(decl.name) {
+      .Function(decl) => if ctx.may_settle(decl.name) {
         open[decl.name] = decl
       },
       _ => {},
     }
   }
 
-  st := Settling.{
-    env: ctx.env,
-    top: ctx.seen_by_functions(module, index),
-    open,
-    values: Dict.new(),
-  }
+  st := ctx.seen_by_functions(module, index).settling(open, Dict.new())
 
   for group in st.groups(used) {
     st = .settle_group(group)
@@ -7557,7 +7940,7 @@ fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>)
 
   for name in open.keys() {
     if !st.open.has(name) {
-      case st.env.lookup_function(name) {
+      case st.tops[0].ctx.env.lookup_function(name) {
         .Some(sig) => ctx = .settle_open(sig),
         .None => {},
       }
@@ -7595,7 +7978,7 @@ fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
 
   linked.open_calls = .filter(fn(call) { call.name != sig.name })
   linked.open_functions = .remove(sig.name)
-  linked.env = with_result(linked.env, sig.name, result)
+  linked.env = with_result_type(linked.env, sig.name, result)
   linked
 }
 
@@ -7771,6 +8154,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // so an omitted return type means Void (instantiate defaults `.None` to Void).
   // Assigning a meta would leave it unbound and make every call ambiguous.
   pass0_fns: Vector<FunctionSig> = []
+  open_names: Vector<String> = []
 
   for f in ctx.env.functions {
     case f.ret {
@@ -7779,6 +8163,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
           fm := ctx.fresh_meta()
           ctx = fm.ctx
           f.ret = .Some(fm.ty)
+          open_names = .append(f.name)
         },
         .Some(_) => {},
       },
@@ -7802,7 +8187,23 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     ctx.env = .with_functions(pass0_fns)
   }
 
-  ctx = settle_results(module, ctx)
+  settled := settle_results(module, ctx)
+  ctx = settled.ctx
+
+  // Other modules of an import cycle define these, and their bodies do not tell the type.
+  unknown_imports := open_names.filter(fn(name) { ctx.env.lookup_function_origin(name).is_some()
+    and has_open_result(ctx.env, name) and !ctx.open_functions.has(name) })
+
+  for name in unknown_imports {
+    ctx.open_functions[name] = .Shared
+
+    // Each use is an error, so what depends on the type has none of its own.
+    ctx = .note_unreached(
+      ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void),
+      .{ file_id: 0, start: 0, end: 0 },
+    )
+  }
+
   t_setup := date.now()
 
   top_level := check_top_level(module, ctx)
@@ -7829,7 +8230,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   ctx = bodies.ctx
   t_bodies := date.now()
 
-  cur_diags := top_level.diags.concat(bodies.diags)
+  cur_diags := settled.diags.concat(top_level.diags).concat(bodies.diags)
 
   // The result types of all functions are known now, or stay open.
   ctx.short_forms = statement_forms.concat(ctx.short_forms)
@@ -7837,6 +8238,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   forms = forms.ctx.report_short_forms(0, [], forms.diags)
   ctx = forms.ctx
   cur_diags = forms.diags
+
+  open_imports := ctx.first_uses(unknown_imports)
 
   // An error elsewhere can be the reason that a type stays open.
   if !has_errors(cur_diags) {
@@ -7933,6 +8336,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     expr_spans: ctx.expr_spans,
     env: ctx.env,
     diagnostics: cur_diags,
+    open_imports,
     method_calls: ctx.method_calls,
     interpolations: ctx.interpolations,
     pub_values,

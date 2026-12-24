@@ -13,7 +13,10 @@ use .ast.{
   VariantDecl, type_param_names,
 }
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
-use .mono_type.{MonoType, TypeId, mentions_never, stored_type}
+use .mono_type.{
+  MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
+  stored_type,
+}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -46,20 +49,49 @@ pub fn resolve_bound_type_args(args: Vector<TypeExpr>) Vector<MonoType> {
 pub type ResolvedTypeParam = .{ name: String, bounds: Vector<ResolvedContractRef> }
 
 /// A type parameter that a function gets because its body leaves a part of its result type
-/// open. The name cannot be written in source code, so it hides no type.
+/// open. Its name is no identifier, so it clashes with nothing that is written in a program.
+/// Use `as_shown` to show a signature that can have one.
 pub fn inferred_type_param(index: Int) ResolvedTypeParam {
-  .{
-    name: if index == 0 {
-      "_T"
-    } else {
-      "_T${index + 1}"
-    },
-    bounds: [],
-  }
+  .{ name: inferred_type_var(index), bounds: [] }
 }
 
 pub fn is_inferred_type_param(param: ResolvedTypeParam) Bool {
-  param.name.starts_with("_T")
+  is_inferred_type_var(param.name)
+}
+
+/// The signature as one could write it: with ordinary names for the inferred type parameters.
+pub fn as_shown(env: ResolvedEnv, sig: FunctionSig) FunctionSig {
+  if !sig.type_params.any(is_inferred_type_param) {
+    return sig
+  }
+
+  letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  taken := resolved_type_param_names(sig.type_params)
+  free := collect i in 0..26 + sig.type_params.len() {
+    name := if i < 26 {
+      letters.slice(i, i + 1)
+    } else {
+      "T${i - 25}"
+    }
+
+    if taken.contains(name) or env.has_type(name) {
+      continue
+    }
+
+    name
+  }
+  names: Dict<String, MonoType> = Dict.new()
+  sig.type_params = collect tp in sig.type_params {
+    if tp.is_inferred_type_param() and names.len() < free.len() {
+      name := free[names.len()]
+      names[tp.name] = .Var(name)
+      tp.name = name
+    }
+
+    tp
+  }
+  sig.ret = .map(fn(ret) { subst_type_vars(ret, names) })
+  sig
 }
 
 /// Extract plain type-parameter names from resolved type parameters.
@@ -3183,7 +3215,7 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
       .None => "ExternRef(${tid.id})",
     },
     .Never => "Never",
-    .Var(n) => n,
+    .Var(n) => shown_type_var(n),
     .MetaVar(id) => "?${id}",
     .Vector(inner) => "Vector<${env.ty_to_string_env(inner)}>",
     .Dict(k, v) => "Dict<${env.ty_to_string_env(k)}, ${env.ty_to_string_env(v)}>",

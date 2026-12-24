@@ -1036,11 +1036,17 @@ The result type of a function without an annotation comes from its body alone. B
 anything else is checked, `settle_results` infers these functions together with the
 top-level values they read, in groups that use each other, callees first. In a group every
 function starts with a result that fits everywhere; it is inferred again until nothing
-changes. A part that stays open becomes a type parameter of the function, named `_T` so that
-no source can name it. Lowering and monomorphization treat it like a declared one: they
+changes. If the types keep growing, the calls in the group share one type instead, and if
+that has to contain itself, it is an infinite type. A part that stays open becomes a type
+parameter of the function, with a name that is no identifier, so it clashes with nothing in a
+program; hover and signature help show an ordinary name. Lowering and monomorphization treat it like a declared one: they
 already take type arguments from the type of each use. A function whose result comes only
 from calls in its group is `Never`. So names of type parameters and the order of
 declarations have no effect, and no type of a caller can reach the body.
+
+Modules that import each other are settled together, by `settle_cycle`, before any of them is
+checked. Before, an unannotated function imported through a cycle had no type at its uses,
+and a wrong use gave invalid Wasm. A type that stays unknown there is an error at the use.
 
 Not generalized, and an error if a generic caller needs it: a part tied to an open top-level
 value, and a short form, whose type the body has to name.
@@ -1056,6 +1062,8 @@ An integer literal is still a `Byte` only where one is already expected, so `if 
 Found by the same reviews, and none gives a wrong value in a valid program that does
 not already break a rule:
 
+- `twk fmt` drops a `///` comment before a top-level value, as in `/// Doc.` above
+  `pub x := 1`.
 - A generic function that calls itself at an ever-growing type makes the compiler hang
   instead of reporting an error. A generic type that contains itself at an ever-growing
   type does the same.

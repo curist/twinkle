@@ -251,6 +251,92 @@ fn test_signature() Result<Void, String> {
   }
 }
 
+// Types that would have to contain themselves. In each round of inference they can double.
+fn test_endless_types() Result<Void, String> {
+  for part in [
+    "(@, @)",
+    "[@]",
+    "Two.{ x: @, y: @ }",
+    "fn() { (@, @) }",
+    "{ d := Dict.new()\n d[1] = (@, @)\n d }",
+  ] {
+    for count in [1, 2, 3, 24] {
+      functions := collect i in 0..count {
+        "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { ${part.replace(
+          "@",
+          "f${(i + 1) % count}(n)",
+        )} } }"
+      }
+
+      for call in ["f0(1)", "fn go() { f0(1) }\ngo()"] {
+        source := "type Two<A, B> = .{ x: A, y: B }\n${functions.join("\n")}\n${call}\n"
+        found := messages(source)
+
+        if found.len() != 1 or !found[0].contains("infinite type") {
+          return .Err("${found}: ${source}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// Each call moves the types on by one place. It takes as many rounds to know them all, but
+// they fit a type that all calls share.
+fn test_many_rounds() Result<Void, String> {
+  size := 12
+  places := collect i in 0..size {
+    i
+  }
+  params := places.map(fn(i) {
+    "A${i}"
+  })
+  moved := params.slice(size - 1, size).concat(params.slice(0, size - 1))
+  fields := places.map(fn(i) {
+    "f${i}: Vector<A${i}>"
+  })
+  first := places.map(fn(i) {
+    if i == 0 {
+      "f0: [x]"
+    } else {
+      "f${i}: []"
+    }
+  })
+  move := places.map(fn(i) {
+    "f${i}: r.f${(i + size - 1) % size}"
+  })
+  types := "type R<${params.join(", ")}> = .{ ${fields.join(", ")} }\nfn move<${params.join(", ")}>(r: R<${params.join(
+    ", ",
+  )}>) R<${moved.join(", ")}> { R.{ ${move.join(", ")} } }"
+
+  for count in [1, 2, 3] {
+    functions := collect i in 0..count {
+      "fn f${i}<@>(x: @, n: Int) { if n == 0 { R.{ ${first.join(", ")} } } else { move(f${(i + 1)
+        % count}(x, n - 1)) } }"
+    }
+    try assert_everywhere(
+      functions.append(types),
+      "fn result() Int { f0(7, 1).f1[0] + f0(\"ab\", 2).f2[0].len() }",
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+// The names of the parameters that the checker adds are not those of the program.
+fn test_names_like_inferred_ones() Result<Void, String> {
+  for name in ["_T", "_Tag", "_T2", "T"] {
+    try assert_exits(
+      "fn make<${name}>(x: ${name}, n: Int) { if n == 0 { ([x], []) } else { make(x, n - 1) } }\nfn run() Int { make(7, 1)._0[0] + make(\"a\", 2)._1.append(\"ab\")[0].len() }\nproc.exit(run())\n",
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("open_results")
@@ -261,5 +347,8 @@ pub fn suite() runner.Suite {
     .test("functions that never return", test_never_returning)
     .test("errors", test_errors)
     .test("top-level values", test_top_level_values)
+    .test("types that contain themselves", test_endless_types)
+    .test("types that take many rounds", test_many_rounds)
+    .test("type parameters with unusual names", test_names_like_inferred_ones)
     .test("the signature has the open parts as type parameters", test_signature)
 }

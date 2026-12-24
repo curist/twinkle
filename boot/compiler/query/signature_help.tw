@@ -257,6 +257,7 @@ fn resolve_call(info: CallInfo, typed: CheckResult, source: String, byte_offset:
 }
 
 fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) SignatureHelpResult? {
+  sig = env.as_shown(sig)
   param_labels: Vector<String> = []
   parts: Vector<String> = []
 

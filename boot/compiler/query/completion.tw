@@ -366,6 +366,7 @@ fn method_entries_to_items(env: ResolvedEnv, entries: Vector<MethodEntry>) Vecto
 }
 
 fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
+  sig = env.as_shown(sig)
   parts: Vector<String> = []
 
   // Skip first param (receiver) for method display
@@ -626,6 +627,7 @@ fn collect_lets_in_block(
 }
 
 fn fn_sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
+  sig = env.as_shown(sig)
   parts: Vector<String> = []
 
   for i in 0..sig.params.len() {

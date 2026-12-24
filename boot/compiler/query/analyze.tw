@@ -1240,6 +1240,21 @@ fn fold_group_sibling_hashes(deps_hash: Int, member: String, group: Vector<Group
   h
 }
 
+/// Mix the signatures that a member sees of the group's functions into its cache hash. An
+/// inferred result type can change with a dependency that only another member has.
+fn mix_sibling_signatures(h: Int, env: ResolvedEnv, mset: Dict<String, Bool>) Int {
+  for sig in env.functions {
+    case env.lookup_function_origin(sig.name) {
+      .Some(origin) => if mset.has(origin.module_path) {
+        h = fingerprint.mix_sig(h, sig)
+      },
+      .None => {},
+    }
+  }
+
+  h
+}
+
 /// Resolve + typecheck + publish a single-module SCC using the normal per-module
 /// tail (build_import_env → resolve_and_check_local → publish_interface). Reuses
 /// the existing helpers so the published interface
@@ -1833,8 +1848,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   typed_members: Vector<TypedGroupMember> = []
   group_ok := true
   resolved_bundle := group_member_type_bundle(step_c, true)
-
-  for mc in step_c {
+  check_envs := collect mc in step_c {
     // Upgrade sibling types to their fully-resolved definitions so a value of a
     // sibling-defined record/enum keeps its fields during this member's typecheck.
     tc_env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
@@ -1849,6 +1863,32 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
         .None => {},
       }
     }
+
+    tc_env
+  }
+
+  // A function without a result annotation gets its type from its body, which can use
+  // functions of the other members. So these types are found for the whole group first.
+  if step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
+    settled := checker.settle_cycle(collect mc, i in step_c {
+      .{ path: mc.canonical, module: mc.parsed.module, env: check_envs[i] }
+    })
+    check_envs = settled.envs
+
+    for mc, i in step_c {
+      if settled.diagnostics[i].len() > 0 {
+        all_diags = .concat(
+          wrap_diags(mc.source, "check", settled.diagnostics[i], type_name_snapshot(check_envs[i])),
+        )
+        group_ok = false
+      }
+    }
+  }
+
+  open_imports: Vector<AnalysisDiag> = []
+
+  for mc, i in step_c {
+    tc_env := check_envs[i]
 
     if mc.resolved_diags.len() > 0 {
       diags := wrap_diags(mc.source, "resolve", mc.resolved_diags, type_name_snapshot(tc_env))
@@ -1865,6 +1905,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
 
     group_deps_hash := fold_group_sibling_hashes(hashes.deps_hash, mc.canonical, loaded_members)
+    group_deps_hash = mix_sibling_signatures(group_deps_hash, tc_env, mset)
     context_hash := keys.mix_word(hashes.context_hash, mc.idx_start)
     runner := stage_runner.new(
       mc.canonical,
@@ -1890,7 +1931,16 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       continue
     }
 
+    open_imports = .concat(
+      wrap_diags(mc.source, "check", typed.open_imports, type_name_snapshot(typed.env)),
+    )
     typed_members = .append(TypedGroupMember.{ member: mc, typed, runner, group_deps_hash })
+  }
+
+  // Without another error, the missing types are the error.
+  if group_ok and open_imports.len() > 0 {
+    all_diags = open_imports
+    group_ok = false
   }
 
   if !group_ok {

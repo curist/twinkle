@@ -1,0 +1,245 @@
+// Functions without a result annotation in modules that import each other. Their types are
+// known in the whole cycle, as they are inside one module.
+use @std.fs
+use @std.testing as runner
+
+use compiler.base_env.{builtin_env}
+use compiler.imports
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.codegen_harness
+
+// A name and the source of each module, `main` among them.
+type Program = Vector<(String, String)>
+
+fn root() String {
+  "/tmp/twk_cyclic_results_test"
+}
+
+fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
+  try fs.mkdirp(root()).map_err(fn(_) { "no directory for the test" })
+
+  for (name, source) in modules {
+    try fs.write_text("${root()}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  got := try codegen_harness.run_path_exit_code("${root()}/main.tw")
+
+  if got == expected {
+    .Ok({})
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${modules}")
+  }
+}
+
+fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in modules {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${root()}/${name}.tw"),
+      text,
+      version: .Some(1),
+    }
+  }
+  env := builtin_env()
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root())
+  path := imports.canonical_module_path(
+    "${root()}/${entry}.tw",
+    imports.make_canonical_roots(root()),
+  )
+  analyze.analyze_module(identity.from_path(path), env, state)
+}
+
+fn error_messages(result: analyze.ModuleResult) Vector<String> {
+  collect d in result.diagnostics {
+    case d.kind {
+      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      _ => continue,
+    }
+  }
+}
+
+// The only error is in the module `at`, for each entry module.
+fn assert_error(modules: Program, at: String, expected: String) Result<Void, String> {
+  for (entry, _) in modules {
+    found := error_messages(analyzed(modules, entry, cache.empty()))
+
+    if found.len() != 1 or !found[0].contains("/${at}.tw: ") or !found[0].contains(expected) {
+      return .Err("${found}, not ${expected} in `${at}`: ${modules}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn main_with(uses: String, body: String) (String, String) {
+  ("main", "use @std.proc\n${uses}\nfn result() Int { ${body} }\nproc.exit(result())\n")
+}
+
+fn test_valid_uses() Result<Void, String> {
+  for (a, b, body) in [
+    ("pub fn w() { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
+    ("pub fn w() String { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
+    ("pub fn w() { [b.name()] }", "pub fn name() { \"bob\" }", "a.w()[0].len() + 6"),
+    ("pub fn w() { b.xs().append(2) }", "pub fn xs() { [7] }", "a.w()[0] + a.w()[1]"),
+    ("pub fn w() { b.mk().n }", "pub type P = .{ n: Int }\npub fn mk() { P.{ n: 9 } }", "a.w()"),
+    // The function as a value.
+    ("pub fn w() { f := b.name\n f().len() }", "pub fn name() { \"bob\" }", "a.w() + 6"),
+    ("pub fn w() { b.f }", "pub fn f() { 9 }", "a.w()()"),
+    // Each use has its own type.
+    (
+      "pub fn w<A>(x: A) Vector<A> { b.stack().append(x) }",
+      "pub fn stack() { [] }",
+      "a.w(7)[0] + a.w(\"ab\")[0].len()",
+    ),
+    // They call each other.
+    (
+      "pub fn w(n: Int) { if n == 0 { [] } else { b.v(n - 1).append(n) } }",
+      "pub fn v(n: Int) { if n == 0 { [] } else { a.w(n - 1).append(n) } }",
+      "a.w(3).len() * 3",
+    ),
+    (
+      "pub fn w(n: Int) { b.fail(n) }\npub fn first<A>(xs: Vector<A>) A { if xs.len() == 0 { w(1) } else { xs[0] } }",
+      "pub fn fail(n: Int) { if n == 0 { error(\"no\") } else { a.w(n - 1) } }",
+      "a.first([7]) + a.first([\"ab\"]).len()",
+    ),
+  ] {
+    one := ("a", "use b\n${a}\npub fn z() Int { 1 }\n")
+    other := ("b", "use a\n${b}\npub fn y() Int { a.z() }\n")
+
+    for uses in ["use a", "use b\nuse a", "use a\nuse b"] {
+      try assert_exits([one, other, main_with(uses, body)], 9)
+    }
+
+    // The way through a third module.
+    try assert_exits(
+      [
+        one,
+        ("b", "use c\nuse a\n${b}\npub fn y() Int { c.x() }\n"),
+        ("c", "use a\npub fn x() Int { a.z() }\n"),
+        main_with("use c\nuse a", body),
+      ],
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+// The type comes from the last of several modules, imported by name or under another one.
+fn test_longer_cycle() Result<Void, String> {
+  for uses in ["use a", "use b\nuse a", "use c\nuse a"] {
+    try assert_exits(
+      [
+        ("a", "use b.{next as other}\npub fn w() { other() }\n"),
+        ("b", "use c.{last}\npub fn next() { (last(), last().len()) }\n"),
+        ("c", "use a\npub fn last() { \"bob\" }\npub fn back() { a.w() }\n"),
+        main_with(uses, "a.w()._0.len() + a.w()._1 + 3"),
+      ],
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_wrong_uses() Result<Void, String> {
+  for (a, b) in [
+    ("pub fn w() String { b.wrong() }", "pub fn wrong() { 7 }"),
+    ("pub fn w() Vector<String> { b.wrong() }", "pub fn wrong() { [7] }"),
+    ("pub fn w() String { f: fn() String = b.wrong\n f() }", "pub fn wrong() { 7 }"),
+    ("pub fn w() { x: String = b.wrong()\n x }", "pub fn wrong() { step() }\nfn step() { 7 }"),
+    ("pub fn w<A>(x: A) Vector<A> { b.wrong() }", "pub fn wrong() { [7] }"),
+    ("pub fn w<A>(x: A) Vector<A> { b.wrong().append(1) }", "pub fn wrong() { [] }"),
+  ] {
+    one := ("a", "use b\n${a}\npub fn z() Int { 1 }\n")
+    other := ("b", "use a\n${b}\npub fn y() Int { a.z() }\n")
+    try assert_error(
+      [one, other, ("main", "use a\nprintln(\"\${a.z()}\")\n")],
+      "a",
+      "type mismatch",
+    )
+    try assert_error(
+      [other, one, ("main", "use b\nuse a\nprintln(\"\${a.z()}\")\n")],
+      "a",
+      "type mismatch",
+    )
+    try assert_error(
+      [
+        one,
+        ("b", "use c\n${b}\npub fn y() Int { c.x() }\n"),
+        ("c", "use a\npub fn x() Int { a.z() }\n"),
+      ],
+      "a",
+      "type mismatch",
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_types_without_answer() Result<Void, String> {
+  try assert_error(
+    [
+      ("a", "use b\npub fn w(n: Int) { (b.v(n), b.v(n)) }\n"),
+      ("b", "use a\npub fn v(n: Int) { [a.w(n)] }\n"),
+    ],
+    "a",
+    "infinite type",
+  )
+
+  // `b` cannot print what has no type. That is the error, and not the use in `a`.
+  found := error_messages(
+    analyzed(
+      [
+        ("a", "use b\npub fn w() Vector<Int> { b.v() }\npub fn z() Int { 1 }\n"),
+        (
+          "b",
+          "use a\npub fn v() { xs := []\n println(\"\${xs}\")\n xs }\npub fn y() Int { a.z() }\n",
+        ),
+      ],
+      "a",
+      cache.empty(),
+    ),
+  )
+
+  if found.len() > 0
+    and found.all(fn(m) { m.contains("/b.tw: ") }) and found[0].contains("cannot interpolate") {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
+// `a` depends on `d` only through the inferred result of `b`.
+fn test_changed_dependency() Result<Void, String> {
+  others := [
+    ("a", "use b\npub fn w() String { b.name() }\npub fn z() Int { 1 }\n"),
+    ("b", "use a\nuse d\npub fn name() { d.value() }\npub fn y() Int { a.z() }\n"),
+  ]
+  first := analyzed(others.append(("d", "pub fn value() String { \"s\" }\n")), "a", cache.empty())
+
+  if !first.ok {
+    return .Err("${error_messages(first)}")
+  }
+
+  second := analyzed(others.append(("d", "pub fn value() Int { 7 }\n")), "a", first.state.cache)
+  found := error_messages(second)
+
+  if found.len() == 1 and found[0].contains("type mismatch") {
+    .Ok({})
+  } else {
+    .Err("${found}, not a type mismatch")
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("cyclic_results")
+    .test("valid uses", test_valid_uses)
+    .test("a longer cycle", test_longer_cycle)
+    .test("wrong uses", test_wrong_uses)
+    .test("results without a type", test_types_without_answer)
+    .test("a changed dependency of another module", test_changed_dependency)
+}
