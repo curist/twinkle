@@ -908,13 +908,22 @@ Print each comment once, where it stands. Check every operator, nested operands,
 calls and closures, comments at the end of a line and at the end of the operand, and that
 a second run changes nothing.
 
-## Task 33: Two valid or plainly wrong programs end in internal errors
+## Task 33: `Task` across modules, and checks that depend on order
 
 - A program fails to link with "imported FuncId .. targets missing function" when only an
   imported module uses `Task`. Check the other builtins that are linked on demand.
 - `x: fn(Int) Int = fn(a: Int, b: Int) { a + b }` passes the checker and fails in the
   backend verifier. Report a type error, also for too few parameters and in every position
   where a function type is expected.
+- `Task` does not work across modules. An exported function that returns `Task<Int>` gives
+  "expected Task<Int>, found lib.Task<Int>" in the importing module, and an exported
+  `Task` value fails to link. Check the other builtin types in the same positions.
+- `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is rejected, although it is accepted
+  with `C` declared before `D`. The order of type parameters must not matter.
+- A function without a result annotation that reads a top-level value is typed by its first
+  use, when that use comes before the value is known. With `fn f() { base }`, `base := "a"`
+  and `y: Int = f()`, a later `x := f()` hides the error and the module is invalid Wasm.
+  Report the type error wherever the use stands.
 
 ## Noted for later
 
@@ -922,7 +931,8 @@ Found by the same reviews, and none gives a wrong value in a valid program that 
 not already break a rule:
 
 - A generic function that calls itself at an ever-growing type makes the compiler hang
-  instead of reporting an error.
+  instead of reporting an error. A generic type that contains itself at an ever-growing
+  type does the same.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
 - Joining vectors past 2^31 - 1 elements overflows the length without an error.
 - A closure created inside a named function reads a top-level variable's current value
