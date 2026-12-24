@@ -146,6 +146,8 @@ The same reference on both sides:
 - The difference shows only if some part is not equal to itself: a NaN, or a value whose own
   `eq` says so. `nan == nan` is false. With `v := [nan]`, `v == v` and `[v] == [v]` are true,
   but `[nan] == [nan]` is false, because these are two vectors.
+- The order in which parts are compared is not specified, and comparing stops at the first
+  difference. An own `eq` should have no side effects, since it may not be called.
 - Do not rely on two values being the same reference. An enum, `Option` or `Result` value,
   for example, is copied when it is stored in a `Vector` or read from one: with
   `o: Float? = .Some(nan)`, `o == o` is true and `[o] == [o]` is false. To find a NaN, use

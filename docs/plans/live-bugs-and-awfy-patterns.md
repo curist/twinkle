@@ -514,6 +514,9 @@ larger host stack, flatter or iterative walks in the passes that overflow, and t
 transform. Statement count alone should not decide whether a program compiles: aim for
 thousands of statements in one function and at top level, and state the limits that remain.
 
+`==` on an enum of about 200 variants without payload fails in the same way, because it is
+expanded in place. Enums with payload are compared by generated functions and are fine.
+
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
 `slice` copies the entire source vector when the result has at most 32 elements, so
