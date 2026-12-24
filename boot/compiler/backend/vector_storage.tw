@@ -69,9 +69,11 @@ type Ctx = .{
 // Where a value goes: `result` for `return`, `loop_` for `break`.
 type Exits = .{ result: Int, loop_: Int }
 
-// No place: the value is not a vector of a scalar, or it is dropped.
-fn nowhere() Int {
-  -1
+// A place is an index into the groups. -1 stands for none: the value is not a vector of a
+// scalar, or it is dropped. It is not a named constant because the bootstrap compiler can
+// take one module's constant for another's.
+fn is_place(place: Int) Bool {
+  place >= 0
 }
 
 pub fn plan_vector_storage(
@@ -98,7 +100,7 @@ pub fn plan_vector_storage(
     result := if elem_family_of(pf.return_mono).is_some() {
       g.count + top
     } else {
-      nowhere()
+      -1
     }
     places[pf.func_id.id] = .{ pf, base: g.count, result }
     g.count = g.count + top + 1
@@ -113,7 +115,7 @@ pub fn plan_vector_storage(
   }
   for pf in funcs {
     case places.get(pf.func_id.id) {
-      .Some(f) => g = .add_expr(ctx, f, pf.body, f.result, .{ result: f.result, loop_: nowhere() }),
+      .Some(f) => g = .add_expr(ctx, f, pf.body, f.result, .{ result: f.result, loop_: -1 }),
       .None => {},
     }
   }
@@ -142,21 +144,21 @@ fn slot_place(f: FuncPlaces, sid: SlotId) Int {
     .Some(info) => if elem_family_of(info.mono).is_some() {
       f.base + sid.id
     } else {
-      nowhere()
+      -1
     },
-    .None => nowhere(),
+    .None => -1,
   }
 }
 
 fn atom_place(f: FuncPlaces, a: PreparedAtom) Int {
   case a {
     .ASlot(sid) => f.slot_place(sid),
-    _ => nowhere(),
+    _ => -1,
   }
 }
 
 fn need_boxed(g: Groups, place: Int) Groups {
-  if place != nowhere() {
+  if is_place(place) {
     g.boxed = .append(place)
   }
   g
@@ -171,8 +173,8 @@ fn box_all(g: Groups, f: FuncPlaces, atoms: Vector<PreparedAtom>) Groups {
 
 fn join(g: Groups, a: Int, b: Int) Groups {
   cond {
-    a == nowhere() => g.need_boxed(b),
-    b == nowhere() => g.need_boxed(a),
+    !is_place(a) => g.need_boxed(b),
+    !is_place(b) => g.need_boxed(a),
     _ => {
       g.pairs = .append(.{ a, b })
       g
@@ -184,7 +186,7 @@ fn join(g: Groups, a: Int, b: Int) Groups {
 // holds the boxed form.
 fn flow(g: Groups, f: FuncPlaces, a: PreparedAtom, dst: Int) Groups {
   src := f.atom_place(a)
-  if src != nowhere() and dst != nowhere() {
+  if is_place(src) and is_place(dst) {
     g.copies = .append(.{ a: src, b: dst })
   }
   g.join(src, dst)
@@ -224,7 +226,7 @@ fn store_field(g: Groups, f: FuncPlaces, tid: TypeId, field: Int, value: Prepare
     .AGlobalLocal(_) => true,
     _ => false,
   }
-  if src == nowhere() and !is_global {
+  if !is_place(src) and !is_global {
     return g
   }
   k := g.field_place(tid, field)
@@ -273,8 +275,8 @@ fn add_op(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, op: PreparedOp, exits: E
       }
       g
     },
-    .ALoop(body) => g.add_expr(ctx, f, body, nowhere(), .{ result: exits.result, loop_: dst }),
-    .ADefer(body) => g.add_expr(ctx, f, body, nowhere(), exits),
+    .ALoop(body) => g.add_expr(ctx, f, body, -1, .{ result: exits.result, loop_: dst }),
+    .ADefer(body) => g.add_expr(ctx, f, body, -1, exits),
     .ABinOp(_, _, _, _) => g,
     .AUnOp(_, a, _) => g.box_all(f, [a]),
     .AMakeClosure(fid, captured) => {
@@ -300,7 +302,7 @@ fn add_op(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, op: PreparedOp, exits: E
       }
       g
     },
-    .ARecordGet(_, field, tid) => if dst == nowhere() {
+    .ARecordGet(_, field, tid) => if !is_place(dst) {
       g
     } else {
       k := g.field_place(tid, field.id)
@@ -312,7 +314,7 @@ fn add_op(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, op: PreparedOp, exits: E
         src := f.atom_place(a)
         cond {
           tid.id < first_user_type_id() => g = .need_boxed(src),
-          src != nowhere() => {
+          is_place(src) => {
             k := g.payload_place(tid, variant.id, i)
             g = k.g.join(src, k.place)
           },
@@ -350,7 +352,7 @@ fn add_call(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, fid: FuncId, args: Vec
         p := target.slot_place(target.pf.params[i])
         g = .join(f.atom_place(a), p)
       }
-      if dst == nowhere() {
+      if !is_place(dst) {
         g
       } else {
         g.join(target.result, dst)
@@ -387,7 +389,7 @@ fn add_builtin(
       }
     },
     .Some(.NewBuilder) => {
-      if dst != nowhere() {
+      if is_place(dst) {
         g.builders = .append(dst)
       }
       g
@@ -424,7 +426,7 @@ fn add_pattern(g: Groups, ctx: Ctx, f: FuncPlaces, pattern: PreparedPattern) Gro
           .Var(sid) => {
             dst := f.slot_place(sid)
             cond {
-              dst == nowhere() => g,
+              !is_place(dst) => g,
               is_record => {
                 k := g.field_place(tid, i)
                 k.g.join(k.place, dst)
@@ -496,7 +498,7 @@ fn solve(g: Groups, funcs: Vector<PreparedFunc>, places: Dict<Int, FuncPlaces>) 
     st := FuncStorage.{ vectors: Dict.new(), builders: Dict.new(), returns: false }
     for sid, info in pf.slots {
       place := f.slot_place(info.slot)
-      if place != nowhere() and !boxed[place] {
+      if is_place(place) and !boxed[place] {
         if is_builder[place] {
           st.builders[sid] = true
         } else {
@@ -504,7 +506,7 @@ fn solve(g: Groups, funcs: Vector<PreparedFunc>, places: Dict<Int, FuncPlaces>) 
         }
       }
     }
-    st.returns = f.result != nowhere() and !boxed[f.result]
+    st.returns = is_place(f.result) and !boxed[f.result]
     out[pf.func_id.id] = st
   }
   .{ funcs: out, fields: typed_keys(g.fields, boxed), payloads: typed_keys(g.payloads, boxed) }
