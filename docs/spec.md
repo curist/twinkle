@@ -623,6 +623,18 @@ type is a runtime error.
 statements execute top-to-bottom in source order, interleaved. Top-level
 expression statements introduce no name and must have type `Void`.
 
+**Type checking:** the statements are checked in source order, like those of a function
+body. A statement can use only the values bound before it, and where it needs a type, as
+in `a[0].len()`, the type must be known by then. It can come from an earlier statement or
+from the body of a function that uses the value, wherever that function is declared:
+
+```tw
+last := Cell.new([])
+fn put(n: Int) { last.set([n]) }   // last is a Cell<Vector<Int>>
+put(3)
+println("${last.get()[0] + 1}")
+```
+
 **Entry point:** the program *is* its top-level initialization sequence; there is
 no special `main`. When compiling to WebAssembly, this sequence lowers into a
 synthetic `__init__` function designated as the Wasm
@@ -1384,6 +1396,8 @@ are **checked** against an expected type from context:
   literals (`.{ ... }`) do not name their type, so the context has to give it (below).
 * **Annotated bindings** (`x: T = e`) — `e` is checked against `T`.
 * **Function arguments** — checked against the declared parameter type.
+* **Closures** — where a function type is expected, a closure must have the same number
+  of parameters.
 * **Integer/character literals in `Byte` context** — a literal is accepted as
   `Byte` only when a `Byte` is expected and the value is in `0..255`.
 
@@ -1432,6 +1446,8 @@ error too.
    comes only from such calls is `Never` (§12). An open part that belongs to a top-level
    value, as in `top := []` with `fn all() { top }`, stays one type for all uses. The body
    cannot print or compare an open part, because its type is not known there.
+   Type parameters can be declared in any order, also if the bound of one names another:
+   `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
 2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the
    binding site, so `f := id` is an error; annotate (`f: fn(Int) Int = id`) or use
    `fn`.

@@ -1,0 +1,192 @@
+// Top-level statements are checked like those of a function body. A program is accepted or
+// rejected alike whether its functions stand before or after the statements, and whether
+// everything is at top level or inside a function, with closures in place of the functions.
+use @std.testing as runner
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+use tests.helpers.codegen_harness
+
+// `values` come before the functions where the order can matter, that is for closures.
+type Program = .{ values: String, functions: Vector<String>, uses: String }
+
+fn forms(p: Program) Vector<String> {
+  helpers := p.functions.join("\n")
+  reversed := p.functions.reverse().join("\n")
+  closures := p.functions
+    .map(fn(f) {
+      open := f.index_of("(").unwrap_or(0)
+      "${f.slice(3, open)} := fn${f.slice(open, f.len())}"
+    })
+    .join("\n")
+
+  [
+    [helpers, p.values, p.uses].join("\n"),
+    [p.values, p.uses, helpers].join("\n"),
+    [p.values, p.uses, reversed].join("\n"),
+    [p.values, helpers, p.uses].join("\n"),
+    ["fn all() Void {", p.values, closures, p.uses, "}", "all()"].join("\n"),
+  ]
+}
+
+fn assert_exits(p: Program, expected: Int) Result<Void, String> {
+  for source in p.forms() {
+    got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
+
+    if got != expected {
+      return .Err("exit code ${got}, not ${expected}: ${source}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn messages(source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := base_env.builtin_env().resolve(parsed.value)
+
+  collect d in resolved.diagnostics.concat(
+    checker.check(parsed.value, resolved.env, false).diagnostics,
+  ) {
+    d.message()
+  }
+}
+
+fn assert_rejected(p: Program, expected: String) Result<Void, String> {
+  for source in p.forms() {
+    found := messages(source)
+
+    if !found.any(fn(m) { m.contains(expected) }) {
+      return .Err("${found}, not ${expected}: ${source}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_two_types_for_one_value() Result<Void, String> {
+  read := ["fn f() { a }"]
+
+  for uses in [
+    "y: Vector<Int> = f()\nz: Vector<String> = a",
+    "y := f()\np: Vector<Int> = y\nq: Vector<String> = a",
+    "y := f()\na = .append(\"s\")\nfor e in y { n: Int = e }",
+  ] {
+    try assert_rejected(.{ values: "a := []", functions: read, uses }, "type mismatch")
+  }
+
+  try assert_rejected(
+    .{
+      values: "c := Cell.new([])",
+      functions: ["fn put(n: Int) { c.set([n]) }", "fn get() { c.get() }"],
+      uses: "put(3)\ns: Vector<String> = get()",
+    },
+    "type mismatch",
+  )
+  assert_rejected(
+    .{
+      values: "d := Dict.new()",
+      functions: ["fn get(k: String) { d[k] }"],
+      uses: "case get(\"a\") { .Some(v) => { n: Int = v }, .None => {} }\nd[\"a\"] = \"x\"",
+    },
+    "type mismatch",
+  )
+}
+
+// A type that only the body of a function tells.
+fn test_types_told_by_functions() Result<Void, String> {
+  cell := ["fn put(n: Int) { c.set([n]) }", "fn get() { c.get() }"]
+
+  for uses in [
+    "put(3)\ns := get()\nproc.exit(s[0] + 1)",
+    "put(3)\nfor e in get() { proc.exit(e + 1) }",
+    "put(3)\nproc.exit(get()[0] + 1)",
+    "put(3)\nproc.exit(c.get()[0] + 1)",
+    "put(3)\ncase get().get(0) { .Some(n) => proc.exit(n + 1), .None => {} }",
+  ] {
+    try assert_exits(.{ values: "c := Cell.new([])", functions: cell, uses }, 4)
+  }
+
+  .Ok({})
+}
+
+// A type that a statement tells, read through functions.
+fn test_types_told_by_statements() Result<Void, String> {
+  bytes := "a := \"abc\".utf8_bytes()"
+  first := ["fn f() { a[0] }"]
+  try assert_exits(
+    .{
+      values: bytes,
+      functions: first,
+      uses: "x := f()\nif x < 98 { c := Cell.new(x)\n proc.exit(c.get().to_int()) }",
+    },
+    97,
+  )
+  try assert_exits(
+    .{
+      values: "a := []\na = .append(\"xy\")",
+      functions: ["fn f() { a[0].len() }"],
+      uses: "y: Int = f()\nproc.exit(y)",
+    },
+    2,
+  )
+  try assert_rejected(
+    .{ values: bytes, functions: first, uses: "x := f()\ny: Int = x" },
+    "type mismatch",
+  )
+  try assert_rejected(
+    .{ values: "a := []\na = .append(\"xy\")", functions: first, uses: "x: Int = f()" },
+    "type mismatch",
+  )
+  assert_rejected(
+    .{ values: bytes, functions: first, uses: "c: Cell<Int> = Cell.new(f())" },
+    "type mismatch",
+  )
+}
+
+// What a statement needs has to be known where it stands, as in a function.
+fn test_order_of_statements() Result<Void, String> {
+  for uses in ["x := a[0].len()", "x: Int = a[0].len()", "println(\"\${a[0].len()}\")"] {
+    try assert_rejected(
+      .{ values: "a := []", functions: [], uses: uses.concat("\na = [\"s\"]") },
+      "no field `len`",
+    )
+  }
+
+  for uses in [
+    "x := later\nlater := 3",
+    "x: Int = later\nlater := 3",
+    "g := fn() { later }\nlater := 3",
+  ] {
+    try assert_rejected(.{ values: "", functions: [], uses }, "undefined variable: later")
+  }
+
+  assert_rejected(
+    .{ values: "", functions: [], uses: "g := fn(n: Int) { if n == 0 { 0 } else { g(n - 1) } }" },
+    "undefined variable: g",
+  )
+}
+
+// Functions see the last of several values with one name.
+fn test_repeated_name() Result<Void, String> {
+  got := try codegen_harness.run_exit_code(
+    "use @std.proc\nfn f() { b }\nb := 1\nb := \"sss\"\nn := f().len()\nproc.exit(n)",
+  )
+
+  if got == 3 {
+    .Ok({})
+  } else {
+    .Err("exit code ${got}")
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("top_level_statements")
+    .test("a value has one type for all statements", test_two_types_for_one_value)
+    .test("a function can tell a type", test_types_told_by_functions)
+    .test("a statement can tell a type", test_types_told_by_statements)
+    .test("a statement only knows those before it", test_order_of_statements)
+    .test("a name that is bound twice", test_repeated_name)
+}

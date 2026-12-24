@@ -969,6 +969,25 @@ a second run changes nothing.
   must be accepted or rejected alike at top level and in a function. Checking the top level
   again once the functions are done may be enough; that is untested.
 
+**Outcome.** These were five separate causes.
+
+- `Task`, `Set` and `SendError` were missing in a list of the builtin types, so a module
+  exported a second type of the same name. An alias of any builtin type exported its methods
+  as well. One list now serves all of it, and a test compares it with the builtin environment.
+- A closure with the wrong number of parameters is reported where it is checked.
+- Bounds are proved in the order in which types become known, not as declared, and
+  specialisation follows a chain of bounds to its end.
+- `"${c[0]}"` with a `c` of a type parameter kept only one of its two contract methods.
+- Checking the top level again was not enough. The two visits of a statement gave an open
+  value two types, and only some of them were linked, so `y := f()` could be a `Vector<Int>`
+  while the value that `f` returns was a `Vector<String>`. The statements are now checked
+  once, in order, before the functions, and every error and constraint is kept. A function
+  whose result depends on an open value gets its type where a statement first uses it, as a
+  closure there would. If a statement lacks a type, the bodies of the functions are asked.
+
+Reading a top-level value before its binding is now an error of the checker. It failed later
+in the compiler before.
+
 ## Task 34: Short forms in vector literals, and the missing-arm hint
 
 Both are in 0.20.0 too.
@@ -1024,9 +1043,7 @@ from calls in its group is `Never`. So names of type parameters and the order of
 declarations have no effect, and no type of a caller can reach the body.
 
 Not generalized, and an error if a generic caller needs it: a part tied to an open top-level
-value, and a short form, whose type the body has to name. One kind of program that ran before is
-rejected: `s := new_stack()` followed by a use that needs the element type, when only another
-function told it.
+value, and a short form, whose type the body has to name.
 
 Arms of `case` and `cond` that end in a short form are checked after the others, so that the
 statements in them can use what the other arms tell.

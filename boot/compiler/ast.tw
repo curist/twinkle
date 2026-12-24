@@ -366,6 +366,19 @@ pub fn pattern_variables(pat: Pattern) Vector<String> {
   subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
 }
 
+/// The names that a statement binds, but not one that it gives another value.
+pub fn bound_names(stmt: Stmt) Vector<String> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [ls.name]
+    },
+    .LetPattern(lp) => lp.pattern.pattern_variables(),
+    _ => [],
+  }
+}
+
 fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<String> {
   names: Vector<String> = case element {
     .Some(pat) => pat.pattern_variables(),

@@ -6622,10 +6622,7 @@ fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) Chec
       }
       .{ ctx: r.ctx, diags: final_diags }
     },
-    .Let(_) => .{ ctx, diags },
-    // Destructuring at module level binds each leaf ident into module scope,
-    // mirroring `.Let`. Pass 1 routes annotated/unannotated forms explicitly
-    // (below); this arm keeps the standalone entry point correct too.
+    .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
     _ => .{ ctx, diags },
   }
@@ -6855,7 +6852,7 @@ fn settle_results(module: Module, ctx: InferCtx) InferCtx {
 
   st := Settling.{
     env: ctx.env,
-    top: ctx.with_unknown_top_level(module),
+    top: ctx.with_unknown_top_level(statements_after(module, -1)),
     open,
     values: open_top_level_values(module),
   }
@@ -6866,7 +6863,7 @@ fn settle_results(module: Module, ctx: InferCtx) InferCtx {
   for found {
     before := st.open.len() + st.values.len()
 
-    for group in st.groups() {
+    for group in st.groups(st.open.keys()) {
       st = .settle_group(group)
     }
 
@@ -6968,9 +6965,9 @@ fn open_top_level_values(module: Module) Dict<String, TopLevelValue> {
   out
 }
 
-// The open functions, and the values that they need, in groups that use each other. A group
-// comes after those that it uses.
-fn groups(st: Settling) Vector<Vector<String>> {
+// The open functions `names`, and the open functions and values that they need, in groups that
+// use each other. A group comes after those that it uses.
+fn groups(st: Settling, names: Vector<String>) Vector<Vector<String>> {
   // Values hide functions, so both can have the same name.
   keys: Dict<String, String> = Dict.new()
 
@@ -7002,7 +6999,7 @@ fn groups(st: Settling) Vector<Vector<String>> {
     edges[value_key(key)] = uses(value.value.names_mentioned())
   }
 
-  strongly_connected(st.open.keys(), edges)
+  strongly_connected(names, edges)
 }
 
 fn value_key(name: String) String {
@@ -7214,16 +7211,16 @@ fn infer_group(top: UnknownTopLevel, functions: Vector<FunctionDecl>, values: Ve
 
 // `ty` with its open parts numbered from left to right, to compare it with another one.
 fn shape_of(ty: MonoType) MonoType {
-  generalize(ty).ret
+  generalize(ty, []).ret
 }
 
-// Turn the open parts of `ty` into type parameters.
-fn generalize(ty: MonoType) ResultType {
+// Turn the open parts of `ty` into type parameters, except for `shared` ones.
+fn generalize(ty: MonoType, shared: Vector<Int>) ResultType {
   subst: Dict<Int, MonoType> = Dict.new()
   type_params: Vector<ResolvedTypeParam> = []
 
   for id in metas_of(ty, []) {
-    if !subst.has(id) {
+    if !subst.has(id) and !shared.contains(id) {
       p := inferred_type_param(type_params.len())
       subst[id] = .Var(p.name)
       type_params = .append(p)
@@ -7295,8 +7292,21 @@ fn infer_result(top: UnknownTopLevel, decl: FunctionDecl) InferredResult {
       metas_of(zonk(.MetaVar(id), ctx.subst), ids)
     },
   )
+  own: Dict<Int, MonoType> = Dict.new()
+
+  // The result can share an open type with a statement before the use.
+  for id in top.live {
+    case zonk(.MetaVar(id), ctx.subst) {
+      .MetaVar(same) => if !top.live.contains(same) {
+        own[same] = .MetaVar(id)
+      },
+      ty => unknown = metas_of(ty, unknown),
+    }
+  }
+
+  ret = zonk(ret, own)
   tied := metas_of(ret, []).any(fn(id) { unknown.contains(id) })
-  result := generalize(ret)
+  result := generalize(ret, top.live)
   .{
     ret: result.ret,
     type_params: result.type_params,
@@ -7315,12 +7325,14 @@ fn has_number(ty: MonoType) Bool {
 // Whether `ctx` found a type for something unknown at top level. Its value or another use
 // can tell a different one.
 fn is_guessed(top: UnknownTopLevel, ctx: InferCtx) Bool {
-  top.metas.any(fn(id) {
-    case zonk(.MetaVar(id), ctx.subst) {
-      .MetaVar(_) => false,
-      _ => true,
-    }
-  })
+  top.metas
+    .concat(top.live)
+    .any(fn(id) {
+      case zonk(.MetaVar(id), ctx.subst) {
+        .MetaVar(_) => false,
+        _ => true,
+      }
+    })
 }
 
 fn with_result(env: ResolvedEnv, name: String, result: ResultType) ResolvedEnv {
@@ -7335,21 +7347,19 @@ fn with_result(env: ResolvedEnv, name: String, result: ResultType) ResolvedEnv {
   env
 }
 
-type UnknownTopLevel = .{ ctx: InferCtx, metas: Vector<Int> }
+// The names bound at top level as functions see them. The types in `metas` are not known. Those
+// in `live` are open, and statements that are already checked use them.
+type UnknownTopLevel = .{ ctx: InferCtx, metas: Vector<Int>, live: Vector<Int> }
 
-// Put the names bound at top level in scope before their values are checked. They hide
+// Put the names that `statements` bind in scope before their values are checked. They hide
 // functions and imports. Without an annotation the type of such a name is one of `metas`.
-fn with_unknown_top_level(ctx: InferCtx, module: Module) UnknownTopLevel {
+fn with_unknown_top_level(ctx: InferCtx, statements: Vector<Stmt>) UnknownTopLevel {
   metas: Vector<Int> = []
 
-  for item in module.items {
-    names: Vector<String> = case item {
-      .Stmt(.Let(ls)) => [ls.name],
-      .Stmt(.LetPattern(lp)) => pattern_leaf_idents(lp.pattern),
-      _ => [],
-    }
-    annotation := case item {
-      .Stmt(.Let(ls)) => ls.ty,
+  for stmt in statements {
+    names := stmt.bound_names()
+    annotation := case stmt {
+      .Let(ls) => ls.ty,
       _ => .None,
     }
 
@@ -7369,12 +7379,10 @@ fn with_unknown_top_level(ctx: InferCtx, module: Module) UnknownTopLevel {
     }
   }
 
-  .{ ctx, metas }
+  .{ ctx, metas, live: [] }
 }
 
 // Check every function body in source order, threading ctx and diagnostics.
-// Used by Pass 2 and re-used by Pass 4 (which re-checks them against top-level
-// let types corrected in Pass 3).
 fn check_module_functions(module: Module, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   for item in module.items {
     case item {
@@ -7442,28 +7450,189 @@ fn collect_module_aliases(module: Module) Dict<String, Bool> {
   aliases
 }
 
-// Link the types that a top-level binding has now, after the functions were checked, to the
-// ones it got at first. What was still open then has been decided by its uses.
+// ── Top-level statements ────────────────────────────────────────────
+type TopLevelCheck = .{ ctx: InferCtx, diags: Vector<DiagKind>, bindings: Vector<TopLevelBinding> }
+
+// Check the top-level statements in order and once, like those of a function body. All that
+// they need to know of a function is its type.
 //
-// The rest of the first types says nothing: it may stem from a function not known then.
-fn link_open(ctx: InferCtx, now: Vector<MonoType>, first: Vector<MonoType>) InferCtx {
-  if now.len() != first.len() {
-    return ctx
-  }
+// `settle_results` leaves the result of a function open if it depends on a type that only
+// the statements tell. It is inferred where a statement uses the function, as if the function
+// was a closure bound there.
+fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
+  diags: Vector<DiagKind> = []
+  bindings: Vector<TopLevelBinding> = []
 
-  for ty, i in first {
-    case ty {
-      .MetaVar(_) => {
-        linked := ctx.unify_exact(now[i], ty, .{ file_id: 0, start: 0, end: 0 }, [])
+  for item, i in module.items {
+    stmt := case item {
+      .Stmt(stmt) => stmt,
+      _ => continue,
+    }
 
-        if linked.diags.len() == 0 {
-          ctx = linked.ctx
-        }
+    if ctx.open_functions.len() > 0 {
+      block := Block.{ stmts: [stmt], tail: .None, span: .{ file_id: 0, start: 0, end: 0 } }
+      ctx = .settle_used(module, i, block.mentioned_names())
+    }
+
+    r := check_top_level_stmt(stmt, ctx, diags)
+
+    // The body of a function can tell the type that is missing, as that of `cell` in
+    // `fn put(n: Int) { cell.set([n]) }` with `cell := Cell.new([])`.
+    if r.diags.len() > diags.len() and ctx.has_open_top_level() {
+      again := check_top_level_stmt(stmt, ctx.told_by_functions(module, i), diags)
+
+      if again.diags.len() < r.diags.len() {
+        r = again
+      }
+    }
+
+    ctx = r.ctx.open_rebound(stmt, fn() { statements_after(module, i) }, .None)
+    diags = r.diags
+
+    case stmt {
+      .Let(ls) => if !ls.is_rebind {
+        bindings = .append(ctx.top_level_binding(ls.value, stmt.bound_names()))
       },
-      _ => ctx = .link_open(type_parts(zonk(now[i], ctx.subst)), type_parts(ty)),
+      .LetPattern(lp) => bindings = .append(ctx.top_level_binding(lp.value, stmt.bound_names())),
+      _ => {},
     }
   }
 
+  .{ ctx, diags, bindings }
+}
+
+// Whether there is a top-level value or a function whose type is not known in full.
+fn has_open_top_level(ctx: InferCtx) Bool {
+  ctx.open_functions.len() > 0
+    or ctx.locals[0].values().any(fn(ty) { contains_meta(zonk(ty, ctx.subst)) })
+}
+
+// The top level as a function sees it before the statement at `index` is checked.
+fn seen_by_functions(ctx: InferCtx, module: Module, index: Int) UnknownTopLevel {
+  live := ctx.locals[0]
+    .values()
+    .fold([], fn(ids: Vector<Int>, ty) { metas_of(zonk(ty, ctx.subst), ids) })
+
+  // What the statements wait for is none of the function.
+  ctx.short_forms = []
+  ctx.open_calls = []
+  ctx.unreached_proofs = []
+  ctx.open_interpolations = Dict.new()
+  ctx.value_bounds = Dict.new()
+  top := ctx.with_unknown_top_level(statements_after(module, index - 1))
+  top.live = live
+  top
+}
+
+// Infer the results of the functions in `names` that are still open, before the statement at
+// `index` uses them.
+fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>) InferCtx {
+  used := names.filter(fn(name) { ctx.open_functions.has(name) })
+
+  if used.len() == 0 {
+    return ctx
+  }
+
+  open: Dict<String, FunctionDecl> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Function(decl) => if ctx.open_functions.has(decl.name) {
+        open[decl.name] = decl
+      },
+      _ => {},
+    }
+  }
+
+  st := Settling.{
+    env: ctx.env,
+    top: ctx.seen_by_functions(module, index),
+    open,
+    values: Dict.new(),
+  }
+
+  for group in st.groups(used) {
+    st = .settle_group(group)
+  }
+
+  for name in open.keys() {
+    if !st.open.has(name) {
+      case st.env.lookup_function(name) {
+        .Some(sig) => ctx = .settle_open(sig),
+        .None => {},
+      }
+    }
+  }
+
+  ctx
+}
+
+// Give an open function the type `sig`. Uses before this one took a type that they share.
+fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
+  result := ResultType.{
+    ret: sig.ret.unwrap_or(.Void),
+    type_params: sig.type_params.filter(is_inferred_type_param),
+  }
+  linked := ctx
+
+  for call in ctx.open_calls {
+    if call.name != sig.name {
+      continue
+    }
+
+    if result.type_params.len() > 0 {
+      return ctx
+    }
+
+    u := linked.unify(linked.result_at_use(sig, result.ret, call), call.ret, call.span, [])
+
+    if u.diags.len() > 0 {
+      return ctx
+    }
+
+    linked = u.ctx
+  }
+
+  linked.open_calls = .filter(fn(call) { call.name != sig.name })
+  linked.open_functions = .remove(sig.name)
+  linked.env = with_result(linked.env, sig.name, result)
+  linked
+}
+
+// What the functions tell about the types of top-level values and about their own results,
+// before the statement at `index` is checked. One that has an error by now tells nothing.
+fn told_by_functions(ctx: InferCtx, module: Module, index: Int) InferCtx {
+  top := ctx.seen_by_functions(module, index)
+  left := collect item in module.items {
+    case item {
+      .Function(decl) => decl,
+      _ => continue,
+    }
+  }
+  found := true
+
+  for found {
+    before := left.len()
+    waiting: Vector<FunctionDecl> = []
+
+    for decl in left {
+      r := check_function(decl, top.ctx, [])
+
+      if r.diags.len() > 0
+        or UnknownTopLevel.{ ctx: top.ctx, metas: top.metas, live: [] }.is_guessed(r.ctx) {
+        waiting = .append(decl)
+      } else {
+        top.ctx.subst = r.ctx.subst
+        top.ctx.next_meta = r.ctx.next_meta
+      }
+    }
+
+    left = waiting
+    found = left.len() > 0 and left.len() < before
+  }
+
+  ctx.subst = top.ctx.subst
+  ctx.next_meta = top.ctx.next_meta
   ctx
 }
 
@@ -7515,11 +7684,6 @@ fn top_level_binding(ctx: InferCtx, value: Expr, names: Vector<String>) TopLevel
     ctx.lookup_local(name).unwrap_or(.Void)
   }
   .{ value_id: value.id, names, types }
-}
-
-// The types of `top_level_binding` as far as they are known at this point.
-fn open_types(ctx: InferCtx, value: Expr, names: Vector<String>) Vector<MonoType> {
-  ctx.top_level_binding(value, names).types.map(fn(ty) { zonk(ty, ctx.subst) })
 }
 
 fn statements_after(module: Module, index: Int) Vector<Stmt> {
@@ -7595,7 +7759,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   t0 := date.now()
   ctx := empty_ctx(env, collect_module_aliases(module), lint_mode)
 
-  // Pass 0: give every unannotated function a fresh meta-var return type. Its
+  // Give every unannotated function a fresh meta-var return type. Its
   // body unifies with that meta during checking, and every call site (including
   // top-level statements and forward / recursive references) instantiates the
   // same meta — so definitions and callers agree on the return type, and the
@@ -7624,7 +7788,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     pass0_fns = .append(f)
   }
 
-  // Pass 0 only rewrites function ret types — names, order, func_index, bindings,
+  // This only rewrites function ret types — names, order, func_index, bindings,
   // and origins are all ret-independent and stay valid. When bindings are already
   // populated, swap the updated vector in directly and skip with_functions' full
   // index/binding/origin rebuild over every visible function (imports included).
@@ -7641,201 +7805,38 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   ctx = settle_results(module, ctx)
   t_setup := date.now()
 
-  // Diagnostics are accumulated in three independent streams — top-level
-  // statements (Pass 1), function bodies (Pass 2/4), and re-checked unannotated
-  // lets (Pass 3) — concatenated once after Pass 5. Each pass owns its stream, so
-  // re-running a pass replaces only its own diagnostics; no offset arithmetic,
-  // and one pass's errors can never clobber another's.
-  // Pass 1: top-level statements/lets.
-  // This makes top-level bindings available to all functions regardless of
-  // source order. For unannotated lets, diagnostics are suppressed because
-  // function return types may not be inferred yet (ret = None defaults to
-  // Void). Pass 3 re-checks these with full type information.
-  pass1_diags: Vector<DiagKind> = []
-  first_types: Dict<Int, Vector<MonoType>> = Dict.new()
+  top_level := check_top_level(module, ctx)
+  ctx = top_level.ctx
+  t_toplevel := date.now()
 
-  for item, i in module.items {
-    case item {
-      .Stmt(stmt) => {
-        r := case stmt {
-          .Let(ls) => case ls.ty {
-            .Some(_) => check_let(ls, ctx, pass1_diags),
-            .None => {
-              // Suppress diagnostics — re-checked in Pass 3
-              waiting := ctx.short_forms
-              calls := ctx.open_calls
-              trial := check_let(ls, ctx, [])
-              trial.ctx.short_forms = waiting
-              trial.ctx.open_calls = calls
-              trial.ctx = .open_rebound(stmt, fn() { statements_after(module, i) }, .None)
-
-              if !ls.is_rebind {
-                first_types[ls.value.id] = trial.ctx.open_types(ls.value, [ls.name])
-              }
-
-              .{ ctx: trial.ctx, diags: pass1_diags }
-            },
-          },
-          .LetPattern(lp) => case lp.ty {
-            .Some(_) => check_let_pattern(lp, ctx, pass1_diags),
-            .None => {
-              // Suppress diagnostics — re-checked in Pass 3 once function
-              // return types are known, mirroring the unannotated `.Let` path.
-              waiting := ctx.short_forms
-              calls := ctx.open_calls
-              trial := check_let_pattern(lp, ctx, [])
-              trial.ctx.short_forms = waiting
-              trial.ctx.open_calls = calls
-              names := pattern_leaf_idents(lp.pattern)
-              first_types[lp.value.id] = trial.ctx.open_types(lp.value, names)
-              .{ ctx: trial.ctx, diags: pass1_diags }
-            },
-          },
-          _ => check_top_level_stmt(stmt, ctx, pass1_diags),
-        }
-        ctx = r.ctx
-        pass1_diags = r.diags
-      },
-      _ => {},
-    }
-  }
-
-  t_pass1 := date.now()
-
-  // Pass 2: function bodies.
+  // The statements are checked with every constraint that is in `ctx`, so their errors stand.
+  // A body can need a type that only a later body tells. The bodies are then checked again,
+  // and all errors that are left are found again.
   statement_forms := ctx.short_forms
-  ctx.short_forms = []
   statement_calls := ctx.open_calls
-  pass2 := check_module_functions(module, ctx, [])
-  ctx = pass2.ctx
-  function_forms := ctx.short_forms
-  function_calls := ctx.open_calls
+  undecided := ctx.has_open_top_level()
   ctx.short_forms = []
-  ctx.open_calls = []
-  fn_diags := pass2.diags
-  t_pass2 := date.now()
+  bodies := check_module_functions(module, ctx, [])
 
-  // Pass 3: re-check unannotated top-level lets.
-  // Now that all function return types are inferred, re-synthesize these
-  // bindings to get correct types and report real errors.
-  any_type_updated := false
-  pass3_diags: Vector<DiagKind> = []
-  top_level: Vector<TopLevelBinding> = []
-
-  for item, i in module.items {
-    case item {
-      .Stmt(.Let(ls)) => {
-        case ls.ty {
-          .None => {
-            r := check_let(ls, ctx, pass3_diags)
-            r.ctx = .open_rebound(.Let(ls), fn() { statements_after(module, i) }, .None)
-
-            // Check if the type changed from Pass 1
-            case r.ctx.lookup_local(ls.name) {
-              .Some(new_ty) => case ctx.lookup_local(ls.name) {
-                .Some(old_ty) => if old_ty != new_ty {
-                  any_type_updated = true
-                },
-                .None => {
-                  any_type_updated = true
-                },
-              },
-              .None => {},
-            }
-
-            ctx = r.ctx
-            pass3_diags = r.diags
-          },
-          .Some(ty_expr) => {
-            // Already checked, but the name takes this type again from here on.
-            ann := resolve_annotation(ty_expr, ctx, [])
-            ctx = ann.ctx.bind_local(ls.name, ann.ty)
-          },
-        }
-
-        if !ls.is_rebind {
-          binding := ctx.top_level_binding(ls.value, [ls.name])
-          top_level = .append(binding)
-
-          case first_types[ls.value.id] {
-            .Some(first) => ctx = .link_open(binding.types, first),
-            .None => {},
-          }
-        }
-      },
-      .Stmt(.LetPattern(lp)) => {
-        case lp.ty {
-          .None => {
-            old_ctx := ctx
-            r := check_let_pattern(lp, ctx, pass3_diags)
-
-            // Re-checking may sharpen any leaf's type now that function return
-            // types are known; flag a change so stale Pass-2 fn diags recompute.
-            for name in pattern_leaf_idents(lp.pattern) {
-              case r.ctx.lookup_local(name) {
-                .Some(new_ty) => case old_ctx.lookup_local(name) {
-                  .Some(old_ty) => if old_ty != new_ty {
-                    any_type_updated = true
-                  },
-                  .None => {
-                    any_type_updated = true
-                  },
-                },
-                .None => {},
-              }
-            }
-
-            ctx = r.ctx
-            pass3_diags = r.diags
-          },
-          .Some(ty_expr) => {
-            ann := resolve_annotation(ty_expr, ctx, [])
-            ctx = check_pattern(lp.pattern, ann.ty, ann.ctx, []).ctx
-          },
-        }
-
-        binding := ctx.top_level_binding(lp.value, pattern_leaf_idents(lp.pattern))
-        top_level = .append(binding)
-
-        case first_types[lp.value.id] {
-          .Some(first) => ctx = .link_open(binding.types, first),
-          .None => {},
-        }
-      },
-      _ => {},
-    }
+  for undecided and bodies.diags.len() > 0 {
+    before := bodies.diags.len()
+    bodies.ctx.short_forms = []
+    bodies.ctx.open_calls = statement_calls
+    bodies = check_module_functions(module, bodies.ctx, [])
+    undecided = bodies.diags.len() < before
   }
 
-  t_pass3 := date.now()
+  ctx = bodies.ctx
+  t_bodies := date.now()
 
-  // Pass 4: a Pass-3 type correction can leave the Pass-2 function diagnostics
-  // stale (they were checked against the pre-correction types), so recompute
-  // them. Only fn_diags is replaced — pass1_diags and pass3_diags are untouched.
-  if any_type_updated and fn_diags.len() + pass3_diags.len() > 0 {
-    let_forms := ctx.short_forms
-    let_calls := ctx.open_calls
-    ctx.short_forms = []
-    ctx.open_calls = statement_calls
-    pass4 := check_module_functions(module, ctx, [])
-    ctx = pass4.ctx
-    function_forms = ctx.short_forms
-    ctx.short_forms = let_forms
-    function_calls = ctx.open_calls
-    ctx.open_calls = let_calls
-    fn_diags = pass4.diags
-  }
-  t_pass4 := date.now()
-
-  cur_diags := pass1_diags.concat(fn_diags).concat(pass3_diags)
+  cur_diags := top_level.diags.concat(bodies.diags)
 
   // The result types of all functions are known now, or stay open.
-  ctx.short_forms = statement_forms.concat(function_forms).concat(ctx.short_forms)
+  ctx.short_forms = statement_forms.concat(ctx.short_forms)
   forms := ctx.check_known_short_forms(0, cur_diags)
   forms = forms.ctx.report_short_forms(0, [], forms.diags)
   ctx = forms.ctx
   cur_diags = forms.diags
-
-  ctx.open_calls = function_calls.concat(ctx.open_calls)
 
   // An error elsewhere can be the reason that a type stays open.
   if !has_errors(cur_diags) {
@@ -7935,7 +7936,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     method_calls: ctx.method_calls,
     interpolations: ctx.interpolations,
     pub_values,
-    top_level_types: ctx.canonical_top_level_types(top_level),
+    top_level_types: ctx.canonical_top_level_types(top_level.bindings),
     iterable_lowering,
     never_returning,
     unreached_rebinds: ctx.unreached_rebinds,
@@ -7943,12 +7944,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     lints: ctx.lints,
     timing: .{
       setup: t_setup - t0,
-      // Pass 1 (initial top-level) + Pass 3 (re-check unannotated lets).
-      toplevel: t_pass1 - t_setup + (t_pass3 - t_pass2),
-      // Pass 2 + conditional Pass 4 re-check — function-body inference.
-      bodies: t_pass2 - t_pass1 + (t_pass4 - t_pass3),
+      toplevel: t_toplevel - t_setup,
+      bodies: t_bodies - t_toplevel,
       // Whole-`type_map` zonk sweep + fn-ret zonk + pub-value zonk.
-      finalize: t_end - t_pass4,
+      finalize: t_end - t_bodies,
       subst_size: ctx.subst.len(),
       type_map_entries: ctx.type_map.len(),
     },
