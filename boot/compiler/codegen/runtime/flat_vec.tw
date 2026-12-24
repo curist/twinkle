@@ -49,7 +49,7 @@ pub fn with_flat_storage(modules: Vector<WasmModule>, always_copy: Bool) Vector<
       for f in flat_families() {
         m = add_flat(m, f, always_copy)
       }
-      m.funcs = .map(with_typed_index)
+      m.funcs = .map(with_typed_index).map(with_typed_file)
     }
     if m.namespace == "rt.dict" {
       m = add_functions(
@@ -126,6 +126,10 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     builder_from_fn(f),
     join_flat_fn(f),
     concat_short_fn(f),
+    adopt_fn(f),
+    leaf_of_fn(f),
+    from_array_fn(f),
+    to_array_fn(f),
   ]
   internal = .concat(reshaping_fns(m.funcs, f))
   if !always_copy {
@@ -840,6 +844,25 @@ fn read_ints(body: Vector<Instr>, ints: Family) Vector<Instr> {
   out
 }
 
+// The host gives the content of a file as an array of boxed bytes.
+fn with_typed_file(g: FuncDef) FuncDef {
+  if g.name == "from_read_file_result" {
+    g.body = make_typed_file(g.body)
+  }
+  g
+}
+
+fn make_typed_file(body: Vector<Instr>) Vector<Instr> {
+  collect instr in body {
+    typed: Instr = case instr {
+      .Call("from_array") => .Call("from_array_byte"),
+      .If(t, a, b) => .If(t, make_typed_file(a), make_typed_file(b)),
+      _ => instr,
+    }
+    typed
+  }
+}
+
 // keys(dict) -> vec, in rt.dict. The order of a dict holds null for a removed key.
 fn keys_fn(f: Family) FuncDef {
   // L1=order, L2=i, L3=count, L4=keys, L5=key
@@ -902,6 +925,107 @@ fn flat_of_fn(f: Family) FuncDef {
     ])
       .concat(copy_range(f, [.LocalGet(0), .RefAsNonNull], [.I32Const(0)], [.LocalGet(1)], 2))
       .concat(new_flat(f, [.LocalGet(1)], [.LocalGet(2), .RefAsNonNull], own_FLAT)),
+  }
+}
+
+// adopt(data) -> vec: an owned vector of all elements of an array nobody else has.
+fn adopt_fn(f: Family) FuncDef {
+  .{
+    name: "adopt${f.suffix}",
+    params: [.Ref(false, .Named(f.leaf))],
+    results: [vec_ref(f)],
+    locals: [],
+    body: ins([
+      .LocalGet(0),
+      .ArrayLen,
+      .I32Eqz,
+      .If(.None, [.GlobalGet("empty_pvec${f.suffix}"), .Return], []),
+    ]).concat(new_flat(f, [.LocalGet(0), .ArrayLen], [.LocalGet(0)], own_FLAT)),
+  }
+}
+
+// leaf_of(vec) -> data: all elements in one array, for reading only.
+fn leaf_of_fn(f: Family) FuncDef {
+  // L1=copy, L2=start of the tail
+  tail_len := field(f, pv_TAIL).append(.ArrayLen)
+  .{
+    name: "leaf_of${f.suffix}",
+    params: [f.vec_null()],
+    results: [.Ref(false, .Named(f.leaf))],
+    locals: [leaf_null(f), .I32],
+    body: is_flat(f)
+      .append(.If(.None, field(f, pv_TAIL).append(.Return), []))
+      .concat(field(f, pv_LEN))
+      .concat([.ArrayNewDefault(f.leaf), .LocalSet(1)])
+      .concat(field(f, pv_ROOT))
+      .append(.RefAsNonNull)
+      .concat(field(f, pv_SHIFT))
+      .concat([.LocalGet(1), .RefAsNonNull, .I32Const(0), .Call("copy_leaves${f.suffix}"), .Drop])
+      .concat(field(f, pv_LEN))
+      .concat(tail_len)
+      .concat([.I32Sub, .LocalSet(2), .LocalGet(1), .RefAsNonNull, .LocalGet(2)])
+      .concat(field(f, pv_TAIL))
+      .append(.I32Const(0))
+      .concat(tail_len)
+      .concat([.ArrayCopy(f.leaf, f.leaf), .LocalGet(1), .RefAsNonNull]),
+  }
+}
+
+t_HOST_ARRAY := "rt_types__Array"
+
+fn from_array_fn(f: Family) FuncDef {
+  // L1=elements, L2=i
+  each := ins([
+    .LocalGet(1),
+    .RefAsNonNull,
+    .LocalGet(2),
+    .LocalGet(0),
+    .LocalGet(2),
+    .ArrayGet(t_HOST_ARRAY),
+  ])
+    .concat(f.unbox)
+    .append(.ArraySet(f.leaf))
+  .{
+    name: "from_array${f.suffix}",
+    params: [.Ref(false, .Named(t_HOST_ARRAY))],
+    results: [vec_ref(f)],
+    locals: [leaf_null(f), .I32],
+    body: ins([.LocalGet(0), .ArrayLen, .ArrayNewDefault(f.leaf), .LocalSet(1)])
+      .concat(count_up("elem", 2, [.LocalGet(0), .ArrayLen], each))
+      .concat([.LocalGet(1), .RefAsNonNull, .Call("adopt${f.suffix}")]),
+  }
+}
+
+fn to_array_fn(f: Family) FuncDef {
+  // L1=elements, L2=i, L3=array
+  each := ins([
+    .LocalGet(3),
+    .RefAsNonNull,
+    .LocalGet(2),
+    .LocalGet(1),
+    .RefAsNonNull,
+    .LocalGet(2),
+    f.get,
+  ])
+    .concat(f.box)
+    .append(.ArraySet(t_HOST_ARRAY))
+  .{
+    name: "to_array${f.suffix}",
+    params: [f.vec_null()],
+    results: [.Ref(false, .Named(t_HOST_ARRAY))],
+    locals: [leaf_null(f), .I32, .Ref(true, .Named(t_HOST_ARRAY))],
+    body: ins([
+      .LocalGet(0),
+      .Call("leaf_of${f.suffix}"),
+      .LocalSet(1),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .ArrayLen,
+      .ArrayNewDefault(t_HOST_ARRAY),
+      .LocalSet(3),
+    ])
+      .concat(count_up("elem", 2, [.LocalGet(1), .RefAsNonNull, .ArrayLen], each))
+      .concat([.LocalGet(3), .RefAsNonNull]),
   }
 }
 

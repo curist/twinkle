@@ -1,0 +1,125 @@
+// Bytes of strings, files and streams: a conversion gives the same bytes whatever the form
+// of the vector, and shares nothing with it.
+use @std.buffer
+use @std.crypto
+use @std.io.stdout
+
+failed: Cell<Int> = Cell.new(0)
+
+fn check(name: String, ok: Bool) {
+  if !ok {
+    println("${name}: wrong")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn byte(i: Int) Byte {
+  Byte.from_int(i).unwrap()
+}
+
+// The bytes one by one, not through a conversion.
+fn letters(n: Int, start: Int) Vector<Byte> {
+  collect i in 0..n {
+    byte(97 + (i * 7 + start) % 26)
+  }
+}
+
+fn numbers(xs: Vector<Byte>) Vector<Int> {
+  xs.map(fn(b) { b.to_int() })
+}
+
+// A vector whose content is spread over a tree.
+fn spread(xs: Vector<Byte>) Vector<Byte> {
+  kept := [xs]
+  xs[0] = xs[xs.len() - 1]
+  xs[0] = kept[0][0]
+  xs.append('x').drop_last()
+}
+
+fn round_trip(n: Int) {
+  xs := letters(n, n)
+  s := String.from_utf8(xs).unwrap()
+  check("length ${n}", s.len() == n)
+  check("back ${n}", s.utf8_bytes() == xs and numbers(s.utf8_bytes()) == numbers(xs))
+  if n == 0 {
+    return
+  }
+  check("spread ${n}", String.from_utf8(spread(xs)) == .Some(s))
+  check("joined ${n}", String.from_utf8(xs.slice(0, n / 3).concat(xs.slice(n / 3, n))) == .Some(s))
+
+  // Later writes reach neither the string nor the bytes taken from it before.
+  bytes := s.utf8_bytes()
+  before := bytes
+  bytes[n - 1] = '!'
+  bytes[0] = '?'
+  changed := String.from_utf8(bytes).unwrap()
+  check("written ${n}", changed != s and changed.get(0) == .Some('?') and changed.len() == n)
+  check("string kept ${n}", s.utf8_bytes() == xs and before == xs)
+  bytes[0] = '#'
+  check("other string kept ${n}", changed.get(0) == .Some('?'))
+  check("last ${n}", s.get(n - 1) == .Some(xs[n - 1]) and s.get(n) == .None)
+
+  b := buffer.from_bytes(spread(xs))
+  check("buffer ${n}", b.to_bytes() == xs and b.to_string(0, n) == s)
+  b.free()
+  coded := crypto.base64_encode(xs)
+  check("base64 ${n}", crypto.base64_decode(coded) == .Ok(xs))
+  check("hex ${n}", crypto.hex_decode(crypto.hex_encode(spread(xs))) == .Ok(xs))
+  check(
+    "digest ${n}",
+    crypto.to_bytes(crypto.sha256_bytes(xs)) == crypto.to_bytes(crypto.sha256_bytes(spread(xs))),
+  )
+}
+
+for n in [0, 1, 2, 31, 32, 33, 63, 64, 65, 1055, 1056, 1057, 3000] {
+  round_trip(n)
+}
+
+// ── Validation ──────────────────────────────────────────────────────
+fn decoded(numbers: Vector<Int>) String {
+  bytes := collect n in numbers {
+    byte(n)
+  }
+  padded := letters(70, 0).concat(bytes)
+  case (String.from_utf8(bytes), String.from_utf8(spread(padded))) {
+    (.Some(s), .Some(t)) => "${s} ${t.len()}",
+    (.None, .None) => "invalid",
+    _ => "the two disagree",
+  }
+}
+
+println(decoded([0xE2, 0x82, 0xAC]))
+println(decoded([0xF0, 0x9F, 0x99, 0x82, 65]))
+println(decoded([0xC3, 0xA9]))
+println(decoded([255]))
+println(decoded([0xC0, 0x80]))
+println(decoded([0xE2, 0x82]))
+println(decoded([0xED, 0xA0, 0x80]))
+println(decoded([0xF4, 0x90, 0x80, 0x80]))
+println(numbers("é🙂".utf8_bytes()))
+
+// ── Bytes all over the range ────────────────────────────────────────
+all := collect i in 0..256 {
+  byte(i)
+}
+check("all bytes", numbers(all) == numbers(spread(all)) and all[255].to_int() == 255)
+check("all bytes invalid", String.from_utf8(all) == .None)
+found: Dict<Byte, Int> = Dict.new()
+for b, i in all {
+  found[b] = i
+}
+check("keys", found.keys() == all and found.get(byte(200)) == .Some(200))
+
+// ── A stream ────────────────────────────────────────────────────────
+line := "written as bytes\n".utf8_bytes()
+stdout.write_bytes(line)
+line[0] = 'W'
+stdout.write_bytes(spread(letters(40, 3)).append('\n'))
+stdout.write_bytes(line)
+stdout.write_bytes([])
+println(["a", "", "bc"].join(", "))
+
+if failed.get() > 0 {
+  error("${failed.get()} cases are wrong")
+}
+println("done")

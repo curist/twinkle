@@ -193,10 +193,19 @@ pub fn family_by_type(mono: MonoType) ElemFamily? {
   }
 }
 
+/// The runtime functions between a vector of type `mono` and the array of boxed elements
+/// that a host takes and gives.
+pub fn to_array_call(mono: MonoType) String {
+  "rt_arr__to_array${family_by_type(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
+}
+
+pub fn from_array_call(mono: MonoType) String {
+  "rt_arr__from_array${family_by_type(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
+}
+
 /// Whether the vectors of a family never have the boxed form.
 pub fn is_by_type(f: ElemFamily) Bool {
-  is_flat(ownership_mode())
-    and (f.mono_key == "vec_i64" or f.mono_key == "vec_bool" or f.mono_key == "vec_f64")
+  is_flat(ownership_mode()) and all_families().any(fn(g) { g.mono_key == f.mono_key })
 }
 
 // Families with MutVec runtime ops registered — the single source of truth for

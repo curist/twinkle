@@ -2467,7 +2467,7 @@ fn ins(body: Vector<Instr>) Vector<Instr> {
 /// Updates of the unboxed vectors that are never updated without runtime ownership.
 pub fn typed_update_fns() Vector<FuncDef> {
   out: Vector<FuncDef> = []
-  for f in [family_bool(), family_float()] {
+  for f in [family_bool(), family_float(), family_byte()] {
     out = .concat(
       [
         f.pvec_get_leaf_fn(),

@@ -5,6 +5,7 @@
 //! helper calls without also owning the helper implementations.
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, ValType, WasmModule}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 
 fn str_null() ValType {
   .Ref(true, .Named("rt_types__String"))
@@ -23,11 +24,16 @@ fn arr_ref() ValType {
 }
 
 pub fn module() WasmModule {
+  from_utf8 := string_from_utf8_helper_fn()
+  if is_flat(ownership_mode()) {
+    from_utf8.params = [.Ref(true, .Named(bytes_array()))]
+    from_utf8.body = read_leaf(from_utf8.body)
+  }
   funcs := [
     int_from_string_helper_fn(),
     from_code_point_helper_fn(),
     string_utf8_bytes_helper_fn(),
-    string_from_utf8_helper_fn(),
+    from_utf8,
     string_from_mem_fn(),
     float_from_string_helper_fn(),
   ]
@@ -56,6 +62,32 @@ pub fn module() WasmModule {
     data: [],
     start: .None,
   }
+}
+
+// How the bytes of a vector are given to the string helpers. With flat storage it is a byte
+// leaf, which has the layout of a string.
+pub fn bytes_array() String {
+  if is_flat(ownership_mode()) {
+    "rt_types__ArrayByte"
+  } else {
+    "rt_types__Array"
+  }
+}
+
+// The same code reading a byte leaf instead of an array of boxed bytes.
+fn read_leaf(body: Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    out = case instr {
+      .RefCast(_, .I31) => out.drop_last(),
+      .I31GetU => out.append(.ArrayGetU(bytes_array())),
+      .If(t, a, b) => out.append(.If(t, read_leaf(a), read_leaf(b))),
+      .Block(label, t, a) => out.append(.Block(label, t, read_leaf(a))),
+      .Loop(label, t, a) => out.append(.Loop(label, t, read_leaf(a))),
+      _ => out.append(instr),
+    }
+  }
+  out
 }
 
 fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
@@ -352,6 +384,31 @@ fn from_code_point_helper_fn() FuncDef {
 }
 
 fn string_utf8_bytes_helper_fn() FuncDef {
+  if is_flat(ownership_mode()) {
+    return .{
+      name: "string_utf8_bytes_helper",
+      params: [str_null()],
+      results: [.Ref(false, .Named(bytes_array()))],
+      locals: [.Ref(true, .Named(bytes_array()))],
+      body: [
+        .LocalGet(0),
+        .ArrayLen,
+        .ArrayNewDefault(bytes_array()),
+        .LocalSet(1),
+        .LocalGet(1),
+        .RefAsNonNull,
+        .I32Const(0),
+        .LocalGet(0),
+        .I32Const(0),
+        .LocalGet(0),
+        .ArrayLen,
+        .ArrayCopy(bytes_array(), "rt_types__String"),
+        .LocalGet(1),
+        .RefAsNonNull,
+      ],
+    }
+  }
+
   .{
     name: "string_utf8_bytes_helper",
     params: [str_null()],

@@ -95,6 +95,14 @@ fn ints_n() ValType {
   }
 }
 
+fn bytes_n() ValType {
+  if is_flat(ownership_mode()) {
+    pvec_byte_n()
+  } else {
+    pvec_n()
+  }
+}
+
 fn floats_n() ValType {
   if is_flat(ownership_mode()) {
     pvec_f64_n()
@@ -482,8 +490,8 @@ fn builtin_abi(name: String) AbiContract {
     "string$from_char_code" => abi([.I64], [.Anyref]),
     "string$from_byte" => abi([.I32], [.Anyref]),
     "string$from_code_point" => abi([.I64], [.Anyref]),
-    "string$utf8_bytes" => abi([str_n()], [pvec_()]),
-    "string$from_utf8" => abi([pvec_n()], [.Anyref]),
+    "string$utf8_bytes" => abi([str_n()], [bytes_n()]),
+    "string$from_utf8" => abi([bytes_n()], [.Anyref]),
     "string$from_mem" => abi([.I64, .I64], [str_()]),
     // Byte intrinsics
     "byte$to_int" => abi([.I32], [.I64]),
@@ -852,6 +860,8 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .concat(by_type_rt_defs("_bool"))
     .concat(update_rt_defs("_f64"))
     .concat(by_type_rt_defs("_f64"))
+    .concat(update_rt_defs("_byte"))
+    .concat(by_type_rt_defs("_byte"))
 }
 
 // ── Full registry ──

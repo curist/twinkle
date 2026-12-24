@@ -22,14 +22,11 @@ use compiler.backend.context.{BackendContext}
 use compiler.backend.mutvec_repr
 use compiler.backend.prepared_ir.{CaptureParam, PreparedExpr, PreparedFunc, PreparedOp}
 use compiler.backend.repr_assign.{assign_repr_for_module}
-use compiler.backend.route_typed_vec.{
-  RoutedModule, SwappedSetSite, apply_storage, route_typed_vectors,
-}
+use compiler.backend.route_typed_vec.{RoutedModule, SwappedSetSite, route_typed_vectors}
 use compiler.backend.slot_assign.{assign_slots_for_module}
 use compiler.backend.tailify.{never_returning_funcs, tailify_funcs}
 use compiler.backend.typed_param_abi.{analyze_typed_repr, phys_plan_from_analysis}
 use compiler.backend.typed_vector_ops.{use_typed_ops}
-use compiler.backend.vector_storage.{plan_vector_storage}
 use compiler.base_env.{first_user_type_id}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.insert_boundaries.{insert_boundaries}
@@ -249,24 +246,21 @@ pub fn prepare_backend_with_mutable_decisions(
   timed := prepare_timings_enabled()
   r0 := date.now()
 
-  // Computed once from the full pre-tailify funcs and shared with both passes;
-  // tailify does not change any function's return type, so the same set is valid
-  // for the tailified funcs analyzed just below.
-  never := never_returning_funcs(pre.funcs)
-  funcs_t := tailify_funcs(pre.funcs, builtins, never)
-  r1 := date.now()
   typed_fields: Dict<String, Bool> = Dict.new()
   typed_payloads: Dict<String, Bool> = Dict.new()
-  routed: RoutedModule = .{ funcs: funcs_t, swapped_sites: [] }
-  r2 := r1
+  routed: RoutedModule = .{ funcs: pre.funcs, swapped_sites: [] }
+  r1 := r0
+  r2 := r0
 
-  if is_flat(ownership_mode()) {
-    plan := plan_vector_storage(funcs_t, pre.anf.lib_exports, env, builtins)
-    r2 = date.now()
-    typed_fields = plan.fields
-    typed_payloads = plan.payloads
-    routed = apply_storage(funcs_t, builtins, plan.funcs)
-  } else {
+  // With flat storage the type alone tells how a vector is stored, and `use_typed_ops` has
+  // chosen every operation by it. Nothing is left to analyze or to route.
+  if !is_flat(ownership_mode()) {
+    // Computed once from the full pre-tailify funcs and shared with both passes;
+    // tailify does not change any function's return type, so the same set is valid
+    // for the tailified funcs analyzed just below.
+    never := never_returning_funcs(pre.funcs)
+    funcs_t := tailify_funcs(pre.funcs, builtins, never)
+    r1 = date.now()
     repr := analyze_typed_repr(funcs_t, builtins, first_user_type_id(), never)
     phys := phys_plan_from_analysis(repr)
     r2 = date.now()

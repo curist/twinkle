@@ -14,7 +14,7 @@ use compiler.codegen.emit.runtime_abi.{
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
-use compiler.elem_family.{ElemFamily, all_families}
+use compiler.elem_family.{ElemFamily, all_families, family_by_type, from_array_call, to_array_call}
 use compiler.mono_type.{MonoType}
 use compiler.ownership_mode.{always_copies, ownership_mode}
 
@@ -155,19 +155,24 @@ fn emit_direct_call(
         out = fns.emit_atom(a, ctx, out)
 
         // The import takes its vectors boxed, whatever form the argument is in.
-        out = case fns.atom_mono(a, ctx) {
-          .Vector(_) => emit_coerce_stack(
-            fns.atom_val_type(a, ctx),
-            .Ref(true, .Named("rt_types__PVec")),
-            fns.atom_mono(a, ctx),
-            ctx,
-            out,
-          ),
+        mono := fns.atom_mono(a, ctx)
+        out = case mono {
+          .Vector(_) => if family_by_type(mono).is_some() {
+            out
+          } else {
+            emit_coerce_stack(
+              fns.atom_val_type(a, ctx),
+              .Ref(true, .Named("rt_types__PVec")),
+              mono,
+              ctx,
+              out,
+            )
+          },
           _ => out,
         }
 
         if i < ext.param_tys.len() and extern_param_needs_to_array(ext.param_tys[i]) {
-          out = .append(.Call("rt_arr__to_array"))
+          out = .append(.Call(to_array_call(ext.param_tys[i])))
         }
       }
 
@@ -178,7 +183,9 @@ fn emit_direct_call(
       out = case conv {
         // The extern import returns (ref null $Array); rt_arr__from_array expects
         // non-null, so insert ref.as_non_null to satisfy the type system.
-        .ConvFromArray => out.append(.RefAsNonNull).append(.Call("rt_arr__from_array")),
+        .ConvFromArray => out
+          .append(.RefAsNonNull)
+          .append(.Call(from_array_call(ext.return_ty.unwrap_or(.Void)))),
         // read_file: rt_arr__from_read_file_result rewrites the $Array payload to
         // a $PVec (still a Variant), then host_read_file_result_helper builds the
         // typed Result<Vector<Byte>, String> struct. Mirrors the magic path.

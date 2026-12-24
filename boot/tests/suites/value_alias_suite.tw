@@ -40,6 +40,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_containers") },
     )
     .test(
+      "bytes survive the way into strings, files and digests and back",
+      fn() Result<Void, String> { assert_fixture_runs("vector_bytes") },
+    )
+    .test(
       "a value whose earlier name is dead is still updated in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("alias_moves_in_place")

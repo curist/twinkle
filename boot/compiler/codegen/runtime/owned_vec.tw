@@ -108,6 +108,22 @@ fn family_f64() Family {
   }
 }
 
+// The leaves are packed.
+fn family_byte() Family {
+  .{
+    suffix: "_byte",
+    vec: "rt_types__PVecByte",
+    leaf: "rt_types__ArrayByte",
+    get: .ArrayGetU("rt_types__ArrayByte"),
+    mutvec: "rt_types__MutVecByte",
+    elem: .I32,
+    zero: .I32Const(0),
+    box: [.RefI31],
+    unbox: [.RefCast(false, .I31), .I31GetU],
+    val: .Anyref,
+  }
+}
+
 fn families(flat: Bool) Vector<Family> {
   if flat {
     [family_boxed()].concat(flat_families())
@@ -117,7 +133,7 @@ fn families(flat: Bool) Vector<Family> {
 }
 
 pub fn flat_families() Vector<Family> {
-  collect f in [family_i64(), family_bool(), family_f64()] {
+  collect f in [family_i64(), family_bool(), family_f64(), family_byte()] {
     f.val = f.elem
     f
   }

@@ -56,6 +56,7 @@ use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
 }
 use compiler.codegen.emit.variants as variant_emit
+use compiler.codegen.intrinsics.{bytes_array}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
@@ -334,13 +335,13 @@ pub fn emit_module(
       name: "string_utf8_bytes_helper",
       as_sym: "string_utf8_bytes_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
-      results: [.Ref(false, .Named("rt_types__Array"))],
+      results: [.Ref(false, .Named(bytes_array()))],
     })
     .append(.{
       module: "codegen.intrinsics",
       name: "string_from_utf8_helper",
       as_sym: "string_from_utf8_helper",
-      params: [.Ref(true, .Named("rt_types__Array"))],
+      params: [.Ref(true, .Named(bytes_array()))],
       results: [.Anyref],
     })
     .append(.{
@@ -509,9 +510,9 @@ fn emit_lib_exports(
         .{
           name,
           params: [.Ref(false, .Named("rt_types__Array"))],
-          results: [.Ref(true, .Named(fam.pvec_type))],
+          results: [.Ref(false, .Named(fam.pvec_type))],
           locals: [],
-          body: [.LocalGet(0), .Call("rt_arr__from_array"), .Call(fam.unbox_call)],
+          body: [.LocalGet(0), .Call("rt_arr__from_array${fam.suffix}")],
         },
       )
       exports = .append(.{ wasm_name: name, func_sym: name })
@@ -642,8 +643,7 @@ fn vec_to_array() Vector<Instr> {
     typed: Vector<Instr> = [
       .LocalGet(0),
       .RefCast(false, vec),
-      .Call(fam.box_call),
-      .Call("rt_arr__to_array"),
+      .Call("rt_arr__to_array${fam.suffix}"),
       .Return,
     ]
     body = .concat([.LocalGet(0), .RefTest(false, vec), .If(.None, typed, [])])
@@ -3112,12 +3112,13 @@ fn emit_intrinsic_string_utf8_bytes(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Helper returns flat $Array; wrap to PVec
+  // Helper returns a flat array of the bytes; wrap to a vector
   buf2 := emit_atom(args[0], ctx, buf)
-  buf2
-    .append(.Call("string_utf8_bytes_helper"))
-    .append(.Call("rt_arr__from_array"))
-    .append(.LocalSet(result_idx))
+  wrap := case family_by_type(.Vector(.Byte)) {
+    .Some(fam) => "rt_arr__adopt${fam.suffix}",
+    .None => "rt_arr__from_array",
+  }
+  buf2.append(.Call("string_utf8_bytes_helper")).append(.Call(wrap)).append(.LocalSet(result_idx))
 }
 
 // ── string_from_utf8 ──────────────────────────────────────────────────
@@ -3128,10 +3129,14 @@ fn emit_intrinsic_string_from_utf8(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // User passes PVec; helper expects flat $Array
+  // User passes a vector; helper expects a flat array of the bytes
   buf2 := emit_atom(args[0], ctx, buf)
+  unwrap := case family_by_type(.Vector(.Byte)) {
+    .Some(fam) => "rt_arr__leaf_of${fam.suffix}",
+    .None => "rt_arr__to_array",
+  }
   buf2
-    .append(.Call("rt_arr__to_array"))
+    .append(.Call(unwrap))
     .append(.Call("string_from_utf8_helper"))
     .append(.RefCast(true, .Named("rt_types__Variant")))
     .append(.Call(option_from_variant_helper_sym(MonoType.String)))
