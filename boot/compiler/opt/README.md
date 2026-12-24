@@ -33,8 +33,9 @@ AnfModule
   -> optimized AnfModule
 ```
 
-Functions whose ANF nesting exceeds `max_stack_safe_opt_depth` (512) skip the
-peephole loop (only `eliminate_defers` runs) to avoid deep recursion.
+If one function's ANF is nested deeper than `max_stack_safe_opt_depth` (512), the whole
+module skips the peephole loop (only `eliminate_defers` runs) to avoid deep recursion. Each
+binding nests the rest of its function one level deeper, so a long function counts too.
 
 ### Pinned locals
 

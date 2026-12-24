@@ -7,31 +7,44 @@
 > shapes that transform can't reach. The Phase-2 `prepare.tw` MutVec bailout
 > soundness item below is independent of both and still required.
 
-Status: **Paused at green checkpoint**. This branch lands the first stack-safety
-work: iterative handling for several deep `Let`/else-`If` paths, temporary safe
-fallbacks around remaining recursive hot spots, and clearer CLI stack-overflow
-reporting. The `check` path now handles the deep `cond` and side-effecting
-statement-sequence repros at much larger sizes. This is not complete:
-`build` can still overflow later in backend/codegen walks, and recursive
-serializer paths remain future work.
+Status: **Paused; solved for the CLI and the npm package, open for browsers.** The CLI and
+the Node APIs `compile` and `run` give the compiler a 128 MB stack, where the reproductions
+below compile. Several passes walk deep `Let`/else-`If` paths in a loop, and the CLI reports a
+stack overflow clearly. Other passes, among them backend, codegen and serializer walks, are
+still recursive. In a browser, with about 1 MB of stack, they overflow at a few hundred
+statements or levels.
+
+Limits that remain everywhere:
+
+- Branches and loops may nest 1000 levels deep; more is an ordinary error
+  (`compiler/nesting.tw`). Each arm of a `cond` and each `else if` is one level deeper than the
+  one before. A `for` over a range counts as two levels, the loop and the test that ends it, so
+  fewer than 500 of them fit inside each other. The language server does not show this error,
+  because the check runs after lowering and the server stops after type checking.
+- One function with more than 512 bindings (or that much nesting) turns off the optimizer and
+  typed vectors for the **whole program**: `optimize_module_with_semantics` in
+  `boot/compiler/opt/pipeline.tw` and `prepare_backend_with_mutable_decisions` in
+  `boot/compiler/backend/prepare.tw`. The program is correct but slower.
 
 ## Problem
 
 The self-hosted compiler runs as a Wasm module in V8 (Deno/Node). Its passes
 walk the IR with ordinary recursion, one host call frame per IR nesting level.
-Because V8 caps the Wasm execution stack at a fixed size, any sufficiently
-**deeply nested** IR overflows the host stack and aborts compilation with
-`RangeError: Maximum call stack size exceeded`.
+IR that is nested too deeply for the size of that stack overflows it and aborts
+compilation with `RangeError: Maximum call stack size exceeded`.
 
-The size is not fixed after all: the CLI and the npm package now run the compiler on a
-128 MB stack (see [Raising the host stack](#raising-the-host-stack)), so the number of
-statements no longer decides whether a program compiles there. A browser keeps its own
-size of about 1 MB, so the problem below remains for `web.mjs` and the playground.
+The size depends on the host. The CLI and the Node APIs `compile` and `run` use 128 MB (see
+[Raising the host stack](#raising-the-host-stack)), so the number of statements no longer
+decides whether a program compiles there. A browser keeps its own size of about 1 MB, so the
+problem below remains for `web.mjs` and the playground.
 
 This is **not** a Wasm spec limit (e.g. the 256-arm myth) and **not** specific
 to one construct. It is a property of recursive tree-walks over deep IR.
 
-### Reproductions (all overflow around 160–200 nesting levels)
+### Reproductions
+
+With V8's default stack of about 1 MB these overflowed around 160–200 nesting levels when this
+plan was written. They compile on the 128 MB stack.
 
 ```
 # wide cond → nested CoreExpr.If
@@ -43,12 +56,12 @@ cond { x == 0 => 0, x == 1 => 1, ... x == 199 => 199, _ => -1 }   # OVERFLOW
 fn f() Void { println(...); println(...); ...x400... }            # OVERFLOW (ir + build)
 ```
 
-Even `check` overflows for `cond`/`if`, because `run_check_command` runs the
+Even `check` overflowed for `cond`/`if`, because `run_check_command` runs the
 full `compile_entry_path` pipeline (it lowers).
 
 ### Why a long *pure* `let` sequence does NOT overflow
 
-A 400-statement pure-`let` function builds fine — but only because the
+On the small stack, a 400-statement pure-`let` function builds fine — but only because the
 **optimizer collapses** the pure bindings before the deep walk. Add side
 effects (so the spine can't collapse) and it overflows. So the apparent
 "sequences are fine" is misleading; the underlying walk is recursive.
@@ -77,8 +90,10 @@ not matter, because the secondary stack is not the thread's stack.
   `tools/deno_v8_flags`. The main thread's guard rises too, beyond the thread's real stack, so
   runaway recursion in *JavaScript* on the main thread would abort the process. Compiler and
   guest Wasm start on the secondary stack and still end in a clean `RangeError`.
-- **Node** (`twk` from npm, `index.mjs`) reads them whenever it makes such a stack:
-  `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. The main thread keeps its own guard.
+- **Node** (`twk` from npm, `compile` and `run` in `index.mjs`) reads them whenever it makes
+  such a stack: `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. `loadLib`, and so a
+  `build --node` bundle, does not call it. It overwrites a `--stack-size` that the host process
+  set, even a larger one. The main thread keeps its own guard.
 - **Browsers** offer no way to set the size.
 
 The memory is reserved and only used by programs that recurse that deep.
