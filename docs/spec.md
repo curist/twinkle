@@ -778,7 +778,9 @@ needs an import.
 
 ### Built-in inherent methods
 
-Some built-in types define compiler-known inherent methods.
+Some built-in types define compiler-known inherent methods. Functions of these types that
+have no receiver are called through the type, as in `Set.new()`, or through an alias of it.
+With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 
 **Length** — exposed only via `.len()`:
 `Vector<T>.len()`, `String.len()` (UTF-8 byte length), `Dict<K,V>.len()`,

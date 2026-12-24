@@ -104,6 +104,7 @@ use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
 use .suites.module_loader_suite
+use .suites.module_names_suite
 use .suites.multi_module_suite
 use .suites.mutable_produce_suite
 use .suites.mutable_select_suite
@@ -374,6 +375,7 @@ runner.run_all([
   alias_constructors_suite.suite(),
   cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
+  module_names_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
   type_growth_suite.suite(),

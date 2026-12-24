@@ -152,6 +152,8 @@ pub fn lower_field(
         .None => {},
       }
 
+      name = ctx.env.static_owner(name)
+
       // Try typed builtin identity first via the builtin registry
       case ctx.builtins.try_method_id(name, field_name) {
         .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx },

@@ -2605,7 +2605,7 @@ fn synth_call(
     .Field(base, method_name) => {
       // Module-qualified call form: Alias.func(...)
       case base.kind {
-        .Ident(alias) => if clean_ctx.is_module_alias(alias) {
+        .Ident(alias) => if clean_ctx.is_module_alias(clean_ctx.env.static_owner(alias)) {
           module_call := try_synth_module_qualified_call(
             alias,
             method_name,
@@ -3092,14 +3092,34 @@ fn resolve_named_type_id(env: ResolvedEnv, name: String) TypeId? {
   }
 }
 
+// With `type S = Set<Int>`, `S.new()` makes a `Set<Int>` and `S.len(s)` takes one. What a
+// function like `Vector.map` returns can be another type than the one it takes.
+fn fix_to_alias(inst: InstOut, alias: String, s: Span, diags: Vector<DiagKind>) CheckOut {
+  target := case inst.ctx.type_by_name(alias) {
+    .Some(found) => found,
+    .None => return .{ ctx: inst.ctx, diags },
+  }
+  owner := method_owner_name(target.ty, target.ctx.env)
+
+  for ty in inst.params.slice(0, inst.params.len().min(1)).append(inst.ret) {
+    if method_owner_name(ty, target.ctx.env) == owner {
+      u := target.ctx.unify(target.ty, ty, s, diags)
+      return .{ ctx: u.ctx, diags: u.diags }
+    }
+  }
+
+  .{ ctx: inst.ctx, diags }
+}
+
 fn try_synth_module_qualified_value(
-  type_name: String,
+  alias: String,
   method_name: String,
   expr_id: Int,
   s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut? {
+  type_name := ctx.env.static_owner(alias)
   fn_name := case ctx.env.lookup_method(type_name, method_name) {
     .Some(name) => name,
     .None => {
@@ -3125,6 +3145,13 @@ fn try_synth_module_qualified_value(
     },
   }
   inst := instantiate(sig, ctx, s)
+
+  if alias != type_name {
+    fixed := inst.fix_to_alias(alias, s, diags)
+    inst.ctx = fixed.ctx
+    diags = fixed.diags
+  }
+
   .Some(
     .{
       ty: MonoType.Function(inst.params, inst.ret),
@@ -3135,7 +3162,7 @@ fn try_synth_module_qualified_value(
 }
 
 fn try_synth_module_qualified_call(
-  type_name: String,
+  alias: String,
   method_name: String,
   args: Vector<Expr>,
   callee_id: Int,
@@ -3146,6 +3173,7 @@ fn try_synth_module_qualified_call(
   diags: Vector<DiagKind>,
   call_expected: MonoType?,
 ) SynthOut? {
+  type_name := ctx.env.static_owner(alias)
   fn_name := case ctx.env.lookup_method(type_name, method_name) {
     .Some(name) => name,
     .None => {
@@ -3166,6 +3194,13 @@ fn try_synth_module_qualified_call(
     },
   }
   inst := instantiate(sig, ctx, callee_span)
+
+  if alias != type_name {
+    fixed := inst.fix_to_alias(alias, callee_span, diags)
+    inst.ctx = fixed.ctx
+    diags = fixed.diags
+  }
+
   pu := inst.ctx.pre_unify_return(inst.ret, call_expected, callee_span, diags)
   meta := MethodCallInfo.{ func_name: fn_name, has_receiver: false, contract: .None, method_name }
   call_r := pu.ctx.check_instantiated_call(
@@ -3621,7 +3656,7 @@ fn synth_field(
   }
 
   case base.kind {
-    .Ident(alias) => if ctx.is_module_alias(alias) {
+    .Ident(alias) => if ctx.is_module_alias(ctx.env.static_owner(alias)) {
       module_value := try_synth_module_qualified_value(alias, field_name, expr_id, s, ctx, diags)
 
       case module_value {

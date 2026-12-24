@@ -1510,6 +1510,32 @@ pub fn is_builtin_type_name(name: String) Bool {
   }
 }
 
+/// The builtin type whose functions `name` gives access to, as in `Set.new()`: `name` itself, or
+/// what it is an alias of.
+pub fn static_owner(env: ResolvedEnv, name: String) String {
+  entry := case env.lookup_type(name) {
+    .Some(found) => found,
+    .None => return name,
+  }
+
+  case entry.def {
+    .Some(.Alias(_, _, target)) => case env.expand_aliases(target) {
+      .Int => "Int",
+      .Float => "Float",
+      .Bool => "Bool",
+      .Byte => "Byte",
+      .String => "String",
+      .Vector(_) => "Vector",
+      .Dict(_, _) => "Dict",
+      .Optional(_) => "Option",
+      .Result(_, _) => "Result",
+      .Named(tid, _) => env.find_type_name(tid).filter(is_builtin_type_name).unwrap_or(name),
+      _ => name,
+    },
+    _ => name,
+  }
+}
+
 // ── Pass 1: Collection ──────────────────────────────────────────────
 fn next_available_type_id(env: ResolvedEnv) Int {
   max_id := -1

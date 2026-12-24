@@ -1,0 +1,106 @@
+// Names that two modules have, and functions that a module keeps to itself.
+use @std.fs
+use @std.testing as runner
+
+use compiler.base_env.{builtin_env}
+use compiler.imports
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.codegen_harness
+
+// A name and the source of each module.
+type Program = Vector<(String, String)>
+
+root: String = "/tmp/twk_module_names_test"
+
+fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
+  try fs.mkdirp("${root}/p").map_err(fn(_) { "no directory for the test" })
+  try fs.mkdirp("${root}/q").map_err(fn(_) { "no directory for the test" })
+
+  for (name, source) in modules {
+    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  got := try codegen_harness.run_path_exit_code("${root}/main.tw")
+
+  if got == expected {
+    .Ok({})
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${modules}")
+  }
+}
+
+// The prelude is analyzed once for all programs that start from this.
+fn prelude_cache() cache.Store {
+  analyzed([("a", "pub fn z() Int { 1 }\n")], "a", cache.empty()).state.cache
+}
+
+fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in modules {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${root}/${name}.tw"),
+      text,
+      version: .Some(1),
+    }
+  }
+  env := builtin_env()
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
+  analyze.analyze_module(identity.from_path(path), env, state)
+}
+
+fn error_messages(modules: Program, entry: String, store: cache.Store) Vector<String> {
+  collect d in analyzed(modules, entry, store).diagnostics {
+    case d.kind {
+      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      _ => continue,
+    }
+  }
+}
+
+fn main_with(uses: String, value: String) (String, String) {
+  ("main", "use @std.proc\n${uses}\nfn result() Int { ${value} }\nproc.exit(result())\n")
+}
+
+// ── Functions of a type through an alias ────────────────────────────
+fn test_static_function_of_alias() Result<Void, String> {
+  store := prelude_cache()
+  e := ("e", "pub type S = Set<Int>\npub type T<A> = Set<A>\n")
+
+  uses := "use e.{S, T}\ntype U = S\ntype L = Set<Int>\ntype D = Dict<Int, String>\ntype V = Vector<Int>\ntype C = Cell<Int>\ntype B = Byte"
+  body := [
+    "{ s := L.new()\n s = .insert(4)\n s.len() == 1 }",
+    "S.new().insert(4).len() == 1",
+    "T.new().insert(\"a\").len() == 1",
+    "U.new().insert(4).len() == 1",
+    "L.len(L.from_vector([1, 2])) == 2",
+    "{ f := L.new\n f().len() == 0 }",
+    "D.new().set(1, \"a\").len() == 1",
+    "V.make(3, 2)[0] == 2",
+    "V.map([1], fn(n) { \"\${n}\" })[0].len() == 1",
+    "C.new(7).get() == 7",
+    "B.from_int(7).unwrap().to_int() == 7",
+  ]
+    .map(fn(part) {
+      "(if ${part} { 1 } else { 0 })"
+    })
+    .join(" + ")
+  try assert_exits([e, main_with(uses, body)], 11)
+  found := error_messages(
+    [("a", "type S = Set<Int>\npub fn g() Set<String> { S.new() }\n")],
+    "a",
+    store,
+  )
+
+  if found.len() == 1 and found[0].contains("mismatch") {
+    .Ok({})
+  } else {
+    .Err("${found}, not a type mismatch")
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner.suite("module_names").test("a static function of an alias", test_static_function_of_alias)
+}

@@ -200,7 +200,10 @@ pub fn lower_call(
           }
         } else {
           case extract_type_name_expr(receiver_or_type) {
-            .Some(type_name) => ctx.builtins.try_method_id(type_name, method_name),
+            .Some(type_name) => ctx.builtins.try_method_id(
+              ctx.env.static_owner(type_name),
+              method_name,
+            ),
             .None => .None,
           }
         },
