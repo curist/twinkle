@@ -651,6 +651,14 @@ add("ada")
 println("${names.get()[0].len()}")
 ```
 
+The same holds if the value is only used through a function without a result annotation, as
+`fn first() { names.get()[0] }`: the statement needs the result type of `first`.
+
+An operator needs the types of its operands too, so `a[0] + a[0]` is an error if no statement
+before it tells the type of `a`. In a closure or a function it is checked once the type is
+known, wherever that is told. So is `a[0] + 1`, also in a statement: it gives an `Int`, for an
+`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`.
+
 **Entry point:** the program *is* its top-level initialization sequence; there is
 no special `main`. When compiling to WebAssembly, this sequence lowers into a
 synthetic `__init__` function designated as the Wasm
@@ -1487,6 +1495,7 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Int × Int -> Int`
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
+* unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
 
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
@@ -1498,7 +1507,8 @@ right operand (`right & 63`), including when negative; `>>` is arithmetic
 There is **no** implicit narrowing from `Int` to `Byte` (use `Byte.from_int`); the
 only exception is contextual typing of integer/character literals in a `Byte`
 position (`0..255`). There is no implicit mixing between `Byte`/`Int` and `Float`.
-Comparison operators require both operands to have the same type and yield `Bool`.
+Comparison operators require both operands to have the same type, or to be an `Int` and a
+`Byte`, and yield `Bool`.
 
 Operator precedence (tight to loose):
 
