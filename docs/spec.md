@@ -1141,7 +1141,8 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
 * Where `Never` is expected, only an expression that never completes fits. So
   `fn f() Never { 5 }` is a type error, as is a body that can run to its end.
 * `for true { ... }` is an infinite loop if no `break` in its body belongs to it. Other
-  conditions are not examined.
+  conditions are not evaluated. If evaluating the condition of a `for` or `collect`
+  itself never completes, neither does the loop.
 * A function value whose calls never return can be used where a function with the same
   parameters and any result type is expected. The reverse is a type error. Inside another
   type the two stay different: `Vector<fn() Never>` is not `Vector<fn() Int>`.
@@ -1149,6 +1150,11 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
   later, can hold functions that do return. All its bindings and uses then share one
   result type. The same goes for a record field, an element or any other place whose type
   is inferred. If `Never` is written, as in `g: fn(Int) Never = stop`, it is kept.
+* Outside an annotation, the result type of such a function is open inside another type:
+  in `hs := [fn() { error("no") }]` the uses of `hs` decide it. It makes no difference
+  whether `hs` is at top level or in a function, or whether the uses come first. If
+  nothing in the module decides it, it is `Void`, so another module sees a
+  `Vector<fn() Void>`. Annotate the value to export it with another type.
 * `Never` can be a type argument, written or inferred. No value of it can exist, so a
   `Vector<Never>` is always empty and a `Result<Int, Never>` is always `.Ok`. `Never`
   satisfies `Stringify`, `Eq` and `Ord`.

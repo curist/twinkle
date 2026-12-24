@@ -31,6 +31,14 @@ pub fn run_exit_code(src: String) Result<Int, String> {
   .Ok(proc.run_wasm(wasm_bytes, ["test"], ""))
 }
 
+/// Like `run_exit_code`, for the program in the file `path` and the modules it uses.
+pub fn run_path_exit_code(path: String) Result<Int, String> {
+  case pipeline.compile_entry_path(path) {
+    .Ok(artifacts) => .Ok(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")),
+    .Err(err) => .Err(format_compile_error(err)),
+  }
+}
+
 pub fn codegen_src(src: String) Result<String, String> {
   inputs := try codegen_inputs(src)
   .Ok(codegen(inputs.anf, inputs.env, inputs.builtins))

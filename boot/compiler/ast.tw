@@ -318,6 +318,29 @@ fn expr_returns(found: Bool, expr: Expr) Bool {
   }
 }
 
+/// The names that a block mentions: variables, functions, and fields or methods.
+pub fn mentioned_names(block: Block) Vector<String> {
+  names_in_block([], block)
+}
+
+fn names_in_block(found: Vector<String>, block: Block) Vector<String> {
+  block.fold_block(
+    found,
+    fn(acc, stmt) { stmt.fold_stmt(acc, names_in_expr, names_in_block) },
+    names_in_expr,
+  )
+}
+
+fn names_in_expr(found: Vector<String>, expr: Expr) Vector<String> {
+  case expr.kind {
+    .Ident(name) => found = .append(name),
+    .Field(_, name) => found = .append(name),
+    _ => {},
+  }
+
+  expr.fold_parts(found, names_in_expr, names_in_block)
+}
+
 /// All names that a pattern binds, in source order.
 pub fn pattern_variables(pat: Pattern) Vector<String> {
   subs: Vector<Pattern> = case pat.kind {

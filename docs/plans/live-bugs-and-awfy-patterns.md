@@ -801,6 +801,15 @@ it can hold functions that do return. `Never` works as a type argument: compiled
 `Int` for it wherever a value would be stored, so later passes only see `Never` where
 control stops.
 
+The type of such an expression no longer depends on where it stands. Top-level statements
+used to be checked before the functions, so the first use of a function without a result
+annotation decided its type. The checker now finds these result types first, callees before
+callers. Only a result that depends on a top-level value, or on a cycle of such functions,
+is still decided by use. Top-level values are checked twice, and both times now share the
+types that their uses decide, so `hs := [fn() { for true { .. } }]` works there as it does
+in a function. If nothing in a module decides the result type of a function that never
+returns, it is `Void`.
+
 Programs without such expressions compile to the same code as before. Left as they were: a
 value on the line after `break` is still parsed as its operand, and an operand that is a
 block or a branch is still bound to its local twice, because in-place updates are decided
