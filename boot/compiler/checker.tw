@@ -65,6 +65,9 @@ pub type InferCtx = .{
   call_expected_ret: MonoType?,
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
+  // How to turn an interpolated expression into a `String`, by its id. The expression can be
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  interpolations: Dict<Int, MethodCallInfo>,
   contract_cache: Dict<String, Bool>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   // Expressions, by id, that yield a function which never returns, with its own type.
@@ -151,6 +154,9 @@ pub type CheckResult = .{
   env: ResolvedEnv,
   diagnostics: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
+  // How to turn an interpolated expression into a `String`, by its id. The expression can be
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  interpolations: Dict<Int, MethodCallInfo>,
   pub_values: Dict<String, MonoType>,
   // For each `:=` or annotated binding at top level, keyed by its value expression:
   // the declared type of every name it binds, left to right. Two bindings of one name
@@ -208,6 +214,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     call_expected_ret: .None,
     pub_names: Dict.new(),
     method_calls: Dict.new(),
+    interpolations: Dict.new(),
     contract_cache: Dict.new(),
     iterable_lowering: Dict.new(),
     never_returning: Dict.new(),
@@ -6289,7 +6296,7 @@ fn check_interpolation_expr(expr: Expr, expr_ty: MonoType, ctx: InferCtx, diags:
           }
         },
       }
-      proof_ctx.method_calls[expr.id] = info
+      proof_ctx.interpolations[expr.id] = info
       .{ ctx: proof_ctx, diags }
     },
   }
@@ -7926,6 +7933,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     env: ctx.env,
     diagnostics: cur_diags,
     method_calls: ctx.method_calls,
+    interpolations: ctx.interpolations,
     pub_values,
     top_level_types: ctx.canonical_top_level_types(top_level),
     iterable_lowering,

@@ -542,6 +542,21 @@ fn test_access_contracts() Result<Void, String> {
   )
 }
 
+// The element is a method call of the type parameter and is turned into a string as well.
+fn test_interpolated_element() Result<Void, String> {
+  assert_checks_pass(
+    [
+      header,
+      "fn first<C: IndexRead<E>, E: Stringify>(c: C) String { \"\${c[0]}\" }",
+      "fn known<C: IndexRead<Int>>(c: C) String { \"<\${c[0]}>\" }",
+      "fn inner<C: IndexRead<D>, D: IndexRead<Int>>(c: C) String { \"\${c[0][1]}\${c[0][0]}\" }",
+      "expect(first([\"a\"]) == \"a\" and first([7]) == \"7\", 1)",
+      "expect(known([7]) == \"<7>\" and inner([[1, 2]]) == \"21\", 2)",
+      "",
+    ].join("\n"),
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("contract methods")
@@ -562,4 +577,5 @@ pub fn suite() runner.Suite {
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)
     .test("Stringify and Ord", test_stringify_and_ord)
     .test("access contracts", test_access_contracts)
+    .test("an interpolated element", test_interpolated_element)
 }

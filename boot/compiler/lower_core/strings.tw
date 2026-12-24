@@ -44,7 +44,7 @@ pub fn lower_string_interp(
         part_ty := cur_ctx.expr_type(expr)
         str_expr: CoreExpr = case part_ty {
           .String => r.expr,
-          _ => case cur_ctx.method_calls[expr.id] {
+          _ => case cur_ctx.interpolations[expr.id] {
             .Some(info) => case info.contract {
               .Some(contract) => .{
                 kind: .ContractCall(contract, info.method_name, r.expr, []),
