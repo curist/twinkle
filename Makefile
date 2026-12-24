@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test rust-test fuzz stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -21,6 +21,7 @@ help:
 	@printf '  make boot-test         Run boot compiler test suite\n'
 	@printf '  make rust-test         Run Rust test suite\n'
 	@printf '  make npm-test          Run JS runtime/lib/CLI test suite\n'
+	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
@@ -41,6 +42,12 @@ rust-test:
 	cargo test --release
 
 test: rust-test boot-test npm-test
+
+# Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
+# exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"
+FUZZ_FLAGS ?= --seconds 60
+fuzz:
+	python3 tools/program_fuzz/run.py $(FUZZ_FLAGS)
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.
