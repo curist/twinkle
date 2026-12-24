@@ -641,6 +641,27 @@ fn in_task(n: Int) {
   check("in_task ${n}", [xs[0], a[0], b[0]], [77, 52, 51])
 }
 
+// ── Vectors held in globals ─────────────────────────────────────────
+// Neither function mentions the global again after its update, but others do.
+updated_global: Vector<Int> = scribble(mk(100), 50)
+updated_global_record: G = put(put(mkg(100), 0, 50), 1, 51)
+
+fn updates_copy_of_global(v: Int) Int {
+  scribble(updated_global, v)[0]
+}
+
+fn updates_field_of_global(v: Int) Int {
+  g := updated_global_record
+  g.cells[0] = v
+  g.cells[0]
+}
+
+fn globals_unchanged() {
+  got := [updates_copy_of_global(7), updates_field_of_global(8)]
+  check("global copies", got, [7, 8])
+  check("globals", [updated_global[0], updated_global_record.cells[0]], [50, 50])
+}
+
 for n in [3, 32, 33, 40, 1100, 33000] {
   old_version(n)
   tail_then_tree(n)
@@ -682,6 +703,7 @@ for n in [3, 32, 33, 40, 64, 1056, 1100] {
   written_while_iterated(n)
 }
 
+globals_unchanged()
 top_level()
 kept_shared := shared
 shared[0] = 5
