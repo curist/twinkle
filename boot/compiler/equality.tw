@@ -5,6 +5,13 @@
 //! shape, nor a `Cell` from a record with one field. So wherever a type with a rule of its
 //! own is part of a larger one, the larger type gets a generated function that compares
 //! its parts, each by its own rule.
+//!
+//! Enums get such a function in any case. To pass one to the runtime, it is copied with
+//! everything that it holds directly, and a copy no longer shows that both sides are the
+//! same value.
+//!
+//! Every generated function first asks whether both sides are the same reference. Without
+//! that, comparing a value with shared parts takes as long as there are paths through it.
 
 use compiler.builtin_refs
 use compiler.core_ir.{
@@ -130,6 +137,21 @@ pub fn mentions(ty: MonoType, found: Dict<Int, Bool>) Bool {
   }
 }
 
+/// Whether values of type `ty` are compared by a generated function. `own_rule` holds the
+/// types that the runtime cannot compare.
+pub fn needs_generated_eq(env: ResolvedEnv, ty: MonoType, own_rule: Dict<Int, Bool>) Bool {
+  is_enum := case ty {
+    .Optional(_) => true,
+    .Result(_, _) => true,
+    .Named(tid, _) => case env.lookup_type_def(tid) {
+      .Some(.Sum(_, _, _)) => true,
+      _ => false,
+    },
+    _ => false,
+  }
+  is_enum or mentions(ty, own_rule)
+}
+
 /// Compare `left` and `right`, by the rule of their type.
 pub fn eq_expr(left: CoreExpr, right: CoreExpr) CoreExpr {
   .{ kind: .ContractCall(.Eq, "eq", left, [right]), ty: .Bool, span: left.span }
@@ -184,7 +206,13 @@ pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Spa
     _ => return .None,
   }
 
-  .Some(.{ params: [.{ local: left_id, ty }, .{ local: right_id, ty }], body })
+  same := b.expr(.BinOp(.Eq, left, right), .Bool)
+  .Some(
+    .{
+      params: [.{ local: left_id, ty }, .{ local: right_id, ty }],
+      body: b.expr(.If(same, b.bool_lit(true), body), .Bool),
+    },
+  )
 }
 
 fn expr(b: EqualityBuilder, kind: CoreExprKind, ty: MonoType) CoreExpr {

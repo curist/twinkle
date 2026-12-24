@@ -135,12 +135,20 @@ Values with an identity:
   they are the same one. `T` and what they hold do not matter: `Cell.new(1) == Cell.new(1)`
   is false. This also holds where they are parts of larger values.
 
-NaN:
+The same reference on both sides:
 
-- `nan == nan` is false, so two separately built values that contain a NaN are not equal.
-- A value compared with itself may skip its parts: with `v := [nan]`, `v == v` is true, and
-  so is `[v] == [v]`. The parts are not skipped in an `Option`, or in a type that contains a
-  type with its own `eq` or an identity. Do not rely on either result; use
+- A record, enum, tuple, `Vector`, `Option`, `Result` or `Dict` value compared with the same
+  reference is equal, and its parts are not compared. This also holds if a part has its own
+  `eq`, which is then not called. So `v == v` takes no time for a large `v`, and parts that
+  two values share are not walked.
+- A type's own `eq` is always called when two values of that type are compared, also when
+  both sides are the same reference: if it returns false for `a` and `a`, `a == a` is false.
+- The difference shows only if some part is not equal to itself: a NaN, or a value whose own
+  `eq` says so. `nan == nan` is false. With `v := [nan]`, `v == v` and `[v] == [v]` are true,
+  but `[nan] == [nan]` is false, because these are two vectors.
+- Do not rely on two values being the same reference. An enum, `Option` or `Result` value,
+  for example, is copied when it is stored in a `Vector` or read from one: with
+  `o: Float? = .Some(nan)`, `o == o` is true and `[o] == [o]` is false. To find a NaN, use
   `Float.is_nan`.
 
 `x.eq(y)` is available on a type parameter with an `Eq` bound, as a call and as the

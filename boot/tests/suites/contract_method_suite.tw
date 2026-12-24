@@ -42,6 +42,8 @@ id_type: String =
   \\fn id(key: Int, note: String) Id { .{ key, note } }
   \\
 
+own_eq_header: String = eq_header.concat(id_type)
+
 fn assert_checks_pass(src: String) Result<Void, String> {
   assert.equal(try codegen_harness.run_exit_code(src), 0)
 }
@@ -76,21 +78,71 @@ fn test_eq_derived() Result<Void, String> {
 
 fn test_eq_own() Result<Void, String> {
   assert_checks_pass(
-    eq_header
-      .concat(id_type)
-      .concat(
-        "a := id(1, \"a\")\nb := id(1, \"b\")\nc := id(2, \"a\")\nagree(a, b, true, 1)\nagree(a, c, false, 2)\nexpect(a == b and a != c, 3)\n",
-      ),
+    own_eq_header.concat(
+      \\a := id(1, "a")
+      \\b := id(1, "b")
+      \\c := id(2, "a")
+      \\agree(a, b, true, 1)
+      \\agree(a, c, false, 2)
+      \\expect(a == b and a != c, 3)
+      \\
+      ,
+    ),
   )
 }
 
 fn test_eq_own_nested() Result<Void, String> {
   assert_checks_pass(
-    eq_header
-      .concat(id_type)
-      .concat(
-        "a := id(1, \"a\")\nb := id(1, \"b\")\nc := id(2, \"a\")\ntype Owner = .{ id: Id, tags: Vector<Id> }\ntype Event = { None_, Pair(Id, Int), All(Vector<Id>) }\ntype Ids = Vector<Id>\ntype Team = .{ ids: Ids }\nagree([a, c], [b, c], true, 1)\nagree([a, c], [b, b], false, 2)\nagree([a], [a, a], false, 3)\nagree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [c] }, true, 4)\nagree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [a] }, false, 5)\nagree(Event.Pair(a, 1), .Pair(b, 1), true, 6)\nagree(Event.Pair(a, 1), .Pair(b, 2), false, 7)\nagree(Event.All([a]), .All([b]), true, 8)\nagree(Event.None_, .None_, true, 9)\nagree(Event.None_, .All([]), false, 10)\nagree(Team.{ ids: [a] }, .{ ids: [b] }, true, 11)\nagree((a, 1), (b, 1), true, 12)\nsa: Id? = .Some(a)\nsb: Id? = .Some(b)\nno: Id? = .None\nagree(sa, sb, true, 13)\nagree(sa, no, false, 14)\nagree(no, no, true, 15)\nra: Result<Id, Int> = .Ok(a)\nrb: Result<Id, Int> = .Ok(b)\nre: Result<Id, Int> = .Err(1)\nagree(ra, rb, true, 16)\nagree(ra, re, false, 17)\nleaf: Tree<Id> = .Leaf\nagree(Tree.Node(leaf, a, .Node(leaf, b, leaf)), .Node(leaf, b, .Node(leaf, a, leaf)), true, 18)\nagree(Tree.Node(leaf, a, leaf), .Node(leaf, c, leaf), false, 19)\nda: Dict<Int, Id> = Dict.new()\nda[1] = a\nda[2] = c\ndb: Dict<Int, Id> = Dict.new()\ndb[2] = c\ndb[1] = b\nagree(da, db, true, 20)\ndb[2] = a\nagree(da, db, false, 21)\ndb = .remove(2)\nagree(da, db, false, 22)\ndb[3] = c\nagree(da, db, false, 23)\n",
-      ),
+    own_eq_header.concat(
+      \\a := id(1, "a")
+      \\b := id(1, "b")
+      \\c := id(2, "a")
+      \\type Owner = .{ id: Id, tags: Vector<Id> }
+      \\type Event = { None_, Pair(Id, Int), All(Vector<Id>) }
+      \\type Ids = Vector<Id>
+      \\type Team = .{ ids: Ids }
+      \\agree([a, c], [b, c], true, 1)
+      \\agree([a, c], [b, b], false, 2)
+      \\agree([a], [a, a], false, 3)
+      \\agree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [c] }, true, 4)
+      \\agree(Owner.{ id: a, tags: [c] }, .{ id: b, tags: [a] }, false, 5)
+      \\agree(Event.Pair(a, 1), .Pair(b, 1), true, 6)
+      \\agree(Event.Pair(a, 1), .Pair(b, 2), false, 7)
+      \\agree(Event.All([a]), .All([b]), true, 8)
+      \\agree(Event.None_, .None_, true, 9)
+      \\agree(Event.None_, .All([]), false, 10)
+      \\agree(Team.{ ids: [a] }, .{ ids: [b] }, true, 11)
+      \\agree((a, 1), (b, 1), true, 12)
+      \\sa: Id? = .Some(a)
+      \\sb: Id? = .Some(b)
+      \\no: Id? = .None
+      \\agree(sa, sb, true, 13)
+      \\agree(sa, no, false, 14)
+      \\agree(no, no, true, 15)
+      \\ra: Result<Id, Int> = .Ok(a)
+      \\rb: Result<Id, Int> = .Ok(b)
+      \\re: Result<Id, Int> = .Err(1)
+      \\agree(ra, rb, true, 16)
+      \\agree(ra, re, false, 17)
+      \\leaf: Tree<Id> = .Leaf
+      \\agree(Tree.Node(leaf, a, .Node(leaf, b, leaf)), .Node(leaf, b, .Node(leaf, a, leaf)), true, 18)
+      \\agree(Tree.Node(leaf, a, leaf), .Node(leaf, c, leaf), false, 19)
+      \\da: Dict<Int, Id> = Dict.new()
+      \\da[1] = a
+      \\da[2] = c
+      \\db: Dict<Int, Id> = Dict.new()
+      \\db[2] = c
+      \\db[1] = b
+      \\agree(da, db, true, 20)
+      \\db[2] = a
+      \\agree(da, db, false, 21)
+      \\db = .remove(2)
+      \\agree(da, db, false, 22)
+      \\db[3] = c
+      \\agree(da, db, false, 23)
+      \\
+      ,
+    ),
   )
 }
 
@@ -155,7 +207,7 @@ reference_types: String =
   \\}
   \\
 
-reference_header: String = eq_header.concat(id_type).concat(reference_types)
+reference_header: String = own_eq_header.concat(reference_types)
 
 fn test_eq_cell() Result<Void, String> {
   assert_checks_pass(
@@ -193,6 +245,79 @@ fn test_eq_channel_task_iterator() Result<Void, String> {
       \\apart(Task.spawn(fn() { a }), Task.spawn(fn() { a }), 30)
       \\apart(Task.spawn(fn() { 1 }), Task.spawn(fn() { 1 }), 40)
       \\apart(iterator(a), iterator(a), 50)
+      \\
+      ,
+    ),
+  )
+}
+
+// Each value holds the one before it twice, so it has far more paths than any comparison
+// can walk. Only the check for the same reference lets these end.
+fn test_eq_shared_parts() Result<Void, String> {
+  assert_checks_pass(
+    own_eq_header.concat(
+      \\type WithCell = .{ at: Cell<Int>, kids: Vector<WithCell> }
+      \\type WithId = .{ id: Id, kids: Vector<WithId> }
+      \\type Pairs = { End(Int), Both(Pairs, Pairs) }
+      \\type IdPairs = { IdEnd(Id), IdBoth(IdPairs, IdPairs) }
+      \\type Named = .{ name: String, of: (Pairs, Int), more: Pairs? }
+      \\fn grow<T>(t: T, join: fn(T) T) T {
+      \\  for _ in 0..60 { t = join(t) }
+      \\  t
+      \\}
+      \\c := grow(.{ at: Cell.new(1), kids: [] }, fn(t: WithCell) { .{ at: t.at, kids: [t, t] } })
+      \\i := grow(.{ id: id(1, "a"), kids: [] }, fn(t: WithId) { .{ id: t.id, kids: [t, t] } })
+      \\expect(c == c and c.eq_all(c), 1)
+      \\fn eq_all(a: WithCell, b: WithCell) Bool { a.kids == b.kids and (a, 1) == (b, 1) }
+      \\expect(WithCell.{ at: c.at, kids: c.kids } == c and op(c, c), 2)
+      \\expect(i == i and op(i, i) and WithId.{ id: id(1, "b"), kids: i.kids } == i, 3)
+      \\p := Pairs.End(1)
+      \\q := IdPairs.IdEnd(id(1, "a"))
+      \\for _ in 0..60 {
+      \\  p = .Both(p, p)
+      \\  q = .IdBoth(q, q)
+      \\}
+      \\expect(p == p and op(p, p) and p != .End(1) and Pairs.Both(p, .End(1)) == .Both(p, .End(1)), 4)
+      \\expect(Pairs.Both(p, .End(1)) != .Both(p, .End(2)), 5)
+      \\expect(q == q and op(q, q) and IdPairs.IdBoth(q, q) == .IdBoth(q, q), 6)
+      \\n := Named.{ name: "a", of: (p, 1), more: .Some(p) }
+      \\expect(n == n and n == .{ name: "a", of: (p, 1), more: .Some(p) }, 7)
+      \\
+      ,
+    ),
+  )
+}
+
+// A type's own `eq` decides also for the same reference on both sides. A container is
+// equal to itself without a look at its parts.
+fn test_eq_same_reference() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\type Never_ = .{ n: Int }
+      \\fn eq(a: Never_, b: Never_) Bool { false }
+      \\type Both_ = { One(Never_), Two }
+      \\type Row = .{ of: Never_ }
+      \\a := Never_.{ n: 1 }
+      \\expect(!(a == a) and a != a and !op(a, a) and !call(a, a) and !value(a, a), 1)
+      \\expect(!([a] == [a]) and !(Row.{ of: a } == .{ of: a }) and !((a, 1) == (a, 1)), 2)
+      \\fn self<T: Eq>(x: T, n: Int) Void { expect(x == x and !(x != x) and x.eq(x), n) }
+      \\some: Never_? = .Some(a)
+      \\bad: Result<Int, Never_> = .Err(a)
+      \\self([a], 3)
+      \\self(Row.{ of: a }, 4)
+      \\self((a, 1), 5)
+      \\self(Both_.One(a), 6)
+      \\self(some, 7)
+      \\self(bad, 8)
+      \\d: Dict<Int, Never_> = Dict.new()
+      \\d[1] = a
+      \\self(d, 9)
+      \\expect(Both_.One(a) != .One(a) and Both_.Two == .Two, 10)
+      \\nan := 0.0 / 0.0
+      \\f: Float? = .Some(nan)
+      \\self([nan], 11)
+      \\self(f, 12)
+      \\expect(nan != nan and [nan] != [nan] and f != .Some(nan), 13)
       \\
       ,
     ),
@@ -336,6 +461,8 @@ pub fn suite() runner.Suite {
     .test("own equality of a generic type", test_eq_own_generic)
     .test("cells", test_eq_cell)
     .test("channels, tasks and iterators", test_eq_channel_task_iterator)
+    .test("values with shared parts", test_eq_shared_parts)
+    .test("the same reference", test_eq_same_reference)
     .test("functions named like builtins", test_eq_with_user_functions_named_like_builtins)
     .test("another method called eq", test_eq_other_method)
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)

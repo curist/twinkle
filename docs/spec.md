@@ -1267,9 +1267,10 @@ membership, so insertion order does not affect equality. `Set<K>` participates i
 `Cell<T>` is an opaque, mutate-in-place container for explicit shared state (one
 of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2).
 If multiple names refer to the same cell, an update through one is visible through
-all of them. `==` compares cells by identity, not by content. A `Cell` does **not** change update-sugar semantics — `x.y = v`,
-`arr[i] = v`, and `m[k] = v` still rebuild-and-rebind. Its operations
-(`Cell.new`/`get`/`set`/`update`) are in [docs/API.md](API.md).
+all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
+change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
+rebuild-and-rebind. Its operations (`Cell.new`/`get`/`set`/`update`) are in
+[docs/API.md](API.md).
 
 ### 13.7 Tuples
 

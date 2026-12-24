@@ -1393,7 +1393,12 @@ fn verify_opkind_atom(ctx: VerifyCtx, atom: PreparedAtom, kind: OpKind, context:
     .Float => [ReprKind.F64],
     .Bool => [ReprKind.I32],
     .Str => [ReprKind.TypedRef(.Void)],
-    .Ref => [ReprKind.TypedRef(.Void), ReprKind.OpaqueAnyref],
+    .Ref => [
+      ReprKind.TypedRef(.Void),
+      ReprKind.TypedSum(.Void),
+      ReprKind.ErasedSum,
+      ReprKind.OpaqueAnyref,
+    ],
   }
 
   case atom {

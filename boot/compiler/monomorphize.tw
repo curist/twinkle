@@ -13,7 +13,8 @@ use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
 use .equality.{
-  EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, mentions, types_with_own_eq,
+  EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
+  types_with_own_eq,
 }
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
@@ -897,7 +898,7 @@ type ContractOp = {
   Function(FuncId),
   // Compare numbers, strings or references by an operation.
   ComparePrimitive,
-  // Compare part by part, because a part has its own `eq`.
+  // Compare part by part, in a generated function. See `needs_generated_eq`.
   CompareParts,
   // Read an element of a builtin collection.
   ReadElement,
@@ -917,7 +918,7 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
 
       return cond {
         own.is_some() => .Function(own.unwrap()),
-        mentions(ty, ctx.own_eq) => .CompareParts,
+        needs_generated_eq(ctx.env, ty, ctx.own_eq) => .CompareParts,
         // The runtime compares the parts of any other type.
         _ => .Function(ctx.builtins.id("core_eq")),
       }

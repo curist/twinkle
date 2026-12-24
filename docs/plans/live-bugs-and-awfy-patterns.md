@@ -894,6 +894,12 @@ A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself, wherever it o
 runtime had compared a cell by content if the program also had a record of the same shape,
 so `Cell.new(1) == Cell.new(1)` could be true.
 
+A record, enum, collection or tuple compared with the same reference is equal, and its parts
+are not looked at. Without that, comparing a value whose parts share parts of their own takes
+exponential time. Enums had this problem before, because the runtime compared copies of them;
+they now get a generated comparison. Two values built apart still take as long as there are
+paths through them. A type's own `eq` is called also for the same reference.
+
 Struct symbols mark where the type name ends (`Aa$t25`), and the helpers that libraries
 export for records are named by type instead of by the bare name, which two modules can share.
 
