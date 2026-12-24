@@ -13,7 +13,7 @@ use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
 use compiler.elem_family.{ElemFamily, pvec_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.ownership_mode.{ownership_mode}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 
 pub type ArrayEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -123,7 +123,7 @@ fn emit_pvec_oob_guard(
 // The array type of a family whose vectors may be flat.
 fn flat_leaf_of(fam: ElemFamily) String? {
   cond {
-    !ownership_mode().is_flat() => .None,
+    !is_flat(ownership_mode()) => .None,
     fam.mono_key == "vec_i64" => .Some("rt_types__ArrayI64"),
     fam.mono_key == "vec_bool" => .Some("rt_types__ArrayBool"),
     _ => .None,

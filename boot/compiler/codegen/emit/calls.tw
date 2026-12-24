@@ -16,7 +16,7 @@ use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{ElemFamily, family_by_pvec_name}
 use compiler.mono_type.{MonoType}
-use compiler.ownership_mode.{ownership_mode}
+use compiler.ownership_mode.{always_copies, ownership_mode}
 
 pub type CallEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -384,7 +384,7 @@ fn emit_runtime_call(
     .None => "",
   }
   flat_write: ElemFamily? = cond {
-    ownership_mode().always_copies() => .None,
+    always_copies(ownership_mode()) => .None,
     entry_name == "vector$set_owned_raw_i64" => family_by_pvec_name("rt_types__PVecI64"),
     entry_name == "vector$set_owned_raw_bool" => family_by_pvec_name("rt_types__PVecBool"),
     _ => .None,

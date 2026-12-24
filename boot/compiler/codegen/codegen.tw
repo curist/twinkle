@@ -57,7 +57,7 @@ use compiler.core_ir.{LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
-use compiler.ownership_mode.{OwnershipMode, ownership_mode}
+use compiler.ownership_mode.{OwnershipMode, always_copies, is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv, build_ref_field_table}
 
 fn timings_enabled() Bool {
@@ -441,10 +441,10 @@ fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) Linked
   modules := runtime_modules(eq_layouts).append(user_module)
   mode := ownership_mode()
   if mode != OwnershipMode.Off {
-    modules = owned_vec.with_ownership(modules, mode.always_copies(), mode.is_flat())
+    modules = owned_vec.with_ownership(modules, always_copies(mode), is_flat(mode))
   }
-  if mode.is_flat() {
-    modules = flat_vec.with_flat_storage(modules, mode.always_copies())
+  if is_flat(mode) {
+    modules = flat_vec.with_flat_storage(modules, always_copies(mode))
   }
   linked := case link(modules, .None) {
     .Ok(l) => l,

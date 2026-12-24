@@ -2642,12 +2642,22 @@ fn emit_intrinsic_vector_get(
   }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
+  // A typed vector yields the bare element, which is also how the payload is stored.
+  typed_family := pvec_family_of(atom_val_type(args[0], ctx))
+  vec_type := case typed_family {
+    .Some(fam) => fam.pvec_type,
+    .None => "rt_types__PVec",
+  }
+  read: Vector<Instr> = case typed_family {
+    .Some(fam) => [.Call(fam.get_call)],
+    .None => emit_erased_container_egress(elem_mono, ctx.backend, [.Call("rt_arr__get")]),
+  }
+
   // Nested sub-bodies must use fresh []
   then_instrs: Vector<Instr> = [Instr.I32Const(1)]
     .concat(emit_atom(args[0], ctx, []))
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
-    .concat([.Call("rt_arr__get")])
-    .concat(emit_erased_container_egress(elem_mono, ctx.backend, []))
+    .concat(read)
     .concat([.StructNew(sum_layout.sym)])
   else_instrs: Vector<Instr> = [Instr.I32Const(0)]
     .concat(default_payload)
@@ -2660,7 +2670,7 @@ fn emit_intrinsic_vector_get(
   buf5 := emit_atom(args[0], ctx, buf4)
   buf5
     .append(.RefAsNonNull)
-    .append(.StructGet("rt_types__PVec", 0))
+    .append(.StructGet(vec_type, 0))
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)

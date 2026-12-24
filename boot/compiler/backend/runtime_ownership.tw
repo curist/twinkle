@@ -35,7 +35,7 @@ use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
 use compiler.elem_family.{ElemFamily, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.ownership_mode.{ownership_mode}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
@@ -113,11 +113,16 @@ fn field_shape(ctx: ShapeCtx, ty: MonoType, field_key: String) Shape {
   }
 }
 
-// Updates of the other families are not supported while they are typed.
+// Vectors that carry no ownership while they are typed are never updated in place. Bool
+// ones carry it with flat storage only.
 fn typed_shape(fam: ElemFamily?) Shape {
   case fam.map(fn(f) { f.mono_key }) {
     .Some("vec_i64") => .Vec(.Ints),
-    .Some("vec_bool") => .Vec(.Bools),
+    .Some("vec_bool") => if is_flat(ownership_mode()) {
+      .Vec(.Bools)
+    } else {
+      .Plain
+    },
     _ => .Plain,
   }
 }
@@ -242,7 +247,7 @@ fn call_ids(b: BuiltinRegistry) CallIds {
       readers[b.id("vector$${op}${suffix}").id] = true
     }
   }
-  flat := ownership_mode().is_flat()
+  flat := is_flat(ownership_mode())
   .{
     boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
     ints: vec_ids(

@@ -35,7 +35,7 @@ use compiler.codegen.insert_boundaries.{insert_boundaries}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FuncId}
-use compiler.ownership_mode.{ownership_mode}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 
 // PreparedModule is the codegen contract between optimized ANF and emission.
@@ -252,7 +252,7 @@ pub fn prepare_backend_with_mutable_decisions(
   routed: RoutedModule = .{ funcs: funcs_t, swapped_sites: [] }
   r2 := r1
 
-  if ownership_mode().is_flat() {
+  if is_flat(ownership_mode()) {
     plan := plan_vector_storage(funcs_t, pre.anf.lib_exports, env, builtins)
     r2 = date.now()
     typed_fields = plan.fields

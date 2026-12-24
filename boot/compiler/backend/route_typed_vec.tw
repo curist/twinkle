@@ -23,7 +23,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, mutvec_families}
-use compiler.ownership_mode.{ownership_mode}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 
 fn with_repr_wasm(info: SlotInfo, repr: ReprKind, wasm_type: ValType) SlotInfo {
   info.repr = repr
@@ -126,7 +126,7 @@ fn families_ids(builtins: BuiltinRegistry) Vector<FamilyIds> {
       gather: builtins.id("vector$gather${f.suffix}").id,
       set: cond {
         f.mono_key == "vec_i64" => builtins.id("vector$set_i64").id,
-        f.mono_key == "vec_bool" and ownership_mode().is_flat() => builtins.id("vector$set_bool").id,
+        f.mono_key == "vec_bool" and is_flat(ownership_mode()) => builtins.id("vector$set_bool").id,
         _ => -1,
       },
     }

@@ -1,0 +1,88 @@
+//! Times updates of vectors that are shared, and reads of vectors that were, by length.
+//!
+//! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition. These forms cannot be
+//! updated in place, so they show what sharing costs, and where that depends on the length.
+
+use @std.date
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+// The version before each write is still read after it.
+fn previous_kept(n: Int, writes: Int) Int {
+  xs := mk(n)
+  total := 0
+  for k in 0..writes {
+    before := xs
+    xs[k * 7 % n] = k
+    total = total + before[k * 7 % n] + xs[k % n]
+  }
+  total
+}
+
+// Every write starts from the same old version.
+fn old_version(n: Int, writes: Int) Int {
+  xs := mk(n)
+  total := 0
+  for k in 0..writes {
+    changed := xs
+    changed[k * 7 % n] = k
+    total = total + changed[k * 7 % n] + xs[k % n]
+  }
+  total
+}
+
+// A new vector is shared and written once: the least use a conversion can get.
+fn new_shared_once(n: Int, writes: Int) Int {
+  total := 0
+  for k in 0..writes * 2 / n + 1 {
+    xs := mk(n)
+    changed := xs
+    changed[k % n] = 5
+    total = total + changed[k % n] + xs[n - 1]
+  }
+  total
+}
+
+fn read_all(xs: Vector<Int>, rounds: Int) Int {
+  total := 0
+  for k in 0..rounds {
+    for i in 0..xs.len() {
+      total = total + xs[i] * k
+    }
+  }
+  total
+}
+
+fn read_never_shared(n: Int, writes: Int) Int {
+  read_all(mk(n), writes * 10 / n)
+}
+
+// After a write to a shared vector.
+fn read_after_sharing(n: Int, writes: Int) Int {
+  xs := mk(n)
+  changed := xs
+  changed[0] = 1
+  read_all(changed, writes * 10 / n) + xs[0]
+}
+
+fn time(label: String, f: fn() Int) {
+  for _ in 0..5 {
+    start := date.now()
+    x := f()
+    println("${label}\t${date.now() - start}\t${x}")
+  }
+}
+
+for n in [4, 16, 32, 33, 48, 64, 65, 100, 200, 1000, 1100, 10000, 100000] {
+  time("previous_kept ${n}", fn() { previous_kept(n, 200000) })
+  time("old_version ${n}", fn() { old_version(n, 200000) })
+  time("new_shared_once ${n}", fn() { new_shared_once(n, 200000) })
+}
+for n in [32, 100, 1000, 10000, 100000] {
+  time("read_never_shared ${n}", fn() { read_never_shared(n, 200000) })
+  time("read_after_sharing ${n}", fn() { read_after_sharing(n, 200000) })
+}

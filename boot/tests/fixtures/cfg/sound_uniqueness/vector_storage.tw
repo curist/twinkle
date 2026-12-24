@@ -257,6 +257,23 @@ fn kept_elsewhere<T>(name: String, start: Vector<T>, v: T) {
   check("${name} last", same(got, put(zero, n - 1, v)))
 }
 
+// ── Fields read with a check and grown in place, at a known element type ──
+type Fields = .{ ints: Vector<Int>, flags: Vector<Bool> }
+
+fn known_fields(n: Int) {
+  r := Fields.{ ints: ints(n, 3), flags: bits(n, 3) }
+  old := r
+  r.ints[1] = 77
+  r.flags[1] = !old.flags[1]
+  r.ints = .append(78)
+  r.flags = .append(true)
+  check("ints read ${n}", r.ints.get(1) == .Some(77) and old.ints.get(1) == .Some(old.ints[1]))
+  check("flags read ${n}", r.flags.get(1) == .Some(!old.flags[1]))
+  check("ints end ${n}", r.ints.get(n) == .Some(78) and old.ints.get(n) == .None)
+  check("flags end ${n}", r.flags.get(n) == .Some(true) and old.flags.get(n) == .None)
+  check("before start ${n}", r.ints.get(0 - 1) == .None and r.flags.get(0 - 1) == .None)
+}
+
 fn all<T>(name: String, start: Vector<T>, v: T) {
   old_written(name, start, v)
   each_kept(name, start, v)
@@ -266,6 +283,7 @@ fn all<T>(name: String, start: Vector<T>, v: T) {
 }
 
 for n in [5, 31, 32, 33, 34, 63, 64, 65, 66, 96, 97, 128, 129, 1023, 1024, 1025, 1057, 2500] {
+  known_fields(n)
   all("Int ${n}", ints(n, 3), 0 - 7)
   all("Bool ${n}", bits(n, 3), true)
   all("made Int ${n}", put(Vector.make(n, 5), 1, 6), 9)

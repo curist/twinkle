@@ -22,6 +22,7 @@ use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
 use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
 use compiler.core_ir.{FieldId, FuncId, LocalId, VariantId}
 use compiler.mono_type.{MonoType, TypeId, mono_eq}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv, lookup_type_def, resolved_type_param_names}
 
 /// Invariant context threaded through the per-function expression walk.
@@ -644,7 +645,11 @@ fn verify_intrinsic_vec_args(ctx: VerifyCtx, name: String, args: Vector<Prepared
   Void,
   String,
 > {
-  reads_boxed := name == "vector$get" or name == "vector$set" or name == "string$from_utf8"
+  // Only flat storage hands typed vectors to a checked read or appends to Bool ones.
+  flat := is_flat(ownership_mode())
+  reads_boxed := name == "vector$get" and !flat
+    or name == "vector$set"
+    or name == "string$from_utf8"
 
   for arg, i in args {
     cond {
@@ -662,11 +667,16 @@ fn verify_intrinsic_vec_args(ctx: VerifyCtx, name: String, args: Vector<Prepared
   .Ok({})
 }
 
-// Append has an emitted form for boxed and Int vectors only.
+// Append has an emitted form for boxed and Int vectors, and with flat storage for Bool.
 fn verify_append_base(ctx: VerifyCtx, base: PreparedAtom) Result<Void, String> {
   case ctx.infer_atom_val_type(base) {
     .Some(vt) => case vec_phys_of_val_type(vt) {
       .TypedPVec("vec_i64") => .Ok({}),
+      .TypedPVec(key) => if key == "vec_bool" and is_flat(ownership_mode()) {
+        .Ok({})
+      } else {
+        ctx.check_vec_edge(vt, boxed_vec_type(), .NonCoercing, "arg 0 of vector$append")
+      },
       _ => ctx.check_vec_edge(vt, boxed_vec_type(), .NonCoercing, "arg 0 of vector$append"),
     },
     .None => .Ok({}),
