@@ -287,6 +287,21 @@ fn test_name_hidden_by_another_variable() Result<Void, String> {
   )
 }
 
+fn test_loop_condition_that_never_completes() Result<Void, String> {
+  for body in ["{ for stop(n) { } }", "{ collect stop(n) { 1 } }", "{ for stop(n) { inc(1) }\n 5 }"] {
+    try assert_runs("fn f(n: Int) Never ${body}\nf(6)\nproc.exit(1)\n", 6)
+    try assert_runs(
+      "fn f(n: Int) Int ${body.replace("\n 5 }", " }")}\nx := f(6)\nproc.exit(1)\n".replace(
+        "Int { collect",
+        "Vector<Int> { collect",
+      ),
+      6,
+    )
+  }
+
+  .Ok({})
+}
+
 // A variable that only ever holds functions that never return can be used at any type.
 fn test_variable_used_at_two_types() Result<Void, String> {
   for rebind in ["", "g = fn(n: Int) { proc.exit(n) }\n", "if inc(1) == 3 { g = stop }\n"] {
@@ -305,7 +320,9 @@ fn test_error_texts() Result<Void, String> {
     "cannot interpolate fn() Never: to_string type fn() Never does not satisfy Stringify",
   )
   try assert_rejected("x: String = stop", mismatch("String", "fn(Int) Never"))
-  assert_rejected("x: Vector<Int> = [stop]", mismatch("Int", "fn(Int) Never"))
+  try assert_rejected("x: Vector<Int> = [stop]", mismatch("Int", "fn(Int) Never"))
+  try assert_rejected("x := 1 == \"a\"", mismatch("Int", "String"))
+  assert_rejected("x := [inc][0](1, 2)", "expected 1 arguments, got 2")
 }
 
 pub fn suite() runner.Suite {
@@ -319,6 +336,7 @@ pub fn suite() runner.Suite {
     .test("a variable bound again", test_variable_bound_again)
     .test("other holders bound again", test_other_holders_bound_again)
     .test("a name hidden by another variable", test_name_hidden_by_another_variable)
+    .test("a loop condition that never completes", test_loop_condition_that_never_completes)
     .test("a variable used at two types", test_variable_used_at_two_types)
     .test("error texts", test_error_texts)
 }

@@ -2197,7 +2197,7 @@ fn synth_call_general(
     _ => {},
   }
 
-  // Fallback: synth all args and unify callee with fn(arg_tys) -> ?ret
+  // Without a function type to check them against, the arguments give the parameter types.
   arg_tys: Vector<MonoType> = []
 
   for arg in args {
@@ -2216,6 +2216,17 @@ fn synth_call_general(
 
   if callee_ty == .Never {
     return .{ ty: .Never, ctx: cur_ctx, diags: cur_diags }
+  }
+
+  case callee_ty {
+    .Function(param_tys, ret_ty) => return .{
+      ty: ret_ty,
+      ctx: cur_ctx,
+      diags: cur_diags.append(
+        .Error(.WrongArity(.{ span: s, expected: param_tys.len(), found: args.len() })),
+      ),
+    },
+    _ => {},
   }
 
   ret_m := cur_ctx.fresh_meta()
@@ -5061,7 +5072,7 @@ fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
     return .{ ty: MonoType.Bool, ctx: cur_ctx, diags: cur_diags }
   }
 
-  u := cur_ctx.unify_operands(lr.ty, rr.ty, s, cur_diags)
+  u := cur_ctx.unify_operands(rr.ty, lr.ty, s, cur_diags)
   unified_ty := if left_z == .Never {
     right_z
   } else {
@@ -5193,7 +5204,7 @@ fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags
 
   // MetaVar × MetaVar: unify and return left type
   if is_meta_var(left_z) and is_meta_var(right_z) {
-    u := cur_ctx.unify_operands(lr.ty, rr.ty, s, cur_diags)
+    u := cur_ctx.unify_operands(rr.ty, lr.ty, s, cur_diags)
     return .{ ty: lr.ty, ctx: u.ctx, diags: u.diags }
   }
 
@@ -5281,7 +5292,7 @@ fn synth_eq_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagK
     return .{ ty: MonoType.Bool, ctx: rr.ctx, diags: rr.diags }
   }
 
-  u := rr.ctx.unify_operands(lr.ty, rr.ty, s, rr.diags)
+  u := rr.ctx.unify_operands(rr.ty, lr.ty, s, rr.diags)
   unified_ty := zonk(lr.ty, u.ctx.subst)
   check_eq_contract(unified_ty, u.ctx, u.diags, s)
 }
@@ -5834,7 +5845,7 @@ fn stmt_diverges(stmt: Stmt, ctx: InferCtx) Bool {
     .LetPattern(lp) => expr_diverges(lp.value, ctx),
     .For(fs) => case fs.iter {
       .Some(iter) => expr_diverges(iter, ctx),
-      .None => fs.is_endless_loop(),
+      .None => fs.is_endless_loop() or condition_diverges(fs.condition, ctx),
     },
     _ => false,
   }
@@ -5887,9 +5898,16 @@ fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
     }),
     .Collect(ce) => case ce.iter {
       .Some(iter) => expr_diverges(iter, ctx),
-      .None => false,
+      .None => condition_diverges(ce.condition, ctx),
     },
     _ => false,
+  }
+}
+
+fn condition_diverges(condition: Expr?, ctx: InferCtx) Bool {
+  case condition {
+    .Some(cond_e) => expr_diverges(cond_e, ctx),
+    .None => false,
   }
 }
 
