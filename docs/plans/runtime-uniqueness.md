@@ -820,3 +820,35 @@ boxed form today. Containers, closures and comparison would then need nothing ne
 
 - `Float` and `Byte` under this rule, and engines other than V8.
 - How much memory is used, and compile time on a quiet machine.
+
+## Fourth step: `Float` and `Byte` vectors
+
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+Give `Vector<Float>` and `Vector<Byte>` what `Int` and `Bool` vectors have: one unboxed form
+everywhere, decided by the type alone, with ownership and flat storage as run-time state. This is
+what makes `vector_storage.tw` and `route_typed_vec` unnecessary, so it decides whether the
+compiler gets smaller.
+
+`Float` comes first, since it should need only what the generic runtime family can generate.
+`Byte` needs a decision first: string and byte operations take boxed vectors today. List each of
+them, and what it would take to accept the unboxed form, before changing any.
+
+Continue if all of these hold:
+
+- Keeping a `Float` or `Byte` vector somewhere does not change the code of other functions.
+- The update forms on `Float` and `Byte` vectors cost about what they do on `Int` vectors, and none
+  is slower than today by more than 1.2x.
+- No ordinary path converts a whole vector between forms, string operations included. Making a
+  string from bytes, or bytes from a string, copies once, as it does today.
+- Programs heavy in strings and bytes take at most 1.2x of today, and AWFY is no worse than after
+  the third step.
+- Output is the same in every mode, `NaN` and negative zero included.
+- With the switch on, `vector_storage.tw` and `route_typed_vec` find nothing left to do. Show this
+  by leaving both out of the pipeline in that mode, not by counting.
+
+Stop and report if `Byte` needs two forms of the vector to coexist, or another whole-program
+analysis. `Float` can be kept without `Byte`; say what would then have to stay.
+
+No existing analysis is deleted in this step, and the switch stays off by default. Deleting the
+analysis on the spike branch, to replace the counted figures with real ones, comes after it.
