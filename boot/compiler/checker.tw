@@ -5,15 +5,16 @@
 
 use @std.date
 
-use lib.source.diagnostics.{DiagKind, MissingVariant, error_with_help}
+use lib.source.diagnostics.{DiagKind, MissingVariant, error_with_help, has_errors}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, ContinueStmt, Expr, ForStmt, FunctionDecl,
-  LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt, Stmt, StringPart,
-  TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of, returns_early,
+  BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, Expr, ForStmt,
+  FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt, Stmt,
+  StringPart, TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of,
+  returns_early,
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
@@ -45,6 +46,10 @@ pub type InferCtx = .{
   value_bounds: Dict<Int, ValueBounds>,
   // Short forms, as `.Dot` or `.{ x: 1 }`, whose type is not known yet. See `await_type`.
   short_forms: Vector<ShortForm>,
+  // Functions of this module whose result type its own body does not tell in full.
+  open_functions: Dict<String, OpenKind>,
+  // The uses of such functions.
+  open_calls: Vector<OpenCall>,
   next_meta: Int,
   current_ret: MonoType?,
   loop_depth: Int,
@@ -76,6 +81,17 @@ pub type ShortForm = .{
   loop_depth: Int,
   type_var_scope: Vector<ResolvedTypeParam>,
 }
+
+pub type OpenKind = {
+  // All uses share one result type and decide it.
+  Shared,
+  // The result type names type parameters of the function, so each use has its own.
+  PerUse,
+  // There is an error in the function itself. Its uses are not wrong because of that.
+  Failed,
+}
+
+pub type OpenCall = .{ name: String, type_args: Vector<MonoType>, ret: MonoType, span: Span }
 
 pub type Unreached = .{ ty: MonoType, span: Span }
 
@@ -173,6 +189,8 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     open_interpolations: Dict.new(),
     value_bounds: Dict.new(),
     short_forms: [],
+    open_functions: Dict.new(),
+    open_calls: [],
     next_meta: 0,
     current_ret: .None,
     loop_depth: 0,
@@ -440,19 +458,145 @@ fn open_results(ctx: InferCtx) Vector<Int> {
     .Some(ty) => metas_of(zonk(ty, ctx.subst), []),
     .None => [],
   }
-  ctx.env.functions.fold(
+  used := ctx.open_calls.fold(
     own,
-    fn(ids: Vector<Int>, sig) {
-      case sig.ret {
-        .Some(ty) => if contains_meta(ty) {
-          metas_of(zonk(ty, ctx.subst), ids)
-        } else {
-          ids
-        },
-        .None => ids,
-      }
-    },
+    fn(ids: Vector<Int>, call) { metas_of(zonk(call.ret, ctx.subst), ids) },
   )
+  ctx.open_functions
+    .keys()
+    .fold(
+      used,
+      fn(ids: Vector<Int>, name) {
+        case ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+          .Some(ty) => metas_of(zonk(ty, ctx.subst), ids),
+          .None => ids,
+        }
+      },
+    )
+}
+
+// A function with type parameters is compiled for several types, so its uses cannot tell
+// the type of a short form in its result: its own body has to. `result` is that type.
+fn finish_generic_result(
+  ctx: InferCtx,
+  name: String,
+  outer: Int,
+  result: MonoType,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  known := ctx.check_known_short_forms(outer, diags)
+  own := metas_of(zonk(result, known.ctx.subst), [])
+  awaited := known.ctx.open_results().filter(fn(id) { !own.contains(id) })
+  r := known.ctx.report_short_forms(outer, awaited, known.diags)
+
+  if r.diags.len() > known.diags.len() and r.ctx.open_functions.has(name) {
+    r.ctx.open_functions[name] = .Failed
+
+    for call in r.ctx.open_calls {
+      if call.name == name {
+        r.ctx = .note_unreached(call.ret, call.span)
+      }
+    }
+  }
+
+  r
+}
+
+// The type that the use `call` has by now, if the result type `ret` of its function is known.
+fn result_at_use(ctx: InferCtx, sig: FunctionSig, ret: MonoType, call: OpenCall) MonoType {
+  subst_vars(zonk(ret, ctx.subst), build_var_map(sig.type_params, call.type_args))
+}
+
+// Give the uses so far the types that follow from the functions whose result is now known.
+// That can tell the results of further functions.
+fn link_uses(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  linked := true
+
+  for linked {
+    linked = false
+    waiting: Vector<OpenCall> = []
+
+    for call in ctx.open_calls {
+      ret := case ctx.known_result_at(call) {
+        .Some(ret) => ret,
+        .None => {
+          waiting = .append(call)
+          continue
+        },
+      }
+      u := ctx.unify(ret, call.ret, call.span, diags)
+      ctx = u.ctx
+      diags = u.diags
+      linked = true
+    }
+
+    ctx.open_calls = waiting
+  }
+
+  .{ ctx, diags }
+}
+
+// The type of the use `call` if its function has a result type of its own for each use, and
+// that type is known in full.
+fn known_result_at(ctx: InferCtx, call: OpenCall) MonoType? {
+  case try ctx.open_functions[call.name] {
+    .PerUse => {},
+    _ => return .None,
+  }
+
+  sig := try ctx.env.lookup_function(call.name)
+  ret := zonk(try sig.ret, ctx.subst)
+
+  if contains_meta(ret) {
+    .None
+  } else {
+    .Some(ctx.result_at_use(sig, ret, call))
+  }
+}
+
+// Uses decided the rest of the result types. That is no type of the function if it names a
+// type parameter of another function, or if it only fits a use at certain type arguments.
+fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  reported: Dict<String, Bool> = Dict.new()
+
+  for call in ctx.open_calls {
+    if reported.has(call.name) or ctx.open_functions[call.name] == .Some(.Failed) {
+      continue
+    }
+
+    sig := case ctx.env.lookup_function(call.name) {
+      .Some(sig) => sig,
+      .None => continue,
+    }
+    ret := zonk(sig.ret.unwrap_or(.Void), ctx.subst)
+    vars := vars_of(ret, [])
+    own := sig.type_params.map(fn(tp) { tp.name })
+    u := ctx.unify(ctx.result_at_use(sig, ret, call), call.ret, call.span, diags)
+
+    if vars.len() == 0 or vars.all(fn(v) { own.contains(v) }) and u.diags.len() == diags.len() {
+      ctx = u.ctx
+      diags = u.diags
+      continue
+    }
+
+    reported[call.name] = true
+    diags = .append(
+      error_with_help(
+        call.span,
+        "the body of `${call.name}` does not tell its result type",
+        ["add a result type to `${call.name}`"],
+      ),
+    )
+  }
+
+  .{ ctx, diags }
+}
+
+fn vars_of(ty: MonoType, out: Vector<String>) Vector<String> {
+  case ty {
+    .Var(name) => out.append(name),
+    _ => type_parts(ty).fold(out, fn(acc, part) { vars_of(part, acc) }),
+  }
 }
 
 // Report the short forms after the first `outer` ones, except for those whose type is in
@@ -945,16 +1089,7 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
       .Var(nb) => if na == nb {
         return .{ ctx, diags }
       },
-      _ => return .{
-        ctx,
-        diags: diags.append(
-          .Error(
-            .CompilerBug(
-              .{ span: s, message: "uninstantiated type variable '${na}' reached unification" },
-            ),
-          ),
-        ),
-      },
+      _ => {},
     },
     _ => {},
   }
@@ -1304,7 +1439,7 @@ fn prove_contract_method(
   sig := try ctx.env
     .lookup_registered_function(fn_name)
     .ok_or("missing ${contract_requirement_summary(req)}")
-  inst := instantiate(sig, ctx)
+  inst := instantiate_declared(sig, ctx)
   expected_param_count := req.receiver_param_count + req.arg_shapes.len()
 
   if inst.params.len() != expected_param_count {
@@ -2016,7 +2151,41 @@ type InstOut = .{
   ctx: InferCtx,
 }
 
-fn instantiate(sig: FunctionSig, ctx: InferCtx) InstOut {
+// `span` is where the function is used.
+fn instantiate(sig: FunctionSig, ctx: InferCtx, span: Span) InstOut {
+  inst := instantiate_declared(sig, ctx)
+
+  kind := case ctx.open_functions[sig.name] {
+    .Some(kind) => kind,
+    .None => return inst,
+  }
+
+  case kind {
+    .Failed => {
+      m := inst.ctx.unreached_type(span)
+      inst.ctx = m.ctx
+      inst.ret = m.ty
+      return inst
+    },
+    .PerUse => case sig.ret {
+      .Some(.MetaVar(id)) => case zonk(.MetaVar(id), inst.ctx.subst) {
+        .MetaVar(_) => {
+          m := inst.ctx.fresh_meta()
+          inst.ctx = m.ctx
+          inst.ret = m.ty
+        },
+        ret => inst.ret = subst_vars(ret, build_var_map(sig.type_params, inst.type_args)),
+      },
+      _ => {},
+    },
+    .Shared => {},
+  }
+
+  inst.ctx.open_calls = .append(.{ name: sig.name, type_args: inst.type_args, ret: inst.ret, span })
+  inst
+}
+
+fn instantiate_declared(sig: FunctionSig, ctx: InferCtx) InstOut {
   // Fast path: non-generic functions need no substitution — avoid allocating
   // var_map and copying params (the common case: almost all compiler functions
   // are non-generic).
@@ -2214,7 +2383,7 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
       ctx,
       diags,
     ),
-    .Case(scrut, arms) => synth_case(scrut, arms, expr.span, ctx, diags),
+    .Case(scrut, arms, end) => synth_case(scrut, arms, end, expr.span, ctx, diags),
     .Cond(arms) => synth_cond(arms, expr.span, ctx, diags),
     .Closure(params, ret_ty, body) => synth_closure(params, ret_ty, body, expr.span, ctx, diags),
     .Collect(ce) => synth_collect(ce, expr.span, ctx, diags),
@@ -2251,7 +2420,7 @@ fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<Diag
       // Try function
       case ctx.env.lookup_function(name) {
         .Some(sig) => {
-          inst := instantiate(sig, ctx)
+          inst := instantiate(sig, ctx, s)
 
           // For zero-arg functions looked up as values, return Function type
           ty := MonoType.Function(inst.params, inst.ret)
@@ -2413,7 +2582,7 @@ fn synth_call(
       ),
       .None => case clean_ctx.env.lookup_function(name) {
         .Some(sig) => {
-          inst := instantiate(sig, clean_ctx)
+          inst := instantiate(sig, clean_ctx, s)
 
           // Pre-unify return type to solve MetaVars before checking arguments
           pu := inst.ctx.pre_unify_return(inst.ret, call_expected, s, diags)
@@ -2816,7 +2985,7 @@ fn try_synth_module_qualified_value(
       .None => return .None,
     },
   }
-  inst := instantiate(sig, ctx)
+  inst := instantiate(sig, ctx, s)
   .Some(
     .{
       ty: MonoType.Function(inst.params, inst.ret),
@@ -2857,7 +3026,7 @@ fn try_synth_module_qualified_call(
       .None => return .None,
     },
   }
-  inst := instantiate(sig, ctx)
+  inst := instantiate(sig, ctx, callee_span)
   pu := inst.ctx.pre_unify_return(inst.ret, call_expected, callee_span, diags)
   meta := MethodCallInfo.{ func_name: fn_name, has_receiver: false, contract: .None, method_name }
   call_r := pu.ctx.check_instantiated_call(
@@ -2960,7 +3129,7 @@ fn try_synth_method_call(
       }
     },
   }
-  inst := instantiate(sig, br.ctx)
+  inst := instantiate(sig, br.ctx, callee_span)
   pu := inst.ctx.pre_unify_return(inst.ret, call_expected, callee_span, br.diags)
   cur_ctx := pu.ctx
   cur_diags := pu.diags
@@ -3052,7 +3221,7 @@ fn try_synth_method_value(
     .Some(found) => found,
     .None => return .None,
   }
-  inst := instantiate(sig, ctx)
+  inst := instantiate(sig, ctx, s)
   cur_ctx := inst.ctx.note_value_bounds(expr_id, sig, inst.type_args, s)
   cur_diags := diags
 
@@ -3673,8 +3842,8 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       r := check_if(cond_e, then_block, else_expr, expected, expr.span, ctx, diags)
       return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
     },
-    .Case(scrut, arms) => {
-      r := check_case(scrut, arms, expected, expr.span, ctx, diags)
+    .Case(scrut, arms, end) => {
+      r := check_case(scrut, arms, end, expected, expr.span, ctx, diags)
       return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
     },
     .Cond(arms) => {
@@ -4037,45 +4206,75 @@ fn has_cond_default(arms: Vector<CondArm>) Bool {
   arms[arms.len() - 1].condition.is_none()
 }
 
+// Whether the value of `expr` is a short form, so that `expr` cannot tell its type.
+fn is_short_form(expr: Expr) Bool {
+  case expr.kind {
+    .Variant(_, _) => true,
+    .Record(_) => true,
+    .BlockExpr(block) => block.tail.map(is_short_form).unwrap_or(false),
+    _ => false,
+  }
+}
+
+type JoinedArms = .{ ty: MonoType?, ctx: InferCtx, diags: Vector<DiagKind> }
+
+// Add the type of one more arm to those of the arms before it.
+fn join_arm(joined: JoinedArms, arm: SynthOut, span: Span) JoinedArms {
+  arm_ty := zonk(arm.ty, arm.ctx.subst)
+
+  case arm_ty {
+    .Never => .{ ty: joined.ty, ctx: arm.ctx, diags: arm.diags },
+    _ => case joined.ty {
+      .Some(ty) => {
+        u := arm.ctx.unify(arm_ty, ty, span, arm.diags)
+        .{ ty: joined.ty, ctx: u.ctx, diags: u.diags }
+      },
+      .None => .{ ty: .Some(arm_ty), ctx: arm.ctx, diags: arm.diags },
+    },
+  }
+}
+
+// The arms that end in a short form are checked last. Apart from their own type, this lets
+// the statements in them use what the other arms tell about variables.
 fn synth_cond(arms: Vector<CondArm>, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
-  cur_ctx := ctx
-  cur_diags := diags
-  result_ty: MonoType? = .None
+  joined: JoinedArms = .{ ty: .None, ctx, diags }
+  short_arms: Vector<CondArm> = []
   has_default := has_cond_default(arms)
 
   for arm in arms {
     // Check condition is Bool (if not wildcard)
     case arm.condition {
       .Some(cond_expr) => {
-        cr := cur_ctx.synth(cond_expr, cur_diags)
+        cr := joined.ctx.synth(cond_expr, joined.diags)
         u := cr.ctx.unify(cr.ty, MonoType.Bool, cond_expr.span, cr.diags)
-        cur_ctx = u.ctx
-        cur_diags = u.diags
+        joined.ctx = u.ctx
+        joined.diags = u.diags
       },
       .None => {},
     }
 
-    body_r := cur_ctx.synth_part(arm.body, cur_diags)
-    cur_ctx = body_r.ctx
-    cur_diags = body_r.diags
-    arm_ty := zonk(body_r.ty, cur_ctx.subst)
-
-    case arm_ty {
-      .Never => {},
-      _ => case result_ty {
-        .Some(rt) => {
-          u := cur_ctx.unify(arm_ty, rt, arm.span, cur_diags)
-          cur_ctx = u.ctx
-          cur_diags = u.diags
-        },
-        .None => {
-          result_ty = .Some(arm_ty)
-        },
-      },
+    if is_short_form(arm.body) {
+      short_arms = .append(arm)
+    } else {
+      joined = .join_arm(joined.ctx.synth_part(arm.body, joined.diags), arm.span)
     }
   }
 
-  case result_ty {
+  for arm in short_arms {
+    case joined.ty {
+      .Some(ty) => {
+        r := joined.ctx.check_part(arm.body, ty, joined.diags)
+        joined.ctx = r.ctx
+        joined.diags = r.diags
+      },
+      .None => joined = .join_arm(joined.ctx.synth_part(arm.body, joined.diags), arm.span),
+    }
+  }
+
+  cur_ctx := joined.ctx
+  cur_diags := joined.diags
+
+  case joined.ty {
     .Some(join_ty) => {
       zonked_join := zonk(join_ty, cur_ctx.subst)
 
@@ -4184,7 +4383,14 @@ fn check_case_arm(
   .{ ctx: body_r.ctx.pop_scope(), diags: body_r.diags }
 }
 
-fn synth_case(scrut: Expr, arms: Vector<CaseArm>, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+fn synth_case(
+  scrut: Expr,
+  arms: Vector<CaseArm>,
+  end: CaseEnd,
+  s: Span,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) SynthOut {
   sr := ctx.synth(scrut, diags)
   cur_ctx := sr.ctx
   cur_diags := sr.diags
@@ -4199,28 +4405,32 @@ fn synth_case(scrut: Expr, arms: Vector<CaseArm>, s: Span, ctx: InferCtx, diags:
     }
   }
 
-  result_ty: MonoType? = .None
+  joined: JoinedArms = .{ ty: .None, ctx: cur_ctx, diags: cur_diags }
 
+  // In the same order as the arms of `cond`, for the same reason.
   for arm in arms {
-    arm_r := synth_case_arm(arm, sr.ty, cur_ctx, cur_diags)
-    cur_ctx = arm_r.ctx
-    cur_diags = arm_r.diags
-    arm_ty := zonk(arm_r.ty, cur_ctx.subst)
-
-    case arm_ty {
-      .Never => {},
-      _ => case result_ty {
-        .Some(rt) => {
-          u := cur_ctx.unify(arm_ty, rt, arm.span, cur_diags)
-          cur_ctx = u.ctx
-          cur_diags = u.diags
-        },
-        .None => {
-          result_ty = .Some(arm_ty)
-        },
-      },
+    if !is_short_form(arm.expr) {
+      joined = .join_arm(synth_case_arm(arm, sr.ty, joined.ctx, joined.diags), arm.span)
     }
   }
+
+  for arm in arms {
+    if !is_short_form(arm.expr) {
+      continue
+    }
+
+    case joined.ty {
+      .Some(ty) => {
+        r := check_case_arm(arm, sr.ty, ty, joined.ctx, joined.diags)
+        joined.ctx = r.ctx
+        joined.diags = r.diags
+      },
+      .None => joined = .join_arm(synth_case_arm(arm, sr.ty, joined.ctx, joined.diags), arm.span),
+    }
+  }
+
+  cur_ctx = joined.ctx
+  cur_diags = joined.diags
 
   // No arm is ever chosen.
   if sr.ty == .Never {
@@ -4228,13 +4438,14 @@ fn synth_case(scrut: Expr, arms: Vector<CaseArm>, s: Span, ctx: InferCtx, diags:
   }
 
   cur_diags = check_unreachable_arms(sr.ty, arms, cur_ctx, cur_diags)
-  ty := result_ty.map(fn(ty) { zonk(ty, cur_ctx.subst) }).unwrap_or(.Never)
-  .{ ty, ctx: cur_ctx, diags: check_exhaustiveness(sr.ty, arms, ty, s, cur_ctx, cur_diags) }
+  ty := joined.ty.map(fn(ty) { zonk(ty, cur_ctx.subst) }).unwrap_or(.Never)
+  .{ ty, ctx: cur_ctx, diags: check_exhaustiveness(sr.ty, arms, end, ty, s, cur_ctx, cur_diags) }
 }
 
 fn check_case(
   scrut: Expr,
   arms: Vector<CaseArm>,
+  end: CaseEnd,
   expected: MonoType,
   s: Span,
   ctx: InferCtx,
@@ -4271,7 +4482,7 @@ fn check_case(
   }
 
   cur_diags = check_unreachable_arms(sr.ty, arms, cur_ctx, cur_diags)
-  .{ ctx: cur_ctx, diags: check_exhaustiveness(sr.ty, arms, expected, s, cur_ctx, cur_diags) }
+  .{ ctx: cur_ctx, diags: check_exhaustiveness(sr.ty, arms, end, expected, s, cur_ctx, cur_diags) }
 }
 
 fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
@@ -4584,6 +4795,7 @@ fn check_unreachable_arms(
 fn check_exhaustiveness(
   scrut_ty: MonoType,
   arms: Vector<CaseArm>,
+  end: CaseEnd,
   result: MonoType,
   s: Span,
   ctx: InferCtx,
@@ -4665,8 +4877,8 @@ fn check_exhaustiveness(
                 scrutinee_ty: zonk(scrut_ty, ctx.subst),
                 missing,
                 gives_value: zonk(result, ctx.subst) != .Void,
-                comma_at: arms.last().and_then(fn(arm) { arm.comma_at }),
-                insert_at: s.end - 1,
+                comma_at: end.comma_at,
+                insert_at: end.brace,
               },
             ),
           ),
@@ -5509,21 +5721,49 @@ fn try_eq_directional(
   }
 }
 
-fn synth_eq_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
-  // Attempt 1: synth left, check right against left's type
-  r1 := try_eq_directional(lhs, rhs, s, ctx, diags)
-
-  case r1 {
-    .Some(r) => return check_eq_contract(r.operand_ty, r.ctx, r.diags, s),
-    .None => {},
+// Whether checking `expr` against a type can succeed where synthesizing it does not. A short
+// form waits for its type by itself.
+fn uses_expected_type(expr: Expr) Bool {
+  case expr.kind {
+    .IntLit(_) => true,
+    .Call(_, _) => true,
+    .Array(_) => true,
+    .Tuple(_) => true,
+    .Closure(_, _, _) => true,
+    .Collect(_) => true,
+    .BlockExpr(_) => true,
+    .If(_, _, _) => true,
+    .Case(_, _, _) => true,
+    .Cond(_) => true,
+    _ => false,
   }
+}
 
-  // Attempt 2: synth right, check left against right's type
-  r2 := try_eq_directional(rhs, lhs, s, ctx, diags)
+fn synth_eq_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+  // An attempt that cannot give more than the last step is left out: in nested comparisons,
+  // each one repeats those inside it.
+  left_expects := uses_expected_type(lhs)
 
-  case r2 {
-    .Some(r) => return check_eq_contract(r.operand_ty, r.ctx, r.diags, s),
-    .None => {},
+  if left_expects or uses_expected_type(rhs) {
+    // Attempt 1: synth left, check right against left's type
+    r1 := try_eq_directional(lhs, rhs, s, ctx, diags)
+
+    case r1 {
+      .Some(r) => return check_eq_contract(r.operand_ty, r.ctx, r.diags, s),
+      .None => {},
+    }
+
+    // Attempt 2: synth right, check left against right's type
+    r2 := if left_expects {
+      try_eq_directional(rhs, lhs, s, ctx, diags)
+    } else {
+      .None
+    }
+
+    case r2 {
+      .Some(r) => return check_eq_contract(r.operand_ty, r.ctx, r.diags, s),
+      .None => {},
+    }
   }
 
   // Fallback: synth both, unify, allow Byte/Int cross-comparison
@@ -5706,7 +5946,7 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       // shape instead (same propagation that makes return-position if/case work).
       cf_out := case operand.kind {
         .If(_, _, _) => try_check_cf_operand(operand, ctx, diags),
-        .Case(_, _) => try_check_cf_operand(operand, ctx, diags),
+        .Case(_, _, _) => try_check_cf_operand(operand, ctx, diags),
         .Cond(_) => try_check_cf_operand(operand, ctx, diags),
         .BlockExpr(_) => try_check_cf_operand(operand, ctx, diags),
         _ => .None,
@@ -6147,7 +6387,7 @@ fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
         .None => false,
       }
     },
-    .Case(scrut, arms) => expr_diverges(scrut, ctx)
+    .Case(scrut, arms, _) => expr_diverges(scrut, ctx)
       or arms.len() > 0 and arms.all(fn(arm) { expr_diverges(arm.expr, ctx) }),
     .Cond(arms) => has_cond_default(arms) and arms.all(fn(arm) { expr_diverges(arm.body, ctx) }),
     .BlockExpr(block) => block_diverges(block, ctx),
@@ -6501,7 +6741,16 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
             ),
             .None => UnifyOut.{ ctx: result_ctx, diags: body_r.diags },
           }
-          settled := bound.ctx.settle_short_forms(outer, bound.diags)
+          settled := if sig.type_params.len() > 0 {
+            bound.ctx.finish_generic_result(
+              decl.name,
+              outer,
+              sig.ret.unwrap_or(inferred_ret),
+              bound.diags,
+            )
+          } else {
+            bound.ctx.settle_short_forms(outer, bound.diags)
+          }
           bound_ctx := settled.ctx
           updated_fns := collect f in bound_ctx.env.functions {
             if f.name == decl.name {
@@ -6517,7 +6766,7 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
             f
           }
           bound_ctx.env = .with_functions(updated_fns)
-          .{ ctx: bound_ctx, diags: settled.diags }
+          bound_ctx.link_uses(settled.diags)
         },
       }
     },
@@ -6590,6 +6839,51 @@ fn settle_results(module: Module, ctx: InferCtx) InferCtx {
         },
         .None => {},
       }
+    }
+  }
+
+  if open.len() == 0 {
+    return ctx
+  }
+
+  // The rest is found while the module is checked. Here it is only told apart whether a
+  // result type is the same for all uses.
+  trial := unknown.ctx
+  trial.env = ctx.env
+
+  for name in open.keys() {
+    trial.open_functions[name] = .Shared
+  }
+
+  // After an error, as for a short form without a type, the trial does not tell the result,
+  // nor those of the functions that use this one.
+  failed: Dict<String, Bool> = Dict.new()
+
+  for name in order.names {
+    f := case open[name] {
+      .Some(f) => f,
+      .None => continue,
+    }
+    r := check_function(f.decl, trial, [])
+    trial = r.ctx
+    failed[name] = has_errors(r.diags)
+  }
+
+  // Only now: a function can get its type from one that is checked later and uses it.
+  for name in open.keys() {
+    sig := case trial.env.lookup_function(name) {
+      .Some(sig) => sig,
+      .None => continue,
+    }
+    ret := zonk(sig.ret.unwrap_or(.Void), trial.subst)
+    unclear := case ret {
+      .MetaVar(_) => true,
+      _ => failed[name].unwrap_or(false) or contains_type_var(ret),
+    }
+    ctx.open_functions[name] = if sig.type_params.len() > 0 and unclear {
+      .PerUse
+    } else {
+      .Shared
     }
   }
 
@@ -6782,6 +7076,46 @@ fn link_open(ctx: InferCtx, now: Vector<MonoType>, first: Vector<MonoType>) Infe
   ctx
 }
 
+// A function can decide the open type of a top-level value, as of `xs := []`, but not on one
+// of its own type parameters: the value has one type for all calls.
+fn check_top_level_vars(ctx: InferCtx, module: Module) Vector<DiagKind> {
+  diags: Vector<DiagKind> = []
+
+  for item in module.items {
+    names: Vector<String> = case item {
+      .Stmt(.Let(ls)) => if ls.is_rebind {
+        []
+      } else {
+        [ls.name]
+      },
+      .Stmt(.LetPattern(lp)) => pattern_leaf_idents(lp.pattern),
+      _ => [],
+    }
+    value := case item {
+      .Stmt(.Let(ls)) => ls.value,
+      .Stmt(.LetPattern(lp)) => lp.value,
+      _ => continue,
+    }
+
+    for name in names {
+      if ctx
+        .lookup_local(name)
+        .map(fn(ty) { contains_type_var(zonk(ty, ctx.subst)) })
+        .unwrap_or(false) {
+        diags = .append(
+          error_with_help(
+            value.span,
+            "nothing here tells the type of `${name}`",
+            ["add a type annotation to `${name}`"],
+          ),
+        )
+      }
+    }
+  }
+
+  diags
+}
+
 type TopLevelBinding = .{ value_id: Int, names: Vector<String>, types: Vector<MonoType> }
 
 // The names a top-level statement has just bound, with the types they got.
@@ -6927,8 +7261,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
             .None => {
               // Suppress diagnostics — re-checked in Pass 3
               waiting := ctx.short_forms
+              calls := ctx.open_calls
               trial := check_let(ls, ctx, [])
               trial.ctx.short_forms = waiting
+              trial.ctx.open_calls = calls
               trial.ctx = .open_rebound(stmt, fn() { statements_after(module, i) }, .None)
 
               if !ls.is_rebind {
@@ -6944,8 +7280,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
               // Suppress diagnostics — re-checked in Pass 3 once function
               // return types are known, mirroring the unannotated `.Let` path.
               waiting := ctx.short_forms
+              calls := ctx.open_calls
               trial := check_let_pattern(lp, ctx, [])
               trial.ctx.short_forms = waiting
+              trial.ctx.open_calls = calls
               names := pattern_leaf_idents(lp.pattern)
               first_types[lp.value.id] = trial.ctx.open_types(lp.value, names)
               .{ ctx: trial.ctx, diags: pass1_diags }
@@ -6965,10 +7303,13 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Pass 2: function bodies.
   statement_forms := ctx.short_forms
   ctx.short_forms = []
+  statement_calls := ctx.open_calls
   pass2 := check_module_functions(module, ctx, [])
   ctx = pass2.ctx
   function_forms := ctx.short_forms
+  function_calls := ctx.open_calls
   ctx.short_forms = []
+  ctx.open_calls = []
   fn_diags := pass2.diags
   t_pass2 := date.now()
 
@@ -7070,11 +7411,15 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // them. Only fn_diags is replaced — pass1_diags and pass3_diags are untouched.
   if any_type_updated and fn_diags.len() + pass3_diags.len() > 0 {
     let_forms := ctx.short_forms
+    let_calls := ctx.open_calls
     ctx.short_forms = []
+    ctx.open_calls = statement_calls
     pass4 := check_module_functions(module, ctx, [])
     ctx = pass4.ctx
     function_forms = ctx.short_forms
     ctx.short_forms = let_forms
+    function_calls = ctx.open_calls
+    ctx.open_calls = let_calls
     fn_diags = pass4.diags
   }
   t_pass4 := date.now()
@@ -7087,6 +7432,15 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   forms = forms.ctx.report_short_forms(0, [], forms.diags)
   ctx = forms.ctx
   cur_diags = forms.diags
+
+  ctx.open_calls = function_calls.concat(ctx.open_calls)
+
+  // An error elsewhere can be the reason that a type stays open.
+  if !has_errors(cur_diags) {
+    uses := ctx.check_open_calls(cur_diags)
+    ctx = uses.ctx
+    cur_diags = uses.diags.concat(ctx.check_top_level_vars(module))
+  }
 
   settled := ctx.settle_unreached(cur_diags)
   ctx = settled.ctx

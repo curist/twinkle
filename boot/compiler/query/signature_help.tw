@@ -147,7 +147,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) CallInfo? {
     .If(cond_e, then_block, else_expr) => find_call_in_expr(cond_e, offset)
       .or_else(fn() { find_call_in_block(then_block, offset) })
       .or_else(fn() { find_call_in_opt_expr(else_expr, offset) }),
-    .Case(scrutinee, arms) => find_call_in_expr(scrutinee, offset).or_else(fn() { find_call_in_case_arms(
+    .Case(scrutinee, arms, _) => find_call_in_expr(scrutinee, offset).or_else(fn() { find_call_in_case_arms(
       arms,
       offset,
     ) }),

@@ -169,7 +169,7 @@ pub type ExprKind = {
   Index(Expr, Expr),
   BlockExpr(Block),
   If(Expr, Block, Expr?),
-  Case(Expr, Vector<CaseArm>),
+  Case(Expr, Vector<CaseArm>, CaseEnd),
   Cond(Vector<CondArm>),
   Array(Vector<Expr>),
   Tuple(Vector<Expr>),
@@ -196,11 +196,13 @@ pub type StringPart = { Literal(String), Interpolation(Expr) }
 
 pub type RecordEntry = .{ name: String, value: Expr?, span: Span }
 
-pub type CaseArm = .{
-  pattern: Pattern,
-  expr: Expr,
-  span: Span,
-  // Where a comma has to go before another arm can follow, if there is none after this arm.
+pub type CaseArm = .{ pattern: Pattern, expr: Expr, span: Span }
+
+// Where another arm can be added. The span of a `case` in parentheses includes those.
+pub type CaseEnd = .{
+  // The start of the closing brace.
+  brace: Int,
+  // Where a comma has to go first, if there is none after the last arm.
   comma_at: Int?,
 }
 
@@ -446,7 +448,7 @@ fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
       names := params.map(fn(p) { p.name })
       found.under(names, name, fn(acc) { on_block(acc, body) })
     },
-    .Case(scrut, arms) => arms.fold(
+    .Case(scrut, arms, _) => arms.fold(
       on_expr(found, scrut),
       fn(acc, arm) {
         acc.under(
@@ -538,7 +540,7 @@ fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Blo
       on_block(on_expr(acc, cond_e), then_block),
       on_expr,
     ),
-    .Case(scrut, arms) => arms.fold(on_expr(acc, scrut), fn(cur, arm) { on_expr(cur, arm.expr) }),
+    .Case(scrut, arms, _) => arms.fold(on_expr(acc, scrut), fn(cur, arm) { on_expr(cur, arm.expr) }),
     .Cond(arms) => arms.fold(
       acc,
       fn(cur, arm) { on_expr(fold_optional(arm.condition, cur, on_expr), arm.body) },
@@ -596,7 +598,7 @@ pub fn name(kind: ExprKind) String {
     .Index(_, _) => "Index",
     .BlockExpr(_) => "BlockExpr",
     .If(_, _, _) => "If",
-    .Case(_, _) => "Case",
+    .Case(_, _, _) => "Case",
     .Cond(_) => "Cond",
     .Array(_) => "Array",
     .Tuple(_) => "Tuple",

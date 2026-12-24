@@ -1408,6 +1408,18 @@ Such parts are the elements of a vector literal, the branches of `if`, `case` an
 parameter, and the results of a function without a result annotation. A part that never
 completes (§12) gives no type.
 
+A function with type parameters is compiled for several types, so its own body has to tell
+its result type, in full or up to parts that all uses agree on. A short form in the result
+does not get its type from a use, and a type parameter of a caller is never taken for the
+result:
+
+```tw
+fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
+fn none<A>(x: A) { .None }                                     // error: add a result type
+fn empty<A>(x: A) { [] }
+fn all<B>(x: B) Vector<B> { empty(x) }                         // error: `empty` needs a result type
+```
+
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
 an error: name the type of an element, or annotate the binding. The base of an index, a
 field access or a method call is an expression of its own, so `[.Dot][0] == s` is an

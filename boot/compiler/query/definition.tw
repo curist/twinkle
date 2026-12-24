@@ -870,7 +870,7 @@ fn find_pattern_variant_in_expr(expr: Expr, offset: Int) Ref? {
   }
 
   case expr.kind {
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       case find_pattern_variant_in_expr(scrutinee, offset) {
         .Some(r) => return .Some(r),
         .None => {},

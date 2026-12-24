@@ -420,7 +420,7 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
         .None => {},
       }
     },
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       collect_used_names_expr(scrutinee, used)
 
       for arm in arms {

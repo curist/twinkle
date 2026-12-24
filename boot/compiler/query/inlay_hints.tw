@@ -150,7 +150,7 @@ fn hints_from_expr(ctx: HintCtx, expr: Expr) Vector<InlayHint> {
         .None => out,
       }
     },
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       out := ctx.hints_from_expr(scrutinee)
 
       for arm in arms {

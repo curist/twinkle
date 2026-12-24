@@ -302,7 +302,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       b = ctx.walk_block(b, env, then_blk)
       ctx.walk_opt_expr(b, env, else_opt)
     },
-    .Case(scrut, arms) => {
+    .Case(scrut, arms, _) => {
       b = ctx.walk_expr(b, env, scrut)
       scrut_ty := ctx.expr_type(scrut.id)
 

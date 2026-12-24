@@ -1307,7 +1307,7 @@ fn find_case_info_in_expr(expr: Expr, offset: Int) CaseInfo? {
   }
 
   case expr.kind {
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       // Check nested case expressions in arms first (innermost wins)
       for arm in arms {
         if arm.span.contains(offset) {

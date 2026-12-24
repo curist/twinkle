@@ -996,9 +996,8 @@ Checked before starting:
   quick fix, so fix it there.
 
 **Outcome.** A short form whose type is not known yet now waits, and is checked once, when
-another part of the expression has given the type. That one rule replaced the way `case`
-and `cond` put such arms last, and it covers vector literals, `if`, comparisons, arguments
-that share a type parameter, and the results of functions without an annotation, at any
+another part of the expression has given the type. That one rule covers vector
+literals, `if`, `case`, `cond`, comparisons, arguments that share a type parameter, and the results of functions without an annotation, at any
 depth. No part is checked twice. A form left without a type is reported once, with the
 name to write, and no longer brings "cannot infer type" errors with it. The spec states
 the rule in section 14.
@@ -1006,6 +1005,17 @@ the rule in section 14.
 The suggested arm is `error("TODO: handle .Dot")` where the `case` gives a value. The fix
 also adds the comma that a last arm can lack, and writes `false`, not `.false`, for a
 `Bool`. A module that defines its own `error` can still get an arm that does not fit.
+
+A use does not decide the result of a function with type parameters: its body has to tell it.
+Each use has its own result type until the body is checked, so `fn some<A>(x: A)` with
+`Option.Some(x)` in it gives `A?` for any order of functions and uses. A result that would
+name a type parameter of a caller is an error at the use. That also rejects programs that
+passed before, such as `fn none() { [] }` used as `Vector<B>` in a generic function. They were
+not safe: with a closure as the result, the same pattern ended in an illegal cast. An open
+top-level value, `top := []`, follows the same rule.
+
+Arms of `case` and `cond` that end in a short form are checked after the others, so that the
+statements in them can use what the other arms tell.
 
 An integer literal is still a `Byte` only where one is already expected, so `if c { b } else
 { 1 }` works and `if c { 1 } else { b }` does not. That needs a different mechanism.

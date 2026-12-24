@@ -1360,7 +1360,7 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     ]),
     .BlockExpr(block) => format_block(block, tm),
     .If(cond_e, then_block, else_expr) => format_if(cond_e, then_block, else_expr, tm),
-    .Case(scrutinee, arms) => format_case(scrutinee, arms, expr.span, tm),
+    .Case(scrutinee, arms, _) => format_case(scrutinee, arms, expr.span, tm),
     .Cond(arms) => format_cond(arms, expr.span, tm),
     .Array(elems) => {
       elem_docs := collect e in elems {
@@ -2633,7 +2633,7 @@ fn is_self_breaking_arg(expr: Expr) Bool {
     .NamedRecord(_, _) => true,
     .BlockExpr(_) => true,
     .If(_, _, _) => true,
-    .Case(_, _) => true,
+    .Case(_, _, _) => true,
     .Collect(_) => true,
     .Closure(_, _, _) => true,
     _ => false,

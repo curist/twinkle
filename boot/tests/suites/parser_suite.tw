@@ -999,7 +999,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(scrutinee, arms) => {
+          .Case(scrutinee, arms, _) => {
             try assert_expr_kind(scrutinee, "Ident")
             try assert.equal(arms.len(), 2)
 
@@ -1475,7 +1475,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try case arms[0].pattern.kind {
               .Wildcard => .Ok({}),
               _ => assert.fail("expected Wildcard pattern"),
@@ -1497,7 +1497,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try case arms[0].pattern.kind {
               .Literal(e) => assert_expr_kind(e, "IntLit"),
               _ => assert.fail("expected Literal pattern"),
@@ -1519,7 +1519,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .Variant(name, pats) => {
               try assert.equal(name, "Some")
               try assert.equal(pats.len(), 1)
@@ -1542,7 +1542,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .QualifiedVariant(path, name, pats) => {
               try assert.equal(path.len(), 1)
               try assert.equal(path[0], "Result")
@@ -1562,7 +1562,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .Tuple(subs) => assert.equal(subs.len(), 2),
             _ => assert.fail("expected Tuple pattern"),
           },
@@ -2247,7 +2247,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Int { case 1 { 1 => return 1, _ => 0 } }")
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try assert.equal(arms.len(), 2)
 
             case arms[0].expr.kind {
@@ -2272,7 +2272,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Void { case true { true => return, _ => {} } }")
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].expr.kind {
+          .Case(_, arms, _) => case arms[0].expr.kind {
             .BlockExpr(block) => case block.stmts[0] {
               .Return(s) => assert.is_none(s.value),
               _ => assert.fail("expected Return"),

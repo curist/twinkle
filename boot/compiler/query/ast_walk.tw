@@ -115,7 +115,7 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
     .If(cond_e, then_block, else_expr) => find_node_in_expr(cond_e, offset)
       .or_else(fn() { find_node_in_block(then_block, offset) })
       .or_else(fn() { find_in_opt_expr(else_expr, offset) }),
-    .Case(scrutinee, arms) => find_node_in_expr(scrutinee, offset).or_else(fn() { find_node_in_case_arms(
+    .Case(scrutinee, arms, _) => find_node_in_expr(scrutinee, offset).or_else(fn() { find_node_in_case_arms(
       arms,
       scrutinee,
       offset,
