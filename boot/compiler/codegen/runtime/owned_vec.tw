@@ -173,7 +173,7 @@ fn add_own_field(t: TypeDef, flat: Bool) TypeDef {
 }
 
 // Give every construction of a struct with an `own` word its initial "owns nothing".
-fn init_own(body: Vector<Instr>, flat: Bool) Vector<Instr> {
+pub fn init_own(body: Vector<Instr>, flat: Bool) Vector<Instr> {
   out: Vector<Instr> = []
 
   for instr in body {

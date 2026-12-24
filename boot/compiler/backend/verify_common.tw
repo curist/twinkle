@@ -3,7 +3,7 @@
 use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotInfo, SlotRole}
 use compiler.codegen.wasm_ir.{HeapType, ValType}
 use compiler.codegen.wasm_layout.{mutvec_wasm_type, pvec_wasm_type, val_type_of_mono}
-use compiler.elem_family.{family_by_pvec_name}
+use compiler.elem_family.{all_families, family_by_pvec_name, is_by_type}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -203,7 +203,7 @@ pub fn vec_repr_edge_cap() ReprEdgeCap {
           t := vec_phys_of_val_type(to)
 
           // exactly one boxed and one typed family PVec
-          f.is_boxed() and t.is_typed_pvec() or f.is_typed_pvec() and t.is_boxed()
+          f.is_boxed() and t.is_converted_pvec() or f.is_converted_pvec() and t.is_boxed()
         },
       }
     },
@@ -217,9 +217,18 @@ fn is_boxed(p: VecPhys) Bool {
   }
 }
 
-fn is_typed_pvec(p: VecPhys) Bool {
+fn is_converted_pvec(p: VecPhys) Bool {
   case p {
-    .TypedPVec(_) => true,
+    .TypedPVec(_) => !p.is_always_typed(),
+    _ => false,
+  }
+}
+
+// A vector of such a family that meets a boxed one was given the wrong type somewhere;
+// converting it would hide that.
+fn is_always_typed(p: VecPhys) Bool {
+  case p {
+    .TypedPVec(key) => all_families().any(fn(f) { f.mono_key == key and is_by_type(f) }),
     _ => false,
   }
 }
@@ -263,15 +272,15 @@ pub fn vec_phys_mismatch(from: ValType, to: ValType) Bool {
   !fp.is_not_vector() and !tp.is_not_vector() and !fp.vec_phys_eq(tp)
 }
 
-// Erased storage holds only boxed vectors: every reader casts anyref back to the
-// boxed struct. A Coercing edge boxes a typed vector on the way in; nothing can
+// Erased storage holds only boxed vectors, except where the type alone makes a vector
+// typed: every reader casts anyref back to the struct that the type tells. A Coercing edge boxes a typed vector on the way in; nothing can
 // convert a flat mutable buffer.
 fn erases_unboxed_vector(from: VecPhys, to: ValType, edge: EdgeClass) Bool {
   case to {
     .Anyref => case from {
       .MutVec => true,
       .TypedPVec(_) => case edge {
-        .NonCoercing => true,
+        .NonCoercing => !from.is_always_typed(),
         .Coercing => false,
       },
       _ => false,

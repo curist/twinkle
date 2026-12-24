@@ -16,6 +16,7 @@ use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FuncId, LocalId}
+use compiler.elem_family.{family_by_type}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -345,7 +346,7 @@ fn with_value_operands(op: AnfOp, operands: Vector<Atom>) AnfOp {
 
 fn index_needs_boundary_rewrite(index: Atom, kind: IndexKind, result_mono: MonoType, ctx: BCtx) Bool {
   case kind {
-    .Array => needs_unwrap(result_mono, .Anyref, ctx.env),
+    .Array => !reads_bare(result_mono) and needs_unwrap(result_mono, .Anyref, ctx.env),
     .Dict => case atom_mono(index, ctx) {
       .Some(mono) => !is_anyref_subtype(mono_val_type(mono, ctx.env)),
       .None => false,
@@ -670,6 +671,11 @@ fn rewrite_call(
 }
 
 // ── Index rewriting ─────────────────────────────────────────────────
+// Whether a vector of `elem` always holds bare elements, so that a read needs no unwrap.
+fn reads_bare(elem: MonoType) Bool {
+  family_by_type(.Vector(elem)).is_some()
+}
+
 fn rewrite_index(
   result_local: LocalId,
   base: Atom,
@@ -683,7 +689,7 @@ fn rewrite_index(
   case kind {
     .Array => {
       // Array get returns anyref; unwrap if element type is not anyref
-      if needs_unwrap(result_mono, .Anyref, ctx.env) {
+      if !reads_bare(result_mono) and needs_unwrap(result_mono, .Anyref, ctx.env) {
         // Need to unwrap: raw_local = AIndex(...); result_local = AUnwrapAnyref(raw_local, mono)
         pair := ctx.alloc_local()
         raw_local := pair.local

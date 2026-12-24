@@ -28,6 +28,7 @@ use compiler.backend.route_typed_vec.{
 use compiler.backend.slot_assign.{assign_slots_for_module}
 use compiler.backend.tailify.{never_returning_funcs, tailify_funcs}
 use compiler.backend.typed_param_abi.{analyze_typed_repr, phys_plan_from_analysis}
+use compiler.backend.typed_vector_ops.{use_typed_ops}
 use compiler.backend.vector_storage.{plan_vector_storage}
 use compiler.base_env.{first_user_type_id}
 use compiler.builtins.{BuiltinRegistry}
@@ -58,7 +59,11 @@ pub type PreparedModule = .{
 // This is the exact input analyze_typed_fields runs on; exposed so tests and
 // tooling can inspect the routing decision on un-routed slots (routing mutates
 // producer slots to PVecI64, which would hide them from a second analysis pass).
-pub type PreRouteModule = .{ anf: AnfModule, funcs: Vector<PreparedFunc> }
+pub type PreRouteModule = .{
+  anf: AnfModule,
+  funcs: Vector<PreparedFunc>,
+  swapped_sites: Vector<SwappedSetSite>,
+}
 
 pub fn backend_context(env: ResolvedEnv, prepared: PreparedModule) BackendContext {
   .{
@@ -87,8 +92,10 @@ pub fn prepare_backend_preroute(
   timed := prepare_timings_enabled()
   t0 := date.now()
 
+  typed := use_typed_ops(anf, env, closure_captures, builtins)
+
   // Insert explicit wrap/unwrap nodes at every representation-crossing point.
-  anf2 := insert_boundaries(anf, empty_registry(), builtins, env)
+  anf2 := insert_boundaries(typed.anf, empty_registry(), builtins, env)
   t1 := date.now()
 
   // Assign slots after boundary insertion so wrap/unwrap temporaries are
@@ -108,7 +115,7 @@ pub fn prepare_backend_preroute(
     )
   }
 
-  .{ anf: anf2, funcs: funcs2 }
+  .{ anf: anf2, funcs: funcs2, swapped_sites: typed.swapped_sites }
 }
 
 // prepare_backend converts optimized semantic ANF into prepared backend IR.
@@ -203,6 +210,7 @@ pub fn prepare_backend_with_mutable_decisions(
   mutable_decisions: mutable_select.MutableDecisionTable,
 ) PreparedModule {
   pre := prepare_backend_preroute(anf, env, builtins, closure_captures)
+  mutable_decisions = remap_swapped_set_decisions(mutable_decisions, pre.swapped_sites, builtins)
 
   if prepared_funcs_depth_exceeds(pre.funcs, 512) {
     // Deep-module fallback: skip typed-vector routing to stay stack-safe. But the

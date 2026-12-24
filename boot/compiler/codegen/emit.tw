@@ -58,13 +58,16 @@ use compiler.codegen.emit.string_pool.{
 use compiler.codegen.emit.variants as variant_emit
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
-  DataSegment, ExportDef, FuncDef, GlobalDef, ImportDef, Instr, TypeDef, ValType, WasmModule,
+  DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
+  WasmModule,
 }
 use compiler.codegen.wasm_layout.{layout_of_backend, lib_record_id, mono_to_key, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
-use compiler.elem_family.{ElemFamily, elem_family_of, pvec_family_of}
+use compiler.elem_family.{
+  ElemFamily, all_families, elem_family_of, family_by_type, is_by_type, pvec_family_of,
+}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
@@ -484,7 +487,7 @@ fn emit_lib_exports(
         params: [.Anyref],
         results: [.Ref(false, .Named("rt_types__Array"))],
         locals: [],
-        body: [.LocalGet(0), .RefCast(true, .Named("rt_types__PVec")), .Call("rt_arr__to_array")],
+        body: vec_to_array(),
       },
     ).append(
       FuncDef.{
@@ -498,6 +501,21 @@ fn emit_lib_exports(
     exports = .append(ExportDef.{ wasm_name: "__lib_vec_to_array", func_sym: "__lib_vec_to_array" }).append(
       ExportDef.{ wasm_name: "__lib_vec_from_array", func_sym: "__lib_vec_from_array" },
     )
+
+    // The host picks one of these by the element type.
+    for fam in all_families().filter(is_by_type) {
+      name := "__lib_vec_from_array${fam.suffix}"
+      funcs = .append(
+        .{
+          name,
+          params: [.Ref(false, .Named("rt_types__Array"))],
+          results: [.Ref(true, .Named(fam.pvec_type))],
+          locals: [],
+          body: [.LocalGet(0), .Call("rt_arr__from_array"), .Call(fam.unbox_call)],
+        },
+      )
+      exports = .append(.{ wasm_name: name, func_sym: name })
+    }
   }
 
   // Generic straight-line Dict primitives (keys/get/new/set); the host drives the
@@ -616,6 +634,23 @@ fn emit_lib_exports(
   .{ funcs, exports, imports }
 }
 
+// From a vector in whichever form its type has to a flat array of boxed elements.
+fn vec_to_array() Vector<Instr> {
+  body: Vector<Instr> = []
+  for fam in all_families().filter(is_by_type) {
+    vec: HeapType = .Named(fam.pvec_type)
+    typed: Vector<Instr> = [
+      .LocalGet(0),
+      .RefCast(false, vec),
+      .Call(fam.box_call),
+      .Call("rt_arr__to_array"),
+      .Return,
+    ]
+    body = .concat([.LocalGet(0), .RefTest(false, vec), .If(.None, typed, [])])
+  }
+  body.concat([.LocalGet(0), .RefCast(true, .Named("rt_types__PVec")), .Call("rt_arr__to_array")])
+}
+
 fn emit_lib_function_wrapper(
   exp: LibExport,
   fid: FuncId,
@@ -711,7 +746,12 @@ fn lib_boundary_val_type(t: LibType) ValType {
     .Void => .Anyref,
     .Str => .Ref(true, .Named("rt_types__String")),
     .Fn(_, _) => .Ref(false, .Named("rt_types__Closure")),
-    .Vec(_) => .Ref(true, .Named("rt_types__PVec")),
+    .Vec(_) => .Ref(
+      true,
+      .Named(
+        family_by_type(lib_type_to_mono(t)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec"),
+      ),
+    ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Rec(_, sym, _) => .Ref(true, .Named(sym)),
   }
@@ -850,7 +890,7 @@ fn emit_unbox_lib_field(ty: LibType, backend: BackendContext, buf: Vector<Instr>
     .Bool => emit_unbox_from_anyref(.Bool, backend, buf),
     .Byte => emit_unbox_from_anyref(.Byte, backend, buf),
     .Str => buf.append(.RefCast(false, .Named("rt_types__String"))),
-    .Vec(_) => buf.append(.RefCast(false, .Named("rt_types__PVec"))),
+    .Vec(_) => emit_unbox_from_anyref(lib_type_to_mono(ty), backend, buf),
     .Dct(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Rec(_, csym, _) => buf.append(.RefCast(false, .Named(csym))),
     _ => error("emit_unbox_lib_field: unexpected field type"),
@@ -1180,6 +1220,14 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   consumers[bi.id(builtins, "vector$builder_freeze").id] = true
   consumers[bi.id(builtins, "string$builder_extend").id] = true
   consumers[bi.id(builtins, "string$builder_freeze").id] = true
+
+  for fam in all_families().filter(is_by_type) {
+    creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
+    creators[bi.id(builtins, "vector$builder_from${fam.suffix}").id] = true
+    consumers[bi.id(builtins, "vector$builder_push_raw${fam.suffix}").id] = true
+    consumers[bi.id(builtins, "vector$builder_freeze${fam.suffix}").id] = true
+  }
+
   .{ creators, consumers }
 }
 
@@ -1958,8 +2006,11 @@ fn emit_op(
     },
     .AArrayLit(items) => {
       buf2 := emit_array_literal(items, result_mono, ctx, buf)
-      boxed := ValType.Ref(true, .Named("rt_types__PVec"))
-      emit_coerce_stack(boxed, entry.val_type, result_mono, ctx, buf2).append(.LocalSet(result_idx))
+      if family_by_type(result_mono).is_none() {
+        boxed := ValType.Ref(true, .Named("rt_types__PVec"))
+        buf2 = emit_coerce_stack(boxed, entry.val_type, result_mono, ctx, buf2)
+      }
+      buf2.append(.LocalSet(result_idx))
     },
     .AIndex(base, index, kind, mono) => {
       buf2 := emit_index_op(base, index, kind, mono, result_vt, ctx, buf)
@@ -2585,8 +2636,8 @@ fn emit_intrinsic_vector_append(
   buf4 := emit_erased_container_ingress(args[1], ctx, buf3)
 
   case pvec_family_of(base_vt) {
-    .Some(fam) => if fam.mono_key == "vec_i64" or fam.mono_key == "vec_bool" {
-      buf4.append(.Call("rt_arr__push${fam.suffix}")).append(.LocalSet(result_idx))
+    .Some(fam) => if fam.mono_key == "vec_i64" {
+      buf4.append(.Call("rt_arr__push_i64")).append(.LocalSet(result_idx))
     } else {
       error(
         "append emitter reached a typed vector base without push (${fam.mono_key}); routing should have demoted it",
@@ -2695,12 +2746,17 @@ fn emit_intrinsic_vector_set(
   }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
+  (vec_type, suffix) := case pvec_family_of(atom_val_type(args[0], ctx)) {
+    .Some(fam) => (fam.pvec_type, fam.suffix),
+    .None => ("rt_types__PVec", ""),
+  }
+
   // Nested sub-bodies must use fresh []
   then_instrs: Vector<Instr> = [Instr.I32Const(1)]
     .concat(emit_atom(args[0], ctx, []))
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
     .concat(emit_erased_container_ingress(args[2], ctx, []))
-    .concat([.Call("rt_arr__set"), .StructNew(sum_layout.sym)])
+    .concat([.Call("rt_arr__set${suffix}"), .StructNew(sum_layout.sym)])
   else_instrs: Vector<Instr> = [Instr.I32Const(0)]
     .concat(default_payload)
     .concat([.StructNew(sum_layout.sym)])
@@ -2710,7 +2766,7 @@ fn emit_intrinsic_vector_set(
   buf5 := emit_atom(args[0], ctx, buf4)
   buf5
     .append(.RefAsNonNull)
-    .append(.StructGet("rt_types__PVec", 0))
+    .append(.StructGet(vec_type, 0))
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)

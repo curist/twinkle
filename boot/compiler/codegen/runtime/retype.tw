@@ -1,0 +1,180 @@
+//! Copies of tree operations for vectors of unboxed elements.
+//!
+//! Cutting and joining trees is written once, for boxed vectors. The children of a tree
+//! node have no element type, so such an operation depends on the type only where it names
+//! the vector struct or an array of elements. Replacing those names gives the operation for
+//! another element type. Calls lead to the copy of the callee, where one is needed.
+
+use compiler.codegen.runtime.owned_vec.{Family}
+use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
+
+t_VEC := "rt_types__PVec"
+
+t_LEAF := "rt_types__Array"
+
+/// Copies of `roots` and all functions they need, with the suffix of `f` in their names.
+/// A function of such a name that is among `funcs` already is used as it is.
+pub fn retyped(funcs: Vector<FuncDef>, roots: Vector<String>, f: Family) Vector<FuncDef> {
+  by_name: Dict<String, FuncDef> = Dict.new()
+  for func in funcs {
+    by_name[func.name] = func
+  }
+
+  reached: Dict<String, FuncDef> = Dict.new()
+  work := roots
+  for work.len() > 0 {
+    name := work[work.len() - 1]
+    work = .drop_last()
+    case by_name.get(name) {
+      .Some(func) => if !reached.has(name) {
+        reached[name] = func
+        for callee in calls(func.body, []) {
+          if !by_name.has("${callee}${f.suffix}") {
+            work = .append(callee)
+          }
+        }
+      },
+      .None => {},
+    }
+  }
+
+  copied: Dict<String, Bool> = Dict.new()
+  for name, func in reached {
+    if names_elements(func) {
+      copied[name] = true
+    }
+  }
+  settled := false
+  for !settled {
+    settled = true
+    for name, func in reached {
+      if !copied.has(name)
+        and calls(func.body, []).any(fn(c) { copied.has(c) or by_name.has("${c}${f.suffix}") }) {
+        copied[name] = true
+        settled = false
+      }
+    }
+  }
+
+  r := Renaming.{ family: f, functions: Dict.new() }
+  for name, _ in reached {
+    for callee in calls(reached.get(name).unwrap().body, []) {
+      if copied.has(callee) or by_name.has("${callee}${f.suffix}") {
+        r.functions[callee] = "${callee}${f.suffix}"
+      }
+    }
+  }
+  out: Vector<FuncDef> = []
+  for name, func in reached {
+    if copied.has(name) {
+      out = .append(
+        .{
+          name: "${name}${f.suffix}",
+          params: func.params.map(fn(t) { r.elem_type(t) }),
+          results: func.results.map(fn(t) { r.elem_type(t) }),
+          locals: func.locals.map(fn(t) { r.elem_type(t) }),
+          body: r.body(func.body),
+        },
+      )
+    }
+  }
+  out
+}
+
+type Renaming = .{ family: Family, functions: Dict<String, String> }
+
+fn calls(body: Vector<Instr>, out: Vector<String>) Vector<String> {
+  for instr in body {
+    out = case instr {
+      .Call(name) => out.append(name),
+      .If(_, a, b) => calls(b, calls(a, out)),
+      .Block(_, _, a) => calls(a, out),
+      .Loop(_, _, a) => calls(a, out),
+      _ => out,
+    }
+  }
+  out
+}
+
+fn is_elem_name(name: String) Bool {
+  name == t_VEC or name == t_LEAF
+}
+
+fn names_elements(func: FuncDef) Bool {
+  func.params.concat(func.results).concat(func.locals).any(type_names_elements)
+    or body_names_elements(func.body)
+}
+
+fn type_names_elements(t: ValType) Bool {
+  case t {
+    .Ref(_, .Named(name)) => is_elem_name(name),
+    _ => false,
+  }
+}
+
+fn body_names_elements(body: Vector<Instr>) Bool {
+  body.any(fn(instr) {
+    case instr {
+      .StructNew(name) => is_elem_name(name),
+      .StructGet(name, _) => is_elem_name(name),
+      .ArrayNew(name) => is_elem_name(name),
+      .ArrayGet(name) => is_elem_name(name),
+      .ArrayCopy(name, _) => is_elem_name(name),
+      .RefCast(_, .Named(name)) => is_elem_name(name),
+      .If(_, a, b) => body_names_elements(a) or body_names_elements(b),
+      .Block(_, _, a) => body_names_elements(a),
+      .Loop(_, _, a) => body_names_elements(a),
+      _ => false,
+    }
+  })
+}
+
+fn name(r: Renaming, n: String) String {
+  cond {
+    n == t_VEC => r.family.vec,
+    n == t_LEAF => r.family.leaf,
+    _ => n,
+  }
+}
+
+fn heap(r: Renaming, h: HeapType) HeapType {
+  case h {
+    .Named(n) => .Named(r.name(n)),
+    _ => h,
+  }
+}
+
+// In a tree operation, an `anyref` is always an element.
+fn elem_type(r: Renaming, t: ValType) ValType {
+  case t {
+    .Anyref => r.family.elem,
+    .Ref(nullable, h) => .Ref(nullable, r.heap(h)),
+    _ => t,
+  }
+}
+
+fn body(r: Renaming, instrs: Vector<Instr>) Vector<Instr> {
+  collect instr in instrs {
+    copy: Instr = case instr {
+      .RefNull(.None_) => r.family.zero,
+      .RefNull(h) => .RefNull(r.heap(h)),
+      .RefCast(nullable, h) => .RefCast(nullable, r.heap(h)),
+      .RefTest(nullable, h) => .RefTest(nullable, r.heap(h)),
+      .StructNew(n) => .StructNew(r.name(n)),
+      .StructGet(n, i) => .StructGet(r.name(n), i),
+      .StructSet(n, i) => .StructSet(r.name(n), i),
+      .ArrayNew(n) => .ArrayNew(r.name(n)),
+      .ArrayNewFixed(n, count) => .ArrayNewFixed(r.name(n), count),
+      .ArrayGet(n) => .ArrayGet(r.name(n)),
+      .ArraySet(n) => .ArraySet(r.name(n)),
+      .ArrayCopy(a, b) => .ArrayCopy(r.name(a), r.name(b)),
+      .GlobalGet(n) => .GlobalGet("${n}${r.family.suffix}"),
+      .Call(n) => .Call(r.functions.get(n).unwrap_or(n)),
+      .If(t, a, b) => .If(t.map(fn(v) { r.elem_type(v) }), r.body(a), r.body(b)),
+      .Block(label, t, a) => .Block(label, t.map(fn(v) { r.elem_type(v) }), r.body(a)),
+      .Loop(label, t, a) => .Loop(label, t.map(fn(v) { r.elem_type(v) }), r.body(a)),
+      _ => instr,
+    }
+    copy
+  }
+}

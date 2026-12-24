@@ -11,14 +11,19 @@
 //! The tail of a flat vector is exactly as long as the vector. An append beyond the first
 //! leaf therefore makes a tree as well.
 //!
+//! These vectors never have the boxed form, so every operation on vectors exists for them
+//! too. The ones that cut and join trees are copies of the boxed ones (`retype`).
+//!
 //! `with_flat_storage` wraps or replaces the operations that create, read or change these
 //! vectors. The originals stay as `*_tree` for vectors that have a root; they also work on
 //! vectors of up to one leaf, which look the same in both forms.
 
+use compiler.codegen.runtime.arr.{concat_with, sort_ints_between}
 use compiler.codegen.runtime.owned_vec.{
-  Family, add_functions, flat_families, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT, pv_SHIFT, pv_TAIL,
-  t_CHILDREN, t_NODE, vec_null,
+  Family, add_functions, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT, pv_SHIFT,
+  pv_TAIL, t_CHILDREN, t_NODE, vec_null,
 }
+use compiler.codegen.runtime.retype.{retyped}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
 
 leaf_LEN := 32
@@ -26,9 +31,11 @@ leaf_LEN := 32
 // Up to this length, a write to a shared vector copies it instead of making it a tree.
 short_LEN := 64
 
-// A builder is an array of three: unused, the number of elements, and the elements with
-// room for more.
+// A builder is an array of three: the vector it continues or null, the number of elements
+// after that vector, and those elements with room for more.
 t_BUILDER := "rt_types__Array"
+
+b_START := 0
 
 b_COUNT := 1
 
@@ -42,6 +49,15 @@ pub fn with_flat_storage(modules: Vector<WasmModule>, always_copy: Bool) Vector<
       for f in flat_families() {
         m = add_flat(m, f, always_copy)
       }
+      m.funcs = .map(with_typed_index)
+    }
+    if m.namespace == "rt.dict" {
+      m = add_functions(
+        m,
+        collect f in flat_families() {
+          keys_fn(f)
+        },
+      )
     }
     m
   }
@@ -69,7 +85,10 @@ fn open_header(t: TypeDef) TypeDef {
 
 fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
   s := f.suffix
-  wrapped: Vector<FuncDef> = [get_fn(f), set_fn(f), push_fn(f), unbox_fn(f)]
+
+  // An append to a tree that was cut or joined needs the form for uneven trees.
+  m.funcs = .filter(fn(g) { g.name != "push${s}" })
+  wrapped: Vector<FuncDef> = [get_fn(f), set_fn(f), unbox_fn(f)]
   if !always_copy {
     wrapped = .append(set_owned_fn(f))
   }
@@ -81,6 +100,9 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     builder_freeze_fn(f),
     mutvec_freeze_fn(f),
   ]
+  if f.elem == ValType.I64 {
+    replaced = .append(sort_fn(f))
+  }
   kept: Vector<FuncDef> = []
   for g in m.funcs {
     cond {
@@ -101,11 +123,35 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     short_set_fn(f),
     read_tree_fn(f),
     write_shared_fn(f),
+    builder_from_fn(f),
+    join_flat_fn(f),
+    concat_short_fn(f),
   ]
+  internal = .concat(reshaping_fns(m.funcs, f))
   if !always_copy {
     internal = .append(set_shared_fn(f))
   }
   add_functions(m, internal)
+}
+
+// The operations that change the shape of a vector, for flat vectors and for trees.
+fn reshaping_fns(funcs: Vector<FuncDef>, f: Family) Vector<FuncDef> {
+  sources := collect g in funcs {
+    if g.name == "concat" {
+      // Reached for a second vector with a tree only; see concat_fn.
+      g = concat_with([.Unreachable])
+      g.body = init_own(g.body, true)
+    }
+    g
+  }
+  roots := ["push", "concat", "slice", "drop_last"]
+  copies := collect g in retyped(sources, roots, f) {
+    if roots.any(fn(r) { g.name == "${r}${f.suffix}" }) {
+      g.name = "${g.name}_tree"
+    }
+    g
+  }
+  copies.concat([push_fn(f), concat_fn(f), slice_fn(f), drop_last_fn(f)])
 }
 
 fn vec_ref(f: Family) ValType {
@@ -476,23 +522,366 @@ fn set_shared_fn(f: Family) FuncDef {
   }
 }
 
+// Makes a tree of the vector in local `i` if it is flat and longer than one leaf.
+fn ensure_tree(f: Family, i: Int) Vector<Instr> {
+  [
+    .LocalGet(i),
+    .RefAsNonNull,
+    .StructGet(f.vec, pv_ROOT),
+    .RefIsNull,
+    .LocalGet(i),
+    .RefAsNonNull,
+    .StructGet(f.vec, pv_LEN),
+    .I32Const(leaf_LEN),
+    .I32GtS,
+    .I32And,
+    .If(.None, [.LocalGet(i), .Call("to_tree${f.suffix}")], []),
+  ]
+}
+
+// push(vec, elem) -> vec
 fn push_fn(f: Family) FuncDef {
   .{
     name: "push${f.suffix}",
-    params: [vec_ref(f), .Anyref],
+    params: [f.vec_null(), f.elem],
     results: [vec_ref(f)],
     locals: [],
+    body: ensure_tree(f, 0).concat([
+      .LocalGet(0),
+      .RefAsNonNull,
+      .LocalGet(1),
+      .Call("push${f.suffix}_tree"),
+    ]),
+  }
+}
+
+fn drop_last_fn(f: Family) FuncDef {
+  .{
+    name: "drop_last${f.suffix}",
+    params: [f.vec_null()],
+    results: [vec_ref(f)],
+    locals: [],
+    body: ensure_tree(f, 0).concat([.LocalGet(0), .Call("drop_last${f.suffix}_tree")]),
+  }
+}
+
+// slice(vec, start, end) -> vec: a short part of a flat vector is copied from it. Any other
+// proper part makes the vector a tree first, so that cutting it again and again does not
+// copy the rest each time.
+fn slice_fn(f: Family) FuncDef {
+  // L3=count, L4=copy
+  whole := ins([.LocalGet(1), .I32Eqz, .LocalGet(2)])
+    .concat(field(f, pv_LEN))
+    .concat([.I32Eq, .I32And])
+  in_range := ins([
+    .LocalGet(1),
+    .LocalGet(2),
+    .I32LtS,
+    .LocalGet(1),
+    .I32Const(0),
+    .I32GeS,
+    .I32And,
+  ])
+    .append(.LocalGet(2))
+    .concat(field(f, pv_LEN))
+    .concat([.I32LeS, .I32And])
+  copy := ins([.LocalGet(2), .LocalGet(1), .I32Sub, .LocalSet(3)])
+    .concat(copy_range(f, field(f, pv_TAIL), [.LocalGet(1)], [.LocalGet(3)], 4))
+    .concat(new_flat(f, [.LocalGet(3)], [.LocalGet(4), .RefAsNonNull], own_FLAT))
+    .append(.Return)
+  is_short: Vector<Instr> = [.LocalGet(2), .LocalGet(1), .I32Sub, .I32Const(short_LEN), .I32LeS]
+  cut_flat := in_range
+    .concat(is_short)
+    .concat([.I32And, .If(.None, copy, [])])
+    .concat(ensure_tree(f, 0))
+  .{
+    name: "slice${f.suffix}",
+    params: [f.vec_null(), .I32, .I32],
+    results: [vec_ref(f)],
+    locals: [.I32, leaf_null(f)],
     body: is_flat(f)
-      .concat(field(f, pv_LEN))
+      .concat(whole)
       .concat([
-        .I32Const(leaf_LEN),
-        .I32GtS,
+        .I32Eqz,
         .I32And,
-        .If(.None, [.LocalGet(0), .Call("to_tree${f.suffix}")], []),
+        .If(.None, cut_flat, []),
         .LocalGet(0),
         .LocalGet(1),
-        .Call("push${f.suffix}_tree"),
+        .LocalGet(2),
+        .Call("slice${f.suffix}_tree"),
       ]),
+  }
+}
+
+// join_flat(a, b) -> vec: a new flat vector from two flat ones.
+fn join_flat_fn(f: Family) FuncDef {
+  // L2=length of a, L3=length of b, L4=joined
+  part := fn(i: Int, n: Int) Vector<Instr> {
+    [.LocalGet(i), .RefAsNonNull, .StructGet(f.vec, n)]
+  }
+  .{
+    name: "join_flat${f.suffix}",
+    params: [f.vec_null(), f.vec_null()],
+    results: [vec_ref(f)],
+    locals: [.I32, .I32, leaf_null(f)],
+    body: part(0, pv_LEN)
+      .append(.LocalSet(2))
+      .concat(part(1, pv_LEN))
+      .append(.LocalSet(3))
+      .concat(joined(f, part(0, pv_TAIL), part(1, pv_TAIL), 2, 3, 4))
+      .concat(
+        new_flat(f, [.LocalGet(2), .LocalGet(3), .I32Add], [.LocalGet(4), .RefAsNonNull], own_FLAT),
+      ),
+  }
+}
+
+// Puts the elements of two arrays, whose lengths are in the locals `len_a` and `len_b`,
+// into a new array in the local `dst`.
+fn joined(f: Family, a: Vector<Instr>, b: Vector<Instr>, len_a: Int, len_b: Int, dst: Int) Vector<
+  Instr,
+> {
+  ins([
+    f.zero,
+    .LocalGet(len_a),
+    .LocalGet(len_b),
+    .I32Add,
+    .ArrayNew(f.leaf),
+    .LocalSet(dst),
+    .LocalGet(dst),
+    .RefAsNonNull,
+    .I32Const(0),
+  ])
+    .concat(a)
+    .concat([
+      .I32Const(0),
+      .LocalGet(len_a),
+      .ArrayCopy(f.leaf, f.leaf),
+      .LocalGet(dst),
+      .RefAsNonNull,
+      .LocalGet(len_a),
+    ])
+    .concat(b)
+    .concat([.I32Const(0), .LocalGet(len_b), .ArrayCopy(f.leaf, f.leaf)])
+}
+
+// concat_short(a, b) -> vec for a tree `a` and a `b` of up to one leaf, which is not empty.
+// The new tail holds what the tail of `a` leaves over once it is filled up to a leaf.
+fn concat_short_fn(f: Family) FuncDef {
+  // L2=length of the tail of a, L3=length of b, L4=both, L5=shift, L6=root, L7=a part of both
+  in_tail := field(f, pv_LEN)
+    .concat([.LocalGet(3), .I32Add])
+    .concat(field(f, pv_SHIFT))
+    .concat(field(f, pv_ROOT))
+    .concat([.LocalGet(4), .RefAsNonNull, .I32Const(1), .StructNew(f.vec), .Return])
+  both: Vector<Instr> = [.LocalGet(4), .RefAsNonNull]
+  rest: Vector<Instr> = [.LocalGet(2), .LocalGet(3), .I32Add, .I32Const(leaf_LEN), .I32Sub]
+  .{
+    name: "concat_short${f.suffix}",
+    params: [f.vec_null(), f.vec_null()],
+    results: [vec_ref(f)],
+    locals: [.I32, .I32, leaf_null(f), .I32, .Ref(true, .Named(t_NODE)), leaf_null(f)],
+    body: field(f, pv_TAIL)
+      .concat([
+        .ArrayLen,
+        .LocalSet(2),
+        .LocalGet(1),
+        .RefAsNonNull,
+        .StructGet(f.vec, pv_LEN),
+        .LocalSet(3),
+      ])
+      .concat(
+        joined(
+          f,
+          field(f, pv_TAIL),
+          [.LocalGet(1), .RefAsNonNull, .StructGet(f.vec, pv_TAIL)],
+          2,
+          3,
+          4,
+        ),
+      )
+      .concat([
+        .LocalGet(2),
+        .LocalGet(3),
+        .I32Add,
+        .I32Const(leaf_LEN),
+        .I32LeS,
+        .If(.None, in_tail, []),
+      ])
+      .concat(copy_range(f, both, [.I32Const(0)], [.I32Const(leaf_LEN)], 7))
+      .concat(field(f, pv_ROOT))
+      .append(.RefAsNonNull)
+      .concat(field(f, pv_SHIFT))
+      .concat([
+        .LocalGet(7),
+        .RefAsNonNull,
+        .Call("wrap_leaf${f.suffix}"),
+        .I32Const(5),
+        .Call("concat_trees${f.suffix}"),
+        .LocalSet(5),
+        .RefCast(true, .Named(t_NODE)),
+        .LocalGet(5),
+        .Call("collapse_root${f.suffix}"),
+        .LocalSet(5),
+        .RefCast(true, .Named(t_NODE)),
+        .LocalSet(6),
+      ])
+      .concat(copy_range(f, both, [.I32Const(leaf_LEN)], rest, 7))
+      .concat(field(f, pv_LEN))
+      .concat([
+        .LocalGet(3),
+        .I32Add,
+        .LocalGet(5),
+        .LocalGet(6),
+        .LocalGet(7),
+        .RefAsNonNull,
+        .I32Const(1),
+        .StructNew(f.vec),
+      ]),
+  }
+}
+
+// concat(a, b) -> vec
+fn concat_fn(f: Family) FuncDef {
+  len := fn(i: Int) Vector<Instr> {
+    [.LocalGet(i), .RefAsNonNull, .StructGet(f.vec, pv_LEN)]
+  }
+  no_tree := fn(i: Int) Vector<Instr> {
+    [.LocalGet(i), .RefAsNonNull, .StructGet(f.vec, pv_ROOT), .RefIsNull]
+  }
+  empty := fn(i: Int, other: Int) Vector<Instr> {
+    len(i).concat([.I32Eqz, .If(.None, [.LocalGet(other), .RefAsNonNull, .Return], [])])
+  }
+  call := fn(name: String) Vector<Instr> {
+    [.LocalGet(0), .LocalGet(1), .Call("${name}${f.suffix}"), .Return]
+  }
+  .{
+    name: "concat${f.suffix}",
+    params: [f.vec_null(), f.vec_null()],
+    results: [vec_ref(f)],
+    locals: [],
+    body: empty(1, 0)
+      .concat(empty(0, 1))
+      .concat(no_tree(0))
+      .concat(no_tree(1))
+      .append(.I32And)
+      .concat(len(0))
+      .concat(len(1))
+      .concat([.I32Add, .I32Const(short_LEN), .I32LeS, .I32And, .If(.None, call("join_flat"), [])])
+      .concat(ensure_tree(f, 0))
+      .concat(ensure_tree(f, 1))
+      .concat(no_tree(1))
+      .concat([
+        .If(.None, call("concat_short"), []),
+        .LocalGet(0),
+        .LocalGet(1),
+        .Call("concat${f.suffix}_tree"),
+      ]),
+  }
+}
+
+// ── Sorting, picking, keys ──────────────────────────────────────────
+fn sort_fn(f: Family) FuncDef {
+  // L1=n, L2=elements, L3=scratch
+  new_array := fn(dst: Int) Vector<Instr> {
+    [.LocalGet(1), .ArrayNewDefault(f.leaf), .LocalSet(dst)]
+  }
+  tail_len := field(f, pv_TAIL).append(.ArrayLen)
+  from_tree := field(f, pv_ROOT)
+    .append(.RefAsNonNull)
+    .concat(field(f, pv_SHIFT))
+    .concat([.LocalGet(2), .RefAsNonNull, .I32Const(0), .Call("copy_leaves${f.suffix}"), .Drop])
+  load := new_array(2)
+    .concat(new_array(3))
+    .concat(is_flat(f))
+    .append(.If(.None, [], from_tree))
+    .concat([.LocalGet(2), .RefAsNonNull, .LocalGet(1)])
+    .concat(tail_len)
+    .append(.I32Sub)
+    .concat(field(f, pv_TAIL))
+    .append(.I32Const(0))
+    .concat(tail_len)
+    .append(.ArrayCopy(f.leaf, f.leaf))
+  sort_ints_between(
+    f.vec_null(),
+    vec_ref(f),
+    "len${f.suffix}",
+    load,
+    new_flat(f, [.LocalGet(1)], [.LocalGet(2), .RefAsNonNull], own_FLAT),
+  )
+}
+
+// `gather` of any family takes the positions as a `Vector<Int>`, which is typed here.
+fn with_typed_index(g: FuncDef) FuncDef {
+  if !g.name.starts_with("gather") {
+    return g
+  }
+  ints := flat_families()[0]
+  g.params = [g.params[0], ints.vec_null()]
+  g.body = read_ints(g.body, ints)
+  g
+}
+
+fn read_ints(body: Vector<Instr>, ints: Family) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    out = case instr {
+      .Call("len") => out.append(.Call("len${ints.suffix}")),
+      // The position was read boxed; the element read next to it is not unboxed here.
+      .RefCast(_, .Named("rt_types__BoxedInt")) => out
+        .drop_last()
+        .append(.Call("get${ints.suffix}")),
+      .StructGet("rt_types__BoxedInt", _) => out,
+      .Block(label, t, a) => out.append(.Block(label, t, read_ints(a, ints))),
+      .Loop(label, t, a) => out.append(.Loop(label, t, read_ints(a, ints))),
+      _ => out.append(instr),
+    }
+  }
+  out
+}
+
+// keys(dict) -> vec, in rt.dict. The order of a dict holds null for a removed key.
+fn keys_fn(f: Family) FuncDef {
+  // L1=order, L2=i, L3=count, L4=keys, L5=key
+  t_dict := "rt_types__PDict"
+  keep := ins([.LocalGet(4), .RefAsNonNull, .LocalGet(3), .LocalGet(5)])
+    .concat(f.unbox)
+    .concat([.ArraySet(f.leaf), .LocalGet(3), .I32Const(1), .I32Add, .LocalSet(3)])
+  .{
+    name: "keys${f.suffix}",
+    params: [.Ref(true, .Named(t_dict))],
+    results: [vec_ref(f)],
+    locals: [builder_null(), .I32, .I32, leaf_null(f), .Anyref],
+    body: ins([
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_dict, 2),
+      .RefAsNonNull,
+      .Call("rt_arr__to_array"),
+      .LocalSet(1),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_dict, 0),
+      .ArrayNewDefault(f.leaf),
+      .LocalSet(4),
+    ])
+      .concat(
+        count_up(
+          "key",
+          2,
+          [.LocalGet(1), .RefAsNonNull, .ArrayLen],
+          [
+            .LocalGet(1),
+            .RefAsNonNull,
+            .LocalGet(2),
+            .ArrayGet("rt_types__Array"),
+            .LocalSet(5),
+            .LocalGet(5),
+            .RefIsNull,
+            .If(.None, [], keep),
+          ],
+        ),
+      )
+      .concat(new_flat(f, [.LocalGet(3)], [.LocalGet(4), .RefAsNonNull], own_FLAT)),
   }
 }
 
@@ -562,6 +951,25 @@ fn builder_new_fn(f: Family) FuncDef {
   }
 }
 
+// builder_from(vec) -> builder: continues `vec`, of which nothing is copied yet.
+fn builder_from_fn(f: Family) FuncDef {
+  .{
+    name: "builder_from${f.suffix}",
+    params: [f.vec_null()],
+    results: [.Ref(false, .Named(t_BUILDER))],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .I32Const(0),
+      .RefI31,
+      f.zero,
+      .I32Const(leaf_LEN),
+      .ArrayNew(f.leaf),
+      .ArrayNewFixed(t_BUILDER, 3),
+    ],
+  }
+}
+
 fn builder_push_fn(f: Family) FuncDef {
   .{
     name: "builder_push${f.suffix}",
@@ -621,15 +1029,43 @@ fn builder_push_raw_fn(f: Family) FuncDef {
 }
 
 fn builder_freeze_fn(f: Family) FuncDef {
+  // L1=new part, L2=start. A flat start that is not longer than the new part is copied;
+  // that costs no more than the new part did.
+  call := fn(name: String) Vector<Instr> {
+    [.LocalGet(2), .LocalGet(1), .Call("${name}${f.suffix}")]
+  }
+  joined_to_start := ins([
+    .LocalGet(2),
+    .RefAsNonNull,
+    .StructGet(f.vec, pv_ROOT),
+    .RefIsNull,
+    .LocalGet(2),
+    .RefAsNonNull,
+    .StructGet(f.vec, pv_LEN),
+    .LocalGet(1),
+    .RefAsNonNull,
+    .StructGet(f.vec, pv_LEN),
+    .I32LeS,
+    .I32And,
+  ]).append(.If(.Some(vec_ref(f)), call("join_flat"), call("concat")))
   .{
     name: "builder_freeze${f.suffix}",
     params: [builder_null()],
     results: [vec_ref(f)],
-    locals: [],
+    locals: [f.vec_null(), f.vec_null()],
     body: builder_part(b_DATA)
       .append(.RefCast(true, .Named(f.leaf)))
       .concat(builder_count())
-      .append(.Call("flat_of${f.suffix}")),
+      .concat([.Call("flat_of${f.suffix}"), .LocalSet(1)])
+      .concat(builder_part(b_START))
+      .concat([
+        .RefCast(true, .Named(f.vec)),
+        .LocalSet(2),
+        .LocalGet(2),
+        .RefIsNull,
+        .If(.None, [.LocalGet(1), .RefAsNonNull, .Return], []),
+      ])
+      .concat(joined_to_start),
   }
 }
 

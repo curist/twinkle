@@ -11,7 +11,7 @@ use compiler.codegen.emit.variants.{is_nullable_extern_option}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
-use compiler.elem_family.{ElemFamily, pvec_family_of}
+use compiler.elem_family.{ElemFamily, family_by_type, pvec_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.ownership_mode.{is_flat, ownership_mode}
 
@@ -36,6 +36,10 @@ pub fn emit_array_literal(
     _ => error("emit_array_literal: expected Vector result, got ${mono_to_key(result_mono)}"),
   }
   elem_vt := val_type_of_mono(elem_mono, ctx.env)
+  case family_by_type(result_mono) {
+    .Some(fam) => return emit_typed_literal(items, fam, elem_mono, ctx, buf, fns),
+    .None => {},
+  }
 
   // Small literals fit entirely in the tail.
   if n <= 32 {
@@ -82,6 +86,37 @@ pub fn emit_array_literal(
     out = .append(.Call("rt_arr__push"))
   }
 
+  out
+}
+
+// All elements of a flat vector are in one array, whatever its length.
+fn emit_typed_literal(
+  items: Vector<PreparedAtom>,
+  fam: ElemFamily,
+  elem_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  leaf := case flat_leaf_of(fam) {
+    .Some(l) => l,
+    .None => error("emit_typed_literal: ${fam.mono_key} has no flat storage"),
+  }
+
+  // Wasm limits how many elements one instruction may take.
+  at_once := items.len().min(4000)
+  emit_item := fn(item: PreparedAtom, out: Vector<Instr>) Vector<Instr> {
+    out = fns.emit_atom(item, ctx, out)
+    emit_coerce_stack(fns.atom_val_type(item, ctx), fam.elem_wasm, elem_mono, ctx, out)
+  }
+  out := buf.concat([.I32Const(at_once), .I32Const(0), .RefNull(.Named("rt_types__VecInternal"))])
+  for i in 0..at_once {
+    out = emit_item(items[i], out)
+  }
+  out = .append(.ArrayNewFixed(leaf, at_once)).append(.StructNew(fam.pvec_type))
+  for i in at_once..items.len() {
+    out = emit_item(items[i], out).append(.Call("rt_arr__push${fam.suffix}"))
+  }
   out
 }
 

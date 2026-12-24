@@ -1,5 +1,6 @@
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.mono_type.{MonoType}
+use compiler.ownership_mode.{is_flat, ownership_mode}
 
 // Physically-typed vector element family. Pure: no BuiltinRegistry. `*_call` are
 // runtime function symbols the emitter calls directly (index fast path, box/unbox
@@ -150,6 +151,25 @@ pub fn elem_family_of(mono: MonoType) ElemFamily? {
   }
 
   .None
+}
+
+/// The family that every vector of type `mono` has, wherever it is kept. Then the type
+/// alone tells how a vector is stored: in a slot, a field, a container, a closure or as an
+/// argument of a function value. `.None` for vectors that are boxed at least in some places.
+pub fn family_by_type(mono: MonoType) ElemFamily? {
+  case elem_family_of(mono) {
+    .Some(f) => if f.is_by_type() {
+      .Some(f)
+    } else {
+      .None
+    },
+    .None => .None,
+  }
+}
+
+/// Whether the vectors of a family never have the boxed form.
+pub fn is_by_type(f: ElemFamily) Bool {
+  is_flat(ownership_mode()) and (f.mono_key == "vec_i64" or f.mono_key == "vec_bool")
 }
 
 // Families with MutVec runtime ops registered — the single source of truth for

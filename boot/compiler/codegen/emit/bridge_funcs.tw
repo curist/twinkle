@@ -12,7 +12,7 @@ use compiler.codegen.emit.runtime_abi.{
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, val_type_of_mono}
-use compiler.elem_family.{pvec_family_of}
+use compiler.elem_family.{is_by_type, pvec_family_of}
 use compiler.mono_type.{MonoType}
 
 pub fn iterator_next_helper_sym(result_mono: MonoType) String {
@@ -35,7 +35,9 @@ pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
         [.LocalGet(0), .StructGet(sum_layout.sym, variant.struct_field_offset + i)],
       )
       case pvec_family_of(variant.payload_types[i]) {
-        .Some(fam) => then_body = .append(.Call(fam.box_call)),
+        .Some(fam) => if !is_by_type(fam) {
+          then_body = .append(.Call(fam.box_call))
+        },
         .None => {},
       }
       then_body = emit_box_to_anyref(field_mono, ctx, then_body)
@@ -78,7 +80,9 @@ pub fn emit_variant_to_sum_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
           then_body = .concat([.LocalGet(2), .I32Const(i), .ArrayGet("rt_types__Array")])
           then_body = emit_erased_container_egress(field_mono, ctx, then_body)
           case pvec_family_of(sum_variant.payload_types[i]) {
-            .Some(fam) => then_body = .append(.Call(fam.unbox_call)),
+            .Some(fam) => if !is_by_type(fam) {
+              then_body = .append(.Call(fam.unbox_call))
+            },
             .None => {},
           }
         }

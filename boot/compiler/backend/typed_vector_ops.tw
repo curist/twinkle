@@ -1,0 +1,199 @@
+//! Calls the typed form of each runtime operation on a vector that is unboxed because of
+//! its type (`elem_family.family_by_type`).
+//!
+//! The source knows one operation for all element types. Which form an operand has follows
+//! from its type, so every call is decided by itself. Runs before boundary insertion,
+//! which then boxes an element only where the chosen operation asks for it.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
+use compiler.backend.local_monos.{collect_pattern_monos}
+use compiler.backend.prepared_ir.{CaptureParam}
+use compiler.backend.route_typed_vec.{SwappedSetSite}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{FuncId, LocalId}
+use compiler.elem_family.{ElemFamily, all_families, family_by_type, is_by_type}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+use lib.source.span.{Span}
+
+pub type TypedOps = .{ anf: AnfModule, swapped_sites: Vector<SwappedSetSite> }
+
+// What to call instead, by function id and family.
+type Forms = .{
+  // Decided by the type of the first argument.
+  by_operand: Dict<Int, Dict<String, FuncId>>,
+  // Decided by the type of the result.
+  by_result: Dict<Int, Dict<String, FuncId>>,
+}
+
+type Ctx = .{
+  forms: Forms,
+  set_unsafe: FuncId,
+  func_id: FuncId,
+  locals: Dict<Int, MonoType>,
+  globals: Dict<Int, MonoType>,
+}
+
+type Rewritten = .{ body: AnfExpr, sites: Vector<SwappedSetSite> }
+
+type LetOp = .{ local: LocalId, op: AnfOp, at: Span }
+
+pub fn use_typed_ops(
+  anf: AnfModule,
+  env: ResolvedEnv,
+  captures: Dict<Int, Vector<CaptureParam>>,
+  builtins: BuiltinRegistry,
+) TypedOps {
+  families := all_families().filter(is_by_type)
+  if families.is_empty() {
+    return .{ anf, swapped_sites: [] }
+  }
+
+  forms := forms_of(families, builtins)
+  sites: Vector<SwappedSetSite> = []
+  anf.functions = collect func in anf.functions {
+    ctx := Ctx.{
+      forms,
+      set_unsafe: builtins.id("vector$set_unsafe"),
+      func_id: func.func_id,
+      locals: local_types(func, captures.get(func.func_id.id).unwrap_or([]), env, anf.global_monos),
+      globals: anf.global_monos,
+    }
+    r := ctx.rewrite(func.body, sites)
+    sites = r.sites
+    func.body = r.body
+    func
+  }
+  .{ anf, swapped_sites: sites }
+}
+
+fn forms_of(families: Vector<ElemFamily>, b: BuiltinRegistry) Forms {
+  typed := fn(name: String) Dict<String, FuncId> {
+    out: Dict<String, FuncId> = Dict.new()
+    for f in families {
+      out[f.mono_key] = b.id("${name}${f.suffix}")
+    }
+    out
+  }
+  by_operand: Dict<Int, Dict<String, FuncId>> = Dict.new()
+  for op in [
+    "len",
+    "gather",
+    "slice",
+    "concat",
+    "drop_last",
+    "append",
+    "builder_from",
+    "builder_freeze",
+  ] {
+    by_operand[b.id("vector$${op}").id] = typed("vector$${op}")
+  }
+  by_operand[b.id("vector$builder_push").id] = typed("vector$builder_push_raw")
+  by_operand[b.id("vector$set_unsafe").id] = typed("vector$set")
+  by_result: Dict<Int, Dict<String, FuncId>> = Dict.new()
+  by_result[b.id("vector$builder_new").id] = typed("vector$builder_new")
+  by_result[b.id("dict$keys").id] = typed("dict$keys")
+  .{ by_operand, by_result }
+}
+
+fn local_types(
+  func: AnfFunctionDef,
+  captures: Vector<CaptureParam>,
+  env: ResolvedEnv,
+  globals: Dict<Int, MonoType>,
+) Dict<Int, MonoType> {
+  out := func.op_result_mono
+  for p in func.params {
+    out[p.local.id] = p.ty
+  }
+  for c in captures {
+    out[c.local_id.id] = c.ty
+    out[c.param_local.id] = c.ty
+  }
+  for local, ty in collect_pattern_monos(func.body, func, env, globals, Dict.new()) {
+    out[local] = ty
+  }
+  out
+}
+
+fn type_of(ctx: Ctx, atom: Atom) MonoType? {
+  case atom {
+    .ALocal(lid) => ctx.locals.get(lid.id),
+    .AGlobalLocal(gid) => ctx.globals.get(gid.id),
+    _ => .None,
+  }
+}
+
+fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId? {
+  operand := fn() MonoType? { ctx.type_of(try args.first()) }
+  (forms, ty) := case ctx.forms.by_operand.get(fid.id) {
+    .Some(forms) => (forms, operand()),
+    .None => (try ctx.forms.by_result.get(fid.id), ctx.locals.get(result.id)),
+  }
+  fam := try family_by_type(try ty)
+  forms.get(fam.mono_key)
+}
+
+fn rewrite(ctx: Ctx, body: AnfExpr, sites: Vector<SwappedSetSite>) Rewritten {
+  lets: Vector<LetOp> = []
+  cur := body
+  done := false
+  for !done {
+    case cur {
+      .Let(local, op, at, rest) => {
+        case op {
+          .ACall(.AGlobalFunc(fid), args) => case ctx.typed_form(local, fid, args) {
+            .Some(typed) => {
+              if fid.id == ctx.set_unsafe.id {
+                sites = .append(ctx.site_of(local, args[0]))
+              }
+              op = .ACall(.AGlobalFunc(typed), args)
+            },
+            .None => {},
+          },
+          .AIf(c, a, b) => {
+            ra := ctx.rewrite(a, sites)
+            rb := ctx.rewrite(b, ra.sites)
+            sites = rb.sites
+            op = .AIf(c, ra.body, rb.body)
+          },
+          .AMatch(scrutinee, arms) => {
+            typed_arms := collect arm in arms {
+              r := ctx.rewrite(arm.body, sites)
+              sites = r.sites
+              arm.body = r.body
+              arm
+            }
+            op = .AMatch(scrutinee, typed_arms)
+          },
+          .ALoop(inner) => {
+            r := ctx.rewrite(inner, sites)
+            sites = r.sites
+            op = .ALoop(r.body)
+          },
+          .ADefer(inner) => {
+            r := ctx.rewrite(inner, sites)
+            sites = r.sites
+            op = .ADefer(r.body)
+          },
+          _ => {},
+        }
+        lets = .append(.{ local, op, at })
+        cur = rest
+      },
+      _ => done = true,
+    }
+  }
+  i := lets.len() - 1
+  for i >= 0 {
+    l := lets[i]
+    cur = .Let(l.local, l.op, l.at, cur)
+    i = .dec()
+  }
+  .{ body: cur, sites }
+}
+
+fn site_of(ctx: Ctx, result: LocalId, vec: Atom) SwappedSetSite {
+  suffix := ctx.type_of(vec).and_then(family_by_type).map(fn(f) { f.suffix }).unwrap_or("")
+  .{ func_id: ctx.func_id.id, result_source_local: result.id, suffix }
+}

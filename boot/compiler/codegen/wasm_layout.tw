@@ -7,7 +7,7 @@ use compiler.backend.context.{BackendContext}
 use compiler.backend.repr_policy.{ElemRepr}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.core_ir.{FieldId, VariantId}
-use compiler.elem_family.{elem_family_of}
+use compiler.elem_family.{elem_family_of, family_by_type}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{
   ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, TypeEntry,
@@ -25,6 +25,8 @@ pub type WasmLayout = {
   Sum(WasmSumLayout),
   Closure(WasmClosureLayout),
   Vector_(WasmLayout),
+  // A vector that is unboxed because of its type, by the name of its struct.
+  TypedVector_(String),
   Dict_(WasmLayout, WasmLayout),
   Iterator_(WasmIteratorLayout),
   Cell_(WasmLayout),
@@ -145,7 +147,10 @@ fn layout_of_with_facts(
     .String => .Scalar(.WAnyref),
     .Never => error("layout_of called on Never — must be handled as unreachable"),
     .Named(tid, args) => layout_of_named(tid, args, env, typed_vector_fields, typed_vector_payloads),
-    .Vector(elem) => .Vector_(layout_hint_of(elem, env)),
+    .Vector(elem) => case family_by_type(ty) {
+      .Some(fam) => .TypedVector_(fam.pvec_type),
+      .None => .Vector_(layout_hint_of(elem, env)),
+    },
     .Dict(k, v) => .Dict_(layout_hint_of(k, env), layout_hint_of(v, env)),
     .Function(params, ret) => layout_of_function(params, ret, env),
     .Optional(inner) => layout_of_optional(inner, env),
@@ -479,6 +484,7 @@ pub fn val_type_of(layout: WasmLayout) ValType {
     .Sum(s) => .Ref(true, .Named(s.sym)),
     .Closure(c) => .Ref(true, .Named(c.closure_sym)),
     .Vector_(_) => .Ref(true, .Named("rt_types__PVec")),
+    .TypedVector_(name) => .Ref(true, .Named(name)),
     .Dict_(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Iterator_(it) => .Ref(true, .Named(it.state_sym)),
     .Cell_(inner) => .Ref(true, .Named("$Cell_${inner.cell_layout_key()}")),
@@ -497,6 +503,7 @@ fn val_type_key(layout: WasmLayout) String {
     .Sum(s) => s.sym,
     .Closure(c) => c.closure_sym,
     .Vector_(_) => "arr",
+    .TypedVector_(name) => name,
     .Dict_(_, _) => "dict",
     .Iterator_(it) => it.state_sym,
     .Cell_(inner) => "cell_${inner.cell_layout_key()}",
@@ -604,7 +611,10 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
         ),
       }
     },
-    .Vector(_) => .Ref(true, .Named("rt_types__PVec")),
+    .Vector(_) => case family_by_type(ty) {
+      .Some(fam) => .Ref(true, .Named(fam.pvec_type)),
+      .None => .Ref(true, .Named("rt_types__PVec")),
+    },
     .Dict(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Function(_, _) => .Ref(true, .Named("rt_types__Closure")),
     .Optional(inner) => case inner {

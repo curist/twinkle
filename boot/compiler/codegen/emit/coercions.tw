@@ -5,7 +5,7 @@ use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
 use compiler.core_ir.{FuncId}
-use compiler.elem_family.{ElemFamily, elem_family_of}
+use compiler.elem_family.{ElemFamily, elem_family_of, is_by_type}
 use compiler.mono_type.{MonoType}
 
 pub fn emit_coerce_stack(
@@ -45,12 +45,13 @@ pub fn emit_coerce_stack(
 
   case to {
     .Anyref => {
-      // A typed PVec family value must be boxed to PVec before erasing to
+      // Unless its type says that it is always typed,
+      // a typed PVec family value must be boxed to PVec before erasing to
       // anyref: a bare upcast of the distinct typed struct would trap on the
       // later cast back to PVec. Box first, then use the normal vector erase.
       pre := case from {
         .Ref(_, .Named(fname)) => case elem_family_of(mono) {
-          .Some(fam) => if fname == fam.pvec_type {
+          .Some(fam) => if fname == fam.pvec_type and !is_by_type(fam) {
             buf.append(.Call(fam.box_call))
           } else {
             buf
@@ -75,7 +76,7 @@ pub fn emit_coerce_stack(
       // the generic path unchanged.
       typed_dest: ElemFamily? = case to {
         .Ref(_, .Named(to_name)) => case elem_family_of(mono) {
-          .Some(fam) => if to_name == fam.pvec_type {
+          .Some(fam) => if to_name == fam.pvec_type and !is_by_type(fam) {
             .Some(fam)
           } else {
             .None

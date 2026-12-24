@@ -10,6 +10,8 @@
 //! Nothing is ever converted inside a group. Operations that go through all elements anyway
 //! (`gather`, sorting, literals, comparison) may convert at their edges instead.
 //!
+//! `Int` and `Bool` vectors are not planned: their type alone makes them typed.
+//!
 //! Used with flat storage only, in place of `typed_param_abi` and the eligibility part of
 //! `route_typed_vec`. Whether a vector is shared plays no part here.
 
@@ -20,8 +22,8 @@ use compiler.backend.route_typed_vec.{FuncStorage}
 use compiler.base_env.{first_user_type_id}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LibExport}
-use compiler.elem_family.{elem_family_of, mutvec_families}
-use compiler.mono_type.{TypeId}
+use compiler.elem_family.{ElemFamily, elem_family_of, family_by_type, mutvec_families}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
 
 pub type StoragePlan = .{
@@ -50,8 +52,6 @@ type FuncPlaces = .{ pf: PreparedFunc, base: Int, result: Int }
 type OpKind = {
   // Reads the vector and keeps nothing of it.
   Reads,
-  // Returns a changed version of its first argument.
-  Updates,
   // Creates a vector.
   Creates,
   NewBuilder,
@@ -76,6 +76,14 @@ fn is_place(place: Int) Bool {
   place >= 0
 }
 
+// Vectors that are typed because of their type need no plan.
+fn grouped_family_of(ty: MonoType) ElemFamily? {
+  case family_by_type(ty) {
+    .Some(_) => .None,
+    .None => elem_family_of(ty),
+  }
+}
+
 pub fn plan_vector_storage(
   funcs: Vector<PreparedFunc>,
   exports: Vector<LibExport>,
@@ -97,7 +105,7 @@ pub fn plan_vector_storage(
     for sid, _ in pf.slots {
       top = .max(sid + 1)
     }
-    result := if elem_family_of(pf.return_mono).is_some() {
+    result := if grouped_family_of(pf.return_mono).is_some() {
       g.count + top
     } else {
       -1
@@ -127,11 +135,8 @@ fn known_ops(b: BuiltinRegistry) Dict<Int, OpKind> {
   out[b.id("vector$len").id] = .Reads
   out[b.id("vector$get").id] = .Reads
   out[b.id("vector$gather").id] = .Creates
-  out[b.id("vector$sort_i64").id] = .Creates
   out[b.id("vector$sort_f64").id] = .Creates
   out[b.id("vector$make").id] = .Creates
-  out[b.id("vector$set_unsafe").id] = .Updates
-  out[b.id("vector$append").id] = .Updates
   out[b.id("vector$builder_new").id] = .NewBuilder
   out[b.id("vector$builder_push").id] = .Pushes
   out[b.id("vector$builder_freeze").id] = .Freezes
@@ -141,7 +146,7 @@ fn known_ops(b: BuiltinRegistry) Dict<Int, OpKind> {
 // ── Places ──────────────────────────────────────────────────────────
 fn slot_place(f: FuncPlaces, sid: SlotId) Int {
   case f.pf.slots.get(sid.id) {
-    .Some(info) => if elem_family_of(info.mono).is_some() {
+    .Some(info) => if grouped_family_of(info.mono).is_some() {
       f.base + sid.id
     } else {
       -1
@@ -384,15 +389,6 @@ fn add_builtin(
   case ctx.known.get(fid.id) {
     .Some(.Reads) => g.need_boxed(dst),
     .Some(.Creates) => g,
-    .Some(.Updates) => {
-      first := f.atom_place(args[0])
-      g = .box_all(f, args.slice(1, args.len())).join(first, dst)
-      if f.has_updates(args[0]) {
-        g
-      } else {
-        g.need_boxed(first)
-      }
-    },
     .Some(.NewBuilder) => {
       if is_place(dst) {
         g.builders = .append(dst)
@@ -402,18 +398,6 @@ fn add_builtin(
     .Some(.Pushes) => g.box_all(f, args.slice(1, args.len())),
     .Some(.Freezes) => g.join(f.atom_place(args[0]), dst),
     .None => g.box_all(f, args).need_boxed(dst),
-  }
-}
-
-// Only these families have an update and an append for the typed form.
-fn has_updates(f: FuncPlaces, a: PreparedAtom) Bool {
-  case a {
-    .ASlot(sid) => case f.pf.slots.get(sid.id).map(fn(info) { info.mono }) {
-      .Some(.Vector(.Int)) => true,
-      .Some(.Vector(.Bool)) => true,
-      _ => false,
-    },
-    _ => false,
   }
 }
 
