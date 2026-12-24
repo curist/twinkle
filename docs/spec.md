@@ -626,13 +626,16 @@ expression statements introduce no name and must have type `Void`.
 **Type checking:** the statements are checked in source order, like those of a function
 body. A statement can use only the values bound before it, and where it needs a type, as
 in `a[0].len()`, the type must be known by then. It can come from an earlier statement or
-from the body of a function that uses the value, wherever that function is declared:
+from the body of a function that uses the value, wherever that function is declared, and
+also if the function uses other values that are bound later:
 
 ```tw
 last := Cell.new([])
-fn put(n: Int) { last.set([n]) }   // last is a Cell<Vector<Int>>
+fn put(n: Int) { last.set([n + step]) }   // last is a Cell<Vector<Int>>
+show := fn() { last.get()[0].to_string() }
+step := 2
 put(3)
-println("${last.get()[0] + 1}")
+println(show())
 ```
 
 **Entry point:** the program *is* its top-level initialization sequence; there is

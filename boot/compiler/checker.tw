@@ -6897,7 +6897,7 @@ fn settle_results(module: Module, ctx: InferCtx) CheckOut {
     }
   }
 
-  st := top.settling(open, open_top_level_values(module)).settle_all()
+  st := top.settling(open, open_top_level_values(module, 0)).settle_all()
   ctx.env = st.tops[0].ctx.env
 
   for name in st.open.keys() {
@@ -6992,17 +6992,38 @@ fn settle_all(st: Settling) Settling {
   found := true
 
   for found {
-    before := st.open.len() + st.values.len()
+    before := st.left()
     st.endless = []
 
     for group in st.groups(st.open.keys()) {
       st = .settle_group(group)
     }
 
-    found = st.open.len() > 0 and st.open.len() + st.values.len() < before
+    found = st.open.len() > 0 and st.left() < before
   }
 
   st
+}
+
+// Settle the values as well that no open function uses.
+fn settle_values(st: Settling) Settling {
+  found := st.values.len() > 0
+
+  for found {
+    before := st.left()
+
+    for group in st.groups(st.values.keys().map(value_key)) {
+      st = .settle_group(group)
+    }
+
+    found = st.values.len() > 0 and st.left() < before
+  }
+
+  st
+}
+
+fn left(st: Settling) Int {
+  st.open.len() + st.values.len()
 }
 
 // ── Modules that import each other ──────────────────────────────────
@@ -7149,8 +7170,9 @@ type TopLevelValue = .{ stmt: Stmt, value: Expr, names: Vector<String>, rest: fn
 
 // Top-level statements that bind values without a type annotation, by the first name.
 // Functions see the last value of a name that is bound again with `:=`. Statements between
-// two such bindings see another one, so what uses such a name is left out.
-fn open_top_level_values(module: Module) Dict<String, TopLevelValue> {
+// two such bindings see another one, so what uses such a name is left out. Only the values
+// that are bound at the item `start` or later count.
+fn open_top_level_values(module: Module, start: Int) Dict<String, TopLevelValue> {
   out: Dict<String, TopLevelValue> = Dict.new()
   places: Dict<String, Int> = Dict.new()
   last: Dict<String, Int> = Dict.new()
@@ -7180,7 +7202,6 @@ fn open_top_level_values(module: Module) Dict<String, TopLevelValue> {
     }
     annotated := case item {
       .Stmt(.Let(ls)) => ls.ty.is_some(),
-      .Stmt(.LetPattern(lp)) => lp.ty.is_some(),
       _ => false,
     }
 
@@ -7194,7 +7215,7 @@ fn open_top_level_values(module: Module) Dict<String, TopLevelValue> {
           last[name] = i
         }
 
-        if !annotated and value.names.len() > 0 {
+        if !annotated and i >= start and value.names.len() > 0 {
           out[value.names[0]] = value
           places[value.names[0]] = i
         }
@@ -7276,7 +7297,8 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
   for _, f in st.open {
     for (i, name) in f.uses {
       case start[i].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
-        .Some(ret) => start[i].metas = metas_of(ret, start[i].metas),
+        // A statement can have found out more about it.
+        .Some(ret) => start[i].metas = metas_of(zonk(ret, start[i].ctx.subst), start[i].metas),
         .None => {},
       }
     }
@@ -7393,13 +7415,16 @@ fn with_result(f: OpenFunction, tops: Vector<UnknownTopLevel>, result: ResultTyp
 fn settle_value(st: Settling, value: TopLevelValue, found: UnknownTopLevel) Settling {
   types := found.value_types(value)
   open_rets := collect name in st.open.keys() {
-    st.tops[0].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
+    ret := st.tops[0].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
+    zonk(ret, st.tops[0].ctx.subst)
   }
   waiting := open_rets.fold([], fn(ids: Vector<Int>, ret) { metas_of(ret, ids) })
 
   for ty in types {
     case ty {
-      .MetaVar(_) => return st,
+      .MetaVar(id) => if !found.live.contains(id) {
+        return st
+      },
       _ => if metas_of(ty, []).any(fn(id) { waiting.contains(id) }) {
         return st
       },
@@ -7407,8 +7432,7 @@ fn settle_value(st: Settling, value: TopLevelValue, found: UnknownTopLevel) Sett
   }
 
   for name, i in value.names {
-    st.tops[0].ctx = .bind_local(name, types[i])
-    st.tops[0].metas = metas_of(types[i], st.tops[0].metas)
+    st.tops[0] = .with_value(name, types[i])
   }
 
   if found.ctx.next_meta > st.tops[0].ctx.next_meta {
@@ -7417,6 +7441,30 @@ fn settle_value(st: Settling, value: TopLevelValue, found: UnknownTopLevel) Sett
 
   st.values = .remove(value.names[0])
   st
+}
+
+// Give a value its type. The open parts are unknown, unless a statement uses them already.
+fn with_value(top: UnknownTopLevel, name: String, ty: MonoType) UnknownTopLevel {
+  top.ctx = .bind_local(name, ty)
+  top.metas = metas_of(ty, []).filter(fn(id) { !top.live.contains(id) }).concat(top.metas)
+  top
+}
+
+// `ctx` can have joined one of the `live` types with another open one. This gives it the name
+// back that the statements use.
+fn live_names(top: UnknownTopLevel, ctx: InferCtx) Dict<Int, MonoType> {
+  names: Dict<Int, MonoType> = Dict.new()
+
+  for id in top.live {
+    case zonk(.MetaVar(id), ctx.subst) {
+      .MetaVar(same) => if !top.live.contains(same) {
+        names[same] = .MetaVar(id)
+      },
+      _ => {},
+    }
+  }
+
+  names
 }
 
 fn value_types(top: UnknownTopLevel, value: TopLevelValue) Vector<MonoType> {
@@ -7610,8 +7658,7 @@ fn infer_value(top: UnknownTopLevel, value: TopLevelValue) UnknownTopLevel {
 
   for name in value.names {
     ty := zonk(r.ctx.lookup_local(name).unwrap_or(.Void), r.ctx.subst)
-    top.ctx = .bind_local(name, ty)
-    top.metas = metas_of(ty, top.metas)
+    top = .with_value(name, zonk(ty, top.live_names(r.ctx)))
   }
 
   top.ctx.next_meta = r.ctx.next_meta
@@ -7628,8 +7675,22 @@ fn infer_result(top: UnknownTopLevel, decl: FunctionDecl) InferredResult {
   top.ctx = m.ctx
   body := top.infer_body(decl, m.ty)
   result := top.inferred_result(body.ctx, m.ty)
-  result.clean = result.clean and body.diags.len() == 0
+  stands := result.type_params.len() == 0 and is_known_result(result.ret)
+  result.clean = result.clean and (body.diags.len() == 0 or stands)
   result
+}
+
+// Whether the result type `ret` stands even if the body has an error. The error can be that
+// some other type is not known yet, as that of `xs := []` in `fn show() { "${xs}" }`. What
+// has an error is itself of an open type or `Void`, and does not decide between numbers.
+fn is_known_result(ret: MonoType) Bool {
+  case ret {
+    .MetaVar(_) => false,
+    .Void => false,
+    .Never => false,
+    .ErrorType => false,
+    _ => !has_number(ret) and type_parts(ret).all(is_known_result),
+  }
 }
 
 // Check the body with the result `ret`, which it can decide on.
@@ -7672,19 +7733,16 @@ fn inferred_result(top: UnknownTopLevel, ctx: InferCtx, ret: MonoType) InferredR
       metas_of(zonk(.MetaVar(id), ctx.subst), ids)
     },
   )
-  own: Dict<Int, MonoType> = Dict.new()
 
-  // The result can share an open type with a statement before the use.
   for id in top.live {
     case zonk(.MetaVar(id), ctx.subst) {
-      .MetaVar(same) => if !top.live.contains(same) {
-        own[same] = .MetaVar(id)
-      },
+      .MetaVar(_) => {},
       ty => unknown = metas_of(ty, unknown),
     }
   }
 
-  ret = zonk(ret, own)
+  // The result can share an open type with a statement before the use.
+  ret = zonk(ret, top.live_names(ctx))
   tied := metas_of(ret, []).any(fn(id) { unknown.contains(id) })
   result := generalize(ret, top.live)
   .{
@@ -7831,7 +7889,13 @@ fn collect_module_aliases(module: Module) Dict<String, Bool> {
 }
 
 // ── Top-level statements ────────────────────────────────────────────
-type TopLevelCheck = .{ ctx: InferCtx, diags: Vector<DiagKind>, bindings: Vector<TopLevelBinding> }
+type TopLevelCheck = .{
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+  // Errors that probably come from an error in a function. They count if there is none.
+  held: Vector<DiagKind>,
+  bindings: Vector<TopLevelBinding>,
+}
 
 // Check the top-level statements in order and once, like those of a function body. All that
 // they need to know of a function is its type.
@@ -7841,7 +7905,10 @@ type TopLevelCheck = .{ ctx: InferCtx, diags: Vector<DiagKind>, bindings: Vector
 // was a closure bound there.
 fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
   diags: Vector<DiagKind> = []
+  held: Vector<DiagKind> = []
   bindings: Vector<TopLevelBinding> = []
+  used: Dict<String, Bool> = Dict.new()
+  told: Told? = .None
 
   for item, i in module.items {
     stmt := case item {
@@ -7850,8 +7917,7 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
     }
 
     if ctx.open_functions.len() > 0 {
-      block := Block.{ stmts: [stmt], tail: .None, span: .{ file_id: 0, start: 0, end: 0 } }
-      ctx = .settle_used(module, i, block.mentioned_names())
+      ctx = .settle_used(module, i, names_in(stmt))
     }
 
     r := check_top_level_stmt(stmt, ctx, diags)
@@ -7859,10 +7925,32 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
     // The body of a function can tell the type that is missing, as that of `cell` in
     // `fn put(n: Int) { cell.set([n]) }` with `cell := Cell.new([])`.
     if r.diags.len() > diags.len() and ctx.has_open_top_level() {
-      again := check_top_level_stmt(stmt, ctx.told_by_functions(module, i), diags)
+      if told.is_none() {
+        used = names_used_by_functions(module)
+      }
 
-      if again.diags.len() < r.diags.len() {
-        r = again
+      if told.map(fn(t) { t.is_outdated(ctx, used) }).unwrap_or(true) {
+        t := ctx.told_by_functions(module, i, used)
+        again := check_top_level_stmt(stmt, t.ctx, diags)
+
+        if again.diags.len() <= r.diags.len() {
+          r = again
+        }
+
+        if r.diags.len() > diags.len() and t.left.len() > 0 {
+          t = .told_despite_errors(used)
+          again = check_top_level_stmt(stmt, t.ctx, diags)
+
+          if again.diags.len() == diags.len() {
+            held = .concat(r.diags.slice(diags.len(), r.diags.len()))
+          }
+
+          if again.diags.len() <= r.diags.len() {
+            r = again
+          }
+        }
+
+        told = .Some(t)
       }
     }
 
@@ -7878,7 +7966,7 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
     }
   }
 
-  .{ ctx, diags, bindings }
+  .{ ctx, diags, held, bindings }
 }
 
 // Whether there is a top-level value or a function whose type is not known in full.
@@ -7933,7 +8021,7 @@ fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>)
     }
   }
 
-  st := ctx.seen_by_functions(module, index).settling(open, Dict.new())
+  st := ctx.seen_by_functions(module, index).settling(open, open_top_level_values(module, index))
 
   for group in st.groups(used) {
     st = .settle_group(group)
@@ -7983,16 +8071,55 @@ fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
   linked
 }
 
+// What the functions told before a statement. It holds until something changes that they use.
+type Told = .{
+  ctx: InferCtx,
+  // The functions that have an error by now, seen from `top`.
+  left: Vector<FunctionDecl>,
+  top: UnknownTopLevel,
+  // What the functions use: the open types, and the values whose types were not known at all.
+  open: Vector<MonoType>,
+  unknown: Vector<String>,
+}
+
 // What the functions tell about the types of top-level values and about their own results,
 // before the statement at `index` is checked. One that has an error by now tells nothing.
-fn told_by_functions(ctx: InferCtx, module: Module, index: Int) InferCtx {
-  top := ctx.seen_by_functions(module, index)
-  left := collect item in module.items {
+fn told_by_functions(ctx: InferCtx, module: Module, index: Int, used: Dict<String, Bool>) Told {
+  open: Dict<String, FunctionDecl> = Dict.new()
+  left: Vector<FunctionDecl> = []
+
+  for item in module.items {
     case item {
-      .Function(decl) => decl,
-      _ => continue,
+      .Function(decl) => {
+        left = .append(decl)
+
+        if ctx.may_settle(decl.name) {
+          open[decl.name] = decl
+        }
+      },
+      _ => {},
     }
   }
+
+  // They can use a later value too, which has the type that its own statement will give it.
+  st := ctx
+    .seen_by_functions(module, index)
+    .settling(open, open_top_level_values(module, index))
+    .settle_values()
+  top := st.tops[0]
+  top.ctx.env = ctx.env
+  unknown: Vector<String> = []
+
+  for _, value in st.values {
+    unknown = .concat(value.names.filter(fn(name) { used.has(name) }))
+  }
+
+  // A guess at the type of such a value can be wrong.
+  top.metas = unknown.fold(
+    [],
+    fn(ids: Vector<Int>, name) { metas_of(top.ctx.lookup_local(name).unwrap_or(.Void), ids) },
+  )
+  top.live = []
   found := true
 
   for found {
@@ -8002,8 +8129,7 @@ fn told_by_functions(ctx: InferCtx, module: Module, index: Int) InferCtx {
     for decl in left {
       r := check_function(decl, top.ctx, [])
 
-      if r.diags.len() > 0
-        or UnknownTopLevel.{ ctx: top.ctx, metas: top.metas, live: [] }.is_guessed(r.ctx) {
+      if r.diags.len() > 0 or top.is_guessed(r.ctx) {
         waiting = .append(decl)
       } else {
         top.ctx.subst = r.ctx.subst
@@ -8017,7 +8143,89 @@ fn told_by_functions(ctx: InferCtx, module: Module, index: Int) InferCtx {
 
   ctx.subst = top.ctx.subst
   ctx.next_meta = top.ctx.next_meta
-  ctx
+  .{ ctx, left, top, open: ctx.open_types(used), unknown }
+}
+
+// What the functions with an error tell as well.
+fn told_despite_errors(told: Told, used: Dict<String, Bool>) Told {
+  ctx := told.left.fold(
+    told.top.ctx,
+    fn(ctx: InferCtx, decl) {
+      r := check_function(decl, ctx, [])
+      ctx.subst = r.ctx.subst
+      ctx.next_meta = r.ctx.next_meta
+      ctx
+    },
+  )
+  told.ctx.subst = ctx.subst
+  told.ctx.next_meta = ctx.next_meta
+  told.open = told.ctx.open_types(used)
+  told
+}
+
+// Whether the functions can tell more now.
+fn is_outdated(told: Told, ctx: InferCtx, used: Dict<String, Bool>) Bool {
+  told.unknown.any(fn(name) { ctx.lookup_local(name).is_some() })
+    or told.open != ctx.open_types(used)
+}
+
+// The types of the top-level values and of the functions in `used` that are not known in full.
+fn open_types(ctx: InferCtx, used: Dict<String, Bool>) Vector<MonoType> {
+  values := collect name, ty in ctx.locals[0] {
+    known := zonk(ty, ctx.subst)
+
+    if !used.has(name) or !contains_meta(known) {
+      continue
+    }
+
+    known
+  }
+  results := collect name in ctx.open_functions.keys() {
+    case ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+      .Some(ret) => zonk(ret, ctx.subst),
+      .None => continue,
+    }
+  }
+  values.concat(results)
+}
+
+// All names that the functions mention, also through top-level values.
+fn names_used_by_functions(module: Module) Dict<String, Bool> {
+  mentioned: Dict<String, Vector<String>> = Dict.new()
+  next: Vector<String> = []
+
+  for item in module.items {
+    case item {
+      .Function(decl) => next = .concat(decl.body.mentioned_names()),
+      .Stmt(stmt) => {
+        for name in stmt.bound_names() {
+          mentioned[name] = .unwrap_or([]).concat(names_in(stmt))
+        }
+      },
+      _ => {},
+    }
+  }
+
+  used: Dict<String, Bool> = Dict.new()
+
+  for next.len() > 0 {
+    found: Vector<String> = []
+
+    for name in next {
+      if !used.has(name) {
+        used[name] = true
+        found = .concat(mentioned[name].unwrap_or([]))
+      }
+    }
+
+    next = found
+  }
+
+  used
+}
+
+fn names_in(stmt: Stmt) Vector<String> {
+  Block.{ stmts: [stmt], tail: .None, span: .{ file_id: 0, start: 0, end: 0 } }.mentioned_names()
 }
 
 // A function can decide the open type of a top-level value, as of `xs := []`, but not on one
@@ -8239,6 +8447,10 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   forms = forms.ctx.report_short_forms(0, [], forms.diags)
   ctx = forms.ctx
   cur_diags = forms.diags
+
+  if !has_errors(cur_diags) {
+    cur_diags = .concat(top_level.held)
+  }
 
   open_imports := ctx.first_uses(unknown_imports)
 

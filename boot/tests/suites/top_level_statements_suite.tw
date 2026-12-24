@@ -168,6 +168,116 @@ fn test_order_of_statements() Result<Void, String> {
   )
 }
 
+// Functions can use a value that is bound after the statement which needs them. It makes no
+// difference whether its type is written.
+fn test_later_values() Result<Void, String> {
+  for (functions, uses, (name, ty, value), last) in [
+    (
+      "fn log(s: String) Void { c.update(fn(xs) { xs.append(s.concat(sep)) }) }",
+      "size := fn() { c.get()[0].len() }",
+      ("sep", "String", "\";\""),
+      "log(\"ab\")\nproc.exit(size())",
+    ),
+    (
+      "fn log(s: String) Void { c.set([opts[0].concat(s)]) }",
+      "size := fn() { c.get()[0].len() }",
+      ("opts", "Vector<String>", "[\"a\"]"),
+      "log(\"ab\")\nproc.exit(size())",
+    ),
+    (
+      "fn put(n: Int) Void { c.set(c.get().append(n + step)) }",
+      "show := fn() { \"\${c.get()}\" }",
+      ("step", "Int", "2"),
+      "put(1)\nproc.exit(show().len())",
+    ),
+    (
+      "fn put(n: Int) { c.set(c.get().append(n + cfg.step)) }",
+      "println(\"\${c.get()}\")",
+      ("cfg", "Cfg", "Cfg.{ step: 2 }"),
+      "put(1)\nproc.exit(c.get()[0])",
+    ),
+    (
+      "fn f() { if on { c.get() } else { [sep.len()] } }",
+      "x := fn() { f()[0] + 1 }",
+      ("(sep, on)", "(String, Bool)", "(\"ab\", false)"),
+      "c.set([1])\nproc.exit(x())",
+    ),
+    // The later value needs another one, and a function.
+    (
+      "fn log(s: String) Void { c.set([opts[0].concat(s)]) }\nfn mk() { [sep] }",
+      "size := fn() { c.get()[0].len() }\nsep := \"a\"",
+      ("opts", "Vector<String>", "mk()"),
+      "log(\"ab\")\nproc.exit(size())",
+    ),
+    // It is open itself.
+    (
+      "fn log(s: String) Void { c.set(all.concat([s])) }",
+      "size := fn() { c.get()[0].len() }",
+      ("all", "Vector<String>", "[]"),
+      "log(\"abc\")\nproc.exit(size())",
+    ),
+  ] {
+    for binding in ["${name} := ${value}", "${name}: ${ty} = ${value}"] {
+      before := "use @std.proc\ntype Cfg = .{ step: Int }\nc := Cell.new([])"
+
+      for source in [
+        [before, functions, uses, binding, last].join("\n"),
+        [before, uses, binding, last, functions].join("\n"),
+        [before, uses, functions, binding, last].join("\n"),
+      ] {
+        got := try codegen_harness
+          .run_exit_code(source)
+          .map_err(fn(e) {
+            "${e}: ${source}"
+          })
+
+        if got != 3 {
+          return .Err("exit code ${got}, not 3: ${source}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// A function without a result annotation whose body tells the result, although it uses a type
+// that is not known yet.
+fn test_known_result() Result<Void, String> {
+  for body in ["\"\${a}\"", "for e in a { println(e.to_string()) }\n \"[]\""] {
+    for result in ["", "String "] {
+      f := "fn f() ${result}{ ${body} }"
+      uses := "a := []\nn := f().len()\na = .append(1)\nproc.exit(n)"
+
+      for source in ["${f}\n${uses}", "${uses}\n${f}"] {
+        got := try codegen_harness.run_exit_code("use @std.proc\n${source}")
+
+        if got != 2 {
+          return .Err("exit code ${got}: ${source}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// An error in a function is the only one, although the statements miss a type then.
+fn test_error_in_function() Result<Void, String> {
+  for source in [
+    "c := Cell.new([])\nfn log(s: String) Void { c.set([s])\n x: Int = \"a\" }\nsize := fn() { c.get()[0].len() }\nlog(\"ab\")\nprintln(\"\${size()}\")",
+    "fn f() { x: Int = \"a\"\n \"s\" }\ns := f()\nprintln(\"\${s.len()}\")",
+  ] {
+    found := messages(source)
+
+    if found.len() != 1 or !found[0].contains("type mismatch") {
+      return .Err("${found}: ${source}")
+    }
+  }
+
+  .Ok({})
+}
+
 // Functions see the last of several values with one name.
 fn test_repeated_name() Result<Void, String> {
   got := try codegen_harness.run_exit_code(
@@ -188,5 +298,8 @@ pub fn suite() runner.Suite {
     .test("a function can tell a type", test_types_told_by_functions)
     .test("a statement can tell a type", test_types_told_by_statements)
     .test("a statement only knows those before it", test_order_of_statements)
+    .test("a function uses a later value", test_later_values)
+    .test("a function whose result is known", test_known_result)
+    .test("an error in a function", test_error_in_function)
     .test("a name that is bound twice", test_repeated_name)
 }

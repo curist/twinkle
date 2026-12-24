@@ -988,6 +988,12 @@ each kind of top-level item.
   once, in order, before the functions, and every error and constraint is kept. A function
   whose result depends on an open value gets its type where a statement first uses it, as a
   closure there would. If a statement lacks a type, the bodies of the functions are asked.
+  A function can use values that are bound later. They have the type there that their own
+  statement gives them, so it makes no difference whether that type is written. An error in a
+  function no longer brings errors at the statements that miss a type because of it.
+- An alias that goes from one module of an import cycle to another was not expanded. The
+  members of a cycle are now resolved a second time, when the targets of all aliases are
+  known, and an alias that stands for itself across modules is an ordinary error.
 
 Reading a top-level value before its binding is now an error of the checker. It failed later
 in the compiler before.
