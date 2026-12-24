@@ -1393,6 +1393,7 @@ fn verify_opkind_atom(ctx: VerifyCtx, atom: PreparedAtom, kind: OpKind, context:
     .Float => [ReprKind.F64],
     .Bool => [ReprKind.I32],
     .Str => [ReprKind.TypedRef(.Void)],
+    .Ref => [ReprKind.TypedRef(.Void), ReprKind.OpaqueAnyref],
   }
 
   case atom {
@@ -1687,5 +1688,6 @@ fn op_kind_name(kind: OpKind) String {
     .Float => "Float",
     .Bool => "Bool",
     .Str => "Str",
+    .Ref => "Ref",
   }
 }

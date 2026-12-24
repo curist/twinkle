@@ -13,7 +13,9 @@ use .core_ir.{
 use .mono_type.{MonoType, TypeId}
 
 // ── Auxiliary enums ─────────────────────────────────────────────────
-pub type OpKind = { Int, Float, Bool, Str }
+/// How the operands of an operation are represented. `Ref` is for asking whether two
+/// references are the same one.
+pub type OpKind = { Int, Float, Bool, Str, Ref }
 
 pub type IndexKind = { Array, Dict, Str }
 

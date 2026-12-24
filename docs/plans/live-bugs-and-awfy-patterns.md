@@ -875,6 +875,10 @@ The two forms of generic equality disagreed: `x.eq(y)` failed for a derived equa
 concrete code too, such as `[a] == [b]`. All of them now use the rule of each value's own
 type. The methods of the other contracts already worked, as calls and as values.
 
+A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself, wherever it occurs. The
+runtime had compared a cell by content if the program also had a record of the same shape,
+so `Cell.new(1) == Cell.new(1)` could be true.
+
 Struct symbols mark where the type name ends (`Aa$t25`), and the helpers that libraries
 export for records are named by type instead of by the bare name, which two modules can share.
 

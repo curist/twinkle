@@ -124,6 +124,81 @@ fn test_eq_own_generic() Result<Void, String> {
   )
 }
 
+// Two references are equal if they are the same one, whatever they refer to. `Holds` and
+// `HoldsId` compile to the same Wasm types as cells of an Int and of an Id.
+reference_types: String =
+  \\type Holds = .{ n: Int }
+  \\type HoldsId = .{ id: Id }
+  \\type Slot = { Free, Used(Cell<Id>) }
+  \\type Owner = .{ id: Id, at: Cell<Id> }
+  \\expect(Holds.{ n: 1 } == .{ n: 1 } and HoldsId.{ id: id(1, "a") } == .{ id: id(1, "b") }, 99)
+  \\fn apart<T: Eq>(a: T, b: T, n: Int) Void {
+  \\  agree(a, a, true, n)
+  \\  agree(a, b, false, n + 1)
+  \\  some: T? = .Some(a)
+  \\  agree(some, some, true, n + 2)
+  \\  agree(some, .Some(b), false, n + 3)
+  \\  d: Dict<Int, T> = Dict.new()
+  \\  d[1] = a
+  \\  e: Dict<Int, T> = Dict.new()
+  \\  e[1] = a
+  \\  agree(d, e, true, n + 4)
+  \\  e[1] = b
+  \\  agree(d, e, false, n + 5)
+  \\  ok: Result<Void, T> = .Ok({})
+  \\  err: Result<Void, T> = .Err(a)
+  \\  agree(ok, ok, true, n + 6)
+  \\  agree(err, .Err(a), true, n + 7)
+  \\  agree(err, .Err(b), false, n + 8)
+  \\  agree((a, 1), (a, 1), true, n + 9)
+  \\  agree((a, 1), (b, 1), false, n + 9)
+  \\}
+  \\
+
+reference_header: String = eq_header.concat(id_type).concat(reference_types)
+
+fn test_eq_cell() Result<Void, String> {
+  assert_checks_pass(
+    reference_header.concat(
+      \\x := Cell.new(id(1, "a"))
+      \\y := Cell.new(id(1, "a"))
+      \\expect(x == x and x != y and !(x == Cell.new(id(2, "a"))), 1)
+      \\apart(x, y, 10)
+      \\apart(Cell.new(1), Cell.new(1), 20)
+      \\apart(Cell.new("s"), Cell.new("s"), 30)
+      \\apart(Cell.new([id(1, "a")]), Cell.new([id(1, "a")]), 40)
+      \\apart(Slot.Used(x), .Used(y), 50)
+      \\agree(Slot.Free, .Used(y), false, 60)
+      \\agree(Owner.{ id: id(1, "a"), at: x }, .{ id: id(1, "b"), at: x }, true, 61)
+      \\agree(Owner.{ id: id(1, "a"), at: x }, .{ id: id(1, "a"), at: y }, false, 62)
+      \\expect([y, x].contains(x) and ![y].contains(x), 63)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_eq_channel_task_iterator() Result<Void, String> {
+  assert_checks_pass(
+    reference_header.concat(
+      \\fn channel<T>() Channel<T> { Channel.new() }
+      \\fn iterator(x: Id) Iterator<Id> {
+      \\  Iterator.unfold(0, fn(n) { if n > 2 { .Done } else { .Yield(x, n + 1) } })
+      \\}
+      \\ids: Channel<Id> = channel()
+      \\apart(ids, channel(), 10)
+      \\ints: Channel<Int> = channel()
+      \\apart(ints, channel(), 20)
+      \\a := id(1, "a")
+      \\apart(Task.spawn(fn() { a }), Task.spawn(fn() { a }), 30)
+      \\apart(Task.spawn(fn() { 1 }), Task.spawn(fn() { 1 }), 40)
+      \\apart(iterator(a), iterator(a), 50)
+      \\
+      ,
+    ),
+  )
+}
+
 // The runtime functions have names that are free in a program.
 fn test_eq_with_user_functions_named_like_builtins() Result<Void, String> {
   assert_checks_pass(
@@ -259,6 +334,8 @@ pub fn suite() runner.Suite {
     .test("own equality of a part", test_eq_own_nested)
     .test("own equality of an enum without payloads", test_eq_own_of_plain_enum)
     .test("own equality of a generic type", test_eq_own_generic)
+    .test("cells", test_eq_cell)
+    .test("channels, tasks and iterators", test_eq_channel_task_iterator)
     .test("functions named like builtins", test_eq_with_user_functions_named_like_builtins)
     .test("another method called eq", test_eq_other_method)
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)

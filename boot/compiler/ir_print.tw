@@ -160,6 +160,7 @@ fn op_kind_name(kind: OpKind) String {
     .Float => "float",
     .Bool => "bool",
     .Str => "string",
+    .Ref => "ref",
   }
 }
 

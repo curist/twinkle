@@ -2156,6 +2156,7 @@ fn emit_binop(
     .Float => emit_float_binop(bop, left, right, ctx, buf),
     .Bool => emit_bool_binop(bop, left, right, ctx, buf),
     .Str => emit_str_binop(bop, left, right, ctx, buf),
+    .Ref => emit_ref_binop(bop, left, right, ctx, buf),
   }
 }
 
@@ -2264,6 +2265,24 @@ fn emit_str_binop(
     .Gt => buf3.append(.Call("rt_str__cmp")).append(.I32Const(0)).append(.I32GtS),
     .Ge => buf3.append(.Call("rt_str__cmp")).append(.I32Const(-1)).append(.I32GtS),
     _ => error("emit_str_binop: unsupported op"),
+  }
+}
+
+fn emit_ref_binop(
+  bop: BinOp,
+  left: PreparedAtom,
+  right: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  // The operands may be stored as `anyref`, which `ref.eq` does not take.
+  buf = emit_atom(left, ctx, buf).append(.RefCast(true, .Eq))
+  buf = emit_atom(right, ctx, buf).append(.RefCast(true, .Eq)).append(.RefEq)
+
+  case bop {
+    .Eq => buf,
+    .Ne => buf.append(.I32Eqz),
+    _ => error("emit_ref_binop: unsupported op"),
   }
 }
 

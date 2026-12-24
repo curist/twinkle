@@ -125,6 +125,23 @@ Explicit satisfaction:
 - If the bounds of such an `eq` do not hold for some type arguments, the type does not
   satisfy `Eq` with them.
 - A method called `eq` with other parameters or another result has no effect on `Eq`.
+- Inside such an `eq`, comparing a larger value that contains the type calls the `eq`
+  again. This is right for a part, as in `a.next == b.next` with `next: Self?`, but
+  `[a] == [b]` never ends and overflows the stack.
+
+Values with an identity:
+
+- Two values of type `Cell<T>`, `Channel<T>`, `Task<T>` or `Iterator<T>` are equal only if
+  they are the same one. `T` and what they hold do not matter: `Cell.new(1) == Cell.new(1)`
+  is false. This also holds where they are parts of larger values.
+
+NaN:
+
+- `nan == nan` is false, so two separately built values that contain a NaN are not equal.
+- A value compared with itself may skip its parts: with `v := [nan]`, `v == v` is true, and
+  so is `[v] == [v]`. The parts are not skipped in an `Option`, or in a type that contains a
+  type with its own `eq` or an identity. Do not rely on either result; use
+  `Float.is_nan`.
 
 `x.eq(y)` is available on a type parameter with an `Eq` bound, as a call and as the
 function value `x.eq`, and means `x == y`. On a concrete type, `eq` is a method only if the

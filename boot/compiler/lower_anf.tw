@@ -82,6 +82,8 @@ fn op_kind_from(ty: MonoType) OpKind {
     .Float => .Float,
     .Bool => .Bool,
     .String => .Str,
+    // Monomorphization leaves `==` as an operation only for types without parts.
+    .Named(_, _) => .Ref,
     _ => error(
       unexpected_program_message(
         "ANF lowering",

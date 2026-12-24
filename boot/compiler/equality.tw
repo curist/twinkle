@@ -2,8 +2,9 @@
 //!
 //! The runtime compares any two values part by part, but it knows only their Wasm
 //! structs. It cannot tell a type that has its own `eq` from another type of the same
-//! shape. So wherever a type with its own `eq` is part of a larger one, the larger type
-//! gets a generated function that compares its parts, each by its own rule.
+//! shape, nor a `Cell` from a record with one field. So wherever a type with a rule of its
+//! own is part of a larger one, the larger type gets a generated function that compares
+//! its parts, each by its own rule.
 
 use compiler.builtin_refs
 use compiler.core_ir.{
@@ -68,9 +69,14 @@ pub fn is_eq_signature(sig: FunctionSig, ty: MonoType) Bool {
   sig.params.all(fn(p) { subst_type_params(p, sig.type_params, type_args) == ty })
 }
 
-/// The nominal types that have an `eq` method, or a part of such a type.
+/// The nominal types that the runtime cannot compare: those with an `eq` method, those
+/// whose values have an identity, and those with such a type as a part.
 pub fn types_with_own_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) Dict<Int, Bool> {
   found: Dict<Int, Bool> = Dict.new()
+
+  for tid in builtin_refs.identity_type_ids(env) {
+    found[tid.id] = true
+  }
 
   for entry in env.types {
     case MonoType.Named(entry.id, []).method_table_key("eq") {

@@ -5,6 +5,7 @@
 
 use lib.source.span.{Span}
 
+use .builtin_refs
 use .builtins.{BuiltinRegistry}
 use .contracts.{BuiltinContract}
 use .core_fold.{fold_children}
@@ -15,7 +16,7 @@ use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, mentions, types_with_own_eq,
 }
 use .internal_error.{unexpected_program_message}
-use .mono_type.{MonoType, stored_type, type_key}
+use .mono_type.{MonoType, TypeId, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 
 // ── Type helpers ──────────────────────────────────────────────────
@@ -355,8 +356,9 @@ type MonoCtx = .{
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
   method_table: Dict<String, FuncId>,
-  // Nominal types that have their own `eq`, or a part that does.
+  // Nominal types that the runtime cannot compare. See `types_with_own_eq`.
   own_eq: Dict<Int, Bool>,
+  identity_types: Vector<TypeId>,
 }
 
 fn type_params_of(ctx: MonoCtx, fid: FuncId) Vector<String> {
@@ -893,7 +895,7 @@ fn is_vector_sort(ctx: MonoCtx, fid: FuncId) Bool {
 type ContractOp = {
   // A function: a method of the type, or a builtin.
   Function(FuncId),
-  // Compare by an instruction, or compare strings.
+  // Compare numbers, strings or references by an operation.
   ComparePrimitive,
   // Compare part by part, because a part has its own `eq`.
   CompareParts,
@@ -907,7 +909,7 @@ type ContractOp = {
 fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty: MonoType) ContractOp {
   target := case contract {
     .Eq => {
-      if has_primitive_eq(ty) {
+      if has_primitive_eq(ty) or ctx.has_identity(ty) {
         return .ComparePrimitive
       }
 
@@ -936,6 +938,13 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
   case target {
     .Some(fid) => .Function(fid),
     .None => .Unresolved,
+  }
+}
+
+fn has_identity(ctx: MonoCtx, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => ctx.identity_types.contains(tid),
+    _ => false,
   }
 }
 
@@ -1768,6 +1777,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
     builtins,
     method_table: module.method_table,
     own_eq: types_with_own_eq(module.type_env, module.method_table),
+    identity_types: builtin_refs.identity_type_ids(module.type_env),
   }
 
   // Seed: collect instantiations from non-generic functions.

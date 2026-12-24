@@ -857,7 +857,9 @@ iterate via `for` (§12) without a contract. `Dict` is indexed by key, so it sat
 neither `IndexRead` nor `IndexWrite`.
 
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
-enums and collections. All other parts are compared structurally.
+enums and collections. A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself.
+All other parts are compared structurally. [docs/contracts.md](contracts.md) has the
+details, including how NaN behaves.
 
 ### 10.2 Capability Records
 
@@ -1263,7 +1265,7 @@ membership, so insertion order does not affect equality. `Set<K>` participates i
 `Cell<T>` is an opaque, mutate-in-place container for explicit shared state (one
 of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2).
 If multiple names refer to the same cell, an update through one is visible through
-all of them. A `Cell` does **not** change update-sugar semantics — `x.y = v`,
+all of them. `==` compares cells by identity, not by content. A `Cell` does **not** change update-sugar semantics — `x.y = v`,
 `arr[i] = v`, and `m[k] = v` still rebuild-and-rebind. Its operations
 (`Cell.new`/`get`/`set`/`update`) are in [docs/API.md](API.md).
 

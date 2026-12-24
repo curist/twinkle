@@ -117,6 +117,7 @@ fn op_kind_tag(k: OpKind) Int {
     .Float => 2,
     .Bool => 3,
     .Str => 4,
+    .Ref => 5,
   }
 }
 
