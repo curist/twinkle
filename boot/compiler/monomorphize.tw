@@ -654,13 +654,19 @@ fn augment_subst_from_bounds(ctx: MonoCtx, gf: FunctionDef, subst: Dict<String, 
   MonoType,
 > {
   out := subst
+  known := -1
 
-  for tp in gf.type_params {
-    for bound in tp.bounds {
-      case bound {
-        .Builtin(contract, bound_args) => {
-          out = ctx.recover_bound_elem(tp.name, contract, bound_args, out)
-        },
+  // One bound can tell the type that another one is about, in either order.
+  for known != out.len() {
+    known = out.len()
+
+    for tp in gf.type_params {
+      for bound in tp.bounds {
+        case bound {
+          .Builtin(contract, bound_args) => {
+            out = ctx.recover_bound_elem(tp.name, contract, bound_args, out)
+          },
+        }
       }
     }
   }

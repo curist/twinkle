@@ -178,6 +178,7 @@ use .suites.top_level_capture_suite
 use .suites.top_level_function_reads_suite
 use .suites.trace_render_suite
 use .suites.tuple_suite
+use .suites.type_param_order_suite
 use .suites.type_registry_suite
 use .suites.typed_param_abi_suite
 use .suites.typed_record_fields_suite
@@ -360,6 +361,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   open_results_suite.suite(),
+  type_param_order_suite.suite(),
   function_parameter_count_suite.suite(),
   operand_order_suite.suite(),
   nested_update_suite.suite(),

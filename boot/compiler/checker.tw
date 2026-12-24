@@ -1542,38 +1542,18 @@ fn prove_contract_method(
       )}",
     )
 
+  // The hint of a bound ties the satisfier's own element type to the outer one. A satisfier
+  // like `View<C2>`, whose `at` returns the `E2` of its bound `C2: IndexRead<E2>`, tells it
+  // only that way.
   cur_ctx := recv_ctx
+  left := bound_proofs(sig.type_params, inst.type_args)
 
-  for i in 0..sig.type_params.len() {
-    if i >= inst.type_args.len() {
-      continue
-    }
-
-    arg_ty := expand_alias(zonk(inst.type_args[i], cur_ctx.subst), cur_ctx.env, 0)
-    tp := sig.type_params[i]
-
-    for bound in tp.bounds {
-      case bound {
-        .Builtin(bound_contract, bound_type_args) => {
-          // Thread the bound's declared element type (e.g. `E2` in
-          // `C2: IndexRead<E2>`) as the proof hint. Without this, proving a
-          // satisfier method's own bound binds a fresh meta, so a satisfier
-          // whose element comes *through* that bound (e.g. `View<C2>`, whose
-          // `at` returns the bound-only `E2`) never connects its concrete
-          // element back to the outer element meta — and a sibling `E: Eq`
-          // fails. The hint binds the functional dependency one level deeper.
-          elem_hint := bound_elem_hint(bound_type_args, sig.type_params, inst.type_args)
-          proof := prove_contract(arg_ty, bound_contract, cur_ctx, active, elem_hint)
-
-          case proof {
-            .Ok(next_ctx) => {
-              cur_ctx = next_ctx
-            },
-            .Err(reason) => return .Err(reason),
-          }
-        },
-      }
-    }
+  for left.len() > 0 {
+    i := cur_ctx.next_proof(left)
+    next := left[i]
+    left = .slice(0, i).concat(left.slice(i + 1, left.len()))
+    arg_ty := expand_alias(zonk(next.ty, cur_ctx.subst), cur_ctx.env, 0)
+    cur_ctx = try prove_contract(arg_ty, next.contract, cur_ctx, active, next.elem_hint)
   }
 
   .Ok(cur_ctx)
@@ -1901,6 +1881,62 @@ fn satisfies_contract_with_elem(
   prove_contract(ty, contract, ctx, Dict.new(), elem_hint)
 }
 
+// A bound of a type parameter, with the type that the parameter stands for.
+type BoundProof = .{
+  param: ResolvedTypeParam,
+  ty: MonoType,
+  contract: BuiltinContract,
+  // The element type that the bound names, as `E` in `C: IndexRead<E>`.
+  elem_hint: MonoType?,
+}
+
+fn bound_proofs(type_params: Vector<ResolvedTypeParam>, type_args: Vector<MonoType>) Vector<
+  BoundProof,
+> {
+  out: Vector<BoundProof> = []
+
+  for param, i in type_params {
+    if i >= type_args.len() {
+      break
+    }
+
+    for bound in param.bounds {
+      case bound {
+        .Builtin(contract, bound_type_args) => {
+          elem_hint := bound_elem_hint(bound_type_args, type_params, type_args)
+          out = .append(.{ param, ty: type_args[i], contract, elem_hint })
+        },
+      }
+    }
+  }
+
+  out
+}
+
+// Which of `left` to prove first. Proving `C: IndexRead<D>` tells `D`, so `D: Eq` comes after
+// it, in whichever order the type parameters are declared.
+fn next_proof(ctx: InferCtx, left: Vector<BoundProof>) Int {
+  partly_known: Int? = .None
+
+  if left.len() == 1 {
+    return 0
+  }
+
+  for proof, i in left {
+    ty := zonk(proof.ty, ctx.subst)
+
+    if !contains_meta(ty) {
+      return i
+    }
+
+    if partly_known.is_none() and !is_meta_var(ty) {
+      partly_known = .Some(i)
+    }
+  }
+
+  partly_known.unwrap_or(0)
+}
+
 fn check_instantiated_bounds(
   sig: FunctionSig,
   type_args: Vector<MonoType>,
@@ -1908,51 +1944,7 @@ fn check_instantiated_bounds(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) CheckOut {
-  cur_ctx := ctx
-  cur_diags := diags
-
-  for i in 0..sig.type_params.len() {
-    if i >= type_args.len() {
-      continue
-    }
-
-    tp := sig.type_params[i]
-    arg_ty := expand_alias(zonk(type_args[i], cur_ctx.subst), cur_ctx.env, 0)
-
-    for bound in tp.bounds {
-      case bound {
-        .Builtin(contract, bound_type_args) => {
-          // Map the bound's declared element type (e.g. `E` in `IndexRead<E>`)
-          // to the instantiated meta so the FD binds it during the proof.
-          elem_hint := bound_elem_hint(bound_type_args, sig.type_params, type_args)
-          proof := satisfies_contract_with_elem(arg_ty, contract, elem_hint, cur_ctx)
-
-          case proof {
-            .Ok(next_ctx) => {
-              cur_ctx = next_ctx
-            },
-            .Err(reason) => {
-              cur_diags = .append(
-                .Error(
-                  .ContractViolation(
-                    .{
-                      span: error_span,
-                      ty: cur_ctx.type_as_written(arg_ty),
-                      contract: contract_name(contract),
-                      owner: "${sig.name}<${tp.name}: ${contract_name(contract)}>",
-                      reason,
-                    },
-                  ),
-                ),
-              )
-            },
-          }
-        },
-      }
-    }
-  }
-
-  .{ ctx: cur_ctx, diags: cur_diags }
+  check_resolved_type_param_bounds(sig.name, sig.type_params, type_args, error_span, ctx, diags)
 }
 
 // Remember to prove the bounds of `sig`, instantiated for the function value `expr_id`.
@@ -2007,49 +1999,36 @@ fn check_resolved_type_param_bounds(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) CheckOut {
-  cur_ctx := ctx
-  cur_diags := diags
+  left := bound_proofs(params, type_args)
 
-  for i in 0..params.len() {
-    if i >= type_args.len() {
-      continue
-    }
+  for left.len() > 0 {
+    i := ctx.next_proof(left)
+    next := left[i]
+    left = .slice(0, i).concat(left.slice(i + 1, left.len()))
+    ty := expand_alias(zonk(next.ty, ctx.subst), ctx.env, 0)
 
-    tp := params[i]
-    arg_ty := expand_alias(zonk(type_args[i], cur_ctx.subst), cur_ctx.env, 0)
-
-    for bound in tp.bounds {
-      case bound {
-        .Builtin(contract, bound_type_args) => {
-          elem_hint := bound_elem_hint(bound_type_args, params, type_args)
-          proof := satisfies_contract_with_elem(arg_ty, contract, elem_hint, cur_ctx)
-
-          case proof {
-            .Ok(next_ctx) => {
-              cur_ctx = next_ctx
-            },
-            .Err(reason) => {
-              cur_diags = .append(
-                .Error(
-                  .ContractViolation(
-                    .{
-                      span: error_span,
-                      ty: cur_ctx.type_as_written(arg_ty),
-                      contract: contract_name(contract),
-                      owner: "${owner_name}<${tp.name}: ${contract_name(contract)}>",
-                      reason,
-                    },
-                  ),
-                ),
-              )
-            },
-          }
-        },
-      }
+    case satisfies_contract_with_elem(ty, next.contract, next.elem_hint, ctx) {
+      .Ok(next_ctx) => ctx = next_ctx,
+      .Err(reason) => {
+        contract := contract_name(next.contract)
+        diags = .append(
+          .Error(
+            .ContractViolation(
+              .{
+                span: error_span,
+                ty: ctx.type_as_written(ty),
+                contract,
+                owner: "${owner_name}<${next.param.name}: ${contract}>",
+                reason,
+              },
+            ),
+          ),
+        )
+      },
     }
   }
 
-  .{ ctx: cur_ctx, diags: cur_diags }
+  .{ ctx, diags }
 }
 
 fn check_type_instantiation_bounds(
@@ -4038,6 +4017,20 @@ fn synth_closure(
     },
     .None => {
       // The type comes from the body's value and from the `return`s in it.
+      m := cur_ctx.fresh_meta()
+      cur_ctx = m.ctx
+      cur_ctx.current_ret = .Some(m.ty)
+      body_r := synth_block(body, cur_ctx, cur_diags)
+      ret_r := body_r.ctx.bind_inferred_return(m.ty, body_r.ty, body.span, body_r.diags)
+      cur_ctx = ret_r.ctx.pop_scope()
+      cur_ctx.current_ret = prev_ret
+      cur_ctx.loop_depth = prev_loop_depth
+      ret_ty := zonk(m.ty, cur_ctx.subst)
+      .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
+    },
+  }
+}
+
 fn wrong_parameter_count(expected: Int, found: Int, span: Span) DiagKind {
   parameters := fn(n: Int) {
     if n == 1 {
@@ -4051,20 +4044,6 @@ fn wrong_parameter_count(expected: Int, found: Int, span: Span) DiagKind {
     "expected a function with ${parameters(expected)}, found one with ${parameters(found)}",
     [],
   )
-}
-
-      m := cur_ctx.fresh_meta()
-      cur_ctx = m.ctx
-      cur_ctx.current_ret = .Some(m.ty)
-      body_r := synth_block(body, cur_ctx, cur_diags)
-      ret_r := body_r.ctx.bind_inferred_return(m.ty, body_r.ty, body.span, body_r.diags)
-      cur_ctx = ret_r.ctx.pop_scope()
-      cur_ctx.current_ret = prev_ret
-      cur_ctx.loop_depth = prev_loop_depth
-      ret_ty := zonk(m.ty, cur_ctx.subst)
-      .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
-    },
-  }
 }
 
 fn check_closure(
