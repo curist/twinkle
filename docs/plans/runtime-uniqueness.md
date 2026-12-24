@@ -568,7 +568,7 @@ constant. Any new module constant can meet the same defect.
 | Record helper, nested record, indirect call, snapshot at least twice as fast | met, 10x or more |
 | Sharing before every write at most 1.5x at every length | met for repeated writes, at most 1.20x; **not met** for a new vector written once, 1.65x at 1100 elements |
 | Reading trees at most 5% slower | **not met**: 1.6x where the code reads flat vectors too; faster than today otherwise |
-| Compiler building itself at most 5% slower | not measured: the machine was never quiet. One round gave 31.3 s today, 31.7 s flat, 34.0 s flat without static passes |
+| Compiler building itself at most 5% slower | not measured: the machine was never quiet. Two disturbed rounds gave 31.3 and 28.9 s today, 31.7 and 32.6 s flat, 34.0 and 30.7 s flat without static passes. Flat was slower in both, by 1% to 13%, so this may well fail |
 | Removable code clearly outweighs added code | met only with `Float` and `Byte` covered: about 3,900 lines added by both spikes, about 10,100 removable |
 
 #### Existing passes
