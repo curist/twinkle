@@ -23,7 +23,7 @@ use compiler.query.stage_runner
 use compiler.query.type_registry
 use compiler.resolver.{
   ExportedType, ModuleExports, ResolveResult, ResolvedEnv, TypeEntry, extract_exports_for_module,
-  has_top_level_statements,
+  has_top_level_statements, with_methods_of_cycle,
 }
 use compiler.unused_imports
 use lib.json
@@ -1224,7 +1224,15 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
 /// invalidates every member's typecheck/lower artifacts, not just the edited
 /// file. Siblings are sorted for deterministic cache keys independent of Tarjan
 /// traversal order within the component.
-fn fold_group_sibling_hashes(deps_hash: Int, member: String, group: Vector<GroupMember>) Int {
+///
+/// The interfaces that only a sibling imports count too: a type or an inferred result from
+/// there can reach any member. `outside` has their hash for each member.
+fn fold_group_sibling_hashes(
+  deps_hash: Int,
+  member: String,
+  group: Vector<GroupMember>,
+  outside: Dict<String, Int>,
+) Int {
   h := keys.mix_word(deps_hash, keys.hash_text("group-siblings"))
   sorted := group.sort_by(fn(a, b) { a.canonical.compare(b.canonical) })
 
@@ -1235,21 +1243,7 @@ fn fold_group_sibling_hashes(deps_hash: Int, member: String, group: Vector<Group
 
     h = keys.mix_word(h, keys.hash_text(sib.canonical))
     h = keys.mix_word(h, sib.source_hash)
-  }
-
-  h
-}
-
-/// Mix the signatures that a member sees of the group's functions into its cache hash. An
-/// inferred result type can change with a dependency that only another member has.
-fn mix_sibling_signatures(h: Int, env: ResolvedEnv, mset: Dict<String, Bool>) Int {
-  for sig in env.functions {
-    case env.lookup_function_origin(sig.name) {
-      .Some(origin) => if mset.has(origin.module_path) {
-        h = fingerprint.mix_sig(h, sig)
-      },
-      .None => {},
-    }
+    h = keys.mix_word(h, outside[sib.canonical].unwrap_or(0))
   }
 
   h
@@ -1635,7 +1629,26 @@ fn resolve_group_references(
       }
     }
 
-    r := env.resolve_references(m.parsed.module, m.decl_diags)
+    diags := m.decl_diags
+
+    // An imported type cannot have the name of one that the module declares.
+    for item in m.parsed.module.items {
+      decl := case item {
+        .Type(decl) => (decl.name, decl.span),
+        .ExternType(decl) => (decl.name, decl.span),
+        _ => continue,
+      }
+
+      own := m.decl_env.lookup_type(decl._0).map(fn(t) { t.id })
+
+      if env.lookup_type(decl._0).map(fn(t) { t.id }) != own {
+        diags = .append(
+          .Error(.DuplicateName(.{ span: decl._1, kind: "type definition", name: decl._0 })),
+        )
+      }
+    }
+
+    r := env.resolve_references(m.parsed.module, diags)
     exports := opaque_type_exports(
       extract_exports_for_module(r.env, m.parsed.module, m.canonical, Dict.new()),
     )
@@ -1907,8 +1920,19 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       }
     }
 
+    // A function of the module itself hides an imported one.
+    for item in mc.parsed.module.items {
+      case item {
+        .Function(decl) => tc_env = .bind_function(decl.name, decl.name),
+        _ => {},
+      }
+    }
+
     tc_env
   }
+  check_envs = with_methods_of_cycle(collect mc, i in step_c {
+    .{ path: mc.canonical, env: check_envs[i] }
+  })
 
   // A function without a result annotation gets its type from its body, which can use
   // functions of the other members. So these types are found for the whole group first.
@@ -1929,6 +1953,11 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   }
 
   open_imports: Vector<AnalysisDiag> = []
+  outside: Dict<String, Int> = Dict.new()
+
+  for lm in loaded_members {
+    outside[lm.canonical] = dependency_hashes(cur.cache, external_dep_plan(lm.dep_plan, mset)).deps_hash
+  }
 
   for mc, i in step_c {
     tc_env := check_envs[i]
@@ -1947,8 +1976,12 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       cur.timings.dep_hashes = cur.timings.dep_hashes + (date.now() - t_hash0)
     }
 
-    group_deps_hash := fold_group_sibling_hashes(hashes.deps_hash, mc.canonical, loaded_members)
-    group_deps_hash = mix_sibling_signatures(group_deps_hash, tc_env, mset)
+    group_deps_hash := fold_group_sibling_hashes(
+      hashes.deps_hash,
+      mc.canonical,
+      loaded_members,
+      outside,
+    )
     context_hash := keys.mix_word(hashes.context_hash, mc.idx_start)
     runner := stage_runner.new(
       mc.canonical,

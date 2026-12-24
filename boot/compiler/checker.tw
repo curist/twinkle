@@ -642,10 +642,13 @@ fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
 }
 
 fn unknown_result(call: OpenCall) DiagKind {
+  // A method of a type that is not imported has the path of its module before the name.
+  parts := call.name.split("::")
+  name := parts[parts.len() - 1]
   error_with_help(
     call.span,
-    "the body of `${call.name}` does not tell its result type",
-    ["add a result type to `${call.name}`"],
+    "the body of `${name}` does not tell its result type",
+    ["add a result type to `${name}`"],
   )
 }
 

@@ -744,7 +744,10 @@ Then `p.translate(1, 2)` desugars to a call to `translate` in the module where
 `Point` is declared. **Resolution is based on the receiver's type origin, not on
 imported module names** — the defining module need not be in scope, and a type
 obtained via destructured import (or received transitively) resolves methods the
-same way.
+same way. So a module that gets a value of a type can use the methods and contracts of
+that type, whether the value comes from an annotated result, an inferred one, a field or a
+top-level value, and in whatever order modules are imported. The name of the type still
+needs an import.
 
 **Dot resolution rules:**
 

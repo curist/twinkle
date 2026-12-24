@@ -150,7 +150,8 @@ pub type ModuleExports = .{
   support_types: Vector<ExportedType>,
   functions: Vector<ExportedFunction>,
   support_functions: Vector<ExportedFunction>,
-  methods: Dict<String, Vector<MethodEntry>>,
+  // By the TypeId of the exported type. Different types can have the same name.
+  methods: Dict<Int, Vector<MethodEntry>>,
   values: Vector<ExportedValue>,
 }
 
@@ -744,7 +745,7 @@ pub fn extract_exports_for_module(
   visible_function_names: Dict<String, Bool> = Dict.new()
   visible_function_sources: Dict<String, Bool> = Dict.new()
   interface_function_sources: Dict<String, Bool> = Dict.new()
-  exported_type_names: Dict<String, Bool> = Dict.new()
+  exported_type_ids: Dict<Int, Bool> = Dict.new()
 
   for item in module.items {
     case item {
@@ -762,7 +763,7 @@ pub fn extract_exports_for_module(
                 origin: env.exported_type_origin(entry.id, module_key, decl.name),
               },
             )
-            exported_type_names[decl.name] = true
+            exported_type_ids[entry.id.id] = true
           },
           .None => {},
         }
@@ -817,7 +818,7 @@ pub fn extract_exports_for_module(
                 origin: env.exported_type_origin(entry.id, module_key, decl.name),
               },
             )
-            exported_type_names[decl.name] = true
+            exported_type_ids[entry.id.id] = true
           },
           .None => {},
         }
@@ -826,7 +827,9 @@ pub fn extract_exports_for_module(
     }
   }
 
-  hidden_support_types: Dict<String, Bool> = Dict.new()
+  // An importer can get a value of any type that is mentioned here. It needs the definition and
+  // the methods of that type, but not its name.
+  hidden_support_types: Dict<Int, Bool> = Dict.new()
 
   for exported in visible_types {
     hidden_support_types = env.collect_hidden_support_types_from_entry(
@@ -848,27 +851,27 @@ pub fn extract_exports_for_module(
     }
   }
 
+  for _, ty in pub_values {
+    hidden_support_types = env.collect_hidden_support_types(ty, hidden_support_types)
+  }
+
   changed := true
 
   for changed {
     changed = false
 
     // Preserve the source env's declaration order for deterministic export order.
-    for i in 0..env.type_names.len() {
+    for entry, i in env.types {
       name := env.type_names[i]
 
-      if !hidden_support_types.has(name) or exported_type_names.has(name) {
+      if !hidden_support_types.has(entry.id.id) or exported_type_ids.has(entry.id.id) {
         continue
       }
 
       support_types = .append(
-        ExportedType.{
-          name,
-          entry: env.types[i],
-          origin: env.exported_type_origin(env.types[i].id, module_key, name),
-        },
+        ExportedType.{ name, entry, origin: env.exported_type_origin(entry.id, module_key, name) },
       )
-      exported_type_names[name] = true
+      exported_type_ids[entry.id.id] = true
       changed = true
     }
 
@@ -885,19 +888,7 @@ pub fn extract_exports_for_module(
         continue
       }
 
-      entries: Vector<MethodEntry> = case env.lookup_type_methods(
-        env.method_source_tid(exported.entry),
-      ) {
-        .Some(found) => found,
-        .None => case env.methods[exported.name] {
-          .Some(found) => found,
-          .None => collect _ in 0..0 {
-            me("", "")
-          },
-        },
-      }
-
-      for entry in entries {
+      for entry in env.lookup_type_methods(env.method_source_tid(exported.entry)).unwrap_or([]) {
         if interface_function_sources.has(entry.function_name) {
           continue
         }
@@ -940,44 +931,20 @@ pub fn extract_exports_for_module(
     )
   }
 
-  exported_methods: Dict<String, Vector<MethodEntry>> = Dict.new()
-  exported_types := visible_types.concat(support_types)
+  exported_methods: Dict<Int, Vector<MethodEntry>> = Dict.new()
 
-  for exported in exported_types {
+  for exported in visible_types.concat(support_types) {
     if env.has_builtin_methods(exported.entry) {
       continue
     }
 
-    case env.lookup_type_methods(env.method_source_tid(exported.entry)) {
-      .Some(entries) => {
-        visible := collect entry in entries {
-          if !interface_function_sources.has(entry.function_name) {
-            continue
-          }
+    visible := env
+      .lookup_type_methods(env.method_source_tid(exported.entry))
+      .unwrap_or([])
+      .filter(fn(entry) { interface_function_sources.has(entry.function_name) })
 
-          entry
-        }
-
-        if visible.len() > 0 {
-          exported_methods[exported.name] = visible
-        }
-      },
-      .None => case env.methods[exported.name] {
-        .Some(entries) => {
-          visible := collect entry in entries {
-            if !interface_function_sources.has(entry.function_name) {
-              continue
-            }
-
-            entry
-          }
-
-          if visible.len() > 0 {
-            exported_methods[exported.name] = visible
-          }
-        },
-        .None => {},
-      },
+    if visible.len() > 0 {
+      exported_methods[exported.entry.id.id] = visible
     }
   }
 
@@ -1060,18 +1027,33 @@ fn register_imported_interface_types(
 
   methods := cur.methods
   methods_by_type := cur.methods_by_type
+  externs: Dict<String, Bool> = Dict.new()
 
-  for exported in exports.all_exported_types() {
-    qualified_type := merged_export_type_name(alias, exported.name, exported.origin)
+  for exported in exports.all_exported_functions() {
+    if exported.sig.extern_module.is_some() {
+      externs[exported.name] = true
+    }
+  }
 
-    case exports.methods[exported.name] {
+  for exported, i in exports.all_exported_types() {
+    case exports.methods[exported.entry.id.id] {
       .Some(entries) => {
         qualified_methods := collect entry in entries {
-          me(entry.method_name, qualify_name(method_alias, entry.function_name))
+          // An extern function is registered by the name that it has everywhere.
+          if externs.has(entry.function_name) {
+            entry
+          } else {
+            me(entry.method_name, qualify_name(method_alias, entry.function_name))
+          }
         }
 
         if qualified_methods.len() > 0 {
-          methods = register_methods(methods, qualified_type, qualified_methods)
+          // The name of a support type is not for the importer.
+          if i < exports.visible_types.len() {
+            qualified_type := merged_export_type_name(alias, exported.name, exported.origin)
+            methods = register_methods(methods, qualified_type, qualified_methods)
+          }
+
           remapped_id := case type_ids[exported.entry.id.id] {
             .Some(id) => id,
             .None => exported.entry.id,
@@ -1245,7 +1227,10 @@ fn merge_selective_via_registration(
         source_name := qualify_name(alias, type_item.name)
         binding_name := import_binding_name(type_item.name, type_item.alias)
 
-        case cur.lookup_registered_type(source_name) {
+        // A support type is registered too, but its name is not for the importer.
+        visible := exports.visible_types.any(fn(t) { t.name == type_item.name })
+
+        case cur.lookup_registered_type(source_name).filter(fn(_) { visible }) {
           .Some(entry) => {
             cur = .bind_type(binding_name, entry.id)
 
@@ -1264,6 +1249,74 @@ fn merge_selective_via_registration(
   }
 
   cur.with_methods(methods).with_type_methods(methods_by_type)
+}
+
+/// The modules of an import cycle, with the environment of each one.
+pub type CycleEnv = .{ path: String, env: ResolvedEnv }
+
+type SharedMethod = .{ tid: TypeId, name: String, sig: FunctionSig, origin: FunctionOrigin }
+
+/// Give each module of an import cycle the methods of all types that the others know. The
+/// interfaces of such modules do not tell which types arrive through results that are still to
+/// be inferred. The methods get no name that a source can contain.
+pub fn with_methods_of_cycle(members: Vector<CycleEnv>) Vector<ResolvedEnv> {
+  shared: Dict<String, SharedMethod> = Dict.new()
+
+  for m in members {
+    for id, entries in m.env.methods_by_type {
+      tid := TypeId.{ id }
+
+      if m.env.find_type_name(tid).map(is_builtin_type_name).unwrap_or(true) {
+        continue
+      }
+
+      for entry in entries {
+        key := "${id}::${entry.method_name}"
+
+        if shared.has(key) {
+          continue
+        }
+
+        case m.env.lookup_registered_function(entry.function_name) {
+          .Some(sig) => shared[key] = .{
+            tid,
+            name: entry.method_name,
+            sig,
+            origin: m.env.function_origins[sig.name].unwrap_or(.{
+              module_path: m.path,
+              func_name: sig.name,
+            }),
+          },
+          .None => {},
+        }
+      }
+    }
+  }
+
+  collect m in members {
+    env := m.env
+
+    for _, method in shared {
+      if env.lookup_type_method(method.tid, method.name).is_some() {
+        continue
+      }
+
+      sig := method.sig
+
+      // An extern function keeps its name, which says what to import from the host.
+      if sig.extern_module.is_none() {
+        sig.name = "${method.origin.module_path}::${method.origin.func_name}"
+      }
+
+      if !env.func_index.has(sig.name) {
+        env = .register_function(sig).set_function_origin(sig.name, method.origin)
+      }
+
+      env = .register_receiver_methods(method.tid, [me(method.name, sig.name)])
+    }
+
+    env
+  }
 }
 
 fn prelude_internal_function_name(alias: String, exported_name: String) String {
@@ -1358,7 +1411,7 @@ pub fn merge_prelude_exports(
   methods_by_type := cur.methods_by_type
 
   for exported in exports.all_exported_types() {
-    case exports.methods[exported.name] {
+    case exports.methods[exported.entry.id.id] {
       .Some(entries) => if entries.len() > 0 {
         remapped_entries := collect entry in entries {
           internal_name := prelude_internal_function_name(alias, entry.function_name)
@@ -2478,6 +2531,11 @@ fn build_type_origin_index(env: ResolvedEnv) Dict<String, TypeId> {
   out
 }
 
+fn is_known_type(env: ResolvedEnv, exported: ExportedType) Bool {
+  env.find_type_entry_index(exported.entry.id).is_some()
+    and exported.origin.is_some() and env.type_origins[exported.entry.id.id] == exported.origin
+}
+
 fn plan_export_type_ids(env: ResolvedEnv, alias: String, exports: ModuleExports) Dict<Int, TypeId> {
   ids: Dict<Int, TypeId> = Dict.new()
   next_id := -1
@@ -2491,6 +2549,11 @@ fn plan_export_type_ids(env: ResolvedEnv, alias: String, exports: ModuleExports)
   origin_index: Dict<String, TypeId> = Dict.new()
 
   for exported in exports.all_exported_types() {
+    // The environment knows the type itself, though maybe by another name.
+    if env.is_known_type(exported) {
+      continue
+    }
+
     target_name := merged_export_type_name(alias, exported.name, exported.origin)
     existing_id: TypeId? = case env.lookup_registered_type(target_name) {
       .Some(existing) => .Some(existing.id),
@@ -2529,8 +2592,8 @@ fn plan_export_type_ids(env: ResolvedEnv, alias: String, exports: ModuleExports)
   ids
 }
 
-fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<String, Bool>) Dict<
-  String,
+fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<Int, Bool>) Dict<
+  Int,
   Bool,
 > {
   case ty {
@@ -2546,11 +2609,11 @@ fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<Str
         .None => return cur,
       }
 
-      if is_builtin_type_name(name) or cur.has(name) {
+      if is_builtin_type_name(name) or cur.has(tid.id) {
         return cur
       }
 
-      cur[name] = true
+      cur[tid.id] = true
 
       case env.lookup_type_by_id(tid) {
         .Some(entry) => env.collect_hidden_support_types_from_entry(entry, cur),
@@ -2576,6 +2639,10 @@ fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<Str
       err,
       env.collect_hidden_support_types(ok, needed),
     ),
+    .ExternRef(tid) => {
+      needed[tid.id] = true
+      needed
+    },
     _ => needed,
   }
 }
@@ -2583,8 +2650,8 @@ fn collect_hidden_support_types(env: ResolvedEnv, ty: MonoType, needed: Dict<Str
 fn collect_hidden_support_types_from_entry(
   env: ResolvedEnv,
   entry: TypeEntry,
-  needed: Dict<String, Bool>,
-) Dict<String, Bool> {
+  needed: Dict<Int, Bool>,
+) Dict<Int, Bool> {
   case entry.def {
     .Some(def) => env.collect_hidden_support_types_from_def(def, needed),
     .None => needed,
@@ -2594,8 +2661,8 @@ fn collect_hidden_support_types_from_entry(
 fn collect_hidden_support_types_from_def(
   env: ResolvedEnv,
   def: ResolvedTypeDef,
-  needed: Dict<String, Bool>,
-) Dict<String, Bool> {
+  needed: Dict<Int, Bool>,
+) Dict<Int, Bool> {
   case def {
     .Record(_, _, fields) => fields.fold(
       needed,

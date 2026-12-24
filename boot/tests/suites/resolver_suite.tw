@@ -1844,7 +1844,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports(parsed.value)
 
-        case exports.methods["Point"] {
+        case exports.methods[exports.visible_types[0].entry.id.id] {
           .Some(methods) => {
             found := false
 
@@ -1916,7 +1916,7 @@ pub fn suite() runner.Suite {
         try assert.equal(exports.support_functions.len(), 1)
         try assert.equal(exports.support_functions[0].name, "dep.resolve")
 
-        case exports.methods["dep.Env"] {
+        case exports.methods[env_tid.id] {
           .Some(methods) => {
             found := false
 

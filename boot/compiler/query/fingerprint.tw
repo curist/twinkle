@@ -44,7 +44,7 @@ pub fn fingerprint_exports(exports: ModuleExports) Int {
   methods_h := 0
 
   for key in exports.methods.keys() {
-    kh := mix_word(keys.hash_text("method_key"), keys.hash_text(key))
+    kh := mix_word(keys.hash_text("method_key"), key)
 
     case exports.methods[key] {
       .Some(entries) => {
@@ -84,7 +84,7 @@ fn mix_exported_function(h: Int, f: ExportedFunction) Int {
 }
 
 /// Mix the types of a signature into `h`.
-pub fn mix_sig(h: Int, sig: FunctionSig) Int {
+fn mix_sig(h: Int, sig: FunctionSig) Int {
   h = mix_word(h, keys.hash_text(sig.name))
 
   for tp in sig.type_params {
