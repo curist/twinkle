@@ -348,6 +348,11 @@ fn method_entries_to_items(env: ResolvedEnv, entries: Vector<MethodEntry>) Vecto
 > {
   collect e in entries {
     sig := env.lookup_registered_function(e.function_name)
+
+    if sig.and_then(fn(s) { env.private_elsewhere(s) }).is_some() {
+      continue
+    }
+
     detail: String? = case sig {
       .Some(s) => .Some(sig_to_detail(env, s)),
       .None => .None,
@@ -1118,7 +1123,7 @@ fn filter_method_entries(env: ResolvedEnv, entries: Vector<MethodEntry>, ty: Mon
       .None => continue,
     }
 
-    if !method_return_unifies(sig, ty) {
+    if env.private_elsewhere(sig).is_some() or !method_return_unifies(sig, ty) {
       continue
     }
 

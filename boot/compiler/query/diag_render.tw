@@ -302,6 +302,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some(d.other.unwrap_or("already defined")),
     ),
+    .PrivateFunction(d) => .{
+      severity: .Error,
+      title: "function `${d.name}` of module `${d.module_name}` is not `pub`",
+      labels: [primary(d.span, .Some("only `${d.module_name}` can use it"))],
+      help_lines: ["declare it with `pub fn ${d.name}` to use it in other modules"],
+    },
     .FieldMethodCollision(d) => .{
       severity: .Error,
       title: "inherent method `${d.name}` conflicts with field `${d.name}` on `${d.type_name}`",

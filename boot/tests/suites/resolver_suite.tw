@@ -1097,6 +1097,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("B"))),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver.empty_env().with_functions([prelude_sig])
 
@@ -1126,6 +1127,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.String),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver.empty_env().with_functions([prelude_sig])
 
@@ -1248,6 +1250,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env = .add_function(sig1)
         sig2 := resolver.FunctionSig.{
@@ -1258,6 +1261,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.String),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env = .add_function(sig2)
         try assert.is_true(env.has_function("foo"))
@@ -1278,6 +1282,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env = .add_function(sig1)
 
@@ -1290,6 +1295,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.String),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env = .add_function(sig2)
 
@@ -1702,6 +1708,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Named(tid, [])),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
         env := resolver.empty_env().register_type_entry(entry, "dep.Support").with_functions([sig])
@@ -1756,6 +1763,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Named(outer_tid, [])),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
         env := resolver
@@ -1886,6 +1894,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Named(env_tid, [])),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         resolve_sig := resolver.FunctionSig.{
           name: "dep.resolve",
@@ -1895,6 +1904,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver
           .empty_env()
@@ -1973,6 +1983,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Named(tid, [])),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         exports := resolver.ModuleExports.{
           doc: .None,
@@ -2243,6 +2254,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver.empty_env().with_functions([builtin_sig])
 
@@ -2383,6 +2395,7 @@ pub fn suite() runner.Suite {
             ret: .Some(mono_type.MonoType.Int),
             doc: .None,
             extern_module: .None,
+            is_pub: true,
           },
         )
 
@@ -2404,6 +2417,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         local := resolver.FunctionSig.{
           name: "local_only",
@@ -2413,6 +2427,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Void),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver
           .empty_env()
@@ -2438,6 +2453,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         exports := resolver.ModuleExports.{
           doc: .None,
@@ -2478,6 +2494,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         exports := resolver.ModuleExports.{
           doc: .None,

@@ -708,7 +708,14 @@ use graphics.vector as gvec
 **Visibility.** `pub` exports a name; exported names are accessed qualified
 (`math.add`, `math.Point`). Values and types occupy **separate namespaces**, so a
 module may export both a type and a value of the same name without conflict
-(`option.Option<T>`, `option.Some`).
+(`option.Option<T>`, `option.Some`). Functions, top-level bindings and imported values
+share the value namespace.
+
+Without `pub`, only the module itself can use a name, also as a method: if `point.tw`
+declares `fn norm(p: Point) Int`, then `p.norm()` is an error in every other module. The
+fields of a record can be read wherever a value of its type is available. A method that
+provides a contract (§10.1) backs its operator or syntax in all modules without `pub`, so
+`"${p}"` works with a private `to_string`, while `p.to_string()` needs a public one.
 
 **Re-exports** have no special syntax — use explicit `pub` rebinding:
 
@@ -784,6 +791,10 @@ needs an import.
 
 * Check record fields first, then the defining module's inherent methods.
 * A field-vs-inherent name collision makes the dot illegal.
+* A module that re-exports a type under its own name (`pub type Point = point.Point`) can add
+  methods to it. A method that another module has for that type already is a compile-time
+  error.
+* From another module, only a `pub` function can be called as a method (§8.2).
 * No trait/typeclass involvement; contract hooks (§10) are separate compiler rules.
 
 ### Built-in inherent methods

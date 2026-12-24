@@ -341,6 +341,7 @@ fn kind_to_message(kind: DiagKind) String {
         .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
         .None => "duplicate ${d.kind}: ${d.name}",
       },
+      .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method `${d.name}` conflicts with field `${d.name}` on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
       .UnknownContract(d) => "unknown contract '${d.name}'",

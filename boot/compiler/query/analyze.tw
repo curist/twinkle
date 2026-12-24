@@ -1498,6 +1498,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   }
 
   env := ienv.env
+  env.module_path = canonical
 
   if dep_plan.is_internal {
     env = add_internal_buf_builtins(env)
@@ -2003,6 +2004,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
 
     ext_env := ext_res.env
+    ext_env.module_path = lm.canonical
 
     if lm.dep_plan.is_internal {
       ext_env = add_internal_buf_builtins(ext_env)

@@ -1552,6 +1552,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         vector_filter_sig := resolver.FunctionSig.{
           name: "vector_filter",
@@ -1564,6 +1565,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         origin := resolver.FunctionOrigin.{ module_path: "prelude/vector.tw", func_name: "filter" }
         env := resolver

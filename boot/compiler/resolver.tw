@@ -143,6 +143,7 @@ pub type FunctionSig = .{
   ret: MonoType?,
   doc: String?,
   extern_module: String?,
+  is_pub: Bool,
 }
 
 /// Canonical defining-site identity for an imported function.
@@ -178,6 +179,8 @@ pub type TypeEntry = .{ id: TypeId, arity: Int, def: ResolvedTypeDef?, span: Spa
 pub type MethodEntry = .{ method_name: String, function_name: String }
 
 pub type ResolvedEnv = .{
+  // The module that is resolved in this environment, where that matters.
+  module_path: String,
   types: Vector<TypeEntry>,
   type_names: Vector<String>,
   type_bindings: Dict<String, TypeId>,
@@ -199,6 +202,7 @@ pub type ResolvedEnv = .{
 
 pub fn empty_env() ResolvedEnv {
   .{
+    module_path: "",
     types: [],
     type_names: [],
     type_bindings: Dict.new(),
@@ -660,6 +664,22 @@ pub fn bind_function(env: ResolvedEnv, name: String, target_name: String) Resolv
 pub fn remove_function_binding(env: ResolvedEnv, name: String) ResolvedEnv {
   env.function_bindings = .remove(name)
   env
+}
+
+/// The module of a function that another module declares without `pub`. The compiler may call
+/// it for a contract, but the source of this module cannot name it.
+pub fn private_elsewhere(env: ResolvedEnv, sig: FunctionSig) String? {
+  if sig.is_pub {
+    return .None
+  }
+
+  origin := try env.function_origins[sig.name]
+
+  if origin.module_path == env.module_path {
+    .None
+  } else {
+    .Some(origin.module_path)
+  }
 }
 
 pub fn set_function_origin(env: ResolvedEnv, registered_name: String, origin: FunctionOrigin) ResolvedEnv {
@@ -2437,6 +2457,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
     ret: ret_ty,
     doc: .None,
     extern_module: .Some(decl.module),
+    is_pub: decl.is_pub,
   })
   new_env.extern_namespaces[decl.module] = true
   .{ env: new_env, diagnostics: diags }
@@ -2484,6 +2505,7 @@ fn resolve_function_decl(env: ResolvedEnv, decl: FunctionDecl) ResolveResult {
     ret: ret_ty,
     doc: decl.doc,
     extern_module: .None,
+    is_pub: decl.is_pub,
   })
   .{ env: new_env, diagnostics: diags }
 }

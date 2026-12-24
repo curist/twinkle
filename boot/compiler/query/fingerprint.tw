@@ -100,7 +100,11 @@ fn mix_sig(h: Int, sig: FunctionSig) Int {
     .None => h = mix_word(h, 0),
   }
 
-  h
+  if sig.is_pub {
+    mix_word(h, 1)
+  } else {
+    mix_word(h, 0)
+  }
 }
 
 fn mix_mono_type(h: Int, ty: MonoType) Int {

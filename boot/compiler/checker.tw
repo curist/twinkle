@@ -24,8 +24,8 @@ use .lint.{LintFinding}
 use .mono_type.{MonoType, TypeId, type_key}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
-  inferred_type_param, is_inferred_type_param, is_tuple_type_name, plain_resolved_type_params,
-  resolved_type_param_names, shown_function_name,
+  inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
+  plain_resolved_type_params, resolved_type_param_names, shown_function_name,
 }
 use .type_growth
 use .type_util.{subst_type_params, type_parts}
@@ -2977,6 +2977,7 @@ fn builtin_sig(
     ret: .Some(ret),
     doc: .None,
     extern_module: .None,
+    is_pub: true,
   }
 }
 
@@ -3031,6 +3032,22 @@ fn lookup_method_sig(base_ty: MonoType, method_name: String, env: ResolvedEnv) F
     .None => return .None,
   }
   env.lookup_registered_function(fn_name)
+}
+
+/// An error if the source names a method that another module keeps to itself.
+fn report_private(
+  env: ResolvedEnv,
+  diags: Vector<DiagKind>,
+  sig: FunctionSig,
+  name: String,
+  span: Span,
+) Vector<DiagKind> {
+  case env.private_elsewhere(sig) {
+    .Some(owner) => diags.append(
+      .Error(.PrivateFunction(.{ span, name, module_name: module_display_name(owner) })),
+    ),
+    .None => diags,
+  }
 }
 
 fn named_function_field_exists(base_ty: MonoType, field_name: String, env: ResolvedEnv) Bool {
@@ -3279,7 +3296,10 @@ fn try_synth_method_call(
   }
 
   sig := case lookup_method_sig(base_ty, method_name, br.ctx.env) {
-    .Some(s) => s,
+    .Some(s) => {
+      br.diags = report_private(br.ctx.env, br.diags, s, method_name, callee_span)
+      s
+    },
     .None => {
       owner := method_owner_name(base_ty, br.ctx.env)
 
@@ -3392,7 +3412,10 @@ fn try_synth_method_value(
   }
 
   sig := case lookup_method_sig(base_ty, method_name, ctx.env) {
-    .Some(found) => found,
+    .Some(found) => {
+      diags = report_private(ctx.env, diags, found, method_name, s)
+      found
+    },
     .None => return .None,
   }
   inst := instantiate(sig, ctx, s)

@@ -783,6 +783,7 @@ fn function_def_sig(func: FunctionDef) FunctionSig {
     ret: .Some(func.return_ty),
     doc: .None,
     extern_module: .None,
+    is_pub: true,
   }
 }
 

@@ -37,6 +37,7 @@ fn builtin_sig(
     ret,
     doc: .None,
     extern_module: .None,
+    is_pub: true,
   }
 }
 
@@ -2209,6 +2210,7 @@ pub fn suite() runner.Suite {
           ret: .Some(mono_type.MonoType.Int),
           doc: .None,
           extern_module: .None,
+          is_pub: true,
         }
         env := resolver
           .empty_env()

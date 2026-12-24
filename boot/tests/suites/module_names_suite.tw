@@ -6,8 +6,10 @@ use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.completion
 use compiler.query.definition
 use compiler.query.diagnostics
+use compiler.query.hover
 use compiler.query.semantic
 use lib.source.identity
 use lib.source.overlay
@@ -349,6 +351,131 @@ fn test_method_next_to_a_type_of_the_same_name() Result<Void, String> {
   )
 }
 
+// ── Functions without `pub` ─────────────────────────────────────────
+private_methods: String =
+  \\pub type D = .{ n: Int }
+  \\pub fn mk(n: Int) D { .{ n } }
+  \\pub fn open() { D.{ n: 4 } }
+  \\fn secret(d: D) Int { d.n * 100 }
+  \\fn to_string(d: D) String { "D".concat(d.n.to_string()) }
+  \\fn eq(a: D, b: D) Bool { a.n % 10 == b.n % 10 }
+  \\fn compare(a: D, b: D) Order { a.n.compare(b.n) }
+  \\fn iter(d: D) Iterator<Int> { Set.from_vector([d.n, d.n + 1]).iter() }
+  \\fn slice(d: D, a: Int, b: Int) D { .{ n: b - a } }
+  \\pub fn inside(d: D) Int { d.secret() / 100 }
+  \\type Hidden = .{ v: Int }
+  \\pub fn hidden() Hidden { .{ v: 8 } }
+  \\fn poke(h: Hidden) Int { h.v }
+  \\
+
+fn private_program(cycle: Bool, body: String) Program {
+  d := if cycle {
+    "use a\n${private_methods}pub fn q() Int { a.z() }\n"
+  } else {
+    private_methods
+  }
+
+  [
+    ("d", d),
+    (
+      "a",
+      "use d\npub fn z() Int { 1 }\nfn text<T: Stringify>(x: T) String { x.to_string() }\nfn same<T: Eq>(x: T, y: T) Bool { x == y and x.eq(y) }\nfn sum<C: IntoIterator<Int>>(c: C) Int { s := 0\n for x in c { s = s + x }\n s }\npub fn g() Int { ${body} }\n",
+    ),
+    main_with("use a", "a.g()"),
+  ]
+}
+
+fn test_private_method() Result<Void, String> {
+  store := prelude_cache()
+  for cycle in [false, true] {
+    for (body, name) in [
+      ("d.mk(1).secret()", "secret"),
+      ("d.open().secret()", "secret"),
+      ("f := d.mk(1).secret\n f()", "secret"),
+      ("[d.mk(1)].map(fn(x) { x.secret() })[0]", "secret"),
+      ("c := Cell.new([])\n c.set([d.mk(1)])\n c.get()[0].secret()", "secret"),
+      ("d.mk(1).to_string().len()", "to_string"),
+      ("if d.mk(1).eq(d.mk(2)) { 1 } else { 2 }", "eq"),
+      ("d.hidden().poke()", "poke"),
+    ] {
+      program := private_program(cycle, body)
+      found := error_messages(program, "a", store)
+      expected := "/a.tw: function '${name}' of module 'd' is not `pub`"
+
+      if found.len() != 1 or !found[0].contains(expected) {
+        return .Err("${found}, not ${expected}: ${body}")
+      }
+    }
+  }
+
+  // Also if the type arrives through a third module.
+  assert_error(
+    [
+      ("d", private_methods),
+      ("b", "use a\nuse d\npub fn mk() d.D { d.mk(1) }\npub fn q() Int { a.z() }\n"),
+      ("a", "use b\npub fn g() Int { b.mk().secret() }\npub fn z() Int { 1 }\n"),
+    ],
+    ["a", "b"],
+    "a",
+    "function 'secret' of module 'd' is not `pub`",
+    store,
+  )
+}
+
+// The module that calls the method does not import the one that declares it.
+fn test_method_that_becomes_private() Result<Void, String> {
+  d := "pub type D = .{ n: Int }\npub fn get(d: D) Int { d.n }\n"
+  others := [
+    ("b", "use d\npub fn mk() d.D { .{ n: 4 } }\n"),
+    ("a", "use b\npub fn g() Int { b.mk().get() }\n"),
+  ]
+  first := analyzed(others.append(("d", d)), "a", prelude_cache())
+
+  if !first.ok {
+    return .Err("an error before the change")
+  }
+
+  assert_error(
+    others.append(("d", d.replace("pub fn get", "fn get"))),
+    ["a"],
+    "a",
+    "function 'get' of module 'd' is not `pub`",
+    first.state.cache,
+  )
+}
+
+fn test_private_methods_that_stay_usable() Result<Void, String> {
+  for cycle in [false, true] {
+    // The compiler calls most of these for a contract.
+    body := [
+      "if d.mk(3).inside() == 3 and d.hidden().v + d.mk(5).n == 13 { 1 } else { 0 }",
+      "if \"\${d.mk(12)}\${[d.mk(3)]}\" == \"D12[D3]\" { 1 } else { 0 }",
+      "if d.mk(1) == d.mk(11) and [d.mk(1)] != [d.mk(2)] { 1 } else { 0 }",
+      "if d.mk(1) < d.mk(2) and [d.mk(3), d.mk(2)].sort()[0].n == 2 { 1 } else { 0 }",
+      "if text(d.mk(1)) == \"D1\" and same(d.mk(1), d.mk(11)) { 1 } else { 0 }",
+      "if sum(d.mk(4)) == 9 and d.mk(1)[2..7].n == 5 { 1 } else { 0 }",
+    ]
+      .map(fn(part) {
+        "(${part})"
+      })
+      .join(" + ")
+    try assert_exits(private_program(cycle, body), 6)
+  }
+
+  // The module gets its own type back from another one.
+  assert_exits(
+    [
+      (
+        "d",
+        "use b\npub type D = .{ n: Int }\nfn secret(d: D) Int { d.n }\npub fn g() Int { b.mk().secret() }\n",
+      ),
+      ("b", "use d\npub type D = d.D\npub fn mk() { d.D.{ n: 4 } }\n"),
+      main_with("use b\nuse d", "d.g()"),
+    ],
+    4,
+  )
+}
+
 // ── Functions of a type through an alias ────────────────────────────
 fn test_static_function_of_alias() Result<Void, String> {
   store := prelude_cache()
@@ -397,6 +524,33 @@ fn snapshot(modules: Program, entry: String) semantic.SemanticSnapshot {
   )
 }
 
+fn test_editor_offers_no_private_method() Result<Void, String> {
+  d := (
+    "d",
+    "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 1 } }\nfn secret(d: D) Int { d.n }\npub fn shown(d: D) Int { d.secret() }\n",
+  )
+  source := "use d\npub fn g() Int { d.mk().shown() }\n"
+  at := try source.index_of(".shown").ok_or("no call")
+  labels := completion
+    .complete(snapshot([d, ("a", source)], "a"), at + 1, source)
+    .map(fn(item) { item.label })
+
+  if !labels.contains("shown") or labels.contains("secret") {
+    return .Err("${labels}")
+  }
+
+  // The module itself can use it.
+  inside := d._1
+  at = try inside.index_of(".secret").ok_or("no call")
+  labels = completion.complete(snapshot([d], "d"), at + 1, inside).map(fn(item) { item.label })
+
+  if !labels.contains("secret") or hover.hover(snapshot([d], "d"), at + 2, inside).is_none() {
+    return .Err("${labels}")
+  }
+
+  .Ok({})
+}
+
 fn test_definition_of_modules_with_one_name() Result<Void, String> {
   source := "use p.foo.{x}\nuse q.foo.{y}\npub fn g() Int { x() + y() }\n"
   snap := snapshot(
@@ -433,6 +587,10 @@ pub fn suite() runner.Suite {
     .test("a method on two aliases", test_method_on_two_aliases)
     .test("methods of circular aliases", test_methods_of_circular_aliases)
     .test("a method next to a type of the same name", test_method_next_to_a_type_of_the_same_name)
+    .test("a private method", test_private_method)
+    .test("a method that becomes private", test_method_that_becomes_private)
+    .test("private methods that stay usable", test_private_methods_that_stay_usable)
     .test("a static function of an alias", test_static_function_of_alias)
+    .test("the editor offers no private method", test_editor_offers_no_private_method)
     .test("definition of modules with one name", test_definition_of_modules_with_one_name)
 }

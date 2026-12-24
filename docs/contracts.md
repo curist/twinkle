@@ -25,6 +25,9 @@ fn min<T: Ord>(a: T, b: T) T {
 }
 ```
 
+A method that provides a contract does not need `pub`: the compiler calls it for the types of
+other modules too. Only a call by name, as in `x.to_string()`, needs a public one there.
+
 Multiple bounds use `+`:
 
 ```tw

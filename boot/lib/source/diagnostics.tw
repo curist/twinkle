@@ -71,6 +71,7 @@ pub type ErrorDiag = {
   ReservedTypeName(.{ span: Span, name: String }),
   // `other` says where the other one is, if that is another module.
   DuplicateName(.{ span: Span, kind: String, name: String, other: String? }),
+  PrivateFunction(.{ span: Span, name: String, module_name: String }),
   FieldMethodCollision(.{ span: Span, type_name: String, name: String, method_span: Span }),
   DuplicateTypeParam(.{ span: Span, name: String }),
   UnknownContract(.{ span: Span, name: String }),
@@ -167,6 +168,7 @@ pub fn span(kind: DiagKind) Span {
       .CompilerBug(d) => d.span,
       .ReservedTypeName(d) => d.span,
       .DuplicateName(d) => d.span,
+      .PrivateFunction(d) => d.span,
       .FieldMethodCollision(d) => d.method_span,
       .DuplicateTypeParam(d) => d.span,
       .UnknownContract(d) => d.span,
@@ -244,6 +246,7 @@ pub fn message(kind: DiagKind) String {
         .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
         .None => "duplicate ${d.kind}: ${d.name}",
       },
+      .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
       .UnknownContract(d) => "unknown contract '${d.name}'",
