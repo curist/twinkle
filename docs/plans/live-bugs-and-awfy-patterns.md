@@ -903,6 +903,13 @@ exponential time. Enums had this problem before, because the runtime compared co
 they now get a generated comparison. Two values built apart still take as long as there are
 paths through them. A type's own `eq` is called also for the same reference.
 
+A generated comparison compares the numbers and strings of a value first and ends in a tail
+call where it can. If several parts can recurse, they are compared a few at a time in
+functions of their own. So the size of a stack frame, and with it how deep a value may be, does
+not depend on how many variants or parts the type has. An enum with several hundred variants
+can be compared if some variant has a payload. `==` on one without any payload is expanded in
+place when it is lowered, and still exhausts the compiler's stack at about 200 variants.
+
 Struct symbols mark where the type name ends (`Aa$t25`), and the helpers that libraries
 export for records are named by type instead of by the bare name, which two modules can share.
 

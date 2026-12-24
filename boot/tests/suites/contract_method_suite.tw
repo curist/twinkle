@@ -324,6 +324,97 @@ fn test_eq_same_reference() Result<Void, String> {
   )
 }
 
+// A program that builds a list of `depth` links twice and compares the two. `T` is the type
+// of the list, `end` its last value, and `link` makes a longer list from `l` and `i`.
+fn compare_lists(types: String, end: String, link: String, depth: Int) String {
+  "${types}\nfn list(n: Int) T {\n  l: T = ${end}\n  for i in 0..n { l = ${link} }\n  l\n}\nif list(${depth}) != list(${depth}) { proc.exit(1) }\n"
+}
+
+fn wide_enum(first: String, count: Int, payload: String) String {
+  variants := collect i in 0..count {
+    "V${i}${payload}"
+  }
+  "type T = { ${first}, ${variants.join(", ")} }"
+}
+
+// Every frame of a comparison holds the locals of the whole function, so the locals must not
+// grow with the type. Where another part follows the link that `list` uses, comparing the
+// link is no tail call.
+fn test_eq_deep_values_of_large_types() Result<Void, String> {
+  own_header := "use @std.proc\n".concat(id_type)
+  parts := "(T, Int, Int, String, T, T, T, T)"
+  lists := [
+    compare_lists(wide_enum("Z, A(Int, T)", 40, "(Int, T)"), ".Z", ".A(i, l)", 3000),
+    compare_lists(wide_enum("Z, A(T, T)", 40, "(String, T)"), ".Z", ".A(l, .Z)", 3000),
+    compare_lists(
+      wide_enum("Z, A(T, Id, T), O(Id)", 40, "(T, Int)"),
+      ".Z",
+      ".A(l, id(1, \"\"), .Z)",
+      3000,
+    ),
+    compare_lists(
+      wide_enum("Z, A${parts}", 3, "(Int)"),
+      ".Z",
+      ".A(l, i, i, \"\", .Z, .Z, .Z, .Z)",
+      3000,
+    ),
+    compare_lists(
+      "type T = .{ next: T?, a: Id, b: Id, c: Id, d: Id, e: Id, f: Id, g: Id, h: Id, n: Int }\no := id(1, \"\")",
+      ".{ next: .None, a: o, b: o, c: o, d: o, e: o, f: o, g: o, h: o, n: 0 }",
+      ".{ next: .Some(l), a: o, b: o, c: o, d: o, e: o, f: o, g: o, h: o, n: i }",
+      3000,
+    ),
+  ]
+
+  for src in lists {
+    try assert.equal(try codegen_harness.run_exit_code(own_header.concat(src)), 0)
+  }
+
+  .Ok({})
+}
+
+// The compiler recurses into a match with one arm for each variant.
+fn test_eq_very_wide_enum() Result<Void, String> {
+  values := "fn same(a: T, b: T) Bool { a == b }\nif !same(.V3(1, \"a\"), .V3(1, \"a\")) or same(.V3(1, \"a\"), .V3(1, \"b\")) { proc.exit(1) }\nif !same(.V299(1, \"a\"), .V299(1, \"a\")) or same(.V299(1, \"a\"), .V299(2, \"a\")) { proc.exit(2) }\nif same(.V299(1, \"a\"), .V3(1, \"a\")) or same(.V3(1, \"a\"), .V299(1, \"a\")) or !same(.Z, .Z) { proc.exit(3) }\n"
+  src := "use @std.proc\n${wide_enum("Z", 300, "(Int, String)")}\n${values}"
+  assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
+// Parts are compared in several functions. Each must be looked at.
+fn test_eq_every_part() Result<Void, String> {
+  assert_checks_pass(
+    own_eq_header.concat(
+      \\type R = .{ a: Id, b: Int, c: Id, d: String, e: Id, f: Id, g: Id, h: Id, i: Id }
+      \\type E = { N, P(Id, Int, Id, String, Id, Id, Id, Id, Id), Q(Id) }
+      \\type One = { Only(Id, Int, Id, String, Id, Id, Id, Id, Id) }
+      \\fn part(k: Int, i: Int) Id {
+      \\  id(if i == k { 1 } else { 0 }, "")
+      \\}
+      \\fn num(k: Int, i: Int) Int { part(k, i).key }
+      \\fn r(k: Int) R {
+      \\  .{ a: part(k, 0), b: num(k, 1), c: part(k, 2), d: num(k, 3).to_string(), e: part(k, 4), f: part(k, 5), g: part(k, 6), h: part(k, 7), i: part(k, 8) }
+      \\}
+      \\fn e(k: Int) E {
+      \\  .P(part(k, 0), num(k, 1), part(k, 2), num(k, 3).to_string(), part(k, 4), part(k, 5), part(k, 6), part(k, 7), part(k, 8))
+      \\}
+      \\fn o(k: Int) One {
+      \\  .Only(part(k, 0), num(k, 1), part(k, 2), num(k, 3).to_string(), part(k, 4), part(k, 5), part(k, 6), part(k, 7), part(k, 8))
+      \\}
+      \\for i in 0..10 {
+      \\  for k in 0..10 {
+      \\    agree(r(i), r(k), i == k, 1 + i)
+      \\    agree(e(i), e(k), i == k, 21 + i)
+      \\    agree(o(i), o(k), i == k, 41 + i)
+      \\  }
+      \\  agree(e(i), .N, false, 61)
+      \\  agree(.Q(part(i, 0)), e(i), false, 62)
+      \\}
+      \\
+      ,
+    ),
+  )
+}
+
 // The runtime functions have names that are free in a program.
 fn test_eq_with_user_functions_named_like_builtins() Result<Void, String> {
   assert_checks_pass(
@@ -463,6 +554,9 @@ pub fn suite() runner.Suite {
     .test("channels, tasks and iterators", test_eq_channel_task_iterator)
     .test("values with shared parts", test_eq_shared_parts)
     .test("the same reference", test_eq_same_reference)
+    .test("deep values of large types", test_eq_deep_values_of_large_types)
+    .test("an enum with very many variants", test_eq_very_wide_enum)
+    .test("every part of a large value", test_eq_every_part)
     .test("functions named like builtins", test_eq_with_user_functions_named_like_builtins)
     .test("another method called eq", test_eq_other_method)
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)

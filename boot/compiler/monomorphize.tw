@@ -968,8 +968,9 @@ fn eq_method_id(ctx: MonoCtx, ty: MonoType) FuncId? {
   }
 }
 
-fn parts_eq_key(ty: MonoType) String {
-  "eq|${type_key(ty)}"
+// `method_name` is that of an `EqualityFunction`.
+fn parts_eq_key(ty: MonoType, method_name: String) String {
+  "${method_name}|${type_key(ty)}"
 }
 
 fn equality_ops(ctx: MonoCtx) EqualityOps {
@@ -984,9 +985,7 @@ fn equality_ops(ctx: MonoCtx) EqualityOps {
 
 // Generate the comparison of a type part by part, and those of its parts.
 fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
-  key := parts_eq_key(ty)
-
-  if queue.parts_eqs.has(key) {
+  if queue.parts_eqs.has(parts_eq_key(ty, "eq")) {
     return queue
   }
 
@@ -999,16 +998,25 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
       ),
     ),
   }
-  queue.parts_eqs[key] = .{
-    func_id: .{ id: -1 },
-    name: "eq__${type_key(ty)}",
-    is_init: false,
-    type_params: [],
-    params: parts.params,
-    body: parts.body,
-    return_ty: .Bool,
+
+  for part in parts {
+    suffix := if part.method == "eq" {
+      ""
+    } else {
+      "__${part.method.substring(3, part.method.len()).replace(" ", "_")}"
+    }
+    queue.parts_eqs[parts_eq_key(ty, part.method)] = .{
+      func_id: .{ id: -1 },
+      name: "eq__${type_key(ty)}${suffix}",
+      is_init: false,
+      type_params: [],
+      params: part.params,
+      body: part.body,
+      return_ty: .Bool,
+    }
   }
-  collect_instantiations(parts.body, ctx, queue)
+
+  parts.fold(queue, fn(q, part) { collect_instantiations(part.body, ctx, q) })
 }
 
 // The concrete operation behind a contract call.
@@ -1024,7 +1032,7 @@ fn lower_resolved_contract_call(
   target := case ctx.contract_op(contract, method_name, receiver.ty) {
     .Function(fid) => .Some(fid),
     .ComparePrimitive => return .BinOp(.Eq, receiver, args[0]),
-    .CompareParts => spec_map[parts_eq_key(receiver.ty)],
+    .CompareParts => spec_map[parts_eq_key(receiver.ty, method_name)],
     .ReadElement => return .Index(receiver, args[0]),
     .Unresolved => .None,
   }
