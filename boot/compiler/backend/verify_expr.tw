@@ -65,13 +65,10 @@ pub fn verify_prepared_func_expr(ctx: VerifyCtx) Result<Void, String> {
 
 // The physical type returned atoms are converted to; .None when nothing is returned.
 fn return_val_type(ctx: VerifyCtx) ValType? {
-  case ctx.pf.phys_return {
-    .Some(vt) => .Some(vt),
-    .None => case ctx.pf.return_mono {
-      .Void => .None,
-      .Never => .None,
-      mono => .Some(val_type_of_mono(mono, ctx.env)),
-    },
+  case ctx.pf.return_mono {
+    .Void => .None,
+    .Never => .None,
+    mono => .Some(val_type_of_mono(mono, ctx.env)),
   }
 }
 
@@ -623,7 +620,7 @@ fn verify_call_result(
       },
       .None => case ctx.funcs_by_id[fid.id] {
         .Some(f) => ctx.check_vec_edge(
-          f.phys_return.unwrap_or(default_vec_type(f.return_mono)),
+          default_vec_type(f.return_mono),
           to,
           "result of ${f.name}",
         ),

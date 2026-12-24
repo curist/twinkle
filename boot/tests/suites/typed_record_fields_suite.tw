@@ -230,7 +230,6 @@ fn copy_func(typed_dest: Bool) PreparedFunc {
     slots,
     body: .Let(SlotId.{ id: 1 }, .AInit(.ASlot(SlotId.{ id: 0 })), span.unknown(), .Return(.None)),
     return_mono: .Void,
-    phys_return: .None,
   }
 }
 

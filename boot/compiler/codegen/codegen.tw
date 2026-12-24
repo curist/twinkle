@@ -22,7 +22,6 @@ use compiler.anf.{AnfModule}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{ClosureConversion, convert_closures}
 use compiler.backend.context.{BackendContext}
-use compiler.backend.mutvec_repr
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend_with_mutable_config}
 use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
@@ -34,8 +33,6 @@ use compiler.codegen.linker.{LinkedModule, link}
 use compiler.codegen.linker_dce.{eliminate_dead_wasm}
 use compiler.codegen.mutable_produce
 use compiler.codegen.mutable_select
-use compiler.codegen.mutvec_call_phase
-use compiler.codegen.mutvec_param_rewrite
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -95,7 +92,7 @@ fn variant_specialize_enabled() Bool {
 
 // TWINKLE_STATIC_SKIP names static in-place mechanisms to leave out, separated by
 // commas, so that the speed each one contributes can be measured on its own:
-// `region`, `call` and `param` (the three flat-storage passes), `builder` (builder
+// `region` (flat storage within one function), `builder` (builder
 // regions), and `vector`, `dict` and `record` (in-place emission per family).
 fn static_skipped(name: String) Bool {
   case proc.env("TWINKLE_STATIC_SKIP") {
@@ -150,15 +147,6 @@ pub type PreparedCodegen = .{
   optimizer_semantics: OptimizerSemantics,
   builder_anf: AnfModule,
   specialization: variant_specialize.SpecializeResult,
-  // The HP-2/HP-4 interprocedural-MutVec decision (`mutvec_call_phase.run_mutvec_call`), carried
-  // forward past its computation point so a later pass (e.g. Task 7's
-  // clone-body + caller-region rewrite) can reach `mutvec_call_decision.abi_upgrades`
-  // without re-running discovery/verify. Not yet consumed by anything in
-  // `prepared` below — see `mutvec_repr.tw`'s header for why acting on
-  // `abi_upgrades` needs that later rewrite first.
-  mutvec_call_decision: mutvec_call_phase.MutVecCallDecision,
-  // Final parameter-handoff dispositions, including persistent fallbacks.
-  param_sites: Vector<mutvec_param_rewrite.MutVecParamSiteDecision>,
   closure_conversion: ClosureConversion,
   produced_decisions: mutable_produce.ProducedDecisions,
   prepared: PreparedModule,
@@ -225,45 +213,10 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("variant_specialize", tvs - tbr2)
   }
 
-  // S4 (interprocedural MutVec): discover + verify producer-rooted call-thread
-  // regions over the post-specialize module and rewrite any accepted region's
-  // caller + upgraded clone body to flat `mutvec_*` ops. Byte-identical when no
-  // region is claimed (boot claims none), so self-host stays at the fixed point.
-  base_decision := if static_skipped("call") {
-    mutvec_call_phase.MutVecCallDecision.{ accepted: [], module: spec.anf, spec, abi_upgrades: [] }
-  } else {
-    mutvec_call_phase.run_mutvec_call(spec, builtins)
-  }
-  t_mvc := date.now()
-
-  if timed {
-    log_time("run_mutvec_call", t_mvc - tvs)
-  }
-
-  // Parameter-sourced handoffs run last within S4. The result carries the
-  // original decision byte-for-byte when no complete group commits.
-  param_rewrite := if static_skipped("param") {
-    mutvec_param_rewrite.MutVecParamRewrite.{
-      decision: base_decision,
-      changed: false,
-      commits: [],
-      sites: [],
-    }
-  } else {
-    mutvec_param_rewrite.run_mutvec_param_rewrite(anf_prime, base_decision, builtins, sem_env)
-  }
-  decision := param_rewrite.decision
-  anf_spec := decision.module
-  t_mvp := date.now()
-
-  if timed {
-    log_time("run_mutvec_param", t_mvp - t_mvc)
-  }
-
   // Final closure conversion.
   log_phase("begin closure_convert")
   t0 := date.now()
-  closure_conversion := convert_closures(anf_spec, env)
+  closure_conversion := convert_closures(spec.anf, env)
   t1 := date.now()
 
   if timed {
@@ -277,31 +230,16 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // matches the recorded shape.
   log_phase("begin produce_mutable_decisions")
 
-  // A committed parameter rewrite changes callers after 8G's reusable analysis
-  // was computed. Keep its owned seeds, but rebuild the view, summary and
-  // fixpoint cache rather than joining stale facts to the rewritten module.
   produced_decisions := if mutable_produce_enabled() {
     mutable_produce.produce_mutable_decisions_seeded_with_sem(
-      anf_spec,
+      spec.anf,
       builtins,
       spec.seeds,
       sem_env,
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_summary()
-      } else {
-        spec.summary
-      },
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_view()
-      } else {
-        spec.pruned_view
-      },
+      spec.summary,
+      spec.pruned_view,
       spec.changed_funcs,
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_fix_cache()
-      } else {
-        spec.fix_cache
-      },
+      spec.fix_cache,
     )
   } else {
     mutable_produce.ProducedDecisions.{
@@ -318,7 +256,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   // Prepare backend IR, wired with those decisions.
   log_phase("begin prepare_backend")
-  prepared0 := prepare_backend_with_mutable_config(
+  prepared := prepare_backend_with_mutable_config(
     closure_conversion.anf,
     env,
     builtins,
@@ -327,19 +265,6 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     emit_policy_from_env(),
   )
 
-  // HP-4: consume the S4 ABI-upgrade decision. `run_mutvec_call` already rewrote the ANF
-  // (upgraded clone bodies + accepted caller regions now use `mutvec_*` ops);
-  // `assign_mutvec_reprs` inside prepare typed the local handle slots. This
-  // supplies the two function-ABI facts the slot seed cannot: each upgraded
-  // clone's MutVec `phys_return` + receiver param, and every routed caller's
-  // call-result slot. Empty upgrades (boot's own source) → byte-identical.
-  prepared := prepared0
-  prepared.funcs = mutvec_repr.apply_mutvec_call_abi_upgrades(
-    prepared0.funcs,
-    decision.abi_upgrades,
-    env,
-    builtins,
-  )
   t2 := date.now()
 
   if timed {
@@ -356,8 +281,6 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     optimizer_semantics: sem_env,
     builder_anf: anf_prime,
     specialization: spec,
-    mutvec_call_decision: decision,
-    param_sites: param_rewrite.sites,
     closure_conversion,
     produced_decisions,
     prepared,

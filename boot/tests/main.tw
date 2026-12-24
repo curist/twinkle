@@ -103,7 +103,6 @@ use .suites.multi_module_suite
 use .suites.mutable_produce_suite
 use .suites.mutable_select_suite
 use .suites.mutvec_boxed_runtime_suite
-use .suites.mutvec_call_suite
 use .suites.mutvec_region_suite
 use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
@@ -119,7 +118,6 @@ use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
 use .suites.opt_semantics_suite
 use .suites.param_thaw_runtime_suite
-use .suites.param_thaw_suite
 use .suites.parser_suite
 use .suites.pathclass_suite
 use .suites.project_config_suite
@@ -376,8 +374,6 @@ runner.run_all([
   builder_region_suite.suite(),
   mutvec_region_suite.suite(),
   variant_specialize_suite.suite(),
-  mutvec_call_suite.suite(),
-  param_thaw_suite.suite(),
   param_thaw_runtime_suite.suite(),
   mutvec_boxed_runtime_suite.suite(),
   field_backed_collection_suite.suite(),
