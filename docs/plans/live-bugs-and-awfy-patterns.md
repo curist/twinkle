@@ -23,11 +23,13 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 10, 15, 31, 14, 26, 2,
-32, 8,
-then the in-place work (4, 5, 6). Programs that silently give wrong answers come
-first. No in-place optimization is extended until the ownership facts it relies on
-are correct.
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 10, 14, 26, 2, 32, 8. Then
+review the whole branch and merge it to main.
+
+Only correctness work goes on. The in-place work (4, 5, 6) and the two slowdowns (15, 31)
+are on hold: `spike/runtime-uniqueness` tests whether a check at run time can replace most
+of the ownership analysis, see `docs/plans/runtime-uniqueness.md` on main. Until it has a
+result, change the ownership analysis only to fix wrong output.
 
 Until these land, `TWINKLE_MUTABLE_PRODUCE=0` gives correct output for every known
 case, at a performance cost. Release 0.20.0 has the same defects.
@@ -71,6 +73,8 @@ pinned on raw ANF instead. Generated code for AWFY and for the compiler is uncha
 
 ## Task 4: In-place updates that do not depend on style
 
+**On hold**, see Order.
+
 Replaces the towers-only design. General mechanisms, in order: in-place append and
 `drop_last` on ordinary vectors; deciding ownership where a value is updated instead
 of where it is read; carrying ownership facts across calls; keeping flat storage
@@ -79,10 +83,14 @@ and gets its own document before implementation.
 
 ## Task 5: Record allocation in `Vector<record>` update loops (`nbody`)
 
+**On hold**, see Order.
+
 The ownership half moves into Task 4. What remains is a representation choice, with
 its own spec.
 
 ## Task 6: Mutate-and-restore backtracking (`queens`)
+
+**On hold**, see Order.
 
 Needs a new transient outcome, because the old vectors really are read again.
 Separate spec, last.
@@ -143,6 +151,9 @@ Found while fixing Task 1. `b: Byte = 1; c := -b` type-checks as `Byte` but
 codegen produces an `Int`. Decide the intended rule from `docs/spec.md`, then
 make the checker and codegen agree.
 
+Also, with a `Byte` `b`, `if c { b } else { 1 }` is accepted and `if c { 1 } else { b }` is
+not. The order must not matter, in vector literals and `case` too.
+
 ## Task 9: Aliases the ownership analysis misses
 
 Each program gives a wrong answer today. All expected values come from the
@@ -195,6 +206,8 @@ Generate small programs that alias, update and re-read vectors, dicts and record
 and compare compiled output with an independent value model, checking both names of
 each alias. Comparing against `TWINKLE_MUTABLE_PRODUCE=0` alone would miss defects
 common to both paths.
+
+This task adds tests only. Fix wrong output it finds, but do not extend the analysis.
 
 ## Task 11: Two representations of one vector disagree
 
@@ -332,6 +345,8 @@ cast. Report a clear error at the type or at the first use, including when the k
 is only known after a generic function is specialized.
 
 ## Task 15: A short-lived second version makes every later write copy
+
+**On hold**, see Order.
 
 The Task 9 fixes are correct but permanent: once a vector has shared its structure, it
 stays persistent even after the other version is dead. These forms were safely in
@@ -887,6 +902,8 @@ type with its own `eq`. Assigning to an element of a slice, `xs[1..3][0] = x`, i
 compile error; it crashed the compiler before.
 
 ## Task 31: Ordinary vector operations slow down unrelated reads
+
+**On hold**, see Order.
 
 Taking two slices of a record's vector stores that field boxed in the whole program, so a
 function elsewhere that only reads it takes about 2.3 times as long at 100,000 elements.
