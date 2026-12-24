@@ -1,0 +1,75 @@
+//! Limit on how deep branches and loops may nest.
+//!
+//! The passes after this one keep state for every enclosing branch, so their memory grows
+//! with the square of the nesting. Far beyond the limit they use up the host's heap, which
+//! kills the process without a message. The number of statements does not matter here.
+
+use compiler.anf.{AnfExpr, AnfModule}
+use lib.source.span
+use lib.source.span.{Span}
+
+pub max_nesting: Int = 1000
+
+type Work = .{ expr: AnfExpr, depth: Int, at: Span }
+
+/// The place where the first branch or loop beyond the limit starts. It is the closest
+/// enclosing place in the source if the compiler itself made that branch.
+pub fn find_excess(m: AnfModule) Span? {
+  for f in m.functions {
+    case find_in(f.body) {
+      .Some(at) => return .Some(at),
+      .None => {},
+    }
+  }
+
+  .None
+}
+
+fn find_in(body: AnfExpr) Span? {
+  stack: Vector<Work> = [.{ expr: body, depth: 0, at: span.unknown() }]
+
+  for stack.len() > 0 {
+    item := stack[stack.len() - 1]
+    stack = .drop_last()
+
+    if item.depth > max_nesting {
+      return .Some(item.at)
+    }
+
+    cur := item.expr
+    done := false
+
+    for !done {
+      case cur {
+        .Let(_, op, op_span, rest) => {
+          at := if op_span.is_unknown() {
+            item.at
+          } else {
+            op_span
+          }
+          depth := item.depth + 1
+
+          case op {
+            .AIf(_, then_e, else_e) => {
+              stack = .append(.{ expr: then_e, depth, at })
+              stack = .append(.{ expr: else_e, depth, at })
+            },
+            .AMatch(_, arms) => {
+              for arm in arms {
+                stack = .append(.{ expr: arm.body, depth, at })
+              }
+            },
+            .ALoop(inner) => stack = .append(.{ expr: inner, depth, at }),
+            .ADefer(inner) => stack = .append(.{ expr: inner, depth, at }),
+            _ => {},
+          }
+
+          cur = rest
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  .None
+}

@@ -119,3 +119,21 @@ test("web command satisfies internal task imports without JSPI when they are unu
   assert.equal(result.exitCode, 0);
   assert.match(result.stdout, /hello/);
 });
+
+test("web run compiles a function of many statements on the engine's own stack", async () => {
+  // The browser sets the stack size, so here only the compiler's own economy helps.
+  const count = 180;
+  let expected = 0;
+  let body = "";
+  for (let i = 0; i < count; i++) {
+    expected = (expected * 3 + 3 + (i % 4)) % 1009;
+    body += `  s = (s * 3 + v[${i % 4}]) % 1009\n`;
+  }
+  const result = await command(["run", "/input/main.tw"], {
+    source: `fn f(v: Vector<Int>) Int {\n  s := 0\n${body}  s\n}\nprintln(f([3, 4, 5, 6]))\n`,
+    env: { NO_COLOR: "1" },
+  });
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), String(expected));
+});

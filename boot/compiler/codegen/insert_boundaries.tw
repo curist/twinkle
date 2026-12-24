@@ -15,7 +15,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
-use compiler.core_ir.{FuncId, LocalId}
+use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -35,13 +35,20 @@ type BCtx = .{
 
 type AllocResult = .{ local: LocalId, ctx: BCtx }
 
-type ClosureLet = .{ local: LocalId, fid: FuncId }
+// One binding of a rewritten expression. Rewriting walks the statements of a body in a
+// loop and collects bindings; the nested `Let`s are built from them at the end. So the
+// number of statements in a function does not add to the stack, only nesting does.
+type Binding = {
+  Bound(LocalId, AnfOp, Span),
+  // A call whose raw result still has to be unwrapped to the given type.
+  UnwrappedCall(LocalId, AnfOp, Span, MonoType),
+}
 
-type WrapLet = .{ local: LocalId, atom: Atom, mono: MonoType }
+type Rewritten = .{ bindings: Vector<Binding>, ctx: BCtx }
 
-type AtomResult = .{ atom: Atom, closure_lets: Vector<ClosureLet>, ctx: BCtx }
+type AtomResult = .{ atom: Atom, bindings: Vector<Binding>, ctx: BCtx }
 
-type OpResult = .{ op: AnfOp, closure_lets: Vector<ClosureLet>, ctx: BCtx }
+type OpResult = .{ op: AnfOp, bindings: Vector<Binding>, ctx: BCtx }
 
 fn alloc_local(ctx: BCtx) AllocResult {
   id := LocalId.{ id: ctx.next_local }
@@ -412,32 +419,64 @@ fn call_needs_boundary_rewrite(result_local: LocalId, callee: Atom, args: Vector
 }
 
 fn rewrite_expr(expr: AnfExpr, ctx: BCtx) RewriteResult {
-  case expr {
-    .Let(local, op, sp, body) => {
-      op_result := rewrite_op(local, op, body, sp, ctx)
-      op_result
-    },
+  out := Rewritten.{ bindings: [], ctx }
+  cur := expr
+  done := false
+
+  for !done {
+    case cur {
+      .Let(local, op, sp, body) => {
+        out = rewrite_op(local, op, sp, out)
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  tail := case cur {
     .Atom(a) => {
-      r := func_value(a, [], ctx)
-      .{ expr: make_closures(r.closure_lets, .Atom(r.atom)), ctx: r.ctx }
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Atom(r.atom)
     },
     .Return(.Some(a)) => {
-      r := func_value(a, [], ctx)
-      .{ expr: make_closures(r.closure_lets, .Return(.Some(r.atom))), ctx: r.ctx }
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Return(.Some(r.atom))
     },
-    .Return(.None) => .{ expr, ctx },
     .Break(.Some(a)) => {
-      r := func_value(a, [], ctx)
-      .{ expr: make_closures(r.closure_lets, .Break(.Some(r.atom))), ctx: r.ctx }
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Break(.Some(r.atom))
     },
-    .Break(.None) => .{ expr, ctx },
-    .Continue => .{ expr: .Continue, ctx },
+    _ => cur,
   }
+  out.nest_bindings(tail)
+}
+
+fn nest_bindings(rewritten: Rewritten, tail: AnfExpr) RewriteResult {
+  expr := tail
+  ctx := rewritten.ctx
+
+  for binding in rewritten.bindings.reverse() {
+    case binding {
+      .Bound(local, op, sp) => expr = .Let(local, op, sp, expr),
+      .UnwrappedCall(local, op, sp, mono) => {
+        raw := ctx.alloc_local()
+        ctx = raw.ctx
+        ctx.local_types[raw.local.id] = .Anyref_
+        expr = .Let(local, .AUnwrapAnyref(.ALocal(raw.local), mono), sp, expr)
+        expr = .Let(raw.local, op, sp, expr)
+      },
+    }
+  }
+
+  .{ expr, ctx }
 }
 
 // ── Function values ─────────────────────────────────────────────────
-// Replaces a function by a local that `closure_lets` binds to its closure.
-fn func_value(atom: Atom, closure_lets: Vector<ClosureLet>, ctx: BCtx) AtomResult {
+// Replaces a function by a local that a new binding binds to its closure.
+fn func_value(atom: Atom, bindings: Vector<Binding>, ctx: BCtx) AtomResult {
   case atom {
     .AGlobalFunc(fid) => {
       mono := case atom_mono(atom, ctx) {
@@ -449,102 +488,81 @@ fn func_value(atom: Atom, closure_lets: Vector<ClosureLet>, ctx: BCtx) AtomResul
       ctx.local_types[tmp.local.id] = mono
       .{
         atom: .ALocal(tmp.local),
-        closure_lets: closure_lets.append(.{ local: tmp.local, fid }),
+        bindings: bindings.append(.Bound(tmp.local, .AMakeClosure(fid, []), span.unknown())),
         ctx,
       }
     },
-    _ => .{ atom, closure_lets, ctx },
+    _ => .{ atom, bindings, ctx },
   }
 }
 
-fn func_value_operands(op: AnfOp, ctx: BCtx) OpResult {
-  closure_lets: Vector<ClosureLet> = []
+fn func_value_operands(op: AnfOp, bindings: Vector<Binding>, ctx: BCtx) OpResult {
   values := collect operand in value_operands(op) {
-    r := func_value(operand, closure_lets, ctx)
-    closure_lets = r.closure_lets
+    r := func_value(operand, bindings, ctx)
+    bindings = r.bindings
     ctx = r.ctx
     r.atom
   }
-  .{ op: with_value_operands(op, values), closure_lets, ctx }
+  .{ op: with_value_operands(op, values), bindings, ctx }
 }
 
-fn make_closures(closure_lets: Vector<ClosureLet>, body: AnfExpr) AnfExpr {
-  for entry in closure_lets.reverse() {
-    body = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), body)
+// Appends the bindings that `local = op` turns into.
+fn rewrite_op(local: LocalId, op: AnfOp, sp: Span, out: Rewritten) Rewritten {
+  if value_operands(op).any(is_func_atom) {
+    operands := func_value_operands(op, out.bindings, out.ctx)
+    op = operands.op
+    out = .{ bindings: operands.bindings, ctx: operands.ctx }
   }
 
-  body
-}
-
-fn rewrite_op(local: LocalId, op: AnfOp, body: AnfExpr, sp: Span, ctx: BCtx) RewriteResult {
-  // Most operations hold no function. They take the direct path, which is a tail call
-  // and so adds no stack frame for each statement of a long function.
-  if !value_operands(op).any(is_func_atom) {
-    return rewrite_plain_op(local, op, body, sp, ctx)
-  }
-
-  operands := func_value_operands(op, ctx)
-  r := rewrite_plain_op(local, operands.op, body, sp, operands.ctx)
-  .{ expr: make_closures(operands.closure_lets, r.expr), ctx: r.ctx }
-}
-
-fn rewrite_plain_op(local: LocalId, op: AnfOp, body: AnfExpr, sp: Span, ctx: BCtx) RewriteResult {
   case op {
-    .ACall(callee, args) => rewrite_call(local, callee, args, body, sp, ctx),
+    .ACall(callee, args) => rewrite_call(local, callee, args, sp, out),
     .AIndex(base, index, kind, result_mono) => rewrite_index(
       local,
       base,
       index,
       kind,
       result_mono,
-      body,
       sp,
-      ctx,
+      out,
     ),
     .AIf(cond_e, then_e, else_e) => {
-      then_r := rewrite_expr(then_e, ctx)
+      then_r := rewrite_expr(then_e, out.ctx)
       else_r := rewrite_expr(else_e, then_r.ctx)
-      body_r := rewrite_expr(body, else_r.ctx)
-      .{
-        expr: .Let(local, .AIf(cond_e, then_r.expr, else_r.expr), sp, body_r.expr),
-        ctx: body_r.ctx,
-      }
+      out.ctx = else_r.ctx
+      out.bind(local, .AIf(cond_e, then_r.expr, else_r.expr), sp)
     },
     .AMatch(scrutinee, arms) => {
-      cur_ctx := ctx
+      cur_ctx := out.ctx
       new_arms := collect arm in arms {
         arm_r := rewrite_expr(arm.body, cur_ctx)
         cur_ctx = arm_r.ctx
         AnfMatchArm.{ pattern: arm.pattern, body: arm_r.expr }
       }
-      body_r := rewrite_expr(body, cur_ctx)
-      .{ expr: .Let(local, .AMatch(scrutinee, new_arms), sp, body_r.expr), ctx: body_r.ctx }
+      out.ctx = cur_ctx
+      out.bind(local, .AMatch(scrutinee, new_arms), sp)
     },
     .ALoop(inner) => {
-      inner_r := rewrite_expr(inner, ctx)
-      body_r := rewrite_expr(body, inner_r.ctx)
-      .{ expr: .Let(local, .ALoop(inner_r.expr), sp, body_r.expr), ctx: body_r.ctx }
+      inner_r := rewrite_expr(inner, out.ctx)
+      out.ctx = inner_r.ctx
+      out.bind(local, .ALoop(inner_r.expr), sp)
     },
     .ADefer(_) => error(
       "ADefer must be eliminated before boundary insertion (Phase D precondition)",
     ),
-    _ => {
-      // All other ops pass through unchanged
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(local, op, sp, body_r.expr), ctx: body_r.ctx }
-    },
+    // All other ops pass through unchanged
+    _ => out.bind(local, op, sp),
   }
 }
 
+fn bind(out: Rewritten, local: LocalId, op: AnfOp, sp: Span) Rewritten {
+  out.bindings = .append(.Bound(local, op, sp))
+  out
+}
+
 // ── Call rewriting ──────────────────────────────────────────────────
-fn rewrite_call(
-  result_local: LocalId,
-  callee: Atom,
-  args: Vector<Atom>,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
+fn rewrite_call(result_local: LocalId, callee: Atom, args: Vector<Atom>, sp: Span, out: Rewritten) Rewritten {
+  ctx := out.ctx
+
   // Only rewrite calls to builtins with ABI contracts
   is_intrinsic := case callee {
     .AGlobalFunc(fid) => case bi.entry(ctx.builtins, fid) {
@@ -570,16 +588,12 @@ fn rewrite_call(
 
   case abi_contract {
     // A user function or one without a declared ABI
-    .None => {
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(result_local, .ACall(callee, args), sp, body_r.expr), ctx: body_r.ctx }
-    },
+    .None => out.bind(result_local, .ACall(callee, args), sp),
     .Some(abi) => {
       cur_ctx := ctx
 
       // Phase 1: wrap args that need it
       new_args: Vector<Atom> = []
-      wrap_lets: Vector<WrapLet> = []
 
       for arg, i in args {
         if i < abi.param_types.len() {
@@ -600,7 +614,7 @@ fn rewrite_call(
             cur_ctx = pair.ctx
             cur_ctx.local_types[wrap_local.id] = .Anyref_
             new_args = .append(.ALocal(wrap_local))
-            wrap_lets = .append(WrapLet.{ local: wrap_local, atom: arg, mono })
+            out = .bind(wrap_local, .AWrapAnyref(arg, mono), span.unknown())
           } else {
             new_args = .append(arg)
           }
@@ -615,56 +629,26 @@ fn rewrite_call(
       // clobber the result local's mono (setting it to Anyref_) which breaks
       // intrinsic emitters that need the semantic type (e.g. Option<T>).
       result_mono := cur_ctx.local_types[result_local.id]
-      result_needs_unwrap := if is_intrinsic {
-        false
-      } else {
+      unwrap_to: MonoType? = .None
+
+      if !is_intrinsic and abi.result_types.len() > 0 {
         case result_mono {
-          .Some(mono) => if abi.result_types.len() > 0 {
-            needs_unwrap(mono, abi.result_types[0], cur_ctx.env)
-          } else {
-            false
+          .Some(mono) => if needs_unwrap(mono, abi.result_types[0], cur_ctx.env) {
+            unwrap_to = .Some(mono)
           },
-          .None => false,
+          .None => {},
         }
       }
 
-      // Phase 3: build the rewritten let-chain
-      // Work backwards: body first, then unwrap, then call, then wraps
-      body_r := rewrite_expr(body, cur_ctx)
-      inner_expr := body_r.expr
-      final_ctx := body_r.ctx
-
-      // If result needs unwrap: insert intermediate local for raw anyref result
-      call_result_local := result_local
-
-      if result_needs_unwrap {
-        pair := final_ctx.alloc_local()
-        raw_local := pair.local
-        final_ctx = pair.ctx
-        mono: MonoType = case result_mono {
-          .Some(m) => m,
-          .None => .Void,
-        }
-        final_ctx.local_types[raw_local.id] = .Anyref_
-
-        // let result_local = AUnwrapAnyref(ALocal(raw_local), mono); inner_expr
-        inner_expr = .Let(result_local, .AUnwrapAnyref(.ALocal(raw_local), mono), sp, inner_expr)
-        call_result_local = raw_local
+      out.ctx = cur_ctx
+      call_op := AnfOp.ACall(callee, new_args)
+      case unwrap_to {
+        .Some(mono) => {
+          out.bindings = .append(.UnwrappedCall(result_local, call_op, sp, mono))
+          out
+        },
+        .None => out.bind(result_local, call_op, sp),
       }
-
-      // The call itself
-      inner_expr = .Let(call_result_local, .ACall(callee, new_args), sp, inner_expr)
-
-      for entry in wrap_lets.reverse() {
-        inner_expr = .Let(
-          entry.local,
-          .AWrapAnyref(entry.atom, entry.mono),
-          span.unknown(),
-          inner_expr,
-        )
-      }
-
-      .{ expr: inner_expr, ctx: final_ctx }
     },
   }
 }
@@ -676,64 +660,36 @@ fn rewrite_index(
   index: Atom,
   kind: IndexKind,
   result_mono: MonoType,
-  body: AnfExpr,
   sp: Span,
-  ctx: BCtx,
-) RewriteResult {
+  out: Rewritten,
+) Rewritten {
   case kind {
     .Array => {
       // Array get returns anyref; unwrap if element type is not anyref
-      if needs_unwrap(result_mono, .Anyref, ctx.env) {
+      if needs_unwrap(result_mono, .Anyref, out.ctx.env) {
         // Need to unwrap: raw_local = AIndex(...); result_local = AUnwrapAnyref(raw_local, mono)
-        pair := ctx.alloc_local()
-        raw_local := pair.local
-        new_ctx := pair.ctx
-        new_ctx.local_types[raw_local.id] = .Anyref_
-        body_r := rewrite_expr(body, new_ctx)
-        inner := AnfExpr.Let(
-          result_local,
-          .AUnwrapAnyref(.ALocal(raw_local), result_mono),
-          sp,
-          body_r.expr,
-        )
-        .{
-          expr: .Let(raw_local, .AIndex(base, index, kind, result_mono), sp, inner),
-          ctx: body_r.ctx,
-        }
+        raw := out.ctx.alloc_local()
+        out.ctx = raw.ctx
+        out.ctx.local_types[raw.local.id] = .Anyref_
+        out
+          .bind(raw.local, .AIndex(base, index, kind, result_mono), sp)
+          .bind(result_local, .AUnwrapAnyref(.ALocal(raw.local), result_mono), sp)
       } else {
         // Reference-typed payloads can flow through directly.
-        body_r := rewrite_expr(body, ctx)
-        .{
-          expr: .Let(result_local, .AIndex(base, index, kind, result_mono), sp, body_r.expr),
-          ctx: body_r.ctx,
-        }
+        out.bind(result_local, .AIndex(base, index, kind, result_mono), sp)
       }
     },
     .Dict => {
-      // Dict: key position is anyref, result is anyref
-      // Wrap key if needed, unwrap result if needed
-      cur_ctx := ctx
-      new_index := index
-      index_mono := atom_mono(index, cur_ctx)
-      wrap_key := case index_mono {
-        .Some(mono) => !is_anyref_subtype(mono_val_type(mono, cur_ctx.env)),
-        .None => false,
-      }
-      wrap_expr: AnfExpr? = .None
-
-      if wrap_key {
-        pair := cur_ctx.alloc_local()
-        key_local := pair.local
-        cur_ctx = pair.ctx
-        mono: MonoType = case index_mono {
-          .Some(m) => m,
-          .None => .Void,
-        }
-        cur_ctx.local_types[key_local.id] = .Anyref_
-        new_index = .ALocal(key_local)
-        wrap_expr = .Some(
-          .Let(key_local, .AWrapAnyref(index, mono), span.unknown(), .Atom(.ALitVoid)),
-        )
+      // The key position is anyref: wrap the key if needed.
+      case atom_mono(index, out.ctx) {
+        .Some(mono) => if !is_anyref_subtype(mono_val_type(mono, out.ctx.env)) {
+          key := out.ctx.alloc_local()
+          out.ctx = key.ctx
+          out.ctx.local_types[key.local.id] = .Anyref_
+          out = .bind(key.local, .AWrapAnyref(index, mono), span.unknown())
+          index = .ALocal(key.local)
+        },
+        .None => {},
       }
 
       // Dict indexing semantically produces Option<V>. Keep that egress typed
@@ -741,36 +697,10 @@ fn rewrite_index(
       // consumer is an erased prelude ABI slot; typed GC refs can flow to anyref
       // at the call boundary. Only preserve the erased rt_dict__get_option path
       // when the destination itself is explicitly raw anyref.
-      body_r := rewrite_expr(body, cur_ctx)
-      inner := body_r.expr
-
-      inner = .Let(result_local, .AIndex(base, new_index, kind, result_mono), sp, inner)
-
-      case wrap_expr {
-        .Some(_) => {
-          key_lid := case new_index {
-            .ALocal(lid) => lid,
-            _ => error("expected ALocal for wrapped key"),
-          }
-          mono: MonoType = case index_mono {
-            .Some(m) => m,
-            .None => .Void,
-          }
-          inner = .Let(key_lid, .AWrapAnyref(index, mono), span.unknown(), inner)
-        },
-        .None => {},
-      }
-
-      .{ expr: inner, ctx: body_r.ctx }
+      out.bind(result_local, .AIndex(base, index, kind, result_mono), sp)
     },
-    .Str => {
-      // String indexing returns Byte (i32) — no anyref boundary
-      body_r := rewrite_expr(body, ctx)
-      .{
-        expr: .Let(result_local, .AIndex(base, index, kind, result_mono), sp, body_r.expr),
-        ctx: body_r.ctx,
-      }
-    },
+    // String indexing returns Byte (i32) — no anyref boundary
+    .Str => out.bind(result_local, .AIndex(base, index, kind, result_mono), sp),
   }
 }
 

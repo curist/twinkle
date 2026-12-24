@@ -23,6 +23,11 @@ Because V8 caps the Wasm execution stack at a fixed size, any sufficiently
 **deeply nested** IR overflows the host stack and aborts compilation with
 `RangeError: Maximum call stack size exceeded`.
 
+The size is not fixed after all: the CLI and the npm package now run the compiler on a
+128 MB stack (see [Raising the host stack](#raising-the-host-stack)), so the number of
+statements no longer decides whether a program compiles there. A browser keeps its own
+size of about 1 MB, so the problem below remains for `web.mjs` and the playground.
+
 This is **not** a Wasm spec limit (e.g. the 256-arm myth) and **not** specific
 to one construct. It is a property of recursive tree-walks over deep IR.
 
@@ -60,17 +65,28 @@ inherently nested `Let`, and `cond` desugars to nested `If` (`lower_core.tw`
 `lower_cond`). Flattening `cond` into a `Let`-spine was tried and reverted: the
 `Let`-spine is still deep `Let` nesting and overflows identically.
 
-## Mitigations that do NOT work (verified)
+## Raising the host stack
 
-- **`--stack-size` (Deno and Node):** the flag is honored only to *lower* the
-  limit (e.g. `--stack-size=100` makes a 50-arm `cond` overflow). Raising it
-  (8 MB, 32 MB, even 100 MB) does **not** move the threshold — V8 clamps the
-  effective Wasm execution stack to a fixed size.
-- **`ulimit -s 65520` (max on macOS) + `--stack-size=60000`:** still overflows.
-- Node vs Deno: identical behavior.
+The compiler starts through `WebAssembly.promising`, so it runs on a secondary stack that V8
+makes for suspendable Wasm. That stack gets the **smaller** of two flags, `--stack-size` and
+`--wasm-stack-switching-stack-size`. Raising only one of them changes nothing, which is why
+an earlier version of this plan called the host stack impossible to raise. `ulimit -s` does
+not matter, because the secondary stack is not the thread's stack.
 
-Conclusion: the host stack cannot be grown enough to matter; the fix must remove
-the deep recursion from the passes.
+- **Deno** (`target/twk`, the Makefile stages) reads the sizes only at process start:
+  `tools/deno_v8_flags`. The main thread's guard rises too, beyond the thread's real stack, so
+  runaway recursion in *JavaScript* on the main thread would abort the process. Compiler and
+  guest Wasm start on the secondary stack and still end in a clean `RangeError`.
+- **Node** (`twk` from npm, `index.mjs`) reads them whenever it makes such a stack:
+  `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. The main thread keeps its own guard.
+- **Browsers** offer no way to set the size.
+
+The memory is reserved and only used by programs that recurse that deep.
+
+With the stack out of the way, deep nesting runs into the next wall: the ownership analysis
+uses memory that grows with the square of the nesting, and exhausted the heap at 3000
+levels. `compiler/nesting.tw` therefore rejects branches and loops nested more than 1000
+levels deep with an ordinary error.
 
 ### Why Wasm tail calls are not enough
 
@@ -245,4 +261,4 @@ catches regressions).
 - Deeply nested *source* (e.g. hand-written 200-level `if/else`) is pathological
   and lower priority; the realistic target is flat-source constructs that
   *desugar* deep (`cond`, long statement sequences).
-- Raising the host stack (verified non-viable).
+- Raising the stack in browsers, which offer no way to do it.

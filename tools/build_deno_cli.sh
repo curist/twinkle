@@ -44,7 +44,11 @@ else
   printf 'note: %s not found; twk run will not render trap traces\n' "$RENDERER_WASM" >&2
 fi
 
+# Compiler and guest Wasm run on stacks made for suspendable Wasm. V8 fixes their size when
+# the process starts, as the smaller of the two flags in this file. The memory is reserved,
+# not used, until a program recurses that deep.
 "$DENO_BIN" compile \
+  --v8-flags="$(cat "$ROOT_DIR/tools/deno_v8_flags")" \
   --quiet \
   --no-check \
   --allow-read \

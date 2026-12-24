@@ -9,7 +9,7 @@
 import { readFileSync, writeSync } from "node:fs";
 import { resolve } from "node:path";
 import { runWasmBytesAsync } from "./runtime.mjs";
-import { nodeHost } from "./node_host.mjs";
+import { enlargeWasmStacks, nodeHost } from "./node_host.mjs";
 
 const textEncoder = new TextEncoder();
 const here = import.meta.dirname;
@@ -94,6 +94,7 @@ function loadPackageVersion() {
 }
 
 async function main() {
+  enlargeWasmStacks();
   const bootOverride = process.env.BOOT_WASM;
   const env = { ...process.env };
   const version = loadPackageVersion();
@@ -121,8 +122,8 @@ main().catch((e) => {
   if (isWasmStackOverflow(e)) {
     console.error(
       "error: compiler stack exhausted while walking deeply nested IR. "
-        + "Refactor very large cond/if chains or long statement sequences; "
-        + "stack-safe compiler passes are being implemented.",
+        + "Split up deeply nested expressions, very long cond/if chains "
+        + "or very long functions.",
     );
     process.exit(1);
   }

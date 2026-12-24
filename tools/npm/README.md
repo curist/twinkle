@@ -68,3 +68,8 @@ Requires Node.js ≥ 26 for the Node APIs — the `twk` binary imports the task 
 (the `lsp` command uses Channel/Task), so it needs a runtime with WebAssembly
 JSPI (`WebAssembly.Suspending`/`promising`) enabled by default. Browser APIs
 require WebAssembly GC and JSPI.
+
+The Node APIs raise V8's stack size for suspendable Wasm to 128 MB for the whole process
+(`--stack-size` and `--wasm-stack-switching-stack-size`), so that long programs compile. The
+main thread keeps the limit it started with. In a browser the engine's own size of about
+1 MB applies, and the compiler reaches it at a few hundred statements in one function.

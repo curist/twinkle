@@ -26,6 +26,7 @@ use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
+use compiler.nesting
 use compiler.opt.dce_funcs
 use compiler.opt.pipeline.{optimize_module}
 use compiler.query.analyze
@@ -105,6 +106,37 @@ pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
 
 pub type CompileGraphError = { LowerDiagnostics(Vector<analyze.AnalysisDiag>), Internal(String) }
+
+fn nesting_error(at: Span, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
+  message := "branches or loops are nested more than ${nesting.max_nesting} levels deep"
+
+  case store.file_records.get(at.file_id) {
+    .Some(record) => .LowerDiagnostics(
+      [
+        .{
+          identity: identity.from_path(record.path),
+          version: .None,
+          kind: .Error(
+            .InvalidControlFlow(
+              .{
+                span: at,
+                message,
+                help_lines: [
+                  "each arm of a `cond` and each `else if` is one level deeper than the one before",
+                  "use `case`, a loop over a table, or split the code into functions",
+                ],
+              },
+            ),
+          ),
+          stage: "lower",
+          data: .None,
+          type_names: analyze.type_name_snapshot(env),
+        },
+      ],
+    ),
+    .None => .Internal(message),
+  }
+}
 
 /// Compile an already-analyzed dependency graph through the shared post-analysis
 /// tail: lower every module, assemble link inputs, link, monomorphize, lower to
@@ -290,6 +322,11 @@ pub fn compile_analyzed_graph(
 
   if timing.enabled {
     eprintln("[time] lower_anf: ${t3 - t2}ms")
+  }
+
+  case nesting.find_excess(anf) {
+    .Some(at) => return .Err(nesting_error(at, cur_cache, env)),
+    .None => {},
   }
 
   opt := dce_funcs.sweep_dead_functions(optimize_module(anf))
