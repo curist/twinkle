@@ -282,6 +282,30 @@ fn test_endless_types() Result<Void, String> {
   .Ok({})
 }
 
+// The circle goes through a top-level value.
+fn test_endless_type_of_a_value() Result<Void, String> {
+  for count in [2, 3, 24] {
+    functions := collect i in 0..count {
+      part := if i == count - 1 {
+        "top"
+      } else {
+        "f${i + 1}(n)"
+      }
+      "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { (${part}, ${part}) } }"
+    }
+
+    for order in [functions.append("top := f0(1)"), ["top := f0(1)"].concat(functions)] {
+      found := messages(order.join("\n"))
+
+      if found.len() != 1 or !found[0].contains("infinite type") {
+        return .Err("${found}: ${order}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
 // Each call moves the types on by one place. It takes as many rounds to know them all, but
 // they fit a type that all calls share.
 fn test_many_rounds() Result<Void, String> {
@@ -348,6 +372,7 @@ pub fn suite() runner.Suite {
     .test("errors", test_errors)
     .test("top-level values", test_top_level_values)
     .test("types that contain themselves", test_endless_types)
+    .test("a value whose type contains itself", test_endless_type_of_a_value)
     .test("types that take many rounds", test_many_rounds)
     .test("type parameters with unusual names", test_names_like_inferred_ones)
     .test("the signature has the open parts as type parameters", test_signature)

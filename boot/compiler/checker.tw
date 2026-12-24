@@ -7285,17 +7285,18 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
   found := case infer_group(start, functions, values) {
     .Some(found) => found,
     // The types keep growing. So the uses in the group share one type, if there is one.
-    .None => if values.len() > 0 {
-      return st
-    } else {
-      case infer_shared(start, functions) {
-        .Types(found) => found,
-        .Endless => {
-          st.endless = .append(functions)
-          return st
-        },
-        .Failed => return st,
-      }
+    .None => case infer_shared(start, functions) {
+      // The statements decide on the types of values, so on those of the group too.
+      .Types(found) => if values.len() > 0 {
+        return st
+      } else {
+        found
+      },
+      .Endless => {
+        st.endless = .append(functions)
+        return st
+      },
+      .Failed => return st,
     },
   }
 
