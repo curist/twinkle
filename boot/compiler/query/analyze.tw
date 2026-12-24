@@ -1520,7 +1520,7 @@ fn find_group_back_edge(
 ///   B — resolve references for all members against own-decls + merged sibling
 ///       declaration interfaces; re-publish a signature-complete (opaque-type)
 ///       interface so a sibling's typecheck sees its function signatures.
-///   C — circular-alias check per member (see limitation note below).
+///   C — circular-alias check over the whole group.
 ///   D — typecheck + publish per member, attributing the member's own types via
 ///       its step-A INDEX range.
 type GroupTypeBundle = .{
@@ -1593,6 +1593,63 @@ fn inject_group_member_types(env: ResolvedEnv, bundle: GroupTypeBundle, overwrit
   }
 
   cur
+}
+
+fn has_alias(bundle: GroupTypeBundle) Bool {
+  bundle.types.any(is_alias)
+}
+
+fn is_alias(entry: TypeEntry) Bool {
+  case entry.def {
+    .Some(.Alias(_, _, _)) => true,
+    _ => false,
+  }
+}
+
+type ResolvedMembers = .{ state: AnalysisState, members: Vector<GroupMember> }
+
+/// Resolve the references of all members. Each member's env is its own declarations plus the
+/// selectively-merged declaration interfaces of the sibling group members it imports. After
+/// resolving, re-publish a signature-complete (opaque-type) interface so later members'
+/// typechecks see resolved sibling function signatures.
+fn resolve_group_references(
+  state: AnalysisState,
+  members: Vector<GroupMember>,
+  known: GroupTypeBundle,
+) ResolvedMembers {
+  mset := build_member_set(members.map(fn(m) { m.canonical }))
+  resolved := collect m in members {
+    // Seed sibling-declared types under their canonical ids + origins so the
+    // import-merge dedups references back to those ids rather than minting fresh
+    // ones (the cross-cycle identity split). Own types dedup harmlessly.
+    env := inject_group_member_types(m.decl_env, known, false)
+
+    for dep in m.dep_plan.dependencies {
+      if !mset.has(dep.canonical_path) {
+        continue
+      }
+
+      case state.interfaces[dep.canonical_path] {
+        .Some(iface) => env = merge_import_interface(env, dep, iface),
+        .None => {},
+      }
+    }
+
+    r := env.resolve_references(m.parsed.module, m.decl_diags)
+    exports := opaque_type_exports(
+      extract_exports_for_module(r.env, m.parsed.module, m.canonical, Dict.new()),
+    )
+    state.interfaces[m.canonical] = make_module_interface(
+      m.canonical,
+      exports,
+      state.shared_type_origins,
+    )
+    m.resolved_env = r.env
+    m.resolved_diags = r.diagnostics
+    m
+  }
+
+  .{ state, members: resolved }
 }
 
 fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String>) GroupResult {
@@ -1788,55 +1845,42 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     step_a = .append(member)
   }
 
-  // Step B — resolve references for all members. Each member's env is its own
-  // declarations plus the selectively-merged declaration interfaces of the
-  // sibling group members it imports. After resolving, re-publish a
-  // signature-complete (opaque-type) interface so later members' typechecks see
-  // resolved sibling function signatures.
-  step_b: Vector<GroupMember> = []
+  // Step B — resolve references for all members.
   decl_bundle := group_member_type_bundle(step_a, false)
 
   for ma in step_a {
-    // Seed sibling-declared types under their canonical ids + origins so the
-    // import-merge dedups references back to those ids rather than minting fresh
-    // ones (the cross-cycle identity split). Own types dedup harmlessly.
-    env_b := inject_group_member_types(ma.decl_env, decl_bundle, false)
+    cur.note_progress(.Resolving, ma.canonical)
+  }
 
-    for dep in ma.dep_plan.dependencies {
-      if !mset.has(dep.canonical_path) {
-        continue
-      }
+  resolved := cur.resolve_group_references(step_a, decl_bundle)
 
-      case cur.interfaces[dep.canonical_path] {
-        .Some(iface) => env_b = merge_import_interface(env_b, dep, iface),
-        .None => {},
+  // Step C — circular-alias check, over the aliases of all members.
+  resolved_bundle := group_member_type_bundle(resolved.members, true)
+  step_c := collect mb in resolved.members {
+    env := inject_group_member_types(mb.resolved_env, resolved_bundle, true)
+    mb.resolved_diags = env.detect_circular_aliases(mb.idx_start..mb.idx_end, mb.resolved_diags)
+    mb
+  }
+
+  // An alias stands for its target wherever its name is resolved. The first time, a member
+  // did not know the targets of its siblings' aliases, so resolve again with them.
+  if resolved_bundle.has_alias() and step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
+    all_types := inject_group_member_types(step_c[0].resolved_env, resolved_bundle, true)
+    decl_bundle.types = collect entry, i in decl_bundle.types {
+      known := resolved_bundle.types[i]
+
+      if is_alias(known) {
+        known.with_expanded_target(all_types)
+      } else {
+        entry
       }
     }
-
-    cur.note_progress(.Resolving, ma.canonical)
-    r := env_b.resolve_references(ma.parsed.module, ma.decl_diags)
-    sig_exports := opaque_type_exports(
-      extract_exports_for_module(r.env, ma.parsed.module, ma.canonical, Dict.new()),
-    )
-    sig_iface := make_module_interface(ma.canonical, sig_exports, cur.shared_type_origins)
-    cur.interfaces[ma.canonical] = sig_iface
-    member := ma
-    member.resolved_env = r.env
-    member.resolved_diags = r.diagnostics
-    step_b = .append(member)
+    resolved = cur.resolve_group_references(step_a, decl_bundle)
+    step_c = resolved.members
+    resolved_bundle = group_member_type_bundle(step_c, true)
   }
 
-  // Step C — circular-alias check. Run per member over its resolved env. A
-  // type-alias cycle that spans modules is an edge case neither this nor the
-  // back-edge path catches across the module boundary; per-member is acceptable
-  // for this MVP.
-  step_c: Vector<GroupMember> = []
-
-  for mb in step_b {
-    member := mb
-    member.resolved_diags = mb.resolved_env.detect_circular_aliases(mb.resolved_diags)
-    step_c = .append(member)
-  }
+  cur = resolved.state
 
   // Step D — typecheck every member first, then publish only if the whole group
   // is clean. Group resolution is atomic: a failed member must not leave sibling
@@ -1847,7 +1891,6 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   group_lints: Vector<LintHit> = []
   typed_members: Vector<TypedGroupMember> = []
   group_ok := true
-  resolved_bundle := group_member_type_bundle(step_c, true)
   check_envs := collect mc in step_c {
     // Upgrade sibling types to their fully-resolved definitions so a value of a
     // sibling-defined record/enum keeps its fields during this member's typecheck.

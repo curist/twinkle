@@ -43,6 +43,7 @@ use .suites.codegen_integration_suite
 use .suites.contract_method_suite
 use .suites.core_fold_suite
 use .suites.core_ir_suite
+use .suites.cyclic_alias_suite
 use .suites.cyclic_results_suite
 use .suites.dce_funcs_suite
 use .suites.debug_section_suite
@@ -363,6 +364,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   open_results_suite.suite(),
+  cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
   top_level_statements_suite.suite(),
   type_param_order_suite.suite(),

@@ -1400,7 +1400,7 @@ pub fn resolve(env: ResolvedEnv, module: Module) ResolveResult {
   p2 := p1.env.resolve_references(module, p1.diagnostics)
 
   // Pass 3: detect circular aliases
-  p3_diags := p2.env.detect_circular_aliases(p2.diagnostics)
+  p3_diags := p2.env.detect_circular_aliases(0..p2.env.types.len(), p2.diagnostics)
   .{ env: p2.env, diagnostics: p3_diags }
 }
 
@@ -2845,6 +2845,42 @@ fn expand_alias_named(env: ResolvedEnv, ty: MonoType, depth: Int) MonoType {
   }
 }
 
+/// `entry` with all aliases in its target expanded, if it is an alias. None of them may be
+/// circular.
+pub fn with_expanded_target(entry: TypeEntry, env: ResolvedEnv) TypeEntry {
+  case entry.def {
+    .Some(.Alias(name, params, target)) => entry.def = .Some(
+      .Alias(name, params, env.expand_aliases(target)),
+    ),
+    _ => {},
+  }
+
+  entry
+}
+
+fn expand_aliases(env: ResolvedEnv, ty: MonoType) MonoType {
+  expand := fn(part: MonoType) { env.expand_aliases(part) }
+
+  case ty {
+    .Named(tid, args) => {
+      args = .map(expand)
+
+      case env.lookup_type_def(tid) {
+        .Some(.Alias(_, params, target)) => env.expand_aliases(
+          subst_type_vars(target, build_alias_var_map(params, args)),
+        ),
+        _ => .Named(tid, args),
+      }
+    },
+    .Vector(inner) => .Vector(expand(inner)),
+    .Dict(k, v) => .Dict(expand(k), expand(v)),
+    .Function(params, ret) => .Function(params.map(expand), expand(ret)),
+    .Optional(inner) => .Optional(expand(inner)),
+    .Result(ok, err) => .Result(expand(ok), expand(err)),
+    _ => ty,
+  }
+}
+
 // Substitute named type variables in a MonoType. Local to the resolver to avoid
 // reaching into the checker; mirrors checker.tw's `subst_vars`.
 fn subst_type_vars(ty: MonoType, var_map: Dict<String, MonoType>) MonoType {
@@ -3114,10 +3150,13 @@ fn add_name_index(name: String, names: Vector<String>, acc: TypeRefs) TypeRefs {
 }
 
 // ── Pass 3: Circular Alias Detection ────────────────────────────────
-pub fn detect_circular_aliases(env: ResolvedEnv, diags: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+/// Report the aliases among the types at `indices` that stand for themselves.
+pub fn detect_circular_aliases(env: ResolvedEnv, indices: Range, diags: Vector<diag.DiagKind>) Vector<
+  diag.DiagKind,
+> {
   result := diags
 
-  for i in 0..env.type_names.len() {
+  for i in indices {
     def := case env.types[i].def {
       .Some(d) => d,
       .None => continue,
