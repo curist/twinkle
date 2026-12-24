@@ -8,8 +8,13 @@ Equivalent forms of a program should cost about the same: inline or through a he
 flat or nested in a record, direct call or closure. Today an update is made in place
 only where the compiler proves ownership. Anywhere else, every write copies a path.
 
-The spike asks whether a check at run time can replace most of that proof. It succeeds
-if it lets us **delete analysis**. As one more layer on top, it is not worth having.
+The end goal is to **remove the majority of the sound-uniqueness analysis and keep similar
+performance**, with a check at run time in its place. As one more layer on top of the
+analysis, the check is not worth having.
+
+The spike decides whether that is possible. It deletes nothing itself: it runs with the
+static proofs switched off to show what their removal would cost. Removal follows as its
+own plan once the result is accepted.
 
 ## Decision under test
 
@@ -56,8 +61,11 @@ and a stale "not owned" costs a copy, never a wrong answer.
 - **Everything else.** A vector read out of a container, enum, cell, closure, global,
   task or host call counts as not owned.
 
-The static path stays for cases proven locally. It then saves a check, and is not needed
-to avoid a copy.
+What stays static is a small analysis within one function: last uses, and vectors created
+and updated locally. It saves a check, and is not needed to avoid a copy. Flat mutable
+storage (`MutVec`) is the open question, because it is chosen at compile time and relies
+on ownership proofs. The spike must show how much speed depends on it, and whether the
+local analysis is enough to select it.
 
 ## Scope of the spike
 
@@ -92,6 +100,7 @@ and on.
 | Snapshot, then many writes | Is a path copied once instead of on every write? |
 | Read-only helper called between writes | Does borrowing hold? |
 | Old versions kept, few writes | What does the bookkeeping cost? |
+| All of the above and AWFY, with the static proofs off and the check on | What would removing the analysis cost, and which pass is each loss due to? |
 | Read-heavy program, AWFY, the compiler building itself | Is there a regression? |
 
 ## Exit criteria
@@ -103,7 +112,11 @@ Proposed thresholds, to be confirmed or changed before the result is judged.
 - no difference in output between modes, and no failing aliasing fixture;
 - the helper, nested, indirect and snapshot cases are at least twice as fast;
 - read-heavy programs and the compiler are at most 5% slower;
-- the report names existing passes that could be removed, and what still blocks each.
+- with the static proofs off, AWFY stays within 10% of today overall, and each larger loss
+  on a single benchmark is traced to a pass worth keeping or to the limited scope of the
+  spike;
+- the report sorts the existing passes into remove, reduce and keep, and the majority of
+  the analysis falls under remove.
 
 **Stop** if marking needs whole-program ownership facts of the kind it is meant to
 replace, or if the gap turns out to be mostly boxing. In that case the work belongs to
@@ -115,7 +128,8 @@ representation, and this document records why.
 - [ ] Ownership state on headers and nodes, always-copy mode
 - [ ] Clearing on aliasing, and borrowed parameters
 - [ ] Vectors in record fields
-- [ ] Measurements and recommendation
+- [ ] Measurements, including with the static proofs off
+- [ ] Recommendation, with each existing pass sorted into remove, reduce or keep
 
 ## Findings
 
