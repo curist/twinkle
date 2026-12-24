@@ -278,7 +278,7 @@ pub fn compile_analyzed_graph(
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
-  mono := monomorphize.monomorphize(core)
+  mono := monomorphize.monomorphize(core, builtins)
   t2 := date.now()
 
   if timing.enabled {

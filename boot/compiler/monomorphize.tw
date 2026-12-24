@@ -5,6 +5,7 @@
 
 use lib.source.span.{Span}
 
+use .builtins.{BuiltinRegistry}
 use .contracts.{BuiltinContract}
 use .core_fold.{fold_children}
 use .core_ir.{
@@ -352,7 +353,7 @@ type MonoCtx = .{
   subst: Dict<String, MonoType>,
   func_map: Dict<Int, FunctionDef>,
   env: ResolvedEnv,
-  func_table: Dict<String, FuncId>,
+  builtins: BuiltinRegistry,
   method_table: Dict<String, FuncId>,
   // Nominal types that have their own `eq`, or a part that does.
   own_eq: Dict<Int, Bool>,
@@ -888,18 +889,6 @@ fn is_vector_sort(ctx: MonoCtx, fid: FuncId) Bool {
   }
 }
 
-// FuncId of the native typed value sort builtin (`vector$sort_i64`), keyed in the
-// function table by its internal builtin name.
-fn vector_sort_i64_fid(ctx: MonoCtx) FuncId? {
-  ctx.func_table["vector$sort_i64"]
-}
-
-// FuncId of the native typed value sort builtin (`vector$sort_f64`), keyed in the
-// function table by its internal builtin name.
-fn vector_sort_f64_fid(ctx: MonoCtx) FuncId? {
-  ctx.func_table["vector$sort_f64"]
-}
-
 // What a method of a contract is for a concrete type.
 type ContractOp = {
   // A function: a method of the type, or a builtin.
@@ -917,17 +906,19 @@ type ContractOp = {
 // them compiles to what `c[i]` and `c[i] = x` compile to on that collection.
 fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty: MonoType) ContractOp {
   target := case contract {
-    .Eq => cond {
-      has_primitive_eq(ty) => return .ComparePrimitive,
-      _ => case ctx.eq_method_id(ty) {
-        .Some(fid) => .Some(fid),
-        .None => if mentions(ty, ctx.own_eq) {
-          return .CompareParts
-        } else {
-          // The runtime compares the parts of any other type.
-          ctx.func_table["core_eq"]
-        },
-      },
+    .Eq => {
+      if has_primitive_eq(ty) {
+        return .ComparePrimitive
+      }
+
+      own := ctx.eq_method_id(ty)
+
+      return cond {
+        own.is_some() => .Function(own.unwrap()),
+        mentions(ty, ctx.own_eq) => .CompareParts,
+        // The runtime compares the parts of any other type.
+        _ => .Function(ctx.builtins.id("core_eq")),
+      }
     },
     .IndexRead => if method_name == "at" and has_builtin_index(ty) {
       return .ReadElement
@@ -935,7 +926,7 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
       resolve_contract_target_id(ty, method_name, ctx)
     },
     .IndexWrite => if method_name == "set_at" and has_builtin_index(ty) {
-      ctx.func_table["vector$set_unsafe"]
+      return .Function(ctx.builtins.id("vector$set_unsafe"))
     } else {
       resolve_contract_target_id(ty, method_name, ctx)
     },
@@ -973,18 +964,11 @@ fn parts_eq_key(ty: MonoType) String {
 
 fn equality_ops(ctx: MonoCtx) EqualityOps {
   .{
-    vector_len: builtin_id(ctx.method_table, "Vector::len"),
-    dict_len: builtin_id(ctx.method_table, "Dict::len"),
-    dict_has: builtin_id(ctx.method_table, "Dict::has"),
-    dict_keys: builtin_id(ctx.method_table, "Dict::keys"),
-    dict_get_unsafe: builtin_id(ctx.func_table, "dict$get_unsafe"),
-  }
-}
-
-fn builtin_id(table: Dict<String, FuncId>, name: String) FuncId {
-  case table[name] {
-    .Some(fid) => fid,
-    .None => error(unexpected_program_message("monomorphization", "missing builtin ${name}")),
+    vector_len: ctx.builtins.method_id("Vector", "len"),
+    dict_len: ctx.builtins.method_id("Dict", "len"),
+    dict_has: ctx.builtins.method_id("Dict", "has"),
+    dict_keys: ctx.builtins.method_id("Dict", "keys"),
+    dict_get_unsafe: ctx.builtins.id("dict$get_unsafe"),
   }
 }
 
@@ -1485,20 +1469,22 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
                 // generic specialization below.
                 if ctx.is_vector_sort(fid) and type_args.len() == 1 {
                   case type_args[0] {
-                    .Int => case ctx.vector_sort_i64_fid() {
-                      .Some(sort_fid) => return .Call(
-                        CoreExpr.{ kind: .GlobalFunc(sort_fid), ty: callee.ty, span: callee.span },
-                        new_args,
-                      ),
-                      .None => {},
-                    },
-                    .Float => case ctx.vector_sort_f64_fid() {
-                      .Some(sort_fid) => return .Call(
-                        CoreExpr.{ kind: .GlobalFunc(sort_fid), ty: callee.ty, span: callee.span },
-                        new_args,
-                      ),
-                      .None => {},
-                    },
+                    .Int => return .Call(
+                      CoreExpr.{
+                        kind: .GlobalFunc(ctx.builtins.id("vector$sort_i64")),
+                        ty: callee.ty,
+                        span: callee.span,
+                      },
+                      new_args,
+                    ),
+                    .Float => return .Call(
+                      CoreExpr.{
+                        kind: .GlobalFunc(ctx.builtins.id("vector$sort_f64")),
+                        ty: callee.ty,
+                        span: callee.span,
+                      },
+                      new_args,
+                    ),
                     _ => {},
                   }
                 }
@@ -1763,7 +1749,7 @@ fn rewrite_if_spine(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoC
 }
 
 // ── Main entry point ─────────────────────────────────────────────
-pub fn monomorphize(module: CoreModule) CoreModule {
+pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
   func_map: Dict<Int, FunctionDef> = Dict.new()
 
   for func in module.functions {
@@ -1779,7 +1765,7 @@ pub fn monomorphize(module: CoreModule) CoreModule {
     subst: Dict.new(),
     func_map,
     env: module.type_env,
-    func_table: module.func_table,
+    builtins,
     method_table: module.method_table,
     own_eq: types_with_own_eq(module.type_env, module.method_table),
   }

@@ -124,6 +124,23 @@ fn test_eq_own_generic() Result<Void, String> {
   )
 }
 
+// The runtime functions have names that are free in a program.
+fn test_eq_with_user_functions_named_like_builtins() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\fn core_eq(a: Plain, b: Plain) Bool { true }
+      \\fn dict_len(a: Plain) Int { 0 }
+      \\a := Plain.{ a: 1, s: "x" }
+      \\b := Plain.{ a: 1, s: "y" }
+      \\expect(core_eq(a, b), 1)
+      \\agree(a, b, false, 2)
+      \\agree(a, a, true, 3)
+      \\
+      ,
+    ),
+  )
+}
+
 // A method that is only called `eq` has nothing to do with the contract.
 fn test_eq_other_method() Result<Void, String> {
   assert_checks_pass(
@@ -242,6 +259,7 @@ pub fn suite() runner.Suite {
     .test("own equality of a part", test_eq_own_nested)
     .test("own equality of an enum without payloads", test_eq_own_of_plain_enum)
     .test("own equality of a generic type", test_eq_own_generic)
+    .test("functions named like builtins", test_eq_with_user_functions_named_like_builtins)
     .test("another method called eq", test_eq_other_method)
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)
     .test("Stringify and Ord", test_stringify_and_ord)
