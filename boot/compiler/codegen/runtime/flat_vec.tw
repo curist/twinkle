@@ -189,7 +189,8 @@ fn get_fn(f: Family) FuncDef {
 
 // read_tree(vec, idx) -> elem and write_shared(vec, idx, val) -> vec: what is left once
 // generated code has found that `vec` is not flat, not owned or shorter than `idx`. The
-// index is still as wide as in the source.
+// index is still as wide as in the source. An index within a flat vector never gets to
+// read_tree.
 fn read_tree_fn(f: Family) FuncDef {
   out_of_range := ins([.LocalGet(1), .I32WrapI64])
     .concat(field(f, pv_LEN))
@@ -206,7 +207,7 @@ fn read_tree_fn(f: Family) FuncDef {
         .I64LtU,
         .If(
           .Some(f.elem),
-          [.LocalGet(0), .LocalGet(1), .I32WrapI64, .Call("get${f.suffix}")],
+          [.LocalGet(0), .LocalGet(1), .I32WrapI64, .Call("get${f.suffix}_tree")],
           out_of_range,
         ),
       ]),
