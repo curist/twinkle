@@ -344,6 +344,61 @@ fn sharing_then_result_written(n: Int) {
   }
 }
 
+// `v` is written, so it may be owned, before each append. The result is still read after
+// `v` is written again, in the tree and in the tail.
+fn append_kept(n: Int) {
+  for at in [0, n / 2, n - 1] {
+    v := scribble(mk(n), 50)
+    for k in 0..4 {
+      v[at] = 100 + k
+      v[n - 1] = 200 + k
+      t := v.append(k)
+      want_t := digest(t)
+      v[at] = 300 + k
+      check("append_kept tree ${at} ${k} ${n}", [digest(t)], [want_t])
+      v[n - 1] = 400 + k
+      check(
+        "append_kept ${at} ${k} ${n}",
+        [t[n - 1], t[n], v[n - 1], v.len()],
+        [200 + k, k, 400 + k, n],
+      )
+      t[at] = 500
+      t[n - 1] = 600
+      check("append_kept source ${at} ${k} ${n}", [v[n - 1]], [400 + k])
+      if at < n - 1 {
+        check("append_kept slots ${at} ${k} ${n}", [v[at], t[at]], [300 + k, 500])
+      }
+    }
+  }
+}
+
+fn append_in_loop(n: Int) {
+  v := mk(n)
+  last := v
+  for i in 0..n {
+    t := v.append(i)
+    v[i] = t.len()
+    if i == n / 2 {
+      last = t
+    }
+  }
+  check(
+    "append_in_loop ${n}",
+    v,
+    collect _ in 0..n {
+      n + 1
+    },
+  )
+  want := collect i in 0..n + 1 {
+    cond {
+      i == n => n / 2,
+      i < n / 2 => n + 1,
+      _ => i + 1,
+    }
+  }
+  check("append_in_loop kept ${n}", last, want)
+}
+
 fn grown_and_written(n: Int) {
   xs: Vector<Int> = []
   kept := xs
@@ -617,10 +672,12 @@ for n in [3, 32, 33, 40, 1100, 33000] {
   in_task(n)
 }
 
-for n in [3, 32, 33, 40, 1100] {
+for n in [3, 32, 33, 40, 64, 1056, 1100] {
   both_written(n)
   every_version(n)
   grown_and_written(n)
+  append_kept(n)
+  append_in_loop(n)
   sorted_and_mapped(n)
   written_while_iterated(n)
 }

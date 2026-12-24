@@ -123,6 +123,41 @@ fn all_versions_kept(n: Int, r: Int) Int {
   kept.len() + kept[kept.len() - 1][5] + xs[n - 1]
 }
 
+// A result that shares nodes with the vector, dropped before the next round. The two
+// loops after it leave out the append and the write in turn.
+fn append_then_write(n: Int, r: Int) Int {
+  v := mk(n)
+  for _ in 0..r {
+    for i in 0..n {
+      t := v.append(i)
+      v[i] = t.len()
+    }
+  }
+  v[0] + v[n - 1]
+}
+
+fn write_without_append(n: Int, r: Int) Int {
+  v := mk(n)
+  for _ in 0..r {
+    for i in 0..n {
+      v[i] = v.len() + 1
+    }
+  }
+  v[0] + v[n - 1]
+}
+
+fn append_without_write(n: Int, r: Int) Int {
+  v := mk(n)
+  total := 0
+  for _ in 0..r {
+    for i in 0..n {
+      t := v.append(i)
+      total = total + t.len()
+    }
+  }
+  total
+}
+
 fn read_heavy(n: Int, r: Int) Int {
   g := G.{ cells: mk(n), w: 1 }
   total := 0
@@ -157,4 +192,7 @@ time("snapshot_then_writes", fn() { snapshot_then_writes(size, rounds) })
 // convert all of it on every call.
 time("read_helper_between", fn() { read_helper_between(size / 10, rounds) })
 time("all_versions_kept", fn() { all_versions_kept(size, rounds) })
+time("append_then_write", fn() { append_then_write(size, rounds) })
+time("write_without_append", fn() { write_without_append(size, rounds) })
+time("append_without_write", fn() { append_without_write(size, rounds) })
 time("read_heavy", fn() { read_heavy(size, rounds) })
