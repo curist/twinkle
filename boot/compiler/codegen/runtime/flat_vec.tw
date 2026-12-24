@@ -1,4 +1,4 @@
-//! Flat storage as a state of `Int` and `Bool` vectors.
+//! Flat storage as a state of the unboxed vectors.
 //!
 //! A vector without a root keeps all its elements in the tail, whatever its length. Such
 //! a vector is flat. Whoever creates one owns it (`own_FLAT` in the header) and may write
@@ -18,7 +18,7 @@
 //! vectors. The originals stay as `*_tree` for vectors that have a root; they also work on
 //! vectors of up to one leaf, which look the same in both forms.
 
-use compiler.codegen.runtime.arr.{concat_with, sort_ints_between}
+use compiler.codegen.runtime.arr.{concat_with, sort_numbers_between}
 use compiler.codegen.runtime.owned_vec.{
   Family, add_functions, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT, pv_SHIFT,
   pv_TAIL, t_CHILDREN, t_NODE, vec_null,
@@ -100,7 +100,7 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     builder_freeze_fn(f),
     mutvec_freeze_fn(f),
   ]
-  if f.elem == ValType.I64 {
+  if f.elem == ValType.I64 or f.elem == ValType.F64 {
     replaced = .append(sort_fn(f))
   }
   kept: Vector<FuncDef> = []
@@ -226,7 +226,7 @@ fn get_fn(f: Family) FuncDef {
     body: is_flat(f).append(
       .If(
         .Some(f.elem),
-        field(f, pv_TAIL).concat([.LocalGet(1), .ArrayGet(f.leaf)]),
+        field(f, pv_TAIL).concat([.LocalGet(1), f.get]),
         [.LocalGet(0), .LocalGet(1), .Call("get${f.suffix}_tree")],
       ),
     ),
@@ -801,7 +801,8 @@ fn sort_fn(f: Family) FuncDef {
     .append(.I32Const(0))
     .concat(tail_len)
     .append(.ArrayCopy(f.leaf, f.leaf))
-  sort_ints_between(
+  sort_numbers_between(
+    f.elem,
     f.vec_null(),
     vec_ref(f),
     "len${f.suffix}",
@@ -1070,22 +1071,18 @@ fn builder_freeze_fn(f: Family) FuncDef {
 }
 
 fn mutvec_freeze_fn(f: Family) FuncDef {
-  t_MUT := case f.elem {
-    .I64 => "rt_types__MutVecI64",
-    _ => "rt_types__MutVecBool",
-  }
   .{
     name: "mutvec_freeze${f.suffix}",
-    params: [.Ref(true, .Named(t_MUT))],
+    params: [.Ref(true, .Named(f.mutvec))],
     results: [vec_ref(f)],
     locals: [],
     body: [
       .LocalGet(0),
       .RefAsNonNull,
-      .StructGet(t_MUT, 0),
+      .StructGet(f.mutvec, 0),
       .LocalGet(0),
       .RefAsNonNull,
-      .StructGet(t_MUT, 1),
+      .StructGet(f.mutvec, 1),
       .Call("flat_of${f.suffix}"),
     ],
   }

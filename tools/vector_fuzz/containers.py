@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random programs that move Int and Bool vectors through containers, checked against a
+"""Random programs that move unboxed vectors through containers, checked against a
 list model: vectors, dicts, options, tuples, records, closures and generic functions.
 
 Usage, from the repository root:
@@ -22,8 +22,13 @@ HEAD = """type R<T> = .{ xs: Vector<T>, tag: Int }
 type Held<T> = { Nothing, One(Vector<T>), Two(Vector<T>, Vector<T>) }
 fn ints(n: Int, k: Int) Vector<Int> { collect i in 0..n { (i * 7 + k) % 101 } }
 fn bools(n: Int, k: Int) Vector<Bool> { collect i in 0..n { (i * 7 + k) % 3 == 0 } }
+fn floats(n: Int, k: Int) Vector<Float> { collect i in 0..n { ((i * 7 + k) % 101).to_float() / 4.0 - 3.0 } }
+fn bytes(n: Int, k: Int) Vector<Byte> { collect i in 0..n { byte((i * 7 + k) % 256) } }
+fn byte(i: Int) Byte { Byte.from_int(i).unwrap() }
 fn di(xs: Vector<Int>) Int { s := xs.len()  for x in xs { s = (s * 31 + x) % 1000003 }  s }
 fn db(xs: Vector<Bool>) Int { s := xs.len()  for x in xs { s = (s * 31 + if x { 1 } else { 2 }) % 1000003 }  s }
+fn df(xs: Vector<Float>) Int { s := xs.len()  for x in xs { s = (s * 31 + (x * 4.0).to_int() + 12) % 1000003 }  s }
+fn dy(xs: Vector<Byte>) Int { s := xs.len()  for x in xs { s = (s * 31 + x.to_int()) % 1000003 }  s }
 fn put<T>(xs: Vector<T>, i: Int, v: T) Vector<T> { if xs.len() > 0 { xs[i % xs.len()] = v }  xs }
 fn same<T>(xs: Vector<T>) Vector<T> { xs }
 fn last_of<T>(xss: Vector<Vector<T>>) Vector<T> { xss[xss.len() - 1] }
@@ -31,27 +36,39 @@ fn twice<T>(f: fn(Vector<T>) Vector<T>, xs: Vector<T>) Vector<T> { f(f(xs)) }
 """
 
 
+def number(x):
+    if type(x) is bool:
+        return 1 if x else 2
+    return int(x * 4) + 12 if type(x) is float else x
+
+
 def digest(xs):
     s = len(xs)
     for x in xs:
-        s = (s * 31 + (x if type(x) is int else 1 if x else 2)) % 1000003
+        s = (s * 31 + number(x)) % 1000003
     return s
+
+
+# Type, constructor and digest in the program; an element and its source in the model.
+KINDS = [
+    ('Int', 'ints', 'di', lambda n: n % 101, str),
+    ('Bool', 'bools', 'db', lambda n: n % 3 == 0, lambda v: str(v).lower()),
+    # Zero is written as the negative one, which compares and counts the same.
+    ('Float', 'floats', 'df', lambda n: n % 101 / 4 - 3, lambda v: '-0.0' if v == 0 else f'({v})'),
+    ('Byte', 'bytes', 'dy', lambda n: n % 256, lambda v: f'byte({v})'),
+]
 
 
 def function(r, t):
     """The source of one function, and what it prints."""
-    of_int = r.random() < 0.6
-    ty, make, dg = ('Int', 'ints', 'di') if of_int else ('Bool', 'bools', 'db')
+    ty, make, dg, elem, lit = r.choice(KINDS)
 
     def value():
-        return r.randrange(101) if of_int else r.random() < 0.5
-
-    def lit(v):
-        return str(v) if of_int else str(v).lower()
+        return elem(r.choice([0, 255, r.randrange(1000)]))
 
     def fresh():
         n, k = r.choice(SIZES), r.randrange(100)
-        return f'{make}({n}, {k})', [(i * 7 + k) % 101 if of_int else (i * 7 + k) % 3 == 0 for i in range(n)]
+        return f'{make}({n}, {k})', [elem(i * 7 + k) for i in range(n)]
 
     out = []
     want = []
@@ -67,7 +84,7 @@ def function(r, t):
     rec = vs['c']
     out.append(f'recs: Vector<R<{ty}>> = [.{{ xs: c, tag: 1 }}]')
     held = None
-    for step in range(r.randrange(15, 40)):
+    for step in range(r.randrange(8, 20)):
         v, x, y = (r.choice(NAMES) for _ in range(3))
         c = r.randrange(24)
         w = value()
@@ -151,12 +168,15 @@ def function(r, t):
             some = [value() for _ in range(r.choice([0, 1, 5, 33, 70]))]
             out.append(f'{v} = [{", ".join(map(lit, some))}]')
             vs[v] = some
-        elif c == 22 and of_int:
+        elif c == 22 and ty in ('Int', 'Float'):
             out.append(f'{v} = {x}.sort()')
             vs[v] = sorted(vs[x])
         elif c == 22:
             out.append(f'{v} = {x}.reverse()')
             vs[v] = vs[x][::-1]
+        elif ty == 'Float':
+            out.append(f'{v} = {x}.filter(fn(e) {{ e >= {lit(w)} }})')
+            vs[v] = [e for e in vs[x] if e >= w]
         else:
             keys = {}
             for e in vs[x][:50]:
@@ -176,7 +196,7 @@ def function(r, t):
 
 def one(seed):
     r = random.Random(seed)
-    parts = [function(r, t) for t in range(10)]
+    parts = [function(r, t) for t in range(16)]
     src = HEAD + ''.join(p[0] for p in parts)
     want = '\n'.join(l for p in parts for l in p[1]) + '\n'
     path = f'{OUT}/containers_{seed}.tw'

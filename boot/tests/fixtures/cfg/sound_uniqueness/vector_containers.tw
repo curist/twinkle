@@ -40,7 +40,7 @@ fn byte(i: Int) Byte {
 
 fn bytes(n: Int) Vector<Byte> {
   collect i in 0..n {
-    byte(i % 251)
+    byte(255 - i % 256)
   }
 }
 
@@ -376,7 +376,7 @@ fn by_library<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
 }
 
 fn every<T: Stringify>(name: String, mk: fn(Int) Vector<T>, v: T) {
-  for n in [0, 1, 31, 32, 33, 100, 1100] {
+  for n in [0, 1, 31, 32, 33, 64, 65, 1056, 1100] {
     make := fn() { mk(n) }
     label := "${name} ${n}"
     in_vector(label, make, v)
@@ -393,8 +393,67 @@ fn every<T: Stringify>(name: String, mk: fn(Int) Vector<T>, v: T) {
 every("ints", ints, 7000)
 every("bits", bits, true)
 every("floats", floats, 0.25)
+every("floats to zero", floats, -0.0)
 every("bytes", bytes, byte(200))
+every("bytes to the largest", bytes, byte(255))
+every("bytes to the smallest", bytes, byte(0))
 every("texts", texts, "new")
+
+// ── Every bit of an element is kept ─────────────────────────────────
+type Measured = .{ values: Vector<Float>, raw: Vector<Byte> }
+
+nan := 0.0 / 0.0
+special: Vector<Float> = [nan, -0.0, 0.0, 1.0 / 0.0, -(1.0 / 0.0), Float.from_bits(1), 0.1]
+
+// Tells apart what `==` does not.
+fn exact(xs: Vector<Float>) Vector<Int> {
+  xs.map(fn(x) { x.bits() })
+}
+
+fn write_all(m: Measured, from: Vector<Float>) Measured {
+  for x, i in from {
+    m.values[i] = x
+    m.raw[i] = byte(255 * (i % 2))
+  }
+  m
+}
+
+fn special_values(n: Int) {
+  want := collect i in 0..n {
+    special[i % special.len()]
+  }
+  start := Measured.{ values: Vector.make(n, 1.0), raw: Vector.make(n, byte(7)) }
+  m := write_all(start, want)
+  check("exact written ${n}", exact(m.values) == exact(want))
+  check("exact kept ${n}", exact([want, m.values][1]) == exact(want))
+  check(
+    "exact joined ${n}",
+    exact(want.slice(0, n / 2).concat(want.slice(n / 2, n))) == exact(want),
+  )
+  check("exact appended ${n}", exact(want.append(-0.0)) == exact(want).append(exact([-0.0])[0]))
+  check(
+    "exact old ${n}",
+    start.values == Vector.make(n, 1.0) and start.raw == Vector.make(n, byte(7)),
+  )
+  check(
+    "exact bytes ${n}",
+    m.raw.map(fn(b) { b.to_int() })
+      == collect i in 0..n {
+        255 * (i % 2)
+      },
+  )
+  again := collect i in 0..n {
+    special[i % special.len()]
+  }
+  check("not a number ${n}", want != again and want == want and !want.contains(nan))
+  numbers := want.filter(fn(x) { x == x })
+  check("numbers ${n}", numbers == numbers.map(identity) and numbers.len() < n)
+}
+
+for n in [7, 31, 32, 33, 64, 65, 1056, 1100] {
+  special_values(n)
+}
+println("${special} ${[special]} ${[1.5, -0.0, nan].sort()} ${[-0.0, 0.0] == [0.0, -0.0]}")
 
 // ── Types known without generic code ────────────────────────────────
 type Grid = Vector<Vector<Int>>

@@ -30,6 +30,8 @@ pub fn is_builder_buffer_arg(name: String, index: Int) Bool {
       or name == "vector$builder_freeze"
       or name == "vector$builder_push_raw_i64"
       or name == "vector$builder_push_raw_bool"
+      or name == "vector$builder_push_raw_f64"
+      or name == "vector$builder_push_raw_byte"
       or name == "vector$builder_push_i64"
       or name == "vector$builder_freeze_i64"
       or name == "vector$builder_push_bool"
@@ -49,6 +51,8 @@ pub fn is_builder_void_push(name: String) Bool {
   name == "vector$builder_push"
     or name == "vector$builder_push_raw_i64"
     or name == "vector$builder_push_raw_bool"
+    or name == "vector$builder_push_raw_f64"
+    or name == "vector$builder_push_raw_byte"
     or name == "vector$builder_push_i64"
     or name == "vector$builder_push_bool"
     or name == "vector$builder_push_f64"
@@ -67,6 +71,8 @@ pub fn is_builder_seed(name: String) Bool {
     or name == "vector$builder_from"
     or name == "vector$builder_from_i64"
     or name == "vector$builder_from_bool"
+    or name == "vector$builder_from_f64"
+    or name == "vector$builder_from_byte"
     or name == "string$builder_from"
 }
 

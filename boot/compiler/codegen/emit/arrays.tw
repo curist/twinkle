@@ -11,9 +11,10 @@ use compiler.codegen.emit.variants.{is_nullable_extern_option}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
-use compiler.elem_family.{ElemFamily, family_by_type, pvec_family_of}
+use compiler.elem_family.{
+  ElemFamily, elem_mono, family_by_type, is_by_type, leaf_get, pvec_family_of,
+}
 use compiler.mono_type.{MonoType}
-use compiler.ownership_mode.{is_flat, ownership_mode}
 
 pub type ArrayEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -157,11 +158,10 @@ fn emit_pvec_oob_guard(
 
 // The array type of a family whose vectors may be flat.
 fn flat_leaf_of(fam: ElemFamily) String? {
-  cond {
-    !is_flat(ownership_mode()) => .None,
-    fam.mono_key == "vec_i64" => .Some("rt_types__ArrayI64"),
-    fam.mono_key == "vec_bool" => .Some("rt_types__ArrayBool"),
-    _ => .None,
+  if is_by_type(fam) {
+    .Some(fam.leaf_type)
+  } else {
+    .None
   }
 }
 
@@ -182,7 +182,6 @@ fn emit_in_tail(
 
 fn emit_flat_read(
   fam: ElemFamily,
-  leaf: String,
   base: PreparedAtom,
   index: PreparedAtom,
   ctx: EmitCtx,
@@ -190,7 +189,7 @@ fn emit_flat_read(
   fns: ArrayEmitFns,
 ) Vector<Instr> {
   element := fns.emit_atom(base, ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
-  element = fns.emit_atom(index, ctx, element).concat([.I32WrapI64, .ArrayGet(leaf)])
+  element = fns.emit_atom(index, ctx, element).concat([.I32WrapI64, leaf_get(fam)])
   otherwise := fns
     .emit_atom(index, ctx, fns.emit_atom(base, ctx, []))
     .append(.Call("rt_arr__read_tree${fam.suffix}"))
@@ -215,16 +214,11 @@ pub fn emit_flat_write(
     .Some(l) => l,
     .None => error("emit_flat_write: ${fam.mono_key} has no flat storage"),
   }
-  elem_mono: MonoType = if fam.mono_key == "vec_i64" {
-    .Int
-  } else {
-    .Bool
-  }
   store := fns.emit_atom(args[0], ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
   store = fns.emit_atom(args[1], ctx, store).append(.I32WrapI64)
   emit_elem := fn(at: Vector<Instr>) Vector<Instr> {
     at = fns.emit_atom(args[2], ctx, at)
-    emit_coerce_stack(fns.atom_val_type(args[2], ctx), fam.elem_wasm, elem_mono, ctx, at)
+    emit_coerce_stack(fns.atom_val_type(args[2], ctx), fam.elem_wasm, elem_mono(fam), ctx, at)
   }
   store = emit_elem(store)
   otherwise := emit_elem(fns.emit_atom(args[1], ctx, fns.emit_atom(args[0], ctx, []))).append(
@@ -259,7 +253,7 @@ pub fn emit_index_op(
       case pvec_family_of(base_vt) {
         .Some(fam) => {
           out := case flat_leaf_of(fam) {
-            .Some(leaf) => emit_flat_read(fam, leaf, base, index, ctx, buf, fns),
+            .Some(_) => emit_flat_read(fam, base, index, ctx, buf, fns),
             .None => {
               at := emit_pvec_oob_guard(fam.pvec_type, base, index, ctx, fns, buf)
               at = fns.emit_atom(base, ctx, at)

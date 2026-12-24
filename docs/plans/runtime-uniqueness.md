@@ -852,3 +852,25 @@ analysis. `Float` can be kept without `Byte`; say what would then have to stay.
 
 No existing analysis is deleted in this step, and the switch stays off by default. Deleting the
 analysis on the spike branch, to replace the counted figures with real ones, comes after it.
+
+### Where byte vectors come from and go to
+
+Listed before anything was changed for `Byte`. "Host array" is the flat `$Array` of boxed values
+that every import and the JS bridge use; it is not a vector, and it keeps its form.
+
+| Place | Today | Needed for the unboxed form |
+|---|---|---|
+| `String.utf8_bytes` | string to host array, one element at a time, then `from_array` | Copy the string into a byte leaf (both are arrays of `i8`), and make that the flat vector |
+| `String.from_utf8` | `to_array`, then a check and a copy that read the host array | The same check and copy reading a byte leaf. A flat vector has that leaf already; a tree is copied into one |
+| `extern` parameter `Vector<Byte>` (`fs.write_bytes`, `stdout`/`stderr` `write_bytes`, `proc.run_wasm`, user externs) | `to_array` at the call | A `to_array` that reads a byte leaf |
+| `extern` result `Vector<Byte>` (`stdin.read_chunk`, `read_timeout`, user externs) | `from_array` at the call | A `from_array` that fills a byte leaf |
+| `extern` result `Result<Vector<Byte>, String>` (`fs.read_bytes`) | `from_read_file_result` changes the payload to a `PVec`; a generated helper builds the `Result` | The same with the other `from_array`; the helper names the type of the payload |
+| Library exports, both ways (`__lib_vec_to_array`, `__lib_vec_from_array`), and closures handed to JS | Boxed | The per-family forms that `Int` and `Bool` use. JS picks one by element type |
+| `Vector` operations and indexing, `collect`, literals, `Dict<Byte, _>.keys`, equality, `Channel`, `Task`, `Cell`, generic code | Boxed, or typed where the analysis allows it | Generated for the family, as for `Int`. Leaves are packed, so reads must be `array.get_u` |
+| `Vector<String>.join` in the prelude, `lib.json`, `@std.crypto`, `@std.buffer` `from_bytes`/`to_bytes`, the compiler's own Wasm writer | Twinkle code over the operations above | Nothing |
+| `String.get`, `slice`, `from_byte`, `from_char_code`, `builder_*`, `from_mem`, buffer loads and stores | Take or return single bytes or strings | Nothing |
+| Builtins `host_read_file`, `host_write_bytes`, `host_stdin_read_*`, `host_stdout_write_bytes`, `host_run_wasm` | Older form of the externs; no source name leads to them | Nothing |
+
+Every place knows from its type that it has a byte vector, so each can be decided by itself. No
+operation needs both forms of the vector, and none needs to know about the rest of the program.
+`Byte` can therefore go ahead.

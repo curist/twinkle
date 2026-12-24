@@ -1610,7 +1610,7 @@ function jsToGuest(value, desc, b, instance) {
         return a;
       })();
     // With the type alone deciding how a vector is stored, some have a form of their own.
-    const typed = { int: "_i64", bool: "_bool" }[desc.elem];
+    const typed = { int: "_i64", bool: "_bool", float: "_f64" }[desc.elem];
     const build = instance.exports["__lib_vec_from_array" + typed];
     return (build ?? instance.exports.__lib_vec_from_array)(flat);
   }

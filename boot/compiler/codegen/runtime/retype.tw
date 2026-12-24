@@ -165,7 +165,11 @@ fn body(r: Renaming, instrs: Vector<Instr>) Vector<Instr> {
       .StructSet(n, i) => .StructSet(r.name(n), i),
       .ArrayNew(n) => .ArrayNew(r.name(n)),
       .ArrayNewFixed(n, count) => .ArrayNewFixed(r.name(n), count),
-      .ArrayGet(n) => .ArrayGet(r.name(n)),
+      .ArrayGet(n) => if n == t_LEAF {
+        r.family.get
+      } else {
+        instr
+      },
       .ArraySet(n) => .ArraySet(r.name(n)),
       .ArrayCopy(a, b) => .ArrayCopy(r.name(a), r.name(b)),
       .GlobalGet(n) => .GlobalGet("${n}${r.family.suffix}"),

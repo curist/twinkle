@@ -1,4 +1,4 @@
-use compiler.codegen.wasm_ir.{ValType}
+use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
 use compiler.ownership_mode.{is_flat, ownership_mode}
 
@@ -10,6 +10,7 @@ pub type ElemFamily = .{
   mono_key: String, // "vec_i64" / "vec_bool" — FamilyTag
   suffix: String, // builtin-name suffix, e.g. "_i64"
   pvec_type: String, // "rt_types__PVecI64"
+  leaf_type: String, // "rt_types__ArrayI64"
   elem_wasm: ValType, // .I64 / .I32
   get_call: String, // "rt_arr__get_i64"
   make_call: String, // "rt_arr__make_i64"
@@ -26,6 +27,7 @@ fn family_i64() ElemFamily {
     mono_key: "vec_i64",
     suffix: "_i64",
     pvec_type: "rt_types__PVecI64",
+    leaf_type: "rt_types__ArrayI64",
     elem_wasm: .I64,
     get_call: "rt_arr__get_i64",
     make_call: "rt_arr__make_i64",
@@ -39,6 +41,7 @@ fn family_bool() ElemFamily {
     mono_key: "vec_bool",
     suffix: "_bool",
     pvec_type: "rt_types__PVecBool",
+    leaf_type: "rt_types__ArrayBool",
     elem_wasm: .I32,
     get_call: "rt_arr__get_bool",
     make_call: "rt_arr__make_bool",
@@ -52,6 +55,7 @@ fn family_float() ElemFamily {
     mono_key: "vec_f64",
     suffix: "_f64",
     pvec_type: "rt_types__PVecF64",
+    leaf_type: "rt_types__ArrayF64",
     elem_wasm: .F64,
     get_call: "rt_arr__get_f64",
     make_call: "rt_arr__make_f64",
@@ -67,6 +71,7 @@ fn family_byte() ElemFamily {
     mono_key: "vec_byte",
     suffix: "_byte",
     pvec_type: "rt_types__PVecByte",
+    leaf_type: "rt_types__ArrayByte",
     elem_wasm: .I32,
     get_call: "rt_arr__get_byte",
     make_call: "rt_arr__make_byte",
@@ -83,6 +88,7 @@ pub fn family_boxed() ElemFamily {
     mono_key: "vec_boxed",
     suffix: "",
     pvec_type: "rt_types__PVec",
+    leaf_type: "rt_types__Array",
     elem_wasm: .Anyref,
     get_call: "rt_arr__get",
     make_call: "rt_arr__make",
@@ -114,6 +120,26 @@ pub fn boxed_mutvec_family_of(vector_mono: MonoType) ElemFamily? {
     },
     .Result(_, _) => .Some(family_boxed()),
     _ => .None,
+  }
+}
+
+/// Reads an element of a leaf. The bytes in one are packed.
+pub fn leaf_get(f: ElemFamily) Instr {
+  if f.mono_key == "vec_byte" {
+    .ArrayGetU(f.leaf_type)
+  } else {
+    .ArrayGet(f.leaf_type)
+  }
+}
+
+/// The type of the elements of an unboxed family.
+pub fn elem_mono(f: ElemFamily) MonoType {
+  cond {
+    f.mono_key == "vec_i64" => .Int,
+    f.mono_key == "vec_bool" => .Bool,
+    f.mono_key == "vec_f64" => .Float,
+    f.mono_key == "vec_byte" => .Byte,
+    _ => error("elem_mono: ${f.mono_key} has elements of many types"),
   }
 }
 
@@ -169,7 +195,8 @@ pub fn family_by_type(mono: MonoType) ElemFamily? {
 
 /// Whether the vectors of a family never have the boxed form.
 pub fn is_by_type(f: ElemFamily) Bool {
-  is_flat(ownership_mode()) and (f.mono_key == "vec_i64" or f.mono_key == "vec_bool")
+  is_flat(ownership_mode())
+    and (f.mono_key == "vec_i64" or f.mono_key == "vec_bool" or f.mono_key == "vec_f64")
 }
 
 // Families with MutVec runtime ops registered — the single source of truth for

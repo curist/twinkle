@@ -26,14 +26,16 @@ use compiler.backend.prepared_ir.{
   SlotId, SlotInfo,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
-use compiler.backend.repr_policy.{ElemRepr}
+use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.{collect_vector_builder_slots}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
-use compiler.elem_family.{ElemFamily, elem_family_of, family_by_type, pvec_family_of}
+use compiler.elem_family.{
+  ElemFamily, all_families, elem_family_of, family_by_type, is_by_type, pvec_family_of,
+}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv}
@@ -42,7 +44,7 @@ use lib.source.span
 use lib.source.span.{Span}
 
 // ── Types that can hold an owned vector ─────────────────────────────
-type Storage = { Boxed, Ints, Bools }
+type Storage = { Boxed, Unboxed(ElemFamily) }
 
 type Shape = {
   // Holds no vector that is ever updated through `set_owned`, or only retired ones.
@@ -113,17 +115,24 @@ fn field_shape(ctx: ShapeCtx, ty: MonoType, field_key: String) Shape {
   }
 }
 
-// Vectors that carry no ownership while they are typed are never updated in place. Bool
-// ones carry it with flat storage only.
+// Whether vectors of an unboxed family carry ownership. Without flat storage only `Int`
+// ones do, and the others are never updated in place.
+fn is_updated(f: ElemFamily) Bool {
+  is_by_type(f) or f.mono_key == "vec_i64"
+}
+
+fn updated_families() Vector<ElemFamily> {
+  all_families().filter(is_updated)
+}
+
 fn typed_shape(fam: ElemFamily?) Shape {
-  case fam.map(fn(f) { f.mono_key }) {
-    .Some("vec_i64") => .Vec(.Ints),
-    .Some("vec_bool") => if is_flat(ownership_mode()) {
-      .Vec(.Bools)
+  case fam {
+    .Some(f) => if is_updated(f) {
+      .Vec(.Unboxed(f))
     } else {
       .Plain
     },
-    _ => .Plain,
+    .None => .Plain,
   }
 }
 
@@ -216,8 +225,8 @@ type VecIds = .{ set: Int, owned: FuncId, retire: FuncId, retire_appended: FuncI
 
 type CallIds = .{
   boxed: VecIds,
-  ints: VecIds,
-  bools: VecIds,
+  // By family.
+  unboxed: Dict<String, VecIds>,
   appends: Dict<Int, Bool>,
   // Whether `owned` of the typed storages takes a bare element.
   raw_elements: Bool,
@@ -242,29 +251,29 @@ type Ctx = .{
 
 fn call_ids(b: BuiltinRegistry) CallIds {
   readers: Dict<Int, Bool> = Dict.new()
+  suffixes := [""].concat(updated_families().map(fn(f) { f.suffix }))
   for op in ["len", "get"] {
-    for suffix in ["", "_i64", "_bool"] {
+    for suffix in suffixes {
       readers[b.id("vector$${op}${suffix}").id] = true
     }
   }
   flat := is_flat(ownership_mode())
   appends: Dict<Int, Bool> = Dict.new()
-  for suffix in ["", "_i64", "_bool"] {
+  for suffix in suffixes {
     appends[b.id("vector$append${suffix}").id] = true
+  }
+  owned := if flat {
+    "vector$set_owned_raw"
+  } else {
+    "vector$set_owned"
+  }
+  unboxed: Dict<String, VecIds> = Dict.new()
+  for f in updated_families() {
+    unboxed[f.mono_key] = vec_ids(b, "vector$set${f.suffix}", "${owned}${f.suffix}", f.suffix)
   }
   .{
     boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
-    ints: vec_ids(
-      b,
-      "vector$set_i64",
-      if flat {
-        "vector$set_owned_raw_i64"
-      } else {
-        "vector$set_owned_i64"
-      },
-      "_i64",
-    ),
-    bools: vec_ids(b, "vector$set_bool", "vector$set_owned_raw_bool", "_bool"),
+    unboxed,
     appends,
     raw_elements: flat,
     readers,
@@ -283,19 +292,17 @@ fn vec_ids(b: BuiltinRegistry, set: String, owned: String, suffix: String) VecId
 fn ids_for(ids: CallIds, s: Storage) VecIds {
   case s {
     .Boxed => ids.boxed,
-    .Ints => ids.ints,
-    .Bools => ids.bools,
+    .Unboxed(f) => ids.unboxed.get(f.mono_key).unwrap(),
   }
 }
 
 // The storage whose persistent update `fid` is.
 fn updated_storage(ids: CallIds, fid: FuncId) Storage? {
-  cond {
-    fid.id == ids.boxed.set => .Some(.Boxed),
-    fid.id == ids.ints.set => .Some(.Ints),
-    fid.id == ids.bools.set => .Some(.Bools),
-    _ => .None,
+  if fid.id == ids.boxed.set {
+    return .Some(.Boxed)
   }
+  f := try updated_families().find(fn(f) { ids.ids_for(.Unboxed(f)).set == fid.id })
+  .Some(.Unboxed(f))
 }
 
 // The uses of a whole value, one per node.
@@ -1235,8 +1242,7 @@ fn fresh_slot(rw: Rewriter, mono: MonoType, shape: Shape) NewSlot {
   env := rw.ctx.shapes.env
   sid := SlotId.{ id: rw.next_slot }
   typed: ElemRepr? = case shape {
-    .Vec(.Ints) => .Some(.I64),
-    .Vec(.Bools) => .Some(.I32),
+    .Vec(.Unboxed(f)) => elem_repr_of_mono_key(f.mono_key),
     _ => .None,
   }
   repr: ReprKind = case typed {
@@ -1360,7 +1366,7 @@ fn with_bare_element(ids: CallIds, op: PreparedOp, before: Vector<PlacedLet>) Ba
   }
   case op {
     .ACall(.AGlobalFunc(fid), args) => {
-      if fid.id != ids.ints.owned.id and fid.id != ids.bools.owned.id {
+      if !ids.unboxed.values().any(fn(v) { v.owned.id == fid.id }) {
         return as_is
       }
       boxed := case args[2] {

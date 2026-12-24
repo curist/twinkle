@@ -1,4 +1,4 @@
-//! Runtime ownership for boxed and `Int` vectors, and with flat storage for `Bool` vectors.
+//! Runtime ownership for boxed and `Int` vectors, and with flat storage for all unboxed ones.
 //!
 //! `with_ownership` adds a mutable `own` word to the vector header and to tree nodes,
 //! and the operations that read it. A header owns its tail (`own_TAIL`) and its root
@@ -10,7 +10,7 @@
 //! struct that was allocated by the same call. Clearing the header of a vector
 //! (`retire`) is therefore final, and is enough to protect everything below it.
 
-use compiler.codegen.runtime.arr.{bool_update_fns}
+use compiler.codegen.runtime.arr.{typed_update_fns}
 use compiler.codegen.wasm_ir.{ExportDef, FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
 
 pub own_TAIL := 1
@@ -35,6 +35,10 @@ pub type Family = .{
   suffix: String,
   vec: String,
   leaf: String,
+  // Reads an element of a leaf.
+  get: Instr,
+  // The growable array that a region of updates may use instead of the vector.
+  mutvec: String,
   elem: ValType,
   zero: Instr,
   // Between an element and its form in generic code.
@@ -49,6 +53,8 @@ fn family_boxed() Family {
     suffix: "",
     vec: "rt_types__PVec",
     leaf: "rt_types__Array",
+    get: .ArrayGet("rt_types__Array"),
+    mutvec: "rt_types__MutVecBoxed",
     elem: .Anyref,
     zero: .RefNull(.None_),
     box: [],
@@ -62,6 +68,8 @@ fn family_i64() Family {
     suffix: "_i64",
     vec: "rt_types__PVecI64",
     leaf: "rt_types__ArrayI64",
+    get: .ArrayGet("rt_types__ArrayI64"),
+    mutvec: "rt_types__MutVecI64",
     elem: .I64,
     zero: .I64Const(0),
     box: [.StructNew("rt_types__BoxedInt")],
@@ -75,10 +83,27 @@ fn family_bool() Family {
     suffix: "_bool",
     vec: "rt_types__PVecBool",
     leaf: "rt_types__ArrayBool",
+    get: .ArrayGet("rt_types__ArrayBool"),
+    mutvec: "rt_types__MutVecBool",
     elem: .I32,
     zero: .I32Const(0),
     box: [.RefI31],
     unbox: [.RefCast(false, .I31), .I31GetU],
+    val: .Anyref,
+  }
+}
+
+fn family_f64() Family {
+  .{
+    suffix: "_f64",
+    vec: "rt_types__PVecF64",
+    leaf: "rt_types__ArrayF64",
+    get: .ArrayGet("rt_types__ArrayF64"),
+    mutvec: "rt_types__MutVecF64",
+    elem: .F64,
+    zero: .F64Const(0.0),
+    box: [.StructNew("rt_types__BoxedFloat")],
+    unbox: [.RefCast(false, .Named("rt_types__BoxedFloat")), .StructGet("rt_types__BoxedFloat", 0)],
     val: .Anyref,
   }
 }
@@ -92,7 +117,7 @@ fn families(flat: Bool) Vector<Family> {
 }
 
 pub fn flat_families() Vector<Family> {
-  collect f in [family_i64(), family_bool()] {
+  collect f in [family_i64(), family_bool(), family_f64()] {
     f.val = f.elem
     f
   }
@@ -123,7 +148,7 @@ pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool, flat: Bool
   collect m in modules {
     m.types = .map(fn(t) { add_own_field(t, flat) })
     if flat and m.namespace == "rt.arr" {
-      m = add_functions(m, bool_update_fns())
+      m = add_functions(m, typed_update_fns())
     }
     m.funcs = .map(
       fn(f) {

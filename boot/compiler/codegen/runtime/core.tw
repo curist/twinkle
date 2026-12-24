@@ -366,6 +366,7 @@ fn eq_typed_vec_fn(fam: ElemFamily) FuncDef {
   vec := ValType.Ref(true, .Named(fam.pvec_type))
   differ := case fam.elem_wasm {
     .I64 => Instr.I64Ne,
+    .F64 => Instr.F64Ne,
     _ => Instr.I32Ne,
   }
   read := fn(local: Int) Vector<Instr> {

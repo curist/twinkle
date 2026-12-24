@@ -2464,17 +2464,21 @@ fn ins(body: Vector<Instr>) Vector<Instr> {
   body
 }
 
-/// Updates of `Bool` vectors. Without runtime ownership these vectors are never updated
-/// while they are typed.
-pub fn bool_update_fns() Vector<FuncDef> {
-  f := family_bool()
-  [
-    f.pvec_get_leaf_fn(),
-    f.pvec_do_set_fn(),
-    f.pvec_set_fn(),
-    f.pvec_set_in_place_fn(),
-    f.pvec_push_fn(),
-  ]
+/// Updates of the unboxed vectors that are never updated without runtime ownership.
+pub fn typed_update_fns() Vector<FuncDef> {
+  out: Vector<FuncDef> = []
+  for f in [family_bool(), family_float()] {
+    out = .concat(
+      [
+        f.pvec_get_leaf_fn(),
+        f.pvec_do_set_fn(),
+        f.pvec_set_fn(),
+        f.pvec_set_in_place_fn(),
+        f.pvec_push_fn(),
+      ],
+    )
+  }
+  out
 }
 
 // ── MutVec<Fam> — flat, unboxed, growable mutable vector (storage slice 1) ──
@@ -5422,17 +5426,23 @@ fn sort_typed_fn(e: VecElem) FuncDef {
   e.sort_between(pvec_null(), pvec_ref(), "len", load, finish)
 }
 
-/// Sorts a `Vector<Int>` in whichever form it has. `load` creates the arrays in locals 2
+/// Sorts a vector of numbers in whichever form it has. `load` creates the arrays in locals 2
 /// and 3, of the length in local 1, and fills the first one from the vector in local 0.
 /// `finish` makes a vector of the first one.
-pub fn sort_ints_between(
+pub fn sort_numbers_between(
+  elem: ValType,
   vec: ValType,
   result: ValType,
   len: String,
   load: Vector<Instr>,
   finish: Vector<Instr>,
 ) FuncDef {
-  elem_i64().sort_between(vec, result, len, load, finish)
+  e := if elem == ValType.F64 {
+    elem_f64()
+  } else {
+    elem_i64()
+  }
+  e.sort_between(vec, result, len, load, finish)
 }
 
 fn sort_between(

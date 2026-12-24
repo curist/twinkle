@@ -14,7 +14,7 @@ use compiler.codegen.emit.runtime_abi.{
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
-use compiler.elem_family.{ElemFamily, family_by_pvec_name}
+use compiler.elem_family.{ElemFamily, all_families}
 use compiler.mono_type.{MonoType}
 use compiler.ownership_mode.{always_copies, ownership_mode}
 
@@ -385,9 +385,7 @@ fn emit_runtime_call(
   }
   flat_write: ElemFamily? = cond {
     always_copies(ownership_mode()) => .None,
-    entry_name == "vector$set_owned_raw_i64" => family_by_pvec_name("rt_types__PVecI64"),
-    entry_name == "vector$set_owned_raw_bool" => family_by_pvec_name("rt_types__PVecBool"),
-    _ => .None,
+    _ => all_families().find(fn(f) { entry_name == "vector$set_owned_raw${f.suffix}" }),
   }
   out := case flat_write {
     .Some(fam) => emit_flat_write(

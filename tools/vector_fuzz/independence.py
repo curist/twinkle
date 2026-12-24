@@ -33,7 +33,15 @@ g := put(.{ cells: mk(9), w: 1 }, 2, VALUE)
 h := nested(.{ g, tag: 1 }, 3)
 println("${count(work(5, VALUE), VALUE)} ${count(h.g.cells, VALUE)}")
 '''
-CHECKED = ['mk', 'work', 'put', 'nested', 'count']
+# The same without updates, which a compiler may store differently.
+READ_ONLY = '''
+type G = .{ cells: Vector<ELEM>, w: Int }
+fn mk(n: Int) Vector<ELEM> { collect i in 0..n { MAKE } }
+fn count(xs: Vector<ELEM>, v: ELEM) Int { n := 0  for x in xs { if x == v { n = n + 1 } }  n }
+fn at(g: G, i: Int) ELEM { g.cells[i + g.w] }
+println("${count(mk(9), at(.{ cells: mk(9), w: 1 }, 2))}")
+'''
+PROGRAMS = [(BASE, ['mk', 'work', 'put', 'nested', 'count']), (READ_ONLY, ['mk', 'count', 'at'])]
 UNRELATED = {
     'vector': 'fn other() Int { rows := [mk(3), mk(4)]  rows[0][1] = VALUE  rows[0].len() + rows.len() }',
     'dict': 'fn other() Int { d: Dict<Int, Vector<ELEM>> = Dict.new()  d[1] = mk(3)  d.get(1).unwrap_or([]).len() }',
@@ -51,7 +59,13 @@ UNRELATED = {
     'global': 'kept := mk(3)\nfn other() Int { kept.len() }',
     'printing': 'fn other() Int { mk(3).to_string().len() }',
 }
-KINDS = {'Int': ('i', '5'), 'Bool': ('i % 2 == 0', 'true')}
+# How to make an element, an element, and the struct of an unboxed vector of them.
+KINDS = {
+    'Int': ('i', '5', 'PVecI64'),
+    'Bool': ('i % 2 == 0', 'true', 'PVecBool'),
+    'Float': ('i.to_float()', '0.5', 'PVecF64'),
+    'Byte': ('Byte.from_int(i % 256).unwrap()', 'Byte.from_int(98).unwrap()', 'PVecByte'),
+}
 
 
 def functions(wasm, source, env):
@@ -72,19 +86,33 @@ def functions(wasm, source, env):
     return found
 
 
+def check(wasm, mode, elem, base, checked):
+    """What of `base` depends on unrelated code, or is boxed although the mode is a flat one."""
+    make, value, unboxed = KINDS[elem]
+    fill = lambda s: s.replace('ELEM', elem).replace('MAKE', make).replace('VALUE', value)
+    alone = functions(wasm, fill(base), MODES[mode])
+    missing = [f for f in checked if f not in alone]
+    if missing:
+        sys.exit(f'not in the output: {missing} of {sorted(alone)[:40]}')
+    problems = []
+    if mode.startswith('flat'):
+        problems += [f'{f} has no {unboxed}' for f in checked if unboxed not in alone[f]]
+    for what, code in UNRELATED.items():
+        if base is READ_ONLY and what == 'record in a vector':
+            code = code.replace('gs[0].cells[0] = VALUE  ', '')
+        got = functions(wasm, fill(base + code + '\nprintln("${other()}")\n'), MODES[mode])
+        differ = [f for f in checked if got.get(f) != alone[f]]
+        if differ:
+            problems.append(f'{what}: other code for {", ".join(differ)}')
+    return problems
+
+
 bad = 0
 for mode in sys.argv[2:] or ['flat']:
-    for elem, (make, value) in KINDS.items():
-        fill = lambda s: s.replace('ELEM', elem).replace('MAKE', make).replace('VALUE', value)
-        alone = functions(sys.argv[1], fill(BASE), MODES[mode])
-        missing = [f for f in CHECKED if f not in alone]
-        if missing:
-            sys.exit(f'not in the output: {missing} of {sorted(alone)[:40]}')
-        for what, code in UNRELATED.items():
-            got = functions(sys.argv[1], fill(BASE + code + '\nprintln("${other()}")\n'), MODES[mode])
-            differ = [f for f in CHECKED if got.get(f) != alone[f]]
-            if differ:
+    for elem in KINDS:
+        for base, checked in PROGRAMS:
+            for p in check(sys.argv[1], mode, elem, base, checked):
                 bad += 1
-                print(f'{mode}, {elem}, {what}: other code for {", ".join(differ)}')
-print('changed by unrelated code:', bad)
+                print(f'{mode}, {elem}, {p}')
+print('dependent or boxed:', bad)
 sys.exit(bad > 0)
