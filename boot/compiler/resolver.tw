@@ -809,6 +809,11 @@ pub fn extract_exports_for_module(
 
         case env.lookup_function(decl.name) {
           .Some(sig) => {
+            // While a cycle is resolved, the name can still stand for an imported function.
+            if env.function_origins.has(sig.name) {
+              continue
+            }
+
             exported_functions = .append(
               .{ name: sig.name, sig, source_name: sig.name, origin: .None },
             )

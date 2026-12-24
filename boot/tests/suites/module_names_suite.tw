@@ -119,6 +119,22 @@ fn test_own_function_hides_import() Result<Void, String> {
   )
 }
 
+// In a cycle, a module reads the names of another one before that one has its own functions.
+fn test_own_function_hides_import_for_others() Result<Void, String> {
+  e := ("e", "pub fn w() Int { 2 }\npub fn unused() Int { 3 }\n")
+  a := ("a", "use b\nuse e.{w}\npub fn w() Int { 7 }\npub fn z() Int { b.y() }\n")
+
+  for uses in ["use a\nuse e\n", "use e\nuse a\n"] {
+    b := ("b", "${uses}pub fn y() Int { 10 }\npub fn g() Int { a.w() * 10 + e.w() }\n")
+
+    for main in ["use b", "use a\nuse b"] {
+      try assert_exits([e, a, b, main_with(main, "b.g()")], 72)
+    }
+  }
+
+  .Ok({})
+}
+
 // `len` and `print` are functions of the prelude.
 fn test_import_hides_prelude() Result<Void, String> {
   try assert_exits(
@@ -579,6 +595,10 @@ pub fn suite() runner.Suite {
   runner
     .suite("module_names")
     .test("own function hides an import", test_own_function_hides_import)
+    .test(
+      "own function hides an import for other modules of a cycle",
+      test_own_function_hides_import_for_others,
+    )
     .test("an import hides the prelude", test_import_hides_prelude)
     .test("two imports of a name", test_two_imports_of_a_name)
     .test("two modules of a name", test_two_modules_of_a_name)
