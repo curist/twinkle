@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 35, 36, 10, 14, 26, 2, 32, 8. Then
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8. Then
 review the whole branch and merge it to main.
 
 Only correctness work goes on. The in-place work (4, 5, 6) and the two slowdowns (15, 31)
@@ -517,6 +517,12 @@ thousands of statements in one function and at top level, and state the limits t
 `==` on an enum of about 200 variants without payload fails in the same way, because it is
 expanded in place. Enums with payload are compared by generated functions and are fine.
 
+**Outcome.** The compiler ran on V8's stack for suspendable Wasm, about 1 MB, whose size is the
+smaller of two flags. Both are now 128 MB in the CLI and the npm package, so thousands of
+statements in a function or at top level compile in seconds. Nesting ends in an error after 1000
+branches or loops. Remaining: about a hundred loops in one function take seconds and a few hundred
+take a minute (ownership analysis, on hold), and browsers keep the engine's stack.
+
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
 `slice` copies the entire source vector when the result has at most 32 elements, so
@@ -757,6 +763,9 @@ relied on the old behaviour.
 
 A related check: a line after `break` is read as its value, so the program gets a
 confusing parse error; the line break should end the statement.
+
+A closure inside a function that updates a top-level value by index stops the compiler with
+"assign_slots: missing slot". It must be the same error.
 
 ## Task 27: A nested update evaluates its index twice
 
@@ -1005,6 +1014,12 @@ each kind of top-level item.
 Reading a top-level value before its binding is now an error of the checker. It failed later
 in the compiler before.
 
+**Outcome.** A top-level statement needs its types from the statements before it. Function bodies
+are checked after all statements and decide what is still open then. If only a body tells the type
+that a statement needs, that is one error, which names the value and shows the annotation. Asking
+the functions was tried and dropped: a body that is asked early guesses types, so an unrelated
+annotation could decide whether a program was accepted.
+
 ## Task 34: Short forms in vector literals, and the missing-arm hint
 
 Both are in 0.20.0 too.
@@ -1074,6 +1089,11 @@ statements in them can use what the other arms tell.
 An integer literal is still a `Byte` only where one is already expected, so `if c { b } else
 { 1 }` works and `if c { 1 } else { b }` does not. That needs a different mechanism.
 
+**Outcome.** Done, including inference of results across import cycles. Two limits are accepted: a
+function without a result type that calls itself at two types and passes values down through more
+than four calls can be rejected, and the cost of checking follows the size of the type, so types
+that double more than about 14 times are slow.
+
 ## Task 35: A false deadlock after a task is received from a channel
 
 This prints 3, as it should, then stops with "task deadlock: remaining tasks are all blocked
@@ -1106,6 +1126,41 @@ Release 0.20.0 does all of these too.
   source, stdlib and prelude where a method is really meant for other modules. A contract
   such as `to_string`, `eq` or `compare` that the compiler calls itself needs a decision:
   follow what the spec says about contracts, and stop to ask if it says nothing.
+
+- With `type S = Set<Int>`, `S.new()` is an undefined variable.
+
+## Task 37: Operators on operands of unknown type, and what the "not known here" error says
+
+**A. Operators (soundness).** An arithmetic operator whose operands are both still open unifies
+them and is never looked at again (`synth_arith_op`, and unary `-`, `<` and friends to check).
+Once the type is known, a wrong program is accepted, or a valid one breaks in the backend.
+Programs: (all fail on 71e0067d):
+- valid, must run: p1 (Byte + Byte, prints 194 with an annotation), p3 (the same in a closure whose
+  vector gets its type later; 366f8ec5 printed [97]);
+- wrong, must be the ordinary type error: p5 (`+` on strings prints `ss`), p6 (`-`/`<` on Bool),
+  s2, s5 (`<` on records), s7, s8, s9 (internal errors in the backend).
+
+Requirement: every operator is checked against the final types of its operands, whatever tells
+them and wherever that is. A top-level statement whose operands are still open when it ends follows
+the rule of spec 8.1 and gets the "not known here" error. Inside a closure or function the check
+waits until the type is known. `Byte + Byte` is `Int`, so the result type may not be fixed to the
+operand's type while the operand is open. Cover all binary and unary operators, both operands open
+and one open, in statements, closures, functions, generic functions and across an import cycle.
+The same guess can depend on the order of functions;
+fix that if the same change covers them, otherwise leave them as they are.
+
+**B. The error message.** - nm2, nm3: the error names `other`, but the result depends on `c`. Name the value that must be
+  annotated; if that can't be told, name every candidate in one error.
+- imptyp, imp2, imp3: the suggested annotation leaves out the module of an imported type
+  (`Pt<Int>` where `shape.Pt<Int>` is needed). A suggestion must compile when pasted.
+- iter, set, gen, twice: no suggestion is better than a wrong one (`Void`, an unbound `T`, the type
+  of another binding).
+- k3: `fn mk() { n := other[0].len()  1 }` returns a number that does not depend on `other`, but
+  counts as unknown. Accept it if that is simple, otherwise leave it.
+
+Tests apply every suggestion they expect and check that the program compiles. No change to the
+ownership analysis. Keep the change small: if part A needs a general system of deferred
+constraints, stop and report the options first.
 
 ## Noted for later
 
