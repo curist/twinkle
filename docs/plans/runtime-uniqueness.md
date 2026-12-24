@@ -1,7 +1,8 @@
 # Runtime uniqueness for in-place vector updates
 
-**Status:** Spike done; the check works but cannot replace the analysis. See Findings.
-Nothing here is adopted.
+**Status:** Both spikes are done. The ownership check alone cannot replace the analysis. With
+flat storage as a run-time state most of the work across calls could go, but not every
+criterion holds. See the findings of each spike. Nothing here is adopted.
 
 ## Goal
 
@@ -389,7 +390,8 @@ other than `Int`, and code size from the wider inline paths.
 
 ## Second spike: flat storage in the compiler
 
-**Status:** In progress, on `spike/runtime-uniqueness`.
+**Status:** Done, on `spike/runtime-uniqueness`. It works and is much faster in most forms, but
+not every criterion holds. See the findings below. Nothing here is adopted.
 
 Build the design above into the compiler, behind the same kind of switch, to decide
 whether the analysis can go. It is only worth adopting if the result is **simpler** than
@@ -424,7 +426,165 @@ most 4x slower than today. The owned tree was 18.8x. If it is not, stop and say 
 **Stop** if any of these fails for a reason that belongs to the design. The analysis then
 stays, and the ownership check alone becomes a separate decision.
 
-- [ ] Flat `Vector<Int>`, and the early gate
-- [ ] `Vector<Bool>`
-- [ ] Unboxed vectors in record fields
-- [ ] Measurements and recommendation
+- [x] Flat `Vector<Int>`, and the early gate
+- [x] `Vector<Bool>`
+- [x] Unboxed vectors in record fields
+- [x] Measurements and recommendation
+
+### Findings of the second spike
+
+**Recommendation: do not adopt it as it stands.** Flat storage as a run-time state gives
+the right output and makes most forms of an update cost the same, which was the goal. Two
+criteria fail, one was not measured, and the ownership analysis itself would stay:
+
+- Reading a tree is 1.6x slower at a place in the code that also reads flat vectors. This
+  comes with the design: one read now serves two layouts, and V8 leaves out the one it has
+  not seen by the time it optimizes. By the rule above that means **stop**. Whether this
+  case matters enough to stop for is a decision for the reader, not a measurement.
+- A new vector that is shared and then written once is up to 1.65x slower at one length.
+- What could go is the flat storage *across calls*, about 8,200 lines, and only once
+  `Float` and `Byte` vectors have the same state. `ownership`, `summary`, `param_shares` and
+  `cfg`, about 14,800 lines, must stay for `Dict` and record decisions.
+
+If it is taken further, the first three things to settle are the mixed reads, `Float` and
+`Byte`, and the grouping rule described under "What the losses are due to".
+
+#### What was built
+
+`TWINKLE_RUNTIME_OWNERSHIP=flat` turns it on, and `flat_copy` is the same but never writes in
+place. With the switch off the generated code is the same as before both spikes, apart from
+the numbers in function names.
+
+- **State.** A vector is flat when its root is null; the tail then has exactly as many
+  elements as the vector. Flat and owned is one value of the ownership word, so generated
+  code writes in place after one comparison and a range check.
+- **Sharing.** The first write to a shared flat vector longer than 64 elements makes it a
+  tree in its own header. A shorter one is copied.
+- **Creation.** Builders, `Vector.make` and the end of a local flat region make flat vectors.
+- **Append** has no spare capacity: past 32 elements it makes a tree. The append rows of the
+  benchmark are unchanged from today.
+- **Bare elements.** `vector_storage.tw` puts all places that exchange a vector into one
+  group: variables, parameters, results, captures, record fields and enum payloads. A
+  group is stored bare unless some member needs the boxed form. It replaces the typed
+  parameter analysis and the eligibility part of routing while the switch is on.
+
+#### Results
+
+Fastest-to-slowest range in brackets, medians otherwise. Today is the compiler from before
+the first spike. "Flat" has the static passes off as defined above, with `Dict` and record
+decisions on. The variants ran interleaved. The load average was 4 to 7, because another
+session kept using the machine.
+
+| Early gate, AWFY (ms) | Today | Flat | Ratio |
+| --- | --- | --- | --- |
+| `bubble` | 21.4 [21.0-43.4] | 36.8 [36.4-39.4] | 1.72x (gate: 4x) |
+| `sieve` | 0.8 [0.7-1.7] | 1.1 [1.0-1.7] | 1.50x |
+| `permute` | 85.2 [83.0-225.7] | 269.7 [267.3-272.9] | 3.17x |
+| `permute_mut` | 96.5 [95.8-222.1] | 118.5 [111.9-122.4] | 1.23x |
+| `bounce` | 228 [224-371] | 263 [258-265] | 1.15x |
+| `storage` | 1002 [774-2815] | 1107 [870-1185] | 1.10x |
+| `queens` | 243 [240-568] | 216 [212-224] | 0.89x |
+| `nbody` | 90.6 [86.4-261.7] | 34.4 [34.1-35.1] | 0.38x |
+| all, geometric mean | | | **1.08x** |
+
+The mean depends on `nbody`, whose `Float` fields are now stored bare. Without it the mean is
+1.15x. Leaving out `Dict` and record decisions as well gives 1.08x too. With all static passes
+on, flat gives 0.97x.
+
+| Update form (ms) | Today | Flat | Ratio |
+| --- | --- | --- | --- |
+| inline loop | 6.3 [6.3-6.3] | 0.9 [0.9-0.9] | 0.15x |
+| record helper | 135.6 [132.3-136.7] | 1.5 [1.5-1.5] | 0.01x |
+| nested record | 129.2 [124.3-130.3] | 3.3 [3.3-3.4] | 0.03x |
+| indirect call (boxed) | 135.4 [132.5-135.4] | 12.5 [12.3-12.7] | 0.09x |
+| snapshot, then writes | 68.1 [67.9-68.2] | 7.1 [6.9-7.1] | 0.10x |
+| append, then write | 79.4 [78.0-80.8] | 79.7 [78.2-80.0] | 1.00x |
+| append only | 11.9 [11.7-12.0] | 12.1 [11.8-12.3] | 1.02x |
+| mostly reads | 22.4 [22.0-23.0] | 3.1 [3.0-3.1] | 0.14x |
+
+| By length, ratio to today | 4-32 | 33-64 | 65-200 | 1000-1100 | 10000-100000 |
+| --- | --- | --- | --- | --- | --- |
+| the version before each write is kept | 0.86-1.00x | 0.40-0.75x | 1.06-1.20x | 1.03-1.11x | 0.99-1.07x |
+| every write starts from one old version | 0.89-0.96x | 0.37-0.68x | 1.07-1.14x | 1.00-1.06x | 1.01-1.05x |
+| new vector, shared, written once | 0.93-1.07x | 0.95-1.11x | 1.34-1.42x | 1.43-**1.65x** | 1.09-1.19x |
+| read a flat vector | 0.43x | | 0.27x | 0.23x | 0.06-0.09x |
+| read a tree, where only trees are read | | | 0.78x | 0.79x | 0.37-0.47x |
+| read a tree, where flat ones came first | | | **1.62x** | **1.69x** | 0.49-0.76x |
+
+#### What the losses are due to
+
+- **`permute`.** Today every record around the vector disappears: the whole recursion runs on
+  a flat buffer that is proven safe across the calls. With flat storage it allocates two
+  records per round and checks each access. The vector never loses its ownership. The gain
+  today depends on the exact form: the same recursion written with a plain loop and
+  indexed writes takes 192 ms today and 50 ms with flat storage.
+- **`bubble` and `sieve`.** The same proof across calls is replaced by a comparison and
+  reading the header on every access.
+- **Trees where flat vectors came first.** A program that reads only trees is faster than
+  today, so the walk itself is not slower. Moving the check into the called function
+  helped at one length, did nothing at another, and slowed `bubble`, so it was dropped.
+- **One boxed use boxes a whole group.** If one caller of a shared constructor puts its
+  vector into a container, a stored closure or a function value, every vector from that
+  constructor is boxed, anywhere in the program. An inline loop then took 11.9 ms against 6.3
+  today, and append 1.4x to 1.9x as long. The benchmark had exactly this shape at first; each
+  form now has its own constructor. The speed of a loop can thus still depend on
+  unrelated code, which is the kind of surprise the spike set out to remove.
+- **`Float` and `Byte` vectors** have no flat state yet. A `Float` vector passed through a helper
+  took 4.0 ms against 0.2 today, about 25x. In a record field it was faster than today.
+
+#### Correctness
+
+- The compiler builds itself to a fixed point with the switch off, `on`, `flat`, `flat` without
+  static passes, and `flat_copy`. Each of those compilers emits today's bytes.
+- The test suite passes with the switch off. `copy` and `on` fail only the tests known
+  from the first spike.
+- With `flat` the suite stops early, because some tests end the whole run when they do not
+  find a call by its name. In a scratch copy without those stops 21 tests fail. They look for a
+  function name, for a given form of a vector, or for a line of the audit table; none
+  compares what a program prints. Those tests would have to be rewritten on adoption.
+- All single-file fixtures and examples print the same in every mode, apart from timings.
+  When an index is out of range, the message and trace match today's, or today's for the
+  same code without the static passes.
+- Random programs that alias and resize vectors agree in seven modes.
+- Taking out any one rule of the ownership pass is caught by a fixture, except the
+  one about other live names of a consumed vector, which only the random programs catch.
+
+Defects found and fixed on the way: `Vector.get` and Bool `append` on bare vectors were
+rejected by the backend verifier, the modes of the first spike asked for functions that only
+flat storage has, and planning failed on a closure with the wrong number of captures.
+
+**A defect in the bootstrap compiler, not fixed.** The Rust stage0 took a constant of one
+module (`-1`) for one of another (`rt_BITS`, 5). The compiler it built emitted wrong shifts for
+vectors longer than 64 elements, so programs printed wrong values. The code here avoids the
+constant. Any new module constant can meet the same defect.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Early gate: `bubble` at most 4x | met, 1.72x |
+| No output difference; suite passes apart from tests that look for a name | met for output; 21 tests need new expectations, some on the form of a vector and not on a name |
+| AWFY at most 1.10x, losses above 1.5x explained | met, 1.08x; 1.15x without `nbody` |
+| Record helper, nested record, indirect call, snapshot at least twice as fast | met, 10x or more |
+| Sharing before every write at most 1.5x at every length | met for repeated writes, at most 1.20x; **not met** for a new vector written once, 1.65x at 1100 elements |
+| Reading trees at most 5% slower | **not met**: 1.6x where the code reads flat vectors too; faster than today otherwise |
+| Compiler building itself at most 5% slower | not measured: the machine was never quiet. One round gave 31.3 s today, 31.7 s flat, 34.0 s flat without static passes |
+| Removable code clearly outweighs added code | met only with `Float` and `Byte` covered: about 3,900 lines added by both spikes, about 10,100 removable |
+
+#### Existing passes
+
+| Pass | Lines | If adopted | Evidence |
+| --- | --- | --- | --- |
+| `mutvec_call_*`, `mutvec_param_*`, `mutvec_aggregate_*`, `mutvec_propagate` | 7,331 | remove, after `Float` and `Byte` have the state | off in the AWFY and form results; 25x loss for a `Float` parameter until then |
+| `typed_param_abi` | 853 | remove | not used with flat storage; only `prepare` imports it |
+| eligibility part of `route_typed_vec` | about 1,900 | remove | replaced by `vector_storage.tw` for every element type |
+| `variant_specialize`, `variant_route` | 936 | not decided | off in the results, but it also serves `Dict` and records, which were hardly measured |
+| vector part of `mutable_produce`, `ownership_verdicts` | part of 2,160 | reduce | vector decisions are off in the results |
+| `ownership`, `summary`, `param_shares`, `cfg` | 14,755 | keep | `mutable_produce` decides `Dict` and record updates from them |
+| `mutvec_region`, builder regions, `mutvec_repr` | about 2,850 | keep | local, need no ownership facts, and stayed on throughout |
+
+#### What was not tested
+
+- The compiler building itself on a quiet machine, and how much memory flat storage uses.
+- `Dict`-heavy programs without variant specialization. One small test was too noisy to use.
+- Wasm engines other than V8.
