@@ -762,12 +762,14 @@ function makeTaskUnavailableImports() {
  *
  * Concurrency invariant: at most one task has the turn, and scheduler.current is
  * its id. runOne gives the turn by resolving exactly one parked Promise (or
- * starting one body); the task keeps it until it parks, completes or fails. Wasm code is not always on the stack during a
- * turn: a Suspending import that has its answer at once (a send into free buffer
- * space, an await of a finished task) still suspends the Wasm stack for a few
- * microtasks, and a finished body reports through a Promise. Anything that calls
- * schedule() in such a gap must neither start another task nor conclude that no
- * task has work left, so schedule() does nothing while a turn is held.
+ * starting one body); the task keeps it until it parks, completes or fails.
+ *
+ * Wasm code is not always on the stack during a turn: a Suspending import that
+ * has its answer at once (a send into free buffer space, an await of a finished
+ * task) still suspends the Wasm stack for a few microtasks, and a finished body
+ * reports through a Promise. Anything that calls schedule() in such a gap must
+ * neither start another task nor conclude that no task has work left, so
+ * schedule() does nothing while a turn is held.
  */
 function createTaskScheduler(bridge) {
   const TOP = 0;

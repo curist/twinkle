@@ -1577,10 +1577,14 @@ signatures are in [docs/API.md](API.md).
 * `Task.yield() Void` — yield control to the scheduler so another runnable task
   can make progress.
 
-Control switches between tasks only at these **task points** (`await`, `yield`) or
-at task-aware host operations (e.g. `time.sleep`, stdin reads). Between task points
-a task runs without interruption, so ordinary immutable values are never observed
-mid-update by another task.
+Control switches between tasks only at these **task points** (`await`, `yield`), at
+channel operations (below) or at task-aware host operations (e.g. `time.sleep`, stdin
+reads). Between task points a task runs without interruption, so ordinary immutable
+values are never observed mid-update by another task.
+
+An `await`, a send or a receive that does not have to wait does not switch: the task goes
+on. A loop that polls, for example a channel or a cell that another task fills, must
+therefore call `Task.yield()`, or the other tasks never run.
 
 ### Channels
 

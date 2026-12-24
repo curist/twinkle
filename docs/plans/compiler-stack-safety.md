@@ -19,8 +19,9 @@ Limits that remain everywhere:
 - Branches and loops may nest 1000 levels deep; more is an ordinary error
   (`compiler/nesting.tw`). Each arm of a `cond` and each `else if` is one level deeper than the
   one before. A `for` over a range counts as two levels, the loop and the test that ends it, so
-  fewer than 500 of them fit inside each other. The language server does not show this error,
-  because the check runs after lowering and the server stops after type checking.
+  `check` accepts fewer than 500 of them inside each other. `build` is too slow long before that:
+  50 take about 10 s, and 100 do not finish in 40 s. The language server does not show this
+  error, because the check runs after lowering and the server stops after type checking.
 - One function with more than 512 bindings (or that much nesting) turns off the optimizer and
   typed vectors for the **whole program**: `optimize_module_with_semantics` in
   `boot/compiler/opt/pipeline.tw` and `prepare_backend_with_mutable_decisions` in
