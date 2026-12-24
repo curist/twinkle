@@ -287,49 +287,166 @@ fn expr_breaks(found: Bool, expr: Expr) Bool {
   }
 }
 
-/// The values that the statements `stmts` and the expression `tail` after them give the
-/// variable `name` with `name = value`. A new variable with that name ends its scope.
-pub fn rebound_values(stmts: Vector<Stmt>, tail: Expr?, name: String) Vector<Expr> {
-  in_expr := fn(found: Vector<Expr>, expr: Expr) { expr.rebound_in_expr(name, found) }
-  in_block := fn(found: Vector<Expr>, block: Block) { found.concat(
-    rebound_values(block.stmts, block.tail, name),
-  ) }
-  values: Vector<Expr> = []
+/// Whether running a block can leave the function around it early, with `return` or `try`.
+pub fn returns_early(block: Block) Bool {
+  block_returns(false, block)
+}
+
+fn block_returns(found: Bool, block: Block) Bool {
+  found
+    or block.fold_block(
+      false,
+      fn(inner, stmt) {
+        case stmt {
+          .Return(_) => true,
+          _ => stmt.fold_stmt(inner, expr_returns, block_returns),
+        }
+      },
+      expr_returns,
+    )
+}
+
+fn expr_returns(found: Bool, expr: Expr) Bool {
+  if found {
+    return true
+  }
+
+  case expr.kind {
+    .Closure(_, _, _) => false,
+    .Unary(.Try, _) => true,
+    _ => expr.fold_parts(false, expr_returns, block_returns),
+  }
+}
+
+/// All names that a pattern binds, in source order.
+pub fn pattern_variables(pat: Pattern) Vector<String> {
+  subs: Vector<Pattern> = case pat.kind {
+    .Ident(name) => return [name],
+    .Tuple(elems) => elems,
+    .Variant(_, args) => args,
+    .QualifiedVariant(_, _, args) => args,
+    _ => [],
+  }
+  subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<String> {
+  names: Vector<String> = case element {
+    .Some(pat) => pat.pattern_variables(),
+    .None => [],
+  }
+
+  for name in [pattern, index] {
+    case name {
+      .Some(n) => names = .append(n),
+      .None => {},
+    }
+  }
+
+  names
+}
+
+/// What happens to a variable in the rest of its scope: the `values` it is given with
+/// `name = value`, and the names that are newly `bound` anywhere in there.
+pub type Rebinds = .{ values: Vector<Expr>, bound: Vector<String> }
+
+/// Follow the variable `name` through the statements `stmts` and the expression `tail`
+/// after them. Where its name is bound anew, by a statement, a loop, a pattern or a closure
+/// parameter, it means another variable.
+pub fn rebinds_of(stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
+  Rebinds.{ values: [], bound: [] }.in_scope(stmts, tail, name)
+}
+
+fn in_scope(found: Rebinds, stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
+  in_expr := fn(acc: Rebinds, expr: Expr) { acc.in_expr(expr, name) }
+  in_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
 
   for stmt in stmts {
-    values = stmt.fold_stmt(values, in_expr, in_block)
+    case stmt {
+      .For(fs) => {
+        found = fold_optional(fs.iter, found, in_expr)
+        names := loop_variables(fs.pattern, fs.element_pattern, fs.index)
+        found = .under(
+          names,
+          name,
+          fn(acc) { in_block(fold_optional(fs.condition, acc, in_expr), fs.body) },
+        )
+      },
+      _ => found = stmt.fold_stmt(found, in_expr, in_block),
+    }
 
     case stmt {
-      .Let(ls) => if ls.name == name {
-        if !ls.is_rebind {
-          return values
+      .Let(ls) => if ls.is_rebind {
+        if ls.name == name {
+          found.values = .append(ls.value)
+        }
+      } else if ls.name == name {
+        return found
+      } else {
+        found.bound = .append(ls.name)
+      },
+      .LetPattern(lp) => {
+        names := lp.pattern.pattern_variables()
+
+        if names.contains(name) {
+          return found
         }
 
-        values = .append(ls.value)
-      },
-      .LetPattern(lp) => if lp.pattern.pattern_leaf_idents().contains(name) {
-        return values
+        found.bound = .concat(names)
       },
       _ => {},
     }
   }
 
-  fold_optional(tail, values, in_expr)
+  fold_optional(tail, found, in_expr)
 }
 
-fn rebound_in_expr(expr: Expr, name: String, found: Vector<Expr>) Vector<Expr> {
+fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
+  on_expr := fn(acc: Rebinds, part: Expr) { acc.in_expr(part, name) }
+  on_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
+
   case expr.kind {
-    .Binary(.Assign, target, value) => if target.kind == .Ident(name) {
-      found = .append(value)
+    .Binary(.Assign, target, value) => {
+      if target.kind == .Ident(name) {
+        found.values = .append(value)
+      }
+
+      on_expr(on_expr(found, target), value)
     },
-    _ => {},
+    .Closure(params, _, body) => {
+      names := params.map(fn(p) { p.name })
+      found.under(names, name, fn(acc) { on_block(acc, body) })
+    },
+    .Case(scrut, arms) => arms.fold(
+      on_expr(found, scrut),
+      fn(acc, arm) {
+        acc.under(
+          arm.pattern.pattern_variables(),
+          name,
+          fn(inner: Rebinds) { on_expr(inner, arm.expr) },
+        )
+      },
+    ),
+    .Collect(ce) => {
+      names := loop_variables(ce.pattern, ce.element_pattern, ce.index)
+      fold_optional(ce.iter, found, on_expr).under(
+        names,
+        name,
+        fn(acc) { on_block(fold_optional(ce.condition, acc, on_expr), ce.body) },
+      )
+    },
+    _ => expr.fold_parts(found, on_expr, on_block),
+  }
+}
+
+// Continue with a part in which `names` are bound, unless one of them hides the variable.
+fn under(found: Rebinds, names: Vector<String>, name: String, visit: fn(Rebinds) Rebinds) Rebinds {
+  if names.contains(name) {
+    return found
   }
 
-  expr.fold_parts(
-    found,
-    fn(acc, part) { part.rebound_in_expr(name, acc) },
-    fn(acc, block) { acc.concat(rebound_values(block.stmts, block.tail, name)) },
-  )
+  found.bound = .concat(names)
+  visit(found)
 }
 
 fn fold_optional<A>(expr: Expr?, acc: A, on_expr: fn(A, Expr) A) A {

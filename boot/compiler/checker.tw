@@ -13,7 +13,7 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, ContinueStmt, Expr, ForStmt, FunctionDecl,
   LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt, Stmt, StringPart,
-  TypeExpr, UnOp, pattern_leaf_idents, punned_value, rebound_values,
+  TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of, returns_early,
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
@@ -1848,15 +1848,14 @@ fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?)
     _ => return ctx,
   }
 
-  // One that is only bound to other functions that never return is still known not to.
-  stays := rebound_values(rest(), tail, ls.name).all(fn(value) {
-    case ctx.synth_exact(value, []).ty {
-      .Function(_, .Never) => true,
-      _ => false,
-    }
-  })
+  rebinds := rebinds_of(rest(), tail, ls.name)
 
-  if stays {
+  // One that is only bound to other functions that never return is still known not to. The
+  // names bound on the way can hide the ones that are known here.
+  known := rebinds.bound.fold(ctx, fn(c: InferCtx, name) { c.bind_local(name, .Void) })
+  known.type_map = Dict.new()
+
+  if rebinds.values.all(fn(value) { known.is_stopping_function(value) }) {
     return ctx
   }
 
@@ -1872,6 +1871,34 @@ fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?)
   }
   ty := MonoType.Function(params, opened)
   ctx.set_type_map_span(ls.value.id, ls.value.span.start, ty).bind_local(ls.name, ty)
+}
+
+// Whether a value that is not checked yet is evidently a function that never returns.
+fn is_stopping_function(ctx: InferCtx, value: Expr) Bool {
+  case value.kind {
+    .Closure(_, .Some(ret), _) => resolve_annotation(ret, ctx, []).ty == .Never,
+    .Closure(_, .None, body) => block_diverges(body, ctx) and !returns_early(body),
+    _ => case ctx.named_type(value) {
+      .Some(.Function(_, .Never)) => true,
+      _ => false,
+    },
+  }
+}
+
+// The type of an unchecked expression that names a value, or calls a named function.
+fn named_type(ctx: InferCtx, expr: Expr) MonoType? {
+  case expr.kind {
+    .Ident(_) => .Some(ctx.synth_exact(expr, []).ty),
+    .Field(base, _) => {
+      try ctx.named_type(base)
+      .Some(ctx.synth_exact(expr, []).ty)
+    },
+    .Call(callee, _) => case try ctx.named_type(callee) {
+      .Function(_, ret) => .Some(ret),
+      _ => .None,
+    },
+    _ => .None,
+  }
 }
 
 fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
@@ -4079,17 +4106,6 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
   }
 }
 
-fn pattern_variables(pat: Pattern) Vector<String> {
-  subs: Vector<Pattern> = case pat.kind {
-    .Ident(name) => return [name],
-    .Tuple(elems) => elems,
-    .Variant(_, args) => args,
-    .QualifiedVariant(_, _, args) => args,
-    _ => [],
-  }
-  subs.fold([], fn(names: Vector<String>, sub) { names.concat(pattern_variables(sub)) })
-}
-
 // Returns a display name for a scrutinee type, if it's a named/sum type.
 fn scrutinee_type_name(ty: MonoType, ctx: InferCtx) String? {
   zonked := expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
@@ -5880,7 +5896,11 @@ fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
 // What the name of the callee says, before the call itself has been checked.
 fn callee_never_returns(callee: Expr, ctx: InferCtx) Bool {
   sig := case callee.kind {
-    .Ident(name) => ctx.env.lookup_function(name),
+    .Ident(name) => case ctx.lookup_local(name) {
+      .Some(.Function(_, ret)) => return ret == .Never,
+      .Some(_) => return false,
+      .None => ctx.env.lookup_function(name),
+    },
     .Field(base, name) => case base.kind {
       .Ident(alias) => if ctx.is_module_alias(alias) {
         case ctx.env.lookup_method(alias, name) {
