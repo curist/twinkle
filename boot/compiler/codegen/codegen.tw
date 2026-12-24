@@ -23,6 +23,7 @@ use compiler.backend.closure_convert.{ClosureConversion, convert_closures}
 use compiler.backend.context.{BackendContext}
 use compiler.backend.mutvec_repr
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend_with_mutable_config}
+use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
@@ -39,6 +40,7 @@ use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
 use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
+use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.stack_check.{check_stack}
@@ -342,6 +344,14 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("prepare_backend", t2 - t1p)
   }
 
+  if runtime_ownership.mode_from_env() != .Off {
+    prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+
+    if timed {
+      log_time("insert_ownership", date.now() - t2)
+    }
+  }
+
   .{
     optimizer_semantics: sem_env,
     builder_anf: anf_prime,
@@ -427,6 +437,11 @@ fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) Linked
   log_phase("begin link")
   eq_layouts := collect_eq_type_layouts(registry.layout_cache)
   modules := runtime_modules(eq_layouts).append(user_module)
+  modules = case runtime_ownership.mode_from_env() {
+    .Off => modules,
+    .AlwaysCopy => owned_vec.with_ownership(modules, true),
+    .On => owned_vec.with_ownership(modules, false),
+  }
   linked := case link(modules, .None) {
     .Ok(l) => l,
     .Err(errors) => {

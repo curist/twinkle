@@ -1,0 +1,458 @@
+//! Runtime ownership for boxed and `Int` vectors.
+//!
+//! `with_ownership` adds a mutable `own` word to the vector header and to tree nodes,
+//! and the operations that read it. A header owns its tail (`own_TAIL`) and its root
+//! (`own_ROOT`) separately. A node has one bit per child. A part is written in place
+//! only when every link from the header to it is owned.
+//!
+//! Every struct starts out owning nothing, so an operation that knows nothing about
+//! ownership returns a vector whose first update copies. Bits are only ever set on a
+//! struct that was allocated by the same call. Clearing the header of a vector
+//! (`retire`) is therefore final, and is enough to protect everything below it.
+
+use compiler.codegen.wasm_ir.{ExportDef, FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
+
+own_TAIL := 1
+
+own_ROOT := 2
+
+t_NODE := "rt_types__VecInternal"
+
+t_CHILDREN := "rt_types__VecChildren"
+
+pv_LEN := 0
+
+pv_SHIFT := 1
+
+pv_ROOT := 2
+
+pv_TAIL := 3
+
+pv_OWN := 4
+
+vi_CHILDREN := 0
+
+vi_SIZES := 1
+
+vi_OWN := 2
+
+type Family = .{ suffix: String, vec: String, leaf: String, zero: Instr, unbox: Vector<Instr> }
+
+fn families() Vector<Family> {
+  [
+    .{
+      suffix: "",
+      vec: "rt_types__PVec",
+      leaf: "rt_types__Array",
+      zero: .RefNull(.None_),
+      unbox: [],
+    },
+    .{
+      suffix: "_i64",
+      vec: "rt_types__PVecI64",
+      leaf: "rt_types__ArrayI64",
+      zero: .I64Const(0),
+      unbox: [.RefCast(false, .Named("rt_types__BoxedInt")), .StructGet("rt_types__BoxedInt", 0)],
+    },
+  ]
+}
+
+// Gives a list literal its element type, so that it can start a chain of `concat`s.
+fn ins(body: Vector<Instr>) Vector<Instr> {
+  body
+}
+
+fn has_own(struct_name: String) Bool {
+  struct_name == t_NODE or families().any(fn(f) { f.vec == struct_name })
+}
+
+/// Extend the runtime and the user module with ownership. With `always_copy` the checks
+/// always answer "not owned"; everything else, including the clearing, stays.
+pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool) Vector<WasmModule> {
+  collect m in modules {
+    m.types = .map(add_own_field)
+    m.funcs = .map(
+      fn(f) {
+        f.body = init_own(f.body)
+        f
+      },
+    )
+    m.globals = .map(
+      fn(g) {
+        g.init = init_own(g.init)
+        g
+      },
+    )
+    if m.namespace == "rt.arr" {
+      added: Vector<FuncDef> = [copy_node_fn()]
+      for f in families() {
+        added = .concat(
+          [f.node_set_fn(), f.set_owned_fn(always_copy), f.retire_fn(), f.retire_appended_fn()],
+        )
+      }
+      m.funcs = .concat(added)
+      m.exports = .concat(
+        collect f in added {
+          ExportDef.{ wasm_name: f.name, func_sym: f.name }
+        },
+      )
+    }
+    m
+  }
+}
+
+fn add_own_field(t: TypeDef) TypeDef {
+  case t {
+    .Struct(name, fields, sup, is_final) => if name == "VecInternal"
+      or name == "PVec"
+      or name == "PVecI64" {
+      own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
+      .Struct(name, fields.append(own), sup, is_final)
+    } else {
+      t
+    },
+    _ => t,
+  }
+}
+
+// Give every construction of a struct with an `own` word its initial "owns nothing".
+fn init_own(body: Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+
+  for instr in body {
+    out = case instr {
+      .StructNew(name) => if has_own(name) {
+        out.append(.I32Const(0)).append(instr)
+      } else {
+        out.append(instr)
+      },
+      .If(ty, a, b) => out.append(.If(ty, init_own(a), init_own(b))),
+      .Block(label, ty, a) => out.append(.Block(label, ty, init_own(a))),
+      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_own(a))),
+      _ => out.append(instr),
+    }
+  }
+
+  out
+}
+
+fn vec_null(f: Family) ValType {
+  .Ref(true, .Named(f.vec))
+}
+
+fn node_null() ValType {
+  .Ref(true, .Named(t_NODE))
+}
+
+fn node_ref() ValType {
+  .Ref(false, .Named(t_NODE))
+}
+
+// retire(vec) — the vector is about to be reachable through a second reference.
+fn retire_fn(f: Family) FuncDef {
+  .{
+    name: "retire${f.suffix}",
+    params: [f.vec_null()],
+    results: [],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .RefIsNull,
+      .I32Eqz,
+      .If(.None, [.LocalGet(0), .RefAsNonNull, .I32Const(0), .StructSet(f.vec, pv_OWN)], []),
+    ],
+  }
+}
+
+// retire_appended(vec) — an append is about to share the tree of `vec` with its result.
+// A tail with room is copied by the append, so `vec` keeps that one to itself. A full tail
+// becomes a leaf of the result.
+fn retire_appended_fn(f: Family) FuncDef {
+  .{
+    name: "retire_appended${f.suffix}",
+    params: [f.vec_null()],
+    results: [],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(f.vec, pv_OWN),
+      .I32Const(own_TAIL),
+      .I32And,
+      .I32Const(0),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(f.vec, pv_TAIL),
+      .ArrayLen,
+      .I32Const(32),
+      .I32LtS,
+      .Select,
+      .StructSet(f.vec, pv_OWN),
+    ],
+  }
+}
+
+// copy_node(node) -> node: a copy that owns none of its children.
+fn copy_node_fn() FuncDef {
+  // p0=node, L1=children
+  .{
+    name: "copy_node",
+    params: [node_ref()],
+    results: [node_ref()],
+    locals: [.Ref(true, .Named(t_CHILDREN))],
+    body: [
+      .RefNull(.Eq),
+      .I32Const(32),
+      .ArrayNew(t_CHILDREN),
+      .LocalSet(1),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .StructGet(t_NODE, vi_CHILDREN),
+      .I32Const(0),
+      .I32Const(32),
+      .ArrayCopy(t_CHILDREN, t_CHILDREN),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .LocalGet(0),
+      .StructGet(t_NODE, vi_SIZES),
+      .I32Const(0),
+      .StructNew(t_NODE),
+    ],
+  }
+}
+
+fn copy_leaf(f: Family, load: Vector<Instr>, dst: Int) Vector<Instr> {
+  head: Vector<Instr> = [f.zero]
+  head
+    .concat(load)
+    .concat([
+      .ArrayLen,
+      .ArrayNew(f.leaf),
+      .LocalSet(dst),
+      .LocalGet(dst),
+      .RefAsNonNull,
+      .I32Const(0),
+    ])
+    .concat(load)
+    .append(.I32Const(0))
+    .concat(load)
+    .concat([.ArrayLen, .ArrayCopy(f.leaf, f.leaf)])
+}
+
+// node_set(node, level, idx, val) — write below an owned node, copying the parts of the
+// path that are not owned. Each copy is linked in and marked owned.
+fn node_set_fn(f: Family) FuncDef {
+  // p0=node, p1=level, p2=idx, p3=val, L4=slot, L5=leaf, L6=old leaf, L7=child
+  leaf_ty := ValType.Ref(true, .Named(f.leaf))
+  owned: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_OWN),
+    .LocalGet(4),
+    .I32ShrU,
+    .I32Const(1),
+    .I32And,
+  ]
+  child: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_CHILDREN),
+    .LocalGet(4),
+    .ArrayGet(t_CHILDREN),
+  ]
+  mark: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(0),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_OWN),
+    .I32Const(1),
+    .LocalGet(4),
+    .I32Shl,
+    .I32Or,
+    .StructSet(t_NODE, vi_OWN),
+  ]
+  link := fn(local: Int) Vector<Instr> {
+    [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_NODE, vi_CHILDREN),
+      .LocalGet(4),
+      .LocalGet(local),
+      .ArraySet(t_CHILDREN),
+    ]
+  }
+  old_leaf: Vector<Instr> = [.LocalGet(6), .RefAsNonNull]
+  store: Vector<Instr> = [
+    .LocalGet(5),
+    .RefAsNonNull,
+    .LocalGet(2),
+    .I32Const(31),
+    .I32And,
+    .LocalGet(3),
+  ]
+  at_leaf := child
+    .concat([.RefCast(true, .Named(f.leaf)), .LocalSet(5)])
+    .concat(owned)
+    .append(
+      .If(
+        .None,
+        [],
+        ins([.LocalGet(5), .LocalSet(6)])
+          .concat(f.copy_leaf(old_leaf, 5))
+          .concat(link(5))
+          .concat(mark),
+      ),
+    )
+    .concat(store)
+    .concat(f.unbox)
+    .concat([.ArraySet(f.leaf), .Return])
+  body: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(2),
+    .LocalGet(1),
+    .Call("vi_nav"),
+    .LocalSet(2),
+    .LocalSet(4),
+    .LocalGet(1),
+    .I32Const(5),
+    .I32Eq,
+    .If(.None, at_leaf, []),
+  ]
+
+  .{
+    name: "node_set${f.suffix}",
+    params: [node_null(), .I32, .I32, .Anyref],
+    results: [],
+    locals: [.I32, leaf_ty, leaf_ty, node_null()],
+    body: [
+      .Loop(
+        "down",
+        .None,
+        body
+          .concat(child)
+          .concat([.RefCast(true, .Named(t_NODE)), .LocalSet(7)])
+          .concat(owned)
+          .append(
+            .If(
+              .None,
+              [],
+              ins([.LocalGet(7), .RefAsNonNull, .Call("copy_node"), .LocalSet(7)])
+                .concat(link(7))
+                .concat(mark),
+            ),
+          )
+          .concat([
+            .LocalGet(7),
+            .LocalSet(0),
+            .LocalGet(1),
+            .I32Const(5),
+            .I32Sub,
+            .LocalSet(1),
+            .Br("down"),
+          ]),
+      ),
+    ],
+  }
+}
+
+// set_owned(vec, idx, val) -> vec — the caller gives up `vec`. Returns the same vector
+// when the written part was owned, otherwise a new header that owns what was copied.
+fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
+  if always_copy {
+    return .{
+      name: "set_owned${f.suffix}",
+      params: [f.vec_null(), .I32, .Anyref],
+      results: [.Ref(false, .Named(f.vec))],
+      locals: [],
+      body: [.LocalGet(0), .LocalGet(1), .LocalGet(2), .Call("set${f.suffix}")],
+    }
+  }
+
+  // p0=vec, p1=idx, p2=val, L3=tailoff, L4=own, L5=tail, L6=new tail, L7=root
+  leaf_ty := ValType.Ref(true, .Named(f.leaf))
+  field := fn(i: Int) Vector<Instr> {
+    [.LocalGet(0), .RefAsNonNull, .StructGet(f.vec, i)]
+  }
+  oob := ins([.LocalGet(1)])
+    .concat(field(pv_LEN))
+    .append(.I32GeU)
+    .append(
+      .If(
+        .None,
+        ins([.LocalGet(1)]).concat(field(pv_LEN)).concat([.Call("__panic_oob"), .Unreachable]),
+        [],
+      ),
+    )
+  old_tail: Vector<Instr> = [.LocalGet(5), .RefAsNonNull]
+  store_tail := fn(local: Int) Vector<Instr> {
+    at: Vector<Instr> = [
+      .LocalGet(local),
+      .RefAsNonNull,
+      .LocalGet(1),
+      .LocalGet(3),
+      .I32Sub,
+      .LocalGet(2),
+    ]
+    at.concat(f.unbox).append(.ArraySet(f.leaf))
+  }
+  new_vec := fn(root: Vector<Instr>, tail: Vector<Instr>, own: Vector<Instr>) Vector<Instr> {
+    field(pv_LEN)
+      .concat(field(pv_SHIFT))
+      .concat(root)
+      .concat(tail)
+      .concat(own)
+      .concat([.StructNew(f.vec), .Return])
+  }
+  same: Vector<Instr> = [.LocalGet(0), .RefAsNonNull, .Return]
+  in_tail := ins([.LocalGet(4), .I32Const(own_TAIL), .I32And])
+    .append(.If(.None, store_tail(5).concat(same), []))
+    .concat(f.copy_leaf(old_tail, 6))
+    .concat(store_tail(6))
+    .concat(
+      new_vec(
+        field(pv_ROOT),
+        [.LocalGet(6), .RefAsNonNull],
+        [.LocalGet(4), .I32Const(own_TAIL), .I32Or],
+      ),
+    )
+  write_below := ins([.LocalGet(7)])
+    .concat(field(pv_SHIFT))
+    .concat([.LocalGet(1), .LocalGet(2), .Call("node_set${f.suffix}")])
+  in_tree := field(pv_ROOT)
+    .concat([.LocalSet(7), .LocalGet(4), .I32Const(own_ROOT), .I32And])
+    .append(.If(.None, write_below.concat(same), []))
+    .concat([.LocalGet(7), .RefAsNonNull, .Call("copy_node"), .LocalSet(7)])
+    .concat(write_below)
+    .concat(new_vec([.LocalGet(7)], field(pv_TAIL), [.LocalGet(4), .I32Const(own_ROOT), .I32Or]))
+
+  .{
+    name: "set_owned${f.suffix}",
+    params: [f.vec_null(), .I32, .Anyref],
+    results: [.Ref(false, .Named(f.vec))],
+    locals: [.I32, .I32, leaf_ty, leaf_ty, node_null()],
+    body: oob
+      .concat(field(pv_OWN))
+      .append(.LocalSet(4))
+      .concat(field(pv_TAIL))
+      .append(.LocalSet(5))
+      .concat(field(pv_LEN))
+      .concat([
+        .LocalGet(5),
+        .RefAsNonNull,
+        .ArrayLen,
+        .I32Sub,
+        .LocalSet(3),
+        .LocalGet(1),
+        .LocalGet(3),
+        .I32GeS,
+        .If(.None, in_tail, []),
+      ])
+      .concat(in_tree),
+  }
+}

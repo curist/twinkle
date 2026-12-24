@@ -1183,7 +1183,8 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   .{ creators, consumers }
 }
 
-fn collect_vector_builder_slots(expr: PreparedExpr, builtins: BuiltinRegistry) Dict<Int, Bool> {
+/// Slots that hold a transient builder although their type says vector or string.
+pub fn collect_vector_builder_slots(expr: PreparedExpr, builtins: BuiltinRegistry) Dict<Int, Bool> {
   collect_vector_builder_slots_expr(expr, builder_slot_ids(builtins), Dict.new())
 }
 
