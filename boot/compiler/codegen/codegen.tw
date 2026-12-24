@@ -43,8 +43,6 @@ use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.stack_check.{check_stack}
-use compiler.codegen.variant_route
-use compiler.codegen.variant_specialize
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
 use compiler.codegen.wasm_layout.{EqTypeLayouts, collect_eq_type_layouts, lib_record_id}
@@ -76,15 +74,6 @@ fn log_phase(label: String) {
 
 fn mutable_produce_enabled() Bool {
   case proc.env("TWINKLE_MUTABLE_PRODUCE") {
-    .Some("0") => false,
-    _ => true,
-  }
-}
-
-// Phase 8G ownership specialization is on by default; TWINKLE_VARIANT_SPECIALIZE=0
-// is the kill-switch (both compilers fall back to the generic persistent path).
-fn variant_specialize_enabled() Bool {
-  case proc.env("TWINKLE_VARIANT_SPECIALIZE") {
     .Some("0") => false,
     _ => true,
   }
@@ -146,7 +135,6 @@ pub fn runtime_modules(eq_layouts: EqTypeLayouts) Vector<WasmModule> {
 pub type PreparedCodegen = .{
   optimizer_semantics: OptimizerSemantics,
   builder_anf: AnfModule,
-  specialization: variant_specialize.SpecializeResult,
   closure_conversion: ClosureConversion,
   produced_decisions: mutable_produce.ProducedDecisions,
   prepared: PreparedModule,
@@ -188,35 +176,10 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("builder_region_rewrite", tbr2 - tbr)
   }
 
-  // Ownership-specialized function variants (Phase 8G) -> ANF''. Physically
-  // clones callees under a proven owned precondition and routes satisfying caller
-  // sites to the clone, so the seeded decision producer emits in-place at the
-  // clone's own sites. Disabled via TWINKLE_VARIANT_SPECIALIZE=0.
-  log_phase("begin variant_specialize")
-  spec := if variant_specialize_enabled() {
-    variant_specialize.specialize_module_with_sem(anf_prime, builtins, sem_env)
-  } else {
-    variant_specialize.SpecializeResult.{
-      anf: anf_prime,
-      seeds: variant_route.empty_seed_table(),
-      routes: [],
-      summary: variant_specialize.no_reuse_summary(),
-      pruned_view: variant_specialize.no_reuse_view(),
-      changed_funcs: Dict.new(),
-      fix_cache: variant_specialize.no_reuse_fix_cache(),
-    }
-  }
-
-  tvs := date.now()
-
-  if timed {
-    log_time("variant_specialize", tvs - tbr2)
-  }
-
   // Final closure conversion.
   log_phase("begin closure_convert")
   t0 := date.now()
-  closure_conversion := convert_closures(spec.anf, env)
+  closure_conversion := convert_closures(anf_prime, env)
   t1 := date.now()
 
   if timed {
@@ -231,16 +194,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   log_phase("begin produce_mutable_decisions")
 
   produced_decisions := if mutable_produce_enabled() {
-    mutable_produce.produce_mutable_decisions_seeded_with_sem(
-      spec.anf,
-      builtins,
-      spec.seeds,
-      sem_env,
-      spec.summary,
-      spec.pruned_view,
-      spec.changed_funcs,
-      spec.fix_cache,
-    )
+    mutable_produce.produce_mutable_decisions_with_sem(anf_prime, builtins, sem_env)
   } else {
     mutable_produce.ProducedDecisions.{
       table: mutable_select.empty_decision_table(),
@@ -280,7 +234,6 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   .{
     optimizer_semantics: sem_env,
     builder_anf: anf_prime,
-    specialization: spec,
     closure_conversion,
     produced_decisions,
     prepared,

@@ -15,7 +15,6 @@ use compiler.codegen.mutable_audit
 use compiler.codegen.mutable_produce
 use compiler.codegen.mutvec_region
 use compiler.codegen.ownership_verdicts
-use compiler.codegen.variant_specialize
 use compiler.ir_print
 use compiler.opt.semantics as semantics
 use compiler.ownership
@@ -233,7 +232,6 @@ pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) S
     // as `link_program`, then re-run the emit selector. This is the authority for
     // what actually emits, including `record_backed_<family>` rows with
     // `MutableSelected`.
-    spec := prepared_codegen.specialization
     produced := prepared_codegen.produced_decisions
     prepared := prepared_codegen.prepared
     audit_rows := mutable_audit.audit_prepared_calls(prepared, artifacts.env, artifacts.builtins)
@@ -249,14 +247,6 @@ pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) S
       detect.detect_candidates(prepared_codegen.builder_anf, artifacts.builtins),
     )
     out = .concat(render_region_rows(region_vs, post_keys))
-
-    // Phase 8G variant-routing: which callees get an ownership-specialized clone.
-    routes_txt := variant_specialize.render_routes(spec.routes)
-    if routes_txt.len() > 0 {
-      out = .concat("\nvariant routes\n")
-      out = .concat(routes_txt)
-      out = .concat("\n")
-    }
 
     // Phase 8H field-backed producer rows (accept/reject reasons for each quartet),
     // complementing the emit audit above.

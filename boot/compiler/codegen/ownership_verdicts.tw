@@ -7,7 +7,6 @@ use compiler.anf.{AnfExpr, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, Index
 use compiler.anf_analysis.{collect_func_refs}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.cfg
-use compiler.codegen.variant_route
 use compiler.core_ir.{BinOp, CorePattern, LocalId, UnOp}
 use compiler.mono_type
 use compiler.opt.semantics.{OptimizerSemantics}
@@ -19,25 +18,6 @@ fn timings_enabled() Bool {
   case proc.env("TWINKLE_TIMINGS") {
     .Some(_) => true,
     .None => false,
-  }
-}
-
-// Reuse Phase 8G's summary to seed the mutable producer's scoped summary. On by
-// default; set TWINKLE_SUMMARY_REUSE=0 to force the from-scratch path.
-fn summary_reuse_enabled() Bool {
-  case proc.env("TWINKLE_SUMMARY_REUSE") {
-    .Some(v) => v != "0",
-    .None => true,
-  }
-}
-
-// Reuse Phase 8G's per-function pruned CFG (rebuilding only clones + rewritten
-// callers) instead of building the post-clone view from scratch. On by default;
-// set TWINKLE_CFG_REUSE=0 to force the from-scratch build.
-fn cfg_reuse_enabled() Bool {
-  case proc.env("TWINKLE_CFG_REUSE") {
-    .Some(v) => v != "0",
-    .None => true,
   }
 }
 
@@ -561,69 +541,16 @@ pub fn compute_candidate_artifacts(
   sem: OptimizerSemantics,
   candidate_funcs: Dict<Int, Bool>,
 ) OwnershipArtifacts {
-  compute_candidate_artifacts_seeded(
-    opt,
-    b,
-    sem,
-    candidate_funcs,
-    variant_route.empty_seed_table(),
-    ownership.empty_summary_table(),
-    cfg.CfgView.{ functions: [] },
-    Dict.new(),
-    ownership.empty_fix_cache(),
-  )
-}
-
-// Like `compute_candidate_artifacts`, but layers per-clone owned entry seeds over
-// the uniform ones: each `owned_seeds` func has its named param locals certified
-// `Unique` at block 0 (the routing gate proved every caller passes a unique
-// last-use value). Seeded clone funcs are also folded into the analysis scope so
-// their bodies are summarized and analyzed. Passing an empty table reproduces the
-// unseeded behavior exactly.
-pub fn compute_candidate_artifacts_seeded(
-  opt: AnfModule,
-  b: BuiltinRegistry,
-  sem: OptimizerSemantics,
-  candidate_funcs: Dict<Int, Bool>,
-  owned_seeds: variant_route.OwnedSeedTable,
-  carried: ownership.SummaryTable,
-  prior_view: cfg.CfgView,
-  changed_funcs: Dict<Int, Bool>,
-  carried_fix: ownership.FixCache,
-) OwnershipArtifacts {
   timed := timings_enabled()
   artifact_phase("begin scoped_cfg")
   t0 := date.now()
 
-  // Reuse Phase 8G's pruned per-function CFG when available: rebuild only the
-  // clones + rewritten callers (`changed_funcs`), reuse the rest verbatim, and
-  // prune only the rebuilt ones (the reused ones are already pruned). Byte-identical
-  // to the from-scratch build; TWINKLE_CFG_REUSE=0 forces the from-scratch path.
-  view := if cfg_reuse_enabled() and prior_view.functions.len() > 0 {
-    ownership.prune_dead_merge_selective(
-      cfg.build_view_reusing(opt, prior_view, changed_funcs),
-      changed_funcs,
-    )
-  } else {
-    ownership.prune_dead_merge(cfg.build_view(opt, b))
-  }
+  view := ownership.prune_dead_merge(cfg.build_view(opt, b))
   t_view := date.now()
   artifact_phase("begin scoped_summary")
 
   scope := candidate_funcs
-  for fid, _spec in owned_seeds.by_func {
-    scope[fid] = true
-  }
-
-  // Reuse Phase 8G's whole-program summary as the seed when available (carried
-  // non-empty and not disabled), recomputing only the clone-affected closure.
-  // Falls back to the from-scratch scoped summary otherwise.
-  use_reuse := carried.by_func.keys().len() > 0 and summary_reuse_enabled()
-  summarized := if use_reuse {
-    summary.compute_for_roots_reusing(view, b, sem, scope, carried, carried_fix)
-  } else {
-    summary.compute_for_roots_cached(view, b, sem, scope)
-  }
+  summarized := summary.compute_for_roots_cached(view, b, sem, scope)
   table := summarized.table
   shell_seeds := uniform_entry_seeds(opt, view, b, sem, table, scope)
   entry_seeds: Dict<Int, ownership.EntrySeedFacts> = Dict.new()
@@ -631,21 +558,6 @@ pub fn compute_candidate_artifacts_seeded(
     entry_seeds[fid] = ownership.EntrySeedFacts.{ unique_locals: shell, field_own: Dict.new() }
   }
 
-  // Layer each clone's owned seeds: whole-value Unique locals from `seed_locals`,
-  // plus reference-typed field ownership from `field_seed_paths` (Phase 8H).
-  for fid, spec in owned_seeds.by_func {
-    merged_unique := case entry_seeds.get(fid) {
-      .Some(fx) => fx.unique_locals,
-      .None => Dict.new(),
-    }
-    for loc, _flag in spec.seed_locals {
-      merged_unique[loc] = true
-    }
-    entry_seeds[fid] = ownership.EntrySeedFacts.{
-      unique_locals: merged_unique,
-      field_own: spec.field_seed_paths,
-    }
-  }
   t_summary := date.now()
   artifact_phase("begin scoped_ownership")
   analyzed := ownership.analyze_selected_with_summaries_and_entry_seeds(

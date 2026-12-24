@@ -72,41 +72,6 @@ pub fn suite() runner.Suite {
   runner
     .suite("return_field_ownership")
     .test(
-      "sequential returning calls compose full-tier field ownership",
-      fn() Result<Void, String> {
-        sites := ir_sites_text("ret_field_seq")
-        try assert.ok(sites.contains("|0:;0:0"), "put must publish a full field-tier clone")
-
-        // The first call already routes full-tier; the discriminating signal is that
-        // the SECOND call no longer falls back to the shell tier (`|0:]`).
-        try assert.ok(
-          !sites.contains("|0:]"),
-          "no put call may fall back to the shell tier once field ownership crosses the return",
-        )
-        .Ok({})
-      },
-    )
-    .test(
-      "loop of returning calls reaches the full-tier clone",
-      fn() Result<Void, String> {
-        try assert.ok(
-          ir_sites_text("ret_field_loop").contains("|0:;0:0"),
-          "the loop-carried put call must route to the full field tier",
-        )
-        .Ok({})
-      },
-    )
-    .test(
-      "loop-carried Set.insert reaches the full-tier clone",
-      fn() Result<Void, String> {
-        try assert.ok(
-          ir_sites_text("loop_set_insert").contains("|0:;0:0"),
-          "the loop-carried Set.insert call must route to the full field tier",
-        )
-        .Ok({})
-      },
-    )
-    .test(
       "direct in-loop field update still lowers in place (regression)",
       fn() Result<Void, String> {
         body := try wat_func_body_result(try compile_fixture_wat("loop_field_dict_update"), "go")

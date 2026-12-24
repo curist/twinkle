@@ -6,7 +6,6 @@ use commands.ir
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.cfg
 use compiler.codegen.mutable_produce
-use compiler.codegen.variant_specialize
 use compiler.opt.semantics as semantics
 use compiler.ownership
 use compiler.pipeline
@@ -146,22 +145,6 @@ pub fn suite() runner.Suite {
         }
         shell_paths: Vector<vid.PathSet> = [vid.shell_set(), vid.shell_set()]
         try assert.is_some(vt.select_variant_for_arg_paths(setb_id, shell_paths))
-        .Ok({})
-      },
-    )
-    .test(
-      "env-aware production specialization drops primitive field tiers",
-      fn() Result<Void, String> {
-        art := try compile_fixture("setb")
-
-        // Mirrors codegen.link_program's env-aware production entry.
-        spec := variant_specialize.specialize_module_with_sem(art.opt, art.builtins, sem_for(art))
-        for r in spec.routes {
-          try assert.ok(
-            !r.variant.variant_canonical_string().contains(";0:"),
-            "a primitive-field record must not produce a field-tier route",
-          )
-        }
         .Ok({})
       },
     )
@@ -339,21 +322,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "recursive owned record-field clone emits vector set in-place",
-      fn() Result<Void, String> {
-        wat := try compile_fixture_wat("field_visit_rec")
-        body := try wat_func_body_result(wat, "visit_v")
-        try assert.ok(
-          wat_has_instr(body, "rt_arr__set_in_place"),
-          "owned field clone must update xs in place",
-        )
-        routes := ir_sites_text("field_visit_rec")
-        try assert.str_contains(routes, "variant routes")
-        try assert.str_contains(routes, "record_backed_vector")
-        .Ok({})
-      },
-    )
-    .test(
       "record shell reuse does not require deep field reuse",
       fn() Result<Void, String> {
         art := try compile_fixture("field_shell_only")
@@ -401,69 +369,6 @@ pub fn suite() runner.Suite {
         alias_art := try compile_fixture("field_dict_alias_old")
         alias_prod := mutable_produce.produce_mutable_decisions(alias_art.opt, alias_art.builtins)
         try assert.equal(selected_field_backed_count(alias_prod), 0)
-        .Ok({})
-      },
-    )
-    .test(
-      "variant field requirements seed deep field ownership in clones",
-      fn() Result<Void, String> {
-        art := try compile_fixture("field_visit_rec")
-        spec := variant_specialize.specialize_module(art.opt, art.builtins)
-
-        // The field-tier clone (variant requires a non-shell path) must carry a
-        // field seed; the shell-tier clone legitimately carries none.
-        routed := spec.routes.find(fn(r) {
-          case r.fallback_reason {
-            .Some(_) => false,
-            .None => r.variant.unique.any(fn(req) { !req.path.is_shell() }),
-          }
-        })
-        case routed {
-          .Some(r) => {
-            seed := case spec.seeds.by_func.get(r.clone_func) {
-              .Some(s) => s,
-              .None => return .Err("clone missing seed"),
-            }
-            try assert.ok(seed.field_seed_paths.keys().len() > 0, "clone must carry a field seed")
-            .Ok({})
-          },
-          .None => .Err("expected a routed field-backed recursive variant"),
-        }
-      },
-    )
-    .test(
-      "field-tier recursive clone routes its own recursive call to itself",
-      fn() Result<Void, String> {
-        art := try compile_fixture("field_visit_rec")
-        spec := variant_specialize.specialize_module(art.opt, art.builtins)
-
-        // The full-tier clone is the routed clone whose variant requires a
-        // non-shell path.
-        full := case spec.routes.find(fn(r) {
-          case r.fallback_reason {
-            .Some(_) => false,
-            .None => r.variant.unique.any(fn(req) { !req.path.is_shell() }),
-          }
-        }) {
-          .Some(r) => r,
-          .None => return .Err("no full-tier clone route"),
-        }
-        try assert.ok(
-          full.recursive_routes.len() > 0,
-          "the field clone's in-SCC recursive call must route back to the clone (rec>0)",
-        )
-        .Ok({})
-      },
-    )
-    .test(
-      "recursive field clone stays in-place across depth (rec routed, in-place emit)",
-      fn() Result<Void, String> {
-        body := try wat_func_body_result(try compile_fixture_wat("field_visit_rec"), "visit_v")
-        try assert.ok(
-          wat_has_instr(body, "rt_arr__set_in_place"),
-          "the recursive field clone must set xs in place",
-        )
-        try assert.str_contains(ir_sites_text("field_visit_rec"), "rec=1")
         .Ok({})
       },
     )
