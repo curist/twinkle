@@ -1,0 +1,263 @@
+== cfg/mutvec_call/arraylit_seed.tw
+4
+== cfg/mutvec_call/caller_alias.tw
+41
+== cfg/mutvec_call/mixed_owned.tw
+11
+== cfg/mutvec_call/multi_wrap.tw
+21
+== cfg/mutvec_call/recursive_record_alias.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_alias.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_capture.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_double_pass.tw
+99
+== cfg/mutvec_call/recursive_record_boxed_escape.tw
+8660
+1
+== cfg/mutvec_call/recursive_record_boxed_field_escape.tw
+1
+== cfg/mutvec_call/recursive_record_boxed_mixed_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_boxed_mixed_mono.tw
+10
+== cfg/mutvec_call/recursive_record_boxed_nested_borrow.tw
+3
+== cfg/mutvec_call/recursive_record_boxed_sugar.tw
+8660
+== cfg/mutvec_call/recursive_record_boxed_swap.tw
+8660
+== cfg/mutvec_call/recursive_record_by_value_helper.tw
+4
+== cfg/mutvec_call/recursive_record_escape.tw
+8660
+0
+== cfg/mutvec_call/recursive_record_field_alias_escape.tw
+0
+== cfg/mutvec_call/recursive_record_field_alias_hop.tw
+0
+== cfg/mutvec_call/recursive_record_field_escape.tw
+0
+== cfg/mutvec_call/recursive_record_fresh_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_fresh_substitute.tw
+3
+== cfg/mutvec_call/recursive_record_helper_closure.tw
+4
+== cfg/mutvec_call/recursive_record_helper_substitute.tw
+3
+== cfg/mutvec_call/recursive_record_mixed_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_multi_scalar.tw
+3
+== cfg/mutvec_call/recursive_record_mutual.tw
+4
+== cfg/mutvec_call/recursive_record_other_field.tw
+3
+== cfg/mutvec_call/recursive_record_scratch.tw
+8660
+== cfg/mutvec_call/recursive_record_shared_helper.tw
+12
+== cfg/mutvec_call/recursive_record_two_hop.tw
+4
+== cfg/mutvec_call/recursive_record_unsupported.tw
+3
+== cfg/mutvec_call/sieve_escape.tw
+31
+== cfg/mutvec_call/sieve_scratch.tw
+10
+== cfg/mutvec_call/split_callers.tw
+100
+== cfg/mutvec_call/wrap_capture.tw
+31
+== cfg/mutvec_call/wrap_diff_return.tw
+31
+== cfg/mutvec_call/wrap_multi_exit.tw
+1
+== cfg/param_thaw/append_after_freeze.tw
+121
+== cfg/param_thaw/arg_alias.tw
+4666752000
+== cfg/param_thaw/boxed_elements.tw
+10
+== cfg/param_thaw/call_in_construction.tw
+24
+== cfg/param_thaw/captured_producer.tw
+811
+== cfg/param_thaw/captured_receiver.tw
+25
+== cfg/param_thaw/collect_inline_arg.tw
+30
+== cfg/param_thaw/collect_local.tw
+30
+== cfg/param_thaw/early_return.tw
+-18
+== cfg/param_thaw/forwarded_handle.tw
+20
+== cfg/param_thaw/function_value.tw
+20
+== cfg/param_thaw/incoming_pvec.tw
+45
+== cfg/param_thaw/inlined_local.tw
+2664667000
+== cfg/param_thaw/loop_handoff.tw
+4
+== cfg/param_thaw/multi_sites.tw
+2520
+== cfg/param_thaw/mutual_recursive.tw
+6
+== cfg/param_thaw/optional_read.tw
+8
+== cfg/param_thaw/record_carrier.tw
+15
+== cfg/param_thaw/recursive.tw
+1
+== cfg/param_thaw/second_freeze.tw
+40
+== cfg/param_thaw/sort_return.tw
+2657177200
+== cfg/param_thaw/sum_scalar.tw
+80
+== cfg/param_thaw/two_callers.tw
+7331419000
+== cfg/param_thaw/two_receivers.tw
+84
+== cfg/param_thaw/zero_iterations.tw
+4
+== cfg/sound_uniqueness/field_dict_alias_old.tw
+false
+== cfg/sound_uniqueness/field_dict_sibling_shared.tw
+20
+== cfg/sound_uniqueness/field_dict_update.tw
+20
+== cfg/sound_uniqueness/field_set_wrapper.tw
+true
+== cfg/sound_uniqueness/field_shell_only.tw
+0
+== cfg/sound_uniqueness/field_transport_ctx.tw
+41
+== cfg/sound_uniqueness/field_vector_alias_old.tw
+0
+== cfg/sound_uniqueness/field_vector_update.tw
+7
+== cfg/sound_uniqueness/field_visit_rec.tw
+0
+== cfg/sound_uniqueness/leak_ret.tw
+0
+== cfg/sound_uniqueness/loop_field_alias.tw
+0
+== cfg/sound_uniqueness/loop_field_dict_update.tw
+30
+== cfg/sound_uniqueness/loop_set_insert.tw
+5
+== cfg/sound_uniqueness/red_delegate_chain.tw
+2
+== cfg/sound_uniqueness/red_delegate_read_after.tw
+0
+1
+== cfg/sound_uniqueness/red_mixed_delegate_update.tw
+1
+== cfg/sound_uniqueness/red_transport_read_after.tw
+0
+1
+== cfg/sound_uniqueness/red_transport_wrapper_chain.tw
+2
+== cfg/sound_uniqueness/ret_field_alias.tw
+false
+== cfg/sound_uniqueness/ret_field_loop.tw
+30
+== cfg/sound_uniqueness/ret_field_seq.tw
+20
+== cfg/sound_uniqueness/shared_wrapper_set_at_split.tw
+100
+== cfg/sound_uniqueness/transport_field_join_read.tw
+1
+== cfg/sound_uniqueness/transport_field_loop.tw
+3
+== cfg/sound_uniqueness/transport_field_reread_after.tw
+1
+== cfg/sound_uniqueness/transport_fresh_wrap.tw
+41
+== cfg/sound_uniqueness/transport_proj_wrap.tw
+41
+== cfg/sound_uniqueness/transport_wrapper_single.tw
+0
+== cfg/sound_uniqueness/visit_aliased.tw
+0
+== cfg/sound_uniqueness/visit_rec.tw
+0
+== cfg/sound_uniqueness/visit_rec_run.tw
+30
+== sound_uniqueness/phase8a_vector_set_alias.tw
+2
+== sound_uniqueness/phase8a_vector_set_fresh.tw
+2
+== sound_uniqueness/phase8a_vector_set_loop.tw
+2
+== sound_uniqueness/phase8b_vector_set_loop_alias.tw
+10
+== sound_uniqueness/phase8b_vector_set_loop_read_helper.tw
+3
+3
+== sound_uniqueness/phase8b_vector_set_nested.tw
+10
+== sound_uniqueness/phase8d_dict_copy_carrier_distinct_locals_negative.tw
+11
+== sound_uniqueness/phase8d_dict_copy_carrier_duplicate_helper_arg_negative.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_get_after_set_negative.tw
+10
+== sound_uniqueness/phase8d_dict_copy_carrier_helper_mediated_positive.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_keys_after_set_negative.tw
+7
+== sound_uniqueness/phase8d_dict_copy_carrier_positive.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_retains_source_negative.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_unknown_call_negative.tw
+3
+== sound_uniqueness/phase8d_dict_merge_helper_mixed_callers.tw
+4
+== sound_uniqueness/phase8d_dict_merge_helper_return.tw
+6
+== sound_uniqueness/phase8d_dict_merge_targeted_min.tw
+3
+== sound_uniqueness/phase8d_dict_roundtrip.tw
+a=1;b=20;c=3;
+3
+== sound_uniqueness/phase8d_dict_set_alias.tw
+0
+== sound_uniqueness/phase8d_dict_set_fresh.tw
+2
+5
+== sound_uniqueness/phase8d_dict_set_loop_read_helper.tw
+3
+3
+== sound_uniqueness/phase8e_dict_remove_alias.tw
+2
+== sound_uniqueness/phase8e_dict_remove_fresh.tw
+0
+== sound_uniqueness/phase8e_dict_remove_keys_borrow_negative.tw
+5
+== sound_uniqueness/phase8e_dict_remove_loop_read_helper.tw
+0
+0
+== sound_uniqueness/phase8e_dict_remove_roundtrip.tw
+a=1;c=3;d=4;
+3
+false
+== sound_uniqueness/phase8f_record_set_alias.tw
+9
+== sound_uniqueness/phase8f_record_set_fresh.tw
+9
+== sound_uniqueness/phase8h_ksu_battery.tw
+109
+== sound_uniqueness/uneven_vector_set.tw
+[10, 20, 3, 4, 5]
+[x, x]
+[0, 1]
+[10, 20]
+[10, 20, 3]

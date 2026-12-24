@@ -64,6 +64,7 @@ use .suites.fingerprint_suite
 use .suites.first_class_method_suite
 use .suites.fix_suite
 use .suites.fixresult_reuse_suite
+use .suites.fixture_output_suite
 use .suites.fmt_suite
 use .suites.function_value_suite
 use .suites.graph_scc_suite
@@ -234,6 +235,7 @@ runner.run_all([
   never_types_suite.suite(),
   contract_method_suite.suite(),
   index_write_suite.suite(),
+  fixture_output_suite.suite(),
   function_value_suite.suite(),
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),
