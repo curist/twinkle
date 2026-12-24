@@ -156,7 +156,8 @@ use compiler.codegen.mutvec_param_rewrite
 use compiler.codegen.mutvec_param_verify
 use compiler.codegen.mutvec_region
 use compiler.codegen.variant_specialize
-use compiler.codegen.wasm_layout.{mutvec_wasm_type, pvec_wasm_type}
+use compiler.codegen.wasm_layout.{mutvec_wasm_type}
+
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType}
 use compiler.pipeline
@@ -1712,8 +1713,8 @@ fn assert_prepared_handoff(pc: PreparedCodegen, caller_name: String, base: Strin
   case exit {
     "vector" => {
       try assert.ok(
-        sibling.phys_return == .Some(pvec_wasm_type(.I64)),
-        "a vector exit returns the routed persistent PVec, never its MutVec input",
+        sibling.phys_return.is_none(),
+        "a vector exit returns the persistent PVec, never its MutVec input",
       )
       try assert.ok(
         sibling.phys_return != .Some(mutvec_wasm_type(.I64)),

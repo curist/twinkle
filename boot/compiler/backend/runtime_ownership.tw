@@ -33,11 +33,8 @@ use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
-use compiler.elem_family.{
-  ElemFamily, all_families, elem_family_of, family_by_type, is_by_type, pvec_family_of,
-}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
@@ -57,7 +54,6 @@ type TrackedField = .{ field: FieldId, mono: MonoType, shape: Shape }
 
 type ShapeCtx = .{
   env: ResolvedEnv,
-  typed_fields: Dict<String, Bool>,
   // Element types of the vectors that some update may own.
   updated: Dict<String, Bool>,
   cache: Cell<Dict<String, Shape>>,
@@ -67,8 +63,7 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
   case ty {
     .Vector(elem) => cond {
       !ctx.updated.has(elem.type_key()) => .Plain,
-      family_by_type(ty).is_some() => typed_shape(family_by_type(ty)),
-      _ => .Vec(.Boxed),
+      _ => .Vec(elem_family_of(ty).map(fn(f) { Storage.Unboxed(f) }).unwrap_or(.Boxed)),
     },
     .Named(tid, args) => {
       key := ty.type_key()
@@ -82,7 +77,7 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
           tracked: Vector<TrackedField> = []
           for f, i in fields {
             field_ty := subst_type_params(f.ty, params, args)
-            field_shape := ctx.field_shape(field_ty, "${tid.id}:${i}")
+            field_shape := ctx.shape_of(field_ty)
             if field_shape.is_tracked() {
               tracked = .append(.{ field: .{ id: i }, mono: field_ty, shape: field_shape })
             }
@@ -103,39 +98,6 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
   }
 }
 
-fn field_shape(ctx: ShapeCtx, ty: MonoType, field_key: String) Shape {
-  shape := ctx.shape_of(ty)
-  case shape {
-    .Vec(.Boxed) => if ctx.typed_fields.has(field_key) {
-      typed_shape(elem_family_of(ty))
-    } else {
-      .Vec(.Boxed)
-    },
-    _ => shape,
-  }
-}
-
-// Whether vectors of an unboxed family carry ownership. Without flat storage only `Int`
-// ones do, and the others are never updated in place.
-fn is_updated(f: ElemFamily) Bool {
-  is_by_type(f) or f.mono_key == "vec_i64"
-}
-
-fn updated_families() Vector<ElemFamily> {
-  all_families().filter(is_updated)
-}
-
-fn typed_shape(fam: ElemFamily?) Shape {
-  case fam {
-    .Some(f) => if is_updated(f) {
-      .Vec(.Unboxed(f))
-    } else {
-      .Plain
-    },
-    .None => .Plain,
-  }
-}
-
 fn is_tracked(s: Shape) Bool {
   case s {
     .Plain => false,
@@ -151,7 +113,10 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
     .Plain => .Plain,
     .Vec(_) => case info.wasm_type {
       .Ref(_, .Named("rt_types__PVec")) => .Vec(.Boxed),
-      _ => typed_shape(pvec_family_of(info.wasm_type)),
+      _ => case pvec_family_of(info.wasm_type) {
+        .Some(f) => .Vec(.Unboxed(f)),
+        .None => .Plain,
+      },
     },
     .Rec(_, _) => case info.wasm_type {
       .Ref(_, .Named(_)) => shape,
@@ -228,8 +193,6 @@ type CallIds = .{
   // By family.
   unboxed: Dict<String, VecIds>,
   appends: Dict<Int, Bool>,
-  // Whether `owned` of the typed storages takes a bare element.
-  raw_elements: Bool,
   readers: Dict<Int, Bool>,
 }
 
@@ -251,31 +214,24 @@ type Ctx = .{
 
 fn call_ids(b: BuiltinRegistry) CallIds {
   readers: Dict<Int, Bool> = Dict.new()
-  suffixes := [""].concat(updated_families().map(fn(f) { f.suffix }))
+  suffixes := [""].concat(all_families().map(fn(f) { f.suffix }))
   for op in ["len", "get"] {
     for suffix in suffixes {
       readers[b.id("vector$${op}${suffix}").id] = true
     }
   }
-  flat := is_flat(ownership_mode())
   appends: Dict<Int, Bool> = Dict.new()
   for suffix in suffixes {
     appends[b.id("vector$append${suffix}").id] = true
   }
-  owned := if flat {
-    "vector$set_owned_raw"
-  } else {
-    "vector$set_owned"
-  }
   unboxed: Dict<String, VecIds> = Dict.new()
-  for f in updated_families() {
-    unboxed[f.mono_key] = vec_ids(b, "vector$set${f.suffix}", "${owned}${f.suffix}", f.suffix)
+  for f in all_families() {
+    unboxed[f.mono_key] = vec_ids(b, "vector$set${f.suffix}", "vector$set_owned${f.suffix}", f.suffix)
   }
   .{
     boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
     unboxed,
     appends,
-    raw_elements: flat,
     readers,
   }
 }
@@ -301,7 +257,7 @@ fn updated_storage(ids: CallIds, fid: FuncId) Storage? {
   if fid.id == ids.boxed.set {
     return .Some(.Boxed)
   }
-  f := try updated_families().find(fn(f) { ids.ids_for(.Unboxed(f)).set == fid.id })
+  f := try all_families().find(fn(f) { ids.ids_for(.Unboxed(f)).set == fid.id })
   .Some(.Unboxed(f))
 }
 
@@ -1361,9 +1317,6 @@ type BareUpdate = .{ op: PreparedOp, before: Vector<PlacedLet> }
 // itself, so the box that was made just before is dropped.
 fn with_bare_element(ids: CallIds, op: PreparedOp, before: Vector<PlacedLet>) BareUpdate {
   as_is := BareUpdate.{ op, before }
-  if !ids.raw_elements {
-    return as_is
-  }
   case op {
     .ACall(.AGlobalFunc(fid), args) => {
       if !ids.unboxed.values().any(fn(v) { v.owned.id == fid.id }) {
@@ -1445,7 +1398,6 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   ids := call_ids(builtins)
   shapes := ShapeCtx.{
     env,
-    typed_fields: prepared.typed_vector_fields,
     updated: updated_elements(prepared, ids),
     cache: Cell.new(Dict.new()),
   }

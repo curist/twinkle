@@ -1,4 +1,4 @@
-//! Runtime ownership for boxed and `Int` vectors, and with flat storage for all unboxed ones.
+//! Runtime ownership of vectors.
 //!
 //! `with_ownership` adds a mutable `own` word to the vector header and to tree nodes,
 //! and the operations that read it. A header owns its tail (`own_TAIL`) and its root
@@ -124,12 +124,8 @@ fn family_byte() Family {
   }
 }
 
-fn families(flat: Bool) Vector<Family> {
-  if flat {
-    [family_boxed()].concat(flat_families())
-  } else {
-    [family_boxed(), family_i64()]
-  }
+fn families() Vector<Family> {
+  [family_boxed()].concat(flat_families())
 }
 
 pub fn flat_families() Vector<Family> {
@@ -153,34 +149,34 @@ pub fn ins(body: Vector<Instr>) Vector<Instr> {
   body
 }
 
-fn has_own(struct_name: String, flat: Bool) Bool {
-  struct_name == t_NODE or families(flat).any(fn(f) { f.vec == struct_name })
+fn has_own(struct_name: String) Bool {
+  struct_name == t_NODE or families().any(fn(f) { f.vec == struct_name })
 }
 
 /// Extend the runtime and the user module with ownership. With `always_copy` the checks
-/// always answer "not owned"; everything else, including the clearing, stays. With `flat`
-/// the result still has to go through `with_flat_storage`.
-pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool, flat: Bool) Vector<WasmModule> {
+/// always answer "not owned"; everything else, including the clearing, stays. The
+/// result still has to go through `with_flat_storage`.
+pub fn with_ownership(modules: Vector<WasmModule>, always_copy: Bool) Vector<WasmModule> {
   collect m in modules {
-    m.types = .map(fn(t) { add_own_field(t, flat) })
-    if flat and m.namespace == "rt.arr" {
+    m.types = .map(fn(t) { add_own_field(t) })
+    if m.namespace == "rt.arr" {
       m = add_functions(m, typed_update_fns())
     }
     m.funcs = .map(
       fn(f) {
-        f.body = init_own(f.body, flat)
+        f.body = init_own(f.body)
         f
       },
     )
     m.globals = .map(
       fn(g) {
-        g.init = init_own(g.init, flat)
+        g.init = init_own(g.init)
         g
       },
     )
     if m.namespace == "rt.arr" {
       added: Vector<FuncDef> = [copy_node_fn()]
-      for f in families(flat) {
+      for f in families() {
         added = .concat(
           [f.node_set_fn(), f.set_owned_fn(always_copy), f.retire_fn(), f.retire_appended_fn()],
         )
@@ -201,9 +197,9 @@ pub fn add_functions(m: WasmModule, added: Vector<FuncDef>) WasmModule {
   m
 }
 
-fn add_own_field(t: TypeDef, flat: Bool) TypeDef {
+fn add_own_field(t: TypeDef) TypeDef {
   case t {
-    .Struct(name, fields, sup, is_final) => if has_own("rt_types__${name}", flat) {
+    .Struct(name, fields, sup, is_final) => if has_own("rt_types__${name}") {
       own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
       .Struct(name, fields.append(own), sup, is_final)
     } else {
@@ -214,19 +210,19 @@ fn add_own_field(t: TypeDef, flat: Bool) TypeDef {
 }
 
 // Give every construction of a struct with an `own` word its initial "owns nothing".
-pub fn init_own(body: Vector<Instr>, flat: Bool) Vector<Instr> {
+pub fn init_own(body: Vector<Instr>) Vector<Instr> {
   out: Vector<Instr> = []
 
   for instr in body {
     out = case instr {
-      .StructNew(name) => if has_own(name, flat) {
+      .StructNew(name) => if has_own(name) {
         out.append(.I32Const(0)).append(instr)
       } else {
         out.append(instr)
       },
-      .If(ty, a, b) => out.append(.If(ty, init_own(a, flat), init_own(b, flat))),
-      .Block(label, ty, a) => out.append(.Block(label, ty, init_own(a, flat))),
-      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_own(a, flat))),
+      .If(ty, a, b) => out.append(.If(ty, init_own(a), init_own(b))),
+      .Block(label, ty, a) => out.append(.Block(label, ty, init_own(a))),
+      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_own(a))),
       _ => out.append(instr),
     }
   }

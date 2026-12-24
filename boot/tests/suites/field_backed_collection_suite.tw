@@ -232,11 +232,11 @@ pub fn suite() runner.Suite {
         wat := try compile_fixture_wat("field_vector_alias_old")
         body := try wat_func_body_result(wat, "go")
         try assert.ok(
-          wat_has_instr(body, "rt_arr__set"),
+          wat_has_instr(body, "rt_arr__write_shared_i64"),
           "aliased field vector must call persistent set",
         )
         try assert.ok(
-          !wat_has_instr(body, "rt_arr__set_in_place"),
+          !wat_has_instr(body, "rt_arr__set_in_place_i64"),
           "aliased field vector must stay persistent",
         )
         .Ok({})

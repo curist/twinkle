@@ -26,7 +26,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{
   WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, val_type_of_mono,
 }
-use compiler.elem_family.{ElemFamily, all_families, family_by_pvec_name, family_by_type, is_by_type}
+use compiler.elem_family.{ElemFamily, all_families, family_by_pvec_name, elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -53,7 +53,7 @@ pub fn assign_repr_for_module(
   creators[builtins.id("vector$builder_new").id] = true
   creators[builtins.id("vector$builder_from").id] = true
   creators[builtins.id("string$builder_from").id] = true
-  for f in all_families().filter(is_by_type) {
+  for f in all_families() {
     creators[builtins.id("vector$builder_new${f.suffix}").id] = true
     creators[builtins.id("vector$builder_from${f.suffix}").id] = true
   }
@@ -167,12 +167,9 @@ fn scan_op(
 // ── ReprKind derivation ─────────────────────────────────────────────
 type ReprWasmResult = .{ repr: ReprKind, wasm_type: ValType, cache: ReprAssignCache }
 
-// Single source of truth for the *default* vector repr. Vectors are TypedRef
-// (boxed PVec ABI) unless their type alone makes them typed; for the others a typed
-// physical repr comes only from site-aware sources (route_typed_vec slots,
-// typed-storage layout), never here.
+// The type alone tells how a vector is stored.
 fn vector_default_repr(mono: MonoType) ReprKind {
-  case family_by_type(mono) {
+  case elem_family_of(mono) {
     .Some(fam) => typed_repr(fam),
     .None => .TypedRef(mono),
   }

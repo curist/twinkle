@@ -124,8 +124,6 @@ fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {
     anf,
     closure_captures: Dict.new(),
     funcs: [prepared_func],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -181,8 +179,6 @@ fn make_one_func_module(
     anf,
     closure_captures: Dict.new(),
     funcs: [prepared_func],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -413,8 +409,6 @@ fn test_tail_call_in_if_branches() Result<Void, String> {
     anf,
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -519,8 +513,6 @@ fn test_tail_call_in_case_arms() Result<Void, String> {
     anf,
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -696,8 +688,6 @@ fn test_tail_call_in_br_table_match() Result<Void, String> {
     anf,
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -826,7 +816,7 @@ fn mk_emit_ctx(
     registry: empty_registry(),
     builtins,
     env,
-    backend: .{ env, typed_vector_fields: Dict.new(), typed_vector_payloads: Dict.new() },
+    backend: .{ env },
     local_map,
     next_local: 0,
     wasm_locals: [],
@@ -1257,7 +1247,7 @@ fn find_mutable_prepared_call_site(prepared: PreparedModule, fn_name: String, ta
 }
 
 fn test_select_call_for_emit_survives_prepared_vector_set() Result<Void, String> {
-  src := "fn set_one(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 9\n  xs\n}\n"
+  src := "fn set_one(xs: Vector<String>) Vector<String> {\n  xs[0] = \"a\"\n  xs\n}\n"
   artifacts := try pipeline.compile_source(src)
   closure_conversion := convert_closures(artifacts.opt, artifacts.env)
   set_id := artifacts.builtins.id("vector$set_unsafe")
@@ -1397,7 +1387,7 @@ fn emit_prepared_wat(prepared: PreparedModule, env: ResolvedEnv, builtins: Built
 }
 
 fn test_emit_module_keeps_vector_set_persistent_with_decision() Result<Void, String> {
-  src := "fn set_one(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 9\n  xs\n}\n"
+  src := "fn set_one(xs: Vector<String>) Vector<String> {\n  xs[0] = \"a\"\n  xs\n}\n"
   artifacts := try pipeline.compile_source(src)
   closure_conversion := convert_closures(artifacts.opt, artifacts.env)
   set_id := artifacts.builtins.id("vector$set_unsafe")
@@ -1829,8 +1819,8 @@ fn test_link_program_emits_vector_set_in_place_for_owned_local() Result<Void, St
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/phase8a_vector_set_fresh.tw",
   )
-  try assert.is_true(wat_has_call(wat, "rt_arr__set_in_place"))
-  try assert.is_false(wat_has_call(wat, "rt_arr__set"))
+  try assert.is_true(wat_has_call(wat, "rt_arr__set_in_place_i64"))
+  try assert.is_false(wat_has_call(wat, "rt_arr__set_owned_i64"))
   .Ok({})
 }
 
@@ -1838,8 +1828,8 @@ fn test_link_program_keeps_vector_set_persistent_for_aliased_local() Result<Void
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/phase8a_vector_set_alias.tw",
   )
-  try assert.is_true(wat_has_call(wat, "rt_arr__set"))
-  try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place"))
+  try assert.is_true(wat_has_call(wat, "rt_arr__set_owned_i64"))
+  try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place_i64"))
   .Ok({})
 }
 
@@ -1847,8 +1837,8 @@ fn test_link_program_emits_vector_set_in_place_inside_loop() Result<Void, String
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/phase8a_vector_set_loop.tw",
   )
-  try assert.is_true(wat_has_call(wat, "rt_arr__set_in_place"))
-  try assert.is_false(wat_has_call(wat, "rt_arr__set"))
+  try assert.is_true(wat_has_call(wat, "rt_arr__set_in_place_i64"))
+  try assert.is_false(wat_has_call(wat, "rt_arr__set_owned_i64"))
   .Ok({})
 }
 
@@ -1870,8 +1860,8 @@ fn test_link_program_keeps_vector_set_persistent_for_loop_alias() Result<Void, S
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/phase8b_vector_set_loop_alias.tw",
   )
-  try assert.is_true(wat_has_call(wat, "rt_arr__set"))
-  try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place"))
+  try assert.is_true(wat_has_call(wat, "rt_arr__set_owned_bool"))
+  try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place_bool"))
   .Ok({})
 }
 
@@ -1881,7 +1871,7 @@ fn test_link_program_keeps_writes_to_uneven_vectors_persistent() Result<Void, St
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/uneven_vector_set.tw",
   )
-  for op in ["concat", "slice", "drop_last", "set"] {
+  for op in ["concat", "set_owned", "concat_i64", "slice_i64", "drop_last_i64", "set_owned_i64"] {
     try assert.is_true(wat_has_call(wat, "rt_arr__${op}"))
   }
   for suffix in ["", "_i64"] {

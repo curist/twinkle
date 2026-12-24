@@ -1,11 +1,8 @@
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
-use compiler.ownership_mode.{is_flat, ownership_mode}
 
 // Physically-typed vector element family. Pure: no BuiltinRegistry. `*_call` are
-// runtime function symbols the emitter calls directly (index fast path, box/unbox
-// coercions, bridge, equality). Builtin ids for the router live in FamilyIds
-// (route_typed_vec.tw), which the emitter does not need.
+// runtime function symbols the emitter calls directly.
 pub type ElemFamily = .{
   mono_key: String, // "vec_i64" / "vec_bool" — FamilyTag
   suffix: String, // builtin-name suffix, e.g. "_i64"
@@ -14,8 +11,6 @@ pub type ElemFamily = .{
   elem_wasm: ValType, // .I64 / .I32
   get_call: String, // "rt_arr__get_i64"
   make_call: String, // "rt_arr__make_i64"
-  box_call: String, // "rt_arr__box_i64"
-  unbox_call: String, // "rt_arr__unbox_i64"
 }
 
 pub fn all_families() Vector<ElemFamily> {
@@ -31,8 +26,6 @@ fn family_i64() ElemFamily {
     elem_wasm: .I64,
     get_call: "rt_arr__get_i64",
     make_call: "rt_arr__make_i64",
-    box_call: "rt_arr__box_i64",
-    unbox_call: "rt_arr__unbox_i64",
   }
 }
 
@@ -45,8 +38,6 @@ fn family_bool() ElemFamily {
     elem_wasm: .I32,
     get_call: "rt_arr__get_bool",
     make_call: "rt_arr__make_bool",
-    box_call: "rt_arr__box_bool",
-    unbox_call: "rt_arr__unbox_bool",
   }
 }
 
@@ -59,8 +50,6 @@ fn family_float() ElemFamily {
     elem_wasm: .F64,
     get_call: "rt_arr__get_f64",
     make_call: "rt_arr__make_f64",
-    box_call: "rt_arr__box_f64",
-    unbox_call: "rt_arr__unbox_f64",
   }
 }
 
@@ -75,8 +64,6 @@ fn family_byte() ElemFamily {
     elem_wasm: .I32,
     get_call: "rt_arr__get_byte",
     make_call: "rt_arr__make_byte",
-    box_call: "rt_arr__box_byte",
-    unbox_call: "rt_arr__unbox_byte",
   }
 }
 
@@ -92,8 +79,6 @@ pub fn family_boxed() ElemFamily {
     elem_wasm: .Anyref,
     get_call: "rt_arr__get",
     make_call: "rt_arr__make",
-    box_call: "",
-    unbox_call: "",
   }
 }
 
@@ -160,7 +145,9 @@ pub fn pvec_family_of(vt: ValType) ElemFamily? {
   }
 }
 
-// The single family selector. Replaces the scattered is_int_vector / mono_key_of.
+/// The family that every vector of type `mono` has, wherever it is kept. The type alone
+/// tells how a vector is stored: in a slot, a field, a container, a closure or as an
+/// argument of a function value. `.None` for vectors with boxed elements.
 pub fn elem_family_of(mono: MonoType) ElemFamily? {
   key := case mono {
     .Vector(.Int) => "vec_i64",
@@ -179,33 +166,14 @@ pub fn elem_family_of(mono: MonoType) ElemFamily? {
   .None
 }
 
-/// The family that every vector of type `mono` has, wherever it is kept. Then the type
-/// alone tells how a vector is stored: in a slot, a field, a container, a closure or as an
-/// argument of a function value. `.None` for vectors that are boxed at least in some places.
-pub fn family_by_type(mono: MonoType) ElemFamily? {
-  case elem_family_of(mono) {
-    .Some(f) => if f.is_by_type() {
-      .Some(f)
-    } else {
-      .None
-    },
-    .None => .None,
-  }
-}
-
 /// The runtime functions between a vector of type `mono` and the array of boxed elements
 /// that a host takes and gives.
 pub fn to_array_call(mono: MonoType) String {
-  "rt_arr__to_array${family_by_type(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
+  "rt_arr__to_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
 }
 
 pub fn from_array_call(mono: MonoType) String {
-  "rt_arr__from_array${family_by_type(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
-}
-
-/// Whether the vectors of a family never have the boxed form.
-pub fn is_by_type(f: ElemFamily) Bool {
-  is_flat(ownership_mode()) and all_families().any(fn(g) { g.mono_key == f.mono_key })
+  "rt_arr__from_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
 }
 
 // Families with MutVec runtime ops registered — the single source of truth for

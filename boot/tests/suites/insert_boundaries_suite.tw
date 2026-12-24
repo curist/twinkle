@@ -455,36 +455,30 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "array index unwraps non-anyref element",
+      "array index of an unboxed element needs no unwrap",
       fn() {
-        // let t0 = AIndex(vec, idx, Array, Int)
-        // Array get returns anyref, element type is Int → unwrap
+        // let t0 = AIndex(vec, idx, Array, Float)
+        // The array holds the f64 itself.
         body: AnfExpr = .Let(
           lid(10),
-          .AIndex(.ALocal(lid(0)), .ALocal(lid(1)), .Array, MonoType.Int),
+          .AIndex(.ALocal(lid(0)), .ALocal(lid(1)), .Array, MonoType.Float),
           span.unknown(),
           .Atom(.ALocal(lid(10))),
         )
-        mono := mk_mono_map([10], [MonoType.Int])
+        mono := mk_mono_map([10], [MonoType.Float])
         func := mk_func_def(
           1,
           "f",
-          [mk_param(0, .Vector(.Int)), mk_param(1, .Int)],
-          .Int,
+          [mk_param(0, .Vector(.Float)), mk_param(1, .Int)],
+          .Float,
           body,
           mono,
         )
         anf := mk_module([func])
-        reg := registry_with_layouts([MonoType.Int, MonoType.Vector(.Int)])
+        reg := registry_with_layouts([MonoType.Float, MonoType.Vector(.Float)])
         result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
         result_body := result.functions[0].body
-        try assert.equal(count_unwraps_expr(result_body), 1)
-        unwrap_ty := try first_unwrap_mono(result_body).ok_or("no AUnwrapAnyref found")
-
-        case unwrap_ty {
-          .Int => .Ok({}),
-          _ => .Err("expected unwrap type Int"),
-        }
+        assert.equal(count_unwraps_expr(result_body), 0)
       },
     )
     .test(

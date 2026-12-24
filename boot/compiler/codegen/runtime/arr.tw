@@ -345,8 +345,6 @@ pub fn module() WasmModule {
     family_i64().pvec_set_in_place_fn(),
     family_i64().pvec_do_set_fn(),
     family_i64().pvec_set_fn(),
-    family_i64().pvec_box_fn(),
-    unbox_i64_fn(),
     family_bool().pvec_len_fn(),
     family_bool().pvec_get_fn(),
     family_bool().pvec_promote_full_tail_fn(),
@@ -358,8 +356,6 @@ pub fn module() WasmModule {
     family_bool().pvec_builder_push_raw_fn(),
     family_bool().pvec_builder_freeze_fn(),
     family_bool().pvec_make_fn(),
-    family_bool().pvec_box_fn(),
-    unbox_bool_fn(),
     family_bool().pvec_gather_fn(),
     family_float().pvec_len_fn(),
     family_float().pvec_get_fn(),
@@ -371,8 +367,6 @@ pub fn module() WasmModule {
     family_float().pvec_builder_push_raw_fn(),
     family_float().pvec_builder_freeze_fn(),
     family_float().pvec_make_fn(),
-    family_float().pvec_box_fn(),
-    unbox_f64_fn(),
     family_float().pvec_gather_fn(),
     family_byte().pvec_len_fn(),
     family_byte().pvec_get_fn(),
@@ -384,8 +378,6 @@ pub fn module() WasmModule {
     family_byte().pvec_builder_push_raw_fn(),
     family_byte().pvec_builder_freeze_fn(),
     family_byte().pvec_make_fn(),
-    family_byte().pvec_box_fn(),
-    unbox_byte_fn(),
     family_byte().pvec_gather_fn(),
     family_boxed().pvec_builder_new_fn(),
     builder_from_fn(),
@@ -3129,212 +3121,6 @@ fn pvec_builder_push_raw_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// set(vec: PVec?, idx: i32, val: anyref) -> PVec
-// ═══════════════════════════════════════════════════════════════════════
-// Typed i64 persistent vector (PVecI64) — de-risking spike for the typed
-// Vector<Int> representation. Mirrors the boxed ops above with i64 leaves and
-// tail; the trie-build helpers (new_path/wrap_leaf/concat_trees/vi_nav) are
-// shared (leaves are opaque `ref eq`). Only these thin PVecI64-struct wrappers
-// are i64-specific. Reads return raw i64 — no BoxedInt pointer-chase or cast.
-// ═══════════════════════════════════════════════════════════════════════
-// builder_push_i64(builder: Array?, elem: i64) -> void
-// box/box_i64/box_bool(vec) -> PVec
-// Representation-boundary adapter for returning a locally typed Vector through
-// the ordinary boxed Vector ABI: read each raw element via get_<fam>, box it
-// with f.elem_box, and push into the universal boxed builder. This pays one
-// boxing pass at the boundary while preserving raw storage for indexed reads.
-fn pvec_box_fn(f: PVecFamily) FuncDef {
-  // p0=vec; L1=n, L2=i, L3=boxed_builder
-  box_loop: Vector<Instr> = [
-    .LocalGet(2),
-    .LocalGet(1),
-    .I32GeS,
-    .BrIf("brk"),
-    .LocalGet(3),
-    .LocalGet(0),
-    .LocalGet(2),
-    .Call(f.get_name),
-  ]
-  loop_body := box_loop
-    .concat(f.elem_box)
-    .concat([.Call("builder_push"), .LocalGet(2), .I32Const(1), .I32Add, .LocalSet(2), .Br("lp")])
-
-  .{
-    name: "box${f.suffix}",
-    params: [f.pvec_null],
-    results: [pvec_ref()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call(f.len_name),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new"),
-      .LocalSet(3),
-      .Block("brk", .None, [.Loop("lp", .None, loop_body)]),
-      .LocalGet(3),
-      .Call("builder_freeze"),
-    ],
-  }
-}
-
-// unbox_i64(vec: PVec?) -> PVecI64
-// Reverse of box_i64: rebuild a typed PVecI64 from a boxed PVec. Reads the boxed
-// vector element-by-element and pushes each BoxedInt straight into the typed
-// builder (builder_push_i64 unboxes it internally), so a boxed Vector<Int>
-// result coming back from a universal helper can re-enter typed code. One-time
-// build cost, not the hot read path.
-fn unbox_i64_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_i64",
-    params: [pvec_null()],
-    results: [pvec_i64_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_i64"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_i64"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_i64"),
-    ],
-  }
-}
-
-// unbox_f64(vec: PVec?) -> PVecF64
-// Float sibling of unbox_i64: rebuild a typed PVecF64 from a boxed PVec. Reads
-// each BoxedFloat via `get` and pushes it into builder_push_f64 (which unboxes
-// via the family leaf_store), so a boxed Vector<Float> can re-enter typed code.
-fn unbox_f64_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_f64",
-    params: [pvec_null()],
-    results: [pvec_f64_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_f64"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_f64"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_f64"),
-    ],
-  }
-}
-
-// unbox_byte(vec: PVec?) -> PVecByte
-// Byte sibling of unbox_f64: rebuild a typed PVecByte from a boxed PVec. Reads
-// each boxed Byte (ref.i31) via `get` and pushes it into builder_push_byte (which
-// unboxes via the family leaf_store), so a boxed Vector<Byte> — e.g. a readfile
-// result — can re-enter typed code.
-fn unbox_byte_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_byte",
-    params: [pvec_null()],
-    results: [pvec_byte_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_byte"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_byte"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_byte"),
-    ],
-  }
-}
-
 // merge_small(children: VecChildren, count: i32, from: i32, to: i32, shift: i32) -> i32
 // Join neighbours among children[from..=to] that fit into one node, and return the
 // new child count. `shift` is the level of the children; 0 means they are leaves.
@@ -5231,69 +5017,6 @@ fn gather_fn() FuncDef {
       ),
       .LocalGet(3),
       .Call("builder_freeze"),
-    ],
-  }
-}
-
-// builder_push_bool(builder: Array?, elem: Bool anyref) -> void
-// Same as builder_push_i64 but the boxed element is a ref.i31 (Bool fits an
-// i31), so it is decoded with RefCast(.I31)+I31GetU to a raw i32 instead of
-// unwrapping a BoxedInt struct. Leaves are ArrayBool (i32) and the prefix is a
-// PVecBool. Boxed element in so the typed-vector router can swap
-// builder_push -> builder_push_bool without rewriting the push argument.
-// box_bool(vec: PVecBool?) -> PVec
-// Reverse of unbox_bool: rebuild a boxed PVec from a typed PVecBool. Reads each
-// raw i32 leaf via get_bool and wraps it into a ref.i31 (Bool fits an i31)
-// before pushing into the universal boxed builder.
-// unbox_bool(vec: PVec?) -> PVecBool
-// Reverse of box_bool: rebuild a typed PVecBool from a boxed PVec. Each boxed
-// element is a ref.i31 (Bool fits an i31), decoded with RefCast(.I31)+I31GetU
-// to a raw i32 and pushed straight into the typed builder (builder_push_bool_raw).
-fn unbox_bool_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_bool",
-    params: [pvec_null()],
-    results: [pvec_bool_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_bool"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .RefCast(false, .I31),
-              .I31GetU,
-              .Call("builder_push_bool_raw"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_bool"),
     ],
   }
 }

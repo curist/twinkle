@@ -88,7 +88,7 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
 
   // An append to a tree that was cut or joined needs the form for uneven trees.
   m.funcs = .filter(fn(g) { g.name != "push${s}" })
-  wrapped: Vector<FuncDef> = [get_fn(f), set_fn(f), unbox_fn(f)]
+  wrapped: Vector<FuncDef> = [get_fn(f), set_fn(f)]
   if !always_copy {
     wrapped = .append(set_owned_fn(f))
   }
@@ -144,7 +144,7 @@ fn reshaping_fns(funcs: Vector<FuncDef>, f: Family) Vector<FuncDef> {
     if g.name == "concat" {
       // Reached for a second vector with a tree only; see concat_fn.
       g = concat_with([.Unreachable])
-      g.body = init_own(g.body, true)
+      g.body = init_own(g.body)
     }
     g
   }
@@ -1212,23 +1212,3 @@ fn mutvec_freeze_fn(f: Family) FuncDef {
   }
 }
 
-// A conversion happens where a value passes a boundary, not where a new one is made, so
-// its result must not count as owned.
-fn unbox_fn(f: Family) FuncDef {
-  .{
-    name: "unbox${f.suffix}",
-    params: [.Ref(true, .Named("rt_types__PVec"))],
-    results: [f.vec_null()],
-    locals: [f.vec_null()],
-    body: [
-      .LocalGet(0),
-      .Call("unbox${f.suffix}_tree"),
-      .LocalSet(1),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .I32Const(0),
-      .StructSet(f.vec, pv_OWN),
-      .LocalGet(1),
-    ],
-  }
-}

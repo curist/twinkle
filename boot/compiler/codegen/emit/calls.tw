@@ -1,5 +1,6 @@
 //! Call emission for direct, runtime, intrinsic, and closure calls.
 
+use compiler.always_copy.{always_copies}
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId}
 use compiler.builtins.{RuntimeInfo}
 use compiler.codegen.emit.arrays.{ArrayEmitFns, emit_flat_write}
@@ -14,9 +15,8 @@ use compiler.codegen.emit.runtime_abi.{
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
-use compiler.elem_family.{ElemFamily, all_families, family_by_type, from_array_call, to_array_call}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, from_array_call, to_array_call}
 use compiler.mono_type.{MonoType}
-use compiler.ownership_mode.{always_copies, ownership_mode}
 
 pub type CallEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -157,7 +157,7 @@ fn emit_direct_call(
         // The import takes its vectors boxed, whatever form the argument is in.
         mono := fns.atom_mono(a, ctx)
         out = case mono {
-          .Vector(_) => if family_by_type(mono).is_some() {
+          .Vector(_) => if elem_family_of(mono).is_some() {
             out
           } else {
             emit_coerce_stack(
@@ -391,8 +391,8 @@ fn emit_runtime_call(
     .None => "",
   }
   flat_write: ElemFamily? = cond {
-    always_copies(ownership_mode()) => .None,
-    _ => all_families().find(fn(f) { entry_name == "vector$set_owned_raw${f.suffix}" }),
+    always_copies() => .None,
+    _ => all_families().find(fn(f) { entry_name == "vector$set_owned${f.suffix}" }),
   }
   out := case flat_write {
     .Some(fam) => emit_flat_write(

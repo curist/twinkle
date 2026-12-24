@@ -11,9 +11,7 @@ use compiler.codegen.emit.variants.{is_nullable_extern_option}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
-use compiler.elem_family.{
-  ElemFamily, elem_mono, family_by_type, is_by_type, leaf_get, pvec_family_of,
-}
+use compiler.elem_family.{ElemFamily, elem_family_of, elem_mono, leaf_get, pvec_family_of}
 use compiler.mono_type.{MonoType}
 
 pub type ArrayEmitFns = .{
@@ -37,7 +35,7 @@ pub fn emit_array_literal(
     _ => error("emit_array_literal: expected Vector result, got ${mono_to_key(result_mono)}"),
   }
   elem_vt := val_type_of_mono(elem_mono, ctx.env)
-  case family_by_type(result_mono) {
+  case elem_family_of(result_mono) {
     .Some(fam) => return emit_typed_literal(items, fam, elem_mono, ctx, buf, fns),
     .None => {},
   }
@@ -99,11 +97,6 @@ fn emit_typed_literal(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  leaf := case flat_leaf_of(fam) {
-    .Some(l) => l,
-    .None => error("emit_typed_literal: ${fam.mono_key} has no flat storage"),
-  }
-
   // Wasm limits how many elements one instruction may take.
   at_once := items.len().min(4000)
   emit_item := fn(item: PreparedAtom, out: Vector<Instr>) Vector<Instr> {
@@ -114,7 +107,7 @@ fn emit_typed_literal(
   for i in 0..at_once {
     out = emit_item(items[i], out)
   }
-  out = .append(.ArrayNewFixed(leaf, at_once)).append(.StructNew(fam.pvec_type))
+  out = .append(.ArrayNewFixed(fam.leaf_type, at_once)).append(.StructNew(fam.pvec_type))
   for i in at_once..items.len() {
     out = emit_item(items[i], out).append(.Call("rt_arr__push${fam.suffix}"))
   }
@@ -154,15 +147,6 @@ fn emit_pvec_oob_guard(
     .append(.I32And)
     .append(.I32Eqz)
     .append(.If(.None, panic_body, []))
-}
-
-// The array type of a family whose vectors may be flat.
-fn flat_leaf_of(fam: ElemFamily) String? {
-  if is_by_type(fam) {
-    .Some(fam.leaf_type)
-  } else {
-    .None
-  }
 }
 
 // Whether `index` is within the tail of `vec`, which holds all elements of a flat vector.
@@ -210,10 +194,6 @@ pub fn emit_flat_write(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  leaf := case flat_leaf_of(fam) {
-    .Some(l) => l,
-    .None => error("emit_flat_write: ${fam.mono_key} has no flat storage"),
-  }
   store := fns.emit_atom(args[0], ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
   store = fns.emit_atom(args[1], ctx, store).append(.I32WrapI64)
   emit_elem := fn(at: Vector<Instr>) Vector<Instr> {
@@ -224,7 +204,7 @@ pub fn emit_flat_write(
   otherwise := emit_elem(fns.emit_atom(args[1], ctx, fns.emit_atom(args[0], ctx, []))).append(
     .Call("rt_arr__write_shared${fam.suffix}"),
   )
-  store = fns.emit_atom(args[0], ctx, store.append(.ArraySet(leaf))).append(.RefAsNonNull)
+  store = fns.emit_atom(args[0], ctx, store.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
   out := fns
     .emit_atom(args[0], ctx, buf)
     .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 4), .I32Const(own_FLAT), .I32Eq])
@@ -245,24 +225,14 @@ pub fn emit_index_op(
 ) Vector<Instr> {
   case kind {
     .Array => {
-      // Typed-vector fast path: when the base is a PVecI64 (typed Vector<Int>),
-      // bounds-check against the PVecI64 length and read a raw i64 leaf via
-      // get_i64 — no anyref egress, no BoxedInt pointer-chase.
+      // An unboxed vector gives the element itself.
       base_vt := fns.atom_val_type(base, ctx)
 
       case pvec_family_of(base_vt) {
         .Some(fam) => {
-          out := case flat_leaf_of(fam) {
-            .Some(_) => emit_flat_read(fam, base, index, ctx, buf, fns),
-            .None => {
-              at := emit_pvec_oob_guard(fam.pvec_type, base, index, ctx, fns, buf)
-              at = fns.emit_atom(base, ctx, at)
-              at = fns.emit_checked_i32_narrow(index, ctx, at)
-              at.append(.Call(fam.get_call))
-            },
-          }
+          out := emit_flat_read(fam, base, index, ctx, buf, fns)
 
-          // get_call yields the family's element wasm type; coerce to the
+          // It has the family's element wasm type; coerce to the
           // expected slot type (identity when the result stays that type — the
           // win; boxes only if the slot was erased).
           return case result_vt {

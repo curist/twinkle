@@ -1086,15 +1086,15 @@ pub fn test_plan_ignores_mutable_decision_targets() Result<Void, String> {
   set_id := bi.id(builtins, "vector$set_unsafe")
   in_place_id := bi.id(builtins, "vector$set_in_place")
 
-  mono := mono1(0, MonoType.Vector(MonoType.Int))
+  mono := mono1(0, MonoType.Vector(MonoType.String))
   f := mk_func_def(
     100,
     "set_one",
-    [Param.{ local: mk_local(1), ty: MonoType.Vector(MonoType.Int) }],
-    MonoType.Vector(MonoType.Int),
+    [Param.{ local: mk_local(1), ty: MonoType.Vector(MonoType.String) }],
+    MonoType.Vector(MonoType.String),
     .Let(
       mk_local(0),
-      .ACall(.AGlobalFunc(set_id), [.ALocal(mk_local(1)), .ALitInt(0), .ALitInt(9)]),
+      .ACall(.AGlobalFunc(set_id), [.ALocal(mk_local(1)), .ALitInt(0), .ALitStr("a")]),
       span.unknown(),
       .Atom(.ALocal(mk_local(0))),
     ),

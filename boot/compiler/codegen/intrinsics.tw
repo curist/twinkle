@@ -5,7 +5,6 @@
 //! helper calls without also owning the helper implementations.
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, ValType, WasmModule}
-use compiler.ownership_mode.{is_flat, ownership_mode}
 
 fn str_null() ValType {
   .Ref(true, .Named("rt_types__String"))
@@ -15,25 +14,12 @@ fn str_ref() ValType {
   .Ref(false, .Named("rt_types__String"))
 }
 
-fn arr_null() ValType {
-  .Ref(true, .Named("rt_types__Array"))
-}
-
-fn arr_ref() ValType {
-  .Ref(false, .Named("rt_types__Array"))
-}
-
 pub fn module() WasmModule {
-  from_utf8 := string_from_utf8_helper_fn()
-  if is_flat(ownership_mode()) {
-    from_utf8.params = [.Ref(true, .Named(bytes_array()))]
-    from_utf8.body = read_leaf(from_utf8.body)
-  }
   funcs := [
     int_from_string_helper_fn(),
     from_code_point_helper_fn(),
     string_utf8_bytes_helper_fn(),
-    from_utf8,
+    string_from_utf8_helper_fn(),
     string_from_mem_fn(),
     float_from_string_helper_fn(),
   ]
@@ -64,31 +50,9 @@ pub fn module() WasmModule {
   }
 }
 
-// How the bytes of a vector are given to the string helpers. With flat storage it is a byte
-// leaf, which has the layout of a string.
-pub fn bytes_array() String {
-  if is_flat(ownership_mode()) {
-    "rt_types__ArrayByte"
-  } else {
-    "rt_types__Array"
-  }
-}
-
-// The same code reading a byte leaf instead of an array of boxed bytes.
-fn read_leaf(body: Vector<Instr>) Vector<Instr> {
-  out: Vector<Instr> = []
-  for instr in body {
-    out = case instr {
-      .RefCast(_, .I31) => out.drop_last(),
-      .I31GetU => out.append(.ArrayGetU(bytes_array())),
-      .If(t, a, b) => out.append(.If(t, read_leaf(a), read_leaf(b))),
-      .Block(label, t, a) => out.append(.Block(label, t, read_leaf(a))),
-      .Loop(label, t, a) => out.append(.Loop(label, t, read_leaf(a))),
-      _ => out.append(instr),
-    }
-  }
-  out
-}
+/// How the bytes of a vector are given to the string helpers: a leaf, which has the layout
+/// of a string.
+pub bytes_array := "rt_types__ArrayByte"
 
 fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
   for i in tail {
@@ -384,16 +348,15 @@ fn from_code_point_helper_fn() FuncDef {
 }
 
 fn string_utf8_bytes_helper_fn() FuncDef {
-  if is_flat(ownership_mode()) {
-    return .{
+  .{
       name: "string_utf8_bytes_helper",
       params: [str_null()],
-      results: [.Ref(false, .Named(bytes_array()))],
-      locals: [.Ref(true, .Named(bytes_array()))],
+      results: [.Ref(false, .Named(bytes_array))],
+      locals: [.Ref(true, .Named(bytes_array))],
       body: [
         .LocalGet(0),
         .ArrayLen,
-        .ArrayNewDefault(bytes_array()),
+        .ArrayNewDefault(bytes_array),
         .LocalSet(1),
         .LocalGet(1),
         .RefAsNonNull,
@@ -402,58 +365,11 @@ fn string_utf8_bytes_helper_fn() FuncDef {
         .I32Const(0),
         .LocalGet(0),
         .ArrayLen,
-        .ArrayCopy(bytes_array(), "rt_types__String"),
+        .ArrayCopy(bytes_array, "rt_types__String"),
         .LocalGet(1),
         .RefAsNonNull,
       ],
     }
-  }
-
-  .{
-    name: "string_utf8_bytes_helper",
-    params: [str_null()],
-    results: [arr_ref()],
-    locals: [.I32, .I32, arr_ref()],
-    body: [
-      .LocalGet(0),
-      .ArrayLen,
-      .LocalSet(1),
-      .LocalGet(1),
-      .ArrayNewDefault("rt_types__Array"),
-      .LocalSet(3),
-      .I32Const(0),
-      .LocalSet(2),
-      .Block(
-        "utf8_bytes_break",
-        .None,
-        [
-          .Loop(
-            "utf8_bytes_continue",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeU,
-              .BrIf("utf8_bytes_break"),
-              .LocalGet(3),
-              .LocalGet(2),
-              .LocalGet(0),
-              .LocalGet(2),
-              .ArrayGetU("rt_types__String"),
-              .RefI31,
-              .ArraySet("rt_types__Array"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("utf8_bytes_continue"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-    ],
-  }
 }
 
 fn utf8_validate_multibyte(n: Int) Vector<Instr> {
@@ -475,9 +391,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
         .LocalGet(2),
         .I32Const(off),
         .I32Add,
-        .ArrayGet("rt_types__Array"),
-        .RefCast(false, .I31),
-        .I31GetU,
+        .ArrayGetU(bytes_array),
         .I32Const(0xC0),
         .I32And,
         .I32Const(0x80),
@@ -502,9 +416,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGet("rt_types__Array"),
-            .RefCast(false, .I31),
-            .I31GetU,
+            .ArrayGetU(bytes_array),
             .I32Const(0xA0),
             .I32LtU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -521,9 +433,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGet("rt_types__Array"),
-            .RefCast(false, .I31),
-            .I31GetU,
+            .ArrayGetU(bytes_array),
             .I32Const(0xA0),
             .I32GeU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -548,9 +458,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGet("rt_types__Array"),
-            .RefCast(false, .I31),
-            .I31GetU,
+            .ArrayGetU(bytes_array),
             .I32Const(0x90),
             .I32LtU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -567,9 +475,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGet("rt_types__Array"),
-            .RefCast(false, .I31),
-            .I31GetU,
+            .ArrayGetU(bytes_array),
             .I32Const(0x90),
             .I32GeU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -612,9 +518,7 @@ fn string_from_utf8_helper_fn() FuncDef {
             .LocalGet(2),
             .LocalGet(0),
             .LocalGet(2),
-            .ArrayGet("rt_types__Array"),
-            .RefCast(false, .I31),
-            .I31GetU,
+            .ArrayGetU(bytes_array),
             .ArraySet("rt_types__String"),
             .LocalGet(2),
             .I32Const(1),
@@ -633,7 +537,7 @@ fn string_from_utf8_helper_fn() FuncDef {
   ]
   .{
     name: "string_from_utf8_helper",
-    params: [arr_null()],
+    params: [.Ref(true, .Named(bytes_array))],
     results: [.Anyref],
     locals: [.I32, .I32, str_null(), .I32, .I32, .I32],
     body: [
@@ -658,9 +562,7 @@ fn string_from_utf8_helper_fn() FuncDef {
               .BrIf("utf8_validate_break"),
               .LocalGet(0),
               .LocalGet(2),
-              .ArrayGet("rt_types__Array"),
-              .RefCast(false, .I31),
-              .I31GetU,
+              .ArrayGetU(bytes_array),
               .LocalSet(4),
               .LocalGet(4),
               .I32Const(0x80),
@@ -693,9 +595,7 @@ fn string_from_utf8_helper_fn() FuncDef {
                       .LocalGet(2),
                       .I32Const(1),
                       .I32Add,
-                      .ArrayGet("rt_types__Array"),
-                      .RefCast(false, .I31),
-                      .I31GetU,
+                      .ArrayGetU(bytes_array),
                       .LocalSet(6),
                       .LocalGet(6),
                       .I32Const(0xC0),

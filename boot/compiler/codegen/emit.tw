@@ -67,7 +67,7 @@ use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
 use compiler.elem_family.{
-  ElemFamily, all_families, elem_family_of, family_by_type, is_by_type, pvec_family_of,
+  ElemFamily, all_families, elem_family_of, pvec_family_of,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
@@ -335,13 +335,13 @@ pub fn emit_module(
       name: "string_utf8_bytes_helper",
       as_sym: "string_utf8_bytes_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
-      results: [.Ref(false, .Named(bytes_array()))],
+      results: [.Ref(false, .Named(bytes_array))],
     })
     .append(.{
       module: "codegen.intrinsics",
       name: "string_from_utf8_helper",
       as_sym: "string_from_utf8_helper",
-      params: [.Ref(true, .Named(bytes_array()))],
+      params: [.Ref(true, .Named(bytes_array))],
       results: [.Anyref],
     })
     .append(.{
@@ -504,7 +504,7 @@ fn emit_lib_exports(
     )
 
     // The host picks one of these by the element type.
-    for fam in all_families().filter(is_by_type) {
+    for fam in all_families() {
       name := "__lib_vec_from_array${fam.suffix}"
       funcs = .append(
         .{
@@ -638,7 +638,7 @@ fn emit_lib_exports(
 // From a vector in whichever form its type has to a flat array of boxed elements.
 fn vec_to_array() Vector<Instr> {
   body: Vector<Instr> = []
-  for fam in all_families().filter(is_by_type) {
+  for fam in all_families() {
     vec: HeapType = .Named(fam.pvec_type)
     typed: Vector<Instr> = [
       .LocalGet(0),
@@ -749,7 +749,7 @@ fn lib_boundary_val_type(t: LibType) ValType {
     .Vec(_) => .Ref(
       true,
       .Named(
-        family_by_type(lib_type_to_mono(t)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec"),
+        elem_family_of(lib_type_to_mono(t)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec"),
       ),
     ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
@@ -1221,7 +1221,7 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   consumers[bi.id(builtins, "string$builder_extend").id] = true
   consumers[bi.id(builtins, "string$builder_freeze").id] = true
 
-  for fam in all_families().filter(is_by_type) {
+  for fam in all_families() {
     creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
     creators[bi.id(builtins, "vector$builder_from${fam.suffix}").id] = true
     consumers[bi.id(builtins, "vector$builder_push_raw${fam.suffix}").id] = true
@@ -2006,7 +2006,7 @@ fn emit_op(
     },
     .AArrayLit(items) => {
       buf2 := emit_array_literal(items, result_mono, ctx, buf)
-      if family_by_type(result_mono).is_none() {
+      if elem_family_of(result_mono).is_none() {
         boxed := ValType.Ref(true, .Named("rt_types__PVec"))
         buf2 = emit_coerce_stack(boxed, entry.val_type, result_mono, ctx, buf2)
       }
@@ -3114,7 +3114,7 @@ fn emit_intrinsic_string_utf8_bytes(
 ) Vector<Instr> {
   // Helper returns a flat array of the bytes; wrap to a vector
   buf2 := emit_atom(args[0], ctx, buf)
-  wrap := case family_by_type(.Vector(.Byte)) {
+  wrap := case elem_family_of(.Vector(.Byte)) {
     .Some(fam) => "rt_arr__adopt${fam.suffix}",
     .None => "rt_arr__from_array",
   }
@@ -3131,7 +3131,7 @@ fn emit_intrinsic_string_from_utf8(
 ) Vector<Instr> {
   // User passes a vector; helper expects a flat array of the bytes
   buf2 := emit_atom(args[0], ctx, buf)
-  unwrap := case family_by_type(.Vector(.Byte)) {
+  unwrap := case elem_family_of(.Vector(.Byte)) {
     .Some(fam) => "rt_arr__leaf_of${fam.suffix}",
     .None => "rt_arr__to_array",
   }

@@ -193,7 +193,7 @@ fn test_calls_and_loops() Result<Void, String> {
   )
 }
 
-// Compiles only when the import gets the boxed form its marshalling reads.
+// The import receives an array of bytes, made from the unboxed vector.
 fn test_extern_argument() Result<Void, String> {
   case codegen_harness.codegen_src(
     \\extern twinkle_runtime {
@@ -211,8 +211,8 @@ fn test_extern_argument() Result<Void, String> {
     ,
   ) {
     .Ok(wat) => assert.ok(
-      wat.contains("call $rt_arr__box_byte"),
-      "an unboxed vector must be boxed for an extern call",
+      wat.contains("call $rt_arr__to_array_byte"),
+      "an extern call must receive the bytes as an array",
     ),
     .Err(msg) => .Err(msg),
   }
@@ -277,7 +277,7 @@ fn assert_naming_is_free(body: String) Result<Void, String> {
 
   for src in [program("", "r.items"), program("  named := r.items\n", "named")] {
     wat := try codegen_harness.user_func_wat(src, "total")
-    unboxed := wat.contains("call $rt_arr__get_i64\n") and wat.contains("call $rt_arr__len_i64\n")
+    unboxed := wat.contains("call $rt_arr__read_tree_i64\n") and !wat.contains("rt_types__PVec)")
     try assert.ok(unboxed, "`total` must index the field unboxed in:\n${src}")
   }
 

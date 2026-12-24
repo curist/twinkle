@@ -1,0 +1,11 @@
+//! A debugging aid for updates of vectors that happen in place at run time.
+
+use @std.proc
+
+from_env := proc.env("TWINKLE_ALWAYS_COPY") == .Some("1")
+
+/// Whether every update copies although the bookkeeping of ownership stays. A program that
+/// prints something else with `TWINKLE_ALWAYS_COPY=1` has an alias that was not marked.
+pub fn always_copies() Bool {
+  from_env
+}

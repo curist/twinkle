@@ -823,7 +823,7 @@ pub fn suite() runner.Suite {
     .test(
       "pre-prepare update decision matches prepared source locals",
       fn() {
-        src := "fn set_one(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 9\n  xs\n}\n"
+        src := "fn set_one(xs: Vector<String>) Vector<String> {\n  xs[0] = \"a\"\n  xs\n}\n"
         artifacts := try pipeline.compile_source(src)
         closure_conversion := convert_closures(artifacts.opt, artifacts.env)
         pre := find_vector_set_anf(closure_conversion.anf, artifacts.builtins)

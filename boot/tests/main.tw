@@ -121,7 +121,6 @@ use .suites.param_thaw_runtime_suite
 use .suites.param_thaw_suite
 use .suites.parser_suite
 use .suites.pathclass_suite
-use .suites.phys_plan_suite
 use .suites.project_config_suite
 use .suites.project_context_suite
 use .suites.project_scaffold_suite
@@ -140,7 +139,6 @@ use .suites.resolver_suite
 use .suites.return_field_ownership_suite
 use .suites.return_through_function_value_suite
 use .suites.rewrite_suite
-use .suites.route_typed_vec_suite
 use .suites.runtime_suite
 use .suites.runtime_trace_renderer_suite
 use .suites.scripting_string_suite
@@ -176,7 +174,6 @@ use .suites.top_level_function_reads_suite
 use .suites.trace_render_suite
 use .suites.tuple_suite
 use .suites.type_registry_suite
-use .suites.typed_param_abi_suite
 use .suites.typed_record_fields_suite
 use .suites.typed_vector_write_suite
 use .suites.uniqueness_census_suite
@@ -265,11 +262,8 @@ runner.run_all([
   backend_repr_suite.suite(),
   backend_verify_suite.suite(),
   repr_policy_suite.suite(),
-  phys_plan_suite.suite(),
-  route_typed_vec_suite.suite(),
   typed_vector_write_suite.suite(),
   tail_match_result_typing_suite.suite(),
-  typed_param_abi_suite.suite(),
   wat_suite.suite(),
   codegen_emit_suite.suite(),
   codegen_integration_suite.suite(),

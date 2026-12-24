@@ -20,20 +20,15 @@ use @std.proc
 use compiler.anf.{AnfModule}
 use compiler.backend.context.{BackendContext}
 use compiler.backend.mutvec_repr
-use compiler.backend.prepared_ir.{CaptureParam, PreparedExpr, PreparedFunc, PreparedOp}
+use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc}
 use compiler.backend.repr_assign.{assign_repr_for_module}
-use compiler.backend.route_typed_vec.{RoutedModule, SwappedSetSite, route_typed_vectors}
 use compiler.backend.slot_assign.{assign_slots_for_module}
-use compiler.backend.tailify.{never_returning_funcs, tailify_funcs}
-use compiler.backend.typed_param_abi.{analyze_typed_repr, phys_plan_from_analysis}
-use compiler.backend.typed_vector_ops.{use_typed_ops}
-use compiler.base_env.{first_user_type_id}
+use compiler.backend.typed_vector_ops.{SwappedSetSite, use_typed_ops}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.insert_boundaries.{insert_boundaries}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FuncId}
-use compiler.ownership_mode.{is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv}
 
 // PreparedModule is the codegen contract between optimized ANF and emission.
@@ -46,16 +41,12 @@ pub type PreparedModule = .{
   anf: AnfModule,
   closure_captures: Dict<Int, Vector<CaptureParam>>,
   funcs: Vector<PreparedFunc>,
-  typed_vector_fields: Dict<String, Bool>,
-  typed_vector_payloads: Dict<String, Bool>,
   mutable_decisions: mutable_select.MutableDecisionTable,
   mutable_emit_policy: mutable_select.MutableEmitPolicy,
 }
 
-// Boundary-inserted ANF plus the prepared funcs *before* typed-vector routing.
-// This is the exact input analyze_typed_fields runs on; exposed so tests and
-// tooling can inspect the routing decision on un-routed slots (routing mutates
-// producer slots to PVecI64, which would hide them from a second analysis pass).
+// Boundary-inserted ANF plus the functions with their slots, before anything is added that
+// needs the decisions about writes in place.
 pub type PreRouteModule = .{
   anf: AnfModule,
   funcs: Vector<PreparedFunc>,
@@ -63,16 +54,9 @@ pub type PreRouteModule = .{
 }
 
 pub fn backend_context(env: ResolvedEnv, prepared: PreparedModule) BackendContext {
-  .{
-    env,
-    typed_vector_fields: prepared.typed_vector_fields,
-    typed_vector_payloads: prepared.typed_vector_payloads,
-  }
+  .{ env }
 }
 
-// Run the backend preparation steps up to (but not including) typed-vector
-// routing. prepare_backend builds on this and then routes; tests use it to get
-// the analysis input directly.
 fn prepare_timings_enabled() Bool {
   case proc.env("TWINKLE_TIMINGS") {
     .Some(_) => true,
@@ -209,99 +193,11 @@ pub fn prepare_backend_with_mutable_decisions(
   pre := prepare_backend_preroute(anf, env, builtins, closure_captures)
   mutable_decisions = remap_swapped_set_decisions(mutable_decisions, pre.swapped_sites, builtins)
 
-  if prepared_funcs_depth_exceeds(pre.funcs, 512) {
-    // Deep-module fallback: skip typed-vector routing to stay stack-safe. But the
-    // mutvec rewrite already committed to `mutvec_*` ops upstream (in codegen),
-    // and the handle slots have no valid boxed representation — leaving them at
-    // the default boxed `Vector<Int>` repr makes the emitter `ref.cast` a
-    // `MutVecI64` value to the boxed PVec slot, which traps. So the mutvec repr
-    // handoff MUST run even here (route owns only the freeze *result*, which has a
-    // sound boxed fallback via box_i64, so skipping route reboxes rather than
-    // traps). A no-op for modules with no mutvec op.
-    //
-    // INTERIM STOPGAP: this call re-walks deep functions recursively, a smaller
-    // instance of the stack risk this bailout exists to avoid. It is superseded
-    // by docs/plans/compiler-stack-safety.md Phase 2 (make the routing walkers
-    // iterative + narrow this bailout to per-function), which removes it.
-    return .{
-      anf: pre.anf,
-      closure_captures,
-      funcs: mutvec_repr.assign_mutvec_reprs(pre.funcs, env, builtins),
-      typed_vector_fields: Dict.new(),
-      typed_vector_payloads: Dict.new(),
-      mutable_decisions,
-      mutable_emit_policy: mutable_select.persistent_only_policy(),
-    }
-  }
-
-  // Joint greatest-fixpoint over typed fields, typed payloads, and cross-call
-  // param typeability. A typeable param stored into a payload/field is a clean
-  // typed producer, so real dataframe columns built via helpers like
-  // `int_col(values: Vector<Int>)` can type even without a direct `collect`
-  // producer. BackendContext construction from PreparedModule and routing MUST
-  // see the same dicts so struct field types and read/producer routing agree.
-  // Tailify tail-position control-flow results (Vector<Int> returns) BEFORE both
-  // analysis and routing so a store-form accessor's live arm becomes a Return and
-  // types via the payload+Return path. Both must see the same transformed funcs.
-  timed := prepare_timings_enabled()
-  r0 := date.now()
-
-  typed_fields: Dict<String, Bool> = Dict.new()
-  typed_payloads: Dict<String, Bool> = Dict.new()
-  routed: RoutedModule = .{ funcs: pre.funcs, swapped_sites: [] }
-  r1 := r0
-  r2 := r0
-
-  // With flat storage the type alone tells how a vector is stored, and `use_typed_ops` has
-  // chosen every operation by it. Nothing is left to analyze or to route.
-  if !is_flat(ownership_mode()) {
-    // Computed once from the full pre-tailify funcs and shared with both passes;
-    // tailify does not change any function's return type, so the same set is valid
-    // for the tailified funcs analyzed just below.
-    never := never_returning_funcs(pre.funcs)
-    funcs_t := tailify_funcs(pre.funcs, builtins, never)
-    r1 = date.now()
-    repr := analyze_typed_repr(funcs_t, builtins, first_user_type_id(), never)
-    phys := phys_plan_from_analysis(repr)
-    r2 = date.now()
-    typed_fields = repr.typed_fields
-    typed_payloads = repr.typed_payloads
-    routed = route_typed_vectors(funcs_t, builtins, phys, typed_fields, typed_payloads)
-  }
-
-  funcs3 := routed.funcs
-
-  // Remap the mutable-codegen decision for every site routing swapped
-  // set_unsafe -> set_i64: retarget persistent_func -> set_i64 and mutable_func
-  // -> set_in_place_i64. The decision was recorded pre-route against set_unsafe;
-  // without this the emit selector's persistent_matches gate rejects it (the
-  // owned site would fall back to the functional set_i64) and its boxed
-  // set_in_place target is type-unsound on a PVecI64 base (fact 4-b). Site keys
-  // and shapes are stable across the callee swap.
-  decisions := remap_swapped_set_decisions(mutable_decisions, routed.swapped_sites, builtins)
-
-  // MutVec repr handoff: mark the live handle slots of every mutvec-lowered
-  // region (from codegen's mutvec_region pass) as MutVec(I64). The freeze-result
-  // PVecI64 slot is owned by route_typed_vec above (it recognizes
-  // mutvec_freeze_i64 as a typed producer), not here. A no-op for modules that
-  // claim no regions (no mutvec ops present).
-  funcs4 := mutvec_repr.assign_mutvec_reprs(funcs3, env, builtins)
-  r3 := date.now()
-
-  if timed {
-    eprintln(
-      "[time:prepare] tailify=${(r1 - r0).to_string()}ms  analyze_typed_repr=${(r2 - r1).to_string()}ms  route_typed_vectors=${(r3
-        - r2).to_string()}ms",
-    )
-  }
-
   .{
     anf: pre.anf,
     closure_captures,
-    funcs: funcs4,
-    typed_vector_fields: typed_fields,
-    typed_vector_payloads: typed_payloads,
-    mutable_decisions: decisions,
+    funcs: mutvec_repr.assign_mutvec_reprs(pre.funcs, env, builtins),
+    mutable_decisions,
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
 }
@@ -328,67 +224,6 @@ pub fn prepare_backend_with_mutable_config(
   )
   prepared.mutable_emit_policy = mutable_emit_policy
   prepared
-}
-
-fn prepared_funcs_depth_exceeds(funcs: Vector<PreparedFunc>, limit: Int) Bool {
-  for func in funcs {
-    if prepared_depth_exceeds(func.body, limit) {
-      return true
-    }
-  }
-
-  false
-}
-
-// Recursion is bounded by `limit` (returns as soon as depth exceeds it), so
-// this walks the Let spine iteratively without a worklist and stays stack-safe.
-fn prepared_depth_exceeds(expr: PreparedExpr, limit: Int) Bool {
-  prepared_depth_exceeds_at(expr, 1, limit)
-}
-
-fn prepared_depth_exceeds_at(expr: PreparedExpr, depth: Int, limit: Int) Bool {
-  cur := expr
-  d := depth
-  done := false
-
-  for !done {
-    if d > limit {
-      return true
-    }
-
-    case cur {
-      .Let(_, op, _, body) => {
-        if op_children_depth_exceeds(op, d + 1, limit) {
-          return true
-        }
-
-        cur = body
-        d = .inc()
-      },
-      _ => done = true,
-    }
-  }
-
-  false
-}
-
-fn op_children_depth_exceeds(op: PreparedOp, depth: Int, limit: Int) Bool {
-  case op {
-    .AIf(_, then_e, else_e) => prepared_depth_exceeds_at(then_e, depth, limit)
-      or prepared_depth_exceeds_at(else_e, depth, limit),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if prepared_depth_exceeds_at(arm.body, depth, limit) {
-          return true
-        }
-      }
-
-      false
-    },
-    .ALoop(inner) => prepared_depth_exceeds_at(inner, depth, limit),
-    .ADefer(inner) => prepared_depth_exceeds_at(inner, depth, limit),
-    _ => false,
-  }
 }
 
 fn empty_registry() WasmTypeRegistry {

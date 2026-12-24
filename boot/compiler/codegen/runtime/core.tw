@@ -4,7 +4,7 @@
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
 use compiler.codegen.wasm_layout.{EqTypeLayouts, WasmRecordLayout, WasmSumLayout}
-use compiler.elem_family.{ElemFamily, all_families, is_by_type, pvec_family_of}
+use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
 
 fn str_null() ValType {
   ValType.Ref(true, HeapType.Named("rt_types__String"))
@@ -76,7 +76,7 @@ pub fn module(eq_layouts: EqTypeLayouts) WasmModule {
     eq_dict_fn(),
     eq_variant_fn(),
   ]
-    .concat(all_families().filter(is_by_type).map(eq_typed_vec_fn))
+    .concat(all_families().map(eq_typed_vec_fn))
     .concat(rec_eq_funcs)
     .concat(sum_eq_funcs)
     .append(eq_fn(eq_layouts))
@@ -525,19 +525,8 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
     _ => false,
   }
 
-  // A typed PVecI64 field/payload (storage-site typed Vector<Int>) is not
-  // understood by generic `eq`, which compares only boxed PVec structurally and
-  // falls back to reference equality for the distinct PVecI64 struct. Box both
-  // operands to PVec first (rt_arr__box_i64) so `eq` compares by contents.
-  pvec_fam := pvec_family_of(vt)
-  typed_eq: String? = case pvec_fam {
-    .Some(fam) => if is_by_type(fam) {
-      .Some("eq_vec${fam.suffix}")
-    } else {
-      .None
-    },
-    .None => .None,
-  }
+  // Every unboxed vector has its own comparison; `eq` takes the others.
+  vec_eq := pvec_family_of(vt).map(fn(fam) { "eq_vec${fam.suffix}" })
   get_both: Vector<Instr> = if is_extern {
     [
       Instr.LocalGet(0),
@@ -546,19 +535,6 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
       Instr.LocalGet(1),
       Instr.StructGet(qualified_sym, field_idx),
       Instr.AnyConvertExtern,
-    ]
-  } else if pvec_fam.is_some() and typed_eq.is_none() {
-    box_call := case pvec_fam {
-      .Some(fam) => fam.box_call,
-      .None => error("field_eq_instrs: pvec family disappeared"),
-    }
-    [
-      Instr.LocalGet(0),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.Call(box_call),
-      Instr.LocalGet(1),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.Call(box_call),
     ]
   } else {
     [
@@ -573,7 +549,7 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
     .I32 => [Instr.I32Eq],
     .I64 => [Instr.I64Eq],
     .F64 => [Instr.F64Eq],
-    _ => [Instr.Call(typed_eq.unwrap_or("eq"))],
+    _ => [Instr.Call(vec_eq.unwrap_or("eq"))],
   }
   get_both
     .concat(compare)
@@ -720,7 +696,7 @@ fn record_eq_dispatch(record_layouts: Vector<WasmRecordLayout>) Vector<Instr> {
 
 fn typed_vec_eq_dispatch() Vector<Instr> {
   instrs: Vector<Instr> = []
-  for fam in all_families().filter(is_by_type) {
+  for fam in all_families() {
     vec := HeapType.Named(fam.pvec_type)
     instrs = .concat(
       [

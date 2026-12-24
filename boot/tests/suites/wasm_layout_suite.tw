@@ -1,9 +1,10 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.backend.repr_policy.{ElemRepr}
 use compiler.codegen.wasm_layout.{
-  WasmRecordLayout, WasmValType, layout_of, mono_to_key, nominal_struct_sym, val_type_of,
-  val_type_of_mono,
+  WasmRecordLayout, WasmValType, layout_of, mono_to_key, nominal_struct_sym, pvec_wasm_type,
+  val_type_of, val_type_of_mono,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
@@ -202,13 +203,10 @@ fn test_layout_result() Result<Void, String> {
 // ── layout_of: containers ───────────────────────────────────────────
 fn test_layout_vector() Result<Void, String> {
   env := resolver.empty_env()
-  l := layout_of(.Vector(.Int), env)
+  l := layout_of(.Vector(.String), env)
 
   case l {
-    .Vector_(inner) => case inner {
-      .Scalar(.WI64) => .Ok({}),
-      _ => assert.fail("expected inner Scalar(WI64)"),
-    },
+    .Vector_(_) => .Ok({}),
     _ => assert.fail("expected Vector_ layout"),
   }
 }
@@ -451,10 +449,9 @@ fn test_mono_to_key_stable() Result<Void, String> {
 }
 
 // ── layout_of: typed vector fields ──────────────────────────────────
-fn test_layout_record_vector_int_field_becomes_pveci64_when_flagged() Result<Void, String> {
+fn test_layout_record_vector_int_field_is_pveci64() Result<Void, String> {
   fields := [ResolvedField.{ name: "col", ty: .Vector(.Int) }]
   base := env_with_record("Col", 30, fields)
-  base.typed_vector_fields["30:0"] = true
   l := layout_of(.Named(TypeId.{ id: 30 }, []), base)
 
   case l {
@@ -473,8 +470,8 @@ fn test_layout_record_vector_int_field_becomes_pveci64_when_flagged() Result<Voi
   }
 }
 
-fn test_layout_record_vector_int_field_stays_boxed_when_not_flagged() Result<Void, String> {
-  fields := [ResolvedField.{ name: "col", ty: .Vector(.Int) }]
+fn test_layout_record_vector_string_field_is_boxed() Result<Void, String> {
+  fields := [ResolvedField.{ name: "col", ty: .Vector(.String) }]
   base := env_with_record("Col", 31, fields)
   l := layout_of(.Named(TypeId.{ id: 31 }, []), base)
 
@@ -499,10 +496,9 @@ fn test_layout_record_vector_int_field_stays_boxed_when_not_flagged() Result<Voi
 }
 
 // ── layout_of: typed vector payloads ────────────────────────────────
-fn test_layout_sum_vector_int_payload_becomes_pveci64_when_flagged() Result<Void, String> {
+fn test_layout_sum_vector_int_payload_is_pveci64() Result<Void, String> {
   variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.Int)], tag: 0 }]
   base := env_with_sum("Wrap", 32, variants)
-  base.typed_vector_payloads["32:0:0"] = true
   l := layout_of(.Named(TypeId.{ id: 32 }, []), base)
 
   case l {
@@ -521,8 +517,8 @@ fn test_layout_sum_vector_int_payload_becomes_pveci64_when_flagged() Result<Void
   }
 }
 
-fn test_layout_sum_vector_int_payload_stays_boxed_when_not_flagged() Result<Void, String> {
-  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.Int)], tag: 0 }]
+fn test_layout_sum_vector_string_payload_is_boxed() Result<Void, String> {
+  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.String)], tag: 0 }]
   base := env_with_sum("Wrap", 33, variants)
   l := layout_of(.Named(TypeId.{ id: 33 }, []), base)
 
@@ -562,6 +558,20 @@ fn test_symbols_of_lookalike_names() Result<Void, String> {
 }
 
 // ── Suite ───────────────────────────────────────────────────────────
+fn assert_pvec_name(elem: ElemRepr, want: String) Result<Void, String> {
+  case pvec_wasm_type(elem) {
+    .Ref(_, .Named(name)) => assert.equal(name, want),
+    _ => .Err("expected a named ref"),
+  }
+}
+
+fn test_pvec_wasm_type_per_family() Result<Void, String> {
+  try assert_pvec_name(.I64, "rt_types__PVecI64")
+  try assert_pvec_name(.I32, "rt_types__PVecBool")
+  try assert_pvec_name(.F64, "rt_types__PVecF64")
+  assert_pvec_name(.Byte, "rt_types__PVecByte")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("wasm layout")
@@ -600,20 +610,21 @@ pub fn suite() runner.Suite {
     .test("mono_to_key Result", test_mono_to_key_result)
     .test("mono_to_key stable", test_mono_to_key_stable)
     .test("struct symbols of lookalike names", test_symbols_of_lookalike_names)
+    .test("pvec_wasm_type per family", test_pvec_wasm_type_per_family)
     .test(
-      "layout_of record Vector<Int> field becomes PVecI64 when flagged typed",
-      test_layout_record_vector_int_field_becomes_pveci64_when_flagged,
+      "layout_of record Vector<Int> field is PVecI64",
+      test_layout_record_vector_int_field_is_pveci64,
     )
     .test(
-      "layout_of record Vector<Int> field stays boxed when not flagged",
-      test_layout_record_vector_int_field_stays_boxed_when_not_flagged,
+      "layout_of record Vector<String> field is boxed",
+      test_layout_record_vector_string_field_is_boxed,
     )
     .test(
-      "layout_of sum Vector<Int> payload becomes PVecI64 when flagged typed",
-      test_layout_sum_vector_int_payload_becomes_pveci64_when_flagged,
+      "layout_of sum Vector<Int> payload is PVecI64",
+      test_layout_sum_vector_int_payload_is_pveci64,
     )
     .test(
-      "layout_of sum Vector<Int> payload stays boxed when not flagged",
-      test_layout_sum_vector_int_payload_stays_boxed_when_not_flagged,
+      "layout_of sum Vector<String> payload is boxed",
+      test_layout_sum_vector_string_payload_is_boxed,
     )
 }

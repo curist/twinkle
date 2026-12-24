@@ -50,8 +50,7 @@ pub type MutVecRegion = .{
 
 // Resolved builtin FuncIds the detector keys on. The boxed `freeze_box` and each
 // family's typed builder freeze both count as a collect producer: a `collect`
-// over a claimable vector lowers to the boxed builder unless typed-vector routing
-// promoted it to the family builder, so accept either (the element-family gate is
+// over a claimable vector may end in either, so accept both (the element-family gate is
 // what actually restricts the claim set). `typed_freeze` maps a family suffix to
 // its `vector$builder_freeze<suffix>` id, resolved per registered mutvec family.
 type OpIds = .{

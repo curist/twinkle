@@ -1673,7 +1673,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("no persistent set_at__Bool clone found in WAT"),
         }
         try assert.ok(
-          base.contains("rt_arr__set_in_place"),
+          base.contains("rt_arr__set_bool"),
           "original clone must keep the persistent trie write",
         )
         try assert.ok(!base.contains("mutvec_set_bool"), "original clone must NOT be flattened")

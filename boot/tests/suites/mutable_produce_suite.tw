@@ -477,8 +477,8 @@ pub fn suite() runner.Suite {
           mutable_select.phase8a_policy(),
         )
         try assert.str_contains(rendered, "selected")
-        try assert.str_contains(rendered, "vector$set_unsafe")
-        try assert.str_contains(rendered, "vector$set_in_place")
+        try assert.str_contains(rendered, "vector$set_i64")
+        try assert.str_contains(rendered, "vector$set_in_place_i64")
         .Ok({})
       },
     )
@@ -490,8 +490,8 @@ pub fn suite() runner.Suite {
           mutable_select.persistent_only_policy(),
         )
         try assert.str_contains(rendered, "policy_disabled")
-        try assert.str_contains(rendered, "vector$set_unsafe")
-        try assert.str_contains(rendered, "vector$set_in_place")
+        try assert.str_contains(rendered, "vector$set_i64")
+        try assert.str_contains(rendered, "vector$set_in_place_i64")
         .Ok({})
       },
     )
@@ -501,7 +501,7 @@ pub fn suite() runner.Suite {
         rendered := try stale_audit_rendered_for("phase8a_vector_set_fresh")
         try assert.str_contains(rendered, "ArgumentShapeMismatch")
         try assert.str_contains(rendered, "stale_or_ignored")
-        try assert.str_contains(rendered, "vector$set_unsafe")
+        try assert.str_contains(rendered, "vector$set_i64")
         .Ok({})
       },
     )

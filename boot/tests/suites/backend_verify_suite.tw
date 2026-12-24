@@ -122,8 +122,6 @@ fn replace_func(prepared: PreparedModule, pf: PreparedFunc) PreparedModule {
     anf: prepared.anf,
     closure_captures: prepared.closure_captures,
     funcs: [pf],
-    typed_vector_fields: Dict.new(),
-    typed_vector_payloads: Dict.new(),
     mutable_decisions: mutable_select.empty_decision_table(),
     mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
@@ -514,8 +512,6 @@ pub fn suite() runner.Suite {
           anf: prepared.anf,
           closure_captures: bad_caps,
           funcs: prepared.funcs,
-          typed_vector_fields: Dict.new(),
-          typed_vector_payloads: Dict.new(),
           mutable_decisions: mutable_select.empty_decision_table(),
           mutable_emit_policy: mutable_select.persistent_only_policy(),
         }
@@ -685,14 +681,14 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "an intrinsic read of an unboxed vector is rejected",
+      "an intrinsic read of a vector in another form is rejected",
       fn() {
-        // `vector$get` reads the boxed struct directly; nothing converts its operand.
+        // `vector$get` reads the fields of the struct; nothing converts its operand.
         call_on_vector(
           "vector$get",
           [.ALitInt(0)],
           .Optional(.Int),
-          .TypedVec(.I64),
+          .TypedVec(.F64),
           "vector repr mismatch at vector$get",
         )
       },
@@ -717,14 +713,14 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "an append result keeps the representation of its base",
+      "an append to a vector in another form is rejected",
       fn() {
         call_on_vector(
           "vector$append",
           [.ALitInt(0)],
           .Vector(.Int),
-          .TypedVec(.I64),
-          "vector repr mismatch at result of vector$append",
+          .TypedVec(.F64),
+          "vector repr mismatch at call arg 0 of vector$append_i64",
         )
       },
     )
@@ -738,7 +734,7 @@ pub fn suite() runner.Suite {
           \\
           ,
           is_pattern_slot,
-          .TypedVec(.I64),
+          .TypedVec(.F64),
           "vector repr mismatch at tuple pattern binding",
         )
       },
@@ -757,7 +753,7 @@ pub fn suite() runner.Suite {
           \\
           ,
           is_pattern_slot,
-          .TypedVec(.I64),
+          .TypedVec(.F64),
           "vector repr mismatch at tuple pattern binding",
         )
       },

@@ -380,7 +380,7 @@ fn test_checked_narrowing_vector_index() Result<Void, String> {
   // Vector indexing should emit a checked i64→i32 narrowing with trap,
   // not a bare i32.wrap_i64.  The hallmark is the upper-bound constant.
   wat := try assert_codegen_src_compiles(
-    "xs: Vector<Int> = [10, 20, 30]\n_ := xs[1]\n",
+    "xs := [\"a\", \"b\", \"c\"]\n_ := xs[1]\n",
     "checked narrowing vector index",
   )
   try assert.str_contains(wat, "i64.const 2147483647")
@@ -412,20 +412,20 @@ fn test_checked_narrowing_string_index() Result<Void, String> {
 }
 
 fn test_large_vector_literal_uses_runtime_push() Result<Void, String> {
+  items := collect i in 0..33 { "\"s${i}\"" }
   wat := try assert_codegen_src_compiles(
-    "xs: Vector<Int> = [\n  0, 1, 2, 3, 4, 5, 6, 7, 8, 9,\n  10, 11, 12, 13, 14, 15, 16, 17, 18, 19,\n  20, 21, 22, 23, 24, 25, 26, 27, 28, 29,\n  30, 31, 32\n]\nprintln(xs[0].to_string())\nprintln(xs[31].to_string())\nprintln(xs[32].to_string())\n",
+    "xs := [${items.join(", ")}]\nprintln(xs[0])\nprintln(xs[31])\nprintln(xs[32])\n",
     "large vector literal uses runtime push",
   )
-  try assert.str_contains(wat, "call $rt_arr__push")
-  .Ok({})
+  assert.str_contains(wat, "call $rt_arr__push")
 }
 
-fn test_bool_typed_vector_call_arg_boxes_to_param_abi() Result<Void, String> {
+fn test_bool_vector_call_arg_is_unboxed() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
     "fn any_true(flags: Vector<Bool>) Bool {\n  for f in flags { if f { return true } }\n  false\n}\nfn go(elems: Vector<Int>) Bool {\n  ml := collect e in elems { e > 0 }\n  any_true(ml)\n}\nprintln(go([1, 2, 3]).to_string())\n",
-    "Bool typed vector direct-call arg boxes to Vector ABI",
+    "Bool typed vector direct-call arg",
   )
-  try assert.str_contains(wat, "call $rt_arr__box_bool")
+  try assert.str_contains(wat, "(param $p0 (ref null $rt_types__PVecBool))")
   .Ok({})
 }
 
@@ -1448,8 +1448,8 @@ pub fn suite() runner.Suite {
       test_large_vector_literal_uses_runtime_push,
     )
     .test(
-      "Bool typed vector call arg boxes to Vector param ABI",
-      test_bool_typed_vector_call_arg_boxes_to_param_abi,
+      "a Vector<Bool> argument is passed unboxed",
+      test_bool_vector_call_arg_is_unboxed,
     )
     .test("first-class function arg wraps as closure", test_closure_first_class_function_arg)
     .test("closure type is subtype of base", test_closure_struct_is_subtype_of_base)

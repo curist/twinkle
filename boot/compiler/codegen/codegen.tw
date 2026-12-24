@@ -17,6 +17,7 @@ use @std.buffer.{Buffer}
 use @std.date
 use @std.proc
 
+use compiler.always_copy.{always_copies}
 use compiler.anf.{AnfModule}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{ClosureConversion, convert_closures}
@@ -57,7 +58,6 @@ use compiler.core_ir.{LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
-use compiler.ownership_mode.{OwnershipMode, always_copies, is_flat, ownership_mode}
 use compiler.resolver.{ResolvedEnv, build_ref_field_table}
 
 fn timings_enabled() Bool {
@@ -346,12 +346,10 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("prepare_backend", t2 - t1p)
   }
 
-  if ownership_mode() != OwnershipMode.Off {
-    prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
 
-    if timed {
-      log_time("insert_ownership", date.now() - t2)
-    }
+  if timed {
+    log_time("insert_ownership", date.now() - t2)
   }
 
   .{
@@ -439,13 +437,8 @@ fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) Linked
   log_phase("begin link")
   eq_layouts := collect_eq_type_layouts(registry.layout_cache)
   modules := runtime_modules(eq_layouts).append(user_module)
-  mode := ownership_mode()
-  if mode != OwnershipMode.Off {
-    modules = owned_vec.with_ownership(modules, always_copies(mode), is_flat(mode))
-  }
-  if is_flat(mode) {
-    modules = flat_vec.with_flat_storage(modules, always_copies(mode))
-  }
+  modules = owned_vec.with_ownership(modules, always_copies())
+  modules = flat_vec.with_flat_storage(modules, always_copies())
   linked := case link(modules, .None) {
     .Ok(l) => l,
     .Err(errors) => {

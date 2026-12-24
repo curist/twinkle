@@ -157,6 +157,20 @@ pub fn module() WasmModule {
       },
       .{
         module: "rt.arr",
+        name: "len_i64",
+        as_sym: "arr_len_i64",
+        params: [.Ref(true, .Named("rt_types__PVecI64"))],
+        results: [.I32],
+      },
+      .{
+        module: "rt.arr",
+        name: "get_i64",
+        as_sym: "arr_get_i64",
+        params: [.Ref(true, .Named("rt_types__PVecI64")), .I32],
+        results: [.I64],
+      },
+      .{
+        module: "rt.arr",
         name: "to_array",
         as_sym: "arr_to_array",
         params: [pvec_NULL],
@@ -2642,18 +2656,18 @@ fn freeze_dense_fn() FuncDef {
 // ── build_dense_test(hashes, keys, vals) -> ref PDict ─── TEST-ONLY (temporary) ─
 // Build a PDict directly from parallel engineered (hash, key, value) vectors,
 // bypassing hash_key so tests can force deep-prefix and full-hash-collision
-// shapes. Keys/vals are stored as their already-boxed anyref elements; only the
-// hash is unboxed to i64 (mirroring hash_key's i31 / BoxedInt idiom).
+// shapes.
 fn build_dense_test_fn() FuncDef {
-  // p0=hashes, p1=keys, p2=vals; L3=n, L4=dense, L5=i, L6=hbox, L7=h
+  // p0=hashes, p1=keys, p2=vals; L3=n, L4=dense, L5=i, L6=h
+  ints := ValType.Ref(true, .Named("rt_types__PVecI64"))
   .{
     name: "build_dense_test",
-    params: [pvec_NULL, pvec_NULL, pvec_NULL],
+    params: [ints, ints, ints],
     results: [pdict_REF],
-    locals: [.I32, arr_NULL, .I32, .Anyref, .I64],
+    locals: [.I32, arr_NULL, .I32, .I64],
     body: [
       .LocalGet(0),
-      .Call("arr_len"),
+      .Call("arr_len_i64"),
       .LocalSet(3),
       .RefNull(.Any),
       .LocalGet(3),
@@ -2673,30 +2687,24 @@ fn build_dense_test_fn() FuncDef {
               .LocalGet(3),
               .I32GeS,
               .BrIf("dexit"),
-              // hbox = hashes[i]; h = unbox(hbox)
+              // h = hashes[i]
               .LocalGet(0),
               .LocalGet(5),
-              .Call("arr_get"),
+              .Call("arr_get_i64"),
               .LocalSet(6),
-              .LocalGet(6),
-              .RefTest(false, .I31),
-              .If(
-                .Some(.I64),
-                [.LocalGet(6), .RefCast(false, .I31), .I31GetU, .I64ExtendI32U],
-                [.LocalGet(6), .RefCast(false, .Named(t_BOXED_INT)), .StructGet(t_BOXED_INT, 0)],
-              ),
-              .LocalSet(7),
               // dense[i] = HamtEntry{ h, keys[i], vals[i], order_index: i }
               .LocalGet(4),
               .RefAsNonNull,
               .LocalGet(5),
-              .LocalGet(7),
+              .LocalGet(6),
               .LocalGet(1),
               .LocalGet(5),
-              .Call("arr_get"),
+              .Call("arr_get_i64"),
+              .StructNew(t_BOXED_INT),
               .LocalGet(2),
               .LocalGet(5),
-              .Call("arr_get"),
+              .Call("arr_get_i64"),
+              .StructNew(t_BOXED_INT),
               .LocalGet(5),
               .StructNew(t_HAMT_ENTRY),
               .ArraySet(t_ARRAY),

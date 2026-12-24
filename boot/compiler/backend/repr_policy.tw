@@ -25,9 +25,7 @@ pub fn boxed_mutvec_family_of(vector_mono: MonoType) ElemFamily? {
 }
 
 /// candidate_typed_vec_family returns the *candidate* typed element family for a
-/// Vector<T> whose T is a currently-supported primitive, else .None. Whether a
-/// given storage site actually uses a typed repr is decided elsewhere (e.g.
-/// route_typed_vec / typed-storage layout) — not by this function.
+/// Vector<T> whose T is a currently-supported primitive, else .None.
 /// Eligibility is defined by the elem_family registry: any element type with a
 /// registered family is a candidate.
 pub fn candidate_typed_vec_family(mono: MonoType) ElemRepr? {

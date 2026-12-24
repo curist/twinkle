@@ -16,7 +16,7 @@ use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FuncId, LocalId}
-use compiler.elem_family.{family_by_type}
+use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -673,7 +673,7 @@ fn rewrite_call(
 // ── Index rewriting ─────────────────────────────────────────────────
 // Whether a vector of `elem` always holds bare elements, so that a read needs no unwrap.
 fn reads_bare(elem: MonoType) Bool {
-  family_by_type(.Vector(elem)).is_some()
+  elem_family_of(.Vector(elem)).is_some()
 }
 
 fn rewrite_index(
