@@ -338,3 +338,54 @@ Lines are of the file, to show scale.
 
 The only part that can go is a fraction of `mutable_produce`. Against that, the check adds
 about 1.9k lines.
+
+## Follow-up: flat storage at run time
+
+The spike left one question: can a vector stay flat across a call without a proof? A
+vector without a root already keeps all its elements in the tail. If the tail may have any
+length, flat becomes a state of the vector. A last use hands it on unchanged, and a write
+goes in place while it is owned.
+
+`examples/performance/compiler/flat_storage/bench.mjs` on `spike/runtime-uniqueness` tests
+this in hand-written Wasm GC. **It measures a model, not the compiler.** Ratios are of the
+fastest runs, over three repetitions, because the machine was busy.
+
+| Case | Proven flat | Owned tree | Flat at run time |
+|---|---|---|---|
+| `bubble` in a helper | 1x | 11-14x | 2.2-2.3x |
+| `sieve`, writes in a helper | 1x | 5.7-6.5x | 1.2-1.3x |
+
+`permute` has six elements and never becomes a tree, so flat storage is not what it needs.
+Against proven flat, unboxed elements without the state record take 1.6x, with the record
+2.0-2.1x, and boxed elements with the record 3.3-4.1x. Its loss is boxing and allocation.
+
+Reading a tree costs no more that could be seen. The branch on the root takes the place of
+the present one on the length.
+
+### Writing a shared flat vector
+
+| Case, against the owned tree | Convert to a tree | Copy flat |
+|---|---|---|
+| `bubble` after one share | 1.1-1.3x | 0.2x |
+| Snapshot, then write all | 1.2x | 0.25x |
+| Share before every write, 100 elements | 0.8-1.0x | 0.8-1.1x |
+| The same, 1000 | 0.7-1.2x | 5-7x |
+| The same, 10000 | 1.0x | 28-29x |
+| The same, 100000 | 0.9-1.0x | 65-72x |
+
+Converting is the safe rule. It must rewrite the shared header itself, which no program can
+observe. Otherwise writing repeatedly to one old version would convert it every time.
+Copying flat is faster when many writes follow, but the cost of a bad guess grows with the
+length. It suits only vectors of about a hundred elements.
+
+### What it means
+
+Putting these ratios for the three benchmarks into the AWFY result gives about 1.05x to
+1.08x. In the real compiler the tree lost up to twice as much as in this model; allowing
+for that gives about 1.15x. The limit is 1.10x, so this is **promising and not settled**.
+
+Not covered: append and spare capacity, `slice` and `concat` on flat vectors, element types
+other than `Int`, and code size from the wider inline paths.
+
+The next step would be an experiment in the compiler, limited to `Vector<Int>`, stored
+unboxed in record fields too. It should be judged by AWFY with the static passes off.
