@@ -2,7 +2,9 @@
 
 **Status:** Both spikes are done. The ownership check alone cannot replace the analysis. With
 flat storage as a run-time state most of the work across calls could go, but not every
-criterion holds. See the findings of each spike. Nothing here is adopted.
+criterion holds. A third step showed that the type alone can decide how `Int` and `Bool`
+vectors are stored, which removes the boxing problem. See the findings of each. Nothing here
+is adopted.
 
 ## Goal
 
@@ -655,7 +657,7 @@ Still open before adoption:
 
 ## Third step: storage decided by the type alone
 
-**Status:** In progress, on `spike/runtime-uniqueness`.
+**Status:** Done, on `spike/runtime-uniqueness`. The rule holds; findings below.
 
 The direction is to adopt flat storage and then remove the static analysis. The boxing
 problem comes first, because it could still sink the design: one vector kept in a container,
@@ -681,3 +683,140 @@ that chooses the storage, not add to it.
 
 **Stop** if it needs whole-vector conversions on ordinary paths, or another analysis of the
 whole program.
+
+### Findings of the third step
+
+**The rule holds. Recommendation: continue**, with `Float` and `Byte` next. `Vector<Int>`
+and `Vector<Bool>` have one form everywhere and nothing on an ordinary path converts them.
+One criterion is met only in part: the compiler gets smaller once `Float` and `Byte` follow
+the same rule, not before.
+
+#### Why vectors were boxed, and what each place needed
+
+| Place | Why it boxed | Now |
+| --- | --- | --- |
+| Containers, `Cell`, channels, tasks, function values, generic enum payloads | the helpers that store into an `anyref` converted first, and those that read cast to the boxed struct | stored as they are; the reader's type names the struct |
+| Closure captures | already stored as they are; the closure's arguments and result were not | as above |
+| Globals, record fields, results | the layout of a vector type was always the boxed struct | the layout follows the element type |
+| `slice`, `concat`, `drop_last`, `append` to an uneven tree, continuing a builder | existed for boxed vectors only | typed copies, made from the boxed ones by replacing the names of the element array and the vector struct (`retype.tw`) |
+| `sort`, `Dict.keys`, the positions given to `gather` | took or returned boxed vectors | typed forms |
+| Comparing values inside containers | compared elements of boxed vectors only | tests for the typed structs, and a loop for each |
+| Generic code | none is left after monomorphization; the operation chosen was still the boxed one | `typed_vector_ops.tw` replaces it, looking at the type of one operand and nothing else |
+| Exported library functions | the host reads and builds boxed vectors | see below |
+
+Nothing in this list needed a whole-program analysis.
+
+#### Remaining whole-vector conversions
+
+- **Host boundary of a library**, where a vector becomes an array of host values anyway: once
+  boxed on the way in and out. `Int` and `Bool` vectors cannot be passed to extern functions,
+  today or now.
+- None elsewhere. The backend verifier now rejects a conversion between the two forms of
+  these vectors, and the generated code of AWFY, the fixtures, the container benchmark
+  and the compiler calls none.
+
+Two costs that are not conversions but look alike: a flat vector longer than 64 elements still
+becomes a tree in its own header when it is cut, joined, or written while shared; and `Dict.keys`
+copies the keys into a new vector, as it does today.
+
+#### Results
+
+All static passes that use ownership facts are off for flat storage, `Dict` and record decisions
+included. "Before" is flat storage as the second spike left it. Median, with the range in
+brackets; ratios are to today.
+
+| Vectors kept in containers (ms) | Today | Before | By type | Ratio |
+| --- | --- | --- | --- | --- |
+| read a grid | 9.4 [9.3-10.1] | 9.4 | 5.6 [5.5-5.8] | 0.59x |
+| read a grid by rows | 10.2 [9.9-10.8] | 10.1 | 2.5 [2.5-2.7] | 0.25x |
+| write a grid | 63.6 [56.3-69.7] | 61.4 | 39.1 [38.6-43.7] | 0.62x |
+| take a row, write it, put it back | 12.6 [12.4-15.2] | 12.7 | 9.2 [9.0-10.3] | 0.73x |
+| game of life | 15.5 [14.9-16.6] | 36.7 | 9.5 [9.4-10.4] | 0.62x |
+| group into a `Dict` | 25.8 [24.3-27.2] | 26.0 | 22.0 [21.8-25.3] | 0.85x |
+| read groups | 24.3 [23.9-26.1] | 23.8 | 22.8 [22.5-29.3] | 0.94x |
+| adjacency lists | 35.0 [34.6-38.0] | 35.6 | 24.0 [23.7-38.0] | 0.69x |
+| sort groups | 3.4 [3.2-3.6] | 3.4 | 1.7 [1.7-1.9] | 0.50x |
+| cut rows and join them | 66.9 [66.3-73.0] | 37.4 | 51.9 [50.7-56.7] | 0.78x |
+| compare grids | 4.2 [4.1-4.3] | 4.2 | 0.7 [0.7-0.9] | 0.18x |
+| records in a vector | 52.9 [51.6-60.3] | 52.6 | 29.4 [29.1-36.0] | 0.56x |
+| captured by closures | 5.9 [5.8-11.8] | 3.2 | 3.2 [3.1-3.8] | 0.54x |
+
+| Update forms sharing one constructor (ms) | Today | Before | By type | Own constructors, by type |
+| --- | --- | --- | --- | --- |
+| inline loop | 6.4 [6.2-7.1] | 12.5 | 0.9 [0.9-0.9] | 0.9 |
+| record helper | 136.5 [126.2-156.1] | 12.9 | 2.1 [2.1-5.5] | 2.1 |
+| nested record | 125.0 [121.1-141.7] | 14.3 | 3.3 [3.3-5.4] | 3.3 |
+| indirect call | 129.0 [125.3-174.6] | 12.1 | 2.1 [2.0-2.2] | 2.1 |
+| snapshot, then writes | 70.8 [67.7-81.5] | 12.3 | 7.2 [7.1-13.4] | 7.1 |
+| append, then write | 82.9 [78.5-97.2] | 122.7 | 81.5 [78.9-113.1] | 79.3 |
+| append only | 12.6 [11.7-17.3] | 22.3 | 11.8 [11.3-17.9] | 11.3 |
+| mostly reads | 22.4 [22.1-34.6] | 22.1 | 2.6 [2.6-4.5] | 3.1 |
+
+**AWFY: 1.07x of today, against 1.09x before** (geometric mean of medians, seven runs, load
+average 5 to 11). A first set of nine runs under a load of 15 to 20 gave 1.16x and 1.07x, with ranges
+of a factor of two or more. What settles it is the code: `bounce`, `storage`, `json`, `permute` and
+`nbody` have the same instructions before and after, and the rest differ in the shape of
+unused locals or have fewer instructions. The losses against today stay those of the
+second spike: `permute` 3.05x, `bubble` 1.83x, `sieve` 1.49x.
+
+**The compiler building itself: not measured.** Other work kept disturbing the runs. The two or
+three runs of each took 36 to 69 s compiled as today, 31 to 41 s with flat storage before,
+and 35 to 56 s by type, which says nothing about a difference.
+
+#### Correctness
+
+- The compiler builds itself to a fixed point with the switch off, `on`, `flat`, `flat` without
+  static passes, and `flat_copy`, and each of those compilers emits today's bytes. With the
+  switch off, generated code is unchanged for the 69 programs compared.
+- The suite passes with the switch off. Compiled with flat storage and without static passes, and
+  then run, it passes too, without the five tests of `dict_builder_shapes`: they call a test-only
+  runtime function that takes boxed vectors, which the verifier rejects. Running the suite with
+  the switch on for the programs it compiles still needs new expectations, as found in the second
+  spike.
+- `vector_containers.tw` keeps vectors in each kind of value, reads them back, updates, compares,
+  prints and iterates them. All fixtures and examples print the same in every mode, apart
+  from timings and the trap text discussed in the second spike.
+- Random programs agree in eight modes: aliasing, resizing, and `containers.py`, which is new and
+  checks `Int` and `Bool` vectors in vectors, dicts, enums, records and closures against a model.
+- `independence.py` compares the code of a program with and without unrelated code that keeps a
+  vector somewhere. Before, 22 of its cases changed other functions; now none does.
+- A library with vector parameters and results, nested in vectors, records and dicts, gives the
+  host the same values with the switch off, `flat` and `flat_copy`.
+
+No wrong value was found. Two defects showed up as rejected programs while building this: the
+operation on a vector bound by a pattern was not replaced, and a record field kept the wrong
+ownership shape. The bootstrap compiler builds this branch; it does not specialize some
+functions that the self-hosted one does, before these changes as well.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Keeping a vector does not change other functions | met: 0 of the cases, 22 before |
+| Update forms keep their speed with a shared constructor | met: the same as with constructors of their own |
+| No whole-vector conversion on storing, reading back or calling | met; the verifier enforces it |
+| Container programs at most 1.2x of today, AWFY not worse than flat storage | met: 0.18x to 0.94x; AWFY 1.07x against 1.09x |
+| Output the same in every mode | met |
+| The compiler gets smaller, counting what the rule makes unnecessary | **not met for `Int` and `Bool` alone**; expected to be met with `Float` and `Byte`, see below |
+
+Neither stop condition applies.
+
+#### Code
+
+This step adds about 1,170 lines net to the compiler, of which about 450 are runtime operations for
+flat vectors, 200 the choice of operation and 180 the retyping. For `Int` and `Bool` vectors it
+makes `vector_storage.tw` (519 lines) and all of `route_typed_vec` (2,954) unnecessary with the
+switch on: neither finds anything left to do for them. Both files stay for `Float` and `Byte`.
+Of `route_typed_vec`, the second spike had already counted about 1,900 lines as removable, so
+what the rule adds to that is about 1,050 lines and `vector_storage.tw`, together some 1,570
+against the 1,170 added. This is counted, not tried by deleting.
+
+**`Float` and `Byte`** are not covered at almost no cost, so they are left for next. They need the
+ownership word in their headers, `set`, `append` and the in-place forms, which the generic
+runtime family can generate, and a decision for the byte operations on strings, which take the
+boxed form today. Containers, closures and comparison would then need nothing new.
+
+#### What was not tested
+
+- `Float` and `Byte` under this rule, and engines other than V8.
+- How much memory is used, and compile time on a quiet machine.

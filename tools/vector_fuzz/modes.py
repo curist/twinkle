@@ -16,6 +16,7 @@ MODES = {
     'on': {'TWINKLE_RUNTIME_OWNERSHIP': 'on', **NO_STATIC},
     'on, static': {'TWINKLE_RUNTIME_OWNERSHIP': 'on'},
     'flat': {'TWINKLE_RUNTIME_OWNERSHIP': 'flat', **NO_STATIC},
+    'flat_copy': {'TWINKLE_RUNTIME_OWNERSHIP': 'flat_copy', **NO_STATIC},
     'flat, static': {'TWINKLE_RUNTIME_OWNERSHIP': 'flat'},
 }
 

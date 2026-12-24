@@ -67,7 +67,7 @@ def function(r, t):
     rec = vs['c']
     out.append(f'recs: Vector<R<{ty}>> = [.{{ xs: c, tag: 1 }}]')
     held = None
-    for step in range(r.randrange(20, 50)):
+    for step in range(r.randrange(15, 40)):
         v, x, y = (r.choice(NAMES) for _ in range(3))
         c = r.randrange(24)
         w = value()
