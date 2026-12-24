@@ -4719,9 +4719,21 @@ fn check_variant_pattern(
       ctx,
       diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
     },
-    .None => .{
-      ctx,
-      diags: diags.append(.Error(.VariantTypeMismatch(.{ span: s, name, ty: zonked }))),
+    .None => {
+      // The types of the variables are as open as that of the variant.
+      case zonked {
+        .MetaVar(_) => {
+          for sub in sub_pats {
+            for variable in pattern_variables(sub) {
+              m := ctx.fresh_meta()
+              ctx = m.ctx.bind_local(variable, m.ty)
+            }
+          }
+        },
+        _ => {},
+      }
+
+      .{ ctx, diags: diags.append(.Error(.VariantTypeMismatch(.{ span: s, name, ty: zonked }))) }
     },
   }
 }
@@ -8659,27 +8671,32 @@ fn without_follow_ups(diags: Vector<DiagKind>) Vector<DiagKind> {
   }
 }
 
-// The open type that is the reason of an error, and where it is.
+// The open type that is the reason of an error, and where it is. A vector has no field `foo`
+// whatever its elements are, but it can only be printed if they can.
 fn open_type_in(d: DiagKind) (Span, MonoType)? {
-  (span, ty) := case d {
+  (span, ty, by_parts) := case d {
     .Error(.AmbiguousType(e)) => return .Some((e.span, MonoType.Void)),
-    .Error(.NoField(e)) => (e.span, e.ty),
-    .Error(.NoMethod(e)) => (e.span, e.ty),
-    .Error(.NotARecord(e)) => (e.span, e.ty),
-    .Error(.NotIterable(e)) => (e.span, e.ty),
-    .Error(.NotIndexable(e)) => (e.span, e.ty),
-    .Error(.InvalidScrutinee(e)) => (e.span, e.ty),
-    .Error(.InvalidOperand(e)) => (e.span, e.ty),
-    .Error(.TryOperandError(e)) => (e.span, e.ty),
-    .Error(.CannotInterpolate(e)) => (e.span, e.ty),
-    .Error(.ContractViolation(e)) => (e.span, e.ty),
+    .Error(.NoField(e)) => (e.span, e.ty, false),
+    .Error(.NoMethod(e)) => (e.span, e.ty, false),
+    .Error(.NotARecord(e)) => (e.span, e.ty, false),
+    .Error(.NotIterable(e)) => (e.span, e.ty, false),
+    .Error(.NotIndexable(e)) => (e.span, e.ty, false),
+    .Error(.InvalidScrutinee(e)) => (e.span, e.ty, false),
+    .Error(.VariantTypeMismatch(e)) => (e.span, e.ty, false),
+    .Error(.TryOperandError(e)) => (e.span, e.ty, false),
+    .Error(.InvalidOperand(e)) => (e.span, e.ty, true),
+    .Error(.CannotInterpolate(e)) => (e.span, e.ty, true),
+    .Error(.ContractViolation(e)) => (e.span, e.ty, true),
     _ => return .None,
   }
 
-  if contains_meta(ty) {
-    .Some((span, ty))
-  } else {
-    .None
+  case ty {
+    .MetaVar(_) => .Some((span, ty)),
+    _ => if by_parts and contains_meta(ty) {
+      .Some((span, ty))
+    } else {
+      .None
+    },
   }
 }
 

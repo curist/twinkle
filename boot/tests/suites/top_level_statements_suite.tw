@@ -246,6 +246,46 @@ fn test_type_not_known_yet() Result<Void, String> {
   .Ok({})
 }
 
+// The type is open inside a pattern. One error is enough here too.
+fn test_pattern_of_unknown_type() Result<Void, String> {
+  for patterns in [
+    ".Some(.Dot) => 1, .Some(.Line(n)) => n, .None => 0",
+    ".Some(.Line(_)) => 1, _ => 0",
+  ] {
+    source := "type S = { Dot, Line(Int) }\nc := Cell.new(Option.None)\nfn put() Void { c.set(Option.Some(S.Dot)) }\nput()\nn := case c.get() { ${patterns} }\nprintln(\"\${n + 1}\")"
+    found := messages(source)
+
+    if found != ["the type of `c` is not known here"] {
+      return .Err("${found}: ${source}")
+    }
+  }
+
+  .Ok({})
+}
+
+// What is wrong whatever the open part of the type is.
+fn test_error_with_open_part() Result<Void, String> {
+  for (statement, expected) in [
+    ("println(a.foo())", "foo"),
+    ("a.x = 1", "x"),
+    ("case a { .Some(_) => {}, _ => {} }", "match"),
+  ] {
+    for source in [
+      "a := []\n${statement}\na = .append(1)",
+      "a := []\nfn f() Void { ${statement} }\nf()\na = .append(1)",
+    ] {
+      found := messages(source)
+
+      if !found.any(fn(m) { m.contains(expected) })
+        or found.any(fn(m) { m.contains("not known here") }) {
+        return .Err("${found}: ${source}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
 // The result of a function depends on such a value and on a later one.
 fn test_result_not_known_yet() Result<Void, String> {
   for ty in [":=", ": String ="] {
@@ -463,6 +503,8 @@ pub fn suite() runner.Suite {
     .test("a function can tell a type", test_types_told_by_functions)
     .test("a statement needs a type that is not known yet", test_type_not_known_yet)
     .test("a statement needs a result that is not known yet", test_result_not_known_yet)
+    .test("a pattern needs a type that is not known yet", test_pattern_of_unknown_type)
+    .test("an error that is none of an open type", test_error_with_open_part)
     .test("the annotation that is missing", test_shown_annotation)
     .test("a statement can tell a type", test_types_told_by_statements)
     .test("a statement only knows those before it", test_order_of_statements)
