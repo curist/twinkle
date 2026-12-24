@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 10, 14, 26, 2, 32, 8. Then
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 35, 10, 14, 26, 2, 32, 8. Then
 review the whole branch and merge it to main.
 
 Only correctness work goes on. The in-place work (4, 5, 6) and the two slowdowns (15, 31)
@@ -948,6 +948,10 @@ Print each comment once, where it stands. Check every operator, nested operands,
 calls and closures, comments at the end of a line and at the end of the operand, and that
 a second run changes nothing.
 
+The formatter also drops a `///` comment before a top-level value, as in `/// Doc.` above
+`pub x := 1`. Formatting must keep every comment, exactly once; test the comment forms before
+each kind of top-level item.
+
 ## Task 33: `Task` across modules, and checks that depend on order
 
 - A program fails to link with "imported FuncId .. targets missing function" when only an
@@ -1057,13 +1061,26 @@ statements in them can use what the other arms tell.
 An integer literal is still a `Byte` only where one is already expected, so `if c { b } else
 { 1 }` works and `if c { 1 } else { b }` does not. That needs a different mechanism.
 
+## Task 35: A false deadlock after a task is received from a channel
+
+This prints 3, as it should, then stops with "task deadlock: remaining tasks are all blocked
+awaiting each other" and exit code 1. Release 0.20.0 does the same.
+
+```tw
+c: Channel<Task<Int>> = Channel.bounded(2)
+c.send(Task.spawn(fn() { 3 }))
+case c.recv() { .Some(t) => println("${t.await()}"), .None => {} }
+```
+
+Find the cause first; it may be in the scheduler of the JS runtime or in the generated code.
+Test tasks sent through bounded and unbuffered channels, awaited by the receiver, by another
+task and by nobody. A real deadlock must still be reported.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does
 not already break a rule:
 
-- `twk fmt` drops a `///` comment before a top-level value, as in `/// Doc.` above
-  `pub x := 1`.
 - A generic function that calls itself at an ever-growing type makes the compiler hang
   instead of reporting an error. A generic type that contains itself at an ever-growing
   type does the same.
