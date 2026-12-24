@@ -183,9 +183,9 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
     ),
     .CannotSynthesize(d) => .{
       severity: .Error,
-      title: "cannot synthesize type for this expression",
+      title: diag.unknown_type_title(d.form),
       labels: [primary(d.span, .None)],
-      help_lines: ["add a type annotation to help the type checker"],
+      help_lines: diag.unknown_type_help(d.named),
     },
     .AmbiguousType(d) => .{
       severity: .Error,

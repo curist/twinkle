@@ -1960,7 +1960,12 @@ fn parse_case_expr(c: Cursor) ExprParse {
     arm_expr := parsed_arm_expr.value
     c = parsed_arm_expr.cursor
     arm_span := patt.span.merge(arm_expr.span)
-    arms = .append(CaseArm.{ pattern: patt, expr: arm_expr, span: arm_span })
+    comma_at: Int? = if c.kind() == .Comma {
+      .None
+    } else {
+      .Some(c.span_from(start_pos).end)
+    }
+    arms = .append(CaseArm.{ pattern: patt, expr: arm_expr, span: arm_span, comma_at })
 
     if c.kind() == .Comma {
       c = .advance()

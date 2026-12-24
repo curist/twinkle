@@ -196,7 +196,13 @@ pub type StringPart = { Literal(String), Interpolation(Expr) }
 
 pub type RecordEntry = .{ name: String, value: Expr?, span: Span }
 
-pub type CaseArm = .{ pattern: Pattern, expr: Expr, span: Span }
+pub type CaseArm = .{
+  pattern: Pattern,
+  expr: Expr,
+  span: Span,
+  // Where a comma has to go before another arm can follow, if there is none after this arm.
+  comma_at: Int?,
+}
 
 pub type CondArm = .{ condition: Expr?, body: Expr, span: Span }
 

@@ -966,6 +966,21 @@ Checked before starting:
 - `missing_arm_text` feeds `fixes`, the one source for both the terminal hint and the LSP
   quick fix, so fix it there.
 
+**Outcome.** A short form whose type is not known yet now waits, and is checked once, when
+another part of the expression has given the type. That one rule replaced the way `case`
+and `cond` put such arms last, and it covers vector literals, `if`, comparisons, arguments
+that share a type parameter, and the results of functions without an annotation, at any
+depth. No part is checked twice. A form left without a type is reported once, with the
+name to write, and no longer brings "cannot infer type" errors with it. The spec states
+the rule in section 14.
+
+The suggested arm is `error("TODO: handle .Dot")` where the `case` gives a value. The fix
+also adds the comma that a last arm can lack, and writes `false`, not `.false`, for a
+`Bool`. A module that defines its own `error` can still get an arm that does not fit.
+
+An integer literal is still a `Byte` only where one is already expected, so `if c { b } else
+{ 1 }` works and `if c { 1 } else { b }` does not. That needs a different mechanism.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does

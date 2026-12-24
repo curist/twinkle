@@ -109,7 +109,7 @@ type Point = .{ x: Int, y: Int }
 Record literal (two forms):
 
 ```tw
-// Anonymous — requires an expected record type from context
+// Anonymous — requires a record type from context (§14)
 p: Point = .{ x: 10, y: 20 }
 
 // Named constructor — always produces Point
@@ -141,6 +141,8 @@ case s {
   .UnitSquare => 1.0,
 }
 ```
+
+Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive unless it
 uses a `_ => ...` catch-all.
@@ -1377,11 +1379,38 @@ behavior.
 Most expressions **synthesize** a type bottom-up (classic HM); certain expressions
 are **checked** against an expected type from context:
 
-* **Anonymous record literals** (`.{ ... }`) — need an expected record type.
+* **Short forms** — variant literals (`.Dot`, `.Circle(1.0)`) and anonymous record
+  literals (`.{ ... }`) do not name their type, so the context has to give it (below).
 * **Annotated bindings** (`x: T = e`) — `e` is checked against `T`.
 * **Function arguments** — checked against the declared parameter type.
 * **Integer/character literals in `Byte` context** — a literal is accepted as
   `Byte` only when a `Byte` is expected and the value is in `0..255`.
+
+### Short forms
+
+The type of a short form is the one that its place expects: an annotation, a parameter
+or field type, a declared result type. Where nothing is expected, the parts of an
+expression that must have the same type give it to each other. One part that names the
+type is enough, in any position and at any depth:
+
+```tw
+xs := [.Rect(2.0, 3.0), Shape.Circle(1.0)]          // Vector<Shape>
+ps := [Point.{ x: 1, y: 2 }, .{ x: 3, y: 4 }]       // Vector<Point>
+s := if big { .Circle(9.0) } else { Shape.Dot }     // Shape
+ys := [[.Dot], [Shape.Dot]]                         // Vector<Vector<Shape>>
+os := [.None, .Some(.Dot), Option.Some(Shape.Dot)]  // Vector<Shape?>
+.Dot == s
+```
+
+Such parts are the elements of a vector literal, the branches of `if`, `case` and
+`cond`, both operands of a comparison, arguments whose parameters share a type
+parameter, and the results of a function without a result annotation. A part that never
+completes (§12) gives no type.
+
+The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
+an error: name the type of an element, or annotate the binding. The base of an index, a
+field access or a method call is an expression of its own, so `[.Dot][0] == s` is an
+error too.
 
 ### Generalization
 

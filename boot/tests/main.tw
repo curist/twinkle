@@ -150,6 +150,7 @@ use .suites.semantic_control_flow_suite
 use .suites.semantic_id_maps_suite
 use .suites.semantic_suite
 use .suites.semantic_tree_stringify_suite
+use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
 use .suites.slot_assign_suite
@@ -235,6 +236,7 @@ runner.run_all([
   resolver_suite.suite(),
   never_completes_suite.suite(),
   never_types_suite.suite(),
+  short_forms_suite.suite(),
   contract_method_suite.suite(),
   index_write_suite.suite(),
   function_value_suite.suite(),
