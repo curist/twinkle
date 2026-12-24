@@ -387,5 +387,44 @@ for that gives about 1.15x. The limit is 1.10x, so this is **promising and not s
 Not covered: append and spare capacity, `slice` and `concat` on flat vectors, element types
 other than `Int`, and code size from the wider inline paths.
 
-The next step would be an experiment in the compiler, limited to `Vector<Int>`, stored
-unboxed in record fields too. It should be judged by AWFY with the static passes off.
+## Second spike: flat storage in the compiler
+
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+Build the design above into the compiler, behind the same kind of switch, to decide
+whether the analysis can go. It is only worth adopting if the result is **simpler** than
+what it replaces, at similar or better performance.
+
+Scope: `Vector<Int>` and `Vector<Bool>` (`sieve` needs the second), stored unboxed in
+record fields too, because `permute` loses to boxing. Every operation must accept a flat
+vector; one without a flat path may convert it to a tree first. A shared flat vector that
+is written becomes a tree, unless it is short. Other element types, nested vectors and
+`Dict` stay as they are, and nothing existing is deleted.
+
+"Static passes off" means without in-place vector decisions, flat storage across calls and
+variant specialization. The local flat-storage pass and the builders stay on, since they
+need no ownership facts.
+
+**Early gate.** With flat `Vector<Int>` working and static passes off, `bubble` must be at
+most 4x slower than today. The owned tree was 18.8x. If it is not, stop and say why.
+
+**Adopt** if all hold:
+
+- no difference in output between modes, and the test suite passes apart from tests that
+  only look for a function name;
+- static passes off: AWFY at most 1.10x of today overall, and every single loss above 1.5x
+  explained;
+- the record helper, nested record, indirect call and snapshot forms stay at least twice
+  as fast as today;
+- sharing before every write is at most 1.5x slower than today, at every length;
+- reading trees, and the compiler building itself, are at most 5% slower, measured on a
+  quiet machine;
+- the code that could then be removed clearly outweighs the code added.
+
+**Stop** if any of these fails for a reason that belongs to the design. The analysis then
+stays, and the ownership check alone becomes a separate decision.
+
+- [ ] Flat `Vector<Int>`, and the early gate
+- [ ] `Vector<Bool>`
+- [ ] Unboxed vectors in record fields
+- [ ] Measurements and recommendation
