@@ -932,6 +932,10 @@ s := bump(r)      // changes `k` and changes it back
 println("${r == s}")
 ```
 
+The `Eq` contract in `docs/contracts.md` already covers this. `nan == nan` is false, a value compared
+with itself *may* skip its parts, and programs should not rely on either result. Both answers are
+within it, so this is a change in what some programs print, not a broken promise.
+
 With the type alone deciding, the answer no longer depends on other code. Matching today for all
 programs is not possible without boxes. Leaving `NaN` out, no difference was found; the bits of
 `NaN`, negative zero and subnormal elements are kept.
@@ -1021,8 +1025,9 @@ extern boxed. No wrong value was found.
 
 Neither stop condition applies.
 
-**Recommendation: continue** with deleting the analysis on the spike branch. Decide first whether
-comparing `NaN` as a number everywhere is accepted, since that changes what some programs print.
+**Recommendation: continue** with deleting the analysis on the spike branch. The `NaN` difference is
+allowed by the `Eq` contract, so it does not stand in the way; mention it in the release notes on
+adoption.
 
 #### Code
 
