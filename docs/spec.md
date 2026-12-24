@@ -629,8 +629,9 @@ expression statements introduce no name and must have type `Void`.
 **Type checking:** the statements are checked in source order, like those of a function
 body. A statement can use only the values bound before it, and where it needs a type, as
 in `a[0].len()`, the type must be known by then. It can come from an earlier statement or
-from the body of a function that uses the value, wherever that function is declared, and
-also if the function uses other values that are bound later:
+from the body of any function, wherever that function is declared and whatever else it uses.
+In a function, a top-level value has the type that it has in the end, whether or not that
+type is written:
 
 ```tw
 last := Cell.new([])

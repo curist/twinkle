@@ -56,6 +56,12 @@ pub type InferCtx = .{
   left_open: Dict<String, Vector<Int>>,
   // The types chosen for the type parameters that a result annotation would have declared.
   inferred_args: Vector<MonoType>,
+  // The types of top-level values that an earlier check of the module found. Functions see
+  // them where the value itself is only bound later. See `check`.
+  known_values: Dict<String, MonoType>,
+  // Function bodies are only asked for types. An error can go away when more is known, so the
+  // type of the expression that has it is open.
+  asking: Bool,
   next_meta: Int,
   current_ret: MonoType?,
   loop_depth: Int,
@@ -208,6 +214,8 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     open_calls: [],
     left_open: Dict.new(),
     inferred_args: [],
+    known_values: Dict.new(),
+    asking: false,
     next_meta: 0,
     current_ret: .None,
     loop_depth: 0,
@@ -2336,7 +2344,7 @@ fn settled(r: SynthOut, outer: Int) SynthOut {
 // Like `synth`, for a part of an expression whose other parts can still give the type of
 // a short form in this one.
 fn synth_part(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
-  r := ctx.synth_inner(expr, diags)
+  r := ctx.synth_inner(expr, diags).open_if_failed(diags.len())
 
   case r.ty {
     .Function(params, .Never) => r = .open_result(expr, params),
@@ -2350,8 +2358,20 @@ fn synth_part(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
 // it keeps the knowledge that it never returns.
 fn synth_exact(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   outer := ctx.short_forms.len()
-  r := ctx.synth_inner(expr, diags).settled(outer)
+  r := ctx.synth_inner(expr, diags).open_if_failed(diags.len()).settled(outer)
   .{ ty: r.ty, ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, r.ty), diags: r.diags }
+}
+
+// An expression with an error counts as `Void`. A body that is asked must not tell that.
+fn open_if_failed(r: SynthOut, before: Int) SynthOut {
+  if !r.ctx.asking or r.diags.len() == before or r.ty != .Void {
+    return r
+  }
+
+  m := r.ctx.fresh_meta()
+  r.ty = m.ty
+  r.ctx = m.ctx
+  r
 }
 
 // A function that never returns can stand for one with any result.
@@ -7009,21 +7029,31 @@ fn settle_all(st: Settling) Settling {
   st
 }
 
-// Settle the values as well that no open function uses.
-fn settle_values(st: Settling) Settling {
-  found := st.values.len() > 0
+// Settle the values among `names`, and what they need.
+fn settle_values(st: Settling, names: Vector<String>) Settling {
+  found := true
 
   for found {
     before := st.left()
+    keys := collect name in names {
+      case st.keys[0][name].unwrap_or([]).find(fn(key) { st.is_open_value(key) }) {
+        .Some(key) => key,
+        .None => continue,
+      }
+    }
 
-    for group in st.groups(st.values.keys().map(value_key)) {
+    for group in st.groups(keys) {
       st = .settle_group(group)
     }
 
-    found = st.values.len() > 0 and st.left() < before
+    found = keys.len() > 0 and st.left() < before
   }
 
   st
+}
+
+fn is_open_value(st: Settling, key: String) Bool {
+  st.values.keys().any(fn(name) { value_key(name) == key })
 }
 
 fn left(st: Settling) Int {
@@ -7232,7 +7262,8 @@ fn open_top_level_values(module: Module, start: Int) Dict<String, TopLevelValue>
   for key, value in out {
     is_last := value.names.all(fn(name) { last[name] == places[key] })
 
-    if !is_last or value.value.names_mentioned().any(fn(name) { repeated.has(name) }) {
+    if !is_last
+      or repeated.len() > 0 and value.value.names_mentioned().any(fn(name) { repeated.has(name) }) {
       out = .remove(key)
     }
   }
@@ -7262,14 +7293,35 @@ fn groups(st: Settling, names: Vector<String>) Vector<Vector<String>> {
 
     out
   }
-  edges: Dict<String, Vector<String>> = Dict.new()
-
-  for key, f in st.open {
-    edges[key] = uses(f.module, f.decl.body.mentioned_names())
-  }
+  values: Dict<String, TopLevelValue> = Dict.new()
 
   for key, value in st.values {
-    edges[value_key(key)] = uses(0, value.value.names_mentioned())
+    values[value_key(key)] = value
+  }
+
+  edges: Dict<String, Vector<String>> = Dict.new()
+  next := names
+
+  for next.len() > 0 {
+    found: Vector<String> = []
+
+    for key in next {
+      if edges.has(key) {
+        continue
+      }
+
+      used: Vector<String> = case values[key] {
+        .Some(value) => uses(0, value.value.names_mentioned()),
+        .None => case st.open[key] {
+          .Some(f) => uses(f.module, f.decl.body.mentioned_names()),
+          .None => [],
+        },
+      }
+      edges[key] = used
+      found = .concat(used)
+    }
+
+    next = found
   }
 
   strongly_connected(names, edges)
@@ -7909,11 +7961,20 @@ fn with_unknown_top_level(ctx: InferCtx, statements: Vector<Stmt>) UnknownTopLev
       _ => .None,
     }
 
+    // The last value of a name counts.
     for name in names {
       case annotation {
-        .Some(ty_expr) => if ctx.lookup_local(name).is_none() {
+        .Some(ty_expr) => {
           ann := resolve_annotation(ty_expr, ctx, [])
           ctx = ann.ctx.bind_local(name, ann.ty)
+          continue
+        },
+        .None => {},
+      }
+
+      case ctx.known_values[name] {
+        .Some(ty) => {
+          ctx = .bind_local(name, ty)
           continue
         },
         .None => {},
@@ -8000,23 +8061,26 @@ fn collect_module_aliases(module: Module) Dict<String, Bool> {
 type TopLevelCheck = .{
   ctx: InferCtx,
   diags: Vector<DiagKind>,
-  // Errors that probably come from an error in a function. They count if there is none.
-  held: Vector<DiagKind>,
   bindings: Vector<TopLevelBinding>,
+  // The names whose values have an error.
+  failed: Vector<String>,
 }
 
 // Check the top-level statements in order and once, like those of a function body. All that
 // they need to know of a function is its type.
+//
+// Where a statement needs a type that is not known, the bodies of the functions are asked. All
+// that they tell is a condition that must hold anyway, since each body is checked in full in
+// the end. So what they tell counts even if they have an error by now, and that error does not.
 //
 // `settle_results` leaves the result of a function open if it depends on a type that only
 // the statements tell. It is inferred where a statement uses the function, as if the function
 // was a closure bound there.
 fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
   diags: Vector<DiagKind> = []
-  held: Vector<DiagKind> = []
   bindings: Vector<TopLevelBinding> = []
-  used: Dict<String, Bool> = Dict.new()
-  told: Told? = .None
+  failed: Vector<String> = []
+  asked: Asked? = .None
 
   for item, i in module.items {
     stmt := case item {
@@ -8033,33 +8097,25 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
     // The body of a function can tell the type that is missing, as that of `cell` in
     // `fn put(n: Int) { cell.set([n]) }` with `cell := Cell.new([])`.
     if r.diags.len() > diags.len() and ctx.has_open_top_level() {
-      if told.is_none() {
-        used = names_used_by_functions(module)
+      functions := asked.unwrap_or_else(fn() { new_asked(module) })
+
+      // First those that share an open type with the statement. A function can also be used
+      // without a name, so then all others.
+      for related in [true, false] {
+        next := functions.to_ask(ctx, i, stmt, related)
+
+        if r.diags.len() > diags.len() and next.len() > 0 {
+          ctx = .ask_functions(module, i, next, functions)
+          functions = .note_asked(ctx, i, next)
+          r = check_top_level_stmt(stmt, ctx, diags)
+        }
       }
 
-      if told.map(fn(t) { t.is_outdated(ctx, used) }).unwrap_or(true) {
-        t := ctx.told_by_functions(module, i, used)
-        again := check_top_level_stmt(stmt, t.ctx, diags)
+      asked = .Some(functions)
+    }
 
-        if again.diags.len() <= r.diags.len() {
-          r = again
-        }
-
-        if r.diags.len() > diags.len() and t.left.len() > 0 {
-          t = .told_despite_errors(used)
-          again = check_top_level_stmt(stmt, t.ctx, diags)
-
-          if again.diags.len() == diags.len() {
-            held = .concat(r.diags.slice(diags.len(), r.diags.len()))
-          }
-
-          if again.diags.len() <= r.diags.len() {
-            r = again
-          }
-        }
-
-        told = .Some(t)
-      }
+    if r.diags.len() > diags.len() {
+      failed = .concat(stmt.bound_names())
     }
 
     ctx = r.ctx.open_rebound(stmt, fn() { statements_after(module, i) }, .None)
@@ -8074,7 +8130,7 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
     }
   }
 
-  .{ ctx, diags, held, bindings }
+  .{ ctx, diags, bindings, failed }
 }
 
 // Whether there is a top-level value or a function whose type is not known in full.
@@ -8179,33 +8235,230 @@ fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
   linked
 }
 
-// What the functions told before a statement. It holds until something changes that they use.
-type Told = .{
-  ctx: InferCtx,
-  // The functions that have an error by now, seen from `top`.
-  left: Vector<FunctionDecl>,
-  top: UnknownTopLevel,
-  // What the functions use: the open types, and the values whose types were not known at all.
-  open: Vector<MonoType>,
-  unknown: Vector<String>,
+// What is needed to ask only the functions that can tell something new.
+type Asked = .{
+  functions: Vector<FunctionDecl>,
+  // The names that each function uses, also through top-level values.
+  uses: Dict<String, Vector<String>>,
+  // The last statement that binds a name. Functions see that value.
+  last: Dict<String, Int>,
+  // Whether that one has a type annotation.
+  annotated: Dict<String, Bool>,
+  // The types that were known of these names after the function was asked.
+  known: Dict<String, Vector<MonoType>>,
 }
 
-// What the functions tell about the types of top-level values and about their own results,
-// before the statement at `index` is checked. One that has an error by now tells nothing.
-fn told_by_functions(ctx: InferCtx, module: Module, index: Int, used: Dict<String, Bool>) Told {
-  open: Dict<String, FunctionDecl> = Dict.new()
-  left: Vector<FunctionDecl> = []
+fn new_asked(module: Module) Asked {
+  mentioned: Dict<String, Vector<String>> = Dict.new()
+  last: Dict<String, Int> = Dict.new()
+  annotated: Dict<String, Bool> = Dict.new()
+  functions: Vector<FunctionDecl> = []
 
-  for item in module.items {
+  for item, i in module.items {
     case item {
-      .Function(decl) => {
-        left = .append(decl)
-
-        if ctx.may_settle(decl.name) {
-          open[decl.name] = decl
+      .Function(decl) => functions = .append(decl),
+      .Stmt(stmt) => {
+        for name in stmt.bound_names() {
+          mentioned[name] = .unwrap_or([]).concat(names_in(stmt))
+          last[name] = i
+          annotated[name] = case stmt {
+            .Let(ls) => ls.ty.is_some(),
+            _ => false,
+          }
         }
       },
       _ => {},
+    }
+  }
+
+  uses: Dict<String, Vector<String>> = Dict.new()
+
+  for decl in functions {
+    seen: Dict<String, Bool> = Dict.new()
+    next := decl.body.mentioned_names()
+
+    for next.len() > 0 {
+      found: Vector<String> = []
+
+      for name in next {
+        if !seen.has(name) {
+          seen[name] = true
+          found = .concat(mentioned[name].unwrap_or([]))
+        }
+      }
+
+      next = found
+    }
+
+    uses[decl.name] = seen.keys().append(decl.name)
+  }
+
+  .{ functions, uses, last, annotated, known: Dict.new() }
+}
+
+// The functions that can tell something new before the statement `stmt` at `index`. The
+// `related` ones share an open type with it, directly or through other functions.
+fn to_ask(asked: Asked, ctx: InferCtx, index: Int, stmt: Stmt, related: Bool) Vector<FunctionDecl> {
+  outdated := asked.functions.filter(fn(decl) { asked.known[decl.name]
+    != .Some(asked.known_to(ctx, index, decl)) })
+
+  if !related or outdated.len() == 0 {
+    return outdated
+  }
+
+  open := collect decl in asked.functions {
+    asked.uses[decl.name]
+      .unwrap_or([])
+      .fold(
+        [],
+        fn(keys: Vector<String>, name) {
+          // The type of a later value can be written, or found by an earlier check.
+          cond {
+            asked.last[name].unwrap_or(-1) < index => keys.concat(ctx.open_parts(name)),
+            ctx.known_values.has(name) or asked.annotated[name].unwrap_or(false) => keys,
+            _ => keys.append(name),
+          }
+        },
+      )
+  }
+  users: Dict<String, Vector<Int>> = Dict.new()
+
+  for keys, i in open {
+    for key in keys {
+      users[key] = .unwrap_or([]).append(i)
+    }
+  }
+
+  target := case stmt {
+    .Let(ls) => if ls.is_rebind {
+      [ls.name]
+    } else {
+      []
+    },
+    _ => [],
+  }
+  next := names_in(stmt)
+    .concat(target)
+    .fold([], fn(keys: Vector<String>, name) { keys.concat(ctx.open_parts(name)) })
+  seen: Dict<String, Bool> = Dict.new()
+  found: Dict<String, Bool> = Dict.new()
+
+  for next.len() > 0 {
+    more: Vector<String> = []
+
+    for key in next {
+      if seen.has(key) {
+        continue
+      }
+
+      seen[key] = true
+
+      for i in users[key].unwrap_or([]) {
+        if !found.has(asked.functions[i].name) {
+          found[asked.functions[i].name] = true
+          more = .concat(open[i])
+        }
+      }
+    }
+
+    next = more
+  }
+
+  outdated.filter(fn(decl) { found.has(decl.name) })
+}
+
+// What `decl` can know before the statement at `index`: the types of what it uses. A value
+// that is only bound later is told apart from one whose type is known.
+fn known_to(asked: Asked, ctx: InferCtx, index: Int, decl: FunctionDecl) Vector<MonoType> {
+  collect name in asked.uses[decl.name].unwrap_or([]) {
+    if asked.last[name].unwrap_or(-1) >= index {
+      .Never
+    } else {
+      case ctx.open_type(name) {
+        .Some(ty) => ty,
+        .None => .Void,
+      }
+    }
+  }
+}
+
+fn note_asked(asked: Asked, ctx: InferCtx, index: Int, functions: Vector<FunctionDecl>) Asked {
+  for decl in functions {
+    asked.known[decl.name] = asked.known_to(ctx, index, decl)
+  }
+
+  asked
+}
+
+// The type of a top-level value, or the result type of an open function, if it is not known
+// in full.
+fn open_type(ctx: InferCtx, name: String) MonoType? {
+  found := case ctx.locals[0][name] {
+    .Some(ty) => zonk(ty, ctx.subst),
+    .None => if ctx.open_functions.has(name) {
+      zonk(ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void), ctx.subst)
+    } else {
+      return .None
+    },
+  }
+
+  if contains_meta(found) {
+    .Some(found)
+  } else {
+    .None
+  }
+}
+
+fn open_parts(ctx: InferCtx, name: String) Vector<String> {
+  case ctx.open_type(name) {
+    .Some(ty) => metas_of(ty, []).map(fn(id) {
+      "?${id}"
+    }),
+    .None => [],
+  }
+}
+
+// What `names` are known to be, to see whether more is found out.
+fn progress(ctx: InferCtx, names: Vector<String>) (Vector<MonoType>, Int) {
+  open := collect name in names {
+    case ctx.open_type(name) {
+      .Some(ty) => ty,
+      .None => continue,
+    }
+  }
+  parts: Dict<Int, Bool> = Dict.new()
+
+  for ty in open {
+    for id in metas_of(ty, []) {
+      parts[id] = true
+    }
+  }
+
+  (open.map(shape_of), parts.len())
+}
+
+// Take what the bodies of `functions` tell about open types, before the statement at `index`
+// is checked.
+fn ask_functions(
+  ctx: InferCtx,
+  module: Module,
+  index: Int,
+  functions: Vector<FunctionDecl>,
+  asked: Asked,
+) InferCtx {
+  open: Dict<String, FunctionDecl> = Dict.new()
+
+  for decl in asked.functions {
+    if ctx.may_settle(decl.name) {
+      open[decl.name] = decl
+    }
+  }
+
+  names: Dict<String, Bool> = Dict.new()
+
+  for decl in functions {
+    for name in asked.uses[decl.name].unwrap_or([]) {
+      names[name] = true
     }
   }
 
@@ -8213,25 +8466,27 @@ fn told_by_functions(ctx: InferCtx, module: Module, index: Int, used: Dict<Strin
   st := ctx
     .seen_by_functions(module, index)
     .settling(open, open_top_level_values(module, index))
-    .settle_values()
+    .settle_values(names.keys())
   top := st.tops[0]
   top.ctx.env = ctx.env
-  unknown: Vector<String> = []
+  top.ctx.asking = true
+
+  // A guess at the type of one that is not known can be wrong, so that comes last.
+  unknown: Vector<Int> = []
 
   for _, value in st.values {
-    unknown = .concat(value.names.filter(fn(name) { used.has(name) }))
+    for name in value.names {
+      if names.has(name) {
+        unknown = metas_of(top.ctx.lookup_local(name).unwrap_or(.Void), unknown)
+      }
+    }
   }
 
-  // A guess at the type of such a value can be wrong.
-  top.metas = unknown.fold(
-    [],
-    fn(ids: Vector<Int>, name) { metas_of(top.ctx.lookup_local(name).unwrap_or(.Void), ids) },
-  )
+  top.metas = unknown
   top.live = []
-  found := true
+  left := functions
 
-  for found {
-    before := left.len()
+  for left.len() > 0 {
     waiting: Vector<FunctionDecl> = []
 
     for decl in left {
@@ -8240,96 +8495,33 @@ fn told_by_functions(ctx: InferCtx, module: Module, index: Int, used: Dict<Strin
       if r.diags.len() > 0 or top.is_guessed(r.ctx) {
         waiting = .append(decl)
       } else {
-        top.ctx.subst = r.ctx.subst
-        top.ctx.next_meta = r.ctx.next_meta
+        top.ctx = .learn(r.ctx)
+      }
+    }
+
+    if waiting.len() == left.len() {
+      before := top.ctx.progress(names.keys())
+
+      for decl in waiting {
+        top.ctx = .learn(check_function(decl, top.ctx, []).ctx)
+      }
+
+      if top.ctx.progress(names.keys()) == before {
+        break
       }
     }
 
     left = waiting
-    found = left.len() > 0 and left.len() < before
   }
 
-  ctx.subst = top.ctx.subst
-  ctx.next_meta = top.ctx.next_meta
-  .{ ctx, left, top, open: ctx.open_types(used), unknown }
+  ctx.learn(top.ctx)
 }
 
-// What the functions with an error tell as well.
-fn told_despite_errors(told: Told, used: Dict<String, Bool>) Told {
-  ctx := told.left.fold(
-    told.top.ctx,
-    fn(ctx: InferCtx, decl) {
-      r := check_function(decl, ctx, [])
-      ctx.subst = r.ctx.subst
-      ctx.next_meta = r.ctx.next_meta
-      ctx
-    },
-  )
-  told.ctx.subst = ctx.subst
-  told.ctx.next_meta = ctx.next_meta
-  told.open = told.ctx.open_types(used)
-  told
-}
-
-// Whether the functions can tell more now.
-fn is_outdated(told: Told, ctx: InferCtx, used: Dict<String, Bool>) Bool {
-  told.unknown.any(fn(name) { ctx.lookup_local(name).is_some() })
-    or told.open != ctx.open_types(used)
-}
-
-// The types of the top-level values and of the functions in `used` that are not known in full.
-fn open_types(ctx: InferCtx, used: Dict<String, Bool>) Vector<MonoType> {
-  values := collect name, ty in ctx.locals[0] {
-    known := zonk(ty, ctx.subst)
-
-    if !used.has(name) or !contains_meta(known) {
-      continue
-    }
-
-    known
-  }
-  results := collect name in ctx.open_functions.keys() {
-    case ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
-      .Some(ret) => zonk(ret, ctx.subst),
-      .None => continue,
-    }
-  }
-  values.concat(results)
-}
-
-// All names that the functions mention, also through top-level values.
-fn names_used_by_functions(module: Module) Dict<String, Bool> {
-  mentioned: Dict<String, Vector<String>> = Dict.new()
-  next: Vector<String> = []
-
-  for item in module.items {
-    case item {
-      .Function(decl) => next = .concat(decl.body.mentioned_names()),
-      .Stmt(stmt) => {
-        for name in stmt.bound_names() {
-          mentioned[name] = .unwrap_or([]).concat(names_in(stmt))
-        }
-      },
-      _ => {},
-    }
-  }
-
-  used: Dict<String, Bool> = Dict.new()
-
-  for next.len() > 0 {
-    found: Vector<String> = []
-
-    for name in next {
-      if !used.has(name) {
-        used[name] = true
-        found = .concat(mentioned[name].unwrap_or([]))
-      }
-    }
-
-    next = found
-  }
-
-  used
+// Take over the types that `other`, a later state of the same check, found.
+fn learn(ctx: InferCtx, other: InferCtx) InferCtx {
+  ctx.subst = other.subst
+  ctx.next_meta = other.next_meta
+  ctx
 }
 
 fn names_in(stmt: Stmt) Vector<String> {
@@ -8452,12 +8644,110 @@ fn check_postponed(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   out.ctx.check_value_bounds(out.diags)
 }
 
+/// Check a module. In a function, a top-level value has the type that it has in the end, whether
+/// or not this is written. A statement needs the types that it uses by then: from the statements
+/// before it, or from the body of any function.
+///
+/// The types of values that are bound later are only found on the way. If there is an error,
+/// the module is checked again with the types that were found, as if they were written in
+/// the program. That counts if the values really get these types then.
 pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
+  pass := check_with(module, env, lint_mode, Dict.new())
+  best := pass.result
+  passes := 1
+
+  for has_errors(pass.result.diagnostics) or !pass.agrees {
+    // Wrong values can make the types change back and forth.
+    if pass.found == pass.given or passes > pass.found.len() + 1 {
+      return best
+    }
+
+    pass = check_with(module, env, lint_mode, pass.found)
+    passes = .inc()
+
+    if has_errors(pass.result.diagnostics)
+      and pass.result.diagnostics.len() < best.diagnostics.len() {
+      best = pass.result
+    }
+  }
+
+  pass.result
+}
+
+type CheckPass = .{
+  result: CheckResult,
+  // The types of top-level values that the check started with, and those that it found.
+  given: Dict<String, MonoType>,
+  found: Dict<String, MonoType>,
+  // Whether the values have the types that were given.
+  agrees: Bool,
+}
+
+// The types that are known in full, of values without an annotation that functions can use.
+fn found_types(ctx: InferCtx, module: Module, failed: Vector<String>) Dict<String, MonoType> {
+  out: Dict<String, MonoType> = Dict.new()
+
+  if !module.items.any(fn(item) {
+    case item {
+      .Function(_) => true,
+      _ => false,
+    }
+  }) {
+    return out
+  }
+
+  for stmt in statements_after(module, -1) {
+    for name in stmt.bound_names() {
+      ty := zonk(ctx.lookup_local(name).unwrap_or(.Void), ctx.subst)
+
+      if !failed.contains(name) and !contains_meta(ty) and !contains_type_var(ty) {
+        out[name] = ty
+      }
+    }
+  }
+
+  out
+}
+
+// Errors that only say that a type is not known often come from another error.
+fn without_follow_ups(diags: Vector<DiagKind>) Vector<DiagKind> {
+  real := diags.filter(fn(d) { !is_about_open_type(d) })
+
+  if has_errors(real) {
+    real
+  } else {
+    diags
+  }
+}
+
+fn is_about_open_type(d: DiagKind) Bool {
+  case d {
+    .Error(.AmbiguousType(_)) => true,
+    .Error(.NoField(e)) => contains_meta(e.ty),
+    .Error(.NoMethod(e)) => contains_meta(e.ty),
+    .Error(.NotARecord(e)) => contains_meta(e.ty),
+    .Error(.NotIterable(e)) => contains_meta(e.ty),
+    .Error(.NotIndexable(e)) => contains_meta(e.ty),
+    .Error(.InvalidScrutinee(e)) => contains_meta(e.ty),
+    .Error(.InvalidOperand(e)) => contains_meta(e.ty),
+    .Error(.CannotInterpolate(e)) => contains_meta(e.ty),
+    .Error(.ContractViolation(e)) => contains_meta(e.ty),
+    _ => false,
+  }
+}
+
+fn check_with(
+  module: Module,
+  env: ResolvedEnv,
+  lint_mode: Bool,
+  known_values: Dict<String, MonoType>,
+) CheckPass {
   // Pass-boundary timestamps. Always sampled — six date.now() calls per module is
   // negligible — and folded into CheckTiming below; the frontend driver only reads
   // it on cache misses when TWINKLE_TIMINGS is set.
   t0 := date.now()
   ctx := empty_ctx(env, collect_module_aliases(module), lint_mode)
+  ctx.known_values = known_values
 
   // Give every unannotated function a fresh meta-var return type. Its
   // body unifies with that meta during checking, and every call site (including
@@ -8533,15 +8823,17 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   statement_forms := ctx.short_forms
   statement_calls := ctx.open_calls
   undecided := ctx.has_open_top_level()
+  top_level_names := ctx.locals[0].keys().concat(ctx.open_functions.keys())
   ctx.short_forms = []
   bodies := check_module_functions(module, ctx, [])
 
   for undecided and bodies.diags.len() > 0 {
     before := bodies.diags.len()
+    known := bodies.ctx.progress(top_level_names)
     bodies.ctx.short_forms = []
     bodies.ctx.open_calls = statement_calls
     bodies = check_module_functions(module, bodies.ctx, [])
-    undecided = bodies.diags.len() < before
+    undecided = bodies.diags.len() < before or bodies.ctx.progress(top_level_names) != known
   }
 
   ctx = bodies.ctx
@@ -8556,10 +8848,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   ctx = forms.ctx
   cur_diags = forms.diags
 
-  if !has_errors(cur_diags) {
-    cur_diags = .concat(top_level.held)
-  }
-
+  // Before types are chosen for what is left open.
+  found := ctx.subst
   open_imports := ctx.first_uses(unknown_imports)
 
   // An error elsewhere can be the reason that a type stays open.
@@ -8652,7 +8942,20 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   t_end := date.now()
 
-  .{
+  // Without open types at top level, each of these errors has its own reason.
+  if top_level.diags.any(is_about_open_type) {
+    cur_diags = without_follow_ups(cur_diags)
+  }
+
+  found_ctx := ctx
+  found_ctx.subst = found
+  agrees := known_values
+    .keys()
+    .all(fn(name) { ctx.same_type(
+      zonk(ctx.lookup_local(name).unwrap_or(.Void), ctx.subst),
+      known_values[name].unwrap_or(.Void),
+    ) })
+  result := CheckResult.{
     type_map: final_map,
     expr_spans: ctx.expr_spans,
     env: ctx.env,
@@ -8676,5 +8979,16 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
       subst_size: ctx.subst.len(),
       type_map_entries: ctx.type_map.len(),
     },
+  }
+
+  .{
+    result,
+    given: known_values,
+    found: if has_errors(cur_diags) or !agrees {
+      found_ctx.found_types(module, top_level.failed)
+    } else {
+      Dict.new()
+    },
+    agrees,
   }
 }

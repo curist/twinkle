@@ -988,9 +988,16 @@ each kind of top-level item.
   once, in order, before the functions, and every error and constraint is kept. A function
   whose result depends on an open value gets its type where a statement first uses it, as a
   closure there would. If a statement lacks a type, the bodies of the functions are asked.
-  A function can use values that are bound later. They have the type there that their own
-  statement gives them, so it makes no difference whether that type is written. An error in a
-  function no longer brings errors at the statements that miss a type because of it.
+  The rule: a statement can use a type that a statement before it or the body of any function
+  tells, and in a function a top-level value has the type that it has in the end. So the
+  annotation of another value makes no difference. What a body tells is a condition that
+  must hold anyway, because every body is checked in full afterwards; an error that it has by
+  then is no verdict. Only the functions that share an open type with the statement are asked
+  at first, and only again if something that they use has changed. If a module has an error,
+  it is checked again, and functions see the types that the first check found for later values.
+  The result counts only if the values really get these types.
+- `Q.{ .. }`, `Q.Some(1)` and patterns with the name of an alias `Q` were an internal error or
+  an unknown name. An alias now stands for its target there too, within one module as well.
 - An alias that goes from one module of an import cycle to another was not expanded. The
   members of a cycle are now resolved a second time, when the targets of all aliases are
   known, and an alias that stands for itself across modules is an ordinary error.

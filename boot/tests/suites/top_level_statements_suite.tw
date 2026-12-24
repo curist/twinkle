@@ -262,6 +262,76 @@ fn test_known_result() Result<Void, String> {
   .Ok({})
 }
 
+// It makes no difference whether some other value has a type annotation: one that a function
+// uses as well, one that is told later, or one that has nothing to do with it.
+fn test_unrelated_annotation() Result<Void, String> {
+  for (functions, statements, annotation, expected) in [
+    // A later value that is open itself.
+    (
+      "fn log(s: String) Void { c.set([s])\n println(\"\${seen}\") }",
+      "c := Cell.new([])\nsize := fn() { c.get()[0].len() }\nseen: Vector<Int> = []\nseen = .append(1)\nlog(\"abc\")\nproc.exit(size())",
+      ": Vector<Int> =",
+      3,
+    ),
+    (
+      "fn log(s: String) Void { c.set([s])\n for v in m.get() { println(v.to_string()) } }",
+      "c := Cell.new([])\nsize := fn() { c.get()[0].len() }\nm: Cell<Vector<Int>> = Cell.new([])\nm.set([1])\nlog(\"ab\")\nproc.exit(size())",
+      ": Cell<Vector<Int>> =",
+      2,
+    ),
+    // An earlier one.
+    (
+      "fn log() Void { c.set([\"x\"])\n println(\"\${a[0].len()}\") }",
+      "a: Vector<String> = []\nc := Cell.new([])\nsize := fn() { c.get()[0].len() }\na = .append(\"xyz\")\nlog()\nproc.exit(size())",
+      ": Vector<String> =",
+      1,
+    ),
+    // An error by now must not tell a type.
+    (
+      "fn f() Void { c.set([a[0].len()]) }\nfn h() Void { d.set([\"xy\"]) }",
+      "a: Vector<String> = []\nc := Cell.new([])\nd := Cell.new([])\nn := fn() { d.get()[0].len() }\na = .append(\"xyz\")\nf()\nh()\nproc.exit(n() + c.get()[0])",
+      ": Vector<String> =",
+      5,
+    ),
+    // Only the functions that matter for `n` are asked, so `98` is a `Byte` for `b`.
+    (
+      "fn f() Void { c.set([98]) }\nfn h() Void { d.set([\"xy\"]) }",
+      "c := Cell.new([])\nd: Cell<Vector<String>> = Cell.new([])\nn := fn() { d.get()[0].len() }\nb: Vector<Byte> = c.get()\nf()\nh()\nproc.exit(n() + b.len())",
+      ": Cell<Vector<String>> =",
+      2,
+    ),
+    // Names that are bound twice.
+    (
+      "fn put() Void { c.set([k]) }",
+      "c := Cell.new([])\nsize := fn() { c.get()[0].len() }\ns := \"q\"\nprintln(s)\ns := \"ab\"\nk: String = s\nput()\nproc.exit(size())",
+      ": String =",
+      2,
+    ),
+    (
+      "fn put() Void { c.set([sep]) }",
+      "c := Cell.new([])\nsize := fn() { c.get()[0].len() }\nsep := 7\nprintln(\"\${sep}\")\nsep: String = \"bc\"\nput()\nproc.exit(size())",
+      ": String =",
+      2,
+    ),
+  ] {
+    for uses in [statements, statements.replace(annotation, ":=")] {
+      for source in ["${functions}\n${uses}", "${uses}\n${functions}"] {
+        got := try codegen_harness
+          .run_exit_code("use @std.proc\n${source}")
+          .map_err(fn(e) {
+            "${e}: ${source}"
+          })
+
+        if got != expected {
+          return .Err("exit code ${got}, not ${expected}: ${source}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
 // An error in a function is the only one, although the statements miss a type then.
 fn test_error_in_function() Result<Void, String> {
   for source in [
@@ -276,6 +346,19 @@ fn test_error_in_function() Result<Void, String> {
   }
 
   .Ok({})
+}
+
+// An error in a later value is the only one as well.
+fn test_error_in_later_value() Result<Void, String> {
+  found := messages(
+    "c := Cell.new([])\nfn f() Void { c.set([k]) }\ng := fn() { c.get()[0].len() }\nk := \"a\" + 1\nf()\nprintln(\"\${g()}\")",
+  )
+
+  if found.len() == 1 and found[0].contains("cannot concatenate strings") {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
 }
 
 // Functions see the last of several values with one name.
@@ -300,6 +383,8 @@ pub fn suite() runner.Suite {
     .test("a statement only knows those before it", test_order_of_statements)
     .test("a function uses a later value", test_later_values)
     .test("a function whose result is known", test_known_result)
+    .test("an annotation elsewhere makes no difference", test_unrelated_annotation)
     .test("an error in a function", test_error_in_function)
+    .test("an error in a later value", test_error_in_later_value)
     .test("a name that is bound twice", test_repeated_name)
 }
