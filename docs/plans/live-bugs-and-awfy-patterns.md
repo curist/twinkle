@@ -154,6 +154,9 @@ make the checker and codegen agree.
 Also, with a `Byte` `b`, `if c { b } else { 1 }` is accepted and `if c { 1 } else { b }` is
 not. The order must not matter, in vector literals and `case` too.
 
+The same holds inside short forms: `[.Some(b), .Some(1), Option.None]` is accepted and
+`[.Some(1), .Some(b), Option.None]` is not.
+
 ## Task 9: Aliases the ownership analysis misses
 
 Each program gives a wrong answer today. All expected values come from the
@@ -955,6 +958,9 @@ a second run changes nothing.
   returns `[stop]`, a top-level `Int`, or the result of a cycle of functions. The same code
   must be accepted or rejected alike at top level and in a function. Checking the top level
   again once the functions are done may be enough; that is untested.
+- `true and 1.foo().all(fn(x) { x > 0 })` ends in an internal error. The "has no method"
+  error is lost when another method, taking a closure without annotations, is called on the
+  missing one.
 
 ## Task 34: Short forms in vector literals, and the missing-arm hint
 
@@ -1013,6 +1019,8 @@ not already break a rule:
   instead of reporting an error. A generic type that contains itself at an ever-growing
   type does the same.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
+- Storing an enum in a vector copies the whole enum value, once per path to a shared part.
+  With many shared parts that runs out of memory.
 - Joining vectors past 2^31 - 1 elements overflows the length without an error.
 - A closure created inside a named function reads a top-level variable's current value
   and does not capture it. Read literally, 7.7 says it should capture. Capturing would
