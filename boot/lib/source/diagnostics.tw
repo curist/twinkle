@@ -69,7 +69,8 @@ pub type ErrorDiag = {
   InvalidControlFlow(GenericDiag),
   CompilerBug(.{ span: Span, message: String }),
   ReservedTypeName(.{ span: Span, name: String }),
-  DuplicateName(.{ span: Span, kind: String, name: String }),
+  // `other` says where the other one is, if that is another module.
+  DuplicateName(.{ span: Span, kind: String, name: String, other: String? }),
   FieldMethodCollision(.{ span: Span, type_name: String, name: String, method_span: Span }),
   DuplicateTypeParam(.{ span: Span, name: String }),
   UnknownContract(.{ span: Span, name: String }),
@@ -239,7 +240,10 @@ pub fn message(kind: DiagKind) String {
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => d.message,
       .ReservedTypeName(d) => "type name '${d.name}' is reserved",
-      .DuplicateName(d) => "duplicate ${d.kind}: ${d.name}",
+      .DuplicateName(d) => case d.other {
+        .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
+        .None => "duplicate ${d.kind}: ${d.name}",
+      },
       .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
       .UnknownContract(d) => "unknown contract '${d.name}'",

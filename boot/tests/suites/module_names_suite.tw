@@ -6,6 +6,9 @@ use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.definition
+use compiler.query.diagnostics
+use compiler.query.semantic
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
@@ -60,8 +63,290 @@ fn error_messages(modules: Program, entry: String, store: cache.Store) Vector<St
   }
 }
 
+// The only error is in the module `at`, for each of the entry modules.
+fn assert_error(
+  modules: Program,
+  entries: Vector<String>,
+  at: String,
+  expected: String,
+  store: cache.Store,
+) Result<Void, String> {
+  for entry in entries {
+    found := error_messages(modules, entry, store)
+
+    if found.len() != 1 or !found[0].contains("/${at}.tw: ") or !found[0].contains(expected) {
+      return .Err("${found}, not ${expected} in `${at}` from `${entry}`: ${modules}")
+    }
+  }
+
+  .Ok({})
+}
+
 fn main_with(uses: String, value: String) (String, String) {
   ("main", "use @std.proc\n${uses}\nfn result() Int { ${value} }\nproc.exit(result())\n")
+}
+
+// ── Values and functions ────────────────────────────────────────────
+fn test_own_function_hides_import() Result<Void, String> {
+  e := ("e", "pub x := 5\npub fn w() Int { 2 }\n")
+  own := "fn x() Int { 1 }\nfn w() Int { 7 }\npub fn z() Int { 1 }\npub fn g() Int { x() + w() }\n"
+
+  for uses in ["use e.{x, w}\n", "use e.{w, x}\n", "use e\nuse e.{x, w}\n"] {
+    for (cycle, b) in [
+      ("", "pub fn y() Int { 1 }\n"),
+      ("use b\n", "use a\npub fn y() Int { a.z() }\n"),
+    ] {
+      for order in ["${cycle}${uses}", "${uses}${cycle}"] {
+        try assert_exits([e, ("b", b), ("a", "${order}${own}"), main_with("use a", "a.g()")], 8)
+      }
+    }
+  }
+
+  // The value stays available with the name of its module, and an own value hides a function.
+  try assert_exits(
+    [
+      e,
+      ("a", "use e\nuse e.{x}\nfn x() Int { 1 }\npub fn g() Int { x() + e.x }\n"),
+      main_with("use a", "a.g()"),
+    ],
+    6,
+  )
+  assert_exits(
+    [e, ("a", "use e.{w}\nw := 4\npub fn g() Int { w }\n"), main_with("use a", "a.g()")],
+    4,
+  )
+}
+
+// `len` and `print` are functions of the prelude.
+fn test_import_hides_prelude() Result<Void, String> {
+  try assert_exits(
+    [
+      ("e", "pub fn print(n: Int) Int { n + 1 }\n"),
+      ("a", "use e.{print}\npub fn g() Int { print(3) }\n"),
+      main_with("use a", "a.g()"),
+    ],
+    4,
+  )
+  assert_exits(
+    [
+      ("e", "pub len := 5\npub print := 4\n"),
+      ("a", "use e.{len, print}\npub fn g() Int { len + print }\n"),
+      main_with("use a", "a.g()"),
+    ],
+    9,
+  )
+}
+
+fn test_two_imports_of_a_name() Result<Void, String> {
+  store := prelude_cache()
+  function := "pub fn x() Int { 1 }\n"
+  value := "pub x := 5\n"
+
+  for (e, h) in [(function, function), (function, value), (value, function), (value, value)] {
+    modules := [("e", e), ("h", h), ("a", "use e.{x}\nuse h.{x}\npub fn g() Int { 1 }\n")]
+    try assert_error(modules, ["a"], "a", "duplicate import: x: also imported from `e`", store)
+  }
+
+  types := [
+    ("e", "pub type T = .{ a: Int }\n"),
+    ("h", "pub type T = .{ b: Int }\n"),
+    ("a", "use h.{T}\nuse e.{T}\npub fn g() Int { 1 }\n"),
+  ]
+  try assert_error(types, ["a"], "a", "duplicate import: T: also imported from `h`", store)
+
+  // One name for one thing.
+  assert_exits(
+    [
+      ("e", "pub type T = .{ a: Int }\npub type G<A> = .{ a: A }\npub fn f() Int { 2 }\n"),
+      ("h", "use e\npub type T = e.T\npub type G<B> = e.G<B>\n"),
+      main_with(
+        "use e\nuse e.{T, G, f}\nuse h.{T, G}\nuse e.{f}",
+        "t := T.{ a: 1 }\n g := G.{ a: 3 }\n t.a + g.a + f()",
+      ),
+    ],
+    6,
+  )
+}
+
+// ── Modules ─────────────────────────────────────────────────────────
+fn test_two_modules_of_a_name() Result<Void, String> {
+  store := prelude_cache()
+  source := fn(name: String, n: Int) {
+    "pub type ${name} = .{ n: Int }\npub fn mk() ${name} { .{ n: ${n} } }\npub fn show(x: ${name}) Int { ${n
+      * 10} }\npub fn x() Int { ${n} }\n"
+  }
+  p := ("p/foo", source("A", 1))
+  q := ("q/foo", source("B", 2))
+
+  // A selective import does not bind the name of the module.
+  for (uses, value) in [
+    (
+      "use p.foo.{x, mk}\nuse q.foo.{x as y, mk as mk2}",
+      "x() * 100 + y() + mk().show() + mk2().show()",
+    ),
+    (
+      "use q.foo.{x as y, mk as mk2}\nuse p.foo.{x, mk}",
+      "x() * 100 + y() + mk().show() + mk2().show()",
+    ),
+    (
+      "use p.foo\nuse q.foo.{x as y, mk as mk2}",
+      "foo.x() * 100 + y() + foo.mk().show() + mk2().show()",
+    ),
+    (
+      "use q.foo.{x as y, mk as mk2}\nuse p.foo",
+      "foo.x() * 100 + y() + foo.mk().show() + mk2().show()",
+    ),
+    ("use p.foo\nuse q.foo as bar", "foo.x() * 100 + bar.x() + foo.mk().show() + bar.mk().show()"),
+  ] {
+    try assert_exits([p, q, main_with(uses, value)], 132)
+  }
+
+  for uses in ["use p.foo\nuse q.foo\n", "use p.foo\nuse q.foo as foo\n"] {
+    try assert_error(
+      [p, q, ("a", "${uses}pub fn g() Int { foo.x() }\n")],
+      ["a"],
+      "a",
+      "duplicate module name: foo: `p.foo` has it too",
+      store,
+    )
+  }
+
+  assert_exits([p, main_with("use p.foo\nuse p.foo.{x}\nuse p.foo", "foo.x() + x()")], 2)
+}
+
+// ── Types ───────────────────────────────────────────────────────────
+fn test_own_type_with_imported_name() Result<Void, String> {
+  store := prelude_cache()
+  a := (
+    "a",
+    "use b.{T, f}\npub type T = .{ s: String }\npub fn z() Int { 1 }\npub fn g() String { t: T = .{ s: \"k\" }\n t.s }\n",
+  )
+
+  for b in [
+    "use a\npub type T = a.T\npub fn f() Int { a.z() }\n",
+    "use a\npub type T = .{ n: Int }\npub fn f() Int { a.z() }\n",
+    "pub type T = .{ n: Int }\npub fn f() Int { 1 }\n",
+  ] {
+    try assert_error(
+      [a, ("b", b), ("c", "use a\npub fn y() String { a.g() }\n")],
+      ["a", "c"],
+      "a",
+      "duplicate type definition: T: also imported from `b`",
+      store,
+    )
+  }
+
+  .Ok({})
+}
+
+// ── Methods ─────────────────────────────────────────────────────────
+// `d` declares a type, `b` re-exports it, and both have a method `get`.
+fn test_method_on_type_and_alias() Result<Void, String> {
+  store := prelude_cache()
+  for private in [false, true] {
+    get := if private {
+      "fn get"
+    } else {
+      "pub fn get"
+    }
+
+    for (d_uses, b_uses) in [("", ""), ("use a\n", ""), ("", "use a\n"), ("use a\n", "use a\n")] {
+      q := fn(uses: String) {
+        if uses == "" {
+          ""
+        } else {
+          "pub fn q() Int { a.z() }\n"
+        }
+      }
+      d := "${d_uses}pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\n${get}(d: D) Int { d.n }\n${q(
+        d_uses,
+      )}"
+      b := "${b_uses}use d\npub type D = d.D\npub fn get(x: D) Int { x.n + 73 }\npub fn mk() { d.mk() }\n${q(
+        b_uses,
+      )}"
+
+      for a_uses in ["use b\nuse d\n", "use d\nuse b\n"] {
+        a := "${a_uses}pub fn z() Int { 1 }\npub fn g() Int { d.mk().get() + b.mk().get() }\n"
+        modules := [
+          ("d", d),
+          ("b", b),
+          ("a", a),
+          ("m", "use d\nuse b\nuse a\npub fn m() Int { a.g() }\n"),
+          ("n", "use b\nuse a\npub fn m() Int { a.g() }\n"),
+        ]
+        try assert_error(
+          modules,
+          ["a", "b", "m", "n"],
+          "b",
+          "duplicate method: get on D: module `d` defines it too",
+          store,
+        )
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_method_on_two_aliases() Result<Void, String> {
+  store := prelude_cache()
+  source := "use d\npub type D = d.D\npub fn get(x: D) Int { x.n }\n"
+  d := ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 4 } }\n")
+
+  for (uses, at, other) in [("use b\nuse c\n", "c", "b"), ("use c\nuse b\n", "b", "c")] {
+    try assert_error(
+      [d, ("b", source), ("c", source), ("a", "${uses}pub fn g() Int { 1 }\n")],
+      ["a"],
+      at,
+      "duplicate method: get on D: module `${other}` defines it too",
+      store,
+    )
+  }
+
+  cycle := "use a\n${source}pub fn q() Int { a.z() }\n"
+
+  for uses in ["use b\nuse c\n", "use c\nuse b\n"] {
+    try assert_error(
+      [d, ("b", cycle), ("c", cycle), ("a", "${uses}pub fn z() Int { 1 }\n")],
+      ["a", "b", "c"],
+      "c",
+      "duplicate method: get on D: module `b` defines it too",
+      store,
+    )
+  }
+
+  .Ok({})
+}
+
+// Aliases that name each other have an end where methods are looked up.
+fn test_methods_of_circular_aliases() Result<Void, String> {
+  store := prelude_cache()
+  source := "type A = B\ntype B = A\nfn get(x: A) Int { 1 }\npub fn z() Int { 1 }\n"
+
+  for modules in [
+    [("a", source)],
+    [("a", "use b\n${source}"), ("b", "use a\npub fn y() Int { a.z() }\n")],
+  ] {
+    found := error_messages(modules, "a", store)
+
+    if found.len() == 0 or found.any(fn(message) { !message.contains("circular") }) {
+      return .Err("${found}: ${modules}")
+    }
+  }
+
+  .Ok({})
+}
+
+// A type that only has the name of another module's type.
+fn test_method_next_to_a_type_of_the_same_name() Result<Void, String> {
+  assert_exits(
+    [
+      ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 4 } }\npub fn get(d: D) Int { d.n }\n"),
+      ("b", "use d\npub type D = .{ z: Int }\npub fn get(x: d.D) Int { x.n + 70 }\n"),
+      main_with("use b\nuse d", "d.mk().get() + b.get(d.mk())"),
+    ],
+    78,
+  )
 }
 
 // ── Functions of a type through an alias ────────────────────────────
@@ -101,6 +386,53 @@ fn test_static_function_of_alias() Result<Void, String> {
   }
 }
 
+// ── Editor ──────────────────────────────────────────────────────────
+fn snapshot(modules: Program, entry: String) semantic.SemanticSnapshot {
+  documents := collect (name, text) in modules {
+    diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
+  }
+  semantic.snapshot_workspace(
+    cache.empty(),
+    .{ entry_uri: "file://${root}/${entry}.tw", project_root: root, open_documents: documents },
+  )
+}
+
+fn test_definition_of_modules_with_one_name() Result<Void, String> {
+  source := "use p.foo.{x}\nuse q.foo.{y}\npub fn g() Int { x() + y() }\n"
+  snap := snapshot(
+    [("p/foo", "pub fn x() Int { 1 }\n"), ("q/foo", "pub fn y() Int { 2 }\n"), ("a", source)],
+    "a",
+  )
+
+  for (text, module) in [
+    ("p.foo", "p/foo"),
+    ("q.foo", "q/foo"),
+    ("x() +", "p/foo"),
+    ("y() }", "q/foo"),
+  ] {
+    at := try source.index_of(text).ok_or("no ${text}")
+    uri := definition.definition(snap, at).map(fn(found) { found.uri }).unwrap_or("nothing")
+
+    if !uri.ends_with("/${module}.tw") {
+      return .Err("${uri} for ${text}")
+    }
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
-  runner.suite("module_names").test("a static function of an alias", test_static_function_of_alias)
+  runner
+    .suite("module_names")
+    .test("own function hides an import", test_own_function_hides_import)
+    .test("an import hides the prelude", test_import_hides_prelude)
+    .test("two imports of a name", test_two_imports_of_a_name)
+    .test("two modules of a name", test_two_modules_of_a_name)
+    .test("own type with an imported name", test_own_type_with_imported_name)
+    .test("a method on a type and its alias", test_method_on_type_and_alias)
+    .test("a method on two aliases", test_method_on_two_aliases)
+    .test("methods of circular aliases", test_methods_of_circular_aliases)
+    .test("a method next to a type of the same name", test_method_next_to_a_type_of_the_same_name)
+    .test("a static function of an alias", test_static_function_of_alias)
+    .test("definition of modules with one name", test_definition_of_modules_with_one_name)
 }

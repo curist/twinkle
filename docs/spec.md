@@ -744,6 +744,16 @@ use math.vector.{Vec2}
 
 Wildcard imports (`use foo.*`) will never be supported.
 
+**Clashing names:**
+
+* A function or top-level binding of the module hides an imported function or value of the
+  same name. It is still available through its module: `use e` and `e.x`.
+* An imported function or value hides a prelude function of the same name.
+* Declaring a type with the name of an imported type is a compile-time error.
+* So is destructuring one name from two modules, unless both give the same type, as with a
+  re-export. Rename one of them: `use e.{x as e_x}`.
+* Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
+
 ---
 
 ## 9. Inherent Methods (Module-Based)

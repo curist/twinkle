@@ -300,7 +300,7 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
     .DuplicateName(d) => simple_error(
       "duplicate ${d.kind}: `${d.name}`",
       d.span,
-      .Some("already defined"),
+      .Some(d.other.unwrap_or("already defined")),
     ),
     .FieldMethodCollision(d) => .{
       severity: .Error,

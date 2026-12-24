@@ -11,6 +11,7 @@ use compiler.ast.{
   Block, Expr, FunctionDecl, Item, Pattern, RecordEntry, Stmt, TypeDecl, TypeDef, TypeExpr, TypePath,
 }
 use compiler.imports
+use compiler.imports.{PlannedDep}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.cache
@@ -33,7 +34,7 @@ type Ref = {
   Ident(String),
   Field(Expr, String),
   TypeName(String),
-  ImportModule(String),
+  ImportModule(Span),
   ImportItem(String),
   Variant(String, Expr?),
 }
@@ -189,7 +190,7 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
       .Some(target) => .Some(target),
       .None => {
         // Module alias used in expression context: dep in dep.answer()
-        resolve_import_alias(snap, name)
+        resolve_import(snap, fn(dep) { dep.alias == name })
       },
     },
     .Field(base, field) => {
@@ -240,7 +241,7 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
       }
     },
     .TypeName(name) => ctx.resolve_type_name(name),
-    .ImportModule(alias) => resolve_import_alias(snap, alias),
+    .ImportModule(span) => resolve_import(snap, fn(dep) { dep.span == span }),
     .ImportItem(name) => case ctx.resolve_function_name(name) {
       .Some(target) => .Some(target),
       .None => ctx.resolve_type_name(name),
@@ -284,12 +285,12 @@ fn resolve_type_name(ctx: DefCtx, name: String) DefinitionResult? {
   }
 }
 
-fn resolve_import_alias(snap: SemanticSnapshot, alias: String) DefinitionResult? {
+fn resolve_import(snap: SemanticSnapshot, wanted: fn(PlannedDep) Bool) DefinitionResult? {
   parsed := case snap.parsed {
     .Some(p) => p,
     .None => return .None,
   }
-  dep_path := case dependency_path_for_alias(snap, parsed, alias) {
+  dep_path := case dependency_path(snap, parsed, wanted) {
     .Some(path) => path,
     .None => return .None,
   }
@@ -519,7 +520,7 @@ fn type_name_span(decl: TypeDecl) Span {
   decl.name_span
 }
 
-fn dependency_path_for_alias(snap: SemanticSnapshot, parsed: cache.ParsedModule, alias: String) String? {
+fn dependency_path(snap: SemanticSnapshot, parsed: cache.ParsedModule, wanted: fn(PlannedDep) Bool) String? {
   plan := case imports.plan_dependencies_with_exists(
     parsed.module,
     snap.canonical_path,
@@ -539,7 +540,7 @@ fn dependency_path_for_alias(snap: SemanticSnapshot, parsed: cache.ParsedModule,
   }
 
   for dep in plan.dependencies {
-    if dep.alias == alias and dep.kind == .Import {
+    if dep.kind == .Import and wanted(dep) {
       return .Some(dep.canonical_path)
     }
   }
@@ -572,13 +573,7 @@ fn find_import_ref(items: Vector<Item>, offset: Int) Ref? {
           .None => {},
         }
 
-        alias := decl.alias.unwrap_or(if decl.path.len() > 0 {
-          decl.path[decl.path.len() - 1]
-        } else {
-          ""
-        })
-
-        return .Some(.ImportModule(alias))
+        return .Some(.ImportModule(decl.span))
       },
       _ => {},
     }

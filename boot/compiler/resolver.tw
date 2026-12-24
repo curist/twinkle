@@ -5,6 +5,8 @@
 //!
 //! Functional style: env is threaded through return values, never mutated in place.
 
+use @std.path
+
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
@@ -252,19 +254,19 @@ pub fn lookup_type_methods(env: ResolvedEnv, tid: TypeId) Vector<MethodEntry>? {
 // not the alias's own id — so re-exporting the alias must surface the home
 // module's methods. Follows alias chains; non-alias entries return their own id.
 pub fn method_source_tid(env: ResolvedEnv, entry: TypeEntry) TypeId {
-  case entry.def {
-    .Some(d) => case d {
-      .Alias(_, _, target) => case target {
-        .Named(tid, _) => case env.lookup_type_by_id(tid) {
-          .Some(next) => env.method_source_tid(next),
-          .None => tid,
-        },
-        _ => entry.id,
-      },
-      _ => entry.id,
-    },
-    .None => entry.id,
+  // Aliases that name each other are an error, but it can be reported later than this is used.
+  for _ in 0..env.types.len() {
+    tid := case entry.def {
+      .Some(.Alias(_, _, .Named(target, _))) => target,
+      _ => return entry.id,
+    }
+    entry = case env.lookup_type_by_id(tid) {
+      .Some(next) => next,
+      .None => return tid,
+    }
   }
+
+  entry.id
 }
 
 // Whether values of this type have the methods of a builtin type. An alias can name one.
@@ -274,16 +276,6 @@ fn has_builtin_methods(env: ResolvedEnv, entry: TypeEntry) Bool {
 
 fn me(method_name: String, function_name: String) MethodEntry {
   .{ method_name, function_name }
-}
-
-fn same_function_origin(env: ResolvedEnv, a: String, b: String) Bool {
-  case env.function_origins[a] {
-    .Some(ao) => case env.function_origins[b] {
-      .Some(bo) => ao.module_path == bo.module_path and ao.func_name == bo.func_name,
-      .None => false,
-    },
-    .None => false,
-  }
 }
 
 pub fn register_methods(
@@ -652,6 +644,13 @@ pub fn bind_function(env: ResolvedEnv, name: String, target_name: String) Resolv
   case env.func_index[target_name] {
     .Some(_) => {
       env.function_bindings[name] = target_name
+
+      // Functions and values share a namespace.
+      if env.value_bindings.has(name) {
+        env.value_bindings = .remove(name)
+        env.value_origins = .remove(name)
+      }
+
       env
     },
     .None => env,
@@ -1226,6 +1225,10 @@ fn merge_selective_via_registration(
 
             case cur.value_bindings[qualified] {
               .Some(ty) => {
+                if cur.has_function(binding_name) {
+                  cur = .remove_function_binding(binding_name)
+                }
+
                 cur.value_bindings[binding_name] = ty
 
                 case cur.value_origins[qualified] {
@@ -1396,7 +1399,11 @@ pub fn merge_prelude_exports(
       cur = .register_function(exported.sig.remap_function_sig(exported.name, reg.type_ids))
     }
 
-    if visible_functions.has(exported.name) {
+    // What the module imports itself hides a prelude function.
+    imported := cur.value_bindings.has(exported.name)
+      or cur.function_bindings[exported.name].unwrap_or(exported.name) != exported.name
+
+    if visible_functions.has(exported.name) and !imported {
       cur = .bind_function(exported.name, exported.name)
     }
 
@@ -1566,6 +1573,44 @@ pub fn next_type_id(env: ResolvedEnv) Int {
   env.next_available_type_id()
 }
 
+/// The module from which `module` imports the type `name`.
+fn type_import_source(module: Module, name: String) String? {
+  for item in module.items {
+    case item {
+      .Use(decl) => {
+        for imported in decl.items.unwrap_or([]) {
+          case imported {
+            .Type(t) => if import_binding_name(t.name, t.alias) == name {
+              return .Some(decl.path.join("."))
+            },
+            .Value(_) => {},
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+/// The error for a type that the module declares although its name is taken.
+pub fn duplicate_type(module: Module, name: String, span: Span) diag.DiagKind {
+  source := type_import_source(module, name)
+  .Error(
+    .DuplicateName(
+      .{
+        span,
+        kind: "type definition",
+        name,
+        other: source.map(fn(from) {
+          "also imported from `${from}`"
+        }),
+      },
+    ),
+  )
+}
+
 fn unresolved_type_binding(env: ResolvedEnv, name: String) Bool {
   entry := case env.lookup_type(name) {
     .Some(found) => found,
@@ -1593,14 +1638,16 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
       } else if seen_types.has(decl.name) {
         diags = .append(
-          .Error(.DuplicateName(.{ span: decl.span, kind: "type definition", name: decl.name })),
+          .Error(
+            .DuplicateName(
+              .{ span: decl.span, kind: "type definition", name: decl.name, other: .None },
+            ),
+          ),
         )
       } else if cur.unresolved_type_binding(decl.name) {
         seen_types[decl.name] = true
       } else if cur.has_type(decl.name) {
-        diags = .append(
-          .Error(.DuplicateName(.{ span: decl.span, kind: "type definition", name: decl.name })),
-        )
+        diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
         tid := TypeId.{ id: next_id }
@@ -1642,7 +1689,11 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
       },
       .Function(decl) => if seen_fns.has(decl.name) {
         diags = .append(
-          .Error(.DuplicateName(.{ span: decl.span, kind: "function definition", name: decl.name })),
+          .Error(
+            .DuplicateName(
+              .{ span: decl.span, kind: "function definition", name: decl.name, other: .None },
+            ),
+          ),
         )
       } else {
         seen_fns[decl.name] = true
@@ -1653,7 +1704,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         if seen_fns.has(qualified) {
           diags = .append(
             .Error(
-              .DuplicateName(.{ span: decl.span, kind: "function definition", name: qualified }),
+              .DuplicateName(
+                .{ span: decl.span, kind: "function definition", name: qualified, other: .None },
+              ),
             ),
           )
         } else {
@@ -1664,14 +1717,16 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
       } else if seen_types.has(decl.name) {
         diags = .append(
-          .Error(.DuplicateName(.{ span: decl.span, kind: "type definition", name: decl.name })),
+          .Error(
+            .DuplicateName(
+              .{ span: decl.span, kind: "type definition", name: decl.name, other: .None },
+            ),
+          ),
         )
       } else if cur.unresolved_type_binding(decl.name) {
         seen_types[decl.name] = true
       } else if cur.has_type(decl.name) {
-        diags = .append(
-          .Error(.DuplicateName(.{ span: decl.span, kind: "type definition", name: decl.name })),
-        )
+        diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
         tid := TypeId.{ id: next_id }
@@ -1780,6 +1835,79 @@ pub fn resolve_references(env: ResolvedEnv, module: Module, diags: Vector<diag.D
 
 type DetectMethodsResult = .{ env: ResolvedEnv, diagnostics: Vector<diag.DiagKind> }
 
+/// A function that is a method of `tid` because this module declares it next to a type or an
+/// alias called `type_name`. `imported` is set if that is an alias of another module's type.
+pub type OwnMethod = .{ tid: TypeId, type_name: String, name: String, span: Span, imported: Bool }
+
+/// The methods that the functions of `module` are.
+pub fn own_methods(env: ResolvedEnv, module: Module) Vector<OwnMethod> {
+  types: Dict<Int, (String, Bool)> = Dict.new()
+
+  for item in module.items {
+    name := case item {
+      .Type(decl) => decl.name,
+      .ExternType(decl) => decl.name,
+      _ => continue,
+    }
+
+    case env.lookup_type(name) {
+      .Some(entry) => {
+        tid := env.method_source_tid(entry)
+
+        if env.find_type_name(tid) == .Some(name) {
+          types[tid.id] = (name, tid.id != entry.id.id)
+        }
+      },
+      .None => {},
+    }
+  }
+
+  collect item in module.items {
+    (function_name, name, span) := case item {
+      .Function(decl) => (decl.name, decl.name, decl.name_span),
+      .ExternFunction(decl) => ("${decl.module}.${decl.name}", decl.name, decl.name_span),
+      _ => continue,
+    }
+    params := env
+      .lookup_registered_function(function_name)
+      .map(fn(sig) { sig.params })
+      .unwrap_or([])
+
+    if params.len() == 0 {
+      continue
+    }
+
+    tid := case params[0] {
+      .Named(t, _) => t,
+      .ExternRef(t) => t,
+      _ => continue,
+    }
+
+    case types[tid.id] {
+      .Some((type_name, imported)) => .{ tid, type_name, name, span, imported },
+      .None => continue,
+    }
+  }
+}
+
+pub fn duplicate_method(method: OwnMethod, other_module: String) diag.DiagKind {
+  .Error(
+    .DuplicateName(
+      .{
+        span: method.span,
+        kind: "method",
+        name: "${method.name} on ${method.type_name}",
+        other: .Some("module `${module_display_name(other_module)}` defines it too"),
+      },
+    ),
+  )
+}
+
+/// The last part of the path of a module, as imports call it.
+pub fn module_display_name(module_path: String) String {
+  path.stem(module_path)
+}
+
 // Inherent methods only apply to nominal user-defined types (Named).
 // Functions with Vector<T>, Option<T>, Result<T,E>, Dict<K,V>, or
 // primitive first params are excluded — builtin container/type methods
@@ -1795,7 +1923,7 @@ fn detect_inherent_methods(
   method_diags: Vector<diag.DiagKind> = []
 
   for f in env.functions {
-    if f.params.len() == 0 {
+    if f.params.len() == 0 or !local_function_spans.has(f.name) {
       continue
     }
 
@@ -1809,8 +1937,15 @@ fn detect_inherent_methods(
       .None => continue,
     }
 
-    // Only register methods for types defined in this module
-    if !local_type_names.has(type_name) {
+    // Only register methods for types defined in this module. A type of another module can
+    // have the name of one that is defined here.
+    local_type := if local_type_names.has(type_name) {
+      env.lookup_type(type_name)
+    } else {
+      .None
+    }
+
+    if local_type.map(fn(entry) { env.method_source_tid(entry) }) != .Some(tid) {
       continue
     }
 
@@ -1833,13 +1968,9 @@ fn detect_inherent_methods(
       .None => false,
     }
 
-    // An existing method with the SAME name mapping to the SAME function is a
-    // harmless re-registration — the same inherent method reached through more
-    // than one import path, which happens once a stdlib type's id is shared
-    // across modules (e.g. the reserved `View`). Only a DIFFERENT function under
-    // the same name is a real duplicate. register_methods/register_type_methods
-    // already dedup by method name, so the same-function case falls through to a
-    // no-op register.
+    // Two functions of this module can have the same method name if one is extern. Whether
+    // another module defines the method too is only known once all of them are resolved, so
+    // an imported function is not compared here.
     existing_method_fn := case tm[tid.id] {
       .Some(existing) => lookup_method_entries(existing, method_name),
       .None => case m[type_name] {
@@ -1847,14 +1978,8 @@ fn detect_inherent_methods(
         .None => .None,
       },
     }
-    shared_stdlib_method := type_name == "View"
-      and case env.type_origins[tid.id] {
-        .Some(origin) => origin == "@std.view::View",
-        .None => false,
-      }
     method_collision := case existing_method_fn {
-      .Some(existing_function) => !shared_stdlib_method
-        and existing_function != f.name and !env.same_function_origin(existing_function, f.name),
+      .Some(existing) => existing != f.name and !env.function_origins.has(existing),
       .None => false,
     }
 
@@ -1880,9 +2005,10 @@ fn detect_inherent_methods(
         .Error(
           .DuplicateName(
             .{
-              span: .{ file_id: 0, start: 0, end: 0 },
+              span: local_function_spans[f.name].unwrap(),
               kind: "method",
               name: "${method_name} on ${type_name}",
+              other: .None,
             },
           ),
         ),
@@ -1905,7 +2031,7 @@ fn check_dup_names(names: Vector<String>, kind: String, s: Span) Vector<diag.Dia
       continue
     }
 
-    .Error(.DuplicateName(.{ span: s, kind, name }))
+    .Error(.DuplicateName(.{ span: s, kind, name, other: .None }))
   }
 }
 
@@ -2991,6 +3117,20 @@ fn expand_aliases(env: ResolvedEnv, ty: MonoType) MonoType {
 
 // Substitute named type variables in a MonoType. Local to the resolver to avoid
 // reaching into the checker; mirrors checker.tw's `subst_vars`.
+/// What a type is once all aliases are expanded, with numbers for its parameters. It is the
+/// same for a type and a re-export of it.
+pub fn meaning_of(env: ResolvedEnv, tid: TypeId) MonoType {
+  arity := env.lookup_type_by_id(tid).map(fn(entry) { entry.arity }).unwrap_or(0)
+  env.expand_aliases(
+    .Named(
+      tid,
+      collect i in 0..arity {
+        .Var("${i}")
+      },
+    ),
+  )
+}
+
 fn subst_type_vars(ty: MonoType, var_map: Dict<String, MonoType>) MonoType {
   if var_map.len() == 0 {
     return ty
