@@ -28,6 +28,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("alias_builder_seed") },
     )
     .test(
+      "no version of a vector shows an update made to another version",
+      fn() Result<Void, String> { assert_fixture_runs("vector_versions") },
+    )
+    .test(
       "a value whose earlier name is dead is still updated in place",
       fn() Result<Void, String> {
         artifacts := try compile_fixture("alias_moves_in_place")

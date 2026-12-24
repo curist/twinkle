@@ -89,6 +89,36 @@ fn variant_specialize_enabled() Bool {
   }
 }
 
+// TWINKLE_STATIC_SKIP names static in-place mechanisms to leave out, separated by
+// commas, so that the speed each one contributes can be measured on its own:
+// `region`, `call` and `param` (the three flat-storage passes), `builder` (builder
+// regions), and `vector`, `dict` and `record` (in-place emission per family).
+fn static_skipped(name: String) Bool {
+  case proc.env("TWINKLE_STATIC_SKIP") {
+    .Some(names) => names.split(",").any(fn(n) { n == name }),
+    .None => false,
+  }
+}
+
+fn emit_policy_from_env() mutable_select.MutableEmitPolicy {
+  policy := mutable_select.enabled_emit_policy()
+
+  if static_skipped("vector") {
+    policy.emit_vector_set = false
+  }
+
+  if static_skipped("dict") {
+    policy.emit_dict_set = false
+    policy.emit_dict_remove = false
+  }
+
+  if static_skipped("record") {
+    policy.emit_record_shell_update = false
+  }
+
+  policy
+}
+
 fn verify_level_from_env() VerifyLevel {
   case proc.env("TWINKLE_VERIFY_LEVEL") {
     .Some("basic") => .Basic,
@@ -147,11 +177,19 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // builder-visible shape at those sites (no exclusion parameter needed).
   // Unclaimed code is byte-identical, so boot's own self-host (which claims no
   // regions) stays at the fixed point.
-  anf_mutvec := mutvec_region.rewrite_module(anf, builtins)
+  anf_mutvec := if static_skipped("region") {
+    anf
+  } else {
+    mutvec_region.rewrite_module(anf, builtins)
+  }
 
   log_phase("begin builder_region_rewrite")
   tbr := date.now()
-  anf_prime := builder_region.rewrite_module(anf_mutvec, builtins)
+  anf_prime := if static_skipped("builder") {
+    anf_mutvec
+  } else {
+    builder_region.rewrite_module(anf_mutvec, builtins)
+  }
   tbr2 := date.now()
 
   if timed {
@@ -187,7 +225,11 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // regions over the post-specialize module and rewrite any accepted region's
   // caller + upgraded clone body to flat `mutvec_*` ops. Byte-identical when no
   // region is claimed (boot claims none), so self-host stays at the fixed point.
-  base_decision := mutvec_call_phase.run_mutvec_call(spec, builtins)
+  base_decision := if static_skipped("call") {
+    mutvec_call_phase.MutVecCallDecision.{ accepted: [], module: spec.anf, spec, abi_upgrades: [] }
+  } else {
+    mutvec_call_phase.run_mutvec_call(spec, builtins)
+  }
   t_mvc := date.now()
 
   if timed {
@@ -196,12 +238,16 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   // Parameter-sourced handoffs run last within S4. The result carries the
   // original decision byte-for-byte when no complete group commits.
-  param_rewrite := mutvec_param_rewrite.run_mutvec_param_rewrite(
-    anf_prime,
-    base_decision,
-    builtins,
-    sem_env,
-  )
+  param_rewrite := if static_skipped("param") {
+    mutvec_param_rewrite.MutVecParamRewrite.{
+      decision: base_decision,
+      changed: false,
+      commits: [],
+      sites: [],
+    }
+  } else {
+    mutvec_param_rewrite.run_mutvec_param_rewrite(anf_prime, base_decision, builtins, sem_env)
+  }
   decision := param_rewrite.decision
   anf_spec := decision.module
   t_mvp := date.now()
@@ -274,7 +320,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     builtins,
     closure_conversion.captures,
     produced_decisions.table,
-    mutable_select.enabled_emit_policy(),
+    emit_policy_from_env(),
   )
 
   // HP-4: consume the S4 ABI-upgrade decision. `run_mutvec_call` already rewrote the ANF
