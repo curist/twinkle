@@ -99,7 +99,7 @@ Cooperative task handle. Tasks run on the same program thread and switch only at
 
 ### `Channel<T>`
 
-Typed channel for passing values between tasks. Send and receive are task points: they suspend the current task and let the scheduler run others. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
+Typed channel for passing values between tasks. Send and receive are task points: when they have to wait, they suspend the current task and let the scheduler run others. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
