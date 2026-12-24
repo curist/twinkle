@@ -1,0 +1,448 @@
+// A vector that is kept in another value keeps its content and its versions: read back,
+// updated, compared, printed, iterated and handed to generic code. What it is kept in is
+// always reached through a value whose type is known only when it is read.
+type Holder<T> = .{ items: Vector<T>, name: String }
+
+type Pack<T> = { Nothing, One(Vector<T>), Both(Vector<T>, Holder<T>) }
+
+type Row = .{ cells: Vector<Int>, flags: Vector<Bool> }
+
+failed: Cell<Int> = Cell.new(0)
+
+fn check(name: String, ok: Bool) {
+  if !ok {
+    println("${name}: wrong")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn ints(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i * 3 - 1
+  }
+}
+
+fn bits(n: Int) Vector<Bool> {
+  collect i in 0..n {
+    i % 3 == 0
+  }
+}
+
+fn floats(n: Int) Vector<Float> {
+  collect i in 0..n {
+    i.to_float() / 2.0
+  }
+}
+
+fn byte(i: Int) Byte {
+  Byte.from_int(i).unwrap()
+}
+
+fn bytes(n: Int) Vector<Byte> {
+  collect i in 0..n {
+    byte(i % 251)
+  }
+}
+
+fn texts(n: Int) Vector<String> {
+  collect i in 0..n {
+    "${i}"
+  }
+}
+
+// ── Generic helpers ─────────────────────────────────────────────────
+fn show<T: Stringify>(xs: Vector<T>) String {
+  out := "${xs.len()}:"
+  for x in xs {
+    out = "${out}${x},"
+  }
+  out
+}
+
+fn put<T>(xs: Vector<T>, i: Int, v: T) Vector<T> {
+  if i >= 0 and i < xs.len() {
+    xs[i] = v
+  }
+  xs
+}
+
+fn identity<A>(a: A) A {
+  a
+}
+
+fn apply<A, B>(f: fn(A) B, a: A) B {
+  f(a)
+}
+
+fn first_or<A>(xs: Vector<A>, otherwise: A) A {
+  xs.first().unwrap_or(otherwise)
+}
+
+fn pair<A, B>(a: A, b: B) (A, B) {
+  (a, b)
+}
+
+// The content after element `i` became `v`, built without an update.
+fn changed<T>(xs: Vector<T>, i: Int, v: T) Vector<T> {
+  collect x, at in xs {
+    if at == i {
+      v
+    } else {
+      x
+    }
+  }
+}
+
+fn same<T: Stringify>(name: String, got: Vector<T>, want: Vector<T>) {
+  check("${name} equal", got == want and want == got)
+  check("${name} shown", show(got) == show(want) and got.to_string() == want.to_string())
+}
+
+// ── Each kind of place ──────────────────────────────────────────────
+fn in_vector<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  grid := [mk(), [], mk()]
+  same("${name} read", grid[0], start)
+  check("${name} compared", grid == [start, [], start])
+  check("${name} contained", start.is_empty() or grid.contains(start) and !grid.contains([v, v, v]))
+  before := grid
+  if start.len() > 0 {
+    grid[0][0] = v
+    grid[2][start.len() - 1] = v
+  }
+  grid[1] = .append(v)
+  same("${name} updated", grid[0], changed(start, 0, v))
+  same("${name} updated at the end", grid[2], changed(start, start.len() - 1, v))
+  same("${name} appended", grid[1], [v])
+  same("${name} old", before[0], start)
+  same("${name} old empty", before[1], [])
+  total := 0
+  for row in grid {
+    for x in row {
+      total = total + 1
+    }
+  }
+  check("${name} iterated", total == start.len() * 2 + 1)
+  same("${name} flattened", grid.flat_map(fn(r) { r }), grid[0].concat(grid[1]).concat(grid[2]))
+  same("${name} first", first_or(grid, []), grid[0])
+  taken := grid.reverse()
+  same("${name} reversed", taken[2], grid[0])
+  deep := [grid, before]
+  deep[1][0] = put(deep[1][0], 0, v)
+  same("${name} deep", deep[1][0], grid[0])
+  same("${name} deep old", before[0], start)
+}
+
+fn in_dict<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  d: Dict<Int, Vector<T>> = Dict.new()
+  d[1] = mk()
+  d[2] = []
+  old := d
+  d[1] = put(d[1].unwrap_or([]), 0, v)
+  d[2] = .unwrap_or([]).append(v)
+  same("${name} dict", d.get(1).unwrap_or([]), changed(start, 0, v))
+  same("${name} dict appended", d.get(2).unwrap_or([]), [v])
+  same("${name} dict old", old.get(1).unwrap_or([]), start)
+  same("${name} dict missing", d.get(3).unwrap_or(start), start)
+  check("${name} dict compared", d != old and old == Dict.new().set(1, start).set(2, []))
+  for k, xs in old {
+    same(
+      "${name} dict iterated",
+      xs,
+      if k == 1 {
+        start
+      } else {
+        []
+      },
+    )
+  }
+  case d[1] {
+    .Some(xs) => same("${name} dict matched", xs, changed(start, 0, v)),
+    .None => check("${name} dict matched", false),
+  }
+}
+
+fn maybe<T>(xs: Vector<T>, some: Bool) Vector<T>? {
+  if some {
+    .Some(xs)
+  } else {
+    .None
+  }
+}
+
+fn result_of<T>(xs: Vector<T>, ok: Bool) Result<Vector<T>, Vector<T>> {
+  if ok {
+    .Ok(xs)
+  } else {
+    .Err(xs)
+  }
+}
+
+fn tried<T>(xs: Vector<T>, v: T) Vector<T>? {
+  got := try maybe(xs, true)
+  .Some(put(got, 0, v))
+}
+
+fn in_sums<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  kept := maybe(start, true)
+  same("${name} option", kept.unwrap_or([]), start)
+  same(
+    "${name} option mapped",
+    kept.map(fn(xs) { put(xs, 0, v) }).unwrap_or([]),
+    changed(start, 0, v),
+  )
+  same("${name} option old", kept.unwrap_or([]), start)
+  same("${name} option tried", tried(start, v).unwrap_or([]), changed(start, 0, v))
+  check("${name} option compared", kept == .Some(mk()) and kept != maybe(start, false))
+  options: Vector<Vector<T>?> = [kept, .None, .Some([])]
+  same("${name} options", options[0].unwrap_or([]), start)
+  same("${name} compacted", options.compact()[0], start)
+  check("${name} options compared", options == [.Some(mk()), .None, .Some([])])
+  for ok in [true, false] {
+    r := result_of(start, ok)
+    case r {
+      .Ok(xs) => same("${name} ok", put(xs, 0, v), changed(start, 0, v)),
+      .Err(xs) => same("${name} err", put(xs, 0, v), changed(start, 0, v)),
+    }
+    check("${name} result compared", r == result_of(mk(), ok))
+    results := [r, r]
+    check("${name} results compared", results == [result_of(mk(), ok), r])
+  }
+  packs: Vector<Pack<T>> = [.Nothing, .One(start), .Both(start, .{ items: start, name: "h" })]
+  check("${name} packs", packs == packs.map(identity))
+  for p in packs {
+    case p {
+      .Nothing => {},
+      .One(xs) => same("${name} one", put(xs, 0, v), changed(start, 0, v)),
+      .Both(xs, h) => {
+        h.items = put(h.items, 0, v)
+        same("${name} both", xs, start)
+        same("${name} both held", h.items, changed(start, 0, v))
+      },
+    }
+  }
+}
+
+fn in_records<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  (a, b) := pair(start, [start])
+  a = put(a, 0, v)
+  same("${name} tuple", a, changed(start, 0, v))
+  same("${name} tuple other", b[0], start)
+  tuples := [(start, 1), ([], 2)]
+  check("${name} tuples", tuples == [(mk(), 1), ([], 2)])
+  (read, _) := tuples[0]
+  same("${name} tuples read", read, start)
+  holders: Vector<Holder<T>> = [.{ items: mk(), name: "a" }, .{ items: [], name: "b" }]
+  old := holders
+  if start.len() > 0 {
+    holders[0].items[0] = v
+  }
+  holders[1].items = .append(v)
+  same("${name} held", holders[0].items, changed(start, 0, v))
+  same("${name} held appended", holders[1].items, [v])
+  same("${name} held old", old[0].items, start)
+  check(
+    "${name} held compared",
+    old == [Holder.{ items: start, name: "a" }, .{ items: [], name: "b" }],
+  )
+  by_name: Dict<String, Holder<T>> = Dict.new()
+  for h in holders {
+    by_name[h.name] = h
+  }
+  same("${name} by name", by_name.get("a").map(fn(h) { h.items }).unwrap_or([]), holders[0].items)
+}
+
+fn in_cells<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  c := Cell.new(mk())
+  before := c.get()
+  c.update(fn(xs) { put(xs, 0, v) })
+  same("${name} cell", c.get(), changed(start, 0, v))
+  same("${name} cell old", before, start)
+  c.set(c.get().append(v))
+  same("${name} cell appended", c.get(), changed(start, 0, v).append(v))
+  cells := [c, Cell.new([])]
+  cells[1].set(cells[0].get())
+  same("${name} cells", cells[1].get(), c.get())
+}
+
+fn through_functions<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  captured := mk()
+  read := fn() Vector<T> { captured }
+  write := fn(i: Int, x: T) Vector<T> { put(captured, i, x) }
+  same("${name} captured", read(), start)
+  same("${name} captured written", write(0, v), changed(start, 0, v))
+  same("${name} captured still", read(), start)
+  steps := [
+    fn(xs: Vector<T>) Vector<T> { put(xs, 0, v) },
+    fn(xs: Vector<T>) Vector<T> { xs.append(v) },
+  ]
+  xs := start
+  for step in steps {
+    xs = step(xs)
+  }
+  same("${name} steps", xs, changed(start, 0, v).append(v))
+  same("${name} applied", apply(identity, start), start)
+  same("${name} applied step", apply(steps[1], start), start.append(v))
+  makers := [mk, read]
+  same("${name} made", makers[1](), makers[0]())
+  outer := fn() {
+    fn() { put(captured, 0, v) }
+  }
+  same("${name} twice captured", outer()(), changed(start, 0, v))
+}
+
+fn through_tasks<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  t := Task.spawn(fn() Vector<T> { put(start, 0, v) })
+  same("${name} task", t.await(), changed(start, 0, v))
+  same("${name} task again", put(t.await(), 0, first_or(start, v)), start)
+  ch: Channel<Vector<T>> = Channel.new()
+  sender := Task.spawn(fn() {
+    ch.send(start)
+    ch.send([])
+    ch.close()
+  })
+  got: Vector<Vector<T>> = []
+  for xs in ch {
+    got = .append(put(xs, 0, v))
+  }
+  sender.await()
+  check("${name} channel", got == [changed(start, 0, v), []])
+}
+
+// ── Operations of the library ───────────────────────────────────────
+fn by_library<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
+  start := mk()
+  n := start.len()
+  same("${name} concat", start.concat([]), start)
+  same("${name} concat first", Vector.concat([], start), start)
+  both := start.concat(start)
+  check("${name} doubled", both.len() == 2 * n and both.take(n) == start and both.drop(n) == start)
+  for at in [0, 1, 31, 32, 33, n - 1, n] {
+    if at >= 0 and at <= n {
+      left := start.slice(0, at)
+      right := start.slice(at, n)
+      same("${name} joined at ${at}", left.concat(right), start)
+      if at > 0 {
+        left = put(left, at - 1, v)
+        same("${name} left of ${at}", left, changed(start, at - 1, v).slice(0, at))
+      }
+      right = put(right, 0, v).append(v)
+      same("${name} right of ${at}", right, changed(start, at, v).slice(at, n).append(v))
+      same("${name} cut at ${at}", start, mk())
+    }
+  }
+  middle := start.slice(n / 4, n - n / 4)
+  check(
+    "${name} middle",
+    middle
+      == collect i in n / 4..n - n / 4 {
+        start[i]
+      },
+  )
+  shorter := start
+  for shorter.len() > n / 2 {
+    shorter = .drop_last()
+    shorter = put(shorter, shorter.len() - 1, v)
+  }
+  check("${name} dropped", shorter.len() == n / 2 and start == mk())
+  same(
+    "${name} gathered",
+    start.gather(collect i in 0..n {
+      n - 1 - i
+    }),
+    start.reverse(),
+  )
+  same("${name} filtered", start.filter(fn(_) { true }), start)
+  same(
+    "${name} made",
+    Vector.make(n, v),
+    collect _ in 0..n {
+      v
+    },
+  )
+  views := start.chunks(7)
+  check("${name} chunks", views.len() == (n + 6) / 7)
+  joined: Vector<T> = []
+  for c in views {
+    joined = .concat(c.to_vector())
+  }
+  same("${name} chunked", joined, start)
+}
+
+fn every<T: Stringify>(name: String, mk: fn(Int) Vector<T>, v: T) {
+  for n in [0, 1, 31, 32, 33, 100, 1100] {
+    make := fn() { mk(n) }
+    label := "${name} ${n}"
+    in_vector(label, make, v)
+    in_dict(label, make, v)
+    in_sums(label, make, v)
+    in_records(label, make, v)
+    in_cells(label, make, v)
+    through_functions(label, make, v)
+    through_tasks(label, make, v)
+    by_library(label, make, v)
+  }
+}
+
+every("ints", ints, 7000)
+every("bits", bits, true)
+every("floats", floats, 0.25)
+every("bytes", bytes, byte(200))
+every("texts", texts, "new")
+
+// ── Types known without generic code ────────────────────────────────
+type Grid = Vector<Vector<Int>>
+
+shared: Grid = [ints(3), ints(40)]
+flags_by_name: Dict<String, Vector<Bool>> = Dict.new().set("a", bits(5)).set("b", bits(40))
+
+fn step(g: Grid, i: Int) Grid {
+  g[i % g.len()][i % 3] = g[i % g.len()][i % 3] + i
+  g
+}
+
+fn plain() {
+  g := shared
+  for i in 0..10 {
+    g = step(g, i)
+  }
+  println("${g[0]} ${g[1].sum()} ${shared[0]}")
+  rows: Vector<Row> = []
+  for i in 0..3 {
+    rows = .append(.{ cells: ints(i), flags: bits(i) })
+  }
+  rows[2].cells[0] = 50
+  rows[2].flags[1] = true
+  println("${rows[2].cells} ${rows[2].flags} ${rows[0].cells.len()}")
+  for name, flags in flags_by_name {
+    println("${name} ${flags.count_where(identity)}")
+  }
+  ages: Dict<Int, String> = Dict.new().set(30, "x").set(10, "y").set(20, "z")
+  keys := ages.keys()
+  old := keys
+  keys[0] = 5
+  println("${old} ${keys.sort()} ${ages.remove(10).keys()} ${ages.keys() == old}")
+  println("${ints(40).sort_by(fn(a, b) { b.compare(a) }).take(3)} ${ints(4).append(-9).sort()}")
+  println("${[[3, 1], [2], []].map(fn(xs) { xs.sort() })} ${[[true], []]}")
+  empty: Vector<Vector<Int>> = Vector.make(2, [])
+  empty[0] = .append(1)
+  println("${empty} ${Vector.make(3, [false, true])}")
+  spans := collect w in ints(5).windows(2) {
+    w.to_vector()
+  }
+  println("${spans}")
+  println("${ints(5) == [-1, 2, 5, 8, 11]} ${[ints(2), ints(3)].contains([-1, 2])}")
+}
+
+plain()
+
+if failed.get() > 0 {
+  error("${failed.get()} cases are wrong")
+}
+println("done")
