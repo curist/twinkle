@@ -73,19 +73,13 @@ pub fn find_variant_index(env: ResolvedEnv, tid: TypeId, variant_name: String) I
   }
 }
 
+/// The type that `name` stands for, through any aliases.
 pub fn resolve_type_id(env: ResolvedEnv, name: String) TypeId? {
-  case env.lookup_type(name) {
-    .Some(entry) => {
-      // Follow type aliases to the canonical record TypeId
-      case entry.def {
-        .Some(.Alias(_, _, target_ty)) => case target_ty {
-          .Named(tid, _) => .Some(tid),
-          _ => .Some(entry.id),
-        },
-        _ => .Some(entry.id),
-      }
-    },
-    .None => .None,
+  entry := try env.lookup_type(name)
+
+  case entry.def {
+    .Some(.Alias(_, _, target)) => type_id_from_mono(expand_alias_for_iter(target, env, 0), env),
+    _ => .Some(entry.id),
   }
 }
 

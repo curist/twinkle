@@ -1,5 +1,6 @@
 use @std.testing as runner
 
+use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
 use .suites.anf_analysis_suite
 use .suites.anf_lower_suite
@@ -364,6 +365,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   open_results_suite.suite(),
+  alias_constructors_suite.suite(),
   cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
   top_level_statements_suite.suite(),

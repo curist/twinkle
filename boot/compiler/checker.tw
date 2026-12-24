@@ -2566,7 +2566,7 @@ fn synth_call(
       // Qualified variant constructor form: TypeName.Variant(args)
       case try_resolve_type_from_expr(base, clean_ctx) {
         .Some(resolved) => {
-          named_ty := canonical_named_type(resolved.tid, resolved.type_args, resolved.ctx.env)
+          named_ty := resolved.ty
 
           case resolve_variant_info(method_name, named_ty, resolved.ctx.env) {
             .Some(.Ok(info)) => {
@@ -3317,7 +3317,7 @@ fn try_synth_method_value(
 // ── Records, Fields, Variants ───────────────────────────────────────
 type VariantInfo = .{ field_types: Vector<MonoType> }
 
-type ResolvedTypeExpr = .{ tid: TypeId, type_args: Vector<MonoType>, ctx: InferCtx }
+type ResolvedTypeExpr = .{ tid: TypeId, ty: MonoType, ctx: InferCtx }
 
 // Resolve a variant name against a zonked type, returning substituted field types.
 // Returns .Ok(info) if found, .Err(message) on error, .None if not a sum type.
@@ -3388,34 +3388,29 @@ fn extract_type_name_expr(expr: Expr) String? {
 // Try to resolve an expression as a type name, returning a named type plus fresh meta args.
 fn try_resolve_type_from_expr(expr: Expr, ctx: InferCtx) ResolvedTypeExpr? {
   type_name := try extract_type_name_expr(expr)
+  ctx.type_by_name(type_name)
+}
 
-  case ctx.env.lookup_type(type_name) {
-    .Some(entry) => {
-      // Build fresh meta type args for generic types
-      cur_ctx := ctx
-      type_args: Vector<MonoType> = []
+// The type `name` with fresh meta args. An alias stands for its target.
+fn type_by_name(ctx: InferCtx, name: String) ResolvedTypeExpr? {
+  entry := try ctx.env.lookup_type(name)
+  type_params: Vector<ResolvedTypeParam> = case entry.def {
+    .Some(.Record(_, params, _)) => params,
+    .Some(.Sum(_, params, _)) => params,
+    .Some(.Alias(_, params, _)) => params,
+    .None => [],
+  }
+  type_args: Vector<MonoType> = []
 
-      case entry.def {
-        .Some(.Sum(_, type_params, _)) => {
-          for _ in type_params {
-            m := cur_ctx.fresh_meta()
-            cur_ctx = m.ctx
-            type_args = .append(m.ty)
-          }
-        },
-        .Some(.Record(_, type_params, _)) => {
-          for _ in type_params {
-            m := cur_ctx.fresh_meta()
-            cur_ctx = m.ctx
-            type_args = .append(m.ty)
-          }
-        },
-        _ => {},
-      }
+  for _ in type_params {
+    m := ctx.fresh_meta()
+    ctx = m.ctx
+    type_args = .append(m.ty)
+  }
 
-      .Some(.{ tid: entry.id, type_args, ctx: cur_ctx })
-    },
-    .None => .None,
+  case expand_alias(.Named(entry.id, type_args), ctx.env, 0) {
+    .Named(tid, args) => .Some(.{ tid, ty: canonical_named_type(tid, args, ctx.env), ctx }),
+    ty => .Some(.{ tid: entry.id, ty, ctx }),
   }
 }
 
@@ -3528,7 +3523,7 @@ fn synth_field(
   // Check if base is a type name with a variant (TypeName.VariantName)
   case try_resolve_type_from_expr(base, ctx) {
     .Some(resolved) => {
-      named_ty := canonical_named_type(resolved.tid, resolved.type_args, resolved.ctx.env)
+      named_ty := resolved.ty
 
       case resolve_variant_info(field_name, named_ty, resolved.ctx.env) {
         .Some(.Ok(info)) => {
@@ -3665,8 +3660,8 @@ fn synth_named_record(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut {
-  entry := case ctx.env.lookup_type(type_name) {
-    .Some(e) => e,
+  named := case ctx.type_by_name(type_name) {
+    .Some(named) => named,
     .None => {
       m := ctx.fresh_meta()
 
@@ -3677,27 +3672,8 @@ fn synth_named_record(
       }
     },
   }
-
-  // Build type args: fresh MetaVars for generic record types
-  cur_ctx := ctx
-  type_args: Vector<MonoType> = []
-
-  case entry.def {
-    .Some(def) => case def {
-      .Record(_, type_params, _) => {
-        for _ in type_params {
-          m := cur_ctx.fresh_meta()
-          cur_ctx = m.ctx
-          type_args = .append(m.ty)
-        }
-      },
-      _ => {},
-    },
-    .None => {},
-  }
-
-  expected := MonoType.Named(entry.id, type_args)
-  cr := check_record_lit(entries, expected, s, cur_ctx, diags)
+  expected := named.ty
+  cr := check_record_lit(entries, expected, s, named.ctx, diags)
   bounds_r := check_type_instantiation_bounds(expected, s, cr.ctx, cr.diags)
   .{
     ty: expected,
@@ -4664,8 +4640,14 @@ fn qualifier_matches_scrutinee(path: Vector<String>, expected: MonoType, ctx: In
   zonked := expand_alias(zonk(expected, ctx.subst), ctx.env, 0)
 
   case zonked {
-    .Optional(_) => qualifier == "Option",
-    .Result(_, _) => qualifier == "Result",
+    .Optional(_) => case ctx.type_by_name(qualifier).map(fn(r) { r.ty }) {
+      .Some(.Optional(_)) => true,
+      _ => false,
+    },
+    .Result(_, _) => case ctx.type_by_name(qualifier).map(fn(r) { r.ty }) {
+      .Some(.Result(_, _)) => true,
+      _ => false,
+    },
     .Named(tid, _) => case resolve_named_type_id(ctx.env, qualifier) {
       .Some(qid) => qid.id == tid.id,
       .None => false,

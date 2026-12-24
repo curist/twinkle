@@ -6,7 +6,7 @@ use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FuncId, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{extract_type_name_expr, variant_expr}
-use compiler.lower_core.types.{find_variant_index}
+use compiler.lower_core.types.{find_variant_index, resolve_type_id}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv, ResolvedVariant}
 use lib.source.span.{Span}
@@ -127,9 +127,9 @@ pub fn lower_call(
   // TypeName.Variant(args) — qualified variant construction
   case callee_expr.kind {
     .Field(base, field_name) => case extract_type_name_expr(base) {
-      .Some(name) => case ctx.env.lookup_type(name) {
-        .Some(entry) => {
-          vid_idx := find_variant_index(ctx.env, entry.id, field_name)
+      .Some(name) => case resolve_type_id(ctx.env, name) {
+        .Some(tid) => {
+          vid_idx := find_variant_index(ctx.env, tid, field_name)
 
           if vid_idx >= 0 {
             lowered_args: Vector<CoreExpr> = []
@@ -142,17 +142,17 @@ pub fn lower_call(
             }
 
             return .{
-              expr: .{ kind: .Variant(entry.id, .{ id: vid_idx }, lowered_args), ty, span: s },
+              expr: .{ kind: .Variant(tid, .{ id: vid_idx }, lowered_args), ty, span: s },
               ctx: cur_ctx,
             }
           }
 
           // Reserved static `T.from_tag(n)` on a field-less enum.
           if field_name == "from_tag" {
-            case ctx.env.lookup_type_def(entry.id) {
+            case ctx.env.lookup_type_def(tid) {
               .Some(.Sum(_, _, variants)) => return lower_from_tag(
                 ctx,
-                entry.id,
+                tid,
                 variants,
                 args,
                 ty,

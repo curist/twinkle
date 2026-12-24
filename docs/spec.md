@@ -91,6 +91,9 @@ Type alias — does **not** create a new distinct nominal type:
 type ID = Int
 ```
 
+The name of an alias also constructs and matches values like the name of its target: with
+`type Q = Point`, `Q.{ x: 1, y: 2 }` is a `Point`.
+
 Generic parameters may require one of Twinkle's compiler-recognized **contracts**
 as a bound (e.g. `<T: Stringify>`, `<C: IndexRead<E>, E>`) for syntax-level
 behavior. All other reusable behavior is passed explicitly as ordinary values,

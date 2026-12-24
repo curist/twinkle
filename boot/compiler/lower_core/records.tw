@@ -111,15 +111,15 @@ pub fn lower_field(
   // TypeName.Variant (zero-arg variant construction)
   case extract_type_name_expr(base_expr) {
     .Some(name) => {
-      case ctx.env.lookup_type(name) {
-        .Some(entry) => {
-          vid_idx := find_variant_index(ctx.env, entry.id, field_name)
+      case resolve_type_id(ctx.env, name) {
+        .Some(tid) => {
+          vid_idx := find_variant_index(ctx.env, tid, field_name)
 
           if vid_idx >= 0 {
             vid := VariantId.{ id: vid_idx }
 
-            if variant_payload_len(ctx.env, entry.id, vid_idx) == 0 {
-              return .{ expr: .{ kind: .Variant(entry.id, vid, []), ty, span: s }, ctx }
+            if variant_payload_len(ctx.env, tid, vid_idx) == 0 {
+              return .{ expr: .{ kind: .Variant(tid, vid, []), ty, span: s }, ctx }
             }
 
             // Named without arguments, a constructor that takes some is a function.
@@ -130,20 +130,20 @@ pub fn lower_field(
               [],
               s,
               fn(args, ret) {
-                .{ kind: .Variant(entry.id, vid, args), ty: ret, span: s }
+                .{ kind: .Variant(tid, vid, args), ty: ret, span: s }
               },
             )
           }
 
           if field_name == "from_tag" {
-            case ctx.env.lookup_type_def(entry.id) {
+            case ctx.env.lookup_type_def(tid) {
               .Some(.Sum(_, _, variants)) => return make_function_value(
                 ctx,
                 ty,
                 "__from_tag_value",
                 [],
                 s,
-                fn(args, ret) { variant_from_tag(ctx, entry.id, variants, args[0], ret, s) },
+                fn(args, ret) { variant_from_tag(ctx, tid, variants, args[0], ret, s) },
               ),
               _ => {},
             }
