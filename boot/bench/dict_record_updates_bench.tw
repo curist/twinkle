@@ -1,0 +1,280 @@
+//! Updates of dicts and records in the forms programs use, to show what deciding them in
+//! place at compile time is worth. Prints the fastest of several runs and a checksum.
+
+use @std.date
+
+type Env = .{ names: Dict<Int, Int>, depth: Int }
+
+type Point = .{ x: Int, y: Int }
+
+type Body = .{ pos: Point, mass: Int }
+
+type Cursor = .{
+  at: Int,
+  line: Int,
+  col: Int,
+  depth: Int,
+  errors: Int,
+  tokens: Int,
+  start: Int,
+  mode: Int,
+  file: String,
+  last: Int,
+}
+
+fn mix(i: Int) Int {
+  (i * 7919 + 13) % 1000003
+}
+
+fn dict_build(n: Int) Int {
+  d: Dict<Int, Int> = Dict.new()
+
+  for i in 0..n {
+    d[mix(i)] = i
+  }
+
+  d.len()
+}
+
+fn dict_count(n: Int) Int {
+  d: Dict<Int, Int> = Dict.new()
+
+  for i in 0..n {
+    k := mix(i) % 500
+
+    d[k] = case d.get(k) {
+      .Some(c) => c + 1,
+      .None => 1,
+    }
+  }
+
+  total := 0
+
+  for c in d.values() {
+    total = total + c
+  }
+
+  d.len() * 1000000 + total
+}
+
+fn dict_string_build(keys: Vector<String>) Int {
+  d: Dict<String, Int> = Dict.new()
+
+  for k, i in keys {
+    d[k] = i
+  }
+
+  d.len()
+}
+
+fn dict_churn(n: Int) Int {
+  d: Dict<Int, Int> = Dict.new()
+
+  for i in 0..n {
+    d[i] = i
+
+    if i >= 1000 {
+      d = .remove(i - 1000)
+    }
+  }
+
+  d.len()
+}
+
+fn put(d: Dict<Int, Int>, k: Int, v: Int) Dict<Int, Int> {
+  d[k] = v
+  d
+}
+
+fn dict_helper(n: Int) Int {
+  d: Dict<Int, Int> = Dict.new()
+
+  for i in 0..n {
+    d = put(d, mix(i), i)
+  }
+
+  d.len()
+}
+
+fn define(env: Env, k: Int, v: Int) Env {
+  env.names[k] = v
+  env.depth = .inc()
+  env
+}
+
+fn dict_in_record(n: Int) Int {
+  env := Env.{ names: Dict.new(), depth: 0 }
+
+  for i in 0..n {
+    env = .define(mix(i), i)
+  }
+
+  env.names.len() + env.depth
+}
+
+fn dict_of_vectors(n: Int) Int {
+  groups: Dict<Int, Vector<Int>> = Dict.new()
+
+  for i in 0..n {
+    k := mix(i) % 300
+
+    groups[k] = case groups.get(k) {
+      .Some(g) => g.append(i),
+      .None => [i],
+    }
+  }
+
+  total := 0
+
+  for g in groups.values() {
+    total = total + g.len()
+  }
+
+  groups.len() * 1000000 + total
+}
+
+fn dict_snapshots(n: Int) Int {
+  d: Dict<Int, Int> = Dict.new()
+  old: Vector<Dict<Int, Int>> = []
+
+  for i in 0..n {
+    if i % 1000 == 0 {
+      old = .append(d)
+    }
+
+    d[mix(i) % 5000] = i
+  }
+
+  total := 0
+
+  for o in old {
+    total = total + o.len()
+  }
+
+  total
+}
+
+fn record_loop(n: Int) Int {
+  c := new_cursor()
+
+  for i in 0..n {
+    c.at = .inc()
+    c.col = c.col + (i & 3)
+
+    if c.col > 80 {
+      c.col = 0
+      c.line = c.line + 1
+    }
+  }
+
+  c.at + c.line * 7 + c.col
+}
+
+fn new_cursor() Cursor {
+  .{ at: 0, line: 1, col: 0, depth: 0, errors: 0, tokens: 0, start: 0, mode: 0, file: "f", last: 0 }
+}
+
+fn advance(c: Cursor, by: Int) Cursor {
+  c.at = c.at + by
+  c.last = by
+
+  if c.at % 80 == 0 {
+    c.line = c.line + 1
+  }
+
+  c
+}
+
+fn descend(c: Cursor, n: Int) Cursor {
+  if n == 0 {
+    return c.advance(1)
+  }
+
+  c.depth = .inc()
+  c = .descend(n - 1)
+  c = .descend(n - 1)
+  c.depth = .dec()
+  c.tokens = .inc()
+  c
+}
+
+fn record_helper(n: Int) Int {
+  c := new_cursor()
+
+  for i in 0..n {
+    c = .advance(i & 3)
+  }
+
+  c.at + c.line * 7 + c.last
+}
+
+fn record_recursion(depth: Int) Int {
+  c := new_cursor().descend(depth)
+  c.at + c.line * 7 + c.tokens + c.depth
+}
+
+fn record_nested(n: Int) Int {
+  b := Body.{ pos: .{ x: 0, y: 0 }, mass: 3 }
+
+  for i in 0..n {
+    b.pos.x = b.pos.x + b.mass
+    b.pos.y = b.pos.y + (i & 1)
+  }
+
+  b.pos.x + b.pos.y
+}
+
+fn records_in_vector(n: Int, rounds: Int) Int {
+  bodies := collect i in 0..n {
+    Body.{ pos: .{ x: i, y: 0 }, mass: i & 7 }
+  }
+
+  for _ in 0..rounds {
+    for i in 0..n {
+      bodies[i].pos.x = bodies[i].pos.x + bodies[i].mass
+    }
+  }
+
+  total := 0
+
+  for b in bodies {
+    total = total + b.pos.x
+  }
+
+  total
+}
+
+fn time(name: String, f: fn() Int) Void {
+  best := 1000000000.0
+  sum := 0
+
+  for _ in 0..12 {
+    t := date.now()
+    sum = f()
+    took := date.now() - t
+
+    if took < best {
+      best = took
+    }
+  }
+
+  println("${name}\t${best}\t${sum}")
+}
+
+words := collect i in 0..20000 {
+  "key${mix(i)}"
+}
+
+time("dict build", fn() { dict_build(20000) })
+time("dict count, 500 keys", fn() { dict_count(60000) })
+time("dict string build", fn() { dict_string_build(words) })
+time("dict insert and remove", fn() { dict_churn(20000) })
+time("dict through a helper", fn() { dict_helper(20000) })
+time("dict in a record", fn() { dict_in_record(20000) })
+time("dict of vectors", fn() { dict_of_vectors(30000) })
+time("dict with snapshots", fn() { dict_snapshots(40000) })
+time("record in a loop", fn() { record_loop(1000000) })
+time("record through a helper", fn() { record_helper(1000000) })
+time("record in recursion", fn() { record_recursion(17) })
+time("nested record", fn() { record_nested(1000000) })
+time("records in a vector", fn() { records_in_vector(1000, 200) })
