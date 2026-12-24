@@ -23,6 +23,12 @@ own plan once the result is accepted.
 decision". This spec tests that choice. The non-goals stand until the spike is accepted;
 only then is that document changed.
 
+Why revisit it: the static approach was pushed as far as it would go, and each new shape
+of code needed more analysis. Whether a write copies then depends on what the optimizer
+recognizes, which a user cannot predict. With a check at run time it depends mostly on
+whether the program kept another reference to the value. That is expected to be smaller
+and easier to reason about; the spike has to show it.
+
 The "in-place updates that do not depend on style" task in
 `live-bugs-and-awfy-patterns.md` (branch `fix/live-bugs-and-awfy-patterns`) has the same
 goal by static means. Do not start its implementation before this spike has a result.
@@ -66,6 +72,32 @@ and updated locally. It saves a check, and is not needed to avoid a copy. Flat m
 storage (`MutVec`) is the open question, because it is chosen at compile time and relies
 on ownership proofs. The spike must show how much speed depends on it, and whether the
 local analysis is enough to select it.
+
+### Why not a reference count
+
+A count would notice when an alias goes away; this state does not. A value that was
+aliased briefly costs one copy of each path written later, and is then in place again.
+Avoiding that copy takes decrements at every exit, on traps and suspended tasks, and
+through the children of each dropped value, on top of the garbage collector.
+
+The cost stays small unless the alias is created again on every iteration.
+
+### What static analysis is for
+
+It keeps ownership from being cleared by an alias that is only temporary. When unsure, it
+clears, and the program pays for a copy. A wrong claim that a use only borrows still
+corrupts values, so each rule must be simple enough to check by hand.
+
+| Alias | Handling |
+|---|---|
+| Last use of the variable | Move. In the spike. |
+| Argument to a function that only reads it | Borrow, by function summary. In the spike. |
+| Local alias that never escapes and is dead before the next write to either name | Could be a borrow. Deferred. |
+| Stored in a container or closure that is later dropped | Clears. Its last reference is not known statically. |
+| Argument to an unknown function | Clears. |
+
+Add the deferred rule only if measurements show real programs paying for those copies.
+Adding one more case at a time is how the present analysis grew.
 
 ## Scope of the spike
 
