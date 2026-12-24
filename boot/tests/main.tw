@@ -55,10 +55,8 @@ use .suites.diag_suite
 use .suites.dict_builder_shapes_suite
 use .suites.dict_hash_suite
 use .suites.discovery_suite
-use .suites.dry_run_suite
 use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
-use .suites.field_backed_collection_suite
 use .suites.file_identity_suite
 use .suites.fingerprint_suite
 use .suites.first_class_method_suite
@@ -100,8 +98,6 @@ use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.module_loader_suite
 use .suites.multi_module_suite
-use .suites.mutable_produce_suite
-use .suites.mutable_select_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
 use .suites.nested_closure_capture_suite
@@ -135,7 +131,6 @@ use .suites.render_suite
 use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
 use .suites.resolver_suite
-use .suites.return_field_ownership_suite
 use .suites.return_through_function_value_suite
 use .suites.rewrite_suite
 use .suites.runtime_suite
@@ -175,7 +170,6 @@ use .suites.tuple_suite
 use .suites.type_registry_suite
 use .suites.typed_record_fields_suite
 use .suites.typed_vector_write_suite
-use .suites.uniqueness_census_suite
 use .suites.uniqueness_guard_suite
 use .suites.unused_imports_suite
 use .suites.utf16_suite
@@ -332,8 +326,6 @@ runner.run_all([
   occurrence_build_suite.suite(),
   occurrence_enrich_suite.suite(),
   multi_module_suite.suite(),
-  mutable_produce_suite.suite(),
-  mutable_select_suite.suite(),
   base_env_guardrail_suite.suite(),
   signature_loader_suite.suite(),
   builtins_canonical_suite.suite(),
@@ -367,13 +359,9 @@ runner.run_all([
   cfg_sound_uniqueness_fixtures_suite.suite(),
   fixresult_reuse_suite.suite(),
   cfg_summary_suite.suite(),
-  uniqueness_census_suite.suite(),
   uniqueness_guard_suite.suite(),
-  dry_run_suite.suite(),
   builder_region_suite.suite(),
   mutvec_region_suite.suite(),
   param_thaw_runtime_suite.suite(),
   mutvec_boxed_runtime_suite.suite(),
-  field_backed_collection_suite.suite(),
-  return_field_ownership_suite.suite(),
 ])

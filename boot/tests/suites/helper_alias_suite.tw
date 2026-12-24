@@ -8,7 +8,7 @@ use compiler.ownership
 use compiler.resolver
 use compiler.summary
 use tests.helpers.ownership_fixture.{
-  assert_fixture_runs, assert_in_place_updates, assert_runs_clean, compile_fixture,
+  assert_fixture_runs, compile_fixture,
 }
 
 // The rendered summary line of each function in a compiled fixture.
@@ -76,11 +76,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "a helper that shares nothing leaves the caller's update in place",
-      fn() Result<Void, String> {
-        artifacts := try compile_fixture("helper_keeps_field_owned")
-        try assert_runs_clean(artifacts)
-        assert_in_place_updates(artifacts, ["after_reader", "after_row", "after_handoff"])
-      },
+      "a helper that shares nothing leaves the caller's update correct",
+      fn() Result<Void, String> { assert_fixture_runs("helper_keeps_field_owned") },
     )
 }

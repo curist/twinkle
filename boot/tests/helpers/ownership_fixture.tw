@@ -1,11 +1,10 @@
 //! Compiles the programs under `fixtures/cfg/sound_uniqueness` and checks what they
-//! do when run, or which of their updates were chosen to happen in place.
+//! do when run.
 
 use @std.proc
 use @std.testing.assert as assert
 
 use commands.common.{format_compile_error}
-use commands.ir
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.pipeline
 use lib.module.loader
@@ -25,18 +24,4 @@ pub fn assert_fixture_runs(name: String) Result<Void, String> {
 
 pub fn assert_runs_clean(artifacts: PipelineArtifacts) Result<Void, String> {
   assert.equal(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], ""), 0)
-}
-
-// `funcs` are functions of the fixture whose updates must all stay in place.
-pub fn assert_in_place_updates(artifacts: PipelineArtifacts, funcs: Vector<String>) Result<
-  Void,
-  String,
-> {
-  sites := ir.render_census_report(artifacts, true).split("\n")
-  for func in funcs {
-    if !sites.any(fn(line) { line.starts_with("${func}\t") and line.contains("MutableSelected") }) {
-      return .Err("${func} no longer updates in place")
-    }
-  }
-  .Ok({})
 }

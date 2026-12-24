@@ -7,14 +7,10 @@ use commands.common.{exit_usage_error, format_compile_error, get_positional, pri
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
-use compiler.census
+use compiler.cfg
+use compiler.codegen.builder_region
 use compiler.codegen.builder_region_produce
-use compiler.codegen.codegen
-use compiler.codegen.dry_run
-use compiler.codegen.mutable_audit
-use compiler.codegen.mutable_produce
 use compiler.codegen.mutvec_region
-use compiler.codegen.ownership_verdicts
 use compiler.ir_print
 use compiler.opt.semantics as semantics
 use compiler.ownership
@@ -61,11 +57,12 @@ fn render_cfg_artifacts(artifacts: PipelineArtifacts) String {
   s := semantics
     .make_prelude_optimizer_semantics(b)
     .with_ref_fields(build_ref_field_table(artifacts.env))
-  owned := ownership_verdicts.compute_artifacts(artifacts.opt, b, s)
-  variants := summary.compute_variants(owned.view, b, s, owned.table)
+  view := ownership.prune_dead_merge(cfg.build_view(artifacts.opt, b))
+  table := summary.compute(view, b, s)
+  variants := summary.compute_variants(view, b, s, table)
   resolver := variants.make_variant_resolver_for_render()
-  analyzed := ownership.analyze_with_summaries_resolved(owned.view, b, s, owned.table, resolver)
-  summary.render_cfg(owned.view, analyzed, b, s, owned.table, variants)
+  analyzed := ownership.analyze_with_summaries_resolved(view, b, s, table, resolver)
+  summary.render_cfg(view, analyzed, b, s, table, variants)
 }
 
 /// The certified-candidate keys still present in a (post-rewrite) module — i.e.
@@ -210,58 +207,20 @@ pub fn render_mutvec_rows(artifacts: PipelineArtifacts) String {
   out
 }
 
-/// Render `--census` output: the family tally, plus (when `include_sites`) the
-/// update-site dry-run table joining candidates with ownership verdicts.
-/// Replaces the old per-site `census.render_sites` listing.
-pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) String {
-  sites := census.census_sites(artifacts.opt, artifacts.builtins)
-  out := "pre-specialization census\n"
-  out = .concat(census.tally_from_sites(sites).render_census())
-  if include_sites {
-    prepared_codegen := codegen.prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
-    s := prepared_codegen.optimizer_semantics
-    owned := ownership_verdicts.compute_artifacts(artifacts.opt, artifacts.builtins, s)
+/// Render `--regions` output: the loops that build a vector or a string in a builder, and the
+/// vectors that one function keeps in growable storage.
+pub fn render_regions(artifacts: PipelineArtifacts) String {
+  b := artifacts.builtins
 
-    // Pre-specialization candidate table (whole-local update sites joined with
-    // verdicts). Informational; the authoritative view is the post-prepare audit.
-    dry := dry_run.dry_run_sites_with_artifacts(artifacts.opt, artifacts.builtins, owned)
-    out = .concat("pre-specialization candidates\n")
-    out = .concat(dry_run.render_dry_run(dry))
-
-    // Authoritative post-prepare audit: consume the same prepared-codegen result
-    // as `link_program`, then re-run the emit selector. This is the authority for
-    // what actually emits, including `record_backed_<family>` rows with
-    // `MutableSelected`.
-    produced := prepared_codegen.produced_decisions
-    prepared := prepared_codegen.prepared
-    audit_rows := mutable_audit.audit_prepared_calls(prepared, artifacts.env, artifacts.builtins)
-    out = .concat("\nmutable decisions\n")
-    out = .concat(mutable_audit.render_audit_rows(audit_rows))
-    region_vs := region_fact.region_verdicts(artifacts.opt, artifacts.builtins)
-
-    // "consumed" reflects ACTUAL rewrite application, not mere production: a
-    // certified region is consumed iff it no longer detects as a candidate after
-    // rewrite_module (its fold was replaced). Produced-but-splice-abandoned
-    // regions still detect their fold, so they read "no".
-    post_keys := collect_certified_keys(
-      detect.detect_candidates(prepared_codegen.builder_anf, artifacts.builtins),
-    )
-    out = .concat(render_region_rows(region_vs, post_keys))
-
-    // Phase 8H field-backed producer rows (accept/reject reasons for each quartet),
-    // complementing the emit audit above.
-    fb_rows := produced.rows.filter(fn(r) { r.family.contains("record_backed_") })
-    if fb_rows.len() > 0 {
-      out = .concat("\nfield-backed decisions\n")
-      out = .concat(mutable_produce.render_candidate_rows(fb_rows))
-    }
-
-    // MutVec region audit (additive): one row per claimed MutVec(I64) region.
-    // Empty for modules that claim none, so existing census output is unchanged
-    // there.
-    out = .concat(render_mutvec_rows(artifacts))
-  }
-  out
+  // "consumed" reflects ACTUAL rewrite application, not mere production: a
+  // certified region is consumed iff it no longer detects as a candidate after
+  // rewrite_module (its fold was replaced). Produced-but-splice-abandoned
+  // regions still detect their fold, so they read "no".
+  rewritten := builder_region.rewrite_module(mutvec_region.rewrite_module(artifacts.opt, b), b)
+  post_keys := collect_certified_keys(detect.detect_candidates(rewritten, b))
+  render_region_rows(region_fact.region_verdicts(artifacts.opt, b), post_keys).concat(
+    render_mutvec_rows(artifacts),
+  )
 }
 
 pub fn render_cfg_for_entry(file: String) String {
@@ -286,8 +245,8 @@ pub fn run_ir_command(parsed: ParseResult) {
   }
   print_warnings(artifacts.warnings)
 
-  if parsed.has_flag("census") {
-    print(render_census_report(artifacts, parsed.has_flag("sites")))
+  if parsed.has_flag("regions") {
+    print(render_regions(artifacts))
     return
   }
 

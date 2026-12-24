@@ -50,7 +50,6 @@ use compiler.codegen.emit.layout_helpers.{
 }
 use compiler.codegen.emit.match as match_emit
 use compiler.codegen.emit.module_globals.{emit_module_globals}
-use compiler.codegen.emit.mutable_sites
 use compiler.codegen.emit.records as record_emit
 use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
@@ -150,8 +149,6 @@ pub fn emit_module(
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
-    mutable_decisions: prepared.mutable_decisions,
-    mutable_emit_policy: prepared.mutable_emit_policy,
   }
 
   // Emit user functions
@@ -1163,8 +1160,6 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     loop_depth: 0,
     scratch_anyref_local,
     intrinsic_table: base_ctx.intrinsic_table,
-    mutable_decisions: base_ctx.mutable_decisions,
-    mutable_emit_policy: base_ctx.mutable_emit_policy,
   }
 
   body_instrs := emit_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, [])
@@ -1874,20 +1869,7 @@ fn emit_op(
       buf2.append(.LocalSet(result_idx))
     },
     .ACall(callee, args) => {
-      callee2 := case callee {
-        .AGlobalFunc(fid) => case mutable_sites.select_call_for_emit(
-          ctx.mutable_decisions,
-          fid,
-          args,
-          entry,
-          ctx,
-        ) {
-          .Some(selected) => PreparedAtom.AGlobalFunc(selected.emit_func),
-          .None => callee,
-        },
-        _ => callee,
-      }
-      emit_call(callee2, args, result_idx, result_vt, result_mono, ctx, buf)
+      emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf)
     },
     .AIf(cond_e, then_e, else_e) => emit_if_op(
       cond_e,
@@ -1918,20 +1900,7 @@ fn emit_op(
       buf2.append(.LocalSet(result_idx))
     },
     .ARecordUpdate(base, fid, value, can_reuse, tid) => {
-      selected := mutable_sites.select_record_update_for_emit(
-        ctx.mutable_decisions,
-        base,
-        fid,
-        tid,
-        can_reuse,
-        entry,
-        ctx,
-      )
-      can_reuse2 := case selected {
-        .Some(s) => s.emit_can_reuse,
-        .None => can_reuse,
-      }
-      buf2 := emit_record_update(base, fid, value, can_reuse2, tid, result_mono, ctx, buf)
+      buf2 := emit_record_update(base, fid, value, can_reuse, tid, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
     .AVariant(tid, vid, args) => {

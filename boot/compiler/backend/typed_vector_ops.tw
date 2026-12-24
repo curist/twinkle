@@ -15,12 +15,6 @@ use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
-// A `set_unsafe` that became the typed form. `result_source_local` is the let that holds
-// its result, by which decisions about the call are found.
-pub type SwappedSetSite = .{ func_id: Int, result_source_local: Int, suffix: String }
-
-pub type TypedOps = .{ anf: AnfModule, swapped_sites: Vector<SwappedSetSite> }
-
 // What to call instead, by function id and family.
 type Forms = .{
   // Decided by the type of the first argument.
@@ -31,13 +25,9 @@ type Forms = .{
 
 type Ctx = .{
   forms: Forms,
-  set_unsafe: FuncId,
-  func_id: FuncId,
   locals: Dict<Int, MonoType>,
   globals: Dict<Int, MonoType>,
 }
-
-type Rewritten = .{ body: AnfExpr, sites: Vector<SwappedSetSite> }
 
 type LetOp = .{ local: LocalId, op: AnfOp, at: Span }
 
@@ -46,23 +36,18 @@ pub fn use_typed_ops(
   env: ResolvedEnv,
   captures: Dict<Int, Vector<CaptureParam>>,
   builtins: BuiltinRegistry,
-) TypedOps {
+) AnfModule {
   forms := forms_of(all_families(), builtins)
-  sites: Vector<SwappedSetSite> = []
   anf.functions = collect func in anf.functions {
     ctx := Ctx.{
       forms,
-      set_unsafe: builtins.id("vector$set_unsafe"),
-      func_id: func.func_id,
       locals: local_types(func, captures.get(func.func_id.id).unwrap_or([]), env, anf.global_monos),
       globals: anf.global_monos,
     }
-    r := ctx.rewrite(func.body, sites)
-    sites = r.sites
-    func.body = r.body
+    func.body = ctx.rewrite(func.body)
     func
   }
-  .{ anf, swapped_sites: sites }
+  anf
 }
 
 fn forms_of(families: Vector<ElemFamily>, b: BuiltinRegistry) Forms {
@@ -132,7 +117,7 @@ fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId
   forms.get(fam.mono_key)
 }
 
-fn rewrite(ctx: Ctx, body: AnfExpr, sites: Vector<SwappedSetSite>) Rewritten {
+fn rewrite(ctx: Ctx, body: AnfExpr) AnfExpr {
   lets: Vector<LetOp> = []
   cur := body
   done := false
@@ -141,39 +126,19 @@ fn rewrite(ctx: Ctx, body: AnfExpr, sites: Vector<SwappedSetSite>) Rewritten {
       .Let(local, op, at, rest) => {
         case op {
           .ACall(.AGlobalFunc(fid), args) => case ctx.typed_form(local, fid, args) {
-            .Some(typed) => {
-              if fid.id == ctx.set_unsafe.id {
-                sites = .append(ctx.site_of(local, args[0]))
-              }
-              op = .ACall(.AGlobalFunc(typed), args)
-            },
+            .Some(typed) => op = .ACall(.AGlobalFunc(typed), args),
             .None => {},
           },
-          .AIf(c, a, b) => {
-            ra := ctx.rewrite(a, sites)
-            rb := ctx.rewrite(b, ra.sites)
-            sites = rb.sites
-            op = .AIf(c, ra.body, rb.body)
-          },
+          .AIf(c, a, b) => op = .AIf(c, ctx.rewrite(a), ctx.rewrite(b)),
           .AMatch(scrutinee, arms) => {
             typed_arms := collect arm in arms {
-              r := ctx.rewrite(arm.body, sites)
-              sites = r.sites
-              arm.body = r.body
+              arm.body = ctx.rewrite(arm.body)
               arm
             }
             op = .AMatch(scrutinee, typed_arms)
           },
-          .ALoop(inner) => {
-            r := ctx.rewrite(inner, sites)
-            sites = r.sites
-            op = .ALoop(r.body)
-          },
-          .ADefer(inner) => {
-            r := ctx.rewrite(inner, sites)
-            sites = r.sites
-            op = .ADefer(r.body)
-          },
+          .ALoop(inner) => op = .ALoop(ctx.rewrite(inner)),
+          .ADefer(inner) => op = .ADefer(ctx.rewrite(inner)),
           _ => {},
         }
         lets = .append(.{ local, op, at })
@@ -188,10 +153,5 @@ fn rewrite(ctx: Ctx, body: AnfExpr, sites: Vector<SwappedSetSite>) Rewritten {
     cur = .Let(l.local, l.op, l.at, cur)
     i = .dec()
   }
-  .{ body: cur, sites }
-}
-
-fn site_of(ctx: Ctx, result: LocalId, vec: Atom) SwappedSetSite {
-  suffix := ctx.type_of(vec).and_then(elem_family_of).map(fn(f) { f.suffix }).unwrap_or("")
-  .{ func_id: ctx.func_id.id, result_source_local: result.id, suffix }
+  cur
 }

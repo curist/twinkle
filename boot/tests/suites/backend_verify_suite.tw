@@ -11,7 +11,6 @@ use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.verify.{verify_prepared_module, verify_prepared_module_with_level}
 use compiler.base_env
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
-use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
@@ -122,8 +121,6 @@ fn replace_func(prepared: PreparedModule, pf: PreparedFunc) PreparedModule {
     anf: prepared.anf,
     closure_captures: prepared.closure_captures,
     funcs: [pf],
-    mutable_decisions: mutable_select.empty_decision_table(),
-    mutable_emit_policy: mutable_select.persistent_only_policy(),
   }
 }
 
@@ -512,8 +509,6 @@ pub fn suite() runner.Suite {
           anf: prepared.anf,
           closure_captures: bad_caps,
           funcs: prepared.funcs,
-          mutable_decisions: mutable_select.empty_decision_table(),
-          mutable_emit_policy: mutable_select.persistent_only_policy(),
         }
         verify_err(broken, "capture 0 uses L0, expected L1")
       },

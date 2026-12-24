@@ -6,12 +6,7 @@
 //! ARCHITECTURE NOTE: prepare_backend() is the explicit boundary between
 //! optimized semantic ANF and the backend. All backend passes must flow
 //! through that boundary. See boot/compiler/backend/prepare.tw for the
-//! migration contract and per-phase plan. Phase 8A ownership decisions are
-//! produced from optimized semantic ANF before closure conversion, because
-//! summary/ownership analysis is defined for that stage. The resulting
-//! decision table is threaded into prepare_backend_with_mutable_config; the
-//! prepared-site selector remains the freshness gate, so closure-converted
-//! shape drift falls back persistently instead of being re-proved in codegen.
+//! migration contract and per-phase plan.
 
 use @std.buffer.{Buffer}
 use @std.date
@@ -20,9 +15,9 @@ use @std.proc
 use compiler.always_copy.{always_copies}
 use compiler.anf.{AnfModule}
 use compiler.artifacts.{DebugFile}
-use compiler.backend.closure_convert.{ClosureConversion, convert_closures}
+use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext}
-use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend_with_mutable_config}
+use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
 use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
@@ -31,8 +26,6 @@ use compiler.codegen.emit.{emit_module}
 use compiler.codegen.intrinsics as cg_intrinsics
 use compiler.codegen.linker.{LinkedModule, link}
 use compiler.codegen.linker_dce.{eliminate_dead_wasm}
-use compiler.codegen.mutable_produce
-use compiler.codegen.mutable_select
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -52,8 +45,7 @@ use compiler.codegen.wat.{emit_wat}
 use compiler.core_ir.{LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
-use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
-use compiler.resolver.{ResolvedEnv, build_ref_field_table}
+use compiler.resolver.{ResolvedEnv}
 
 fn timings_enabled() Bool {
   case proc.env("TWINKLE_TIMINGS") {
@@ -70,43 +62,6 @@ fn log_phase(label: String) {
   if timings_enabled() {
     eprintln("[time:phase] ${label}")
   }
-}
-
-fn mutable_produce_enabled() Bool {
-  case proc.env("TWINKLE_MUTABLE_PRODUCE") {
-    .Some("0") => false,
-    _ => true,
-  }
-}
-
-// TWINKLE_STATIC_SKIP names static in-place mechanisms to leave out, separated by
-// commas, so that the speed each one contributes can be measured on its own:
-// `region` (flat storage within one function), `builder` (builder
-// regions), and `vector`, `dict` and `record` (in-place emission per family).
-fn static_skipped(name: String) Bool {
-  case proc.env("TWINKLE_STATIC_SKIP") {
-    .Some(names) => names.split(",").any(fn(n) { n == name }),
-    .None => false,
-  }
-}
-
-fn emit_policy_from_env() mutable_select.MutableEmitPolicy {
-  policy := mutable_select.enabled_emit_policy()
-
-  if static_skipped("vector") {
-    policy.emit_vector_set = false
-  }
-
-  if static_skipped("dict") {
-    policy.emit_dict_set = false
-    policy.emit_dict_remove = false
-  }
-
-  if static_skipped("record") {
-    policy.emit_record_shell_update = false
-  }
-
-  policy
 }
 
 fn verify_level_from_env() VerifyLevel {
@@ -128,101 +83,35 @@ pub fn runtime_modules(eq_layouts: EqTypeLayouts) Vector<WasmModule> {
   ]
 }
 
-// Shared result for the semantic-ANF-to-prepared-backend codegen preparation
-// sequence. `prepared` is the backend boundary consumed by verification,
-// planning, and emission; the earlier fields are exposed for inspection tools
-// that render the authoritative ownership/mutable audit.
-pub type PreparedCodegen = .{
-  optimizer_semantics: OptimizerSemantics,
-  builder_anf: AnfModule,
-  closure_conversion: ClosureConversion,
-  produced_decisions: mutable_produce.ProducedDecisions,
-  prepared: PreparedModule,
-}
-
-pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedCodegen {
+// From optimized ANF to the backend form that verification, planning and emission read.
+pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   timed := timings_enabled()
 
-  // Env-aware semantics: the reference-typed record-field table lets ownership
-  // specialization and mutable-decision production classify primitive vs
-  // reference-typed fields exactly as the analysis/test path does. Built once and
-  // threaded through both codegen stages below.
-  sem_env := make_prelude_optimizer_semantics(builtins).with_ref_fields(build_ref_field_table(env))
-
-  // Builder-region rewrite -> ANF'. Runs before closure conversion and the
-  // call-swap producer so both consume the rewritten ANF (the call-swap stale-artifact
-  // guard keys off the ANF fingerprint, which must be ANF').
-  // MutVec region lowering runs immediately before builder_region and fully
-  // rewrites every region it claims, so builder_region sees no surviving
-  // builder-visible shape at those sites (no exclusion parameter needed).
-  // Unclaimed code is byte-identical, so boot's own self-host (which claims no
-  // regions) stays at the fixed point.
-  anf_mutvec := if static_skipped("region") {
-    anf
-  } else {
-    mutvec_region.rewrite_module(anf, builtins)
-  }
-
-  log_phase("begin builder_region_rewrite")
+  // Both rewrites replace whole regions within one function by growable storage. Vector
+  // regions come first, so that the builder pass does not see what they claimed.
+  log_phase("begin regions")
   tbr := date.now()
-  anf_prime := if static_skipped("builder") {
-    anf_mutvec
-  } else {
-    builder_region.rewrite_module(anf_mutvec, builtins)
-  }
-  tbr2 := date.now()
+  anf = builder_region.rewrite_module(mutvec_region.rewrite_module(anf, builtins), builtins)
+  t0 := date.now()
 
   if timed {
-    log_time("builder_region_rewrite", tbr2 - tbr)
+    log_time("regions", t0 - tbr)
   }
 
-  // Final closure conversion.
   log_phase("begin closure_convert")
-  t0 := date.now()
-  closure_conversion := convert_closures(anf_prime, env)
+  closure_conversion := convert_closures(anf, env)
   t1 := date.now()
 
   if timed {
     log_time("closure_convert", t1 - t0)
   }
 
-  // Produce mutable decisions over the optimized semantic ANF: update-call
-  // families (vector/dict set and remove) plus record-shell updates. Ownership
-  // summaries are pre-closure facts; backend emission consumes them only after
-  // the prepared-site selector validates that the closure-converted site still
-  // matches the recorded shape.
-  log_phase("begin produce_mutable_decisions")
-
-  produced_decisions := if mutable_produce_enabled() {
-    mutable_produce.produce_mutable_decisions_with_sem(anf_prime, builtins, sem_env)
-  } else {
-    mutable_produce.ProducedDecisions.{
-      table: mutable_select.empty_decision_table(),
-      rows: [],
-      artifact_computed: false,
-    }
-  }
-  t1p := date.now()
-
-  if timed {
-    log_time("produce_mutable_decisions", t1p - t1)
-  }
-
-  // Prepare backend IR, wired with those decisions.
   log_phase("begin prepare_backend")
-  prepared := prepare_backend_with_mutable_config(
-    closure_conversion.anf,
-    env,
-    builtins,
-    closure_conversion.captures,
-    produced_decisions.table,
-    emit_policy_from_env(),
-  )
-
+  prepared := prepare_backend(closure_conversion.anf, env, builtins, closure_conversion.captures)
   t2 := date.now()
 
   if timed {
-    log_time("prepare_backend", t2 - t1p)
+    log_time("prepare_backend", t2 - t1)
   }
 
   prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
@@ -231,13 +120,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("insert_ownership", date.now() - t2)
   }
 
-  .{
-    optimizer_semantics: sem_env,
-    builder_anf: anf_prime,
-    closure_conversion,
-    produced_decisions,
-    prepared,
-  }
+  prepared
 }
 
 pub fn link_program(
@@ -246,8 +129,7 @@ pub fn link_program(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  prepared_codegen := prepare_codegen(anf, env, builtins)
-  prepared := prepared_codegen.prepared
+  prepared := prepare_codegen(anf, env, builtins)
   backend_ctx := backend_context(env, prepared)
   registry := verify_and_plan(prepared, backend_ctx, builtins)
   user_module := emit_user_module(prepared, registry, builtins, backend_ctx)

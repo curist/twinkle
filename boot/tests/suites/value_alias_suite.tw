@@ -1,7 +1,7 @@
 use @std.testing as runner
 
 use tests.helpers.ownership_fixture.{
-  assert_fixture_runs, assert_in_place_updates, assert_runs_clean, compile_fixture,
+  assert_fixture_runs,
 }
 
 pub fn suite() runner.Suite {
@@ -44,28 +44,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_bytes") },
     )
     .test(
-      "a value whose earlier name is dead is still updated in place",
-      fn() Result<Void, String> {
-        artifacts := try compile_fixture("alias_moves_in_place")
-        try assert_runs_clean(artifacts)
-        assert_in_place_updates(
-          artifacts,
-          [
-            "rebound",
-            "rebound_in_loop",
-            "branch_result",
-            "case_result",
-            "append_result",
-            "append_then_set",
-            "dict_versions",
-            "record_versions",
-            "fresh_or_given",
-            "checked_result",
-            "grown",
-            "grown_other_name",
-            "grown_from_empty",
-          ],
-        )
-      },
+      "a value whose earlier name is dead is updated correctly",
+      fn() Result<Void, String> { assert_fixture_runs("alias_moves_in_place") },
     )
 }

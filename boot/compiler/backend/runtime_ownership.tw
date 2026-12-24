@@ -29,7 +29,6 @@ use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.{collect_vector_builder_slots}
-use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
@@ -202,8 +201,6 @@ type Ctx = .{
   ids: CallIds,
   funcs: Dict<Int, PreparedFunc>,
   places: Dict<Int, FuncPlaces>,
-  decisions: mutable_select.MutableDecisionTable,
-  policy: mutable_select.MutableEmitPolicy,
   // Whether a node is only ever read, over all functions. `bases` has the first node of
   // each function.
   read_only: Vector<Bool>,
@@ -477,29 +474,11 @@ fn empty_places() FuncPlaces {
   .{ slots: Dict.new(), globals: Dict.new(), pinned_from: 0, count: 0 }
 }
 
-// ── Which updates are left to the run-time check ────────────────────
+// ── Which updates ask at run time ───────────────────────────────────
 fn is_update(ids: CallIds, op: PreparedOp) Bool {
   case op {
     .ACall(.AGlobalFunc(fid), _) => ids.updated_storage(fid).is_some(),
     _ => false,
-  }
-}
-
-// An update that a static proof already made in place keeps its own target.
-fn has_static_decision(
-  table: mutable_select.MutableDecisionTable,
-  policy: mutable_select.MutableEmitPolicy,
-  pf: PreparedFunc,
-  sid: SlotId,
-) Bool {
-  if !policy.emit_vector_set {
-    return false
-  }
-  case pf.slots.get(sid.id) {
-    .Some(info) => table.by_site.has(
-      mutable_select.site_key(.{ func: pf.func_id, local: info.source_local }),
-    ),
-    .None => false,
   }
 }
 
@@ -543,13 +522,7 @@ fn updated_elements(prepared: PreparedModule, ids: CallIds) Dict<String, Bool> {
   out: Dict<String, Bool> = Dict.new()
   for pf in prepared.funcs {
     for l in all_lets(pf.body) {
-      if ids.is_update(l.op)
-        and !has_static_decision(
-          prepared.mutable_decisions,
-          prepared.mutable_emit_policy,
-          pf,
-          l.sid,
-        ) {
+      if ids.is_update(l.op) {
         case pf.slots.get(l.sid.id) {
           .Some(info) => case info.mono {
             .Vector(elem) => out[elem.type_key()] = true,
@@ -1380,9 +1353,7 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
       .{ op: .ADefer(r.body), rw: r.rw }
     },
     .ACall(.AGlobalFunc(fid), args) => case rw.ctx.ids.updated_storage(fid) {
-      .Some(storage) => if has_static_decision(rw.ctx.decisions, rw.ctx.policy, rw.pf, sid) {
-        .{ op, rw }
-      } else {
+      .Some(storage) => {
         owned := rw.ctx.ids.ids_for(storage).owned
         .{ op: .ACall(.AGlobalFunc(owned), args), rw }
       },
@@ -1441,8 +1412,6 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
     ids,
     funcs,
     places,
-    decisions: prepared.mutable_decisions,
-    policy: prepared.mutable_emit_policy,
     read_only: [],
     bases,
     result_kept,
