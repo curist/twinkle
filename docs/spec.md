@@ -1447,9 +1447,11 @@ error too.
    chooses it: `fn new_stack() { [] }` is `fn new_stack<T>() Vector<T>`. The order of
    declarations does not matter, also among functions that call each other. A result
    that comes only from such calls is `Never` (§12). The functions can also be in
-   modules that import each other. An open part that belongs to a top-level value, as in
-   `top := []` with `fn all() { top }`, stays one type for all uses. The body cannot
-   print or compare an open part, because its type is not known there.
+   modules that import each other. A type that would have to contain itself is an error.
+   Functions that call each other need annotations if their type gets very large.
+   An open part that belongs to a top-level value, as in `top := []` with
+   `fn all() { top }`, stays one type for all uses. The body cannot print or compare an
+   open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
 2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the

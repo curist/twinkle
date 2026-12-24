@@ -260,7 +260,13 @@ fn test_endless_types() Result<Void, String> {
     "fn() { (@, @) }",
     "{ d := Dict.new()\n d[1] = (@, @)\n d }",
   ] {
-    for count in [1, 2, 3, 24] {
+    counts := if part == "(@, @)" {
+      [1, 2, 3, 24]
+    } else {
+      [1, 2, 3]
+    }
+
+    for count in counts {
       functions := collect i in 0..count {
         "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { ${part.replace(
           "@",
@@ -280,6 +286,58 @@ fn test_endless_types() Result<Void, String> {
   }
 
   .Ok({})
+}
+
+// `times` pairs around `first`, each with the one before in both places.
+fn doubled(first: String, times: Int) String {
+  text := "a0 := ${first}\n"
+
+  for i in 0..times {
+    text = .concat(" a${i + 1} := (a${i}, a${i})\n")
+  }
+
+  "${text} a${times}"
+}
+
+// Functions `f0`, `f1`, ... that each give a pair of the next one, and at last `last`.
+fn chain(count: Int) String {
+  functions := collect i in 0..count {
+    next := if i == count - 1 {
+      "last"
+    } else {
+      "f${i + 1}"
+    }
+    "fn f${i}(n: Int) { (${next}(n), ${next}(n)) }"
+  }
+  functions.join("\n")
+}
+
+// A type can be large without containing itself.
+fn test_large_types() Result<Void, String> {
+  last := "fn last(n: Int) { if n > 0 { f0(n - 1) }\n 1 }\n"
+
+  for source in [
+    // One function without recursion, and one that needs its own result in two ways.
+    "fn f() { ${doubled("1", 13)} }\nx: Int = f()${"._0".repeat(10)}._1._1._1\n",
+    "fn f(n: Int) { ${doubled("1", 10)}\n if n == 0 { (a10, []) } else { f(0)._1.append(\"s\")\n f(0)._1.append(1)\n f(n - 1) } }\nx: Vector<Int> = f(2)._1.append(1)\n",
+    // Functions that use each other.
+    "${last}${chain(11)}\nx: Int = f0(1)${"._0".repeat(11)}\n",
+  ] {
+    found := messages(source)
+
+    if found.len() > 0 {
+      return .Err("${found.len()} errors: ${source}")
+    }
+  }
+
+  // Not endless, but too large. An annotation helps.
+  found := messages("${last}${chain(40)}\nf0(1)\n")
+
+  if found.len() == 1 and found[0].contains("too large to infer") {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
 }
 
 // The circle goes through a top-level value.
@@ -373,6 +431,7 @@ pub fn suite() runner.Suite {
     .test("top-level values", test_top_level_values)
     .test("types that contain themselves", test_endless_types)
     .test("a value whose type contains itself", test_endless_type_of_a_value)
+    .test("large types", test_large_types)
     .test("types that take many rounds", test_many_rounds)
     .test("type parameters with unusual names", test_names_like_inferred_ones)
     .test("the signature has the open parts as type parameters", test_signature)

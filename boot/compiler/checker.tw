@@ -6912,19 +6912,34 @@ fn settle_results(module: Module, ctx: InferCtx) CheckOut {
     }
   }
 
-  // Their error is known. The bodies are checked without these types, which have no end.
-  for group in st.endless {
-    for f in group {
+  // Their error is known. The bodies are checked without these types.
+  for group in st.failed {
+    for f in group.functions {
       ctx.open_functions[f.key] = .Failed
     }
   }
 
-  .{ ctx, diags: st.endless.map(endless_type) }
+  .{
+    ctx,
+    diags: st.failed.map(fn(group) {
+      group.type_error([""])
+    }),
+  }
 }
 
-// Functions that call each other in a way that makes their type contain itself.
-fn endless_type(group: Vector<OpenFunction>) DiagKind {
-  .Error(.InfiniteType(.{ span: first_function(group, [""]).decl.body.span }))
+// The error of a group whose types cannot be inferred. `paths` are those of the modules.
+fn type_error(group: FailedGroup, paths: Vector<String>) DiagKind {
+  decl := first_function(group.functions, paths).decl
+
+  if group.endless {
+    .Error(.InfiniteType(.{ span: decl.body.span }))
+  } else {
+    error_with_help(
+      decl.body.span,
+      "functions that call each other, `${decl.name}` among them, have a type that is too large to infer",
+      ["add result types to these functions"],
+    )
+  }
 }
 
 // The function to name in an error, whatever the order of the group and of the modules is.
@@ -6953,9 +6968,13 @@ type Settling = .{
   // is alone has such values.
   open: Dict<String, OpenFunction>,
   values: Dict<String, TopLevelValue>,
-  // Groups of functions, still open, whose result type would have to contain itself.
-  endless: Vector<Vector<OpenFunction>>,
+  // Groups, still open, that have no type that can be inferred.
+  failed: Vector<FailedGroup>,
 }
+
+// Functions that call each other in a way that makes their type contain itself, or else grow
+// until it is too large.
+type FailedGroup = .{ functions: Vector<OpenFunction>, endless: Bool }
 
 // A function without a result annotation, in the module at index `module`. `uses` are the
 // modules that know it, and its name there.
@@ -6982,7 +7001,7 @@ fn settling(
     }
   }
 
-  .{ tops: [top], keys: [keys], open: functions, values, endless: [] }
+  .{ tops: [top], keys: [keys], open: functions, values, failed: [] }
 }
 
 // Settle all that is open. A function can also be used without its name, by an interpolation
@@ -6993,7 +7012,7 @@ fn settle_all(st: Settling) Settling {
 
   for found {
     before := st.left()
-    st.endless = []
+    st.failed = []
 
     for group in st.groups(st.open.keys()) {
       st = .settle_group(group)
@@ -7124,7 +7143,7 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
     top
   }
 
-  st := Settling.{ tops, keys, open: functions, values: Dict.new(), endless: [] }.settle_all()
+  st := Settling.{ tops, keys, open: functions, values: Dict.new(), failed: [] }.settle_all()
 
   for _, f in st.open {
     for (i, name) in f.uses {
@@ -7133,14 +7152,15 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
   }
 
   diagnostics := collect _, i in modules {
-    collect group in st.endless {
-      f := first_function(group, modules.map(fn(m) { m.path }))
+    collect group in st.failed {
+      paths := modules.map(fn(m) { m.path })
 
-      if f.module != i or group.all(fn(other) { other.module == i }) {
+      if first_function(group.functions, paths).module != i
+        or group.functions.all(fn(other) { other.module == i }) {
         continue
       }
 
-      DiagKind.Error(.InfiniteType(.{ span: f.decl.body.span }))
+      group.type_error(paths)
     }
   }
   .{ envs: st.tops.map(fn(top) { top.ctx.env }), diagnostics }
@@ -7315,7 +7335,11 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
         found
       },
       .Endless => {
-        st.endless = .append(functions)
+        st.failed = .append(.{ functions, endless: true })
+        return st
+      },
+      .TooLarge => {
+        st.failed = .append(.{ functions, endless: contains_itself(start, functions, values) })
         return st
       },
       .Failed => return st,
@@ -7483,20 +7507,25 @@ fn infer_group(
   found := GroupTypes.{ tops, results: Dict.new(), clean: Dict.new() }
   changed := true
   rounds := 0
+  max_rounds := 0
 
   for changed {
     changed = false
+
+    // Only what uses itself can grow. The type that one body gives on its own has its size
+    // from the source.
+    can_grow := rounds > 0 or functions.len() + values.len() > 1
 
     for value in values {
       before := found.tops[0].value_types(value).map(shape_of)
       found.tops[0] = .infer_value(value)
       types := found.tops[0].value_types(value)
 
-      if types.any(is_too_large) {
-        return .None
-      }
-
       if types.map(shape_of) != before {
+        if can_grow and types.any(is_too_large) {
+          return .None
+        }
+
         changed = true
       }
     }
@@ -7507,7 +7536,7 @@ fn infer_group(
 
       if found.results[f.key] != .Some(result) {
         // Each function can double it, so the number of rounds alone is no limit.
-        if is_too_large(result.ret) {
+        if can_grow and is_too_large(result.ret) {
           return .None
         }
 
@@ -7521,7 +7550,15 @@ fn infer_group(
 
     rounds = .inc()
 
-    if changed and rounds > 2 * (functions.len() + values.len()) + 4 {
+    // A round can move what is known by one part of a type.
+    if rounds == 1 {
+      max_rounds = functions.fold(
+        2 * (functions.len() + values.len()) + 4,
+        fn(sum, f) { sum + parts_of(found.result_of(f).ret) },
+      )
+    }
+
+    if changed and rounds > max_rounds {
       return .None
     }
   }
@@ -7530,7 +7567,15 @@ fn infer_group(
 }
 
 fn is_too_large(ty: MonoType) Bool {
-  parts_left(ty, Dict.new(), 500) < 0
+  parts_left(ty, Dict.new(), max_parts) < 0
+}
+
+// The largest type that is inferred for functions that use each other. In a group whose types
+// grow without end they often double, so this is soon reached.
+max_parts: Int = 5000
+
+fn parts_of(ty: MonoType) Int {
+  max_parts - parts_left(ty, Dict.new(), max_parts)
 }
 
 // `limit` without the number of parts that `ty` has. It stops counting below zero.
@@ -7555,10 +7600,18 @@ fn parts_left(ty: MonoType, subst: Dict<Int, MonoType>, limit: Int) Int {
   left
 }
 
+fn is_infinite_type(d: DiagKind) Bool {
+  case d {
+    .Error(.InfiniteType(_)) => true,
+    _ => false,
+  }
+}
+
 type SharedTypes = {
   Types(GroupTypes),
   // A type would have to contain itself.
   Endless,
+  TooLarge,
   // There is another error.
   Failed,
 }
@@ -7584,12 +7637,7 @@ fn infer_shared(tops: Vector<UnknownTopLevel>, functions: Vector<OpenFunction>) 
     top.ctx.next_meta = next
     r := top.infer_body(f.decl, shared[i])
 
-    if r.diags.any(fn(d) {
-      case d {
-        .Error(.InfiniteType(_)) => true,
-        _ => false,
-      }
-    }) {
+    if r.diags.any(is_infinite_type) {
       return .Endless
     }
 
@@ -7601,8 +7649,8 @@ fn infer_shared(tops: Vector<UnknownTopLevel>, functions: Vector<OpenFunction>) 
     next = r.ctx.next_meta
 
     // Before the last function closes the circle, each one can double the type.
-    if shared.any(fn(ty) { parts_left(ty, subst, 10000) < 0 }) {
-      return .Endless
+    if shared.any(fn(ty) { parts_left(ty, subst, max_parts) < 0 }) {
+      return .TooLarge
     }
   }
 
@@ -7621,6 +7669,81 @@ fn infer_shared(tops: Vector<UnknownTopLevel>, functions: Vector<OpenFunction>) 
     top
   }
   .Types(found)
+}
+
+// Whether the types of a group have to contain themselves if all uses share one type for each
+// function. What each body tells on its own is small, and enough to see that.
+fn contains_itself(
+  tops: Vector<UnknownTopLevel>,
+  functions: Vector<OpenFunction>,
+  values: Vector<TopLevelValue>,
+) Bool {
+  next := tops.fold(0, fn(next, top) { next.max(top.ctx.next_meta) })
+
+  for f, i in functions {
+    tops = f.with_result(tops, .{ ret: .MetaVar(next + i), type_params: [] })
+  }
+
+  // The types that all bodies share are those before `own`.
+  own := next + functions.len()
+  parts := TypeParts.{ edges: Dict.new(), inside: [] }
+
+  for f, i in functions {
+    top := tops[f.module]
+    top.ctx.next_meta = own
+    r := top.infer_body(f.decl, .MetaVar(next + i))
+
+    if r.diags.any(is_infinite_type) {
+      return true
+    }
+
+    for id in top.metas.concat(collect id in next..own {
+      id
+    }) {
+      parts = .equate(id, zonk(.MetaVar(id), r.ctx.subst), own, "f${i}")
+    }
+  }
+
+  for value, i in values {
+    top := tops[0]
+    top.ctx.next_meta = own
+    found := top.infer_value(value).value_types(value)
+
+    for ty, j in top.value_types(value) {
+      case ty {
+        .MetaVar(id) => parts = .equate(id, found[j], own, "v${i}"),
+        _ => {},
+      }
+    }
+  }
+
+  strongly_connected(parts.edges.keys(), parts.edges).any(fn(same) {
+    parts.inside.any(fn(p) { same.contains(p._0) and same.contains(p._1) })
+  })
+}
+
+// Which open types are parts of which: `edges` also has those that are the same type.
+type TypeParts = .{ edges: Dict<String, Vector<String>>, inside: Vector<(String, String)> }
+
+// The open type `id` is `ty`. Those from `own` on are only known in the body `body`.
+fn equate(parts: TypeParts, id: Int, ty: MonoType, own: Int, body: String) TypeParts {
+  whole := "${id}"
+
+  for part in metas_of(ty, []) {
+    name := if part < own {
+      "${part}"
+    } else {
+      "${body}:${part}"
+    }
+    parts.edges[whole] = .unwrap_or([]).append(name)
+
+    case ty {
+      .MetaVar(_) => parts.edges[name] = .unwrap_or([]).append(whole),
+      _ => parts.inside = .append((whole, name)),
+    }
+  }
+
+  parts
 }
 
 // `ty` with its open parts numbered from left to right, to compare it with another one.
