@@ -652,3 +652,32 @@ Still open before adoption:
   once, still miss their limits;
 - records updated in tight loops: accept the loss, or reuse them by a rule within one
   function.
+
+## Third step: storage decided by the type alone
+
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+The direction is to adopt flat storage and then remove the static analysis. The boxing
+problem comes first, because it could still sink the design: one vector kept in a container,
+a closure or a function value boxes every vector from the same constructor.
+
+Rule to try first: **`Vector<Int>` and `Vector<Bool>` are always unboxed**, in locals,
+parameters, fields, containers, closures and generic code. After monomorphization the
+element type is known where a vector is used. Where it is not, as in the runtime and at
+the host boundary, the value itself says which struct it is. This should replace the pass
+that chooses the storage, not add to it.
+
+**Continue** if all hold:
+
+- whether a vector is kept in a container, closure or function value does not change the
+  code generated for any other function that uses vectors of that type;
+- the update forms of the second spike keep their speed when they share a constructor with
+  a vector that is kept in a container;
+- no conversion of a whole vector on storing it, reading it back or calling a function;
+- programs that keep vectors in containers take at most 1.2x of today, and AWFY does not
+  get worse than flat storage is now;
+- output is the same in every mode;
+- the compiler gets smaller, counting what the rule makes unnecessary.
+
+**Stop** if it needs whole-vector conversions on ordinary paths, or another analysis of the
+whole program.
