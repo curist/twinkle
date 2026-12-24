@@ -1408,16 +1408,12 @@ Such parts are the elements of a vector literal, the branches of `if`, `case` an
 parameter, and the results of a function without a result annotation. A part that never
 completes (§12) gives no type.
 
-A function with type parameters is compiled for several types, so its own body has to tell
-its result type, in full or up to parts that all uses agree on. A short form in the result
-does not get its type from a use, and a type parameter of a caller is never taken for the
-result:
+The body of a function with type parameters has to tell the type of a short form in its
+result; a use does not:
 
 ```tw
 fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
-fn none<A>(x: A) { .None }                                     // error: add a result type
-fn empty<A>(x: A) { [] }
-fn all<B>(x: B) Vector<B> { empty(x) }                         // error: `empty` needs a result type
+fn none<A>(x: A) { .None }                                     // error: name the type
 ```
 
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
@@ -1429,6 +1425,13 @@ error too.
 
 1. **`fn` declarations are generalized** — signature type variables are
    universally quantified (`fn id<A>(x: A) A { x }`).
+   Without a result annotation the result type comes from the body alone, never from a
+   use. A part that the body leaves open becomes a further type parameter, so each use
+   chooses it: `fn new_stack() { [] }` is `fn new_stack<T>() Vector<T>`. The order of
+   declarations does not matter, also among functions that call each other. A result that
+   comes only from such calls is `Never` (§12). An open part that belongs to a top-level
+   value, as in `top := []` with `fn all() { top }`, stays one type for all uses. The body
+   cannot print or compare an open part, because its type is not known there.
 2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the
    binding site, so `f := id` is an error; annotate (`f: fn(Int) Int = id`) or use
    `fn`.

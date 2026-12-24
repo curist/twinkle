@@ -331,6 +331,11 @@ pub fn mentioned_names(block: Block) Vector<String> {
   names_in_block([], block)
 }
 
+/// The names that an expression mentions, like `mentioned_names`.
+pub fn names_mentioned(expr: Expr) Vector<String> {
+  names_in_expr([], expr)
+}
+
 fn names_in_block(found: Vector<String>, block: Block) Vector<String> {
   block.fold_block(
     found,

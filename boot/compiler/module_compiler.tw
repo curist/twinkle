@@ -361,19 +361,6 @@ pub fn select_lib_exports(
   for item in module.items {
     case item {
       .Function(decl) => if decl.is_pub {
-        if decl.type_params.len() > 0 {
-          warnings = .append(
-            lib_warning(
-              module_path,
-              decl.name_span,
-              decl.name,
-              "generic functions are not yet supported in lib exports",
-              type_names,
-            ),
-          )
-          continue
-        }
-
         sig := case typed.env.lookup_function(decl.name) {
           .Some(s) => s,
           .None => {
@@ -388,6 +375,19 @@ pub fn select_lib_exports(
             )
             continue
           },
+        }
+
+        if sig.type_params.len() > 0 {
+          warnings = .append(
+            lib_warning(
+              module_path,
+              decl.name_span,
+              decl.name,
+              "generic functions are not yet supported in lib exports",
+              type_names,
+            ),
+          )
+          continue
         }
 
         params: Vector<LibType> = []

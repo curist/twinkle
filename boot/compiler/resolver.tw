@@ -45,6 +45,23 @@ pub fn resolve_bound_type_args(args: Vector<TypeExpr>) Vector<MonoType> {
 /// A type parameter with its resolved bounds, ready for the checker.
 pub type ResolvedTypeParam = .{ name: String, bounds: Vector<ResolvedContractRef> }
 
+/// A type parameter that a function gets because its body leaves a part of its result type
+/// open. The name cannot be written in source code, so it hides no type.
+pub fn inferred_type_param(index: Int) ResolvedTypeParam {
+  .{
+    name: if index == 0 {
+      "_T"
+    } else {
+      "_T${index + 1}"
+    },
+    bounds: [],
+  }
+}
+
+pub fn is_inferred_type_param(param: ResolvedTypeParam) Bool {
+  param.name.starts_with("_T")
+}
+
 /// Extract plain type-parameter names from resolved type parameters.
 /// Used for migration: most existing code works with Vector<String>.
 pub fn resolved_type_param_names(params: Vector<ResolvedTypeParam>) Vector<String> {

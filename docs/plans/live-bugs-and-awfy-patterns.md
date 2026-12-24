@@ -968,9 +968,6 @@ a second run changes nothing.
   returns `[stop]`, a top-level `Int`, or the result of a cycle of functions. The same code
   must be accepted or rejected alike at top level and in a function. Checking the top level
   again once the functions are done may be enough; that is untested.
-- `true and 1.foo().all(fn(x) { x > 0 })` ends in an internal error. The "has no method"
-  error is lost when another method, taking a closure without annotations, is called on the
-  missing one.
 
 ## Task 34: Short forms in vector literals, and the missing-arm hint
 
@@ -1016,13 +1013,20 @@ The suggested arm is `error("TODO: handle .Dot")` where the `case` gives a value
 also adds the comma that a last arm can lack, and writes `false`, not `.false`, for a
 `Bool`. A module that defines its own `error` can still get an arm that does not fit.
 
-A use does not decide the result of a function with type parameters: its body has to tell it.
-Each use has its own result type until the body is checked, so `fn some<A>(x: A)` with
-`Option.Some(x)` in it gives `A?` for any order of functions and uses. A result that would
-name a type parameter of a caller is an error at the use. That also rejects programs that
-passed before, such as `fn none() { [] }` used as `Vector<B>` in a generic function. They were
-not safe: with a closure as the result, the same pattern ended in an illegal cast. An open
-top-level value, `top := []`, follows the same rule.
+The result type of a function without an annotation comes from its body alone. Before
+anything else is checked, `settle_results` infers these functions together with the
+top-level values they read, in groups that use each other, callees first. In a group every
+function starts with a result that fits everywhere; it is inferred again until nothing
+changes. A part that stays open becomes a type parameter of the function, named `_T` so that
+no source can name it. Lowering and monomorphization treat it like a declared one: they
+already take type arguments from the type of each use. A function whose result comes only
+from calls in its group is `Never`. So names of type parameters and the order of
+declarations have no effect, and no type of a caller can reach the body.
+
+Not generalized, and an error if a generic caller needs it: a part tied to an open top-level
+value, and a short form, whose type the body has to name. One kind of program that ran before is
+rejected: `s := new_stack()` followed by a use that needs the element type, when only another
+function told it.
 
 Arms of `case` and `cond` that end in a short form are checked after the others, so that the
 statements in them can use what the other arms tell.

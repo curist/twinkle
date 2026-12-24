@@ -416,7 +416,8 @@ fn test_generic_results() Result<Void, String> {
   )
 }
 
-// The type parameter of a caller is not a type for the result of the function it calls.
+// The type parameter of a caller is not a type for the result of the function it calls. A
+// short form there has to be told by the body.
 fn test_generic_results_not_told() Result<Void, String> {
   some := "fn some<A>(x: A) { if yes { .Some(x) } else { .None } }"
 
@@ -443,19 +444,6 @@ fn test_generic_results_not_told() Result<Void, String> {
     "fn wrap<A>(x: A) A? { other(x) }\nfn text() String? { other(\"s\") }\nfn other<B>(x: B) { empty(x) }\nfn empty<C>(x: C) { .None }",
     [(".None", "nothing here tells the type of `.None`")],
   )
-
-  for (functions, call) in [
-    ("fn none<A>(x: A) { [] }\nfn wrap<B>(y: B) Vector<B> { none(y) }", "none(y)"),
-    ("fn wrap<B>(y: B) Vector<B> { none(y) }\nfn none<A>(x: A) { [] }", "none(y)"),
-    ("fn none<A>(x: A) { [] }\nfn wrap<A>(y: A) Vector<A> { none(1) }", "none(1)"),
-    ("fn none() { [] }\nfn wrap<A>(y: A) Vector<A> { none() }", "none()"),
-    (
-      "fn none<A>(x: A, n: Int) { if n == 0 { [] } else { none(x, n - 1) } }\nfn wrap<B>(y: B) Vector<B> { none(y, 2) }",
-      "none(x, n - 1)",
-    ),
-  ] {
-    try assert_errors(functions, [(call, "the body of `none` does not tell its result type")])
-  }
 
   try assert_errors(
     "top := []\nfn wrap<B>(y: B) Vector<B> { top.append(y) }",
