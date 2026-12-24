@@ -757,8 +757,9 @@ Wildcard imports (`use foo.*`) will never be supported.
   same name. It is still available through its module: `use e` and `e.x`.
 * An imported function or value hides a prelude function of the same name.
 * Declaring a type with the name of an imported type is a compile-time error.
-* So is destructuring one name from two modules, unless both give the same type, as with a
-  re-export. Rename one of them: `use e.{x as e_x}`.
+* So is giving one name to two imported things, of two modules or of one, as in
+  `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
+  type from two modules, as with a re-export. Otherwise rename one: `use e.{x as e_x}`.
 * Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
 
 ---

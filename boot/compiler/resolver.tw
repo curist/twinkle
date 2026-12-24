@@ -253,6 +253,15 @@ pub fn lookup_type_methods(env: ResolvedEnv, tid: TypeId) Vector<MethodEntry>? {
   env.methods_by_type[tid.id]
 }
 
+/// The type whose methods a value of type `ty` has, if a module declares it.
+fn declared_tid(ty: MonoType) TypeId? {
+  case ty {
+    .Named(tid, _) => .Some(tid),
+    .ExternRef(tid) => .Some(tid),
+    _ => .None,
+  }
+}
+
 // The TypeId whose method table backs a type entry. For a transparent alias
 // (`pub type T = other.T`), inherent methods live under the *target* type's id,
 // not the alias's own id — so re-exporting the alias must surface the home
@@ -260,9 +269,13 @@ pub fn lookup_type_methods(env: ResolvedEnv, tid: TypeId) Vector<MethodEntry>? {
 pub fn method_source_tid(env: ResolvedEnv, entry: TypeEntry) TypeId {
   // Aliases that name each other are an error, but it can be reported later than this is used.
   for _ in 0..env.types.len() {
-    tid := case entry.def {
-      .Some(.Alias(_, _, .Named(target, _))) => target,
-      _ => return entry.id,
+    target := case entry.def {
+      .Some(.Alias(_, _, target)) => declared_tid(target),
+      _ => .None,
+    }
+    tid := case target {
+      .Some(found) => found,
+      .None => return entry.id,
     }
     entry = case env.lookup_type_by_id(tid) {
       .Some(next) => next,
@@ -1902,10 +1915,9 @@ pub fn own_methods(env: ResolvedEnv, module: Module) Vector<OwnMethod> {
       continue
     }
 
-    tid := case params[0] {
-      .Named(t, _) => t,
-      .ExternRef(t) => t,
-      _ => continue,
+    tid := case declared_tid(params[0]) {
+      .Some(found) => found,
+      .None => continue,
     }
 
     case types[tid.id] {
@@ -1952,10 +1964,9 @@ fn detect_inherent_methods(
       continue
     }
 
-    tid := case f.params[0] {
-      .Named(t, _) => t,
-      .ExternRef(t) => t,
-      _ => continue,
+    tid := case declared_tid(f.params[0]) {
+      .Some(found) => found,
+      .None => continue,
     }
     type_name := case env.find_type_name(tid) {
       .Some(n) => n,
@@ -3142,8 +3153,6 @@ fn expand_aliases(env: ResolvedEnv, ty: MonoType) MonoType {
   }
 }
 
-// Substitute named type variables in a MonoType. Local to the resolver to avoid
-// reaching into the checker; mirrors checker.tw's `subst_vars`.
 /// What a type is once all aliases are expanded, with numbers for its parameters. It is the
 /// same for a type and a re-export of it.
 pub fn meaning_of(env: ResolvedEnv, tid: TypeId) MonoType {
@@ -3158,6 +3167,8 @@ pub fn meaning_of(env: ResolvedEnv, tid: TypeId) MonoType {
   )
 }
 
+// Substitute named type variables in a MonoType. Local to the resolver to avoid
+// reaching into the checker; mirrors checker.tw's `subst_vars`.
 fn subst_type_vars(ty: MonoType, var_map: Dict<String, MonoType>) MonoType {
   if var_map.len() == 0 {
     return ty

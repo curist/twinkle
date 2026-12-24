@@ -538,7 +538,14 @@ fn resolve_and_check_local(
   resolved := resolved_out.value
   resolved.diagnostics = duplicate_imports(state.interfaces, dep_plan, resolved.env)
     .concat(resolved.diagnostics)
-    .concat(duplicate_methods(state.interfaces, canonical, resolved.env.own_methods(parsed.module)))
+    .concat(
+      duplicate_methods(
+        resolved.env,
+        state.interfaces,
+        canonical,
+        resolved.env.own_methods(parsed.module),
+      ),
+    )
 
   if resolved.diagnostics.len() > 0 {
     state.cache = .clear_typed_and_later(canonical)
@@ -568,9 +575,10 @@ fn resolve_and_check_local(
   .Ok(.{ state, checked })
 }
 
-type ImportedName = .{ dep: imports.PlannedDep, ty: MonoType? }
+type ImportedName = .{ dep: imports.PlannedDep, name: String, ty: MonoType? }
 
-/// The errors for names that `use` brings into scope from two modules. `env` knows all types.
+/// The errors for names that `use` gives to two things, of two modules or of one. `env` knows
+/// all types.
 /// The same type can come from two modules, since one can re-export it.
 fn duplicate_imports(
   interfaces: Dict<String, ModuleInterface>,
@@ -605,10 +613,12 @@ fn duplicate_imports(
       }
 
       binding := alias.unwrap_or(name)
-      first := bound[binding].unwrap_or(.{ dep, ty })
+      first := bound[binding].unwrap_or(.{ dep, name, ty })
       bound[binding] = first
 
-      if first.dep.canonical_path == dep.canonical_path or ty.is_some() and first.ty == ty {
+      same := first.dep.canonical_path == dep.canonical_path and first.name == name
+
+      if same or ty.is_some() and first.ty == ty {
         continue
       }
 
@@ -632,6 +642,7 @@ fn duplicate_imports(
 
 /// The module other than `canonical` with a method called `name` on the type `tid`.
 fn other_method_owner(
+  env: ResolvedEnv,
   interfaces: Dict<String, ModuleInterface>,
   canonical: String,
   tid: TypeId,
@@ -641,12 +652,7 @@ fn other_method_owner(
     exports := interface.exports
 
     for exported in exports.visible_types.concat(exports.support_types) {
-      target := case exported.entry.def {
-        .Some(.Alias(_, _, .Named(aliased, _))) => aliased,
-        _ => exported.entry.id,
-      }
-
-      if target != tid {
+      if env.method_source_tid(exported.entry) != tid {
         continue
       }
 
@@ -674,6 +680,7 @@ fn other_method_owner(
 /// The errors for the methods of a module that re-exports the type of another one, if a third
 /// module or that one has them too.
 fn duplicate_methods(
+  env: ResolvedEnv,
   interfaces: Dict<String, ModuleInterface>,
   canonical: String,
   methods: Vector<OwnMethod>,
@@ -683,7 +690,7 @@ fn duplicate_methods(
       continue
     }
 
-    case other_method_owner(interfaces, canonical, method.tid, method.name) {
+    case other_method_owner(env, interfaces, canonical, method.tid, method.name) {
       .Some(owner) => duplicate_method(method, owner),
       .None => continue,
     }
@@ -705,7 +712,7 @@ fn duplicate_methods_of_group(
   }
 
   collect m, i in members {
-    diags := duplicate_methods(interfaces, m.canonical, own[i])
+    diags := duplicate_methods(m.resolved_env, interfaces, m.canonical, own[i])
 
     for method in own[i] {
       if !method.imported {

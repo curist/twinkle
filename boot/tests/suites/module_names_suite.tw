@@ -8,11 +8,13 @@ use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.completion
 use compiler.query.definition
+use compiler.query.diag_render
 use compiler.query.diagnostics
 use compiler.query.hover
 use compiler.query.semantic
 use lib.source.identity
 use lib.source.overlay
+use lib.source.registry
 use tests.helpers.codegen_harness
 
 // A name and the source of each module.
@@ -187,6 +189,43 @@ fn test_two_imports_of_a_name() Result<Void, String> {
 }
 
 // ── Modules ─────────────────────────────────────────────────────────
+fn test_two_names_of_one_module_as_one() Result<Void, String> {
+  store := prelude_cache()
+  e := (
+    "e",
+    "pub fn f() Int { 1 }\npub fn g() Int { 2 }\npub x := 5\npub y := 6\npub type A = .{ n: Int }\npub type B = .{ n: Int }\n",
+  )
+
+  for (one, other, name) in [
+    ("f", "g as f", "f"),
+    ("g as f", "f", "f"),
+    ("x", "y as x", "x"),
+    ("y as x", "x", "x"),
+    ("f", "x as f", "f"),
+    ("A", "B as A", "A"),
+  ] {
+    for uses in ["use e.{${one}, ${other}}", "use e.{${one}}\nuse e.{${other}}"] {
+      try assert_error(
+        [e, ("a", "${uses}\npub fn z() Int { 1 }\n")],
+        ["a"],
+        "a",
+        "duplicate import: ${name}: also imported from `e`",
+        store,
+      )
+    }
+  }
+
+  // The same thing twice is no clash.
+  assert_exits(
+    [
+      e,
+      ("a", "use e.{f, x, f}\nuse e.{x}\npub fn z() Int { f() + x }\n"),
+      main_with("use a", "a.z()"),
+    ],
+    6,
+  )
+}
+
 fn test_two_modules_of_a_name() Result<Void, String> {
   store := prelude_cache()
   source := fn(name: String, n: Int) {
@@ -367,6 +406,43 @@ fn test_method_next_to_a_type_of_the_same_name() Result<Void, String> {
   )
 }
 
+// The same for a type of the host.
+fn test_method_on_extern_type_and_alias() Result<Void, String> {
+  store := prelude_cache()
+  a := "pub extern canvas {\n type Ctx\n fn mk() Ctx\n}\n"
+  b := "use a\npub type Ctx = a.Ctx\npub fn wipe(c: Ctx) Int { 1 }\npub fn q(c: Ctx) Int { c.wipe() }\n"
+  c := "use b\npub type Ctx = b.Ctx\npub fn wipe(c: Ctx) Int { 2 }\n"
+  user := "use b\npub fn h(c: b.Ctx) Int { c.wipe() }\n"
+
+  for entry in ["b", "u"] {
+    found := error_messages([("a", a), ("b", b), ("u", user)], entry, store)
+
+    if found.len() > 0 {
+      return .Err("${found}")
+    }
+  }
+
+  for uses in ["use a\nuse b\n", "use b\nuse a\n"] {
+    for own in ["pub fn wipe(c: Ctx) Int { 3 }\n", "pub extern canvas {\n fn wipe(c: Ctx) Int\n}\n"] {
+      try assert_error(
+        [("a", a.concat(own)), ("b", b), ("m", "${uses}pub fn m() Int { 1 }\n")],
+        ["b", "m"],
+        "b",
+        "duplicate method: wipe on Ctx: module `a` defines it too",
+        store,
+      )
+    }
+  }
+
+  assert_error(
+    [("a", a), ("b", b), ("c", c)],
+    ["c"],
+    "c",
+    "duplicate method: wipe on Ctx: module `b` defines it too",
+    store,
+  )
+}
+
 // ── Functions without `pub` ─────────────────────────────────────────
 private_methods: String =
   \\pub type D = .{ n: Int }
@@ -436,6 +512,44 @@ fn test_private_method() Result<Void, String> {
     "function 'secret' of module 'd' is not `pub`",
     store,
   )
+}
+
+// The library of the compiler cannot be edited, so the help must not say so.
+fn test_help_for_private_method() Result<Void, String> {
+  store := prelude_cache()
+  own := ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 1 } }\nfn secret(d: D) Int { 1 }\n")
+  no_help: Vector<String> = []
+
+  for (body, uses, expected) in [
+    ("d.mk().secret()", "use d", ["declare it with `pub fn secret` to use it in other modules"]),
+    ("regexp.compile(\"a\").unwrap().replace_n(\"a\", \"b\", 1).len()", "use @std.regexp", no_help),
+  ] {
+    a := ("a", "${uses}\npub fn g() Int { ${body} }\n")
+    found := collect d in analyzed([own, a], "a", store).diagnostics {
+      shown := diag_render.to_report(
+        d.kind,
+        .{
+          registry: registry.empty(),
+          env: .None,
+          module: .None,
+          config: .{ color: false },
+          type_names: .None,
+        },
+      )
+
+      if shown.title.contains("is not `pub`") {
+        shown.help_lines
+      } else {
+        continue
+      }
+    }
+
+    if found != [expected] {
+      return .Err("${found}, not ${expected}")
+    }
+  }
+
+  .Ok({})
 }
 
 // The module that calls the method does not import the one that declares it.
@@ -600,6 +714,9 @@ pub fn suite() runner.Suite {
       test_own_function_hides_import_for_others,
     )
     .test("an import hides the prelude", test_import_hides_prelude)
+    .test("two names of one module as one", test_two_names_of_one_module_as_one)
+    .test("a method on an extern type and its alias", test_method_on_extern_type_and_alias)
+    .test("the help for a private method", test_help_for_private_method)
     .test("two imports of a name", test_two_imports_of_a_name)
     .test("two modules of a name", test_two_modules_of_a_name)
     .test("own type with an imported name", test_own_type_with_imported_name)

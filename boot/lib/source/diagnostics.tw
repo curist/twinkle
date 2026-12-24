@@ -71,7 +71,8 @@ pub type ErrorDiag = {
   ReservedTypeName(.{ span: Span, name: String }),
   // `other` says where the other one is, if that is another module.
   DuplicateName(.{ span: Span, kind: String, name: String, other: String? }),
-  PrivateFunction(.{ span: Span, name: String, module_name: String }),
+  // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
+  PrivateFunction(.{ span: Span, name: String, module_name: String, in_library: Bool }),
   FieldMethodCollision(.{ span: Span, type_name: String, name: String, method_span: Span }),
   DuplicateTypeParam(.{ span: Span, name: String }),
   UnknownContract(.{ span: Span, name: String }),

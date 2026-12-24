@@ -3044,7 +3044,16 @@ fn report_private(
 ) Vector<DiagKind> {
   case env.private_elsewhere(sig) {
     .Some(owner) => diags.append(
-      .Error(.PrivateFunction(.{ span, name, module_name: module_display_name(owner) })),
+      .Error(
+        .PrivateFunction(
+          .{
+            span,
+            name,
+            module_name: module_display_name(owner),
+            in_library: owner.contains("/__twinkle_core/"),
+          },
+        ),
+      ),
     ),
     .None => diags,
   }
