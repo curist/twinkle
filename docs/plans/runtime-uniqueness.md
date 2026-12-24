@@ -588,3 +588,67 @@ constant. Any new module constant can meet the same defect.
 - The compiler building itself on a quiet machine, and how much memory flat storage uses.
 - `Dict`-heavy programs without variant specialization. One small test was too noisy to use.
 - Wasm engines other than V8.
+
+## What the ownership core earns
+
+The second spike kept `ownership`, `summary`, `param_shares` and `cfg` because `Dict` and
+record updates are decided from them. This measures what those decisions are worth.
+Compared: today; flat storage with the core in use; and flat storage without it, so
+without `Dict` and record decisions and variant specialization as well. The generated code
+was checked to differ as intended. The machine was loaded, so ratios are of the fastest
+of several interleaved runs, and small ones mean little.
+
+**`Dict`: next to nothing.** `boot/bench/dict_record_updates_bench.tw` builds, counts,
+passes through helpers and records, and keeps snapshots. Without in-place writes these take
+0.97x to 1.09x of today, and inserting with removing 1.27x. Building 200000 keys is equal,
+and overwriting in a dict of 100000 is faster without them. The reason is in the runtime:
+`rt_dict__set_in_place` calls the copying `node_set` and reuses only the small header. The
+proof is made, and then hardly used.
+
+**Records: real, but small in absolute terms.**
+
+| Case | Without record decisions |
+|---|---|
+| Record in a loop | 6.3x |
+| Record through a helper | 4.9x |
+| Record in recursion | 2.2x |
+| Nested record | 1.4x |
+| Records in a vector | 1.0x |
+
+The first is about 2.5 ns for each update, the price of a small allocation. It shows where a
+loop does nothing else.
+
+**Real programs do not notice.** On AWFY, flat storage is at 1.11x of today with the core and
+1.12x without it, leaving out `smoke`, which takes no measurable time. Only `queens` moves,
+from 0.78x to 0.86x. Both are slightly above the limit of 1.10x; the earlier run gave 1.08x.
+The compiler built without `Dict` and record decisions builds itself in the same time
+(63.1 s of processor time against 63.9 s).
+
+**The analysis costs half of the compile time.** The compiler building itself, in pairs run
+side by side:
+
+| | Today | Without the core |
+|---|---|---|
+| First pair, elapsed / processor | 65.9 / 52.4 s | 45.8 / 28.3 s |
+| Second pair | 33.8 / 45.7 s | 15.2 / 23.3 s |
+
+The second pair's "today" is the compiler built without `Dict` and record decisions, which
+runs at the same speed. The right column includes the passes both spikes added. This also
+settles the criterion on the compiler building itself, which could not be measured before:
+with the analysis gone it is much faster, not up to 5% slower.
+
+### What changes
+
+The core need not stay for `Dict`, and for records its gain is confined to small loops. The
+reason given above for keeping it no longer holds, so its lines move from keep to
+**remove, if flat storage is adopted**. That is about 28,000 lines with the passes that
+only consume its facts, counted by file and not tried by deleting them.
+
+Still open before adoption:
+
+- one boxed use boxes every vector from the same constructor;
+- `Float` and `Byte` vectors need the flat state;
+- reading trees in code that also reads flat vectors, and a new vector shared and written
+  once, still miss their limits;
+- records updated in tight loops: accept the loss, or reuse them by a rule within one
+  function.
