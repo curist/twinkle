@@ -284,7 +284,12 @@ fn add_op(g: Groups, ctx: Ctx, f: FuncPlaces, dst: Int, op: PreparedOp, exits: E
       case ctx.funcs.get(fid.id) {
         .Some(target) => {
           for sid, i in captured {
-            g = .join(f.slot_place(sid), target.slot_place(target.pf.captures[i]))
+            // A mismatch in number is for the verifier to report.
+            inner := case target.pf.captures.get(i) {
+              .Some(param) => target.slot_place(param),
+              .None => -1,
+            }
+            g = .join(f.slot_place(sid), inner)
           }
           g
         },
