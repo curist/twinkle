@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 35, 10, 14, 26, 2, 32, 8. Then
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 35, 36, 10, 14, 26, 2, 32, 8. Then
 review the whole branch and merge it to main.
 
 Only correctness work goes on. The in-place work (4, 5, 6) and the two slowdowns (15, 31)
@@ -1088,6 +1088,24 @@ case c.recv() { .Some(t) => println("${t.await()}"), .None => {} }
 Find the cause first; it may be in the scheduler of the JS runtime or in the generated code.
 Test tasks sent through bounded and unbuffered channels, awaited by the receiver, by another
 task and by nobody. A real deadlock must still be reported.
+
+## Task 36: Names that clash across modules, and private methods
+
+Release 0.20.0 does all of these too.
+
+- A module that imports a top-level value and defines a function of the same name, then calls
+  it, builds invalid Wasm: `use e.{x}` with `pub x := 5` there, and `fn x() Int { 1 }` here.
+- The compiler exhausts its stack when `a` declares `T`, `b` has `pub type T = a.T`, and `a`
+  imports `b.{T}`.
+- In modules that import each other, a method with the same name on a type and on an alias of
+  it is taken from either one, by the order of the imports. Without a cycle this is the error
+  "duplicate method".
+- A function without `pub` can be called as a method from another module: `d.mk().secret()`.
+  The spec says that `pub` exports a name, so this must be an error that says so. Check
+  field access through a private name and contracts as well, and add `pub` in the boot
+  source, stdlib and prelude where a method is really meant for other modules. A contract
+  such as `to_string`, `eq` or `compare` that the compiler calls itself needs a decision:
+  follow what the spec says about contracts, and stop to ask if it says nothing.
 
 ## Noted for later
 
