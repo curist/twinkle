@@ -4,9 +4,9 @@ use compiler.ast.{Expr}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.checker.{CheckResult, IterableLoweringInfo, MethodCallInfo}
 use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, LocalId}
+use compiler.internal_error.{unexpected_program_message}
 use compiler.mono_type.{MonoType, result_type}
 use compiler.resolver.{FunctionOrigin, ResolvedEnv}
-use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
 
 /// Where a named function finds a variable whose own global may be out of date. While
@@ -32,7 +32,6 @@ pub type LowerCtx = .{
   evaluated: Dict<Int, LocalId>,
   next_global: Int,
   current_fn_return_type: MonoType?,
-  errors: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   interpolations: Dict<Int, MethodCallInfo>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
@@ -77,7 +76,6 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     evaluated: Dict.new(),
     next_global: 0,
     current_fn_return_type: .None,
-    errors: [],
     method_calls: check_result.method_calls,
     interpolations: check_result.interpolations,
     iterable_lowering: check_result.iterable_lowering,
@@ -172,9 +170,9 @@ pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
   }
 }
 
-pub fn emit_error(ctx: LowerCtx, s: Span, msg: String) LowerCtx {
-  ctx.errors = .append(.Error(.LowerError(.{ span: s, message: msg, help_lines: [] })))
-  ctx
+/// The checker should have rejected this code.
+pub fn unexpected(at: Span, detail: String) Never {
+  error(unexpected_program_message("lowering", "${detail}, at ${at.start} in file ${at.file_id}"))
 }
 
 pub fn note_stopping_functions(ctx: LowerCtx) LowerCtx {

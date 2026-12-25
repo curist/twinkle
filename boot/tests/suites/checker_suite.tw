@@ -39,6 +39,7 @@ fn builtin_sig(
     doc: .None,
     extern_module: .None,
     is_pub: true,
+    needs: [],
   }
 }
 
@@ -2202,7 +2203,8 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
-              }
+          needs: [],
+        }
         env := resolver
           .empty_env()
           .register_type_entry(point_entry, "dep.Point")

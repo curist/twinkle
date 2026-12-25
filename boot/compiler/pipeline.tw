@@ -11,7 +11,6 @@ use compiler.query.cache as query_cache
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.module.loader
-use lib.source.diagnostics as diag
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -53,6 +52,10 @@ fn compile_source_impl(src: String, lib_build: Bool) Result<PipelineArtifacts, S
     return .Err(format_analysis_diags_inline(a_result.env, src, a_result.diagnostics))
   }
 
+  if a_result.program_errors.len() > 0 {
+    return .Err(format_analysis_diags_inline(a_result.env, src, a_result.program_errors))
+  }
+
   canonical := imports.canonical_module_path(virtual_path, a_result.state.canonical_roots)
   graph := module_compiler.compile_analyzed_graph(
     canonical,
@@ -66,13 +69,10 @@ fn compile_source_impl(src: String, lib_build: Bool) Result<PipelineArtifacts, S
 
   case graph {
     .Ok(result) => .Ok(result.artifacts),
-    .Err(err) => case err {
-      .LowerDiagnostics(diags) => .Err(format_lower_diags_inline(a_result.env, src, diags)),
-      .Internal(msg) => if msg.starts_with("internal:") {
-        .Err(msg)
-      } else {
-        .Err("internal: ${msg}")
-      },
+    .Err(msg) => if msg.starts_with("internal:") {
+      .Err(msg)
+    } else {
+      .Err("internal: ${msg}")
     },
   }
 }
@@ -109,45 +109,6 @@ fn format_analysis_diag_inline(env: ResolvedEnv, src: String, d: analyze.Analysi
   }
   registry.add_file_with_id(reg, fid, "<input>", src)
   render.render(rep, reg, config)
-}
-
-fn format_lower_diags_inline(env: ResolvedEnv, src: String, diags: Vector<analyze.AnalysisDiag>) String {
-  kinds: Vector<diag.DiagKind> = []
-
-  for d in diags {
-    kinds = .append(d.kind)
-  }
-
-  format_diags_inline(env, src, kinds)
-}
-
-fn format_diags_inline(env: ResolvedEnv, src: String, diags: Vector<diag.DiagKind>) String {
-  if diags.len() == 0 {
-    return "compilation failed"
-  }
-
-  reg := registry.empty()
-  config := report.default_config()
-  parts: Vector<String> = []
-
-  for d in diags {
-    ctx := diag_render.RenderCtx.{
-      registry: reg,
-      env: .Some(env),
-      module: .None,
-      config,
-      type_names: .None,
-    }
-    rep := diag_render.to_report(d, ctx)
-    fid := case report.primary_file_id(rep) {
-      .Some(id) => id,
-      .None => 0,
-    }
-    registry.add_file_with_id(reg, fid, "<input>", src)
-    parts = .append(render.render(rep, reg, config))
-  }
-
-  parts.join("\n\n")
 }
 
 pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> {

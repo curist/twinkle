@@ -19,6 +19,7 @@ use .mono_type.{
   MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
   stored_type,
 }
+use .needs.{Need}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -144,6 +145,8 @@ pub type FunctionSig = .{
   doc: String?,
   extern_module: String?,
   is_pub: Bool,
+  // Found by `signature_needs` once the module is checked.
+  needs: Vector<Need>,
 }
 
 /// Canonical defining-site identity for an imported function.
@@ -1403,6 +1406,12 @@ fn prelude_internal_function_name(alias: String, exported_name: String) String {
   }
 }
 
+// The signatures that every environment starts with do not have the `needs`.
+fn lacks_prelude_function(env: ResolvedEnv, name: String, origin: FunctionOrigin, sig: FunctionSig) Bool {
+  !env.has_function(name)
+    or sig.needs.len() > 0 and env.lookup_function_origin(name).unwrap_or(origin) == origin
+}
+
 pub fn merge_prelude_exports(
   env: ResolvedEnv,
   alias: String,
@@ -1414,7 +1423,13 @@ pub fn merge_prelude_exports(
   visible_functions := exports.visible_function_names()
 
   for exported in exports.all_exported_functions() {
-    if !cur.has_function(exported.name) {
+    // Re-exports preserve the original defining origin.
+    origin := case exported.origin {
+      .Some(o) => o,
+      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
+    }
+
+    if cur.lacks_prelude_function(exported.name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(exported.name, reg.type_ids))
     }
 
@@ -1428,17 +1443,12 @@ pub fn merge_prelude_exports(
 
     internal_name := prelude_internal_function_name(alias, exported.name)
 
-    if internal_name != exported.name and !cur.has_function(internal_name) {
+    if internal_name != exported.name
+      and cur.lacks_prelude_function(internal_name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(internal_name, reg.type_ids))
     }
 
     // Set canonical imported origin for registered prelude function names.
-    // Re-exports preserve the original defining origin.
-    origin := case exported.origin {
-      .Some(o) => o,
-      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
-    }
-
     if !cur.function_origins.has(exported.name) {
       cur = .set_function_origin(exported.name, origin)
     }
@@ -2453,6 +2463,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
     doc: .None,
     extern_module: .Some(decl.module),
     is_pub: decl.is_pub,
+    needs: [],
   })
   new_env.extern_namespaces[decl.module] = true
   .{ env: new_env, diagnostics: diags }
@@ -2501,6 +2512,7 @@ fn resolve_function_decl(env: ResolvedEnv, decl: FunctionDecl) ResolveResult {
     doc: decl.doc,
     extern_module: .None,
     is_pub: decl.is_pub,
+    needs: [],
   })
   .{ env: new_env, diagnostics: diags }
 }

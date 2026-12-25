@@ -447,12 +447,6 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       labels: [primary(d.span, .None)],
       help_lines: d.help_lines,
     },
-    .LowerError(d) => .{
-      severity: .Error,
-      title: d.message,
-      labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
-    },
   }
 }
 

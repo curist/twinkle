@@ -11,6 +11,7 @@ use @std.proc
 
 use compiler.base_env.{add_internal_buf_builtins, reserved_stdlib_type_origin}
 use compiler.checker
+use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
 use compiler.imports.{DependencyPlan}
@@ -26,6 +27,7 @@ use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
   duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
 }
+use compiler.signature_needs
 use compiler.unused_imports
 use lib.json
 use lib.module.core_lib
@@ -154,6 +156,8 @@ pub type ModuleInterface = .{
   exported_type_ids: Vector<Int>,
   exported_function_names: Vector<String>,
   type_origins: Dict<Int, String>,
+  // The errors of the top-level statements that `signature_needs` finds.
+  errors: Vector<diag.DiagKind>,
   fingerprint: Int,
 }
 
@@ -190,6 +194,8 @@ pub type ModuleResult = .{
   env: ResolvedEnv,
   state: AnalysisState,
   diagnostics: Vector<AnalysisDiag>,
+  // Errors that depend on what the program uses. There are none unless all modules are `ok`.
+  program_errors: Vector<AnalysisDiag>,
   ok: Bool,
   rewrites: Vector<RewriteHit>,
   lints: Vector<LintHit>,
@@ -824,12 +830,13 @@ fn publish_interface_range(
   checked: checker.CheckResult,
   local_type_start: Int,
   local_type_end: Int,
+  errors: Vector<diag.DiagKind>,
   source_hash: Int,
   deps_hash: Int,
 ) AnalysisState {
   cur := state.capture_local_types_range(checked.env, canonical, local_type_start, local_type_end)
   exports := extract_exports_for_module(checked.env, parsed.module, canonical, checked.pub_values)
-  interface := make_module_interface(canonical, exports, cur.shared_type_origins)
+  interface := make_module_interface(canonical, exports, errors, cur.shared_type_origins)
   cur.exports[canonical] = exports
   cur.interfaces[canonical] = interface
   cur.cache = .set_exports_fingerprint(canonical, interface.fingerprint)
@@ -844,6 +851,7 @@ fn publish_interface(
   parsed: cache.ParsedModule,
   checked: checker.CheckResult,
   local_type_start: Int,
+  errors: Vector<diag.DiagKind>,
   source_hash: Int,
   deps_hash: Int,
 ) AnalysisState {
@@ -853,6 +861,7 @@ fn publish_interface(
     checked,
     local_type_start,
     checked.env.types.len(),
+    errors,
     source_hash,
     deps_hash,
   )
@@ -876,6 +885,7 @@ fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: 
 fn make_module_interface(
   canonical: String,
   exports: ModuleExports,
+  errors: Vector<diag.DiagKind>,
   shared_type_origins: Dict<Int, String>,
 ) ModuleInterface {
   type_ids: Vector<Int> = []
@@ -921,6 +931,7 @@ fn make_module_interface(
     exported_type_ids: type_ids,
     exported_function_names: function_names,
     type_origins,
+    errors,
     fingerprint: fingerprint.fingerprint_exports(exports),
   }
 }
@@ -1541,6 +1552,8 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
       lints: [],
     },
   }
+  settled := signature_needs.settle([signature_needs.member(canonical, local.checked)])[0]
+  local.checked.env = settled.env
   local.state.note_progress(.Publishing, canonical)
   t_publish0 := date.now()
   next := local.state.publish_interface(
@@ -1548,6 +1561,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     input.parsed,
     local.checked,
     local_type_start,
+    settled.errors,
     input.source_hash,
     hashes.deps_hash,
   )
@@ -1820,6 +1834,7 @@ fn resolve_group_references(
     state.interfaces[m.canonical] = make_module_interface(
       m.canonical,
       exports,
+      [],
       state.shared_type_origins,
     )
     m.resolved_env = r.env
@@ -1977,7 +1992,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     decl_exports := opaque_type_exports(
       extract_exports_for_module(c.result.env, lm.parsed.module, lm.canonical, Dict.new()),
     )
-    decl_iface := make_module_interface(lm.canonical, decl_exports, cur.shared_type_origins)
+    decl_iface := make_module_interface(lm.canonical, decl_exports, [], cur.shared_type_origins)
     cur.interfaces[lm.canonical] = decl_iface
     member := lm
     member.decl_env = c.result.env
@@ -2195,9 +2210,14 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
   }
 
-  for tm in typed_members {
+  settled := signature_needs.settle(
+    typed_members.map(fn(tm) { signature_needs.member(tm.member.canonical, tm.typed) }),
+  )
+
+  for tm, i in typed_members {
     mc := tm.member
     typed := tm.typed
+    typed.env = settled[i].env
     cur.module_runners[mc.canonical] = tm.runner
 
     // Apply the step-A capture range against the typechecked env. This is
@@ -2212,6 +2232,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       typed,
       mc.idx_start,
       mc.idx_end,
+      settled[i].errors,
       mc.source_hash,
       tm.group_deps_hash,
     )
@@ -2252,6 +2273,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
       env: base,
       state: disc.state,
       diagnostics: disc.diagnostics,
+      program_errors: [],
       ok: false,
       rewrites: [],
       lints: [],
@@ -2336,8 +2358,57 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
     env: entry_env,
     state: cur,
     diagnostics: all_diags,
+    program_errors: if ok {
+      cur.program_errors(entry_env)
+    } else {
+      []
+    },
     ok,
     rewrites: all_rewrites,
     lints: all_lints,
+  }
+}
+
+// Every module runs its top-level statements, and the functions of the entry module count as
+// used.
+fn program_errors(state: AnalysisState, entry_env: ResolvedEnv) Vector<AnalysisDiag> {
+  found: Vector<diag.DiagKind> = []
+
+  for path in state.module_order {
+    found = .concat(state.interfaces[path].map(fn(i) { i.errors }).unwrap_or([]))
+  }
+
+  for sig in entry_env.functions {
+    if sig.needs.len() > 0 and entry_env.lookup_function_origin(sig.name).is_none() {
+      found = .concat(signature_needs.errors_without_use(sig))
+    }
+  }
+
+  if found.len() == 0 {
+    return []
+  }
+
+  type_names := type_name_snapshot(entry_env)
+  seen: Vector<diag.DiagKind> = []
+
+  // The span of an error tells its file. That can be another module than the one that uses it.
+  collect kind in in_source_order(found) {
+    if seen.contains(kind) {
+      continue
+    }
+
+    seen = .append(kind)
+    record := case state.cache.file_records.get(kind.span().file_id) {
+      .Some(r) => r,
+      .None => error("internal: no file for an error"),
+    }
+    .{
+      identity: identity.from_path(record.path),
+      version: .None,
+      kind,
+      stage: "check",
+      data: .None,
+      type_names,
+    }
   }
 }

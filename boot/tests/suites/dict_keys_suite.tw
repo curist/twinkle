@@ -5,9 +5,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.base_env.{builtin_env}
-use compiler.builtins.{make_builtin_registry}
-use compiler.imports
-use compiler.module_compiler
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.diag_render
@@ -46,63 +43,35 @@ fn prelude_cache() cache.Store {
   analyzed([("a", "x := 1\n")], cache.empty()).state.cache
 }
 
-fn diagnostics(modules: Program, store: cache.Store) Result<Vector<analyze.AnalysisDiag>, String> {
-  found := analyzed(modules, store)
-
-  if !found.ok {
-    return .Ok(found.diagnostics)
-  }
-
-  graph := module_compiler.compile_analyzed_graph(
-    imports.canonical_module_path("${root}/${modules[0]._0}.tw", imports.make_canonical_roots(root)),
-    found.env,
-    found.state,
-    make_builtin_registry(),
-    false,
-    [],
-    .{ enabled: false, modules_start: 0.0 },
-  )
-
-  case graph {
-    .Ok(_) => .Ok([]),
-    .Err(.LowerDiagnostics(diags)) => .Ok(diags),
-    .Err(.Internal(message)) => .Err(message),
-  }
-}
-
 // Each error as "module: `code`: message".
-fn errors_of(modules: Program, store: cache.Store) Result<Vector<String>, String> {
-  found := try diagnostics(modules, store)
-  .Ok(
-    collect d in found {
-      name := d.identity.path.split("/").last().unwrap_or("").replace(".tw", "")
-      source := case modules.find(fn(m) { m._0 == name }) {
-        .Some((_, text)) => text,
-        .None => "",
-      }
-      at := d.kind.span()
-      rendered := diag_render.to_report(
-        d.kind,
-        .{
-          registry: registry.empty(),
-          env: .None,
-          module: .None,
-          config: report.default_config(),
-          type_names: .Some(d.type_names),
-        },
-      )
-      "${name}: `${source.slice(at.start, at.end)}`: ${rendered.title}"
-    },
-  )
+fn errors_of(modules: Program, store: cache.Store) Vector<String> {
+  found := analyzed(modules, store)
+  collect d in found.diagnostics.concat(found.program_errors) {
+    name := d.identity.path.split("/").last().unwrap_or("").replace(".tw", "")
+    source := case modules.find(fn(m) { m._0 == name }) {
+      .Some((_, text)) => text,
+      .None => "",
+    }
+    at := d.kind.span()
+    rendered := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: report.default_config(),
+        type_names: .Some(d.type_names),
+      },
+    )
+    "${name}: `${source.slice(at.start, at.end)}`: ${rendered.title}"
+  }
 }
 
 fn assert_errors(modules: Program, expected: Vector<String>, store: cache.Store) Result<
   Void,
   String,
 > {
-  found := try errors_of(modules, store).map_err(fn(e) {
-    "${e}: ${modules}"
-  })
+  found := errors_of(modules, store)
 
   if found == expected {
     .Ok({})
@@ -267,7 +236,7 @@ fn test_generic_functions() Result<Void, String> {
       [bad_key("count([r])", "R"), bad_key("count([r, r])", "R")],
     ),
     ("println(always(1) + always(\"a\"))\n", [bad_key("count([r])", "R")]),
-    ("println(wraps(1))\n", [bad_key("count([[x]])", "Vector<Int>")]),
+    ("println(wraps(1))\n", [bad_key("count([[x]])", "Vector<T>")]),
     ("println(later(r)())\n", [bad_element("later(r)", "R")]),
     ("println(loops(r, 3))\n", [bad_key("loops(r, 3)", "R")]),
     ("println([[r]].map(count).len())\n", [bad_key("count", "R")]),
@@ -294,6 +263,196 @@ fn test_contracts() Result<Void, String> {
   ] {
     (declarations.concat(code), expected)
   })
+}
+
+// The functions of the entry module count whether they are called or not. A generic one has no
+// types unless it is called, and what follows a `return` is not part of the program.
+fn test_code_that_never_runs() Result<Void, String> {
+  store := prelude_cache()
+  functions :=
+    \\fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }
+    \\
+  count := [bad_element("count([r])", "R")]
+  try assert_all(collect (code, expected) in [
+    ("fn unused() Int { count([r]) }\n", count),
+    ("pub fn unused() Int { count([r]) }\n", count),
+    ("fn unused() Int { g := fn() { count([r]) }\n 1 }\n", count),
+    ("if false { println(count([r])) }\n", count),
+    ("fn f() Int { g() }\nfn g() Int { count([r]) }\n", count),
+    ("fn unused<T>(x: T) Int { count([r]) }\n", []),
+    ("fn unused<T>(x: T) Int { count([[x]]) }\n", []),
+    // A function without type parameters has all its types, also if only such code uses it.
+    ("fn unused<T>(x: T) Int { g() }\nfn g() Int { count([r]) }\n", count),
+    ("fn unused<T>(x: T) Int { fn() { count([r]) }() }\n", count),
+    ("fn unused<T>(x: T) Int { fn(y: T) { count([r]) }(x) }\n", []),
+    ("fn f() Int { return 1\n count([r]) }\n", []),
+    ("fn f() Int { for true { }\n count([r]) }\n", []),
+    ("fn stop() Never { error(\"\") }\nfn f() Int { stop()\n count([r]) }\n", []),
+  ] {
+    (functions.concat(code), expected)
+  })
+
+  library := (
+    "a",
+    "pub type R = .{ x: Int }\npub fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }\npub fn wrong() Int { count([R.{ x: 1 }]) }\npub fn right() Int { count([1]) }\n",
+  )
+  wrong := "a: `count([R.{ x: 1 }])`: `R` cannot be an element of a `Set`"
+
+  for (code, expected) in [
+    ("use a\nprintln(a.right())\n", []),
+    ("use a\nprintln(a.wrong())\n", [wrong]),
+    ("use a\nfn unused() Int { a.wrong() }\n", [wrong]),
+    ("use a\nprintln([1].map(fn(x) { x + a.wrong() }).len())\nprintln(a.wrong())\n", [wrong]),
+  ] {
+    try assert_errors([("main", code), library], expected, store)
+  }
+
+  // The top-level statements of an imported module run.
+  assert_errors(
+    [("main", "use a\nprintln(a.n)\n"), ("a", library._1.concat("pub n := wrong()\n"))],
+    [wrong],
+    store,
+  )
+}
+
+fn test_recursion() Result<Void, String> {
+  functions :=
+    \\fn ping<A, B>(a: A, b: B, n: Int) Int { if n == 0 { 0 } else { pong(b, a, n - 1) } }
+    \\fn pong<A, B>(a: A, b: B, n: Int) Int { if n == 0 { Set.new().insert(a).len() } else { ping(a, b, n - 1) } }
+    \\fn one<A, B>(a: A, b: B, n: Int) Int { if n == 0 { Set.new().insert(b).len() } else { two(a, b, n) } }
+    \\fn two<A, B>(a: A, b: B, n: Int) Int { three(a, b, n - 1) }
+    \\fn three<A, B>(a: A, b: B, n: Int) Int { one(a, b, n) }
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(ping(1, \"a\", 3))\n", []),
+    // Each parameter reaches the set in one of the rounds.
+    ("println(ping(r, 1, 3))\n", [bad_element("ping(r, 1, 3)", "R")]),
+    ("println(ping(1, r, 3))\n", [bad_element("ping(1, r, 3)", "R")]),
+    ("println(three(r, 1, 3))\n", []),
+    ("println(three(1, r, 3))\n", [bad_element("three(1, r, 3)", "R")]),
+  ] {
+    (functions.concat(code), expected)
+  })
+}
+
+fn test_equality() Result<Void, String> {
+  declarations :=
+    \\type Many<T> = .{ items: Vector<T> }
+    \\type Plain<T> = .{ items: Vector<T> }
+    \\type Tree<T> = { Leaf, Node(Many<T>, Vector<Tree<T>>) }
+    \\fn eq<T>(a: Many<T>, b: Many<T>) Bool { Set.from_vector(a.items) == Set.from_vector(b.items) }
+    \\fn same<T: Eq>(a: T, b: T) Bool { a == b }
+    \\fn as_part<T: Eq>(a: T) Bool { same([[a]], []) }
+    \\m := Many.{ items: [r] }
+    \\n := Many.{ items: [1] }
+    \\t: Tree<R> = .Node(m, [])
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(n == n and same(n, n) and as_part(n) and [n] == [])\n", []),
+    ("println(m == m)\n", [bad_element("m == m", "R")]),
+    ("println([m] != [])\n", [bad_element("[m] != []", "R")]),
+    ("println(same(m, m))\n", [bad_element("same(m, m)", "R")]),
+    ("println(as_part(m))\n", [bad_element("as_part(m)", "R")]),
+    ("println(t == t)\n", [bad_element("t == t", "R")]),
+    // Only tells the variants apart.
+    ("println(t == .Leaf)\n", []),
+    ("p := Plain.{ items: [r] }\nprintln(p == p)\n", []),
+    ("c := Cell.new(m)\nprintln(c == c)\n", []),
+  ] {
+    (declarations.concat(code), expected)
+  })
+}
+
+fn test_function_values() Result<Void, String> {
+  functions :=
+    \\type Bag<K> = .{ size: fn(K) Int }
+    \\type Rs = R
+    \\fn one<K>(k: K) Int { Set.new().insert(k).len() }
+    \\fn apply<A>(f: fn(A) Int, a: A) Int { f(a) }
+    \\fn bag<K>(k: K) Bag<K> { .{ size: one } }
+    \\fn made<K>(k: K) fn() Int { fn() { fn() { one(k) }() } }
+    \\fn twice<K>(b: Bag<K>, k: K) Int { apply(b.size, k) }
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(apply(one, 1) + made(1)() + twice(bag(1), 1))\n", []),
+    ("println(apply(one, r))\n", [bad_element("one", "R")]),
+    ("f: fn(R) Int = one\nprintln(f(r))\n", [bad_element("one", "R")]),
+    ("rs: Rs = r\nprintln(one(rs))\n", [bad_element("one(rs)", "R")]),
+    ("println(bag(r).size(r))\n", [bad_element("bag(r)", "R")]),
+    ("println(made(r)())\n", [bad_element("made(r)", "R")]),
+    ("f := fn(x: R) { one(x) }\nprintln(f(r))\n", [bad_element("one(x)", "R")]),
+  ] {
+    (functions.concat(code), expected)
+  })
+}
+
+fn test_import_cycles() Result<Void, String> {
+  store := prelude_cache()
+  a := (
+    "a",
+    "use b\npub type R = .{ x: Int }\npub fn first<T>(x: T, n: Int) Int { b.second([x], n) }\npub fn last<T>(x: T) Int { Set.new().insert(x).len() }\npub fn wrong() Int { b.third(R.{ x: 1 }, 0) }\n",
+  )
+  b := (
+    "b",
+    "use a\npub fn second<T>(xs: Vector<T>, n: Int) Int { third(xs[0], n) }\npub fn third<T>(x: T, n: Int) Int { if n == 0 { a.last(x) } else { a.first(x, n - 1) } }\n",
+  )
+
+  for (code, expected) in [
+    ("use a\nprintln(a.first(1, 3))\n", []),
+    ("use a\nprintln(a.first(a.R.{ x: 1 }, 3))\n", [bad_element("a.first(a.R.{ x: 1 }, 3)", "R")]),
+    ("use b\nprintln(b.second([true], 0))\n", [bad_element("b.second([true], 0)", "Bool")]),
+    (
+      "use a\nprintln(a.wrong())\n",
+      ["a: `b.third(R.{ x: 1 }, 0)`: `R` cannot be an element of a `Set`"],
+    ),
+  ] {
+    try assert_errors([("main", code), a, b], expected, store)
+  }
+
+  // The entry module can be a part of the circle.
+  assert_errors(
+    [
+      (
+        "main",
+        "use a\npub fn one<K>(k: K) Int { Set.new().insert(k).len() }\nfn f() Int { a.two(1.5) }\n",
+      ),
+      (
+        "a",
+        "use main\npub fn two<K>(k: K) Int { main.one(k) }\npub fn unused() Int { main.one(true) }\n",
+      ),
+    ],
+    [bad_element("a.two(1.5)", "Float")],
+    store,
+  )
+}
+
+// `main` sees neither the type with the `eq` nor the module that defines it.
+fn test_rules_of_types_out_of_sight() Result<Void, String> {
+  store := prelude_cache()
+  inner := (
+    "inner",
+    "pub type R = .{ x: Int }\npub type Many<T> = .{ items: Vector<T> }\npub fn eq<T>(a: Many<T>, b: Many<T>) Bool { Set.from_vector(a.items).len() == b.items.len() }\npub fn to_string<T>(m: Many<T>) String { Set.from_vector(m.items).len().to_string() }\n",
+  )
+  outer := (
+    "outer",
+    "use inner.{Many, R}\npub type Box = .{ many: Many<R> }\npub fn box() Box { .{ many: Many.{ items: [R.{ x: 1 }] } } }\n",
+  )
+
+  for (code, expected) in [
+    ("println(b.many.items.len())\n", []),
+    ("println(b == b)\n", [bad_element("b == b", "R")]),
+    ("println([b] == [])\n", [bad_element("[b] == []", "R")]),
+    ("println(b.many)\n", [bad_element("println(b.many)", "R")]),
+    ("println(\"\${b.many}\")\n", [bad_element("\"\${b.many}\"", "R")]),
+  ] {
+    try assert_errors(
+      [("main", "use outer\nb := outer.box()\n".concat(code)), outer, inner],
+      expected,
+      store,
+    )
+  }
+
+  .Ok({})
 }
 
 fn test_valid_programs() Result<Void, String> {
@@ -371,6 +530,12 @@ pub fn suite() runner.Suite {
     .test("two mistakes", test_two_mistakes)
     .test("generic functions", test_generic_functions)
     .test("uses through contracts", test_contracts)
+    .test("code that never runs", test_code_that_never_runs)
+    .test("recursion", test_recursion)
+    .test("equality", test_equality)
+    .test("function values", test_function_values)
+    .test("import cycles", test_import_cycles)
+    .test("rules of types out of sight", test_rules_of_types_out_of_sight)
     .test("valid programs", test_valid_programs)
     .test("next to other errors", test_other_errors)
     .test("other modules", test_other_modules)

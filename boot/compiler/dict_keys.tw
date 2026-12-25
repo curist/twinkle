@@ -2,7 +2,7 @@
 //! another one.
 //!
 //! The runtime can only hash a closed set of types. A type variable is no error, because the
-//! types that it stands for decide: `monomorphize` checks those.
+//! types that it stands for decide: `signature_needs` checks those.
 
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
@@ -11,10 +11,9 @@ use .ast.{
   Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, punned_value, type_param_names,
 }
 use .mono_type.{MonoType, TypeId, type_key}
+use .needs.{KeyUse}
 use .resolver.{ResolvedEnv}
 use .type_util.{type_parts}
-
-pub type KeyUse = { DictKey, SetElement }
 
 /// A type at a place where it is hashed.
 pub type HashedType = .{ ty: MonoType, used_as: KeyUse }
@@ -507,4 +506,17 @@ fn names_generic(typed: TypedModule, expr: Expr) Bool {
     .Some(found) => found.type_params.len() > 0,
     .None => false,
   }
+}
+
+/// Sort errors by their place. Those of one file are together.
+pub fn in_source_order(errors: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  errors.sort_by(fn(a, b) {
+    (x, y) := (a.span(), b.span())
+
+    cond {
+      x.file_id != y.file_id => x.file_id.compare(y.file_id),
+      x.start != y.start => x.start.compare(y.start),
+      _ => x.end.compare(y.end),
+    }
+  })
 }

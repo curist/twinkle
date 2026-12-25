@@ -4,10 +4,9 @@
 //! function returns an ExprOut or similar record carrying the result
 //! and updated context.
 
-use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
 
-use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, pattern_leaf_idents}
+use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, first_operand, pattern_leaf_idents}
 use .builtins.{BuiltinRegistry}
 use .checker.{CheckResult}
 use .core_ir.{
@@ -15,7 +14,7 @@ use .core_ir.{
 }
 use .lower_core.calls.{lower_call}
 use .lower_core.closures.{lower_closure, promise_result, stopping_function_value}
-use .lower_core.context.{ExprOut, LowerCtx, new_ctx}
+use .lower_core.context.{ExprOut, LowerCtx, new_ctx, unexpected}
 use .lower_core.control_flow.{lower_if}
 use .lower_core.functions.{lower_function}
 use .lower_core.helpers.{is_terminal, local_expr, record_get_expr, void_expr}
@@ -38,7 +37,6 @@ use .resolver.{FunctionOrigin}
 // ── Result types ────────────────────────────────────────────────────
 pub type LowerResult = .{
   module: CoreModule,
-  diagnostics: Vector<DiagKind>,
   func_table: Dict<String, FuncId>,
   imported_func_origins: Dict<Int, FunctionOrigin>,
   next_global_local_id: Int,
@@ -186,10 +184,7 @@ fn lower_operation(ctx: LowerCtx, expr: Expr, ty: MonoType) ExprOut {
         .Some(gid) => .{ expr: read_module_variable(ctx, name, gid, ctx.expr_type(expr), s), ctx },
         .None => case ctx.lookup_func(name) {
           .Some(func_id) => .{ expr: .{ kind: .GlobalFunc(func_id), ty, span: s }, ctx },
-          .None => {
-            ctx = .emit_error(s, "undefined variable: ${name}")
-            .{ expr: void_expr(s), ctx }
-          },
+          .None => unexpected(s, "undefined variable: ${name}"),
         },
       },
     },
@@ -234,24 +229,7 @@ fn lower_operation(ctx: LowerCtx, expr: Expr, ty: MonoType) ExprOut {
     .Closure(params, _, body) => lower_closure(ctx, params, body, ty, s, lower_block),
     .StringInterp(parts) => lower_string_interp(ctx, parts, ty, s, lower_expr),
     .Collect(ce) => lower_collect(ctx, ce, ty, s, lower_expr, lower_block),
-    _ => {
-      ctx = .emit_error(s, "unsupported expression kind: ${expr.kind.name()}")
-      .{ expr: void_expr(s), ctx }
-    },
-  }
-}
-
-// The operand that decides how an operation is lowered. It is also evaluated first.
-fn first_operand(expr: Expr) Expr? {
-  case expr.kind {
-    .Call(callee, _) => .Some(callee),
-    .Field(base, _) => .Some(base),
-    .Index(base, _) => .Some(base),
-    .Case(scrut, _, _) => .Some(scrut),
-    .Binary(.Assign, _, _) => .None,
-    .Binary(_, lhs, _) => .Some(lhs),
-    .Unary(_, operand) => .Some(operand),
-    _ => .None,
+    _ => unexpected(s, "unsupported expression kind: ${expr.kind.name()}"),
   }
 }
 
@@ -714,7 +692,6 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
       method_table: Dict.new(),
       lib_exports: [],
     },
-    diagnostics: ctx.errors,
     func_table: ctx.func_table,
     imported_func_origins: ctx.imported_func_origins,
     next_global_local_id: defined_global_count,

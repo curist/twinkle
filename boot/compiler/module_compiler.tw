@@ -11,7 +11,6 @@ use @std.date
 use @std.path
 use @std.proc
 
-use compiler.anf.{AnfModule}
 use compiler.artifacts.{CompileError, DebugFile, PipelineArtifacts}
 use compiler.ast.{Module}
 use compiler.base_env.{builtin_env}
@@ -19,7 +18,7 @@ use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.checker.{CheckResult}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
 use compiler.core_ir.{
-  CompiledModule, CoreModule, ExternalRef, ExternalValueRef, GlobalId, LibExport, LibField, LibType,
+  CompiledModule, ExternalRef, ExternalValueRef, GlobalId, LibExport, LibField, LibType,
 }
 use compiler.core_linker
 use compiler.imports
@@ -35,7 +34,6 @@ use compiler.query.cache as query_cache
 use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use lib.module.loader
-use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.pathclass
@@ -71,35 +69,25 @@ fn compile_entry_with_lib(entry_path: String, lib_build: Bool) Result<
 
   case graph {
     .Ok(result) => .Ok(result.artifacts),
-    .Err(err) => .Err(err.compile_error(a.env)),
+    .Err(msg) => .Err(.Internal(msg)),
   }
 }
 
-/// Check an entry file and all its dependencies, and return the warnings. This stops as soon
-/// as no other error can follow. The errors that show only in the linked program are about
-/// types that a `Dict` cannot hash and about code that is nested too deeply.
+/// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
+/// error that a program can have, so nothing is compiled.
 pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
   a := try analyze_entry(entry_path)
 
-  case lower_analyzed_graph(
-    a.canonical_entry,
-    a.env,
-    a.state,
-    make_builtin_registry(),
-    false,
-    a.diagnostics,
-    a.timing,
-  ) {
-    .Ok(program) => .Ok(program.warnings),
-    .Err(err) => .Err(err.compile_error(a.env)),
-  }
+  .Ok(warnings_in(a.diagnostics))
 }
 
-fn compile_error(err: CompileGraphError, env: ResolvedEnv) CompileError {
-  case err {
-    .LowerDiagnostics(diagnostics) => .Diagnostics(.{ diagnostics, env }),
-    .Internal(msg) => .Internal(msg),
-  }
+fn warnings_in(diagnostics: Vector<analyze.AnalysisDiag>) Vector<analyze.AnalysisDiag> {
+  diagnostics.filter(fn(d) {
+    case d.kind {
+      .Warning(_) => true,
+      .Error(_) => false,
+    }
+  })
 }
 
 type AnalyzedEntry = .{
@@ -133,6 +121,10 @@ fn analyze_entry(entry_path: String) Result<AnalyzedEntry, CompileError> {
     return .Err(.Internal("analysis failed"))
   }
 
+  if result.program_errors.len() > 0 {
+    return .Err(.Diagnostics(.{ diagnostics: result.program_errors, env: result.env }))
+  }
+
   .Ok(
     .{
       canonical_entry,
@@ -148,54 +140,6 @@ pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 
 pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
 
-pub type CompileGraphError = { LowerDiagnostics(Vector<analyze.AnalysisDiag>), Internal(String) }
-
-fn nesting_error(at: Span, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
-  error := DiagKind.Error(
-    .InvalidControlFlow(
-      .{
-        span: at,
-        message: "branches or loops are nested more than ${nesting.max_nesting} levels deep",
-        help_lines: [
-          "each arm of a `cond` and each `else if` is one level deeper than the one before",
-          "use `case`, a loop over a table, or split the code into functions",
-        ],
-      },
-    ),
-  )
-  program_errors([error], store, env)
-}
-
-// Errors that show only once the modules are linked. The span of each one tells its file.
-fn program_errors(errors: Vector<DiagKind>, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
-  type_names := analyze.type_name_snapshot(env)
-  located := collect kind in errors {
-    record := case store.file_records.get(kind.span().file_id) {
-      .Some(found) => found,
-      .None => return .Internal(kind.message()),
-    }
-    analyze.AnalysisDiag.{
-      identity: identity.from_path(record.path),
-      version: .None,
-      kind,
-      stage: "lower",
-      data: .None,
-      type_names,
-    }
-  }
-  .LowerDiagnostics(located)
-}
-
-// The linked program before it is optimized, with every error found that a program can have.
-type LoweredGraph = .{
-  env: ResolvedEnv,
-  store: query_cache.Store,
-  core: CoreModule,
-  mono: CoreModule,
-  anf: AnfModule,
-  warnings: Vector<analyze.AnalysisDiag>,
-}
-
 /// Compile an already-analyzed dependency graph through the shared post-analysis
 /// tail: lower every module, assemble link inputs, link, monomorphize, lower to
 /// ANF, optimize, and sweep dead ANF functions. Callers remain responsible for
@@ -208,75 +152,8 @@ pub fn compile_analyzed_graph(
   lib_build: Bool,
   analysis_diagnostics: Vector<analyze.AnalysisDiag>,
   timing: CompileGraphTiming,
-) Result<CompileGraphSuccess, CompileGraphError> {
-  program := try lower_analyzed_graph(
-    canonical_entry,
-    env,
-    state,
-    builtins,
-    lib_build,
-    analysis_diagnostics,
-    timing,
-  )
-  t0 := date.now()
-  opt := dce_funcs.sweep_dead_functions(optimize_module(program.anf))
-  t1 := date.now()
-
-  if timing.enabled {
-    eprintln("[time] optimize: ${t1 - t0}ms")
-  }
-
-  abs_root := abspath(state.project_root)
-  abs_std := abspath(state.canonical_roots.stdlib_root)
-  abs_prel := abspath(state.canonical_roots.prelude_root)
-
-  debug_files: Vector<DebugFile> = collect r in program.store.file_records_list() {
-    rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel) {
-      .Project(p) => p,
-      .Std(p) => "@std/${p}",
-      .Prelude(p) => "@std/${p}",
-      .Extern(b) => "@extern/${b}",
-    }
-    .{ file_id: r.file_id, path: rel, source: r.source }
-  }
-  .Ok(
-    .{
-      artifacts: .{
-        env: program.env,
-        builtins,
-        core: program.core,
-        mono: program.mono,
-        anf: program.anf,
-        opt,
-        warnings: program.warnings,
-        project_root: abs_root,
-        debug_files,
-        strip_debug: false,
-      },
-    },
-  )
-}
-
-fn lower_analyzed_graph(
-  canonical_entry: String,
-  env: ResolvedEnv,
-  state: analyze.AnalysisState,
-  builtins: BuiltinRegistry,
-  lib_build: Bool,
-  analysis_diagnostics: Vector<analyze.AnalysisDiag>,
-  timing: CompileGraphTiming,
-) Result<LoweredGraph, CompileGraphError> {
-  // Collect warnings from analysis diagnostics (returned in result).
-  compile_warnings: Vector<analyze.AnalysisDiag> = []
-
-  for d in analysis_diagnostics {
-    case d.kind {
-      .Warning(_) => {
-        compile_warnings = .append(d)
-      },
-      .Error(_) => {},
-    }
-  }
+) Result<CompileGraphSuccess, String> {
+  compile_warnings := warnings_in(analysis_diagnostics)
 
   // Phase 2: Lower each analyzed module to Core IR.
   compiled_modules: Vector<CompiledModule> = []
@@ -287,12 +164,12 @@ fn lower_analyzed_graph(
     // Retrieve cached artifacts.
     parsed := try query_cache
       .latest_parsed(cur_cache, module_path)
-      .ok_or(.Internal("internal: missing parsed cache for '${module_path}'"))
+      .ok_or("internal: missing parsed cache for '${module_path}'")
     typed := try query_cache
       .latest_typed(cur_cache, module_path)
-      .ok_or(.Internal("internal: missing typed cache for '${module_path}'"))
+      .ok_or("internal: missing typed cache for '${module_path}'")
     runner := try state.module_runners[module_path].ok_or(
-      .Internal("internal: missing runner for '${module_path}'"),
+      "internal: missing runner for '${module_path}'",
     )
     t_lower0 := date.now()
     lowered_out := stage_runner.lower(runner, cur_cache, parsed, typed, builtins)
@@ -303,22 +180,6 @@ fn lower_analyzed_graph(
     }
 
     lowered := lowered_out.value
-
-    if lowered.diagnostics.len() > 0 {
-      lower_id := identity.from_path(module_path)
-      lower_diags := collect d in lowered.diagnostics {
-        analyze.AnalysisDiag.{
-          identity: lower_id,
-          version: .None,
-          kind: d,
-          stage: "lower",
-          data: .None,
-          type_names: analyze.type_name_snapshot(env),
-        }
-      }
-
-      return .Err(.LowerDiagnostics(lower_diags))
-    }
 
     // Build external_refs from lowering's canonical imported origins.
     external_refs: Dict<Int, ExternalRef> = Dict.new()
@@ -412,7 +273,7 @@ fn lower_analyzed_graph(
   }
 
   if compiled_modules.len() == 0 {
-    return .Err(.Internal("no modules compiled"))
+    return .Err("no modules compiled")
   }
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
@@ -425,16 +286,11 @@ fn lower_analyzed_graph(
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
-  specialized := monomorphize.monomorphize(core, builtins)
-  mono := specialized.module
+  mono := monomorphize.monomorphize(core, builtins)
   t2 := date.now()
 
   if timing.enabled {
     eprintln("[time] monomorphize: ${t2 - t1}ms")
-  }
-
-  if specialized.diagnostics.len() > 0 {
-    return .Err(program_errors(specialized.diagnostics, cur_cache, env))
   }
 
   anf := lower_anf.lower_module(mono)
@@ -444,12 +300,44 @@ fn lower_analyzed_graph(
     eprintln("[time] lower_anf: ${t3 - t2}ms")
   }
 
-  case nesting.find_excess(anf) {
-    .Some(at) => return .Err(nesting_error(at, cur_cache, env)),
-    .None => {},
+  nesting.verify(anf)
+
+  opt := dce_funcs.sweep_dead_functions(optimize_module(anf))
+  t4 := date.now()
+
+  if timing.enabled {
+    eprintln("[time] optimize: ${t4 - t3}ms")
   }
 
-  .Ok(.{ env, store: cur_cache, core, mono, anf, warnings: compile_warnings })
+  abs_root := abspath(state.project_root)
+  abs_std := abspath(state.canonical_roots.stdlib_root)
+  abs_prel := abspath(state.canonical_roots.prelude_root)
+
+  debug_files: Vector<DebugFile> = collect r in cur_cache.file_records_list() {
+    rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel) {
+      .Project(p) => p,
+      .Std(p) => "@std/${p}",
+      .Prelude(p) => "@std/${p}",
+      .Extern(b) => "@extern/${b}",
+    }
+    .{ file_id: r.file_id, path: rel, source: r.source }
+  }
+  .Ok(
+    .{
+      artifacts: .{
+        env,
+        builtins,
+        core,
+        mono,
+        anf,
+        opt,
+        warnings: compile_warnings,
+        project_root: abs_root,
+        debug_files,
+        strip_debug: false,
+      },
+    },
+  )
 }
 
 // Resolve `p` to an absolute, normalized path. Relative paths are joined

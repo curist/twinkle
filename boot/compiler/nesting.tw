@@ -5,24 +5,47 @@
 //! kills the process without a message. The number of statements does not matter here.
 
 use compiler.anf.{AnfExpr, AnfModule}
+use compiler.internal_error.{unexpected_program_message}
+use lib.source.diagnostics.{DiagKind}
 use lib.source.span
 use lib.source.span.{Span}
 
 pub max_nesting: Int = 1000
 
+// The branches that the compiler adds at the innermost place in the source.
+own_nesting := 8
+
+pub fn nesting_error(at: Span) DiagKind {
+  .Error(
+    .InvalidControlFlow(
+      .{
+        span: at,
+        message: "branches or loops are nested more than ${max_nesting} levels deep",
+        help_lines: [
+          "each arm of a `cond` and each `else if` is one level deeper than the one before",
+          "use `case`, a loop over a table, or split the code into functions",
+        ],
+      },
+    ),
+  )
+}
+
 type Work = .{ expr: AnfExpr, depth: Int, at: Span }
 
-/// The place where the first branch or loop beyond the limit starts. It is the closest
-/// enclosing place in the source if the compiler itself made that branch.
-pub fn find_excess(m: AnfModule) Span? {
+/// Stop if a function is nested far beyond the limit after all. `body_needs` counts the
+/// levels in the source, and reports the error.
+pub fn verify(m: AnfModule) {
   for f in m.functions {
     case find_in(f.body) {
-      .Some(at) => return .Some(at),
+      .Some(at) => error(
+        unexpected_program_message(
+          "code generation",
+          "branches in ${f.name} are nested too deeply, at ${at.start} in file ${at.file_id}",
+        ),
+      ),
       .None => {},
     }
   }
-
-  .None
 }
 
 fn find_in(body: AnfExpr) Span? {
@@ -32,7 +55,7 @@ fn find_in(body: AnfExpr) Span? {
     item := stack[stack.len() - 1]
     stack = .drop_last()
 
-    if item.depth > max_nesting {
+    if item.depth > max_nesting + own_nesting {
       return .Some(item.at)
     }
 

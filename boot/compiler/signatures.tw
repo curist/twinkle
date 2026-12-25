@@ -103,6 +103,7 @@ pub fn all_internal_sigs(groups: Vector<SignatureGroup>) Vector<FunctionSig> {
           doc: sig.doc,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         },
       )
     }
@@ -289,6 +290,7 @@ fn load_group_from_source(src: String, stem: String, receiver: String?, env: Res
           doc: extract_doc_comment(src, decl.span.start),
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         sigs = .append(sig)
       },

@@ -701,6 +701,20 @@ fn add_entry_starts(acc: Dict<Int, Int>, entries: Vector<RecordEntry>) Dict<Int,
   )
 }
 
+/// The operand that decides how an operation is lowered. It is also evaluated first.
+pub fn first_operand(expr: Expr) Expr? {
+  case expr.kind {
+    .Call(callee, _) => .Some(callee),
+    .Field(base, _) => .Some(base),
+    .Index(base, _) => .Some(base),
+    .Case(scrut, _, _) => .Some(scrut),
+    .Binary(.Assign, _, _) => .None,
+    .Binary(_, lhs, _) => .Some(lhs),
+    .Unary(_, operand) => .Some(operand),
+    _ => .None,
+  }
+}
+
 pub type BinOp = {
   Add,
   Sub,
