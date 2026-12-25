@@ -36,7 +36,11 @@ type TriviaMap = .{
   leading_positions: Vector<Int>,
   trailing_positions: Vector<Int>,
   tokens: Vector<Token>,
+  // The id of an expression to put in parentheses because of where its line stands.
+  wrapped: Int,
 }
+
+no_expr := -1
 
 type BinaryPiece = .{ op: BinOp, expr: Expr }
 
@@ -70,7 +74,16 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
     }
   }
 
-  .{ leading, trailing, literal_text, string_form, leading_positions, trailing_positions, tokens }
+  .{
+    leading,
+    trailing,
+    literal_text,
+    string_form,
+    leading_positions,
+    trailing_positions,
+    tokens,
+    wrapped: no_expr,
+  }
 }
 
 // The index of the first token that starts at `offset` or after it. The last token is the
@@ -667,8 +680,20 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
     }
 
     end := item_span(item).end
+    previous: Stmt? = if i > 0 {
+      case items[i - 1] {
+        .Stmt(stmt) => .Some(stmt),
+        _ => .None,
+      }
+    } else {
+      .None
+    }
+    item_tm := case item {
+      .Stmt(.Expr(s)) => tm.starting_item(s.expr, previous),
+      _ => tm,
+    }
     item_doc := doc.concat([
-      format_item(item, tm),
+      format_item(item, item_tm),
       emit_trailing_trivia(tm.stmt_trailing_trivia(end)),
     ])
     result = doc.concat([result, item_doc.accepting(start, tm.end_before(start), end)])
@@ -1107,6 +1132,7 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
   prev_end := opened
   has_author_blank: Vector<Bool> = []
   has_leading_comment: Vector<Bool> = []
+  previous: Stmt? = .None
 
   for stmt, i in block.stmts {
     raw_trivia := tm.get_trivia(stmt_span(stmt).start)
@@ -1114,13 +1140,18 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     has_leading_comment = .append(i > 0 and has_comment_in_trivia(raw_trivia))
     sp := stmt_span(stmt)
+    line_tm := case stmt {
+      .Expr(s) => tm.starting_line(s.expr, previous),
+      _ => tm,
+    }
     stmt_doc := doc.concat([
       emit_trivia(trivia),
-      format_stmt(stmt, tm),
+      format_stmt(stmt, line_tm),
       emit_trailing_trivia(tm.stmt_trailing_trivia(sp.end)),
     ])
     body_docs = .append(stmt_doc.accepting(sp.start, prev_end, sp.end))
     prev_end = sp.end
+    previous = .Some(stmt)
   }
 
   case block.tail {
@@ -1136,7 +1167,7 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
       // instead of collapsing it to a single-line cooked string.
       tail_doc := case multiline_block_doc_for(expr, tm) {
         .Some(block_doc) => block_doc,
-        .None => format_expr(expr, tm),
+        .None => format_expr(expr, tm.starting_line(expr, previous)),
       }
 
       tail_doc = doc.concat([
@@ -1222,6 +1253,84 @@ fn can_unwrap_arm_stmt(block: Block, tm: TriviaMap) Bool {
   stmt_s := stmt_span(block.stmts[0])
   tm.get_trivia(stmt_s.start).len() == 0
     and tm.stmt_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
+}
+
+// The expression that the text of `expr` starts with.
+fn first_operand(expr: Expr) Expr {
+  case expr.kind {
+    .Binary(op, lhs, _) => {
+      in_parens := takes_operator(lhs, binop_prec(op))
+        or case lhs.kind {
+          .Binary(child, _, _) => needs_binary_parens(op, child, false),
+          _ => false,
+        }
+
+      if in_parens {
+        expr
+      } else {
+        first_operand(lhs)
+      }
+    },
+    .Call(callee, _) => if callee_needs_parens(callee) {
+      expr
+    } else {
+      first_operand(callee)
+    },
+    .Field(obj, _) => if needs_receiver_parens(obj) {
+      expr
+    } else {
+      first_operand(obj)
+    },
+    .Index(obj, _) => if needs_receiver_parens(obj) {
+      expr
+    } else {
+      first_operand(obj)
+    },
+    _ => expr,
+  }
+}
+
+// Whether a line that starts with an operator goes on with this statement.
+fn ends_in_expr(stmt: Stmt) Bool {
+  case stmt {
+    .For(_) => false,
+    .Continue(_) => false,
+    .Return(s) => s.value.is_some(),
+    .Break(s) => s.value.is_some(),
+    _ => true,
+  }
+}
+
+// Mark the start of the line `expr` for parentheses if it would continue the statement before
+// it: `-a` there is a subtraction, and `.a` a field.
+fn starting_line(tm: TriviaMap, expr: Expr, previous: Stmt?) TriviaMap {
+  if previous.map(ends_in_expr).unwrap_or(false) {
+    first := first_operand(expr)
+    continues := case first.kind {
+      .Unary(.Neg, _) => true,
+      .Variant(name, _) => !is_upper_name(name),
+      _ => false,
+    }
+
+    if continues {
+      tm.wrapped = first.id
+    }
+  }
+
+  tm
+}
+
+// The same for an expression between the items of a module, where `fn` starts a declaration.
+fn starting_item(tm: TriviaMap, expr: Expr, previous: Stmt?) TriviaMap {
+  first := first_operand(expr)
+
+  case first.kind {
+    .Closure(_, _, _) => {
+      tm.wrapped = first.id
+      tm
+    },
+    _ => tm.starting_line(expr, previous),
+  }
 }
 
 fn format_stmt(stmt: Stmt, tm: TriviaMap) Doc {
@@ -1453,6 +1562,11 @@ fn format_defer(s: DeferStmt, tm: TriviaMap) Doc {
 
 // --- Expressions ---
 fn format_expr(expr: Expr, tm: TriviaMap) Doc {
+  if expr.id == tm.wrapped {
+    tm.wrapped = no_expr
+    return parenthesized(format_expr(expr, tm))
+  }
+
   case expr.kind {
     .Ident(name) => doc.text(name),
     .IntLit(n) => case tm.literal_text.get(expr.span.start) {
