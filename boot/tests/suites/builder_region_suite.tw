@@ -248,6 +248,53 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
+      "a new unboxed vector may be folded anywhere in the loop",
+      fn() Result<Void, String> {
+        folds := [
+          "if x == 1 { acc = acc.append(x) }",
+          "if x == 1 { continue }  acc = acc.append(x)",
+          "acc = acc.append(x)  acc = acc.append(x)",
+          "case x { 1 => acc = acc.append(x), _ => {} }",
+          "for y in [1, 2] { acc = acc.append(x + y) }",
+          "if x == 2 { return }  acc = acc.append(x)  if x == 1 { break }",
+        ]
+        for fold in folds {
+          fold_in := fn(ty: String, seed: String) Int {
+            clean_count(
+              "fn m(b: Vector<${ty}>) Void {\n  acc: Vector<${ty}> = ${seed}\n  for x in [1, 2] { ${fold} }\n  println(acc.len().to_string())\n}\nm([])\n",
+            )
+          }
+          try assert.equal(fold_in("Int", "[]"), 1)
+
+          // Their builder costs more than a loop that seldom folds.
+          try assert.equal(fold_in("Int", "b"), 0)
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "a fold anywhere does not excuse another use of the accumulator",
+      fn() Result<Void, String> {
+        for body in [
+          "if x == 1 { acc = acc.append(x) }  n = n + acc.len()",
+          "if acc.len() == 1 { acc = acc.append(x) }",
+          "if x == 1 { acc = acc.append(x) } else { acc = [] }",
+          "if x == 1 { acc = acc.append(x) }  if x == 2 { println(acc.len().to_string())  return }",
+          "for y in [1, 2] { acc = acc.append(y) }  kept = kept.append(acc)",
+          "if x == 1 { acc = acc.append(x) }  fs = fs.append(fn() { acc.len() })",
+          "acc = acc.append(acc.len())",
+        ] {
+          try assert.equal(
+            clean_count(
+              "fn m() Void {\n  n := 0\n  kept: Vector<Vector<Int>> = []\n  fs: Vector<fn() Int> = []\n  acc: Vector<Int> = []\n  for x in [1, 2] { ${body} }\n  println(\"\${acc.len()} \${n} \${kept.len()} \${fs.len()}\")\n}\nm()\n",
+            ),
+            0,
+          )
+        }
+        .Ok({})
+      },
+    )
+    .test(
       "early return of accumulator rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(

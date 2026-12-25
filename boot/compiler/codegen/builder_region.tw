@@ -14,7 +14,7 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp}
 use compiler.builder_family.{BuilderConfig, string_builder_config, vector_builder_config}
-use compiler.builder_region_detect.{fold_chunk}
+use compiler.builder_region_detect.{atom_is_local, fold_chunk}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region_produce
 use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegionDecisionTable}
@@ -145,34 +145,33 @@ fn rewrite_loop_op_subexpr(
   }
 }
 
-// ── Call-site counter (coverage guard) ──
-fn count_global_call_sites(expr: AnfExpr, target: FuncId) Int {
+// ── Coverage guard ──
+// Calls on `builder`. The loop may push to other builders too, such as that of a `collect`.
+fn count_uses_as_builder(expr: AnfExpr, builder: LocalId) Int {
   case expr {
-    .Let(_, op, _, body) => count_op_call_sites(op, target) + count_global_call_sites(body, target),
+    .Let(_, op, _, body) => count_op_uses_as_builder(op, builder)
+      + count_uses_as_builder(body, builder),
     _ => 0,
   }
 }
 
-fn count_op_call_sites(op: AnfOp, target: FuncId) Int {
+fn count_op_uses_as_builder(op: AnfOp, builder: LocalId) Int {
   case op {
-    .ACall(callee, _) => case callee {
-      .AGlobalFunc(f) => if f.id == target.id {
-        1
-      } else {
-        0
-      },
-      _ => 0,
+    .ACall(_, args) => if args.len() > 0 and atom_is_local(args[0], builder) {
+      1
+    } else {
+      0
     },
-    .AIf(_, t, e) => count_global_call_sites(t, target) + count_global_call_sites(e, target),
+    .AIf(_, t, e) => count_uses_as_builder(t, builder) + count_uses_as_builder(e, builder),
     .AMatch(_, arms) => {
       n := 0
       for arm in arms {
-        n = n + count_global_call_sites(arm.body, target)
+        n = n + count_uses_as_builder(arm.body, builder)
       }
       n
     },
-    .ALoop(b) => count_global_call_sites(b, target),
-    .ADefer(b) => count_global_call_sites(b, target),
+    .ALoop(b) => count_uses_as_builder(b, builder),
+    .ADefer(b) => count_uses_as_builder(b, builder),
     _ => 0,
   }
 }
@@ -214,7 +213,7 @@ fn splice_loop(
           )
 
           // Coverage guard: rewritten push count must match the recorded folds.
-          if count_global_call_sites(rewritten, builder.builder_push_id) != fold_count {
+          if count_uses_as_builder(rewritten, builder_local) != fold_count {
             return .None
           }
           region := BuilderRegion.{

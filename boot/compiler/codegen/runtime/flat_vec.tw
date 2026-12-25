@@ -37,7 +37,9 @@ short_LEN := 64
 // The least room for elements after a vector had to grow in place.
 least_ROOM := 4
 
-// What an array that is filled without a builder grows to at least.
+// The room of an array that is filled without a builder, once it has an element and when that
+// is used up. So a short vector is made without a second array. It doubles from there.
+first_ROOM := 8
 second_ROOM := 32
 
 // A builder is an array of three: the vector it continues or null, the number of elements
@@ -756,8 +758,7 @@ fn grow_fn(f: Family) FuncDef {
   }
 }
 
-// more_room(array) -> array: twice as long, at least `second_ROOM`, with the same elements
-// at the start.
+// more_room(array) -> array: a longer one with the same elements at the start.
 fn more_room_fn(f: Family) FuncDef {
   // L1=new array
   .{
@@ -766,6 +767,11 @@ fn more_room_fn(f: Family) FuncDef {
     results: [.Ref(false, .Named(f.leaf))],
     locals: [leaf_null(f)],
     body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .I32Eqz,
+      .If(.None, [.I32Const(first_ROOM), .ArrayNewDefault(f.leaf), .Return], []),
       .LocalGet(0),
       .RefAsNonNull,
       .ArrayLen,

@@ -7,9 +7,6 @@ use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.wasm_ir.{Instr}
 use compiler.elem_family.{elem_mono}
 
-// Room for the first elements, so that a short vector is made without a second array.
-first_ROOM := 8
-
 /// The code for an operation on the builder of such an array, or nothing for another call.
 pub fn emit_builder_step(
   callee: PreparedAtom,
@@ -36,8 +33,7 @@ pub fn emit_builder_step(
   count := data + 1
   code: Vector<Instr> = case step {
     .New(_) => [
-      .I32Const(first_ROOM),
-      .ArrayNewDefault(fam.leaf_type),
+      .GlobalGet("rt_arr__empty_leaf${fam.suffix}"),
       .LocalSet(data),
       .I32Const(0),
       .LocalSet(count),
@@ -75,7 +71,15 @@ pub fn emit_builder_step(
         vec.val_type,
         vec.mono,
         ctx,
-        [.LocalGet(data), .LocalGet(count), .Call("rt_arr__of_first${fam.suffix}")],
+        [
+          .LocalGet(count),
+          .I32Eqz,
+          .If(
+            .Some(.Ref(false, .Named(fam.pvec_type))),
+            [.GlobalGet("rt_arr__empty_pvec${fam.suffix}")],
+            [.LocalGet(data), .LocalGet(count), .Call("rt_arr__of_first${fam.suffix}")],
+          ),
+        ],
       ).append(.LocalSet(vec.index))
     },
   }
