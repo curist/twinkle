@@ -4,7 +4,9 @@ list model: vectors, dicts, options, tuples, records, closures and generic funct
 
 Usage, from the repository root:
 
-    python3 tools/vector_fuzz/containers.py boot.wasm FIRST_SEED LAST_SEED
+    python3 tools/vector_fuzz/containers.py boot.wasm REFERENCE.wasm FIRST_SEED LAST_SEED
+
+REFERENCE.wasm is another version of the compiler, to compare with.
 """
 import os
 import random
@@ -12,10 +14,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
-from modes import MODES, OUT, run
+from modes import OUT, modes, run
 
-wasm = sys.argv[1]
-seeds = range(int(sys.argv[2]), int(sys.argv[3]))
+MODES = modes(sys.argv[1], sys.argv[2])
+seeds = range(int(sys.argv[3]), int(sys.argv[4]))
 NAMES = 'abc'
 SIZES = [0, 1, 3, 31, 32, 33, 64, 65, 100, 1056, 1057, 2100]
 HEAD = """type R<T> = .{ xs: Vector<T>, tag: Int }
@@ -203,8 +205,8 @@ def one(seed):
     with open(path, 'w') as f:
         f.write(src)
     problems = []
-    for mode, env in MODES.items():
-        code, out, err = run(wasm, path, env)
+    for mode, how in MODES.items():
+        code, out, err = run(path, *how)
         if out != want:
             problems.append(f'{seed} {mode} differs, exit {code}: {err}')
     if not problems:

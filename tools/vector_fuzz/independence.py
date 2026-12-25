@@ -5,17 +5,13 @@ A program works on vectors of one constructor. Unrelated code is then added that
 vector of the same constructor in a container, a closure and so on. The functions of the
 first program must compile to the same code. Usage, from the repository root:
 
-    python3 tools/vector_fuzz/independence.py boot.wasm [MODE ...]
-
-MODE is a name of modes.MODES and defaults to 'flat'.
+    python3 tools/vector_fuzz/independence.py boot.wasm
 """
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from modes import MODES, OUT
-import os
+from modes import OUT, run
 
 BASE = '''
 type G = .{ cells: Vector<ELEM>, w: Int }
@@ -68,17 +64,15 @@ KINDS = {
 }
 
 
-def functions(wasm, source, env):
+def functions(wasm, source):
     path = f'{OUT}/independence.tw'
     with open(path, 'w') as f:
         f.write(source)
-    p = subprocess.run(['deno', 'run', '--allow-read', '--allow-write', '--allow-env',
-                        'tools/js_runtime/deno_main.mjs', 'wat', path],
-                       env={**os.environ, 'BOOT_WASM': wasm, **env}, capture_output=True, text=True)
-    if p.returncode:
-        sys.exit(f'{path} does not compile: {p.stdout[-400:]}{p.stderr[-400:]}')
+    code, wat, err = run(path, wasm, {}, 'wat')
+    if code:
+        sys.exit(f'{path} does not compile: {wat[-400:]}{err}')
     found = {}
-    for part in re.split(r'\n(?=  \(func )', p.stdout):
+    for part in re.split(r'\n(?=  \(func )', wat):
         # Functions, types and locals are numbered over the whole program.
         name = re.match(r'  \(func \$user__\$f\d+_(\w+?)(?:_v\d+)? ', part)
         if name:
@@ -86,21 +80,19 @@ def functions(wasm, source, env):
     return found
 
 
-def check(wasm, mode, elem, base, checked):
-    """What of `base` depends on unrelated code, or is boxed although the mode is a flat one."""
+def check(wasm, elem, base, checked):
+    """What of `base` depends on unrelated code, or is boxed."""
     make, value, unboxed = KINDS[elem]
     fill = lambda s: s.replace('ELEM', elem).replace('MAKE', make).replace('VALUE', value)
-    alone = functions(wasm, fill(base), MODES[mode])
+    alone = functions(wasm, fill(base))
     missing = [f for f in checked if f not in alone]
     if missing:
         sys.exit(f'not in the output: {missing} of {sorted(alone)[:40]}')
-    problems = []
-    if mode.startswith('flat'):
-        problems += [f'{f} has no {unboxed}' for f in checked if unboxed not in alone[f]]
+    problems = [f'{f} has no {unboxed}' for f in checked if unboxed not in alone[f]]
     for what, code in UNRELATED.items():
         if base is READ_ONLY and what == 'record in a vector':
             code = code.replace('gs[0].cells[0] = VALUE  ', '')
-        got = functions(wasm, fill(base + code + '\nprintln("${other()}")\n'), MODES[mode])
+        got = functions(wasm, fill(base + code + '\nprintln("${other()}")\n'))
         differ = [f for f in checked if got.get(f) != alone[f]]
         if differ:
             problems.append(f'{what}: other code for {", ".join(differ)}')
@@ -108,11 +100,10 @@ def check(wasm, mode, elem, base, checked):
 
 
 bad = 0
-for mode in sys.argv[2:] or ['flat']:
-    for elem in KINDS:
-        for base, checked in PROGRAMS:
-            for p in check(sys.argv[1], mode, elem, base, checked):
-                bad += 1
-                print(f'{mode}, {elem}, {p}')
+for elem in KINDS:
+    for base, checked in PROGRAMS:
+        for p in check(sys.argv[1], elem, base, checked):
+            bad += 1
+            print(f'{elem}, {p}')
 print('dependent or boxed:', bad)
 sys.exit(bad > 0)

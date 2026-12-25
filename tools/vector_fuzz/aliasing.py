@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Random programs that alias and update vectors, run in every ownership mode.
+"""Random programs that alias and update vectors.
 
-All modes must print the same as the persistent one. Usage, from the repository root:
+They must print what they print when REFERENCE.wasm, another version of the compiler, has
+compiled them, and the same when every update copies. Usage, from the repository root:
 
-    python3 tools/vector_fuzz/aliasing.py boot.wasm FIRST_SEED LAST_SEED
+    python3 tools/vector_fuzz/aliasing.py boot.wasm REFERENCE.wasm FIRST_SEED LAST_SEED
 
 A program that shows a difference stays in target/fuzz.
 """
@@ -14,10 +15,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
-from modes import MODES, OUT, run
+from modes import OUT, modes, run
 
-wasm = sys.argv[1]
-seeds = range(int(sys.argv[2]), int(sys.argv[3]))
+MODES = modes(sys.argv[1], sys.argv[2])
+seeds = range(int(sys.argv[3]), int(sys.argv[4]))
 HEAD='''use @std.view
 ELEMENTS
 type G = .{ a: Vector<Int>, b: Vector<Int>, w: Int }
@@ -158,8 +159,8 @@ def one(seed):
     path = f'{OUT}/aliasing_{seed}.tw'
     with open(path, 'w') as f:
         f.write(src)
-    results = {m: run(wasm, path, env) for m, env in MODES.items()}
-    base = results['persistent']
+    results = {m: run(path, *how) for m, how in MODES.items()}
+    base = results['reference']
     problems = []
     if base[0]:
         problems.append(f'{seed} does not run: {base[1][:300]} {base[2]}')
