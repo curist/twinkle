@@ -8,6 +8,7 @@ use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
 use lib.source.diagnostics
+use tests.helpers.codegen_harness
 use tests.helpers.program_shape
 
 type Formatted = .{ text: String, before: String }
@@ -107,6 +108,77 @@ fn test_operators() Result<Void, String> {
   .Ok({})
 }
 
+// A line break inside an interpolation of a `\\\\` string is an error, except in a string in it.
+fn test_multiline_interpolations() Result<Void, String> {
+  values := [
+    "add(1, 2)",
+    " a ",
+    "(a)",
+    "(a + b) * c",
+    "-a",
+    "try f(a)",
+    "xs[0].f",
+    "xs.map(f).filter(g).len()",
+    "if n == 1 { \"a\" } else { \"b\" }",
+    "if a { b } else if c { d } else { e }",
+    "{ x := 1; x + 1 }",
+    "{ f(); }",
+    "{ a }",
+    "case x { 1 => \"a\", _ => { y := 2; y } }",
+    "cond { a => 1, _ => 2 }",
+    "fn(x: Int) { x }(1)",
+    "(fn(x: Int) { y := x; y })(1)",
+    "xs.map(fn(x) { y := x; y }).len()",
+    "collect x in xs { x }",
+    ".{ a: 1, b }",
+    "P.{ a: 1, b: if a { 1 } else { 2 } }.a",
+    "[1, 2, 3]",
+    "(1, \"x\")",
+    "\"a \${b} \\n \\u{7f}\"",
+    "r\"\\d \${b}\"",
+    "\"\${if a { b } else { c }}\"",
+    "\"\${\n  a\n}\"",
+    "\"\${ // why\n  a}\"",
+    "\"\${if a {\n  // one\n  b // two\n\n} else { c }}\"",
+  ]
+  text := "a rather long line of text that goes on for quite a while and goes on until it has no room"
+
+  for value in values {
+    for part in [
+      "\${${value}}",
+      "${text}\${${value}}",
+      "${text}\${${value}} and \${${value}}\$",
+      "\"\\n\${${value}}\t",
+    ] {
+      block := "\\\\${part}\n    \\\\there \${a}\n    \\\\"
+
+      for src in [
+        "s :=\n    ${block}\n",
+        "fn f() String {\n    ${block}\n}\nfn g() String {\n  return\n    ${block}\n}\n",
+        "y := case x {\n  1 => { return\n    ${block}\n  },\n  _ => f(1,\n    ${block}\n    , 2),\n}\n",
+        "z := .{ a:\n    ${block}\n    , b: [\n    ${block}\n    ] }\nw :=\n    ${block}\n    == b\n",
+      ] {
+        try keeps_program(src)
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// The program exits with 0 if its strings have the text that they should have.
+fn test_multiline_interpolations_run() Result<Void, String> {
+  path := "boot/tests/suites/fmt_cases/multiline_interpolation_values.original"
+  src := try fs
+    .read_text(path)
+    .map_err(fn(_) {
+      "cannot read ${path}"
+    })
+  try assert.equal(try codegen_harness.run_exit_code(src), 0)
+  formatted := try format_source(src)
+  assert.equal(try codegen_harness.run_exit_code(formatted.text), 0)
+}
+
 fn test_program_files() Result<Void, String> {
   for dir in ["tests/run", "examples"] {
     entries := try fs
@@ -141,6 +213,15 @@ pub fn suite() runner.Suite {
   runner
     .suite("fmt same program")
     .test("keeps the grouping of operators", test_operators)
+    .test("keeps interpolations of a multiline string on their line", test_multiline_interpolations)
+    .test("keeps the text of a multiline string", test_multiline_interpolations_run)
+    .test(
+      "lays out interpolations of a multiline string",
+      prints(
+        "s :=\n  \\\\Hi \${ add( 1,2 ) } \${if n == 1 { \"a\" } else { \"b\" }}\n  \\\\bye\n",
+        "s :=\n  \\\\Hi \${add(1, 2)} \${if n == 1 { \"a\" } else { \"b\" }}\n  \\\\bye\n",
+      ),
+    )
     .test("keeps the programs of the repository", test_program_files)
     .test(
       "keeps the target of a rebind with an elided receiver as written",

@@ -6,6 +6,7 @@ use compiler.ast.{
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
+use compiler.fmt.layout
 use compiler.tokens.{Token, TokenKind, Trivia}
 use lib.source.span.{Span}
 
@@ -29,6 +30,7 @@ fn detect_string_form(source: String, offset: Int) StringForm {
 }
 
 type TriviaMap = .{
+  source: String,
   leading: Dict<Int, Vector<Trivia>>,
   trailing: Dict<Int, Vector<Trivia>>,
   literal_text: Dict<Int, String>,
@@ -105,6 +107,7 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
   }
 
   .{
+    source,
     leading,
     trailing,
     literal_text,
@@ -2853,12 +2856,54 @@ fn multiline_interp_block_doc(parts: Vector<StringPart>, tm: TriviaMap) Doc {
         }
       },
       .Interpolation(expr) => {
-        docs = .append(format_interpolation(expr, tm))
+        docs = .append(format_one_line_interpolation(expr, tm))
       },
     }
   }
 
   doc.concat(docs)
+}
+
+// An interpolation of a `\\` string has to close on its line. A value whose layout needs several
+// lines, such as an `if`, keeps its source text, which is valid there.
+fn format_one_line_interpolation(expr: Expr, tm: TriviaMap) Doc {
+  value := format_expr(expr, tm).group()
+  width := value.flat_width()
+
+  if width < 0 {
+    return doc.concat([doc.text("\${"), format_source_text(expr.span, tm), doc.text("}")])
+  }
+
+  line := layout.render_with_width(value, width)
+
+  if line.unprintable.len() > 0 {
+    return value
+  }
+
+  doc.text("\${${line.text}}")
+}
+
+// The source text at `span`. It can have comments, inside a `"…"` string with an interpolation of
+// several lines, and they count as printed.
+fn format_source_text(span: Span, tm: TriviaMap) Doc {
+  docs: Vector<Doc> = []
+  from := span.start
+  idx := tm.token_index(span.start)
+
+  for tm.tokens[idx].span.start < span.end {
+    tok := tm.tokens[idx]
+
+    for t in tok.leading_trivia.concat(tok.trailing_trivia) {
+      if is_comment_trivia(t) and from <= t.span.start and t.span.end <= span.end {
+        docs = .append(doc.text(tm.source.slice(from, t.span.start))).append(emit_comment(t))
+        from = t.span.end
+      }
+    }
+
+    idx = .inc()
+  }
+
+  doc.concat(docs.append(doc.text(tm.source.slice(from, span.end))))
 }
 
 fn rstrip_spaces(s: String) String {
