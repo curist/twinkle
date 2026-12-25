@@ -2626,4 +2626,49 @@ pub fn suite() runner.Suite {
         }
       },
     )
+    .test(
+      "a line break ends break, continue and return",
+      fn() {
+        for (statement, expected) in [
+          ("break\n x := 1", 2),
+          ("break\n f()", 2),
+          ("break\n (1, 2)", 2),
+          ("break // done\n -1", 2),
+          ("continue\n f()", 2),
+          ("return\n x := 1", 2),
+          ("return\n f()", 2),
+          ("return x +\n 1", 1),
+          ("return x\n .len()", 1),
+          ("return", 1),
+          ("break", 1),
+        ] {
+          src := "fn f() Void {\n for true {\n ${statement}\n }\n}"
+          parsed := parser.parse(src, 0)
+          try assert.equal(parsed.diagnostics.len(), 0)
+
+          case try parse_body_stmt(src, 0) {
+            .For(fs) => {
+              tail := if fs.body.tail.is_some() {
+                1
+              } else {
+                0
+              }
+              found := fs.body.stmts.len() + tail
+              valued := case fs.body.stmts[0] {
+                .Break(b) => b.value.is_some(),
+                .Return(r) => r.value.is_some(),
+                _ => false,
+              }
+
+              if found != expected or valued != statement.starts_with("return x") {
+                return .Err("${found} statements, value ${valued}: ${statement}")
+              }
+            },
+            _ => return assert.fail("expected a loop"),
+          }
+        }
+
+        .Ok({})
+      },
+    )
 }

@@ -1214,7 +1214,9 @@ vs := collect (x, y), i in pairs { x + y + i } // destructured element + index
 ### Diverging branches
 
 Some paths do not complete normally: `return expr`, `break`, `continue`,
-`error("message")`, and infinite loops. `return`/`break`/`continue` are
+`error("message")`, and infinite loops. The value of a `return` starts on the same line: a
+line break after `return` or `break` ends the statement. Only a multiline string (§11) may
+start on the line after `return`. `return`/`break`/`continue` are
 statements, accepted directly as `case`/`cond` arm bodies (branch positions);
 elsewhere use a block when a statement is needed in expression position. When
 type-checking a multi-branch expression, branches that do not complete normally do

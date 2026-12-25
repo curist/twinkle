@@ -232,7 +232,8 @@ fn parse_expr_in(c: Cursor, context: String) ExprParse {
   }
 }
 
-fn arm_terminal_value_terminates(c: Cursor) Bool {
+// Whether `return` or `break` stands without a value. A line break ends the statement.
+fn terminal_value_ends(c: Cursor) Bool {
   k := c.kind()
   k == .Comma or k == .RBrace or k == .Semi or k == .Eof or c.preceded_by_newline()
 }
@@ -258,7 +259,7 @@ fn parse_arm_return_expr(c: Cursor) ExprParse {
   c = .advance()
   value: Expr? = .None
 
-  if !arm_terminal_value_terminates(c) {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -276,7 +277,7 @@ fn parse_arm_break_expr(c: Cursor) ExprParse {
   c = .advance()
   value: Expr? = .None
 
-  if !arm_terminal_value_terminates(c) {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -2926,9 +2927,8 @@ fn parse_return_stmt(c: Cursor) StmtParse {
   start_pos := c.pos
   c = .advance()
   value: Expr? = .None
-  k := c.kind()
 
-  if k != .Semi and k != .RBrace and k != .Eof {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -2944,9 +2944,8 @@ fn parse_break_stmt(c: Cursor) StmtParse {
   start_pos := c.pos
   c = .advance()
   value: Expr? = .None
-  k := c.kind()
 
-  if k != .Semi and k != .RBrace and k != .Eof {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
