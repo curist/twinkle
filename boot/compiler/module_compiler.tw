@@ -242,9 +242,7 @@ pub fn compile_analyzed_graph(
     eprintln(
       "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
     )
-    eprintln(
-      "[time:frontend] publish=${ft.publish}ms  unused_imports=${ft.unused_imports}ms  lower=${lower_total_ms}ms",
-    )
+    eprintln("[time:frontend] publish=${ft.publish}ms  lower=${lower_total_ms}ms")
     eprintln(
       "[time:check] setup=${ft.check_setup}ms  toplevel=${ft.check_toplevel}ms  bodies=${ft.check_bodies}ms  finalize=${ft.check_finalize}ms",
     )

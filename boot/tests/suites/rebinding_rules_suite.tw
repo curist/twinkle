@@ -265,7 +265,6 @@ fn test_help_in_the_editor() Result<Void, String> {
         project_root: root,
         open_documents: [main, input("library", library)],
       },
-      .None,
     )
     shown := collect d in result.diagnostics {
       d.message

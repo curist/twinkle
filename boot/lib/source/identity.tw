@@ -91,6 +91,10 @@ fn percent_decode(s: String) Result<String, String> {
 }
 
 fn percent_encode_path(s: String) String {
+  if s.utf8_bytes().all(fn(b) { b.to_int() == 47 or is_unreserved_uri_byte(b.to_int()) }) {
+    return s
+  }
+
   out := ""
 
   for b in s.utf8_bytes() {

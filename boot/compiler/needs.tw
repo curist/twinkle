@@ -19,8 +19,12 @@ pub type Need = {
   Method(String, String),
   // The function, or one that it uses, has this error with any type arguments. It counts only
   // if the program uses the function. See `Place` for a generic function without a use.
-  Fails(diag.DiagKind, Place),
+  Fails(Failure, Place),
 }
+
+/// An error of a module, by its place in `failures` of the module's interface. A signature refers
+/// to the error, since it must not change when the error moves to another line.
+pub type Failure = .{ module: String, index: Int }
 
 /// A function at one of its uses, by the name that the module has for it.
 pub type FunctionUse = .{ name: String, type_args: Vector<MonoType> }
@@ -36,12 +40,18 @@ pub type BodyUse = {
 
 /// What a function has in its body, or the top-level statements of a module if it has no
 /// `name`: what it uses, and what it needs apart from that.
-pub type Body = .{ name: String, uses: Vector<BodyUse>, needs: Vector<Need> }
+/// `failure` is an error in it that counts like `Need.Fails`.
+pub type Body = .{
+  name: String,
+  uses: Vector<BodyUse>,
+  needs: Vector<Need>,
+  failure: diag.DiagKind?,
+}
 
 /// `need` as the need of a function without type parameters.
 pub fn in_plain(need: Need) Need {
   case need {
-    .Fails(error, _) => .Fails(error, .PlainFunction),
+    .Fails(failure, _) => .Fails(failure, .PlainFunction),
     _ => need,
   }
 }
@@ -85,9 +95,6 @@ pub fn to_string(need: Need) String {
       "element ${name}"
     },
     .Method(name, method_name) => "method ${name}.${method_name}",
-    .Fails(error, place) => {
-      at := error.span()
-      "error ${place == .PlainFunction} ${at.file_id}:${at.start}:${at.end} ${error.message()}"
-    },
+    .Fails(failure, place) => "failure ${place == .PlainFunction} ${failure.index} ${failure.module}",
   }
 }
