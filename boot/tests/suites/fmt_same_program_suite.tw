@@ -136,6 +136,8 @@ fn test_program_files() Result<Void, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("fmt same program")
+    .test("keeps the grouping of operators", test_operators)
+    .test("keeps the programs of the repository", test_program_files)
     .test(
       "keeps the target of a rebind with an elided receiver as written",
       prints(

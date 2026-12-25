@@ -1520,24 +1520,32 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
 }
 
 fn format_unary(op: UnOp, inner: Expr, tm: TriviaMap) Doc {
-  case op {
-    .Neg => prefix_unary("-", inner, tm),
-    .Not => prefix_unary("!", inner, tm),
-    .BitNot => prefix_unary("~", inner, tm),
-    .Try => doc.concat([doc.text("try "), format_expr(inner, tm)]),
+  sym := case op {
+    .Neg => "-",
+    .Not => "!",
+    .BitNot => "~",
+    .Try => "try ",
+  }
+  operand := format_expr(inner, tm)
+
+  if unary_operand_needs_parens(op, inner) {
+    operand = parenthesized(operand)
+  }
+
+  doc.concat([doc.text(sym), operand])
+}
+
+// A prefix operator takes the operand of `*`, `/` and `%` with it, but no weaker operator:
+// `!a and b` is `(!a) and b`. After the symbols the parentheses are always written.
+fn unary_operand_needs_parens(op: UnOp, inner: Expr) Bool {
+  case inner.kind {
+    .Binary(child, _, _) => op != .Try or binop_prec(child) < unary_prec,
+    _ => false,
   }
 }
 
-// A prefix unary (`-`/`!`/`~`) binds tighter than every binary operator, so a
-// binary operand must stay parenthesized — otherwise `!(a and b)` would reformat
-// to `!a and b`, which parses as `(!a) and b`.
-fn prefix_unary(sym: String, inner: Expr, tm: TriviaMap) Doc {
-  operand := format_expr(inner, tm)
-
-  case inner.kind {
-    .Binary(_, _, _) => doc.concat([doc.text(sym), doc.text("("), operand, doc.text(")")]),
-    _ => doc.concat([doc.text(sym), operand]),
-  }
+fn parenthesized(d: Doc) Doc {
+  doc.concat([doc.text("("), d, doc.text(")")])
 }
 
 fn format_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap) Doc {
@@ -1598,10 +1606,10 @@ fn format_logical_or_binary(
   prev_end := chain.first.span.end
   parts: Vector<Doc> = [first_doc]
 
-  for piece in chain.pieces {
+  for piece, i in chain.pieces {
     parts = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
     parts = .append(doc.text("${binop_str(piece.op)} "))
-    parts = .append(format_binary_child(piece.op, piece.expr, true, tm, false))
+    parts = .append(format_chain_piece(chain.pieces, i, tm))
     prev_end = piece.expr.span.end
   }
 
@@ -1623,11 +1631,11 @@ fn format_chained_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_
   // Separators are soft line breaks, or hard line breaks when comments exist.
   fill_children: Vector<Doc> = [first_doc]
 
-  for piece in chain.pieces {
+  for piece, i in chain.pieces {
     fill_children = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
     piece_doc := doc.concat([
       doc.text("${binop_str(piece.op)} "),
-      format_binary_child(piece.op, piece.expr, true, tm, false),
+      format_chain_piece(chain.pieces, i, tm),
     ])
     fill_children = .append(piece_doc)
     prev_end = piece.expr.span.end
@@ -1673,6 +1681,16 @@ fn collect_binary_chain(op: BinOp, lhs: Expr, rhs: Expr) BinaryChain {
   .{ first, pieces }
 }
 
+fn format_chain_piece(pieces: Vector<BinaryPiece>, i: Int, tm: TriviaMap) Doc {
+  piece := pieces[i]
+
+  if i + 1 < pieces.len() and takes_operator(piece.expr, binop_prec(piece.op)) {
+    parenthesized(format_expr(piece.expr, tm))
+  } else {
+    format_binary_child(piece.op, piece.expr, true, tm, false)
+  }
+}
+
 fn can_flatten_right_binary(op: BinOp) Bool {
   op == .LogicalOr or op == .LogicalAnd or op == .BitOr or op == .BitAnd or op == .BitXor
 }
@@ -1684,13 +1702,41 @@ fn format_binary_child(
   tm: TriviaMap,
   indent_continuation: Bool,
 ) Doc {
+  if !is_right and takes_operator(child, binop_prec(parent)) {
+    return parenthesized(format_expr(child, tm))
+  }
+
   case child.kind {
     .Binary(child_op, child_lhs, child_rhs) => if needs_binary_parens(parent, child_op, is_right) {
-      doc.concat([doc.text("("), format_expr(child, tm), doc.text(")")])
+      parenthesized(format_expr(child, tm))
     } else {
       format_binary_inner(child_op, child_lhs, child_rhs, tm, indent_continuation)
     },
     _ => format_expr(child, tm),
+  }
+}
+
+// Whether an operator of the precedence `prec`, written right behind `expr`, would become a part
+// of its last operand: `-a * b` is `-(a * b)`, and everything belongs to an `else` without
+// braces.
+fn takes_operator(expr: Expr, prec: Int) Bool {
+  case expr.kind {
+    .Unary(op, inner) => prec >= unary_prec
+      or !unary_operand_needs_parens(op, inner) and takes_operator(inner, prec),
+    .Binary(op, _, rhs) => {
+      in_parens := case rhs.kind {
+        .Binary(child, _, _) => needs_binary_parens(op, child, true)
+          and !(child == op and can_flatten_right_binary(op)),
+        _ => false,
+      }
+      !in_parens and takes_operator(rhs, prec)
+    },
+    .If(_, _, .Some(else_expr)) => case else_expr.kind {
+      .BlockExpr(_) => false,
+      .If(_, _, _) => takes_operator(else_expr, prec),
+      _ => true,
+    },
+    _ => false,
   }
 }
 
@@ -1710,6 +1756,9 @@ fn needs_binary_parens(parent: BinOp, child: BinOp, is_right: Bool) Bool {
   // This is required for non-associative ops and harmlessly explicit for others.
   is_right
 }
+
+// The precedence of the prefix operators.
+unary_prec := 22
 
 fn binop_prec(op: BinOp) Int {
   case op {
@@ -1928,14 +1977,14 @@ fn format_call(callee: Expr, args: Vector<Expr>, container: Span, tm: TriviaMap)
 
   if args.len() == 1 and hugs_parens(args[0], tm) {
     return doc.concat([
-      format_expr(callee, tm),
+      format_callee(callee, tm),
       doc.text("("),
       format_expr(args[0], tm),
       doc.text(")"),
     ])
   }
 
-  doc.concat([format_expr(callee, tm), format_expr_items("(", ")", args, tm)])
+  doc.concat([format_callee(callee, tm), format_expr_items("(", ")", args, tm)])
 }
 
 // `opened` is where the part of the source that belongs to the first block starts.
@@ -2781,9 +2830,25 @@ fn needs_receiver_parens(expr: Expr) Bool {
 
 fn format_receiver(obj: Expr, tm: TriviaMap) Doc {
   if needs_receiver_parens(obj) {
-    doc.concat([doc.text("("), format_expr(obj, tm), doc.text(")")])
+    parenthesized(format_expr(obj, tm))
   } else {
     format_expr(obj, tm)
+  }
+}
+
+fn format_callee(callee: Expr, tm: TriviaMap) Doc {
+  if callee_needs_parens(callee) {
+    parenthesized(format_expr(callee, tm))
+  } else {
+    format_expr(callee, tm)
+  }
+}
+
+// Behind `.None` an argument list would belong to the variant.
+fn callee_needs_parens(callee: Expr) Bool {
+  case callee.kind {
+    .Variant(_, args) => args.len() == 0,
+    _ => needs_receiver_parens(callee),
   }
 }
 
