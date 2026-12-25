@@ -1,0 +1,24 @@
+a := [ // behind the bracket
+  1, 2 // two
+  // last
+]
+b := f(
+  // before the only argument
+  [1, 2])
+c := f([1, 2] // behind the only argument
+)
+d := [
+  // before a multiline item
+  \\one
+  \\two
+  , // behind its comma
+  "x", // x
+  // end of the list
+]
+e := .{ name: "n", // name
+  size: // the size
+    3 }
+x.y = .append(1 // one
+  ).append(2)
+f(Option. // why
+  Some(1)).g().h()

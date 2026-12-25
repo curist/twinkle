@@ -107,7 +107,10 @@ fn test_same_as_annotated() Result<Void, String> {
 
       if found == ["the type of `a` is not known here"]
         or found == ["the type of `b` is not known here"] {
-        if place == .Statement {
+        // The bitwise operators need no more.
+        is_bitwise := ["~", " & ", " << "].any(fn(op) { use_.text.contains(op) })
+
+        if place == .Statement and !is_bitwise {
           continue
         }
       }
@@ -242,6 +245,75 @@ fn test_results() Result<Void, String> {
   }
 }
 
+// Each program ends with an exit code of its own.
+fn assert_exit_codes(programs: Vector<(String, Int)>) Result<Void, String> {
+  for (program, expected) in programs {
+    source := "use @std.proc\ntype E = { On, Off(Int) }\n${program}"
+    got := try codegen_harness
+      .run_exit_code(source)
+      .map_err(fn(e) {
+        "${e}: ${source}"
+      })
+
+    if got != expected {
+      return .Err("exit code ${got}, not ${expected}: ${source}")
+    }
+  }
+
+  .Ok({})
+}
+
+// They give an `Int` whatever the operands are, so a statement does not have to know more.
+fn test_bitwise_statements() Result<Void, String> {
+  put := "c := Cell.new([])\nfn put() Void { c.set([6, 3]) }\nput()\n"
+  put_bytes := put.replace("[6, 3]", "\"ab\".utf8_bytes()")
+  assert_exit_codes([
+    ("${put}proc.exit(c.get()[0] & c.get()[1])", 2),
+    ("${put}proc.exit(c.get()[0] ^ c.get()[1])", 5),
+    ("${put}proc.exit(c.get()[0] << c.get()[1])", 48),
+    ("${put}proc.exit(0 - ~c.get()[0])", 7),
+    ("${put_bytes}proc.exit(c.get()[0] | c.get()[1])", 99),
+    ("${put_bytes}proc.exit(0 - ~c.get()[0])", 98),
+    ("c := []\nif c.len() > 0 { proc.exit(~c[0]) }\nproc.exit(4)", 4),
+  ])
+}
+
+// A short form that is compared waits for the type of the other operand, as the operator does.
+fn test_compared_short_forms() Result<Void, String> {
+  try assert_exit_codes([
+    (
+      "c := Cell.new([])\nf := fn() { c.get()[0] == .On }\nc.set([E.On])\nproc.exit(if f() { 5 } else { 6 })",
+      5,
+    ),
+    (
+      "c := Cell.new([])\nf := fn() { .Off(2) != c.get()[0] }\nc.set([E.Off(2)])\nproc.exit(if f() { 5 } else { 6 })",
+      6,
+    ),
+    (
+      "c := Cell.new([])\nf := fn() { [.On, .Off(3)] == c.get() }\nc.set([E.On, .Off(3)])\nproc.exit(if f() { 5 } else { 6 })",
+      5,
+    ),
+    (
+      "c := Cell.new([])\nfn f() Bool { c.get()[0] == .Off(1) }\nfn put() Void { c.set([E.On]) }\nput()\nproc.exit(if f() { 5 } else { 6 })",
+      6,
+    ),
+    ("f := fn(x) { x == .On }\nproc.exit(if f(E.On) { 5 } else { 6 })", 5),
+  ])
+
+  for (body, expected) in [
+    ("f := fn() { .On == .On }", "nothing here tells the type of `.On`"),
+    ("c := Cell.new([])\nf := fn() { c.get()[0] == .Up }\nc.set([E.On])", "unknown variant .Up"),
+  ] {
+    found := messages("type E = { On, Off(Int) }\n${body}")
+
+    if found.len() != 1 or !found[0].contains(expected) {
+      return .Err("${found}, not ${expected}: ${body}")
+    }
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("open_operators")
@@ -249,4 +321,6 @@ pub fn suite() runner.Suite {
     .test("the values are right", test_values)
     .test("the parameters of a closure", test_closure_parameters)
     .test("the result of a function", test_results)
+    .test("bitwise operators in a statement", test_bitwise_statements)
+    .test("a short form as the other operand", test_compared_short_forms)
 }

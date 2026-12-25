@@ -1,0 +1,78 @@
+type Box = .{ items: Vector<Int>, name: String }
+
+fn total(xs: Vector<Int>) Int {
+  sum := 0
+
+  for x, i in xs {
+    sum = sum + x * i
+  }
+
+  for sum > 100 {
+    sum = .dec()
+  }
+
+  for (a, b) in [(1, 2), (3, 4)] {
+    if a == 3 {
+      break
+    }
+
+    sum = sum + b
+  }
+
+  sum
+}
+
+fn update(b: Box) Box {
+  b.items[0] = 4
+  b.items[halve(2).unwrap_or(0)] = .max(7)
+  b.items = .append(5).append(6)
+  b.name = "n"
+  b
+}
+
+fn halve(n: Int) Int? {
+  if n % 2 == 0 {
+    return .Some(n / 2)
+  }
+
+  .None
+}
+
+fn quarter(n: Int) Int? {
+  defer println("done")
+  half := try halve(n)
+  halve(half)
+}
+
+fn text(n: Int) String {
+  if n > 0 {
+    return
+      \\Value: ${n}
+      \\Done${"${if n > 1 { "!" } else { "." }}"}
+  }
+
+  long: String =
+    \\one
+    \\two
+  { long }
+}
+
+(p, q) := (1, "x")
+squares := collect i in 0..4 {
+  i * i
+}
+evens := collect x, i in squares {
+  if x % 2 == 1 {
+    continue
+  }
+
+  x + i
+}
+n := 0
+downs := collect n < 3 {
+  n = .inc()
+  n
+}
+println("${p} ${q} ${squares} ${evens} ${downs} ${total([1, 2, 3])}")
+println("${update(.{ items: [1, 2], name: "m" }).items} ${quarter(8)} ${quarter(6)}")
+println(text(1).concat(text(0)))

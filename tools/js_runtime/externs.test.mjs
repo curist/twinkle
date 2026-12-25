@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { compile, runFile } from "./index.mjs";
+import { compile, runFile, runSource } from "./index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fix = (name) => join(here, "fixtures", name);
@@ -162,4 +162,52 @@ test("runtime auto-marshals from the section: externref raw, strings decoded", a
   assert.equal(code, 0);
   assert.equal(drewWith, CTX); // same object, not decoded as a string
   assert.deepEqual(labels, ["1,2,3,4", "ok"]);
+});
+
+test("null and undefined of an optional extern type are .None", async () => {
+  const seen = [];
+  const src = [
+    "extern host {",
+    "  type Node",
+    "  fn find(name: String) Node?",
+    "  fn show(node: Node?) Void",
+    "}",
+    "",
+    "for name in [\"null\", \"undefined\", \"node\"] {",
+    "  case host.find(name) {",
+    "    .Some(node) => host.show(.Some(node)),",
+    "    .None => host.show(.None),",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  const node = { name: "node" };
+  const nodes = { null: null, undefined, node };
+  const code = await runSource(src, {
+    imports: { host: { find: (name) => nodes[name], show: (found) => { seen.push(found); } } },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, [null, null, node]);
+  assert.equal(seen[2], node);
+});
+
+test("the host cannot return null or undefined for an extern type that is not optional", async () => {
+  const src = [
+    "extern host {",
+    "  type Node",
+    "  fn root() Node",
+    "  fn show(node: Node?) Void",
+    "}",
+    "",
+    "host.show(.Some(host.root()))",
+    "",
+  ].join("\n");
+  for (const nothing of [null, undefined]) {
+    const seen = [];
+    await assert.rejects(
+      runSource(src, { imports: { host: { root: () => nothing, show: (node) => seen.push(node) } } }),
+      TypeError,
+    );
+    assert.deepEqual(seen, []);
+  }
 });

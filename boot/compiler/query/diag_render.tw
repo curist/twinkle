@@ -104,6 +104,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("expected ${fmt_ty(d.expected, ctx)}, found ${fmt_ty(d.found, ctx)}"),
     ),
+    .BareReturn(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found Void"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
     .WrongArity(d) => simple_error(
       "wrong number of arguments: expected ${d.expected}, found ${d.found}",
@@ -249,22 +255,19 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       severity: .Error,
       title: "cannot rebind public binding `${d.name}`",
       labels: [primary(d.span, .Some("an exported name is bound only once"))],
-      help_lines: ["to export a value that changes, export a `Cell<T>`"],
+      help_lines: diag.help_lines(.Error(e)),
     },
     .CapturedRebind(d) => .{
       severity: .Error,
       title: diag.captured_rebind_title(d.name, d.in_defer),
       labels: [primary(d.span, .Some("bound outside"))],
-      help_lines: [
-        "use a `Cell<T>` for a value that is changed here and seen outside",
-        "or bind a new variable with `:=`",
-      ],
+      help_lines: diag.help_lines(.Error(e)),
     },
     .ImportedRebind(d) => .{
       severity: .Error,
       title: diag.imported_rebind_title(d.name),
       labels: [primary(d.span, .Some("only its own module can bind it"))],
-      help_lines: ["to share a value that changes, export a `Cell<T>`"],
+      help_lines: diag.help_lines(.Error(e)),
     },
     .InvalidAssignTarget(d) => .{
       severity: .Error,
@@ -447,12 +450,6 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       labels: [primary(d.span, .None)],
       help_lines: d.help_lines,
     },
-    .LowerError(d) => .{
-      severity: .Error,
-      title: d.message,
-      labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
-    },
   }
 }
 
@@ -462,7 +459,11 @@ fn warning_to_report(w: WarningDiag, ctx: RenderCtx) Report {
       severity: .Warning,
       title: "unused import `${d.binding}`",
       labels: [primary(d.span, .None)],
-      help_lines: ["run `twk lint --fix-unused-imports` to remove automatically"],
+      help_lines: if d.acts_on_load {
+        ["its module does something when it is loaded; remove the import if you do not need that"]
+      } else {
+        ["run `twk lint --fix-unused-imports` to remove automatically"]
+      },
     },
     .MultilineSingleLine(d) => .{
       severity: .Warning,

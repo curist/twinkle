@@ -2,7 +2,7 @@
 //! another one.
 //!
 //! The runtime can only hash a closed set of types. A type variable is no error, because the
-//! types that it stands for decide: `monomorphize` checks those.
+//! types that it stands for decide: `signature_needs` checks those.
 
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
@@ -11,21 +11,16 @@ use .ast.{
   Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, punned_value, type_param_names,
 }
 use .mono_type.{MonoType, TypeId, type_key}
+use .needs.{KeyUse}
 use .resolver.{ResolvedEnv}
 use .type_util.{type_parts}
-
-pub type KeyUse = { DictKey, SetElement }
 
 /// A type at a place where it is hashed.
 pub type HashedType = .{ ty: MonoType, used_as: KeyUse }
 
 pub fn is_key_type(env: ResolvedEnv, ty: MonoType) Bool {
   case ty {
-    .Int => true,
-    .String => true,
-    .Byte => true,
     // Not known here, or an error of its own.
-    .Var(_) => true,
     .MetaVar(_) => true,
     .ErrorType => true,
     .Anyref_ => true,
@@ -35,7 +30,7 @@ pub fn is_key_type(env: ResolvedEnv, ty: MonoType) Bool {
       .Some(.Alias(_, _, _)) => is_key_type(env, env.expand_aliases(ty)),
       _ => false,
     },
-    _ => false,
+    _ => is_usual_key(ty),
   }
 }
 
@@ -220,12 +215,12 @@ type TypeScope = .{ env: ResolvedEnv, type_vars: Vector<String> }
 
 type KeyError = .{ key: HashedType, error: diag.DiagKind }
 
-/// Whether the declarations of a module mention such a type, apart from function bodies.
-pub fn declares_unsupported_key(env: ResolvedEnv, module: Module) Bool {
-  module.items.any(fn(item) { declared_keys(env, item, []).len() > 0 })
+// The types in the declarations of a module, apart from function bodies.
+fn declared_keys(env: ResolvedEnv, module: Module) Vector<KeyError> {
+  module.items.fold([], fn(found, item) { keys_in_declaration(env, item, found) })
 }
 
-fn declared_keys(env: ResolvedEnv, item: Item, found: Vector<KeyError>) Vector<KeyError> {
+fn keys_in_declaration(env: ResolvedEnv, item: Item, found: Vector<KeyError>) Vector<KeyError> {
   case item {
     .Type(decl) => {
       scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
@@ -245,12 +240,11 @@ fn declared_keys(env: ResolvedEnv, item: Item, found: Vector<KeyError>) Vector<K
   }
 }
 
-fn written_keys(env: ResolvedEnv, module: Module) Vector<KeyError> {
+// The types that function bodies and top-level statements write.
+fn keys_in_code(env: ResolvedEnv, module: Module) Vector<KeyError> {
   found: Vector<KeyError> = []
 
   for item in module.items {
-    found = declared_keys(env, item, found)
-
     case item {
       .Function(decl) => {
         scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
@@ -361,13 +355,20 @@ pub type KeyErrors = .{
 
 /// The errors at the types that are written in a module.
 pub fn written_errors(env: ResolvedEnv, module: Module) Vector<diag.DiagKind> {
-  written_keys(env, module).map(fn(e) { e.error })
+  declared_keys(env, module).concat(keys_in_code(env, module)).map(fn(e) { e.error })
 }
 
 /// One error for each mistake: at each written type, and where an inferred one comes from. A
-/// type that is inferred and also written somewhere is wrong there.
-pub fn key_errors(typed: TypedModule) KeyErrors {
-  written := written_keys(typed.env, typed.module)
+/// type that is inferred and also written somewhere is wrong there. `in_expressions` says
+/// whether an expression has such a type.
+pub fn key_errors(typed: TypedModule, in_expressions: Bool) KeyErrors {
+  declared := declared_keys(typed.env, typed.module)
+
+  if declared.len() == 0 and !in_expressions {
+    return .{ errors: [], follow_ups: [] }
+  }
+
+  written := declared.concat(keys_in_code(typed.env, typed.module))
   found := Inferred.{ sources: [], others: [] }
   statements := Inferred.{ sources: [], others: [] }
 
@@ -384,7 +385,7 @@ pub fn key_errors(typed: TypedModule) KeyErrors {
   }
 
   sources := statements.sources.concat(found.sources).filter(fn(e) { !has_key_of(written, e) })
-  errors := written.concat(sources).map(fn(e) { e.error })
+  errors := in_source_order(written.concat(sources).map(fn(e) { e.error }))
   others := statements.others.concat(found.others)
 
   .{
@@ -507,4 +508,17 @@ fn names_generic(typed: TypedModule, expr: Expr) Bool {
     .Some(found) => found.type_params.len() > 0,
     .None => false,
   }
+}
+
+/// Sort errors by their place. Those of one file are together.
+pub fn in_source_order(errors: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  errors.sort_by(fn(a, b) {
+    (x, y) := (a.span(), b.span())
+
+    cond {
+      x.file_id != y.file_id => x.file_id.compare(y.file_id),
+      x.start != y.start => x.start.compare(y.start),
+      _ => x.end.compare(y.end),
+    }
+  })
 }

@@ -1,0 +1,331 @@
+//! What an editor sees after an edit must be what a check from scratch finds.
+
+use @std.fs
+use @std.testing as runner
+
+use compiler.query.cache
+use compiler.query.completion
+use compiler.query.diagnostics
+use compiler.query.hover
+use compiler.query.semantic
+use compiler.query.signature_help
+use lib.json
+use lib.json.{Json}
+use lib.lsp.server_core
+
+// `main` imports the module that is edited. `^` marks the place to ask about, if there is one.
+type Edit = .{ name: String, before: String, after: String, main: String }
+
+fn edits() Vector<Edit> {
+  [
+    .{
+      name: "a bound",
+      before: "pub fn f<T>(x: T) Int { 1 }",
+      after: "pub fn f<T: Ord>(x: T) Int { 1 }",
+      main: "use dep\nx := dep.f(fn() Int { 1 })",
+    },
+    .{
+      name: "the type of a value",
+      before: "pub size: Int = 1",
+      after: "pub size: String = \"a\"",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "a value that is private now",
+      before: "pub size: Int = 1",
+      after: "size: Int = 1",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "the type of a value without annotation",
+      before: "pub size := 1",
+      after: "pub size := 1.5",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "a value that a third module passes on",
+      before: "pub size := 1",
+      after: "pub size := 1.5",
+      main: "use middle\nx: Int = middle.size()",
+    },
+    .{
+      name: "a comment on a function",
+      before: "/// Old.\npub fn f() Int { 1 }",
+      after: "/// New.\npub fn f() Int { 1 }",
+      main: "use dep\nx := dep.^f()",
+    },
+    .{
+      name: "the name of a parameter",
+      before: "pub fn f(old: Int) Int { 1 }",
+      after: "pub fn f(new: Int) Int { 1 }",
+      main: "use dep\nx := dep.f(^1)",
+    },
+    .{
+      name: "a comment on a method",
+      before: "pub type P = .{ x: Int }\n/// Old.\npub fn get(p: P) Int { p.x }",
+      after: "pub type P = .{ x: Int }\n/// New.\npub fn get(p: P) Int { p.x }",
+      main: "use dep.{P}\np := P.{ x: 1 }\ny := p.^get()",
+    },
+    .{
+      name: "the target of a private alias",
+      before: "type A = Int\npub fn f() A { 1 }",
+      after: "type A = String\npub fn f() A { \"a\" }",
+      main: "use dep\nx: Int = dep.f()",
+    },
+    .{
+      name: "a private type behind a public alias",
+      before: "type P = .{ x: Int }\npub type Q = P\npub fn f() Q { P.{ x: 1 } }",
+      after: "type P = .{ y: Int }\npub type Q = P\npub fn f() Q { P.{ y: 1 } }",
+      main: "use dep\nx := dep.f().x",
+    },
+    .{
+      name: "types that swap their names",
+      before: "pub type A = .{ x: Int }\npub type B = .{ y: Int }\npub fn f() A { A.{ x: 1 } }",
+      after: "pub type B = .{ x: Int }\npub type A = .{ y: Int }\npub fn f() A { A.{ y: 1 } }",
+      main: "use dep\nx := dep.f().x",
+    },
+    .{
+      name: "an effect when it is loaded",
+      before: "pub fn f() Int { 1 }",
+      after: "pub fn f() Int { 1 }\nprintln(\"loaded\")",
+      main: "use middle\nx := 1",
+    },
+  ]
+}
+
+fn index_of_mark(main: String) Int {
+  main.index_of("^").unwrap_or(0)
+}
+
+type Seen = .{ store: cache.Store, text: String }
+
+fn see(store: cache.Store, dep: String, main: String) Seen {
+  at := index_of_mark(main)
+  text := main.replace("^", "")
+  input := diagnostics.WorkspaceInput.{
+    entry_uri: "file:///tmp/stale/main.tw",
+    project_root: "/tmp/stale",
+    open_documents: [
+      .{ uri: "file:///tmp/stale/main.tw", text, version: .Some(1) },
+      .{ uri: "file:///tmp/stale/dep.tw", text: dep, version: .Some(1) },
+      .{
+        uri: "file:///tmp/stale/middle.tw",
+        text: "use dep\npub fn size() { ${if dep.contains("size") {
+          "dep.size"
+        } else {
+          "1"
+        }} }",
+        version: .Some(1),
+      },
+    ],
+  }
+  result := diagnostics.analyze_workspace(store, input)
+  errors := result.diagnostics.map(fn(d) {
+    "${d.message} ${d.data.is_some()}"
+  })
+  snap := semantic.snapshot_workspace(result.cache, input)
+  shown := hover.hover(snap, at, text).map(fn(h) { h.content })
+  help := signature_help.signature_help(snap, at, text).map(fn(h) { h.label })
+  names := completion
+    .complete(snap, at, text)
+    .filter(fn(c) { ["f", "dep.f", "get"].contains(c.label) })
+    .map(fn(c) {
+      "${c.label} ${c.detail} ${c.documentation}"
+    })
+  .{ store: result.cache, text: "${errors}\n${shown}\n${help}\n${names}" }
+}
+
+fn check(edit: Edit) Result<Void, String> {
+  old := see(cache.empty(), edit.before, edit.main)
+  kept := see(old.store, edit.after, edit.main)
+  new := see(cache.empty(), edit.after, edit.main)
+
+  if new.text == old.text {
+    return .Err("${edit.name}: the edit changes nothing here")
+  }
+
+  if kept.text != new.text {
+    return .Err("${edit.name}:\n${kept.text}\ninstead of\n${new.text}")
+  }
+
+  .Ok({})
+}
+
+/// A server, and the last errors that it published for each file.
+type Client = .{ server: server_core.State, errors: Dict<String, String> }
+
+folder := "/tmp/twk_stale_results"
+
+fn uri(name: String) Json {
+  .Str("file://${folder}/${name}")
+}
+
+fn client() Client {
+  _ := fs.mkdirp(folder)
+  .{ server: server_core.initial_state(), errors: Dict.new() }
+}
+
+fn tell(c: Client, method: String, file: Vector<json.Field>, more: Vector<json.Field>) Client {
+  params := json.object([json.kv("textDocument", json.object(file))].concat(more))
+  c.server = .handle_message(.Notification(.{ method, params: .Some(params) })).state
+  c
+}
+
+fn open(c: Client, name: String, text: String) Client {
+  c.tell(
+    "textDocument/didOpen",
+    [
+      json.kv("uri", uri(name)),
+      json.kv("languageId", .Str("twinkle")),
+      json.kv("version", .Int(1)),
+      json.kv("text", .Str(text)),
+    ],
+    [],
+  )
+}
+
+fn close(c: Client, name: String) Client {
+  c.tell("textDocument/didClose", [json.kv("uri", uri(name))], [])
+}
+
+fn change(c: Client, name: String, version: Int, text: String) Client {
+  c.tell(
+    "textDocument/didChange",
+    [json.kv("uri", uri(name)), json.kv("version", .Int(version))],
+    [json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])]))],
+  )
+}
+
+/// Save a file, which has the server check the project.
+fn save(c: Client, name: String) Client {
+  c = .tell("textDocument/didSave", [json.kv("uri", uri(name))], [])
+  step := c.server.publish_due_diagnostics()
+  c.server = step.state
+
+  for out in step.outgoing {
+    c.errors = out
+      .decode(
+        json.field(
+          "params",
+          json.map2(
+            fn(file: String, messages: Vector<String>) { c.errors.set(file, messages.join("; ")) },
+            json.field("uri", json.string()),
+            json.field("diagnostics", json.list(json.field("message", json.string()))),
+          ),
+        ),
+      )
+      .ok()
+      .unwrap()
+  }
+
+  c
+}
+
+fn errors_of(c: Client, name: String) String {
+  c.errors["file://${folder}/${name}"].unwrap_or("not published")
+}
+
+type Answer = .{ client: Client, text: String }
+
+/// The answer to a request about the name at a place in the first line.
+fn ask(c: Client, method: String, name: String, character: Int) Answer {
+  params := json.object([
+    json.kv("textDocument", json.object([json.kv("uri", uri(name))])),
+    json.kv(
+      "position",
+      json.object([json.kv("line", .Int(0)), json.kv("character", .Int(character))]),
+    ),
+    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
+  ])
+  step := c.server.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+  c.server = step.state
+  .{ client: c, text: step.outgoing.map(fn(out) { out.to_string() }).join("") }
+}
+
+fn expect(what: String, found: String, part: String) Result<Void, String> {
+  if found.contains(part) {
+    .Ok({})
+  } else {
+    .Err("${what}: ${part} is not in ${found}")
+  }
+}
+
+fn test_question_before_the_check() Result<Void, String> {
+  // The project has one entry and the other file a warning, so only the entry is analyzed, and
+  // what the server found for the modules below it is kept.
+  _ := fs.mkdirp("${folder}/entry")
+  _ = fs.write_text("${folder}/entry/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")
+  c := client().open("entry/dep.tw", "pub fn f() Int { 1 }\nuse @std.fs")
+  c = .open("entry/main.tw", "use dep\nx: Int = dep.f()").save("entry/main.tw")
+  c = .change("entry/dep.tw", 2, "pub fn f() String { \"\" }\nuse @std.fs")
+  c = c.ask("textDocument/prepareRename", "entry/dep.tw", 7).client.save("entry/dep.tw")
+  expect("main.tw", c.errors_of("entry/main.tw"), "mismatch")
+}
+
+fn test_repair_of_a_closed_file() Result<Void, String> {
+  dep := "${folder}/dep.tw"
+  c := client()
+  _ := fs.write_text(dep, "pub fn f() Int { \"\" }")
+  c = .open("main.tw", "use dep\nx: Int = dep.f()").save("main.tw")
+  _ = fs.write_text(dep, "pub fn f() Int { 1 }")
+  c = .change("main.tw", 2, "use dep\ny: Int = dep.f()").save("main.tw")
+  _ = fs.write_text(dep, "pub fn f() String { \"\" }")
+  c = .change("main.tw", 3, "use dep\nz: Int = dep.f()").save("main.tw")
+  expect("main.tw", c.errors_of("main.tw"), "mismatch")
+}
+
+fn test_open_again() Result<Void, String> {
+  wrong := "x: Int = \"\""
+  c := client().open("main.tw", wrong).open("other.tw", "x := 1").save("main.tw")
+  c = .close("main.tw")
+  c.errors = Dict.new()
+  c = .open("main.tw", wrong).save("main.tw")
+  expect("main.tw", c.errors_of("main.tw"), "mismatch")
+}
+
+fn test_cycle_has_symbols() Result<Void, String> {
+  c := client()
+    .open("a.tw", "pub fn f() Int { 1 }\nuse b\npub fn g() Int { b.h() }")
+    .open("b.tw", "use a\npub fn h() Int { a.f() }")
+    .save("a.tw")
+  expect("symbols", c.ask("textDocument/documentSymbol", "a.tw", 0).text, "\"f\"")
+}
+
+fn test_file_that_is_not_used_any_more() Result<Void, String> {
+  main := "x := dep.f() + old.g()\nuse dep\nuse old"
+  c := client().open("dep.tw", "pub fn f() Int { 1 }").open("main.tw", main)
+  _ := fs.write_text("${folder}/old.tw", "use dep\npub fn g() Int { dep.f() }")
+  c = .save("main.tw").change("main.tw", 2, "x := dep.f()\nuse dep").save("main.tw")
+  found := c.ask("textDocument/references", "dep.tw", 7).text
+  try expect("references", found, "main.tw")
+
+  if found.contains("old.tw") {
+    .Err("references in old.tw")
+  } else {
+    .Ok({})
+  }
+}
+
+fn test_references_in_a_file_with_errors() Result<Void, String> {
+  main := "use dep\ny: Int = \"\"\nx := dep.f()"
+  c := client().open("dep.tw", "pub fn f() Int { \"\" }").open("main.tw", main).save("main.tw")
+  c = c.ask("textDocument/references", "dep.tw", 7).client
+  c = .change("dep.tw", 2, "pub fn f() Int { 1 }").save("main.tw")
+  expect("references", c.ask("textDocument/references", "dep.tw", 7).text, "main.tw")
+}
+
+pub fn suite() runner.Suite {
+  edits()
+    .fold(
+      runner.suite("stale results"),
+      fn(all, edit) {
+        all.test(edit.name, fn() { edit.check() })
+      },
+    )
+    .test("a question about an edited file before the check", test_question_before_the_check)
+    .test("changes of a file that is not open", test_repair_of_a_closed_file)
+    .test("a file that is closed and opened again", test_open_again)
+    .test("files that import each other have symbols", test_cycle_has_symbols)
+    .test("a file that is not used any more", test_file_that_is_not_used_any_more)
+    .test("references in a file with errors", test_references_in_a_file_with_errors)
+}

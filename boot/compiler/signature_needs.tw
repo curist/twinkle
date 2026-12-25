@@ -1,0 +1,457 @@
+//! Finds the `needs` in the signature of each function: from what `body_needs` read in its
+//! body, and from the `needs` in the signatures of the functions that it uses.
+//!
+//! `settle` does this for the modules of an import cycle, or for a single module. It never looks
+//! at another module except through a signature.
+
+use lib.source.diagnostics as diag
+use lib.source.span
+use lib.source.span.{Span}
+
+use .builtin_refs
+use .checker.{CheckResult}
+use .contracts.{BuiltinContract}
+use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
+use .equality.{has_primitive_eq, is_eq_signature}
+use .lower_core.calls.{builtin_type_name}
+use .mono_type.{MonoType, type_key}
+use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
+use .resolver.{FunctionSig, ResolvedEnv}
+use .type_util.{builtin_container_elem, match_type_against, subst_type_params, type_parts}
+
+/// A module, and what `settle` found out about it.
+pub type Member = .{
+  path: String,
+  env: ResolvedEnv,
+  bodies: Vector<Body>,
+  // The errors in it that count only if the program uses the function they are in.
+  failures: Vector<diag.DiagKind>,
+  // Those of the top-level statements, which every program with this module runs.
+  top_level: Vector<Failure>,
+}
+
+pub fn member(path: String, checked: CheckResult) Member {
+  .{ path, env: checked.env, bodies: checked.bodies, failures: [], top_level: [] }
+}
+
+// The needs of the functions of the members, by the path of the module and the name there.
+type Settling = .{
+  members: Vector<Member>,
+  found: Dict<String, Dict<String, Vector<Need>>>,
+  // The `failures` of the members, by path.
+  failures: Dict<String, Vector<diag.DiagKind>>,
+  // Types without type arguments whose `==` needs nothing. Emptied when `found` changes.
+  plain: Dict<Int, Bool>,
+}
+
+/// Write the `needs` of all functions of `members` into the signatures in their environments.
+/// They are the modules of an import cycle, or one module.
+pub fn settle(members: Vector<Member>) Vector<Member> {
+  st := Settling.{ members, found: Dict.new(), failures: Dict.new(), plain: Dict.new() }
+
+  for m in members {
+    st.found[m.path] = m.bodies.fold(
+      Dict.new(),
+      fn(all: Dict<String, Vector<Need>>, body) {
+        if body.needs.len() > 0 {
+          all[body.name] = body.needs
+        }
+
+        all
+      },
+    )
+  }
+
+  // Each round only adds needs. There are finitely many: type parameters, methods and places.
+  changed := true
+
+  for changed {
+    changed = false
+
+    for m in members {
+      for body in m.bodies {
+        own := st.found[m.path].and_then(fn(all) { all[body.name] }).unwrap_or([])
+        at := UseSite.{
+          st,
+          m,
+          caller: body.name,
+          // Each use sets it.
+          span: span.unknown(),
+          reason: .None,
+          needs: own,
+          has_need: false,
+          seen: Dict.new(),
+        }
+
+        case body.failure {
+          .Some(error) => at = .fail(error),
+          .None => {},
+        }
+
+        for used in body.uses {
+          at.has_need = false
+          at = .add_use(used)
+
+          if !at.has_need {
+            at.st.plain = at.seen.values().fold(at.st.plain, mark_plain)
+          }
+        }
+
+        st.plain = at.st.plain
+        st.failures = at.st.failures
+
+        if at.needs.len() > own.len() {
+          all := st.found[m.path].unwrap_or(Dict.new())
+          all[body.name] = at.needs
+          st.found[m.path] = all
+          st.plain = Dict.new()
+          changed = true
+        }
+      }
+    }
+  }
+
+  collect m in members {
+    m.failures = st.failures[m.path].unwrap_or([])
+    m.top_level = failures_in(st.found[m.path].and_then(fn(all) { all[""] }).unwrap_or([]))
+
+    if st.found.values().any(fn(all) { all.len() > 0 }) {
+      m.env = .with_changed_signatures(
+        collect sig in m.env.functions {
+          case st.of_member(m, sig.name) {
+            .Some(needs) => sig.needs = needs,
+            .None => {},
+          }
+
+          sig
+        },
+      )
+    }
+
+    m
+  }
+}
+
+/// The errors that a function has with any type arguments.
+fn failures_in(needs: Vector<Need>) Vector<Failure> {
+  collect need in needs {
+    case need {
+      .Fails(failure, _) => failure,
+      _ => continue,
+    }
+  }
+}
+
+/// The errors that count because a program has the function `sig`, even if nothing uses it.
+pub fn failures_without_use(sig: FunctionSig) Vector<Failure> {
+  if sig.type_params.len() == 0 {
+    return failures_in(sig.needs)
+  }
+
+  collect need in sig.needs {
+    case need {
+      .Fails(failure, .PlainFunction) => failure,
+      _ => continue,
+    }
+  }
+}
+
+// The needs of the function that `m` calls `name`, if a member defines it.
+fn of_member(st: Settling, m: Member, name: String) Vector<Need>? {
+  (path, own_name) := case m.env.lookup_function_origin(name) {
+    .Some(origin) => (origin.module_path, origin.func_name),
+    .None => (m.path, name),
+  }
+  needs := try st.found[path]
+  needs[own_name]
+}
+
+fn mark_plain(plain: Dict<Int, Bool>, looked_at: (MonoType, String)) Dict<Int, Bool> {
+  case looked_at {
+    (.Named(tid, args), "eq") => if args.len() == 0 {
+      plain[tid.id] = true
+    },
+    _ => {},
+  }
+
+  plain
+}
+
+type UseSite = .{
+  st: Settling,
+  m: Member,
+  caller: String,
+  span: Span,
+  // The function that is used here, once that is known. It can use others in turn.
+  reason: String?,
+  // What the caller needs, in terms of its own type parameters.
+  needs: Vector<Need>,
+  // Whether this use needs anything, new or not.
+  has_need: Bool,
+  // The methods that are already looked at. The keys are text, since the stage0 compiler compares
+  // types by identity, and then the walk over a type that contains itself would not end.
+  seen: Dict<String, (MonoType, String)>,
+}
+
+// Add what `used` in a body needs.
+fn add_use(at: UseSite, used: BodyUse) UseSite {
+  at.reason = .None
+  at.seen = Dict.new()
+
+  case used {
+    .Function(f, span) => {
+      at.span = span
+      at.function(f)
+    },
+    .Method(ty, name, span) => {
+      at.span = span
+      at.method(ty, name)
+    },
+    .PlainClosure(body) => {
+      inside := at
+      inside.needs = body.needs
+
+      case body.failure {
+        .Some(error) => inside = .fail(error),
+        .None => {},
+      }
+
+      inside = body.uses.fold(inside, add_use)
+      at.st = inside.st
+      inside.needs.fold(at, fn(acc, need) { acc.add(need.in_plain()) })
+    },
+  }
+}
+
+// Add what the use of `f` needs.
+fn function(at: UseSite, f: FunctionUse) UseSite {
+  sig := case at.m.env.lookup_registered_function(f.name) {
+    .Some(found) => found,
+    .None => return at,
+  }
+  needs := at.st.of_member(at.m, f.name).unwrap_or(sig.needs)
+
+  if needs.len() == 0 {
+    return at
+  }
+
+  reason := at.reason
+  at.reason = .Some(reason.unwrap_or(f.name))
+  args := type_args_by_name(sig, f)
+
+  for need in needs {
+    at = case need {
+      .Fails(_, _) => at.add(if sig.type_params.len() == 0 {
+        need.in_plain()
+      } else {
+        need
+      }),
+      .Key(name, used_as) => at.key(.{ ty: args[name].unwrap_or(.ErrorType), used_as }),
+      .Method(name, method_name) => at.method(args[name].unwrap_or(.ErrorType), method_name),
+    }
+  }
+
+  at.reason = reason
+  at
+}
+
+fn add(at: UseSite, need: Need) UseSite {
+  at.needs = add_need(at.needs, need)
+  at.has_need = true
+  at
+}
+
+// Add an error at a place in the module itself.
+fn fail(at: UseSite, error: diag.DiagKind) UseSite {
+  known := at.st.failures[at.m.path].unwrap_or([])
+  text := text_of(error)
+  index := known.position(fn(other) { text_of(other) == text }).unwrap_or(known.len())
+
+  if index == known.len() {
+    at.st.failures[at.m.path] = known.append(error)
+  }
+
+  at.add(.Fails(.{ module: at.m.path, index }, .GenericFunction))
+}
+
+// Tells errors apart. For the reason in `add_need`, `==` does not.
+fn text_of(error: diag.DiagKind) String {
+  at := error.span()
+  "${at.file_id}:${at.start}:${at.end} ${error.message()}"
+}
+
+fn key(at: UseSite, hashed: HashedType) UseSite {
+  case at.m.env.expand_aliases(hashed.ty) {
+    .Var(name) => at.add(.Key(name, hashed.used_as)),
+    _ => if is_key_type(at.m.env, hashed.ty) {
+      at
+    } else {
+      name := at.reason.unwrap_or("")
+
+      // The name of a function of another module says where it is from.
+      for separator in ["::", ".", "$"] {
+        name = .split(separator).last().unwrap_or("")
+      }
+
+      at.fail(unsupported_key_error(at.span, hashed, "`${name}` makes it one"))
+    },
+  }
+}
+
+// Add what the contract method `name` of `ty` needs.
+fn method(at: UseSite, ty: MonoType, name: String) UseSite {
+  env := at.m.env
+  ty = env.expand_aliases(ty)
+
+  case ty {
+    .Var(param) => return at.add(.Method(param, name)),
+    .Named(tid, args) => if args.len() == 0 and name == "eq" and at.st.plain.has(tid.id) {
+      return at
+    },
+    _ => {},
+  }
+
+  if has_primitive_eq(ty) {
+    return at
+  }
+
+  seen_as := "${name} ${type_key(ty)}"
+
+  if at.seen.has(seen_as) {
+    return at
+  }
+
+  at.seen[seen_as] = (ty, name)
+  sig := method_name_of(env, ty, name).and_then(fn(n) { env.lookup_registered_function(n) })
+
+  if name == "eq" and !sig.map(fn(s) { is_eq_signature(s, ty) }).unwrap_or(false) {
+    // Without a rule of its own, a type is compared part by part.
+    for part in at.parts(ty) {
+      at = .method(part, name)
+    }
+
+    return at
+  }
+
+  case sig {
+    .Some(found) => at.function(.{ name: found.name, type_args: at.receiver_type_args(found, ty) }),
+    .None => at,
+  }
+}
+
+fn method_name_of(env: ResolvedEnv, ty: MonoType, name: String) String? {
+  case ty {
+    .Named(tid, _) => env.lookup_type_method(tid, name),
+    .ExternRef(tid) => env.lookup_type_method(tid, name),
+    _ => env.lookup_method(try builtin_type_name(ty), name),
+  }
+}
+
+// The types that `==` compares for a type without a rule of its own. Values with an identity
+// have no parts.
+fn parts(at: UseSite, ty: MonoType) Vector<MonoType> {
+  case ty {
+    .Named(tid, args) => {
+      if builtin_refs.identity_type_ids(at.m.env).contains(tid) {
+        return []
+      }
+
+      case at.m.env.lookup_type_def(tid) {
+        .Some(.Record(_, params, fields)) => fields.map(fn(f) { subst_type_params(
+          f.ty,
+          params,
+          args,
+        ) }),
+        .Some(.Sum(_, params, variants)) => variants.fold(
+          [],
+          fn(all: Vector<MonoType>, v) {
+            all.concat(v.fields.map(fn(f) { subst_type_params(f, params, args) }))
+          },
+        ),
+        _ => [],
+      }
+    },
+    .Function(_, _) => [],
+    _ => type_parts(ty),
+  }
+}
+
+// The type arguments of the method `sig` for a receiver of type `ty`.
+fn receiver_type_args(at: UseSite, sig: FunctionSig, ty: MonoType) Vector<MonoType> {
+  known := match_type_against(sig.params[0], ty, Dict.new())
+
+  // A bound like `C: IndexRead<E>` tells `E`.
+  for param in sig.type_params {
+    for bound in param.bounds {
+      (contract, args) := case bound {
+        .Builtin(contract, args) => (contract, args),
+      }
+
+      case known[param.name].and_then(fn(c) { at.element_type(c, contract) }) {
+        .Some(elem) => if args.len() > 0 {
+          known = match_type_against(args[0], elem, known)
+        },
+        .None => {},
+      }
+    }
+  }
+
+  sig.type_params.map(fn(p) { known[p.name].unwrap_or(.ErrorType) })
+}
+
+// The type `E` for which `ty` satisfies `IndexRead<E>`, or another contract like it.
+fn element_type(at: UseSite, ty: MonoType, contract: BuiltinContract) MonoType? {
+  env := at.m.env
+
+  case ty {
+    .Var(name) => {
+      caller := try env.lookup_registered_function(at.caller)
+      param := try caller.type_params.find(fn(p) { p.name == name })
+
+      for bound in param.bounds {
+        case bound {
+          .Builtin(other, args) => if other == contract and args.len() > 0 {
+            return .Some(args[0])
+          },
+        }
+      }
+
+      return .None
+    },
+    _ => {},
+  }
+
+  case builtin_container_elem(ty, contract) {
+    .Some(elem) => return .Some(elem),
+    .None => {},
+  }
+
+  name := try method_name_of(env, ty, try contract.elem_method())
+  sig := try env.lookup_registered_function(name)
+  told := if contract == .IndexWrite {
+    sig.params[sig.params.len() - 1]
+  } else {
+    try sig.ret
+  }
+  elem := case told {
+    .Named(_, args) => if contract == .IntoIterator and args.len() == 1 {
+      args[0]
+    } else {
+      told
+    },
+    _ => told,
+  }
+  .Some(subst_type_params(elem, sig.type_params, at.receiver_type_args(sig, ty)))
+}
+
+fn type_args_by_name(sig: FunctionSig, f: FunctionUse) Dict<String, MonoType> {
+  out: Dict<String, MonoType> = Dict.new()
+
+  for p, i in sig.type_params {
+    if i < f.type_args.len() {
+      out[p.name] = f.type_args[i]
+    }
+  }
+
+  out
+}

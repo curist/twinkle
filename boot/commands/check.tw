@@ -6,7 +6,7 @@
 use @std.proc
 
 use commands.common.{
-  format_analysis_diags_with_env, format_compile_error, print_warnings, unique_analysis_diags,
+  format_analysis_diags_with_env, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
 use compiler.artifacts.{CompileError}
 use compiler.pipeline
@@ -67,11 +67,11 @@ fn check_targets(parsed: ParseResult) Result<Vector<String>, String> {
 }
 
 fn check_one(file: String, seen_diags: Dict<String, Bool>) CheckOneResult {
-  case pipeline.compile_entry_path(file) {
-    .Ok(artifacts) => {
-      print_warnings(artifacts.warnings)
+  case pipeline.check_entry_path(file) {
+    .Ok(warnings) => {
+      seen := print_new_warnings(warnings, seen_diags)
       println("Type checking succeeded: ${file}")
-      .{ ok: true, seen_diags }
+      .{ ok: true, seen_diags: seen }
     },
     .Err(err) => {
       result := print_compile_error(err, seen_diags)

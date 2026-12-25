@@ -8,8 +8,8 @@
 //! spelling (constant-fn) slice it by span rather than re-rendering AST values.
 
 use compiler.ast.{
-  Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, RecordEntry, Stmt, TypeExpr,
-  pattern_leaf_idents,
+  Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
+  TypeExpr, pattern_leaf_idents,
 }
 use compiler.mono_type.{MonoType, contains_meta, mono_eq}
 use compiler.resolver.{ResolvedEnv}
@@ -31,9 +31,8 @@ fn report_finding(span: Span, message: String, rule: String) LintFinding {
 // changed-field values when synthesizing an inline-record-copy auto-fix.
 type LintCtx = .{
   types: Dict<String, String>,
-  // Names bound in the current lexical scope (params + preceding lets). Used to
-  // skip redundant-print-stringify rewrites when a sink name like `println` is
-  // shadowed by a local value or parameter rather than the prelude wrapper.
+  // Variables of the current lexical scope. Used to skip redundant-print-stringify
+  // rewrites where a sink name like `println` is a variable, not the prelude wrapper.
   values: Dict<String, Bool>,
   source: String,
   env: ResolvedEnv,
@@ -44,14 +43,47 @@ fn empty_lint_ctx(env: ResolvedEnv, type_map: Dict<Int, MonoType>, source: Strin
   .{ types: Dict.new(), values: Dict.new(), source, env, type_map }
 }
 
-fn param_values(decl: FunctionDecl) Dict<String, Bool> {
-  values: Dict<String, Bool> = Dict.new()
-
-  for p in decl.params {
-    values[p.name] = true
+// The context in which the names of `params` are variables too.
+fn with_params(ctx: LintCtx, params: Vector<Param>) LintCtx {
+  for p in params {
+    ctx.values[p.name] = true
   }
 
-  values
+  ctx
+}
+
+fn with_pattern(ctx: LintCtx, pattern: Pattern) LintCtx {
+  for name in pattern.pattern_variables() {
+    ctx.values[name] = true
+  }
+
+  ctx
+}
+
+// The variables of a `for` or `collect`.
+fn with_loop_variables(ctx: LintCtx, name: String?, element: Pattern?, index: String?) LintCtx {
+  for variable in [name, index] {
+    case variable {
+      .Some(n) => ctx.values[n] = true,
+      .None => {},
+    }
+  }
+
+  case element {
+    .Some(pattern) => ctx.with_pattern(pattern),
+    .None => ctx,
+  }
+}
+
+fn with_binding(ctx: LintCtx, stmt: Stmt) LintCtx {
+  case stmt {
+    .Let(ls) => {
+      ctx.values[ls.name] = true
+      ctx
+    },
+    .LetPattern(ls) => ctx.with_pattern(ls.pattern),
+    _ => ctx,
+  }
 }
 
 /// Lint a whole module. `env` is used by type-dependent structural lints (L3);
@@ -63,30 +95,35 @@ pub fn lint_module(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoTyp
 
   cur := empty_lint_ctx(env, type_map, source)
 
+  // The body of a function sees all variables of the top level.
+  in_function := cur
+
+  for item in module.items {
+    case item {
+      .Stmt(stmt) => in_function = .with_binding(stmt),
+      _ => {},
+    }
+  }
+
   for item in module.items {
     case item {
       .Function(decl) => {
         out = .concat(lint_record_copy(decl, env, source))
         out = .concat(lint_constant_fn(decl, module, source))
-        out = .concat(
-          lint_block(
-            decl.body,
-            .{ types: param_types(decl), values: param_values(decl), source, env, type_map },
-          ),
-        )
-        out = .concat(lint_redundant_prefix_decl(decl, source))
+
+        fn_ctx := in_function.with_params(decl.params)
+        fn_ctx.types = param_types(decl)
+        out = .concat(lint_block(decl.body, fn_ctx))
+        out = .concat(lint_redundant_prefix_decl(decl, env, source))
       },
       .Stmt(stmt) => {
         out = .concat(lint_stmt(stmt, cur))
 
-        top_ctx := PrefixCtx.{ source, returns_typed: false }
+        top_ctx := PrefixCtx.{ source, env, returns_known: false }
         out = .concat(top_ctx.walk_stmt(stmt))
 
         // Top-level lets shadow later sink calls too.
-        case stmt {
-          .Let(ls) => cur.values[ls.name] = true,
-          _ => {},
-        }
+        cur = .with_binding(stmt)
       },
       _ => {},
     }
@@ -409,21 +446,22 @@ fn stmt_span(stmt: Stmt) Span {
 }
 
 /// Does this statement unconditionally leave the enclosing block?
-fn is_diverging(stmt: Stmt) Bool {
+fn is_diverging(stmt: Stmt, type_map: Dict<Int, MonoType>) Bool {
   case stmt {
     .Return(_) => true,
     .Break(_) => true,
     .Continue(_) => true,
-    .Expr(s) => is_error_call(s.expr),
+    .Expr(s) => is_error_call(s.expr, type_map),
     _ => false,
   }
 }
 
-/// `error(...)` traps — a call whose callee is the bare `error` builtin.
-fn is_error_call(expr: Expr) Bool {
+/// A call of `error` that never returns. The type of the call tells: the `error` of the
+/// prelude always traps, but the name can also stand for another function or a variable.
+fn is_error_call(expr: Expr, type_map: Dict<Int, MonoType>) Bool {
   case expr.kind {
     .Call(callee, _) => case callee.kind {
-      .Ident(name) => name == "error",
+      .Ident("error") => type_map[expr.id] == .Some(.Never),
       _ => false,
     },
     _ => false,
@@ -462,22 +500,20 @@ fn lint_block(block: Block, ctx: LintCtx) Vector<LintFinding> {
       // Bind the let AFTER linting its own initializer, so a `println := ...`
       // initializer is not treated as shadowing itself, but later statements do
       // see the binding (both for shadow tracking and record-copy typing).
-      case stmt {
-        .Let(ls) => {
-          cur.values[ls.name] = true
+      cur = .with_binding(stmt)
 
-          case ls.ty {
-            .Some(t) => case type_name(t) {
-              .Some(n) => cur.types[ls.name] = n,
-              .None => {},
-            },
+      case stmt {
+        .Let(ls) => case ls.ty {
+          .Some(t) => case type_name(t) {
+            .Some(n) => cur.types[ls.name] = n,
             .None => {},
-          }
+          },
+          .None => {},
         },
         _ => {},
       }
 
-      if is_diverging(stmt) {
+      if is_diverging(stmt, ctx.type_map) {
         diverged = true
       }
     }
@@ -576,7 +612,9 @@ fn lint_stmt(stmt: Stmt, ctx: LintCtx) Vector<LintFinding> {
         .Some(e) => out = .concat(lint_expr(e, ctx)),
         .None => {},
       }
-      out = .concat(lint_block(s.body, ctx))
+      out = .concat(
+        lint_block(s.body, ctx.with_loop_variables(s.pattern, s.element_pattern, s.index)),
+      )
       out
     },
     .Return(s) => case s.value {
@@ -621,6 +659,12 @@ fn is_public_prelude_io_sink(ctx: LintCtx, name: String) Bool {
   }
 
   if ctx.values.has(name) {
+    return false
+  }
+
+  // An imported function can have the name too.
+  if ctx.env.lookup_function(name).map(fn(sig) { sig.name }) != .Some(name)
+    or ctx.env.value_bindings.has(name) {
     return false
   }
 
@@ -1095,7 +1139,7 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
       out := lint_expr(scrut, ctx)
 
       for arm in arms {
-        out = .concat(lint_expr(arm.expr, ctx))
+        out = .concat(lint_expr(arm.expr, ctx.with_pattern(arm.pattern)))
       }
       out
     },
@@ -1116,7 +1160,7 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
       }
       out
     },
-    .Closure(_, _, body) => lint_block(body, ctx),
+    .Closure(params, _, body) => lint_block(body, ctx.with_params(params)),
     .Collect(c) => {
       out: Vector<LintFinding> = []
 
@@ -1129,7 +1173,9 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
         .Some(e) => out = .concat(lint_expr(e, ctx)),
         .None => {},
       }
-      out = .concat(lint_block(c.body, ctx))
+      out = .concat(
+        lint_block(c.body, ctx.with_loop_variables(c.pattern, c.element_pattern, c.index)),
+      )
       out
     },
     .Call(callee, args) => case constant_concat_chain(expr) {
@@ -2431,12 +2477,31 @@ fn inline_copy_finding_for_let(block: Block, i: Int, ls: LetStmt, ctx: LintCtx) 
 /// A `NamedRecord` literal `T.{ … }` sitting where an expected record type is
 /// already known can drop its `T` prefix for the contextual `.{ … }` form. A
 /// `NamedRecord` node witnesses that its name is a record type (you cannot spell
-/// `Enum.{ … }` / `Int.{ … }`), so no env lookup is needed — the walk threads
-/// only whether the current position is expected-typed.
-/// Per-function invariants for the walk. `returns_typed` is whether the enclosing
-/// function declares a return type (making its tail/return positions
-/// expected-typed).
-type PrefixCtx = .{ source: String, returns_typed: Bool }
+/// `Enum.{ … }` / `Int.{ … }`). The walk threads whether the type that is expected
+/// at the current position is known without looking at the value there. Where it is
+/// a type parameter that the value decides, the prefix is what tells the type.
+/// Per-function invariants for the walk. `returns_known` is whether that holds for
+/// the result of the enclosing function, so for its tail and `return` positions.
+type PrefixCtx = .{ source: String, env: ResolvedEnv, returns_known: Bool }
+
+/// Whether `name` is a type without type parameters, so that all types inside it
+/// are known from the name alone.
+fn is_plain_type(env: ResolvedEnv, name: String) Bool {
+  case env.lookup_type(name) {
+    .Some(entry) => entry.arity == 0,
+    .None => false,
+  }
+}
+
+fn is_plain_annotation(env: ResolvedEnv, annotation: TypeExpr?) Bool {
+  case annotation {
+    .Some(te) => case te.kind {
+      .Path(path) => is_plain_type(env, path.segments.join(".")),
+      _ => false,
+    },
+    .None => false,
+  }
+}
 
 /// Strip edit for `NamedRecord(name, …)` at `expr`: delete the `name` prefix,
 /// leaving `.{ … }`. Qualified paths (`pt.Point.{ … }`) are refused up front
@@ -2495,10 +2560,13 @@ fn walk_expr(ctx: PrefixCtx, expr: Expr, expected: Bool) Vector<LintFinding> {
         []
       }
 
-      // A record field always carries a declared type.
+      // The declared type of a field can be a type parameter, which only the value
+      // decides. The name excludes that if its type has no parameters.
+      fields_known := is_plain_type(ctx.env, name)
+
       for en in entries {
         case en.value {
-          .Some(v) => out = .concat(ctx.walk_expr(v, true)),
+          .Some(v) => out = .concat(ctx.walk_expr(v, fields_known)),
           .None => {},
         }
       }
@@ -2508,9 +2576,10 @@ fn walk_expr(ctx: PrefixCtx, expr: Expr, expected: Bool) Vector<LintFinding> {
     .Record(entries) => {
       out: Vector<LintFinding> = []
 
+      // Without a name, the fields are known only as far as the record itself is.
       for en in entries {
         case en.value {
-          .Some(v) => out = .concat(ctx.walk_expr(v, true)),
+          .Some(v) => out = .concat(ctx.walk_expr(v, expected)),
           .None => {},
         }
       }
@@ -2596,12 +2665,8 @@ fn walk_expr(ctx: PrefixCtx, expr: Expr, expected: Bool) Vector<LintFinding> {
       out
     },
     .Closure(_, ret_ty, body) => {
-      returns_typed := case ret_ty {
-        .Some(_) => true,
-        .None => false,
-      }
-      closure_ctx := PrefixCtx.{ source: ctx.source, returns_typed }
-      closure_ctx.walk_block(body, returns_typed)
+      ctx.returns_known = is_plain_annotation(ctx.env, ret_ty)
+      ctx.walk_block(body, ctx.returns_known)
     },
     .StringInterp(parts) => {
       out: Vector<LintFinding> = []
@@ -2666,7 +2731,7 @@ fn walk_stmt(ctx: PrefixCtx, stmt: Stmt) Vector<LintFinding> {
       ctx.walk_expr(ls.value, annotated)
     },
     .Return(rs) => case rs.value {
-      .Some(e) => ctx.walk_expr(e, ctx.returns_typed),
+      .Some(e) => ctx.walk_expr(e, ctx.returns_known),
       .None => [],
     },
     .Expr(es) => ctx.walk_expr(es.expr, false),
@@ -2695,15 +2760,14 @@ fn walk_stmt(ctx: PrefixCtx, stmt: Stmt) Vector<LintFinding> {
   }
 }
 
-/// Entry point per function: the body's tail/return positions are expected-typed
-/// exactly when the function declares a return type.
-fn lint_redundant_prefix_decl(decl: FunctionDecl, source: String) Vector<LintFinding> {
-  returns_typed := case decl.return_type {
-    .Some(_) => true,
-    .None => false,
-  }
-  ctx := PrefixCtx.{ source, returns_typed }
-  ctx.walk_block(decl.body, returns_typed)
+/// Entry point per function: the type of the body's tail/return positions is known
+/// when the function declares a return type without type parameters.
+fn lint_redundant_prefix_decl(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector<
+  LintFinding,
+> {
+  returns_known := is_plain_annotation(env, decl.return_type)
+  ctx := PrefixCtx.{ source, env, returns_known }
+  ctx.walk_block(decl.body, returns_known)
 }
 
 // ── L3: record-copy-helper ───────────────────────────────────────────

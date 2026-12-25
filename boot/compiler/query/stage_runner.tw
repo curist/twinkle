@@ -4,6 +4,7 @@
 //! query keys, checks an explicit cache, and runs the underlying stage only on a
 //! miss. Diagnostics remain in each stage artifact instead of being formatted.
 
+use compiler.body_needs
 use compiler.builtins.{BuiltinRegistry}
 use compiler.checker
 use compiler.lower_core
@@ -59,9 +60,10 @@ pub fn resolve(
   case lookup.value {
     .Some(resolved) => .{ store: lookup.store, value: resolved, cache_hit: true },
     .None => {
-      resolved := env.resolve(module.module)
-      next := lookup.store.put_resolved(runner.path, key, resolved)
-      .{ store: next, value: resolved, cache_hit: false }
+      out := env.resolve_with_ids(module.module, lookup.store.type_registry, runner.path)
+      next := lookup.store.put_resolved(runner.path, key, out.result)
+      next.type_registry = out.ids
+      .{ store: next, value: out.result, cache_hit: false }
     },
   }
 }
@@ -85,7 +87,10 @@ pub fn typecheck(
   case lookup.value {
     .Some(typed) => .{ store: lookup.store, value: typed, cache_hit: true },
     .None => {
-      typed := checker.check(module.module, resolved.env, lint_mode)
+      typed := body_needs.with_bodies(
+        module.module,
+        checker.check(module.module, resolved.env, lint_mode),
+      )
       next := lookup.store.put_typed(runner.path, key, typed)
       .{ store: next, value: typed, cache_hit: false }
     },

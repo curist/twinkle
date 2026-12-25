@@ -10,6 +10,7 @@ use compiler.codegen.emit.helpers.{get_sum_layout_backend, variant_field_mono}
 use compiler.codegen.emit.runtime_abi.{
   host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
 }
+use compiler.codegen.emit.variants.{is_nullable_extern_option}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, val_type_of_mono}
 use compiler.elem_family.{elem_family_of}
@@ -19,7 +20,37 @@ pub fn iterator_next_helper_sym(result_mono: MonoType) String {
   "iterator_next_helper_${mono_to_key(result_mono)}"
 }
 
+// The null reference is `.None`, any other reference is the payload of `.Some`.
+fn extern_option_to_variant_helper(mono: MonoType) FuncDef {
+  variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
+  none_body: Vector<Instr> = [
+    .I32Const(0),
+    .I32Const(0),
+    .ArrayNewFixed("rt_types__Array", 0),
+    .StructNew("rt_types__Variant"),
+  ]
+  some_body: Vector<Instr> = [
+    .I32Const(0),
+    .I32Const(1),
+    .LocalGet(0),
+    .AnyConvertExtern,
+    .ArrayNewFixed("rt_types__Array", 1),
+    .StructNew("rt_types__Variant"),
+  ]
+  .{
+    name: sum_to_variant_helper_sym(mono),
+    params: [ValType.Ref(true, .Extern)],
+    results: [variant_ref],
+    locals: [],
+    body: [.LocalGet(0), .RefIsNull, .If(.Some(variant_ref), none_body, some_body)],
+  }
+}
+
 pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncDef {
+  if is_nullable_extern_option(sum_mono) {
+    return extern_option_to_variant_helper(sum_mono)
+  }
+
   env := ctx.env
   sum_layout := get_sum_layout_backend(sum_mono, ctx)
   sum_ref := ValType.Ref(true, .Named(sum_layout.sym))
@@ -59,6 +90,15 @@ pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
 }
 
 pub fn emit_variant_to_sum_helper(sum_mono: MonoType, ctx: BackendContext) FuncDef {
+  case sum_mono {
+    .Optional(.ExternRef(tid)) => {
+      helper := emit_option_from_variant_helper(.ExternRef(tid), ctx)
+      helper.name = variant_to_sum_helper_sym(sum_mono)
+      return helper
+    },
+    _ => {},
+  }
+
   env := ctx.env
   sum_layout := get_sum_layout_backend(sum_mono, ctx)
   sum_ref := ValType.Ref(true, .Named(sum_layout.sym))

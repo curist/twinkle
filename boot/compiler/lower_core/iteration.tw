@@ -7,7 +7,7 @@ use compiler.checker.{IterableLoweringKind}
 use compiler.core_fold.{fold_children, map_children}
 use compiler.core_ir.{CoreExpr, CoreExprKind, CorePattern, FieldId, LocalId, MatchArm}
 use compiler.lower_core.collect_helpers.{collect_builder_push, global_func_call}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{rewrite_index_loop_continue}
 use compiler.lower_core.helpers.{
   global_func_expr, local_expr, record_get_expr, variant_pattern, void_expr,
@@ -163,10 +163,7 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   ctx := setup.ctx
   range_tid := case type_id_from_mono(setup.iter_core.ty, ctx.env) {
     .Some(tid) => tid,
-    .None => {
-      ctx = .emit_error(s, "internal error: expected Range type for range loop")
-      return .{ expr: void_expr(s), ctx }
-    },
+    .None => unexpected(s, "expected Range type for range loop"),
   }
   start_fid := FieldId.{ id: find_field_index(ctx.env, range_tid, "start") }
   end_fid := FieldId.{ id: find_field_index(ctx.env, range_tid, "end") }
@@ -294,10 +291,7 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
   ctx := setup.ctx
   iter_item_tid := case resolve_type_id(ctx.env, "IterItem") {
     .Some(tid) => tid,
-    .None => {
-      ctx = .emit_error(s, "internal error: missing IterItem type")
-      return .{ expr: void_expr(s), ctx }
-    },
+    .None => unexpected(s, "missing IterItem type"),
   }
   item_ty := MonoType.Named(iter_item_tid, [setup.elem_ty])
   next_ty := MonoType.Optional(item_ty)
@@ -806,10 +800,7 @@ pub fn lower_collect(
           loop_r := build_condition_loop(ctx, cr.expr, push_call, s)
           lower_collect_builder_region(loop_r.ctx, builder, builder_local, loop_r.expr, ty, s)
         },
-        .None => {
-          ctx = .emit_error(s, "collect requires either iter or condition")
-          .{ expr: void_expr(s), ctx }
-        },
+        .None => unexpected(s, "collect requires either iter or condition"),
       }
     },
   }

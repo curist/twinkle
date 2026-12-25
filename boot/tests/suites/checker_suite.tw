@@ -38,6 +38,7 @@ fn builtin_sig(
     doc: .None,
     extern_module: .None,
     is_pub: true,
+    needs: [],
   }
 }
 
@@ -200,22 +201,12 @@ fn check_errs_with_env(src: String, env: resolver.ResolvedEnv) Result<Vector<Str
   .Ok(msgs)
 }
 
-fn find_id_by_span(result: checker.CheckResult, target_offset: Int) Int? {
+fn find_id_by_span(src: String, target_offset: Int) Int? {
   best: Int? = .None
 
-  for eid in result.expr_spans.keys() {
-    case result.expr_spans[eid] {
-      .Some(span_start) => if span_start == target_offset {
-        best = case best {
-          .None => .Some(eid),
-          .Some(prev) => if eid > prev {
-            .Some(eid)
-          } else {
-            .Some(prev)
-          },
-        }
-      },
-      .None => {},
+  for id, start in parser.parse(src, 0).value.expr_starts() {
+    if start == target_offset and best.map(fn(prev) { id > prev }).unwrap_or(true) {
+      best = .Some(id)
     }
   }
 
@@ -226,7 +217,7 @@ fn type_at(result: checker.CheckResult, src: String, needle: String) Result<Stri
   offset := find_offset(src, needle)
 
   case offset {
-    .Some(off) => case find_id_by_span(result, off) {
+    .Some(off) => case find_id_by_span(src, off) {
       .Some(eid) => case result.type_map[eid] {
         .Some(ty) => .Ok(rsuite.mono_to_string(ty)),
         .None => .Err("no type at offset ${off} for '${needle}' (id=${eid})"),
@@ -286,7 +277,7 @@ fn type_at_nth(result: checker.CheckResult, src: String, needle: String, n: Int)
   offset := find_offset_nth(src, needle, n)
 
   case offset {
-    .Some(off) => case find_id_by_span(result, off) {
+    .Some(off) => case find_id_by_span(src, off) {
       .Some(eid) => case result.type_map[eid] {
         .Some(ty) => .Ok(rsuite.mono_to_string(ty)),
         .None => .Err("no type at offset ${off} for '${needle}' (occurrence ${n}, id=${eid})"),
@@ -2211,6 +2202,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver
           .empty_env()
@@ -2258,16 +2250,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { Int.no_such(1) }"
         msgs := try check_errs_builtins(src)
-        found := false
-
-        for m in msgs {
-          if m.contains("Int.no_such") or m.contains("undefined variable") {
-            found = true
-          }
-        }
-
-        try assert.is_true(found)
-        .Ok({})
+        assert.equal(msgs, ["type `Int` has no function `no_such`"])
       },
     )
     .test(

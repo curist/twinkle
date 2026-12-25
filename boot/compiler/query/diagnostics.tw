@@ -9,7 +9,6 @@
 //! remains self-contained here.
 
 use compiler.base_env
-use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.progress.{ProgressSink}
@@ -17,7 +16,7 @@ use compiler.query.stage_runner
 use lib.json.{Json}
 use lib.query.keys
 use lib.source.diagnostics.{
-  DiagKind, Severity, captured_rebind_title, imported_rebind_title, missing_import_title,
+  DiagKind, Severity, captured_rebind_title, has_errors, imported_rebind_title, missing_import_title,
 }
 use lib.source.identity
 use lib.source.overlay
@@ -43,7 +42,8 @@ pub type WorkspaceAnalysisResult = .{
   cache: cache.Store,
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
-  snapshot: analyze.ClosureSnapshot?,
+  // The modules of the program, if all of them could be read and parsed.
+  modules: Vector<String>?,
 }
 
 pub type WorkspaceInput = .{
@@ -58,12 +58,10 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   parsed_out := stage_runner.parse(runner, store, input.text, 0)
   cur_cache := parsed_out.store
   parsed := parsed_out.value
+  parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
 
-  if parsed.diagnostics.len() > 0 {
-    return .{
-      cache: cur_cache,
-      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
-    }
+  if has_errors(parsed.diagnostics) {
+    return .{ cache: cur_cache, diagnostics: parse_diags }
   }
 
   resolved_out := stage_runner.resolve(runner, cur_cache, parsed, base_env.builtin_env())
@@ -73,7 +71,7 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   if resolved.diagnostics.len() > 0 {
     return .{
       cache: cur_cache,
-      diagnostics: input.convert_diagnostics("resolve", resolved.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("resolve", resolved.diagnostics)),
     }
   }
 
@@ -84,12 +82,12 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   if checked.diagnostics.len() > 0 {
     return .{
       cache: cur_cache,
-      diagnostics: input.convert_diagnostics("check", checked.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("check", checked.diagnostics)),
     }
   }
 
   cur_cache = cache.set_module_hash(cur_cache, input.uri, keys.module_hash(source_hash, 0))
-  .{ cache: cur_cache, diagnostics: [] }
+  .{ cache: cur_cache, diagnostics: parse_diags }
 }
 
 /// Parse-only single-document analysis. Unlike `analyze_document` this stops
@@ -105,12 +103,8 @@ pub fn analyze_parse(store: cache.Store, input: DocumentInput) AnalysisResult {
   .{ cache: parsed_out.store, diagnostics: input.convert_diagnostics("parse", parsed.diagnostics) }
 }
 
-pub fn analyze_workspace(
-  store: cache.Store,
-  input: WorkspaceInput,
-  prior_snapshot: analyze.ClosureSnapshot?,
-) WorkspaceAnalysisResult {
-  analyze_workspace_with_progress(store, input, prior_snapshot, .None)
+pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
+  analyze_workspace_with_progress(store, input, .None)
 }
 
 /// Progress-aware variant of `analyze_workspace`. When `progress` is `.Some`,
@@ -119,7 +113,6 @@ pub fn analyze_workspace(
 pub fn analyze_workspace_with_progress(
   store: cache.Store,
   input: WorkspaceInput,
-  prior_snapshot: analyze.ClosureSnapshot?,
   progress: ProgressSink?,
 ) WorkspaceAnalysisResult {
   entry_id := case identity.from_file_uri(input.entry_uri) {
@@ -131,7 +124,7 @@ pub fn analyze_workspace_with_progress(
         cache: store,
         diagnostics: diags,
         diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-        snapshot: .None,
+        modules: .None,
       }
     },
   }
@@ -147,111 +140,25 @@ pub fn analyze_workspace_with_progress(
 
   base := base_env.builtin_env()
   ov := overlay.from_documents(docs)
-  roots := imports.make_canonical_roots(input.project_root)
-  entry_canonical := imports.canonical_module_path(entry_id.path, roots)
-
-  // Mirror load_source's change detection for open documents up front. The reuse
-  // path short-circuits dependencies (so load_source never runs for them); doing
-  // this here invalidates the module_hash of any changed open dependency before
-  // the reuse decision, keeping analyze_workspace correct on its own rather than
-  // relying on the caller to have noted the change.
-  cur_store := store
-
-  for doc in input.open_documents {
-    case identity.from_file_uri(doc.uri) {
-      .Ok(did) => {
-        canon := imports.canonical_module_path(did.path, roots)
-        cur_store = .note_source_hash(canon, keys.hash_text(doc.text))
-      },
-      .Err(_) => {},
-    }
-  }
-
-  // Reuse a prior dependency-closure snapshot when it belongs to this entry and
-  // every closure module is still clean (its module_hash survived cache
-  // invalidation). On reuse the entry's dependencies short-circuit and only the
-  // entry module is re-analyzed.
-  reuse: analyze.ClosureSnapshot? = case prior_snapshot {
-    .Some(s) => if s.entry == entry_canonical and all_closure_clean(cur_store, s) {
-      .Some(s)
-    } else {
-      .None
-    },
-    .None => .None,
-  }
-
-  state_base := analyze.new_state(base, cur_store, ov, input.project_root).with_snapshot_capture()
-  state0 := case progress {
+  state_base := analyze.new_state(base, store, ov, input.project_root)
+  state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
   }
-  state := case reuse {
-    .Some(s) => state0.restore_snapshot(s),
-    .None => state0,
-  }
-
-  is_reuse := case reuse {
-    .Some(_) => true,
-    .None => false,
-  }
-  reuse_dep_diags: Vector<analyze.AnalysisDiag> = []
-
-  case reuse {
-    .Some(s) => {
-      reuse_dep_diags = s.dep_diagnostics
-    },
-    .None => {},
-  }
-
   result := analyze.analyze_module(entry_id, base, state)
-
-  // On reuse the dependency diagnostics were not recomputed (deps
-  // short-circuited), so prepend the closure diagnostics carried in the snapshot.
-  combined: Vector<analyze.AnalysisDiag> = if is_reuse {
-    reuse_dep_diags.concat(result.diagnostics)
-  } else {
-    result.diagnostics
-  }
-
-  // The freshly re-captured snapshot has empty dep diagnostics on the reuse path
-  // (deps short-circuited); carry the unchanged closure diagnostics forward.
-  snapshot_out: analyze.ClosureSnapshot? = .None
-
-  case result.state.entry_snapshot {
-    .Some(ns) => {
-      fixed := ns
-
-      if is_reuse {
-        fixed.dep_diagnostics = reuse_dep_diags
-      }
-
-      snapshot_out = .Some(fixed)
-    },
-    .None => {},
-  }
-
-  diags := dedupe_diagnostics(convert_analysis_diags(combined))
+  diags := dedupe_diagnostics(
+    convert_analysis_diags(result.diagnostics.concat(result.program_errors)),
+  )
   .{
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-    snapshot: snapshot_out,
+    modules: if result.state.is_discovered {
+      .Some(result.state.inputs.keys())
+    } else {
+      .None
+    },
   }
-}
-
-/// A snapshot is reusable only if every module in its dependency closure is
-/// still clean — i.e. its module_hash survived cache invalidation. Editing any
-/// closure module clears its module_hash (and its reverse-dependents'), so this
-/// detects when the closure changed.
-fn all_closure_clean(store: cache.Store, s: analyze.ClosureSnapshot) Bool {
-  for m in s.closure_modules {
-    case store.module_hash(m) {
-      .Some(_) => {},
-      .None => return false,
-    }
-  }
-
-  true
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -288,7 +195,7 @@ fn convert_analysis_diags(diags: Vector<analyze.AnalysisDiag>) Vector<Diagnostic
       version: d.version,
       span: .Some(d.kind.span()),
       severity: kind_to_severity(d.kind),
-      message: kind_to_message(d.kind),
+      message: message_with_help(d.kind),
       stage: d.stage,
       data: d.data,
     }
@@ -302,10 +209,19 @@ fn kind_to_severity(kind: DiagKind) Severity {
   }
 }
 
+// An editor shows only this text, so it holds the help too.
+fn message_with_help(kind: DiagKind) String {
+  help := collect line in kind.help_lines() {
+    "\nhelp: ${line}"
+  }
+  "${kind_to_message(kind)}${help.join("")}"
+}
+
 fn kind_to_message(kind: DiagKind) String {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(_) => "type mismatch",
+      .BareReturn(_) => "type mismatch",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
@@ -367,10 +283,9 @@ fn kind_to_message(kind: DiagKind) String {
       .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
       .UnreachableCaseArm(_) => "unreachable case arm",
       .ParseError(d) => d.message,
-      .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(_) => kind.message(),
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },
@@ -433,7 +348,7 @@ pub fn convert_diagnostics(input: DocumentInput, stage: String, diagnostics: Vec
       version: input.version,
       span: .Some(d.span()),
       severity: kind_to_severity(d),
-      message: kind_to_message(d),
+      message: message_with_help(d),
       stage,
       data: .None,
     }

@@ -15,7 +15,7 @@ use .span.{Span}
 pub type Severity = { Error, Warning, Hint, Info }
 
 // ── Shared payload type ───────────────────────────────────────────────
-/// Used by ParseError and LowerError where the message is already a string.
+/// Used where the message is already a string.
 pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String> }
 
 /// A variant missing from a non-exhaustive match, with its payload arity so a
@@ -33,6 +33,8 @@ pub type MissingImportReason = {
 // ── Diagnostic enums ─────────────────────────────────────────────────
 pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
+  // A `return` without a value, where the function gives an `expected`.
+  BareReturn(.{ span: Span, expected: MonoType }),
   UndefinedVar(.{ span: Span, name: String }),
   UndefinedType(.{ span: Span, name: String }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
@@ -104,11 +106,11 @@ pub type ErrorDiag = {
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
   ParseError(GenericDiag),
-  LowerError(GenericDiag),
 }
 
 pub type WarningDiag = {
-  UnusedImport(.{ span: Span, binding: String }),
+  // `acts_on_load`: without the import, something that its module does would not happen.
+  UnusedImport(.{ span: Span, binding: String, acts_on_load: Bool }),
   MultilineSingleLine(.{ span: Span, suggestion: String }),
   LibExportSkipped(GenericDiag),
 }
@@ -151,6 +153,7 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
+      .BareReturn(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
@@ -205,7 +208,6 @@ pub fn span(kind: DiagKind) Span {
       .CStyleLogicalOp(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
       .ParseError(d) => d.span,
-      .LowerError(d) => d.span,
     },
     .Warning(w) => case w {
       .UnusedImport(d) => d.span,
@@ -221,6 +223,7 @@ pub fn message(kind: DiagKind) String {
       .TypeMismatch(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found ${ty_to_string(
         d.found,
       )}",
+      .BareReturn(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found Void",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
@@ -291,10 +294,13 @@ pub fn message(kind: DiagKind) String {
       .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
       .UnreachableCaseArm(_) => "unreachable case arm",
       .ParseError(d) => d.message,
-      .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(d) => if d.acts_on_load {
+        "unused import: ${d.binding} (its module does something when it is loaded)"
+      } else {
+        "unused import: ${d.binding}"
+      },
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },
@@ -305,11 +311,19 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
   case kind {
     .Error(e) => case e {
       .ParseError(d) => d.help_lines,
-      .LowerError(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
+      .BareReturn(_) => [
+        "write the value on the same line as `return`: a line break ends the statement",
+      ],
+      .PublicRebind(_) => ["to export a value that changes, export a `Cell<T>`"],
+      .CapturedRebind(_) => [
+        "use a `Cell<T>` for a value that is changed here and seen outside",
+        "or bind a new variable with `:=`",
+      ],
+      .ImportedRebind(_) => ["to share a value that changes, export a `Cell<T>`"],
       .StringConcatOperator(_) => [
         "prefer string interpolation (`\"\${...}\"`); use `String.concat(a, b)` for explicit function calls",
       ],

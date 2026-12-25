@@ -1,0 +1,5 @@
+use .wrong_members_lib as other
+
+println(other.hidden())
+println(other.nope)
+println(other.Color.Blue)

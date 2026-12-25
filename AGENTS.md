@@ -54,6 +54,7 @@ self-host loop and then builds `target/twk` as a Deno standalone executable:
 make bundle-cli        # rebuild target/boot.wasm, then build ./target/twk
 make quick-bundle-cli  # rebuild ./target/twk from an already-fresh target/boot.wasm
 make stage2            # rebuild target/boot.wasm only (no CLI bundle)
+make quick-stage2      # rebuild target/boot.wasm from its previous version, skipping stage0
 ```
 
 ### Update the tree-sitter grammar

@@ -47,6 +47,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a warning of the parser hides neither findings nor errors",
+      fn() {
+        block := "s :=\n  \\\\one\n"
+        linted := lint.collect_findings(analyze_src("${block}println(\"\${s}\")\n", true))
+        try assert.equal(linted.findings.map(fn(f) { f.rule }), ["redundant-print-stringify"])
+        try assert.equal(linted.diagnostics.len(), 0)
+        try assert.equal(linted.warnings.len(), 1)
+
+        wrong := lint.collect_findings(analyze_src("${block}n: Int = s\n", true))
+        assert.equal(wrong.diagnostics.len(), 1)
+      },
+    )
+    .test(
       "apply_edits: multiple non-overlapping edits, given ascending, applied end-to-start",
       fn() {
         edits := [

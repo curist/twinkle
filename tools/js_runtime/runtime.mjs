@@ -275,7 +275,9 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
   // we never guess from the JS value's type. Falls back to a generic guess when
   // there is no section (manual-only callers).
   const marshalReturn = (result, ret) => {
-    if (result === undefined || result === null) return;
+    // `undefined` is a reference like any other for Wasm. Only null is `.None` of an optional
+    // extern type, and is refused for one that is not optional.
+    if (result === undefined || result === null) return ret === "ref" ? null : undefined;
     switch (ret) {
       case "ref": return result;
       case "str": return typeof result === "string" ? encodeString(b, result) : result;

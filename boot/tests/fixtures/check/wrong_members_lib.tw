@@ -1,0 +1,9 @@
+pub type Color = { Red }
+
+pub fn shown() Int {
+  hidden()
+}
+
+fn hidden() Int {
+  1
+}

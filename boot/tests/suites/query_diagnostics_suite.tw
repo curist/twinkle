@@ -27,9 +27,172 @@ fn doc(uri: String, text: String, version: Int) diagnostics.DocumentInput {
   .{ uri, text, version: .Some(version) }
 }
 
+// An editor sees the errors that depend on how generic functions are used, in the module that
+// has the mistake, and they go away with it.
+fn test_errors_of_the_program() Result<Void, String> {
+  entry := "file:///tmp/program-main.tw"
+  lib := "file:///tmp/program_lib.tw"
+  right := "pub fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }\npub fn f() Int { count([1]) }\n"
+  wrong := right.replace("[1]", "[1.5]")
+  no_set := wrong.replace("Set.from_vector(ks)", "ks")
+  use_f := "use program_lib as l\nprintln(l.f())\n"
+  use_count := "use program_lib as l\nprintln(l.count([true]))\n"
+  store := cache.empty()
+  message := "cannot be an element of a `Set`"
+  in_entry := (entry, message)
+  in_lib := (lib, message)
+
+  for (main_text, lib_text, expected), i in [
+    (use_f, right, []),
+    (use_f, wrong, [in_lib]),
+    // What is known of the modules that did not change is used here.
+    (use_f.concat("x := 1\nprintln(x)\n"), wrong, [in_lib]),
+    (use_count, wrong, [in_entry]),
+    (use_count, no_set, []),
+    (use_f, no_set, []),
+    (use_f, wrong, [in_lib]),
+  ] {
+    result := diagnostics.analyze_workspace(
+      store,
+      .{
+        entry_uri: entry,
+        project_root: "/tmp",
+        open_documents: [doc(entry, main_text, i + 1), doc(lib, lib_text, i + 1)],
+      },
+    )
+    store = result.cache
+    found := collect group in result.diagnostics_by_uri {
+      if group.diagnostics.len() == 0 {
+        continue
+      }
+
+      (group.uri, group.diagnostics.map(fn(d) { d.message }).join("; "))
+    }
+
+    if found.len() != expected.len()
+      or found.any(fn(e) { !expected.any(fn(x) { x._0 == e._0 and e._1.contains(x._1) }) }) {
+      return .Err("step ${i}: ${found}, not ${expected}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn checked_again(
+  first: diagnostics.WorkspaceAnalysisResult,
+  second: diagnostics.WorkspaceAnalysisResult,
+) Int {
+  second.cache.get_stats().typecheck_misses - first.cache.get_stats().typecheck_misses
+}
+
+// An edit of `dep` checks the modules that can see the change, directly or through others.
+fn test_modules_checked_again() Result<Void, String> {
+  root := "/tmp/twinkle-query-again"
+  file := fn(name: String, text: String, version: Int) {
+    doc("file://${root}/${name}.tw", text, version)
+  }
+  dep := "pub type P = .{ x: Int }\npub fn f() Int { 1 }\npub fn p() P { P.{ x: f() } }\n"
+  modules := [
+    file("main", "use a\nuse b\nuse c\nuse d\nprintln(a.p().x + b.g() + c.h() + d.i())\n", 1),
+    // Passes on a type of `dep`.
+    file("a", "use dep\npub fn p() { dep.p() }\n", 1),
+    // Uses `dep` only in a body.
+    file("b", "use dep\npub fn g() Int { dep.f() }\n", 1),
+    file("c", "pub fn h() Int { 1 }\n", 1),
+    // A cycle.
+    file("d", "use e\nuse dep\npub fn i() Int { e.j(dep.f()) }\n", 1),
+    file("e", "use d\npub fn j(n: Int) Int { if n > 9 { d.i() } else { n } }\n", 1),
+  ]
+  check := fn(store: cache.Store, open: Vector<diagnostics.DocumentInput>) { diagnostics.analyze_workspace(
+    store,
+    .{ entry_uri: open[0].uri, project_root: root, open_documents: open },
+  ) }
+  first := check(cache.empty(), modules.append(file("dep", dep, 1)))
+
+  if first.diagnostics.len() > 0 {
+    return .Err("${first.diagnostics[0].message}")
+  }
+
+  for (what, text, expected) in [
+    ("nothing", dep, 0),
+    ("a body", dep.replace("{ 1 }", "{ 2 }"), 1),
+    ("a private function", dep.concat("fn new() Int { 1 }\n"), 1),
+    ("a private type", "type New = .{ y: Int }\n".concat(dep), 1),
+    ("lines", "\n// A comment.\n\n".concat(dep), 1),
+    // `dep`, `a`, `b`, `d` and `e`. What they offer is the same.
+    ("a public function", dep.concat("pub fn new() Int { 1 }\n"), 5),
+    // `main` can see the type through `a`.
+    (
+      "a type",
+      dep.replace("x: Int }", "x: Int, y: Int? }").replace("x: f()", "x: f(), y: .None"),
+      6,
+    ),
+  ] {
+    second := check(first.cache, modules.append(file("dep", text, 2)))
+
+    if second.diagnostics.len() > 0 {
+      return .Err("${what}: ${second.diagnostics[0].message}")
+    }
+
+    if checked_again(first, second) != expected {
+      return .Err("${what}: ${checked_again(first, second)} modules, not ${expected}")
+    }
+  }
+
+  .Ok({})
+}
+
+// A signature refers to an error in a body, which can move without a change of the signature.
+fn test_position_of_an_error_of_the_program() Result<Void, String> {
+  root := "/tmp/twinkle-query-position"
+  dep := "pub fn bad<T>(x: T) Int { Set.from_vector([1.5]).len() }\n"
+  store := cache.empty()
+  ends: Vector<(Int, Int)> = []
+
+  for text, i in [dep, "\n\n".concat(dep), "type A = Int\n".concat(dep), dep] {
+    result := diagnostics.analyze_workspace(
+      store,
+      .{
+        entry_uri: "file://${root}/main.tw",
+        project_root: root,
+        open_documents: [
+          doc("file://${root}/main.tw", "use middle\nprintln(middle.f())\n", 1),
+          doc("file://${root}/middle.tw", "use dep\npub fn f() Int { dep.bad(1) }\n", 1),
+          doc("file://${root}/dep.tw", text, i),
+        ],
+      },
+    )
+    again := result.cache.get_stats().typecheck_misses - store.get_stats().typecheck_misses
+    store = result.cache
+
+    if result.diagnostics.len() != 1 or result.diagnostics[0].uri != "file://${root}/dep.tw" {
+      return .Err(
+        "${result.diagnostics.map(fn(d) {
+          "${d.uri} ${d.message}"
+        })}",
+      )
+    }
+
+    if i > 0 and again != 1 {
+      return .Err("${again} modules checked again")
+    }
+
+    at := try result.diagnostics[0].span.ok_or("no position")
+    ends = .append((at.start, at.end))
+  }
+
+  (start, end) := ends[0]
+  try assert.equal(ends[1], (start + 2, end + 2))
+  try assert.equal(ends[2], (start + 13, end + 13))
+  assert.equal(ends[3], ends[0])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("query diagnostics")
+    .test("errors of the program", test_errors_of_the_program)
+    .test("modules checked again after an edit", test_modules_checked_again)
+    .test("the position of an error of the program", test_position_of_an_error_of_the_program)
     .test(
       "clean document has no diagnostics",
       fn() {
@@ -57,6 +220,36 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].stage, "resolve")
         try assert.str_contains(result.diagnostics[0].message, "undefined type")
         .Ok({})
+      },
+    )
+    .test(
+      "a warning of the parser hides no other diagnostics",
+      fn() {
+        block := "s :=\n  \\\\one\n"
+
+        for (rest, stage) in [("fn f(x: Missing) { }\n", "resolve"), ("n: Int = s\n", "check")] {
+          result := diagnostics.analyze_document(cache.empty(), input("${block}${rest}"))
+          snap := semantic.snapshot(cache.empty(), input("${block}${rest}"))
+          try assert.equal(result.diagnostics.map(fn(d) { d.stage }), ["parse", stage])
+          try assert.equal(snap.diagnostics.map(fn(d) { d.stage }), ["parse", stage])
+          try assert.is_false(snap.ok)
+        }
+
+        result := diagnostics.analyze_document(cache.empty(), input(block))
+        try assert.equal(result.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        snap := semantic.snapshot(cache.empty(), input(block))
+        try assert.equal(snap.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        try assert.is_true(snap.ok)
+        try assert.is_some(snap.typed)
+
+        entry := "file:///tmp/semantic-warning.tw"
+        workspace := semantic.snapshot_workspace(
+          cache.empty(),
+          .{ entry_uri: entry, project_root: "/tmp", open_documents: [doc(entry, block, 1)] },
+        )
+        try assert.equal(workspace.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        try assert.is_true(workspace.ok)
+        assert.is_some(workspace.typed)
       },
     )
     .test(
@@ -262,7 +455,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         try assert.equal(result.diagnostics.len(), 0)
         .Ok({})
@@ -284,7 +476,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
           .Some(
             fn(ev) {
               events.set(events.get().append("${stage_tag(ev.stage)}:${ev.module}"))
@@ -335,7 +526,6 @@ pub fn suite() runner.Suite {
         result := diagnostics.analyze_workspace(
           cache.empty(),
           .{ entry_uri: entry, project_root: "/tmp", open_documents: [doc(entry, "x := 1\n", 1)] },
-          .None,
         )
         try assert.equal(result.diagnostics.len(), 0)
         .Ok({})
@@ -356,7 +546,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         try assert.equal(result.diagnostics.len(), 0)
         .Ok({})
@@ -374,7 +563,6 @@ pub fn suite() runner.Suite {
             project_root: root,
             open_documents: [doc(entry, "use @std.path\nx := path.join(\"a\", \"b\")\n", 1)],
           },
-          .None,
         )
         try assert.equal(result.diagnostics.len(), 0)
         .Ok({})
@@ -395,7 +583,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         second := diagnostics.analyze_workspace(
           first.cache,
@@ -407,13 +594,9 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         try assert.equal(second.diagnostics.len(), 0)
-        stats := second.cache.get_stats()
-        try assert.is_true(stats.parse_hits > 0)
-        try assert.is_true(stats.resolve_hits > 0)
-        try assert.is_true(stats.typecheck_hits > 0)
+        try assert.equal(checked_again(first, second), 1)
         .Ok({})
       },
     )
@@ -432,7 +615,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         second := diagnostics.analyze_workspace(
           first.cache,
@@ -444,7 +626,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() String { \"nope\" }\n", 2),
             ],
           },
-          .None,
         )
         try assert.is_true(second.diagnostics.len() > 0)
         stats := second.cache.get_stats()
@@ -455,7 +636,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "closure snapshot reuse stays correct across an entry edit",
+      "an edit of the entry leaves the dependency alone",
       fn() {
         entry := "file:///tmp/twinkle-query-snap/main.tw"
         dep := "file:///tmp/twinkle-query-snap/snap_dep.tw"
@@ -469,18 +650,9 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
         try assert.equal(first.diagnostics.len(), 0)
 
-        // A snapshot was captured for the entry.
-        try assert.is_true(case first.snapshot {
-          .Some(_) => true,
-          .None => false,
-        })
-
-        // Re-analyze the same entry with the snapshot; the dependency is
-        // unchanged so it must short-circuit and stay clean.
         second := diagnostics.analyze_workspace(
           first.cache,
           .{
@@ -491,14 +663,15 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          first.snapshot,
         )
         try assert.equal(second.diagnostics.len(), 0)
+
+        try assert.equal(checked_again(first, second), 1)
         .Ok({})
       },
     )
     .test(
-      "closure snapshot reuse still reports entry errors",
+      "an error in the entry shows after an edit",
       fn() {
         entry := "file:///tmp/twinkle-query-snap/main.tw"
         dep := "file:///tmp/twinkle-query-snap/snap_dep.tw"
@@ -512,11 +685,8 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
 
-        // Edit the entry to reference an undefined name; the reused snapshot
-        // must not mask the freshly introduced entry error.
         second := diagnostics.analyze_workspace(
           first.cache,
           .{
@@ -527,14 +697,13 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          first.snapshot,
         )
         try assert.is_true(second.diagnostics.len() > 0)
         .Ok({})
       },
     )
     .test(
-      "closure snapshot busts when a dependency changes",
+      "an error shows after a dependency changes",
       fn() {
         entry := "file:///tmp/twinkle-query-snap/main.tw"
         dep := "file:///tmp/twinkle-query-snap/snap_dep.tw"
@@ -548,11 +717,8 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() Int { 42 }\n", 1),
             ],
           },
-          .None,
         )
 
-        // The dependency's return type changes; passing the stale snapshot must
-        // not reuse it (the closure module changed), so the type error surfaces.
         second := diagnostics.analyze_workspace(
           first.cache,
           .{
@@ -563,7 +729,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() String { \"nope\" }\n", 2),
             ],
           },
-          first.snapshot,
         )
         try assert.is_true(second.diagnostics.len() > 0)
         .Ok({})
@@ -584,7 +749,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() String { \"nope\" }\n", 2),
             ],
           },
-          .None,
         )
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics_by_uri.len(), 2)
@@ -617,7 +781,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn answer() String { 42 }\n", 3),
             ],
           },
-          .None,
         )
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].uri, dep)
@@ -637,7 +800,6 @@ pub fn suite() runner.Suite {
             project_root: "/tmp",
             open_documents: [doc(entry, "use missing\nx := 1\n", 2)],
           },
-          .None,
         )
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].uri, entry)
@@ -661,7 +823,6 @@ pub fn suite() runner.Suite {
               doc(b, "use a\npub bv := a.av + 1\n", 1),
             ],
           },
-          .None,
         )
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "import")
@@ -686,7 +847,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn value() Int { 1 }\n", 1),
             ],
           },
-          .None,
         )
         try assert.equal(first.diagnostics.len(), 0)
 
@@ -701,15 +861,42 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn value() Int { 999 }\n", 2),
             ],
           },
-          .None,
         )
         try assert.equal(second.diagnostics.len(), 0)
 
-        // The importer (main) should get resolve+typecheck cache hits
-        // because dep's exports fingerprint didn't change
-        stats := second.cache.get_stats()
-        try assert.is_true(stats.resolve_hits > 0)
-        try assert.is_true(stats.typecheck_hits > 0)
+        // The importer (main) is left alone because dep's fingerprint didn't change
+        try assert.equal(checked_again(first, second), 1)
+        .Ok({})
+      },
+    )
+    .test(
+      "workspace diagnostics have no fix for an import whose module does something",
+      fn() {
+        entry := "file:///tmp/twinkle-query-main.tw"
+        dep := "file:///tmp/dep.tw"
+        store := cache.empty()
+
+        // The later rounds start from what the earlier ones know.
+        for (source, fixable) in [
+          ("pub x := 1\n", true),
+          ("println(1)\npub x := 1\n", false),
+          ("println(1)\npub x := 1\n", false),
+          ("pub x := 1\n", true),
+        ] {
+          result := diagnostics.analyze_workspace(
+            store,
+            .{
+              entry_uri: entry,
+              project_root: "/tmp",
+              open_documents: [doc(entry, "use dep\nprintln(2)\n", 1), doc(dep, source, 1)],
+            },
+          )
+          store = result.cache
+          try assert.equal(result.diagnostics.len(), 1)
+          try assert.str_contains(result.diagnostics[0].message, "unused import: dep")
+          try assert.equal(result.diagnostics[0].data.is_some(), fixable)
+        }
+
         .Ok({})
       },
     )
@@ -728,7 +915,6 @@ pub fn suite() runner.Suite {
               doc(dep, "pub fn used_fn() Int { 1 }\npub fn unused_fn() Int { 2 }\n", 1),
             ],
           },
-          .None,
         )
 
         // Should have an unused import diagnostic for unused_fn

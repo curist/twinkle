@@ -1,0 +1,449 @@
+//! Reads a checked module for what its functions use and hash.
+//!
+//! Some errors depend on the types that a generic function is used with, or only count in code
+//! that is part of the program. `with_bodies` collects what matters for them, function by
+//! function. `signature_needs` puts it together.
+
+use lib.source.diagnostics as diag
+use lib.source.span.{Span}
+
+use .ast.{BinOp, Block, Expr, Module, Stmt, first_operand, punned_value}
+use .checker.{CheckResult}
+use .dict_keys.{hashed_vars}
+use .equality.{has_primitive_eq}
+use .lower_core.helpers.{extract_type_name_expr}
+use .lower_core.types.{find_variant_index, resolve_type_id}
+use .mono_type.{MonoType}
+use .needs.{Body, add_need}
+use .nesting
+use .type_util.{contains_var}
+
+type Reader = .{ checked: CheckResult, is_generic: Bool }
+
+// `errors` are mistakes that count whether the function is used or not.
+type Found = .{
+  body: Body,
+  errors: Vector<diag.DiagKind>,
+  too_deep: Bool,
+  // Whether a type with a type parameter occurred.
+  is_generic: Bool,
+}
+
+/// Add the bodies of `module`, unless it has errors already.
+pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
+  if diag.has_errors(checked.diagnostics) {
+    return checked
+  }
+
+  top := nothing_found("")
+  errors: Vector<diag.DiagKind> = []
+
+  for item in module.items {
+    case item {
+      .Function(decl) => {
+        sig := case checked.env.lookup_registered_function(decl.name) {
+          .Some(found) => found,
+          .None => continue,
+        }
+        r := Reader.{ checked, is_generic: sig.type_params.len() > 0 }
+        found := nothing_found(decl.name)
+
+        for ty in sig.params.append(sig.ret.unwrap_or(.Void)) {
+          found = r.hashed_in(found, ty)
+        }
+
+        found = r.in_block(found, decl.body, 0)
+        errors = .concat(found.errors)
+        checked.bodies = .append(found.body)
+      },
+      .Stmt(stmt) => top = Reader.{ checked, is_generic: false }.in_stmt(top, stmt, 0),
+      _ => {},
+    }
+  }
+
+  checked.bodies = .append(top.body)
+  checked.diagnostics = .concat(top.errors).concat(errors)
+  checked
+}
+
+fn nothing_found(name: String) Found {
+  .{
+    body: .{ name, uses: [], needs: [], failure: .None },
+    errors: [],
+    too_deep: false,
+    is_generic: false,
+  }
+}
+
+fn type_of(r: Reader, expr: Expr) MonoType {
+  case r.checked.type_map[expr.id] {
+    .Some(ty) => r.checked.env.expand_aliases(ty),
+    .None => .Void,
+  }
+}
+
+fn never_completes(r: Reader, expr: Expr) Bool {
+  case r.checked.type_map[expr.id] {
+    .Some(.Never) => true,
+    .Some(.Named(_, _)) => r.type_of(expr) == .Never,
+    _ => false,
+  }
+}
+
+fn hashed_in(r: Reader, found: Found, ty: MonoType) Found {
+  if r.is_generic {
+    found.is_generic = found.is_generic or contains_var(ty)
+
+    for key in hashed_vars(r.checked.env, ty, []) {
+      case key.ty {
+        .Var(name) => found.body.needs = add_need(found.body.needs, .Key(name, key.used_as)),
+        _ => {},
+      }
+    }
+  }
+
+  found
+}
+
+fn hashed_in_type_of(r: Reader, found: Found, expr: Expr) Found {
+  case r.checked.type_map[expr.id] {
+    .Some(ty) => r.hashed_in(found, ty),
+    .None => found,
+  }
+}
+
+fn uses_method(found: Found, ty: MonoType, name: String, span: Span) Found {
+  if !has_primitive_eq(ty) {
+    found.body.uses = .append(.Method(ty, name, span))
+  }
+
+  found
+}
+
+fn in_block(r: Reader, found: Found, block: Block, depth: Int) Found {
+  for stmt in block.stmts {
+    found = r.in_stmt(found, stmt, depth)
+
+    if r.ends_block(stmt) {
+      return found
+    }
+  }
+
+  case block.tail {
+    .Some(tail) => r.in_expr(found, tail, depth),
+    .None => found,
+  }
+}
+
+// Whether what follows `stmt` in a block is not compiled. See `lower_stmts`.
+fn ends_block(r: Reader, stmt: Stmt) Bool {
+  case stmt {
+    .Return(_) => true,
+    .Break(_) => true,
+    .Continue(_) => true,
+    .For(fs) => fs.is_endless_loop(),
+    .Let(ls) => r.never_completes(ls.value),
+    .LetPattern(lp) => r.never_completes(lp.value),
+    .Expr(es) => r.never_completes(es.expr),
+    _ => false,
+  }
+}
+
+fn in_stmt(r: Reader, found: Found, stmt: Stmt, depth: Int) Found {
+  case stmt {
+    .For(fs) => r.in_loop(found, fs.iter, fs.condition, fs.body, fs.span, depth),
+    .Defer(ds) => r.in_expr(found.enter(depth, ds.span), ds.expr, depth + 1),
+    _ => stmt.fold_stmt(
+      found,
+      fn(acc, expr) { r.in_expr(acc, expr, depth) },
+      fn(acc, block) { r.in_block(acc, block, depth) },
+    ),
+  }
+}
+
+// A loop is a block with a branch in it that ends the loop.
+fn in_loop(
+  r: Reader,
+  found: Found,
+  iter: Expr?,
+  condition: Expr?,
+  body: Block,
+  span: Span,
+  depth: Int,
+) Found {
+  case iter {
+    .Some(expr) => {
+      found = r.in_expr(found, expr, depth)
+      ty := r.type_of(expr)
+
+      case ty {
+        // Without a collection there is no loop.
+        .Never => return found,
+        .Var(_) => {
+          reads := case r.checked.iterable_lowering[expr.id].map(fn(info) { info.kind }) {
+            .Some(.IntoIteratorContract) => ["iter"],
+            _ => ["at", "len"],
+          }
+
+          for name in reads {
+            found = .uses_method(ty, name, span)
+          }
+        },
+        _ => {},
+      }
+    },
+    .None => {},
+  }
+
+  found = .enter(depth, span)
+
+  case condition {
+    .Some(expr) => found = r.in_expr(found, expr, depth + 1),
+    .None => {},
+  }
+
+  found = .enter(depth + 1, span)
+  r.in_block(found, body, depth + 2)
+}
+
+// Note that a block starts inside `depth` others.
+fn enter(found: Found, depth: Int, span: Span) Found {
+  if depth == nesting.max_nesting and !found.too_deep {
+    found.too_deep = true
+    found.body.failure = .Some(nesting.nesting_error(span))
+  }
+
+  found
+}
+
+fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
+  // Nothing can be done with an operand that never completes, so only it is compiled.
+  case first_operand(expr) {
+    .Some(operand) => if r.never_completes(operand) {
+      return r.in_expr(found, operand, depth)
+    },
+    .None => {},
+  }
+
+  found = r.hashed_in_type_of(found, expr)
+  part := fn(acc: Found, e: Expr) { r.in_expr(acc, e, depth) }
+  branch := fn(acc: Found, e: Expr) { r.in_expr(acc.enter(depth, expr.span), e, depth + 1) }
+  block := fn(acc: Found, b: Block) { r.in_block(acc.enter(depth, expr.span), b, depth + 1) }
+
+  case expr.kind {
+    .Call(callee, args) => args.fold(r.in_used(found, callee, expr.span, depth), part),
+    .Ident(_) => r.in_used(found, expr, expr.span, depth),
+    .Field(_, _) => r.in_used(found, expr, expr.span, depth),
+    .Binary(op, lhs, rhs) => case op {
+      .LogicalAnd => branch(part(found, lhs), rhs),
+      .LogicalOr => branch(part(found, lhs), rhs),
+      .Assign => {
+        found = r.in_target(part(found, rhs), lhs, depth)
+
+        if starts_from_variable(lhs) {
+          found
+        } else {
+          found.errors = .append(.Error(.InvalidAssignTarget(.{ span: lhs.span })))
+          found
+        }
+      },
+      _ => r.compared(part(part(found, lhs), rhs), op, lhs, rhs, expr.span),
+    },
+    .Index(base, index) => {
+      found = part(part(found, base), index)
+      name := case index.kind {
+        .Binary(.Range, _, _) => "slice",
+        _ => "at",
+      }
+
+      case r.type_of(base) {
+        .Var(_) => found.uses_method(r.type_of(base), name, expr.span),
+        ty => if name == "slice" {
+          found.uses_method(ty, name, expr.span)
+        } else {
+          found
+        },
+      }
+    },
+    .StringInterp(parts) => parts.fold(
+      found,
+      fn(acc, p) {
+        case p {
+          .Literal(_) => acc,
+          .Interpolation(e) => r
+            .in_expr(acc, e, depth)
+            .uses_method(r.type_of(e), "to_string", expr.span),
+        }
+      },
+    ),
+    .If(condition, then_block, else_expr) => {
+      found = block(part(found, condition), then_block)
+
+      case else_expr {
+        .Some(e) => branch(found, e),
+        .None => found,
+      }
+    },
+    .Case(scrutinee, arms, _) => arms.fold(
+      part(found, scrutinee),
+      fn(acc, arm) { branch(acc, arm.expr) },
+    ),
+    .Cond(arms) => {
+      level := depth
+
+      for arm in arms {
+        case arm.condition {
+          .Some(condition) => {
+            found = r.in_expr(found, condition, level).enter(level, arm.span)
+            level = .inc()
+          },
+          .None => {},
+        }
+
+        found = r.in_expr(found, arm.body, level)
+      }
+
+      found
+    },
+    // A block with a `defer` is one of its own.
+    .BlockExpr(b) => if b.stmts.any(is_defer) and !r.never_completes(expr) {
+      block(found, b)
+    } else {
+      r.in_block(found, b, depth)
+    },
+    .Closure(_, _, body) => r.in_closure(found, expr, body),
+    .Collect(ce) => r.in_loop(found, ce.iter, ce.condition, ce.body, expr.span, depth),
+    .Record(entries) => entries.fold(
+      found,
+      fn(acc, e) { part(acc, e.value.unwrap_or(punned_value(e))) },
+    ),
+    .NamedRecord(_, entries) => entries.fold(
+      found,
+      fn(acc, e) { part(acc, e.value.unwrap_or(punned_value(e))) },
+    ),
+    _ => expr.fold_parts(found, part, block),
+  }
+}
+
+fn in_closure(r: Reader, found: Found, closure: Expr, body: Block) Found {
+  if !r.is_generic {
+    return r.in_block(found, body, 0)
+  }
+
+  own := found
+  own.body = .{ name: found.body.name, uses: [], needs: [], failure: .None }
+  own.is_generic = false
+  own = r.in_block(r.hashed_in_type_of(own, closure), body, 0)
+
+  if own.is_generic {
+    own.body.uses = found.body.uses.concat(own.body.uses)
+    own.body.needs = .fold(found.body.needs, add_need)
+
+    if found.body.failure.is_some() {
+      own.body.failure = found.body.failure
+    }
+
+    return own
+  }
+
+  if own.body.uses.len() > 0 or own.body.needs.len() > 0 or own.body.failure.is_some() {
+    found.body.uses = .append(.PlainClosure(own.body))
+  }
+
+  found.errors = own.errors
+  found.too_deep = own.too_deep
+  found
+}
+
+fn is_defer(stmt: Stmt) Bool {
+  case stmt {
+    .Defer(_) => true,
+    _ => false,
+  }
+}
+
+// `expr` as something that is called or used as a value, by the code at `span`.
+fn in_used(r: Reader, found: Found, expr: Expr, span: Span, depth: Int) Found {
+  found = r.hashed_in_type_of(found, expr)
+
+  case r.checked.uses[expr.id] {
+    .Some(used) => found.body.uses = .append(.Function(used, span)),
+    .None => case r.checked.method_calls[expr.id] {
+      .Some(info) => case expr.kind {
+        .Field(base, _) => if info.contract.is_some() {
+          found = .uses_method(r.type_of(base), info.method_name, span)
+        },
+        _ => {},
+      },
+      .None => {},
+    },
+  }
+
+  case expr.kind {
+    .Ident(_) => found,
+    .Field(base, _) => r.in_expr(found, base, depth),
+    _ => r.in_expr(found, expr, depth),
+  }
+}
+
+// The target of an assignment. What it goes through is read, and then replaced.
+fn in_target(r: Reader, found: Found, target: Expr, depth: Int) Found {
+  case target.kind {
+    .Index(base, index) => {
+      found = r.in_expr(r.in_expr(found, index, depth), base, depth)
+
+      case r.type_of(base) {
+        .Var(_) => found = .uses_method(r.type_of(base), "set_at", target.span),
+        _ => {},
+      }
+
+      r.in_target(found, base, depth)
+    },
+    .Field(base, _) => r.in_target(r.in_expr(found, base, depth), base, depth),
+    _ => found,
+  }
+}
+
+fn starts_from_variable(target: Expr) Bool {
+  case target.kind {
+    .Ident(_) => true,
+    .Index(base, _) => starts_from_variable(base),
+    .Field(base, _) => starts_from_variable(base),
+    _ => false,
+  }
+}
+
+fn compared(r: Reader, found: Found, op: BinOp, lhs: Expr, rhs: Expr, span: Span) Found {
+  ty := r.type_of(lhs)
+  is_equality := op == .Eq or op == .Ne
+
+  if is_equality {
+    has_own := case ty {
+      .Named(tid, _) => r.checked.env.lookup_type_method(tid, "eq").is_some(),
+      _ => false,
+    }
+
+    // Only the tag is compared with a variant that holds nothing.
+    if has_own or !r.is_empty_variant(lhs) and !r.is_empty_variant(rhs) {
+      return found.uses_method(ty, "eq", span)
+    }
+  } else if op == .Lt or op == .Le or op == .Gt or op == .Ge {
+    return found.uses_method(ty, "compare", span)
+  }
+
+  found
+}
+
+fn is_empty_variant(r: Reader, expr: Expr) Bool {
+  case expr.kind {
+    .Variant(_, args) => args.len() == 0,
+    .Field(base, name) => case extract_type_name_expr(base).and_then(fn(owner) { resolve_type_id(
+      r.checked.env,
+      owner,
+    ) }) {
+      .Some(tid) => find_variant_index(r.checked.env, tid, name) >= 0,
+      .None => false,
+    },
+    _ => false,
+  }
+}

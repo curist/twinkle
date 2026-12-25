@@ -1,0 +1,7 @@
+use @std.proc
+
+use .one_line_block_lib
+
+if one_line_block_lib.s == "one" {
+  proc.exit(7)
+}

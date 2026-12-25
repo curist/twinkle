@@ -2,14 +2,24 @@
 //!
 //! Fingerprints capture the "public interface" of a compilation result.
 //! If two fingerprints are equal, downstream dependents don't need recomputation.
-//! Fingerprints intentionally ignore spans, ordering, and internal details.
+//!
+//! So everything in the exports counts that an importer keeps, also what only an editor shows,
+//! like comments and names of parameters. What is left out must be looked up in the module itself:
+//! positions, and the comment at the top of the module.
 
+use compiler.contracts.{spec}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ExportedFunction, ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef}
+use compiler.resolver.{
+  ExportedFunction, ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef, ResolvedTypeParam,
+}
 use lib.query.keys
 
-/// Fingerprint a module's exports — the critical early cutoff boundary.
-/// Same exports → same fingerprint → importers skip recomputation.
+/// Fingerprint what a module offers — the critical early cutoff boundary.
+/// Same fingerprint → importers skip recomputation.
+pub fn fingerprint_interface(path: String, exports: ModuleExports, acts_on_load: Bool) Int {
+  mix_flag(mix_word(fingerprint_exports(exports), keys.hash_text(path)), acts_on_load)
+}
+
 pub fn fingerprint_exports(exports: ModuleExports) Int {
   h := keys.hash_text("exports")
 
@@ -61,6 +71,15 @@ pub fn fingerprint_exports(exports: ModuleExports) Int {
 
   h = mix_word(h, keys.hash_text("methods"))
   h = mix_word(h, methods_h)
+
+  // Hash values
+  h = mix_word(h, keys.hash_text("values"))
+
+  for v in exports.values {
+    h = mix_word(h, keys.hash_text(v.name))
+    h = mix_mono_type(h, v.ty)
+  }
+
   h
 }
 
@@ -68,6 +87,8 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
   h = mix_word(h, keys.hash_text(t.name))
   h = mix_word(h, t.entry.id.id)
   h = mix_word(h, t.entry.arity)
+  h = mix_flag(h, t.entry.is_extern)
+  h = mix_text(h, t.origin)
 
   case t.entry.def {
     .Some(def) => h = mix_type_def(h, def),
@@ -79,20 +100,28 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
 
 fn mix_exported_function(h: Int, f: ExportedFunction) Int {
   h = mix_word(h, keys.hash_text(f.name))
-  h = mix_sig(h, f.sig)
-  h
+  h = mix_word(h, keys.hash_text(f.source_name))
+  h = mix_text(
+    h,
+    f.origin.map(fn(o) {
+      "${o.module_path}::${o.func_name}"
+    }),
+  )
+  mix_sig(h, f.sig)
 }
 
-/// Mix the types of a signature into `h`.
 fn mix_sig(h: Int, sig: FunctionSig) Int {
   h = mix_word(h, keys.hash_text(sig.name))
 
-  for tp in sig.type_params {
-    h = mix_word(h, keys.hash_text(tp.name))
-  }
+  h = mix_type_params(h, sig.type_params)
+  h = mix_word(h, sig.params.len())
 
   for p in sig.params {
     h = mix_mono_type(h, p)
+  }
+
+  for name in sig.param_names {
+    h = mix_word(h, keys.hash_text(name))
   }
 
   case sig.ret {
@@ -100,11 +129,53 @@ fn mix_sig(h: Int, sig: FunctionSig) Int {
     .None => h = mix_word(h, 0),
   }
 
-  if sig.is_pub {
-    mix_word(h, 1)
-  } else {
-    mix_word(h, 0)
+  for need in sig.needs {
+    h = mix_word(h, keys.hash_text(need.to_string()))
   }
+
+  h = mix_text(h, sig.doc)
+  h = mix_text(h, sig.extern_module)
+  mix_flag(h, sig.is_pub)
+}
+
+fn mix_type_params(h: Int, params: Vector<ResolvedTypeParam>) Int {
+  h = mix_word(h, params.len())
+
+  for p in params {
+    h = mix_word(h, keys.hash_text(p.name))
+
+    for bound in p.bounds {
+      case bound {
+        .Builtin(contract, args) => {
+          h = mix_word(h, keys.hash_text(spec(contract).name))
+
+          for arg in args {
+            h = mix_mono_type(h, arg)
+          }
+        },
+      }
+    }
+  }
+
+  h
+}
+
+fn mix_text(h: Int, text: String?) Int {
+  case text {
+    .Some(found) => mix_word(mix_word(h, 1), keys.hash_text(found)),
+    .None => mix_word(h, 0),
+  }
+}
+
+fn mix_flag(h: Int, flag: Bool) Int {
+  mix_word(
+    h,
+    if flag {
+      1
+    } else {
+      0
+    },
+  )
 }
 
 fn mix_mono_type(h: Int, ty: MonoType) Int {
@@ -121,6 +192,7 @@ fn mix_mono_type(h: Int, ty: MonoType) Int {
     .Named(tid, args) => {
       h = mix_word(h, 9)
       h = mix_word(h, tid.id)
+      h = mix_word(h, args.len())
 
       for arg in args {
         h = mix_mono_type(h, arg)
@@ -132,6 +204,7 @@ fn mix_mono_type(h: Int, ty: MonoType) Int {
     .Dict(k, v) => mix_mono_type(mix_mono_type(mix_word(h, 11), k), v),
     .Function(params, ret) => {
       h = mix_word(h, 12)
+      h = mix_word(h, params.len())
 
       for p in params {
         h = mix_mono_type(h, p)
@@ -153,10 +226,7 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
     .Record(name, params, fields) => {
       h = mix_word(h, keys.hash_text("record"))
       h = mix_word(h, keys.hash_text(name))
-
-      for p in params {
-        h = mix_word(h, keys.hash_text(p.name))
-      }
+      h = mix_type_params(h, params)
 
       for f in fields {
         h = mix_word(h, keys.hash_text(f.name))
@@ -168,13 +238,11 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
     .Sum(name, params, variants) => {
       h = mix_word(h, keys.hash_text("sum"))
       h = mix_word(h, keys.hash_text(name))
-
-      for p in params {
-        h = mix_word(h, keys.hash_text(p.name))
-      }
+      h = mix_type_params(h, params)
 
       for v in variants {
         h = mix_word(h, keys.hash_text(v.name))
+        h = mix_word(h, v.tag)
 
         for field_ty in v.fields {
           h = mix_mono_type(h, field_ty)
@@ -186,10 +254,7 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
     .Alias(name, params, ty) => {
       h = mix_word(h, keys.hash_text("alias"))
       h = mix_word(h, keys.hash_text(name))
-
-      for p in params {
-        h = mix_word(h, keys.hash_text(p.name))
-      }
+      h = mix_type_params(h, params)
 
       h = mix_mono_type(h, ty)
       h

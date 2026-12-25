@@ -1,0 +1,290 @@
+//! A text that says what a module means to the compiler: all names, literals, operators and
+//! types, and how they nest, but no positions and no comments. Two sources with the same shape
+//! are the same program.
+
+use compiler.ast
+use compiler.ast.{Block, Expr, Item, LetStmt, Module, Param, Pattern, Stmt, TypeExpr, VariantDecl}
+
+pub fn module_shape(module: Module) String {
+  // The formatter sorts imports.
+  uses: Vector<String> = []
+  rest: Vector<String> = []
+
+  for item in module.items {
+    case item {
+      .Use(decl) => uses = .append(use_shape(decl)),
+      _ => rest = .append(item_shape(item)),
+    }
+  }
+
+  uses.sort().concat(rest).join("\n")
+}
+
+fn list(kind: String, parts: Vector<String>) String {
+  "(${kind} ${parts.join(" ")})"
+}
+
+fn optional<A>(value: A?, shape: fn(A) String) String {
+  case value {
+    .Some(v) => shape(v),
+    .None => "-",
+  }
+}
+
+fn use_shape(decl: ast.UseDecl) String {
+  items := optional(
+    decl.items,
+    fn(items) {
+      names := items.map(fn(item) {
+        (name, alias, _) := item.parts()
+        "${name} as ${alias}"
+      })
+      list("items", names.sort())
+    },
+  )
+  "use ${decl.is_stdlib} ${decl.is_relative} ${decl.path} ${decl.alias} ${items}"
+}
+
+fn item_shape(item: Item) String {
+  case item {
+    .Use(decl) => use_shape(decl),
+    .Type(decl) => {
+      def := case decl.def {
+        .Record(fields) => list(
+          "record",
+          fields.map(fn(f) {
+            "${f.name}: ${type_shape(f.ty)}"
+          }),
+        ),
+        .Sum(variants) => list("sum", variants.map(variant_shape)),
+        .Alias(ty) => type_shape(ty),
+        .ErrorDef(_) => "error",
+      }
+      "type ${decl.is_pub} ${decl.name} ${type_params(decl.type_params)} ${def}"
+    },
+    .Function(decl) => "fn ${decl.is_pub} ${decl.name} ${type_params(decl.type_params)} ".concat(
+      "${params(decl.params)} ${optional(decl.return_type, type_shape)} ${block_shape(decl.body)}",
+    ),
+    .ExternFunction(decl) => "extern ${decl.is_pub} ${decl.module} ${decl.name} ".concat(
+      "${params(decl.params)} ${optional(decl.return_type, type_shape)}",
+    ),
+    .ExternType(decl) => "extern type ${decl.is_pub} ${decl.module} ${decl.name}",
+    .Stmt(stmt) => stmt_shape(stmt),
+    .ErrorItem(_) => "error",
+  }
+}
+
+fn type_params(found: Vector<ast.TypeParam>) String {
+  list(
+    "params",
+    found.map(fn(p) {
+      bounds := p.bounds.map(fn(b) { list(b.segments.join("."), b.type_args.map(type_shape)) })
+      "${p.name}: ${bounds}"
+    }),
+  )
+}
+
+fn params(found: Vector<Param>) String {
+  list(
+    "args",
+    found.map(fn(p) {
+      "${p.name}: ${optional(p.ty, type_shape)}"
+    }),
+  )
+}
+
+fn variant_shape(v: VariantDecl) String {
+  list("${v.name}=${v.tag}", v.fields.map(type_shape))
+}
+
+fn type_shape(ty: TypeExpr) String {
+  case ty.kind {
+    .Path(path) => path.segments.join("."),
+    .Applied(path, args) => list(path.segments.join("."), args.map(type_shape)),
+    .Function(args, ret) => list("fn", args.append(ret).map(type_shape)),
+    .Record(fields) => list(
+      "record",
+      fields.map(fn(f) {
+        "${f.name}: ${type_shape(f.ty)}"
+      }),
+    ),
+    .Sum(variants) => list("sum", variants.map(variant_shape)),
+    .Optional(inner) => list("?", [type_shape(inner)]),
+    .Result(ok, err) => list("!", [type_shape(ok), type_shape(err)]),
+    .Tuple(elems) => list("tuple", elems.map(type_shape)),
+    .ErrorType => "error",
+  }
+}
+
+fn pattern_shape(pat: Pattern) String {
+  case pat.kind {
+    .Wildcard => "_",
+    .Ident(name) => name,
+    .Literal(value) => expr_shape(value),
+    .Variant(name, subs) => list(".${name}", subs.map(pattern_shape)),
+    .QualifiedVariant(path, name, subs) => list(
+      "${path.join(".")}.${name}",
+      subs.map(pattern_shape),
+    ),
+    .Tuple(subs) => list("tuple", subs.map(pattern_shape)),
+    .ErrorPattern => "error",
+  }
+}
+
+fn block_shape(block: Block) String {
+  list("block", block.fold_block([], stmt_part, expr_part)).concat("${block.tail.is_some()}")
+}
+
+fn block_part(found: Vector<String>, block: Block) Vector<String> {
+  found.append(block_shape(block))
+}
+
+fn stmt_part(found: Vector<String>, stmt: Stmt) Vector<String> {
+  found.append(stmt_shape(stmt))
+}
+
+fn expr_part(found: Vector<String>, expr: Expr) Vector<String> {
+  found.append(expr_shape(expr))
+}
+
+fn let_name(s: LetStmt) String {
+  "let ${s.name} ${s.is_pub} ${s.is_rebind} ${optional(s.ty, type_shape)}"
+}
+
+fn stmt_shape(stmt: Stmt) String {
+  name := case stmt {
+    .Let(s) => let_name(s),
+    .LetPattern(s) => "let ${pattern_shape(s.pattern)} ${optional(s.ty, type_shape)}",
+    .For(s) => "for ${s.pattern} ${optional(s.element_pattern, pattern_shape)} ${s.index}",
+    .Return(_) => "return",
+    .Break(_) => "break",
+    .Continue(_) => "continue",
+    .Defer(_) => "defer",
+    .Expr(_) => "expr",
+    .ErrorStmt(_) => "error",
+  }
+  list(name, stmt.fold_stmt([], expr_part, block_part))
+}
+
+// `and`, `or` and the bit operators mean the same with any grouping, and the formatter drops
+// the parentheses.
+fn operands(expr: Expr, op: ast.BinOp) Vector<String> {
+  case expr.kind {
+    .Binary(own, lhs, rhs) => if own == op {
+      return operands(lhs, op).concat(operands(rhs, op))
+    },
+    _ => {},
+  }
+
+  [expr_shape(expr)]
+}
+
+fn expr_shape(expr: Expr) String {
+  name := case expr.kind {
+    .Ident(n) => return n,
+    .IntLit(n) => return n.to_string(),
+    .FloatLit(n) => return "${n}f",
+    .StringLit(s) => return "\"${s}\"",
+    .BoolLit(b) => return b.to_string(),
+    .StringInterp(parts) => list(
+      "text",
+      parts.map(fn(p) {
+        case p {
+          .Literal(s) => "\"${s}\"",
+          .Interpolation(_) => "$",
+        }
+      }),
+    ),
+    .Unary(op, _) => "unary ${unary_name(op)}",
+    .Binary(op, _, _) => if op == .LogicalAnd
+      or op == .LogicalOr
+      or op == .BitAnd
+      or op == .BitOr
+      or op == .BitXor {
+      return list("op ${binary_name(op)}", operands(expr, op))
+    } else {
+      "op ${binary_name(op)}"
+    },
+    .Field(_, n) => "field ${n}",
+    .Case(_, arms, _) => {
+      scrutinee := expr.fold_parts([], expr_part, block_part)[0]
+      return list(
+        "case ${scrutinee}",
+        arms.map(fn(arm) {
+          "${pattern_shape(arm.pattern)} => ${body_shape(arm.expr)}"
+        }),
+      )
+    },
+    .Cond(arms) => return list(
+      "cond",
+      arms.map(fn(arm) {
+        "${optional(arm.condition, expr_shape)} => ${body_shape(arm.body)}"
+      }),
+    ),
+    .Record(entries) => return entries_shape("record", entries),
+    .NamedRecord(n, entries) => return entries_shape("record ${n}", entries),
+    .Variant(n, _) => ".${n}",
+    .Closure(ps, ret, _) => "closure ${params(ps)} ${optional(ret, type_shape)}",
+    .Collect(ce) => "collect ${ce.pattern} ${optional(ce.element_pattern, pattern_shape)} ${ce.index}",
+    kind => ast.name(kind),
+  }
+  list(name, expr.fold_parts([], expr_part, block_part))
+}
+
+// The formatter drops all braces around a body with a single expression.
+fn body_shape(body: Expr) String {
+  case body.kind {
+    .BlockExpr(block) => case block.tail {
+      .Some(tail) => if block.stmts.len() == 0 {
+        return body_shape(tail)
+      },
+      .None => {},
+    },
+    _ => {},
+  }
+
+  expr_shape(body)
+}
+
+fn entries_shape(name: String, entries: Vector<ast.RecordEntry>) String {
+  list(
+    name,
+    entries.map(fn(e) {
+      "${e.name}: ${expr_shape(e.value.unwrap_or_else(fn() { e.punned_value() }))}"
+    }),
+  )
+}
+
+fn unary_name(op: ast.UnOp) String {
+  case op {
+    .Neg => "-",
+    .Not => "!",
+    .BitNot => "~",
+    .Try => "try",
+  }
+}
+
+fn binary_name(op: ast.BinOp) String {
+  case op {
+    .Add => "+",
+    .Sub => "-",
+    .Mul => "*",
+    .Div => "/",
+    .Mod => "%",
+    .Eq => "==",
+    .Ne => "!=",
+    .Lt => "<",
+    .Le => "<=",
+    .Gt => ">",
+    .Ge => ">=",
+    .LogicalAnd => "and",
+    .LogicalOr => "or",
+    .BitAnd => "&",
+    .BitOr => "|",
+    .BitXor => "^",
+    .Shl => "<<",
+    .Shr => ">>",
+    .Range => "..",
+    .Assign => "=",
+  }
+}

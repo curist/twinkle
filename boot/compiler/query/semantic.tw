@@ -13,6 +13,7 @@ use compiler.query.occurrences.{OccurrenceIndex}
 use compiler.query.stage_runner
 use compiler.resolver.{ResolveResult, ResolvedEnv}
 use lib.query.keys
+use lib.source.diagnostics.{has_errors}
 use lib.source.identity
 use lib.source.span.{Span}
 
@@ -34,23 +35,30 @@ type OccBuildResult = .{ cache: cache.Store, occurrences: OccurrenceIndex? }
 
 pub type WorkspaceOccurrences = .{ cache: cache.Store, indexes: Vector<OccurrenceIndex> }
 
+/// `key` stands for everything that the index depends on. A module without one, such as a module
+/// with errors, has its index built each time.
 fn build_occurrences_cached(
   store: cache.Store,
   canonical_path: String,
   uri: String,
   parsed: cache.ParsedModule?,
   typed: CheckResult?,
-  key: Int,
+  key: Int?,
 ) OccBuildResult {
   p := case parsed {
     .Some(value) => value,
     .None => return .{ cache: store, occurrences: .None },
   }
 
-  cached := store.get_occurrences(canonical_path, key)
+  case key {
+    .Some(k) => {
+      cached := store.get_occurrences(canonical_path, k)
+      store = cached.store
 
-  case cached.value {
-    .Some(index) => return .{ cache: cached.store, occurrences: .Some(index) },
+      if cached.value.is_some() {
+        return .{ cache: store, occurrences: cached.value }
+      }
+    },
     .None => {},
   }
 
@@ -59,13 +67,9 @@ fn build_occurrences_cached(
     .None => occurrence_build.build_lexical(canonical_path, uri, p.module),
   }
 
-  .{ cache: cached.store.put_occurrences(canonical_path, key, index), occurrences: .Some(index) }
-}
-
-fn occurrence_key(store: cache.Store, canonical_path: String) Int {
-  case store.module_hash(canonical_path) {
-    .Some(k) => k,
-    .None => 0,
+  .{
+    cache: key.map(fn(k) { store.put_occurrences(canonical_path, k, index) }).unwrap_or(store),
+    occurrences: .Some(index),
   }
 }
 
@@ -84,8 +88,8 @@ pub fn occurrences_for_modules(store: cache.Store, modules: Vector<String>) Work
       canonical,
       id.uri,
       store.latest_parsed(canonical),
-      store.latest_typed(canonical),
-      occurrence_key(store, canonical),
+      store.typed_of_parsed(canonical),
+      store.module_hash(canonical),
     )
     store = res.cache
 
@@ -150,14 +154,13 @@ pub fn snapshot_workspace_from_cache_opt(
     .Some(value) => value,
     .None => return .None,
   }
-  resolved := case store.latest_resolved(canonical) {
+  typed := case store.typed_of_parsed(canonical) {
     .Some(value) => value,
     .None => return .None,
   }
-  typed := case store.latest_typed(canonical) {
-    .Some(value) => value,
-    .None => return .None,
-  }
+
+  // A module of an import cycle has none.
+  resolved := store.latest_resolved(canonical)
   version: Int? = .None
 
   for doc in input.open_documents {
@@ -179,7 +182,7 @@ pub fn snapshot_workspace_from_cache_opt(
       id.uri,
       .Some(parsed),
       .Some(typed),
-      occurrence_key(store, canonical),
+      store.module_hash(canonical),
     )
   } else {
     OccBuildResult.{ cache: store, occurrences: .None }
@@ -193,7 +196,7 @@ pub fn snapshot_workspace_from_cache_opt(
       project_root: input.project_root,
       version,
       parsed: .Some(parsed),
-      resolved: .Some(resolved),
+      resolved,
       typed: .Some(typed),
       occurrences: occ_res.occurrences,
       diagnostics: [],
@@ -252,7 +255,7 @@ pub fn snapshot_workspace_opt(
   }
 
   // Run full workspace analysis (resolves imports from disk/overlays).
-  result := diagnostics.analyze_workspace(store, input, .None)
+  result := diagnostics.analyze_workspace(store, input)
   cur_cache := result.cache
 
   // Find the canonical path for this entry so we can look up cached artifacts.
@@ -288,7 +291,7 @@ pub fn snapshot_workspace_opt(
   // Extract cached artifacts for the entry module.
   parsed := cur_cache.latest_parsed(canonical)
   resolved := cur_cache.latest_resolved(canonical)
-  typed := cur_cache.latest_typed(canonical)
+  typed := cur_cache.typed_of_parsed(canonical)
   occ_res := if with_occurrences {
     build_occurrences_cached(
       cur_cache,
@@ -296,7 +299,7 @@ pub fn snapshot_workspace_opt(
       id.uri,
       parsed,
       typed,
-      occurrence_key(cur_cache, canonical),
+      cur_cache.module_hash(canonical),
     )
   } else {
     OccBuildResult.{ cache: cur_cache, occurrences: .None }
@@ -312,7 +315,7 @@ pub fn snapshot_workspace_opt(
     typed,
     occurrences: occ_res.occurrences,
     diagnostics: entry_diags,
-    ok: entry_diags.len() == 0 and typed != .None,
+    ok: !entry_diags.any(fn(d) { d.severity == .Error }) and typed != .None,
   }
 }
 
@@ -328,14 +331,16 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
   cur_cache := parsed_out.store
   parsed := parsed_out.value
 
-  if parsed.diagnostics.len() > 0 {
+  parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
+
+  if has_errors(parsed.diagnostics) {
     occ_res := build_occurrences_cached(
       cur_cache,
       id.path,
       id.uri,
       .Some(parsed),
       .None,
-      keys.module_hash(source_hash, 0),
+      .Some(keys.module_hash(source_hash, 0)),
     )
 
     return .{
@@ -348,7 +353,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .None,
       typed: .None,
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
+      diagnostics: parse_diags,
       ok: false,
     }
   }
@@ -364,7 +369,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.uri,
       .Some(parsed),
       .None,
-      keys.module_hash(source_hash, 0),
+      .Some(keys.module_hash(source_hash, 0)),
     )
 
     return .{
@@ -377,7 +382,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .None,
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("resolve", resolved.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("resolve", resolved.diagnostics)),
       ok: false,
     }
   }
@@ -393,7 +398,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.uri,
       .Some(parsed),
       .Some(checked),
-      keys.module_hash(source_hash, 0),
+      .Some(keys.module_hash(source_hash, 0)),
     )
 
     return .{
@@ -406,7 +411,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .Some(checked),
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("check", checked.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("check", checked.diagnostics)),
       ok: false,
     }
   }
@@ -418,7 +423,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     id.uri,
     .Some(parsed),
     .Some(checked),
-    keys.module_hash(source_hash, 0),
+    .Some(keys.module_hash(source_hash, 0)),
   )
 
   .{
@@ -431,7 +436,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     resolved: .Some(resolved),
     typed: .Some(checked),
     occurrences: occ_res.occurrences,
-    diagnostics: [],
+    diagnostics: parse_diags,
     ok: true,
   }
 }

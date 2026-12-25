@@ -1,8 +1,8 @@
-// Error: referencing a generic function without calling it or annotating it
-// produces an unsolved MetaVar in the inferred return type.
+// Rejected by stage0 only, which cannot infer a result type that is still open. The boot
+// compiler accepts this: the open part of the result becomes a type parameter of `foo`.
 
 fn id<A>(x: A) A { x }
 
 fn foo() {
-    id    // should fail: ambiguous type (MetaVar escapes into return/body)
+    id    // stage0: ambiguous type
 }

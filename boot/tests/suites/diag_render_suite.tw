@@ -248,7 +248,9 @@ pub fn suite() runner.Suite {
     .test(
       "UnusedImport: severity is Warning, title contains binding name",
       fn() {
-        kind := DiagKind.Warning(.UnusedImport(.{ span: s(4, 11), binding: "my_mod" }))
+        kind := DiagKind.Warning(
+          .UnusedImport(.{ span: s(4, 11), binding: "my_mod", acts_on_load: false }),
+        )
         r := diag_render.to_report(kind, ctx())
 
         case r.severity {

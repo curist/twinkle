@@ -2,8 +2,8 @@
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
-STAGE3_WASM ?= /tmp/twinkle-selfhost/stage3.wasm
-STAGE4_WASM ?= /tmp/twinkle-selfhost/stage4.wasm
+STAGE3_WASM ?= target/selfhost/stage3.wasm
+STAGE4_WASM ?= target/selfhost/stage4.wasm
 DENO_BIN    ?= deno
 # The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
 # suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
@@ -24,6 +24,7 @@ help:
 	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
+	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
 	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
 	@printf '  make fmt               Format boot compiler .tw source files\n'
@@ -59,8 +60,24 @@ target/release/twk: $(RUST_SRCS)
 # Refresh target/boot.wasm from current boot sources and verify the fixed point.
 # Stage0 (Rust) → stage1, stage1 → stage2, stage2 → stage3, stage3 → stage4.
 # Compare stage3 == stage4 (both built by boot compilers, avoiding Rust/boot
-# encoder divergence in the stage2 vs stage3 comparison).
+# encoder divergence in the stage2 vs stage3 comparison). If stage2 == stage3
+# already, stage4 would be built by the same compiler again, so it is skipped.
 stage2: $(STAGE2_WASM)
+
+# Rebuild target/boot.wasm from its previous version, without stage0. Faster, but
+# does not show that stage0 can still build the compiler; `make stage2` does.
+.PHONY: quick-stage2
+quick-stage2: boot/lib/module/core_lib.tw
+	STAGE2_WASM="$(STAGE2_WASM)" TWK_CLI="$(TWK_CLI)" tools/quick_stage2.sh
+
+# After a quick rebuild target/boot.wasm is newer than the sources. An explicit
+# request for the full loop must run it all the same.
+QUICK_MARK := $(STAGE2_WASM).quick
+ifneq ($(filter stage2 bundle-cli cli,$(MAKECMDGOALS)),)
+ifneq ($(wildcard $(QUICK_MARK)),)
+.PHONY: $(STAGE2_WASM)
+endif
+endif
 
 boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS) tools/generate_core_lib.py
 	python3 tools/generate_core_lib.py
@@ -84,14 +101,19 @@ $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target
 	@printf '\n==> Build stage3 compiler with stage2 -> $(STAGE3_WASM)\n'
 	@mkdir -p $(dir $(STAGE3_WASM))
 	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build -o $(STAGE3_WASM)
-	@printf '\n==> Adopt stage3 as stage2 (converge to boot-compiled baseline)\n'
-	@cp $(STAGE3_WASM) $(STAGE2_WASM)
-	@printf '\n==> Build stage4 compiler with stage3 -> $(STAGE4_WASM)\n'
-	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build -o $(STAGE4_WASM)
-	@printf '\n==> Compare stage3 and stage4 WASM\n'
-	@cmp -s $(STAGE2_WASM) $(STAGE4_WASM) \
-		&& printf 'Fixed point reached: stage3 == stage4\n' \
-		|| { printf 'error: fixed point mismatch; compare files: $(STAGE2_WASM) $(STAGE4_WASM)\n' >&2; exit 1; }
+	@if cmp -s $(STAGE2_WASM) $(STAGE3_WASM); then \
+		printf '\nFixed point reached: stage2 == stage3\n'; \
+	else \
+		printf '\n==> Adopt stage3 as stage2 (converge to boot-compiled baseline)\n'; \
+		cp $(STAGE3_WASM) $(STAGE2_WASM) || exit 1; \
+		printf '\n==> Build stage4 compiler with stage3 -> $(STAGE4_WASM)\n'; \
+		BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build -o $(STAGE4_WASM) || exit 1; \
+		printf '\n==> Compare stage3 and stage4 WASM\n'; \
+		cmp -s $(STAGE2_WASM) $(STAGE4_WASM) \
+			&& printf 'Fixed point reached: stage3 == stage4\n' \
+			|| { printf 'error: fixed point mismatch; compare files: $(STAGE2_WASM) $(STAGE4_WASM)\n' >&2; exit 1; }; \
+	fi
+	@rm -f $(QUICK_MARK)
 	@printf '\nSelf-host loop completed successfully.\n'
 
 # Build the runtime trap-trace renderer library beside the boot compiler. It is

@@ -5,6 +5,8 @@ use @std.testing as runner
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
+use lib.source.diagnostics
+use tests.helpers.codegen_harness
 
 fn format_ok(src: String) Result<String, String> {
   lexed := lexer.lex(src, 0)
@@ -19,7 +21,7 @@ fn format_ok(src: String) Result<String, String> {
     return .Err("expected no parser diagnostics")
   }
 
-  .Ok(formatter.format(parsed.value, lexed.value, src))
+  formatter.format(parsed.value, lexed.value, src).map_err(diagnostics.message)
 }
 
 fn read_case(name: String, suffix: String) Result<String, String> {
@@ -43,9 +45,16 @@ fn assert_fmt_case(name: String) fn() Result<Void, String> {
   }
 }
 
+fn formats_to(src: String, expected: String) fn() Result<Void, String> {
+  fn() {
+    try assert.equal(try format_ok(src), expected)
+    assert.equal(try format_ok(expected), expected)
+  }
+}
+
 fn test_unicode_escape_formatting() Result<Void, String> {
   formatted := try format_ok("fn f() String { \"\\u{0065}\" }")
-  assert.equal(formatted, "fn f() String {\n  \"e\"\n}\n")
+  assert.equal(formatted, "fn f() String {\n  \"\\u{0065}\"\n}\n")
 }
 
 fn test_tuple_formatting() Result<Void, String> {
@@ -120,6 +129,14 @@ fn test_tuple_pattern_formatting() Result<Void, String> {
   assert.equal(reformatted, formatted)
 }
 
+// The program of a fixture exits with 0 when its strings have the expected content.
+fn test_multiline_return_in_arm_keeps_the_string() Result<Void, String> {
+  original := try read_case("multiline_return_arm", "original")
+  try assert.equal(try codegen_harness.run_exit_code(original), 0)
+  formatted := try format_ok(original)
+  assert.equal(try codegen_harness.run_exit_code(formatted), 0)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("fmt")
@@ -129,7 +146,42 @@ pub fn suite() runner.Suite {
     .test("preserves right-nested non-associative binary parens", assert_fmt_case("binary_parens"))
     .test("breaks logical or chains by alternative", assert_fmt_case("logical_or_chain"))
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
-    .test("formats unicode escapes as scalars", test_unicode_escape_formatting)
+    .test("keeps unicode escapes as written", test_unicode_escape_formatting)
+    .test(
+      "keeps comments in an import list that is not in order",
+      formats_to(
+        "use lib.{b, // about b\n  // about a\n  a,\n  // last\n}\nuse m.{d,\n  // about c\n  c}\n",
+        "use lib.{\n  // about a\n  a,\n  b, // about b\n  // last\n}\nuse m.{\n  // about c\n  c,\n  d,\n}\n",
+      ),
+    )
+    .test(
+      "keeps a comment in the index of a rebind",
+      formats_to(
+        "xs[id(0, // offset\n 1)] = .add_one()\n",
+        "xs[id(\n  0, // offset\n  1,\n)] = .add_one()\n",
+      ),
+    )
+    .test(
+      "keeps a doc comment at the end of its line",
+      formats_to(
+        "x := 1 /// about x\nfn g() {}\ntype C = {\n  Red, /// r\n  Green, /// g\n}\ntype R = .{\n  a: Int, /// a\n  b: Int /// b\n}\nextern m {\n  fn f() /// f\n  type T /// t\n}\ny := case x {\n  1 => 2, /// one\n  _ => 3 /// other\n}\n",
+        "x := 1 /// about x\n\nfn g() {}\n\ntype C = {\n  Red, /// r\n  Green, /// g\n}\n\ntype R = .{\n  a: Int, /// a\n  b: Int, /// b\n}\n\nextern m {\n  fn f() /// f\n  type T /// t\n}\n\ny := case x {\n  1 => 2, /// one\n  _ => 3, /// other\n}\n",
+      ),
+    )
+    .test(
+      "a doc comment inside a declaration does not start its description",
+      formats_to(
+        "/// Main.\nfn f()\n/// Result.\nInt { 1 }\n",
+        "/// Main.\n/// Result.\nfn f() Int {\n  1\n}\n",
+      ),
+    )
+    .test(
+      "keeps a comment on the line of a receiver",
+      formats_to(
+        "ys := xs // the list\n  .map(f)\n  .len()\nzs := xs // again\n  .map(f)\n",
+        "ys := xs // the list\n  .map(f)\n  .len()\nzs := xs // again\n  .map(f)\n",
+      ),
+    )
     .test("formats tuple literals and types, idempotent", test_tuple_formatting)
     .test("keeps parens around a not'd binary expression", test_unary_not_preserves_binary_parens)
     .test("keeps parens around a negated binary expression", test_unary_neg_preserves_binary_parens)
@@ -142,6 +194,14 @@ pub fn suite() runner.Suite {
       assert_fmt_case("multiline_trailing_newline"),
     )
     .test("reflows multiline block in return", assert_fmt_case("multiline_return"))
+    .test(
+      "puts the comma after a multiline return in an arm on its own line",
+      assert_fmt_case("multiline_return_arm"),
+    )
+    .test(
+      "a multiline return in an arm keeps its string",
+      test_multiline_return_in_arm_keeps_the_string,
+    )
     .test("preserves multiline block in a record field", assert_fmt_case("multiline_record_field"))
     .test("preserves multiline block in a call argument", assert_fmt_case("multiline_call_arg"))
     .test(
@@ -222,5 +282,11 @@ pub fn suite() runner.Suite {
       "preserves a blank between a module doc and a doc-less declaration",
       assert_fmt_case("module_doc_blank_before_decl"),
     )
+    .test("keeps comments in and around operands once", assert_fmt_case("operand_comments"))
+    .test("keeps comments at the end of case and cond arms", assert_fmt_case("arm_end_comments"))
+    .test("keeps comments before and in each kind of item", assert_fmt_case("item_comments"))
+    .test("keeps comments at the braces of blocks", assert_fmt_case("block_comments"))
+    .test("keeps comments at the brackets of lists", assert_fmt_case("list_comments"))
+    .test("keeps a file that has only comments", assert_fmt_case("only_comments"))
     .test("formats tuple binding and destructuring forms", assert_fmt_case("tuple_binding"))
 }

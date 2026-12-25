@@ -22,7 +22,6 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     diagnostics_tier: .Full,
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
-    closure_snapshot: .None,
   }
 }
 
@@ -41,7 +40,6 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     diagnostics_tier: .Full,
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
-    closure_snapshot: .None,
   }
 }
 

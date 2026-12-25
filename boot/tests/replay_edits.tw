@@ -1,0 +1,379 @@
+//! Replays edits in one language server and compares it after each step with a new one.
+//!
+//!   replay_edits.wasm <folder> <steps.json> <seed> <positions per file>
+//!
+//! `tools/edit_fuzz/run.py` writes the steps. Whatever a client sees must be the same: the diagnostics of the open
+//! files, and the answers to requests at random names in them.
+
+use @std.fs
+use @std.proc
+
+use compiler.imports
+use lib.json
+use lib.json.{Json}
+use lib.lsp.server_core
+use lib.lsp.server_core.{State}
+use lib.source.diagnostics.{has_errors}
+
+type Op = .{ kind: String, file: String, text: String }
+
+type ReplayStep = .{ name: String, ops: Vector<Op> }
+
+/// A server and what its client was told.
+type Client = .{ server: State, shown: Dict<String, String> }
+
+args := proc.args()
+root := args[1]
+steps := json.parse_decode(fs.read_text(args[2]).ok().unwrap(), step_decoder().list()).ok().unwrap()
+random := Cell.new(number(args[3]))
+per_file := number(args[4])
+compared := Cell.new(0)
+skipped := Cell.new(0)
+
+fn number(text: String) Int {
+  text.utf8_bytes().fold(0, fn(n, b) { 10 * n + b.to_int() - 48 })
+}
+
+fn step_decoder() json.Decoder<ReplayStep> {
+  op := json.map3(
+    fn(kind: String, file: String, text: String) { Op.{ kind, file, text } },
+    json.field("kind", json.string()),
+    json.field("file", json.string()),
+    json.field("text", json.string()),
+  )
+  json.map2(
+    fn(name: String, ops: Vector<Op>) { ReplayStep.{ name, ops } },
+    json.field("name", json.string()),
+    json.field("ops", op.list()),
+  )
+}
+
+fn next_random(random: Cell<Int>, below: Int) Int {
+  n := (random.get() * 1103515245 + 12345) % 2147483648
+  random.set(n)
+  n / 65536 % below
+}
+
+fn uri_of(root: String, file: String) String {
+  "file://${root}/${file}"
+}
+
+fn document(fields: Vector<json.Field>) Json {
+  json.object([json.kv("textDocument", json.object(fields))])
+}
+
+fn notify(client: Client, method: String, params: Json) Client {
+  step := client.server.handle_message(.Notification(.{ method, params: .Some(params) }))
+  client.server = step.state
+  client.see(step.outgoing)
+}
+
+fn see(client: Client, outgoing: Vector<Json>) Client {
+  for message in outgoing {
+    params := message.decode(json.field("params", json.raw())).ok().unwrap()
+    uri := params.decode(json.field("uri", json.string())).ok().unwrap()
+    client.shown[uri] = in_order(params.decode(json.field("diagnostics", json.raw())).ok().unwrap())
+  }
+
+  client
+}
+
+fn open(client: Client, uri: String, text: String) Client {
+  client.notify(
+    "textDocument/didOpen",
+    document([
+      json.kv("uri", .Str(uri)),
+      json.kv("languageId", .Str("twinkle")),
+      json.kv("version", .Int(1)),
+      json.kv("text", .Str(text)),
+    ]),
+  )
+}
+
+fn close(client: Client, uri: String) Client {
+  client = .notify("textDocument/didClose", document([json.kv("uri", .Str(uri))]))
+  client.shown = .remove(uri)
+  client
+}
+
+fn change(client: Client, uri: String, text: String, version: Int) Client {
+  client.notify(
+    "textDocument/didChange",
+    json.object([
+      json.kv(
+        "textDocument",
+        json.object([json.kv("uri", .Str(uri)), json.kv("version", .Int(version))]),
+      ),
+      json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])])),
+    ]),
+  )
+}
+
+/// Saving a file starts the analysis of the whole workspace.
+fn save(client: Client) Client {
+  open_files := client.server.documents.docs.keys()
+
+  if open_files.len() == 0 {
+    return client
+  }
+
+  client = .notify("textDocument/didSave", document([json.kv("uri", .Str(open_files[0]))]))
+  step := client.server.publish_due_diagnostics()
+  client.server = step.state
+  client.see(step.outgoing)
+}
+
+type Answer = .{ client: Client, text: String }
+
+fn ask(client: Client, method: String, uri: String, line: Int, character: Int) Answer {
+  at := json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))])
+  params := json.object([
+    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
+    json.kv("position", at),
+    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
+    json.kv("newName", .Str("renamed")),
+    json.kv(
+      "range",
+      json.object([
+        json.kv("start", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))])),
+        json.kv("end", json.object([json.kv("line", .Int(100000)), json.kv("character", .Int(0))])),
+      ]),
+    ),
+  ])
+  step := client.server.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+  client.server = step.state
+  .{ client, text: in_order(step.outgoing[0]) }
+}
+
+/// The text of `value` without the order of its arrays, which no client depends on.
+fn in_order(value: Json) String {
+  case value {
+    .Array(items) => "[${items.map(in_order).sort().join(",")}]",
+    .Object(fields) => {
+      keys := fields.keys().sort()
+      "{${keys
+        .map(fn(k) {
+          "${k}:${in_order(fields[k].unwrap())}"
+        })
+        .join(",")}}"
+    },
+    _ => value.to_string(),
+  }
+}
+
+fn same_start(a: String, b: String) Int {
+  i := 0
+
+  for i < a.len() and i < b.len() and a[i] == b[i] {
+    i = .inc()
+  }
+
+  i
+}
+
+fn around(text: String, at: Int) String {
+  text.slice(0.max(at - 150), text.len().min(at + 250))
+}
+
+type Place = .{ line: Int, character: Int, name: String }
+
+fn is_name_byte(b: Byte) Bool {
+  b.is_alnum() or b.to_int() == 95
+}
+
+/// The names in `text`, and the places after a dot.
+fn places(text: String) Vector<Place> {
+  found: Vector<Place> = []
+  line := 0
+  start := 0
+
+  for i in 0..text.len() {
+    if text[i].to_int() == 10 {
+      line = .inc()
+      start = i + 1
+    } else if text[i].to_int() < 128
+      and is_name_byte(text[i]) and (i == 0 or !is_name_byte(text[i - 1])) {
+      end := i
+
+      for end < text.len() and is_name_byte(text[end]) {
+        end = .inc()
+      }
+
+      found = .append(.{ line, character: i - start, name: text.slice(i, end) })
+    }
+  }
+
+  found
+}
+
+fn module_path(root: String, uri: String) String {
+  imports.canonical_module_path(
+    uri.slice("file://".len(), uri.len()),
+    imports.make_canonical_roots(root),
+  )
+}
+
+/// Whether a file cannot be parsed or imports a missing one. Then a new server does not know all
+/// files that use a name. One that knew them before may tell more.
+fn has_broken_file(server: State, root: String, text_of: Dict<String, String>) Bool {
+  text_of
+    .keys()
+    .any(fn(file) {
+      path := module_path(root, uri_of(root, file))
+      parsed := case server.query_cache.latest_parsed(path) {
+        .Some(found) => found,
+        .None => return true,
+      }
+      plan := imports.plan_dependencies_with_exists(
+        parsed.module,
+        path,
+        root,
+        fn(wanted: String) Bool { !wanted.starts_with("${root}/")
+          or text_of.has(wanted.slice(root.len() + 1, wanted.len())) },
+      )
+      has_errors(parsed.diagnostics) or plan.is_err()
+    })
+}
+
+fn finds_uses(method: String) Bool {
+  method == "textDocument/references" or method == "textDocument/rename"
+}
+
+at_place := [
+  "textDocument/hover",
+  "textDocument/definition",
+  "textDocument/typeDefinition",
+  "textDocument/references",
+  "textDocument/completion",
+  "textDocument/signatureHelp",
+  "textDocument/prepareRename",
+  "textDocument/rename",
+  "textDocument/documentHighlight",
+]
+whole_file := [
+  "textDocument/documentSymbol",
+  "textDocument/inlayHint",
+  "textDocument/semanticTokens/full",
+]
+
+kept := Client.{ server: server_core.initial_state(), shown: Dict.new() }
+failed := false
+
+text_of: Dict<String, String> = Dict.new()
+
+for step, n in steps {
+  for op in step.ops {
+    if op.kind != "close" {
+      text_of[op.file] = op.text
+    } else if !fs.exists("${root}/${op.file}") {
+      text_of = .remove(op.file)
+    }
+
+    uri := uri_of(root, op.file)
+    kept = case op.kind {
+      "open" => kept.open(uri, op.text),
+      "change" => kept.change(uri, op.text, n + 1),
+      "close" => kept.close(uri),
+      _ => {
+        fs.write_text("${root}/${op.file}", op.text).ok().unwrap()
+        kept
+      },
+    }
+  }
+
+  open_files := kept.server.documents.docs.keys()
+
+  // While one types, an editor asks before the workspace is analyzed.
+  for uri in open_files {
+    if next_random(random, 4) == 0 {
+      found := places(kept.server.documents.docs[uri].unwrap().text)
+
+      if found.len() > 0 {
+        place := found[next_random(random, found.len())]
+        method := at_place[next_random(random, at_place.len())]
+        kept = kept.ask(method, uri, place.line, place.character).client
+      }
+    }
+  }
+
+  kept = .save()
+  new := Client.{ server: server_core.initial_state(), shown: Dict.new() }
+
+  for uri in open_files {
+    new = .open(uri, kept.server.documents.docs[uri].unwrap().text)
+  }
+
+  new = .save()
+
+  is_broken := has_broken_file(new.server, root, text_of)
+  report := fn(place: String, what: String, got: String, wanted: String) {
+    at := same_start(got, wanted)
+    println("step ${n} (${step.name}): ${what} in ${place}")
+    println("  kept server ${around(got, at)}")
+    println("  new server  ${around(wanted, at)}")
+  }
+
+  for uri in open_files {
+    got := kept.shown[uri].unwrap_or("[]")
+    wanted := new.shown[uri].unwrap_or("[]")
+    compared.set(compared.get() + 1)
+
+    if got != wanted {
+      report(uri, "diagnostics", got, wanted)
+      failed = true
+    }
+
+    // Without a result of the check the kept server answers from the last one that it has.
+    if new.server.query_cache.latest_typed(module_path(root, uri)).is_none() {
+      skipped.set(skipped.get() + 1)
+      continue
+    }
+
+    text := kept.server.documents.docs[uri].unwrap().text
+    found := places(text)
+    questions: Vector<(String, Place)> = whole_file.map(fn(method) {
+      (method, Place.{ line: 0, character: 0, name: "" })
+    })
+
+    if found.len() > 0 {
+      for _ in 0..per_file {
+        place := found[next_random(random, found.len())]
+        method := at_place[next_random(random, at_place.len())]
+
+        // Members are completed after the dot, other names after their first letter.
+        if !(is_broken and finds_uses(method)) {
+          questions = .append((method, place))
+        }
+      }
+    }
+
+    for question in questions {
+      (method, place) := question
+      a := kept.ask(method, uri, place.line, place.character)
+      b := new.ask(method, uri, place.line, place.character)
+      kept = a.client
+      new = b.client
+      compared.set(compared.get() + 1)
+
+      if a.text != b.text {
+        report(
+          "${uri.split("/").last().unwrap()}:${place.line + 1}:${place.character + 1} `${place.name}`",
+          method,
+          a.text,
+          b.text,
+        )
+        failed = true
+      }
+    }
+  }
+
+  if failed {
+    break
+  }
+}
+
+println("${compared.get()} answers compared, ${skipped.get()} files without a result")
+
+if failed {
+  proc.exit(1)
+}

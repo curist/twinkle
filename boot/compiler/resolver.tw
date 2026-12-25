@@ -19,6 +19,9 @@ use .mono_type.{
   MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
   stored_type,
 }
+use .needs.{Need}
+use .query.type_registry
+use .query.type_registry.{TypeRegistry}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -144,6 +147,8 @@ pub type FunctionSig = .{
   doc: String?,
   extern_module: String?,
   is_pub: Bool,
+  // Found by `signature_needs` once the module is checked.
+  needs: Vector<Need>,
 }
 
 /// Canonical defining-site identity for an imported function.
@@ -181,6 +186,8 @@ pub type MethodEntry = .{ method_name: String, function_name: String }
 pub type ResolvedEnv = .{
   // The module that is resolved in this environment, where that matters.
   module_path: String,
+  // Where the types that the module declares are in `types`.
+  own_types: Range,
   types: Vector<TypeEntry>,
   type_names: Vector<String>,
   type_bindings: Dict<String, TypeId>,
@@ -201,6 +208,7 @@ pub type ResolvedEnv = .{
 pub fn empty_env() ResolvedEnv {
   .{
     module_path: "",
+    own_types: 0..0,
     types: [],
     type_names: [],
     type_bindings: Dict.new(),
@@ -423,36 +431,6 @@ pub fn with_types(env: ResolvedEnv, types: Vector<TypeEntry>, type_names: Vector
   env
 }
 
-/// Extend the types vector with entries from a larger accumulated vector.
-/// Keeps existing type_bindings intact; only adds new type entries
-/// (those beyond the current env.types.len()) without creating bindings.
-/// This ensures TypeIds are globally unique across modules.
-pub fn extend_types_from(
-  env: ResolvedEnv,
-  acc_types: Vector<TypeEntry>,
-  acc_type_names: Vector<String>,
-  acc_type_origins: Dict<Int, String>,
-) ResolvedEnv {
-  for i in 0..acc_types.len() {
-    entry := acc_types[i]
-
-    if env.find_type_entry_index(entry.id) == .None {
-      env.types = .append(entry)
-      env.type_names = .append(acc_type_names[i])
-      env.type_index[acc_type_names[i]] = env.types.len() - 1
-      env.type_id_index[entry.id.id] = env.types.len() - 1
-    }
-  }
-
-  for tid, origin in acc_type_origins {
-    if !env.type_origins.has(tid) {
-      env.type_origins[tid] = origin
-    }
-  }
-
-  env
-}
-
 fn with_functions_impl(env: ResolvedEnv, functions: Vector<FunctionSig>, bind_all_when_empty: Bool) ResolvedEnv {
   // Rebuild func index from scratch
   idx: Dict<String, Int> = Dict.new()
@@ -517,6 +495,17 @@ pub fn with_stored_types(env: ResolvedEnv) ResolvedEnv {
 
 pub fn with_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
   env.with_functions_impl(functions, true)
+}
+
+/// Replace the functions by the same ones with other types. The names stay, and with them
+/// the bindings, origins and the index.
+pub fn with_changed_signatures(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
+  if env.function_bindings.len() == 0 {
+    return env.with_functions(functions)
+  }
+
+  env.functions = functions
+  env
 }
 
 pub fn with_registered_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
@@ -695,10 +684,8 @@ pub fn has_function(env: ResolvedEnv, name: String) Bool {
 
 pub type ResolveResult = .{ env: ResolvedEnv, diagnostics: Vector<diag.DiagKind> }
 
-/// Result of cursor-threaded declaration collection.
-/// `start_id` / `next_id` delimit the TypeId range this module allocated,
-/// so a group can thread a shared cursor and keep IDs disjoint across members.
-pub type DeclCollection = .{ result: ResolveResult, start_id: Int, next_id: Int }
+/// The declarations of a module, and `ids` with the ids of its types.
+pub type DeclCollection = .{ result: ResolveResult, ids: TypeRegistry }
 
 fn all_exported_types(exports: ModuleExports) Vector<ExportedType> {
   exports.visible_types.concat(exports.support_types)
@@ -1381,6 +1368,12 @@ fn prelude_internal_function_name(alias: String, exported_name: String) String {
   }
 }
 
+// The signatures that every environment starts with do not have the `needs`.
+fn lacks_prelude_function(env: ResolvedEnv, name: String, origin: FunctionOrigin, sig: FunctionSig) Bool {
+  !env.has_function(name)
+    or sig.needs.len() > 0 and env.lookup_function_origin(name).unwrap_or(origin) == origin
+}
+
 pub fn merge_prelude_exports(
   env: ResolvedEnv,
   alias: String,
@@ -1392,7 +1385,13 @@ pub fn merge_prelude_exports(
   visible_functions := exports.visible_function_names()
 
   for exported in exports.all_exported_functions() {
-    if !cur.has_function(exported.name) {
+    // Re-exports preserve the original defining origin.
+    origin := case exported.origin {
+      .Some(o) => o,
+      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
+    }
+
+    if cur.lacks_prelude_function(exported.name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(exported.name, reg.type_ids))
     }
 
@@ -1406,17 +1405,12 @@ pub fn merge_prelude_exports(
 
     internal_name := prelude_internal_function_name(alias, exported.name)
 
-    if internal_name != exported.name and !cur.has_function(internal_name) {
+    if internal_name != exported.name
+      and cur.lacks_prelude_function(internal_name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(internal_name, reg.type_ids))
     }
 
     // Set canonical imported origin for registered prelude function names.
-    // Re-exports preserve the original defining origin.
-    origin := case exported.origin {
-      .Some(o) => o,
-      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
-    }
-
     if !cur.function_origins.has(exported.name) {
       cur = .set_function_origin(exported.name, origin)
     }
@@ -1465,15 +1459,21 @@ pub fn has_top_level_statements(module: Module) Bool {
 }
 
 pub fn resolve(env: ResolvedEnv, module: Module) ResolveResult {
+  env.resolve_with_ids(module, type_registry.empty(0), "").result
+}
+
+/// Resolve the module at `path`. Its types keep the ids that they have in `ids`.
+pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
   // Pass 1: collect declarations
-  p1 := env.collect_declarations(module)
+  collected := env.collect_declarations_from(module, ids, path)
+  p1 := collected.result
 
   // Pass 2: resolve type references and function signatures
   p2 := p1.env.resolve_references(module, p1.diagnostics)
 
   // Pass 3: detect circular aliases
   p3_diags := p2.env.detect_circular_aliases(0..p2.env.types.len(), p2.diagnostics)
-  .{ env: p2.env, diagnostics: p3_diags }
+  .{ result: .{ env: p2.env, diagnostics: p3_diags }, ids: collected.ids }
 }
 
 fn is_reserved_type_name(name: String) Bool {
@@ -1565,11 +1565,6 @@ fn next_available_type_id(env: ResolvedEnv) Int {
   max_id + 1
 }
 
-/// Public wrapper: first TypeId that would be allocated in `env`.
-pub fn next_type_id(env: ResolvedEnv) Int {
-  env.next_available_type_id()
-}
-
 /// The module from which `module` imports the type `name`.
 fn type_import_source(module: Module, name: String) String? {
   for item in module.items {
@@ -1617,17 +1612,14 @@ fn unresolved_type_binding(env: ResolvedEnv, name: String) Bool {
   entry.def == .None
 }
 
-/// Collect declarations starting TypeId allocation at `id_start`.
-/// A group can thread the cursor across members and keep IDs globally unique:
-/// member 1 passes base.next_type_id(), member 2 passes c1.next_id, etc.
-/// When id_start == env.next_available_type_id() the produced TypeIds are
-/// byte-identical to the private collect_declarations path (singleton invariant).
-pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int) DeclCollection {
+/// Collect the declarations of the module at `path`. A type that `ids` does not have yet gets the
+/// next id that neither `ids` nor `env` uses.
+pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
   cur := env
   diags: Vector<diag.DiagKind> = []
   seen_types: Dict<String, Bool> = Dict.new()
   seen_fns: Dict<String, Bool> = Dict.new()
-  next_id := id_start
+  ids.next_id = .max(env.next_available_type_id())
 
   for item in module.items {
     case item {
@@ -1647,8 +1639,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        tid := TypeId.{ id: next_id }
-        next_id = .inc()
+        assigned := ids.assign(path, decl.name)
+        ids = assigned.registry
+        tid := assigned.id
         cur = .add_type(
           .{ id: tid, arity: decl.type_params.len(), def: .None, span: decl.span, is_extern: false },
           decl.name,
@@ -1662,12 +1655,12 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
               if variant.fields.len() == 1 {
                 case variant.fields[0].kind {
                   .Record(_) => {
-                    synth_tid := TypeId.{ id: next_id }
-                    next_id = .inc()
                     display_name := "${decl.name}.${variant.name}"
+                    synthesized := ids.assign(path, display_name)
+                    ids = synthesized.registry
                     cur = .register_type_entry(
                       .{
-                        id: synth_tid,
+                        id: synthesized.id,
                         arity: decl.type_params.len(),
                         def: .None,
                         span: variant.span,
@@ -1726,8 +1719,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        tid := TypeId.{ id: next_id }
-        next_id = .inc()
+        assigned := ids.assign(path, decl.name)
+        ids = assigned.registry
+        tid := assigned.id
         cur = .add_type(
           .{ id: tid, arity: 0, def: .None, span: decl.span, is_extern: true },
           decl.name,
@@ -1741,11 +1735,8 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
     }
   }
 
-  .{ result: .{ env: cur, diagnostics: diags }, start_id: id_start, next_id }
-}
-
-fn collect_declarations(env: ResolvedEnv, module: Module) ResolveResult {
-  env.collect_declarations_from(module, env.next_available_type_id()).result
+  cur.own_types = env.types.len()..cur.types.len()
+  .{ result: .{ env: cur, diagnostics: diags }, ids }
 }
 
 // ── Pass 2: Resolution ──────────────────────────────────────────────
@@ -2347,15 +2338,13 @@ fn set_type_def(env: ResolvedEnv, name: String, def: ResolvedTypeDef) ResolvedEn
 }
 
 fn set_type_def_by_id(env: ResolvedEnv, tid: TypeId, def: ResolvedTypeDef) ResolvedEnv {
-  new_types := collect entry in env.types {
-    if entry.id.id == tid.id {
-      entry.def = .Some(def)
-      entry
-    } else {
-      entry
-    }
+  // Only the definition changes, so names, bindings and indexes stay as they are.
+  case env.find_type_entry_index(tid) {
+    .Some(i) => env.types[i].def = .Some(def),
+    .None => {},
   }
-  env.with_types(new_types, env.type_names)
+
+  env
 }
 
 fn is_extern_safe_type(ty: MonoType, allow_void: Bool) Bool {
@@ -2433,6 +2422,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
     doc: .None,
     extern_module: .Some(decl.module),
     is_pub: decl.is_pub,
+    needs: [],
   })
   new_env.extern_namespaces[decl.module] = true
   .{ env: new_env, diagnostics: diags }
@@ -2481,6 +2471,7 @@ fn resolve_function_decl(env: ResolvedEnv, decl: FunctionDecl) ResolveResult {
     doc: decl.doc,
     extern_module: .None,
     is_pub: decl.is_pub,
+    needs: [],
   })
   .{ env: new_env, diagnostics: diags }
 }
@@ -3541,13 +3532,7 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
 }
 
 pub fn lookup_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
-  for entry in env.types {
-    if entry.id.id == tid.id {
-      return entry.def
-    }
-  }
-
-  .None
+  env.lookup_type_by_id(tid).and_then(fn(entry) { entry.def })
 }
 
 pub fn find_type_name(env: ResolvedEnv, tid: TypeId) String? {
