@@ -18,7 +18,7 @@ use .ast.{
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
-use .dict_keys.{declares_unsupported_key, has_unsupported_key, key_errors, written_errors}
+use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
 use .lint.{LintFinding}
@@ -9642,15 +9642,18 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   if has_errors(cur_diags) {
     // Inferred types can be wrong because of the other errors.
     cur_diags = .concat(written_errors(ctx.env, module))
-  } else if has_bad_key or declares_unsupported_key(ctx.env, module) {
-    found := key_errors(.{
-      env: ctx.env,
-      module,
-      type_map: final_map,
-      called: fn(id) {
-        ctx.method_calls[id].map(fn(info) { info.func_name })
+  } else {
+    found := key_errors(
+      .{
+        env: ctx.env,
+        module,
+        type_map: final_map,
+        called: fn(id) {
+          ctx.method_calls[id].map(fn(info) { info.func_name })
+        },
       },
-    })
+      has_bad_key,
+    )
     cur_diags = .concat(found.errors)
     follow_ups = .concat(found.follow_ups)
   }
