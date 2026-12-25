@@ -1801,6 +1801,9 @@ type GenericUse = .{ item: InstItem, caller: Int? }
 // `mark_type`.
 type MarkedUses = .{ items: Vector<InstItem>, parts: Vector<ArgPart> }
 
+// The type parameters of a bound like `C: IndexRead<E>`.
+type ElementParam = .{ container: String, element: String }
+
 type MarkedType = .{ ty: MonoType, parts: Vector<ArgPart> }
 
 fn unsupported_key_errors(ctx: MonoCtx, specializations: Vector<Specialization>) Vector<
@@ -1910,7 +1913,13 @@ fn errors_at_uses(ctx: MonoCtx, specializations: Vector<Specialization>, bad: Ve
           }
           marked[marked_key] = around
 
-          for part in ctx.parts_behind(around, item, target) {
+          behind := ctx.parts_behind(around, item, target)
+
+          if behind.len() == 0 {
+            behind = ctx.element_parts_behind(specializations[caller], item, target)
+          }
+
+          for part in behind {
             passed_on = true
             bad = .append(.{ specialization: caller, part, key: target.key })
           }
@@ -2061,6 +2070,92 @@ fn parts_behind(ctx: MonoCtx, marked: MarkedUses, item: InstItem, target: BadPar
       .None => continue,
     }
   }
+}
+
+// The same for an element type that the methods of a container tell. These are looked up again
+// for each use, so the type carries no mark. If the function around the use passes its own
+// container on, the type came with its own element type.
+fn element_parts_behind(ctx: MonoCtx, caller: Specialization, item: InstItem, target: BadPart) Vector<
+  ArgPart,
+> {
+  func := case ctx.func_map[caller.generic.id] {
+    .Some(found) => found,
+    .None => return [],
+  }
+  as_written := ctx.args_as_written(func.body, item, [])
+  element := target.part.param
+  parts: Vector<ArgPart> = []
+
+  for passed in ctx.element_params_of(item.func_id) {
+    if passed.element != element {
+      continue
+    }
+
+    for own in ctx.element_params_of(caller.generic) {
+      if caller.subst[own.element] == item.subst[element]
+        and as_written.any(fn(args) { args[passed.container] == .Some(.Var(own.container)) }) {
+        parts = .append(.{ param: own.element, path: target.part.path })
+      }
+    }
+  }
+
+  parts
+}
+
+// The type arguments that the use `item` within `expr` shows itself, in terms of the type
+// parameters of the function around it.
+fn args_as_written(
+  ctx: MonoCtx,
+  expr: CoreExpr,
+  item: InstItem,
+  found: Vector<Dict<String, MonoType>>,
+) Vector<Dict<String, MonoType>> {
+  if expr.span == item.span {
+    case ctx.func_map[item.func_id.id] {
+      .Some(used) => case expr.kind {
+        .Call(callee, args) => if callee.kind == .GlobalFunc(item.func_id) {
+          found = .append(ctx.infer_call_subst(used, args, expr.ty))
+        },
+        .GlobalFunc(fid) => if fid == item.func_id {
+          found = .append(ctx.infer_value_subst(used, expr.ty))
+        },
+        _ => {},
+      },
+      .None => {},
+    }
+  }
+
+  visit := fn(acc: Vector<Dict<String, MonoType>>, part: CoreExpr) { ctx.args_as_written(
+    part,
+    item,
+    acc,
+  ) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, found, visit),
+    _ => fold_children(expr, found, visit),
+  }
+}
+
+fn element_params_of(ctx: MonoCtx, fid: FuncId) Vector<ElementParam> {
+  found: Vector<ElementParam> = []
+
+  for tp in ctx.func_map[fid.id].map(fn(func) { func.type_params }).unwrap_or([]) {
+    for bound in tp.bounds {
+      case bound {
+        .Builtin(_, args) => if args.len() > 0 {
+          case args[0] {
+            .Var(element) => {
+              found = .append(.{ container: tp.name, element })
+            },
+            _ => {},
+          }
+        },
+      }
+    }
+  }
+
+  found
 }
 
 fn use_reason(ctx: MonoCtx, fid: FuncId) String {

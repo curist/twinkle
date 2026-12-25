@@ -296,6 +296,46 @@ fn test_contracts() Result<Void, String> {
   })
 }
 
+// The methods of a container that is not generic tell its element type.
+fn test_own_containers() Result<Void, String> {
+  declarations :=
+    \\type Rs = .{ rs: Vector<R> }
+    \\fn len(m: Rs) Int { m.rs.len() }
+    \\fn at(m: Rs, i: Int) R { m.rs[i] }
+    \\fn iter(m: Rs) Iterator<R> { Iterator.unfold(0, fn(i) { if i < m.rs.len() { .Yield(m.rs[i], i + 1) } else { .Done } }) }
+    \\rs := Rs.{ rs: [r] }
+    \\fn cnt<K>(k: K) Int { Dict.new().set(k, 1).len() }
+    \\fn it<C: IntoIterator<E>, E>(c: C) Int { n := 0
+    \\ for x in c { n = n + cnt(x) }
+    \\ n }
+    \\fn it2<C: IntoIterator<E>, E>(c: C) Int { it(c) }
+    \\fn it3<C: IntoIterator<E>, E>(c: C) Int { it2(c) }
+    \\fn fixed<C: IntoIterator<E>, E>(c: C) Int { it(rs) }
+    \\
+  try assert_errors(
+    [
+      (
+        "main",
+        "use a\ntype Point = .{ x: Int, y: Int }\ntype Path = .{ points: Vector<Point> }\nfn len(p: Path) Int { p.points.len() }\nfn at(p: Path, i: Int) Point { p.points[i] }\npath := Path.{ points: [.{ x: 1, y: 2 }] }\nprintln(a.ratio([\"a\"]))\nprintln(a.ratio(path))\n",
+      ),
+      (
+        "a",
+        "pub fn distinct<C: IndexRead<E>, E>(xs: C) Int { s := Set.new()\n for x in xs { s = s.insert(x) }\n s.len() }\npub fn ratio<C: IndexRead<E>, E>(xs: C) Int { distinct(xs) * 100 / xs.len() }\n",
+      ),
+    ],
+    [bad_element("a.ratio(path)", "Point")],
+    prelude_cache(),
+  )
+  assert_all(collect (code, expected) in [
+    ("println(it2(rs))\n", [bad_key("it2(rs)", "R")]),
+    ("println(it3(rs))\n", [bad_key("it3(rs)", "R")]),
+    // The function itself chooses this one, whatever the call passes.
+    ("println(fixed(rs))\n", [bad_key("it(rs)", "R")]),
+  ] {
+    (declarations.concat(code), expected)
+  })
+}
+
 // One `==` compares each part, so it uses the same function at one place for several types.
 fn test_uses_at_one_place() Result<Void, String> {
   declarations :=
@@ -466,6 +506,7 @@ pub fn suite() runner.Suite {
     .test("two mistakes", test_two_mistakes)
     .test("generic functions", test_generic_functions)
     .test("uses through contracts", test_contracts)
+    .test("containers with their own methods", test_own_containers)
     .test("several uses at one place", test_uses_at_one_place)
     .test("only the hashed type is followed", test_only_the_hashed_type_is_followed)
     .test("the order of errors", test_order_of_errors)
