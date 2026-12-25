@@ -8,6 +8,7 @@ use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.diag_render
+use compiler.query.diagnostics
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -246,6 +247,41 @@ fn test_help() Result<Void, String> {
   .Ok({})
 }
 
+// The editor shows the same help as the command line.
+fn test_help_in_the_editor() Result<Void, String> {
+  for (source, title) in [
+    ("y := 1\nfn f() Void { y = 2 }\nf()\n", outside),
+    ("pub y := 1\ny := 2\n", "cannot rebind public binding `y`"),
+    ("use library.{ys}\nys[0] = 2\n", "imported from another module"),
+  ] {
+    input := fn(name: String, text: String) diagnostics.DocumentInput {
+      .{ uri: "file://${root}/${name}.tw", text, version: .Some(1) }
+    }
+    main := input("main", source)
+    result := diagnostics.analyze_workspace(
+      cache.empty(),
+      .{
+        entry_uri: main.uri,
+        project_root: root,
+        open_documents: [main, input("library", library)],
+      },
+      .None,
+    )
+    shown := collect d in result.diagnostics {
+      d.message
+    }
+
+    if shown.len() != 1
+      or !shown[0].contains(title)
+      or !shown[0].contains("\nhelp: ")
+      or !shown[0].contains("Cell<T>") {
+      return .Err("${shown}")
+    }
+  }
+
+  .Ok({})
+}
+
 // A new binding, a parameter and an own local can be rebound, and no block but the one of a
 // function or `defer` is a boundary.
 fn test_valid_rebinding() Result<Void, String> {
@@ -367,6 +403,7 @@ pub fn suite() runner.Suite {
     .test("an imported value is rebound", test_imported_value_is_rebound)
     .test("an exported name is bound once", test_exported_name_is_bound_once)
     .test("the help", test_help)
+    .test("the help in the editor", test_help_in_the_editor)
     .test("valid rebinding", test_valid_rebinding)
     .test("hidden names", test_hidden_names)
 }

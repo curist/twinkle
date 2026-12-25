@@ -126,6 +126,11 @@ fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_ca
   }
   a_state.lint_mode = true
   a_result := analyze.analyze_module(entry_id, base_env, a_state)
+  .{ result: collect_findings(a_result), store: a_result.state.cache }
+}
+
+/// Every finding and error of an analysis that ran in review mode.
+pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
   findings: Vector<Finding> = []
   diagnostics: Vector<analyze.AnalysisDiag> = []
 
@@ -181,7 +186,7 @@ fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_ca
     )
   }
 
-  .{ result: .{ findings, diagnostics }, store: a_result.state.cache }
+  .{ findings, diagnostics }
 }
 
 // Gather results across several entries, deduping diagnostics/findings for

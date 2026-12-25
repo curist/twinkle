@@ -90,6 +90,26 @@ fn make_token_text(
   kind.make_with_trivia(text, span.new(file_id, start, end), preceded_by_newline, leading_trivia)
 }
 
+// The end of the UTF-8 character that starts at `start`.
+fn char_end(s: String, start: Int) Int {
+  end := start + 1
+
+  for end < s.len() and s[end].to_int() >> 6 == 2 {
+    end = .inc()
+  }
+
+  end
+}
+
+/// Where the text of a source starts: after a byte order mark, if it has one.
+pub fn text_start(source: String) Int {
+  if source.starts_with("\u{feff}") {
+    3
+  } else {
+    0
+  }
+}
+
 fn unescape_string(raw: String) String {
   // Fast path: no backslash → return as-is
   has_escape := false
@@ -138,8 +158,9 @@ fn unescape_string(raw: String) String {
       }
 
       // Malformed or unrepresentable escape: keep it verbatim (strings are lenient).
-      parts = .append(raw.slice(i, i + 2))
-      i = i + 2
+      after := char_end(raw, i + 1)
+      parts = .append(raw.slice(i, after))
+      i = after
       seg_start = i
     } else {
       i = .inc()
@@ -596,20 +617,13 @@ fn scan_operator(
 
   case kind {
     .Some(k) => ctx.op_scan(k, token_start, i + 1, preceded_by_newline, leading_trivia),
-    .None => .{
-      next_index: i + 1,
-      token: make_token(
-        .Error,
-        source,
-        token_start,
-        i + 1,
-        ctx.file_id,
-        preceded_by_newline,
-        leading_trivia,
-      ),
-      diagnostic: .Some(
-        diag.error(span.new(ctx.file_id, token_start, i + 1), "unexpected character in source"),
-      ),
+    .None => {
+      end := char_end(source, token_start)
+      unknown := ctx.op_scan(.Error, token_start, end, preceded_by_newline, leading_trivia)
+      unknown.diagnostic = .Some(
+        diag.error(span.new(ctx.file_id, token_start, end), "unexpected character in source"),
+      )
+      unknown
     },
   }
 }
@@ -617,7 +631,7 @@ fn scan_operator(
 pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
   out: Vector<Token> = []
   diagnostics_out: Vector<DiagKind> = []
-  i := 0
+  i := text_start(source)
   saw_newline := false
   n := source.len()
   ctx := LexCtx.{ source, n, file_id }
@@ -677,8 +691,9 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
         span: span.new(file_id, comment_start, i),
       }
 
-      // Same-line line comment → trailing trivia on previous token
-      if kind == .LineComment and !saw_newline and out.len() > 0 {
+      // A comment behind a token on its line belongs to that token. That includes `///`, which
+      // describes what follows only on a line of its own.
+      if !saw_newline and out.len() > 0 {
         last := out[out.len() - 1]
         last.trailing_trivia = .append(trivia_entry)
         out[out.len() - 1] = last

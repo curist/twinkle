@@ -1,8 +1,8 @@
 # Two live bugs from the 2026-11-15 review bench
 
-**Status:** A **fixed** (uncommitted; self-host green). B **planned** — its fix shape was
-corrected here after reproduction showed three unsound anchors rather than one. Both
-bugs reproduced on `5909c51c` with the Sep-30 boot payload.
+**Status:** both fixed. A landed in `6b92e68c`, B with the commit "Keep a record prefix
+that gives a generic field its type". Both bugs reproduced on `5909c51c` with the Sep-30
+boot payload.
 
 **Origin:** a reviewer benchmark replayed two historical commits (`eec5b40c`,
 `90fcd7d7`) as uncommitted diffs. Independent reviewers converged on two defects
@@ -13,8 +13,6 @@ current compiler.
 |---|------|---------|------------|
 | A | ownership: reconstruction projection move | **miscompile**: a persistent vector is mutated in place while an old record still reads it | `eec5b40c` |
 | B | lint: `redundant-record-prefix` field anchor | `twk lint --fix` turns a compiling program into a type error | `90fcd7d7` |
-
-Fix A first. It is a soundness bug in generated code; B only produces bad lint advice.
 
 ---
 
@@ -200,7 +198,22 @@ in a successor is already seen.
 
 ---
 
-## B. `redundant-record-prefix` anchors generic record fields
+## B. `redundant-record-prefix` anchors generic record fields — FIXED
+
+**Outcome.** B-conservative, with one difference: the fields of a *named* literal are
+anchored by the arity of its name alone, also where the literal itself is not in an
+anchored position. `w := Wrap.{ inner: Config.{ .. } }` says which type `inner` has, so
+nothing is gained by staying silent there. An anonymous literal passes on the anchoring
+of its position, and a declared result anchors only if it is a type without parameters.
+Tests in `lint_fix_suite.tw` apply the fixes to whole programs and compile the result.
+
+The boot sources had no findings before or after, because the rule had been applied to
+them. For steps B3 and B4, a scratch copy got a name before each anonymous literal where
+one is in scope. About one in fifty findings disappears there. Nearly all of those are the
+outer literal of a function that returns a generic type, as in
+`fn block_map<T>() BlockMap<T> { BlockMap.{ .. } }`, where the shorter form does compile.
+That is the cost of B-conservative, and too little to justify B-precise. With all remaining
+fixes applied, that copy type-checks.
 
 ### Repro
 

@@ -1,0 +1,26 @@
+x := 1
+  + case 1 {
+    // An arm.
+    _ => 2, // Its end.
+  }
+y := x
+  + twice(fn(a) {
+    // In a closure.
+    a * 2
+  })
+  + if x == 1 {
+    // In a block.
+    5
+  } else {
+    6
+  }
+z := a // why a
+  and (b // why b
+    or c) // why c
+w := a
+  // before the operator
+  and b // first
+  // second
+  and c
+// sign
+n := -a

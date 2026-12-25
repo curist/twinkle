@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8. Then
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39. Then
 review the whole branch and merge it to main.
 
 Only correctness work goes on. The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
@@ -59,6 +59,13 @@ Update that document's status, including bug A, which landed in `6b92e68c`.
 
 `twk lint` also takes every call written `error(..)` for one that never returns, so after an own
 or imported `error` it reports "unreachable code" wrongly.
+
+The unused-import rule does not count a use of an extern namespace. With
+`pub extern Math { fn abs(x: Float) Float }` in `e`, a program that has `use e` and calls
+`Math.abs` gets "unused import `e`", and the fix removes the line that makes it compile.
+
+An import that is only there for what the module does when it is loaded is reported as unused.
+Reporting it is fine, but no automatic fix may remove it.
 
 ## Task 3: `quartet_ok` ignores successor liveness
 
@@ -173,6 +180,12 @@ Also in this area:
 - A short form compared with an operand of unknown type is rejected inside a closure.
 - The spec does not say how `/` rounds, which sign `%` has, or that `x + 1` followed by a method
   call takes `x` for an `Int`. Write down what the compiler does.
+- The spec does not say what the smallest `Int` divided by `-1` does. `/` traps with "divide result
+  unrepresentable" and `%` gives `0`. Keep both, add the trap to the list in "Traps", and pin them
+  with a test. Check that stage0 agrees.
+- The spec does not say what `Int` overflow does, except for `Int.abs`. `+` wraps: the largest `Int`
+  plus `1` is the smallest. Decide whether wrapping is intended, although `/` traps on its one
+  overflow. Then write the rule down for `+`, `-`, `*` and unary `-`, and pin it with a test.
 - A value that never comes, given to a function with an `IntoIterator` bound, is rejected with a
   message that names `Int`.
 
@@ -811,6 +824,13 @@ import" warning when `e` has no `nope`, and `use e.{abs}` then silently means th
 with the name of an imported module, as in `use config` and `use a.{config}`, is a clash:
 `config.size` silently means the module. A function with the name of its module stays allowed.
 
+**Outcome.** Rebinding or updating an outer variable in a function, closure or `defer` is an
+error that names the variable and suggests `Cell<T>`; so is binding an exported name twice.
+Importing a name that the module does not export is an error, and an imported value may not share
+the name of an imported module. A line break ends `return` and `break`, and the error for a value
+on the next line says so. The editor shows the same help as the command line. In a `case` or
+`cond` arm that returns a multiline string, the formatter puts the comma outside the string.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw
@@ -1004,6 +1024,18 @@ a second run changes nothing.
 The formatter also drops a `///` comment before a top-level value, as in `/// Doc.` above
 `pub x := 1`. Formatting must keep every comment, exactly once; test the comment forms before
 each kind of top-level item.
+
+It deletes comments too, also in release 0.20.0:
+
+- at the end of a `case` or `cond` arm: before the comma, at the end of a braced arm body, and
+  after the last arm;
+- between `return` and a multiline string on the next line.
+
+Check every place where a comment can stand, rather than only these.
+
+It also breaks two programs that have no comments: a statement that starts with a closure in
+parentheses, as in `(fn(a: Int) { .. })(3)`, loses them and no longer parses, and `extern m {}`
+becomes `/* error */`.
 
 ## Task 33: `Task` across modules, and checks that depend on order
 
@@ -1231,6 +1263,20 @@ bindings makes `optimize_module_with_semantics` return the module as it is, and 
 off for the module as well. A sieve next to a function that is called once took 4.3 s with 100
 lines in that function and 15.9 s with 300. The output is right. Give up on the one function only,
 or raise the limit where the stack is large.
+
+## Task 39: `.None` of an optional extern type is rejected
+
+The spec lets `ExternType?` stand for a host value that may be null. Returning `.None` as one, or
+passing it to a host function, stops the compiler with "variant result has non-sum layout":
+
+```tw
+extern Math { type C }
+fn give() C? { .None }
+```
+
+`Result` and own enums that hold an extern type work. Test `.None` and `.Some` of such a type as a
+result, an argument, a record field, a vector element, a branch of `if` and `case`, a `try`, a
+captured variable and a top-level value, with a host function on both sides.
 
 ## Noted for later
 

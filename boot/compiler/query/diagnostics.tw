@@ -289,7 +289,7 @@ fn convert_analysis_diags(diags: Vector<analyze.AnalysisDiag>) Vector<Diagnostic
       version: d.version,
       span: .Some(d.kind.span()),
       severity: kind_to_severity(d.kind),
-      message: kind_to_message(d.kind),
+      message: message_with_help(d.kind),
       stage: d.stage,
       data: d.data,
     }
@@ -303,10 +303,19 @@ fn kind_to_severity(kind: DiagKind) Severity {
   }
 }
 
+// An editor shows only this text, so it holds the help too.
+fn message_with_help(kind: DiagKind) String {
+  help := collect line in kind.help_lines() {
+    "\nhelp: ${line}"
+  }
+  "${kind_to_message(kind)}${help.join("")}"
+}
+
 fn kind_to_message(kind: DiagKind) String {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(_) => "type mismatch",
+      .BareReturn(_) => "type mismatch",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
@@ -370,7 +379,7 @@ fn kind_to_message(kind: DiagKind) String {
       .ParseError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(_) => kind.message(),
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },
@@ -433,7 +442,7 @@ pub fn convert_diagnostics(input: DocumentInput, stage: String, diagnostics: Vec
       version: input.version,
       span: .Some(d.span()),
       severity: kind_to_severity(d),
-      message: kind_to_message(d),
+      message: message_with_help(d),
       stage,
       data: .None,
     }

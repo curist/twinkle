@@ -1,0 +1,249 @@
+//! The formatter must not change what a program does.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.fmt.formatter
+use compiler.lexer
+use compiler.parser
+use lib.source.diagnostics
+use tests.helpers.program_shape
+
+type Formatted = .{ text: String, before: String }
+
+// The formatted text, with the shape of the source. An error for a source that does not parse.
+fn format_source(src: String) Result<Formatted, String> {
+  lexed := lexer.lex(src, 0)
+  parsed := parser.parse_tokens(src, 0, lexed.value, lexed.diagnostics)
+
+  if diagnostics.has_errors(parsed.diagnostics) {
+    return .Err("does not parse:\n${src}")
+  }
+
+  text := try formatter
+    .format(parsed.value, lexed.value, src)
+    .map_err(fn(d) {
+      "${d.message()} in:\n${src}"
+    })
+  .Ok(.{ text, before: program_shape.module_shape(parsed.value) })
+}
+
+fn keeps_program(src: String) Result<Void, String> {
+  first := try format_source(src)
+  second := try format_source(first.text)
+  try assert.ok(
+    first.before == second.before,
+    "formatted:\n${first.text}\nmade from:\n${src}\n${first.before}\n${second.before}",
+  )
+  assert.equal(second.text, first.text)
+}
+
+fn all_keep(sources: Vector<String>) fn() Result<Void, String> {
+  fn() {
+    for src in sources {
+      try keeps_program(src)
+    }
+
+    .Ok({})
+  }
+}
+
+fn prints(src: String, expected: String) fn() Result<Void, String> {
+  fn() {
+    try keeps_program(src)
+    assert.equal((try format_source(src)).text, expected)
+  }
+}
+
+fn test_operators() Result<Void, String> {
+  binary := [
+    "..",
+    "or",
+    "and",
+    "|",
+    "^",
+    "&",
+    "==",
+    "!=",
+    "<",
+    ">=",
+    "<<",
+    ">>",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+  ]
+  operands := [
+    "a",
+    "(-a)",
+    "(~a)",
+    "(!a)",
+    "(try a)",
+    "(if a { b } else c)",
+    "(if a { b } else { c })",
+    "(-(if a { b } else c))",
+    "(try (a + b))",
+    "(-(a * b))",
+    "(-(a - b))",
+    "(fn(a) { a })",
+    "(xs[0] = a)",
+  ]
+
+  for op in binary {
+    for x in operands {
+      try keeps_program("x := ${x} ${op} b\ny := a ${op} ${x}\n")
+      try keeps_program("x := ${x}(b)\ny := ${x}.f\nz := ${x}.f(1).g(2)\nw := ${x}[0]\n")
+      try keeps_program("xs[0] = ${x}\nv := -${x}\nw := try ${x}\n${x}\n")
+
+      for other in ["..", "and", "==", "<<", "-", "*", "/"] {
+        try keeps_program("x := (a ${op} ${x}) ${other} b\ny := a ${other} (${x} ${op} b)\n")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_program_files() Result<Void, String> {
+  for dir in ["tests/run", "examples"] {
+    entries := try fs
+      .list_dir(dir)
+      .map_err(fn(_) {
+        "cannot list ${dir}"
+      })
+
+    for entry in entries {
+      if entry.name.ends_with(".tw") {
+        path := "${dir}/${entry.name}"
+        src := try fs
+          .read_text(path)
+          .map_err(fn(_) {
+            "cannot read ${path}"
+          })
+
+        // Some are there to be rejected.
+        if format_source(src).is_ok() {
+          try keeps_program(src).map_err(fn(err) {
+            "${path}: ${err}"
+          })
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("fmt same program")
+    .test("keeps the grouping of operators", test_operators)
+    .test("keeps the programs of the repository", test_program_files)
+    .test(
+      "keeps the target of a rebind with an elided receiver as written",
+      prints(
+        "xs[next()] = .append(9)\nxs[f(fn(x) { x })].a = .g()[0].h\nxs[ys[next()]] = .a(1).b(2)\ni = .f().g\n",
+        "xs[next()] = .append(9)\nxs[f(fn(x) { x })].a = .g()[0].h\nxs[ys[next()]] = .a(1).b(2)\ni = .f().g\n",
+      ),
+    )
+    .test(
+      "shortens a rebind only when the target has no effects",
+      prints(
+        "xs = xs.append(1)\np.a[i] = p.a[i].f()\nxs[next()] = xs[next()].append(9)\n",
+        "xs = .append(1)\np.a[i] = .f()\nxs[next()] = xs[next()].append(9)\n",
+      ),
+    )
+    .test(
+      "a line does not continue the one before it",
+      prints(
+        "fn f(a: Int) Int { b := a; -a }\nfn g(a: Int) Int { h(a); -a.abs() + 1 }\nfn h(a: Int) Int { for a > 3 {} -a }\nx := 1; -x\nreturn; -x\n",
+        "fn f(a: Int) Int {\n  b := a\n  (-a)\n}\n\nfn g(a: Int) Int {\n  h(a)\n  (-a.abs()) + 1\n}\n\nfn h(a: Int) Int {\n  for a > 3 {}\n  -a\n}\n\nx := 1\n(-x)\nreturn\n-x\n",
+      ),
+    )
+    .test(
+      "every start of a line",
+      all_keep(collect start in [
+        "-a",
+        "!a",
+        "~a",
+        "(a)",
+        "(a, b)",
+        "[a]",
+        "[a][0]",
+        ".Some(a)",
+        ".some(a)",
+        ".None",
+        ".{ a }",
+        "\"a\"",
+        "r\"a\"",
+        "1",
+        "1.5",
+        "'a'",
+        "true",
+        "try a",
+        "if a { b }",
+        "{ a }",
+        "case a { _ => b }",
+        "cond { _ => b }",
+        "collect a { b }",
+        "for a { b }",
+        "a",
+        "a = b",
+        "a.b = c",
+        "(-a)(b)",
+        "(-a).b",
+        "-a.b",
+        "(-a)[0]",
+        "-a + b",
+        "(-a) * b",
+        "(fn(a: Int) { a })",
+        "(fn(a: Int) { a })(3)",
+        "(fn(a: Int) { a }).b(3)",
+        "(fn(a: Int) { a }) == b",
+        "(if a { b } else { c })(3)",
+        "(case a { _ => b })(3)",
+      ] {
+        "x := 1; ${start}\nf(x); ${start}\nfn f() { x := 1; ${start} }\nfn g() { x(); ${start}; x = 1; ${start}; y }\n"
+      }),
+    )
+    .test(
+      "keeps a closure at the start of a statement in parentheses",
+      prints(
+        "(fn(a: Int) { println(a) })(3)\n(fn(a: Int) { a })\n",
+        "(fn(a: Int) { println(a) })(3)\n(fn(a: Int) { a })\n",
+      ),
+    )
+    .test(
+      "keeps the semicolon that makes a block have no value",
+      prints(
+        "fn f() Void { 3; }\ng := fn(x: Int) { h(x); }\ny := case a { _ => { h(); } }\n",
+        "fn f() Void {\n  3;\n}\n\ng := fn(x: Int) { h(x); }\ny := case a {\n  _ => {\n    h();\n  },\n}\n",
+      ),
+    )
+    .test(
+      "keeps the types in a bound",
+      prints(
+        "fn f<T: IndexRead<fn(Int, A?) Int!B>, U: Eq + IndexRead<(Int, Vector<Vector<A?>>)>>(t: T) {}\nfn g<T: IndexRead<fn() fn(m.A) !B>>(t: T) {}\n",
+        "fn f<T: IndexRead<fn(Int, A?) Int!B>, U: Eq + IndexRead<(Int, Vector<Vector<A?>>)>>(t: T) {}\n\nfn g<T: IndexRead<fn() fn(m.A) Void!B>>(t: T) {}\n",
+      ),
+    )
+    .test(
+      "keeps an empty extern block",
+      prints("extern m {}\npub extern n {\n}\n", "extern m {}\n\npub extern n {}\n"),
+    )
+    .test(
+      "keeps escapes as written",
+      prints(
+        "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",
+        "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := \"\\0\"\nd := 0x10\ne := r\"\\q\"\n",
+      ),
+    )
+    .test("ignores a byte order mark", prints("\u{feff}x := 1\n", "x := 1\n"))
+    .test(
+      "formats a program with a warning",
+      prints("fn f() String {\n    \\\\one line\n}\n", "fn f() String {\n  \\\\one line\n}\n"),
+    )
+}

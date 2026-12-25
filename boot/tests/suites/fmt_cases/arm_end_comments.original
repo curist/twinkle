@@ -1,0 +1,37 @@
+fn f(n: Int) String {
+  case n {
+    1 => {
+      println("one")
+      "a"
+      // end of a braced arm
+    },
+    2 => "b"
+      // before the comma
+    ,
+    3 => { return "c" },
+    4 => return "d" // behind a return
+    ,
+    5 => return \\e
+      \\f
+      // before a comma of its own
+    ,
+    6 => { // behind the brace
+      "g" },
+    7 => {
+      // nothing to do
+    },
+    _ => "h"
+    // after the last arm
+  }
+}
+
+fn g(n: Int) Int {
+  cond {
+    n > 1 // behind a condition
+      => 2,
+    _ => { 3
+      // end of the default
+    }
+    // after all arms
+  }
+}

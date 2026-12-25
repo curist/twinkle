@@ -18,7 +18,7 @@ use .ast.{
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
-use .dict_keys.{declares_unsupported_key, has_unsupported_key, key_errors, written_errors}
+use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
 use .lint.{LintFinding}
@@ -6894,6 +6894,11 @@ fn synth_block(block: Block, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
 
   case block.tail {
     .Some(tail_expr) => {
+      case cur_ctx.check_as_return_value(block.stmts, tail_expr, cur_diags) {
+        .Some(r) => return .{ ty: MonoType.Never, ctx: r.ctx.pop_scope(), diags: r.diags },
+        .None => {},
+      }
+
       r := cur_ctx.synth_part(tail_expr, cur_diags)
       .{ ty: r.ty, ctx: r.ctx.pop_scope(), diags: r.diags }
     },
@@ -6925,6 +6930,11 @@ fn check_block(block: Block, expected: MonoType, ctx: InferCtx, diags: Vector<Di
 
   case block.tail {
     .Some(tail_expr) => {
+      case cur_ctx.check_as_return_value(block.stmts, tail_expr, cur_diags) {
+        .Some(r) => return .{ ctx: r.ctx.pop_scope(), diags: r.diags },
+        .None => {},
+      }
+
       if cur_ctx.is_never(expected) and stmts_diverge(block.stmts, cur_ctx) {
         r := cur_ctx.synth(tail_expr, cur_diags)
         return .{ ctx: r.ctx.pop_scope(), diags: r.diags }
@@ -7264,12 +7274,50 @@ fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
       },
       .None => {
         u := ctx.unify(MonoType.Void, ret_ty, rs.span, diags)
+
+        case u.diags.get(diags.len()) {
+          .Some(.Error(.TypeMismatch(d))) => if d.expected != .Never {
+            u.diags[diags.len()] = .Error(.BareReturn(.{ span: d.span, expected: d.expected }))
+          },
+          _ => {},
+        }
+
         .{ ctx: u.ctx, diags: u.diags }
       },
     },
     .None => .{ ctx, diags },
   }
   result
+}
+
+// The expression after a `return` that lacks its value, if it fits as that value. The
+// `return` has the error, so the expression needs none for a type that nothing else tells.
+fn check_as_return_value(ctx: InferCtx, stmts: Vector<Stmt>, expr: Expr, diags: Vector<DiagKind>) CheckOut? {
+  is_after_bare_return := case stmts.last() {
+    .Some(.Return(rs)) => rs.value.is_none(),
+    _ => false,
+  }
+
+  if !is_after_bare_return {
+    return .None
+  }
+
+  case ctx.current_ret {
+    .Some(ret_ty) => {
+      if expand_alias(zonk(ret_ty, ctx.subst), ctx.env, 0) == .Void {
+        return .None
+      }
+
+      r := ctx.check_part(expr, ret_ty, diags)
+
+      if r.diags.len() == diags.len() {
+        .Some(r)
+      } else {
+        .None
+      }
+    },
+    .None => .None,
+  }
 }
 
 // ── Function checking ───────────────────────────────────────────────
@@ -9607,15 +9655,18 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   if has_errors(cur_diags) {
     // Inferred types can be wrong because of the other errors.
     cur_diags = .concat(written_errors(ctx.env, module))
-  } else if has_bad_key or declares_unsupported_key(ctx.env, module) {
-    found := key_errors(.{
-      env: ctx.env,
-      module,
-      type_map: final_map,
-      called: fn(id) {
-        ctx.method_calls[id].map(fn(info) { info.func_name })
+  } else {
+    found := key_errors(
+      .{
+        env: ctx.env,
+        module,
+        type_map: final_map,
+        called: fn(id) {
+          ctx.method_calls[id].map(fn(info) { info.func_name })
+        },
       },
-    })
+      has_bad_key,
+    )
     cur_diags = .concat(found.errors)
     follow_ups = .concat(found.follow_ups)
   }

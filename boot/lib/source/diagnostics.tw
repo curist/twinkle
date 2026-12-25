@@ -33,6 +33,8 @@ pub type MissingImportReason = {
 // ── Diagnostic enums ─────────────────────────────────────────────────
 pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
+  // A `return` without a value, where the function gives an `expected`.
+  BareReturn(.{ span: Span, expected: MonoType }),
   UndefinedVar(.{ span: Span, name: String }),
   UndefinedType(.{ span: Span, name: String }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
@@ -107,7 +109,8 @@ pub type ErrorDiag = {
 }
 
 pub type WarningDiag = {
-  UnusedImport(.{ span: Span, binding: String }),
+  // `acts_on_load`: without the import, something that its module does would not happen.
+  UnusedImport(.{ span: Span, binding: String, acts_on_load: Bool }),
   MultilineSingleLine(.{ span: Span, suggestion: String }),
   LibExportSkipped(GenericDiag),
 }
@@ -150,6 +153,7 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
+      .BareReturn(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
@@ -219,6 +223,7 @@ pub fn message(kind: DiagKind) String {
       .TypeMismatch(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found ${ty_to_string(
         d.found,
       )}",
+      .BareReturn(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found Void",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
@@ -291,7 +296,11 @@ pub fn message(kind: DiagKind) String {
       .ParseError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(d) => if d.acts_on_load {
+        "unused import: ${d.binding} (its module does something when it is loaded)"
+      } else {
+        "unused import: ${d.binding}"
+      },
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },
@@ -306,6 +315,15 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
+      .BareReturn(_) => [
+        "write the value on the same line as `return`: a line break ends the statement",
+      ],
+      .PublicRebind(_) => ["to export a value that changes, export a `Cell<T>`"],
+      .CapturedRebind(_) => [
+        "use a `Cell<T>` for a value that is changed here and seen outside",
+        "or bind a new variable with `:=`",
+      ],
+      .ImportedRebind(_) => ["to share a value that changes, export a `Cell<T>`"],
       .StringConcatOperator(_) => [
         "prefer string interpolation (`\"\${...}\"`); use `String.concat(a, b)` for explicit function calls",
       ],

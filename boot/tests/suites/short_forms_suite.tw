@@ -501,6 +501,48 @@ fn test_nested_comparisons() Result<Void, String> {
   assert_errors("a := ${code}", [(".Dot", "nothing here tells the type of `.Dot`")])
 }
 
+// A line break ends `return`, so a value on the next line is missing there. That is the only
+// error, also if just the result type of the function tells the type of the value.
+fn test_value_after_return() Result<Void, String> {
+  missing := "expected Int, found Void"
+
+  for (code, message) in [
+    ("fn f(n: Int) Int { if n > 1 { return\n 5 }\n 1 }", missing),
+    ("fn f(n: Int) Int { if n > 1 { return }\n 1 }", missing),
+    ("fn f() Int { return\n 5 }", missing),
+    ("fn f() Int { for true { return\n 5 }\n 1 }", missing),
+    ("fn f(n: Int) Shape { if n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+    ("fn f(n: Int) Shape { for n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+    ("fn f() Shape { return\n .Dot }", "found Void"),
+    ("fn f(n: Int) Point { if n > 1 { return\n .{ x: 1, y: 2 } }\n .{ x: 1, y: 1 } }", "found Void"),
+    ("g := fn(n: Int) Shape { if n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+  ] {
+    try assert_errors(code, [("return", message)])
+
+    for d in diagnostics(
+      "type Shape = { Circle(Float), Dot }\ntype Point = .{ x: Int, y: Int }\n${code}",
+    ) {
+      help := d.help_lines().join("")
+
+      if !help.contains("line break ends") {
+        return .Err("no help for ${code}: ${help}")
+      }
+    }
+  }
+
+  // Another mistake there is still an error of its own.
+  try assert_errors(
+    "fn g(n: Int) Int { n }\nfn f(n: Int) Shape { if n > 1 { return\n g(\"a\") }\n .Dot }",
+    [("return", "found Void"), ("\"a\"", "expected Int, found String")],
+  )
+
+  // Without a result there is nothing to write after `return`.
+  assert_errors(
+    "fn f(n: Int) Void { if n > 1 { return\n .Dot } }",
+    [(".Dot", "nothing here tells the type of `.Dot`")],
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("short_forms")
@@ -522,4 +564,5 @@ pub fn suite() runner.Suite {
     .test("statements in an arm use the types of other arms", test_statements_in_arms)
     .test("nested comparisons", test_nested_comparisons)
     .test("suggested arms type check", test_suggested_arms)
+    .test("a value on the line after return", test_value_after_return)
 }

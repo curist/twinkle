@@ -131,6 +131,8 @@ pub type AnalysisState = .{
   shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
+  // The modules that each module of the program imports, as discovery found them.
+  import_edges: Dict<String, Vector<String>>,
   timed: Bool,
   timings: FrontendTimings,
   counts: FrontendCounts,
@@ -284,6 +286,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     shared_env: base,
     module_order: [],
     module_runners: Dict.new(),
+    import_edges: Dict.new(),
     timed: case proc.env("TWINKLE_TIMINGS") {
       .Some(_) => true,
       .None => false,
@@ -1089,22 +1092,23 @@ fn convert_unused_import_diags(
       .Warning(.UnusedImport(d)) => d.binding,
       _ => "import",
     }
-    fix := report.SuggestedFix.{
-      title: "remove unused import `${binding}`",
-      edits: [
-        report.FixEdit.{
-          start: item.edit.use_span.start,
-          end: item.edit.use_span.end,
-          replacement: item.edit.replacement,
+    fixes: Vector<report.SuggestedFix> = case item.edit {
+      .Some(edit) => [
+        .{
+          title: "remove unused import `${binding}`",
+          edits: [
+            .{ start: edit.use_span.start, end: edit.use_span.end, replacement: edit.replacement },
+          ],
         },
       ],
+      .None => [],
     }
     AnalysisDiag.{
       identity: source.identity,
       version: source.version,
       kind: item.kind,
       stage: "import",
-      data: fixes_to_json([fix]),
+      data: fixes_to_json(fixes),
       type_names: empty_type_names(),
     }
   }
@@ -1119,18 +1123,91 @@ type LocalFindings = .{
   lints: Vector<LintHit>,
 }
 
+// Whether something may happen because the `use` statement at `use_start` loads its module.
+// The modules that this one imports count too. What is not known counts as doing something.
+fn import_acts_on_load(state: AnalysisState, dep_plan: DependencyPlan, use_start: Int) Bool {
+  open := collect dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.span.start != use_start {
+      continue
+    }
+
+    dep.canonical_path
+  }
+
+  if open.len() == 0 {
+    return true
+  }
+
+  seen: Dict<String, Bool> = Dict.new()
+
+  for open.len() > 0 {
+    path := open[open.len() - 1]
+    open = .drop_last()
+
+    if seen.has(path) {
+      continue
+    }
+
+    seen[path] = true
+
+    case (state.cache.latest_parsed(path), state.import_edges[path]) {
+      (.Some(parsed), .Some(imported)) => if unused_imports.acts_on_load(parsed.module) {
+        return true
+      } else {
+        open = .concat(imported)
+      },
+      _ => return true,
+    }
+  }
+  false
+}
+
+// The public extern functions of each module that is imported as a whole, by the start of
+// its `use` statement.
+fn imported_extern_functions(state: AnalysisState, dep_plan: DependencyPlan) Dict<
+  Int,
+  Vector<String>,
+> {
+  found: Dict<Int, Vector<String>> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.items.is_some() {
+      continue
+    }
+
+    case state.interfaces[dep.canonical_path] {
+      .Some(interface) => found[dep.span.start] = collect f in interface.exports.functions {
+        if f.sig.extern_module.is_none() {
+          continue
+        }
+
+        f.name
+      },
+      .None => {},
+    }
+  }
+
+  found
+}
+
 fn collect_local_findings(
   state: AnalysisState,
   parsed: cache.ParsedModule,
   checked: checker.CheckResult,
   source: overlay.SourceText,
-  is_internal: Bool,
+  dep_plan: DependencyPlan,
 ) LocalFindings {
+  is_internal := dep_plan.is_internal
+
   // Unused import warnings for non-internal modules.
   warns: Vector<AnalysisDiag> = []
 
   if !is_internal {
-    import_result := unused_imports.check_unused_imports(parsed.module)
+    import_result := unused_imports.check_unused_imports(
+      parsed.module,
+      state.imported_extern_functions(dep_plan),
+      fn(use_start) { state.import_acts_on_load(dep_plan, use_start) },
+    )
 
     if import_result.items.len() > 0 {
       warns = convert_unused_import_diags(source, import_result)
@@ -1571,12 +1648,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   }
 
   t_unused0 := date.now()
-  findings := next.collect_local_findings(
-    input.parsed,
-    local.checked,
-    input.source,
-    dep_plan.is_internal,
-  )
+  findings := next.collect_local_findings(input.parsed, local.checked, input.source, dep_plan)
 
   if next.timed {
     next.timings.unused_imports = next.timings.unused_imports + (date.now() - t_unused0)
@@ -2240,7 +2312,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
     // Per-member unused-import + lint/rewrite findings, exactly as the per-module
     // path emits for each cycle member.
-    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan.is_internal)
+    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan)
     all_diags = .concat(findings.diagnostics)
     group_rewrites = .concat(findings.rewrites)
     group_lints = .concat(findings.lints)
@@ -2282,6 +2354,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
 
   comps := graph_scc.strongly_connected(disc.order, disc.edges)
   cur := disc.state
+  cur.import_edges = disc.edges
   entry_env := base
   all_diags: Vector<AnalysisDiag> = []
   all_rewrites: Vector<RewriteHit> = []

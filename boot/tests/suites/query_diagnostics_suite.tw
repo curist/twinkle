@@ -770,6 +770,40 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "workspace diagnostics have no fix for an import whose module does something",
+      fn() {
+        entry := "file:///tmp/twinkle-query-main.tw"
+        dep := "file:///tmp/dep.tw"
+        store := cache.empty()
+        snapshot: analyze.ClosureSnapshot? = .None
+
+        // The later rounds start from what the earlier ones know.
+        for (source, fixable) in [
+          ("pub x := 1\n", true),
+          ("println(1)\npub x := 1\n", false),
+          ("println(1)\npub x := 1\n", false),
+          ("pub x := 1\n", true),
+        ] {
+          result := diagnostics.analyze_workspace(
+            store,
+            .{
+              entry_uri: entry,
+              project_root: "/tmp",
+              open_documents: [doc(entry, "use dep\nprintln(2)\n", 1), doc(dep, source, 1)],
+            },
+            snapshot,
+          )
+          store = result.cache
+          snapshot = result.snapshot
+          try assert.equal(result.diagnostics.len(), 1)
+          try assert.str_contains(result.diagnostics[0].message, "unused import: dep")
+          try assert.equal(result.diagnostics[0].data.is_some(), fixable)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "workspace diagnostics include unused import data for selective imports",
       fn() {
         entry := "file:///tmp/twinkle-query-main.tw"
