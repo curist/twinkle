@@ -181,6 +181,31 @@ fn replaced(n: Int) String {
   show(p)
 }
 
+// A record without a `Float`, because others are not kept in variables when needed whole.
+fn assigned_to_itself(n: Int) String {
+  p: Pair<Int> = .{ left: 1, right: 2, n: 0 }
+  q := p
+  for i in 0..n {
+    p.left = p.left + i
+    q.right = q.right + p.left
+  }
+  p = p
+  if n % 2 == 1 {
+    q = q
+    q.n = q.n + 1
+  }
+  for i in 0..n {
+    q.left = q.left + i
+  }
+  q = if n > 2 {
+    q
+  } else {
+    p
+  }
+  p.n = p.n + 5
+  "${p.left}:${p.right}:${p.n} ${q.left}:${q.right}:${q.n}"
+}
+
 fn swapped(n: Int) String {
   p := start()
   q := renamed(start(), "q")
@@ -299,6 +324,7 @@ for n in [0, 1, 5, 23, 40] {
   println("${n} two_names ${two_names(n)}")
   println("${n} compared ${compared(n)}")
   println("${n} replaced ${replaced(n)}")
+  println("${n} assigned_to_itself ${assigned_to_itself(n)}")
   println("${n} swapped ${swapped(n)}")
   given := start()
   println("${n} returned ${show(returned(given, n))} ${show(given)}")

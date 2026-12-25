@@ -48,6 +48,11 @@ fn bump(r: R) R { r = step(r, 1)  r.b = (r.b * 3 + r.a) % 10007  if r.b % 2 == 0
 fn turn(r: R, q: R) R { q.a = r.b  q.b = r.a  q }
 fn rput(r: R, i: Int, e: ELEM) R { r.xs[i % r.xs.len()] = e  r }
 """
+# A record with a `Float` is mostly not kept in variables, so every other seed does without.
+NO_FLOAT = [
+    ('x: Float,', 'x: Int,'), ('fn fx(x: Float) Int { if x == x { (x * 4.0).to_int() % 1000 } else { 7 } }', 'fn fx(x: Int) Int { x }'),
+    ('x: 0.5,', 'x: 2,'), ('.x + 0.25', '.x + 1'), ('.x + 0.5', '.x + 2'), ('.x = 0.0 / 0.0', '.x = 9'),
+]
 ELEMENTS = {
     'Int': ('i % 1009', 'e'),
     'Float': ('(i % 1009).to_float() + 0.5', 'e.to_int()'),
@@ -182,6 +187,9 @@ def one(seed):
     for i in range(count):
         src += (f'for n in [2, 31, 33, 65, 200] {{\n  a := mk(n, 1)\n  b := mkr(n, 2)\n'
                 f'  println("t{i} ${{n}} ${{t{i}(n, a, b)}} ${{dg(a)}} ${{dr(b)}}")\n}}\n')
+    if seed // len(ELEMENTS) % 2:
+        for old, new in NO_FLOAT:
+            src = src.replace(old, new)
     src = src.replace('ELEM', ty)
     path = f'{OUT}/loops_{seed}.tw'
     with open(path, 'w') as f:

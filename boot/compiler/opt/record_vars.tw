@@ -314,11 +314,13 @@ fn rewrite(rw: Rewriter, expr: AnfExpr) AnfExpr {
           ),
           .None => {},
         },
-        .AAssign(target, _) => if rw.parts.has(target.id) {
-          return rw.with_wholes(
-            op,
-            fn(op) {
-              .Let(local, op, sp, rw.take_apart_again(target, rest))
+        // The target keeps its name, also if the value is the same record.
+        .AAssign(target, value) => if rw.parts.has(target.id) {
+          rest = rw.take_apart_again(target, rest)
+          return rw.end_with(
+            value,
+            fn(value) {
+              .Let(local, .AAssign(target, value), sp, rest)
             },
           )
         },

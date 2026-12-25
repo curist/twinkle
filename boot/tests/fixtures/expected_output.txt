@@ -272,6 +272,7 @@ false
 0 two_names true true true true
 0 compared 0
 0 replaced 0:1:0:1:p:0:false
+0 assigned_to_itself 1:2:5 1:2:0
 0 swapped 0:1:0:1:p:0:false 0:1:0:1:q:0:false
 0 returned 0:1:0:1:end:0:false 0:1:0:1:p:0:false
 0 with_vector 0:1:0:1:p:0:false -1 0:1:0:1:p:0:false -1
@@ -290,6 +291,7 @@ false
 1 two_names true true true true
 1 compared 1
 1 replaced 1:1:1:1:p:0:false
+1 assigned_to_itself 1:2:5 1:2:0
 1 swapped 0:1:0:1:q:0:false 1:1:0:1:p:0:false
 1 returned 3:0:0:1:end:0:false 0:1:0:1:p:0:false
 1 with_vector 1:1:0:1:p:1:false 0 0:1:0:1:p:0:false -1
@@ -308,6 +310,7 @@ false
 5 two_names true true true true
 5 compared 3
 5 replaced 5:1:15:1:p:0:false
+5 assigned_to_itself 11:2:5 11:27:1
 5 swapped 2:5:0:1:q:0:false 3:7:0:1:p:0:false
 5 returned 15:4:0:1:end:0:false 0:1:0:1:p:0:false
 5 with_vector 5:1:0:1:p:5:false 10 3:1:0:1:p:3:false 3
@@ -326,6 +329,7 @@ false
 23 two_names true true true true
 23 compared 12
 23 replaced 10:1:55:1:again:0:false
+23 assigned_to_itself 254:2:5 254:2049:1
 23 swapped 11:122:0:1:q:0:false 12:133:0:1:p:0:false
 23 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
 23 with_vector 23:1:0:1:p:23:false 253 3:1:0:1:p:3:false 3
@@ -344,6 +348,7 @@ false
 40 two_names true true true true
 40 compared 20
 40 replaced 1:1:1:1:again:0:false
+40 assigned_to_itself 781:2:5 781:10702:0
 40 swapped 20:381:0:1:p:0:false 20:401:0:1:q:0:false
 40 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
 40 with_vector 40:1:0:1:p:40:false 780 3:1:0:1:p:3:false 3
