@@ -120,6 +120,10 @@ pub fn suite() runner.Suite {
       "normalize collapses double slashes",
       fn() {
         try assert.equal(path.normalize("a//b//c"), "a/b/c")
+        try assert.equal(path.normalize("/a/b/"), "/a/b")
+        try assert.equal(path.normalize("a/b/.."), "a")
+        try assert.equal(path.normalize("a/b/."), "a/b")
+        try assert.equal(path.normalize("/.a/..b/c./.../d.e"), "/.a/..b/c./.../d.e")
         .Ok({})
       },
     )
