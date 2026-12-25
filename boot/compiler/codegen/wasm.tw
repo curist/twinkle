@@ -809,7 +809,13 @@ type RawLine = .{ offset: Int, span: Span }
 // line/col enrichment. `body_start` is payload-relative while captured by
 // `encode_code_section_payload`; the caller translates it to a module-absolute
 // offset once the code section's own module offset is known.
-type RawFunc = .{ func_idx: Int, body_start: Int, lines: Vector<RawLine> }
+type RawFunc = .{
+  func_idx: Int,
+  body_start: Int,
+  lines: Vector<RawLine>,
+  // Where in the body an `if` is that is hardly ever entered.
+  unlikely: Vector<Int>,
+}
 
 type CodeSectionCache = .{
   type_idx_cache: Dict<String, Int>,
@@ -819,6 +825,8 @@ type CodeSectionCache = .{
   // Debug line program for the function currently being encoded: each SpanMark
   // records (byte offset within the function body -> span). Reset per function.
   lines: Vector<RawLine>,
+  // The same for `Unlikely`.
+  unlikely: Vector<Int>,
 }
 
 fn record_line(cache: CodeSectionCache, offset: Int, span: Span) CodeSectionCache {
@@ -826,8 +834,9 @@ fn record_line(cache: CodeSectionCache, offset: Int, span: Span) CodeSectionCach
   cache
 }
 
-fn clear_lines(cache: CodeSectionCache) CodeSectionCache {
+fn clear_marks(cache: CodeSectionCache) CodeSectionCache {
   cache.lines = []
+  cache.unlikely = []
   cache
 }
 
@@ -857,6 +866,7 @@ fn empty_code_section_cache() CodeSectionCache {
     global_idx_cache: Dict.new(),
     data_idx_cache: Dict.new(),
     lines: [],
+    unlikely: [],
   }
 }
 
@@ -893,6 +903,7 @@ fn cached_type_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) Cache
           global_idx_cache: cache.global_idx_cache,
           data_idx_cache: cache.data_idx_cache,
           lines: cache.lines,
+          unlikely: cache.unlikely,
         },
       }
     },
@@ -912,6 +923,7 @@ fn cached_func_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) Cache
           global_idx_cache: cache.global_idx_cache,
           data_idx_cache: cache.data_idx_cache,
           lines: cache.lines,
+          unlikely: cache.unlikely,
         },
       }
     },
@@ -931,6 +943,7 @@ fn cached_global_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) Cac
           global_idx_cache: cache.global_idx_cache.set(name, idx),
           data_idx_cache: cache.data_idx_cache,
           lines: cache.lines,
+          unlikely: cache.unlikely,
         },
       }
     },
@@ -950,6 +963,7 @@ fn cached_data_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) Cache
           global_idx_cache: cache.global_idx_cache,
           data_idx_cache: cache.data_idx_cache.set(name, idx),
           lines: cache.lines,
+          unlikely: cache.unlikely,
         },
       }
     },
@@ -1000,11 +1014,10 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
       body_buf = .encode_val_type_into(g.ty, ctx)
     }
 
-    cache = .clear_lines()
+    cache = .clear_marks()
     instr_result := body_buf.encode_instrs_cached(f.body, empty_label_ctx(), ctx, cache)
     body_buf = instr_result.buf
     cache = instr_result.cache
-    body_lines := cache.lines
     body_buf = .emit_u8(0x0B) // end
 
     // Prefix entry with u32 byte size. The body content begins in the payload
@@ -1014,7 +1027,14 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
     payload = .emit_wasm_buf(body_buf)
     body_buf.buf.free()
 
-    captured = .append(.{ func_idx: ctx.func_idx_of(f.name), body_start, lines: body_lines })
+    captured = .append(
+      .{
+        func_idx: ctx.func_idx_of(f.name),
+        body_start,
+        lines: cache.lines,
+        unlikely: cache.unlikely,
+      },
+    )
   }
 
   .{ payload, funcs: captured }
@@ -1063,6 +1083,19 @@ fn encode_name_section_payload(imports: Vector<ImportDef>, funcs: Vector<FuncDef
   named = .emit_u8(1).emit_u32_leb(function_names.len).emit_wasm_buf(function_names)
   function_names.buf.free()
   named
+}
+
+// Standard custom section of branch hints. It has to come before the code section.
+fn encode_branch_hints_payload(funcs: Vector<RawFunc>) WasmBuf {
+  payload := empty_wasm_buf().emit_name("metadata.code.branch_hint").emit_u32_leb(funcs.len())
+  for f in funcs {
+    payload = .emit_u32_leb(f.func_idx).emit_u32_leb(f.unlikely.len())
+    for offset in f.unlikely {
+      // One byte follows, 0 for unlikely.
+      payload = .emit_u32_leb(offset).emit_u8(1).emit_u8(0)
+    }
+  }
+  payload
 }
 
 // ── Instruction encoding ───────────────────────────────────────────────
@@ -1457,6 +1490,10 @@ fn encode_instr_cached(
     // offset within the function body so the twinkle.debug line program can map
     // it back to source. `buf.len` is body-relative here (the body buffer).
     .SpanMark(sp) => .{ buf, cache: cache.record_line(buf.len, sp) },
+    .Unlikely => {
+      cache.unlikely = .append(buf.len)
+      .{ buf, cache }
+    },
   }
 }
 
@@ -1707,6 +1744,10 @@ fn emit_wasm_parts(
 
   if funcs.len() > 0 {
     code := encode_code_section_payload(funcs, ctx)
+    hinted := code.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    if hinted.len() > 0 {
+      buf = .emit_section_into(0x00, encode_branch_hints_payload(hinted))
+    }
     payload_module_offset := buf.len + 1 + uleb_len(code.payload.len)
     buf = .emit_section_into(10, code.payload)
 
@@ -1716,6 +1757,7 @@ fn emit_wasm_parts(
           func_idx: cf.func_idx,
           body_start: payload_module_offset + cf.body_start,
           lines: cf.lines,
+          unlikely: cf.unlikely,
         },
       )
     }

@@ -50,6 +50,7 @@ pub fn emit_builder_step(
         .RefAsNonNull,
         .ArrayLen,
         .I32GeS,
+        .Unlikely,
         .If(.None, grow, []),
         .LocalGet(data),
         .RefAsNonNull,

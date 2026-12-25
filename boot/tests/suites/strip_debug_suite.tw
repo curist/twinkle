@@ -125,4 +125,14 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a loop that fills an array says that growing is unlikely, also without debug sections",
+      fn() {
+        hints := "metadata.code.branch_hint"
+        grows := "fn f(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3))\n"
+        try assert.is_true(has_custom_section(emit(grows, false), hints))
+        try assert.is_true(has_custom_section(emit(grows, true), hints))
+        .Ok({})
+      },
+    )
 }
