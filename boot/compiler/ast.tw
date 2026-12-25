@@ -662,6 +662,45 @@ pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A,
   }
 }
 
+/// The start of every expression in `module`, by its id.
+pub fn expr_starts(module: Module) Dict<Int, Int> {
+  module.items.fold(
+    Dict.new(),
+    fn(acc: Dict<Int, Int>, item) {
+      case item {
+        .Function(decl) => add_block_starts(acc, decl.body),
+        .Stmt(stmt) => add_stmt_starts(acc, stmt),
+        _ => acc,
+      }
+    },
+  )
+}
+
+fn add_block_starts(acc: Dict<Int, Int>, block: Block) Dict<Int, Int> {
+  block.fold_block(acc, add_stmt_starts, add_expr_starts)
+}
+
+fn add_stmt_starts(acc: Dict<Int, Int>, stmt: Stmt) Dict<Int, Int> {
+  stmt.fold_stmt(acc, add_expr_starts, add_block_starts)
+}
+
+fn add_expr_starts(acc: Dict<Int, Int>, expr: Expr) Dict<Int, Int> {
+  acc[expr.id] = expr.span.start
+
+  case expr.kind {
+    .Record(entries) => add_entry_starts(acc, entries),
+    .NamedRecord(_, entries) => add_entry_starts(acc, entries),
+    _ => expr.fold_parts(acc, add_expr_starts, add_block_starts),
+  }
+}
+
+fn add_entry_starts(acc: Dict<Int, Int>, entries: Vector<RecordEntry>) Dict<Int, Int> {
+  entries.fold(
+    acc,
+    fn(cur, entry) { add_expr_starts(cur, entry.value.unwrap_or(entry.punned_value())) },
+  )
+}
+
 pub type BinOp = {
   Add,
   Sub,
