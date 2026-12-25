@@ -35,8 +35,9 @@ SIMPLE = re.compile(r'0x[0-9a-fA-F_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?|\w+|:=|=>|
 
 
 def tokens(src):
-    """The (start, end) of each token. Parts of a string around `${..}` are tokens as well."""
-    out, i, hosts = [], 0, []
+    """The (start, end) of each token, and the ends of multiline strings, where the rest of the
+    line is text. Parts of a string around `${..}` are tokens as well."""
+    out, i, hosts, text_ends = [], 0, [], set()
 
     def segment(start, i, host):
         """Read string text up to its end, or up to an interpolation."""
@@ -49,6 +50,7 @@ def tokens(src):
                 if src[i] == '\n':
                     more = re.compile(r'\n[ \t]*\\\\').match(src, i)
                     if not more:
+                        text_ends.add(i)
                         break
                     i = more.end()
                     continue
@@ -85,7 +87,7 @@ def tokens(src):
             end = SIMPLE.match(src, i).end()
             out.append((i, end))
             i = end
-    return out
+    return out, text_ends
 
 
 class Formatter:
@@ -134,13 +136,13 @@ def output(twk, text, folder, name):
 
 def places(src, args):
     """(number, form, position, text) of each variant of a program."""
-    toks = tokens(src)
+    toks, text_ends = tokens(src)
     gaps = [toks[0][0]] + [a[1] for a in toks]
     shown = [''] + [src[a:b] for a, b in toks] + ['<end>']
     if args.tracked:
         # A single place where a line break is not possible would spoil the whole variant.
         usable = [n for n in range(len(gaps)) if shown[n] not in ('return', 'break', '.', '=')
-                  and shown[n + 1] not in ('(', '[', '.')]
+                  and shown[n + 1] not in ('(', '[', '.') and gaps[n] not in text_ends]
         for form, comment in FORMS.items():
             for first in range(0, min(40, len(usable)), 8):
                 chosen, text, last = usable[first::40], '', 0
@@ -151,6 +153,8 @@ def places(src, args):
         return
     for form, comment in FORMS.items():
         for n, at in enumerate(gaps):
+            if form == 'end of line' and at in text_ends:
+                continue
             line = src.count('\n', 0, at) + 1
             where = f'{line}: {shown[n][-20:]!r} | {shown[n + 1][:20]!r}'
             if not args.pairs:
@@ -173,6 +177,8 @@ def check(path, args, fmt):
     once = fmt.format([variants[i] for i in keep])
     twice = fmt.format([o or '' for o in once])
     stripped = fmt.format([without_blanks(MARK.sub('', o or '')) for o in once])
+    # The comments that a file already has can move, when there is a new one next to them.
+    shape = (lambda t: [t[a:b] for a, b in tokens(t)[0]]) if args.tracked else without_blanks
     failures, good = [], []
     for i, one, two, rest in zip(keep, once, twice, stripped):
         form, where, text, numbers = found[i]
@@ -186,7 +192,7 @@ def check(path, args, fmt):
                 problem = 'repeated'
             elif two is None or rest is None:
                 problem = 'the result does not parse'
-            elif without_blanks(rest) != without_blanks(plain[i]):
+            elif shape(rest) != shape(plain[i]):
                 problem = 'the program changed'
             elif two != one:
                 problem = 'a second run changes it'
