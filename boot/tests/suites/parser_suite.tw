@@ -211,6 +211,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "the span of an extern function ends with its signature",
+      fn() {
+        src := "extern math fn floor(x: Float) Float\nx := 1\n"
+
+        case (try parse_ok(src)).items[0] {
+          .ExternFunction(decl) => assert.equal(
+            src.slice(decl.span.start, decl.span.end),
+            "extern math fn floor(x: Float) Float",
+          ),
+          _ => assert.fail("expected extern function"),
+        }
+      },
+    )
+    .test(
       "import: bare use",
       fn() {
         item := try parse_first_item("use foo.bar")

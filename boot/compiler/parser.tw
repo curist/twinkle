@@ -1506,7 +1506,7 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Sp
     name_span,
     params,
     return_type,
-    span: start_span.merge(c.span()),
+    span: start_span.merge(c.at(-1).span()),
   }
   .{ value: .ExternFunction(decl), cursor: c, diagnostics: diagnostics_out }
 }
