@@ -2,8 +2,8 @@
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
-STAGE3_WASM ?= /tmp/twinkle-selfhost/stage3.wasm
-STAGE4_WASM ?= /tmp/twinkle-selfhost/stage4.wasm
+STAGE3_WASM ?= target/selfhost/stage3.wasm
+STAGE4_WASM ?= target/selfhost/stage4.wasm
 DENO_BIN    ?= deno
 TWK_CLI     ?= $(DENO_BIN) run --allow-read --allow-write --allow-env tools/js_runtime/deno_main.mjs
 
