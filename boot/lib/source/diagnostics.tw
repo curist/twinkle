@@ -310,6 +310,12 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
+      .PublicRebind(_) => ["to export a value that changes, export a `Cell<T>`"],
+      .CapturedRebind(_) => [
+        "use a `Cell<T>` for a value that is changed here and seen outside",
+        "or bind a new variable with `:=`",
+      ],
+      .ImportedRebind(_) => ["to share a value that changes, export a `Cell<T>`"],
       .StringConcatOperator(_) => [
         "prefer string interpolation (`\"\${...}\"`); use `String.concat(a, b)` for explicit function calls",
       ],
