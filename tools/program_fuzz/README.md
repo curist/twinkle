@@ -43,15 +43,34 @@ To reduce a program, delete statements as long as the difference stays. When the
 add the small program to the test suite.
 
 An internal error, an invalid module, a trap that the program does not ask for and a program
-that does not end in `--limit` seconds are failures whatever is expected. A program that is
-rejected fails too, unless the generator expects that. So a generator must stay away from
-programs that the specification allows the compiler to reject.
+that does not end in `--limit` seconds are failures whatever is expected. So is error output
+besides warnings and the one error that ends a program.
+
+A program that the compiler rejects is a failure, unless the generator put a mistake into it.
+The summary counts the seeds of the second kind as rejected as they should be. So a generator
+must know which of its programs are valid, and must not call a program valid that the
+specification allows the compiler to reject. For example, only printing and comparing are
+certain to accept a value of the type `Never`.
+
+## Rules that are not in the specification
+
+Some models follow what the runtime does where `docs/spec.md` is silent. If one of these
+changes on purpose, change the model:
+
+- `tasks`: tasks that can go on take turns in the order in which they became ready. A deadlock
+  has one of two messages, depending on whether a task waits for a channel. An error at the top
+  level ends the program at once. If tasks have failed that nothing awaited, the program ends
+  with the message of the one that was started first.
+- Division rounds toward zero and `%` has the sign of its left operand. The messages for a
+  divisor of zero, and for the smallest `Int` divided by -1, are those of the engine.
 
 ## Adding a generator
 
 A generator is a module with a function `generate(seed)` that returns a list of `Program`
-(`case.py`): the files, and the wanted `Ran(printed, error)` or `Rejected()`. A program without
-a wanted outcome must do the same as the first one of the list. Add its name to `GENERATORS`
+(`case.py`): the files, and the wanted `Ran(printed, error)` or `Rejected()`. If the output is
+not known, the first program wants `Valid(..)`: it must be accepted, print a first and a last
+line, and may only end with the errors named there. A program without a wanted outcome must do
+the same as the first one of the list. Add its name to `GENERATORS`
 in `run.py`. All randomness must come from `random.Random(seed)`, and nothing may depend on the
 order of a `set`.
 

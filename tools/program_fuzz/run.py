@@ -23,6 +23,8 @@ GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'e
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
+# Warnings and runtime errors: a headline, lines that point into the source, and a trace.
+EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no ).*\n?)+)?', re.M)
 PHASES = ('parse:', 'resolve:', 'import:', 'check:', 'lower:')
 
 
@@ -58,12 +60,16 @@ def outcome(compiler, path, limit):
         return Broken(f'no end after {limit} s')
     err = re.sub(r'\x1b\[[0-9;]*m', '', err)
     errors = tuple(re.findall(r'^error: (.*)$', err, re.M))
+    rest = EXPECTED.sub('', err).strip()
     if p.returncode == 0:
-        return Ran(out)
+        unexpected = rest or '; '.join(errors)
+        return Broken(f'exit code 0, but this error output: {unexpected[:1500]}') if unexpected else Ran(out)
     if INTERNAL.search(err) or not errors:
         return Broken(err.strip()[:1500] or f'exit code {p.returncode} without an error')
     if any(line in PHASES for line in err.split('\n')):
         return Rejected(errors)
+    if rest or len(errors) > 1:
+        return Broken(f'ended with an error, but also this error output: {err.strip()[:1500]}')
     return Ran(out, errors[0])
 
 
@@ -81,6 +87,8 @@ def judge(generator, seed, args):
         write(program, folder)
         got = outcome(args.compiler, f'{folder}/{program.entry}.tw', args.limit)
         first = first or got
+        if n == 0:
+            assert program.want, 'the first program needs a wanted outcome'
         want = program.want or first
         if not agrees(got, want):
             with open(f'{folder}/failure.txt', 'w') as f:

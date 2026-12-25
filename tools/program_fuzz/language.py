@@ -99,6 +99,30 @@ def int64(n):
     return (n + 2**63) % 2**64 - 2**63
 
 
+def quotient(x, y):
+    """Rounds toward zero, unlike Python."""
+    if y == 0:
+        raise Stop('divide by zero')
+    if (x, y) == (-2**63, -1):
+        raise Stop('divide result unrepresentable')
+    return abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
+
+
+def remainder(x, y):
+    """Has the sign of `x`."""
+    if y == 0:
+        raise Stop('remainder by zero')
+    return abs(x) % abs(y) * (-1 if x < 0 else 1)
+
+
+OPERATORS = {
+    '+': int.__add__, '-': int.__sub__, '*': int.__mul__, '/': quotient, '%': remainder,
+    '&': int.__and__, '|': int.__or__, '^': int.__xor__,
+    # Only the low six bits of the count matter, also of a negative one.
+    '<<': lambda x, y: x << (y & 63), '>>': lambda x, y: x >> (y & 63),
+}
+
+
 def replaced(v, i, x):
     return v[:i] + (x,) + v[i + 1:]
 
@@ -214,6 +238,7 @@ class Code:
     LET = ['Int', 'Int', 'Vec', 'Vec', 'Rec', 'Out', 'Nest', 'Recs', 'Map', 'Pair', 'Opt', 'Bool', 'Str']
     SIZES = [3, 3, 5, 33, 40]
     LEAVE = 0        # share of expressions and branches that leave instead of having a value
+    ZERO = .5        # share of divisions that may be by zero, which ends the program
     START = 0        # variables that a function makes first
     DEPTH = 3
     BUDGET = 90      # pieces in one function
@@ -356,6 +381,10 @@ class Code:
         n = r.randrange(10)
         small = [r.randrange(10) for _ in range(3)]
         if t == 'Int':
+            if r.random() < .1:
+                text, n = r.choice([('(-1)', -1), ('(-7)', -7), ('64', 64), ('9223372036854775807', 2**63 - 1),
+                                    ('(-9223372036854775807 - 1)', -2**63)])
+                return text, lambda e: n
             return str(n), lambda e: n
         if t == 'Bool':
             return str_int(n > 4), lambda e: n > 4
@@ -386,9 +415,11 @@ class Code:
     def make_int(self, s):
         k = self.r.randrange(9)
         if k < 2:
-            op = self.r.choice('+-*')
+            op = self.r.choice(['+', '-', '*'] + list(OPERATORS))
+            if op in '/%':
+                return self.divided(op, s)
             (a, b), run = self.exprs(['Int', 'Int'], s)
-            do = {'+': int.__add__, '-': int.__sub__, '*': int.__mul__}[op]
+            do = OPERATORS[op]
             return f'({a} {op} {b})', lambda e: int64(do(*run(e)))
         if k == 2:
             n = self.new('')
@@ -437,6 +468,19 @@ class Code:
             g = function(e)
             return g(value(e))
         return f'{self.receiver(f)}({a})', call
+
+    def divided(self, op, s):
+        """A division, mostly one that is certain to have a value."""
+        a, value = self.expr('Int', s)
+        if s.stops and self.r.random() < self.ZERO:
+            b, divisor = self.index(s) if self.r.random() < .7 else self.expr('Int', s)
+            return f'({a} {op} {b})', lambda e: OPERATORS[op](value(e), divisor(e))
+        n = self.r.choice([1, 2, 3, 7, 10, -2, -3, -10])
+        if self.r.random() < .5:
+            return f'({a} {op} {n})', lambda e: OPERATORS[op](value(e), n)
+        b, divisor = self.expr('Int', s)
+        # An odd number, and not -1.
+        return f'({a} {op} ({b} * 4 + 1))', lambda e: OPERATORS[op](value(e), int64(divisor(e) * 4 + 1))
 
     def receiver(self, text):
         """An expression in front of `.`, `[` or `(`."""

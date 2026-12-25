@@ -78,7 +78,9 @@ class Order(Code):
 def make(seed, waits):
     code = Order(seed)
     code.waits, code.moving = waits, 0
-    if not waits:
+    if waits:
+        code.ZERO = 0      # the program would wait forever for a task that has failed
+    else:
         for _ in range(code.r.randrange(2)):
             code.function(2)
         return code, code.main(code.r.randrange(4, 9))

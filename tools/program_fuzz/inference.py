@@ -9,7 +9,7 @@ declarations, the names of type parameters and a move to another module must not
 import random
 import re
 
-from case import Program, Ran, Rejected
+from case import BEGIN, END, Program, Ran, Rejected, Valid
 
 VALUES = {
     'Int': ['7', '3'], 'Byte': ['"a".utf8_bytes()[0]', '"b".utf8_bytes()[0]'], 'Float': ['2.5', '1.25'],
@@ -24,6 +24,7 @@ class ToldLater:
     def __init__(self, r):
         self.r, self.names = r, 0
         self.wild = r.random() < .3      # may use types that the operators do not have
+        self.wrong = False               # has used one
         types = ['Int', 'Byte', 'Byte', 'Float'] + (['Bool', 'String', 'R'] if self.wild else [])
         self.cells = {c: r.choice(types) for c in 'abcd'}
         self.functions = []              # (name, kind of the result)
@@ -36,7 +37,9 @@ class ToldLater:
     def leaf(self, kind):
         r = self.r
         if self.wild and r.random() < .08:
-            return r.choice('abcd') + '.get()[0]'
+            c = r.choice('abcd')
+            self.wrong = self.wrong or NUMBER.get(self.cells[c]) != kind
+            return f'{c}.get()[0]'
         known = [f'{c}.get()[0]' for c, t in self.cells.items() if NUMBER.get(t) == kind]
         known += [name for name, k in self.locals if k == kind]
         if known and r.random() < .85:
@@ -132,7 +135,8 @@ class ToldLater:
         for typed in (True, False):
             cells = [f'{c}: Cell<Vector<{t}>> = Cell.new([])' if typed else f'{c} := Cell.new([])'
                      for c, t in self.cells.items()]
-            yield '\n'.join(['type R = .{ x: Int }'] + cells + functions[:cut] + closures + [tell] + calls + functions[cut:]) + '\n'
+            lines = ['type R = .{ x: Int }', f'println("{BEGIN}")'] + cells + functions[:cut] + closures
+            yield '\n'.join(lines + [tell] + calls + functions[cut:] + [f'println("{END}")']) + '\n'
 
 
 # Functions whose result is open. `#` is a number, `@A` and `@B` are type parameters. Then the
@@ -267,6 +271,8 @@ class OpenResults:
 def generate(seed):
     r = random.Random(f'inference {seed}')
     if seed % 2:
-        return [Program({'main': text}) for text in ToldLater(r).programs()]
+        told = ToldLater(r)
+        annotated, later = told.programs()
+        return [Program({'main': annotated}, Valid(rejectable=told.wrong)), Program({'main': later})]
     results = OpenResults(r)
     return [results.program(k) for k in range(3)]

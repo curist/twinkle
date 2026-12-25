@@ -11,7 +11,7 @@ import collections
 import random
 import re
 
-from case import Program, Ran, Rejected
+from case import BEGIN, END, Program, Ran, Rejected, Valid
 
 SHARED = 'type Pt = .{ a: Int, b: String }\ntype Box<T> = .{ v: T, n: Int }\n'
 OUTER = '''type Ou = .{ k: Int, t: Int }
@@ -55,10 +55,14 @@ class Unannotated:
     def __init__(self, r):
         self.r = r
         count = r.randrange(3, 8)
-        self.wrong = r.random() < .2       # may have type errors
+        self.careless = r.random() < .2    # may put a value of another type somewhere
+        self.wrong = False                 # has done so
         self.types = ['never' if r.random() < .1 else self.type(2) for _ in range(count)]
         self.functions = [self.function(i) for i in range(count)]
-        self.main = '\n'.join(self.use(i, n) for n, i in enumerate(r.sample(range(count), min(count, 4))))
+        used = r.sample(range(count), min(count, 4))
+        used.sort(key=lambda i: self.types[i] == 'never')      # nothing runs after those
+        uses = [self.use(i, n) for n, i in enumerate(used)]
+        self.main = '\n'.join([f'println("{BEGIN}")'] + uses + [f'println("{END}")'])
 
     def type(self, depth):
         r = self.r
@@ -67,11 +71,18 @@ class Unannotated:
         kind = r.choice(['Vector', 'Option', 'Box', 'Dict', 'Gu', 'Pair'])
         return (kind, self.type(depth - 1)) + ((self.type(depth - 1),) if kind == 'Pair' else ())
 
-    def expr(self, t, depth=2):
+    def expr(self, t, depth=2, receiver=False):
+        """With `receiver`, a method or a contract of the value is needed. `Never` has none
+        but those for printing and comparing, so no call that never returns may decide it."""
         r = self.r
-        if self.wrong and r.random() < .05:
-            t = self.type(1)
-        known = [i for i, have in enumerate(self.types) if have in (t, 'never')]
+        if self.careless and r.random() < .05:
+            other = self.type(1)
+            self.wrong = self.wrong or other != t
+            t = other
+        known = [i for i, have in enumerate(self.types) if have == t]
+        # Not often, because nothing is printed after such a call.
+        if t == 'never' or not receiver and r.random() < .1:
+            known += [i for i, have in enumerate(self.types) if have == 'never']
         if t == 'never':
             return r.choice([f'@f{i}(n - 1)' for i in known] + ['error("end")'])
         k = r.random()
@@ -79,17 +90,17 @@ class Unannotated:
             i = r.choice(known)
             call = f'@f{i}(n - 1)'
             return r.choice([call, call, call, f'@id({call})', f'{{ g := @f{i}\ng(n - 1) }}', f'{{ x := {call}\nx }}',
-                             f'[{call}][0]', f'if n > 2 {{ {call} }} else {{ {self.expr(t, 0)} }}'])
-        inner = lambda t: self.expr(t, max(depth - 1, 0))
+                             f'[{call}][0]', f'if n > 2 {{ {call} }} else {{ {self.expr(t, 0, receiver)} }}'])
+        inner = lambda t, needed=receiver: self.expr(t, max(depth - 1, 0), needed)
         if depth and k < .75 and t in LEAVES and t != 'Pt':
-            ou = inner('Ou')
+            ou = inner('Ou', True)
             return r.choice({
                 'Int': [f'{ou}.get()', f'{ou}.k', f'@walk({ou})', '@held(@hold(n))', f'{ou}.wrap().v.get()',
-                        f'{inner(("Gu", "Int"))}.first()'],
+                        f'{inner(("Gu", "Int"), True)}.first()'],
                 'String': [f'"${{{ou}}}"', f'"${{[{ou}]}}"', f'"${{{ou}.wrap().first()}}"',
-                           f'{inner(("Gu", "String"))}.many()[1]'],
+                           f'{inner(("Gu", "String"), True)}.many()[1]'],
                 'Bool': [f'{ou} == {ou}', f'{ou} < {inner("Ou")}', f'[{ou}] == [{inner("Ou")}]'],
-                'Ou': [f'{ou}.twice()', f'{ou}.wrap().many()[0]', f'{inner(("Gu", "Ou"))}.first()'],
+                'Ou': [f'{ou}.twice()', f'{ou}.wrap().many()[0]', f'{inner(("Gu", "Ou"), True)}.first()'],
             }[t])
         if isinstance(t, str):
             return {'Int': r.choice(['1', 'n', 'n + 1']), 'String': r.choice(['"a"', '"n${n}"']), 'Bool': 'n > 1',
@@ -127,7 +138,8 @@ class Unannotated:
 
     def in_one(self):
         text = '\n'.join(list(HELPERS.values()) + self.functions + [self.main])
-        return Program({'main': SHARED + OUTER + text.replace('@', '') + '\n'})
+        return Program({'main': SHARED + OUTER + text.replace('@', '') + '\n'},
+                       Valid(('end', 'deep'), rejectable=self.wrong))
 
     def spread(self):
         """The functions in modules m0, m1, .. of an import cycle."""
