@@ -282,6 +282,52 @@ fn test_import_unused() Result<Void, String> {
   .Ok({})
 }
 
+// ── redundant-print-stringify ───────────────────────────────────────
+fn test_own_print_takes_strings() Result<Void, String> {
+  store := prelude_cache()
+  m := (
+    "m",
+    "pub fn println(s: String) Void { print(s) }\npub fn log(s: String) Void { print(s) }\n",
+  )
+  call := "println(\"\${3}\")"
+  say := "fn(s: String) { print(s) }"
+
+  for main in [
+    "use m.{println}\n${call}\n",
+    "use m.{log as println}\n${call}\n",
+    "fn println(s: String) Void { print(s) }\n${call}\n",
+    "println := ${say}\n${call}\n",
+    "println := ${say}\nfn g() Void { ${call} }\ng()\n",
+    "(println, _) := (${say}, 1)\n${call}\n",
+    "fn g() Void {\n  (println, _) := (${say}, 1)\n  ${call}\n}\ng()\n",
+    "for println in [${say}] { ${call} }\n",
+    "for (println, _) in [(${say}, 1)] { ${call} }\n",
+    "xs := collect println in [${say}] {\n  ${call}\n  1\n}\nprint(xs.len())\n",
+    "g := fn(println: fn(String) Void) { ${call} }\ng(${say})\n",
+    "case Option.Some(${say}) {\n  .Some(println) => ${call},\n  .None => {},\n}\n",
+  ] {
+    try assert_silent([("main", main), m], "redundant-print-stringify", store)
+  }
+
+  // Elsewhere, the name still stands for the function of the prelude.
+  for (before, after) in [
+    ("", ""),
+    ("fn g(println: Int) Int { println }\n", ""),
+    ("for println in 0..2 { print(println) }\n", ""),
+    ("use m\nm.println(\"a\")\n", ""),
+    ("fn g() Void { ", " }\ng()\n"),
+  ] {
+    try assert_fixed(
+      [("main", "${before}${call}${after}\n"), m],
+      "redundant-print-stringify",
+      "${before}println(3)${after}\n",
+      store,
+    )
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint fixes")
@@ -291,4 +337,5 @@ pub fn suite() runner.Suite {
     .test("code after an `error` that never returns is unreachable", test_error_that_never_returns)
     .test("an import that the program needs is used", test_import_used)
     .test("an import that the program does not need is unused", test_import_unused)
+    .test("an own `println` may need a string", test_own_print_takes_strings)
 }
