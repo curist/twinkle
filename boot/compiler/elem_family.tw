@@ -9,7 +9,7 @@ pub type ElemFamily = .{
   pvec_type: String, // "rt_types__PVecI64"
   leaf_type: String, // "rt_types__ArrayI64"
   elem_wasm: ValType, // .I64 / .I32
-  get_call: String, // "rt_arr__get_i64"
+  get_call: String, // "rt_arr__get_within_i64", for an index within the vector
   make_call: String, // "rt_arr__make_i64"
 }
 
@@ -24,7 +24,7 @@ fn family_i64() ElemFamily {
     pvec_type: "rt_types__PVecI64",
     leaf_type: "rt_types__ArrayI64",
     elem_wasm: .I64,
-    get_call: "rt_arr__get_i64",
+    get_call: "rt_arr__get_within_i64",
     make_call: "rt_arr__make_i64",
   }
 }
@@ -36,7 +36,7 @@ fn family_bool() ElemFamily {
     pvec_type: "rt_types__PVecBool",
     leaf_type: "rt_types__ArrayBool",
     elem_wasm: .I32,
-    get_call: "rt_arr__get_bool",
+    get_call: "rt_arr__get_within_bool",
     make_call: "rt_arr__make_bool",
   }
 }
@@ -48,7 +48,7 @@ fn family_float() ElemFamily {
     pvec_type: "rt_types__PVecF64",
     leaf_type: "rt_types__ArrayF64",
     elem_wasm: .F64,
-    get_call: "rt_arr__get_f64",
+    get_call: "rt_arr__get_within_f64",
     make_call: "rt_arr__make_f64",
   }
 }
@@ -62,7 +62,7 @@ fn family_byte() ElemFamily {
     pvec_type: "rt_types__PVecByte",
     leaf_type: "rt_types__ArrayByte",
     elem_wasm: .I32,
-    get_call: "rt_arr__get_byte",
+    get_call: "rt_arr__get_within_byte",
     make_call: "rt_arr__make_byte",
   }
 }

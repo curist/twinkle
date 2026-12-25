@@ -125,6 +125,7 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     grow_fn(f),
     flat_of_fn(f),
     short_set_fn(f),
+    get_within_fn(f),
     read_tree_fn(f),
     write_shared_fn(f),
     builder_from_fn(f),
@@ -249,6 +250,23 @@ fn get_fn(f: Family) FuncDef {
       .If(
         .Some(f.elem),
         in_range.concat(field(f, pv_TAIL)).concat([.LocalGet(1), f.get]),
+        [.LocalGet(0), .LocalGet(1), .Call("get${f.suffix}_tree")],
+      ),
+    ),
+  }
+}
+
+// get_within(vec, idx) -> elem, for callers that compared the index with the length.
+fn get_within_fn(f: Family) FuncDef {
+  .{
+    name: "get_within${f.suffix}",
+    params: [f.vec_null(), .I32],
+    results: [f.elem],
+    locals: [],
+    body: is_flat(f).append(
+      .If(
+        .Some(f.elem),
+        field(f, pv_TAIL).concat([.LocalGet(1), f.get]),
         [.LocalGet(0), .LocalGet(1), .Call("get${f.suffix}_tree")],
       ),
     ),
