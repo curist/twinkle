@@ -1,0 +1,441 @@
+//! Keeps the fields of a record in variables of their own while a loop updates them, so that
+//! an update stores one field and does not allocate the record.
+//!
+//! This is done for a variable `r` whose fields some loop updates with `r.x = v`, if that loop
+//! has no use for the record as a whole. Outside the loop the record is built from the
+//! variables where it is needed, and taken apart where `r` gets a new value. A record that a
+//! closure captures is left alone.
+//!
+//! The record that is built is a new one each time. A program can tell only by a field that is
+//! not a number: two references to one record are equal, but two records with NaN are not. So
+//! a record with a `Float` field is taken apart only if nothing needs it whole.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
+use compiler.anf_analysis.{op_atoms}
+use compiler.core_ir.{FieldId, LocalId}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.opt.analysis.{next_local_id}
+use compiler.opt.defer_elim.{remap_op}
+use compiler.opt.use_count.{count_uses}
+use compiler.resolver.{ResolvedEnv}
+use compiler.type_util.{subst_type_params}
+use lib.source.span
+
+// What a function does with a variable that holds a record. Loops are named by the local of
+// their result, and only those that do not contain the start of the variable count.
+type RecordUse = .{
+  tid: TypeId,
+  ty: MonoType,
+  fields: Vector<MonoType>,
+  depth: Int,
+  updated_in: Dict<Int, Bool>,
+  // Where the record is needed whole, or replaced.
+  whole_in: Dict<Int, Bool>,
+  whole: Bool,
+  captured: Bool,
+}
+
+type Scan = .{
+  env: ResolvedEnv,
+  types: Dict<Int, MonoType>,
+  uses: Dict<Int, Int>,
+  records: Dict<Int, RecordUse>,
+}
+
+// The variables that take the place of one record.
+type Parts = .{ tid: TypeId, ty: MonoType, vars: Vector<LocalId> }
+
+type Rewriter = .{
+  parts: Dict<Int, Parts>,
+  uses: Dict<Int, Int>,
+  next: Cell<Int>,
+  types: Cell<Dict<Int, MonoType>>,
+}
+
+pub fn split_records(module: AnfModule, env: ResolvedEnv) AnfModule {
+  module.functions = collect f in module.functions {
+    if f.is_init or !updates_in_loop(f.body, false) {
+      f
+    } else {
+      split_in_function(f, env)
+    }
+  }
+  module
+}
+
+fn updates_in_loop(expr: AnfExpr, in_loop: Bool) Bool {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        found := case op {
+          .ARecordUpdate(_, _, _, _, _) => in_loop,
+          .ALoop(body) => updates_in_loop(body, true),
+          _ => bodies(op).any(fn(b) { updates_in_loop(b, in_loop) }),
+        }
+        if found {
+          return true
+        }
+        expr = rest
+      },
+      _ => return false,
+    }
+  }
+  false
+}
+
+fn bodies(op: AnfOp) Vector<AnfExpr> {
+  case op {
+    .AIf(_, a, b) => [a, b],
+    .AMatch(_, arms) => collect arm in arms {
+      arm.body
+    },
+    .ALoop(body) => [body],
+    .ADefer(body) => [body],
+    _ => [],
+  }
+}
+
+fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv) AnfFunctionDef {
+  s := Scan.{ env, types: func.op_result_mono, uses: count_uses(func.body), records: Dict.new() }
+  for p in func.params {
+    s = .start(p.local, .Some(p.ty), 0)
+  }
+  s = .scan(func.body, [])
+
+  rw := Rewriter.{
+    parts: Dict.new(),
+    uses: s.uses,
+    next: Cell.new(next_local_id(func)),
+    types: Cell.new(func.op_result_mono),
+  }
+  for id, r in s.records {
+    if r.is_worth_splitting() {
+      vars := collect ty in r.fields {
+        rw.fresh(ty)
+      }
+      rw.parts[id] = .{ tid: r.tid, ty: r.ty, vars }
+    }
+  }
+  if rw.parts.len() == 0 {
+    return func
+  }
+
+  func.body = rw.rewrite(func.body)
+  for p in func.params {
+    func.body = rw.take_apart(p.local, func.body)
+  }
+  func.op_result_mono = rw.types.get()
+  func
+}
+
+fn is_worth_splitting(r: RecordUse) Bool {
+  cond {
+    r.captured or r.updated_in.len() == 0 => false,
+    r.whole and r.fields.contains(.Float) => false,
+    _ => !r.updated_in.keys().any(fn(l) { r.whole_in.has(l) }),
+  }
+}
+
+// ── What each record is used for ────────────────────────────────────
+// `local` gets its first value.
+fn start(s: Scan, local: LocalId, ty: MonoType?, depth: Int) Scan {
+  case ty {
+    .Some(.Named(tid, args)) => case s.env.lookup_type_def(tid) {
+      .Some(.Record(_, params, fields)) => s.records[local.id] = .{
+        tid,
+        ty: .Named(tid, args),
+        fields: collect f in fields {
+          subst_type_params(f.ty, params, args)
+        },
+        depth,
+        updated_in: Dict.new(),
+        whole_in: Dict.new(),
+        whole: false,
+        captured: false,
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  s
+}
+
+fn scan(s: Scan, expr: AnfExpr, loops: Vector<Int>) Scan {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        s = .start(local, s.types[local.id], loops.len())
+        case written_back(op, rest, s.uses) {
+          .Some(w) => {
+            s = .note(
+              w.record,
+              fn(r) {
+                for l in loops.slice(r.depth, loops.len()) {
+                  r.updated_in[l] = true
+                }
+                r
+              },
+            )
+            s = .needs(w.value, loops)
+            expr = w.rest
+          },
+          .None => {
+            s = .scan_op(local, op, loops)
+            expr = rest
+          },
+        }
+      },
+      .Atom(a) => return s.needs(a, loops),
+      .Break(.Some(a)) => return s.needs(a, loops),
+      // Leaves all loops.
+      .Return(.Some(a)) => return s.needs(a, []),
+      _ => return s,
+    }
+  }
+  s
+}
+
+fn scan_op(s: Scan, local: LocalId, op: AnfOp, loops: Vector<Int>) Scan {
+  case op {
+    .ARecordGet(.ALocal(_), _, _) => return s,
+    .AMakeClosure(_, captured) => return captured.fold(
+      s,
+      fn(acc, v) {
+        acc.note(
+          v,
+          fn(r) {
+            r.captured = true
+            r
+          },
+        )
+      },
+    ),
+    .AAssign(target, a) => return s.note(target, fn(r) { r.in_loops(loops) }).needs(a, loops),
+    .ALoop(body) => return s.scan(body, loops.append(local.id)),
+    _ => {},
+  }
+  s = op_atoms(op).fold(s, fn(acc, a) { acc.needs(a, loops) })
+  bodies(op).fold(s, fn(acc, body) { acc.scan(body, loops) })
+}
+
+fn note(s: Scan, local: LocalId, change: fn(RecordUse) RecordUse) Scan {
+  case s.records[local.id] {
+    .Some(r) => s.records[local.id] = change(r),
+    .None => {},
+  }
+  s
+}
+
+// The record in `a` is needed whole inside `loops`.
+fn needs(s: Scan, a: Atom, loops: Vector<Int>) Scan {
+  case a {
+    .ALocal(local) => s.note(
+      local,
+      fn(r) {
+        r.whole = true
+        r.in_loops(loops)
+      },
+    ),
+    _ => s,
+  }
+}
+
+fn in_loops(r: RecordUse, loops: Vector<Int>) RecordUse {
+  for l, i in loops {
+    if i >= r.depth {
+      r.whole_in[l] = true
+    }
+  }
+  r
+}
+
+type WrittenBack = .{
+  record: LocalId,
+  field: FieldId,
+  value: Atom,
+  // The result of the assignment.
+  done: LocalId,
+  rest: AnfExpr,
+}
+
+// `r.x = v`: an update whose result has no use but to be the new `r`.
+fn written_back(op: AnfOp, rest: AnfExpr, uses: Dict<Int, Int>) WrittenBack? {
+  case op {
+    .ARecordUpdate(.ALocal(record), field, value, _, _) => case rest {
+      .Let(done, .AAssign(target, .ALocal(result)), _, after) => if target == record
+        and uses[result.id] == .Some(1) {
+        .Some(.{ record, field, value, done, rest: after })
+      } else {
+        .None
+      },
+      _ => .None,
+    },
+    _ => .None,
+  }
+}
+
+// ── Rewriting ───────────────────────────────────────────────────────
+fn fresh(rw: Rewriter, ty: MonoType) LocalId {
+  id := rw.next.get()
+  rw.next.set(id + 1)
+  rw.types.update(fn(types) {
+    types[id] = ty
+    types
+  })
+  .{ id }
+}
+
+fn rewrite(rw: Rewriter, expr: AnfExpr) AnfExpr {
+  case expr {
+    .Let(local, op, sp, rest) => {
+      case written_back(op, rest, rw.uses) {
+        .Some(w) => case rw.parts[w.record.id] {
+          .Some(p) => {
+            store := AnfOp.AAssign(p.vars[w.field.id], w.value)
+            return rw.with_wholes(
+              store,
+              fn(store) {
+                .Let(w.done, store, sp, rw.rewrite(w.rest))
+              },
+            )
+          },
+          .None => {},
+        },
+        .None => {},
+      }
+      rest = rw.rewrite(rest)
+      case op {
+        .ARecordGet(.ALocal(record), field, _) => case rw.parts[record.id] {
+          .Some(p) => return .Let(
+            local,
+            .AInit(.ALocal(p.vars[field.id])),
+            sp,
+            rw.take_apart(local, rest),
+          ),
+          .None => {},
+        },
+        .AAssign(target, _) => if rw.parts.has(target.id) {
+          return rw.with_wholes(
+            op,
+            fn(op) {
+              .Let(local, op, sp, rw.take_apart_again(target, rest))
+            },
+          )
+        },
+        _ => {},
+      }
+      rw.with_wholes(
+        rw.rewrite_bodies(op),
+        fn(op) {
+          .Let(local, op, sp, rw.take_apart(local, rest))
+        },
+      )
+    },
+    .Atom(a) => rw.end_with(
+      a,
+      fn(a) {
+        .Atom(a)
+      },
+    ),
+    .Return(.Some(a)) => rw.end_with(
+      a,
+      fn(a) {
+        .Return(.Some(a))
+      },
+    ),
+    .Break(.Some(a)) => rw.end_with(
+      a,
+      fn(a) {
+        .Break(.Some(a))
+      },
+    ),
+    _ => expr,
+  }
+}
+
+fn rewrite_bodies(rw: Rewriter, op: AnfOp) AnfOp {
+  case op {
+    .AIf(c, a, b) => .AIf(c, rw.rewrite(a), rw.rewrite(b)),
+    .AMatch(s, arms) => .AMatch(
+      s,
+      collect arm in arms {
+        arm.body = rw.rewrite(arm.body)
+        arm
+      },
+    ),
+    .ALoop(body) => .ALoop(rw.rewrite(body)),
+    .ADefer(body) => .ADefer(rw.rewrite(body)),
+    _ => op,
+  }
+}
+
+// `local` gets its first value: start the variables of its fields before `rest`.
+fn take_apart(rw: Rewriter, local: LocalId, rest: AnfExpr) AnfExpr {
+  p := case rw.parts[local.id] {
+    .Some(p) => p,
+    .None => return rest,
+  }
+  for v, i in p.vars {
+    rest = .Let(v, .ARecordGet(.ALocal(local), .{ id: i }, p.tid), span.unknown(), rest)
+  }
+  rest
+}
+
+// `local` gets another value.
+fn take_apart_again(rw: Rewriter, local: LocalId, rest: AnfExpr) AnfExpr {
+  p := rw.parts[local.id].unwrap()
+  types := rw.types.get()
+  for v, i in p.vars {
+    got := rw.fresh(types[v.id].unwrap())
+    rest = .Let(rw.fresh(.Void), .AAssign(v, .ALocal(got)), span.unknown(), rest)
+    rest = .Let(got, .ARecordGet(.ALocal(local), .{ id: i }, p.tid), span.unknown(), rest)
+  }
+  rest
+}
+
+// Builds the records that `op` needs whole, and gives `op` those instead.
+fn with_wholes(rw: Rewriter, op: AnfOp, use_op: fn(AnfOp) AnfExpr) AnfExpr {
+  names: Dict<Int, Int> = Dict.new()
+  built: Vector<Int> = []
+  for a in op_atoms(op) {
+    case a {
+      .ALocal(local) => case rw.parts[local.id] {
+        .Some(p) => if !names.has(local.id) {
+          names[local.id] = rw.fresh(p.ty).id
+          built = .append(local.id)
+        },
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+  if built.len() == 0 {
+    return use_op(op)
+  }
+  out := use_op(remap_op(op, .{ locals: names, closures: Dict.new() }))
+  for id in built {
+    out = .Let(.{ id: names[id].unwrap() }, rw.whole(id), span.unknown(), out)
+  }
+  out
+}
+
+fn whole(rw: Rewriter, id: Int) AnfOp {
+  p := rw.parts[id].unwrap()
+  .ARecord(
+    p.tid,
+    collect v, i in p.vars {
+      FieldAtom.{ field: .{ id: i }, value: .ALocal(v) }
+    },
+  )
+}
+
+fn end_with(rw: Rewriter, a: Atom, end: fn(Atom) AnfExpr) AnfExpr {
+  case a {
+    .ALocal(local) => if rw.parts.has(local.id) {
+      id := rw.fresh(rw.parts[local.id].unwrap().ty)
+      return .Let(id, rw.whole(local.id), span.unknown(), end(.ALocal(id)))
+    },
+    _ => {},
+  }
+  end(a)
+}

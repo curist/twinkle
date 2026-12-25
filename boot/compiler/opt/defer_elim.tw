@@ -541,7 +541,7 @@ pub fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
   }
 }
 
-fn remap_op(op: AnfOp, renames: Renames) AnfOp {
+pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
   case op {
     .ACall(callee, args) => .ACall(
       remap_atom(callee, renames),
