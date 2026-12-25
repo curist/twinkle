@@ -7,8 +7,8 @@ vectors are stored, which removes the boxing problem. A fourth did the same for 
 `Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
 analysis on the spike branch, where the compiler now builds itself in about a quarter of the
 time. A sixth recovered most of the speed lost with three small local optimizations. A seventh gave
-flat vectors room to grow, so that stacks and heaps built by `append` stay fast. See the findings
-of each. Nothing here is adopted.
+flat vectors room to grow, so that stacks and heaps built by `append` stay fast. An eighth fills
+new vectors without a builder. See the findings of each. Nothing here is adopted.
 
 ## Goal
 
@@ -1797,6 +1797,187 @@ The first version of `growing.py` missed the first mistake in 20 programs. It wa
 - Memory when large vectors shrink and stay alive: they keep their largest array.
 - `growing.py` on boxed vectors in particular; they take the old path.
 - Timings of the last two commits, except instruction counts for `==` and the update forms.
+
+## Eighth step: collect without a builder
+
+**Status:** Done, on `spike/runtime-uniqueness`. New vectors of unboxed elements are filled without a
+builder. With that, the vector regions are hardly needed for unboxed elements any more. They stay,
+because loops over vectors of records lose a lot without them.
+
+### Design
+
+**What holds the vector.** While it is filled there is no vector. The function keeps the array and the
+number of elements in two variables of its own, and stores each element itself, without a call. Finishing makes
+the header. This applies to `Int`, `Bool`, `Float` and `Byte`. Strings and boxed elements keep the builder,
+since their vectors are trees.
+
+`collect`, and a loop that only appends to a new vector, are both lowered to the same three operations:
+make a builder, push, finish. So they get the same code, also if the append is in a helper that is put in place.
+
+**Which builders.** One scan of the function's own body, when its code is written out
+(`codegen/growing_arrays.tw`). The array lives in variables if the builder was made empty and is only
+pushed to, finished, or copied to another name for the same builder. Any other use leaves it a builder. No source program was
+found where that happens. It decides nothing about ownership.
+
+| Question | Answer |
+| --- | --- |
+| Nested `collect` | Each builder has its own two variables. One inside a loop starts again with a new array each time, so a finished vector never shares its array with the next. |
+| `break`, `continue`, `return`, `try` | Nobody else knows the array. Leaving the function drops it; `break` finishes with what is there. |
+| A body that waits in a task | Variables belong to the call, as everywhere else. |
+| A body that captures the variable | The vector has no name before it is finished, and a closure takes the finished one. An accumulator that a closure uses is not lowered to a builder. |
+| Elements whose representation is decided later | Does not happen. Generic functions have been specialized by then, and the type alone decides since the third step. |
+| A loop that goes on from an existing vector | Keeps the builder, which shares the leaves of that vector. |
+
+**Room.** 8 elements at first, then at least 32, then twice as many each time. The length is not estimated in
+advance, so no estimate can be wrong or too large (`collect i in 0..far` with a `break`). Starting with 4 and
+doubling was up to 1.19x of the time with the regions at 5 to 50 elements, and going from 4 to 32 at once up to 1.44x at 5.
+
+**The finished vector has no spare room**, as before. If the array is not full, its elements are copied to one
+of the exact length. Keeping the room would save about 5% to 10% of the filling and could cost twice the
+memory for as long as the vector lives.
+
+### By hand first
+
+Without the regions, against the compiler with them (`baseline3`), before anything was built into the compiler:
+
+| `sieve` | Instructions | Processor time |
+| --- | --- | --- |
+| `collect` as it was | 1.22x | 1.46x |
+| An owned vector that `append_owned` extends | 1.01x | 1.13x to 1.18x |
+| Array and count in variables | 0.95x | 0.93x |
+
+The first idea, an owned vector in a typed variable, was not enough. The length is read from the header and
+written back for every element, and each push is a call. An own push without the ownership check took fewer instructions, but
+for `Bool` 1.7x the cycles. Keeping array and count in variables removes the header altogether.
+
+### Results
+
+"With" is the compiler of this step. "Boxed only" and "without" are the same compiler with the vector regions limited to
+boxed elements, or left out. All against `baseline3`, the compiler before this step. Load 2 to 3.
+
+**The three programs that kept the regions**, repeated until a run takes 0.4 s:
+
+| | With | Boxed only | Without | Without, before this step |
+| --- | --- | --- | --- | --- |
+| `sieve`, instructions / cycles | 1.00x / 1.00x | 0.92x / 0.93x | **0.92x / 0.93x** | 1.22x / 1.46x (processor time) |
+| `sieve_direct` | 1.00x / 1.00x | 0.92x / 0.93x | **0.92x / 0.93x** | 1.22x / 1.46x |
+| Records in a vector | 0.88x / 0.88x | 0.88x / 0.88x | **1.15x / 1.12x** | 1.17x / 1.13x |
+
+The AWFY program itself still shows `sieve` at 1.42x to 1.77x without the regions or with boxed ones only. It times runs 11 to 50, 0.7 ms
+in all, and V8 replaces its quick first code after 10 to 20 runs with the regions and after 20 to 30 without. That first code
+is faster than before, 73 instead of 112 µs per run. The first 60 runs together take 1.09x.
+
+**Vectors by length**, without the regions, times; worst of the forms measured:
+
+| Elements | 0 | 1 | 4 | 30 | 1,000 | 20,000 | 200,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `collect`, all four types, over a range or a vector | 0.94x | 0.58x | 0.39x | 0.73x | 0.53x | 0.62x | 0.60x |
+| Loop with `append` | 0.73x | 0.49x | 0.31x | 0.72x | 0.47x | 0.54x | 0.48x |
+| `append` in a helper | 0.74x | 0.50x | 0.31x | 0.70x | 0.46x | 0.53x | 0.47x |
+| `Vector.make`, then write each element | 0.57x | 0.59x | 0.49x | 0.32x | 0.32x | 0.34x | 0.32x |
+
+This table was measured with room for 4 elements and doubling. With the final sizes, 0 and 1 elements take 0.04x to 0.05x more
+of the old time, and 30 elements less, 0.5x to 0.6x. Filling and then writing in one function
+is at 0.75x to 1.02x for 5 to 30 elements with the final sizes, and at most 1.07x for 50 to 50,000 before that change.
+
+`Vector.make` gains because a region has to copy the vector when it leaves the function.
+
+**Other benchmarks**, with the regions, as this step leaves them:
+
+| Mean | Against `baseline3` | Against today, `baseline2` |
+| --- | --- | --- |
+| AWFY, 17 programs | 1.00x | 0.96x |
+| Growing and shared vectors | 0.93x | 0.31x |
+| Dicts and records | 0.99x | 1.08x |
+| Loops that build something | 0.90x | 0.35x |
+| Update forms | 1.00x | 0.068x |
+| Containers | 0.99x | 0.39x |
+| Strings and bytes | 1.00x | 0.13x |
+| Element types | 1.00x | 0.065x |
+
+"Collect Int" and "append Int" take 0.48x, and the append-only loops 0.45x to 0.61x. Of the programs that take 1 ms or more, the
+slowest are "record helper", 1.10x, and growing a stack of 200,000, 1.17x, both without a change in what they do.
+"Push and write", 0.04 ms, shows 1.66x; repeated for longer it takes the same instructions and cycles.
+
+**The compiler building itself**, five rounds: 152 billion instructions, 11.5 to 12.1 s of processor time and 1.79 GiB, all the
+same as before. Today's compiler takes 419 billion, 28 s and 2.65 GiB.
+
+**Memory** of 16 million `Int`s in collected vectors of 30, 1,000 and 5,000: 272, 231 and 230 MiB, before 268, 232 and
+232, today 638, 636 and 626.
+
+### The vector regions: kept
+
+Records in a vector lose 1.12x to 1.15x without them, so the criterion is missed. That one benchmark could be repaired: copying a
+node of 32 references element by element instead of with `array.copy` brought it to 0.95x to 0.98x without the
+regions. But it hides what the regions do for vectors of records. No benchmark had a loop over such a vector that
+stays in its function. Added by hand, without the regions against with them:
+
+| Elements | 20 | 100 | 1,000 | 5,000 | 20,000 | 200,000 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Read each | 1.5x | 2.5x | 2.6x | 5.9x | 9.2x | 10.8x |
+| Write each | 2.3x | 4.2x | 4.0x | 6.8x | 9.9x | 12.3x |
+| Change a field of each | 1.5x | 2.9x | 2.9x | 5.4x | 8.1x | 5.9x |
+| Read one, write another | 1.5x | 2.3x | 2.3x | 5.9x | 6.7x | 7.4x |
+
+Boxed vectors are trees at run time, and the regions keep them in one array. Shorter paths for reads and writes of small
+trees still left 1.7x to 2.9x at up to 1,000 elements. To delete the regions, boxed vectors need a flat form, as the unboxed ones got.
+
+**For unboxed elements they are no longer needed.** Limiting them to boxed elements is one line (`mutvec_families`), gives `sieve` 0.93x and
+`Vector.make` with writes 0.32x, and would let the runtime operations for four element types go. The price is the later switch to optimized code
+described above. It was not done, because the goal of this step was to delete the regions or to leave them.
+
+### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| No benchmark more than 5% slower without the vector regions | **missed** by records in a vector. Met for unboxed elements in instructions and cycles, not in the 0.7 ms that AWFY times |
+| `collect`, a loop with `append` and helpers cost about the same | **met**, within 0.08x of each other |
+| Analysis within one function | **met**, one scan that follows a builder |
+| At most 1,500 lines | **missed** with the regions, see below |
+| Finished vectors have the exact length | **met** |
+
+### Lines of this step
+
+| | Lines |
+| --- | --- |
+| This step, compiler: scan 95, generated code 83, runtime 63, the rest wiring | +285 −11 |
+| Three optimizations of the sixth step | about 1,190 |
+| Vector regions | 1,159 |
+| **Counted against 1,500**, with all of this step | **about 2,620, missed**. About 1,460 without the regions |
+
+### Correctness
+
+All of this ran on `8c6995e9`. This text was added afterwards.
+
+| Check | Result |
+| --- | --- |
+| `make bundle-cli`, from stage0 on | passes, and gives the same compiler as building it from `baseline3` |
+| `make boot-test`, normal and `TWINKLE_ALWAYS_COPY=1` | 3,979 pass each |
+| `cargo test --release`, `make npm-test` | 664 and 92 pass |
+| `tools/program_fuzz/run.py`, 600 s normal and 300 s always-copy | 222 and 112 seeds of each kind, none fails |
+| Vector fuzzers of this branch, against `baseline3` | no difference: 300 programs that grow, 200 each of the others |
+| `collecting.py`, new, against a model | 400 programs, no difference |
+| Random programs over vectors with room, 200 seeds, both modes | no difference |
+| Lint | no findings in the compiler |
+
+New are the fixture `vector_collect`, a test that new vectors are filled without a builder, and `collecting.py`. The first
+two and the fuzzer cover nested loops, every way to leave a body, captures, tasks and appends.
+
+**Do they catch mistakes?** Four were put in on purpose. The fixture and `collecting.py` each caught all of them:
+
+- the count does not start again when a loop makes another vector
+- growing loses the last element
+- two vectors share their variables
+- a vector is resized in place although it is still used
+
+Two more changes were not caught, rightly. Not cutting the room leaves a valid vector that takes more memory. Ignoring other uses of a builder
+changes nothing, since the compiler makes no such use today: the check only guards against a later change.
+
+### What was not tested
+
+- Other engines than V8, and the playground.
+- The compilers with the regions limited or left out: they were only measured, and built themselves identically.
+- Why V8 switches to optimized code later without the regions, beyond the times of single runs.
 
 ## Queued: small records travel as their fields
 
