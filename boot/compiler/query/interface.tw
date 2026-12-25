@@ -1,0 +1,32 @@
+//! What the check of a module leaves for the modules that import it.
+
+use compiler.needs.{Failure}
+use compiler.resolver.{ModuleExports, ResolvedEnv}
+use compiler.unused_imports.{UnusedImportResult}
+use lib.source.diagnostics.{DiagKind}
+
+/// Everything that another module sees of this one. An importer is checked again only if the
+/// `fingerprint` changed. What an importer looks up here each time does not count for it.
+pub type ModuleInterface = .{
+  path: String,
+  exports: ModuleExports,
+  // Whether something may happen when the module is loaded, or one that it imports.
+  acts_on_load: Bool,
+  // The errors that count only if the program uses the function they are in. They have
+  // positions, so the needs in signatures refer to them by index.
+  failures: Vector<DiagKind>,
+  // Those of the top-level statements, here or in the interfaces of other modules.
+  top_level: Vector<Failure>,
+  fingerprint: Int,
+}
+
+/// The result for a module without errors.
+pub type Published = .{
+  // Stands for the source of the module and the interfaces that it imports. The modules of an
+  // import cycle have the same one, for all their sources and imports.
+  key: Int,
+  interface: ModuleInterface,
+  // The environment of the module, with the needs of its functions.
+  env: ResolvedEnv,
+  unused_imports: UnusedImportResult,
+}

@@ -11,7 +11,6 @@ use compiler.fmt.formatter
 use compiler.imports
 use compiler.lexer
 use compiler.parser
-use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
@@ -68,7 +67,6 @@ pub type State = .{
   parse_dirty_uris: Dict<String, Bool>,
   full_dirty: Bool,
   last_published: Dict<String, String>,
-  closure_snapshot: analyze.ClosureSnapshot?,
 }
 
 pub type Step = .{ state: State, outgoing: Vector<json.Json> }
@@ -86,7 +84,6 @@ pub fn initial_state() State {
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
     last_published: Dict.new(),
-    closure_snapshot: .None,
   }
 }
 
@@ -1096,11 +1093,9 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?) Step {
       result := query_diagnostics.analyze_workspace_with_progress(
         at.state.query_cache,
         .{ entry_uri: seed_uri, project_root: root, open_documents: overlay_docs },
-        at.state.closure_snapshot,
         progress,
       )
       at.state.query_cache = result.cache
-      at.state.closure_snapshot = result.snapshot
       at.modules = case (at.modules, result.modules) {
         (.Some(all), .Some(more)) => .Some(all.concat(more)),
         _ => .None,

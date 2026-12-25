@@ -42,7 +42,6 @@ pub type WorkspaceAnalysisResult = .{
   cache: cache.Store,
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
-  snapshot: analyze.ClosureSnapshot?,
   // The modules of the program, if all of them could be read and parsed.
   modules: Vector<String>?,
 }
@@ -106,12 +105,8 @@ pub fn analyze_parse(store: cache.Store, input: DocumentInput) AnalysisResult {
   .{ cache: parsed_out.store, diagnostics: input.convert_diagnostics("parse", parsed.diagnostics) }
 }
 
-pub fn analyze_workspace(
-  store: cache.Store,
-  input: WorkspaceInput,
-  prior_snapshot: analyze.ClosureSnapshot?,
-) WorkspaceAnalysisResult {
-  analyze_workspace_with_progress(store, input, prior_snapshot, .None)
+pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
+  analyze_workspace_with_progress(store, input, .None)
 }
 
 /// Progress-aware variant of `analyze_workspace`. When `progress` is `.Some`,
@@ -120,7 +115,6 @@ pub fn analyze_workspace(
 pub fn analyze_workspace_with_progress(
   store: cache.Store,
   input: WorkspaceInput,
-  prior_snapshot: analyze.ClosureSnapshot?,
   progress: ProgressSink?,
 ) WorkspaceAnalysisResult {
   entry_id := case identity.from_file_uri(input.entry_uri) {
@@ -132,7 +126,6 @@ pub fn analyze_workspace_with_progress(
         cache: store,
         diagnostics: diags,
         diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-        snapshot: .None,
         modules: .None,
       }
     },
@@ -149,9 +142,7 @@ pub fn analyze_workspace_with_progress(
 
   base := base_env.builtin_env()
   ov := overlay.from_documents(docs)
-  state_base := analyze
-    .new_state(base, store, ov, input.project_root)
-    .with_snapshot_capture(prior_snapshot)
+  state_base := analyze.new_state(base, store, ov, input.project_root)
   state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
@@ -164,8 +155,11 @@ pub fn analyze_workspace_with_progress(
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-    snapshot: result.state.entry_snapshot,
-    modules: result.state.import_edges.map(fn(edges) { edges.keys() }),
+    modules: if result.state.is_discovered {
+      .Some(result.state.inputs.keys())
+    } else {
+      .None
+    },
   }
 }
 

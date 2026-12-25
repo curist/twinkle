@@ -17,6 +17,7 @@
 use compiler.ast
 use compiler.checker
 use compiler.lower_core
+use compiler.query.interface.{Published}
 use compiler.query.occurrences
 use compiler.query.type_registry
 use compiler.resolver
@@ -45,10 +46,11 @@ pub type Store = .{
   resolved: Dict<String, CacheEntry<resolver.ResolveResult>>,
   typed: Dict<String, CacheEntry<checker.CheckResult>>,
   lowered: Dict<String, CacheEntry<lower_core.LowerResult>>,
+  // Each belongs to the entry in `typed`, and is dropped with it.
+  published: Dict<String, Published>,
   occurrences: Dict<String, CacheEntry<occurrences.OccurrenceIndex>>,
   module_hashes: Dict<String, Int>,
   source_hashes: Dict<String, Int>,
-  exports_fingerprints: Dict<String, Int>,
   type_registry: type_registry.TypeRegistry,
   graph: dependency.DependencyGraph,
   stats: CacheStats,
@@ -124,10 +126,10 @@ pub fn empty() Store {
     resolved: Dict.new(),
     typed: Dict.new(),
     lowered: Dict.new(),
+    published: Dict.new(),
     occurrences: Dict.new(),
     module_hashes: Dict.new(),
     source_hashes: Dict.new(),
-    exports_fingerprints: Dict.new(),
     type_registry: type_registry.empty(0),
     graph: dependency.empty(),
     stats: empty_stats(),
@@ -154,15 +156,6 @@ pub fn set_module_hash(store: Store, module: String, hash: Int) Store {
 
 pub fn module_hash(store: Store, module: String) Int? {
   store.module_hashes[module]
-}
-
-pub fn set_exports_fingerprint(store: Store, module: String, fingerprint: Int) Store {
-  store.exports_fingerprints[module] = fingerprint
-  store
-}
-
-pub fn exports_fingerprint(store: Store, module: String) Int? {
-  store.exports_fingerprints[module]
 }
 
 pub fn note_source_hash(store: Store, module: String, source_hash: Int) Store {
@@ -241,6 +234,7 @@ pub fn clear_typed_and_later(store: Store, module: String) Store {
 
 pub fn clear_lowered_and_hash(store: Store, module: String) Store {
   store.lowered = .remove(module)
+  store.published = .remove(module)
   store.module_hashes = .remove(module)
   store
 }
@@ -386,6 +380,27 @@ pub fn get_typed(store: Store, module: String, key: Int) Lookup<checker.CheckRes
 
 pub fn put_typed(store: Store, module: String, key: Int, value: checker.CheckResult) Store {
   store.typed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
+  store.published = .remove(module)
+  store
+}
+
+/// What was published of the module, if that was under `key`.
+pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
+  case (store.published[module], store.typed[module]) {
+    (.Some(found), .Some(typed)) => if found.key == key {
+      typed.verified_at = store.revision
+      store.typed[module] = typed
+
+      return .{ store, value: .Some(found), cache_hit: true }
+    },
+    _ => {},
+  }
+
+  .{ store, value: .None, cache_hit: false }
+}
+
+pub fn put_published(store: Store, module: String, value: Published) Store {
+  store.published[module] = value
   store
 }
 

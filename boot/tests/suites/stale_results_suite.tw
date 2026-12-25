@@ -119,7 +119,7 @@ fn see(store: cache.Store, dep: String, main: String) Seen {
       },
     ],
   }
-  result := diagnostics.analyze_workspace(store, input, .None)
+  result := diagnostics.analyze_workspace(store, input)
   errors := result.diagnostics.map(fn(d) {
     "${d.message} ${d.data.is_some()}"
   })

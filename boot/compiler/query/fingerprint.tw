@@ -14,8 +14,12 @@ use compiler.resolver.{
 }
 use lib.query.keys
 
-/// Fingerprint a module's exports — the critical early cutoff boundary.
-/// Same exports → same fingerprint → importers skip recomputation.
+/// Fingerprint what a module offers — the critical early cutoff boundary.
+/// Same fingerprint → importers skip recomputation.
+pub fn fingerprint_interface(path: String, exports: ModuleExports, acts_on_load: Bool) Int {
+  mix_flag(mix_word(fingerprint_exports(exports), keys.hash_text(path)), acts_on_load)
+}
+
 pub fn fingerprint_exports(exports: ModuleExports) Int {
   h := keys.hash_text("exports")
 
