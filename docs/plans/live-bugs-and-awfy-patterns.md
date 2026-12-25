@@ -194,6 +194,12 @@ Also in this area:
 - A value that never comes, given to a function with an `IntoIterator` bound, is rejected with a
   message that names `Int`.
 
+**Outcome.** The parts of one expression decide together whether a literal is a `Byte`, in any order;
+a later statement does not change an earlier literal. A method call or a `case` on such a literal
+decides it early. `Float % Float` is exact, and the rules for `Int` overflow and division are in the
+spec. Also fixed: some `Float` literals were off in the last bit, and a constant smallest `Int`
+divided by -1 crashed the compiler. Stage0 still decides `Byte` literals by order.
+
 ## Task 9: Aliases the ownership analysis misses
 
 Each program gives a wrong answer today. All expected values come from the
@@ -1042,6 +1048,11 @@ It also breaks two programs that have no comments: a statement that starts with 
 parentheses, as in `(fn(a: Int) { .. })(3)`, loses them and no longer parses, and `extern m {}`
 becomes `/* error */`.
 
+**Outcome.** `twk fmt` keeps every comment and no longer changes or breaks a program that compiles, as
+far as generated programs and the repository show. If it cannot print something it stops and leaves
+the file alone. Left as they are: a comment above `extern` items that get merged can move, and files
+with CRLF line ends come out mixed.
+
 ## Task 33: `Task` across modules, and checks that depend on order
 
 - A program fails to link with "imported FuncId .. targets missing function" when only an
@@ -1284,6 +1295,10 @@ result, an argument, a record field, a vector element, a branch of `if` and `cas
 captured variable and a top-level value, with a host function on both sides.
 `tests/run/extern_types_nullable.tw` fails to build for this reason or a close one.
 
+**Outcome.** `.None` and `.Some` of an optional extern type work everywhere, also in a `Dict`. A host null
+or undefined is `.None`; it used to arrive as `.Some`. For an extern type that is not optional, a null
+from the host fails at the call. This needs the new JS runtime.
+
 ## Task 40: an unused closure crashes the build of a file without top-level statements
 
 `twk build` and `twk run` stop with "internal compiler error ... unknown module global L2" on
@@ -1309,6 +1324,9 @@ first. Do not weaken the verifier: a function that nothing creates should not be
 Test by building and running such files, with exported functions called from the host as well, and
 build the files of tests/typecheck/pass in a test so that none of them can crash the build unseen.
 
+**Outcome.** The body of a closure that nothing creates is dropped in files without statements too. A test
+builds every file of `tests/typecheck/pass`.
+
 ## Task 41: a warning keeps a program from running
 
     s :=
@@ -1319,6 +1337,9 @@ The parser only warns here ("single-line multiline block"), but `twk check`, `ru
 the warning, stop, and exit with 1. 0.20.0 does it too. A warning must be shown and must not change
 what the command does or its exit code. Check every command and every phase that can warn, also for a
 warning in an imported module and for a warning next to a real error, which must still fail.
+
+**Outcome.** Only errors stop a command. `twk lint` had the same fault and reported no findings for such a
+file, even with type errors in it.
 
 ## Noted for later
 
