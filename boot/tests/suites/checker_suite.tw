@@ -1,7 +1,6 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.ast
 use compiler.base_env
 use compiler.checker
 use compiler.mono_type as mono_type
@@ -205,7 +204,7 @@ fn check_errs_with_env(src: String, env: resolver.ResolvedEnv) Result<Vector<Str
 fn find_id_by_span(src: String, target_offset: Int) Int? {
   best: Int? = .None
 
-  for id, start in ast.expr_starts(parser.parse(src, 0).value) {
+  for id, start in parser.parse(src, 0).value.expr_starts() {
     if start == target_offset and best.map(fn(prev) { id > prev }).unwrap_or(true) {
       best = .Some(id)
     }

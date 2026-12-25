@@ -175,11 +175,11 @@ fn test_what_counts_as_a_level() Result<Void, String> {
     // Each function starts from zero.
     ("closure", 1000, .{ start: "", open: if_statement.open, inner: closure, close: "}\n" }),
   ] {
-    if try is_too_deep(form, most) {
+    if try form.is_too_deep(most) {
       return .Err("${most} times `${name}` is too deep")
     }
 
-    if !try is_too_deep(form, most + 1) {
+    if !try form.is_too_deep(most + 1) {
       return .Err("${most + 1} times `${name}` is not too deep")
     }
   }
