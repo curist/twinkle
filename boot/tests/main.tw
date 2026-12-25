@@ -64,6 +64,7 @@ use .suites.discovery_suite
 use .suites.dry_run_suite
 use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
+use .suites.extern_option_suite
 use .suites.field_backed_collection_suite
 use .suites.file_identity_suite
 use .suites.fingerprint_suite
@@ -427,6 +428,7 @@ runner.run_all([
   param_thaw_suite.suite(),
   param_thaw_runtime_suite.suite(),
   mutvec_boxed_runtime_suite.suite(),
+  extern_option_suite.suite(),
   field_backed_collection_suite.suite(),
   return_field_ownership_suite.suite(),
   stale_results_suite.suite(),

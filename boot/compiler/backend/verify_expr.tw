@@ -1102,6 +1102,16 @@ fn verify_variant_payloads(
 
       return fail_slot(ctx.pf, result_info, "variant ${vid.id} missing from sum layout")
     },
+    // `C?` of an extern type `C`: `.None` is the null reference and `.Some` the reference itself.
+    .Scalar(.WNullableExternref) => {
+      payload_types := case vid.id {
+        0 => [],
+        1 => [ValType.Ref(true, .Extern)],
+        _ => return fail_slot(ctx.pf, result_info, "variant ${vid.id} missing from extern option"),
+      }
+
+      return ctx.verify_variant_payloads_for_types(result_info, vid, args, payload_types)
+    },
     _ => return fail_slot(ctx.pf, result_info, "variant result has non-sum layout"),
   }
   payload_types

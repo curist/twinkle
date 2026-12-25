@@ -1,0 +1,15 @@
+// An option of an extern type is a reference that can be null, not an enum.
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+fn test_program_for_both_compilers() Result<Void, String> {
+  try codegen_harness.codegen_path("tests/run/extern_types_nullable.tw")
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("extern option")
+    .test("builds the program that stage0 builds too", test_program_for_both_compilers)
+}
