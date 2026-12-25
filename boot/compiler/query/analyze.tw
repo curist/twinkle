@@ -131,8 +131,8 @@ pub type AnalysisState = .{
   shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
-  // The modules that each module of the program imports, as discovery found them.
-  import_edges: Dict<String, Vector<String>>,
+  // The modules that each module of the program imports, once discovery found all of them.
+  import_edges: Dict<String, Vector<String>>?,
   timed: Bool,
   timings: FrontendTimings,
   counts: FrontendCounts,
@@ -145,6 +145,8 @@ pub type AnalysisState = .{
   // before analyzing its own module. Set only by the LSP diagnostics path.
   capture_snapshot: Bool,
   entry_snapshot: ClosureSnapshot?,
+  // The snapshot of the last analysis, to use if it still holds.
+  prior_snapshot: ClosureSnapshot?,
   // Optional progress sink: when set (LSP diagnostics path), each module emits
   // coarse stage events as it is analyzed. `.None` for build/CLI/test runs, so
   // those pay nothing.
@@ -166,12 +168,13 @@ pub type ModuleInterface = .{
 /// Snapshot of the analysis state for an entry's dependency closure, captured
 /// after the entry's dependencies are analyzed and before the entry's own
 /// module. Lets a re-analysis of the same entry with an unchanged closure
-/// restore the state and re-run only the entry module, skipping the dependency
-/// walk and import-merge. See docs/plans/lsp-diagnostics-closure-snapshot.md.
+/// restore the state and re-run only the entry module, skipping the
+/// import-merge. See docs/plans/lsp-diagnostics-closure-snapshot.md.
 pub type ClosureSnapshot = .{
   entry: String,
   entry_dep_paths: Vector<String>,
-  closure_modules: Vector<String>,
+  // The hash of the source of each module, also of those with errors.
+  sources: Dict<String, Int>,
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   shared_type_origins: Dict<Int, String>,
@@ -286,7 +289,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     shared_env: base,
     module_order: [],
     module_runners: Dict.new(),
-    import_edges: Dict.new(),
+    import_edges: .None,
     timed: case proc.env("TWINKLE_TIMINGS") {
       .Some(_) => true,
       .None => false,
@@ -297,13 +300,16 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     lint_mode: false,
     capture_snapshot: false,
     entry_snapshot: .None,
+    prior_snapshot: .None,
     progress: .None,
   }
 }
 
-/// Enable closure-snapshot capture for this analysis (LSP diagnostics path).
-pub fn with_snapshot_capture(state: AnalysisState) AnalysisState {
+/// Enable closure-snapshot capture for this analysis (LSP diagnostics path), and reuse of the
+/// snapshot of the last one.
+pub fn with_snapshot_capture(state: AnalysisState, prior: ClosureSnapshot?) AnalysisState {
   state.capture_snapshot = true
+  state.prior_snapshot = prior
   state
 }
 
@@ -343,7 +349,7 @@ fn display_module_name(state: AnalysisState, canonical: String) String {
 /// Restore a previously captured dependency-closure snapshot so the entry's
 /// dependencies short-circuit (their exports are present, hitting the
 /// already-analyzed early return) and only the entry module is re-analyzed.
-pub fn restore_snapshot(state: AnalysisState, s: ClosureSnapshot) AnalysisState {
+fn restore_snapshot(state: AnalysisState, s: ClosureSnapshot) AnalysisState {
   state.exports = s.exports
   state.interfaces = s.interfaces
   state.shared_type_origins = s.shared_type_origins
@@ -352,6 +358,14 @@ pub fn restore_snapshot(state: AnalysisState, s: ClosureSnapshot) AnalysisState 
   state.module_runners = s.module_runners
   state.failed = s.failed
   state
+}
+
+/// The snapshot of the last analysis, if it is one of `entry` and `modules`, the ones that
+/// discovery found before it, are what they were then.
+fn valid_snapshot(state: AnalysisState, entry: String, modules: Vector<String>) ClosureSnapshot? {
+  state.prior_snapshot.filter(fn(s) { s.entry == entry
+    and s.sources.len() == modules.len()
+    and modules.all(fn(m) { s.sources[m] == state.inputs[m].map(fn(i) { i.source_hash }) }) })
 }
 
 /// Analyze a module and all its transitive dependencies.
@@ -1138,6 +1152,7 @@ fn import_acts_on_load(state: AnalysisState, dep_plan: DependencyPlan, use_start
     return true
   }
 
+  edges := state.import_edges.unwrap_or(Dict.new())
   seen: Dict<String, Bool> = Dict.new()
 
   for open.len() > 0 {
@@ -1150,7 +1165,7 @@ fn import_acts_on_load(state: AnalysisState, dep_plan: DependencyPlan, use_start
 
     seen[path] = true
 
-    case (state.cache.latest_parsed(path), state.import_edges[path]) {
+    case (state.cache.latest_parsed(path), edges[path]) {
       (.Some(parsed), .Some(imported)) => if unused_imports.acts_on_load(parsed.module) {
         return true
       } else {
@@ -1994,7 +2009,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
     return .{
       member_envs: Dict.new(),
-      state: cur.mark_members_failed(members),
+      state: cur.clear_group_artifacts(members).mark_members_failed(members),
       diagnostics: [d],
       ok: false,
       rewrites: [],
@@ -2354,7 +2369,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
 
   comps := graph_scc.strongly_connected(disc.order, disc.edges)
   cur := disc.state
-  cur.import_edges = disc.edges
+  cur.import_edges = .Some(disc.edges)
   entry_env := base
   all_diags: Vector<AnalysisDiag> = []
   all_rewrites: Vector<RewriteHit> = []
@@ -2365,6 +2380,20 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   entry_dep_paths := case disc.edges[canonical] {
     .Some(deps) => deps,
     .None => [],
+  }
+
+  // The entry depends on everything, so its component is the last one.
+  closure := comps.drop_last().fold([], fn(all: Vector<String>, comp) { all.concat(comp) })
+
+  if cur.capture_snapshot {
+    case cur.valid_snapshot(canonical, closure) {
+      .Some(s) => {
+        cur = .restore_snapshot(s)
+        all_diags = s.dep_diagnostics
+        ok = s.failed.len() == 0
+      },
+      .None => {},
+    }
   }
 
   for comp in comps {
@@ -2379,7 +2408,10 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
         .{
           entry: canonical,
           entry_dep_paths,
-          closure_modules: cur.module_order,
+          sources: closure.fold(
+            Dict.new(),
+            fn(all: Dict<String, Int>, m) { all.set(m, cur.discovered(m).source_hash) },
+          ),
           exports: cur.exports,
           interfaces: cur.interfaces,
           shared_type_origins: cur.shared_type_origins,

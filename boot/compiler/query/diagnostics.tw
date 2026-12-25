@@ -9,7 +9,6 @@
 //! remains self-contained here.
 
 use compiler.base_env
-use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.progress.{ProgressSink}
@@ -44,6 +43,8 @@ pub type WorkspaceAnalysisResult = .{
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
   snapshot: analyze.ClosureSnapshot?,
+  // The modules of the program, if all of them could be read and parsed.
+  modules: Vector<String>?,
 }
 
 pub type WorkspaceInput = .{
@@ -132,6 +133,7 @@ pub fn analyze_workspace_with_progress(
         diagnostics: diags,
         diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
         snapshot: .None,
+        modules: .None,
       }
     },
   }
@@ -147,112 +149,24 @@ pub fn analyze_workspace_with_progress(
 
   base := base_env.builtin_env()
   ov := overlay.from_documents(docs)
-  roots := imports.make_canonical_roots(input.project_root)
-  entry_canonical := imports.canonical_module_path(entry_id.path, roots)
-
-  // Mirror load_source's change detection for open documents up front. The reuse
-  // path short-circuits dependencies (so load_source never runs for them); doing
-  // this here invalidates the module_hash of any changed open dependency before
-  // the reuse decision, keeping analyze_workspace correct on its own rather than
-  // relying on the caller to have noted the change.
-  cur_store := store
-
-  for doc in input.open_documents {
-    case identity.from_file_uri(doc.uri) {
-      .Ok(did) => {
-        canon := imports.canonical_module_path(did.path, roots)
-        cur_store = .note_source_hash(canon, keys.hash_text(doc.text))
-      },
-      .Err(_) => {},
-    }
-  }
-
-  // Reuse a prior dependency-closure snapshot when it belongs to this entry and
-  // every closure module is still clean (its module_hash survived cache
-  // invalidation). On reuse the entry's dependencies short-circuit and only the
-  // entry module is re-analyzed.
-  reuse: analyze.ClosureSnapshot? = case prior_snapshot {
-    .Some(s) => if s.entry == entry_canonical and all_closure_clean(cur_store, s) {
-      .Some(s)
-    } else {
-      .None
-    },
-    .None => .None,
-  }
-
-  state_base := analyze.new_state(base, cur_store, ov, input.project_root).with_snapshot_capture()
-  state0 := case progress {
+  state_base := analyze
+    .new_state(base, store, ov, input.project_root)
+    .with_snapshot_capture(prior_snapshot)
+  state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
   }
-  state := case reuse {
-    .Some(s) => state0.restore_snapshot(s),
-    .None => state0,
-  }
-
-  is_reuse := case reuse {
-    .Some(_) => true,
-    .None => false,
-  }
-  reuse_dep_diags: Vector<analyze.AnalysisDiag> = []
-
-  case reuse {
-    .Some(s) => {
-      reuse_dep_diags = s.dep_diagnostics
-    },
-    .None => {},
-  }
-
   result := analyze.analyze_module(entry_id, base, state)
-
-  // On reuse the dependency diagnostics were not recomputed (deps
-  // short-circuited), so prepend the closure diagnostics carried in the snapshot.
-  combined: Vector<analyze.AnalysisDiag> = if is_reuse {
-    reuse_dep_diags.concat(result.diagnostics)
-  } else {
-    result.diagnostics
-  }
-  combined = .concat(result.program_errors)
-
-  // The freshly re-captured snapshot has empty dep diagnostics on the reuse path
-  // (deps short-circuited); carry the unchanged closure diagnostics forward.
-  snapshot_out: analyze.ClosureSnapshot? = .None
-
-  case result.state.entry_snapshot {
-    .Some(ns) => {
-      fixed := ns
-
-      if is_reuse {
-        fixed.dep_diagnostics = reuse_dep_diags
-      }
-
-      snapshot_out = .Some(fixed)
-    },
-    .None => {},
-  }
-
-  diags := dedupe_diagnostics(convert_analysis_diags(combined))
+  diags := dedupe_diagnostics(
+    convert_analysis_diags(result.diagnostics.concat(result.program_errors)),
+  )
   .{
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-    snapshot: snapshot_out,
+    snapshot: result.state.entry_snapshot,
+    modules: result.state.import_edges.map(fn(edges) { edges.keys() }),
   }
-}
-
-/// A snapshot is reusable only if every module in its dependency closure is
-/// still clean — i.e. its module_hash survived cache invalidation. Editing any
-/// closure module clears its module_hash (and its reverse-dependents'), so this
-/// detects when the closure changed.
-fn all_closure_clean(store: cache.Store, s: analyze.ClosureSnapshot) Bool {
-  for m in s.closure_modules {
-    case store.module_hash(m) {
-      .Some(_) => {},
-      .None => return false,
-    }
-  }
-
-  true
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
