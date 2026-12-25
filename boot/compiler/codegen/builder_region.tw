@@ -271,7 +271,7 @@ fn splice_seed_in_op(splice: Splice, op: AnfOp) AnfOp? {
       .None
     },
     .ALoop(body) => .Some(.ALoop(try splice.splice_seed(body))),
-    .ADefer(body) => .Some(.ADefer(try splice.splice_seed(body))),
+    // No `ADefer`: these are gone, and their bodies are copied to the exits.
     _ => .None,
   }
 }
