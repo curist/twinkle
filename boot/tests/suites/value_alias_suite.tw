@@ -1,7 +1,23 @@
+use @std.proc
 use @std.testing as runner
 
-use tests.helpers.ownership_fixture.{
-  assert_fixture_runs,
+use compiler.pipeline
+use tests.helpers.ownership_fixture.{assert_fixture_runs, compile_fixture}
+
+// The first access after the last element, and the one before it, in every way to get there.
+fn test_end_of_grown_vectors() Result<Void, String> {
+  program := pipeline.emit_wasm(try compile_fixture("vector_growth_end"))
+  for elem in ["Int", "Bool", "Float", "Byte"] {
+    for access in ["read", "write", "read loop", "write loop", "slice"] {
+      for beyond in [0, 1] {
+        stopped := proc.run_wasm(program, ["test", access, "${beyond}", elem], "") != 0
+        if stopped != (beyond == 1) {
+          return .Err("${access} of ${elem}, ${beyond} after the last: stopped is ${stopped}")
+        }
+      }
+    }
+  }
+  .Ok({})
 }
 
 pub fn suite() runner.Suite {
@@ -35,6 +51,11 @@ pub fn suite() runner.Suite {
       "how a vector is stored never shows, whatever its length and element type",
       fn() Result<Void, String> { assert_fixture_runs("vector_storage") },
     )
+    .test(
+      "a vector that grows and shrinks shows neither old elements nor another version's",
+      fn() Result<Void, String> { assert_fixture_runs("vector_growth") },
+    )
+    .test("a vector that grew ends after its last element", test_end_of_grown_vectors)
     .test(
       "a vector kept in another value keeps its content and its versions",
       fn() Result<Void, String> { assert_fixture_runs("vector_containers") },

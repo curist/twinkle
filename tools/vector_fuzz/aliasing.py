@@ -32,6 +32,8 @@ fn dgh(h: H) Int { dgg(h.g) * 5 + dg(h.c) + h.t }
 fn wr(xs: Vector<Int>, i: Int, v: ELEM) Vector<Int> { xs[i % xs.len()] = v  xs }
 fn wr2(xs: Vector<Int>, i: Int, v: Int) Vector<Int> { ys := xs  ys[i % ys.len()] = «v»  if v % 2 == 0 { xs } else { ys } }
 fn idv(xs: Vector<Int>) Vector<Int> { xs }
+fn less(xs: Vector<Int>) Vector<Int> { if xs.len() > 2 { xs.drop_last() } else { xs } }
+fn grow(xs: Vector<Int>, k: Int) Vector<Int> { for i in 0..3 { xs = .append(«i + k»)  xs[i] = xs[k % xs.len()] }  xs }
 fn pick(a: Vector<Int>, b: Vector<Int>, k: Int) Vector<Int> { if k % 2 == 0 { a } else { b } }
 fn rd(xs: Vector<Int>, i: Int) Int { ⟦xs[i % xs.len()]⟧ + xs.len() }
 fn mix(a: Vector<Int>, b: Vector<Int>, i: Int) Int { a[i % a.len()] = «7777»  ⟦a[i % a.len()]⟧ + ⟦b[i % b.len()]⟧ }
@@ -72,7 +74,7 @@ def gen(r,idx):
     def fresh(p):
         cnt[0]+=1; return f'{p}{cnt[0]}'
     def ve(d=0):
-        c=r.randrange(17)
+        c=r.randrange(20)
         v=r.choice(V); g=r.choice(Gs)
         if c<4: return v
         if c==4: return f'{g}.a'
@@ -87,6 +89,9 @@ def gen(r,idx):
         if c==13: return f'{v}.append(«{ie()}»)'
         if c==14: return f'fs[{r.randrange(2)}]({v}, {ie()})'
         if c==15: return f'if {ie()} % 2 == 0 {{ {v} }} else {{ {g}.a }}'
+        if c==16: return f'less({v})'
+        if c==17: return f'grow({v}, {ie()})'
+        if c==18: return f'less({v}).append(«{ie()}»)'
         return f'{v}.slice(0, {v}.len())'
     def ie():
         c=r.randrange(6)

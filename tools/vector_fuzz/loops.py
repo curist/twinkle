@@ -41,6 +41,7 @@ fn swap(v: Vector<ELEM>, i: Int, j: Int) Vector<ELEM> {
   v[j % v.len()] = t
   v
 }
+fn less(v: Vector<ELEM>) Vector<ELEM> { if v.len() > 2 { v.drop_last() } else { v } }
 fn at(v: Vector<ELEM>, i: Int) Int { num(v[i % v.len()]) }
 fn other(v: Vector<ELEM>, w: Vector<ELEM>, i: Int) Vector<ELEM> { v[i % v.len()] = w[i % w.len()]  w }
 fn step(r: R, i: Int) R { r.a = (r.a + i) % 10007  r.ok = !r.ok  r }
@@ -83,12 +84,13 @@ def gen(r, idx):
         v, w, q, u = r.choice(vs), r.choice(vs), r.choice(rs), r.choice(rs)
         i, j = num(at), num(at)
         if r.random() < rare:
-            c = r.randrange(16)
+            c = r.randrange(19)
             lines.append(p + [
                 f'{v} = {w}', f'{v} = .append(elem({i}))', f'kept = .append({v})', f'{v} = {q}.xs', f'{q}.xs = {v}',
                 f'{q} = {u}', f'rows = .append({q})', f'fs = .append(fn() {{ dg({v}) }})', f'fs = .append(fn() {{ dr({q}) }})',
                 f'{v} = mk({v}.len() % 90 + 2, {at})', f'{v} = other({v}, {w}, {i})', f'{q} = turn({q}, {u})',
-                f'{v} = if {i} % 2 == 0 {{ {v} }} else {{ {w} }}', f'o.r = {q}', f'{q} = o.r', f'acc = (acc + dr({q})) % 1000003'][c])
+                f'{v} = if {i} % 2 == 0 {{ {v} }} else {{ {w} }}', f'o.r = {q}', f'{q} = o.r', f'acc = (acc + dr({q})) % 1000003',
+                f'{v} = less({v})', f'{q}.xs = less({q}.xs).append(elem({i}))', f'{v} = less({w}).append(elem({j}))'][c])
             return
         c = r.randrange(22)
         if c < 5:
