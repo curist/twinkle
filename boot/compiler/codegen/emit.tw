@@ -2214,6 +2214,7 @@ fn emit_float_binop(
     .Sub => .F64Sub,
     .Mul => .F64Mul,
     .Div => .F64Div,
+    .Mod => .Call("rt_core__f64_rem"),
     .Eq => .F64Eq,
     .Ne => .F64Ne,
     .Lt => .F64Lt,

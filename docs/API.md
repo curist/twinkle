@@ -563,7 +563,7 @@ for k in seen { ... }              // iterate directly
 
 `Int` arithmetic wraps on overflow, `/` truncates toward zero and `%` has the sign of the
 left operand. `Int` division by zero traps, and so does the smallest `Int` divided by `-1`.
-`Float` arithmetic never traps. A `Byte`
+`Float` arithmetic never traps, and `%` is the exact remainder, like C's `fmod`. A `Byte`
 operand counts as an `Int`. See `docs/spec.md`, section 14.
 
 ### Comparison

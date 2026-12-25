@@ -3932,6 +3932,10 @@ fn emit_binop(
         (crate::ir::anf::OpKind::Float, crate::syntax::ast::BinOp::Div) => {
             instrs.push(Instr::F64Div)
         }
+        (crate::ir::anf::OpKind::Float, crate::syntax::ast::BinOp::Mod) => {
+            ensure_rt_core_f64_rem_import(ctx);
+            instrs.push(Instr::Call("rt_core__f64_rem".to_string()));
+        }
         (crate::ir::anf::OpKind::Float, crate::syntax::ast::BinOp::Eq) => instrs.push(Instr::F64Eq),
         (crate::ir::anf::OpKind::Float, crate::syntax::ast::BinOp::Ne) => instrs.push(Instr::F64Ne),
         (crate::ir::anf::OpKind::Float, crate::syntax::ast::BinOp::Lt) => instrs.push(Instr::F64Lt),
@@ -8347,6 +8351,16 @@ fn ensure_rt_core_eq_import(ctx: &mut EmitCtx<'_>) {
         as_sym: "rt_core__eq".to_string(),
         params: vec![ValType::Anyref, ValType::Anyref],
         results: vec![ValType::I32],
+    });
+}
+
+fn ensure_rt_core_f64_rem_import(ctx: &mut EmitCtx<'_>) {
+    ctx.add_import(ImportDef {
+        module: "rt.core".to_string(),
+        name: "f64_rem".to_string(),
+        as_sym: "rt_core__f64_rem".to_string(),
+        params: vec![ValType::F64, ValType::F64],
+        results: vec![ValType::F64],
     });
 }
 

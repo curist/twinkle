@@ -1567,6 +1567,11 @@ division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == 
 trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
 so `/` traps, and `%` gives `0`. The same rules hold for constants.
 
+`Float` arithmetic follows IEEE 754 and never traps. `%` gives the exact remainder of the
+truncated division, like `fmod` in C. It has the sign of the left operand, also if it is
+zero: `-6.0 % 3.0` is `-0.0`. A finite `x % y` with an infinite `y` is `x`. The result is
+NaN if the left operand is infinite, the right one is zero, or either is NaN.
+
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
 result is always `Int`. Example: for `Byte` `b == 255`, `~b == ~255 == -256`.
