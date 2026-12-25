@@ -101,6 +101,17 @@ pub fn methods(contract: BuiltinContract) Vector<ContractMethodRequirement> {
   contract.spec().methods
 }
 
+/// The method of a contract whose type tells the element type `E`, as in `C: IndexRead<E>`.
+pub fn elem_method(contract: BuiltinContract) String? {
+  for req in contract.methods() {
+    if req.ret == .Elem or req.ret == .IteratorElem or req.arg_shapes.contains(.Elem) {
+      return .Some(req.method_name)
+    }
+  }
+
+  .None
+}
+
 /// Number of type arguments a builtin contract takes when written as a bound.
 /// The nullary contracts (Stringify/Eq/Ord) take none; the access contracts
 /// carry the receiver-determined element type `E` (e.g. `IndexRead<E>`).

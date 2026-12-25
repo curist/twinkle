@@ -925,4 +925,10 @@ pub fn suite() runner.Suite {
         assert_exits_42("${dir}/task_only_in_import_main.tw")
       },
     )
+    .test(
+      "a bound names an element type that the body does not use",
+      fn() {
+        assert_exits_42("${dir}/unused_element_main.tw")
+      },
+    )
 }
