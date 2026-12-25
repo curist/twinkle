@@ -1,4 +1,6 @@
-// Findings of `twk lint` for whole programs. A suggested fix must leave a program that compiles.
+// Findings of `twk lint` for whole programs. A suggested fix must leave a program that compiles
+// and does the same.
+use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -9,6 +11,7 @@ use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
+use tests.helpers.codegen_harness
 
 // The name and the source of each module. The first one is the entry.
 type Program = Vector<(String, String)>
@@ -56,13 +59,29 @@ fn assert_silent(program: Program, rule: String, store: cache.Store) Result<Void
   }
 }
 
-// The rule finds something, and its fixes turn the entry module into `expected`, which compiles
-// and has no more findings of the rule.
+// The exit code of the program. The one of a program that fails is 1.
+fn exit_code(program: Program) Result<Int, String> {
+  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
+
+  for (name, source) in program {
+    try fs.write_text(path_of(name), source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  (entry, _) := program[0]
+  codegen_harness.run_path_exit_code(path_of(entry))
+}
+
+// The rule finds something, and its fixes turn the entry module into `expected`, which compiles,
+// has no more findings of the rule, and ends with the same exit code. That code must be above 1.
+// Both sources can use `proc`.
 fn assert_fixed(program: Program, rule: String, expected: String, store: cache.Store) Result<
   Void,
   String,
 > {
   (entry, source) := program[0]
+  source = "use @std.proc\n${source}"
+  program[0] = (entry, source)
+  before := try exit_code(program)
 
   for _ in 0..10 {
     edits := collect f in try found(program, rule, store) {
@@ -82,7 +101,9 @@ fn assert_fixed(program: Program, rule: String, expected: String, store: cache.S
     program[0] = (entry, source)
   }
 
-  assert.equal(source, expected)
+  try assert.equal(source, "use @std.proc\n${expected}")
+  try assert.is_true(before > 1)
+  assert.equal(try exit_code(program), before)
 }
 
 // ── redundant-record-prefix ─────────────────────────────────────────
@@ -121,30 +142,30 @@ fn test_prefix_redundant() Result<Void, String> {
 
   for (body, expected) in [
     (
-      "w: Wrap = Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n",
-      "w: Wrap = .{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n",
+      "w: Wrap = Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n",
+      "w: Wrap = .{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n",
     ),
     // The name before the outer braces says which type the field has.
     (
-      "w := Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n",
-      "w := Wrap.{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n",
+      "w := Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n",
+      "w := Wrap.{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n",
     ),
     // An annotation says it for a generic type too.
     (
-      "b: Box<Config> = .{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n",
-      "b: Box<Config> = .{ value: .{ a: 1 } }\nprintln(b.value.a)\n",
+      "b: Box<Config> = .{ value: Config.{ a: 5 } }\nproc.exit(b.value.a)\n",
+      "b: Box<Config> = .{ value: .{ a: 5 } }\nproc.exit(b.value.a)\n",
     ),
     (
-      "type B = Box<Config>\nb := B.{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n",
-      "type B = Box<Config>\nb := B.{ value: .{ a: 1 } }\nprintln(b.value.a)\n",
+      "type B = Box<Config>\nb := B.{ value: Config.{ a: 5 } }\nproc.exit(b.value.a)\n",
+      "type B = Box<Config>\nb := B.{ value: .{ a: 5 } }\nproc.exit(b.value.a)\n",
     ),
     (
-      "fn f() Wrap { .{ inner: Config.{ a: 1 } } }\nprintln(f().inner.a)\n",
-      "fn f() Wrap { .{ inner: .{ a: 1 } } }\nprintln(f().inner.a)\n",
+      "fn f() Wrap { .{ inner: Config.{ a: 5 } } }\nproc.exit(f().inner.a)\n",
+      "fn f() Wrap { .{ inner: .{ a: 5 } } }\nproc.exit(f().inner.a)\n",
     ),
     (
-      "f := fn() Config { return Config.{ a: 1 } }\nprintln(f().a)\n",
-      "f := fn() Config { return .{ a: 1 } }\nprintln(f().a)\n",
+      "f := fn() Config { return Config.{ a: 5 } }\nproc.exit(f().a)\n",
+      "f := fn() Config { return .{ a: 5 } }\nproc.exit(f().a)\n",
     ),
   ] {
     try assert_fixed(
@@ -156,8 +177,8 @@ fn test_prefix_redundant() Result<Void, String> {
   }
 
   e := ("e", "pub type Config = .{ a: Int }\npub type Wrap = .{ inner: Config }\n")
-  main := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n"
-  fixed := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n"
+  main := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n"
+  fixed := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n"
   assert_fixed([("main", main), e], "redundant-record-prefix", fixed, store)
 }
 
@@ -263,18 +284,27 @@ fn test_import_unused() Result<Void, String> {
   )
 
   for (main, expected) in [
-    ("use e\nprintln(1)\n", "\nprintln(1)\n"),
-    ("use e as x\nprintln(1)\n", "\nprintln(1)\n"),
+    ("use e\nproc.exit(5)\n", "\nproc.exit(5)\n"),
+    ("use e as x\nproc.exit(5)\n", "\nproc.exit(5)\n"),
     // Another module provides the function that is used.
-    ("use e\nuse f\nprintln(Math.sqrt(4.0))\n", "\nuse f\nprintln(Math.sqrt(4.0))\n"),
-    ("use e\nuse e.{foo}\nprintln(Math.abs(-1.5))\n", "use e\n\nprintln(Math.abs(-1.5))\n"),
+    (
+      "use e\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+      "\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+    ),
+    (
+      "use e\nuse e.{foo}\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\n\nproc.exit(Math.abs(-3.0).to_int())\n",
+    ),
     // The program declares it itself.
     (
-      "use e\nextern Math fn abs(x: Float) Float\nprintln(Math.abs(-1.5))\n",
-      "\nextern Math fn abs(x: Float) Float\nprintln(Math.abs(-1.5))\n",
+      "use e\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
     ),
     // What the module keeps to itself does not count.
-    ("use e\nuse g\nprintln(Math.abs(-1.5))\n", "use e\n\nprintln(Math.abs(-1.5))\n"),
+    (
+      "use e\nuse g\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\n\nproc.exit(Math.abs(-3.0).to_int())\n",
+    ),
   ] {
     try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)
   }
@@ -318,9 +348,9 @@ fn test_own_print_takes_strings() Result<Void, String> {
     ("fn g() Void { ", " }\ng()\n"),
   ] {
     try assert_fixed(
-      [("main", "${before}${call}${after}\n"), m],
+      [("main", "${before}${call}${after}\nproc.exit(5)\n"), m],
       "redundant-print-stringify",
-      "${before}println(3)${after}\n",
+      "${before}println(3)${after}\nproc.exit(5)\n",
       store,
     )
   }
