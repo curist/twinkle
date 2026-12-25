@@ -341,7 +341,7 @@ pub fn compile_analyzed_graph(
     .None => {},
   }
 
-  opt := dce_funcs.sweep_dead_functions(split_records(optimize_module(anf), env))
+  opt := dce_funcs.sweep_dead_functions(split_records(optimize_module(anf), env, core.method_table))
   t4 := date.now()
 
   if timing.enabled {

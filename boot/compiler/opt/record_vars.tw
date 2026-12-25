@@ -6,13 +6,14 @@
 //! variables where it is needed, and taken apart where `r` gets a new value. A record that a
 //! closure captures is left alone.
 //!
-//! The record that is built is a new one each time. A program can tell only by a field that is
-//! not a number: two references to one record are equal, but two records with NaN are not. So
-//! a record with a `Float` field is taken apart only if nothing needs it whole.
+//! The record that is built is a new one each time. Two references to one record are equal
+//! whatever is in it, while two records are compared by their fields. The difference shows if
+//! a field is not equal to itself, which can be said of a NaN and of a type with its own `eq`.
+//! A record with such a field is taken apart only if nothing needs it whole.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{op_atoms}
-use compiler.core_ir.{FieldId, LocalId}
+use compiler.core_ir.{FieldId, FuncId, LocalId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.opt.analysis.{next_local_id}
 use compiler.opt.defer_elim.{remap_op}
@@ -28,6 +29,8 @@ type RecordUse = .{
   ty: MonoType,
   fields: Vector<MonoType>,
   depth: Int,
+  // Whether a field may be unequal to itself.
+  unlike_itself: Bool,
   updated_in: Dict<Int, Bool>,
   // Where the record is needed whole, or replaced.
   whole_in: Dict<Int, Bool>,
@@ -37,6 +40,7 @@ type RecordUse = .{
 
 type Scan = .{
   env: ResolvedEnv,
+  methods: Dict<String, FuncId>,
   types: Dict<Int, MonoType>,
   uses: Dict<Int, Int>,
   records: Dict<Int, RecordUse>,
@@ -52,12 +56,13 @@ type Rewriter = .{
   types: Cell<Dict<Int, MonoType>>,
 }
 
-pub fn split_records(module: AnfModule, env: ResolvedEnv) AnfModule {
+/// `methods` holds the methods of all types, by the key of the method table.
+pub fn split_records(module: AnfModule, env: ResolvedEnv, methods: Dict<String, FuncId>) AnfModule {
   module.functions = collect f in module.functions {
     if f.is_init or !updates_in_loop(f.body, false) {
       f
     } else {
-      split_in_function(f, env)
+      split_in_function(f, env, methods)
     }
   }
   module
@@ -95,8 +100,14 @@ fn bodies(op: AnfOp) Vector<AnfExpr> {
   }
 }
 
-fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv) AnfFunctionDef {
-  s := Scan.{ env, types: func.op_result_mono, uses: count_uses(func.body), records: Dict.new() }
+fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv, methods: Dict<String, FuncId>) AnfFunctionDef {
+  s := Scan.{
+    env,
+    methods,
+    types: func.op_result_mono,
+    uses: count_uses(func.body),
+    records: Dict.new(),
+  }
   for p in func.params {
     s = .start(p.local, .Some(p.ty), 0)
   }
@@ -131,7 +142,7 @@ fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv) AnfFunctionDef {
 fn is_worth_splitting(r: RecordUse) Bool {
   cond {
     r.captured or r.updated_in.len() == 0 => false,
-    r.whole and r.fields.contains(.Float) => false,
+    r.whole and r.unlike_itself => false,
     _ => !r.updated_in.keys().any(fn(l) { r.whole_in.has(l) }),
   }
 }
@@ -141,23 +152,34 @@ fn is_worth_splitting(r: RecordUse) Bool {
 fn start(s: Scan, local: LocalId, ty: MonoType?, depth: Int) Scan {
   case ty {
     .Some(.Named(tid, args)) => case s.env.lookup_type_def(tid) {
-      .Some(.Record(_, params, fields)) => s.records[local.id] = .{
-        tid,
-        ty: .Named(tid, args),
-        fields: collect f in fields {
+      .Some(.Record(_, params, fields)) => {
+        types := collect f in fields {
           subst_type_params(f.ty, params, args)
-        },
-        depth,
-        updated_in: Dict.new(),
-        whole_in: Dict.new(),
-        whole: false,
-        captured: false,
+        }
+        s.records[local.id] = .{
+          tid,
+          ty: .Named(tid, args),
+          fields: types,
+          unlike_itself: types.any(fn(t) { t == .Float or has_own_eq(t, s.methods) }),
+          depth,
+          updated_in: Dict.new(),
+          whole_in: Dict.new(),
+          whole: false,
+          captured: false,
+        }
       },
       _ => {},
     },
     _ => {},
   }
   s
+}
+
+fn has_own_eq(ty: MonoType, methods: Dict<String, FuncId>) Bool {
+  case ty {
+    .Named(_, _) => methods.has(ty.method_table_key("eq").unwrap()),
+    _ => false,
+  }
 }
 
 fn scan(s: Scan, expr: AnfExpr, loops: Vector<Int>) Scan {

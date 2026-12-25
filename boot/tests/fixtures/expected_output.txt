@@ -270,6 +270,7 @@ false
 0 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
 0 not_a_number 0:1:0:NaN:p:0:false 0
 0 two_names true true true true
+0 field_unequal_to_itself true true false
 0 compared 0
 0 replaced 0:1:0:1:p:0:false
 0 assigned_to_itself 1:2:5 1:2:0
@@ -289,6 +290,7 @@ false
 1 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
 1 not_a_number 0:1:0:NaN:p:0:false 0
 1 two_names true true true true
+1 field_unequal_to_itself false true false
 1 compared 1
 1 replaced 1:1:1:1:p:0:false
 1 assigned_to_itself 1:2:5 1:2:0
@@ -308,6 +310,7 @@ false
 5 captured_before 10:1:0:1:p:0:false 0:1:0:1:p:0:false
 5 not_a_number 0:1:0:0:p:0:false 1
 5 two_names true true true true
+5 field_unequal_to_itself false true false
 5 compared 3
 5 replaced 5:1:15:1:p:0:false
 5 assigned_to_itself 11:2:5 11:27:1
@@ -327,6 +330,7 @@ false
 23 captured_before 253:1:0:1:p:0:false 0:1:0:1:p:0:false
 23 not_a_number 0:1:0:NaN:p:0:false 2
 23 two_names true true true true
+23 field_unequal_to_itself false true false
 23 compared 12
 23 replaced 10:1:55:1:again:0:false
 23 assigned_to_itself 254:2:5 254:2049:1
@@ -346,6 +350,7 @@ false
 40 captured_before 780:1:0:1:p:0:false 0:1:0:1:p:0:false
 40 not_a_number 0:1:0:NaN:p:0:false 2
 40 two_names true true true true
+40 field_unequal_to_itself false true false
 40 compared 20
 40 replaced 1:1:1:1:again:0:false
 40 assigned_to_itself 781:2:5 781:10702:0

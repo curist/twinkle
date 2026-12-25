@@ -11,6 +11,15 @@ type Pos = .{
 
 type Pair<T> = .{ left: T, right: T, n: Int }
 
+// No serial number equals 13, not even itself.
+type Serial = .{ no: Int }
+
+fn eq(a: Serial, b: Serial) Bool {
+  a.no == b.no and a.no != 13
+}
+
+type Part = .{ serial: Serial, n: Int }
+
 type Outer = .{ pos: Pos, depth: Int }
 
 fn start() Pos {
@@ -151,6 +160,17 @@ fn two_names(n: Int) String {
   }
   q = p
   "${out} ${p == q} ${p == p} ${[p].contains(q)}"
+}
+
+// One record is equal to itself, although a field is not.
+fn field_unequal_to_itself(n: Int) String {
+  p := Part.{ serial: .{ no: 13 }, n }
+  q := p
+  for i in 0..n {
+    p.n = p.n + i
+  }
+  r := p
+  "${p == q} ${p == r} ${p.serial == p.serial}"
 }
 
 fn compared(n: Int) Int {
@@ -322,6 +342,7 @@ for n in [0, 1, 5, 23, 40] {
   println("${n} captured_before ${captured_before(n)}")
   println("${n} not_a_number ${not_a_number(n)}")
   println("${n} two_names ${two_names(n)}")
+  println("${n} field_unequal_to_itself ${field_unequal_to_itself(n)}")
   println("${n} compared ${compared(n)}")
   println("${n} replaced ${replaced(n)}")
   println("${n} assigned_to_itself ${assigned_to_itself(n)}")
