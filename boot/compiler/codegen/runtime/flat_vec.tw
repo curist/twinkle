@@ -34,13 +34,9 @@ leaf_LEN := 32
 // Up to this length, a change of a shared vector copies it instead of making it a tree.
 short_LEN := 64
 
-// The least room for elements after a vector had to grow in place.
+// The least room for elements after a vector had to grow in place, or an array that is
+// filled without a builder got its first element.
 least_ROOM := 4
-
-// The room of an array that is filled without a builder, once it has an element and when that
-// is used up. So a short vector is made without a second array. It doubles from there.
-first_ROOM := 8
-second_ROOM := 32
 
 // A builder is an array of three: the vector it continues or null, the number of elements
 // after that vector, and those elements with room for more.
@@ -758,66 +754,47 @@ fn grow_fn(f: Family) FuncDef {
   }
 }
 
-// more_room(array) -> array: a longer one with the same elements at the start.
+// more_room(array) -> array: twice as long, with the same elements at the start.
 fn more_room_fn(f: Family) FuncDef {
   // L1=new array
+  old: Vector<Instr> = [.LocalGet(0), .RefAsNonNull]
   .{
     name: "more_room${f.suffix}",
     params: [leaf_null(f)],
     results: [.Ref(false, .Named(f.leaf))],
     locals: [leaf_null(f)],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .I32Eqz,
-      .If(.None, [.I32Const(first_ROOM), .ArrayNewDefault(f.leaf), .Return], []),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .I32Const(2),
-      .I32Mul,
-      .I32Const(second_ROOM),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .I32Const(second_ROOM / 2),
-      .I32GtS,
-      .Select,
-      .ArrayNewDefault(f.leaf),
-      .LocalSet(1),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .ArrayCopy(f.leaf, f.leaf),
-      .LocalGet(1),
-      .RefAsNonNull,
-    ],
+    body: old
+      .append(.ArrayLen)
+      .append(.I32Eqz)
+      .append(.If(.None, [.I32Const(least_ROOM), .ArrayNewDefault(f.leaf), .Return], []))
+      .concat(old)
+      .concat([
+        .ArrayLen,
+        .I32Const(2),
+        .I32Mul,
+        .ArrayNewDefault(f.leaf),
+        .LocalSet(1),
+        .LocalGet(1),
+        .RefAsNonNull,
+        .I32Const(0),
+      ])
+      .concat(old)
+      .append(.I32Const(0))
+      .concat(old)
+      .concat([.ArrayLen, .ArrayCopy(f.leaf, f.leaf), .LocalGet(1), .RefAsNonNull]),
   }
 }
 
-// of_first(array, count) -> vec: a flat vector of the first `count` elements. It holds
-// `array` itself, with its room, if at least half of that is used. For a long vector the copy
-// costs as much as filling it. A short one would take several times what it needs.
+// of_first(array, count) -> vec: a flat vector of the first `count` elements. It takes the
+// array over with its room. For a long vector a copy of the exact length costs as much as
+// filling it.
 fn of_first_fn(f: Family) FuncDef {
-  // L2=copy
-  count: Vector<Instr> = [.LocalGet(1)]
-  whole := new_flat(f, count, [.LocalGet(0), .RefAsNonNull], own_FLAT)
   .{
     name: "of_first${f.suffix}",
     params: [leaf_null(f), .I32],
     results: [vec_ref(f)],
-    locals: [leaf_null(f)],
-    body: ins([.LocalGet(1), .I32Const(2), .I32Mul, .LocalGet(0), .RefAsNonNull, .ArrayLen, .I32GeS])
-      .append(.If(.None, whole.append(.Return), []))
-      .concat(copy_range(f, [.LocalGet(0), .RefAsNonNull], [.I32Const(0)], count, 2))
-      .concat(new_flat(f, count, [.LocalGet(2), .RefAsNonNull], own_FLAT)),
+    locals: [],
+    body: new_flat(f, [.LocalGet(1)], [.LocalGet(0), .RefAsNonNull], own_FLAT),
   }
 }
 
