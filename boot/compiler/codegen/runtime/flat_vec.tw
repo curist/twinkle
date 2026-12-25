@@ -37,6 +37,9 @@ short_LEN := 64
 // The least room for elements after a vector had to grow in place.
 least_ROOM := 4
 
+// What an array that is filled without a builder grows to at least.
+second_ROOM := 32
+
 // A builder is an array of three: the vector it continues or null, the number of elements
 // after that vector, and those elements with room for more.
 t_BUILDER := "rt_types__Array"
@@ -123,6 +126,8 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
     to_tree_fn(f),
     cut_room_fn(f),
     grow_fn(f),
+    more_room_fn(f),
+    of_first_fn(f),
     flat_of_fn(f),
     short_set_fn(f),
     get_within_fn(f),
@@ -748,6 +753,64 @@ fn grow_fn(f: Family) FuncDef {
         .RefAsNonNull,
         .StructSet(f.vec, pv_TAIL),
       ]),
+  }
+}
+
+// more_room(array) -> array: twice as long, at least `second_ROOM`, with the same elements
+// at the start.
+fn more_room_fn(f: Family) FuncDef {
+  // L1=new array
+  .{
+    name: "more_room${f.suffix}",
+    params: [leaf_null(f)],
+    results: [.Ref(false, .Named(f.leaf))],
+    locals: [leaf_null(f)],
+    body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .I32Const(2),
+      .I32Mul,
+      .I32Const(second_ROOM),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .I32Const(second_ROOM / 2),
+      .I32GtS,
+      .Select,
+      .ArrayNewDefault(f.leaf),
+      .LocalSet(1),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .ArrayCopy(f.leaf, f.leaf),
+      .LocalGet(1),
+      .RefAsNonNull,
+    ],
+  }
+}
+
+// of_first(array, count) -> vec: a flat vector of the first `count` elements. It holds
+// `array` itself if that is as long.
+fn of_first_fn(f: Family) FuncDef {
+  // L2=copy
+  count: Vector<Instr> = [.LocalGet(1)]
+  whole := new_flat(f, count, [.LocalGet(0), .RefAsNonNull], own_FLAT)
+  .{
+    name: "of_first${f.suffix}",
+    params: [leaf_null(f), .I32],
+    results: [vec_ref(f)],
+    locals: [leaf_null(f)],
+    body: ins([.LocalGet(1), .LocalGet(0), .RefAsNonNull, .ArrayLen, .I32Eq])
+      .append(.If(.None, whole.append(.Return), []))
+      .concat(copy_range(f, [.LocalGet(0), .RefAsNonNull], [.I32Const(0)], count, 2))
+      .concat(new_flat(f, count, [.LocalGet(2), .RefAsNonNull], own_FLAT)),
   }
 }
 

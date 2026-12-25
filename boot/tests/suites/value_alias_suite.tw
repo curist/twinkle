@@ -48,6 +48,23 @@ fn test_where_length_changes_in_place() Result<Void, String> {
   .Ok({})
 }
 
+// A new vector is filled by the function itself, however the loop is written. A vector that
+// was there before is continued by a builder.
+fn test_new_vectors_need_no_builder() Result<Void, String> {
+  for body in [
+    "ys := collect x in xs { x + 1 }  ys.len()",
+    "ys := collect i in 0..r.n { if i == 3 { break }  if i == 2 { continue }  i }  ys.len()",
+    "ys := collect i in 0..r.n { zs := collect k in 0..i { k }  zs.len() }  ys.len()",
+    "ys: Vector<Int> = []  for x in xs { ys = .append(x) }  ys.len()",
+  ] {
+    code := try code_of(body)
+    try assert.is_true(code.contains("call $rt_arr__of_first_i64"))
+    try assert.is_false(code.contains("call $rt_arr__builder"))
+  }
+  code := try code_of("ys := xs  for x in xs { ys = .append(x) }  ys.len() + xs.len()")
+  assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("value_alias")
@@ -83,6 +100,11 @@ pub fn suite() runner.Suite {
       "a vector that grows and shrinks shows neither old elements nor another version's",
       fn() Result<Void, String> { assert_fixture_runs("vector_growth") },
     )
+    .test(
+      "a collected vector has the elements of its loop, however the loop ends",
+      fn() Result<Void, String> { assert_fixture_runs("vector_collect") },
+    )
+    .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
     .test("a vector that grew ends after its last element", test_end_of_grown_vectors)
     .test(
       "a vector changes its length in place only where it has no other name",

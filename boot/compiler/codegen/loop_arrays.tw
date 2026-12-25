@@ -13,7 +13,8 @@
 
 use compiler.always_copy.{always_copies}
 use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, atoms, pattern_slots, sub_bodies,
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, atoms, end_atoms, pattern_slots,
+  sub_bodies,
 }
 use compiler.builtins.{BuiltinRegistry}
 use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
@@ -97,15 +98,6 @@ fn add_mention(out: Dict<Int, Int>, a: PreparedAtom) Dict<Int, Int> {
     _ => {},
   }
   out
-}
-
-fn end_atoms(expr: PreparedExpr) Vector<PreparedAtom> {
-  case expr {
-    .Atom(a) => [a],
-    .Return(.Some(a)) => [a],
-    .Break(.Some(a)) => [a],
-    _ => [],
-  }
 }
 
 fn visit(f: Finder, expr: PreparedExpr, out: LoopArrays) LoopArrays {

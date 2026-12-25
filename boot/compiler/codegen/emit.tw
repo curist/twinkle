@@ -37,6 +37,7 @@ use compiler.codegen.emit.context.{
 use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_table_globals}
+use compiler.codegen.emit.growing_arrays.{emit_builder_step}
 use compiler.codegen.emit.helper_collectors.{
   collect_dict_get_inner_types, collect_iterator_next_helpers, collect_sum_variant_helpers,
 }
@@ -55,6 +56,7 @@ use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
 }
 use compiler.codegen.emit.variants as variant_emit
+use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
 use compiler.codegen.intrinsics.{bytes_array}
 use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
 use compiler.codegen.runtime.task_abi as task_abi
@@ -149,6 +151,8 @@ pub fn emit_module(
     scratch_anyref_local: -1,
     intrinsic_table,
     loop_arrays: no_loop_arrays(),
+    builder_steps: builder_steps(builtins),
+    growing_arrays: Dict.new(),
     array_locals: Dict.new(),
     loaded: Dict.new(),
   }
@@ -1152,6 +1156,14 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type))).append(.I32)
     idx = idx + 2
   }
+  growing_arrays := find_growing_arrays(prepared.body, base_ctx.builder_steps)
+  for sid, array in growing_arrays {
+    if array.made_in.id == sid {
+      array_locals[sid] = idx
+      extra_locals = .append(.Ref(true, .Named(array.fam.leaf_type))).append(.I32)
+      idx = idx + 2
+    }
+  }
 
   ret_vt: Vector<ValType> = case prepared.return_mono {
     .Void => [],
@@ -1176,6 +1188,8 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     scratch_anyref_local,
     intrinsic_table: base_ctx.intrinsic_table,
     loop_arrays,
+    builder_steps: base_ctx.builder_steps,
+    growing_arrays,
     array_locals,
     loaded: Dict.new(),
   }
@@ -1890,7 +1904,19 @@ fn emit_op(
       buf2 := emit_unop(uop, operand, kind, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ACall(callee, args) => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
+    .ACall(callee, args) => {
+      fns := array_emit.ArrayEmitFns.{
+        emit_atom,
+        atom_val_type,
+        atom_mono,
+        emit_checked_i32_narrow,
+        emit_erased_container_ingress,
+      }
+      case emit_builder_step(callee, args, result_slot, ctx, buf, fns) {
+        .Some(done) => done,
+        .None => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
+      }
+    },
     .AIf(cond_e, then_e, else_e) => emit_if_op(
       cond_e,
       then_e,

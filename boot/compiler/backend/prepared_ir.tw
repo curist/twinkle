@@ -209,6 +209,16 @@ pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
   }
 }
 
+/// The value that ends a body.
+pub fn end_atoms(expr: PreparedExpr) Vector<PreparedAtom> {
+  case expr {
+    .Atom(a) => [a],
+    .Return(.Some(a)) => [a],
+    .Break(.Some(a)) => [a],
+    _ => [],
+  }
+}
+
 /// The slots that `p` gives a value.
 pub fn pattern_slots(p: PreparedPattern) Vector<SlotId> {
   case p {

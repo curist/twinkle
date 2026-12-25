@@ -1,0 +1,83 @@
+//! Fills an array that is held in variables of the function (see `codegen.growing_arrays`).
+
+use compiler.backend.prepared_ir.{PreparedAtom, SlotId}
+use compiler.codegen.emit.arrays.{ArrayEmitFns}
+use compiler.codegen.emit.coercions.{emit_coerce_stack}
+use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.elem_family.{elem_mono}
+
+// Room for the first elements, so that a short vector is made without a second array.
+first_ROOM := 8
+
+/// The code for an operation on the builder of such an array, or nothing for another call.
+pub fn emit_builder_step(
+  callee: PreparedAtom,
+  args: Vector<PreparedAtom>,
+  result: SlotId,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr>? {
+  step := case callee {
+    .AGlobalFunc(fid) => try ctx.builder_steps.get(fid.id),
+    _ => return .None,
+  }
+  builder := case step {
+    .New(_) => result,
+    _ => case args[0] {
+      .ASlot(sid) => sid,
+      _ => return .None,
+    },
+  }
+  array := try ctx.growing_arrays.get(builder.id)
+  fam := array.fam
+  data := try ctx.array_locals.get(array.made_in.id)
+  count := data + 1
+  code: Vector<Instr> = case step {
+    .New(_) => [
+      .I32Const(first_ROOM),
+      .ArrayNewDefault(fam.leaf_type),
+      .LocalSet(data),
+      .I32Const(0),
+      .LocalSet(count),
+    ],
+    .Push => {
+      grow: Vector<Instr> = [
+        .LocalGet(data),
+        .Call("rt_arr__more_room${fam.suffix}"),
+        .LocalSet(data),
+      ]
+      at: Vector<Instr> = [
+        .LocalGet(count),
+        .LocalGet(data),
+        .RefAsNonNull,
+        .ArrayLen,
+        .I32GeS,
+        .If(.None, grow, []),
+        .LocalGet(data),
+        .RefAsNonNull,
+        .LocalGet(count),
+      ]
+      at = fns.emit_atom(args[1], ctx, at)
+      emit_coerce_stack(fns.atom_val_type(args[1], ctx), fam.elem_wasm, elem_mono(fam), ctx, at).concat([
+        .ArraySet(fam.leaf_type),
+        .LocalGet(count),
+        .I32Const(1),
+        .I32Add,
+        .LocalSet(count),
+      ])
+    },
+    .Freeze => {
+      vec := ctx.lookup_slot(result)
+      emit_coerce_stack(
+        .Ref(false, .Named(fam.pvec_type)),
+        vec.val_type,
+        vec.mono,
+        ctx,
+        [.LocalGet(data), .LocalGet(count), .Call("rt_arr__of_first${fam.suffix}")],
+      ).append(.LocalSet(vec.index))
+    },
+  }
+  .Some(buf.concat(code))
+}

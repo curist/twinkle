@@ -3,6 +3,7 @@
 use compiler.backend.context.{BackendContext}
 use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotId}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
@@ -114,6 +115,10 @@ pub type EmitCtx = .{
   scratch_anyref_local: Int,
   intrinsic_table: Dict<Int, IntrinsicTag>,
   loop_arrays: LoopArrays,
+  // What the operations on a builder do, by function id.
+  builder_steps: Dict<Int, BuilderStep>,
+  // The builders that are an array and a number of elements in variables, by slot.
+  growing_arrays: Dict<Int, GrowingArray>,
   // The local that holds the array of a vector, by the slot of the vector.
   array_locals: Dict<Int, Int>,
   // The vectors whose array is loaded here. Loops inside are not emitted twice again.
