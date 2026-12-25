@@ -162,6 +162,18 @@ fn end_before(tm: TriviaMap, offset: Int) Int {
   }
 }
 
+// Where the part of the source that belongs to a list item starts: behind the item or the
+// bracket before it.
+fn item_from(tm: TriviaMap, item_start: Int) Int {
+  idx := tm.token_index(item_start)
+
+  if idx >= 2 and tm.tokens[idx - 1].kind == .Comma {
+    tm.tokens[idx - 2].span.end
+  } else {
+    tm.end_before(item_start)
+  }
+}
+
 // The bracket that closes a list, given the end of its last item.
 fn closing_token(tm: TriviaMap, last_end: Int) Token {
   idx := tm.token_index(last_end)
@@ -2467,7 +2479,7 @@ fn lay_out_list(layout: ListLayout, open: String, close: String, item_docs: Vect
 // a broken layout with one item per line and the trailing comma placed before a
 // same-line comment. So does an item that is a `\\` multiline block, whose comma
 // goes on a fresh line: the block runs to end-of-line, so a comma on the same line
-// would be swallowed into the string.
+// would be swallowed into the string. The items can have another order than in the source.
 fn format_bracketed_items(
   open: String,
   close: String,
@@ -2481,10 +2493,9 @@ fn format_bracketed_items(
     return layout.lay_out_list(open, close, item_docs)
   }
 
-  last_end := spans[spans.len() - 1].end
+  last_end := spans.fold(0, fn(end, sp) { end.max(sp.end) })
   closer := tm.closing_token(last_end)
   breaks := any_true(is_multiline) or has_comment_in_trivia(closer.leading_trivia)
-  prev_end := tm.end_before(spans[0].start)
 
   for sp, i in spans {
     if has_comment_in_trivia(tm.get_trivia(sp.start))
@@ -2492,8 +2503,7 @@ fn format_bracketed_items(
       breaks = true
     }
 
-    item_docs[i] = .accepting(sp.start, prev_end, sp.end)
-    prev_end = sp.end
+    item_docs[i] = .accepting(sp.start, tm.item_from(sp.start), sp.end)
   }
 
   closing := tm.closing_comments(closer, last_end)

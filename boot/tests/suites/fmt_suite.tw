@@ -45,6 +45,13 @@ fn assert_fmt_case(name: String) fn() Result<Void, String> {
   }
 }
 
+fn formats_to(src: String, expected: String) fn() Result<Void, String> {
+  fn() {
+    try assert.equal(try format_ok(src), expected)
+    assert.equal(try format_ok(expected), expected)
+  }
+}
+
 fn test_unicode_escape_formatting() Result<Void, String> {
   formatted := try format_ok("fn f() String { \"\\u{0065}\" }")
   assert.equal(formatted, "fn f() String {\n  \"\\u{0065}\"\n}\n")
@@ -140,6 +147,13 @@ pub fn suite() runner.Suite {
     .test("breaks logical or chains by alternative", assert_fmt_case("logical_or_chain"))
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
     .test("keeps unicode escapes as written", test_unicode_escape_formatting)
+    .test(
+      "keeps comments in an import list that is not in order",
+      formats_to(
+        "use lib.{b, // about b\n  // about a\n  a,\n  // last\n}\nuse m.{d,\n  // about c\n  c}\n",
+        "use lib.{\n  // about a\n  a,\n  b, // about b\n  // last\n}\nuse m.{\n  // about c\n  c,\n  d,\n}\n",
+      ),
+    )
     .test("formats tuple literals and types, idempotent", test_tuple_formatting)
     .test("keeps parens around a not'd binary expression", test_unary_not_preserves_binary_parens)
     .test("keeps parens around a negated binary expression", test_unary_neg_preserves_binary_parens)

@@ -2,7 +2,7 @@
 
 use @std.fs
 use @std.view
-use @std.view.{View, from as make}
+use @std.view.{from as make, View}
 
 type Point = .{ x: Int, y: Int }
 
