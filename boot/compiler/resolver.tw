@@ -560,6 +560,17 @@ pub fn with_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) Resolved
   env.with_functions_impl(functions, true)
 }
 
+/// Replace the functions by the same ones with other types. The names stay, and with them
+/// the bindings, origins and the index.
+pub fn with_changed_signatures(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
+  if env.function_bindings.len() == 0 {
+    return env.with_functions(functions)
+  }
+
+  env.functions = functions
+  env
+}
+
 pub fn with_registered_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
   env.with_functions_impl(functions, false)
 }

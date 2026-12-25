@@ -7368,7 +7368,7 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
 
             f
           }
-          bound_ctx.env = .with_functions(updated_fns)
+          bound_ctx.env = .with_changed_signatures(updated_fns)
           bound_ctx.note_open_result(decl.name).link_uses(settled.diags)
         },
       }
@@ -9469,19 +9469,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     pass0_fns = .append(f)
   }
 
-  // This only rewrites function ret types — names, order, func_index, bindings,
-  // and origins are all ret-independent and stay valid. When bindings are already
-  // populated, swap the updated vector in directly and skip with_functions' full
-  // index/binding/origin rebuild over every visible function (imports included).
-  // The empty-bindings case still routes through with_functions so it can seed
-  // identity bindings (its bind_all_when_empty path).
-  if ctx.env.function_bindings.len() > 0 {
-    new_env := ctx.env
-    new_env.functions = pass0_fns
-    ctx.env = new_env
-  } else {
-    ctx.env = .with_functions(pass0_fns)
-  }
+  ctx.env = .with_changed_signatures(pass0_fns)
 
   settled := settle_results(module, ctx)
   ctx = settled.ctx
@@ -9637,7 +9625,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     }
     f
   }
-  ctx.env = .with_functions(zonked_fns)
+  ctx.env = .with_changed_signatures(zonked_fns)
 
   if has_errors(cur_diags) {
     // Inferred types can be wrong because of the other errors.
