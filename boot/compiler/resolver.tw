@@ -2388,15 +2388,13 @@ fn set_type_def(env: ResolvedEnv, name: String, def: ResolvedTypeDef) ResolvedEn
 }
 
 fn set_type_def_by_id(env: ResolvedEnv, tid: TypeId, def: ResolvedTypeDef) ResolvedEnv {
-  new_types := collect entry in env.types {
-    if entry.id.id == tid.id {
-      entry.def = .Some(def)
-      entry
-    } else {
-      entry
-    }
+  // Only the definition changes, so names, bindings and indexes stay as they are.
+  case env.find_type_entry_index(tid) {
+    .Some(i) => env.types[i].def = .Some(def),
+    .None => {},
   }
-  env.with_types(new_types, env.type_names)
+
+  env
 }
 
 fn is_extern_safe_type(ty: MonoType, allow_void: Bool) Bool {
@@ -3582,13 +3580,7 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
 }
 
 pub fn lookup_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
-  for entry in env.types {
-    if entry.id.id == tid.id {
-      return entry.def
-    }
-  }
-
-  .None
+  env.lookup_type_by_id(tid).and_then(fn(entry) { entry.def })
 }
 
 pub fn find_type_name(env: ResolvedEnv, tid: TypeId) String? {
