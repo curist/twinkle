@@ -71,7 +71,7 @@ fn compile_entry_with_lib(entry_path: String, lib_build: Bool) Result<
 
   case graph {
     .Ok(result) => .Ok(result.artifacts),
-    .Err(err) => .Err(compile_error(err, a.env)),
+    .Err(err) => .Err(err.compile_error(a.env)),
   }
 }
 
@@ -91,7 +91,7 @@ pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, Comp
     a.timing,
   ) {
     .Ok(program) => .Ok(program.warnings),
-    .Err(err) => .Err(compile_error(err, a.env)),
+    .Err(err) => .Err(err.compile_error(a.env)),
   }
 }
 

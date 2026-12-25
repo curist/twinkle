@@ -1475,7 +1475,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   input := cur.discovered(canonical)
   dep_plan := input.dep_plan
 
-  ienv := build_import_env(cur, dep_plan, canonical)
+  ienv := cur.build_import_env(dep_plan, canonical)
   cur = ienv.state
 
   if !ienv.ok {
@@ -1949,7 +1949,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
   for lm in loaded_members {
     ext_plan := external_dep_plan(lm.dep_plan, mset)
-    ext_res := build_import_env(cur, ext_plan, lm.canonical)
+    ext_res := cur.build_import_env(ext_plan, lm.canonical)
     cur = ext_res.state
 
     if !ext_res.ok {
