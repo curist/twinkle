@@ -119,9 +119,7 @@ fn emit_typed_literal(
 // the hidden rt.arr `__panic_oob` helper, reloading index/len inside the cold
 // branch; otherwise it falls through leaving the stack empty. `pvec_type` is the
 // struct whose field 0 holds the length (`rt_types__PVec`, or a typed family's
-// struct). A raw `i32.wrap_i64` (not the checked narrow) keeps a negative index
-// intact so it renders as `-N` rather than re-trapping in the narrow guard. The
-// caller emits the element read after this. The PVecI64 fast path and the boxed
+// struct). The caller emits the element read after this. The PVecI64 fast path and the boxed
 // path share this so their bounds logic can't drift.
 fn emit_pvec_oob_guard(
   pvec_type: String,
@@ -131,7 +129,7 @@ fn emit_pvec_oob_guard(
   fns: ArrayEmitFns,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  panic_body: Vector<Instr> = fns.emit_atom(index, ctx, []).append(.I32WrapI64)
+  panic_body := fns.emit_atom(index, ctx, [])
   panic_body = fns.emit_atom(base, ctx, panic_body)
   panic_body = .append(.RefAsNonNull).append(.StructGet(pvec_type, 0)).append(
     .Call("rt_arr____panic_oob"),
@@ -326,10 +324,8 @@ pub fn emit_index_op(
       // String byte indexing: bounds check + array.get_u → byte (i32). The OOB
       // arm formats a rich "index N out of bounds for length L" trap (length =
       // the string's byte length) via the hidden rt.arr __panic_oob helper,
-      // instead of a bare `unreachable`. A raw `i32.wrap_i64` keeps a negative
-      // index intact so it renders as `-N` rather than re-trapping in the narrow
-      // guard.
-      panic_body: Vector<Instr> = fns.emit_atom(index, ctx, []).append(.I32WrapI64)
+      // instead of a bare `unreachable`.
+      panic_body := fns.emit_atom(index, ctx, [])
       panic_body = fns.emit_atom(base, ctx, panic_body)
       panic_body = .append(.ArrayLen).append(.Call("rt_arr____panic_oob")).append(.Unreachable)
       out := fns.emit_atom(index, ctx, buf)

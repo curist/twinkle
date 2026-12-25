@@ -1624,7 +1624,7 @@ fn family_byte() PVecFamily {
   }
 }
 
-// __panic_oob(index: i32, len: i32) -> (never)
+// __panic_oob(index: i64, len: i32) -> (never)
 //
 // The hidden out-of-bounds panic helper for user `xs[i]` access. Formats
 // "index {index} out of bounds for length {len}" and traps through the same
@@ -1643,14 +1643,14 @@ fn family_byte() PVecFamily {
 // `rt_str__from_i64` (Int→String), `rt_str__concat`, and `rt_core__trap` (the
 // `__error_string` sink). `rename_func` (linker.tw) leaves `rt_`-prefixed
 // symbols unchanged, so no FuncId reservation, builtin registration, or stage0
-// parity change is required. Indices widen signed so a negative index renders
-// as `-N`.
+// parity change is required. The index is as wide as in the source, so the
+// message names the one the program used.
 fn panic_oob_fn() FuncDef {
   ts := t_STRING
 
   .{
     name: "__panic_oob",
-    params: [.I32, .I32],
+    params: [.I64, .I32],
     results: [],
     locals: [],
     body: [
@@ -1666,7 +1666,6 @@ fn panic_oob_fn() FuncDef {
       .ArrayNewFixed(ts, 6),
       // + int_to_string(index)
       .LocalGet(0),
-      .I64ExtendI32S,
       .Call("rt_str__from_i64"),
       .Call("rt_str__concat"),
       // + " out of bounds for length "
@@ -1715,12 +1714,15 @@ fn panic_oob_fn() FuncDef {
 // A single unsigned compare (I32GeU) also catches a negative index (it arrives
 // as a large unsigned i32). Prepended to the body of `set` so an
 // out-of-bounds write traps with the rich message instead of the native trie
-// trap. The raw index is passed through unmasked so a negative renders as `-N`.
+// trap. The index is widened with its sign, so that a negative one renders as `-N`.
 fn pvec_write_oob_guard(f: PVecFamily) Vector<Instr> {
   len_load: Vector<Instr> = [.LocalGet(0), .RefAsNonNull, .StructGet(f.pvec_ty, pv_LEN)]
   panic_arm: Vector<Instr> = len_load.concat([.Call("__panic_oob"), .Unreachable])
   idx: Vector<Instr> = [.LocalGet(1)]
-  idx.concat(len_load).append(.I32GeU).append(.If(.None, idx.concat(panic_arm), []))
+  idx
+    .concat(len_load)
+    .append(.I32GeU)
+    .append(.If(.None, idx.append(.I64ExtendI32S).concat(panic_arm), []))
 }
 
 // len/len_i64(vec: PVec?) -> i32
@@ -2432,14 +2434,7 @@ fn ins(body: Vector<Instr>) Vector<Instr> {
 pub fn typed_update_fns() Vector<FuncDef> {
   out: Vector<FuncDef> = []
   for f in [family_bool(), family_float(), family_byte()] {
-    out = .concat(
-      [
-        f.pvec_get_leaf_fn(),
-        f.pvec_do_set_fn(),
-        f.pvec_set_fn(),
-        f.pvec_push_fn(),
-      ],
-    )
+    out = .concat([f.pvec_get_leaf_fn(), f.pvec_do_set_fn(), f.pvec_set_fn(), f.pvec_push_fn()])
   }
   out
 }
@@ -2607,7 +2602,7 @@ fn pvec_mutvec_set_fn(f: PVecFamily) FuncDef {
       .I64ExtendI32U,
       .I64GeS,
       .I32Or,
-      .If(.None, [.LocalGet(1), .I32WrapI64, .LocalGet(3), .Call("__panic_oob"), .Unreachable], []),
+      .If(.None, [.LocalGet(1), .LocalGet(3), .Call("__panic_oob"), .Unreachable], []),
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(f.mutvec_ty, 0),
@@ -2642,7 +2637,7 @@ fn pvec_mutvec_get_fn(f: PVecFamily) FuncDef {
       .I64ExtendI32U,
       .I64GeS,
       .I32Or,
-      .If(.None, [.LocalGet(1), .I32WrapI64, .LocalGet(2), .Call("__panic_oob"), .Unreachable], []),
+      .If(.None, [.LocalGet(1), .LocalGet(2), .Call("__panic_oob"), .Unreachable], []),
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(f.mutvec_ty, 0),

@@ -486,7 +486,9 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
     .append(
       .If(
         .None,
-        ins([.LocalGet(1)]).concat(field(pv_LEN)).concat([.Call("__panic_oob"), .Unreachable]),
+        ins([.LocalGet(1), .I64ExtendI32S])
+          .concat(field(pv_LEN))
+          .concat([.Call("__panic_oob"), .Unreachable]),
         [],
       ),
     )

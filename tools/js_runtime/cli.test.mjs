@@ -185,10 +185,29 @@ test("twk run renders a rich out-of-bounds message for a string index", () => {
 
 test("twk run catches a negative index via the unsigned bounds guard", () => {
   // A negative index arrives as a large unsigned i32; the single I32GeU compare
-  // catches it, and the raw index renders as `-1` (sign-extended in __panic_oob).
+  // catches it, and the raw index renders as `-1`.
   const { status, stderr } = runTrap('xs := [10, 20, 30]\nprintln(xs[-1])\n');
   assert.notEqual(status, 0);
   assert.match(stderr, /index -1 out of bounds for length 3/);
+});
+
+test("twk run names the index of a write that is negative or does not fit 32 bits", () => {
+  for (const [elem, value] of [["Int", "1"], ["String", '"a"']]) {
+    for (const index of ["-1", "4294967297"]) {
+      const { status, stderr } = runTrap(
+        `fn w(xs: Vector<${elem}>, i: Int) Vector<${elem}> {\n  xs[i] = ${value}\n  xs\n}\n\n` +
+          `println(w([${value}, ${value}, ${value}], ${index}))\n`,
+      );
+      assert.notEqual(status, 0);
+      assert.ok(stderr.includes(`index ${index} out of bounds for length 3`), stderr);
+    }
+  }
+});
+
+test("twk run names the index of a read that does not fit 32 bits", () => {
+  const { status, stderr } = runTrap("xs := [10, 20, 30]\nprintln(xs[4294967297])\n");
+  assert.notEqual(status, 0);
+  assert.match(stderr, /index 4294967297 out of bounds for length 3/);
 });
 
 test("twk run exits 0 for an in-bounds index (guard does not false-fire)", () => {

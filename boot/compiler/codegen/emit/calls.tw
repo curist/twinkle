@@ -361,6 +361,35 @@ fn emit_runtime_arg(
   emit_host_arg_shim(entry_name, index, out2)
 }
 
+fn is_vector_write(entry_name: String) Bool {
+  entry_name == "vector$set_unsafe"
+    or entry_name == "vector$set_owned"
+    or all_families().any(fn(f) { entry_name == "vector$set${f.suffix}"
+      or entry_name == "vector$set_owned${f.suffix}" })
+}
+
+// The index of a write, as the i32 that the runtime takes. The runtime reports one that is
+// out of range, but cannot see one that does not fit.
+fn emit_write_index(
+  vec: PreparedAtom,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: CallEmitFns,
+) Vector<Instr> {
+  vec_type := case fns.atom_val_type(vec, ctx) {
+    .Ref(_, .Named(name)) => name,
+    _ => return fns.emit_checked_i32_narrow(index, ctx, buf),
+  }
+  panic := fns
+    .emit_atom(vec, ctx, fns.emit_atom(index, ctx, []))
+    .concat([.RefAsNonNull, .StructGet(vec_type, 0), .Call("rt_arr____panic_oob"), .Unreachable])
+  out := fns
+    .emit_atom(index, ctx, buf)
+    .concat([.I64Const(2147483648), .I64LtU, .If(.None, [], panic)])
+  fns.emit_atom(index, ctx, out).append(.I32WrapI64)
+}
+
 fn emit_runtime_call(
   fid: FuncId,
   info: RuntimeInfo,
@@ -403,7 +432,11 @@ fn emit_runtime_call(
       at := buf
 
       for a, i in args {
-        at = emit_runtime_arg(a, abi, i, entry_name, ctx, at, fns)
+        at = if i == 1 and is_vector_write(entry_name) {
+          emit_write_index(args[0], a, ctx, at, fns)
+        } else {
+          emit_runtime_arg(a, abi, i, entry_name, ctx, at, fns)
+        }
       }
 
       at.append(.Call(import_sym))
