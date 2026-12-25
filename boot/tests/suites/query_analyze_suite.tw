@@ -120,14 +120,15 @@ pub fn suite() runner.Suite {
         first := analyze.analyze_module(id, base_env.builtin_env(), state)
         try assert.is_true(first.ok)
 
-        // Re-analyze with same source — should get cache hits
+        // Re-analyze with same source — nothing is looked at again
         state2 := analyze.new_state(base_env.builtin_env(), first.state.cache, ov, "/tmp/analyze")
         second := analyze.analyze_module(id, base_env.builtin_env(), state2)
         try assert.is_true(second.ok)
-        stats := cache.get_stats(second.state.cache)
-        try assert.is_true(stats.parse_hits > 0)
-        try assert.is_true(stats.resolve_hits > 0)
-        try assert.is_true(stats.typecheck_hits > 0)
+        before := first.state.cache.get_stats()
+        after := second.state.cache.get_stats()
+        try assert.equal(after.parse_misses, before.parse_misses)
+        try assert.equal(after.resolve_misses, before.resolve_misses)
+        try assert.equal(after.typecheck_misses, before.typecheck_misses)
         .Ok({})
       },
     )
@@ -409,11 +410,12 @@ pub fn suite() runner.Suite {
         state2 := analyze.new_state(base_env.builtin_env(), first.state.cache, ov2, "/tmp/analyze")
         second := analyze.analyze_module(id, base_env.builtin_env(), state2)
         try assert.is_true(second.ok)
-        stats := cache.get_stats(second.state.cache)
 
-        // Importer should get resolve+typecheck cache hits
-        try assert.is_true(stats.resolve_hits > 0)
-        try assert.is_true(stats.typecheck_hits > 0)
+        // Only the helper is looked at again
+        before := first.state.cache.get_stats()
+        after := second.state.cache.get_stats()
+        try assert.equal(after.resolve_misses, before.resolve_misses + 1)
+        try assert.equal(after.typecheck_misses, before.typecheck_misses + 1)
         .Ok({})
       },
     )

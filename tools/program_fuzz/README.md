@@ -81,3 +81,10 @@ is a method that returns the text and a Python function that does the same.
 
 A generator is worth keeping if it finds a bug that is known. Run it with a compiler from
 before the fix, or take the fix out.
+
+## Edits in the language server
+
+`tools/edit_fuzz/run.py` has the same purpose for the language server. It makes a random series
+of edits, to generated projects with import cycles or with `--real FILE` to a copy of a module of
+the compiler, and compares one server that sees all of them with a new server after each edit:
+the errors shown, and the answers to requests at random names.

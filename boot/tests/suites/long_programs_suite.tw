@@ -142,7 +142,6 @@ fn is_too_deep(form: Nested, count: Int) Result<Bool, String> {
       project_root: "/tmp",
       open_documents: [.{ uri, text, version: .Some(count) }],
     },
-    .None,
   ).diagnostics
 
   case found.len() {

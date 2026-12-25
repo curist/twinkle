@@ -130,9 +130,39 @@ pub fn extension(path: String) String {
   ""
 }
 
+// Whether each segment is a name, so there is nothing to resolve.
+fn is_normal(path: String) Bool {
+  n := path.len()
+  start := if is_absolute(path) {
+    1
+  } else {
+    0
+  }
+
+  for i in start..n + 1 {
+    if i < n and path[i].to_int() != 47 {
+      continue
+    }
+
+    size := i - start
+
+    if size == 0 or size <= 2 and path[start].to_int() == 46 and path[i - 1].to_int() == 46 {
+      return false
+    }
+
+    start = i + 1
+  }
+
+  true
+}
+
 /// Canonicalize a path by resolving "." and ".." segments.
 /// "a/b/../c" → "a/c".
 pub fn normalize(path: String) String {
+  if is_normal(path) {
+    return path
+  }
+
   abs := is_absolute(path)
   n := String.len(path)
 

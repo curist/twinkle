@@ -20,6 +20,8 @@ use .mono_type.{
   stored_type,
 }
 use .needs.{Need}
+use .query.type_registry
+use .query.type_registry.{TypeRegistry}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -184,6 +186,8 @@ pub type MethodEntry = .{ method_name: String, function_name: String }
 pub type ResolvedEnv = .{
   // The module that is resolved in this environment, where that matters.
   module_path: String,
+  // Where the types that the module declares are in `types`.
+  own_types: Range,
   types: Vector<TypeEntry>,
   type_names: Vector<String>,
   type_bindings: Dict<String, TypeId>,
@@ -206,6 +210,7 @@ pub type ResolvedEnv = .{
 pub fn empty_env() ResolvedEnv {
   .{
     module_path: "",
+    own_types: 0..0,
     types: [],
     type_names: [],
     type_bindings: Dict.new(),
@@ -720,10 +725,8 @@ pub fn has_function(env: ResolvedEnv, name: String) Bool {
 
 pub type ResolveResult = .{ env: ResolvedEnv, diagnostics: Vector<diag.DiagKind> }
 
-/// Result of cursor-threaded declaration collection.
-/// `start_id` / `next_id` delimit the TypeId range this module allocated,
-/// so a group can thread a shared cursor and keep IDs disjoint across members.
-pub type DeclCollection = .{ result: ResolveResult, start_id: Int, next_id: Int }
+/// The declarations of a module, and `ids` with the ids of its types.
+pub type DeclCollection = .{ result: ResolveResult, ids: TypeRegistry }
 
 fn all_exported_types(exports: ModuleExports) Vector<ExportedType> {
   exports.visible_types.concat(exports.support_types)
@@ -1497,15 +1500,21 @@ pub fn has_top_level_statements(module: Module) Bool {
 }
 
 pub fn resolve(env: ResolvedEnv, module: Module) ResolveResult {
+  env.resolve_with_ids(module, type_registry.empty(0), "").result
+}
+
+/// Resolve the module at `path`. Its types keep the ids that they have in `ids`.
+pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
   // Pass 1: collect declarations
-  p1 := env.collect_declarations(module)
+  collected := env.collect_declarations_from(module, ids, path)
+  p1 := collected.result
 
   // Pass 2: resolve type references and function signatures
   p2 := p1.env.resolve_references(module, p1.diagnostics)
 
   // Pass 3: detect circular aliases
   p3_diags := p2.env.detect_circular_aliases(0..p2.env.types.len(), p2.diagnostics)
-  .{ env: p2.env, diagnostics: p3_diags }
+  .{ result: .{ env: p2.env, diagnostics: p3_diags }, ids: collected.ids }
 }
 
 fn is_reserved_type_name(name: String) Bool {
@@ -1597,11 +1606,6 @@ fn next_available_type_id(env: ResolvedEnv) Int {
   max_id + 1
 }
 
-/// Public wrapper: first TypeId that would be allocated in `env`.
-pub fn next_type_id(env: ResolvedEnv) Int {
-  env.next_available_type_id()
-}
-
 /// The module from which `module` imports the type `name`.
 fn type_import_source(module: Module, name: String) String? {
   for item in module.items {
@@ -1649,17 +1653,14 @@ fn unresolved_type_binding(env: ResolvedEnv, name: String) Bool {
   entry.def == .None
 }
 
-/// Collect declarations starting TypeId allocation at `id_start`.
-/// A group can thread the cursor across members and keep IDs globally unique:
-/// member 1 passes base.next_type_id(), member 2 passes c1.next_id, etc.
-/// When id_start == env.next_available_type_id() the produced TypeIds are
-/// byte-identical to the private collect_declarations path (singleton invariant).
-pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int) DeclCollection {
+/// Collect the declarations of the module at `path`. A type that `ids` does not have yet gets the
+/// next id that neither `ids` nor `env` uses.
+pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
   cur := env
   diags: Vector<diag.DiagKind> = []
   seen_types: Dict<String, Bool> = Dict.new()
   seen_fns: Dict<String, Bool> = Dict.new()
-  next_id := id_start
+  ids.next_id = .max(env.next_available_type_id())
 
   for item in module.items {
     case item {
@@ -1679,8 +1680,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        tid := TypeId.{ id: next_id }
-        next_id = .inc()
+        assigned := ids.assign(path, decl.name)
+        ids = assigned.registry
+        tid := assigned.id
         cur = .add_type(
           .{ id: tid, arity: decl.type_params.len(), def: .None, span: decl.span, is_extern: false },
           decl.name,
@@ -1694,12 +1696,12 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
               if variant.fields.len() == 1 {
                 case variant.fields[0].kind {
                   .Record(_) => {
-                    synth_tid := TypeId.{ id: next_id }
-                    next_id = .inc()
                     display_name := "${decl.name}.${variant.name}"
+                    synthesized := ids.assign(path, display_name)
+                    ids = synthesized.registry
                     cur = .register_type_entry(
                       .{
-                        id: synth_tid,
+                        id: synthesized.id,
                         arity: decl.type_params.len(),
                         def: .None,
                         span: variant.span,
@@ -1758,8 +1760,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        tid := TypeId.{ id: next_id }
-        next_id = .inc()
+        assigned := ids.assign(path, decl.name)
+        ids = assigned.registry
+        tid := assigned.id
         cur = .add_type(
           .{ id: tid, arity: 0, def: .None, span: decl.span, is_extern: true },
           decl.name,
@@ -1773,11 +1776,8 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, id_start: Int
     }
   }
 
-  .{ result: .{ env: cur, diagnostics: diags }, start_id: id_start, next_id }
-}
-
-fn collect_declarations(env: ResolvedEnv, module: Module) ResolveResult {
-  env.collect_declarations_from(module, env.next_available_type_id()).result
+  cur.own_types = env.types.len()..cur.types.len()
+  .{ result: .{ env: cur, diagnostics: diags }, ids }
 }
 
 // ── Pass 2: Resolution ──────────────────────────────────────────────

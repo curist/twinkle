@@ -172,6 +172,7 @@ use .suites.slot_assign_suite
 use .suites.source_suite
 use .suites.stack_check_suite
 use .suites.stack_parse_suite
+use .suites.stale_results_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
 use .suites.stdlib_heap_suite
@@ -424,4 +425,5 @@ runner.run_all([
   mutvec_boxed_runtime_suite.suite(),
   field_backed_collection_suite.suite(),
   return_field_ownership_suite.suite(),
+  stale_results_suite.suite(),
 ])

@@ -11,7 +11,6 @@ use compiler.fmt.formatter
 use compiler.imports
 use compiler.lexer
 use compiler.parser
-use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
@@ -68,7 +67,6 @@ pub type State = .{
   parse_dirty_uris: Dict<String, Bool>,
   full_dirty: Bool,
   last_published: Dict<String, String>,
-  closure_snapshot: analyze.ClosureSnapshot?,
 }
 
 pub type Step = .{ state: State, outgoing: Vector<json.Json> }
@@ -86,7 +84,6 @@ pub fn initial_state() State {
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
     last_published: Dict.new(),
-    closure_snapshot: .None,
   }
 }
 
@@ -260,7 +257,11 @@ fn handle_did_close(state: State, note: protocol.Notification) Step {
     .Ok(close) => {
       uri := close.text_document.uri
       version := case state.documents.get(uri) {
-        .Some(doc) => doc.version,
+        .Some(doc) => {
+          // The client forgets the errors, so they are news when it opens the file again.
+          state.last_published = .remove(doc.identity.uri)
+          doc.version
+        },
         .None => .None,
       }
       state.documents = .close(uri)
@@ -488,11 +489,11 @@ fn prepare_rename_snapshot(state: State, doc: document_store.Document) RenameWar
     }
   }
 
+  // The cache does not take over what this finds, since it is found without the imports.
   snap := semantic.snapshot(
     state.query_cache,
     .{ uri: doc.uri, text: doc.text, version: doc.version },
   )
-  state.query_cache = snap.cache
   .{ state, snap }
 }
 
@@ -569,7 +570,6 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   state = local_warm.state
   local_snap := local_warm.snap
   if query_rename.is_document_local_rename(local_snap, offset) {
-    state.query_cache = local_snap.cache
     case query_rename.compute_rename(local_snap, offset, rename_params.new_name) {
       .Ok(locations) => return state.rename_success_step(req, locations, rename_params.new_name),
       .Err(msg) => return state.rename_error_step(req, msg),
@@ -1071,16 +1071,10 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?) Step {
     by_project[root] = existing.append(doc)
   }
 
-  cur_cache := state.query_cache
   outgoing: Vector<json.Json> = []
 
-  // `published` guards against publishing a doc twice in this run.
-  // `seeded` records the URIs already analyzed as a seed entry, so the
-  // disjoint-graph pass below does not re-analyze them when they publish
-  // nothing this run (e.g. a clean doc whose empty diagnostics were already
-  // published on an earlier run and so dedup to no-op now).
-  published: Dict<String, Bool> = Dict.new()
-  seeded: Dict<String, Bool> = Dict.new()
+  // The modules of all programs, unless one of them cannot be told.
+  modules: Vector<String>? = .Some([])
 
   for root in by_project.keys() {
     docs := case by_project[root] {
@@ -1091,83 +1085,73 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?) Step {
     // Seed analysis from the configured project/test entries when twinkle.toml
     // lists any, otherwise from the open documents (the historical fallback).
     // Analysis walks all deps from each seed; we only publish for open docs.
-    for seed_uri in analysis_entry_uris(root, docs) {
-      seeded[seed_uri] = true
+    //
+    // An error can show from one seed only, and in another file from another seed. So a
+    // file is published once all of them are done.
+    found: Dict<String, Vector<query_diagnostics.Diagnostic>> = Dict.new()
+    analyze_from := fn(at: Analyzing, seed_uri: String) {
       result := query_diagnostics.analyze_workspace_with_progress(
-        cur_cache,
+        at.state.query_cache,
         .{ entry_uri: seed_uri, project_root: root, open_documents: overlay_docs },
-        state.closure_snapshot,
         progress,
       )
-      cur_cache = result.cache
-      state.closure_snapshot = result.snapshot
+      at.state.query_cache = result.cache
+      at.modules = case (at.modules, result.modules) {
+        (.Some(all), .Some(more)) => .Some(all.concat(more)),
+        _ => .None,
+      }
 
       for group in result.diagnostics_by_uri {
-        if group.diagnostics.len() == 0 and group.uri != seed_uri {
-          continue
-        }
+        known := at.found[group.uri].unwrap_or([])
+        keys := known.map(query_diagnostics.diagnostic_key)
+        at.found[group.uri] = known.concat(
+          group.diagnostics.filter(fn(d) { !keys.contains(query_diagnostics.diagnostic_key(d)) }),
+        )
+      }
 
-        case document_by_identity_uri(state.documents, group.uri) {
-          .Some(group_doc) => if !published.has(group.uri)
-            and state.should_publish_diagnostics(group_doc, group.diagnostics) {
-            outgoing = .append(
-              lsp_diagnostics.publish_diagnostics(
-                group_doc.uri,
-                group_doc.version,
-                group_doc.index,
-                group.diagnostics,
-              ),
-            )
-            state = .mark_published(group_doc, group.diagnostics)
-            published[group.uri] = true
-          },
-          .None => {},
-        }
+      at
+    }
+    seeds := analysis_entry_uris(root, docs)
+    done := seeds.fold(Analyzing.{ state, found, modules }, analyze_from)
+
+    // An open doc without errors may be outside of what the seeds import, so analyze it as an
+    // entry too.
+    for doc in docs {
+      if !seeds.contains(doc.uri) and done.found[doc.identity.uri].unwrap_or([]).len() == 0 {
+        done = analyze_from(done, doc.uri)
       }
     }
 
-    // If any open docs in this project weren't covered, analyze them
-    // as separate entries to catch disjoint dependency graphs.
+    state = done.state
+    modules = done.modules
+
     for doc in docs {
-      if published.has(doc.identity.uri) or seeded.has(doc.uri) {
-        continue
-      }
+      diagnostics := done.found[doc.identity.uri].unwrap_or([])
 
-      extra := query_diagnostics.analyze_workspace(
-        cur_cache,
-        .{ entry_uri: doc.uri, project_root: root, open_documents: overlay_docs },
-        state.closure_snapshot,
-      )
-      cur_cache = extra.cache
-      state.closure_snapshot = extra.snapshot
-
-      for group in extra.diagnostics_by_uri {
-        if group.diagnostics.len() == 0 and group.uri != doc.identity.uri {
-          continue
-        }
-
-        case document_by_identity_uri(state.documents, group.uri) {
-          .Some(group_doc) => if !published.has(group.uri)
-            and state.should_publish_diagnostics(group_doc, group.diagnostics) {
-            outgoing = .append(
-              lsp_diagnostics.publish_diagnostics(
-                group_doc.uri,
-                group_doc.version,
-                group_doc.index,
-                group.diagnostics,
-              ),
-            )
-            state = .mark_published(group_doc, group.diagnostics)
-            published[group.uri] = true
-          },
-          .None => {},
-        }
+      if state.should_publish_diagnostics(doc, diagnostics) {
+        outgoing = .append(
+          lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, diagnostics),
+        )
+        state = .mark_published(doc, diagnostics)
       }
     }
   }
 
-  state.query_cache = cur_cache
+  // What is not part of a program any more must not show up in searches.
+  case modules {
+    .Some(all) => state.query_cache = .keep_modules(all),
+    .None => {},
+  }
+
   .{ state, outgoing }
+}
+
+/// The state while the entries of a project are analyzed, with the errors by file and the modules
+/// so far.
+type Analyzing = .{
+  state: State,
+  found: Dict<String, Vector<query_diagnostics.Diagnostic>>,
+  modules: Vector<String>?,
 }
 
 fn diagnostics_signature(version: Int?, diags: Vector<query_diagnostics.Diagnostic>) String {

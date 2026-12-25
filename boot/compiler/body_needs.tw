@@ -67,7 +67,12 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
 }
 
 fn nothing_found(name: String) Found {
-  .{ body: .{ name, uses: [], needs: [] }, errors: [], too_deep: false, is_generic: false }
+  .{
+    body: .{ name, uses: [], needs: [], failure: .None },
+    errors: [],
+    too_deep: false,
+    is_generic: false,
+  }
 }
 
 fn type_of(r: Reader, expr: Expr) MonoType {
@@ -205,7 +210,7 @@ fn in_loop(
 fn enter(found: Found, depth: Int, span: Span) Found {
   if depth == nesting.max_nesting and !found.too_deep {
     found.too_deep = true
-    found.body.needs = .append(.Fails(nesting.nesting_error(span), .GenericFunction))
+    found.body.failure = .Some(nesting.nesting_error(span))
   }
 
   found
@@ -326,17 +331,22 @@ fn in_closure(r: Reader, found: Found, closure: Expr, body: Block) Found {
   }
 
   own := found
-  own.body = .{ name: found.body.name, uses: [], needs: [] }
+  own.body = .{ name: found.body.name, uses: [], needs: [], failure: .None }
   own.is_generic = false
   own = r.in_block(r.hashed_in_type_of(own, closure), body, 0)
 
   if own.is_generic {
     own.body.uses = found.body.uses.concat(own.body.uses)
     own.body.needs = .fold(found.body.needs, add_need)
+
+    if found.body.failure.is_some() {
+      own.body.failure = found.body.failure
+    }
+
     return own
   }
 
-  if own.body.uses.len() > 0 or own.body.needs.len() > 0 {
+  if own.body.uses.len() > 0 or own.body.needs.len() > 0 or own.body.failure.is_some() {
     found.body.uses = .append(.PlainClosure(own.body))
   }
 

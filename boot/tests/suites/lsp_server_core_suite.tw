@@ -151,7 +151,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv(
@@ -190,7 +189,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         change_event := json.object([
           json.kv("text", .Str(" beautiful")),
@@ -241,7 +239,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
 
         // First change: replace "bbb" (line 1, char 0..3) with "ccc"
@@ -309,7 +306,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv(
@@ -461,7 +457,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv(
@@ -508,7 +503,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
@@ -668,7 +662,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/format.tw"))])),
@@ -713,7 +706,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
         params := json.object([
           json.kv(
@@ -762,7 +754,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
 
         // Build a codeAction request with a diagnostic carrying fix data
@@ -882,7 +873,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
 
         // Trigger diagnostics via didChange on the main file
@@ -987,7 +977,6 @@ pub fn suite() runner.Suite {
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
-          closure_snapshot: .None,
         }
 
         // Diagnostic without data

@@ -2,72 +2,57 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.parser
+use compiler.query.type_registry
+use compiler.query.type_registry.{TypeRegistry}
 use compiler.resolver
+
+fn collect_types(ids: TypeRegistry, source: String, path: String) resolver.DeclCollection {
+  resolver.empty_env().collect_declarations_from(parser.parse(source, 0).value, ids, path)
+}
+
+fn id_of(c: resolver.DeclCollection, name: String) Int {
+  env := c.result.env
+
+  for i in env.own_types {
+    if env.type_names[i] == name {
+      return env.types[i].id.id
+    }
+  }
+
+  -1
+}
 
 pub fn suite() runner.Suite {
   runner
     .suite("resolver_passes")
     .test(
-      "group declaration collection allocates disjoint TypeId ranges",
+      "types of modules that are collected apart have different ids",
       fn() {
-        base := resolver.empty_env()
-
-        parsed1 := parser.parse("pub type A = .{ x: Int }", 0)
-        c1 := base.collect_declarations_from(parsed1.value, base.next_type_id())
-
-        // Module 1 allocated at least one type
-        try assert.is_true(c1.next_id > c1.start_id)
-
-        parsed2 := parser.parse("pub type B = .{ y: Int }", 0)
-        c2 := base.collect_declarations_from(parsed2.value, c1.next_id)
-
-        // Module 2 range starts where module 1 ended (disjoint)
-        try assert.equal(c2.start_id, c1.next_id)
-        try assert.is_true(c2.next_id > c2.start_id)
-
+        a := collect_types(type_registry.empty(0), "pub type A = .{ x: Int }", "/a.tw")
+        b := collect_types(a.ids, "pub type B = .{ y: Int }", "/b.tw")
+        try assert.is_true(id_of(a, "A") != id_of(b, "B"))
         .Ok({})
       },
     )
     .test(
-      "synthesized record-variant type IDs are included in the cursor range",
+      "a type keeps its id when types before it come and go",
       fn() {
-        base := resolver.empty_env()
-
-        // Shape allocates its main ID plus a synthesized type for Rect's anonymous record field
-        parsed := parser.parse("type Shape = { Circle(Float), Rect(.{ w: Int, h: Int }) }", 0)
-        c := base.collect_declarations_from(parsed.value, base.next_type_id())
-
-        // Shape (main) + Rect's synthesized record type = 2 IDs
-        try assert.equal(c.next_id, c.start_id + 2)
-
+        shape := "type Shape = { Circle(Float), Rect(.{ w: Int, h: Int }) }"
+        first := collect_types(type_registry.empty(0), shape, "/b.tw")
+        other := collect_types(first.ids, "type A = Int\ntype B = Int", "/a.tw")
+        again := collect_types(other.ids, "type New = Int\n${shape}", "/b.tw")
+        try assert.equal(id_of(again, "Shape"), id_of(first, "Shape"))
+        try assert.equal(id_of(again, "Shape.Rect"), id_of(first, "Shape.Rect"))
         .Ok({})
       },
     )
     .test(
-      "cursor-threaded IDs match the default next_available_type_id sequence",
+      "a type of a record variant has an id of its own",
       fn() {
-        base := resolver.empty_env()
-
-        // Collect via default path (singleton)
-        src := "pub type Foo = .{ a: Int, b: String }"
-        parsed := parser.parse(src, 0)
-        default_result := base.resolve(parsed.value)
-
-        // Collect via cursor-threaded path starting at the same id_start
-        parsed2 := parser.parse(src, 0)
-        c := base.collect_declarations_from(parsed2.value, base.next_type_id())
-
-        // Both paths must allocate the same TypeId for Foo
-        default_tid := case default_result.env.lookup_type("Foo") {
-          .Some(entry) => entry.id.id,
-          .None => return .Err("Foo not found in default result"),
-        }
-        cursor_tid := case c.result.env.lookup_type("Foo") {
-          .Some(entry) => entry.id.id,
-          .None => return .Err("Foo not found in cursor result"),
-        }
-        try assert.equal(cursor_tid, default_tid)
-
+        source := "type Shape = { Circle(Float), Rect(.{ w: Int, h: Int }) }"
+        c := collect_types(type_registry.empty(0), source, "/a.tw")
+        try assert.equal(id_of(c, "Shape.Rect"), id_of(c, "Shape") + 1)
+        try assert.equal(c.ids.next_id, id_of(c, "Shape") + 2)
         .Ok({})
       },
     )
