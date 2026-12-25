@@ -220,6 +220,13 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
+      "keeps the types in a bound",
+      prints(
+        "fn f<T: IndexRead<fn(Int, A?) Int!B>, U: Eq + IndexRead<(Int, Vector<Vector<A?>>)>>(t: T) {}\nfn g<T: IndexRead<fn() fn(m.A) !B>>(t: T) {}\n",
+        "fn f<T: IndexRead<fn(Int, A?) Int!B>, U: Eq + IndexRead<(Int, Vector<Vector<A?>>)>>(t: T) {}\n\nfn g<T: IndexRead<fn() fn(m.A) Void!B>>(t: T) {}\n",
+      ),
+    )
+    .test(
       "keeps escapes as written",
       prints(
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",

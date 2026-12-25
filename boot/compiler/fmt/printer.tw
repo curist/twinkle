@@ -2,7 +2,7 @@ use compiler.ast.{
   BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
   ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module, Param,
   Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeExpr, TypeParam,
-  UnOp, UseDecl, VariantDecl,
+  TypePath, UnOp, UseDecl, VariantDecl,
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
@@ -853,35 +853,28 @@ fn format_type_params(params: Vector<TypeParam>) Doc {
   doc.tight_bracketed("<", ">", param_docs)
 }
 
-fn bound_type_arg_str(te: TypeExpr) String {
-  case te.kind {
-    .Path(p) => p.segments.join("."),
-    .Applied(p, args) => {
-      inner := collect a in args {
-        bound_type_arg_str(a)
-      }
-      "${p.segments.join(".")}<${inner.join(", ")}>"
-    },
-    _ => "?",
-  }
-}
-
 fn format_type_param(param: TypeParam) Doc {
   if param.bounds.len() == 0 {
-    doc.text(param.name)
-  } else {
-    bound_strs := collect b in param.bounds {
-      if b.type_args.len() == 0 {
-        b.segments.join(".")
-      } else {
-        targs := collect a in b.type_args {
-          bound_type_arg_str(a)
-        }
-        "${b.segments.join(".")}<${targs.join(", ")}>"
-      }
-    }
-    doc.text("${param.name}: ${bound_strs.join(" + ")}")
+    return doc.text(param.name)
   }
+
+  bounds := collect b in param.bounds {
+    format_type_path(b, b.type_args)
+  }
+  doc.concat([doc.text("${param.name}: "), doc.join(bounds, doc.text(" + "))])
+}
+
+fn format_type_path(path: TypePath, args: Vector<TypeExpr>) Doc {
+  name := doc.text(path.segments.join("."))
+
+  if args.len() == 0 {
+    return name
+  }
+
+  arg_docs := collect a in args {
+    format_type_expr(a)
+  }
+  doc.concat([name, doc.tight_bracketed("<", ">", arg_docs)])
 }
 
 fn format_record_field(field: RecordField) Doc {
@@ -907,13 +900,8 @@ fn format_variant_decl(v: VariantDecl) Doc {
 // --- Type Expressions ---
 fn format_type_expr(ty: TypeExpr) Doc {
   case ty.kind {
-    .Path(path) => doc.text(path.segments.join(".")),
-    .Applied(path, args) => {
-      arg_docs := collect a in args {
-        format_type_expr(a)
-      }
-      doc.concat([doc.text(path.segments.join(".")), doc.tight_bracketed("<", ">", arg_docs)])
-    },
+    .Path(path) => format_type_path(path, []),
+    .Applied(path, args) => format_type_path(path, args),
     .Function(params, ret) => {
       param_docs := collect p in params {
         format_type_expr(p)
@@ -3062,21 +3050,4 @@ fn escape_string(s: String) String {
   }
 
   result.join("")
-}
-
-fn hex_byte(b: Byte) String {
-  hi := hex_digit(b.to_int() >> 4)
-  lo := hex_digit(b.to_int() & 15)
-  "${hi}${lo}"
-}
-
-fn hex_digit(n: Int) String {
-  if n < 10 {
-    n.to_string()
-  } else {
-    case String.from_code_point(n - 10 + 97) {
-      .Some(s) => s,
-      .None => "?",
-    }
-  }
 }
