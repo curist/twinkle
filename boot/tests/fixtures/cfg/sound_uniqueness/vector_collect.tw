@@ -270,6 +270,230 @@ fn appended<T>(e: Elems<T>, n: Int) Void {
   check(e, "continued from ${n}", xs, texts(e, numbers(0, n)))
 }
 
+// The accumulator grows in some rounds only, more than once, or in a loop inside the loop.
+fn appended_sometimes<T>(e: Elems<T>, n: Int, base: Vector<T>, from: Vector<Int>) Void {
+  make := e.make
+  chosen := base
+  after_continue := base
+  twice := base
+  in_match := base
+  inner := base
+  until := base
+  never := base
+  for i in 0..n {
+    if i % 3 == 0 {
+      chosen = .append(make(i))
+    }
+  }
+  for i in 0..n {
+    if i % 3 != 0 {
+      continue
+    }
+    after_continue = .append(make(i))
+  }
+  for i in 0..n {
+    twice = .append(make(i))
+    if i % 2 == 0 {
+      twice = .append(make(i + 1))
+    } else {
+      twice = add(twice, make(i + 2))
+    }
+  }
+  for i in 0..n {
+    case i % 4 {
+      0 => in_match = .append(make(i)),
+      1 => {
+        in_match = .append(make(i + 1))
+        in_match = .append(make(i + 2))
+      },
+      _ => {},
+    }
+  }
+  for i in 0..n {
+    for k in 0..i % 3 {
+      inner = .append(make(i + k))
+    }
+  }
+  for i in 0..n {
+    if i == n / 2 {
+      break
+    }
+    if i % 2 == 1 {
+      until = .append(make(i))
+    }
+  }
+  for i in 0..n {
+    if i > n {
+      never = .append(make(i))
+    }
+  }
+  all := numbers(0, n)
+  thirds := from.concat(all.filter(fn(i) { i % 3 == 0 }))
+  check_both(e, "chosen ${n}", chosen, thirds)
+  check_both(e, "after continue ${n}", after_continue, thirds)
+  check_both(
+    e,
+    "twice ${n}",
+    twice,
+    from.concat(
+      all.flat_map(fn(i) {
+        [i, i + 1 + i % 2]
+      }),
+    ),
+  )
+  check_both(
+    e,
+    "in a match ${n}",
+    in_match,
+    from.concat(
+      all.flat_map(fn(i) {
+        case i % 4 {
+          0 => [i],
+          1 => [i + 1, i + 2],
+          _ => [],
+        }
+      }),
+    ),
+  )
+  check_both(
+    e,
+    "in an inner loop ${n}",
+    inner,
+    from.concat(all.flat_map(fn(i) { numbers(i, i + i % 3) })),
+  )
+  check_both(e, "until ${n}", until, from.concat(numbers(0, n / 2).filter(fn(i) { i % 2 == 1 })))
+  check_both(e, "never ${n}", never, from)
+  check(e, "base ${n}", base, texts(e, from))
+}
+
+fn append_and_leave<T>(e: Elems<T>, n: Int, at: Int) Vector<T>? {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    j: Int? = if i == at {
+      .None
+    } else {
+      .Some(i)
+    }
+    if i % 2 == 0 {
+      out = .append(make(try j))
+    }
+    if i == at + 1000 {
+      return .Some(out.append(make(at)))
+    }
+  }
+  .Some(out)
+}
+
+// Every loop here also uses the accumulator in another way.
+fn appended_and_used<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  lengths := 0
+  read: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      read = .append(make(i))
+    }
+    lengths = lengths + read.len()
+  }
+  kept: Vector<Vector<T>> = []
+  part: Vector<T> = []
+  for i in 0..n {
+    if i % 4 == 0 {
+      kept = .append(part)
+    }
+    if i % 9 == 0 {
+      part = []
+    }
+    part = .append(make(i))
+  }
+  seen: Vector<fn() Int> = []
+  caught: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      caught = .append(make(i))
+    }
+    now := caught
+    seen = .append(fn() { now.len() })
+  }
+  evens := numbers(0, n).filter(fn(i) { i % 2 == 0 })
+  check_both(e, "read ${n}", read, evens)
+  if lengths != numbers(0, n).fold(0, fn(s, i) { s + i / 2 + 1 }) {
+    report("${e.name} lengths ${n}: ${lengths}")
+  }
+  for k, r in kept {
+    check(
+      e,
+      "kept ${r} of ${n}",
+      k,
+      texts(
+        e,
+        if r == 0 {
+          []
+        } else {
+          numbers((r * 4 - 1) / 9 * 9, r * 4)
+        },
+      ),
+    )
+  }
+  check(e, "caught ${n}", caught, texts(e, evens))
+  for f, i in seen {
+    if f() != i / 2 + 1 {
+      report("${e.name} seen ${i} of ${n}: ${f()}")
+    }
+  }
+}
+
+fn leaving_appends<T>(e: Elems<T>, n: Int) Void {
+  evens := numbers(0, n).filter(fn(i) { i % 2 == 0 })
+  check_both(e, "appends to the end ${n}", append_and_leave(e, n, -5000).unwrap(), evens)
+  if n > 2 and append_and_leave(e, n, 2).is_some() {
+    report("${e.name} append and leave ${n}")
+  }
+  if n > 1003 {
+    check_both(
+      e,
+      "appends and returns ${n}",
+      append_and_leave(e, n, 3).unwrap(),
+      numbers(0, 1004).filter(fn(i) { i % 2 == 0 }).append(3),
+    )
+  }
+}
+
+fn joined(n: Int) Void {
+  s := ""
+  t := "ab"
+  for i in 0..n {
+    if i % 3 == 0 {
+      s = .concat("${i}")
+      s = .concat(",")
+    }
+    for _ in 0..i % 2 {
+      t = .concat("x")
+    }
+    if i == n - 2 {
+      break
+    }
+  }
+  last := if n >= 2 {
+    n - 1
+  } else {
+    n
+  }
+  ys := numbers(0, last)
+    .filter(fn(i) { i % 3 == 0 })
+    .map(fn(i) {
+      "${i},"
+    })
+  if s != ys.join("") or t != "ab${"x".repeat(last / 2)}" {
+    report("strings ${n}: ${s} ${t}")
+  }
+}
+
+fn appended_to<T>(e: Elems<T>, n: Int) Vector<T> {
+  numbers(0, n).map(e.make)
+}
+
 fn main_for<T>(e: Elems<T>) Void {
   for n in [0, 1, 2, 3, 4, 5, 8, 9, 31, 32, 33, 64, 65, 300, 1100] {
     left_early(e, n)
@@ -277,6 +501,11 @@ fn main_for<T>(e: Elems<T>) Void {
     captured(e, n)
     waiting(e, n)
     appended(e, n)
+    appended_sometimes(e, n, [], [])
+    appended_sometimes(e, n, appended_to(e, 3), numbers(0, 3))
+    appended_sometimes(e, n, appended_to(e, 70), numbers(0, 70))
+    appended_and_used(e, n)
+    leaving_appends(e, n)
   }
 }
 
@@ -315,6 +544,10 @@ main_for(Elems.{
   },
   text: fn(x: String) String { x },
 })
+
+for n in [0, 1, 2, 3, 7, 40, 300] {
+  joined(n)
+}
 
 if sum_to([1, 2, 3], 3) != [1, 2, 3] {
   report("a collect in a recursive function")
