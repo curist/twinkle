@@ -6922,6 +6922,16 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
   }
 
   br := ctx.synth(base, diags)
+
+  // The type of a key decides whether a literal is an `Int` or a `Byte`.
+  case expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0) {
+    .Dict(key_ty, value_ty) => {
+      ir := br.ctx.check_expr(idx, key_ty, br.diags)
+      return .{ ty: .Optional(value_ty), ctx: ir.ctx, diags: ir.diags }
+    },
+    _ => {},
+  }
+
   ir := br.ctx.synth(idx, br.diags)
   zonked_base := ir.ctx.literal_as_int(zonk(br.ty, ir.ctx.subst))
 

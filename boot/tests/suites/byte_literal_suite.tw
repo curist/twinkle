@@ -263,6 +263,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a literal as the key of a Dict",
+      fn() {
+        try assert_all([
+          ("d: Dict<Byte, Int> = Dict.new()\nd[7] = 5\nd[7].unwrap_or(0)", 5),
+          ("d: Dict<Byte, Int> = Dict.new()\nd[b] = 5\nd[7].unwrap_or(0) + d[8].unwrap_or(1)", 6),
+          ("d: Dict<Int, Int> = Dict.new()\nd[300] = 5\nd[300].unwrap_or(0)", 5),
+          ("d := Dict.new()\nd[1] = 5\nd[1].unwrap_or(0)", 5),
+        ])
+        dict := "d: Dict<Byte, Int> = Dict.new()\n"
+        try assert_error("${dict}x := d[300]", "out of range")
+        assert_error("${dict}x := d[n]", "type mismatch: expected Byte, found Int")
+      },
+    )
+    .test(
       "a literal that does not fit, and an Int that is no literal",
       fn() {
         for body in [
