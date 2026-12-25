@@ -4,7 +4,7 @@ use compiler.ast.{Block, Expr}
 use compiler.builtin_refs
 use compiler.core_fold.{map_children}
 use compiler.core_ir.{CoreExpr, CorePattern, MatchArm}
-use compiler.lower_core.context.{ExprOut, LowerCtx, trap}
+use compiler.lower_core.context.{ExprOut, LowerCtx, trap, unexpected}
 use compiler.lower_core.helpers.{local_expr, return_expr, variant_expr, variant_pattern, void_expr}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
@@ -130,9 +130,6 @@ pub fn lower_try(
       none_arm := MatchArm.{ pattern: none_pattern, body: return_expr(.Some(none_value), s) }
       .{ expr: .{ kind: .Match(r.expr, [some_arm, none_arm]), ty: inner_ty, span: s }, ctx }
     },
-    _ => {
-      ctx = r.ctx.emit_error(s, "try requires Result or Option type")
-      .{ expr: void_expr(s), ctx }
-    },
+    _ => unexpected(s, "try requires Result or Option type"),
   }
 }

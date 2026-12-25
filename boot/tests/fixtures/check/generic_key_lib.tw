@@ -1,0 +1,11 @@
+pub type Point = .{ x: Int }
+
+pub fn count<T>(xs: Vector<T>) Int {
+  seen: Dict<T, Int> = Dict.new()
+
+  for x in xs {
+    seen[x] = 1
+  }
+
+  seen.len()
+}

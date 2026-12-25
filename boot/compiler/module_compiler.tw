@@ -34,7 +34,6 @@ use compiler.query.cache as query_cache
 use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use lib.module.loader
-use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.pathclass
@@ -57,92 +56,89 @@ fn compile_entry_with_lib(entry_path: String, lib_build: Bool) Result<
   PipelineArtifacts,
   CompileError,
 > {
-  dir := path.dirname(entry_path)
-  project_root := loader.find_project_root(dir)
+  a := try analyze_entry(entry_path)
+  graph := compile_analyzed_graph(
+    a.canonical_entry,
+    a.env,
+    a.state,
+    make_builtin_registry(),
+    lib_build,
+    a.diagnostics,
+    a.timing,
+  )
+
+  case graph {
+    .Ok(result) => .Ok(result.artifacts),
+    .Err(msg) => .Err(.Internal(msg)),
+  }
+}
+
+/// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
+/// error that a program can have, so nothing is compiled.
+pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
+  a := try analyze_entry(entry_path)
+
+  .Ok(warnings_in(a.diagnostics))
+}
+
+fn warnings_in(diagnostics: Vector<analyze.AnalysisDiag>) Vector<analyze.AnalysisDiag> {
+  diagnostics.filter(fn(d) {
+    case d.kind {
+      .Warning(_) => true,
+      .Error(_) => false,
+    }
+  })
+}
+
+type AnalyzedEntry = .{
+  canonical_entry: String,
+  env: ResolvedEnv,
+  state: analyze.AnalysisState,
+  diagnostics: Vector<analyze.AnalysisDiag>,
+  timing: CompileGraphTiming,
+}
+
+// Phase 1: Frontend analysis (parse → resolve → typecheck → exports).
+// Uses the shared analyze module (same path as LSP diagnostics).
+fn analyze_entry(entry_path: String) Result<AnalyzedEntry, CompileError> {
+  project_root := loader.find_project_root(path.dirname(entry_path))
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
-  builtins := make_builtin_registry()
   base_env := builtin_env()
-  timed := case proc.env("TWINKLE_TIMINGS") {
-    .Some(_) => true,
-    .None => false,
+  timing := CompileGraphTiming.{
+    enabled: proc.env("TWINKLE_TIMINGS").is_some(),
+    modules_start: date.now(),
   }
-
-  // Phase 1: Frontend analysis (parse → resolve → typecheck → exports)
-  // Uses the shared analyze module (same path as LSP diagnostics).
-  t_modules_start := date.now()
   entry_id := identity.from_path(canonical_entry)
-  a_state := analyze.new_state(base_env, query_cache.empty(), overlay.empty(), project_root)
-  a_result := analyze.analyze_module(entry_id, base_env, a_state)
+  state := analyze.new_state(base_env, query_cache.empty(), overlay.empty(), project_root)
+  result := analyze.analyze_module(entry_id, base_env, state)
 
-  if !a_result.ok {
-    if a_result.diagnostics.len() > 0 {
-      return .Err(.Diagnostics(.{ diagnostics: a_result.diagnostics, env: a_result.env }))
+  if !result.ok {
+    if result.diagnostics.len() > 0 {
+      return .Err(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
     }
 
     return .Err(.Internal("analysis failed"))
   }
 
-  graph := compile_analyzed_graph(
-    canonical_entry,
-    a_result.env,
-    a_result.state,
-    builtins,
-    lib_build,
-    a_result.diagnostics,
-    .{ enabled: timed, modules_start: t_modules_start },
-  )
-
-  case graph {
-    .Ok(result) => .Ok(result.artifacts),
-    .Err(err) => case err {
-      .LowerDiagnostics(diags) => .Err(.Diagnostics(.{ diagnostics: diags, env: a_result.env })),
-      .Internal(msg) => .Err(.Internal(msg)),
-    },
+  if result.program_errors.len() > 0 {
+    return .Err(.Diagnostics(.{ diagnostics: result.program_errors, env: result.env }))
   }
+
+  .Ok(
+    .{
+      canonical_entry,
+      env: result.env,
+      state: result.state,
+      diagnostics: result.diagnostics,
+      timing,
+    },
+  )
 }
 
 pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 
 pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
-
-pub type CompileGraphError = { LowerDiagnostics(Vector<analyze.AnalysisDiag>), Internal(String) }
-
-fn nesting_error(at: Span, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
-  error := DiagKind.Error(
-    .InvalidControlFlow(
-      .{
-        span: at,
-        message: "branches or loops are nested more than ${nesting.max_nesting} levels deep",
-        help_lines: [
-          "each arm of a `cond` and each `else if` is one level deeper than the one before",
-          "use `case`, a loop over a table, or split the code into functions",
-        ],
-      },
-    ),
-  )
-  program_errors([error], store, env)
-}
-
-// Errors that show only once the modules are linked. The span of each one tells its file.
-fn program_errors(errors: Vector<DiagKind>, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
-  type_names := analyze.type_name_snapshot(env)
-  located := collect kind in errors {
-    record := case store.file_records.get(kind.span().file_id) {
-      .Some(found) => found,
-      .None => return .Internal(kind.message()),
-    }
-    analyze.AnalysisDiag.{
-      identity: identity.from_path(record.path),
-      version: .None,
-      kind,
-      stage: "lower",
-      data: .None,
-      type_names,
-    }
-  }
-  .LowerDiagnostics(located)
-}
 
 /// Compile an already-analyzed dependency graph through the shared post-analysis
 /// tail: lower every module, assemble link inputs, link, monomorphize, lower to
@@ -156,18 +152,8 @@ pub fn compile_analyzed_graph(
   lib_build: Bool,
   analysis_diagnostics: Vector<analyze.AnalysisDiag>,
   timing: CompileGraphTiming,
-) Result<CompileGraphSuccess, CompileGraphError> {
-  // Collect warnings from analysis diagnostics (returned in result).
-  compile_warnings: Vector<analyze.AnalysisDiag> = []
-
-  for d in analysis_diagnostics {
-    case d.kind {
-      .Warning(_) => {
-        compile_warnings = .append(d)
-      },
-      .Error(_) => {},
-    }
-  }
+) Result<CompileGraphSuccess, String> {
+  compile_warnings := warnings_in(analysis_diagnostics)
 
   // Phase 2: Lower each analyzed module to Core IR.
   compiled_modules: Vector<CompiledModule> = []
@@ -178,12 +164,12 @@ pub fn compile_analyzed_graph(
     // Retrieve cached artifacts.
     parsed := try query_cache
       .latest_parsed(cur_cache, module_path)
-      .ok_or(.Internal("internal: missing parsed cache for '${module_path}'"))
+      .ok_or("internal: missing parsed cache for '${module_path}'")
     typed := try query_cache
       .latest_typed(cur_cache, module_path)
-      .ok_or(.Internal("internal: missing typed cache for '${module_path}'"))
+      .ok_or("internal: missing typed cache for '${module_path}'")
     runner := try state.module_runners[module_path].ok_or(
-      .Internal("internal: missing runner for '${module_path}'"),
+      "internal: missing runner for '${module_path}'",
     )
     t_lower0 := date.now()
     lowered_out := stage_runner.lower(runner, cur_cache, parsed, typed, builtins)
@@ -194,22 +180,6 @@ pub fn compile_analyzed_graph(
     }
 
     lowered := lowered_out.value
-
-    if lowered.diagnostics.len() > 0 {
-      lower_id := identity.from_path(module_path)
-      lower_diags := collect d in lowered.diagnostics {
-        analyze.AnalysisDiag.{
-          identity: lower_id,
-          version: .None,
-          kind: d,
-          stage: "lower",
-          data: .None,
-          type_names: analyze.type_name_snapshot(env),
-        }
-      }
-
-      return .Err(.LowerDiagnostics(lower_diags))
-    }
 
     // Build external_refs from lowering's canonical imported origins.
     external_refs: Dict<Int, ExternalRef> = Dict.new()
@@ -270,7 +240,7 @@ pub fn compile_analyzed_graph(
       "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  plan_deps=${ft.plan_deps}ms  dep_hashes=${ft.dep_hashes}ms",
     )
     eprintln(
-      "[time:frontend] env_extend=${ft.env_extend}ms  import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
+      "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
     )
     eprintln(
       "[time:frontend] publish=${ft.publish}ms  unused_imports=${ft.unused_imports}ms  lower=${lower_total_ms}ms",
@@ -287,7 +257,7 @@ pub fn compile_analyzed_graph(
     eprintln(
       "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  prelude=${fc.import_prelude_edges}  export_entries=${fc.import_export_entries}",
     )
-    top_imports := state.import_timings.sort_by(fn(a, b) { a.ms.compare(b.ms) })
+    top_imports := state.import_timings.sort_by(fn(a, b) { b.ms.compare(a.ms) })
     top_n := if top_imports.len() < 8 {
       top_imports.len()
     } else {
@@ -303,7 +273,7 @@ pub fn compile_analyzed_graph(
   }
 
   if compiled_modules.len() == 0 {
-    return .Err(.Internal("no modules compiled"))
+    return .Err("no modules compiled")
   }
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
@@ -316,16 +286,11 @@ pub fn compile_analyzed_graph(
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
-  specialized := monomorphize.monomorphize(core, builtins)
-  mono := specialized.module
+  mono := monomorphize.monomorphize(core, builtins)
   t2 := date.now()
 
   if timing.enabled {
     eprintln("[time] monomorphize: ${t2 - t1}ms")
-  }
-
-  if specialized.diagnostics.len() > 0 {
-    return .Err(program_errors(specialized.diagnostics, cur_cache, env))
   }
 
   anf := lower_anf.lower_module(mono)
@@ -335,10 +300,7 @@ pub fn compile_analyzed_graph(
     eprintln("[time] lower_anf: ${t3 - t2}ms")
   }
 
-  case nesting.find_excess(anf) {
-    .Some(at) => return .Err(nesting_error(at, cur_cache, env)),
-    .None => {},
-  }
+  nesting.verify(anf)
 
   opt := dce_funcs.sweep_dead_functions(optimize_module(anf))
   t4 := date.now()

@@ -36,6 +36,7 @@ fn builtin_doc_sig(
     doc,
     extern_module: .None,
     is_pub: true,
+    needs: [],
   }
 }
 

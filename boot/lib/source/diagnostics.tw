@@ -15,7 +15,7 @@ use .span.{Span}
 pub type Severity = { Error, Warning, Hint, Info }
 
 // ── Shared payload type ───────────────────────────────────────────────
-/// Used by ParseError and LowerError where the message is already a string.
+/// Used where the message is already a string.
 pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String> }
 
 /// A variant missing from a non-exhaustive match, with its payload arity so a
@@ -106,7 +106,6 @@ pub type ErrorDiag = {
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
   ParseError(GenericDiag),
-  LowerError(GenericDiag),
 }
 
 pub type WarningDiag = {
@@ -209,7 +208,6 @@ pub fn span(kind: DiagKind) Span {
       .CStyleLogicalOp(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
       .ParseError(d) => d.span,
-      .LowerError(d) => d.span,
     },
     .Warning(w) => case w {
       .UnusedImport(d) => d.span,
@@ -296,7 +294,6 @@ pub fn message(kind: DiagKind) String {
       .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
       .UnreachableCaseArm(_) => "unreachable case arm",
       .ParseError(d) => d.message,
-      .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
       .UnusedImport(d) => if d.acts_on_load {
@@ -314,7 +311,6 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
   case kind {
     .Error(e) => case e {
       .ParseError(d) => d.help_lines,
-      .LowerError(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),

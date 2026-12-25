@@ -23,6 +23,7 @@ python3 tools/program_fuzz/run.py --help
 | `inference` | operators on values whose type is told later; functions without a result annotation, used at several types | the program with annotations; a known output |
 | `modules` | functions without annotations spread over an import cycle; names that several modules or the prelude have, variables named like a module | the same functions in one module; the name rules of the specification |
 | `equality` | `==`, `!=` and `eq` on nested types with an own `eq`, NaN, cells and shared parts | a model of the types |
+| `keys` | generic functions that use their type parameters as keys, directly, through each other and through `eq` and `to_string` | a model that follows every function with every type it is used at |
 | `tasks` | tasks, channels, failures and deadlocks | a model of the scheduler |
 
 ## A failure

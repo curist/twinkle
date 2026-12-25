@@ -90,22 +90,12 @@ fn find_offset(src: String, needle: String) Int? {
   .None
 }
 
-fn find_id_by_span(result: checker.CheckResult, target_offset: Int) Int? {
+fn find_id_by_span(src: String, target_offset: Int) Int? {
   best: Int? = .None
 
-  for eid in result.expr_spans.keys() {
-    case result.expr_spans[eid] {
-      .Some(span_start) => if span_start == target_offset {
-        best = case best {
-          .None => .Some(eid),
-          .Some(prev) => if eid > prev {
-            .Some(eid)
-          } else {
-            .Some(prev)
-          },
-        }
-      },
-      .None => {},
+  for id, start in parser.parse(src, 0).value.expr_starts() {
+    if start == target_offset and best.map(fn(prev) { id > prev }).unwrap_or(true) {
+      best = .Some(id)
     }
   }
 
@@ -116,7 +106,7 @@ fn type_at(result: checker.CheckResult, src: String, needle: String) Result<Stri
   offset := find_offset(src, needle)
 
   case offset {
-    .Some(off) => case find_id_by_span(result, off) {
+    .Some(off) => case find_id_by_span(src, off) {
       .Some(eid) => case result.type_map[eid] {
         .Some(ty) => .Ok(rsuite.mono_to_string(ty)),
         .None => .Err("no type at offset ${off} for '${needle}' (id=${eid})"),

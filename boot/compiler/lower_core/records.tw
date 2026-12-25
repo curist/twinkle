@@ -8,8 +8,8 @@ use compiler.core_ir.{
 }
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
-use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern, void_expr}
+use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
+use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
 }
@@ -27,11 +27,7 @@ pub fn lower_named_record(
 ) ExprOut {
   tid := case resolve_type_id(ctx.env, type_name) {
     .Some(id) => id,
-    .None => {
-      ctx = .emit_error(s, "unknown type: ${type_name}")
-
-      return .{ expr: void_expr(s), ctx }
-    },
+    .None => unexpected(s, "unknown type: ${type_name}"),
   }
   lower_record_fields(ctx, tid, entries, ty, s, lower_expr_fn)
 }
@@ -60,10 +56,7 @@ pub fn lower_anon_record(
 ) ExprOut {
   tid := case type_id_from_mono(ty, ctx.env) {
     .Some(id) => id,
-    .None => {
-      ctx = .emit_error(s, "cannot determine record type")
-      return .{ expr: void_expr(s), ctx }
-    },
+    .None => unexpected(s, "cannot determine record type"),
   }
   lower_record_fields(ctx, tid, entries, ty, s, lower_expr_fn)
 }
@@ -290,8 +283,7 @@ fn lower_method_value(
   target_fid := lookup_method_value_target(ctx, receiver_ty, method_name)
 
   if contract.is_none() and target_fid.is_none() {
-    ctx = .emit_error(s, "cannot resolve method value: ${method_name}")
-    return .{ expr: void_expr(s), ctx }
+    unexpected(s, "cannot resolve method value: ${method_name}")
   }
 
   receiver_out := ctx.alloc_anon_local()
