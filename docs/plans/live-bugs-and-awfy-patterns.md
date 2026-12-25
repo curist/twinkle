@@ -23,7 +23,7 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40. Then
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40, 41. Then
 review the whole branch and merge it to main.
 
 Only correctness work goes on. The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
@@ -1308,6 +1308,17 @@ first. Do not weaken the verifier: a function that nothing creates should not be
 
 Test by building and running such files, with exported functions called from the host as well, and
 build the files of tests/typecheck/pass in a test so that none of them can crash the build unseen.
+
+## Task 41: a warning keeps a program from running
+
+    s :=
+      \\one
+    println(s)
+
+The parser only warns here ("single-line multiline block"), but `twk check`, `run` and `build` print
+the warning, stop, and exit with 1. 0.20.0 does it too. A warning must be shown and must not change
+what the command does or its exit code. Check every command and every phase that can warn, also for a
+warning in an imported module and for a warning next to a real error, which must still fail.
 
 ## Noted for later
 
