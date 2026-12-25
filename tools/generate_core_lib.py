@@ -145,12 +145,13 @@ def main():
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 
-    # exists function
+    # exists function. It must not build the text: every import of every module asks.
     buf.append("pub fn exists(path_str: String) Bool {\n")
-    buf.append("  case read_text(path_str) { .Some(_) => true, .None => {\n")
-    buf.append("    case list_dir(path_str) { .Some(_) => true, .None => false }\n")
-    buf.append("  } }\n")
-    buf.append("}\n")
+    buf.append("  case path.normalize(path_str) {\n")
+    for known_path in [p for p, _ in all_files] + [d for d, _ in dir_index]:
+        buf.append(f"    {quote(known_path)} => true,\n")
+    buf.append("    _ => false,\n")
+    buf.append("  }\n}\n")
 
     output = "".join(buf)
     out_path.write_text(output, encoding="utf-8")
