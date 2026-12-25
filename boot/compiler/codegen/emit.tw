@@ -297,6 +297,8 @@ pub fn emit_module(
     results: Vector<ValType> = case ext.return_ty {
       .Some(.Void) => [],
       .Some(.Never) => [],
+      // The host must not return null for an extern type that is not optional.
+      .Some(.ExternRef(_)) => [ValType.Ref(false, .Extern)],
       .Some(ty) => [extern_boundary_val_type(ty, env)],
       .None => [],
     }
