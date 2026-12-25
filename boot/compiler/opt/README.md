@@ -20,6 +20,11 @@ growable regions of `codegen/mutvec_region.tw` and `codegen/builder_region.tw`
 2. **Fixed-point peephole loop** per function (max 10 rounds): dead let elimination, copy
    propagation, constant folding, branch simplification — repeated until no pass
    reports a change (or the round cap is hit).
+3. **`inline_helpers`** (`inline.tw`) copies small helpers to where a loop calls them, and the
+   loop of step 2 runs again on the functions that changed.
+
+`record_vars.tw` runs after the optimizer, on the whole module: it keeps the fields of a record in
+variables while a loop updates them.
 
 ```
 AnfModule
