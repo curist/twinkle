@@ -164,7 +164,7 @@ pub fn suite() runner.Suite {
           ],
           span: dummy_span(),
         }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
 
         // "remove" from `use foo.{remove}` should be flagged as unused
         try assert.equal(result.items.len(), 1)
@@ -201,7 +201,7 @@ pub fn suite() runner.Suite {
           ],
           span: dummy_span(),
         }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
 
         // "translate" from `use foo.{translate}` should be flagged as unused
         try assert.equal(result.items.len(), 1)
@@ -238,7 +238,7 @@ pub fn suite() runner.Suite {
           ],
           span: dummy_span(),
         }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
         try assert.equal(result.items.len(), 1)
         try assert.str_contains(result.items[0].kind.message(), "transform")
         .Ok({})
@@ -266,7 +266,7 @@ pub fn suite() runner.Suite {
           ],
           span: dummy_span(),
         }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
         try assert.equal(result.items.len(), 0)
         .Ok({})
       },
@@ -275,7 +275,7 @@ pub fn suite() runner.Suite {
       "check_unused_imports: empty module returns empty result",
       fn() {
         module := Module.{ doc: .None, items: [], span: dummy_span() }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
         try assert.equal(result.items.len(), 0)
         .Ok({})
       },
@@ -312,7 +312,7 @@ pub fn suite() runner.Suite {
           ],
           span: dummy_span(),
         }
-        result := check_unused_imports(module)
+        result := check_unused_imports(module, Dict.new())
         try assert.equal(result.items.len(), 1)
         diag := result.items[0]
         try assert.str_contains(diag.kind.message(), "unused_fn")

@@ -7,7 +7,10 @@
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
 
-use .ast.{Block, Expr, FunctionDecl, Module, Pattern, Stmt, TypeDecl, TypeExpr, TypePath, UseDecl}
+use .ast.{
+  Block, Expr, FunctionDecl, Module, Param, Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr,
+  TypeParam, TypePath, UseDecl,
+}
 
 // ── Edit types ─────────────────────────────────────────────────────
 /// Byte span of the entire `use` statement + replacement text.
@@ -21,13 +24,18 @@ pub type UnusedImportResult = .{ items: Vector<UnusedImportDiag> }
 
 // ── Public API ──────────────────────────────────────────────────────
 /// Check a module for unused imports and return diagnostics with edit info.
-pub fn check_unused_imports(module: Module) UnusedImportResult {
+///
+/// `extern_functions` has the public extern functions that a full import brings in, like
+/// `Math.abs`, by the start of its `use` statement. Their names do not contain the one that
+/// the module is imported by.
+pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<String>>) UnusedImportResult {
   // Collect all referenced names from the module body
   used: Cell<Dict<String, Bool>> = Cell.new(Dict.new())
   collect_used_names_module(module, used)
 
   // Check each use declaration
   final_used := used.get()
+  own_externs := own_extern_functions(module)
   result_items: Vector<UnusedImportDiag> = []
 
   for item in module.items {
@@ -116,7 +124,11 @@ pub fn check_unused_imports(module: Module) UnusedImportResult {
             },
           }
 
-          if alias != "" and !final_used.has(alias) {
+          uses_extern := extern_functions[decl.span.start]
+            .unwrap_or([])
+            .any(fn(name) { final_used.has(name) and !own_externs.has(name) })
+
+          if alias != "" and !final_used.has(alias) and !uses_extern {
             edit := ImportEdit.{ use_span: decl.span, replacement: "" }
             result_items = .append(
               UnusedImportDiag.{
@@ -209,6 +221,19 @@ pub fn reconstruct_use_decl(decl: UseDecl, unused_names: Vector<String>) String 
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
+fn own_extern_functions(module: Module) Dict<String, Bool> {
+  names: Dict<String, Bool> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .ExternFunction(decl) => names["${decl.module}.${decl.name}"] = true,
+      _ => {},
+    }
+  }
+
+  names
+}
+
 fn mark(used: Cell<Dict<String, Bool>>, name: String) {
   u := used.get()
   u[name] = true
@@ -220,7 +245,7 @@ fn collect_used_names_module(module: Module, used: Cell<Dict<String, Bool>>) {
   for item in module.items {
     case item {
       .Function(decl) => collect_used_names_function(decl, used),
-      .ExternFunction(_) => {},
+      .ExternFunction(decl) => collect_used_names_signature(decl.params, decl.return_type, used),
       .ExternType(_) => {},
       .Type(decl) => collect_used_names_type_decl(decl, used),
       .Stmt(stmt) => collect_used_names_stmt(stmt, used),
@@ -231,22 +256,43 @@ fn collect_used_names_module(module: Module, used: Cell<Dict<String, Bool>>) {
 }
 
 fn collect_used_names_function(decl: FunctionDecl, used: Cell<Dict<String, Bool>>) {
-  for p in decl.params {
+  collect_used_names_type_params(decl.type_params, used)
+  collect_used_names_signature(decl.params, decl.return_type, used)
+  collect_used_names_block(decl.body, used)
+}
+
+// The bound of a type parameter can mention types, as in `C: IndexRead<Foo>`.
+fn collect_used_names_type_params(params: Vector<TypeParam>, used: Cell<Dict<String, Bool>>) {
+  for p in params {
+    for bound in p.bounds {
+      for arg in bound.type_args {
+        collect_used_names_type_expr(arg, used)
+      }
+    }
+  }
+}
+
+fn collect_used_names_signature(
+  params: Vector<Param>,
+  return_type: TypeExpr?,
+  used: Cell<Dict<String, Bool>>,
+) {
+  for p in params {
     case p.ty {
       .Some(te) => collect_used_names_type_expr(te, used),
       .None => {},
     }
   }
 
-  case decl.return_type {
+  case return_type {
     .Some(te) => collect_used_names_type_expr(te, used),
     .None => {},
   }
-
-  collect_used_names_block(decl.body, used)
 }
 
 fn collect_used_names_type_decl(decl: TypeDecl, used: Cell<Dict<String, Bool>>) {
+  collect_used_names_type_params(decl.type_params, used)
+
   case decl.def {
     .Record(fields) => {
       for f in fields {
@@ -405,7 +451,15 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
         collect_used_names_expr(a, used)
       }
     },
-    .Field(base, _) => collect_used_names_expr(base, used),
+    .Field(base, name) => {
+      collect_used_names_expr(base, used)
+
+      // This can be a function of an extern block, which has the name of the block before it.
+      case base.kind {
+        .Ident(namespace) => mark(used, "${namespace}.${name}"),
+        _ => {},
+      }
+    },
     .Index(base, idx) => {
       collect_used_names_expr(base, used)
       collect_used_names_expr(idx, used)
@@ -448,14 +502,7 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
         collect_used_names_expr(e, used)
       }
     },
-    .Record(entries) => {
-      for entry in entries {
-        case entry.value {
-          .Some(v) => collect_used_names_expr(v, used),
-          .None => {},
-        }
-      }
-    },
+    .Record(entries) => collect_used_names_entries(entries, used),
     .NamedRecord(name, entries) => {
       // The type name is being used as a constructor.
       // For qualified names like "Span", mark the module alias (first segment).
@@ -465,12 +512,7 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
         mark(used, part)
       }
 
-      for entry in entries {
-        case entry.value {
-          .Some(v) => collect_used_names_expr(v, used),
-          .None => {},
-        }
-      }
+      collect_used_names_entries(entries, used)
     },
     .Variant(_, args) => {
       for a in args {
@@ -505,6 +547,12 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
 
       collect_used_names_block(ce.body, used)
     },
+  }
+}
+
+fn collect_used_names_entries(entries: Vector<RecordEntry>, used: Cell<Dict<String, Bool>>) {
+  for entry in entries {
+    collect_used_names_expr(entry.value.unwrap_or(entry.punned_value()), used)
   }
 }
 

@@ -222,6 +222,66 @@ fn test_error_that_never_returns() Result<Void, String> {
   .Ok({})
 }
 
+// ── unused-imports ──────────────────────────────────────────────────
+fn test_import_used() Result<Void, String> {
+  store := prelude_cache()
+  e := (
+    "e",
+    "pub extern Math { fn abs(x: Float) Float }\npub extern canvas {\n type Ctx\n fn mk() Ctx\n}\npub type Foo = .{ a: Int }\npub foo := 3\n",
+  )
+
+  for main in [
+    // The functions of an extern block have its name before them, not that of the module.
+    "use e\nprintln(Math.abs(-1.5))\n",
+    "use e as x\nprintln(Math.abs(-1.5))\n",
+    "use e\nf := Math.abs\nprintln(f(-1.5))\n",
+    "use e\nfn g() Void { _ := canvas.mk() }\nprintln(1)\n",
+    // Uses outside of the body of a function.
+    "use e.{foo}\ntype R = .{ foo: Int }\nr := R.{ foo }\nprintln(r.foo)\n",
+    "use e.{Foo}\nfn first<C: IndexRead<Foo>>(c: C) Int { c[0].a }\nprintln(first([Foo.{ a: 1 }]))\n",
+    "use e.{Foo}\nfn first<C: IndexRead<Foo>>(c: C) Int { c[0].a }\nprintln(1)\n",
+    "use e.{Ctx}\nextern canvas fn wipe(c: Ctx) Void\nprintln(1)\n",
+    "use e.{Ctx}\nextern canvas fn other() Ctx\nprintln(1)\n",
+  ] {
+    try assert_silent([("main", main), e], "unused-imports", store)
+  }
+
+  // Modules that import each other.
+  a := ("a", "use b\npub fn z(x: Float) Float { Math.abs(x) }\n")
+  b := ("b", "use a\npub extern Math { fn abs(x: Float) Float }\npub fn y() Float { a.z(-1.5) }\n")
+  try assert_silent([("main", "use a\nprintln(a.z(-1.5))\n"), a, b], "unused-imports", store)
+  assert_silent([("main", "use b\nprintln(b.y())\n"), a, b], "unused-imports", store)
+}
+
+fn test_import_unused() Result<Void, String> {
+  store := prelude_cache()
+  e := ("e", "pub extern Math { fn abs(x: Float) Float }\npub foo := 3\n")
+  f := ("f", "pub extern Math { fn sqrt(x: Float) Float }\n")
+  g := (
+    "g",
+    "extern Math { fn floor(x: Float) Float }\npub fn low(x: Float) Float { Math.floor(x) }\n",
+  )
+
+  for (main, expected) in [
+    ("use e\nprintln(1)\n", "\nprintln(1)\n"),
+    ("use e as x\nprintln(1)\n", "\nprintln(1)\n"),
+    // Another module provides the function that is used.
+    ("use e\nuse f\nprintln(Math.sqrt(4.0))\n", "\nuse f\nprintln(Math.sqrt(4.0))\n"),
+    ("use e\nuse e.{foo}\nprintln(Math.abs(-1.5))\n", "use e\n\nprintln(Math.abs(-1.5))\n"),
+    // The program declares it itself.
+    (
+      "use e\nextern Math fn abs(x: Float) Float\nprintln(Math.abs(-1.5))\n",
+      "\nextern Math fn abs(x: Float) Float\nprintln(Math.abs(-1.5))\n",
+    ),
+    // What the module keeps to itself does not count.
+    ("use e\nuse g\nprintln(Math.abs(-1.5))\n", "use e\n\nprintln(Math.abs(-1.5))\n"),
+  ] {
+    try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint fixes")
@@ -229,4 +289,6 @@ pub fn suite() runner.Suite {
     .test("a record prefix is redundant where the type is known", test_prefix_redundant)
     .test("code after an `error` that returns is reached", test_error_that_returns)
     .test("code after an `error` that never returns is unreachable", test_error_that_never_returns)
+    .test("an import that the program needs is used", test_import_used)
+    .test("an import that the program does not need is unused", test_import_unused)
 }

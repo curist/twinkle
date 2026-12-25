@@ -1177,18 +1177,51 @@ type LocalFindings = .{
   lints: Vector<LintHit>,
 }
 
+// The public extern functions of each module that is imported as a whole, by the start of
+// its `use` statement.
+fn imported_extern_functions(state: AnalysisState, dep_plan: DependencyPlan) Dict<
+  Int,
+  Vector<String>,
+> {
+  found: Dict<Int, Vector<String>> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.items.is_some() {
+      continue
+    }
+
+    case state.interfaces[dep.canonical_path] {
+      .Some(interface) => found[dep.span.start] = collect f in interface.exports.functions {
+        if f.sig.extern_module.is_none() {
+          continue
+        }
+
+        f.name
+      },
+      .None => {},
+    }
+  }
+
+  found
+}
+
 fn collect_local_findings(
   state: AnalysisState,
   parsed: cache.ParsedModule,
   checked: checker.CheckResult,
   source: overlay.SourceText,
-  is_internal: Bool,
+  dep_plan: DependencyPlan,
 ) LocalFindings {
+  is_internal := dep_plan.is_internal
+
   // Unused import warnings for non-internal modules.
   warns: Vector<AnalysisDiag> = []
 
   if !is_internal {
-    import_result := unused_imports.check_unused_imports(parsed.module)
+    import_result := unused_imports.check_unused_imports(
+      parsed.module,
+      state.imported_extern_functions(dep_plan),
+    )
 
     if import_result.items.len() > 0 {
       warns = convert_unused_import_diags(source, import_result)
@@ -1648,7 +1681,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     parsed_load.parsed,
     local.checked,
     loaded.source,
-    dep_plan.is_internal,
+    dep_plan,
   )
 
   if next.timed {
@@ -2343,7 +2376,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
     // Per-member unused-import + lint/rewrite findings, exactly as the per-module
     // path emits for each cycle member.
-    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan.is_internal)
+    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan)
     all_diags = .concat(findings.diagnostics)
     group_rewrites = .concat(findings.rewrites)
     group_lints = .concat(findings.lints)
