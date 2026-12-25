@@ -55,6 +55,8 @@ pub type InferCtx = .{
   value_bounds: Dict<Int, ValueBounds>,
   // Short forms, as `.Dot` or `.{ x: 1 }`, whose type is not known yet. See `await_type`.
   short_forms: Vector<ShortForm>,
+  // The unknown types of integer literals: each is `Int` or `Byte`. See `await_literal`.
+  literal_types: Dict<Int, Bool>,
   // Functions of this module whose result type its own body does not tell in full.
   open_functions: Dict<String, OpenKind>,
   // The uses of such functions.
@@ -91,7 +93,7 @@ pub type InferCtx = .{
   lints: Vector<LintFinding>,
 }
 
-// A short form that waits for its type, with what was in scope around it.
+// A short form or an integer literal that waits for its type, with what was in scope around it.
 pub type ShortForm = .{
   expr: Expr,
   ty: MonoType,
@@ -254,6 +256,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     operators_checked: 0,
     value_bounds: Dict.new(),
     short_forms: [],
+    literal_types: Dict.new(),
     open_functions: Dict.new(),
     open_calls: [],
     left_open: Dict.new(),
@@ -521,6 +524,65 @@ fn open_meta(ctx: InferCtx, ty: MonoType) Int? {
   }
 }
 
+// ── Integer literals ────────────────────────────────────────────────
+// A literal is a `Byte` where one is needed, and an `Int` otherwise. In `[1, b]` only the
+// second element tells which, so a literal waits for its type like a short form. Until then
+// its type fits `Int` and `Byte` only. The whole expression decides: if nothing in it makes
+// the literal a `Byte`, it is an `Int`.
+fn await_literal(ctx: InferCtx, expr: Expr, meta: Int) InferCtx {
+  ctx.literal_types[meta] = true
+  ctx.await_type(expr, .MetaVar(meta))
+}
+
+fn is_literal_type(ctx: InferCtx, meta: Int) Bool {
+  ctx.literal_types.len() > 0 and ctx.literal_types.has(meta)
+}
+
+// Whether a part of `ty` is not known, other than whether a literal is an `Int` or a `Byte`.
+fn is_undecided(ctx: InferCtx, ty: MonoType) Bool {
+  contains_meta(ty) and metas_of(ty, []).any(fn(id) { !ctx.is_literal_type(id) })
+}
+
+// Something needs to know the types in `ty` now, so the literals in it are `Int`s.
+fn decide_literals(ctx: InferCtx, ty: MonoType) InferCtx {
+  if ctx.literal_types.len() == 0 {
+    return ctx
+  }
+
+  for id in metas_of(zonk(ty, ctx.subst), []) {
+    if ctx.is_literal_type(id) {
+      ctx = .set_subst(id, .Int)
+    }
+  }
+
+  ctx
+}
+
+// Nothing more will be told to the literals after the first `outer` short forms, except for
+// those whose type is in `awaited`.
+fn settle_literals(ctx: InferCtx, outer: Int, awaited: Vector<Int>) InferCtx {
+  for i in outer..ctx.short_forms.len() {
+    form := ctx.short_forms[i]
+
+    case ctx.open_meta(form.ty) {
+      .Some(id) => if ctx.is_literal_type(id) and !awaited.contains(id) {
+        ctx = .set_subst(id, .Int)
+      },
+      .None => {},
+    }
+  }
+
+  ctx
+}
+
+// The unknown types that the function being checked gives as its result.
+fn own_results(ctx: InferCtx) Vector<Int> {
+  case ctx.current_ret {
+    .Some(ty) => metas_of(zonk(ty, ctx.subst), []),
+    .None => [],
+  }
+}
+
 // Whether a short form will decide on the unknown type `meta`, or report that it cannot.
 fn is_awaited(ctx: InferCtx, meta: Int) Bool {
   ctx.short_forms.any(fn(form) { ctx.open_meta(form.ty) == .Some(meta) })
@@ -574,7 +636,9 @@ fn settle_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckO
     return .{ ctx, diags }
   }
 
+  // A later `return` can still make a literal a `Byte`.
   r := ctx.check_known_short_forms(outer, diags)
+  r = r.ctx.settle_literals(outer, r.ctx.own_results()).check_known_short_forms(outer, r.diags)
 
   if r.ctx.short_forms.len() == outer {
     return r
@@ -583,15 +647,18 @@ fn settle_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckO
   r.ctx.report_short_forms(outer, r.ctx.open_results(), r.diags)
 }
 
+// All results of the function with the short forms after the first `outer` ones are checked, so
+// the literals in them have to be known.
+fn finish_literals(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckOut {
+  known := ctx.check_known_short_forms(outer, diags)
+  known.ctx.settle_literals(outer, []).check_known_short_forms(outer, known.diags)
+}
+
 // The unknown types that the functions being checked give as their result. More results
 // can follow that tell them.
 fn open_results(ctx: InferCtx) Vector<Int> {
-  own := case ctx.current_ret {
-    .Some(ty) => metas_of(zonk(ty, ctx.subst), []),
-    .None => [],
-  }
   used := ctx.open_calls.fold(
-    own,
+    ctx.own_results(),
     fn(ids: Vector<Int>, call) { metas_of(zonk(call.ret, ctx.subst), ids) },
   )
   ctx.open_functions
@@ -616,7 +683,7 @@ fn finish_generic_result(
   result: MonoType,
   diags: Vector<DiagKind>,
 ) CheckOut {
-  known := ctx.check_known_short_forms(outer, diags)
+  known := ctx.finish_literals(outer, diags)
   own := metas_of(zonk(result, known.ctx.subst), [])
   awaited := known.ctx.open_results().filter(fn(id) { !own.contains(id) })
   r := known.ctx.report_short_forms(outer, awaited, known.diags)
@@ -905,7 +972,11 @@ fn unify_exact(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<D
 
   case zb {
     .Never => .{ ctx, diags },
-    .MetaVar(id) => .{ ctx: ctx.set_subst(id, .Never), diags },
+    .MetaVar(id) => if ctx.is_literal_type(id) {
+      ctx.bind_literal_type(id, .Never, s, diags, .Never, .Int)
+    } else {
+      .{ ctx: ctx.set_subst(id, .Never), diags }
+    },
     _ => .{ ctx, diags: diags.append(ctx.type_mismatch(.Never, zb, s)) },
   }
 }
@@ -926,13 +997,18 @@ fn type_as_written(ctx: InferCtx, ty: MonoType) MonoType {
   }
 
   case ty {
+    .MetaVar(id) => if ctx.is_literal_type(id) {
+      .Int
+    } else {
+      ty
+    },
     .Function(params, ret) => .Function(
       params.map(fn(p) { ctx.type_as_written(p) }),
       case ret {
         .MetaVar(id) => if ctx.find_unreached(id).is_some() {
           .Never
         } else {
-          ret
+          ctx.type_as_written(ret)
         },
         _ => ctx.type_as_written(ret),
       },
@@ -1135,6 +1211,30 @@ fn infinite_type(ctx: InferCtx, ty: MonoType, s: Span, diags: Vector<DiagKind>) 
   }
 }
 
+// The unknown type `id` of a literal has to be `ty`. If that is neither `Int` nor `Byte`, it is
+// the error to find `found` where `expected` is expected.
+fn bind_literal_type(
+  ctx: InferCtx,
+  id: Int,
+  ty: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+  found: MonoType,
+  expected: MonoType,
+) UnifyOut {
+  case ty {
+    .MetaVar(other) => ctx.literal_types[other] = true,
+    .Int => {},
+    .Byte => {},
+    _ => return .{
+      ctx: ctx.set_subst(id, .Int),
+      diags: diags.append(ctx.type_mismatch(found, expected, s)),
+    },
+  }
+
+  .{ ctx: ctx.set_subst(id, ty), diags }
+}
+
 // Match the type `a` that was found with the type `b` that is expected.
 fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKind>) UnifyOut {
   za := expand_alias(zonk(a, ctx.subst), ctx.env, 0)
@@ -1163,6 +1263,10 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
         return ctx.infinite_type(zb, s, diags)
       }
 
+      if ctx.is_literal_type(id) {
+        return ctx.bind_literal_type(id, zb, s, diags, .Int, zb)
+      }
+
       return .{ ctx: ctx.set_subst(id, zb), diags }
     },
     _ => {},
@@ -1172,6 +1276,10 @@ fn unify(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<DiagKin
     .MetaVar(id) => {
       if occurs(id, za, ctx.subst) {
         return ctx.infinite_type(za, s, diags)
+      }
+
+      if ctx.is_literal_type(id) {
+        return ctx.bind_literal_type(id, za, s, diags, za, .Int)
       }
 
       return .{ ctx: ctx.set_subst(id, za), diags }
@@ -1812,6 +1920,14 @@ fn prove_contract(
 ) Result<InferCtx, String> {
   zonked := expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
 
+  case zonked {
+    .MetaVar(id) => if ctx.is_literal_type(id) {
+      // `Int` and `Byte` satisfy the same contracts.
+      zonked = .Int
+    },
+    _ => {},
+  }
+
   if ctx.open_operators.len() > 0 and is_meta_var(zonked) {
     decided := ctx.decide_operand(zonked, [])
 
@@ -2421,6 +2537,15 @@ fn expand_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
 
 // ── Synthesis ───────────────────────────────────────────────────────
 fn synth(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+  case expr.kind {
+    .IntLit(_) => return .{
+      ty: .Int,
+      ctx: ctx.set_type_map_span(expr.id, expr.span.start, .Int),
+      diags,
+    },
+    _ => {},
+  }
+
   outer := ctx.short_forms.len()
   ctx.synth_part(expr, diags).settled(outer)
 }
@@ -2438,6 +2563,15 @@ fn settled(r: SynthOut, outer: Int) SynthOut {
 // Like `synth`, for a part of an expression whose other parts can still give the type of
 // a short form in this one.
 fn synth_part(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+  case expr.kind {
+    .IntLit(_) => {
+      id := ctx.next_meta
+      m := ctx.fresh_meta()
+      return .{ ty: m.ty, ctx: m.ctx.await_literal(expr, id), diags }
+    },
+    _ => {},
+  }
+
   r := ctx.synth_inner(expr, diags).open_if_failed(diags.len())
 
   case r.ty {
@@ -2461,7 +2595,11 @@ fn synth_part(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
 fn synth_needed(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth(expr, diags)
 
+  // A result of the function that is being checked can still wait.
+  r.ctx = .decide_literals(r.ty)
+
   if r.ctx.open_operators.len() == 0 {
+    r.ty = zonk(r.ty, r.ctx.subst)
     return r
   }
 
@@ -4083,7 +4221,12 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
           diags: diags.append(.Error(.ByteOutOfRange(.{ span: expr.span, value: n }))),
         }
       },
-      _ => {},
+      .MetaVar(id) => return .{ ctx: ctx.await_literal(expr, id), diags },
+      _ => {
+        ctx = .set_type_map_span(expr.id, expr.span.start, .Int)
+        u := ctx.unify(.Int, expected, expr.span, diags)
+        return .{ ctx: u.ctx, diags: u.diags }
+      },
     },
     _ => {},
   }
@@ -4321,6 +4464,8 @@ fn check_closure(
           .None => {
             // Use expected param type
             pty := if i < exp_params.len() {
+              // The body can use the parameter, so it has to know the type.
+              cur_ctx = .decide_literals(exp_params[i])
               exp_params[i]
             } else {
               // The number of parameters is the error, not that this one has no type.
@@ -4407,7 +4552,7 @@ fn synth_if(
 
       then_zonked := zonk(then_r.ty, then_r.ctx.subst)
 
-      if contains_meta(then_zonked) {
+      if then_r.ctx.is_undecided(then_zonked) {
         // Then type still ambiguous — synth else and unify
         else_r := then_r.ctx.synth_part(else_e, then_r.diags)
 
@@ -6319,10 +6464,30 @@ fn synth_comparison(
   rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
 }
 
+// An operand of a comparison. An `Int` can be compared with a `Byte`, so the other operand does
+// not make a literal a `Byte`, as it does in `[1] == [b]`.
+fn synth_operand(ctx: InferCtx, expr: Expr, outer: Int, diags: Vector<DiagKind>) SynthOut {
+  ctx.synth_part(expr, diags).decided_operand(outer)
+}
+
+fn decided_operand(r: SynthOut, outer: Int) SynthOut {
+  id := case r.ctx.open_meta(r.ty) {
+    .Some(id) => id,
+    .None => return r,
+  }
+
+  if !r.ctx.is_literal_type(id) {
+    return r
+  }
+
+  known := r.ctx.set_subst(id, .Int).check_known_short_forms(outer, r.diags)
+  .{ ty: .Int, ctx: known.ctx, diags: known.diags }
+}
+
 fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   outer := ctx.short_forms.len()
-  lr := ctx.synth_part(lhs, diags)
-  rr := lr.ctx.synth_part(rhs, lr.diags)
+  lr := ctx.synth_operand(lhs, outer, diags)
+  rr := lr.ctx.synth_operand(rhs, outer, lr.diags)
   synth_comparison(.Comparison(op), lhs, lr, rhs, rr, outer, s)
 }
 
@@ -6359,7 +6524,7 @@ fn try_eq_directional(
   // If the entire attempt introduces no new diagnostics, use that result.
   pre_len := diags.len()
   outer := ctx.short_forms.len()
-  lr := ctx.synth_part(synth_side, diags)
+  lr := ctx.synth_operand(synth_side, outer, diags)
 
   if lr.diags.len() > pre_len {
     // Synth itself failed — bail without polluting state
@@ -6381,7 +6546,7 @@ fn try_eq_directional(
 
   // An `Int` can be compared with a `Byte`, so then an open type stays open.
   if lr.ctx.short_forms.len() == outer and (is_int_or_byte(known) or is_meta_var(known)) {
-    rr := lr.ctx.synth_unexpected(check_side, lr.diags)
+    rr := lr.ctx.synth_unexpected(check_side, lr.diags).decided_operand(outer)
     found := zonk(rr.ty, rr.ctx.subst)
     fits := found == known or is_meta_var(found) or is_meta_var(known)
 
@@ -6474,8 +6639,8 @@ fn synth_eq_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagK
 
   // Fallback: synth both, unify, allow Byte/Int cross-comparison
   outer := ctx.short_forms.len()
-  lr := ctx.synth_part(lhs, diags)
-  rr := lr.ctx.synth_part(rhs, lr.diags)
+  lr := ctx.synth_operand(lhs, outer, diags)
+  rr := lr.ctx.synth_operand(rhs, outer, lr.diags)
   synth_comparison(.Equality, lhs, lr, rhs, rr, outer, s)
 }
 
@@ -7400,7 +7565,8 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
               bound.diags,
             )
           } else {
-            bound.ctx.settle_short_forms(outer, bound.diags)
+            finished := bound.ctx.finish_literals(outer, bound.diags)
+            finished.ctx.settle_short_forms(outer, finished.diags)
           }
           bound_ctx := settled.ctx
           updated_fns := collect f in bound_ctx.env.functions {
@@ -8649,7 +8815,7 @@ fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut 
   fn_ctx.open_errors = true
   fn_ctx.current_ret = .Some(ret)
   body := fn_ctx.synth_body(decl.body, .Some(ret), [])
-  forms := body.ctx.check_known_short_forms(0, body.diags)
+  forms := body.ctx.finish_literals(0, body.diags)
   r := forms.ctx.report_short_forms(0, [], forms.diags)
   r = r.ctx.settle_own_operators(top.metas.concat(top.live), r.diags)
   r.diags = .filter(can_hide_type)
@@ -9602,7 +9768,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   // The result types of all functions are known now, or stay open.
   ctx.short_forms = statement_forms.concat(ctx.short_forms)
-  forms := ctx.check_known_short_forms(0, cur_diags)
+  forms := ctx.finish_literals(0, cur_diags)
   forms = forms.ctx.report_short_forms(0, [], forms.diags)
   operators := forms.ctx.settle_operators(forms.diags)
   ctx = operators.ctx

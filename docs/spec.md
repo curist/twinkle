@@ -1489,7 +1489,8 @@ are **checked** against an expected type from context:
 * **Closures** — where a function type is expected, a closure must have the same number
   of parameters.
 * **Integer/character literals in `Byte` context** — a literal is accepted as
-  `Byte` only when a `Byte` is expected and the value is in `0..255`.
+  `Byte` only when a `Byte` is expected and the value is in `0..255`. A `Byte` is
+  also expected where another part of the same expression is one (below).
 
 ### Short forms
 
@@ -1520,10 +1521,26 @@ fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
 fn none<A>(x: A) { .None }                                     // error: name the type
 ```
 
+An integer or character literal follows the same rule. It is a `Byte` if one of the other
+parts is, wherever that part stands, and an `Int` otherwise:
+
+```tw
+b := "a"[0]
+xs := [1, b, 2]                       // Vector<Byte>
+c := if big { 0 } else { b }          // Byte
+os := [.Some(1), Option.Some(b)]      // Vector<Byte?>
+ys := [300, b]                        // error: 300 is not in 0..255
+zs := [n, b]                          // error for an `n: Int`, which is no literal
+```
+
+The operands of a comparison are the exception: an `Int` can be compared with a `Byte`, so
+in `300 == b` the literal stays an `Int`.
+
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
-an error: name the type of an element, or annotate the binding. The base of an index, a
-field access or a method call is an expression of its own, so `[.Dot][0] == s` is an
-error too.
+an error: name the type of an element, or annotate the binding. In the same way, `xs := []`
+followed by `xs = .append(1)` makes a `Vector<Int>`, and a `Byte` cannot be added to it.
+The base of an index, a field access or a method call is an expression of its own, so
+`[.Dot][0] == s` is an error too.
 
 ### Generalization
 
@@ -1581,7 +1598,8 @@ right operand (`right & 63`), including when negative; `>>` is arithmetic
 
 There is **no** implicit narrowing from `Int` to `Byte` (use `Byte.from_int`); the
 only exception is contextual typing of integer/character literals in a `Byte`
-position (`0..255`). There is no implicit mixing between `Byte`/`Int` and `Float`.
+position (`0..255`), as described above. There is no implicit mixing between
+`Byte`/`Int` and `Float`.
 Comparison operators require both operands to have the same type, or to be an `Int` and a
 `Byte`, and yield `Bool`.
 
