@@ -62,6 +62,9 @@ pub type ErrorDiag = {
   QualifierMismatch(.{ span: Span, qualifier: String, scrutinee_type: String }),
   IteratorNoIndex(.{ span: Span }),
   PublicRebind(.{ span: Span, name: String }),
+  // The variable is bound outside of the function or `defer` that the assignment is in.
+  CapturedRebind(.{ span: Span, name: String, in_defer: Bool }),
+  ImportedRebind(.{ span: Span, name: String }),
   InvalidAssignTarget(.{ span: Span }),
   InvalidOperand(.{ span: Span, ty: MonoType, operation: String }),
   StringConcatOperator(.{ span: Span }),
@@ -162,6 +165,8 @@ pub fn span(kind: DiagKind) Span {
       .QualifierMismatch(d) => d.span,
       .IteratorNoIndex(d) => d.span,
       .PublicRebind(d) => d.span,
+      .CapturedRebind(d) => d.span,
+      .ImportedRebind(d) => d.span,
       .InvalidAssignTarget(d) => d.span,
       .InvalidOperand(d) => d.span,
       .StringConcatOperator(d) => d.span,
@@ -238,6 +243,8 @@ pub fn message(kind: DiagKind) String {
       .QualifierMismatch(d) => "qualifier ${d.qualifier} does not match scrutinee type ${d.scrutinee_type}",
       .IteratorNoIndex(_) => "Iterator<T> does not support indexed bindings",
       .PublicRebind(d) => "cannot rebind public binding '${d.name}'",
+      .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
+      .ImportedRebind(d) => imported_rebind_title(d.name),
       .InvalidAssignTarget(_) => "invalid assignment target",
       .InvalidOperand(d) => "${d.operation} not supported for ${ty_to_string(d.ty)}",
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
@@ -302,6 +309,19 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
     },
     .Warning(_) => [],
   }
+}
+
+pub fn captured_rebind_title(name: String, in_defer: Bool) String {
+  place := if in_defer {
+    "`defer`"
+  } else {
+    "function"
+  }
+  "cannot rebind `${name}`: it is bound outside of this ${place}"
+}
+
+pub fn imported_rebind_title(name: String) String {
+  "cannot rebind `${name}`: it is imported from another module"
 }
 
 /// Which types can be hashed, and what to do with a value of type `ty` instead.

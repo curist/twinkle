@@ -245,11 +245,27 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("use `for x in iter` instead of `for x, i in iter`"),
     ),
-    .PublicRebind(d) => simple_error(
-      "cannot rebind public binding `${d.name}`",
-      d.span,
-      .Some("public bindings are immutable"),
-    ),
+    .PublicRebind(d) => .{
+      severity: .Error,
+      title: "cannot rebind public binding `${d.name}`",
+      labels: [primary(d.span, .Some("an exported name is bound only once"))],
+      help_lines: ["to export a value that changes, export a `Cell<T>`"],
+    },
+    .CapturedRebind(d) => .{
+      severity: .Error,
+      title: diag.captured_rebind_title(d.name, d.in_defer),
+      labels: [primary(d.span, .Some("bound outside"))],
+      help_lines: [
+        "use a `Cell<T>` for a value that is changed here and seen outside",
+        "or bind a new variable with `:=`",
+      ],
+    },
+    .ImportedRebind(d) => .{
+      severity: .Error,
+      title: diag.imported_rebind_title(d.name),
+      labels: [primary(d.span, .Some("only its own module can bind it"))],
+      help_lines: ["to share a value that changes, export a `Cell<T>`"],
+    },
     .InvalidAssignTarget(d) => .{
       severity: .Error,
       title: "invalid assignment target",

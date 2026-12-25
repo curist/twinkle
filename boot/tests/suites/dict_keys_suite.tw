@@ -305,7 +305,7 @@ fn test_valid_programs() Result<Void, String> {
     "fn f(d: Dict<Never, Int>, s: Set<Never>) Int { d.len() + s.len() }\n",
     "d: Dict<String, Dict<Int, E>> = Dict.new()\nd[\"a\"] = Dict.new()\n",
     "type Pair<K, V> = .{ k: K, v: V }\np := Pair.{ k: r, v: true }\nprintln(p.v)\n",
-    "d := Dict.new()\nfn f() Void { d = d.set(\"a\", r) }\nf()\nprintln(d.len())\n",
+    "d := Dict.new()\nfn f() Void { d := d.set(\"a\", r) }\nf()\nprintln(d.len())\n",
   ])
 }
 

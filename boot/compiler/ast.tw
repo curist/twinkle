@@ -379,6 +379,30 @@ pub fn bound_names(stmt: Stmt) Vector<String> {
   }
 }
 
+/// The names that `bound_names` gives, each with its place.
+pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [(ls.name, ls.name_span)]
+    },
+    .LetPattern(lp) => lp.pattern.places_in_pattern(),
+    _ => [],
+  }
+}
+
+fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
+  case pat.kind {
+    .Ident(name) => [(name, pat.span)],
+    .Tuple(subs) => subs.fold(
+      [],
+      fn(found: Vector<(String, Span)>, sub) { found.concat(sub.places_in_pattern()) },
+    ),
+    _ => [],
+  }
+}
+
 fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<String> {
   names: Vector<String> = case element {
     .Some(pat) => pat.pattern_variables(),

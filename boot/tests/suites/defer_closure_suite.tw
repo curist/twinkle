@@ -112,7 +112,7 @@ fn test_rebinding_after_defer() Result<Void, String> {
     \\  defer {
     \\    note(n.to_string())
     \\    run_int(fn() { n + 1 })
-    \\    n = n + 5
+    \\    n := n + 5
     \\    run_int(fn() { n })
     \\  }
     \\  n = 90
@@ -243,7 +243,7 @@ fn test_defer_inside_defer() Result<Void, String> {
     \\fn plain(n: Int) Int {
     \\  defer {
     \\    defer note("inner".concat(n.to_string()))
-    \\    n = n + 1
+    \\    n := n + 1
     \\    note("outer".concat(n.to_string()))
     \\  }
     \\  n = 70
@@ -321,7 +321,7 @@ fn test_nested_closures() Result<Void, String> {
     \\  defer run_int(fn() {
     \\    defer run_int(fn() { n * 2 })
     \\    m := n
-    \\    n = n + 1
+    \\    n := n + 1
     \\    defer run_int(fn() { fn() { n * 100 + m }() })
     \\    n
     \\  })
@@ -424,6 +424,7 @@ fn test_vectors_updated_after_defer() Result<Void, String> {
     \\fn captured(v: Vector<Int>) fn() Int {
     \\  fn() {
     \\    defer run_int(fn() { fn() { v[0] * 10 + v.len() }() })
+    \\    v := v
     \\    v[0] = 9
     \\    v = .append(4)
     \\    v[0] + v.len()
@@ -495,7 +496,7 @@ fn test_shared_by_specializations() Result<Void, String> {
     \\fn nested<T>(x: T, n: Int) T {
     \\  defer {
     \\    defer run_int(fn() { n })
-    \\    n = n + 1
+    \\    n := n + 1
     \\    defer run_int(fn() { fn() { n * 10 }() })
     \\    note("out")
     \\  }
@@ -506,14 +507,14 @@ fn test_shared_by_specializations() Result<Void, String> {
     \\  fn() {
     \\    defer run_int(fn() { n })
     \\    defer run_int(fn() { fn() { n + 1 }() })
-    \\    n = 0
+    \\    n := 0
     \\    x
     \\  }
     \\}
     \\fn closure_defers<T>(x: T, n: Int) T {
     \\  defer run_int(fn() {
     \\    defer run_int(fn() { n + 1 })
-    \\    n = n * 2
+    \\    n := n * 2
     \\    n
     \\  })
     \\  n = 0

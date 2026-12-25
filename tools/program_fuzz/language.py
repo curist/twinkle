@@ -216,8 +216,10 @@ class Scope:
 
     def closure(self, variables=(), **changes):
         """The body of a function inside: what it captures cannot be assigned."""
-        blocks = [{n: (t, False) for n, (t, _) in b.items()} for b in self.blocks]
-        return self.but(blocks=blocks, loop=False).inner(variables, **changes)
+        return self.captured().but(loop=False).inner(variables, **changes)
+
+    def captured(self):
+        return self.but(blocks=[{n: (t, False) for n, (t, _) in b.items()} for b in self.blocks])
 
     def visible(self):
         out = {}
@@ -989,7 +991,7 @@ class Code:
         """Code for the end of the block, with the values the variables have now."""
         if not s.defers:
             return None
-        inner = s.but(returns=None, loop=False, defers=False, stops=False)
+        inner = s.captured().but(returns=None, loop=False, defers=False, stops=False)
         text, run = self.body(inner, self.r.randrange(1, 3)) if self.r.random() < .5 else self.do_show(inner)
 
         def do(e, deferred):

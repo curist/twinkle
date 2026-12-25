@@ -549,7 +549,25 @@ Consequences:
 
   ```tw
   x := 1
-  fn bad() { x = x + 1 }   // error: cannot rebind an outer-scope variable
+  fn bad() { x = x + 1 }   // error: cannot rebind `x`
+  ```
+
+  An update of a part (§7.6), as `x[0] = 1`, `x.f = 1` or `x = .append(1)`, rebinds the
+  variable too and is the same error. `x := x + 1` binds a new variable of the function.
+
+* **A top-level variable is not captured by a function**, since it is not a local of any
+  function. A named function reads it when it runs (§8.1), and so does a closure that is
+  created inside a named function. The same closure created by a top-level statement
+  captures the value:
+
+  ```tw
+  y := 1
+  at_top := fn() Int { y }                    // captures 1
+  fn make() fn() Int { fn() Int { y } }
+  inside := make()                            // reads y when it is called
+  y = 2
+  at_top()   // 1
+  inside()   // 2
   ```
 
 ### 7.8 Functions as Values
@@ -604,7 +622,11 @@ println("module loaded")
 Module-level value bindings are **module globals**: in scope for all functions
 regardless of source order, optionally `pub` for export, evaluated once at
 initialization. `pub` bindings cannot be rebound (each exported name is bound
-once); private bindings may be rebound at module scope following §7.4–7.5.
+once, so neither `=`, a second `:=` nor an update of a part, as `y[0] = 1`, may follow);
+private bindings may be rebound at module scope following §7.4–7.5. Only the module that
+binds a value can rebind it: `y = 1` and `y[0] = 1` are errors for an imported `y`, and
+`config.y[0] = 1` for a `y` of the module `config`. To share a value that changes, export a
+`Cell<T>`.
 
 A named function reads a module global when it runs, so it sees the value the
 variable has at the time of the call:
@@ -1256,7 +1278,8 @@ fn write_file(path: String, data: String) !IoError {
   scope, the top-level initialization sequence acts as an implicit enclosing
   block, so its defers run when that sequence completes.
 * **Ordering:** multiple defers in a block run LIFO.
-* **Capture:** variables are captured by value at declaration time (like closures).
+* **Capture:** variables are captured by value at declaration time (like closures). So a
+  deferred expression cannot rebind a variable that is bound outside of it (§7.7).
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
   `break`, `continue`, and `try`-propagated `Err`.
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is

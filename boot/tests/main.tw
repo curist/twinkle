@@ -142,6 +142,7 @@ use .suites.query_diagnostics_suite
 use .suites.query_keys_suite
 use .suites.query_revision_suite
 use .suites.query_stage_runner_suite
+use .suites.rebinding_rules_suite
 use .suites.receiver_shorthand_suite
 use .suites.render_suite
 use .suites.repr_policy_suite
@@ -365,6 +366,7 @@ runner.run_all([
   task_suite.suite(),
   channel_suite.suite(),
   typed_record_fields_suite.suite(),
+  rebinding_rules_suite.suite(),
   receiver_shorthand_suite.suite(),
   defer_suite.suite(),
   defer_block_suite.suite(),

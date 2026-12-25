@@ -223,7 +223,7 @@ fn test_errors() Result<Void, String> {
 // A top-level value that such a function uses does not make its result depend on it.
 fn test_top_level_values() Result<Void, String> {
   try assert_exits(
-    "top := []\nfn make(n: Int) { top = .append(n)\n [] }\nfn all<A>(x: A) Vector<A> { make(1).append(x) }\nfn run() Int { all(7)[0] + all(\"ab\")[0].len() }\nproc.exit(run())\n",
+    "top := []\nfn make(n: Int) { top := top.append(n)\n [] }\nfn all<A>(x: A) Vector<A> { make(1).append(x) }\nfn run() Int { all(7)[0] + all(\"ab\")[0].len() }\nproc.exit(run())\n",
     9,
   )
   try assert_exits(

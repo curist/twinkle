@@ -11,9 +11,9 @@ use lib.source.rewrite.{Rewrite}
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, Expr, ForStmt,
-  FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt, Stmt,
-  StringPart, TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of,
+  BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
+  ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
+  Stmt, StringPart, TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of,
   returns_early,
 }
 use .builtin_refs
@@ -36,6 +36,7 @@ pub type InferCtx = .{
   env: ResolvedEnv,
   module_aliases: Dict<String, Bool>,
   locals: Vector<Dict<String, MonoType>>,
+  boundary: Boundary,
   subst: Dict<Int, MonoType>,
   // Types that only an expression without a value was given for. See `note_unreached`.
   unreached: Vector<Unreached>,
@@ -95,10 +96,18 @@ pub type ShortForm = .{
   expr: Expr,
   ty: MonoType,
   locals: Vector<Dict<String, MonoType>>,
+  boundary: Boundary,
   current_ret: MonoType?,
   loop_depth: Int,
   type_var_scope: Vector<ResolvedTypeParam>,
 }
+
+// The innermost function or `defer` around the expression that is checked. The variables in
+// `locals` before the scope `first` are bound outside of it. It captures their values, so an
+// assignment cannot rebind them.
+pub type Boundary = .{ first: Int, kind: BoundaryKind }
+
+pub type BoundaryKind = { Function, Defer }
 
 // An operator that is checked, or checked again, once more is known of its operands. One with a
 // single operand has it on both sides.
@@ -235,6 +244,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     env,
     module_aliases,
     locals: [Dict.new()],
+    boundary: .{ first: 0, kind: .Function },
     subst: Dict.new(),
     unreached: [],
     unreached_proofs: [],
@@ -279,6 +289,12 @@ fn pop_scope(ctx: InferCtx) InferCtx {
   ctx
 }
 
+// What is bound from here on is bound inside a function or `defer`, all else outside of it.
+fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
+  ctx.boundary = .{ first: ctx.locals.len(), kind }
+  ctx
+}
+
 fn bind_optional(ctx: InferCtx, name: String?, ty: MonoType) InferCtx {
   case name {
     .Some(n) => ctx.bind_local(n, ty),
@@ -312,6 +328,52 @@ fn lookup_local(ctx: InferCtx, name: String) MonoType? {
   }
 
   .None
+}
+
+// The error if an assignment cannot rebind the variable `name`, or a part of it. There is none
+// if nothing has this name.
+fn refused_rebinding(ctx: InferCtx, name: String, span: Span) DiagKind? {
+  i := ctx.locals.len() - 1
+
+  for i >= 0 {
+    if ctx.locals[i].has(name) {
+      return cond {
+        i < ctx.boundary.first => .Some(
+          .Error(
+            .CapturedRebind(.{ span, name, in_defer: ctx.boundary.kind == BoundaryKind.Defer }),
+          ),
+        ),
+        i == 0 and ctx.pub_names.has(name) => .Some(.Error(.PublicRebind(.{ span, name }))),
+        _ => .None,
+      }
+    }
+
+    i = .dec()
+  }
+
+  if ctx.env.has_function(name) or !ctx.env.value_bindings.has(name) {
+    .None
+  } else {
+    .Some(.Error(.ImportedRebind(.{ span, name })))
+  }
+}
+
+// The value `name` of another module that `target` stands for, as `config.size`.
+fn module_value(ctx: InferCtx, target: Expr) (String, MonoType)? {
+  case target.kind {
+    .Field(base, field) => case base.kind {
+      .Ident(alias) => {
+        if ctx.lookup_local(alias).is_some() {
+          return .None
+        }
+
+        name := "${alias}.${field}"
+        .Some((name, try ctx.env.value_bindings[name]))
+      },
+      _ => .None,
+    },
+    _ => .None,
+  }
 }
 
 fn set_type_map(ctx: InferCtx, id: Int, ty: MonoType) InferCtx {
@@ -442,6 +504,7 @@ fn await_type(ctx: InferCtx, expr: Expr, ty: MonoType) InferCtx {
       expr,
       ty,
       locals: ctx.locals,
+      boundary: ctx.boundary,
       current_ret: ctx.current_ret,
       loop_depth: ctx.loop_depth,
       type_var_scope: ctx.type_var_scope,
@@ -481,10 +544,12 @@ fn check_known_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) C
 
       progress = true
       locals := ctx.locals
+      boundary := ctx.boundary
       current_ret := ctx.current_ret
       loop_depth := ctx.loop_depth
       type_var_scope := ctx.type_var_scope
       ctx.locals = form.locals
+      ctx.boundary = form.boundary
       ctx.current_ret = form.current_ret
       ctx.loop_depth = form.loop_depth
       ctx.type_var_scope = form.type_var_scope
@@ -492,6 +557,7 @@ fn check_known_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) C
       ctx = r.ctx
       diags = r.diags
       ctx.locals = locals
+      ctx.boundary = boundary
       ctx.current_ret = current_ret
       ctx.loop_depth = loop_depth
       ctx.type_var_scope = type_var_scope
@@ -4136,7 +4202,7 @@ fn synth_closure(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut {
-  cur_ctx := ctx.push_scope()
+  cur_ctx := ctx.enter(.Function).push_scope()
   cur_diags := diags
   prev_ret := cur_ctx.current_ret
   prev_loop_depth := cur_ctx.loop_depth
@@ -4174,6 +4240,7 @@ fn synth_closure(
       cur_ctx = body_r.ctx.pop_scope()
       cur_ctx.current_ret = prev_ret
       cur_ctx.loop_depth = prev_loop_depth
+      cur_ctx.boundary = ctx.boundary
       .{ ty: .Function(param_tys, ann.ty), ctx: cur_ctx, diags: body_r.diags }
     },
     .None => {
@@ -4186,6 +4253,7 @@ fn synth_closure(
       cur_ctx = ret_r.ctx.pop_scope()
       cur_ctx.current_ret = prev_ret
       cur_ctx.loop_depth = prev_loop_depth
+      cur_ctx.boundary = ctx.boundary
       ret_ty := zonk(m.ty, cur_ctx.subst)
       .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
     },
@@ -4221,7 +4289,7 @@ fn check_closure(
 
   case zonked {
     .Function(exp_params, exp_ret) => {
-      cur_ctx := ctx.push_scope()
+      cur_ctx := ctx.enter(.Function).push_scope()
       cur_diags := diags
       prev_ret := cur_ctx.current_ret
       prev_loop_depth := cur_ctx.loop_depth
@@ -4286,6 +4354,7 @@ fn check_closure(
       out_ctx := body_r.ctx.pop_scope()
       out_ctx.current_ret = prev_ret
       out_ctx.loop_depth = prev_loop_depth
+      out_ctx.boundary = ctx.boundary
 
       case zonk(exp_ret, out_ctx.subst) {
         .MetaVar(id) => out_ctx.unreached_results = .append(.MetaVar(id)),
@@ -5507,11 +5576,18 @@ fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
   }
 }
 
-// Assigning to a part of `base` also replaces each element that `base` goes through, so a
-// type parameter on the way needs `IndexWrite` for that.
+// Assigning to a part of `base` also rebinds the variable that `base` starts from and replaces
+// each element that `base` goes through, so a type parameter on the way needs `IndexWrite`.
 fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vector<DiagKind> {
   case base.kind {
-    .Field(inner, _) => ctx.check_rebuilt_parts(inner, diags),
+    .Ident(name) => case ctx.refused_rebinding(name, base.span) {
+      .Some(refused) => diags.append(refused),
+      .None => diags,
+    },
+    .Field(inner, _) => case ctx.module_value(base) {
+      .Some((name, _)) => diags.append(.Error(.ImportedRebind(.{ span: base.span, name }))),
+      .None => ctx.check_rebuilt_parts(inner, diags),
+    },
     .Index(inner, index) => {
       out := ctx.check_rebuilt_parts(inner, diags)
 
@@ -5540,30 +5616,48 @@ fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vecto
   }
 }
 
+// `name = value`. The value still has to fit a variable that cannot be rebound, since it can
+// tell the type of it.
+fn check_rebind(name: String, name_span: Span, value: Expr, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  case ctx.refused_rebinding(name, name_span) {
+    .Some(refused) => diags = .append(refused),
+    .None => {},
+  }
+
+  known: MonoType? = case ctx.lookup_local(name) {
+    .Some(ty) => .Some(ty),
+    .None => if ctx.env.has_function(name) {
+      .None
+    } else {
+      ctx.env.value_bindings[name]
+    },
+  }
+
+  case known {
+    .Some(ty) => ctx.check_expr(value, ty, diags),
+    .None => {
+      r := ctx.synth(value, diags)
+      .{ ctx: r.ctx, diags: r.diags.append(.Error(.UndefinedVar(.{ span: name_span, name }))) }
+    },
+  }
+}
+
 fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   case lhs.kind {
     .Ident(name) => {
-      if ctx.pub_names.has(name) {
-        return .{
-          ty: MonoType.Void,
-          ctx,
-          diags: diags.append(.Error(.PublicRebind(.{ span: lhs.span, name }))),
-        }
-      }
-
-      case ctx.lookup_local(name) {
-        .Some(existing_ty) => {
-          rr := ctx.check_expr(rhs, existing_ty, diags)
-          .{ ty: MonoType.Void, ctx: rr.ctx, diags: rr.diags }
-        },
-        .None => .{
-          ty: MonoType.Void,
-          ctx,
-          diags: diags.append(.Error(.UndefinedVar(.{ span: lhs.span, name }))),
-        },
-      }
+      r := check_rebind(name, lhs.span, rhs, ctx, diags)
+      .{ ty: MonoType.Void, ctx: r.ctx, diags: r.diags }
     },
     .Field(base, field_name) => {
+      case ctx.module_value(lhs) {
+        .Some((name, ty)) => {
+          refused := diags.append(.Error(.ImportedRebind(.{ span: lhs.span, name })))
+          r := ctx.check_expr(rhs, ty, refused)
+          return .{ ty: MonoType.Void, ctx: r.ctx, diags: r.diags }
+        },
+        .None => {},
+      }
+
       br := ctx.synth(base, diags)
       br.diags = br.ctx.check_rebuilt_parts(base, br.diags)
       zonked_base := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
@@ -7069,6 +7163,18 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
   .{ ctx, diags }
 }
 
+fn check_defer(ds: DeferStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  r := ctx.enter(.Defer).synth(ds.expr, diags)
+  r.ctx.boundary = ctx.boundary
+
+  case zonk(r.ty, r.ctx.subst) {
+    .Never => r.diags = .append(.Error(.DeferDiverge(.{ span: ds.expr.span }))),
+    _ => {},
+  }
+
+  .{ ctx: r.ctx, diags: r.diags }
+}
+
 fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   case stmt {
     .Let(ls) => check_let(ls, ctx, diags),
@@ -7081,15 +7187,7 @@ fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     .For(fs) => check_for(fs, ctx, diags),
     .Break(bs) => check_break_stmt(bs, ctx, diags),
     .Continue(cs) => check_continue_stmt(cs, ctx, diags),
-    .Defer(ds) => {
-      r := ctx.synth(ds.expr, diags)
-      deferred_ty := zonk(r.ty, r.ctx.subst)
-      final_diags := case deferred_ty {
-        .Never => r.diags.append(.Error(.DeferDiverge(.{ span: ds.expr.span }))),
-        _ => r.diags,
-      }
-      .{ ctx: r.ctx, diags: final_diags }
-    },
+    .Defer(ds) => check_defer(ds, ctx, diags),
     _ => .{ ctx, diags },
   }
 }
@@ -7110,15 +7208,7 @@ fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) Chec
       },
       .None => .{ ctx, diags },
     },
-    .Defer(ds) => {
-      r := ctx.synth(ds.expr, diags)
-      deferred_ty := zonk(r.ty, r.ctx.subst)
-      final_diags := case deferred_ty {
-        .Never => r.diags.append(.Error(.DeferDiverge(.{ span: ds.expr.span }))),
-        _ => r.diags,
-      }
-      .{ ctx: r.ctx, diags: final_diags }
-    },
+    .Defer(ds) => check_defer(ds, ctx, diags),
     .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
     _ => .{ ctx, diags },
@@ -7127,32 +7217,14 @@ fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) Chec
 
 fn check_let(ls: LetStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   if ls.is_rebind {
-    if ctx.locals.len() == 1 and ctx.pub_names.has(ls.name) {
-      return .{ ctx, diags: diags.append(.Error(.PublicRebind(.{ span: ls.span, name: ls.name }))) }
+    // The variable never got its first value, so this statement is not reached.
+    if ctx.lookup_local(ls.name) == .Some(.Never) {
+      val_r := ctx.synth(ls.value, diags)
+      val_r.ctx.unreached_rebinds[ls.value.id] = true
+      return .{ ctx: val_r.ctx, diags: val_r.diags }
     }
 
-    // Assignment: x = value — check against the existing binding type
-    case ctx.lookup_local(ls.name) {
-      .Some(existing_ty) => {
-        // The variable never got its first value, so this statement is not reached.
-        if existing_ty == .Never {
-          val_r := ctx.synth(ls.value, diags)
-          val_r.ctx.unreached_rebinds[ls.value.id] = true
-          return .{ ctx: val_r.ctx, diags: val_r.diags }
-        }
-
-        val_r := ctx.check_expr(ls.value, existing_ty, diags)
-        return .{ ctx: val_r.ctx, diags: val_r.diags }
-      },
-      .None => {
-        val_r := ctx.synth(ls.value, diags)
-
-        return .{
-          ctx: val_r.ctx,
-          diags: val_r.diags.append(.Error(.UndefinedVar(.{ span: ls.span, name: ls.name }))),
-        }
-      },
-    }
+    return check_rebind(ls.name, ls.name_span, ls.value, ctx, diags)
   }
 
   // Track pub bindings
@@ -7241,7 +7313,7 @@ fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
 fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   case ctx.env.lookup_function(decl.name) {
     .Some(sig) => {
-      fn_ctx := ctx.push_scope()
+      fn_ctx := ctx.enter(.Function).push_scope()
 
       // Bind parameters
       for i in 0..sig.params.len() {
@@ -8451,7 +8523,19 @@ fn check_value(top: UnknownTopLevel, value: TopLevelValue) CheckOut {
     _ => CheckOut.{ ctx: top.ctx, diags: [] },
   }
   r.ctx = .open_rebound(value.stmt, value.rest, .None)
+  r.diags = .filter(can_hide_type)
   r
+}
+
+// Whether a type can be unknown or wrong because of the error. An assignment to a variable
+// that it cannot rebind is checked like any other.
+fn can_hide_type(d: DiagKind) Bool {
+  case d {
+    .Error(.CapturedRebind(_)) => false,
+    .Error(.ImportedRebind(_)) => false,
+    .Error(.PublicRebind(_)) => false,
+    _ => true,
+  }
 }
 
 fn infer_value(top: UnknownTopLevel, value: TopLevelValue) UnknownTopLevel {
@@ -8500,7 +8584,7 @@ fn is_known_result(ret: MonoType) Bool {
 
 // Check the body with the result `ret`, which it can decide on.
 fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut {
-  fn_ctx := top.ctx.push_scope()
+  fn_ctx := top.ctx.enter(.Function).push_scope()
 
   case top.ctx.env.lookup_function(decl.name) {
     .Some(sig) => {
@@ -8519,7 +8603,9 @@ fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut 
   body := fn_ctx.synth_body(decl.body, .Some(ret), [])
   forms := body.ctx.check_known_short_forms(0, body.diags)
   r := forms.ctx.report_short_forms(0, [], forms.diags)
-  r.ctx.settle_own_operators(top.metas.concat(top.live), r.diags)
+  r = r.ctx.settle_own_operators(top.metas.concat(top.live), r.diags)
+  r.diags = .filter(can_hide_type)
+  r
 }
 
 // The result type `ret` as `ctx` knows it after the body.
@@ -8744,6 +8830,7 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
       ctx = .settle_used(module, i, names_in(stmt))
     }
 
+    diags = .concat(ctx.exported_twice(stmt))
     r := check_top_level_stmt(stmt, ctx, diags)
     r = r.ctx.check_known_operators(r.diags)
 
@@ -8790,6 +8877,21 @@ fn check_top_level(module: Module, ctx: InferCtx) TopLevelCheck {
   }
 
   .{ ctx, diags, bindings, unknown }
+}
+
+// The errors for the names that the top-level statement binds again although they are exported.
+fn exported_twice(ctx: InferCtx, stmt: Stmt) Vector<DiagKind> {
+  is_pub := case stmt {
+    .Let(ls) => ls.is_pub,
+    _ => false,
+  }
+  collect (name, span) in stmt.bound_variables() {
+    if !ctx.locals[0].has(name) or !is_pub and !ctx.pub_names.has(name) {
+      continue
+    }
+
+    .Error(.PublicRebind(.{ span, name }))
+  }
 }
 
 // The first of the errors after the first `before` ones that only says that the type of a

@@ -16,7 +16,7 @@ use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use lib.json.{Json}
 use lib.query.keys
-use lib.source.diagnostics.{DiagKind, Severity}
+use lib.source.diagnostics.{DiagKind, Severity, captured_rebind_title, imported_rebind_title}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.span.{Span}
@@ -328,6 +328,8 @@ fn kind_to_message(kind: DiagKind) String {
       .QualifierMismatch(d) => "qualifier `${d.qualifier}` mismatch",
       .IteratorNoIndex(_) => "iterator does not support indexed bindings",
       .PublicRebind(d) => "cannot rebind public binding `${d.name}`",
+      .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
+      .ImportedRebind(d) => imported_rebind_title(d.name),
       .InvalidAssignTarget(_) => "invalid assignment target",
       .InvalidOperand(d) => "${d.operation} not supported",
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",

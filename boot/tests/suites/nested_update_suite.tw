@@ -284,14 +284,14 @@ fn test_index_variables_across_a_suspension() Result<Void, String> {
   assert_index_kept(empty, "v[n][wait()] = .unwrap_or(4)", "v[1].len() == 1 and v[2].len() == 0")
 }
 
-// Only top-level code assigns top-level variables, so a target there cannot change
+// Only top-level code can assign top-level variables, so a target there cannot change
 // while an index waits.
 fn test_top_level_targets_across_a_suspension() Result<Void, String> {
   code := try codegen_harness.run_exit_code(
     header
       .concat(waiting_header)
       .concat(
-        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  n = 2\n  w = []\n  t.rows = []\n  gate.set(true)\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
+        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  n := 2\n  w := w\n  w = []\n  t := t\n  t.rows = []\n  gate.set(true)\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
       ),
   )
   assert.equal(code, 0)

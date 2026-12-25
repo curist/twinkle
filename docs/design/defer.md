@@ -72,6 +72,9 @@ x = 2
 // prints: x was 1
 ```
 
+As in a closure, a captured variable cannot be rebound: `defer { x = x + 1 }` is an error.
+Bind a new variable with `:=`, or use a `Cell<T>` for a value that later code sees.
+
 ### `return` unwinds nested blocks
 
 When `return` exits from inside a nested block, defers run from innermost
