@@ -183,6 +183,9 @@ Also in this area:
 - The spec does not say what the smallest `Int` divided by `-1` does. `/` traps with "divide result
   unrepresentable" and `%` gives `0`. Keep both, add the trap to the list in "Traps", and pin them
   with a test. Check that stage0 agrees.
+- The spec does not say what `Int` overflow does, except for `Int.abs`. `+` wraps: the largest `Int`
+  plus `1` is the smallest. Decide whether wrapping is intended, although `/` traps on its one
+  overflow. Then write the rule down for `+`, `-`, `*` and unary `-`, and pin it with a test.
 - A value that never comes, given to a function with an `IntoIterator` bound, is rejected with a
   message that names `Int`.
 
