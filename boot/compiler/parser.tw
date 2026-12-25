@@ -3497,7 +3497,7 @@ pub fn extract_doc_comment(source: String, decl_start: Int) String? {
       line_start = .dec()
     }
 
-    line := source.slice(line_start, pos + 1)
+    line := source.slice(line_start.max(lexer.text_start(source)), pos + 1)
 
     case doc_line_text(line) {
       .Some(rest) => {
@@ -3518,7 +3518,7 @@ pub fn extract_doc_comment(source: String, decl_start: Int) String? {
 
 fn extract_module_doc(source: String) String? {
   lines: Vector<String> = []
-  pos := 0
+  pos := lexer.text_start(source)
   len := source.len()
 
   for pos < len {

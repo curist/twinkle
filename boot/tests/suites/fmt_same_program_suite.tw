@@ -1,0 +1,146 @@
+//! The formatter must not change what a program does.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.fmt.formatter
+use compiler.lexer
+use compiler.parser
+use lib.source.diagnostics
+use tests.helpers.program_shape
+
+type Formatted = .{ text: String, before: String }
+
+// The formatted text, with the shape of the source. An error for a source that does not parse.
+fn format_source(src: String) Result<Formatted, String> {
+  lexed := lexer.lex(src, 0)
+  parsed := parser.parse_tokens(src, 0, lexed.value, lexed.diagnostics)
+
+  if diagnostics.has_errors(parsed.diagnostics) {
+    return .Err("does not parse:\n${src}")
+  }
+
+  text := formatter.format(parsed.value, lexed.value, src)
+  .Ok(.{ text, before: program_shape.module_shape(parsed.value) })
+}
+
+fn keeps_program(src: String) Result<Void, String> {
+  first := try format_source(src)
+  second := try format_source(first.text)
+  try assert.ok(
+    first.before == second.before,
+    "formatted:\n${first.text}\nmade from:\n${src}\n${first.before}\n${second.before}",
+  )
+  assert.equal(second.text, first.text)
+}
+
+fn all_keep(sources: Vector<String>) fn() Result<Void, String> {
+  fn() {
+    for src in sources {
+      try keeps_program(src)
+    }
+
+    .Ok({})
+  }
+}
+
+fn prints(src: String, expected: String) fn() Result<Void, String> {
+  fn() {
+    try keeps_program(src)
+    assert.equal((try format_source(src)).text, expected)
+  }
+}
+
+fn test_operators() Result<Void, String> {
+  binary := [
+    "..",
+    "or",
+    "and",
+    "|",
+    "^",
+    "&",
+    "==",
+    "!=",
+    "<",
+    ">=",
+    "<<",
+    ">>",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+  ]
+  operands := [
+    "a",
+    "(-a)",
+    "(~a)",
+    "(!a)",
+    "(try a)",
+    "(if a { b } else c)",
+    "(if a { b } else { c })",
+    "(-(if a { b } else c))",
+    "(try (a + b))",
+    "(-(a * b))",
+    "(-(a - b))",
+    "(fn(a) { a })",
+    "(xs[0] = a)",
+  ]
+
+  for op in binary {
+    for x in operands {
+      try keeps_program("x := ${x} ${op} b\ny := a ${op} ${x}\n")
+      try keeps_program("x := ${x}(b)\ny := ${x}.f\nz := ${x}.f(1).g(2)\nw := ${x}[0]\n")
+      try keeps_program("xs[0] = ${x}\nv := -${x}\nw := try ${x}\n${x}\n")
+
+      for other in ["..", "and", "==", "<<", "-", "*", "/"] {
+        try keeps_program("x := (a ${op} ${x}) ${other} b\ny := a ${other} (${x} ${op} b)\n")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_program_files() Result<Void, String> {
+  for dir in ["tests/run", "examples"] {
+    entries := try fs
+      .list_dir(dir)
+      .map_err(fn(_) {
+        "cannot list ${dir}"
+      })
+
+    for entry in entries {
+      if entry.name.ends_with(".tw") {
+        path := "${dir}/${entry.name}"
+        src := try fs
+          .read_text(path)
+          .map_err(fn(_) {
+            "cannot read ${path}"
+          })
+
+        // Some are there to be rejected.
+        if format_source(src).is_ok() {
+          try keeps_program(src).map_err(fn(err) {
+            "${path}: ${err}"
+          })
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("fmt same program")
+    .test(
+      "keeps escapes as written",
+      prints(
+        "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",
+        "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := \"\\0\"\nd := 0x10\ne := r\"\\q\"\n",
+      ),
+    )
+}
