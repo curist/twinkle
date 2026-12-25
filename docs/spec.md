@@ -1545,6 +1545,18 @@ in `300 == b` the literal stays an `Int`.
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
 an error: name the type of an element, or annotate the binding. In the same way, `xs := []`
 followed by `xs = .append(1)` makes a `Vector<Int>`, and a `Byte` cannot be added to it.
+
+A closure parameter without a type can have the type of a literal around the closure. The
+literal stays undecided in the body, so `bytes.fold(0, fn(acc, x) { x })` gives a `Byte`. A
+method call on the parameter and a `case` on it need its type at once. If nothing before
+them made the literal a `Byte`, it is an `Int`:
+
+```tw
+fn both<T>(x: T, f: fn(T) T, y: T) Vector<T> { [f(x), y] }
+both(1, fn(a) { a }, b)               // Vector<Byte>
+both(1, fn(a) { a.abs() }, b)         // error: `a` is an `Int`
+```
+
 The base of an index, a field access or a method call is an expression of its own, so
 `[.Dot][0] == s` is an error too. In a closure or a function, a short form that is compared
 with a value of unknown type waits for that type like the operator (§8.1).

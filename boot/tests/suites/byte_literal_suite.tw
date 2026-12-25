@@ -20,6 +20,10 @@ header: String =
   \\fn distinct<C: IndexRead<E>, E>(xs: C) Set<E> { s: Set<E> = Set.new()
   \\for x in xs { s = .insert(x) }
   \\s }
+  \\type Step<A> = .{ from: A, step: fn(A) A, to: A }
+  \\fn both<A>(x: A, f: fn(A) A, y: A) Vector<A> { [f(x), y] }
+  \\fn with<A, B>(x: A, f: fn(A) B) B { f(x) }
+  \\fn text<S: Stringify>(s: S) String { s.to_string() }
   \\fn yes() Bool { "a".len() == 1 }
   \\fn bytes_of(xs: Vector<Byte>) Int { xs.fold(0, fn(sum: Int, x: Byte) { sum * 10 + x.to_int() }) }
   \\fn ints_of(xs: Vector<Int>) Int { xs.fold(0, fn(sum: Int, x: Int) { sum * 10 + x }) }
@@ -143,7 +147,74 @@ pub fn suite() runner.Suite {
           ("f := fn(x: Bool) { if x { return 1 }\nreturn b }\nf(true).to_int()", 1),
           ("f := fn(x: Bool) { if x { return 1 }\nb }\nf(false).to_int()", 7),
           ("f := fn(x: Bool) { if x { return b }\n1 }\nf(false).to_int()", 1),
+          (
+            "f := fn(x: Bool) { xs := []\nif !x { return xs }\nxs = .append(1)\nif xs.len() == 0 { return [b] }\nxs }\nbytes_of(f(true))",
+            1,
+          ),
           ("f := fn(x: Bool) { for i in 0..3 { if x { return i }\nreturn 1 }\n2 }\nf(true)", 0),
+        ])
+      },
+    )
+    .test(
+      "a closure parameter without a type",
+      fn() {
+        assert_all([
+          ("bytes_of(both(1, fn(a) { a }, b))", 17),
+          ("bytes_of(both(b, fn(a) { a }, 1))", 71),
+          ("bytes_of(both([1], fn(a) { a }, [b])[0])", 1),
+          ("s := Step.{ from: 1, step: fn(a) { a }, to: b }\n(s.step)(s.from).to_int()", 1),
+          ("s := Step.{ from: b, step: fn(a) { a }, to: 1 }\n(s.step)(s.from).to_int()", 7),
+          ("[b, 5].fold(0, fn(acc, x) { x }).to_int()", 5),
+          ("[b, 5].fold(0, fn(acc, x) { return x }).to_int()", 5),
+          ("[b, 5].fold(0, fn(acc, x) { if x == 7 { return 1 }\nx }).to_int()", 5),
+          ("[b, 5].fold(0, fn(acc, x) { if x > acc { x } else { acc } }).to_int()", 7),
+          ("[b, 5].fold(0, fn(acc, x) { if 0 == acc { x } else { acc } }).to_int()", 7),
+          ("[b, 5].fold(0, fn(acc, x) { same(acc, x) }).to_int()", 0),
+          ("[b, 5].fold(0, fn(acc, x) { acc = x\nacc }).to_int()", 5),
+          ("[b, 5].fold(0, fn(acc, x) { [b].fold(acc, fn(p, q) { q }) }).to_int()", 7),
+          ("[b, 5].fold(Option.Some(0), fn(acc, x) { .Some(x) }).unwrap_or(9).to_int()", 5),
+          ("bytes_of([b, 5].fold([0], fn(acc, x) { [acc[0], x] }))", 5),
+          ("bytes_of(with(1, fn(a) { with(a, fn(c) { [c, b] }) }))", 17),
+          ("bytes_of([b, 5].fold([0], fn(acc, x) { acc.append(x) }))", 75),
+          ("[b, 5].fold((0, 0), fn(acc, x) { (acc._0 + 1, x) })._1.to_int()", 5),
+          ("bytes_of(both([1], fn(a) { if a.len() == 1 { a.append(2) } else { a } }, [b])[0])", 12),
+          (
+            "bytes_of(both([1], fn(a) { if \"\${a}\" == \"[1]\" { distinct(a).to_vector() } else { a } }, [b])[0])",
+            1,
+          ),
+          // The body uses the parameter in ways that suit an `Int` and a `Byte`.
+          ("bytes_of(both(1, fn(a) { if a + 1 == 2 { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { if a < 300 { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { if -a == -1 { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { if (a | 2) == 3 { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { if \"\${a}\" == \"1\" { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { if text(a) == \"1\" { 4 } else { a } }, b))", 47),
+          ("bytes_of(both(1, fn(a) { c := [a, 2]\nif c[1] == 2 { 4 } else { a } }, b))", 47),
+          ("bytes_of(both([1], fn(a) { if a == [1] { [4] } else { a } }, [b])[0])", 4),
+        ])
+      },
+    )
+    .test(
+      "a closure parameter that is an Int",
+      fn() {
+        assert_all([
+          ("[b, 5].fold(0, fn(acc, x) { acc + x.to_int() })", 12),
+          ("[b, 5].fold(0, fn(acc, x) { x + acc })", 12),
+          ("[b, 5].fold(300, fn(acc, x) { acc - x }) - 280", 8),
+          ("[b, 5].fold(0, fn(acc, x) { acc.abs() + 1 })", 2),
+          ("[b, 5].fold(0, fn(acc, x) { case acc { 0 => 3, _ => acc } })", 3),
+          ("[b, 5].fold(0, fn(acc, x) { if x == 7 { 300 } else { acc } }) - 290", 10),
+          ("[b, 5].fold(0, fn(acc, x) { \"\${acc}\".len() })", 1),
+          ("[b, 5].fold(0, fn(acc, x) { text(acc).len() + acc })", 2),
+          ("[b, 5].fold(0, fn(acc, x) { acc = .inc()\nacc })", 2),
+          ("[b, 5].fold(0, fn(acc, x) { same(acc, n) })", 0),
+          ("ints_of([b, 5].fold([0], fn(acc, x) { acc.append(x.to_int()) }))", 75),
+          ("[b, 5].fold((0, 0), fn(acc, x) { (c, d) := acc\n(c + 1, d + x) })._1", 12),
+          ("[b, 5].fold(Option.Some(0), fn(acc, x) { acc.map(fn(q) { q + 1 }) }).unwrap_or(9)", 2),
+          ("ints_of(both(1, fn(a) { a }, n))", 13),
+          ("both(1, fn(a) { a }, 300)[1] - 290", 10),
+          ("[1, 2].map(fn(x) { x * 2 })[1]", 4),
+          ("with(1, fn(a) { a.abs() })", 1),
         ])
       },
     )
@@ -194,7 +265,14 @@ pub fn suite() runner.Suite {
     .test(
       "a literal that does not fit, and an Int that is no literal",
       fn() {
-        for body in ["xs := [300, b]", "xs := [b, 300]", "x := if yes() { 256 } else { b }"] {
+        for body in [
+          "xs := [300, b]",
+          "xs := [b, 300]",
+          "x := if yes() { 256 } else { b }",
+          "xs := both(300, fn(a) { a }, b)",
+          "x := [b].fold(300, fn(acc, x) { x })",
+          "fn f() { xs := []\n if yes() { return xs }\n xs = .append(300)\n if yes() { return [b] }\n xs }",
+        ] {
           try assert_error(body, "out of range")
         }
 
@@ -209,8 +287,20 @@ pub fn suite() runner.Suite {
           "x := if yes() { y := 1\ny } else { b }",
           "xs := [1]\nys := [xs[0], b]",
           "xs := [1]\nxs = .append(b)",
+          "x := both(n, fn(a) { a }, b)",
+          "x := both(1, fn(a) { a.abs() }, b)",
         ] {
           try assert_error(body, "type mismatch")
+        }
+
+        for (body, message) in [
+          ("x := both(1, fn(a) { a[0] }, 2)", "cannot index into Int"),
+          ("x := both(1, fn(a) { a[0..1] }, 2)", "cannot index into Int"),
+          ("x := both(1, fn(a) { for i in a { }\na }, 2)", "cannot iterate over Int"),
+          ("x := both(1, fn(a) { a.v }, 2)", "no field `v` on type Int"),
+          ("x := both(1, fn(a) { a + 1.5 }, 2)", "arithmetic operator"),
+        ] {
+          try assert_error(body, message)
         }
 
         .Ok({})
