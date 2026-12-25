@@ -24,7 +24,7 @@ fn total(xs: Vector<Int>) Int {
 
 fn update(b: Box) Box {
   b.items[0] = 4
-  b.items[total([0, 0])] = .max(7)
+  b.items[halve(2).unwrap_or(0)] = .max(7)
   b.items = .append(5).append(6)
   b.name = "n"
   b
