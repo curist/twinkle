@@ -1253,7 +1253,9 @@ regions. Records are the largest loss, and `permute` the largest in AWFY.
 
 ## Sixth step: recover speed locally
 
-Starts when the fifth step is done. First find out from generated code and profiles what each loss
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+First find out from generated code and profiles what each loss
 is due to; the causes given here are assumptions.
 
 1. **Check once per loop.** Where a loop neither shares nor resizes a vector, check before it that
@@ -1269,3 +1271,11 @@ Keep an optimization only if it follows the principle above, gives at least 1.3x
 at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
 build itself. The goal is AWFY at most 1.05x of today, and no single program above 2x. If that is
 missed, report what remains instead of adding a third optimization.
+
+The growable regions inside one function (2,604 lines) are local, but alone exceed the limit of
+1,500 lines. Before adding anything, measure what they gain next to the run-time check by leaving
+them out. Checking once per loop aims at the same loops, so it may replace them. Report the
+numbers with a recommendation; removing them is decided afterwards.
+
+An out-of-range write should name the index and the length, as a read does. Deleting the analysis
+made the poorer message more common. Fix it if the normal path does not get slower.
