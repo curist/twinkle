@@ -803,7 +803,8 @@ fn more_room_fn(f: Family) FuncDef {
 }
 
 // of_first(array, count) -> vec: a flat vector of the first `count` elements. It holds
-// `array` itself if that is as long.
+// `array` itself, with its room, if at least half of that is used. For a long vector the copy
+// costs as much as filling it. A short one would take several times what it needs.
 fn of_first_fn(f: Family) FuncDef {
   // L2=copy
   count: Vector<Instr> = [.LocalGet(1)]
@@ -813,7 +814,7 @@ fn of_first_fn(f: Family) FuncDef {
     params: [leaf_null(f), .I32],
     results: [vec_ref(f)],
     locals: [leaf_null(f)],
-    body: ins([.LocalGet(1), .LocalGet(0), .RefAsNonNull, .ArrayLen, .I32Eq])
+    body: ins([.LocalGet(1), .I32Const(2), .I32Mul, .LocalGet(0), .RefAsNonNull, .ArrayLen, .I32GeS])
       .append(.If(.None, whole.append(.Return), []))
       .concat(copy_range(f, [.LocalGet(0), .RefAsNonNull], [.I32Const(0)], count, 2))
       .concat(new_flat(f, count, [.LocalGet(2), .RefAsNonNull], own_FLAT)),
