@@ -1,7 +1,8 @@
 # Type checking speed
 
 **Status:** Stages 0 and 1 are on `main`: `twk check boot/main.tw` went from 118 G instructions to 40 G
-and no longer lowers the program. Stage 2 is in progress on `spike/module-interfaces`. The rewrite
+and no longer lowers the program. Stage 2 is done on `spike/module-interfaces`: an edit in `span.tw` went
+from 6.9 G to 1.2 G. The rewrite
 (stages 3 to 5) is not started and needs a decision, and so does the prototype that stores ids as
 integers. Both prototypes are only on `spike/typecheck-speed`.
 
@@ -437,7 +438,7 @@ Each leaves a working compiler with the same diagnostics.
 |---|---|---|
 | 0. The fixes above | 118 to 74 G, 14.2 to 9.7 s CPU | measured |
 | 1. A check without lowering: turn the three kinds of errors into facts of signatures and of the syntax tree | done: 74 to 40 G, 9.3 to 4.8 s CPU | measured |
-| 2. Depend on interfaces, not on text: stable ids, a fingerprint per module, keep unchanged files | nothing for a full check; an edit that changes no interface from 2 s to well below 1 s | guess |
+| 2. Depend on interfaces, not on text: stable ids, a fingerprint per module, keep unchanged files | done: nothing for a full check; an edit that changes no interface from 6.9 to 1.2 G | measured |
 | 3. Free ids: one-field records, and their use as dict keys | nothing by itself | measured |
 | 4. One store of definitions, scopes linked instead of copied, one prelude scope | part of the way to 20 G | model, for 4 and 5 together |
 | 5. Interned types and the new inference core, body by body beside the old one until both agree on all types and all errors | about 20 G, 2.5 s | model |
@@ -618,6 +619,82 @@ What must hold:
 A stale result is worse than a slow one. Where it is unclear whether importers can see something, it
 belongs into the fingerprint.
 
+### What was wrong
+
+**The cutoff worked.** After a private function was added to `span.tw`, that module alone was resolved
+and checked again. The cost was the work for each of the 250 modules whatever its key: build the
+environment of its imports, find and hash its exports, look for unused imports. This was three
+quarters of an edit. `main.tw` was cheap because a snapshot of everything below the entry was kept,
+which helped only for an edit in the entry, with one entry and one open file.
+
+**Ids of types shifted.** A type got the next free id, so a new type, also a private one, renumbered the
+types of all later modules. All of them were checked again, for 15 G. Results that were not found again
+kept the old ids, and the server reported mismatches between equal types.
+
+**Old results were shown.** The comparison with a new server (`tools/edit_fuzz`) found these on `main`:
+
+- The fingerprint left out bounds of type parameters, exported values, names of parameters, comments on
+  functions, tags of variants, and whether a function is extern. An importer missed errors, or showed
+  the old text.
+- The snapshot was used again although a file had changed on disk, a dependency with errors had been
+  repaired, or a question about an edited dependency had come before the check.
+- The errors shown depended on which entry had been checked before. Files that were opened again had
+  none. Files that were no part of the program any more turned up in searches. The index of names of a
+  file with errors was not renewed. Modules of an import cycle had no symbols, tokens, hints or folding.
+
+These are fixed in two commits before the rest, which do not depend on it.
+
+### How it works now
+
+- **One interface for a module** (`query/interface.tw`): exports, whether loading it runs something, and
+  errors that count only if a function is used. Its fingerprint covers everything an importer keeps.
+  Positions and the comment of the module are left out, and looked up in the module when asked for.
+- **One key for a component**, a module or an import cycle: the sources of its modules and the
+  fingerprints of the interfaces from outside. If the key is the same, the interface, the environment
+  and the unused imports from before are used without looking at the module.
+- **Ids of types** come from a registry in the store by module and name. It existed and nothing read
+  it. A check from scratch numbers as before, so this costs nothing measurable there.
+- **An error in the needs of a function** is an index into the errors in the interface of its module. An
+  edit that moves lines changes no signature, and the error is reported at its new place.
+- **One exception:** a module with a method on a type of another module is looked at each time, since that
+  method must be the only one with its name in the whole program.
+- The snapshot is gone.
+
+### Result
+
+Billions of instructions for one edit with a running server, entry `main.tw`, measured as the
+difference between a run with 6 edits and one with 2, on the input described above. The load was 10 to
+100. "Checked" counts the modules that are resolved and checked again, of 290.
+
+| Edit in | Added at the end | Before | After | Checked |
+|---|---|---|---|---|
+| `span.tw` | a private function | 6.9 G | **1.2 G** | 1 |
+| | a private type | 14.9 G | 1.1 G | 1 |
+| | a public function | 9.6 G | 6.1 G | 72: itself and the 71 that import it |
+| `checker.tw` | a private function | 7.9 G | **2.3 G** | 1 |
+| | a private type | 14.7 G | 2.3 G | 1 |
+| | a public function | 8.4 G | 3.5 G | 15 |
+| `main.tw` | a private function | 1.4 G | 1.3 G | 1 |
+
+| Criterion | Result |
+|---|---|
+| Body edit of `span.tw` at most 1.5 G | met, 1.2 G |
+| Body edit of `checker.tw` checks no other module | met |
+| An edit of an interface checks exactly the modules that can see it | met for exports. One addition: a first top-level statement that runs something counts as part of the interface of every module above, so it checks 216 modules for `span.tw`. It decides whether an unused import may be removed. |
+| The same as a new server after any edits | held in every run: 173 generated projects and 157 on copies of six modules of the compiler, 30 edits each, 148,000 and 60,000 answers compared |
+| `check` and `build` at most 2% slower, output the same | met: `check` 40.5 to 40.1 G, `build` 485.7 to 483.9 G, medians of 3 and 4. The output of `check`, `lint` and `build` for the compiler is the same byte for byte. |
+| One interface, one fingerprint, no dependencies between definitions | met, with the exception for methods above |
+
+The comparison finds planted mistakes: with the fingerprint without comments, names of parameters,
+values, definitions of types, results, bounds, needs or what runs on load, with a key without the sources of
+the other modules of a cycle, and with ids that are not kept, it fails each time within 24 projects.
+Bounds and needs were only found after the generator was changed to look for them.
+
+What is left of an edit is mostly finding the program again: every file is read and hashed, and the
+paths of its imports are looked up, since a file can change on disk. A file watcher would avoid that.
+Not measured: elapsed time in an editor, and memory. A module with errors is checked again after
+every edit anywhere, and so is everything above it once it is repaired, if its interface changed.
+
 ## Risks
 
 - **Diagnostics.** Their text and position depend on the order in which bodies are checked and on how
@@ -637,7 +714,7 @@ belongs into the fingerprint.
 
 ## Continue or stop
 
-- After stage 1: reached, see its result.
+- After stages 1 and 2: reached, see their results.
 - Before stage 4: decide whether 40 G to 20 G and a smaller checker are worth a rewrite. If a check is
   fast enough after stages 1 and 2, stopping there is a good result.
 - During stage 5: stop if the new core cannot reproduce the diagnostics of the fail fixtures without
