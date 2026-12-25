@@ -296,6 +296,101 @@ fn test_contracts() Result<Void, String> {
   })
 }
 
+// One `==` compares each part, so it uses the same function at one place for several types.
+fn test_uses_at_one_place() Result<Void, String> {
+  declarations :=
+    \\type Group<A> = .{ ids: Set<Int>, tags: Set<A> }
+    \\fn group<A>(tags: Vector<A>) Group<A> { .{ ids: Set.from_vector([1]), tags: Set.from_vector(tags) } }
+    \\fn same_group<A>(a: Vector<A>) Bool { group(a) == group(a) }
+    \\fn pair<Y>(y: Y) Bool { p := (Set.from_vector([1]), Set.from_vector([y]))
+    \\ p == p }
+    \\fn both<A, B>(a: Set<A>, b: Set<B>) Bool { (a, b) == (a, b) }
+    \\fn via<B>(b: B) Bool { both(Set.from_vector([1]), Set.new().insert(b)) }
+    \\fn further<B>(b: B) Bool { via(b) }
+    \\type Many<T> = .{ items: Vector<T> }
+    \\fn eq<T>(a: Many<T>, b: Many<T>) Bool { Set.from_vector(a.items) == Set.from_vector(b.items) }
+    \\type Two<A, B> = .{ a: Many<A>, b: Many<B> }
+    \\fn two<B>(b: B) Two<Int, B> { .{ a: .{ items: [1] }, b: .{ items: [b] } } }
+    \\fn own<B>(b: B) Bool { q := two(b)
+    \\ q == q }
+    \\fn same<T: Eq>(a: T) Bool { a == a }
+    \\fn own_same<B>(b: B) Bool { same(two(b)) }
+    \\
+  uses := [
+    ("same_group([X])", "true", "Bool"),
+    ("pair(X)", "r", "R"),
+    ("via(X)", "[1]", "Vector<Int>"),
+    ("further(X)", "1.5", "Float"),
+    ("own(X)", "r", "R"),
+    ("own_same(X)", "E.A", "E"),
+  ]
+  cases: Vector<(String, Vector<String>)> = collect (use_of, value, ty) in uses {
+    good := use_of.replace("X", "\"a\"")
+    bad := use_of.replace("X", value)
+    (declarations.concat("println(${good})\nprintln(${bad})\n"), [bad_element(bad, ty)])
+  }
+
+  // Functions that compare the same type share the generated comparison.
+  assert_all(
+    cases.append(
+      (
+        declarations.concat(
+          "fn other<B>(b: B) Bool { two(b) == two(b) }\nfn known() Bool { two(r) == two(r) }\nprintln(own(r))\nprintln(other(r))\n",
+        ),
+        [
+          bad_element("two(r) == two(r)", "R"),
+          bad_element("own(r)", "R"),
+          bad_element("other(r)", "R"),
+        ],
+      ),
+    ),
+  )
+}
+
+fn test_only_the_hashed_type_is_followed() Result<Void, String> {
+  declarations :=
+    \\type Many<T> = .{ items: Vector<T> }
+    \\fn to_string<T>(m: Many<T>) String { Set.from_vector(m.items).len().to_string() }
+    \\fn label<S: Stringify, A>(s: S, a: A) String { s.to_string() }
+    \\fn w<T>(x: T) String { label(Many.{ items: [x] }, 2.5) }
+    \\type Row<A, B> = .{ a: A, b: B }
+    \\type Rows<A, B> = .{ rows: Vector<Row<A, B>> }
+    \\fn eq<A, B>(x: Rows<A, B>, y: Rows<A, B>) Bool { hash(x) == hash(y) }
+    \\fn hash<A, B>(x: Rows<A, B>) Int { Set.from_vector(x.rows.map(fn(row) { row.b })).len() }
+    \\fn same<T: Eq>(a: T) Bool { a == a }
+    \\fn rows<A, B>(a: A, b: B) Bool { same(Rows.{ rows: [.{ a, b }] }) }
+    \\fn plain<B>(b: B) Bool { rows(2.5, b) }
+    \\
+  assert_all([
+    (declarations.concat("println(w(1))\nprintln(w(1.5))\n"), [bad_element("w(1.5)", "Float")]),
+    (declarations.concat("println(plain(1))\n"), []),
+    (declarations.concat("println(plain(1.5))\n"), [bad_element("plain(1.5)", "Float")]),
+  ])
+}
+
+fn test_order_of_errors() Result<Void, String> {
+  assert_all([
+    (
+      "fn cnt<K>(k: K) Int { Dict.new().set(k, 1).len() }\nprintln(cnt(r) + cnt(true) + cnt(E.A))\nprintln(cnt(1.5) + cnt(r))\n",
+      [
+        bad_key("cnt(r)", "R"),
+        bad_key("cnt(true)", "Bool"),
+        bad_key("cnt(E.A)", "E"),
+        bad_key("cnt(1.5)", "Float"),
+        bad_key("cnt(r)", "R"),
+      ],
+    ),
+    (
+      "fn f() Int { Set.from_vector([1.5]).len() }\nd := Dict.new()\nd[r] = 1\nfn g(s: Set<Bool>) Void {}\n",
+      [
+        bad_element("Set.from_vector([1.5])", "Float"),
+        bad_key("Dict.new()", "R"),
+        bad_element("Bool", "Bool"),
+      ],
+    ),
+  ])
+}
+
 fn test_valid_programs() Result<Void, String> {
   assert_valid([
     "type Id = Int\nd: Dict<Id, R> = Dict.new()\nd[1] = r\n",
@@ -371,6 +466,9 @@ pub fn suite() runner.Suite {
     .test("two mistakes", test_two_mistakes)
     .test("generic functions", test_generic_functions)
     .test("uses through contracts", test_contracts)
+    .test("several uses at one place", test_uses_at_one_place)
+    .test("only the hashed type is followed", test_only_the_hashed_type_is_followed)
+    .test("the order of errors", test_order_of_errors)
     .test("valid programs", test_valid_programs)
     .test("next to other errors", test_other_errors)
     .test("other modules", test_other_modules)

@@ -13,7 +13,7 @@ use .core_fold.{fold_children, fold_let_chain}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
 }
-use .dict_keys.{HashedType, hashed_vars, is_key_type, unsupported_key_error}
+use .dict_keys.{HashedType, hashed_vars, in_source_order, is_key_type, unsupported_key_error}
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
   types_with_own_eq,
@@ -21,7 +21,7 @@ use .equality.{
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function, shown_function_name}
-use .type_util.{type_parts}
+use .type_util.{type_parts, with_type_parts}
 
 // ── Type helpers ──────────────────────────────────────────────────
 pub fn contains_var(ty: MonoType) Bool {
@@ -356,8 +356,6 @@ type MonoCtx = .{
   // What the type parameters in scope stand for in the function being walked;
   // empty in a function that is not a specialization.
   subst: Dict<String, MonoType>,
-  // The specialization being walked, by its index, unless the function is not generic.
-  caller: Int?,
   func_map: Dict<Int, FunctionDef>,
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
@@ -387,7 +385,7 @@ fn closure_subst(ctx: MonoCtx, type_params: Vector<String>) Dict<String, MonoTyp
 }
 
 fn inst_item(ctx: MonoCtx, func_id: FuncId, subst: Dict<String, MonoType>, span: Span) InstItem {
-  .{ func_id, subst, span, caller: ctx.caller }
+  .{ func_id, subst, span }
 }
 
 // ── Instantiation collection ─────────────────────────────────────
@@ -402,8 +400,8 @@ type InstQueue = .{
 
 type BodilessValue = .{ func_id: FuncId, ty: MonoType, span: Span }
 
-// `span` is where the function is used, in the function `caller`. See `MonoCtx`.
-type InstItem = .{ func_id: FuncId, subst: Dict<String, MonoType>, span: Span, caller: Int? }
+// `span` is where the function is used.
+type InstItem = .{ func_id: FuncId, subst: Dict<String, MonoType>, span: Span }
 
 type Specialization = .{ func: FunctionDef, generic: FuncId, subst: Dict<String, MonoType> }
 
@@ -1786,17 +1784,30 @@ fn rewrite_if_spine(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoC
 // ── Types that cannot be hashed ──────────────────────────────────
 // Only the uses of a generic function tell whether it hashes a type that it cannot. The error
 // belongs to the use that chose the type, which can be several calls away from the `Dict`.
-// A specialization, by its index, that hashes the unsupported type `key.ty` because of its type
-// parameter `param`.
-type BadParam = .{ specialization: Int, param: String, key: HashedType }
+// A part of a type argument: the type parameter, and which of the `type_parts` to take at each
+// step into its type.
+type ArgPart = .{ param: String, path: Vector<Int> }
 
-fn unsupported_key_errors(
-  ctx: MonoCtx,
-  specializations: Vector<Specialization>,
-  items: Vector<InstItem>,
-) Vector<diag.DiagKind> {
+// A specialization, by its index, that hashes the unsupported type `key.ty`, which is the part
+// `part` of its type arguments.
+type BadPart = .{ specialization: Int, part: ArgPart, key: HashedType }
+
+// A use of a generic function in the specialization `caller`, or in a function that is not
+// generic.
+type GenericUse = .{ item: InstItem, caller: Int? }
+
+// The uses in a specialization where each occurrence of a certain type in its type arguments
+// is replaced by a type of its own, which tells the part `parts[i]` that it stands for. See
+// `mark_type`.
+type MarkedUses = .{ items: Vector<InstItem>, parts: Vector<ArgPart> }
+
+type MarkedType = .{ ty: MonoType, parts: Vector<ArgPart> }
+
+fn unsupported_key_errors(ctx: MonoCtx, specializations: Vector<Specialization>) Vector<
+  diag.DiagKind,
+> {
   hashed_params: Dict<Int, Vector<HashedType>> = Dict.new()
-  bad: Vector<BadParam> = []
+  bad: Vector<BadPart> = []
 
   for spec, i in specializations {
     if !spec.subst.values().any(fn(ty) { !is_key_type(ctx.env, ty) }) {
@@ -1815,7 +1826,8 @@ fn unsupported_key_errors(
           ty := spec.subst[param].unwrap_or(h.ty)
 
           if !is_key_type(ctx.env, ty) {
-            bad = .append(.{ specialization: i, param, key: .{ ty, used_as: h.used_as } })
+            key := HashedType.{ ty, used_as: h.used_as }
+            bad = .append(.{ specialization: i, part: .{ param, path: [] }, key })
           }
         },
         _ => {},
@@ -1826,7 +1838,7 @@ fn unsupported_key_errors(
   if bad.len() == 0 {
     []
   } else {
-    ctx.errors_at_uses(specializations, items, bad)
+    ctx.errors_at_uses(specializations, bad)
   }
 }
 
@@ -1861,30 +1873,23 @@ fn hashed_in_expr(ctx: MonoCtx, found: Vector<HashedType>, expr: CoreExpr) Vecto
 }
 
 // One error at each use that chose an unsupported type.
-fn errors_at_uses(
-  ctx: MonoCtx,
-  specializations: Vector<Specialization>,
-  items: Vector<InstItem>,
-  bad: Vector<BadParam>,
-) Vector<diag.DiagKind> {
-  uses: Dict<String, Vector<InstItem>> = Dict.new()
-
-  for item in items {
-    key := ctx.item_key(item.func_id, item.subst)
-    uses[key] = .unwrap_or([]).append(item)
-  }
+fn errors_at_uses(ctx: MonoCtx, specializations: Vector<Specialization>, bad: Vector<BadPart>) Vector<
+  diag.DiagKind,
+> {
+  uses := ctx.uses_of_generics(specializations)
 
   errors: Vector<diag.DiagKind> = []
   seen: Dict<String, Bool> = Dict.new()
+  marked: Dict<String, MarkedUses> = Dict.new()
   i := 0
 
-  // Uses in a generic function that only pass the type on add the parameter it came with.
+  // Uses in a generic function that only pass the type on add the part that it came with.
   for i < bad.len() {
     target := bad[i]
     i = .inc()
     spec := specializations[target.specialization]
     type_text := type_key(target.key.ty)
-    place := "${target.specialization}:${target.param}:${type_text}"
+    place := "${target.specialization}:${target.part.param}:${target.part.path}:${type_text}"
 
     if seen.has(place) {
       continue
@@ -1892,26 +1897,76 @@ fn errors_at_uses(
 
     seen[place] = true
 
-    for item in uses[ctx.item_key(spec.generic, spec.subst)].unwrap_or([]) {
-      sources := case item.caller {
-        .Some(caller) => ctx.params_behind(specializations[caller], item, target),
-        .None => [],
-      }
+    for use_there in uses[ctx.item_key(spec.generic, spec.subst)].unwrap_or([]) {
+      item := use_there.item
+      passed_on := false
 
-      for param in sources {
-        bad = .append(.{ specialization: item.caller.unwrap_or(0), param, key: target.key })
+      case use_there.caller {
+        .Some(caller) => {
+          marked_key := "${caller}:${type_text}"
+          around := case marked[marked_key] {
+            .Some(known) => known,
+            .None => ctx.marked_uses(specializations[caller], target.key.ty),
+          }
+          marked[marked_key] = around
+
+          for part in ctx.parts_behind(around, item, target) {
+            passed_on = true
+            bad = .append(.{ specialization: caller, part, key: target.key })
+          }
+        },
+        .None => {},
       }
 
       at := "${item.span.file_id}:${item.span.start}:${item.span.end}:${type_text}"
 
-      if sources.len() == 0 and !seen.has(at) {
+      if !passed_on and !seen.has(at) {
         seen[at] = true
         errors = .append(unsupported_key_error(item.span, target.key, ctx.use_reason(item.func_id)))
       }
     }
   }
 
-  errors
+  in_source_order(errors)
+}
+
+// The uses by `item_key`. Each function is looked at by itself, since functions that compare
+// the same type share the generated comparison and the uses in it.
+fn uses_of_generics(ctx: MonoCtx, specializations: Vector<Specialization>) Dict<
+  String,
+  Vector<GenericUse>,
+> {
+  uses: Dict<String, Vector<GenericUse>> = Dict.new()
+
+  for _, func in ctx.func_map {
+    if !ctx.type_params.has(func.func_id.id) {
+      uses = ctx.add_uses(uses, func.body, .None)
+    }
+  }
+
+  for spec, i in specializations {
+    ctx.subst = spec.subst
+    uses = ctx.add_uses(uses, spec.func.body, .Some(i))
+  }
+
+  uses
+}
+
+fn add_uses(ctx: MonoCtx, uses: Dict<String, Vector<GenericUse>>, body: CoreExpr, caller: Int?) Dict<
+  String,
+  Vector<GenericUse>,
+> {
+  for item in ctx.uses_in(body) {
+    key := ctx.item_key(item.func_id, item.subst)
+    uses[key] = .unwrap_or([]).append(.{ item, caller })
+  }
+
+  uses
+}
+
+fn uses_in(ctx: MonoCtx, body: CoreExpr) Vector<InstItem> {
+  queue := InstQueue.{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() }
+  collect_instantiations(body, ctx, queue).items
 }
 
 fn item_key(ctx: MonoCtx, func_id: FuncId, subst: Dict<String, MonoType>) String {
@@ -1925,53 +1980,87 @@ fn item_key(ctx: MonoCtx, func_id: FuncId, subst: Dict<String, MonoType>) String
   )
 }
 
-// The type parameters of `caller` that the unsupported type came with, if the use `item` in it
-// does not choose the type itself.
-fn params_behind(ctx: MonoCtx, caller: Specialization, item: InstItem, target: BadParam) Vector<
-  String,
-> {
-  key := target.key.ty
-  is_whole := item.subst[target.param] == .Some(key)
-  own_params := ctx.type_params_of(caller.generic)
-  carriers := own_params.filter(fn(name) { caller.subst[name]
-    .map(fn(ty) { mentions(ty, key) })
-    .unwrap_or(false) })
-
-  case ctx.arg_as_written(caller.generic, item, target.param) {
-    .Some(.Var(name)) => [name],
-    .Some(ty) => if is_whole {
-      []
-    } else {
-      carriers.filter(fn(name) {
-        mentions(ty, .Var(name))
-      })
-    },
-    // A method of a contract is only known for a certain type.
-    .None => carriers,
-  }
-}
-
-fn mentions(ty: MonoType, part: MonoType) Bool {
-  ty == part or type_parts(ty).any(fn(p) { mentions(p, part) })
-}
-
-// The type argument `param` of the use `item`, in terms of the type parameters of the generic
-// function that it is in.
-fn arg_as_written(ctx: MonoCtx, generic: FuncId, item: InstItem, param: String) MonoType? {
-  func := try ctx.func_map[generic.id]
+fn marked_uses(ctx: MonoCtx, caller: Specialization, key: MonoType) MarkedUses {
+  parts: Vector<ArgPart> = []
   ctx.subst = Dict.new()
 
-  for name in ctx.type_params_of(generic) {
-    ctx.subst[name] = .Var(name)
+  for param, ty in caller.subst {
+    m := mark_type(ty, key, .{ param, path: [] }, parts)
+    ctx.subst[param] = m.ty
+    parts = m.parts
   }
 
-  found := collect_instantiations(
-    func.body,
-    ctx,
-    .{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() },
-  )
-  use_there := try found.items.find(fn(i) { i.func_id == item.func_id and i.span == item.span })
-  use_there.subst[param]
+  func := case ctx.func_map[caller.generic.id] {
+    .Some(found) => found,
+    .None => return .{ items: [], parts },
+  }
+  .{ items: ctx.uses_in(apply_subst_to_expr(func.body, ctx.subst)), parts }
+}
+
+// Replace each occurrence of `key` in `ty` by a type without a declaration, so that nothing
+// depends on what it is. No other type has a negative id: this one tells the index in `parts`
+// of the part that it stands for. `part` is the one that `ty` itself is.
+fn mark_type(ty: MonoType, key: MonoType, part: ArgPart, parts: Vector<ArgPart>) MarkedType {
+  if ty == key {
+    return .{ ty: .Named(.{ id: -1 - parts.len() }, []), parts: parts.append(part) }
+  }
+
+  inner := type_parts(ty)
+
+  for t, i in inner {
+    m := mark_type(t, key, .{ param: part.param, path: part.path.append(i) }, parts)
+    inner[i] = m.ty
+    parts = m.parts
+  }
+
+  .{ ty: with_type_parts(ty, inner), parts }
+}
+
+fn marked_part(marked: MarkedUses, ty: MonoType) ArgPart? {
+  case ty {
+    .Named(tid, _) => if tid.id < 0 {
+      .Some(marked.parts[-1 - tid.id])
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+fn unmarked(marked: MarkedUses, ty: MonoType, key: MonoType) MonoType {
+  if marked.marked_part(ty).is_some() {
+    key
+  } else {
+    with_type_parts(ty, type_parts(ty).map(fn(t) { marked.unmarked(t, key) }))
+  }
+}
+
+// The parts of the type arguments of the function around the use `item` that `target` comes
+// from. There is none if the function chooses the type itself. A comparison can use a function
+// several times at one place, so the type arguments tell which use it is.
+fn parts_behind(ctx: MonoCtx, marked: MarkedUses, item: InstItem, target: BadPart) Vector<ArgPart> {
+  key := target.key.ty
+  params := ctx.type_params_of(item.func_id)
+
+  collect use_there in marked.items {
+    if use_there.func_id != item.func_id
+      or use_there.span != item.span
+      or params.any(fn(name) { use_there.subst[name].map(fn(ty) { marked.unmarked(ty, key) })
+        != item.subst[name] }) {
+      continue
+    }
+
+    ty := use_there.subst[target.part.param].unwrap_or(.Void)
+
+    for step in target.part.path {
+      ty = type_parts(ty)[step]
+    }
+
+    case marked.marked_part(ty) {
+      .Some(part) => part,
+      .None => continue,
+    }
+  }
 }
 
 fn use_reason(ctx: MonoCtx, fid: FuncId) String {
@@ -2003,7 +2092,6 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) Monomorphized
   ctx := MonoCtx.{
     type_params: collect_module_type_params(module.functions, func_map),
     subst: Dict.new(),
-    caller: .None,
     func_map,
     env: module.type_env,
     builtins,
@@ -2116,7 +2204,6 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) Monomorphized
         }
 
         ctx.subst = item.subst
-        ctx.caller = .Some(specializations.len())
         queue = collect_instantiations(specialized.body, ctx, queue)
         specializations = .append(.{ func: specialized, generic: item.func_id, subst: item.subst })
       },
@@ -2125,8 +2212,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) Monomorphized
   }
 
   ctx.subst = Dict.new()
-  ctx.caller = .None
-  diagnostics := ctx.unsupported_key_errors(specializations, queue.items)
+  diagnostics := ctx.unsupported_key_errors(specializations)
   rewritten: Vector<FunctionDef> = []
   parts_eqs := collect key, func in queue.parts_eqs {
     func.func_id = .{ id: next_func_id }

@@ -384,7 +384,7 @@ pub fn key_errors(typed: TypedModule) KeyErrors {
   }
 
   sources := statements.sources.concat(found.sources).filter(fn(e) { !has_key_of(written, e) })
-  errors := written.concat(sources).map(fn(e) { e.error })
+  errors := in_source_order(written.concat(sources).map(fn(e) { e.error }))
   others := statements.others.concat(found.others)
 
   .{
@@ -507,4 +507,17 @@ fn names_generic(typed: TypedModule, expr: Expr) Bool {
     .Some(found) => found.type_params.len() > 0,
     .None => false,
   }
+}
+
+/// Sort errors by their place. Those of one file are together.
+pub fn in_source_order(errors: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  errors.sort_by(fn(a, b) {
+    (x, y) := (a.span(), b.span())
+
+    cond {
+      x.file_id != y.file_id => x.file_id.compare(y.file_id),
+      x.start != y.start => x.start.compare(y.start),
+      _ => x.end.compare(y.end),
+    }
+  })
 }
