@@ -35,24 +35,27 @@ fn wymix(a: Int, b: Int) Int {
   low ^ high
 }
 
+// The stage0 compiler cannot index a type parameter with `[...]`, so these use `at`.
 // Read 3 bytes for short keys (1-3 bytes).
-fn wyr3(bytes: Vector<Byte>, off: Int, len: Int) Int {
-  bytes[off].to_int() << 16 | bytes[off + (len >> 1)].to_int() << 8 | bytes[off + len - 1].to_int()
+fn wyr3<B: IndexRead<Byte>>(bytes: B, off: Int, len: Int) Int {
+  bytes.at(off).to_int() << 16
+    | bytes.at(off + (len >> 1)).to_int() << 8 | bytes.at(off + len - 1).to_int()
 }
 
 // Read 4 LE bytes as u64.
-fn wyr4(bytes: Vector<Byte>, off: Int) Int {
-  bytes[off].to_int()
-    | bytes[off + 1].to_int() << 8 | bytes[off + 2].to_int() << 16 | bytes[off + 3].to_int() << 24
+fn wyr4<B: IndexRead<Byte>>(bytes: B, off: Int) Int {
+  bytes.at(off).to_int()
+    | bytes.at(off + 1).to_int() << 8 | bytes.at(off + 2).to_int() << 16
+    | bytes.at(off + 3).to_int() << 24
 }
 
 // Read 8 LE bytes as u64.
-fn wyr8(bytes: Vector<Byte>, off: Int) Int {
+fn wyr8<B: IndexRead<Byte>>(bytes: B, off: Int) Int {
   wyr4(bytes, off) | wyr4(bytes, off + 4) << 32
 }
 
-// Full wyhash v3 on a byte vector with given seed.
-fn wyhash(bytes: Vector<Byte>, seed: Int) Int {
+// Full wyhash v3 on the bytes of a string or a vector, with given seed.
+fn wyhash<B: IndexRead<Byte>>(bytes: B, seed: Int) Int {
   len := bytes.len()
   seed = seed ^ secret_0()
 
@@ -109,7 +112,7 @@ fn wyhash(bytes: Vector<Byte>, seed: Int) Int {
 
 /// Hash a string's UTF-8 bytes using wyhash v3.
 pub fn hash_text(text: String) Int {
-  wyhash(text.utf8_bytes(), 0)
+  wyhash(text, 0)
 }
 
 /// Mix a word into a running hash using wymix.
