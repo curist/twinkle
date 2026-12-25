@@ -222,6 +222,13 @@ pub fn suite() runner.Suite {
         "s :=\n  \\\\Hi \${add(1, 2)} \${if n == 1 { \"a\" } else { \"b\" }}\n  \\\\bye\n",
       ),
     )
+    .test(
+      "drops all braces around the value of an arm at once",
+      prints(
+        "y := case x {\n  1 => { { b } },\n  2 => { { { return b } } },\n  3 => { { f(); } },\n  4 => { { { return\n    \\\\a\n    \\\\b\n    } } },\n  _ => { { // why\n b } },\n}\n",
+        "y := case x {\n  1 => b,\n  2 => return b,\n  3 => {\n    f();\n  },\n  4 => return\n    \\\\a\n    \\\\b\n  ,\n  _ => {\n    // why\n    b\n  },\n}\n",
+      ),
+    )
     .test("keeps the programs of the repository", test_program_files)
     .test(
       "keeps the target of a rebind with an elided receiver as written",

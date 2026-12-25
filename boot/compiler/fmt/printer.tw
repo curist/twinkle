@@ -2286,19 +2286,24 @@ fn join_arm_docs(
 // True when an arm is printed as `return` with a `\\` block as its last lines. Any
 // other multiline value in an arm is printed inside braces or as a cooked string.
 fn arm_body_ends_in_multiline(body: Expr, tm: TriviaMap) Bool {
-  case body.kind {
-    .BlockExpr(block) => if can_unwrap_arm_stmt(block, tm) {
-      case block.stmts[0] {
-        .Return(r) => case r.value {
-          .Some(value) => expr_is_multiline(value, tm),
-          .None => false,
-        },
-        _ => false,
-      }
-    } else {
-      false
-    },
-    _ => false,
+  block := case body.kind {
+    .BlockExpr(block) => block,
+    _ => return false,
+  }
+
+  if can_unwrap_arm_stmt(block, tm) {
+    return case block.stmts[0] {
+      .Return(r) => case r.value {
+        .Some(value) => expr_is_multiline(value, tm),
+        .None => false,
+      },
+      _ => false,
+    }
+  }
+
+  case only_value(block, tm) {
+    .Some(expr) => arm_body_ends_in_multiline(expr, tm),
+    .None => false,
   }
 }
 
@@ -2358,15 +2363,26 @@ fn format_arm_body(body: Expr, tm: TriviaMap) Doc {
     }
   }
 
-  case block.tail {
-    .Some(expr) => if block.stmts.len() == 0
-      and tm.get_trivia(expr.span.start).len() == 0
-      and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
-      format_expr(expr, tm).accepting(expr.span.start, block.span.start, block.span.end)
-    } else {
-      format_block(block, tm)
-    },
+  case only_value(block, tm) {
+    .Some(expr) => format_arm_body(expr, tm).accepting(
+      expr.span.start,
+      block.span.start,
+      block.span.end,
+    ),
     .None => format_block(block, tm),
+  }
+}
+
+// The value of a block that has nothing else in it, not even a comment.
+fn only_value(block: Block, tm: TriviaMap) Expr? {
+  expr := try block.tail
+
+  if block.stmts.len() == 0
+    and tm.get_trivia(expr.span.start).len() == 0
+    and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
+    .Some(expr)
+  } else {
+    .None
   }
 }
 
