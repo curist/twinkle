@@ -651,11 +651,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "formatting returns a full-document edit",
+      "formatting returns a full-document edit, also for a document with a warning",
       fn() {
         docs := document_store
           .empty()
-          .open("file:///tmp/format.tw", "fn f() String { \"\\u{0065}\" }", .Some(1))
+          .open("file:///tmp/format.tw", "fn f() String {\n\\\\one line\n}", .Some(1))
         state := server_core.State.{
           initialized: true,
           shutdown_requested: false,
@@ -690,7 +690,7 @@ pub fn suite() runner.Suite {
         edit := edits[0]
         try assert.equal(
           try edit.decode(json.field("newText", json.string())),
-          "fn f() String {\n  \"e\"\n}\n",
+          "fn f() String {\n  \\\\one line\n}\n",
         )
         .Ok({})
       },
@@ -738,7 +738,7 @@ pub fn suite() runner.Suite {
         edit := edits[0]
         try assert.equal(
           try edit.decode(json.field("newText", json.string())),
-          "fn f() String {\n  \"e\"\n}\n",
+          "fn f() String {\n  \"\\u{0065}\"\n}\n",
         )
         .Ok({})
       },
