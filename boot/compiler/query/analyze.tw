@@ -108,6 +108,14 @@ pub type FrontendCounts = .{
   check_type_map_entries: Int,
 }
 
+/// A module as discovery found it: its text, its syntax tree and what it imports.
+pub type ModuleInput = .{
+  source: overlay.SourceText,
+  source_hash: Int,
+  parsed: cache.ParsedModule,
+  dep_plan: DependencyPlan,
+}
+
 pub type AnalysisState = .{
   cache: cache.Store,
   overlay: overlay.Overlay,
@@ -117,6 +125,9 @@ pub type AnalysisState = .{
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
   shared_types: Vector<SharedTypeEntry>,
+  // What discovery read, by canonical path. The later phases use it instead of reading,
+  // parsing and planning again.
+  inputs: Dict<String, ModuleInput>,
   shared_type_origins: Dict<Int, String>,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
@@ -273,6 +284,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     interfaces: Dict.new(),
     failed: Dict.new(),
     shared_types: initial_shared,
+    inputs: Dict.new(),
     shared_type_origins: base.type_origins,
     module_order: [],
     module_runners: Dict.new(),
@@ -1314,6 +1326,13 @@ fn discover_module(
     acc.state.timings.plan_deps = acc.state.timings.plan_deps + (date.now() - t_plan0)
   }
 
+  acc.state.inputs[canonical] = .{
+    source: loaded.source,
+    source_hash: loaded.source_hash,
+    parsed: parsed_load.parsed,
+    dep_plan,
+  }
+
   dep_canonicals: Vector<String> = collect dep in dep_plan.dependencies {
     dep.canonical_path
   }
@@ -1498,6 +1517,15 @@ fn fold_group_sibling_hashes(
   h
 }
 
+/// What discovery found for a module. A module that it could not read, parse or plan ends the
+/// analysis before this is asked.
+fn discovered(state: AnalysisState, canonical: String) ModuleInput {
+  case state.inputs[canonical] {
+    .Some(input) => input,
+    .None => error("internal: module '${canonical}' was not discovered"),
+  }
+}
+
 /// Resolve + typecheck + publish a single-module SCC using the normal per-module
 /// tail (build_import_env → resolve_and_check_local → publish_interface). Reuses
 /// the existing helpers so the published interface
@@ -1525,42 +1553,8 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     return .{ env: base, state: cur, diagnostics: [], ok: false, rewrites: [], lints: [] }
   }
 
-  module_id := identity.from_path(canonical)
-  loaded := case cur.load_source(canonical, module_id, .None, .None) {
-    .Ok(v) => v,
-    .Err(err) => return .{
-      env: base,
-      state: err.state.mark_failed(canonical),
-      diagnostics: err.diagnostics,
-      ok: false,
-      rewrites: [],
-      lints: [],
-    },
-  }
-  cur = loaded.state
-  parsed_load := case cur.parse_cached(canonical, loaded.source, loaded.source_hash) {
-    .Ok(v) => v,
-    .Err(err) => return .{
-      env: base,
-      state: err.state.mark_failed(canonical),
-      diagnostics: err.diagnostics,
-      ok: false,
-      rewrites: [],
-      lints: [],
-    },
-  }
-  cur = parsed_load.state
-  dep_plan := case cur.plan_dependencies(canonical, parsed_load.parsed, loaded.source) {
-    .Ok(p) => p,
-    .Err(err) => return .{
-      env: base,
-      state: err.state.mark_failed(canonical),
-      diagnostics: err.diagnostics,
-      ok: false,
-      rewrites: [],
-      lints: [],
-    },
-  }
+  input := cur.discovered(canonical)
+  dep_plan := input.dep_plan
 
   ienv := build_import_env(base, cur, dep_plan, canonical)
   cur = ienv.state
@@ -1599,7 +1593,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   context_hash := keys.mix_word(hashes.context_hash, local_type_start)
   runner := stage_runner.new(
     canonical,
-    loaded.source_hash,
+    input.source_hash,
     hashes.deps_hash,
     context_hash,
     dep_plan.is_internal,
@@ -1612,9 +1606,9 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   local := case cur.resolve_and_check_local(
     canonical,
     runner,
-    parsed_load.parsed,
+    input.parsed,
     env,
-    loaded.source,
+    input.source,
     [],
     dep_plan,
   ) {
@@ -1632,10 +1626,10 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   t_publish0 := date.now()
   next := local.state.publish_interface(
     canonical,
-    parsed_load.parsed,
+    input.parsed,
     local.checked,
     local_type_start,
-    loaded.source_hash,
+    input.source_hash,
     hashes.deps_hash,
   )
 
@@ -1645,9 +1639,9 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
 
   t_unused0 := date.now()
   findings := next.collect_local_findings(
-    parsed_load.parsed,
+    input.parsed,
     local.checked,
-    loaded.source,
+    input.source,
     dep_plan.is_internal,
   )
 
@@ -1944,55 +1938,18 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
   }
 
-  // Load parsed module / source / dep plan for each member (idempotent —
-  // discovery already cached these).
   loaded_members: Vector<GroupMember> = []
 
   for m in members {
-    module_id := identity.from_path(m)
-    ld := case cur.load_source(m, module_id, .None, .None) {
-      .Ok(v) => v,
-      .Err(err) => return .{
-        member_envs: Dict.new(),
-        state: err.state.mark_members_failed(members),
-        diagnostics: err.diagnostics,
-        ok: false,
-        rewrites: [],
-        lints: [],
-      },
-    }
-    cur = ld.state
-    pl := case cur.parse_cached(m, ld.source, ld.source_hash) {
-      .Ok(v) => v,
-      .Err(err) => return .{
-        member_envs: Dict.new(),
-        state: err.state.mark_members_failed(members),
-        diagnostics: err.diagnostics,
-        ok: false,
-        rewrites: [],
-        lints: [],
-      },
-    }
-    cur = pl.state
-    dp := case cur.plan_dependencies(m, pl.parsed, ld.source) {
-      .Ok(p) => p,
-      .Err(err) => return .{
-        member_envs: Dict.new(),
-        state: err.state.mark_members_failed(members),
-        diagnostics: err.diagnostics,
-        ok: false,
-        rewrites: [],
-        lints: [],
-      },
-    }
+    input := cur.discovered(m)
     empty_diags: Vector<diag.DiagKind> = []
     loaded_members = .append(
       GroupMember.{
         canonical: m,
-        parsed: pl.parsed,
-        source: ld.source,
-        source_hash: ld.source_hash,
-        dep_plan: dp,
+        parsed: input.parsed,
+        source: input.source,
+        source_hash: input.source_hash,
+        dep_plan: input.dep_plan,
         decl_env: base,
         decl_diags: empty_diags,
         idx_start: 0,
