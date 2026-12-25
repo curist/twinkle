@@ -154,6 +154,17 @@ class Function:
             ways.append(lambda x: [0])
             head, tail = [f'{v} := collect {i} in 0..{n} {{'], [value]
 
+        # Now and then the loop also looks at what it builds, or returns it.
+        look = r.randrange(6) if appends else None
+        if look == 0:
+            tail.append(f'{j} = {v}.len()\n    println("${{{j}}}")')
+        elif look == 1 and depth == 0:
+            at = r.randrange(60)
+            tail.append(f'if {i} == {at} {{ return {f".Some({v})" if self.optional else v} }}')
+        elif look == 2:
+            at = r.randrange(1, 9)
+            tail.append(f'if {i} % {at} == 0 {{ println("${{dg({v})}}") }}')
+
         def model(o):
             out = [self.elem(b) for b in range(base)]
             for rounds, _, _ in inside:
@@ -171,6 +182,12 @@ class Function:
                     break
                 if end != 'continue':
                     out += [self.elem(x + j + more) for way in ways for more in way(x)]
+                    if look == 0:
+                        self.printed.append(str(len(out)))
+                    elif look == 1 and depth == 0 and a == at:
+                        raise Leave(out)
+                    elif look == 2 and a % at == 0:
+                        self.printed.append(str(digest(out)))
             self.printed += self.lines(inside)
             return out
         return before + head + [f'  {t}' for t in [f'{j} := 0'] + lines + tail] + ['}'] + after, v, model
