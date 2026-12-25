@@ -1,0 +1,49 @@
+use @std.proc
+
+type Point = .{ x: Int, y: Int }
+
+fn add(a: Int, b: Int) Int { a + b }
+
+fn long(n: Int) String {
+  \\This is a rather long line of help text that goes on for quite a while and ends in a number: ${add(n, 2)}
+  \\${if n == 1 { "one" } else { "many" }} "quoted" \n $ {}
+  \\${case n { 1 => { m := n + 1; "${m}" }, _ => "other" }}|${cond { n > 1 => "big", _ => "small" }}
+  \\
+}
+
+fn picked(n: Int) String {
+  case n {
+    1 => { return
+      \\${(fn(a: Int) Int { b := a * 2; b })(n)} ${[1, 2, 3].map(fn(x) { y := x + n; y })}
+      \\${{ p := Point.{ x: n, y: 2 }; p.x + p.y }} ${"in ${if n == 1 { "a\tb" } else { r"\d" }}"}
+    },
+    _ => { { "none" } },
+  }
+}
+
+fn nested(n: Int) String {
+  \\${"${if n == 1 {
+    // A line break can stand in an inner string.
+    "x" // and a comment
+  } else { "y" }}"} end
+  \\last
+}
+
+fn same(a: String, b: String) Int {
+  if a == b { return 0 }
+  println("${a}\n!=\n${b}")
+  1
+}
+
+bad := same(
+  long(1),
+  "This is a rather long line of help text that goes on for quite a while and ends in a number: 3\none \"quoted\" \\n $ {}\n2|small\n",
+)
+bad = bad + same(picked(1), "2 [2, 3, 4]\n3 in a\tb")
+bad = bad + same(picked(2), "none")
+bad = bad + same(nested(1), "x end\nlast")
+bad = bad + same(
+  \\of ${if bad == 0 { "none" } else { "some" }}
+  \\!
+  , "of none\n!")
+proc.exit(bad)

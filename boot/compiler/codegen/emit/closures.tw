@@ -2,12 +2,9 @@
 
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId, SlotInfo}
-use compiler.codegen.emit.anyref.{
-  emit_box_to_anyref, emit_unbox_from_anyref, sum_to_variant_helper_sym, variant_to_sum_helper_sym,
-}
+use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, LocalEntry, lookup_func_sym, lookup_slot}
-use compiler.codegen.emit.helper_collectors.{is_sum_mono}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
@@ -210,13 +207,7 @@ pub fn emit_global_closure_call(
     .Void => out.concat([.Drop, .I32Const(0), .RefI31, .LocalSet(result_idx)]),
     .Never => out,
     _ => {
-      out = if is_sum_mono(result_mono, ctx.env) {
-        out
-          .append(.RefCast(true, .Named("rt_types__Variant")))
-          .append(.Call(variant_to_sum_helper_sym(result_mono)))
-      } else {
-        emit_unbox_from_anyref(result_mono, ctx.backend, out)
-      }
+      out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
       out.append(.LocalSet(result_idx))
     },
   }
@@ -262,13 +253,7 @@ fn emit_universal_closure_call(
     .Void => out.concat([.Drop, .I32Const(0), .RefI31, .LocalSet(result_idx)]),
     .Never => out,
     _ => {
-      out = if is_sum_mono(result_mono, ctx.env) {
-        out
-          .append(.RefCast(true, .Named("rt_types__Variant")))
-          .append(.Call(variant_to_sum_helper_sym(result_mono)))
-      } else {
-        emit_unbox_from_anyref(result_mono, ctx.backend, out)
-      }
+      out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
       out.append(.LocalSet(result_idx))
     },
   }
@@ -376,13 +361,7 @@ fn emit_universal_closure_call_and_return(
     ),
     .Never => out.append(.Unreachable),
     _ => {
-      out = if is_sum_mono(result_mono, ctx.env) {
-        out
-          .append(.RefCast(true, .Named("rt_types__Variant")))
-          .append(.Call(variant_to_sum_helper_sym(result_mono)))
-      } else {
-        emit_unbox_from_anyref(result_mono, ctx.backend, out)
-      }
+      out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
       out.append(.Return)
     },
   }
@@ -482,11 +461,7 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
       body = .append(.RefI31)
     },
     .Never => body = .append(.Unreachable),
-    _ => if is_sum_mono(func.return_mono, ctx.env) {
-      body = .append(.Call(sum_to_variant_helper_sym(func.return_mono)))
-    } else {
-      body = emit_box_to_anyref(func.return_mono, ctx.backend, body)
-    },
+    _ => body = emit_box_to_anyref(func.return_mono, ctx.backend, body),
   }
 
   .{ name: tramp_sym, params: [.Anyref, .Anyref], results: [.Anyref], locals, body }

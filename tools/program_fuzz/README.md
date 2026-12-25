@@ -25,6 +25,12 @@ python3 tools/program_fuzz/run.py --help
 | `equality` | `==`, `!=` and `eq` on nested types with an own `eq`, NaN, cells and shared parts | a model of the types |
 | `keys` | generic functions that use their type parameters as keys, directly, through each other and through `eq` and `to_string` | a model that follows every function with every type it is used at |
 | `tasks` | tasks, channels, failures and deadlocks | a model of the scheduler |
+| `vectors` | vectors of `Int`, `Float`, `Bool` and `Byte` that move between variables, records, enums, tuples, closures and helpers of one module | a model with values that cannot change |
+| `vector_flows` | the same vectors passed through another module: generic functions, cells, dicts, tasks, old versions beside updated ones | the same statements in Python |
+| `large_vectors` | slices, joins and updates of vectors with up to some ten thousand elements, whose old versions are kept and used again | lists in Python |
+| `index_writes` | generic functions that assign through `IndexRead` and `IndexWrite`, with vectors and with a type that logs each call | a model; a function with concrete types |
+| `captures` | closures that capture vectors, records and closures, and update what they captured | the same statements in Python |
+| `function_values` | functions of every kind as values, sent through each place that a value can take | a model |
 
 ## A failure
 
@@ -74,6 +80,9 @@ line, and may only end with the errors named there. A program without a wanted o
 the same as the first one of the list. Add its name to `GENERATORS`
 in `run.py`. All randomness must come from `random.Random(seed)`, and nothing may depend on the
 order of a `set`.
+
+`captures` and `vector_flows` write each statement twice, for Twinkle and for Python, and run
+the second text to get the output.
 
 `language.py` generates statements and expressions together with their meaning. `values`,
 `closures`, `order` and `exits` only choose how often each form occurs and add a few. A new form

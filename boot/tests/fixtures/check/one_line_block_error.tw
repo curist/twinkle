@@ -1,0 +1,3 @@
+use .one_line_block_lib
+
+n: Int = one_line_block_lib.s

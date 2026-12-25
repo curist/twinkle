@@ -231,12 +231,12 @@ fn expr_shape(expr: Expr) String {
   list(name, expr.fold_parts([], expr_part, block_part))
 }
 
-// The formatter drops the braces around a body with a single expression.
+// The formatter drops all braces around a body with a single expression.
 fn body_shape(body: Expr) String {
   case body.kind {
     .BlockExpr(block) => case block.tail {
       .Some(tail) => if block.stmts.len() == 0 {
-        return expr_shape(tail)
+        return body_shape(tail)
       },
       .None => {},
     },

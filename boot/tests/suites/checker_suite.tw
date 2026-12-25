@@ -2250,16 +2250,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { Int.no_such(1) }"
         msgs := try check_errs_builtins(src)
-        found := false
-
-        for m in msgs {
-          if m.contains("Int.no_such") or m.contains("undefined variable") {
-            found = true
-          }
-        }
-
-        try assert.is_true(found)
-        .Ok({})
+        assert.equal(msgs, ["type `Int` has no function `no_such`"])
       },
     )
     .test(

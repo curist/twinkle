@@ -195,8 +195,11 @@ fn load_group_from_source(src: String, stem: String, receiver: String?, env: Res
 > {
   parsed := parser.parse(src, 0)
 
-  if parsed.diagnostics.len() > 0 {
-    return .Err("parse error: ${parsed.diagnostics[0].message()}")
+  for d in parsed.diagnostics {
+    case d {
+      .Error(_) => return .Err("parse error: ${d.message()}"),
+      .Warning(_) => {},
+    }
   }
 
   sigs: Vector<FunctionSig> = []

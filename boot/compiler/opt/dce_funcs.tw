@@ -23,11 +23,11 @@
 //! codegen) never spends time analyzing witnesses that would be discarded anyway.
 
 use compiler.anf.{AnfFunctionDef, AnfModule}
-use compiler.anf_analysis.{collect_func_refs}
+use compiler.anf_analysis.{collect_free_locals, collect_func_refs}
 
-// Drop functions unreachable from the module roots. If no root is found (a
-// degenerate module with neither an init function nor lib exports), the module is
-// returned unchanged rather than emptied.
+// Drop functions unreachable from the module roots. A module without statements or lib
+// exports has none, and `twk ir` and `twk wat` still show its functions. There all functions
+// count as roots that can stand alone.
 pub fn sweep_dead_functions(m: AnfModule) AnfModule {
   by_id: Dict<Int, AnfFunctionDef> = Dict.new()
 
@@ -67,9 +67,13 @@ pub fn sweep_dead_functions(m: AnfModule) AnfModule {
     }
   }
 
-  // Degenerate module with no roots: leave it untouched.
   if work.len() == 0 {
-    return m
+    for f in m.functions {
+      if stands_alone(f) {
+        reachable[f.func_id.id] = true
+        work = .append(f.func_id.id)
+      }
+    }
   }
 
   i := 0
@@ -103,4 +107,16 @@ pub fn sweep_dead_functions(m: AnfModule) AnfModule {
 
   m.functions = kept
   m
+}
+
+// Whether the body only uses its own variables. The body of a closure that captures some gets
+// them from the function that creates the closure, so without that function it means nothing.
+fn stands_alone(f: AnfFunctionDef) Bool {
+  declared: Dict<Int, Bool> = Dict.new()
+
+  for p in f.params {
+    declared[p.local.id] = true
+  }
+
+  collect_free_locals(f.body, declared).len() == 0
 }

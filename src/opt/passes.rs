@@ -377,7 +377,7 @@ fn copy_propagate_op(
 /// Fold `Let(t, ABinOp/AUnOp with literal operands, body)` into
 /// `Let(t, AInit(result), body)`. Copy propagation will then eliminate `t`.
 ///
-/// Division/modulo by zero literals are left as-is (runtime trap is intended).
+/// A division that traps is left as it is (runtime trap is intended).
 ///
 /// Returns `(new_expr, changed)`.
 pub fn constant_fold(body: AnfExpr) -> (AnfExpr, bool) {
@@ -427,11 +427,11 @@ fn fold_binop(op: BinOp, left: &Atom, right: &Atom) -> Option<Atom> {
                 BinOp::Add => a.wrapping_add(*b),
                 BinOp::Sub => a.wrapping_sub(*b),
                 BinOp::Mul => a.wrapping_mul(*b),
-                // Leave div/mod by zero for runtime trap.
-                BinOp::Div if *b == 0 => return None,
-                BinOp::Div => *a / *b,
+                // A division that traps does so at runtime. `checked_div` has no result for
+                // a zero divisor and for `i64::MIN / -1`.
+                BinOp::Div => a.checked_div(*b)?,
                 BinOp::Mod if *b == 0 => return None,
-                BinOp::Mod => *a % *b,
+                BinOp::Mod => a.wrapping_rem(*b),
                 BinOp::BitAnd => *a & *b,
                 BinOp::BitOr => *a | *b,
                 BinOp::BitXor => *a ^ *b,
@@ -477,7 +477,7 @@ fn fold_binop(op: BinOp, left: &Atom, right: &Atom) -> Option<Atom> {
 fn fold_unop(op: UnOp, expr: &Atom) -> Option<Atom> {
     match op {
         UnOp::Neg => match expr {
-            Atom::ALitInt(n) => Some(Atom::ALitInt(-*n)),
+            Atom::ALitInt(n) => Some(Atom::ALitInt(n.wrapping_neg())),
             Atom::ALitFloat(f) => Some(Atom::ALitFloat(-*f)),
             _ => None,
         },

@@ -8,6 +8,7 @@ use compiler.query.analyze
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.argparse.app.{ParseResult}
+use lib.source.diagnostics
 use lib.source.registry
 use lib.source.render
 use lib.source.report
@@ -102,7 +103,12 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.A
     return "compilation failed"
   }
 
-  stage := diags[0].stage
+  // The heading names what failed, so it does not come from a warning.
+  stage := diags
+    .find(fn(d) {
+      diagnostics.has_errors([d.kind])
+    })
+    .unwrap_or(diags[0]).stage
   config := report.default_config()
   parts: Vector<String> = []
 
@@ -130,6 +136,17 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.A
 
   sep := "\n\n"
   "${stage}:\n${parts.join(sep)}"
+}
+
+/// Print the warnings that are not in `seen`, which several entries can reach. Returns `seen` with
+/// them.
+pub fn print_new_warnings(warnings: Vector<analyze.AnalysisDiag>, seen: Dict<String, Bool>) Dict<
+  String,
+  Bool,
+> {
+  unique := unique_analysis_diags(warnings, seen)
+  print_warnings(unique.diagnostics)
+  unique.seen
 }
 
 /// Print structured analysis diagnostics (typically warnings) to stderr.

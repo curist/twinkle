@@ -1,0 +1,196 @@
+// `Obj?` in every place that a value can be. The host functions are those of JavaScript: an
+// object from `create(.None)` has no prototype, one from `create(.Some(o))` has `o`.
+use @std.proc
+
+extern Object {
+  type Obj
+  fn create(proto: Obj?) Obj
+  fn getPrototypeOf(o: Obj) Obj?
+}
+
+type Named = Obj
+
+type Holder = .{ item: Obj?, n: Int }
+
+type Slot = { Has(Obj?), Nope }
+
+fn check(name: String, got: String, want: String) {
+  if got != want {
+    eprintln("${name}: ${got}, not ${want}")
+    proc.exit(1)
+  }
+}
+
+fn show(o: Obj?) String {
+  case o {
+    .Some(_) => "some",
+    .None => "none",
+  }
+}
+
+fn show_nested(o: Option<Obj?>) String {
+  case o {
+    .None => "outer none",
+    .Some(.None) => "some none",
+    .Some(.Some(_)) => "some some",
+  }
+}
+
+fn absent() Obj? {
+  .None
+}
+
+fn present() Obj? {
+  .Some(Object.create(.None))
+}
+
+fn by_if(on: Bool) Obj? {
+  if on {
+    present()
+  } else {
+    .None
+  }
+}
+
+fn by_case(n: Int) Obj? {
+  case n {
+    0 => .None,
+    1 => .Some(Object.create(present())),
+    _ => Object.getPrototypeOf(Object.create(.None)),
+  }
+}
+
+fn by_alias(on: Bool) Named? {
+  if on {
+    .Some(Object.create(.None))
+  } else {
+    .None
+  }
+}
+
+fn by_try(a: Obj?, b: Obj?) Obj? {
+  x := try a
+  _ := try b
+  .Some(x)
+}
+
+fn in_loop(n: Int) Obj? {
+  last: Obj? = .None
+
+  for i in 0..n {
+    last = by_if(i % 2 == 0)
+  }
+
+  last
+}
+
+fn capture(o: Obj?) fn() Obj? {
+  fn() { o }
+}
+
+fn same<T>(x: T?) T? {
+  x
+}
+
+fn wrap<T>(x: T) T? {
+  .Some(x)
+}
+
+fn nothing<T>(_x: T) T? {
+  .None
+}
+
+fn apply<A, B>(f: fn(A) B, a: A) B {
+  f(a)
+}
+
+check("result", "${show(absent())} ${show(present())}", "none some")
+check("if", "${show(by_if(true))} ${show(by_if(false))}", "some none")
+check("case", "${show(by_case(0))} ${show(by_case(1))} ${show(by_case(2))}", "none some none")
+check("alias", "${show(by_alias(true))} ${show(by_alias(false))}", "some none")
+check("loop", "${show(in_loop(0))} ${show(in_loop(1))} ${show(in_loop(2))}", "none some none")
+check(
+  "try",
+  "${show(by_try(present(), present()))} ${show(by_try(absent(), present()))} ${show(
+    by_try(present(), absent()),
+  )}",
+  "some none none",
+)
+
+// To the host and back.
+check("host null", show(Object.getPrototypeOf(Object.create(.None))), "none")
+check("host null of a binding", show(Object.getPrototypeOf(Object.create(absent()))), "none")
+check("host object", show(Object.getPrototypeOf(Object.create(present()))), "some")
+
+holder := Holder.{ item: .None, n: 1 }
+check("field", show(holder.item), "none")
+holder.item = present()
+check("field after an update", show(holder.item), "some")
+
+items: Vector<Obj?> = [.None, present(), Object.getPrototypeOf(Object.create(.None))]
+items = .append(present())
+items[1] = .None
+check("elements", "${items.map(show)}", "[none, none, none, some]")
+check("get", "${show_nested(items.get(0))} ${show_nested(items.get(3))}", "some none some some")
+check("get outside", show_nested(items.get(4)), "outer none")
+
+dict: Dict<String, Obj?> = Dict.new()
+dict["a"] = .None
+dict["b"] = present()
+check("dict", "${show_nested(dict["a"])} ${show_nested(dict.get("b"))}", "some none some some")
+check("dict without the key", show_nested(dict["c"]), "outer none")
+check("dict keys", "${dict.has("a")} ${dict.has("c")}", "true false")
+check("dict values", "${dict.values().map(show)}", "[none, some]")
+
+check("captured", "${show(capture(.None)())} ${show(capture(present())())}", "none some")
+functions: Vector<fn(Obj) Obj?> = [
+  Object.getPrototypeOf,
+  fn(_) { .None },
+  fn(o) {
+    .Some(o)
+  },
+]
+check(
+  "functions",
+  "${functions.map(fn(f) { show(f(Object.create(.None))) })}",
+  "[none, none, some]",
+)
+
+check("generic", "${show(same(absent()))} ${show(same(present()))}", "none some")
+check("erased", "${show(apply(by_if, false))} ${show(apply(by_if, true))}", "none some")
+check("made in a generic function", "${show(wrap(Object.create(.None)))}", "some")
+check("none of a generic function", "${show(nothing(Object.create(.None)))}", "none")
+check(
+  "nested",
+  "${show_nested(wrap(absent()))}, ${show_nested(nothing(absent()))}, ${show_nested(wrap(present()))}",
+  "some none, outer none, some some",
+)
+
+slot := fn(s: Slot) {
+  case s {
+    .Has(.None) => "has none",
+    .Has(.Some(_)) => "has some",
+    .Nope => "nope",
+  }
+}
+check(
+  "enum",
+  "${slot(.Has(.None))}, ${slot(.Has(present()))}, ${slot(.Nope)}",
+  "has none, has some, nope",
+)
+
+cell: Cell<Obj?> = Cell.new(.None)
+check("cell", show(cell.get()), "none")
+cell.set(present())
+check("cell after set", show(cell.get()), "some")
+
+top: Obj? = .None
+
+fn read_top() String {
+  show(top)
+}
+
+check("top level", read_top(), "none")
+top = present()
+check("top level after an update", read_top(), "some")
+proc.exit(7)

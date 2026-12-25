@@ -48,7 +48,7 @@ fn text(n: Int) String {
   if n > 0 {
     return
       \\Value: ${n}
-      \\Done.
+      \\Done${"${if n > 1 { "!" } else { "." }}"}
   }
 
   long: String =

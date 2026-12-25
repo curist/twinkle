@@ -1,0 +1,46 @@
+// The arithmetic operators at the ends of their range. tests/run/number_rules.tw has the values,
+// for this compiler and for stage0.
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+fn test_values() Result<Void, String> {
+  case codegen_harness.run_path_exit_code("tests/run/number_rules.tw") {
+    .Ok(0) => .Ok({}),
+    .Ok(code) => .Err("exit code ${code}"),
+    .Err(message) => .Err(message),
+  }
+}
+
+// `expr`, in which `n` is the smallest `Int`, traps when it runs. The compiler can know its
+// operands, but it neither traps itself nor drops the trap of a value that is not used.
+fn test_divisions_that_trap() Result<Void, String> {
+  header :=
+    \\use @std.proc
+    \\fn int(n: Int) Int { [n, 0].len() - 2 + n }
+    \\
+
+  start := "n := -9223372036854775807 - 1"
+
+  for expr in ["n / (0 - 1)", "n / int(-1)", "n / 0", "n % 0", "n / int(0)", "n % int(0)"] {
+    for body in [
+      "${start}\nproc.exit(if ${expr} == 7 { 8 } else { 9 })",
+      "f := fn() Int {\n${start}\nx := ${expr}\n9\n}\nproc.exit(f())",
+    ] {
+      case codegen_harness.run_exit_code(header.concat(body)) {
+        .Ok(1) => {},
+        .Ok(code) => return .Err("exit code ${code}: ${body}"),
+        .Err(message) => return .Err("${message}: ${body}"),
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("number rules")
+    .test("overflow, division and remainders", test_values)
+    .test("divisions that trap", test_divisions_that_trap)
+}

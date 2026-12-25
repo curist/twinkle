@@ -7,7 +7,9 @@
 use @std.fs
 use @std.proc
 
-use commands.common.{display_path, format_analysis_diags, fs_error_message}
+use commands.common.{
+  display_path, format_analysis_diags, fs_error_message, print_warnings, unique_analysis_diags,
+}
 use commands.progress
 use compiler.fmt.formatter
 use compiler.lexer
@@ -44,8 +46,15 @@ pub fn run_fmt_command(parsed: ParseResult) {
   }
   reach := ctx.reachable_modules(ctx.all_entries())
 
-  if reach.diagnostics.len() > 0 {
-    eprintln(format_analysis_diags(reach.diagnostics))
+  // Several entries can reach a module.
+  found := unique_analysis_diags(reach.diagnostics, Dict.new()).diagnostics
+  errors := found.filter(fn(d) {
+    diagnostics.has_errors([d.kind])
+  })
+  print_warnings(found.filter(fn(d) { !diagnostics.has_errors([d.kind]) }))
+
+  if errors.len() > 0 {
+    eprintln(format_analysis_diags(errors))
   } else {
     for f in reach.failed {
       eprintln("error: failed to discover project module '${f}'")

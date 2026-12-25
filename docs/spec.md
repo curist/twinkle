@@ -248,8 +248,9 @@ try expr
 
 ### Traps (unrecoverable)
 
-Unrecoverable errors trap and cannot be caught: out-of-bounds access, division by
-zero, and explicit `error("msg")`.
+Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
+by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, and explicit
+`error("msg")`.
 
 On `twk run`, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
@@ -590,8 +591,9 @@ options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
 ```
 
 * A function value has one concrete type. The type arguments of a generic function come
-  from the type expected at that point: `f: fn(Int) Int = id` is accepted, and `f := id`
-  is an error because nothing fixes the type.
+  from the type expected at that point, as in `f: fn(Int) Int = id`, or from the uses:
+  after `f := id`, the call `f(1)` makes `f` a `fn(Int) Int`, and `f("a")` is then an error.
+  If no use tells the type, `f := id` is an error.
 * The bounds of a generic function must hold for those type arguments, as in a call.
 * A constructor needs its type name: `Option.Some`, not `.Some`.
 * A variant without a payload is a value of its enum and not a function.
@@ -643,6 +645,10 @@ If top-level code binds the same name at several types, functions are checked ag
 the last one. Reading the variable from a function while it holds a value of another
 type is a runtime error.
 
+A function called before the top-level value it reads is bound does not see a useful value:
+currently a number reads as 0 and most other types stop the program. Programs must not rely on
+this.
+
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
 statements execute top-to-bottom in source order, interleaved. Top-level
@@ -679,7 +685,13 @@ The same holds if the value is only used through a function without a result ann
 An operator needs the types of its operands too, so `a[0] + a[0]` is an error if no statement
 before it tells the type of `a`. In a closure or a function it is checked once the type is
 known, wherever that is told. So is `a[0] + 1`, also in a statement: it gives an `Int`, for an
-`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`.
+`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`. The
+bitwise operators give an `Int` for every operand, so the same holds for `a[0] & a[1]` and
+`~a[0]`.
+
+A method call needs the type of its receiver at once, also in a closure or a function. So after
+`x + 1`, `x.to_string()` takes `x` for an `Int` if its type is not known by then, and a
+statement further down cannot make it a `Byte`.
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
 no special `main`. When compiling to WebAssembly, this sequence lowers into a
@@ -1488,7 +1500,8 @@ are **checked** against an expected type from context:
 * **Closures** — where a function type is expected, a closure must have the same number
   of parameters.
 * **Integer/character literals in `Byte` context** — a literal is accepted as
-  `Byte` only when a `Byte` is expected and the value is in `0..255`.
+  `Byte` only when a `Byte` is expected and the value is in `0..255`. A `Byte` is
+  also expected where another part of the same expression is one (below).
 
 ### Short forms
 
@@ -1519,10 +1532,44 @@ fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
 fn none<A>(x: A) { .None }                                     // error: name the type
 ```
 
+An integer or character literal follows the same rule. It is a `Byte` if one of the other
+parts is, wherever that part stands, and an `Int` otherwise:
+
+```tw
+b := "a"[0]
+xs := [1, b, 2]                       // Vector<Byte>
+c := if big { 0 } else { b }          // Byte
+os := [.Some(1), Option.Some(b)]      // Vector<Byte?>
+ys := [300, b]                        // error: 300 is not in 0..255
+zs := [n, b]                          // error for an `n: Int`, which is no literal
+```
+
+The operands of a comparison are the exception: an `Int` can be compared with a `Byte`, so
+in `300 == b` the literal stays an `Int`.
+
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
-an error: name the type of an element, or annotate the binding. The base of an index, a
-field access or a method call is an expression of its own, so `[.Dot][0] == s` is an
-error too.
+an error: name the type of an element, or annotate the binding. In the same way, `xs := []`
+followed by `xs = .append(1)` makes a `Vector<Int>`, and a `Byte` cannot be added to it.
+The results of a function without a written result type are the exception, since they must
+all have the same type. Once `xs := []` is given as a result by `return xs`, the `1` in
+`xs = .append(1)` waits for the other results, and a later `return [b]` makes it a `Byte`.
+
+A closure parameter without a type can have the type of a literal around the closure. The
+literal stays undecided in the body, so `bytes.fold(0, fn(acc, x) { x })` gives a `Byte`. A
+method call on the parameter and a `case` on it need its type at once, and so does an integer
+pattern for a part of it, as in `(0, y)`. If nothing before them made the literal a `Byte`, it
+is an `Int`:
+
+```tw
+fn both<T>(x: T, f: fn(T) T, y: T) Vector<T> { [f(x), y] }
+both(1, fn(a) { a }, b)               // Vector<Byte>
+both(1, fn(a) { a.abs() }, b)         // error: `a` is an `Int`
+both((0, 1), fn(a) { case a { (0, y) => (y, y), _ => a } }, (b, b))  // error: the 0 is an `Int`
+```
+
+The base of an index, a field access or a method call is an expression of its own, so
+`[.Dot][0] == s` is an error too. In a closure or a function, a short form that is compared
+with a value of unknown type waits for that type like the operator (§8.1).
 
 ### Generalization
 
@@ -1540,9 +1587,9 @@ error too.
    open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
-2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the
-   binding site, so `f := id` is an error; annotate (`f: fn(Int) Int = id`) or use
-   `fn`.
+2. **`:=` bindings are monomorphic** — after `f := id`, `f` has one type for all uses, and
+   the uses can tell it. It is an error only if none does; annotate (`f: fn(Int) Int = id`)
+   or use `fn`.
 3. **Annotated bindings** (`x: T = e`) use the annotation directly, no
    generalization.
 
@@ -1559,6 +1606,18 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
 
+An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
+unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
+is itself. `Int` division truncates toward zero, and `%` gives the remainder of that
+division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == -1`. Both
+trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
+so `/` traps, and `%` gives `0`. The same rules hold for constants.
+
+`Float` arithmetic follows IEEE 754 and never traps. `%` gives the exact remainder of the
+truncated division, like `fmod` in C. It has the sign of the left operand, also if it is
+zero: `-6.0 % 3.0` is `-0.0`. A finite `x % y` with an infinite `y` is `x`. The result is
+NaN if the left operand is infinite, the right one is zero, or either is NaN.
+
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
 result is always `Int`. Example: for `Byte` `b == 255`, `~b == ~255 == -256`.
@@ -1568,7 +1627,8 @@ right operand (`right & 63`), including when negative; `>>` is arithmetic
 
 There is **no** implicit narrowing from `Int` to `Byte` (use `Byte.from_int`); the
 only exception is contextual typing of integer/character literals in a `Byte`
-position (`0..255`). There is no implicit mixing between `Byte`/`Int` and `Float`.
+position (`0..255`), as described above. There is no implicit mixing between
+`Byte`/`Int` and `Float`.
 Comparison operators require both operands to have the same type, or to be an `Int` and a
 `Byte`, and yield `Bool`.
 
