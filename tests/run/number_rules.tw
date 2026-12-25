@@ -68,8 +68,27 @@ fn constant_division_truncates() Void {
   expect("constant min % -1", min % (0 - 1), 0)
 }
 
+// A literal is the `Float` nearest to it.
+fn float_literals() Void {
+  for (literal, text) in [
+    (0.09999999999999995, "0.09999999999999995"),
+    (0.3333333333333333, "0.3333333333333333"),
+    (0.000001234, "0.000001234"),
+    (1234567.890123, "1234567.890123"),
+    (12345678901234567890.5, "12345678901234567890.5"),
+  ] {
+    case Float.from_string(text) {
+      .Some(x) => if x.bits() != literal.bits() {
+        error("the literal ${text} is ${literal}")
+      },
+      .None => error("not a number"),
+    }
+  }
+}
+
 overflow_wraps()
 constant_overflow_wraps()
 division_truncates()
 constant_division_truncates()
+float_literals()
 println("ok")

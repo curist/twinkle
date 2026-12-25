@@ -81,43 +81,8 @@ pub fn parse_int_literal(raw: String) Int {
   }
 }
 
+/// The `Float` nearest to the literal. The host rounds the digits once; adding them up one by
+/// one would round at every digit.
 pub fn parse_float_literal(raw: String) Float {
-  int_part := 0.0
-  frac_part := 0.0
-  frac_div := 1.0
-  in_frac := false
-  neg := false
-  i := 0
-
-  if raw.starts_with("-") {
-    neg = true
-    i = 1
-  }
-
-  for i < raw.len() {
-    ch := raw.slice(i, i + 1)
-
-    if ch == "." {
-      in_frac = true
-    } else if ch == "_" {} else {
-      digit := (raw[i].to_int() - 0x30).to_float()
-
-      if in_frac {
-        frac_div = frac_div * 10.0
-        frac_part = frac_part + digit / frac_div
-      } else {
-        int_part = int_part * 10.0 + digit
-      }
-    }
-
-    i = .inc()
-  }
-
-  result := int_part + frac_part
-
-  if neg {
-    0.0 - result
-  } else {
-    result
-  }
+  Float.from_string(raw).unwrap_or(0.0)
 }
