@@ -104,6 +104,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("expected ${fmt_ty(d.expected, ctx)}, found ${fmt_ty(d.found, ctx)}"),
     ),
+    .BareReturn(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found Void"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
     .WrongArity(d) => simple_error(
       "wrong number of arguments: expected ${d.expected}, found ${d.found}",

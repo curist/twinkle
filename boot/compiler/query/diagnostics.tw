@@ -314,6 +314,7 @@ fn kind_to_message(kind: DiagKind) String {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(_) => "type mismatch",
+      .BareReturn(_) => "type mismatch",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
