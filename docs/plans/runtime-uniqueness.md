@@ -6,7 +6,8 @@ criterion holds. A third step showed that the type alone can decide how `Int` an
 vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
 `Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
 analysis on the spike branch, where the compiler now builds itself in about a quarter of the
-time. See the findings of each. Nothing here is adopted.
+time. A sixth recovered most of the speed lost with three small local optimizations. See the findings
+of each. Nothing here is adopted.
 
 ## Goal
 
@@ -1253,7 +1254,8 @@ regions. Records are the largest loss, and `permute` the largest in AWFY.
 
 ## Sixth step: recover speed locally
 
-**Status:** In progress, on `spike/runtime-uniqueness`.
+**Status:** Done, on `spike/runtime-uniqueness`. AWFY is at 0.99x of today, within the goal, but
+`permute` stays at 3.25x and the line limit is missed. Whether the vector regions go is open.
 
 First find out from generated code and profiles what each loss
 is due to; the causes given here are assumptions.
@@ -1324,3 +1326,188 @@ that they exist for.
 - **Builder regions** (1,445 lines) are needed. Without them a string built in a loop takes
   quadratic time, and nothing at run time replaces that.
 - **Vector regions** (1,159 lines) gain at most 2x, on loops that checking once also covers.
+
+### The merge of the correctness fixes
+
+The numbers above were measured before the merge of `a76418e8`, the tip of
+`fix/live-bugs-and-awfy-patterns`. Everything below is measured on the merged tree, and "today" is
+from here on the compiler built from `a76418e8` itself: the old analysis with their fixes.
+
+The three optimizations were already committed when the request to merge first arrived, so the merge
+(`ef029a66`) comes after them. Conflicts:
+
+- `insert_boundaries.tw`: their loop over statements stays, and in it our rule that a read from an
+  unboxed vector needs no unwrap.
+- `module_compiler.tw`: their limit on nesting is checked first, then the optimizer runs, then records
+  are split.
+- `tests/main.tw`: both lists of suites.
+- `runtime/core.tw` merged as text but did not compile. Their check whether two fields are the same
+  vector is left out, because our comparisons of unboxed vectors start with it.
+
+What the merge changed for us:
+
+- **Records in variables gave a wrong answer under their rule for equality.** Two references to one record are
+  now equal without a look at its fields, even if a field's own `eq` says that it is not equal to
+  itself. A record taken apart and built again is another reference. Such records now stay whole when
+  something needs them whole, like those with a `Float`. `docs/contracts.md` advises against relying on this,
+  but the optimization should not be what makes it visible.
+- Two test programs and one fuzzer assigned to variables from outside a function, and one fuzzer used
+  `Bool` as a key. Both are errors now, and the programs were changed.
+- Shared slots for retiring vectors (`51d7cdba`) and their larger stack are both kept. The larger stack
+  does not exist in browsers. On the default stack a `cond` compiles with up to 156 arms, 125 without
+  the shared slots, and 167 with today's compiler. A function of `if` statements compiles with 443, against 246.
+
+The merge by itself left AWFY as it was (0.99x to 1.01x where the machine was quiet enough to tell).
+
+### What was built
+
+| Commit | What | Compiler lines |
+| --- | --- | --- |
+| `3ce8bc90` | Out-of-range writes name the index and the length | |
+| `b353bea4` | **Small helpers in place.** A helper of at most 16 operations without a loop, match or early return is copied to where a loop calls it, at most 256 operations per function. `x = f(x)` then works on `x` itself. | +315 −9 |
+| `1b33bb37` | **Check once per loop.** A loop of at most 100 operations is emitted twice. The first copy runs if all its vectors are flat, and owned where it writes them, and keeps their arrays in variables. | +480 −94 |
+| `c2c5af5f`, `ece8f625`, `c47d57e0` | **Records in variables.** A record whose fields a loop updates, and which that loop does not need whole, is taken apart before the loop and built after it. | +500 −5 |
+
+All three look at one function at a time. The first copies the bodies of other functions into it, as
+the principle allows. Nothing else depends on them, and each was left out alone below; all fuzz
+programs still printed the same. No exception to the principle was needed.
+
+One design was tried and dropped: a single loop that uses the array and falls back inside. It gained
+nothing, because the calls on the slow path make V8 load everything again.
+
+### Results
+
+Each optimization is judged by leaving it out of the final compiler. "None" is without all three.
+
+| AWFY (ms) | Today | None | All | Without helpers | Without check once | Without records |
+| --- | --- | --- | --- | --- | --- | --- |
+| `permute` | 85.6 [83.8-86.1] | 3.24x | **3.25x** | 3.27x | 3.18x | 3.25x |
+| `bounce` | 226.9 [224.9-228.5] | 1.17x | **1.17x** | 1.20x | 1.17x | 1.20x |
+| `sieve` | 0.8 [0.7-1.2] | 1.61x | 1.09x | 1.61x | 1.01x | 1.32x |
+| `bubble` | 21.3 [20.8-21.4] | 1.76x | 0.95x | 0.96x | 1.88x | 0.96x |
+| `towers` | 838.8 [820.9-850.9] | 1.02x | 0.99x | 1.03x | 1.00x | 1.01x |
+| `queens` | 251.6 [245.9-260.3] | 0.92x | 0.64x | 0.93x | 0.73x | 0.66x |
+| `nbody_mut` | 51.2 [50.0-52.1] | 1.02x | 0.42x | 1.02x | 0.42x | 0.42x |
+| `nbody` | 87.8 [86.9-93.8] | 0.40x | 0.40x | 0.40x | 0.40x | 0.41x |
+| 16 programs, geometric mean | | 1.10x | **0.99x** | 1.10x | 1.04x | 1.02x |
+
+Seven rounds were run, each meant to wait until the load fell below 6. In three it did not fall in time.
+The table has the runs that started at a load below 12, four or five for each entry. With all runs the
+mean is 1.02x instead of 0.99x. `smoke` takes no measurable time and is left out. `mandelbrot`, `list`, `json`, `bubble_direct`, `permute_mut`
+and `bounce_mut` are between 0.97x and 1.03x.
+
+Two programs moved for no reason of ours. `storage` measured 1.41x with all optimizations and 1.16x with
+none, `sieve_direct` 1.32x and 0.92x, but compiled alone their code is **the same in both cases**. What
+they show is the spread. `sieve` is short as well. A hundred times as many rounds, measured before the merge, gave
+391 ms today, 583 without the optimizations, 376 with them.
+
+| Other benchmarks | None | All | Without helpers | Without check once | Without records |
+| --- | --- | --- | --- | --- | --- |
+| Record in a loop | 6.62x | **0.99x** | 0.99x | 0.99x | 6.60x |
+| Record through a helper | 5.08x | **1.00x** | 5.20x | 1.03x | 5.09x |
+| Nested record | 1.47x | 0.76x | 0.75x | 0.78x | 1.45x |
+| Record in recursion | 2.16x | 2.18x | 2.16x | 2.18x | 2.18x |
+| A lexer | 0.13x | 0.04x | 0.13x | 0.04x | 0.13x |
+| Dicts and records, mean | 1.47x | 1.07x | 1.22x | 1.07x | 1.48x |
+| Update forms, mean | 0.071x | 0.057x | 0.066x | 0.063x | 0.065x |
+| Element types, mean | 0.10x | 0.09x | 0.09x | 0.09x | 0.10x |
+| Containers, mean | 0.57x | 0.55x | 0.56x | 0.57x | 0.55x |
+| Strings and bytes, mean | 0.30x | 0.24x | 0.29x | 0.24x | 0.27x |
+| Loops that build something, mean | 0.88x | 0.90x | 0.89x | 0.90x | 0.89x |
+
+Five interleaved runs, load 4 to 20. The loops that build something compile to the same code with and
+without the optimizations, so the differences in their row are noise.
+
+| Criterion | Helpers in place | Check once | Records in variables |
+| --- | --- | --- | --- |
+| At least 1.3x on its target | **met**: record through a helper 5.2x, `sieve` 1.5x | **met on `bubble`**, 2.0x; nothing on `sieve` | **met**: record in a loop 6.7x; nothing on `permute` |
+| Nothing else more than 5% slower | no loss found | no loss found | no loss found |
+| Building the compiler | within noise | within noise | within noise |
+| Also faster | `nbody_mut` 2.4x, `queens` 1.5x, a lexer 3.7x, a hash 1.4x | `queens` 1.1x, scanning bytes 1.25x | a lexer 3.6x, nested records 1.9x |
+| Decision | keep | keep | keep |
+
+**The compiler building itself:** in five rounds at a load of 8 to 30, without the three optimizations it took 16.6 s of processor time
+[14.0-20.8] and with them 17.0 s [13.1-21.3], and 2.27 and 2.28 GiB. Before the merge, on a quieter machine, 7.7 s
+[7.6-8.1] and 7.9 s [7.5-8.3] elapsed. Today's compiler takes 38.6 s of processor time for the same sources. `boot.wasm` grows by 1.6%.
+
+### Goal
+
+- **AWFY at most 1.05x: met**, 0.99x (1.02x with the noisy runs).
+- **No program above 2x: missed.** `permute` is at 3.25x and none of the optimizations helps it.
+
+What remains slower than today:
+
+| | Ratio | Why |
+| --- | --- | --- |
+| `permute` | 3.25x | `swap` checks four accesses and has no loop. One check for all four gives at most 1.4x. The rest is a record that crosses a recursive call, which the principle excludes. |
+| Append and write in turns | 2.8x | Not looked into. The benchmark is new in this step, and it was as slow before it. |
+| Record in recursion | 2.2x | Accepted. |
+| Insert into and remove from a dict | 1.3x | Not looked into; as before this step. |
+| `bounce` | 1.17x | Its vector holds records and is a tree. |
+| Many short appends | 1.2x | Not looked into; as before this step. |
+
+### Growable regions: recommendation
+
+The vector regions were left out again, now with the optimizations in place:
+
+| | With | Without | Without, before the optimizations |
+| --- | --- | --- | --- |
+| `bubble_direct` | 0.99x | 0.98x | 1.95x |
+| Write a vector made in the same function | 0.99x | 0.98x | 1.8x |
+| `sieve` | 1.09x | 1.76x | not affected |
+| `sieve_direct` | 0.9x to 1.3x | 2.34x | 2.06x |
+| AWFY, mean | 0.99x | 1.05x | |
+| Other benchmarks, building the compiler | | no difference | |
+
+**Checking once covers two of the three loops that the vector regions are for, not `sieve`.** The loops of `sieve` are
+checked once, and with a vector from `Vector.make`, or with only the part that builds the vector,
+there is no difference. Only building by `append` and then writing in one function is slower, and why
+was not found. Over a hundred times as many rounds, before the merge, it is 500 ms against 350.
+
+- **Keep the builder regions** (1,445 lines). They are the difference between linear and quadratic
+  time, so they are not "cheap to miss" and do not fit the principle in that point either.
+- **Remove the vector regions** (1,159 lines) if `sieve` at 1.4x to 1.8x is acceptable; AWFY would
+  then be just at its limit. Otherwise find the cause in `sieve` first. Nothing was removed in this step.
+
+**The limit of 1,500 lines is missed either way.** The three optimizations add about 1,190 lines. With the
+builder regions that is about **2,630**, with the vector regions as well about 3,790. The builder
+regions alone nearly fill the limit. Either they are not counted, since they prevent quadratic
+time, or the limit has to be about 2,700.
+
+### Two wrong results found on the way
+
+- A loop checked once kept the array of a vector that a `case` inside the loop binds anew each round,
+  and stopped with a null pointer. The container benchmark found it, before the commit was final. The
+  fixtures and the loop fuzzer now have such loops.
+- `r = r` on a record in variables gave `r` back the fields it had before the loop. The fuzzer for
+  shared vectors found it. The loop fuzzer could not, because all its records had a `Float` field and
+  were never taken apart; now half of them do not.
+
+Both were in our own new code, and neither was found by the first tests written for it. The
+optimizations are small, but not free of risk.
+
+### Correctness
+
+On `2911d6d1`, against the compiler built from `a76418e8`:
+
+- The self-host build reaches its fixed point, and stage0 builds a compiler that produces the same one.
+- 3,852 tests pass, and the same with `TWINKLE_ALWAYS_COPY=1`. 87 tests of the JavaScript side pass.
+- Fuzzers: 300 programs each that share, resize and use containers, and 200 with loops, all in normal
+  and always-copy mode; the generators from the fix branch with 80 seeds of each kind in both modes. No difference. The merge
+  commit alone passed the same, except for the generators of the fix branch, which ran only on the later commit.
+- With each optimization left out, and without the vector regions, 60 programs with loops and 60 that
+  share vectors. No difference. The commits `b353bea4` and `1b33bb37` themselves were not checked in
+  full one by one.
+- 192 programs that read or write out of bounds stop at the same place and all name index and length.
+- 734 programs from fixtures, examples and tests: three print another error. One names an index
+  beyond 32 bits in full, and two no longer show the name of a specialized copy in the trace.
+
+A helper that was put in place is missing from the trace of an error inside it: the line is right,
+but it is listed under the function with the loop.
+
+### What was not tested
+
+- The playground and the `make` targets for it; other engines than V8.
+- Memory of programs other than the compiler.
+- How large functions grow in programs unlike the benchmarks. The limits (16, 256 and 100 operations) were
+  chosen once and not tuned.
