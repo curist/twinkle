@@ -97,7 +97,7 @@ fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
 }
 
 // Locals and closures to replace in one function body.
-type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
+pub type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
 
 // A function to finish: where it goes in the output, which body it starts from,
 // and what its captures are called now.
@@ -524,9 +524,14 @@ fn remap_atom(atom: Atom, renames: Renames) Atom {
   }
 }
 
-fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
+pub fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
   case expr {
-    .Let(local, op, sp, body) => .Let(local, remap_op(op, renames), sp, remap_expr(body, renames)),
+    .Let(local, op, sp, body) => .Let(
+      LocalId.{ id: remap_local(local.id, renames.locals) },
+      remap_op(op, renames),
+      sp,
+      remap_expr(body, renames),
+    ),
     .Atom(a) => .Atom(remap_atom(a, renames)),
     .Return(.Some(a)) => .Return(.Some(remap_atom(a, renames))),
     .Return(.None) => .Return(.None),

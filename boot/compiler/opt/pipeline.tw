@@ -8,13 +8,13 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
 use compiler.anf_analysis.{
   collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
 }
-
 use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
 use compiler.opt.copy_prop.{copy_propagate_with_pinned}
 use compiler.opt.dead_let.{dead_let_elim_with_pinned}
 use compiler.opt.defer_elim.{eliminate_defers}
+use compiler.opt.inline.{find_helpers, inline_helpers}
 
 // ── compute_pinned ──────────────────────────────────────────────────
 // Compute the set of locals in $init that are free in other functions.
@@ -91,10 +91,7 @@ fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{
-  pinned: Dict<Int, Bool>,
-  written_globals: Dict<Int, Bool>,
-}
+type OptimizerContext = .{ pinned: Dict<Int, Bool>, written_globals: Dict<Int, Bool> }
 
 type PassTiming = .{
   dead_let: Float,
@@ -285,6 +282,12 @@ pub fn optimize_module(module: AnfModule) AnfModule {
     eprintln("[time:opt] defer_elim=${timing.defer_elim.to_string()}ms")
   }
 
-  module.functions = new_funcs
+  helpers := find_helpers(new_funcs)
+  module.functions = collect f in new_funcs {
+    case inline_helpers(f, helpers) {
+      .Some(g) => optimize_function_with_context(g, ctx).func,
+      .None => f,
+    }
+  }
   module
 }
