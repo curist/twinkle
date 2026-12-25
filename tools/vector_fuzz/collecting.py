@@ -6,7 +6,7 @@ against a list model.
 
 Bodies skip elements, stop, return, wait in a task, build other vectors and capture
 variables. Loops that append do so in some rounds only, more than once, in inner loops and to a
-vector that has elements already. Vectors built in a loop are kept, and written and read
+vector that has elements already, and may fill two vectors. Vectors built in a loop are kept, and written and read
 after it. The result is then written, resized and shared.
 """
 import os
@@ -154,6 +154,15 @@ class Function:
             ways.append(lambda x: [0])
             head, tail = [f'{v} := collect {i} in 0..{n} {{'], [value]
 
+        two, every = [], None
+        if appends and r.random() < .4:
+            # The loop fills a second vector too.
+            every = r.randrange(1, 5)
+            before.append(f'{v}_two: Vector<ELEM> = []')
+            tail.insert(r.randrange(len(tail) + 1), f'if {i} % {every} == 0 {{ {v}_two = .append(elem({i})) }}')
+            after.append(f'println("${{dg({v}_two)}}")')
+            inside.append((two, 'two', 0))
+
         # Now and then the loop also looks at what it builds, or returns it.
         look = r.randrange(6) if appends else None
         if look == 0:
@@ -182,6 +191,8 @@ class Function:
                     break
                 if end != 'continue':
                     out += [self.elem(x + j + more) for way in ways for more in way(x)]
+                    if every and a % every == 0:
+                        two.append(self.elem(a))
                     if look == 0:
                         self.printed.append(str(len(out)))
                     elif look == 1 and depth == 0 and a == at:
@@ -198,6 +209,9 @@ class Function:
         for rounds, put, at in inside:
             if put is None:
                 out.append(str(digest([self.elem(b) for b in range(at)])))
+                continue
+            if put == 'two':
+                out.append(str(digest(rounds)))
                 continue
             for i, row in enumerate(rounds):
                 changed = list(row)

@@ -399,6 +399,35 @@ fn append_until<T>(e: Elems<T>, n: Int, at: Int) Vector<T> {
   []
 }
 
+// One loop fills several vectors.
+fn appended_apart<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  even: Vector<T> = []
+  odd: Vector<T> = []
+  all: Vector<T> = []
+  words: Vector<String> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      even = .append(make(i))
+    } else {
+      odd = .append(make(i))
+    }
+    all = .append(make(i))
+    words = .append("${i}")
+  }
+  check_both(e, "even ${n}", even, numbers(0, n).filter(fn(i) { i % 2 == 0 }))
+  check_both(e, "odd ${n}", odd, numbers(0, n).filter(fn(i) { i % 2 == 1 }))
+  check_both(e, "all ${n}", all, numbers(0, n))
+  if words.join(" ")
+    != numbers(0, n)
+      .map(fn(i) {
+        "${i}"
+      })
+      .join(" ") {
+    report("${e.name} words ${n}")
+  }
+}
+
 // Every loop here also uses the accumulator in another way.
 fn appended_and_used<T>(e: Elems<T>, n: Int) Void {
   make := e.make
@@ -464,6 +493,7 @@ fn leaving_appends<T>(e: Elems<T>, n: Int) Void {
   if n > 2 and append_and_leave(e, n, 2).is_some() {
     report("${e.name} append and leave ${n}")
   }
+  appended_apart(e, n)
   check_both(e, "returned from the loop ${n}", append_until(e, n, n - 1), evens)
   if n > 1003 {
     check_both(

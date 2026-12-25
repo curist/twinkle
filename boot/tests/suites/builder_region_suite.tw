@@ -128,6 +128,7 @@ fn fu1_candidate() detect.RegionCandidate {
     structural_ok: true,
     reason: "",
     from_base: true,
+    any_fold: false,
   }
 }
 
@@ -147,6 +148,7 @@ fn mk_candidate(seed: Int, loop_id: Int, fold: Int, acc: Int) detect.RegionCandi
     structural_ok: true,
     reason: "",
     from_base: true,
+    any_fold: false,
   }
 }
 
@@ -757,9 +759,9 @@ pub fn suite() runner.Suite {
     .test(
       "resolve_overlaps keeps only the lowest-key overlapping candidate",
       fn() Result<Void, String> {
-        // Both share loop_site 5 -> overlap; lower seed_site -> lower key.
+        // Both share fold_site 10 -> overlap; lower seed_site -> lower key.
         lo := mk_candidate(1, 5, 10, 1)
-        hi := mk_candidate(2, 5, 11, 2)
+        hi := mk_candidate(2, 5, 10, 2)
         kept := builder_region_produce.resolve_overlaps([hi, lo])
         try assert.equal(kept.len(), 1)
         try assert.equal(kept[0].seed_site.id, 1)
@@ -773,6 +775,14 @@ pub fn suite() runner.Suite {
         a := mk_candidate(1, 5, 10, 1)
         b := mk_candidate(2, 6, 11, 2)
         try assert.equal(builder_region_produce.resolve_overlaps([a, b]).len(), 2)
+
+        // In one loop, only the first may be expensive.
+        c := mk_candidate(3, 6, 12, 3)
+        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 2)
+        b.any_fold = true
+        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 2)
+        c.any_fold = true
+        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 3)
         .Ok({})
       },
     )
@@ -861,12 +871,8 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "two accumulators in one loop: mixed builder + persistent stays correct",
+      "two accumulators in one loop: a builder and a persistent one stay correct",
       fn() Result<Void, String> {
-        // Non-overlap keeps only the lowest-key region when two regions share a
-        // loop site, so one accumulator becomes a builder and the other stays
-        // persistent (a sound, tracked missed-optimization — co-resident regions,
-        // Plan 9). Both results must remain correct through the mixed rewrite.
         a := ""
         b := ""
         for c in ["x", "y"] {

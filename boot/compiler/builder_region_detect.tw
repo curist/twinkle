@@ -36,6 +36,7 @@ pub type RegionCandidate = .{
   structural_ok: Bool,
   reason: String,
   from_base: Bool,
+  any_fold: Bool,
 }
 
 // `any_fold`: folds may also be conditional, in inner loops, or several. That is for new
@@ -538,6 +539,7 @@ fn detect_in_expr(
             structural_ok: fr.scan.ok,
             reason: fr.scan.reason,
             from_base: sf.from_base,
+            any_fold: sf.any_fold,
           }),
           .None => cands,
         },
@@ -671,6 +673,7 @@ fn scan_refold_loops(
             structural_ok: false,
             reason: "re-used accumulator, not a fresh seed (refold, not a builder-region seed)",
             from_base: false,
+            any_fold: false,
           }),
           .None => acc_cands,
         },
