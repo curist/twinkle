@@ -248,8 +248,9 @@ try expr
 
 ### Traps (unrecoverable)
 
-Unrecoverable errors trap and cannot be caught: out-of-bounds access, division by
-zero, and explicit `error("msg")`.
+Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
+by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, and explicit
+`error("msg")`.
 
 On `twk run`, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
@@ -1558,6 +1559,13 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
+
+An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
+unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
+is itself. `Int` division truncates toward zero, and `%` gives the remainder of that
+division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == -1`. Both
+trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
+so `/` traps, and `%` gives `0`. The same rules hold for constants.
 
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the

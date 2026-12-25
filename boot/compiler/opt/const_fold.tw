@@ -1,6 +1,6 @@
 //! Constant folding: evaluate ABinOp/AUnOp with literal operands at compile time.
 //!
-//! Division/modulo by zero are left as-is (runtime trap is intended).
+//! A division that traps is left as it is: it traps when it runs, not in the compiler.
 
 use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom}
 use compiler.core_ir.{BinOp, UnOp}
@@ -69,7 +69,8 @@ fn fold_int_binop(op: BinOp, a: Int, b: Int) Atom? {
     .Add => .Some(.ALitInt(a + b)),
     .Sub => .Some(.ALitInt(a - b)),
     .Mul => .Some(.ALitInt(a * b)),
-    .Div => if b == 0 {
+    // The smallest `Int` divided by -1 does not fit an `Int`.
+    .Div => if b == 0 or b == -1 and a == -9223372036854775807 - 1 {
       .None
     } else {
       .Some(.ALitInt(a / b))

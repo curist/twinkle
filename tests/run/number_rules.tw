@@ -1,0 +1,75 @@
+// What the arithmetic operators give at the ends of their range (docs/spec.md, section 14).
+// Both compilers run this file. Each rule is checked for values that are only known at run
+// time and for constants, which the optimizer computes.
+fn int(n: Int) Int {
+  case Int.from_string("${n}") {
+    .Some(m) => m,
+    .None => error("not a number"),
+  }
+}
+
+fn expect(what: String, found: Int, expected: Int) Void {
+  if found != expected {
+    error("${what}: found ${found}, not ${expected}")
+  }
+}
+
+fn largest() Int {
+  9223372036854775807
+}
+
+fn smallest() Int {
+  -9223372036854775807 - 1
+}
+
+fn overflow_wraps() Void {
+  max := int(largest())
+  min := 0 - max - 1
+  expect("max + 1", max + int(1), min)
+  expect("min - 1", min - int(1), max)
+  expect("max * 2", max * int(2), -2)
+  expect("min * -1", min * int(-1), min)
+  expect("3037000500 squared", int(3037000500) * int(3037000500), -9223372036709301616)
+  expect("-min", -min, min)
+}
+
+fn constant_overflow_wraps() Void {
+  max := 9223372036854775807
+  min := -9223372036854775807 - 1
+  expect("constant max + 1", max + 1, smallest())
+  expect("constant min - 1", min - 1, largest())
+  expect("constant max * 2", max * 2, -2)
+  expect("constant min * -1", min * -1, smallest())
+  negated := -min
+  expect("constant -min", negated, smallest())
+}
+
+fn division_truncates() Void {
+  expect("7 / 2", int(7) / int(2), 3)
+  expect("-7 / 2", int(-7) / int(2), -3)
+  expect("7 / -2", int(7) / int(-2), -3)
+  expect("-7 / -2", int(-7) / int(-2), 3)
+  expect("7 % 2", int(7) % int(2), 1)
+  expect("-7 % 2", int(-7) % int(2), -1)
+  expect("7 % -2", int(7) % int(-2), 1)
+  expect("-7 % -2", int(-7) % int(-2), -1)
+  expect("min % -1", int(smallest()) % int(-1), 0)
+}
+
+fn constant_division_truncates() Void {
+  a := 7
+  b := 2
+  expect("constant 7 / 2", a / b, 3)
+  expect("constant -7 / 2", (0 - a) / b, -3)
+  expect("constant 7 / -2", a / (0 - b), -3)
+  expect("constant -7 % 2", (0 - a) % b, -1)
+  expect("constant 7 % -2", a % (0 - b), 1)
+  min := -9223372036854775807 - 1
+  expect("constant min % -1", min % (0 - 1), 0)
+}
+
+overflow_wraps()
+constant_overflow_wraps()
+division_truncates()
+constant_division_truncates()
+println("ok")
