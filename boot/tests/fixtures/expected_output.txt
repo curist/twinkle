@@ -261,3 +261,277 @@ false
 [0, 1]
 [10, 20]
 [10, 20, 3]
+== loops/record_in_loop.tw
+0 plain 0:1:0:1:p:0:false
+0 helper 0:1:0:1:p:0:false
+0 helper_and_old 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+0 kept_sometimes 0:1:0:1:p:0:false
+0 captured 0:1:0:1:p:0:false
+0 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+0 not_a_number 0:1:0:NaN:p:0:false 0
+0 two_names true true true true
+0 compared 0
+0 replaced 0:1:0:1:p:0:false
+0 swapped 0:1:0:1:p:0:false 0:1:0:1:q:0:false
+0 returned 0:1:0:1:end:0:false 0:1:0:1:p:0:false
+0 with_vector 0:1:0:1:p:0:false -1 0:1:0:1:p:0:false -1
+0 nested 0:1:0:1:p:0:false 0 0:1:0:1:p:0:false
+0 generic 1 2 0 a b 0
+0 loops_inside 0:1:0:1:p:0:false
+0 result_of_loop 
+0 before_a_trap 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 plain 0:1:0:1:p:0:true
+1 helper 0:2:0:1:p:0:false
+1 helper_and_old 1:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 kept_sometimes 1:1:2:1:p:0:false
+1 captured 1:3:0:1:p:0:false 1:1:0:1:p:0:false
+1 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 not_a_number 0:1:0:NaN:p:0:false 0
+1 two_names true true true true
+1 compared 1
+1 replaced 1:1:1:1:p:0:false
+1 swapped 0:1:0:1:q:0:false 1:1:0:1:p:0:false
+1 returned 3:0:0:1:end:0:false 0:1:0:1:p:0:false
+1 with_vector 1:1:0:1:p:1:false 0 0:1:0:1:p:0:false -1
+1 nested 1:1:0:1:p:0:false 1 0:1:0:1:p:0:false
+1 generic 2 1 1 b b 2
+1 loops_inside 0:1:0:1:p:0:false
+1 result_of_loop  0:1:0:1:p:0:false
+1 before_a_trap 1:1:0:1:p:0:false 1:1:14:1:p:0:false
+5 plain 10:11:0:1:p:0:true
+5 helper 6:2:0:1:p:0:false
+5 helper_and_old 11:1:0:1:p:0:false 10:1:3:1:p:0:false
+5 kept_sometimes 5:1:10:1:p:0:false
+5 captured 5:11:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false
+5 captured_before 10:1:0:1:p:0:false 0:1:0:1:p:0:false
+5 not_a_number 0:1:0:0:p:0:false 1
+5 two_names true true true true
+5 compared 3
+5 replaced 5:1:15:1:p:0:false
+5 swapped 2:5:0:1:q:0:false 3:7:0:1:p:0:false
+5 returned 15:4:0:1:end:0:false 0:1:0:1:p:0:false
+5 with_vector 5:1:0:1:p:5:false 10 3:1:0:1:p:3:false 3
+5 nested 5:1:0:1:p:0:false 15 5:1:0:1:p:0:false
+5 generic 8 5 5 b b 21
+5 loops_inside 4:17:6:1:p:0:false
+5 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false 6:1:0:1:p:0:false
+5 before_a_trap 5:5:0:1:p:0:false 5:5:70:1:p:0:false
+23 plain 253:751:2:1:p:0:true
+23 helper 33:4:2:1:p:0:false
+23 helper_and_old 56:6:2:1:p:0:false 53:5:1:1:p:0:false
+23 kept_sometimes 23:1:46:1:p:0:false 10:1:18:1:p:0:false 20:1:38:1:p:0:false
+23 captured 23:47:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false 9:17:0:1:p:0:false 13:25:0:1:p:0:false 17:33:0:1:p:0:false 21:41:0:1:p:0:false
+23 captured_before 253:1:0:1:p:0:false 0:1:0:1:p:0:false
+23 not_a_number 0:1:0:NaN:p:0:false 2
+23 two_names true true true true
+23 compared 12
+23 replaced 10:1:55:1:again:0:false
+23 swapped 11:122:0:1:q:0:false 12:133:0:1:p:0:false
+23 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
+23 with_vector 23:1:0:1:p:23:false 253 3:1:0:1:p:3:false 3
+23 nested 23:1:0:1:p:0:false 276 5:1:0:1:p:0:false
+23 generic 134 122 23 b b 1113
+23 loops_inside 21:385:33:1:p:0:false
+23 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false 6:1:0:1:p:0:false
+23 before_a_trap 23:23:0:1:p:0:false 23:23:322:1:p:0:false
+40 plain 780:4281:0:1:p:0:false
+40 helper 60:6:3:1:p:0:false
+40 helper_and_old 100:10:3:1:p:0:false 96:10:2:1:p:0:false
+40 kept_sometimes 40:1:80:1:p:0:false 10:1:18:1:p:0:false 20:1:38:1:p:0:false 30:1:58:1:p:0:false 40:1:78:1:p:0:false
+40 captured 40:81:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false 9:17:0:1:p:0:false 13:25:0:1:p:0:false 17:33:0:1:p:0:false 21:41:0:1:p:0:false 25:49:0:1:p:0:false 29:57:0:1:p:0:false 33:65:0:1:p:0:false 37:73:0:1:p:0:false
+40 captured_before 780:1:0:1:p:0:false 0:1:0:1:p:0:false
+40 not_a_number 0:1:0:NaN:p:0:false 2
+40 two_names true true true true
+40 compared 20
+40 replaced 1:1:1:1:again:0:false
+40 swapped 20:381:0:1:p:0:false 20:401:0:1:q:0:false
+40 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
+40 with_vector 40:1:0:1:p:40:false 780 3:1:0:1:p:3:false 3
+40 nested 40:1:0:1:p:0:false 820 5:1:0:1:p:0:false
+40 generic 401 382 40 b b 5590
+40 loops_inside 40:1181:60:1:p:0:false
+40 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false
+40 before_a_trap 40:40:0:1:p:0:false 40:40:560:1:p:0:false
+== loops/vector_in_loop.tw
+1 sort 10001
+1 shared_on_entry 50004
+1 kept_inside 30080004
+1 aliased_inside 260008
+1 swapped 780012
+1 grown 1860002
+1 cut 70001
+1 reassigned 90001
+1 captured 990006
+1 in_cell 1410014
+1 in_record 3960062
+1 through_helpers 150001
+1 copy_shifted 20001 20001
+1 rows 1670121
+1 left_early -129998
+1 never_entered 150001
+1 sum_and_change 4 40001
+1 while_walking 160016
+1 matched 141429953
+1 flags 1002
+3 sort 12240003
+3 shared_on_entry 195600012
+3 kept_inside 878679809
+3 aliased_inside 408890024
+3 swapped 971230036
+3 grown 3590800006
+3 cut 6650002
+3 reassigned 91680003
+3 captured 8480011
+3 in_cell 1561560042
+3 in_record 4011190220
+3 through_helpers 200230003
+3 copy_shifted 19930003 22170003
+3 rows 2150340363
+3 left_early -118999996
+3 never_entered 151260003
+3 sum_and_change 33 42030003
+3 while_walking 293490233
+3 matched 985190235
+3 flags 3005
+31 sort 9644880031
+31 shared_on_entry 2318450124
+31 kept_inside 812489687
+31 aliased_inside 18797630248
+31 swapped 8141050372
+31 grown 4359500062
+31 cut 7010200016
+31 reassigned 29184400209
+31 captured 725744408
+31 in_cell 128236200434
+31 in_record 103000924520
+31 through_helpers 5142880031
+31 copy_shifted 7339180031 4502120031
+31 rows 650668443751
+31 left_early -776649968
+31 never_entered 5557540031
+31 sum_and_change 1460 7273220031
+31 while_walking 185539173
+31 matched 350628446
+31 flags 31267
+32 sort 5136410032
+32 shared_on_entry 20643310128
+32 kept_inside 191464565
+32 aliased_inside 60799440256
+32 swapped 35476170384
+32 grown 1504840064
+32 cut 8212800016
+32 reassigned 32205020277
+32 captured 585414185
+32 in_cell 45313920448
+32 in_record 33023984590
+32 through_helpers 4457800032
+32 copy_shifted 7514020032 9565500032
+32 rows 430696043872
+32 left_early -4075809967
+32 never_entered 2283530032
+32 sum_and_change 1479 5469350032
+32 while_walking 6292097485
+32 matched 849084978
+32 flags 32283
+33 sort 2867300033
+33 shared_on_entry 15502700132
+33 kept_inside 663071223
+33 aliased_inside 34778890264
+33 swapped 75816520396
+33 grown 6733220066
+33 cut 5559650017
+33 reassigned 39860830283
+33 captured 189101760
+33 in_cell 100569840462
+33 in_record 111007414850
+33 through_helpers 2370630033
+33 copy_shifted 2934100033 6529870033
+33 rows 691587793993
+33 left_early -6349399966
+33 never_entered 789590033
+33 sum_and_change 1505 9549630033
+33 while_walking 1843492426
+33 matched 310380062
+33 flags 33300
+64 sort 8218400064
+64 shared_on_entry 15709280256
+64 kept_inside 331415090
+64 aliased_inside 11162550512
+64 swapped 91456250768
+64 grown 9094820128
+64 cut 1864060032
+64 reassigned 51659900919
+64 captured 661948183
+64 in_cell 104060750896
+64 in_record 76027649252
+64 through_helpers 8600830064
+64 copy_shifted 1962840064 4146560064
+64 rows 220370017744
+64 left_early -1353079935
+64 never_entered 9721120064
+64 sum_and_change 3056 1639870064
+64 while_walking 2013864296
+64 matched 74527989
+64 flags 65078
+65 sort 2044240065
+65 shared_on_entry 31147420260
+65 kept_inside 665610386
+65 aliased_inside 36041460520
+65 swapped 49996810780
+65 grown 3557470130
+65 cut 4576160033
+65 reassigned 55643270929
+65 captured 55934095
+65 in_cell 5881160910
+65 in_record 166860729380
+65 through_helpers 9945080065
+65 copy_shifted 848250065 8543460065
+65 rows 291546087865
+65 left_early -1944789934
+65 never_entered 1354410065
+65 sum_and_change 3104 836300065
+65 while_walking 5883822814
+65 matched 302808317
+65 flags 66111
+200 sort 8732990200
+200 shared_on_entry 9762580800
+200 kept_inside 894295895
+200 aliased_inside 7248501600
+200 swapped 81436592400
+200 grown 2378180400
+200 cut 171270100
+200 reassigned 136125528929
+200 captured 166937243
+200 in_cell 122278222800
+200 in_record 136906810168
+200 through_helpers 8091310200
+200 copy_shifted 4719680200 4091500200
+200 rows 253998664200
+200 left_early -3084089799
+200 never_entered 4717640200
+200 sum_and_change 9911 7485260200
+200 while_walking 428745162
+200 matched 79472116
+200 flags 210167
+1100 sort 8732990200
+1100 shared_on_entry 12927154400
+1100 kept_inside 744986642
+1100 aliased_inside 17962998800
+1100 swapped 75822523200
+1100 grown 5299362200
+1100 cut 9424180550
+1100 reassigned 828740259993
+1100 captured 905131255
+1100 in_cell 44333655400
+1100 in_record 35783026062
+1100 through_helpers 8091310200
+1100 copy_shifted 869221100 9036561100
+1100 rows 704302423100
+1100 left_early -8371058899
+1100 never_entered 5825151100
+1100 sum_and_change 54857 630301100
+1100 while_walking 4643833305
+1100 matched 777313036
+1100 flags 1403417
+empty 0 0
+top 8931440040 1833810040

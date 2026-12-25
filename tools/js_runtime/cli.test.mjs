@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -202,6 +202,14 @@ test("twk run names the index of a write that is negative or does not fit 32 bit
       assert.ok(stderr.includes(`index ${index} out of bounds for length 3`), stderr);
     }
   }
+});
+
+test("a loop stops at the write that is out of range, after the ones before it", () => {
+  const program = join(repoRoot, "boot/tests/fixtures/loops/trap_halfway.tw");
+  const { status, stdout, stderr } = spawnSync("node", [entry, "run", program], { encoding: "utf8" });
+  assert.notEqual(status, 0);
+  assert.equal(stdout, "wrote 0\nwrote 1\nwrote 2\nwhole 4\nwrote 0\nwrote 1\nwrote 2\n");
+  assert.match(stderr, /index 3 out of bounds for length 3/);
 });
 
 test("twk run names the index of a read that does not fit 32 bits", () => {

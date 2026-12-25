@@ -1,0 +1,311 @@
+// Loops that update the fields of a record while something else happens to it.
+type Pos = .{
+  at: Int,
+  line: Int,
+  col: Int,
+  rate: Float,
+  name: String,
+  seen: Vector<Int>,
+  odd: Bool,
+}
+
+type Pair<T> = .{ left: T, right: T, n: Int }
+
+type Outer = .{ pos: Pos, depth: Int }
+
+fn start() Pos {
+  .{ at: 0, line: 1, col: 0, rate: 1.0, name: "p", seen: [], odd: false }
+}
+
+fn show(p: Pos) String {
+  "${p.at}:${p.line}:${p.col}:${p.rate}:${p.name}:${p.seen.len()}:${p.odd}"
+}
+
+fn step(p: Pos, by: Int) Pos {
+  p.at = p.at + by
+  p.col = by
+  if p.at % 8 == 0 {
+    p.line = p.line + 1
+  }
+  p
+}
+
+fn renamed(p: Pos, name: String) Pos {
+  p.name = name
+  p
+}
+
+fn same(p: Pos) Pos {
+  p
+}
+
+fn flip(p: Pair<Int>) Pair<Int> {
+  .{ left: p.right, right: p.left, n: p.n + 1 }
+}
+
+fn plain(n: Int) String {
+  p := start()
+  for i in 0..n {
+    p.at = p.at + i
+    p.odd = !p.odd
+    if p.at % 5 == 0 {
+      p.line = p.line + p.at
+      p.col = 0
+    } else {
+      p.col = p.col + 1
+    }
+  }
+  show(p)
+}
+
+fn helper(n: Int) String {
+  p := start()
+  for i in 0..n {
+    p = step(p, i & 3)
+  }
+  show(p)
+}
+
+// The previous version is still there after the call.
+fn helper_and_old(n: Int) String {
+  p := start()
+  last := p
+  for i in 0..n {
+    last = p
+    p = step(step(p, 1), i & 3)
+  }
+  "${show(p)} ${show(last)}"
+}
+
+// Needed whole on one path only.
+fn kept_sometimes(n: Int) String {
+  p := start()
+  kept: Vector<Pos> = []
+  for i in 0..n {
+    p.at = p.at + 1
+    if i % 10 == 9 {
+      kept = .append(p)
+    }
+    p.col = p.at * 2
+  }
+  out := show(p)
+  for k in kept {
+    out = "${out} ${show(k)}"
+  }
+  out
+}
+
+fn captured(n: Int) String {
+  p := start()
+  fs: Vector<fn() String> = []
+  for i in 0..n {
+    p.at = p.at + 1
+    if i % 4 == 0 {
+      fs = .append(fn() { show(p) })
+    }
+    p.line = p.line + 2
+  }
+  out := show(p)
+  for f in fs {
+    out = "${out} ${f()}"
+  }
+  out
+}
+
+// A closure made before the loop keeps the first version.
+fn captured_before(n: Int) String {
+  p := start()
+  f := fn() { show(p) }
+  for i in 0..n {
+    p.at = p.at + i
+  }
+  "${show(p)} ${f()}"
+}
+
+fn not_a_number(n: Int) String {
+  p := start()
+  p.rate = 0.0 / 0.0
+  hits := 0
+  for i in 0..n {
+    if p.rate == p.rate {
+      hits = hits + 1
+    }
+    if i == 3 {
+      p.rate = 0.0 - 0.0
+    }
+    if i == 5 {
+      p.rate = p.rate / 0.0
+    }
+  }
+  "${show(p)} ${hits}"
+}
+
+// Two names for one record are equal even if it holds NaN.
+fn two_names(n: Int) String {
+  p := start()
+  p.rate = 0.0 / 0.0
+  q := p
+  out := "${p == q}"
+  for i in 0..n {
+    p.at = p.at + i
+  }
+  q = p
+  "${out} ${p == q} ${p == p} ${[p].contains(q)}"
+}
+
+fn compared(n: Int) Int {
+  p := start()
+  q := start()
+  hits := 0
+  for i in 0..n {
+    p.at = i
+    if i % 2 == 0 {
+      q.at = i
+    }
+    if p == q {
+      hits = hits + 1
+    }
+  }
+  hits
+}
+
+fn replaced(n: Int) String {
+  p := start()
+  for i in 0..n {
+    p.at = p.at + 1
+    if p.at > 12 {
+      p = renamed(start(), "again")
+    }
+    p.col = p.col + p.at
+  }
+  show(p)
+}
+
+fn swapped(n: Int) String {
+  p := start()
+  q := renamed(start(), "q")
+  for i in 0..n {
+    p.at = p.at + 1
+    t := p
+    p = q
+    q = t
+    q.line = q.line + i
+  }
+  "${show(p)} ${show(q)}"
+}
+
+fn returned(p: Pos, n: Int) Pos {
+  for i in 0..n {
+    p.at = p.at + 3
+    if p.at > 50 {
+      return p
+    }
+    if p.at == 48 {
+      break
+    }
+    p.line = i
+  }
+  p.name = "end"
+  p
+}
+
+fn with_vector(n: Int) String {
+  p := start()
+  first := p
+  for i in 0..n {
+    p.seen = .append(i)
+    p.seen[0] = p.seen[0] + i
+    p.at = p.seen.len()
+    if i == 2 {
+      first = p
+    }
+  }
+  "${show(p)} ${p.seen.get(0).unwrap_or(-1)} ${show(first)} ${first.seen.get(0).unwrap_or(-1)}"
+}
+
+fn nested(n: Int) String {
+  o := Outer.{ pos: start(), depth: 0 }
+  was := o.pos
+  for i in 0..n {
+    o.pos.at = o.pos.at + 1
+    o.depth = o.depth + o.pos.at
+    if i == 4 {
+      was = o.pos
+    }
+  }
+  "${show(o.pos)} ${o.depth} ${show(was)}"
+}
+
+fn generic(n: Int) String {
+  p := Pair.{ left: 1, right: 2, n: 0 }
+  s := Pair.{ left: "a", right: "b", n: 0 }
+  for i in 0..n {
+    p = flip(p)
+    p.left = p.left + i
+    s.n = s.n + p.left
+    s.left = s.right
+  }
+  "${p.left} ${p.right} ${p.n} ${s.left} ${s.right} ${s.n}"
+}
+
+fn loops_inside(n: Int) String {
+  p := start()
+  for i in 0..n {
+    for j in 0..i % 4 {
+      p.at = p.at + j
+      p.col = p.col + 1
+    }
+    p.line = p.line + p.col
+  }
+  show(same(p))
+}
+
+fn result_of_loop(n: Int) String {
+  got := collect i in 0..n % 6 {
+    p := start()
+    for j in 0..i {
+      p.at = p.at + j
+    }
+    p
+  }
+  out := ""
+  for g in got {
+    out = "${out} ${show(g)}"
+  }
+  out
+}
+
+// What a trap keeps from running is not visible before it.
+fn before_a_trap(n: Int, d: Int) String {
+  p := start()
+  for i in 0..n {
+    p.at = p.at + 1
+    if d != 0 {
+      p.col = p.col + 100 / d
+    }
+    p.line = p.at
+  }
+  show(p)
+}
+
+for n in [0, 1, 5, 23, 40] {
+  println("${n} plain ${plain(n)}")
+  println("${n} helper ${helper(n)}")
+  println("${n} helper_and_old ${helper_and_old(n)}")
+  println("${n} kept_sometimes ${kept_sometimes(n)}")
+  println("${n} captured ${captured(n)}")
+  println("${n} captured_before ${captured_before(n)}")
+  println("${n} not_a_number ${not_a_number(n)}")
+  println("${n} two_names ${two_names(n)}")
+  println("${n} compared ${compared(n)}")
+  println("${n} replaced ${replaced(n)}")
+  println("${n} swapped ${swapped(n)}")
+  given := start()
+  println("${n} returned ${show(returned(given, n))} ${show(given)}")
+  println("${n} with_vector ${with_vector(n)}")
+  println("${n} nested ${nested(n)}")
+  println("${n} generic ${generic(n)}")
+  println("${n} loops_inside ${loops_inside(n)}")
+  println("${n} result_of_loop ${result_of_loop(n)}")
+  println("${n} before_a_trap ${before_a_trap(n, 0)} ${before_a_trap(n, 7)}")
+}

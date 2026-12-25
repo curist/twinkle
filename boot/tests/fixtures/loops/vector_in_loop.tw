@@ -1,0 +1,367 @@
+// Loops that read and write a vector while something else happens to it.
+type Box = .{ xs: Vector<Int>, n: Int }
+
+fn mk(n: Int, k: Int) Vector<Int> {
+  collect i in 0..n {
+    (i * 7 + k) % 101
+  }
+}
+
+fn digest(xs: Vector<Int>) Int {
+  s := 0
+  for x in xs {
+    s = (s * 31 + x) % 1000003
+  }
+  s * 10000 + xs.len()
+}
+
+fn total(xs: Vector<Int>) Int {
+  s := 0
+  for i in 0..xs.len() {
+    s = s + xs[i]
+  }
+  s
+}
+
+fn put(xs: Vector<Int>, i: Int, v: Int) Vector<Int> {
+  xs[i] = v
+  xs
+}
+
+fn pass(xs: Vector<Int>) Vector<Int> {
+  xs
+}
+
+fn sort(xs: Vector<Int>) Vector<Int> {
+  n := xs.len()
+  for i in 0..n {
+    for j in 0..n - i - 1 {
+      if xs[j] > xs[j + 1] {
+        tmp := xs[j]
+        xs[j] = xs[j + 1]
+        xs[j + 1] = tmp
+      }
+    }
+  }
+  xs
+}
+
+// Shared before the loop, and still read afterwards.
+fn shared_on_entry(n: Int) Int {
+  xs := mk(n, 1)
+  old := xs
+  for i in 0..n {
+    xs[i] = xs[i] + old[n - 1 - i]
+  }
+  digest(xs) + digest(old) * 3
+}
+
+// Each round keeps the current version.
+fn kept_inside(n: Int) Int {
+  xs := mk(n, 2)
+  kept: Vector<Vector<Int>> = []
+  for i in 0..n {
+    if i % 5 == 0 {
+      kept = .append(xs)
+    }
+    xs[i] = xs[i] + 1000
+  }
+  s := digest(xs)
+  for k in kept {
+    s = (s * 3 + digest(k)) % 1000000007
+  }
+  s
+}
+
+// A second name for the vector, made on one path only.
+fn aliased_inside(n: Int) Int {
+  xs := mk(n, 3)
+  other := mk(3, 0)
+  for i in 0..n {
+    if i == n / 2 {
+      other = xs
+    }
+    xs[i] = 5
+  }
+  digest(xs) + digest(other) * 7
+}
+
+// The old and the new version take turns.
+fn swapped(n: Int) Int {
+  a := mk(n, 4)
+  b := mk(n, 5)
+  for i in 0..n {
+    a[i] = b[i] + 1
+    t := a
+    a = b
+    b = t
+    a[n - 1 - i] = b[i] * 2
+  }
+  digest(a) + digest(b) * 11
+}
+
+fn grown(n: Int) Int {
+  xs := mk(n, 6)
+  for i in 0..n {
+    xs = .append(i)
+    xs[i] = xs[xs.len() - 1] + xs[i]
+  }
+  digest(xs)
+}
+
+fn cut(n: Int) Int {
+  xs := mk(n, 7)
+  for i in 0..n / 2 {
+    xs[0] = xs[xs.len() - 1] + i
+    xs = .slice(0, xs.len() - 1)
+  }
+  digest(xs)
+}
+
+fn reassigned(n: Int) Int {
+  xs := mk(n, 8)
+  s := 0
+  for i in 0..n {
+    xs[i] = xs[i] + 1
+    if i % 7 == 3 {
+      s = s + digest(xs)
+      xs = mk(n + i, i)
+    }
+  }
+  s + digest(xs)
+}
+
+fn captured(n: Int) Int {
+  xs := mk(n, 9)
+  fs: Vector<fn() Int> = []
+  for i in 0..n {
+    if i % 9 == 0 {
+      fs = .append(fn() { digest(xs) })
+    }
+    xs[i] = xs[i] * 2
+  }
+  s := digest(xs)
+  for f in fs {
+    s = (s * 5 + f()) % 1000000007
+  }
+  s
+}
+
+fn in_cell(n: Int) Int {
+  c := Cell.new(mk(n, 10))
+  xs := c.get()
+  for i in 0..n {
+    xs[i] = xs[i] + 1
+    if i % 6 == 2 {
+      c.set(xs)
+    }
+  }
+  digest(xs) + digest(c.get()) * 13
+}
+
+fn in_record(n: Int) Int {
+  b := Box.{ xs: mk(n, 11), n: 0 }
+  keep := b
+  for i in 0..n {
+    b.xs[i] = b.xs[i] + keep.xs[i]
+    b.n = b.n + b.xs[i]
+    if i == n / 3 {
+      keep = b
+    }
+  }
+  digest(b.xs) + digest(keep.xs) * 17 + b.n + keep.n
+}
+
+fn through_helpers(n: Int) Int {
+  xs := mk(n, 12)
+  for i in 0..n {
+    xs = put(xs, i, xs[i] + total(xs) % 10)
+    ys := put(xs, 0, 1)
+    xs = pass(xs)
+    xs[i] = xs[i] + ys[0]
+  }
+  digest(xs)
+}
+
+// Both parameters may be the same vector.
+fn copy_shifted(from: Vector<Int>, to: Vector<Int>) Vector<Int> {
+  for i in 0..from.len() - 1 {
+    to[i + 1] = from[i]
+  }
+  to
+}
+
+fn rows(n: Int) Int {
+  m := collect i in 0..5 {
+    mk(n, i)
+  }
+  for i in 0..5 {
+    row := m[i]
+    for j in 0..n {
+      row[j] = row[j] + m[(i + 1) % 5][j]
+    }
+    if i % 2 == 0 {
+      m[i] = row
+    }
+  }
+  s := 0
+  for r in m {
+    s = s * 3 + digest(r)
+  }
+  s
+}
+
+fn left_early(n: Int) Int {
+  xs := mk(n, 13)
+  for i in 0..n {
+    if xs[i] % 10 == 9 {
+      break
+    }
+    if xs[i] % 2 == 0 {
+      continue
+    }
+    xs[i] = 0 - xs[i]
+    if i > 60 {
+      return digest(xs)
+    }
+  }
+  digest(xs) + 1
+}
+
+fn never_entered(n: Int) Int {
+  xs := mk(n, 14)
+  for i in 0..0 {
+    xs[i] = 1
+  }
+  for i in 0..xs.len() {
+    xs[i] = xs[i] + 1
+  }
+  digest(xs)
+}
+
+fn sum_and_change(xs: Vector<Int>) Int {
+  s := 0
+  for i in 0..xs.len() {
+    s = s + xs[i]
+    xs[i] = s % 100
+  }
+  s
+}
+
+type Item = { Row(Vector<Int>), Two(Vector<Int>, Vector<Int>), Nothing }
+
+// A match gives the variable another vector in each round.
+fn matched(n: Int) Int {
+  by_key: Dict<Int, Vector<Int>> = Dict.new()
+  items: Vector<Item> = []
+  for i in 0..7 {
+    if i % 3 != 1 {
+      by_key[i] = mk(n + i, i)
+    }
+    items = .append(
+      if i % 3 == 0 {
+        .Row(mk(n + i, i))
+      } else if i % 3 == 1 {
+        .Two(mk(n, i), mk(3, i))
+      } else {
+        .Nothing
+      },
+    )
+  }
+  s := 0
+  for k in 0..3 {
+    for i in 0..9 {
+      case by_key.get((i + k) % 8) {
+        .Some(xs) => {
+          s = (s * 3 + xs[i % xs.len()]) % 1000003
+          for j in 0..xs.len() {
+            xs[j] = xs[j] + s % 10
+            s = s + xs[j]
+          }
+        },
+        .None => s = s + 1,
+      }
+    }
+  }
+  for item in items {
+    case item {
+      .Row(xs) => s = s + xs[0] * 100,
+      .Two(xs, ys) => {
+        for j in 0..ys.len() {
+          s = s + xs[0] * ys[j]
+        }
+      },
+      .Nothing => {},
+    }
+  }
+  for xs in by_key.values() {
+    s = (s + digest(xs)) % 1000000007
+  }
+  s
+}
+
+// The elements passed over are not those of the version being written.
+fn while_walking(n: Int) Int {
+  xs := mk(n, 15)
+  s := 0
+  for x, i in xs {
+    xs[(i + 1) % n] = x + 1
+    s = (s * 3 + x) % 100003
+  }
+  s + digest(xs)
+}
+
+fn flags(n: Int) Int {
+  fs := Vector.make(n, true)
+  all := fs
+  gs := Vector.make(n, 0.5)
+  for i in 0..n {
+    fs = .set_at(i, i % 3 == 0)
+    gs = .set_at(i, gs[(i + n - 1) % n] + 0.5)
+  }
+  s := 0
+  for i in 0..n {
+    if fs[i] {
+      s = s + 1
+    }
+    if all[i] {
+      s = s + 1000
+    }
+    s = s + gs[i].to_int()
+  }
+  s
+}
+
+top := mk(40, 16)
+top_old := top
+for i in 0..40 {
+  top[i] = top[i] + top_old[39 - i]
+}
+
+for n in [1, 3, 31, 32, 33, 64, 65, 200, 1100] {
+  println("${n} sort ${digest(sort(mk(n % 300, 1)))}")
+  println("${n} shared_on_entry ${shared_on_entry(n)}")
+  println("${n} kept_inside ${kept_inside(n)}")
+  println("${n} aliased_inside ${aliased_inside(n)}")
+  println("${n} swapped ${swapped(n)}")
+  println("${n} grown ${grown(n)}")
+  println("${n} cut ${cut(n)}")
+  println("${n} reassigned ${reassigned(n)}")
+  println("${n} captured ${captured(n)}")
+  println("${n} in_cell ${in_cell(n)}")
+  println("${n} in_record ${in_record(n)}")
+  println("${n} through_helpers ${through_helpers(n % 300)}")
+  both := mk(n, 2)
+  println("${n} copy_shifted ${digest(copy_shifted(both, both))} ${digest(both)}")
+  println("${n} rows ${rows(n)}")
+  println("${n} left_early ${left_early(n)}")
+  println("${n} never_entered ${never_entered(n)}")
+  given := mk(n, 4)
+  println("${n} sum_and_change ${sum_and_change(given)} ${digest(given)}")
+  println("${n} while_walking ${while_walking(n)}")
+  println("${n} matched ${matched(n)}")
+  println("${n} flags ${flags(n)}")
+}
+empty: Vector<Int> = []
+println("empty ${digest(sort(empty))} ${sum_and_change(empty)}")
+println("top ${digest(top)} ${digest(top_old)}")
