@@ -3112,6 +3112,52 @@ fn synth_call_general(
   .{ ty: ret_m.ty, ctx: u.ctx, diags: u.diags }
 }
 
+// The error if `base` names a module, an extern namespace or a type, which has no `member`. `s`
+// ends with the member. The caller has looked for the member before.
+fn missing_member(ctx: InferCtx, base: Expr, member: String, s: Span) DiagKind? {
+  name := try extract_type_name_expr(base)
+
+  // A variable or a function of the name is a value.
+  is_value := ctx.lookup_local(name).is_some()
+    or ctx.env.has_function(name)
+    or ctx.env.value_bindings.has(name)
+
+  if is_value {
+    return .None
+  }
+
+  span := Span.{ file_id: s.file_id, start: s.end - member.len(), end: s.end }
+
+  found := ctx.type_by_name(name)
+
+  if found.is_none() and !ctx.is_module_alias(name) {
+    return .None
+  }
+
+  // `Int` is a module alias too, but a type for the reader.
+  if ctx.env.extern_namespaces.has(name) or found.is_none() and !name[0].is_upper() {
+    return .Some(
+      .Error(.MissingImport(.{ span, name: member, module_name: name, reason: .NotThere })),
+    )
+  }
+
+  is_method := case found {
+    .Some(resolved) => lookup_method_sig(resolved.ty, member, ctx.env).is_some(),
+    .None => false,
+  }
+  help := if is_method {
+    ["`${member}` is a method: call it on a value of the type"]
+  } else {
+    []
+  }
+  kind := if member[0].is_upper() {
+    "variant"
+  } else {
+    "function"
+  }
+  .Some(error_with_help(span, "type `${name}` has no ${kind} `${member}`", help))
+}
+
 // Whether `name` stands for a module or a type here. A variable of the name hides it.
 fn is_module_alias(ctx: InferCtx, name: String) Bool {
   if ctx.lookup_local(name).is_some() {
@@ -3539,6 +3585,11 @@ fn try_synth_method_call(
   diags: Vector<DiagKind>,
   call_expected: MonoType?,
 ) SynthOut? {
+  // Reported where the callee is checked by itself, which also checks the arguments.
+  if ctx.missing_member(base, method_name, callee_span).is_some() {
+    return .None
+  }
+
   br := ctx.synth_needed(base, diags)
   base_ty := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
   contract_match := lookup_scoped_contract_method(base_ty, method_name, br.ctx.type_var_scope)
@@ -3978,6 +4029,11 @@ fn synth_field(
       }
     },
     _ => {},
+  }
+
+  case ctx.missing_member(base, field_name, s) {
+    .Some(err) => return ctx.failed(s, err, diags),
+    .None => {},
   }
 
   br := ctx.synth_needed(base, diags)

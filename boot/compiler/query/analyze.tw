@@ -534,6 +534,7 @@ fn resolve_and_check_local(
   } else {
     checked.follow_ups
   }
+  errors = with_private_members(state.cache, dep_plan, errors)
 
   if errors.len() > 0 {
     state.cache = .clear_lowered_and_hash(canonical)
@@ -578,6 +579,34 @@ fn missing_imports(store: cache.Store, dep_plan: DependencyPlan) MissingImports 
   }
 
   missing
+}
+
+/// The errors of a module, where those about a missing member of an imported module say whether
+/// that module declares it without `pub`.
+fn with_private_members(store: cache.Store, dep_plan: DependencyPlan, diags: Vector<diag.DiagKind>) Vector<
+  diag.DiagKind,
+> {
+  collect d in diags {
+    case d {
+      .Error(.MissingImport(e)) => {
+        dep := dep_plan.dependencies.find(fn(dep) { dep.items.is_none()
+          and dep.alias == e.module_name })
+        module := dep.and_then(fn(dep) { store.latest_parsed(dep.canonical_path) })
+
+        case (dep, module) {
+          (.Some(dep), .Some(parsed)) => case parsed.module.declared(e.name) {
+            .Private => {
+              e.reason = .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") })
+              .Error(.MissingImport(e))
+            },
+            _ => d,
+          },
+          _ => d,
+        }
+      },
+      _ => d,
+    }
+  }
 }
 
 /// The errors of a module but those that say again that a name is missing.
@@ -1915,9 +1944,8 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
   for mc, i in step_c {
     if settled.diagnostics[i].len() > 0 {
-      all_diags = .concat(
-        wrap_diags(mc.source, "check", settled.diagnostics[i], type_name_snapshot(check_envs[i])),
-      )
+      errors := with_private_members(cur.cache, mc.dep_plan, settled.diagnostics[i])
+      all_diags = .concat(wrap_diags(mc.source, "check", errors, type_name_snapshot(check_envs[i])))
       group_ok = false
     }
   }
@@ -1939,7 +1967,8 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     typed := typed_out.value
 
     if typed.diagnostics.len() > 0 {
-      diags := wrap_diags(mc.source, "check", typed.diagnostics, type_name_snapshot(typed.env))
+      errors := with_private_members(cur.cache, mc.dep_plan, typed.diagnostics)
+      diags := wrap_diags(mc.source, "check", errors, type_name_snapshot(typed.env))
       all_diags = .concat(diags)
       group_ok = false
       continue
