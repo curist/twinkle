@@ -168,6 +168,13 @@ pub fn suite() runner.Suite {
         "/// Main.\n/// Result.\nfn f() Int {\n  1\n}\n",
       ),
     )
+    .test(
+      "keeps a comment on the line of a receiver",
+      formats_to(
+        "ys := xs // the list\n  .map(f)\n  .len()\nzs := xs // again\n  .map(f)\n",
+        "ys := xs // the list\n  .map(f)\n  .len()\nzs := xs // again\n  .map(f)\n",
+      ),
+    )
     .test("formats tuple literals and types, idempotent", test_tuple_formatting)
     .test("keeps parens around a not'd binary expression", test_unary_not_preserves_binary_parens)
     .test("keeps parens around a negated binary expression", test_unary_neg_preserves_binary_parens)

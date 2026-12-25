@@ -1685,12 +1685,14 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     .Field(obj, name) => {
       recv := format_receiver(obj, tm)
       gap := non_blank_trivia(tm.get_trivia_in_range(obj.span.end, expr.span.end))
+      trailing := tm.get_trailing_trivia(obj.span.end)
 
-      if gap.len() > 0 and !is_upper_name(name) {
+      if gap.len() + trailing.len() > 0 and !is_upper_name(name) {
         // Comment between the receiver and `.name`: keep it on its own line
         // ahead of the field access rather than dropping it on collapse.
         doc.concat([
           recv,
+          emit_trailing_trivia(trailing),
           doc.concat([doc.hard_line(), emit_trivia(gap), doc.text(".${name}")]).indent(),
         ])
       } else {
@@ -2136,13 +2138,15 @@ fn format_call(callee: Expr, args: Vector<Expr>, container: Span, tm: TriviaMap)
           force_break = true
         }
 
-        if i + 1 < chain.segments.len()
-          and has_comment_in_trivia(tm.get_trailing_trivia(chain.segments[i + 1].gap_start)) {
+        if has_comment_in_trivia(tm.get_trailing_trivia(seg.gap_start)) {
           force_break = true
         }
       }
 
-      tail_parts: Vector<Doc> = []
+      // A comment behind the receiver stays on its line.
+      tail_parts: Vector<Doc> = [
+        emit_trailing_trivia(tm.get_trailing_trivia(chain.segments[0].gap_start)),
+      ]
 
       for seg, i in chain.segments {
         gap := non_blank_trivia(tm.get_trivia_in_range(seg.gap_start - 1, seg.gap_end))
