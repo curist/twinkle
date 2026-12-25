@@ -110,7 +110,8 @@ pub type ErrorDiag = {
 }
 
 pub type WarningDiag = {
-  UnusedImport(.{ span: Span, binding: String }),
+  // `acts_on_load`: without the import, something that its module does would not happen.
+  UnusedImport(.{ span: Span, binding: String, acts_on_load: Bool }),
   MultilineSingleLine(.{ span: Span, suggestion: String }),
   LibExportSkipped(GenericDiag),
 }
@@ -298,7 +299,11 @@ pub fn message(kind: DiagKind) String {
       .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(d) => if d.acts_on_load {
+        "unused import: ${d.binding} (its module does something when it is loaded)"
+      } else {
+        "unused import: ${d.binding}"
+      },
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },

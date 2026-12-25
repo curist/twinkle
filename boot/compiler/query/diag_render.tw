@@ -465,7 +465,11 @@ fn warning_to_report(w: WarningDiag, ctx: RenderCtx) Report {
       severity: .Warning,
       title: "unused import `${d.binding}`",
       labels: [primary(d.span, .None)],
-      help_lines: ["run `twk lint --fix-unused-imports` to remove automatically"],
+      help_lines: if d.acts_on_load {
+        ["its module does something when it is loaded; remove the import if you do not need that"]
+      } else {
+        ["run `twk lint --fix-unused-imports` to remove automatically"]
+      },
     },
     .MultilineSingleLine(d) => .{
       severity: .Warning,

@@ -16,8 +16,9 @@ use .ast.{
 /// Byte span of the entire `use` statement + replacement text.
 pub type ImportEdit = .{ use_span: Span, replacement: String }
 
-/// Pairs a warning diagnostic with its corresponding edit.
-pub type UnusedImportDiag = .{ kind: DiagKind, edit: ImportEdit }
+/// Pairs a warning diagnostic with its corresponding edit. There is none if it would drop
+/// an import whose module does something when it is loaded.
+pub type UnusedImportDiag = .{ kind: DiagKind, edit: ImportEdit? }
 
 /// Result of unused import analysis — diagnostics with actionable edits.
 pub type UnusedImportResult = .{ items: Vector<UnusedImportDiag> }
@@ -28,7 +29,14 @@ pub type UnusedImportResult = .{ items: Vector<UnusedImportDiag> }
 /// `extern_functions` has the public extern functions that a full import brings in, like
 /// `Math.abs`, by the start of its `use` statement. Their names do not contain the one that
 /// the module is imported by.
-pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<String>>) UnusedImportResult {
+///
+/// `acts_on_load` tells for the start of a `use` statement whether loading that module, and
+/// what it imports, may do something. It is only asked for an import that nothing uses.
+pub fn check_unused_imports(
+  module: Module,
+  extern_functions: Dict<Int, Vector<String>>,
+  acts_on_load: fn(Int) Bool,
+) UnusedImportResult {
   // Collect all referenced names from the module body
   used: Cell<Dict<String, Bool>> = Cell.new(Dict.new())
   collect_used_names_module(module, used)
@@ -74,7 +82,10 @@ pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<S
           // If any unused, compute edit for the whole use statement
           if unused_in_decl.len() > 0 {
             replacement := reconstruct_use_decl(decl, unused_in_decl)
-            edit := ImportEdit.{ use_span: decl.span, replacement }
+
+            // As long as one name is left, the module is still loaded.
+            acts := replacement == "" and acts_on_load(decl.span.start)
+            edit := removal(decl.span, replacement, acts)
 
             // Emit one diagnostic per unused name
             for imp in items {
@@ -88,7 +99,9 @@ pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<S
                   if !final_used.has(binding) {
                     result_items = .append(
                       UnusedImportDiag.{
-                        kind: .Warning(.UnusedImport(.{ span: v.span, binding })),
+                        kind: .Warning(
+                          .UnusedImport(.{ span: v.span, binding, acts_on_load: acts }),
+                        ),
                         edit,
                       },
                     )
@@ -103,7 +116,9 @@ pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<S
                   if !final_used.has(binding) {
                     result_items = .append(
                       UnusedImportDiag.{
-                        kind: .Warning(.UnusedImport(.{ span: t.span, binding })),
+                        kind: .Warning(
+                          .UnusedImport(.{ span: t.span, binding, acts_on_load: acts }),
+                        ),
                         edit,
                       },
                     )
@@ -129,11 +144,13 @@ pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<S
             .any(fn(name) { final_used.has(name) and !own_externs.has(name) })
 
           if alias != "" and !final_used.has(alias) and !uses_extern {
-            edit := ImportEdit.{ use_span: decl.span, replacement: "" }
+            acts := acts_on_load(decl.span.start)
             result_items = .append(
               UnusedImportDiag.{
-                kind: .Warning(.UnusedImport(.{ span: decl.span, binding: alias })),
-                edit,
+                kind: .Warning(
+                  .UnusedImport(.{ span: decl.span, binding: alias, acts_on_load: acts }),
+                ),
+                edit: removal(decl.span, "", acts),
               },
             )
           }
@@ -144,6 +161,65 @@ pub fn check_unused_imports(module: Module, extern_functions: Dict<Int, Vector<S
   }
 
   .{ items: result_items }
+}
+
+fn removal(use_span: Span, replacement: String, acts_on_load: Bool) ImportEdit? {
+  if acts_on_load {
+    .None
+  } else {
+    .Some(.{ use_span, replacement })
+  }
+}
+
+/// Whether the top level of a module may do something when the module is loaded, apart from
+/// the modules it imports. Only declarations and bindings of plain values are known not to.
+pub fn acts_on_load(module: Module) Bool {
+  module.items.any(fn(item) {
+    case item {
+      .Stmt(.Let(ls)) => ls.is_rebind or !is_plain_value(ls.value),
+      .Stmt(.LetPattern(ls)) => !is_plain_value(ls.value),
+      .Stmt(_) => true,
+      .ErrorItem(_) => true,
+      _ => false,
+    }
+  })
+}
+
+// Whether computing the value runs no code of the program and cannot fail.
+fn is_plain_value(expr: Expr) Bool {
+  case expr.kind {
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    .Ident(_) => true,
+    .Closure(_, _, _) => true,
+    .Unary(.Neg, inner) => case inner.kind {
+      .IntLit(_) => true,
+      .FloatLit(_) => true,
+      _ => false,
+    },
+    .Field(base, _) => is_plain_value(base),
+    .Array(elems) => elems.all(is_plain_value),
+    .Tuple(elems) => elems.all(is_plain_value),
+    .Variant(_, args) => args.all(is_plain_value),
+    .Record(entries) => are_plain_entries(entries),
+    .NamedRecord(_, entries) => are_plain_entries(entries),
+    .Call(callee, args) => is_variant_name(callee) and args.all(is_plain_value),
+    _ => false,
+  }
+}
+
+fn are_plain_entries(entries: Vector<RecordEntry>) Bool {
+  entries.all(fn(entry) { entry.value.map(is_plain_value).unwrap_or(true) })
+}
+
+// `Shape.Circle`: only types and variants start with an uppercase letter.
+fn is_variant_name(callee: Expr) Bool {
+  case callee.kind {
+    .Field(_, name) => name[0].is_upper(),
+    _ => false,
+  }
 }
 
 /// Extract just the diagnostics from an UnusedImportResult (for callers

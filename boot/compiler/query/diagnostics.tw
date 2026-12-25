@@ -379,7 +379,7 @@ fn kind_to_message(kind: DiagKind) String {
       .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
-      .UnusedImport(d) => "unused import: ${d.binding}",
+      .UnusedImport(_) => kind.message(),
       .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
       .LibExportSkipped(d) => d.message,
     },

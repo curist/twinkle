@@ -167,7 +167,8 @@ pub fn describe(rule: String) RuleInfo? {
         brief: "an imported name is never used",
         detailed:
           \\This `use` brings in a name nothing references. Remove it. Auto-fixable
-          \\with `twk lint --fix-unused-imports`.
+          \\with `twk lint --fix-unused-imports`, unless the imported module, or one that
+          \\it imports, does something when it is loaded.
         ,
       },
     ),

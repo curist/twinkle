@@ -312,6 +312,84 @@ fn test_import_unused() Result<Void, String> {
   .Ok({})
 }
 
+// Another module that does something when it is loaded, and the ways to import it for that.
+fn test_import_for_effect() Result<Void, String> {
+  store := prelude_cache()
+  deep := ("deep", "println(\"loaded\")\npub z := 1\n")
+
+  for reg in [
+    "println(\"registered\")\n",
+    "fn f() Int { 2 }\npub y := f()\n",
+    "fn f() Int { 2 }\npub y := [f()]\n",
+    "fn f() Int { 2 }\npub y := \"\${f()}\"\n",
+    "fn f() Int { 2 }\npub y := if true { f() } else { 1 }\n",
+    "y := 2\ny = 3\n",
+    "for i in 0..2 { print(i) }\n",
+    "defer print(1)\n",
+    "y := Cell.new(1)\n",
+    "y := 1 / 1\n",
+    "use deep\npub y := deep.z\n",
+    "use deep.{z}\npub y := z\n",
+    // Modules that import each other, one of them the one with the effect.
+    "use b\npub fn g() Int { b.h() }\n",
+  ] {
+    for uses in ["use reg", "use reg as r", "use reg.{x}", "use reg.{x as w}"] {
+      program: Program = [
+        ("main", "${uses}\nprintln(1)\n"),
+        ("reg", "${reg}pub fn x() Int { 1 }\n"),
+        ("b", "use reg\nuse deep\npub fn h() Int { deep.z }\npub fn k() Int { reg.g() }\n"),
+        deep,
+      ]
+      try assert_only_reported(program, store)
+    }
+  }
+
+  .Ok({})
+}
+
+// The import is reported, but no edit is suggested, and the warning does not advise the fix.
+fn assert_only_reported(program: Program, store: cache.Store) Result<Void, String> {
+  findings := try found(program, "unused-imports", store)
+  warnings := common.format_analysis_diags(analyzed(program, store).diagnostics)
+
+  if findings.len() == 1
+    and findings[0].edits.len() == 0 and warnings.contains("when it is loaded")
+    and !warnings.contains("--fix") {
+    .Ok({})
+  } else {
+    .Err(
+      "${findings.map(fn(f) {
+        "${f.message}: ${f.edits.len()}"
+      })}, ${warnings}: ${program}",
+    )
+  }
+}
+
+fn test_import_without_effect() Result<Void, String> {
+  store := prelude_cache()
+  plain := "pub type P = .{ n: Int }\npub type S = { A(Int), B }\nextern Math fn abs(x: Float) Float\npub fn f() Int { println(1)\n 2 }\npub n := -1\npub s := \"a\"\npub p := P.{ n: 3 }\npub q: P = .{ n }\npub a := S.A(4)\npub b := S.B\npub o := Option.Some(1)\npub v := [1, n]\n(t, u) := (1, true)\npub g := fn() { f() }\npub h := f\npub m := p.n\n"
+  acts := "println(\"registered\")\npub x := 6\npub y := 2\n"
+
+  for (main, reg, expected) in [
+    ("use reg\nproc.exit(5)\n", plain, "\nproc.exit(5)\n"),
+    ("use reg.{n, P}\nproc.exit(5)\n", plain, "\nproc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use c\npub x := c.k\n", "\nproc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use d\npub fn g() Int { d.h() }\n", "\nproc.exit(5)\n"),
+    // The import stays, and with it what the module does.
+    ("use reg.{x, y}\nproc.exit(x)\n", acts, "use reg.{x}\n\nproc.exit(x)\n"),
+  ] {
+    program: Program = [
+      ("main", main),
+      ("reg", reg),
+      ("c", "pub k := 1\n"),
+      ("d", "use reg\npub fn h() Int { 1 }\npub fn i() Int { reg.g() }\n"),
+    ]
+    try assert_fixed(program, "unused-imports", expected, store)
+  }
+
+  .Ok({})
+}
+
 // ── redundant-print-stringify ───────────────────────────────────────
 fn test_own_print_takes_strings() Result<Void, String> {
   store := prelude_cache()
@@ -367,5 +445,7 @@ pub fn suite() runner.Suite {
     .test("code after an `error` that never returns is unreachable", test_error_that_never_returns)
     .test("an import that the program needs is used", test_import_used)
     .test("an import that the program does not need is unused", test_import_unused)
+    .test("no fix drops an import whose module does something", test_import_for_effect)
+    .test("a fix drops an import whose module only declares things", test_import_without_effect)
     .test("an own `println` may need a string", test_own_print_takes_strings)
 }
