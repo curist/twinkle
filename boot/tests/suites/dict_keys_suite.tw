@@ -488,6 +488,10 @@ fn test_own_containers() Result<Void, String> {
   assert_all(collect (code, expected) in [
     ("println(it2(rs))\n", [bad_key("it2(rs)", "R")]),
     ("println(it3(rs))\n", [bad_key("it3(rs)", "R")]),
+    (
+      "fn inside<C: IntoIterator<E>, E>(c: C) Int { f := fn() { it(c) }\n f() }\nprintln(inside(rs))\n",
+      [bad_key("inside(rs)", "R")],
+    ),
     // The function itself chooses this one, whatever the call passes.
     ("println(fixed(rs))\n", [bad_key("it(rs)", "R")]),
   ] {
