@@ -6,7 +6,8 @@ against a list model.
 
 Bodies skip elements, stop, return, wait in a task, build other vectors and capture
 variables. Loops that append do so in some rounds only, more than once, in inner loops and to a
-vector that has elements already, and may fill two vectors. Vectors built in a loop are kept, and written and read
+vector that has elements already, and may fill two vectors. Inner loops and their vectors are
+in the body of the outer one or in its branches. Vectors built in a loop are kept, and written and read
 after it. The result is then written, resized and shared.
 """
 import os
@@ -95,10 +96,11 @@ class Function:
                 steps.append(stop)
             elif c == 4 and depth < 2:
                 inner, name, model = self.loop(depth + 1, i)
-                lines += inner + [f'{j} = ({j} + dg({name})) % 1000']
+                inner.append(f'{j} = ({j} + dg({name})) % 1000')
+                rounds = None
                 if r.random() < .6:
                     rows, put, at = self.name(), r.randrange(500), r.choice([0, 1, 7])
-                    lines.append(f'{rows} = .append({name})')
+                    inner.append(f'{rows} = .append({name})')
                     before.append(f'{rows}: Vector<Vector<ELEM>> = []')
                     after += [f'for {rows}_i in 0..{rows}.len() {{',
                               f'  row := {rows}[{rows}_i]',
@@ -106,14 +108,28 @@ class Function:
                               f'  println("${{dg(row)}} ${{dg({rows}[{rows}_i])}}")', '}',
                               f'for row in {rows} {{ println("${{dg(row)}}") }}']
                     rounds = []
-
-                    def keep(a, x, w, model=model, rounds=rounds):
-                        rounds.append(model(a))
-                        w.append(digest(rounds[-1]))
-                    steps.append(keep)
                     inside.append((rounds, put, at))
-                else:
-                    steps.append(lambda a, x, w, model=model: w.append(digest(model(a))))
+                # Where the inner loop and its vector are: in the body itself or in a branch.
+                there = r.randrange(4)
+                on = f'({i} + {start}) % {m}'
+                if there == 1:
+                    inner = [f'if {on} != 0 {{'] + inner + ['}']
+                elif there == 2:
+                    inner = [f'if {on} == 0 {{ {j} = {j} + 1 }} else {{'] + inner + ['}']
+                elif there == 3:
+                    inner = [f'case {on} {{', f'0 => {{ {j} = {j} + 1 }},', '_ => {'] + inner + ['}', '}']
+                lines += inner
+
+                def fill(a, x, w, m=m, model=model, rounds=rounds, there=there):
+                    if there and x % m == 0:
+                        if there > 1:
+                            w.append(1)
+                        return
+                    made = model(a)
+                    if rounds is not None:
+                        rounds.append(made)
+                    w.append(digest(made))
+                steps.append(fill)
             elif c == 5:
                 lines.append(f'if {i} % 8 == {m} {{ Task.yield() }}')
             elif c == 6:

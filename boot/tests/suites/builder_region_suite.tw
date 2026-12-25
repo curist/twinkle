@@ -850,16 +850,10 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "nested regions currently stay persistent (spine-only splice limitation, Plan 8)",
+      "a string built in the body of a loop stays persistent",
       fn() Result<Void, String> {
-        // A region nested inside another loop's body is NOT on the function's
-        // top-level spine, so the spine-only splice abandons it; and the outer
-        // loop is separately rejected ("control flow on the main arm" — the inner
-        // loop). So today NEITHER region rewrites: the emitted code stays fully
-        // persistent (`concat`, no `builder_extend`). Genuine two-region rewrite
-        // and fresh-local-collision freedom are covered by the sequential
-        // "two independent builder regions" test above. Flip this assertion when
-        // Plan 8 (non-spine / branch-and-nested splice) lands.
+        // Its builder is too expensive for a loop that may be short and run often. The
+        // outer loop has control flow (the inner loop), which a string does not allow.
         a := compile_or_fail(
           "fn m() Void {\n  acc := \"\"\n  for c in [\"a\", \"b\"] {\n    inner := \"\"\n    for d in [\"1\", \"2\"] { inner = inner.concat(d) }\n    acc = acc.concat(inner)\n  }\n  println(acc)\n}\nm()\n",
         )
@@ -881,6 +875,48 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(a, "xy")
         try assert.equal(b, "xy")
+        .Ok({})
+      },
+    )
+    .test(
+      "every region that is certified is rewritten, wherever it is",
+      fn() Result<Void, String> {
+        loops := [
+          ("Int", "acc: Vector<Int> = []  for x in xs { acc = acc.append(x) }"),
+          ("Int", "acc: Vector<Int> = []  for x in xs { for y in xs { acc = acc.append(y) } }"),
+          ("String", "acc: Vector<String> = []  for x in xs { acc = acc.append(\"a\") }"),
+          ("Int", "acc := xs  for x in xs { acc = acc.append(x) }"),
+          ("String", "acc := \"\"  for x in xs { acc = acc.concat(\"a\") }"),
+        ]
+        places := [
+          fn(l: String) String { l },
+          fn(l: String) String {
+            "for r in xs { ${l} }"
+          },
+          fn(l: String) String {
+            "if xs.len() > 1 { ${l} } else { ${l} }"
+          },
+          fn(l: String) String {
+            "case xs.len() { 1 => { ${l} }, _ => { ${l} } }"
+          },
+          fn(l: String) String {
+            "for r in xs { for q in xs { if q > r { ${l} } } }"
+          },
+        ]
+        for loop, i in loops {
+          (_, text) := loop
+          for place, k in places {
+            a := compile_or_fail(
+              "fn m(xs: Vector<Int>) Void {\n  ${place("${text}  println(\"\${acc.len()}\")")}\n}\nm([1, 2])\n",
+            )
+            certified := fn(m: AnfModule) Int { detect
+              .detect_candidates(m, a.builtins)
+              .filter(fn(c) { c.func == "m" and c.structural_ok })
+              .len() }
+            try assert.equal(certified(a.opt) > 0, i < 2 or k == 0)
+            try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)
+          }
+        }
         .Ok({})
       },
     )

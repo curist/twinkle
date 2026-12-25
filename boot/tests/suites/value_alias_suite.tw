@@ -64,6 +64,7 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
   for elem in elems {
     (ty, suffix, x) := elem
     new := "ys: Vector<${ty}> = []"
+    inner := "zs: Vector<${ty}> = []  for i in 0..n { if i % 3 == 0 { zs = .append(${x}) } }  ys = zs"
     for body in [
       "ys := collect i in 0..n { ${x} }",
       "ys := collect i in 0..n { if i == 3 { break }  if i == 2 { continue }  ${x} }",
@@ -76,6 +77,11 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
       "${new}  for i in 0..n { for k in 0..i { ys = .append(${x}) } }",
       "${new}  zs: Vector<${ty}> = []  for i in 0..n { if i > 1 { ys = .append(${x}) } else { zs = .append(${x}) } }  println(\"\${zs.len()}\")",
       "${new}  for i in 0..n { zs := collect k in 0..i { ${x} }  ys = .append(zs[0]) }",
+      "${new}  for r in 0..3 { ${inner} }",
+      "${new}  if n > 2 { ${inner} } else { ${inner} }",
+      "${new}  case n { 1 => { ${inner} }, _ => { ${inner} } }",
+      "${new}  for r in 0..3 { for q in 0..r { ${inner} } }",
+      "${new}  for r in 0..3 { if r > 1 { ${inner} } else { case r { 1 => { ${inner} }, _ => {} } } }",
     ] {
       src := "fn f(n: Int, b: Byte) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65))\n"
       code := try codegen_harness.user_func_wat(src, "f")

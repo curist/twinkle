@@ -41,7 +41,8 @@ pub type RegionCandidate = .{
 
 // `any_fold`: folds may also be conditional, in inner loops, or several. That is for new
 // vectors of unboxed elements, whose builder costs nothing until the first element comes.
-// Any other builder is too expensive for a loop that seldom folds.
+// Any other builder is too expensive for a loop that seldom folds, and for a short loop
+// that runs often.
 type SeedFamily = .{ push_id: FuncId, family: String, from_base: Bool, any_fold: Bool }
 
 type ScanResult = .{ ok: Bool, fold_sites: Vector<LocalId>, reason: String }
@@ -545,11 +546,29 @@ fn detect_in_expr(
         },
         .None => cands,
       }
-      out = detect_in_op(op, func_id, func, str_push, vec_push, ea, mono, out)
-      detect_in_expr(body, func_id, func, str_push, vec_push, ea, mono, out)
+      inside := detect_in_op(op, func_id, func, str_push, vec_push, ea, mono, [])
+      detect_in_expr(
+        body,
+        func_id,
+        func,
+        str_push,
+        vec_push,
+        ea,
+        mono,
+        out.concat(inside.map(unless_expensive)),
+      )
     },
     _ => cands,
   }
+}
+
+// For a candidate in the body of a loop or a branch, which may run many times and be short.
+fn unless_expensive(c: RegionCandidate) RegionCandidate {
+  if c.structural_ok and !c.any_fold {
+    c.structural_ok = false
+    c.reason = "in the body of a loop or branch, where this builder is too expensive for a short loop"
+  }
+  c
 }
 
 fn detect_in_op(

@@ -185,169 +185,120 @@ fn config_for(family: String, b: BuiltinRegistry) BuilderConfig {
   }
 }
 
+// One region to rewrite. The decision carries PRE-ALLOCATED fresh locals and where
+// the seed and the loop are.
+type Splice = .{ region: BuilderRegionDecision, builder: BuilderConfig, init: BuilderInit }
+
 // Splice within the seed's continuation: skip unrelated Lets on the spine until
 // the recorded loop_site Let is reached, then replace it with the lowered builder
 // region. Mirrors `find_region`'s skip-unrelated traversal. `.None` abandons.
-fn splice_loop(
-  expr: AnfExpr,
-  base: LocalId,
-  loop_site: LocalId,
-  init: BuilderInit,
-  builder: BuilderConfig,
-  push_id: FuncId,
-  builder_local: LocalId,
-  freeze_local: LocalId,
-  assign_local: LocalId,
-  fold_count: Int,
-) AnfExpr? {
+fn splice_loop(splice: Splice, expr: AnfExpr) AnfExpr? {
+  r := splice.region
   case expr {
-    .Let(local, op, sp, body) => if local.id == loop_site.id {
+    .Let(local, op, sp, body) => if local.id == r.loop_site.id {
       case op {
         .ALoop(loop_body) => {
+          b := splice.builder
           rewritten := rewrite_loop_expr(
             loop_body,
-            base,
-            builder_local,
-            push_id,
-            builder.builder_push_id,
+            r.accumulator,
+            r.builder_local,
+            b.push_id,
+            b.builder_push_id,
           )
 
           // Coverage guard: rewritten push count must match the recorded folds.
-          if count_uses_as_builder(rewritten, builder_local) != fold_count {
+          if count_uses_as_builder(rewritten, r.builder_local) != r.fold_sites.len() {
             return .None
           }
           region := BuilderRegion.{
             bind_local: local,
-            base_local: base,
-            builder_local,
-            freeze_local,
-            assign_local,
-            init,
+            base_local: r.accumulator,
+            builder_local: r.builder_local,
+            freeze_local: r.freeze_local,
+            assign_local: r.assign_local,
+            init: splice.init,
             loop_body: rewritten,
             cont: body,
           }
-          .Some(region.lower_builder_region(builder))
+          .Some(region.lower_builder_region(b))
         },
         _ => .None,
       }
     } else {
-      case splice_loop(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
-      }
+      .Some(.Let(local, op, sp, try splice.splice_loop(body)))
     },
     _ => .None,
   }
 }
 
-// Walk the function-body spine for the seed Let (binds `base`), leaving it in
-// place and splicing the loop within its continuation. `.None` abandons.
-fn splice_seed(
-  expr: AnfExpr,
-  base: LocalId,
-  loop_site: LocalId,
-  init: BuilderInit,
-  builder: BuilderConfig,
-  push_id: FuncId,
-  builder_local: LocalId,
-  freeze_local: LocalId,
-  assign_local: LocalId,
-  fold_count: Int,
-) AnfExpr? {
+// Find the seed Let (binds the accumulator) in the function, also in the bodies of
+// loops and branches. Leave it in place and splice the loop within its continuation,
+// so in the same body: the builder is made anew each time the seed is. A loop that is
+// in another loop than its seed is no region of its own. There the outer loop is the
+// region, and the builder goes on from round to round. `.None` abandons.
+fn splice_seed(splice: Splice, expr: AnfExpr) AnfExpr? {
   case expr {
-    .Let(local, op, sp, body) => if local.id == base.id {
-      case splice_loop(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
+    .Let(local, op, sp, body) => {
+      if local.id == splice.region.accumulator.id {
+        return .Some(.Let(local, op, sp, try splice.splice_loop(body)))
       }
-    } else {
-      case splice_seed(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
+      case splice.splice_seed_in_op(op) {
+        .Some(new_op) => .Some(.Let(local, new_op, sp, body)),
+        .None => .Some(.Let(local, op, sp, try splice.splice_seed(body))),
       }
     },
     _ => .None,
   }
 }
 
-// Rewrite a single region from its decision record. The record carries
-// PRE-ALLOCATED fresh locals (builder/freeze/assign) and the naming boundaries;
-// this re-validates the recorded shape STRUCTURALLY via `splice_seed` (the
-// recorded seed/loop must still match the ANF) plus the coverage guard
-// (rewritten push count == recorded fold count). Any mismatch — including a
-// missing accumulator mono — leaves `f` unchanged (persistent fallback).
+fn splice_seed_in_op(splice: Splice, op: AnfOp) AnfOp? {
+  case op {
+    .AIf(c, t, e) => case splice.splice_seed(t) {
+      .Some(new_t) => .Some(.AIf(c, new_t, e)),
+      .None => .Some(.AIf(c, t, try splice.splice_seed(e))),
+    },
+    .AMatch(scrutinee, arms) => {
+      for arm, i in arms {
+        case splice.splice_seed(arm.body) {
+          .Some(body) => {
+            arms[i] = .{ pattern: arm.pattern, body }
+            return .Some(.AMatch(scrutinee, arms))
+          },
+          .None => {},
+        }
+      }
+      .None
+    },
+    .ALoop(body) => .Some(.ALoop(try splice.splice_seed(body))),
+    .ADefer(body) => .Some(.ADefer(try splice.splice_seed(body))),
+    _ => .None,
+  }
+}
+
+// Rewrite a single region from its decision record. This re-validates the recorded
+// shape STRUCTURALLY via `splice_seed` (the recorded seed/loop must still match the
+// ANF) plus the coverage guard (rewritten push count == recorded fold count). Any
+// mismatch — including a missing accumulator mono — leaves `f` unchanged (persistent
+// fallback). `twk ir --regions` shows such a region as not consumed.
 fn rewrite_one_decision(f: AnfFunctionDef, d: BuilderRegionDecision, b: BuiltinRegistry) AnfFunctionDef {
   case f.op_result_mono.get(d.accumulator.id) {
     .Some(base_mono) => {
-      // `builder.push_id` is provably identical to the detector's stored
-      // `push_id`: both come from `string_builder_config(b)`/
-      // `vector_builder_config(b).push_id` for the same family + registry, so
-      // the decision record need not carry it.
-      builder := config_for(d.family, b)
       init: BuilderInit = if d.from_base {
         .FromBase(d.accumulator)
       } else {
         .New
       }
-      case splice_seed(
-        f.body,
-        d.accumulator,
-        d.loop_site,
-        init,
-        builder,
-        builder.push_id,
-        d.builder_local,
-        d.freeze_local,
-        d.assign_local,
-        d.fold_sites.len(),
-      ) {
+
+      // The detector took `push_id` from the same config.
+      splice := Splice.{ region: d, builder: config_for(d.family, b), init }
+      case splice.splice_seed(f.body) {
         .Some(new_body) => {
-          om := f.op_result_mono
-          om[d.builder_local.id] = base_mono
-          om[d.freeze_local.id] = base_mono
-          om[d.assign_local.id] = MonoType.Void
-          .{
-            func_id: f.func_id,
-            name: f.name,
-            is_init: f.is_init,
-            params: f.params,
-            op_result_mono: om,
-            body: new_body,
-            return_ty: f.return_ty,
-          }
+          f.op_result_mono[d.builder_local.id] = base_mono
+          f.op_result_mono[d.freeze_local.id] = base_mono
+          f.op_result_mono[d.assign_local.id] = MonoType.Void
+          f.body = new_body
+          f
         },
         .None => f,
       }
