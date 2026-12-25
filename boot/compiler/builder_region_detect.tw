@@ -1,7 +1,8 @@
 //! Pure-ANF builder-region detector. Recognizes empty-seed accumulator loops
 //! with a break-dispatch skeleton and applies a sound-BY-REJECTION scan: the
 //! accumulator's only reference on the loop main path must be one top-level
-//! fold. Emits clean candidates AND structurally-rejected near-misses (reason).
+//! fold. A new vector of unboxed elements may be folded anywhere in the loop, but
+//! not be used there in another way. Emits clean candidates AND structurally-rejected near-misses (reason).
 //! Shared by builder_region_fact.tw and the Plan 2 producer.
 
 use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom}

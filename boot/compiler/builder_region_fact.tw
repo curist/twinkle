@@ -1,6 +1,7 @@
 //! The structural `linearly_folded` fact for builder regions. A candidate is
-//! linearly_folded iff it is structurally clean (empty seed, unconditional single
-//! fold, no observation/publication, no self-alias) — detection is sound by
+//! linearly_folded iff it is structurally clean (the loop
+//! only folds the accumulator, in the places the detector allows, with no
+//! observation/publication and no self-alias) — detection is sound by
 //! rejection. Builder-region lowering replaces the accumulator with a PRIVATE
 //! builder and never mutates it, so ownership uniqueness is NOT required (see
 //! builder-region-design.md, "The structural safety fact"). Emits certified AND
@@ -34,7 +35,7 @@ pub fn region_verdicts(opt: AnfModule, b: BuiltinRegistry) Vector<RegionVerdict>
   out: Vector<RegionVerdict> = []
   for c in cands {
     reason := if c.structural_ok {
-      "certified: empty seed, unconditional clean fold, no observation/publication"
+      "certified: clean fold, no observation/publication"
     } else {
       "rejected (structural): ${c.reason}"
     }

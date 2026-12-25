@@ -239,7 +239,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "conditional fold rejects (deferred to plan 5)",
+      "conditional fold of a string rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
           "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { if c == \"a\" { acc = acc.concat(c) } }\n  println(acc)\n}\nm()\n",
@@ -316,7 +316,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "continue-guarded fold rejects (deferred to plan 5)",
+      "continue-guarded fold of a string rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
           "fn m() Void {\n  acc := \"\"\n  for c in [\"a\", \"b\"] { if c == \"b\" { continue }\n  acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
