@@ -409,21 +409,22 @@ fn stmt_span(stmt: Stmt) Span {
 }
 
 /// Does this statement unconditionally leave the enclosing block?
-fn is_diverging(stmt: Stmt) Bool {
+fn is_diverging(stmt: Stmt, type_map: Dict<Int, MonoType>) Bool {
   case stmt {
     .Return(_) => true,
     .Break(_) => true,
     .Continue(_) => true,
-    .Expr(s) => is_error_call(s.expr),
+    .Expr(s) => is_error_call(s.expr, type_map),
     _ => false,
   }
 }
 
-/// `error(...)` traps — a call whose callee is the bare `error` builtin.
-fn is_error_call(expr: Expr) Bool {
+/// A call of `error` that never returns. The type of the call tells: the `error` of the
+/// prelude always traps, but the name can also stand for another function or a variable.
+fn is_error_call(expr: Expr, type_map: Dict<Int, MonoType>) Bool {
   case expr.kind {
     .Call(callee, _) => case callee.kind {
-      .Ident(name) => name == "error",
+      .Ident("error") => type_map[expr.id] == .Some(.Never),
       _ => false,
     },
     _ => false,
@@ -477,7 +478,7 @@ fn lint_block(block: Block, ctx: LintCtx) Vector<LintFinding> {
         _ => {},
       }
 
-      if is_diverging(stmt) {
+      if is_diverging(stmt, ctx.type_map) {
         diverged = true
       }
     }

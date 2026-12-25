@@ -225,15 +225,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "L4: unreachable after error() trap",
-      fn() {
-        fs := findings("fn f() Int {\n  error(\"boom\")\n  1\n}\n")
-        try assert.equal(fs.len(), 1)
-        try assert.equal(fs[0].rule, "unreachable-code")
-        .Ok({})
-      },
-    )
-    .test(
       "L4: plain reachable code is not flagged",
       fn() {
         fs := findings("fn f() Int {\n  x := 1\n  x + 1\n}\n")

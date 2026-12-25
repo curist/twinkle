@@ -161,9 +161,72 @@ fn test_prefix_redundant() Result<Void, String> {
   assert_fixed([("main", main), e], "redundant-record-prefix", fixed, store)
 }
 
+// ── unreachable-code ────────────────────────────────────────────────
+fn test_error_that_returns() Result<Void, String> {
+  store := prelude_cache()
+  m := (
+    "m",
+    "pub fn error(s: String) Void { println(s) }\npub fn log(s: String) Void { println(s) }\n",
+  )
+  body := "fn g() Int {\n  error(\"a\")\n  println(\"b\")\n  1\n}\nprintln(g())\n"
+
+  for before in [
+    "use m.{error}\n",
+    "use m.{log as error}\n",
+    "fn error(s: String) Void { println(s) }\n",
+    "error := fn(s: String) { println(s) }\n",
+  ] {
+    try assert_silent([("main", "${before}${body}"), m], "unreachable-code", store)
+  }
+
+  // A variable of the name, in each place that can declare one.
+  say := "fn(s: String) { println(s) }"
+
+  for g in [
+    "fn g(error: fn(String) Void) Int {\n  error(\"a\")\n  1\n}\nprintln(g(${say}))\n",
+    "fn g() Int {\n  error := ${say}\n  error(\"a\")\n  1\n}\nprintln(g())\n",
+    "fn g() Int {\n  (error, n) := (${say}, 1)\n  error(\"a\")\n  n\n}\nprintln(g())\n",
+    "for error in [${say}] {\n  error(\"a\")\n  println(1)\n}\n",
+    "g := fn(error: fn(String) Void) {\n  error(\"a\")\n  1\n}\nprintln(g(${say}))\n",
+    "case Option.Some(${say}) {\n  .Some(error) => {\n    error(\"a\")\n    println(1)\n  },\n  .None => {},\n}\n",
+  ] {
+    try assert_silent([("main", g)], "unreachable-code", store)
+  }
+
+  .Ok({})
+}
+
+fn test_error_that_never_returns() Result<Void, String> {
+  store := prelude_cache()
+  m := ("m", "use @std.proc\npub fn error(s: String) Never { proc.exit(1) }\n")
+
+  for (main, statement) in [
+    ("fn g() Int {\n  error(\"a\")\n  println(2)\n  1\n}\nprintln(1)\n", "println(2)"),
+    (
+      "fn g(n: Int) Int {\n  if n > 0 {\n    error(n)\n    println(2)\n  }\n  1\n}\nprintln(1)\n",
+      "println(2)",
+    ),
+    (
+      "use m.{error}\nfn g() Int {\n  error(\"a\")\n  println(2)\n  1\n}\nprintln(1)\n",
+      "println(2)",
+    ),
+    ("fn g(println: Int) Int {\n  error(\"a\")\n  7\n}\nprint(1)\n", "7"),
+  ] {
+    findings := try found([("main", main), m], "unreachable-code", store)
+    starts := collect f in findings {
+      f.start
+    }
+    try assert.is_true(starts == [try main.index_of(statement).ok_or("no statement")])
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint fixes")
     .test("a record prefix that gives a generic field its type is needed", test_prefix_needed)
     .test("a record prefix is redundant where the type is known", test_prefix_redundant)
+    .test("code after an `error` that returns is reached", test_error_that_returns)
+    .test("code after an `error` that never returns is unreachable", test_error_that_never_returns)
 }
