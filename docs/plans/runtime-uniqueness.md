@@ -6,7 +6,8 @@ criterion holds. A third step showed that the type alone can decide how `Int` an
 vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
 `Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
 analysis on the spike branch, where the compiler now builds itself in about a quarter of the
-time. A sixth recovered most of the speed lost with three small local optimizations. See the findings
+time. A sixth recovered most of the speed lost with three small local optimizations. A seventh gave
+flat vectors room to grow, so that stacks and heaps built by `append` stay fast. See the findings
 of each. Nothing here is adopted.
 
 ## Goal
@@ -1058,7 +1059,9 @@ under these rules:
 - **Cheap to miss.** Where it does not apply, the program is slower by a small constant factor and
   prints the same.
 - **Bounded.** All such optimizations together stay within 1,500 lines, tests not counted. One that
-  needs an exception to these rules is left out, and its cost is accepted.
+  needs an exception to these rules is left out, and its cost is accepted. The builder regions do not
+  count: they prevent quadratic time rather than add speed. (The last sentence is a reading of the
+  rule added after the sixth step, which the user has seen and not objected to.)
 
 ## Fifth step: delete the old analysis
 
@@ -1537,3 +1540,260 @@ double it when it is full. This is a change of the runtime form, not an analysis
 
 It may also explain why `sieve` still needs the vector regions, since only building by `append`
 and then writing in one function is slow there. That is a guess. If it holds, 1,159 lines more can go.
+
+## Seventh step: room to grow
+
+**Status:** Done, on `spike/runtime-uniqueness`. One criterion is missed: some tight loops take 7% to 15%
+more instructions than before the step. The vector regions stay.
+
+The tail of an owned flat vector may be longer than the vector, and doubles when it is full. This
+changes the runtime form only. The pass that inserts the ownership checks learns that `append` and
+`drop_last` may update their vector, by the rule it already has for writes; it gets no new facts.
+
+### Design
+
+**What owns the spare room.** The header does. A flat array is reached through exactly one header,
+as before, so "owned" keeps its meaning: one live reference to the header. Only then are the room,
+the array and the length changed, all in place. Nobody writes into the room of a shared vector, and
+no second header is ever made for an array, not even for a shorter prefix. Sharing a prefix would be
+safe, but each new header would later be turned into a tree by itself. A loop that starts from the
+same large vector every time would then copy it every time.
+
+**Append.**
+
+| Vector | What happens |
+| --- | --- |
+| Owned and flat, room left | Store the element and raise the length. Returns the same header. |
+| Owned and flat, full | The same, after moving to an array of twice the length, at least 4. |
+| Shared or still in use, flat, up to 32 elements | A flat copy of exactly the new length, which is owned. |
+| Shared or still in use, flat, longer | Becomes a tree in its own header, once. The append then copies one leaf. |
+| Tree with room in its last leaf | As before: the leaf is copied. |
+| Tree whose last leaf is full | The leaf is hung into the tree directly. Before, two trees were joined, which was slow. Trees made uneven by `slice` or `concat` are still joined. |
+
+A vector shared before every append is thus copied while it is short, and is a tree afterwards. Only
+a new flat vector can be turned into a tree, and making it already cost its length, so the total
+stays linear. Like after a shared write, a tree does not become flat again.
+
+**`drop_last`.** On an owned flat vector it lowers the length and keeps the array and the room. The
+four kinds of element hold no references, so nothing is kept alive. Otherwise a short flat vector is
+copied and a long one becomes a tree.
+
+**When the new operations are used.** `append` and `drop_last` on unboxed vectors are replaced by
+`append_owned` and `drop_last_owned` where the vector, and every other name that may lead to its header,
+is not used afterwards. That is the rule for writes. If one of them is, the old operation stays, and
+it never changes its argument.
+
+**Who takes the length of the tail for the length of the vector**, from the code:
+
+| Place | Change |
+| --- | --- |
+| Reads and writes in generated code (`emit/arrays.tw`) | Compare with the length in the header |
+| Loops that check once | Keep the length in a second variable, next to the array |
+| `get` | Must check the length itself: it relied on the bounds of the array |
+| `short_set`, `sort`, `leaf_of` (strings, `to_array`, the host) | Use the length. `leaf_of` gives an array of exactly the length, and moves the vector to it. |
+| `append`, `drop_last`, `slice`, `concat` for up to 32 elements, where flat vectors and trees looked the same | No longer the same. Vectors with room are copied or cut to their length first |
+| `retire_appended` | The rule on the length of the tail is for trees |
+| `to_tree`, `join_flat`, writes in place, equality, `gather`, iteration, the builders | Use the length already |
+| `Vector.set`, literals, `Dict.keys`, `make`, builders and regions when they finish | Make arrays of exactly the length |
+| The JavaScript runtime | Sees only arrays made by `to_array` |
+| The verifier | Knows the types of operations, not their content. Gets the two new names |
+
+**Memory.** At most half of the array is unused after growth, and a vector that shrinks keeps its
+largest array. A vector that is finished and stored keeps its room. Builders cut to
+the exact length, as before. Sharing a vector does not cut its room: the measured memory did not ask for it.
+
+**Boxed vectors.** Not built. They are always trees. Appending to an owned one could write into a
+tail with room for 32 elements instead of copying the tail each time, which is the same idea on a
+smaller scale. `drop_last` would have to clear the slot, since the elements are references.
+
+**Builder regions.** A builder is a flat array with room, and finishing it copies the array to the exact length.
+With this step an owned vector of unboxed elements is the same thing, so for those a region is no longer needed
+to avoid quadratic time. Strings and boxed vectors still need regions, and the code that
+finds them is shared.
+
+### The cause, confirmed
+
+Writes to a vector of 1,000 to 200,000 elements took 41 to 378 ns each if it was built by `append`, and 1.4 to
+42 ns if it was built by `collect`. The first is a tree, the second flat. (Load about 50.)
+
+Two more things came up while building it:
+
+- **Joining trees for one element.** An append to a tree with a full last leaf went through the general code
+  that joins trees. Hanging the leaf in directly is why appends beside a live version no longer cost 2x to 3x.
+- **The limit for copying.** Copying up to 64 elements, as for writes, made shared appends 1.6x to 1.9x slower at
+  24 to 40 elements. For `append` the limit is therefore 32.
+
+### Results
+
+"Today" is the compiler from `a76418e8`, "before" is the end of the sixth step. Fastest run of three; load 8 at the start,
+falling from 34 over the five minutes before.
+
+| Loop, against today | 30 | 1,000 | 20,000 | 200,000 | Before, worst |
+| --- | --- | --- | --- | --- | --- |
+| Append only | 0.83x | 0.43x | 0.19x | 0.11x | 0.82x |
+| Append in a called function | 0.14x | 0.07x | 0.06x | 0.04x | 0.78x |
+| Append, then write in the middle | 0.16x | 0.11x | 0.08x | 0.05x | 2.63x |
+| The same with `Float` | 0.19x | 0.11x | 0.08x | 0.04x | 2.72x |
+| The same with `Byte` | 0.16x | 0.07x | 0.06x | 0.03x | 2.78x |
+| The same in a record | 0.14x | 0.11x | 0.06x | 0.03x | 2.77x |
+| Stack | 0.06x | 0.06x | 0.04x | 0.03x | 0.78x |
+| Push onto a binary heap | 0.24x | 0.14x | 0.08x | 0.05x | 2.35x |
+| Fill and empty a heap | 0.07x | 0.02x | 0.02x | 0.01x | 0.48x |
+
+| An earlier version stays in use, against today | 4 to 100 elements, worst | 1,000 | 20,000 | 200,000 | Before, worst |
+| --- | --- | --- | --- | --- | --- |
+| Shared before each append | 1.22x | 1.21x | 1.13x | 0.97x | 1.98x |
+| Shared before each append and write | 1.16x | 1.06x | 1.02x | 1.01x | 1.25x |
+| Shared before each write | 1.15x | 1.14x | 1.08x | 1.01x | 1.17x |
+| Stack that is shared each time | 0.99x | 0.88x | 0.52x | 0.45x | 0.92x |
+| Each round starts from the same old vector | 0.85x | 0.80x | 0.14x | 0.15x | 0.91x |
+| Append whose source is still used | 1.07x | 1.04x | 1.03x | 1.04x | 3.01x |
+| Shared once, then grown | 0.90x | 0.11x | 0.10x | 0.05x | 3.13x |
+
+**Other benchmarks**, five runs, load 6 to 9:
+
+| Mean, against today | Before | Now |
+| --- | --- | --- |
+| AWFY, 17 programs | 0.96x | 0.97x |
+| Dicts and records | 1.07x | 1.08x |
+| Loops that build something | 0.82x | 0.38x |
+| Update forms | 0.064x | 0.065x |
+| Containers | 0.49x | 0.34x |
+| Strings and bytes | 0.24x | 0.12x |
+| Element types | 0.074x | 0.055x |
+
+Many short appends, 1.2x in the sixth step, are now at 0.35x.
+
+**What got slower than before the step.** Where a vector can have room, V8 no longer knows that an index
+below the length is inside the array, so it checks a second time.
+`==` on short vectors lost most, 1.37x in instructions. Its loop compares the index with the length anyway, so it now uses a
+read without the check and is back at 1.00x (commit `ae10316c`). The tables above were measured without that commit.
+
+| Program | Instructions, against before | Time, against before | Time, against today |
+| --- | --- | --- | --- |
+| Read-heavy loop | 1.15x | 1.10x | 0.10x |
+| `towers` | 1.10x | 1.00x | 1.00x |
+| Record helper | 1.07x | about 1.1x | 0.01x |
+| `queens` | 1.07x | 1.02x | 0.67x |
+| Nested record | 1.03x | about 1.1x | 0.02x |
+| Game of life on a grid | 1.01x | 1.11x | 0.62x |
+| Short strings | not measured | 1.07x | 0.84x |
+
+`towers` appends to stacks held in a record that stays in use, so it pays for giving up ownership and gets nothing
+for it. "Record in recursion" measured 2.6x instead of 2.1x, but its code is the same as before.
+
+**The compiler building itself**, five rounds: 167 to 168 billion instructions against 177 to 179 before (0.94x) and 415 to 419
+today. Processor time was 21 to 26 s against 21 to 28 s, at a load of 8 to 25. The highest peak memory was 2.28 GiB in both.
+
+**Memory of vectors with room**, 16 million `Int`s in many vectors, grown and written:
+
+| Elements each | Today | Before | Now |
+| --- | --- | --- | --- |
+| 30 | 651 MiB | 283 MiB | 285 MiB |
+| 1,000 | 630 MiB | 260 MiB | 238 MiB |
+| 5,000 | 636 MiB | 264 MiB | 329 MiB |
+
+An unlucky length can take twice what the elements need; the middle of a doubling, as with 5,000, costs a quarter more.
+
+### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Heap, stack, append and write, append only at most 1.1x of today at 30 to 200,000 | **met**, worst 0.83x |
+| Shared before every append or write at most 1.5x of today | **met**, worst 1.22x |
+| No faster growth with length than today | **met**, the ratio falls with length |
+| AWFY not more than 5% slower than before | **met** in time (worst: `queens` 1.02x; `sieve` shows 1.06x at 0.7 ms, but executes the same number of instructions); in instructions `queens` 1.07x and `towers` 1.10x |
+| Other benchmarks not more than 5% slower than before | **missed** in the loops listed above, up to 1.15x in instructions and 1.11x in time. All stay faster than today |
+| Building the compiler not slower, memory at most 5% higher | **met**, 0.94x instructions, same memory |
+| Same output in all checks | **met** |
+| No new analysis | **met**. `append` and `drop_last` follow the rule for writes |
+
+### The vector regions, once more
+
+Left out again, on the result of this step. The guess was that building by `append` and then writing was slow
+because it made a tree. It does not hold.
+
+| | Time | Instructions |
+| --- | --- | --- |
+| `sieve` | 0.7 to 1.4 ms, **1.8x** | 1.22x |
+| `sieve_direct` | 0.6 to 1.4 ms, **2.3x** | 1.22x |
+| Records in a vector | 1.14x | 1.17x |
+| All other AWFY programs and benchmarks | no loss found | |
+
+They stay, since these lose more than 5%. This time the cause is known, by taking `sieve` apart:
+
+| Part of `sieve`, without the regions | Instructions |
+| --- | --- |
+| Marking the multiples in a vector from `Vector.make` | 1.00x |
+| Only filling the vector with `collect` | 1.92x |
+| Both | 1.57x |
+
+**The loop that writes is as fast as with the regions. It is the filling that is slow.** A `collect` adds to a builder,
+which is a generic array of references: each element reads the data array from it with a type check, and
+unpacks and packs the count. Finishing copies the elements to the exact length. The regions replace all of that with a typed handle.
+
+A try-out that lets the builder hold an owned vector with room brought the filling to 1.47x and `sieve` to 1.04x in
+instructions, but still 1.2x in processor time. It was not kept. To remove the regions, `collect` would have to fill an owned
+vector in a variable, without a builder. That removes the reads through the generic array, and is the next thing to try.
+
+### Lines of this step
+
+| | Lines |
+| --- | --- |
+| This step, compiler | +419 −80 |
+| Three optimizations of the sixth step | about 1,190 |
+| Vector regions | 1,159 |
+| **Counted against 1,500** | **about 2,350, missed** |
+| Builder regions, not counted under the new reading | 1,445 |
+
+This step is a change of the runtime form and not an optimization by analysis, so it is not counted. Without the vector
+regions the limit would be met.
+
+### Correctness
+
+The table lists what ran on each commit alone, in a copy of its files. Fuzzers compare with the compiler from `a76418e8`,
+in normal and always-copy mode.
+
+| Check | `a2f3283f`, tests | `43a3a498`, the change | `d52ac39d`, the end |
+| --- | --- | --- | --- |
+| The compiler builds itself identically | yes | yes | yes |
+| `make bundle-cli`, from stage0 on | not run | fails, see below | **passes**, stage3 == stage4 |
+| Test suite, normal and `TWINKLE_ALWAYS_COPY=1` | 3,854 pass | 3,855 pass | 3,855 pass |
+| Tests of the JavaScript side | 87 pass | 87 pass | 87 pass |
+| Share, resize, containers: 200 programs each | no difference | no difference | no difference |
+| Grow and shrink, against a model: 300 programs | no difference | no difference | no difference |
+| Loops: 200 programs | no difference | no difference | no difference |
+| Generators of the fix branch: 80 seeds of each of 8 kinds, both modes | not run | no difference | no difference |
+| 192 accesses out of bounds | same place, all name index and length | the same | the same |
+| 736 programs from fixtures, examples and tests | the three known differences of the sixth step | the same | the same |
+
+`ae10316c` was not checked alone, only as part of `d52ac39d`. The first run of the suite on the change failed two tests of generated code: the
+new one expected too much, and the other is described under "Tests changed". The compiler was not changed for them.
+
+**A fault of the sixth step, found here.** `make bundle-cli` failed on this branch since `b353bea4`: the compiler built by stage0
+stopped with an illegal cast as soon as it put a helper in place. A constant passed directly to `Cell.new` gets a
+wrong type from stage0. The sixth step only had that compiler build the next one, never run a program, and so missed it.
+`d52ac39d` works around it. The fault in stage0 itself is open.
+
+**Tests changed.** The code test for vectors that lend their nodes no longer covers `drop_last`: a source that is not
+used afterwards now gives up its storage. A new test covers the case where it is still used.
+
+**Do the tests catch mistakes?** Six were put in on purpose, one at a time, and each was caught:
+
+| Mistake | Caught by |
+| --- | --- |
+| Update in place although the vector is still used | fixture, `aliasing.py` |
+| Take a function that resizes its parameter for one that only reads it | fixture, `growing.py` |
+| Compare with the length of the array in reads | tests for the end of a vector, `growing.py` |
+| The same in loops that check once | the same |
+| Do not cut the room before the array is used elsewhere | `slice` never ends; `growing.py` |
+| Take every tree for an even one | `growing.py`, `resizing.py` |
+
+The first version of `growing.py` missed the first mistake in 20 programs. It was extended and then found it in each of 8.
+
+### What was not tested
+
+- Other engines than V8, and the playground.
+- Memory when large vectors shrink and stay alive: they keep their largest array.
+- `growing.py` on boxed vectors in particular; they take the old path.
+- Timings of the last two commits, except instruction counts for `==` and the update forms.
