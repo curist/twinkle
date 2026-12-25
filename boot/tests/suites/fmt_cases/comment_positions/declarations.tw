@@ -1,0 +1,60 @@
+//! A module.
+
+use @std.fs
+use @std.view
+use @std.view.{View, from as make}
+
+type Point = .{ x: Int, y: Int }
+
+pub type Shape<A> = {
+  Circle(A, Int),
+  Tagged(fn(A, Int) Int),
+  Empty,
+}
+
+type Code = { Low = 1, High = 5 }
+
+type Names = Dict<String, Vector<Int?>>
+
+type Pair = (Int, String)
+
+extern math {
+  type Handle
+  fn floor(x: Float) Float
+  fn ceil(x: Float) Float
+}
+
+extern console fn log(text: String)
+
+pub base := 1
+
+limit: Int = 3
+
+/// Adds.
+pub fn add<A: Stringify, B>(a: A, b: B, n: Int) Int {
+  "${a}"
+  n + base
+}
+
+fn nothing() {}
+
+fn check(n: Int) Int!String {
+  if n > limit {
+    return .Err("big")
+  }
+
+  .Ok(n)
+}
+
+fn table() Names? {
+  .None
+}
+
+fn head(v: View<Vector<Int>>) Int {
+  v.at(0)
+}
+
+base_point: Point = .{ x: 1, y: 2 }
+println("${add("a", true, 2)} ${check(2)} ${head(make([4, 5]))} ${base_point.x}")
+nothing()
+println("${table().is_none()} ${fs.exists("/nowhere")} ${view.from([1]).len()}")

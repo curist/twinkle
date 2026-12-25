@@ -1,0 +1,92 @@
+//! Puts a comment at each place of a few programs and formats them. The comment has to be there
+//! exactly once, a second run has to change nothing, and the program has to stay the same.
+//! `tools/fmt_comments/check.py` tries every form at each place with a
+//! built `twk`, and also runs the programs.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.fmt.formatter
+use compiler.lexer
+use compiler.parser
+
+type CommentForm = { OwnLine, EndOfLine, Doc }
+
+fn format_source(src: String) String? {
+  lexed := lexer.lex(src, 0)
+  parsed := parser.parse_tokens(src, 0, lexed.value, lexed.diagnostics)
+
+  if parsed.diagnostics.len() > 0 {
+    .None
+  } else {
+    .Some(formatter.format(parsed.value, lexed.value, src))
+  }
+}
+
+fn without_blank_lines(src: String) String {
+  src.split("\n").filter(fn(line) { line.trim() != "" }).join("\n").concat("\n")
+}
+
+// The program alone, in its usual format: without the comment and without blank lines.
+fn bare_format(src: String, comment: String) String? {
+  bare := src.split("/".concat(comment)).join("").split(comment).join("")
+  formatted := try format_source(without_blank_lines(bare))
+  .Some(without_blank_lines(formatted))
+}
+
+fn check_position(src: String, at: Int, form: CommentForm) Result<Void, String> {
+  comment := "//@here"
+  inserted := case form {
+    .OwnLine => "\n${comment}\n",
+    .EndOfLine => " ${comment}\n",
+    .Doc => "\n/${comment}\n",
+  }
+  variant := src.slice(0, at).concat(inserted).concat(src.slice(at, src.len()))
+  bare := bare_format(variant, comment)
+
+  // Leave out a place where a line break is an error, here or in the result.
+  if bare.and_then(format_source).is_none() {
+    return .Ok({})
+  }
+
+  once := format_source(variant).unwrap_or("")
+  found := once.split(comment).len() - 1
+  try assert.ok(found == 1, "${found} comments in:\n${once}\nmade from:\n${variant}")
+  try assert.ok(
+    bare_format(once, comment) == bare,
+    "another program:\n${once}\nmade from:\n${variant}",
+  )
+  assert.ok(
+    format_source(once) == .Some(once),
+    "a second run changes:\n${once}\nmade from:\n${variant}",
+  )
+}
+
+fn check_program(name: String) fn() Result<Void, String> {
+  fn() {
+    path := "boot/tests/suites/fmt_cases/comment_positions/${name}.tw"
+    src := try fs
+      .read_text(path)
+      .map_err(fn(_) {
+        "failed to read ${path}"
+      })
+    try assert.ok(format_source(src).is_some(), "${path} does not parse")
+    forms := [CommentForm.OwnLine, .EndOfLine, .Doc]
+
+    for tok, i in lexer.lex(src, 0).value {
+      try check_position(src, tok.span.end, forms[i % forms.len()])
+    }
+
+    .Ok({})
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("fmt comment positions")
+    .test("in declarations", check_program("declarations"))
+    .test("in case and cond", check_program("arms"))
+    .test("in statements", check_program("statements"))
+    .test("in expressions", check_program("expressions"))
+}

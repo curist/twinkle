@@ -1,0 +1,49 @@
+type Point = .{ x: Int, y: Int }
+
+type Item = .{ point: Point, label: String, tags: Vector<String> }
+
+fn apply(f: fn(Int, Int) Int, n: Int) Int {
+  f(n, 2)
+}
+
+fn twice(f: fn(Int) Int) Int {
+  f(f(3))
+}
+
+x := 1
+label := "a // not a comment"
+xs := [x, 2, 3 + 4]
+point := Point.{ x, y: 2 }
+item: Item = .{ point: .{ x: 3, y: 4 }, label, tags: ["p", r"\q ${x}"] }
+sum := 1 + case x {
+  1 => 2,
+  _ => 3,
+}
+flags := x > 0 and !(x == 2 or x == 3) or x < -4 and true
+bits := (x << 3 | 5) & 0xff ^ ~2
+mixed := (x + 2) * 3 - 7 / 2 % 4
+size := xs.map(fn(v) { v + 1 }).filter(fn(v: Int) Bool { v > 2 }).len()
+deep := xs[xs.len() - 1] + item.point.x + (if x == 1 {
+  5
+} else {
+  6
+})
+called := apply(fn(a, b) { a * b }, 4) + twice(fn(a) {
+  c := a + 1
+  c * 2
+})
+folded := xs.fold(0, fn(acc: Int, v) {
+  acc + v
+})
+(one, some) := (x, Option.Some(label))
+nested := "out ${"in ${x + 1}"} ${xs.len()}"
+block := \\first ${x}
+  \\// still text
+listed := [
+  \\one
+  \\two
+  ,
+  "three",
+]
+println("${sum} ${flags} ${bits} ${mixed} ${size} ${deep} ${called} ${folded}")
+println("${one} ${some} ${nested} ${block} ${listed} ${point.y} ${item.tags} ${item.label}")

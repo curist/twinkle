@@ -1,4 +1,5 @@
 use compiler.ast.{Module}
+use compiler.fmt.comments
 use compiler.fmt.layout
 use compiler.fmt.printer
 use compiler.tokens.{Token}
@@ -7,6 +8,26 @@ use compiler.tokens.{Token}
 /// text the module was parsed from; the printer reads it to recover string
 /// literal surface forms (raw/multiline) that the AST does not retain.
 pub fn format(module: Module, tokens: Vector<Token>, source: String) String {
-  d := printer.format_module(module, tokens, source)
-  layout.render(d)
+  // A comment can stand between any two tokens, and the printer has a layout only for those in
+  // the usual places. Move the others to the nearest place that it does print. Comments can
+  // change the layout, and with it the places, so look again. The end of the file always
+  // takes what is left.
+  for last_try in [false, false, false, true] {
+    d := printer.format_module(module, tokens, source)
+    rendered := layout.render(d)
+    missing := comments.unprinted(tokens, rendered.comments)
+
+    if missing.len() == 0 {
+      return rendered.text
+    }
+
+    slots := if last_try {
+      []
+    } else {
+      d.slots()
+    }
+    tokens = comments.move_to_slots(tokens, missing, slots)
+  }
+
+  layout.render(printer.format_module(module, tokens, source)).text
 }

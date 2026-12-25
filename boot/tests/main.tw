@@ -68,6 +68,7 @@ use .suites.fingerprint_suite
 use .suites.first_class_method_suite
 use .suites.fix_suite
 use .suites.fixresult_reuse_suite
+use .suites.fmt_comment_positions_suite
 use .suites.fmt_suite
 use .suites.function_parameter_count_suite
 use .suites.function_value_suite
@@ -308,6 +309,7 @@ runner.run_all([
   type_registry_suite.suite(),
   query_stage_runner_suite.suite(),
   fmt_suite.suite(),
+  fmt_comment_positions_suite.suite(),
   graph_scc_suite.suite(),
   group_resolution_suite.suite(),
   helper_alias_suite.suite(),

@@ -1,6 +1,15 @@
+/// A place where comments can be printed: before the token at the source offset `at`. It is
+/// meant for the comments between the offsets `from` and `to`.
+pub type CommentSlot = .{ at: Int, from: Int, to: Int }
+
 pub type Doc = {
   Nil,
   Text(String),
+  // A comment, with its source offset. It runs to the end of the line, so nothing can follow
+  // it there.
+  Comment(Int, String),
+  // Prints nothing.
+  Slot(CommentSlot),
   Line,
   HardLine,
   Indent(Int, Doc),
@@ -13,6 +22,21 @@ pub type Doc = {
 
 pub fn text(s: String) Doc {
   .Text(s)
+}
+
+pub fn comment(offset: Int, s: String) Doc {
+  .Comment(offset, s)
+}
+
+pub fn slot(at: Int, from: Int, to: Int) Doc {
+  .Slot(.{ at, from, to })
+}
+
+/// Mark `d` as a place for the comments between `from` and `to` that stand where the printer
+/// has no layout for them. They become leading comments of the token at `at`, so a caller has
+/// to print those.
+pub fn accepting(d: Doc, at: Int, from: Int, to: Int) Doc {
+  concat([slot(at, from, to), d])
 }
 
 pub fn line() Doc {
@@ -43,6 +67,30 @@ pub fn indent_by(n: Int, d: Doc) Doc {
   .Indent(n, d)
 }
 
+/// All slots in a doc, in no particular order.
+pub fn slots(d: Doc) Vector<CommentSlot> {
+  found: Vector<CommentSlot> = []
+  stack: Vector<Doc> = [d]
+
+  for stack.len() > 0 {
+    cur := stack[stack.len() - 1]
+    stack = .drop_last()
+
+    case cur {
+      .Slot(place) => found = .append(place),
+      .Indent(_, inner) => stack = .append(inner),
+      .Concat(a, b) => stack = .append(a).append(b),
+      .Seq(docs) => stack = .concat(docs),
+      .Group(inner, _) => stack = .append(inner),
+      .IfBreak(broken, _) => stack = .append(broken),
+      .Fill(children) => stack = .concat(children),
+      _ => {},
+    }
+  }
+
+  found
+}
+
 /// Return the number of columns needed to render a doc flat, or -1 if it
 /// contains a hard line and therefore can never fit flat. Group nodes cache
 /// this value so the layout engine does not repeatedly walk the same subtree
@@ -51,6 +99,8 @@ pub fn flat_width(d: Doc) Int {
   case d {
     .Nil => 0,
     .Text(s) => s.len(),
+    .Comment(_, _) => -1,
+    .Slot(_) => 0,
     .Line => 1,
     .HardLine => -1,
     .Indent(_, inner) => inner.flat_width(),

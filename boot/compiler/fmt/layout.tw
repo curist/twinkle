@@ -1,5 +1,8 @@
 use compiler.fmt.doc.{Doc, flat_width}
 
+/// The text of a doc, and the source offset of each comment in it.
+pub type Rendered = .{ text: String, comments: Vector<Int> }
+
 type Mode = { Flat, Break }
 
 type StackEntry = .{ indent: Int, mode: Mode, doc: Doc }
@@ -15,13 +18,14 @@ fn push_stack(stack: Vector<StackEntry>, top: Int, entry: StackEntry) StackPush 
   }
 }
 
-/// Render a Doc tree to a string with default 100-column width.
-pub fn render(doc: Doc) String {
+/// Render a Doc tree with default 100-column width.
+pub fn render(doc: Doc) Rendered {
   render_with_width(doc, 100)
 }
 
-pub fn render_with_width(doc: Doc, width: Int) String {
+pub fn render_with_width(doc: Doc, width: Int) Rendered {
   buf: Vector<String> = []
+  comments: Vector<Int> = []
   col := 0
   pending_indent := -1
   stack: Vector<StackEntry> = [StackEntry.{ indent: 0, mode: .Break, doc }]
@@ -43,6 +47,17 @@ pub fn render_with_width(doc: Doc, width: Int) String {
         buf = .append(s)
         col = col + s.len()
       },
+      .Comment(offset, s) => {
+        comments = .append(offset)
+        pushed := push_stack(
+          stack,
+          top,
+          StackEntry.{ indent: entry.indent, mode: entry.mode, doc: .Text(s) },
+        )
+        stack = pushed.stack
+        top = pushed.top
+      },
+      .Slot(_) => {},
       .Line => case entry.mode {
         .Flat => {
           if pending_indent >= 0 {
@@ -206,7 +221,7 @@ pub fn render_with_width(doc: Doc, width: Int) String {
     }
   }
 
-  buf.join("")
+  .{ text: buf.join(""), comments }
 }
 
 /// Check whether a doc fits in `remaining` columns when rendered flat.
@@ -228,6 +243,8 @@ fn fits(doc: Doc, indent: Int, remaining: Int) Bool {
       .Text(s) => {
         rem = rem - s.len()
       },
+      .Comment(_, _) => return false,
+      .Slot(_) => {},
       .Line => {
         // In flat mode, Line becomes a single space
         rem = .dec()

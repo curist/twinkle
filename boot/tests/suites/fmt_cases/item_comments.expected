@@ -1,0 +1,37 @@
+// On top of the file.
+// About a.
+use a.x
+use b.z // z
+
+/// Doc of a value.
+pub limit := 1
+
+// Before a value.
+pub other: Int = 2 // after a semicolon
+
+/// Doc of a type.
+type Id = Int
+
+// Before the block.
+extern math {
+  // behind the brace
+  // Before floor.
+  fn floor(x: Float) Float // floor
+  /// Doc of ceil.
+  fn ceil(x: Float) Float
+  // End of the block.
+}
+
+extern console fn log(text: String) // log
+
+/// Doc of a function.
+fn f(
+  a: Int, // a
+  // end of the parameters
+) Int {
+  // result
+  a
+}
+
+/// Doc of the last value.
+last := 1

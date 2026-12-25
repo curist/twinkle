@@ -1,0 +1,29 @@
+fn f(a: Int) Int { // first
+  if a > 1 { // big
+    return 1
+    // end of a block
+  } // otherwise
+  else { // small
+    println("x"); // after a semicolon
+  }
+
+  for a > 3 {
+    // an empty loop
+  }
+
+  return a // why
+
+}
+
+fn g(a: Int) String {
+  // Why this text.
+  return
+    // Really.
+    \\one
+    \\two
+}
+
+fn h(xs: Vector<Int>) Vector<Int> {
+  xs.map(fn(x) { // in a closure
+    x }).filter(fn(x) { x > 1 })
+}
