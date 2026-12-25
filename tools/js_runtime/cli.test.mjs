@@ -596,3 +596,46 @@ test("a warning is shown and does not change what a command does", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a warning that several entries reach is shown once", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-warning-"));
+  try {
+    mkdirSync(join(root, "src"));
+    writeFileSync(
+      join(root, "twinkle.toml"),
+      '[project]\nname = "p"\nentries = ["src/one.tw", "src/two.tw"]\n\n[lib]\nentries = ["src/one.tw", "src/two.tw"]\n',
+    );
+    // The formatter leaves a file with this warning as it is.
+    writeFileSync(join(root, "src", "block.tw"), "pub s :=\n  \\\\one\n");
+    writeFileSync(join(root, "src", "one.tw"), "use src.block\n\npub fn one() Int { block.s.len() }\n");
+    writeFileSync(join(root, "src", "two.tw"), "use src.block\n\npub fn two() Int { block.s.len() }\n");
+    writeFileSync(join(root, "src", "wrong.tw"), "use src.block\n\nn: Int = block.s\n");
+    const twk = (...args) =>
+      spawnSync("node", [entry, ...args], { cwd: root, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    const warnings = (run) => run.stderr.match(/warning: single-line/g)?.length ?? 0;
+
+    for (const args of [
+      ["check", "src/one.tw", "src/two.tw"],
+      ["check", "--all"],
+      ["build", "--all"],
+      ["build", "--lib", "--all"],
+      ["build", "--node", "--all"],
+      ["fmt"],
+    ]) {
+      const run = twk(...args);
+      assert.equal(run.status, 0, `${args}: ${run.stderr}`);
+      assert.equal(warnings(run), 1, `${args}: ${run.stderr}`);
+      assert.doesNotMatch(run.stderr, /parse:/, `${args}`);
+    }
+
+    // Among the errors of one entry and the warnings of another, in both orders.
+    for (const files of [["src/one.tw", "src/wrong.tw"], ["src/wrong.tw", "src/one.tw"]]) {
+      const run = twk("check", ...files);
+      assert.equal(run.status, 1);
+      assert.equal(warnings(run), 1, run.stderr);
+      assert.match(run.stderr, /type mismatch/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

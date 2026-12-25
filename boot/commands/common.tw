@@ -138,6 +138,17 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.A
   "${stage}:\n${parts.join(sep)}"
 }
 
+/// Print the warnings that are not in `seen`, which several entries can reach. Returns `seen` with
+/// them.
+pub fn print_new_warnings(warnings: Vector<analyze.AnalysisDiag>, seen: Dict<String, Bool>) Dict<
+  String,
+  Bool,
+> {
+  unique := unique_analysis_diags(warnings, seen)
+  print_warnings(unique.diagnostics)
+  unique.seen
+}
+
 /// Print structured analysis diagnostics (typically warnings) to stderr.
 pub fn print_warnings(warnings: Vector<analyze.AnalysisDiag>) {
   config := report.default_config()
