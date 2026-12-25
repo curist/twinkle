@@ -1279,3 +1279,48 @@ numbers with a recommendation; removing them is decided afterwards.
 
 An out-of-range write should name the index and the length, as a read does. Deleting the analysis
 made the poorer message more common. Fix it if the normal path does not get slower.
+
+### Causes, from generated code and profiles
+
+Measured with each benchmark alone, against the compiler from before this work ("today"). The gain
+to expect comes from editing the generated code, or the source, by hand.
+
+| Benchmark | Cause | After the change by hand |
+| --- | --- | --- |
+| `bubble` | Every access loads the state, the root, the array and its length again; V8 does not move that out of the loop. | 221 to 122 ms, as today, with the array loaded once |
+| `sieve` | The same, in the prelude function `set_at` that the inner loop calls. | Not tried by hand. Needs `set_at` inlined |
+| `permute` | `swap` does two reads and two writes, each with its own check, and has no loop. The rest is the record that the recursion takes and returns. | 1,715 to 1,254 ms with one check per `swap`; 710 ms if the record also crosses calls as separate values; today 915 ms |
+| Record in a loop | Every update of a field allocates all ten fields. | 3.2 to 0.5 ms with the fields in variables |
+| Record through a helper | The same, in the function called. | 3.0 ms with the function inlined, 0.6 ms with the fields in variables as well |
+| `storage` | Building and collecting nodes. A longer run alone gives 1.02x, so the 1.28x is mostly the timing of the garbage collector. | |
+| `bounce` | 1.11x alone. The vector holds records, is a tree and is checked per access. | |
+
+Two assumptions were wrong. Keeping the record of `permute` in variables gives nothing (1,737 ms),
+because V8 already does so within one function. Passing it as separate values would cross
+functions, which the principle excludes. `bounce` does not use flat storage, so there is no array
+to load once.
+
+### Growable regions, measured by leaving them out
+
+Four builds of one source: with both kinds of region, without the vector regions, without the
+builder regions, without either. Interleaved runs, load 4 to 8.
+
+| Measurement | No vector regions | No builder regions | Neither |
+| --- | --- | --- | --- |
+| AWFY `bubble_direct` | 1.95x | 1.01x | 1.95x |
+| AWFY `sieve_direct` | 2.06x | 1.04x | 2.00x |
+| Other AWFY programs | no difference | no difference | no difference |
+| Update forms, element types, containers | no loss | no loss | no loss |
+| Build one large string with `concat` in a loop | 1.0x | 129x at 20,000 steps, 251x at 40,000 | the same |
+| Append 300,000 `Int`s in a loop | 1.0x | 10.3x | 10.3x |
+| Append 100,000 records in a loop | 1.0x | 2.0x | 2.0x |
+| Write a vector made in the same function | 1.8x | 1.0x | 1.8x |
+| Compiler builds itself | within noise | within noise | within noise |
+
+`storage` (0.90x to 1.06x) and the string benchmark were too noisy to tell. The first three and the
+compiler itself hardly use these regions, so `boot/bench/accumulator_loops_bench.tw` has the loops
+that they exist for.
+
+- **Builder regions** (1,445 lines) are needed. Without them a string built in a loop takes
+  quadratic time, and nothing at run time replaces that.
+- **Vector regions** (1,159 lines) gain at most 2x, on loops that checking once also covers.

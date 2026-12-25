@@ -1,0 +1,111 @@
+//! Loops that fill a string or a vector, and loops that write one: the shapes that regions with
+//! growable storage are for. Prints the fastest of several runs and a checksum.
+
+use @std.date
+
+fn str_loop(n: Int) Int {
+  s := ""
+  for i in 0..n {
+    s = .concat("ab")
+  }
+  s.len()
+}
+
+fn str_interp(n: Int) Int {
+  s := ""
+  for i in 0..n {
+    s = "${s}x${i}"
+  }
+  s.len()
+}
+
+type Tag = .{ id: Int, name: String }
+
+fn append_int(n: Int) Int {
+  out: Vector<Int> = []
+  for i in 0..n {
+    out = .append(i * 3)
+  }
+  out[n / 2]
+}
+
+fn append_int_if(n: Int) Int {
+  out: Vector<Int> = []
+  for i in 0..n {
+    if i % 3 != 0 {
+      out = .append(i * 3)
+    }
+  }
+  out[out.len() / 2]
+}
+
+fn append_record(n: Int) Int {
+  out: Vector<Tag> = []
+  for i in 0..n {
+    out = .append(Tag.{ id: i, name: "a" })
+  }
+  out[n / 2].id
+}
+
+fn append_short(n: Int) Int {
+  total := 0
+  for i in 0..n / 8 {
+    out: Vector<Int> = []
+    for j in 0..8 {
+      out = .append(i + j)
+    }
+    total = total + out[3]
+  }
+  total
+}
+
+fn collect_int(n: Int) Int {
+  out := collect i in 0..n {
+    i * 3
+  }
+  out[n / 2]
+}
+
+fn make_write(n: Int) Int {
+  v := Vector.make(1000, 0)
+  for r in 0..n / 1000 {
+    for i in 0..1000 {
+      v[i] = v[i] + r
+    }
+  }
+  v[7]
+}
+
+fn push_and_write(n: Int) Int {
+  v: Vector<Int> = []
+  for i in 0..n {
+    v = .append(i)
+    v[i / 2] = v[i / 2] + 1
+  }
+  v[n / 3]
+}
+
+fn time(name: String, f: fn() Int) Void {
+  best := 1000000000.0
+  sum := 0
+  for _ in 0..15 {
+    t := date.now()
+    sum = f()
+    took := date.now() - t
+    if took < best {
+      best = took
+    }
+  }
+  println("${name}\t${best}\t${sum}")
+}
+
+time("string concat 20k", fn() { str_loop(20000) })
+time("string concat 40k", fn() { str_loop(40000) })
+time("string interp 20k", fn() { str_interp(20000) })
+time("append Int", fn() { append_int(300000) })
+time("append Int, if", fn() { append_int_if(300000) })
+time("append record", fn() { append_record(100000) })
+time("append short", fn() { append_short(300000) })
+time("collect Int", fn() { collect_int(300000) })
+time("make, write", fn() { make_write(3000000) })
+time("push and write", fn() { push_and_write(20000) })
