@@ -16,7 +16,9 @@ use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use lib.json.{Json}
 use lib.query.keys
-use lib.source.diagnostics.{DiagKind, Severity, captured_rebind_title, imported_rebind_title}
+use lib.source.diagnostics.{
+  DiagKind, Severity, captured_rebind_title, imported_rebind_title, missing_import_title,
+}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.span.{Span}
@@ -344,6 +346,7 @@ fn kind_to_message(kind: DiagKind) String {
         .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
         .None => "duplicate ${d.kind}: ${d.name}",
       },
+      .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
       .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method `${d.name}` conflicts with field `${d.name}` on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",

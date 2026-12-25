@@ -763,6 +763,11 @@ v.translate(3, 4)          // ok — inherent methods resolve via the type
 vector.scale(v, 2)         // error — "vector" is not in scope
 ```
 
+Each name must be exported by the module itself, with `pub`. Otherwise the `use` is an
+error, whether the name is used or not, and also if the prelude has a function of that name.
+A function of an extern block keeps the namespace of its block (§7.2): after `use e`, the
+function `abs` of `pub extern Math` in `e` is called `Math.abs`. It cannot be destructured.
+
 To use the type's inherent methods *and* the module as a qualified namespace,
 import both:
 
@@ -782,6 +787,9 @@ Wildcard imports (`use foo.*`) will never be supported.
 * So is giving one name to two imported things, of two modules or of one, as in
   `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
   type from two modules, as with a re-export. Otherwise rename one: `use e.{x as e_x}`.
+* An imported value cannot have the name of an imported module: with `use config` and
+  `use a.{config}`, `config.size` could mean both. Name one of them with `as`. An imported
+  function may have the name of a module, as in `use date` and `use date.{date}`.
 * A parameter, a local or a top-level binding with the name of an imported module hides the
   module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
   `point.x` is the field. The types of the module can still be named, as in `point.Point`.

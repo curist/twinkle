@@ -517,6 +517,227 @@ fn test_binding_hides_module() Result<Void, String> {
   .Ok({})
 }
 
+// ── Imports of names that a module does not have ────────────────────
+// What a user sees of the only error, which is in the module `at`: the source text it points
+// to, its title and its help.
+fn assert_import_error(
+  modules: Program,
+  at: String,
+  place: String,
+  title: String,
+  help: String,
+  store: cache.Store,
+) Result<Void, String> {
+  source := try modules.find(fn(m) { m._0 == at }).ok_or("no ${at}")
+  found := collect d in analyzed(modules, "main", store).diagnostics {
+    shown := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: .{ color: false },
+        type_names: .None,
+      },
+    )
+    span := d.kind.span()
+    (
+      d.identity.path,
+      source._1.slice(span.start, span.end),
+      shown.title,
+      shown.help_lines.join("\n"),
+    )
+  }
+  expected := ("${root}/${at}.tw", place, title, help)
+
+  if found.len() == 1
+    and found[0]._0.ends_with("/${at}.tw")
+    and (found[0]._1, found[0]._2, found[0]._3) == (place, title, help) {
+    .Ok({})
+  } else {
+    .Err("${found}, not ${expected}: ${modules}")
+  }
+}
+
+fn test_missing_import() Result<Void, String> {
+  store := prelude_cache()
+  e := (
+    "e",
+    "use f.{far}\npub fn yes() Int { far() }\nfn hidden() Int { 2 }\nsecret := 3\n(one, two) := (1, 2)\ntype Own = .{ n: Int }\nextern Host type Handle\npub type P = .{ own: Own }\nextern Math fn floor(x: Float) Float\npub extern Math { fn abs(x: Float) Float }\n",
+  )
+  f := ("f", "pub fn far() Int { 4 }\npub type Far = .{ n: Int }\n")
+  pub_help := fn(name: String) {
+    "declare `${name}` with `pub` to use it in other modules"
+  }
+  none := fn(name: String) {
+    "module `e` has no `${name}`"
+  }
+  hidden := fn(name: String) {
+    "`${name}` of module `e` is not `pub`"
+  }
+
+  for (source, place, title, help) in [
+    ("use e.{nope}\nprintln(1)\n", "nope", none("nope"), ""),
+    ("use e.{nope}\nprintln(nope())\n", "nope", none("nope"), ""),
+    ("use e.{nope}\nnope[0] = 1\n", "nope", none("nope"), ""),
+    ("use e.{nope as n}\nprintln(n())\n", "nope as n", none("nope"), ""),
+    ("use e.{yes, nope}\nprintln(yes() + nope)\n", "nope", none("nope"), ""),
+    ("use e.{abs}\nprintln(abs(-3))\n", "abs", none("abs"), extern_help("abs")),
+    ("use e.{len}\nprintln([1].len())\n", "len", none("len"), ""),
+    ("use e.{Nope}\nprintln(1)\n", "Nope", none("Nope"), ""),
+    (
+      "use e.{Nope}\nfn f(n: Nope) Vector<Nope> { [n] }\nprintln(f(1).len())\n",
+      "Nope",
+      none("Nope"),
+      "",
+    ),
+    ("use e.{Nope as N}\ntype T = .{ n: N? }\nprintln(1)\n", "Nope as N", none("Nope"), ""),
+    ("use e.{far}\nprintln(far())\n", "far", none("far"), ""),
+    ("use e.{hidden}\nprintln(hidden())\n", "hidden", hidden("hidden"), pub_help("hidden")),
+    ("use e.{secret}\nprintln(secret)\n", "secret", hidden("secret"), pub_help("secret")),
+    ("use e.{two}\nprintln(two)\n", "two", hidden("two"), pub_help("two")),
+    ("use e.{Own}\nfn f(o: Own) Int { o.n }\n", "Own", hidden("Own"), pub_help("Own")),
+    ("use @std.path.{nope}\nprintln(nope(1))\n", "nope", "module `@std.path` has no `nope`", ""),
+  ] {
+    try assert_import_error([e, f, ("main", source)], "main", place, title, help, store)
+  }
+
+  .Ok({})
+}
+
+fn extern_help(name: String) String {
+  "it exports the extern function `Math.${name}`: import the module without `{..}` and call it by that name"
+}
+
+// A private function of a module that comes with the compiler is no advice to change it.
+fn test_private_import_of_library() Result<Void, String> {
+  assert_import_error(
+    [("main", "use @std.regexp.{replace_n}\nprintln(replace_n)\n")],
+    "main",
+    "replace_n",
+    "`replace_n` of module `@std.regexp` is not `pub`",
+    "",
+    prelude_cache(),
+  )
+}
+
+fn test_missing_import_in_a_cycle() Result<Void, String> {
+  store := prelude_cache()
+  main := ("main", "use a\nprintln(a.z())\n")
+  a := (
+    "a",
+    "use b.{y, B}\npub type A = .{ n: Int }\npub fn z() Int { y(.{ a: .{ n: 1 } }) }\nfn w() Int { 1 }\n",
+  )
+
+  for (source, place, title, help) in [
+    (
+      "use a.{A, nope}\npub type B = .{ a: A }\npub fn y(b: B) Int { nope(b.a.n) }\n",
+      "nope",
+      "module `a` has no `nope`",
+      "",
+    ),
+    (
+      "use a.{A, Nope}\npub type B = .{ a: A, n: Nope? }\npub fn y(b: B) Int { b.a.n }\n",
+      "Nope",
+      "module `a` has no `Nope`",
+      "",
+    ),
+    (
+      "use a.{A, w}\npub type B = .{ a: A }\npub fn y(b: B) Int { w() }\n",
+      "w",
+      "`w` of module `a` is not `pub`",
+      "declare `w` with `pub` to use it in other modules",
+    ),
+  ] {
+    try assert_import_error([main, a, ("b", source)], "b", place, title, help, store)
+  }
+
+  .Ok({})
+}
+
+fn test_every_missing_import_is_reported() Result<Void, String> {
+  found := error_messages(
+    [
+      ("e", "pub fn yes() Int { 1 }\n"),
+      ("a", "use e.{no, yes, No}\nfn f(n: No, m: Other) Int { no(n) + yes() }\n"),
+    ],
+    "a",
+    prelude_cache(),
+  ).map(fn(text) { text.slice(try_index(text, ": ") + 2, text.len()) })
+  expected := ["module `e` has no `no`", "module `e` has no `No`", "undefined type: Other"]
+
+  if found == expected {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
+fn try_index(text: String, part: String) Int {
+  text.index_of(part).unwrap_or(0)
+}
+
+// Each form of a declaration, and names that arrive through another module.
+fn test_exported_names_can_be_imported() Result<Void, String> {
+  assert_exits(
+    [
+      (
+        "e",
+        "pub type P = .{ n: Int }\npub fn mk(n: Int) P { .{ n } }\npub fn get(p: P) Int { p.n }\n",
+      ),
+      (
+        "a",
+        "use e\npub type Q = e.P\npub mk := e.mk\npub size: Int = 5\npub extern Math { fn sqrt(x: Float) Float }\npub fn id<A>(x: A) A { x }\n",
+      ),
+      (
+        "main",
+        "use @std.proc\nuse a\nuse a.{Q, mk, size as s, id}\nq: Q = mk(3)\nproc.exit(id(q.n) + s + Math.sqrt(4.0).to_int())\n",
+      ),
+    ],
+    10,
+  )
+}
+
+// ── Values with the name of a module ────────────────────────────────
+fn test_imported_value_with_the_name_of_a_module() Result<Void, String> {
+  store := prelude_cache()
+  a := (
+    "a",
+    "pub type C = .{ size: Int }\npub config: C = .{ size: 3 }\npub fn date() Int { 4 }\npub fn q(c: C) Int { c.size }\n",
+  )
+  config := ("config", "pub size := 99\n")
+  date := ("date", "pub fn now() Int { 5 }\npub fn date() Int { 6 }\n")
+
+  for (uses, name) in [
+    ("use config\nuse a.{config}\n", "config"),
+    ("use a.{config}\nuse config\n", "config"),
+    ("use config as c\nuse a.{config as c}\n", "c"),
+    ("use config as c\nuse a.{C, config as c}\nuse a\n", "c"),
+  ] {
+    try assert_error(
+      [a, config, ("b", "${uses}pub fn g() Int { ${name}.size }\n")],
+      ["b"],
+      "b",
+      "duplicate import: ${name}: a module is imported as `${name}` too",
+      store,
+    )
+  }
+
+  // With another name there is no clash, and a function may have the name of a module.
+  for (uses, value, expected) in [
+    ("use config\nuse a.{config as c}", "config.size + c.size", 102),
+    ("use config as c\nuse a.{config}", "config.size + c.size", 102),
+    ("use date\nuse a.{date}", "date.now() + date()", 9),
+    ("use date\nuse date.{date}", "date.now() + date()", 11),
+    ("use date\nfn date() Int { 1 }", "date.now() + date()", 6),
+    ("use config\nuse a\nconfig := a.config", "config.size + config.q()", 6),
+  ] {
+    try assert_exits([a, config, date, main_with(uses, value)], expected)
+  }
+
+  .Ok({})
+}
+
 // ── Functions without `pub` ─────────────────────────────────────────
 private_methods: String =
   \\pub type D = .{ n: Int }
@@ -792,6 +1013,15 @@ pub fn suite() runner.Suite {
     .test("two names of one module as one", test_two_names_of_one_module_as_one)
     .test("a method on an extern type and its alias", test_method_on_extern_type_and_alias)
     .test("a binding hides a module", test_binding_hides_module)
+    .test("a missing import", test_missing_import)
+    .test("an import of a private function of the library", test_private_import_of_library)
+    .test("a missing import in a cycle", test_missing_import_in_a_cycle)
+    .test("every missing import is reported", test_every_missing_import_is_reported)
+    .test("exported names can be imported", test_exported_names_can_be_imported)
+    .test(
+      "an imported value with the name of a module",
+      test_imported_value_with_the_name_of_a_module,
+    )
     .test("the help for a private method", test_help_for_private_method)
     .test("two imports of a name", test_two_imports_of_a_name)
     .test("two modules of a name", test_two_modules_of_a_name)

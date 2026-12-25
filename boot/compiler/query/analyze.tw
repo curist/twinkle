@@ -536,8 +536,10 @@ fn resolve_and_check_local(
   }
 
   resolved := resolved_out.value
-  resolved.diagnostics = duplicate_imports(state.interfaces, dep_plan, resolved.env)
-    .concat(resolved.diagnostics)
+  missing := missing_imports(state.cache, dep_plan)
+  resolved.diagnostics = missing.diags
+    .concat(duplicate_imports(state.interfaces, dep_plan, resolved.env))
+    .concat(missing.without_follow_ups(resolved.diagnostics))
     .concat(
       duplicate_methods(
         resolved.env,
@@ -581,10 +583,55 @@ fn resolve_and_check_local(
   .Ok(.{ state, checked })
 }
 
+/// The errors for names that `use` takes from a module that does not export them, and these
+/// names as the importer would use them.
+type MissingImports = .{ diags: Vector<diag.DiagKind>, names: Dict<String, Bool> }
+
+fn missing_imports(store: cache.Store, dep_plan: DependencyPlan) MissingImports {
+  missing := MissingImports.{ diags: [], names: Dict.new() }
+
+  for dep in dep_plan.dependencies {
+    items := case dep.items {
+      .Some(items) => items,
+      .None => continue,
+    }
+    module := case store.latest_parsed(dep.canonical_path) {
+      .Some(parsed) => parsed.module,
+      .None => continue,
+    }
+
+    for item in items {
+      (name, alias, span) := item.parts()
+      reason: diag.MissingImportReason = case module.declared(name) {
+        .Exported => continue,
+        .Nowhere => .NotThere,
+        .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
+        .InExtern(block) => .InExtern(block),
+      }
+      missing.names[alias.unwrap_or(name)] = true
+      missing.diags = .append(
+        .Error(.MissingImport(.{ span, name, module_name: dep.label, reason })),
+      )
+    }
+  }
+
+  missing
+}
+
+/// The errors of a module but those that say again that a name is missing.
+fn without_follow_ups(missing: MissingImports, diags: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  diags.filter(fn(d) {
+    case d {
+      .Error(.UndefinedType(e)) => !missing.names.has(e.name),
+      _ => true,
+    }
+  })
+}
+
 type ImportedName = .{ dep: imports.PlannedDep, name: String, ty: MonoType? }
 
-/// The errors for names that `use` gives to two things, of two modules or of one. `env` knows
-/// all types.
+/// The errors for names that `use` gives to two things, of two modules or of one, or to a value
+/// and a module. `env` knows all types.
 /// The same type can come from two modules, since one can re-export it.
 fn duplicate_imports(
   interfaces: Dict<String, ModuleInterface>,
@@ -596,6 +643,14 @@ fn duplicate_imports(
   // Types start with an uppercase letter, functions and values do not.
   bound: Dict<String, ImportedName> = Dict.new()
 
+  modules: Dict<String, Bool> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind == .Import and dep.items.is_none() {
+      modules[dep.alias] = true
+    }
+  }
+
   for dep in dep_plan.dependencies {
     exports := case interfaces[dep.canonical_path] {
       .Some(interface) => interface.exports,
@@ -603,22 +658,38 @@ fn duplicate_imports(
     }
 
     for item in dep.items.unwrap_or([]) {
-      (name, alias, span) := case item {
-        .Value(v) => (v.name, v.alias, v.span),
-        .Type(t) => (t.name, t.alias, t.span),
-      }
+      (name, alias, span) := item.parts()
       ty := exports.visible_types
         .find(fn(t) { t.name == name })
         .map(fn(t) { env.meaning_of(t.entry.id) })
-      exported := ty.is_some()
-        or exports.functions.any(fn(f) { f.name == name })
-        or exports.values.any(fn(v) { v.name == name })
+      is_function := exports.functions.any(fn(f) { f.name == name })
+      is_value := !is_function and exports.values.any(fn(v) { v.name == name })
+      exported := ty.is_some() or is_function or is_value
 
       if !exported {
         continue
       }
 
       binding := alias.unwrap_or(name)
+
+      // `config.size` would mean the module. A function has no fields, so it is no clash.
+      if is_value and modules.has(binding) and !bound.has(binding) {
+        bound[binding] = .{ dep, name, ty }
+        diags = .append(
+          .Error(
+            .DuplicateName(
+              .{
+                span,
+                kind: "import",
+                name: binding,
+                other: .Some("a module is imported as `${binding}` too; name one of them with `as`"),
+              },
+            ),
+          ),
+        )
+        continue
+      }
+
       first := bound[binding].unwrap_or(.{ dep, name, ty })
       bound[binding] = first
 
@@ -2077,6 +2148,14 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
   cur = resolved.state
 
+  missing := collect mc in step_c {
+    missing_imports(cur.cache, mc.dep_plan)
+  }
+  step_c = collect mc, i in step_c {
+    mc.resolved_diags = missing[i].without_follow_ups(mc.resolved_diags)
+    mc
+  }
+
   // This needs types without another error, such as circular aliases.
   if step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
     method_diags := duplicate_methods_of_group(cur.interfaces, step_c)
@@ -2087,6 +2166,11 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       )
       mc
     }
+  }
+
+  step_c = collect mc, i in step_c {
+    mc.resolved_diags = missing[i].diags.concat(mc.resolved_diags)
+    mc
   }
 
   // As without a cycle, a module is only checked if all names that it imports are clear.

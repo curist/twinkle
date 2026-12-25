@@ -29,6 +29,14 @@ pub type ImportValueItem = .{ name: String, alias: String?, span: Span }
 
 pub type ImportTypeItem = .{ name: String, alias: String?, span: Span }
 
+/// The name in the module, the one it gets with `as`, and the place.
+pub fn parts(item: ImportItem) (String, String?, Span) {
+  case item {
+    .Value(v) => (v.name, v.alias, v.span),
+    .Type(t) => (t.name, t.alias, t.span),
+  }
+}
+
 pub type TypeParam = .{ name: String, bounds: Vector<TypePath>, span: Span }
 
 /// Extract plain type-parameter names from a list of TypeParam.
@@ -364,6 +372,59 @@ pub fn pattern_variables(pat: Pattern) Vector<String> {
     _ => [],
   }
   subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+/// How the top level of a module declares a name.
+pub type Declared = { Exported, Private, InExtern(String), Nowhere }
+
+/// Whether another module can import `name`. Types start with an uppercase letter, functions
+/// and values do not, so a name says which of them it means.
+pub fn declared(module: Module, name: String) Declared {
+  found := Declared.Nowhere
+
+  for item in module.items {
+    is_pub := case item {
+      .Function(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .Type(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternType(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternFunction(decl) => {
+        if decl.name == name and decl.is_pub and found == Declared.Nowhere {
+          found = .InExtern(decl.module)
+        }
+
+        continue
+      },
+      .Stmt(stmt) => if stmt.bound_names().contains(name) {
+        case stmt {
+          .Let(ls) => ls.is_pub,
+          _ => false,
+        }
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+
+    if is_pub {
+      return .Exported
+    }
+
+    found = .Private
+  }
+
+  found
 }
 
 /// The names that a statement binds, but not one that it gives another value.

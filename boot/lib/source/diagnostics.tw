@@ -22,6 +22,14 @@ pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String
 /// fix can render placeholder bindings (`.Foo(value0, value1)`).
 pub type MissingVariant = .{ name: String, arity: Int }
 
+pub type MissingImportReason = {
+  NotThere,
+  // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
+  Private(.{ in_library: Bool }),
+  // The module exports it in this extern block.
+  InExtern(String),
+}
+
 // ── Diagnostic enums ─────────────────────────────────────────────────
 pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
@@ -77,6 +85,8 @@ pub type ErrorDiag = {
   ReservedTypeName(.{ span: Span, name: String }),
   // `other` says where the other one is, if that is another module.
   DuplicateName(.{ span: Span, kind: String, name: String, other: String? }),
+  // `use` names something that the module does not export. `reason` says what it has instead.
+  MissingImport(.{ span: Span, name: String, module_name: String, reason: MissingImportReason }),
   // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
   PrivateFunction(.{ span: Span, name: String, module_name: String, in_library: Bool }),
   FieldMethodCollision(.{ span: Span, type_name: String, name: String, method_span: Span }),
@@ -179,6 +189,7 @@ pub fn span(kind: DiagKind) Span {
       .ReservedTypeName(d) => d.span,
       .DuplicateName(d) => d.span,
       .PrivateFunction(d) => d.span,
+      .MissingImport(d) => d.span,
       .FieldMethodCollision(d) => d.method_span,
       .DuplicateTypeParam(d) => d.span,
       .UnknownContract(d) => d.span,
@@ -259,6 +270,7 @@ pub fn message(kind: DiagKind) String {
         .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
         .None => "duplicate ${d.kind}: ${d.name}",
       },
+      .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
       .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
@@ -295,6 +307,7 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .ParseError(d) => d.help_lines,
       .LowerError(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
+      .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
       .StringConcatOperator(_) => [
@@ -322,6 +335,27 @@ pub fn captured_rebind_title(name: String, in_defer: Bool) String {
 
 pub fn imported_rebind_title(name: String) String {
   "cannot rebind `${name}`: it is imported from another module"
+}
+
+pub fn missing_import_title(name: String, module_name: String, reason: MissingImportReason) String {
+  case reason {
+    .Private(_) => "`${name}` of module `${module_name}` is not `pub`",
+    _ => "module `${module_name}` has no `${name}`",
+  }
+}
+
+pub fn missing_import_help(name: String, reason: MissingImportReason) Vector<String> {
+  case reason {
+    .NotThere => [],
+    .Private(p) => if p.in_library {
+      []
+    } else {
+      ["declare `${name}` with `pub` to use it in other modules"]
+    },
+    .InExtern(block) => [
+      "it exports the extern function `${block}.${name}`: import the module without `{..}` and call it by that name",
+    ],
+  }
 }
 
 /// Which types can be hashed, and what to do with a value of type `ty` instead.
