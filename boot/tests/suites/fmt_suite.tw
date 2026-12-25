@@ -5,6 +5,7 @@ use @std.testing as runner
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
+use tests.helpers.codegen_harness
 
 fn format_ok(src: String) Result<String, String> {
   lexed := lexer.lex(src, 0)
@@ -120,6 +121,14 @@ fn test_tuple_pattern_formatting() Result<Void, String> {
   assert.equal(reformatted, formatted)
 }
 
+// The program of a fixture exits with 0 when its strings have the expected content.
+fn test_multiline_return_in_arm_keeps_the_string() Result<Void, String> {
+  original := try read_case("multiline_return_arm", "original")
+  try assert.equal(try codegen_harness.run_exit_code(original), 0)
+  formatted := try format_ok(original)
+  assert.equal(try codegen_harness.run_exit_code(formatted), 0)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("fmt")
@@ -142,6 +151,14 @@ pub fn suite() runner.Suite {
       assert_fmt_case("multiline_trailing_newline"),
     )
     .test("reflows multiline block in return", assert_fmt_case("multiline_return"))
+    .test(
+      "puts the comma after a multiline return in an arm on its own line",
+      assert_fmt_case("multiline_return_arm"),
+    )
+    .test(
+      "a multiline return in an arm keeps its string",
+      test_multiline_return_in_arm_keeps_the_string,
+    )
     .test("preserves multiline block in a record field", assert_fmt_case("multiline_record_field"))
     .test("preserves multiline block in a call argument", assert_fmt_case("multiline_call_arg"))
     .test(

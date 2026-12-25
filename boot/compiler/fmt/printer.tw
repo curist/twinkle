@@ -1924,9 +1924,11 @@ fn format_if(cond_e: Expr, then_block: Block, else_expr: Expr?, tm: TriviaMap) D
 // Join arm docs (each already carrying its leading comments and body) onto
 // separate lines. Each arm gets its own trailing comma so a same-line comment
 // after the comma can follow it, and an author-written blank line above an arm
-// is preserved as an extra hard line.
+// is preserved as an extra hard line. The comma after an arm that ends in a `\\`
+// block is on a fresh line, as in `format_items_with_multiline`.
 fn join_arm_docs(
   docs: Vector<Doc>,
+  ends_in_multiline: Vector<Bool>,
   spans: Vector<Span>,
   has_author_blank: Vector<Bool>,
   container: Span,
@@ -1942,7 +1944,11 @@ fn join_arm_docs(
   result := Doc.Nil
 
   for d, i in docs {
-    line_doc := doc.concat([d, doc.text(",")])
+    line_doc := if ends_in_multiline[i] {
+      doc.concat([d, doc.hard_line(), doc.text(",")])
+    } else {
+      doc.concat([d, doc.text(",")])
+    }
     trailing := tm.item_trailing_trivia(spans[i].end, trailing_bound(i))
 
     if has_comment_in_trivia(trailing) {
@@ -1964,8 +1970,29 @@ fn join_arm_docs(
   result
 }
 
+// True when an arm is printed as `return` with a `\\` block as its last lines. Any
+// other multiline value in an arm is printed inside braces or as a cooked string.
+fn arm_body_ends_in_multiline(body: Expr, tm: TriviaMap) Bool {
+  case body.kind {
+    .BlockExpr(block) => if block.stmts.len() == 1
+      and block.tail.is_none() and can_unwrap_arm_stmt(block.stmts[0], tm) {
+      case block.stmts[0] {
+        .Return(r) => case r.value {
+          .Some(value) => expr_is_multiline(value, tm),
+          .None => false,
+        },
+        _ => false,
+      }
+    } else {
+      false
+    },
+    _ => false,
+  }
+}
+
 fn format_case(scrutinee: Expr, arms: Vector<CaseArm>, container: Span, tm: TriviaMap) Doc {
   arm_docs: Vector<Doc> = []
+  ends_in_multiline: Vector<Bool> = []
   arm_spans: Vector<Span> = []
   has_author_blank: Vector<Bool> = []
 
@@ -1974,6 +2001,7 @@ fn format_case(scrutinee: Expr, arms: Vector<CaseArm>, container: Span, tm: Triv
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     arm_spans = .append(arm.span)
+    ends_in_multiline = .append(arm_body_ends_in_multiline(arm.expr, tm))
     arm_doc := format_case_arm(arm, tm)
 
     if trivia.len() > 0 {
@@ -1983,7 +2011,7 @@ fn format_case(scrutinee: Expr, arms: Vector<CaseArm>, container: Span, tm: Triv
     arm_docs = .append(arm_doc)
   }
 
-  inner := join_arm_docs(arm_docs, arm_spans, has_author_blank, container, tm)
+  inner := join_arm_docs(arm_docs, ends_in_multiline, arm_spans, has_author_blank, container, tm)
   doc.concat([
     doc.text("case "),
     format_expr(scrutinee, tm),
@@ -2023,6 +2051,7 @@ fn format_case_arm(arm: CaseArm, tm: TriviaMap) Doc {
 
 fn format_cond(arms: Vector<CondArm>, container: Span, tm: TriviaMap) Doc {
   arm_docs: Vector<Doc> = []
+  ends_in_multiline: Vector<Bool> = []
   arm_spans: Vector<Span> = []
   has_author_blank: Vector<Bool> = []
 
@@ -2031,6 +2060,7 @@ fn format_cond(arms: Vector<CondArm>, container: Span, tm: TriviaMap) Doc {
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     arm_spans = .append(arm.span)
+    ends_in_multiline = .append(arm_body_ends_in_multiline(arm.body, tm))
     arm_doc := format_cond_arm(arm, tm)
 
     if trivia.len() > 0 {
@@ -2040,7 +2070,7 @@ fn format_cond(arms: Vector<CondArm>, container: Span, tm: TriviaMap) Doc {
     arm_docs = .append(arm_doc)
   }
 
-  inner := join_arm_docs(arm_docs, arm_spans, has_author_blank, container, tm)
+  inner := join_arm_docs(arm_docs, ends_in_multiline, arm_spans, has_author_blank, container, tm)
   doc.concat([
     doc.text("cond {"),
     doc.concat([doc.hard_line(), inner]).indent(),
