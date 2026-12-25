@@ -7,7 +7,7 @@ fn f(a: Int) Int {
   } else {
     // otherwise
     // small
-    println("x") // after a semicolon
+    println("x"); // after a semicolon
   }
 
   for a > 3 {

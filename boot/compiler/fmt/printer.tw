@@ -1147,6 +1147,11 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     stmt_doc := doc.concat([
       emit_trivia(trivia),
       format_stmt(stmt, line_tm),
+      if is_discarded_result(block, i) {
+        doc.text(";")
+      } else {
+        doc.nil()
+      },
       emit_trailing_trivia(tm.stmt_trailing_trivia(sp.end)),
     ])
     body_docs = .append(stmt_doc.accepting(sp.start, prev_end, sp.end))
@@ -1199,6 +1204,17 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     doc.hard_line(),
     doc.text("}"),
   ])
+}
+
+// Whether a statement is an expression at the end of a block that is not its value. Only a `;`
+// says that.
+fn is_discarded_result(block: Block, i: Int) Bool {
+  block.tail.is_none()
+    and i + 1 == block.stmts.len()
+    and case block.stmts[i] {
+      .Expr(_) => true,
+      _ => false,
+    }
 }
 
 fn join_block_docs(
@@ -2627,7 +2643,12 @@ fn format_inline_closure_body(body: Block, tm: TriviaMap) Doc? {
   if is_simple_expr(expr)
     and tm.get_trivia(expr.span.start).len() == 0
     and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
-    inline_doc := doc.concat([doc.text("{ "), format_expr(expr, tm), doc.text(" }")])
+    close := if body.tail.is_some() {
+      " }"
+    } else {
+      "; }"
+    }
+    inline_doc := doc.concat([doc.text("{ "), format_expr(expr, tm), doc.text(close)])
     return .Some(inline_doc.accepting(expr.span.start, body.span.start, body.span.end))
   }
 

@@ -213,6 +213,13 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
+      "keeps the semicolon that makes a block have no value",
+      prints(
+        "fn f() Void { 3; }\ng := fn(x: Int) { h(x); }\ny := case a { _ => { h(); } }\n",
+        "fn f() Void {\n  3;\n}\n\ng := fn(x: Int) { h(x); }\ny := case a {\n  _ => {\n    h();\n  },\n}\n",
+      ),
+    )
+    .test(
       "keeps escapes as written",
       prints(
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",
