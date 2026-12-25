@@ -185,6 +185,32 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a doc comment can start with a character of several bytes",
+      fn() {
+        mod := try parse_ok("//!é Module.\n\n///é First.\n/// ─ Second.\nfn f() Int { 1 }\n")
+        try assert.equal(try mod.doc.ok_or("missing module doc"), "é Module.")
+
+        case mod.items[0] {
+          .Function(decl) => assert.equal(
+            try decl.doc.ok_or("missing function doc"),
+            "é First.\n─ Second.",
+          ),
+          _ => assert.fail("expected function"),
+        }
+      },
+    )
+    .test(
+      "a line comment above a function can start with a character of several bytes",
+      fn() {
+        mod := try parse_ok("//─ Part.\nfn f() Int { 1 }\n")
+
+        case mod.items[0] {
+          .Function(decl) => assert.is_none(decl.doc),
+          _ => assert.fail("expected function"),
+        }
+      },
+    )
+    .test(
       "import: bare use",
       fn() {
         item := try parse_first_item("use foo.bar")

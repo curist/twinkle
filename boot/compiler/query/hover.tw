@@ -8,6 +8,7 @@ use compiler.checker.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name, spec}
 use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.parser
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.call_resolve
 use compiler.query.semantic.{SemanticSnapshot}
@@ -136,7 +137,7 @@ fn hover_type_decl(ctx: HoverContext, decl: TypeDecl) HoverResult? {
   name_span := type_name_span(decl)
 
   if name_span.contains(ctx.offset) {
-    content := append_doc(decl.name, extract_doc_comment(ctx.source, decl.span.start))
+    content := append_doc(decl.name, parser.extract_doc_comment(ctx.source, decl.span.start))
 
     return .Some(.{ content, span: name_span })
   }
@@ -154,7 +155,7 @@ fn hover_function_decl(ctx: HoverContext, decl: FunctionDecl) HoverResult? {
       .Some(s) => {
         content := append_doc(
           sig_to_string(typed.env, s),
-          first_doc(s.doc, extract_doc_comment(ctx.source, decl.span.start)),
+          first_doc(s.doc, parser.extract_doc_comment(ctx.source, decl.span.start)),
         )
 
         return .Some(.{ content, span: name_span })
@@ -920,58 +921,6 @@ fn variant_info_from_variants(
 }
 
 // ── Doc comment helpers ────────────────────────────────────────────
-fn extract_doc_comment(source: String, decl_start: Int) String? {
-  // Walk backwards from decl_start to find /// comment lines.
-  // First, find the line start of the declaration.
-  pos := decl_start - 1
-
-  // Skip to start of declaration line
-  for pos > 0 and source.char_code_at(pos) != 10 {
-    pos = .dec()
-  }
-
-  if pos > 0 {
-    pos = .dec()
-  } // skip the newline, now on end of previous line
-
-  lines: Vector<String> = []
-
-  for pos >= 0 {
-    // Find start of this line
-    line_start := pos
-
-    for line_start > 0 and source.char_code_at(line_start - 1) != 10 {
-      line_start = .dec()
-    }
-
-    line := source.slice(line_start, pos + 1)
-    trimmed := line.trim()
-
-    if trimmed.len() >= 3 and trimmed.slice(0, 3) == "///" {
-      rest := if trimmed.len() > 3 and trimmed.slice(3, 4) == " " {
-        trimmed.slice(4, trimmed.len())
-      } else {
-        trimmed.slice(3, trimmed.len())
-      }
-      lines = [rest].concat(lines)
-
-      if line_start == 0 {
-        break
-      }
-
-      pos = line_start - 2 // move to end of previous line
-    } else {
-      break
-    }
-  }
-
-  if lines.len() == 0 {
-    .None
-  } else {
-    .Some(lines.join("\n"))
-  }
-}
-
 fn append_doc(content: String, doc: String?) String {
   case doc {
     .Some(d) => "${content}\n\n${d}",
@@ -1004,7 +953,7 @@ fn find_func_doc(name: String, items: Vector<Item>, source: String) String? {
   for item in items {
     case item {
       .Function(decl) => if decl.name == name {
-        return extract_doc_comment(source, decl.span.start)
+        return parser.extract_doc_comment(source, decl.span.start)
       },
       _ => {},
     }
