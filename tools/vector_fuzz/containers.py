@@ -179,6 +179,9 @@ def function(r, t):
         elif ty == 'Float':
             out.append(f'{v} = {x}.filter(fn(e) {{ e >= {lit(w)} }})')
             vs[v] = [e for e in vs[x] if e >= w]
+        elif ty == 'Bool':
+            out.append(f'{v} = {x}.filter(fn(e) {{ e == {lit(w)} }})')
+            vs[v] = [e for e in vs[x] if e == w]
         else:
             keys = {}
             for e in vs[x][:50]:
