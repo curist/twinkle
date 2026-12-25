@@ -354,7 +354,7 @@ fn parse_cached(
   state.cache = parsed_out.store
   parsed := parsed_out.value
 
-  if parsed.diagnostics.len() > 0 {
+  if diag.has_errors(parsed.diagnostics) {
     diags := wrap_diags(source, "parse", parsed.diagnostics, empty_type_names())
 
     return .Err(.{ state, diagnostics: diags })
@@ -1123,7 +1123,8 @@ fn wrap_diags(
 // ── Phase 1 Discovery ───────────────────────────────────────────────
 /// Result of env-independent Phase 1 discovery: the dependency adjacency graph
 /// for the module closure rooted at a given entry, built by only
-/// load/parse/plan without any resolution or ResolvedEnv.
+/// load/parse/plan without any resolution or ResolvedEnv. `failed` has the modules with errors;
+/// `diagnostics` can also hold warnings, which do not stop the analysis.
 pub type Discovery = .{
   state: AnalysisState,
   order: Vector<String>,
@@ -1182,6 +1183,11 @@ fn discover_module(
     .Err(err) => return acc.record_failure(canonical, err),
   }
   acc.state = parsed_load.state
+
+  // A module that was parsed only has warnings.
+  acc.diagnostics = .concat(
+    wrap_diags(loaded.source, "parse", parsed_load.parsed.diagnostics, empty_type_names()),
+  )
 
   if acc.state.timed {
     acc.state.timings.parse = acc.state.timings.parse + (date.now() - t_parse0)
@@ -1972,7 +1978,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   canonical := imports.canonical_module_path(id.path, state.canonical_roots)
   disc := discover_closure(id, state)
 
-  if disc.diagnostics.len() > 0 or disc.failed.has(canonical) {
+  if disc.failed.len() > 0 {
     return .{
       env: base,
       state: disc.state,
@@ -1988,7 +1994,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   cur := disc.state
   cur.is_discovered = true
   entry_env := base
-  all_diags: Vector<AnalysisDiag> = []
+  all_diags := disc.diagnostics
   all_rewrites: Vector<RewriteHit> = []
   all_lints: Vector<LintHit> = []
   ok := true

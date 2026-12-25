@@ -1,0 +1,8 @@
+use @std.proc
+
+s :=
+  \\one
+
+if s == "one" {
+  proc.exit(7)
+}

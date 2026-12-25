@@ -6,6 +6,7 @@ use @std.testing as runner
 use commands.common.{format_compile_error}
 use compiler.pipeline
 use compiler.query.analyze
+use tests.helpers.codegen_harness
 
 fn shown(found: Vector<analyze.AnalysisDiag>) String {
   "ok: ${found.map(fn(d) { d.kind.message() })}"
@@ -31,6 +32,14 @@ fn assert_same(name: String, part: String) Result<Void, String> {
   assert.str_contains(checked, part)
 }
 
+// A warning is shown, and the program runs to its end.
+fn assert_runs(name: String, warning: String) Result<Void, String> {
+  try assert_same(name, "ok: ")
+  try assert_same(name, warning)
+  code := try codegen_harness.run_path_exit_code("boot/tests/fixtures/check/${name}.tw")
+  assert.equal(code, 7)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("check_command")
@@ -40,4 +49,23 @@ pub fn suite() runner.Suite {
     )
     .test("branches that are nested too deeply", fn() { assert_same("deep_cond", "levels deep") })
     .test("warnings", fn() { assert_same("unused_import", "unused import: Point") })
+    .test(
+      "a warning of the parser",
+      fn() { assert_runs("one_line_block", "single-line multiline block") },
+    )
+    .test(
+      "a warning of the parser in an imported module",
+      fn() { assert_runs("one_line_block_import", "single-line multiline block") },
+    )
+    .test(
+      "an error in a program with a warning",
+      fn() {
+        try assert_same("one_line_block_error", "check:")
+        try assert_same("one_line_block_error", "type mismatch")
+        try assert_same("one_line_block_error", "single-line multiline block")
+        try assert_same("one_line_block_key", "check:")
+        try assert_same("one_line_block_key", "`Point` cannot be a key of a `Dict`")
+        assert_same("one_line_block_key", "single-line multiline block")
+      },
+    )
 }

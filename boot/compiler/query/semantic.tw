@@ -13,6 +13,7 @@ use compiler.query.occurrences.{OccurrenceIndex}
 use compiler.query.stage_runner
 use compiler.resolver.{ResolveResult, ResolvedEnv}
 use lib.query.keys
+use lib.source.diagnostics.{has_errors}
 use lib.source.identity
 use lib.source.span.{Span}
 
@@ -314,7 +315,7 @@ pub fn snapshot_workspace_opt(
     typed,
     occurrences: occ_res.occurrences,
     diagnostics: entry_diags,
-    ok: entry_diags.len() == 0 and typed != .None,
+    ok: !entry_diags.any(fn(d) { d.severity == .Error }) and typed != .None,
   }
 }
 
@@ -330,7 +331,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
   cur_cache := parsed_out.store
   parsed := parsed_out.value
 
-  if parsed.diagnostics.len() > 0 {
+  parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
+
+  if has_errors(parsed.diagnostics) {
     occ_res := build_occurrences_cached(
       cur_cache,
       id.path,
@@ -350,7 +353,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .None,
       typed: .None,
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
+      diagnostics: parse_diags,
       ok: false,
     }
   }
@@ -379,7 +382,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .None,
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("resolve", resolved.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("resolve", resolved.diagnostics)),
       ok: false,
     }
   }
@@ -408,7 +411,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .Some(checked),
       occurrences: occ_res.occurrences,
-      diagnostics: input.convert_diagnostics("check", checked.diagnostics),
+      diagnostics: parse_diags.concat(input.convert_diagnostics("check", checked.diagnostics)),
       ok: false,
     }
   }
@@ -433,7 +436,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     resolved: .Some(resolved),
     typed: .Some(checked),
     occurrences: occ_res.occurrences,
-    diagnostics: [],
+    diagnostics: parse_diags,
     ok: true,
   }
 }

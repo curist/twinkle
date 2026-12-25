@@ -223,6 +223,36 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a warning of the parser hides no other diagnostics",
+      fn() {
+        block := "s :=\n  \\\\one\n"
+
+        for (rest, stage) in [("fn f(x: Missing) { }\n", "resolve"), ("n: Int = s\n", "check")] {
+          result := diagnostics.analyze_document(cache.empty(), input("${block}${rest}"))
+          snap := semantic.snapshot(cache.empty(), input("${block}${rest}"))
+          try assert.equal(result.diagnostics.map(fn(d) { d.stage }), ["parse", stage])
+          try assert.equal(snap.diagnostics.map(fn(d) { d.stage }), ["parse", stage])
+          try assert.is_false(snap.ok)
+        }
+
+        result := diagnostics.analyze_document(cache.empty(), input(block))
+        try assert.equal(result.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        snap := semantic.snapshot(cache.empty(), input(block))
+        try assert.equal(snap.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        try assert.is_true(snap.ok)
+        try assert.is_some(snap.typed)
+
+        entry := "file:///tmp/semantic-warning.tw"
+        workspace := semantic.snapshot_workspace(
+          cache.empty(),
+          .{ entry_uri: entry, project_root: "/tmp", open_documents: [doc(entry, block, 1)] },
+        )
+        try assert.equal(workspace.diagnostics.map(fn(d) { d.stage }), ["parse"])
+        try assert.is_true(workspace.ok)
+        assert.is_some(workspace.typed)
+      },
+    )
+    .test(
       "reports typecheck diagnostics",
       fn() {
         result := diagnostics.analyze_document(cache.empty(), input("fn answer() String { 42 }"))

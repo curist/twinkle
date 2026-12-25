@@ -96,6 +96,18 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "reachable_modules keeps a module that only has a warning",
+      fn() {
+        cfg := cfg_with(.None, ["one_line_block_import.tw"], [])
+        root := loader.find_project_root("boot")
+        ctx := try context.from_root("${root}/tests/fixtures/check", cfg)
+        r := ctx.reachable_modules(ctx.project_entries)
+        try assert.equal(r.failed, [])
+        try assert.equal(r.modules.len(), 2)
+        assert.equal(r.diagnostics.len(), 1)
+      },
+    )
+    .test(
       "reachable_modules records a failing entry without aborting siblings",
       fn() {
         // `missing.tw` does not exist on disk, so discovery fails to load it.

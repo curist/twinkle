@@ -13,6 +13,7 @@ use lib.json
 use lib.json.{Json}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
+use lib.source.diagnostics.{has_errors}
 
 type Op = .{ kind: String, file: String, text: String }
 
@@ -23,10 +24,7 @@ type Client = .{ server: State, shown: Dict<String, String> }
 
 args := proc.args()
 root := args[1]
-steps := json
-  .parse_decode(fs.read_text(args[2]).ok().unwrap(), step_decoder().list())
-  .ok()
-  .unwrap()
+steps := json.parse_decode(fs.read_text(args[2]).ok().unwrap(), step_decoder().list()).ok().unwrap()
 random := Cell.new(number(args[3]))
 per_file := number(args[4])
 compared := Cell.new(0)
@@ -233,7 +231,7 @@ fn has_broken_file(server: State, root: String, text_of: Dict<String, String>) B
         fn(wanted: String) Bool { !wanted.starts_with("${root}/")
           or text_of.has(wanted.slice(root.len() + 1, wanted.len())) },
       )
-      parsed.diagnostics.len() > 0 or plan.is_err()
+      has_errors(parsed.diagnostics) or plan.is_err()
     })
 }
 

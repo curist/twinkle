@@ -8,7 +8,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
-use commands.common.{display_path, format_analysis_diags, unique_analysis_diags}
+use commands.common.{display_path, format_analysis_diags, print_warnings, unique_analysis_diags}
 use commands.progress
 use compiler.base_env.{builtin_env}
 use compiler.imports
@@ -39,7 +39,13 @@ pub type Finding = .{
 
 type FileResult = .{ path: String, count: Int }
 
-pub type LintResult = .{ findings: Vector<Finding>, diagnostics: Vector<analyze.AnalysisDiag> }
+pub type LintResult = .{
+  findings: Vector<Finding>,
+  // The errors.
+  diagnostics: Vector<analyze.AnalysisDiag>,
+  // Those that are not findings. They do not make the command fail.
+  warnings: Vector<analyze.AnalysisDiag>,
+}
 
 /// A LintResult plus the warm analysis cache produced while gathering it. The
 /// `--fix` loop threads this store back into the next pass so unchanged modules
@@ -133,6 +139,7 @@ fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_ca
 pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
   findings: Vector<Finding> = []
   diagnostics: Vector<analyze.AnalysisDiag> = []
+  warnings: Vector<analyze.AnalysisDiag> = []
 
   // R2: unused-import removals ride the UnusedImport warning's data.fixes.
   for d in a_result.diagnostics {
@@ -148,8 +155,8 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
           },
         )
       },
+      .Warning(_) => warnings = .append(d),
       .Error(_) => diagnostics = .append(d),
-      _ => {},
     }
   }
 
@@ -186,7 +193,7 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
     )
   }
 
-  .{ findings, diagnostics }
+  .{ findings, diagnostics, warnings }
 }
 
 // Gather results across several entries, deduping diagnostics/findings for
@@ -199,6 +206,7 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   seen_diags: Dict<String, Bool> = Dict.new()
   findings: Vector<Finding> = []
   diagnostics: Vector<analyze.AnalysisDiag> = []
+  warnings: Vector<analyze.AnalysisDiag> = []
   meter := Cell.new(progress.make_count("Linting"))
   module_count := Cell.new(0)
   sink := fn(ev: query_progress.AnalysisProgress) {
@@ -219,6 +227,9 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
     unique := unique_analysis_diags(result.diagnostics, seen_diags)
     seen_diags = unique.seen
     diagnostics = .concat(unique.diagnostics)
+    unique = unique_analysis_diags(result.warnings, seen_diags)
+    seen_diags = unique.seen
+    warnings = .concat(unique.diagnostics)
 
     for f in result.findings {
       if f.path.starts_with("/__twinkle_core") {
@@ -235,7 +246,7 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   }
 
   meter.get().finish()
-  .{ result: .{ findings, diagnostics }, store }
+  .{ result: .{ findings, diagnostics, warnings }, store }
 }
 
 // Single-shot gather with a fresh cache (report-only path and external callers).
@@ -506,6 +517,8 @@ fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>) Vector<FileResul
 }
 
 fn report_lint_result(result: LintResult, explain: Bool, color: Bool) {
+  print_warnings(result.warnings)
+
   if result.diagnostics.len() > 0 {
     eprintln(format_analysis_diags(result.diagnostics))
   }

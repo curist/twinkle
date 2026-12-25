@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -558,6 +558,40 @@ test("twk build regeneration preserves unrelated bundle files", () => {
 
     assert.ok(existsSync(join(nodeDir, "package-lock.json")), "lockfile survives");
     assert.ok(existsSync(join(nodeDir, "node_modules", "sentinel")), "node_modules survives");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a warning is shown and does not change what a command does", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-warning-"));
+  try {
+    writeFileSync(join(root, "twinkle.toml"), "");
+    writeFileSync(join(root, "block.tw"), "pub s :=\n  \\\\one\n\nprintln(s)\n");
+    writeFileSync(join(root, "wrong.tw"), "use block\n\nn: Int = block.s\n");
+    const twk = (...args) =>
+      spawnSync("node", [entry, ...args], { cwd: root, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+
+    const commands = [
+      ["check"],
+      ["run"],
+      ["build", "-o", "out.wasm"],
+      ["build", "--lib", "-o", "lib.wasm"],
+      ["ir"],
+      ["wat"],
+      ["lint"],
+    ];
+    for (const [command, ...options] of commands) {
+      const good = twk(command, "block.tw", ...options);
+      assert.equal(good.status, 0, `${command}: ${good.stderr}`);
+      assert.equal(good.stderr.match(/warning: single-line/g)?.length, 1, command);
+
+      const wrong = twk(command, "wrong.tw", ...options);
+      assert.equal(wrong.status, 1, command);
+      assert.match(wrong.stderr, /type mismatch/, command);
+    }
+    assert.equal(twk("run", "block.tw").stdout, "one\n");
+    assert.equal(existsSync(join(root, "out.wasm")), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

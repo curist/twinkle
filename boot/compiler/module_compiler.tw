@@ -122,7 +122,8 @@ fn analyze_entry(entry_path: String) Result<AnalyzedEntry, CompileError> {
   }
 
   if result.program_errors.len() > 0 {
-    return .Err(.Diagnostics(.{ diagnostics: result.program_errors, env: result.env }))
+    found := result.diagnostics.concat(result.program_errors)
+    return .Err(.Diagnostics(.{ diagnostics: found, env: result.env }))
   }
 
   .Ok(
