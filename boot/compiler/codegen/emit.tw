@@ -56,6 +56,7 @@ use compiler.codegen.emit.string_pool.{
 }
 use compiler.codegen.emit.variants as variant_emit
 use compiler.codegen.intrinsics.{bytes_array}
+use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
@@ -65,9 +66,7 @@ use compiler.codegen.wasm_layout.{layout_of_backend, lib_record_id, mono_to_key,
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
-use compiler.elem_family.{
-  ElemFamily, all_families, elem_family_of, pvec_family_of,
-}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
@@ -149,6 +148,9 @@ pub fn emit_module(
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
+    loop_arrays: no_loop_arrays(),
+    array_locals: Dict.new(),
+    loaded: Dict.new(),
   }
 
   // Emit user functions
@@ -719,7 +721,10 @@ fn lib_export_is_identity_abi(
 
   case exp.ret {
     .Void => {},
-    _ => if !val_type_eq(val_type_of_mono(prepared.return_mono, env), lib_boundary_val_type(exp.ret)) {
+    _ => if !val_type_eq(
+      val_type_of_mono(prepared.return_mono, env),
+      lib_boundary_val_type(exp.ret),
+    ) {
       identity = false
     },
   }
@@ -1138,6 +1143,14 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   extra_locals = .append(.Anyref)
   idx = .inc()
 
+  loop_arrays := find_loop_arrays(prepared, base_ctx.builtins)
+  array_locals: Dict<Int, Int> = Dict.new()
+  for sid, vec in loop_arrays.vecs {
+    array_locals[sid] = idx
+    extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type)))
+    idx = .inc()
+  }
+
   ret_vt: Vector<ValType> = case prepared.return_mono {
     .Void => [],
     .Never => [],
@@ -1160,6 +1173,9 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     loop_depth: 0,
     scratch_anyref_local,
     intrinsic_table: base_ctx.intrinsic_table,
+    loop_arrays,
+    array_locals,
+    loaded: Dict.new(),
   }
 
   body_instrs := emit_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, [])
@@ -1844,6 +1860,10 @@ fn emit_op(
   case op {
     .AInit(atom) => emit_atom(atom, ctx, buf).append(.LocalSet(result_idx)),
     .AAssign(target, atom) => {
+      // The only assignment to such a vector is the one after a write in place.
+      if ctx.loaded.has(target.id) {
+        return buf
+      }
       tgt := lookup_slot(ctx, target)
       buf2 := emit_atom(atom, ctx, buf)
 
@@ -1868,9 +1888,7 @@ fn emit_op(
       buf2 := emit_unop(uop, operand, kind, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ACall(callee, args) => {
-      emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf)
-    },
+    .ACall(callee, args) => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
     .AIf(cond_e, then_e, else_e) => emit_if_op(
       cond_e,
       then_e,
@@ -1890,7 +1908,24 @@ fn emit_op(
       ctx,
       buf,
     ),
-    .ALoop(body) => emit_loop_op(body, result_idx, result_vt, ctx, buf),
+    .ALoop(body) => {
+      vecs := ctx.loop_arrays.by_loop.get(result_slot.id).unwrap_or([])
+      if vecs.len() == 0 or ctx.loaded.len() > 0 {
+        return emit_loop_op(body, result_idx, result_vt, ctx, buf)
+      }
+      checked := emit_loop_op(body, result_idx, result_vt, ctx, [])
+      for vec in vecs {
+        ctx.loaded[vec.slot.id] = vec
+      }
+      direct := emit_loop_op(
+        body,
+        result_idx,
+        result_vt,
+        ctx,
+        array_emit.emit_load_arrays(vecs, ctx, []),
+      )
+      array_emit.emit_are_usable(vecs, ctx, buf).append(.If(.None, direct, checked))
+    },
     .ARecord(tid, fields) => {
       buf2 := emit_record_literal(tid, fields, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))

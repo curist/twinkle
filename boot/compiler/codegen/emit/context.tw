@@ -3,6 +3,7 @@
 use compiler.backend.context.{BackendContext}
 use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotId}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
@@ -112,6 +113,11 @@ pub type EmitCtx = .{
   loop_depth: Int,
   scratch_anyref_local: Int,
   intrinsic_table: Dict<Int, IntrinsicTag>,
+  loop_arrays: LoopArrays,
+  // The local that holds the array of a vector, by the slot of the vector.
+  array_locals: Dict<Int, Int>,
+  // The vectors whose array is loaded here. Loops inside are not emitted twice again.
+  loaded: Dict<Int, LoopVec>,
 }
 
 pub fn current_prepared_func(ctx: EmitCtx) PreparedFunc? {

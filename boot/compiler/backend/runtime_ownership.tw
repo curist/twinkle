@@ -22,8 +22,8 @@
 
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, PreparedPattern, ReprKind,
-  SlotId, SlotInfo,
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, ReprKind, SlotId, SlotInfo,
+  atoms, pattern_slots, sub_bodies,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
@@ -223,14 +223,14 @@ fn call_ids(b: BuiltinRegistry) CallIds {
   }
   unboxed: Dict<String, VecIds> = Dict.new()
   for f in all_families() {
-    unboxed[f.mono_key] = vec_ids(b, "vector$set${f.suffix}", "vector$set_owned${f.suffix}", f.suffix)
+    unboxed[f.mono_key] = vec_ids(
+      b,
+      "vector$set${f.suffix}",
+      "vector$set_owned${f.suffix}",
+      f.suffix,
+    )
   }
-  .{
-    boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
-    unboxed,
-    appends,
-    readers,
-  }
+  .{ boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""), unboxed, appends, readers }
 }
 
 fn vec_ids(b: BuiltinRegistry, set: String, owned: String, suffix: String) VecIds {
@@ -337,17 +337,11 @@ fn copy_to_field(places: FuncPlaces, atom: PreparedAtom, dst: Place?, field: Fie
   places.use_all([atom], .Escape)
 }
 
-fn slot_atoms(slots: Vector<SlotId>) Vector<PreparedAtom> {
-  collect s in slots {
-    PreparedAtom.ASlot(s)
-  }
-}
-
 fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use> {
   dst := places.slots.get(sid.id)
   case op {
     .ACall(callee, args) => ctx.call_uses(places, callee, args),
-    .AMakeClosure(_, captured) => places.use_all(slot_atoms(captured), .Escape),
+    .AMakeClosure(_, captured) => places.use_all(atoms(op), .Escape),
     .ARecord(_, fields) => {
       out: Vector<Use> = []
       for f in fields {
@@ -506,18 +500,6 @@ fn all_lets(body: PreparedExpr) Vector<LetOp> {
   out
 }
 
-fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
-  case op {
-    .AIf(_, a, b) => [a, b],
-    .AMatch(_, arms) => collect arm in arms {
-      arm.body
-    },
-    .ALoop(body) => [body],
-    .ADefer(body) => [body],
-    _ => [],
-  }
-}
-
 fn updated_elements(prepared: PreparedModule, ids: CallIds) Dict<String, Bool> {
   out: Dict<String, Bool> = Dict.new()
   for pf in prepared.funcs {
@@ -613,32 +595,6 @@ fn add_global(a: PreparedAtom, out: Vector<Int>) Vector<Int> {
   case a {
     .AGlobalLocal(gid) => out.append(gid.id),
     _ => out,
-  }
-}
-
-fn atoms(op: PreparedOp) Vector<PreparedAtom> {
-  case op {
-    .ACall(callee, args) => args.append(callee),
-    .AIf(c, _, _) => [c],
-    .AMatch(s, _) => [s],
-    .ALoop(_) => [],
-    .ABinOp(_, a, b, _) => [a, b],
-    .AUnOp(_, a, _) => [a],
-    .AMakeClosure(_, captured) => slot_atoms(captured),
-    .ARecord(_, fields) => collect f in fields {
-      f.value
-    },
-    .ARecordGet(a, _, _) => [a],
-    .ARecordUpdate(a, _, v, _, _) => [a, v],
-    .AVariant(_, _, args) => args,
-    .AArrayLit(items) => items,
-    .AIndex(a, k, _, _) => [a, k],
-    .AInit(a) => [a],
-    .AAssign(_, a) => [a],
-    .AGlobalSet(_, a) => [a],
-    .ADefer(_) => [],
-    .AWrapAnyref(a, _) => [a],
-    .AUnwrapAnyref(a, _) => [a],
   }
 }
 
@@ -995,20 +951,6 @@ fn loop_exits(places: FuncPlaces, sid: SlotId, entry: Dict<Int, Bool>, after: Di
     tail: .{ returns: false, dst: .None, live: entry },
     break_: places.let_exit(sid, after),
     continue_live: entry,
-  }
-}
-
-fn pattern_slots(p: PreparedPattern) Vector<SlotId> {
-  case p {
-    .Var(s) => [s],
-    .Variant(_, _, subs) => {
-      out: Vector<SlotId> = []
-      for s in subs {
-        out = .concat(pattern_slots(s))
-      }
-      out
-    },
-    _ => [],
   }
 }
 
@@ -1398,11 +1340,7 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
 /// Rewrite every function so that its vector updates check ownership at run time.
 pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   ids := call_ids(builtins)
-  shapes := ShapeCtx.{
-    env,
-    updated: updated_elements(prepared, ids),
-    cache: Cell.new(Dict.new()),
-  }
+  shapes := ShapeCtx.{ env, updated: updated_elements(prepared, ids), cache: Cell.new(Dict.new()) }
   if shapes.updated.len() == 0 {
     return prepared
   }
@@ -1437,16 +1375,7 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
     }
   }
 
-  ctx := Ctx.{
-    builtins,
-    shapes,
-    ids,
-    funcs,
-    places,
-    read_only: [],
-    bases,
-    result_kept,
-  }
+  ctx := Ctx.{ builtins, shapes, ids, funcs, places, read_only: [], bases, result_kept }
 
   // Direct calls are looked up only once this is known.
   ctx.read_only = ctx.solve_read_only(prepared.funcs, total)
@@ -1509,7 +1438,14 @@ fn rewrite_func(ctx: Ctx, pf: PreparedFunc) PreparedFunc {
     next_slot = .max(sid + 1)
     next_local = .max(info.source_local.id + 1)
   }
-  rw := Rewriter.{ ctx, pf, retires: fc.decide(w.events), next_slot, next_local, scratch: Dict.new() }
+  rw := Rewriter.{
+    ctx,
+    pf,
+    retires: fc.decide(w.events),
+    next_slot,
+    next_local,
+    scratch: Dict.new(),
+  }
   r := rw.rewrite_expr(root_key, pf.body)
   out := r.rw.pf
   out.body = r.body
