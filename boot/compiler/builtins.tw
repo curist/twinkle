@@ -311,6 +311,8 @@ fn by_type_abi(name: String) AbiContract? {
       name == "vector$retire${s.suffix}" => return .Some(abi([s.pvec_n], [])),
       name == "vector$retire_appended${s.suffix}" => return .Some(abi([s.pvec_n], [])),
       name == "vector$append${s.suffix}" => return .Some(abi([s.pvec_n, s.elem], [s.pvec_nn])),
+      name == "vector$append_owned${s.suffix}" => return .Some(abi([s.pvec_n, s.elem], [s.pvec_nn])),
+      name == "vector$drop_last_owned${s.suffix}" => return .Some(abi([s.pvec_n], [s.pvec_nn])),
       name == "vector$slice${s.suffix}" => return .Some(abi([s.pvec_n, .I32, .I32], [s.pvec_nn])),
       name == "vector$concat${s.suffix}" => return .Some(abi([s.pvec_n, s.pvec_n], [s.pvec_nn])),
       name == "vector$drop_last${s.suffix}" => return .Some(abi([s.pvec_n], [s.pvec_nn])),
@@ -341,6 +343,13 @@ fn update_rt_defs(suffix: String) Vector<BuiltinSpec> {
     rt("vector$retire_appended${suffix}", "rt.arr", "retire_appended${suffix}", .None),
     rt("vector$set_owned${suffix}", "rt.arr", "set_owned${suffix}", .None),
     rt("vector$set${suffix}", "rt.arr", "set${suffix}", .None),
+  ]
+}
+
+fn resize_rt_defs(suffix: String) Vector<BuiltinSpec> {
+  [
+    rt("vector$append_owned${suffix}", "rt.arr", "push_owned${suffix}", .None),
+    rt("vector$drop_last_owned${suffix}", "rt.arr", "drop_last_owned${suffix}", .None),
   ]
 }
 
@@ -812,6 +821,10 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .concat(by_type_rt_defs("_f64"))
     .concat(update_rt_defs("_byte"))
     .concat(by_type_rt_defs("_byte"))
+    .concat(resize_rt_defs("_i64"))
+    .concat(resize_rt_defs("_bool"))
+    .concat(resize_rt_defs("_f64"))
+    .concat(resize_rt_defs("_byte"))
 }
 
 // ── Full registry ──

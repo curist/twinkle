@@ -15,6 +15,8 @@
 //!   - An update, or a hand-over to a function that may keep its argument, retires the
 //!     vector when it or another member of its class is still used afterwards.
 //!   - A copy that would cause that retires the vector itself, once, instead.
+//!   - `append` and `drop_last` on an unboxed vector count as updates. If the vector is
+//!     still used they stay as they are, and make a new one.
 //! Across functions the only fact is whether a parameter is only ever read.
 //!
 //! A missed opportunity costs a copy. A missed retire would corrupt a value, so every
@@ -168,6 +170,9 @@ type UseKind = {
   Copy(Vector<Int>),
   // Updated in place if owned, or handed to a function that may keep it.
   Consume,
+  // The same, but the operation (`true` for an append) also has a form that makes a new
+  // vector, for when this one is still in use.
+  Resize(Bool),
   // Goes where this pass does not track it.
   Escape,
 }
@@ -192,8 +197,13 @@ type CallIds = .{
   // By family.
   unboxed: Dict<String, VecIds>,
   appends: Dict<Int, Bool>,
+  resizes: Dict<Int, Resizing>,
   readers: Dict<Int, Bool>,
 }
+
+// What replaces an operation that gives an unboxed vector another length, if the vector is
+// not used afterwards.
+type Resizing = .{ owned: FuncId, append: Bool }
 
 type Ctx = .{
   builtins: BuiltinRegistry,
@@ -218,8 +228,13 @@ fn call_ids(b: BuiltinRegistry) CallIds {
     }
   }
   appends: Dict<Int, Bool> = Dict.new()
-  for suffix in suffixes {
-    appends[b.id("vector$append${suffix}").id] = true
+  appends[b.id("vector$append").id] = true
+  resizes: Dict<Int, Resizing> = Dict.new()
+  for f in all_families() {
+    for op in ["append", "drop_last"] {
+      owned := b.id("vector$${op}_owned${f.suffix}")
+      resizes[b.id("vector$${op}${f.suffix}").id] = .{ owned, append: op == "append" }
+    }
   }
   unboxed: Dict<String, VecIds> = Dict.new()
   for f in all_families() {
@@ -230,7 +245,13 @@ fn call_ids(b: BuiltinRegistry) CallIds {
       f.suffix,
     )
   }
-  .{ boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""), unboxed, appends, readers }
+  .{
+    boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
+    unboxed,
+    appends,
+    resizes,
+    readers,
+  }
 }
 
 fn vec_ids(b: BuiltinRegistry, set: String, owned: String, suffix: String) VecIds {
@@ -415,6 +436,7 @@ fn builtin_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, args: Vector<Prepared
   first_kind: UseKind = cond {
     ctx.ids.readers.has(fid.id) => .Read,
     ctx.ids.appends.has(fid.id) => .Append,
+    ctx.ids.resizes.has(fid.id) => .Resize(ctx.ids.resizes.get(fid.id).unwrap().append),
     ctx.ids.updated_storage(fid).is_some() => .Consume,
     _ => .Escape,
   }
@@ -471,7 +493,7 @@ fn empty_places() FuncPlaces {
 // ── Which updates ask at run time ───────────────────────────────────
 fn is_update(ids: CallIds, op: PreparedOp) Bool {
   case op {
-    .ACall(.AGlobalFunc(fid), _) => ids.updated_storage(fid).is_some(),
+    .ACall(.AGlobalFunc(fid), _) => ids.updated_storage(fid).is_some() or ids.resizes.has(fid.id),
     _ => false,
   }
 }
@@ -1013,6 +1035,7 @@ fn other_live_names(fc: FuncCtx, classes: Classes, e: Event, index: Int) Vector<
 fn is_consume(u: Use) Bool {
   case u.kind {
     .Consume => true,
+    .Resize(_) => true,
     _ => false,
   }
 }
@@ -1040,6 +1063,7 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
           retires = add_retire(retires, e.key, t)
         },
         .Consume => consumes = true,
+        .Resize(_) => consumes = true,
         .Read => {},
       }
     }
@@ -1090,7 +1114,9 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
         and (fc.is_live(e.live, u.node)
           or used_elsewhere(e.uses, i, u.node)
           or fc.other_live_names(classes, e, i).len() > 0) {
-        retires = add_retire(retires, e.key, u.target)
+        t := u.target
+        t.appended = u.kind == UseKind.Resize(true)
+        retires = add_retire(retires, e.key, t)
       }
     }
   }
@@ -1330,7 +1356,15 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
         owned := rw.ctx.ids.ids_for(storage).owned
         .{ op: .ACall(.AGlobalFunc(owned), args), rw }
       },
-      .None => .{ op, rw },
+      .None => case rw.ctx.ids.resizes.get(fid.id) {
+        // Without a retire here nothing else leads to the vector.
+        .Some(r) => if rw.retires.has(key_of_let(sid)) {
+          .{ op, rw }
+        } else {
+          .{ op: .ACall(.AGlobalFunc(r.owned), args), rw }
+        },
+        .None => .{ op, rw },
+      },
     },
     _ => .{ op, rw },
   }

@@ -1,7 +1,9 @@
 use @std.proc
+use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.pipeline
+use tests.helpers.codegen_harness
 use tests.helpers.ownership_fixture.{assert_fixture_runs, compile_fixture}
 
 // The first access after the last element, and the one before it, in every way to get there.
@@ -16,6 +18,32 @@ fn test_end_of_grown_vectors() Result<Void, String> {
         }
       }
     }
+  }
+  .Ok({})
+}
+
+// The code of a function with this body.
+fn code_of(body: String) Result<String, String> {
+  src := "type R = .{ xs: Vector<Int>, n: Int }\nfn f(xs: Vector<Int>, r: R) Int {\n  ${body}\n}\nprintln(f([1], R.{ xs: [2], n: 3 }))\n"
+  codegen_harness.user_func_wat(src, "f")
+}
+
+fn assert_in_place(body: String, op: String) Result<Void, String> {
+  code := try code_of(body)
+  try assert.is_true(code.contains("call $rt_arr__${op}_owned_i64"))
+  assert.is_false(code.contains("call $rt_arr__retire"))
+}
+
+fn test_where_length_changes_in_place() Result<Void, String> {
+  try assert_in_place("xs = .append(1)  xs[0] = 2  xs.len()", "push")
+  try assert_in_place("xs = .drop_last()  xs.len()", "drop_last")
+  try assert_in_place("r.xs = r.xs.append(1)  r.xs.len()", "push")
+  for body in [
+    "ys := xs.append(1)  ys.len() + xs.len()",
+    "ys := xs.drop_last()  ys.len() + xs.len()",
+    "ys := r.xs.append(1)  ys.len() + r.xs.len()",
+  ] {
+    try assert.is_true((try code_of(body)).contains("call $rt_arr__retire"))
   }
   .Ok({})
 }
@@ -56,6 +84,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_growth") },
     )
     .test("a vector that grew ends after its last element", test_end_of_grown_vectors)
+    .test(
+      "a vector changes its length in place only where it has no other name",
+      test_where_length_changes_in_place,
+    )
     .test(
       "a vector kept in another value keeps its content and its versions",
       fn() Result<Void, String> { assert_fixture_runs("vector_containers") },

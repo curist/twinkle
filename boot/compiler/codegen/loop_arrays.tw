@@ -2,8 +2,7 @@
 //!
 //! Such a loop is emitted twice. The first copy runs if every vector named here may be used
 //! directly when the loop starts: it is flat and, if the loop writes it, owned. It keeps the
-//! arrays of those vectors in variables, and an access that is not within the array is out of
-//! range. Otherwise the second copy runs, which checks every access.
+//! arrays and the lengths of those vectors in variables. Otherwise the second copy runs, which checks every access.
 //!
 //! What was true at the start stays true, because of what the loop does not do:
 //!   - It gives none of these vectors a new value, except by writing an element.
@@ -24,7 +23,7 @@ pub type LoopVec = .{ slot: SlotId, fam: ElemFamily, written: Bool }
 pub type LoopArrays = .{
   // The vectors of a loop, by the slot of the loop's result.
   by_loop: Dict<Int, Vector<LoopVec>>,
-  // One array variable per vector, whatever the number of loops.
+  // One variable for the array and one for the length per vector, whatever the number of loops.
   vecs: Dict<Int, LoopVec>,
 }
 

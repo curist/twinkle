@@ -1147,8 +1147,8 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   array_locals: Dict<Int, Int> = Dict.new()
   for sid, vec in loop_arrays.vecs {
     array_locals[sid] = idx
-    extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type)))
-    idx = .inc()
+    extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type))).append(.I32)
+    idx = idx + 2
   }
 
   ret_vt: Vector<ValType> = case prepared.return_mono {

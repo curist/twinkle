@@ -24,10 +24,8 @@ pub pv_SHIFT := 1
 pub pv_ROOT := 2
 pub pv_TAIL := 3
 pub pv_OWN := 4
-
-vi_CHILDREN := 0
-
-vi_SIZES := 1
+pub vi_CHILDREN := 0
+pub vi_SIZES := 1
 
 vi_OWN := 2
 
@@ -260,14 +258,25 @@ fn retire_fn(f: Family) FuncDef {
 
 // retire_appended(vec) — an append is about to share the tree of `vec` with its result.
 // A tail with room is copied by the append, so `vec` keeps that one to itself. A full tail
-// becomes a leaf of the result.
+// becomes a leaf of the result. An append to a flat vector does not share anything with it.
 fn retire_appended_fn(f: Family) FuncDef {
+  has_flat_form := f.val != ValType.Anyref
   .{
     name: "retire_appended${f.suffix}",
     params: [f.vec_null()],
     results: [],
     locals: [],
-    body: [
+    body: ins(if has_flat_form {
+      [
+        .LocalGet(0),
+        .RefAsNonNull,
+        .StructGet(f.vec, pv_ROOT),
+        .RefIsNull,
+        .If(.None, [.Return], []),
+      ]
+    } else {
+      []
+    }).concat([
       .LocalGet(0),
       .RefAsNonNull,
       .LocalGet(0),
@@ -284,7 +293,7 @@ fn retire_appended_fn(f: Family) FuncDef {
       .I32LtS,
       .Select,
       .StructSet(f.vec, pv_OWN),
-    ],
+    ]),
   }
 }
 

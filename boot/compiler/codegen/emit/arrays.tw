@@ -148,8 +148,8 @@ fn emit_pvec_oob_guard(
     .append(.If(.None, panic_body, []))
 }
 
-// Whether `index` is within the tail of `vec`, which holds all elements of a flat vector.
-fn emit_in_tail(
+// Whether `index` is below the length of `vec`. The array of a flat vector may be longer.
+fn emit_in_range(
   fam: ElemFamily,
   vec: PreparedAtom,
   index: PreparedAtom,
@@ -160,7 +160,7 @@ fn emit_in_tail(
   out := fns.emit_atom(index, ctx, buf)
   fns
     .emit_atom(vec, ctx, out)
-    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3), .ArrayLen, .I64ExtendI32U, .I64LtU])
+    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 0), .I64ExtendI32U, .I64LtU])
 }
 
 fn emit_flat_read(
@@ -179,7 +179,7 @@ fn emit_flat_read(
   out := fns
     .emit_atom(base, ctx, buf)
     .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 2), .RefIsNull])
-  emit_in_tail(fam, base, index, ctx, out, fns)
+  emit_in_range(fam, base, index, ctx, out, fns)
     .append(.I32And)
     .append(.If(.Some(fam.elem_wasm), element, otherwise))
 }
@@ -211,12 +211,18 @@ pub fn emit_are_usable(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) 
 pub fn emit_load_arrays(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   for vec in vecs {
     buf = vec_field(vec, 3, ctx, buf).append(.LocalSet(array_local(vec, ctx)))
+    buf = vec_field(vec, 0, ctx, buf).append(.LocalSet(length_local(vec, ctx)))
   }
   buf
 }
 
 fn array_local(vec: LoopVec, ctx: EmitCtx) Int {
   ctx.array_locals.get(vec.slot.id).unwrap()
+}
+
+// The array may have room after the last element. The loop does not resize the vector.
+fn length_local(vec: LoopVec, ctx: EmitCtx) Int {
+  array_local(vec, ctx) + 1
 }
 
 fn loaded_vec(atom: PreparedAtom, ctx: EmitCtx) LoopVec? {
@@ -226,7 +232,7 @@ fn loaded_vec(atom: PreparedAtom, ctx: EmitCtx) LoopVec? {
   }
 }
 
-// Stops the program unless `index` is within the loaded array, which holds all elements.
+// Stops the program unless `index` is within the vector whose array is loaded.
 fn emit_in_array(
   vec: LoopVec,
   index: PreparedAtom,
@@ -234,7 +240,7 @@ fn emit_in_array(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  length: Vector<Instr> = [.LocalGet(array_local(vec, ctx)), .RefAsNonNull, .ArrayLen]
+  length: Vector<Instr> = [.LocalGet(length_local(vec, ctx))]
   panic := fns
     .emit_atom(index, ctx, [])
     .concat(length)
@@ -277,7 +283,7 @@ pub fn emit_flat_write(
   out := fns
     .emit_atom(args[0], ctx, buf)
     .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 4), .I32Const(own_FLAT), .I32Eq])
-  emit_in_tail(fam, args[0], args[1], ctx, out, fns)
+  emit_in_range(fam, args[0], args[1], ctx, out, fns)
     .append(.I32And)
     .append(.If(.Some(.Ref(false, .Named(fam.pvec_type))), store, otherwise))
 }

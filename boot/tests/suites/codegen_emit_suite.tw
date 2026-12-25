@@ -857,8 +857,8 @@ fn test_vectors_without_an_alias_are_not_retired() Result<Void, String> {
 }
 
 fn test_vectors_that_lend_nodes_are_retired() Result<Void, String> {
-  // The result of joining, cutting or shortening shares nodes with its source.
-  for name in ["joined", "joined_in_loop", "cut", "shortened"] {
+  // The result of joining or cutting shares nodes with its source.
+  for name in ["joined", "joined_in_loop", "cut"] {
     try assert.is_true(try retires("uneven_vector_set", name))
   }
   .Ok({})
