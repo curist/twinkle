@@ -32,17 +32,40 @@ pub fn unprinted(tokens: Vector<Token>, printed: Vector<Int>) Vector<Trivia> {
     .sort_by(fn(a, b) { a.span.start.compare(b.span.start) })
 }
 
-/// Move each comment of `missing` to the token whose leading comments the best slot prints.
+/// Move each comment of `missing`, which is in source order, to the token whose leading comments
+/// the best slot prints: the smallest slot around it, else the next one after it, else the end
+/// of the file.
 pub fn move_to_slots(tokens: Vector<Token>, missing: Vector<Trivia>, slots: Vector<CommentSlot>) Vector<
   Token,
 > {
   end_of_file := tokens[tokens.len() - 1].span.start
   moved: Dict<Int, Bool> = Dict.new()
   arriving: Dict<Int, Vector<Trivia>> = Dict.new()
+  ordered := slots.sort_by(fn(a, b) { a.from.compare(b.from) })
+
+  // The slots before `next` start at or before the comment, and `around` are those of them that
+  // do not end before it. Both only move on, because the comments are in order.
+  next := 0
+  around: Vector<CommentSlot> = []
 
   for t in missing {
-    moved[t.span.start] = true
-    at := best_slot(slots, t.span.start, end_of_file)
+    offset := t.span.start
+    moved[offset] = true
+    around = .filter(fn(slot) { offset < slot.to })
+
+    for next < ordered.len() and ordered[next].from <= offset {
+      if offset < ordered[next].to {
+        around = .append(ordered[next])
+      }
+
+      next = .inc()
+    }
+
+    at := cond {
+      around.len() > 0 => smallest(around).at,
+      next < ordered.len() => ordered[next].at,
+      _ => end_of_file,
+    }
     arriving[at] = case arriving.get(at) {
       .Some(others) => others.append(t),
       .None => [t],
@@ -69,23 +92,17 @@ pub fn move_to_slots(tokens: Vector<Token>, missing: Vector<Trivia>, slots: Vect
   }
 }
 
-// The smallest slot around the offset, else the next one after it, else the end of the file.
-fn best_slot(slots: Vector<CommentSlot>, offset: Int, end_of_file: Int) Int {
-  best := CommentSlot.{ at: end_of_file, from: end_of_file, to: end_of_file }
-  is_inside := false
-
-  for slot in slots {
-    if slot.from <= offset and offset < slot.to {
-      if !is_inside or slot.to - slot.from < best.to - best.from {
-        best = slot
-        is_inside = true
+fn smallest(slots: Vector<CommentSlot>) CommentSlot {
+  slots.fold(
+    slots[0],
+    fn(best, slot) {
+      if slot.to - slot.from < best.to - best.from {
+        slot
+      } else {
+        best
       }
-    } else if !is_inside and slot.from > offset and slot.from < best.from {
-      best = slot
-    }
-  }
-
-  best.at
+    },
+  )
 }
 
 // Add comments to those before a token. A comment from after the token goes last, but a doc
