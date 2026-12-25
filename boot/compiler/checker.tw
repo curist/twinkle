@@ -102,6 +102,9 @@ pub type ShortForm = .{
   current_ret: MonoType?,
   loop_depth: Int,
   type_var_scope: Vector<ResolvedTypeParam>,
+  // Whether it is compared, in a function or closure, with a value of unknown type. Like the
+  // operator, it can wait until that type is told anywhere.
+  is_compared: Bool,
 }
 
 // The innermost function or `defer` around the expression that is checked. The variables in
@@ -125,8 +128,8 @@ pub type OpenOperator = .{
   // The type parameters of the function around the expression.
   scope: Vector<ResolvedTypeParam>,
   // Whether the top-level statement that is being checked has to know the types. A closure in it
-  // does not, and neither does one with an `Int` for the other operand, as `xs[0] + 1`: that
-  // makes an `Int` or has an error.
+  // does not, and neither does one with an `Int` for the other operand, as `xs[0] + 1`, or a
+  // bitwise one: that makes an `Int` or has an error.
   in_statement: Bool,
 }
 
@@ -511,6 +514,7 @@ fn await_type(ctx: InferCtx, expr: Expr, ty: MonoType) InferCtx {
       current_ret: ctx.current_ret,
       loop_depth: ctx.loop_depth,
       type_var_scope: ctx.type_var_scope,
+      is_compared: false,
     },
   )
   ctx.set_type_map_span(expr.id, expr.span.start, ty)
@@ -644,7 +648,8 @@ fn settle_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckO
     return r
   }
 
-  r.ctx.report_short_forms(outer, r.ctx.open_results(), r.diags)
+  awaited := r.ctx.open_results().concat(r.ctx.compared_types())
+  r.ctx.report_short_forms(outer, awaited, r.diags)
 }
 
 // All results of the function with the short forms after the first `outer` ones are checked, so
@@ -652,6 +657,20 @@ fn settle_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckO
 fn finish_literals(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckOut {
   known := ctx.check_known_short_forms(outer, diags)
   known.ctx.settle_literals(outer, []).check_known_short_forms(outer, known.diags)
+}
+
+// The unknown types that short forms are compared with. See `ShortForm`.
+fn compared_types(ctx: InferCtx) Vector<Int> {
+  collect form in ctx.short_forms {
+    if !form.is_compared {
+      continue
+    }
+
+    case ctx.open_meta(form.ty) {
+      .Some(id) => id,
+      .None => continue,
+    }
+  }
 }
 
 // The unknown types that the functions being checked give as their result. More results
@@ -685,7 +704,10 @@ fn finish_generic_result(
 ) CheckOut {
   known := ctx.finish_literals(outer, diags)
   own := metas_of(zonk(result, known.ctx.subst), [])
-  awaited := known.ctx.open_results().filter(fn(id) { !own.contains(id) })
+  awaited := known.ctx
+    .open_results()
+    .filter(fn(id) { !own.contains(id) })
+    .concat(known.ctx.compared_types())
   r := known.ctx.report_short_forms(outer, awaited, known.diags)
 
   if r.diags.len() > known.diags.len() and r.ctx.open_functions.has(name) {
@@ -5954,6 +5976,11 @@ fn synth_operator(
 
   if step.open {
     one_known := ctx.open_meta(left).is_some() != ctx.open_meta(right).is_some()
+    is_bitwise := case rule {
+      .Bitwise => true,
+      .BitNot => true,
+      _ => false,
+    }
     ctx.open_operators = .append(
       .{
         rule,
@@ -5964,7 +5991,7 @@ fn synth_operator(
         ret,
         span: s,
         scope: ctx.type_var_scope,
-        in_statement: ctx.current_ret.is_none() and !one_known,
+        in_statement: ctx.current_ret.is_none() and !one_known and !is_bitwise,
       },
     )
   }
@@ -6246,19 +6273,16 @@ fn guess_operands(ctx: InferCtx, o: OpenOperator) InferCtx? {
   }
 
   by_other := left != .Never and right != .Never and (is_int_or_byte(left) or is_int_or_byte(right))
+  compared := if by_other and is_meta_var(left) {
+    right
+  } else {
+    left
+  }
   ty := case o.rule {
     .Bitwise => MonoType.Int,
     .BitNot => MonoType.Int,
-    .Comparison(_) => if by_other and is_meta_var(left) {
-      right
-    } else {
-      left
-    },
-    .Equality => if by_other and is_meta_var(left) {
-      right
-    } else {
-      left
-    },
+    .Comparison(_) => compared,
+    .Equality => compared,
     _ => if by_other or zonk(o.ret, ctx.subst) == .Int {
       MonoType.Int
     } else {
@@ -6381,7 +6405,7 @@ fn settle_operators(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   .{ ctx, diags }
 }
 
-// Settle the operators that do not depend on the open types `outer`. Return those that do.
+// Settle the operators that do not depend on the open types `outer`. The others keep waiting.
 fn settle_own_operators(ctx: InferCtx, outer: Vector<Int>, diags: Vector<DiagKind>) CheckOut {
   if ctx.open_operators.len() == 0 {
     return .{ ctx, diags }
@@ -6456,9 +6480,7 @@ fn synth_comparison(
 ) SynthOut {
   if rr.ctx.short_forms.len() > outer {
     joined := rr.ctx.unify_operands(rr.ty, lr.ty, s, rr.diags)
-    forms := joined.ctx.settle_short_forms(outer, joined.diags)
-    rr.ctx = forms.ctx
-    rr.diags = forms.diags
+    rr = SynthOut.{ ty: rr.ty, ctx: joined.ctx, diags: joined.diags }.settled_operands(outer)
   }
 
   rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
@@ -6482,6 +6504,29 @@ fn decided_operand(r: SynthOut, outer: Int) SynthOut {
 
   known := r.ctx.set_subst(id, .Int).check_known_short_forms(outer, r.diags)
   .{ ty: .Int, ctx: known.ctx, diags: known.diags }
+}
+
+// Both operands of a comparison have the type of `r`, so a short form after the first `outer`
+// ones has it from the other operand, now or later.
+fn settled_operands(r: SynthOut, outer: Int) SynthOut {
+  if r.ctx.current_ret.is_some() and r.ctx.short_forms.len() > outer {
+    known := r.ctx.check_known_short_forms(outer, r.diags)
+    compared := metas_of(zonk(r.ty, known.ctx.subst), [])
+
+    for i in outer..known.ctx.short_forms.len() {
+      case known.ctx.open_meta(known.ctx.short_forms[i].ty) {
+        .Some(id) => if compared.contains(id) and !known.ctx.is_literal_type(id) {
+          known.ctx.short_forms[i].is_compared = true
+        },
+        .None => {},
+      }
+    }
+
+    r.ctx = known.ctx
+    r.diags = known.diags
+  }
+
+  r.settled(outer)
 }
 
 fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
@@ -6556,7 +6601,7 @@ fn try_eq_directional(
   }
 
   part := lr.ctx.check_part(check_side, lr.ty, lr.diags)
-  cr := SynthOut.{ ty: lr.ty, ctx: part.ctx, diags: part.diags }.settled(outer)
+  cr := SynthOut.{ ty: lr.ty, ctx: part.ctx, diags: part.diags }.settled_operands(outer)
 
   if cr.diags.len() == pre_len {
     .Some(.{ operand_ty: cr.ty, other_ty: cr.ty, ctx: cr.ctx, diags: cr.diags })

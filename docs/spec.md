@@ -680,7 +680,13 @@ The same holds if the value is only used through a function without a result ann
 An operator needs the types of its operands too, so `a[0] + a[0]` is an error if no statement
 before it tells the type of `a`. In a closure or a function it is checked once the type is
 known, wherever that is told. So is `a[0] + 1`, also in a statement: it gives an `Int`, for an
-`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`.
+`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`. The
+bitwise operators give an `Int` for every operand, so the same holds for `a[0] & a[1]` and
+`~a[0]`.
+
+A method call needs the type of its receiver at once, also in a closure or a function. So after
+`x + 1`, `x.to_string()` takes `x` for an `Int` if its type is not known by then, and a
+statement further down cannot make it a `Byte`.
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
 no special `main`. When compiling to WebAssembly, this sequence lowers into a
@@ -1540,7 +1546,8 @@ The whole expression has to give the type; a later statement does not. `xs := [.
 an error: name the type of an element, or annotate the binding. In the same way, `xs := []`
 followed by `xs = .append(1)` makes a `Vector<Int>`, and a `Byte` cannot be added to it.
 The base of an index, a field access or a method call is an expression of its own, so
-`[.Dot][0] == s` is an error too.
+`[.Dot][0] == s` is an error too. In a closure or a function, a short form that is compared
+with a value of unknown type waits for that type like the operator (§8.1).
 
 ### Generalization
 
