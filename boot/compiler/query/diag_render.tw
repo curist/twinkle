@@ -181,6 +181,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some(d.reason),
     ),
+    .UnsupportedKey(d) => .{
+      severity: .Error,
+      title: "`${fmt_ty(d.ty, ctx)}` cannot be ${d.used_as}",
+      labels: [primary(d.span, .Some(d.reason))],
+      help_lines: diag.unsupported_key_help(d.ty),
+    },
     .CannotSynthesize(d) => .{
       severity: .Error,
       title: diag.unknown_type_title(d.form),

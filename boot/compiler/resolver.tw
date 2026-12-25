@@ -3130,7 +3130,8 @@ pub fn with_expanded_target(entry: TypeEntry, env: ResolvedEnv) TypeEntry {
   entry
 }
 
-fn expand_aliases(env: ResolvedEnv, ty: MonoType) MonoType {
+/// `ty` with all aliases in it expanded.
+pub fn expand_aliases(env: ResolvedEnv, ty: MonoType) MonoType {
   expand := fn(part: MonoType) { env.expand_aliases(part) }
 
   case ty {

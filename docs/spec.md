@@ -1315,6 +1315,8 @@ giving O(log₃₂ n) get/set/has.
 
 * **Key constraint:** `K` must be `Int`, `String`, or `Byte` — a compiler-known
   closed set. `Bool` keys are excluded (a two-entry dict should be a record).
+  Another type is a compile error, also where only the use of a generic function
+  tells the type.
 * `m[k]` reads a key, returning `V?`; `m[k] = v` desugars to `m = Dict.set(m, k, v)`.
 * **Order:** iteration (via `for`, `collect`, `Dict.keys`) is first-insertion
   order — updating an existing key keeps its position, removing a key preserves

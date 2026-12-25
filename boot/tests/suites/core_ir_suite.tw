@@ -1084,7 +1084,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn id<T>(x: T) T { x }\nfn f() Int { id(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
 
         // Generic id should be dropped, specialized version added
         // Only f and id__Int should remain
@@ -1111,7 +1111,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn fail<T>(msg: String) T { error(msg) }\nfn f() Int { fail(\"oops\") }"
         lr := try lower_src_with_builtin_env(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
         has_generic_fail := false
         has_specialized_fail := false
 
@@ -1135,7 +1135,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "type Decoder<T> = .{ run: fn(Int) T }\nfn fail<T>(msg: String) Decoder<T> { .{ run: fn(_: Int) T { error(msg) } } }\nfn decode<T>(x: Int, d: Decoder<T>) T { d.run(x) }\nfn f() Int { decode(0, fail(\"oops\")) }"
         lr := try lower_src_with_builtin_env(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
         has_generic_fail := false
         spec_fail_id: Int? = .None
         f_body: core_ir.CoreExpr? = .None
@@ -1172,7 +1172,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn compose<A, B, C>(f: fn(B) C, g: fn(A) B) fn(A) C { fn(x) { f(g(x)) } }\ndouble := fn(x: Int) Int { x * 2 }\nadd1 := fn(x: Int) Int { x + 1 }\nf := compose(add1, double)"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
         defined: Dict<Int, Bool> = Dict.new()
         compose_body: core_ir.CoreExpr? = .None
         has_generic_compose := false
@@ -1212,7 +1212,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn keep<A, B>(a: A, b: B) fn() Int { fn() { x := a; 1 } }\nfn f() Int { keep(1, true)() + keep(1, 2)() + keep(true, 2)() }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
         names := collect func in result.functions {
           func.name
         }
@@ -1228,7 +1228,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn first<T>(a: T, b: T) T { a }\nfn pick<T>(x: T) T { first(x, x) }\nfn f() Int { pick(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
 
         // first and pick are generic, should be dropped
         // f + specialized first + specialized pick = 3 functions
@@ -1785,7 +1785,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn id<T>(x: T) T { x }\nfn wrap<T>(x: T) T { id(x) }\nfn f() Int { wrap(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
 
         // Both id and wrap should be specialized, originals dropped
         for func in result.functions {

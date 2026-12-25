@@ -317,6 +317,7 @@ fn kind_to_message(kind: DiagKind) String {
       .NoMethod(d) => "no method `${d.name}`",
       .MissingField(d) => "missing field `${d.name}`",
       .ContractViolation(d) => "type does not satisfy ${d.contract}",
+      .UnsupportedKey(d) => "this type cannot be ${d.used_as}",
       .CannotSynthesize(_) => "cannot synthesize type",
       .AmbiguousType(_) => "ambiguous type",
       .InvalidMethodSig(d) => "invalid method signature for `${d.name}`",

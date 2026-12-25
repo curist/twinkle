@@ -505,12 +505,12 @@ fn fold_optional<A>(expr: Expr?, acc: A, on_expr: fn(A, Expr) A) A {
   }
 }
 
-fn fold_block<A>(block: Block, acc: A, on_stmt: fn(A, Stmt) A, on_expr: fn(A, Expr) A) A {
+pub fn fold_block<A>(block: Block, acc: A, on_stmt: fn(A, Stmt) A, on_expr: fn(A, Expr) A) A {
   fold_optional(block.tail, block.stmts.fold(acc, on_stmt), on_expr)
 }
 
-// Visit the expressions and blocks directly inside a statement.
-fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+/// Visit the expressions and blocks directly inside a statement.
+pub fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
   case stmt {
     .Let(ls) => on_expr(acc, ls.value),
     .LetPattern(lp) => on_expr(acc, lp.value),
@@ -527,8 +527,9 @@ fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Bloc
   }
 }
 
-// Visit the expressions and blocks directly inside an expression.
-fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+/// Visit the expressions and blocks directly inside an expression. An entry written as
+/// `.{ name }` has none; see `punned_value`.
+pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
   on_entry := fn(cur: A, entry: RecordEntry) { fold_optional(entry.value, cur, on_expr) }
 
   case expr.kind {

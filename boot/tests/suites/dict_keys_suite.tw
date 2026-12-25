@@ -1,0 +1,378 @@
+// Only `Int`, `String` and `Byte` can be the key of a `Dict` or the element of a `Set`. Another
+// type is an error where it is written, where it is inferred, or where a generic function is
+// used with it: one error for each mistake, in the module that makes it.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.base_env.{builtin_env}
+use compiler.builtins.{make_builtin_registry}
+use compiler.imports
+use compiler.module_compiler
+use compiler.query.analyze
+use compiler.query.cache
+use compiler.query.diag_render
+use lib.source.identity
+use lib.source.overlay
+use lib.source.registry
+use lib.source.report
+use tests.helpers.codegen_harness
+
+root: String = "/__virtual__/dict_keys"
+
+types: String =
+  \\type R = .{ x: Int }
+  \\type E = { A, B }
+  \\r := R.{ x: 1 }
+  \\
+
+// The name and the source of a module. The first one is the entry module.
+type Program = Vector<(String, String)>
+
+fn analyzed(modules: Program, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in modules {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${root}/${name}.tw"),
+      text,
+      version: .Some(1),
+    }
+  }
+  env := builtin_env()
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  analyze.analyze_module(identity.from_path("${root}/${modules[0]._0}.tw"), env, state)
+}
+
+// Analyze the prelude once for all programs that start from this.
+fn prelude_cache() cache.Store {
+  analyzed([("a", "x := 1\n")], cache.empty()).state.cache
+}
+
+fn diagnostics(modules: Program, store: cache.Store) Result<Vector<analyze.AnalysisDiag>, String> {
+  found := analyzed(modules, store)
+
+  if !found.ok {
+    return .Ok(found.diagnostics)
+  }
+
+  graph := module_compiler.compile_analyzed_graph(
+    imports.canonical_module_path("${root}/${modules[0]._0}.tw", imports.make_canonical_roots(root)),
+    found.env,
+    found.state,
+    make_builtin_registry(),
+    false,
+    [],
+    .{ enabled: false, modules_start: 0.0 },
+  )
+
+  case graph {
+    .Ok(_) => .Ok([]),
+    .Err(.LowerDiagnostics(diags)) => .Ok(diags),
+    .Err(.Internal(message)) => .Err(message),
+  }
+}
+
+// Each error as "module: `code`: message".
+fn errors_of(modules: Program, store: cache.Store) Result<Vector<String>, String> {
+  found := try diagnostics(modules, store)
+  .Ok(
+    collect d in found {
+      name := d.identity.path.split("/").last().unwrap_or("").replace(".tw", "")
+      source := case modules.find(fn(m) { m._0 == name }) {
+        .Some((_, text)) => text,
+        .None => "",
+      }
+      at := d.kind.span()
+      rendered := diag_render.to_report(
+        d.kind,
+        .{
+          registry: registry.empty(),
+          env: .None,
+          module: .None,
+          config: report.default_config(),
+          type_names: .Some(d.type_names),
+        },
+      )
+      "${name}: `${source.slice(at.start, at.end)}`: ${rendered.title}"
+    },
+  )
+}
+
+fn assert_errors(modules: Program, expected: Vector<String>, store: cache.Store) Result<
+  Void,
+  String,
+> {
+  found := try errors_of(modules, store).map_err(fn(e) {
+    "${e}: ${modules}"
+  })
+
+  if found == expected {
+    .Ok({})
+  } else {
+    .Err("${found}, not ${expected}: ${modules}")
+  }
+}
+
+fn bad_key(code: String, ty: String) String {
+  "main: `${code}`: `${ty}` cannot be a key of a `Dict`"
+}
+
+fn bad_element(code: String, ty: String) String {
+  "main: `${code}`: `${ty}` cannot be an element of a `Set`"
+}
+
+// All cases that fail are reported together.
+fn assert_all(cases: Vector<(String, Vector<String>)>) Result<Void, String> {
+  store := prelude_cache()
+  failures := collect (code, expected) in cases {
+    case assert_errors([("main", types.concat(code))], expected, store) {
+      .Ok(_) => continue,
+      .Err(message) => message,
+    }
+  }
+
+  if failures.len() == 0 {
+    .Ok({})
+  } else {
+    .Err(failures.join("\n"))
+  }
+}
+
+fn assert_valid(programs: Vector<String>) Result<Void, String> {
+  assert_all(
+    programs.map(fn(code) {
+      (code, [])
+    }),
+  )
+}
+
+fn test_written_types() Result<Void, String> {
+  cases: Vector<(String, Vector<String>)> = collect ty in [
+    "Bool",
+    "Float",
+    "R",
+    "E",
+    "Vector<Int>",
+    "(Int, Int)",
+    "Int?",
+    "Dict<Int, Int>",
+    "Void",
+  ] {
+    ("d: Dict<${ty}, Int> = Dict.new()\nprintln(d.len())\n", [bad_key(ty, ty)])
+  }
+  assert_all(cases.append(("s: Set<R> = Set.new()\ns = s.insert(r)\n", [bad_element("R", "R")])))
+}
+
+fn test_types_in_declarations() Result<Void, String> {
+  assert_all([
+    ("type S = .{ d: Dict<R, Int> }\nfn f(s: S) Int { s.d.len() }\n", [bad_key("R", "R")]),
+    ("type S = { One(Set<E>), Two }\n", [bad_element("E", "E")]),
+    ("type M = Dict<R, Int>\nm: M = Dict.new()\nm[r] = 1\n", [bad_key("R", "R")]),
+    ("fn f(d: Dict<R, Int>) Int { d.len() }\n", [bad_key("R", "R")]),
+    ("fn f() Dict<R, Int> { Dict.new() }\nd := f()\nd[r] = 1\n", [bad_key("R", "R")]),
+    ("fn f<T>(d: Dict<Vector<T>, Int>) Int { d.len() }\n", [bad_key("Vector<T>", "Vector<T>")]),
+    ("g := fn(d: Set<R>) { d.len() }\nprintln(g(Set.new()))\n", [bad_element("R", "R")]),
+    ("d: Vector<Dict<Int, Set<R>>> = []\n", [bad_element("R", "R")]),
+    ("type Rs = R\nd: Dict<Rs, Int> = Dict.new()\n", [bad_key("Rs", "R")]),
+  ])
+}
+
+fn test_types_with_parameters() Result<Void, String> {
+  declarations :=
+    \\type Index<K> = Dict<K, Int>
+    \\type Swapped<V, K> = Dict<K, V>
+    \\type Bag<K> = .{ items: Set<K> }
+    \\type Outer<A, B> = .{ first: A, bag: Bag<B>? }
+    \\type Left<A, B> = { End(Dict<A, Int>), More(Right<B, A>) }
+    \\type Right<A, B> = { Back(Left<A, B>) }
+    \\
+  assert_all(collect (code, expected) in [
+    ("d: Index<R> = Dict.new()\n", [bad_key("R", "R")]),
+    ("d: Index<Int> = Dict.new()\nd[1] = 1\n", []),
+    ("d: Swapped<R, Int> = Dict.new()\nd[1] = r\n", []),
+    ("d: Swapped<Int, R> = Dict.new()\n", [bad_key("R", "R")]),
+    ("fn f(b: Bag<R>) Int { b.items.len() }\n", [bad_element("R", "R")]),
+    ("fn f(b: Outer<R, Int>) Int { b.first.x }\n", []),
+    ("fn f(b: Outer<Int, R>) Int { b.first }\n", [bad_element("R", "R")]),
+    ("fn f(b: Right<Int, R>) Void {}\n", [bad_key("R", "R")]),
+    ("fn f(b: Right<R, Int>) Void {}\n", [bad_key("R", "R")]),
+  ] {
+    (declarations.concat(code), expected)
+  })
+}
+
+fn test_inferred_types() Result<Void, String> {
+  assert_all([
+    ("d := Dict.new()\nd[r] = 1\nd[r] = 2\nprintln(d.len())\n", [bad_key("Dict.new()", "R")]),
+    ("d := Dict.new()\nd = d.set(r, 1)\nprintln(d.has(r))\n", [bad_key("Dict.new()", "R")]),
+    ("s := Set.new().insert(true)\nprintln(s.len())\n", [bad_element("Set.new()", "Bool")]),
+    (
+      "s := Set.from_vector([1.5])\nt := s.union(s)\nprintln(t == s)\n",
+      [bad_element("Set.from_vector([1.5])", "Float")],
+    ),
+    (
+      "fn f() { d := Dict.new()\n d[r] = 1\n d }\nfor k, v in f().merge(f()) { println(v) }\n",
+      [bad_key("Dict.new()", "R")],
+    ),
+    (
+      "d := [r].fold(Dict.new(), fn(acc, x) { acc.set(x, 1) })\nprintln(d.keys().len())\n",
+      [bad_key("Dict.new()", "R")],
+    ),
+    ("make := Set.from_vector\nprintln(make([r]).len())\n", [bad_element("Set.from_vector", "R")]),
+    (
+      "type Bag<K> = .{ items: Set<K> }\nb := Bag.{ items: Set.new() }\nb.items = .insert(r)\n",
+      [bad_element("Set.new()", "R")],
+    ),
+    (
+      "type Bag<K> = .{ one: K, all: Set<K>? }\nb := Bag.{ one: r, all: .None }\nprintln(b.one.x)\n",
+      [bad_element(".None", "R")],
+    ),
+  ])
+}
+
+fn test_two_mistakes() Result<Void, String> {
+  assert_all([
+    (
+      "fn f() Int { Set.from_vector([r]).len() }\nfn g() Int { Set.from_vector([1.5]).len() }\n",
+      [bad_element("Set.from_vector([r])", "R"), bad_element("Set.from_vector([1.5])", "Float")],
+    ),
+    (
+      "fn f(d: Dict<R, Int>) Int { d.len() }\nfn g(d: Dict<E, Int>) Int { d.len() }\n",
+      [bad_key("R", "R"), bad_key("E", "E")],
+    ),
+  ])
+}
+
+fn test_generic_functions() Result<Void, String> {
+  functions :=
+    \\fn count<K>(ks: Vector<K>) Int { d: Dict<K, Int> = Dict.new()
+    \\ for k in ks { d[k] = 1 }
+    \\ d.len() }
+    \\fn outer<A>(xs: Vector<A>) Int { count(xs) + count(xs) }
+    \\fn outermost<B>(x: B) Int { outer([x, x]) }
+    \\fn always<T>(x: T) Int { count([r]) }
+    \\fn wraps<T>(x: T) Int { count([[x]]) }
+    \\fn later<K>(k: K) fn() Int { fn() { Set.new().insert(k).len() } }
+    \\fn loops<K>(k: K, n: Int) Int { if n == 0 { count([k]) } else { loops(k, n - 1) } }
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(count([1]) + count([\"a\"]) + outermost(1))\n", []),
+    ("println(count([r]))\n", [bad_key("count([r])", "R")]),
+    ("println(outer([r]))\n", [bad_key("outer([r])", "R")]),
+    ("println(outermost(r))\n", [bad_key("outermost(r)", "R")]),
+    (
+      "println(outermost(true))\nprintln(outermost(r))\n",
+      [bad_key("outermost(true)", "Bool"), bad_key("outermost(r)", "R")],
+    ),
+    (
+      "println(count([r]))\nprintln(count([r, r]))\n",
+      [bad_key("count([r])", "R"), bad_key("count([r, r])", "R")],
+    ),
+    ("println(always(1) + always(\"a\"))\n", [bad_key("count([r])", "R")]),
+    ("println(wraps(1))\n", [bad_key("count([[x]])", "Vector<Int>")]),
+    ("println(later(r)())\n", [bad_element("later(r)", "R")]),
+    ("println(loops(r, 3))\n", [bad_key("loops(r, 3)", "R")]),
+    ("println([[r]].map(count).len())\n", [bad_key("count", "R")]),
+  ] {
+    (functions.concat(code), expected)
+  })
+}
+
+fn test_contracts() Result<Void, String> {
+  declarations :=
+    \\type Many<T> = .{ items: Vector<T> }
+    \\fn to_string<T>(m: Many<T>) String { Set.from_vector(m.items).len().to_string() }
+    \\fn show<S: Stringify>(s: S) String { s.to_string() }
+    \\fn distinct<C: IndexRead<E>, E>(xs: C) Int { s := Set.new()
+    \\ for x in xs { s = s.insert(x) }
+    \\ s.len() }
+    \\fn twice<C: IndexRead<E>, E>(xs: C) Int { distinct(xs) * 2 }
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(show(Many.{ items: [1] }))\nprintln(twice([1]))\n", []),
+    ("println(show(Many.{ items: [r] }))\n", [bad_element("show(Many.{ items: [r] })", "R")]),
+    ("println(distinct([r]))\n", [bad_element("distinct([r])", "R")]),
+    ("println(twice([r]))\n", [bad_element("twice([r])", "R")]),
+  ] {
+    (declarations.concat(code), expected)
+  })
+}
+
+fn test_valid_programs() Result<Void, String> {
+  assert_valid([
+    "type Id = Int\nd: Dict<Id, R> = Dict.new()\nd[1] = r\n",
+    "b: Byte = 7\ns := Set.from_vector([b])\nprintln(s.contains(b))\n",
+    "fn unused<K>(k: K) Dict<K, Int> { Dict.new().set(k, 1) }\n",
+    "fn f<K>(d: Dict<K, Int>) Int { d.len() }\nprintln(f(Dict.new().set(1, 1)))\n",
+    "fn f(d: Dict<Never, Int>, s: Set<Never>) Int { d.len() + s.len() }\n",
+    "d: Dict<String, Dict<Int, E>> = Dict.new()\nd[\"a\"] = Dict.new()\n",
+    "type Pair<K, V> = .{ k: K, v: V }\np := Pair.{ k: r, v: true }\nprintln(p.v)\n",
+    "d := Dict.new()\nfn f() Void { d = d.set(\"a\", r) }\nf()\nprintln(d.len())\n",
+  ])
+}
+
+fn test_other_errors() Result<Void, String> {
+  mismatch := "main: `\"a\"`: type mismatch"
+  assert_all([
+    ("n: Int = \"a\"\nd: Dict<R, Int> = Dict.new()\n", [mismatch, bad_key("R", "R")]),
+    // What is inferred can be wrong because of the other error.
+    ("n: Int = \"a\"\nd := Dict.new()\nd[r] = 1\n", [mismatch]),
+  ])
+}
+
+fn test_other_modules() Result<Void, String> {
+  store := prelude_cache()
+  library := (
+    "a",
+    "pub type R = .{ x: Int }\npub type Bag<K> = .{ items: Set<K> }\npub fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }\npub fn bag<K>(k: K) Bag<K> { .{ items: Set.new().insert(k) } }\npub fn both<K>(k: K) Int { count([k]) }\n",
+  )
+
+  for (code, expected) in [
+    ("use a\nprintln(a.count([a.R.{ x: 1 }]))\n", [bad_element("a.count([a.R.{ x: 1 }])", "R")]),
+    ("use a.{both, R}\nprintln(both(R.{ x: 1 }))\n", [bad_element("both(R.{ x: 1 })", "R")]),
+    ("use a.{Bag, R}\nfn f(b: Bag<R>) Void {}\n", [bad_element("R", "R")]),
+    ("use a.{bag}\nprintln(bag(1.5).items.len())\n", [bad_element("bag(1.5)", "Float")]),
+    ("use a\nprintln(a.both(1) + a.bag(\"a\").items.len())\n", []),
+  ] {
+    try assert_errors([("main", code), library], expected, store)
+  }
+
+  // The error is only in the module that writes the type.
+  try assert_errors(
+    [
+      ("main", "use a\nd := a.load()\nprintln(d.len())\n"),
+      ("a", "pub type R = .{ x: Int }\npub fn load() Dict<R, Int> { Dict.new() }\n"),
+    ],
+    ["a: `R`: `R` cannot be a key of a `Dict`"],
+    store,
+  )
+  assert_errors(
+    [
+      ("main", "use a\nfn g() Int { a.load().len() }\npub fn h() Int { 1 }\n"),
+      ("a", "use main\npub fn load() { d := Dict.new()\n d[true] = main.h()\n d }\n"),
+    ],
+    ["a: `Dict.new()`: `Bool` cannot be a key of a `Dict`"],
+    store,
+  )
+}
+
+fn test_help() Result<Void, String> {
+  case codegen_harness.codegen_src("d: Dict<R, Int> = Dict.new()\ntype R = .{ x: Int }\n") {
+    .Ok(_) => .Err("compiled"),
+    .Err(message) => assert.str_contains(message, "only `Int`, `String` and `Byte` can be a key"),
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("dict_keys")
+    .test("written types", test_written_types)
+    .test("types in declarations", test_types_in_declarations)
+    .test("types with parameters", test_types_with_parameters)
+    .test("inferred types", test_inferred_types)
+    .test("two mistakes", test_two_mistakes)
+    .test("generic functions", test_generic_functions)
+    .test("uses through contracts", test_contracts)
+    .test("valid programs", test_valid_programs)
+    .test("next to other errors", test_other_errors)
+    .test("other modules", test_other_modules)
+    .test("the help", test_help)
+}

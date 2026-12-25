@@ -57,6 +57,7 @@ use .suites.diag_render_suite
 use .suites.diag_suite
 use .suites.dict_builder_shapes_suite
 use .suites.dict_hash_suite
+use .suites.dict_keys_suite
 use .suites.discovery_suite
 use .suites.dry_run_suite
 use .suites.equality_matrix_suite
@@ -228,6 +229,7 @@ runner.run_all([
   api_int_suite.suite(),
   api_view_suite.suite(),
   dict_hash_suite.suite(),
+  dict_keys_suite.suite(),
   dict_builder_shapes_suite.suite(),
   api_range_iterator_suite.suite(),
   stdlib_heap_suite.suite(),

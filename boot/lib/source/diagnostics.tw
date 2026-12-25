@@ -48,6 +48,9 @@ pub type ErrorDiag = {
   NoMethod(.{ span: Span, ty: MonoType, name: String }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String }),
+  // A type that a `Dict` or `Set` cannot hash. `used_as` says as what, `reason` how the code
+  // there needs it.
+  UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String }),
   // `form` is a short form, as `.Dot`, and `named` the same with the name of its type.
   CannotSynthesize(.{ span: Span, form: String, named: String }),
   AmbiguousType(.{ span: Span }),
@@ -148,6 +151,7 @@ pub fn span(kind: DiagKind) Span {
       .NoMethod(d) => d.span,
       .MissingField(d) => d.span,
       .ContractViolation(d) => d.span,
+      .UnsupportedKey(d) => d.span,
       .CannotSynthesize(d) => d.span,
       .AmbiguousType(d) => d.span,
       .InvalidMethodSig(d) => d.span,
@@ -223,6 +227,7 @@ pub fn message(kind: DiagKind) String {
       .NoMethod(d) => "type ${ty_to_string(d.ty)} has no method '${d.name}'",
       .MissingField(d) => "missing field '${d.name}' in record literal for ${ty_to_string(d.ty)}",
       .ContractViolation(d) => "type argument ${ty_to_string(d.ty)} does not satisfy ${d.contract} required by ${d.owner}: ${d.reason}",
+      .UnsupportedKey(d) => "type ${ty_to_string(d.ty)} cannot be ${d.used_as}: ${d.reason}",
       .CannotSynthesize(d) => unknown_type_title(d.form),
       .AmbiguousType(_) => "cannot infer type for this expression",
       .InvalidMethodSig(d) => "invalid method signature for '${d.name}'",
@@ -282,6 +287,7 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
     .Error(e) => case e {
       .ParseError(d) => d.help_lines,
       .LowerError(d) => d.help_lines,
+      .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
       .StringConcatOperator(_) => [
@@ -296,6 +302,17 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
     },
     .Warning(_) => [],
   }
+}
+
+/// Which types can be hashed, and what to do with a value of type `ty` instead.
+pub fn unsupported_key_help(ty: MonoType) Vector<String> {
+  [
+    "only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`",
+    case ty {
+      .Bool => "for two cases, use a record with two fields",
+      _ => "use an `Int` or a `String` that identifies the value",
+    },
+  ]
 }
 
 pub fn unknown_type_title(form: String) String {

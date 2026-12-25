@@ -18,6 +18,7 @@ use .ast.{
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
+use .dict_keys.{declares_unsupported_key, has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
 use .lint.{LintFinding}
@@ -189,9 +190,10 @@ pub type CheckResult = .{
   expr_spans: Dict<Int, Int>,
   env: ResolvedEnv,
   diagnostics: Vector<DiagKind>,
-  // Errors at the uses of functions from an import cycle whose result type is not known. They
-  // count only if the modules of the cycle have no other error, which can be the reason.
-  open_imports: Vector<DiagKind>,
+  // Errors that count only if there is no other one in the module or, for an import cycle, in
+  // any module of it. That can be the reason for an unknown result type of an imported function
+  // or for a type that a `Dict` cannot hash.
+  follow_ups: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
@@ -7508,7 +7510,7 @@ pub type SettledCycle = .{ envs: Vector<ResolvedEnv>, diagnostics: Vector<Vector
 /// the types of what it imports.
 ///
 /// Such modules have no top-level statements. What stays open has an error or needs an
-/// annotation: `CheckResult.open_imports` tells where another module uses it.
+/// annotation: `CheckResult.follow_ups` tells where another module uses it.
 pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
   functions: Dict<String, OpenFunction> = Dict.new()
 
@@ -9457,7 +9459,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   cur_diags = operators.diags
 
   // Before types are chosen for what is left open.
-  open_imports := ctx.first_uses(unknown_imports)
+  follow_ups := ctx.first_uses(unknown_imports)
 
   // An error elsewhere can be the reason that a type stays open.
   if !has_errors(cur_diags) {
@@ -9478,6 +9480,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Deduplicate by span_start so one root ambiguity emits at most one diagnostic.
   final_map: Dict<Int, MonoType> = Dict.new()
   reported_spans: Dict<Int, Bool> = Dict.new()
+  has_bad_key := false
 
   for key, ty in ctx.type_map {
     // A meta-free type is unaffected by the substitution, so zonking would only
@@ -9491,6 +9494,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
       ZonkMetaOut.{ ty, has_meta: false }
     }
     final_map[key] = zonked.ty
+    has_bad_key = has_bad_key or has_unsupported_key(ctx.env, zonked.ty)
 
     if zonked.has_meta {
       // Only report for entries with a known source position.  Entries
@@ -9533,6 +9537,22 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
   ctx.env = .with_functions(zonked_fns)
 
+  if has_errors(cur_diags) {
+    // Inferred types can be wrong because of the other errors.
+    cur_diags = .concat(written_errors(ctx.env, module))
+  } else if has_bad_key or declares_unsupported_key(ctx.env, module) {
+    found := key_errors(.{
+      env: ctx.env,
+      module,
+      type_map: final_map,
+      called: fn(id) {
+        ctx.method_calls[id].map(fn(info) { info.func_name })
+      },
+    })
+    cur_diags = .concat(found.errors)
+    follow_ups = .concat(found.follow_ups)
+  }
+
   // Collect pub value types from module-level scope.
   pub_values: Dict<String, MonoType> = Dict.new()
 
@@ -9559,7 +9579,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     expr_spans: ctx.expr_spans,
     env: ctx.env,
     diagnostics: cur_diags,
-    open_imports,
+    follow_ups,
     method_calls: ctx.method_calls,
     interpolations: ctx.interpolations,
     pub_values,

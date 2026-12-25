@@ -34,6 +34,7 @@ use compiler.query.cache as query_cache
 use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use lib.module.loader
+use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.pathclass
@@ -108,34 +109,39 @@ pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
 pub type CompileGraphError = { LowerDiagnostics(Vector<analyze.AnalysisDiag>), Internal(String) }
 
 fn nesting_error(at: Span, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
-  message := "branches or loops are nested more than ${nesting.max_nesting} levels deep"
-
-  case store.file_records.get(at.file_id) {
-    .Some(record) => .LowerDiagnostics(
-      [
-        .{
-          identity: identity.from_path(record.path),
-          version: .None,
-          kind: .Error(
-            .InvalidControlFlow(
-              .{
-                span: at,
-                message,
-                help_lines: [
-                  "each arm of a `cond` and each `else if` is one level deeper than the one before",
-                  "use `case`, a loop over a table, or split the code into functions",
-                ],
-              },
-            ),
-          ),
-          stage: "lower",
-          data: .None,
-          type_names: analyze.type_name_snapshot(env),
-        },
-      ],
+  error := DiagKind.Error(
+    .InvalidControlFlow(
+      .{
+        span: at,
+        message: "branches or loops are nested more than ${nesting.max_nesting} levels deep",
+        help_lines: [
+          "each arm of a `cond` and each `else if` is one level deeper than the one before",
+          "use `case`, a loop over a table, or split the code into functions",
+        ],
+      },
     ),
-    .None => .Internal(message),
+  )
+  program_errors([error], store, env)
+}
+
+// Errors that show only once the modules are linked. The span of each one tells its file.
+fn program_errors(errors: Vector<DiagKind>, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
+  type_names := analyze.type_name_snapshot(env)
+  located := collect kind in errors {
+    record := case store.file_records.get(kind.span().file_id) {
+      .Some(found) => found,
+      .None => return .Internal(kind.message()),
+    }
+    analyze.AnalysisDiag.{
+      identity: identity.from_path(record.path),
+      version: .None,
+      kind,
+      stage: "lower",
+      data: .None,
+      type_names,
+    }
   }
+  .LowerDiagnostics(located)
 }
 
 /// Compile an already-analyzed dependency graph through the shared post-analysis
@@ -310,11 +316,16 @@ pub fn compile_analyzed_graph(
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
-  mono := monomorphize.monomorphize(core, builtins)
+  specialized := monomorphize.monomorphize(core, builtins)
+  mono := specialized.module
   t2 := date.now()
 
   if timing.enabled {
     eprintln("[time] monomorphize: ${t2 - t1}ms")
+  }
+
+  if specialized.diagnostics.len() > 0 {
+    return .Err(program_errors(specialized.diagnostics, cur_cache, env))
   }
 
   anf := lower_anf.lower_module(mono)

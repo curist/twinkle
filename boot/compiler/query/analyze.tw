@@ -565,9 +565,15 @@ fn resolve_and_check_local(
 
   checked := checked_out.value
 
-  if checked.diagnostics.len() > 0 {
+  errors := if checked.diagnostics.len() > 0 {
+    checked.diagnostics
+  } else {
+    checked.follow_ups
+  }
+
+  if errors.len() > 0 {
     state.cache = .clear_lowered_and_hash(canonical)
-    diags := wrap_diags(source, "check", checked.diagnostics, type_name_snapshot(checked.env))
+    diags := wrap_diags(source, "check", errors, type_name_snapshot(checked.env))
 
     return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
   }
@@ -2158,7 +2164,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
   }
 
-  open_imports: Vector<AnalysisDiag> = []
+  follow_ups: Vector<AnalysisDiag> = []
   outside: Dict<String, Int> = Dict.new()
 
   for lm in loaded_members {
@@ -2206,15 +2212,15 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       continue
     }
 
-    open_imports = .concat(
-      wrap_diags(mc.source, "check", typed.open_imports, type_name_snapshot(typed.env)),
+    follow_ups = .concat(
+      wrap_diags(mc.source, "check", typed.follow_ups, type_name_snapshot(typed.env)),
     )
     typed_members = .append(TypedGroupMember.{ member: mc, typed, runner, group_deps_hash })
   }
 
-  // Without another error, the missing types are the error.
-  if group_ok and open_imports.len() > 0 {
-    all_diags = open_imports
+  // Without another error, these are the reason.
+  if group_ok and follow_ups.len() > 0 {
+    all_diags = follow_ups
     group_ok = false
   }
 
