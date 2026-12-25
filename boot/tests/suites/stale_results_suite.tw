@@ -1,0 +1,157 @@
+//! What an editor sees after an edit must be what a check from scratch finds.
+
+use @std.testing as runner
+
+use compiler.query.cache
+use compiler.query.completion
+use compiler.query.diagnostics
+use compiler.query.hover
+use compiler.query.semantic
+use compiler.query.signature_help
+
+// `main` imports the module that is edited. `^` marks the place to ask about, if there is one.
+type Edit = .{ name: String, before: String, after: String, main: String }
+
+fn edits() Vector<Edit> {
+  [
+    .{
+      name: "a bound",
+      before: "pub fn f<T>(x: T) Int { 1 }",
+      after: "pub fn f<T: Ord>(x: T) Int { 1 }",
+      main: "use dep\nx := dep.f(fn() Int { 1 })",
+    },
+    .{
+      name: "the type of a value",
+      before: "pub size: Int = 1",
+      after: "pub size: String = \"a\"",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "a value that is private now",
+      before: "pub size: Int = 1",
+      after: "size: Int = 1",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "the type of a value without annotation",
+      before: "pub size := 1",
+      after: "pub size := 1.5",
+      main: "use dep\nx: Int = dep.size",
+    },
+    .{
+      name: "a value that a third module passes on",
+      before: "pub size := 1",
+      after: "pub size := 1.5",
+      main: "use middle\nx: Int = middle.size()",
+    },
+    .{
+      name: "a comment on a function",
+      before: "/// Old.\npub fn f() Int { 1 }",
+      after: "/// New.\npub fn f() Int { 1 }",
+      main: "use dep\nx := dep.^f()",
+    },
+    .{
+      name: "the name of a parameter",
+      before: "pub fn f(old: Int) Int { 1 }",
+      after: "pub fn f(new: Int) Int { 1 }",
+      main: "use dep\nx := dep.f(^1)",
+    },
+    .{
+      name: "a comment on a method",
+      before: "pub type P = .{ x: Int }\n/// Old.\npub fn get(p: P) Int { p.x }",
+      after: "pub type P = .{ x: Int }\n/// New.\npub fn get(p: P) Int { p.x }",
+      main: "use dep.{P}\np := P.{ x: 1 }\ny := p.^get()",
+    },
+    .{
+      name: "the target of a private alias",
+      before: "type A = Int\npub fn f() A { 1 }",
+      after: "type A = String\npub fn f() A { \"a\" }",
+      main: "use dep\nx: Int = dep.f()",
+    },
+    .{
+      name: "a private type behind a public alias",
+      before: "type P = .{ x: Int }\npub type Q = P\npub fn f() Q { P.{ x: 1 } }",
+      after: "type P = .{ y: Int }\npub type Q = P\npub fn f() Q { P.{ y: 1 } }",
+      main: "use dep\nx := dep.f().x",
+    },
+    .{
+      name: "types that swap their names",
+      before: "pub type A = .{ x: Int }\npub type B = .{ y: Int }\npub fn f() A { A.{ x: 1 } }",
+      after: "pub type B = .{ x: Int }\npub type A = .{ y: Int }\npub fn f() A { A.{ y: 1 } }",
+      main: "use dep\nx := dep.f().x",
+    },
+    .{
+      name: "an effect when it is loaded",
+      before: "pub fn f() Int { 1 }",
+      after: "pub fn f() Int { 1 }\nprintln(\"loaded\")",
+      main: "use middle\nx := 1",
+    },
+  ]
+}
+
+fn index_of_mark(main: String) Int {
+  main.index_of("^").unwrap_or(0)
+}
+
+type Seen = .{ store: cache.Store, text: String }
+
+fn see(store: cache.Store, dep: String, main: String) Seen {
+  at := index_of_mark(main)
+  text := main.replace("^", "")
+  input := diagnostics.WorkspaceInput.{
+    entry_uri: "file:///tmp/stale/main.tw",
+    project_root: "/tmp/stale",
+    open_documents: [
+      .{ uri: "file:///tmp/stale/main.tw", text, version: .Some(1) },
+      .{ uri: "file:///tmp/stale/dep.tw", text: dep, version: .Some(1) },
+      .{
+        uri: "file:///tmp/stale/middle.tw",
+        text: "use dep\npub fn size() { ${if dep.contains("size") {
+          "dep.size"
+        } else {
+          "1"
+        }} }",
+        version: .Some(1),
+      },
+    ],
+  }
+  result := diagnostics.analyze_workspace(store, input, .None)
+  errors := result.diagnostics.map(fn(d) {
+    "${d.message} ${d.data.is_some()}"
+  })
+  snap := semantic.snapshot_workspace(result.cache, input)
+  shown := hover.hover(snap, at, text).map(fn(h) { h.content })
+  help := signature_help.signature_help(snap, at, text).map(fn(h) { h.label })
+  names := completion
+    .complete(snap, at, text)
+    .filter(fn(c) { ["f", "dep.f", "get"].contains(c.label) })
+    .map(fn(c) {
+      "${c.label} ${c.detail} ${c.documentation}"
+    })
+  .{ store: result.cache, text: "${errors}\n${shown}\n${help}\n${names}" }
+}
+
+fn check(edit: Edit) Result<Void, String> {
+  old := see(cache.empty(), edit.before, edit.main)
+  kept := see(old.store, edit.after, edit.main)
+  new := see(cache.empty(), edit.after, edit.main)
+
+  if new.text == old.text {
+    return .Err("${edit.name}: the edit changes nothing here")
+  }
+
+  if kept.text != new.text {
+    return .Err("${edit.name}:\n${kept.text}\ninstead of\n${new.text}")
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  edits().fold(
+    runner.suite("stale results"),
+    fn(all, edit) {
+      all.test(edit.name, fn() { edit.check() })
+    },
+  )
+}
