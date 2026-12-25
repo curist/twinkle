@@ -137,6 +137,20 @@ pub fn suite() runner.Suite {
   runner
     .suite("fmt same program")
     .test(
+      "keeps the target of a rebind with an elided receiver as written",
+      prints(
+        "xs[next()] = .append(9)\nxs[f(fn(x) { x })].a = .g()[0].h\nxs[ys[next()]] = .a(1).b(2)\ni = .f().g\n",
+        "xs[next()] = .append(9)\nxs[f(fn(x) { x })].a = .g()[0].h\nxs[ys[next()]] = .a(1).b(2)\ni = .f().g\n",
+      ),
+    )
+    .test(
+      "shortens a rebind only when the target has no effects",
+      prints(
+        "xs = xs.append(1)\np.a[i] = p.a[i].f()\nxs[next()] = xs[next()].append(9)\n",
+        "xs = .append(1)\np.a[i] = .f()\nxs[next()] = xs[next()].append(9)\n",
+      ),
+    )
+    .test(
       "keeps escapes as written",
       prints(
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",

@@ -1259,7 +1259,7 @@ fn format_let(s: LetStmt, tm: TriviaMap) Doc {
   }
 
   value_doc := if s.is_rebind and s.ty.is_none() {
-    target := Expr.{ id: 0, kind: .Ident(s.name), span: s.value.span }
+    target := Expr.{ id: 0, kind: .Ident(s.name), span: s.name_span }
 
     case format_receiver_shorthand(target, s.value, tm) {
       .Some(d) => d,
@@ -1320,34 +1320,67 @@ fn place_expr_eq(a: Expr, b: Expr) Bool {
   }
 }
 
-// Collapse `target = target.method(args)...` to the leading-dot rebind shorthand
-// `target = .method(args)...`. The parser reconstructs the elided receiver as a
-// structural copy of the assignment target (parser.tw receiver shorthand), so the
-// collapse is a faithful round-trip whenever `target` equals the chain's innermost
-// receiver — for a plain variable, a field path, or an indexed place alike.
-fn format_receiver_shorthand(target: Expr, expr: Expr, tm: TriviaMap) Doc? {
-  case expr.kind {
-    .Call(callee, args) => case callee.kind {
-      .Field(obj, name) => {
-        prefix: Doc? = if place_expr_eq(obj, target) {
-          .Some(doc.nil())
-        } else {
-          format_receiver_shorthand(target, obj, tm)
-        }
+// Whether `value`, assigned to `target`, was written without its receiver, as in
+// `target = .method()`. The parser then puts a copy of the target there, with the same span.
+fn has_elided_receiver(target: Expr, value: Expr) Bool {
+  value.span == target.span
+    or case value.kind {
+      .Call(callee, _) => has_elided_receiver(target, callee),
+      .Field(obj, _) => has_elided_receiver(target, obj),
+      .Index(obj, _) => has_elided_receiver(target, obj),
+      _ => false,
+    }
+}
 
-        case prefix {
-          .Some(p) => return .Some(
-            doc.concat([p, doc.text(".${name}"), format_chain_args(args, tm)]),
-          ),
-          .None => {},
-        }
-      },
-      _ => {},
-    },
-    _ => {},
+// The value of `target = value` without its receiver, as `.method(args)`. A receiver that was
+// left out stays so: writing the target twice would run its calls twice. One that was written
+// goes only if the target is a plain place, such as a variable, a field path or an element.
+fn format_receiver_shorthand(target: Expr, value: Expr, tm: TriviaMap) Doc? {
+  if has_elided_receiver(target, value) {
+    return .Some(format_after_receiver(value, fn(e) { e.span == target.span }, tm))
   }
 
-  .None
+  is_target := fn(e) { place_expr_eq(e, target) }
+
+  if is_method_chain_on(value, is_target) {
+    .Some(format_after_receiver(value, is_target, tm))
+  } else {
+    .None
+  }
+}
+
+fn is_method_chain_on(value: Expr, is_receiver: fn(Expr) Bool) Bool {
+  case value.kind {
+    .Call(callee, _) => case callee.kind {
+      .Field(obj, _) => is_receiver(obj) or is_method_chain_on(obj, is_receiver),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn format_after_receiver(value: Expr, is_receiver: fn(Expr) Bool, tm: TriviaMap) Doc {
+  if is_receiver(value) {
+    return doc.nil()
+  }
+
+  case value.kind {
+    .Call(callee, args) => doc.concat([
+      format_after_receiver(callee, is_receiver, tm),
+      format_chain_args(args, tm),
+    ]),
+    .Field(obj, name) => doc.concat([
+      format_after_receiver(obj, is_receiver, tm),
+      doc.text(".${name}"),
+    ]),
+    .Index(obj, idx) => doc.concat([
+      format_after_receiver(obj, is_receiver, tm),
+      doc.text("["),
+      format_expr(idx, tm),
+      doc.text("]"),
+    ]),
+    _ => format_expr(value, tm),
+  }
 }
 
 fn format_for(s: ForStmt, tm: TriviaMap) Doc {
