@@ -1511,3 +1511,29 @@ but it is listed under the function with the loop.
 - Memory of programs other than the compiler.
 - How large functions grow in programs unlike the benchmarks. The limits (16, 256 and 100 operations) were
   chosen once and not tuned.
+
+### Vectors that grow and are written
+
+A separate probe after the step looked at the loops that build stacks and heaps, on `Vector<Int>`,
+against the same baseline. Fastest of three runs in ns per step, load 10 to 15, with wide ranges:
+
+| Loop | 30 elements | 1,000 | 20,000 | 200,000 |
+| --- | --- | --- | --- | --- |
+| Append only | 0.91x | 0.43x | 0.20x | 0.13x |
+| Append twice, drop one, write the last | 0.67x | 0.66x | 0.68x | 0.59x |
+| Append, then write in the middle | 1.12x | **3.0x** | **3.7x** | **2.8x** |
+| Push onto a binary heap | 0.95x | **2.3x** | **2.1x** | 1.4x |
+
+The likely cause is in `flat_vec.tw`: the tail of a flat vector is exactly as long as the vector, so
+an append beyond the first leaf makes a tree, and each write after it walks that tree. Every
+vector that grows by `append` outside a builder region is affected. AWFY has no such program.
+
+**Proposed next: room to grow.** Let the tail of an owned flat vector be longer than the vector, and
+double it when it is full. This is a change of the runtime form, not an analysis. To be checked:
+
+- Only an owner may use the spare room. A shared vector that is appended to must not write into it.
+- Operations that take the length of the tail for the length of the vector.
+- Memory of vectors that stop growing, and an append to a vector that is shared each time.
+
+It may also explain why `sieve` still needs the vector regions, since only building by `append`
+and then writing in one function is slow there. That is a guess. If it holds, 1,159 lines more can go.
