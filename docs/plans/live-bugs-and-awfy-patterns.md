@@ -23,11 +23,13 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 10, 15, 31, 14, 26, 2,
-32, 8,
-then the in-place work (4, 5, 6). Programs that silently give wrong answers come
-first. No in-place optimization is extended until the ownership facts it relies on
-are correct.
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8. Then
+review the whole branch and merge it to main.
+
+Only correctness work goes on. The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
+are on hold: `spike/runtime-uniqueness` tests whether a check at run time can replace most
+of the ownership analysis, see `docs/plans/runtime-uniqueness.md` on main. Until it has a
+result, change the ownership analysis only to fix wrong output.
 
 Until these land, `TWINKLE_MUTABLE_PRODUCE=0` gives correct output for every known
 case, at a performance cost. Release 0.20.0 has the same defects.
@@ -55,6 +57,9 @@ followed by `xs[0].to_int()` traps with an illegal cast; a fill bound to a
 Spec: review-bench-live-bugs.md, section B, steps B1 onward, using B-conservative.
 Update that document's status, including bug A, which landed in `6b92e68c`.
 
+`twk lint` also takes every call written `error(..)` for one that never returns, so after an own
+or imported `error` it reports "unreachable code" wrongly.
+
 ## Task 3: `quartet_ok` ignores successor liveness
 
 Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
@@ -71,6 +76,8 @@ pinned on raw ANF instead. Generated code for AWFY and for the compiler is uncha
 
 ## Task 4: In-place updates that do not depend on style
 
+**On hold**, see Order.
+
 Replaces the towers-only design. General mechanisms, in order: in-place append and
 `drop_last` on ordinary vectors; deciding ownership where a value is updated instead
 of where it is read; carrying ownership facts across calls; keeping flat storage
@@ -79,10 +86,14 @@ and gets its own document before implementation.
 
 ## Task 5: Record allocation in `Vector<record>` update loops (`nbody`)
 
+**On hold**, see Order.
+
 The ownership half moves into Task 4. What remains is a representation choice, with
 its own spec.
 
 ## Task 6: Mutate-and-restore backtracking (`queens`)
+
+**On hold**, see Order.
 
 Needs a new transient outcome, because the old vectors really are read again.
 Separate spec, last.
@@ -143,6 +154,28 @@ Found while fixing Task 1. `b: Byte = 1; c := -b` type-checks as `Byte` but
 codegen produces an `Int`. Decide the intended rule from `docs/spec.md`, then
 make the checker and codegen agree.
 
+Also, with a `Byte` `b`, `if c { b } else { 1 }` is accepted and `if c { 1 } else { b }` is
+not. The order must not matter, in vector literals and `case` too.
+
+The same holds inside short forms: `[.Some(b), .Some(1), Option.None]` is accepted and
+`[.Some(1), .Some(b), Option.None]` is not.
+
+Task 37 settled the first part: unary `-` on a `Byte` is an `Int`.
+
+`%` on two `Float`s passes the type checker and stops the backend with "emit_float_binop:
+unsupported op". The two must agree. Wasm has no instruction for it, so either give it a correct
+implementation in both compilers or make it a type error, whichever the spec calls for.
+
+Also in this area:
+
+- `~`, `&`, `|`, `^`, `<<` and `>>` as statements on operands of unknown type are rejected,
+  although the result is `Int` either way. Release 0.20.0 accepted them.
+- A short form compared with an operand of unknown type is rejected inside a closure.
+- The spec does not say how `/` rounds, which sign `%` has, or that `x + 1` followed by a method
+  call takes `x` for an `Int`. Write down what the compiler does.
+- A value that never comes, given to a function with an `IntoIterator` bound, is rejected with a
+  message that names `Int`.
+
 ## Task 9: Aliases the ownership analysis misses
 
 Each program gives a wrong answer today. All expected values come from the
@@ -195,6 +228,14 @@ Generate small programs that alias, update and re-read vectors, dicts and record
 and compare compiled output with an independent value model, checking both names of
 each alias. Comparing against `TWINKLE_MUTABLE_PRODUCE=0` alone would miss defects
 common to both paths.
+
+This task adds tests only. Fix wrong output it finds, but do not extend the analysis.
+
+**Outcome.** `make fuzz` runs the generators of `tools/program_fuzz`: updates of shared values,
+closures, order of evaluation, early exits, inference, modules, equality and tasks. Each compares
+what a program prints, its error or its rejection with an independent model or an equivalent
+program, and each finds a known bug in an older build. They found one more, now fixed: in an
+import cycle, a module's own function that hides an import was linked as the imported one.
 
 ## Task 11: Two representations of one vector disagree
 
@@ -331,7 +372,15 @@ vector.
 cast. Report a clear error at the type or at the first use, including when the key type
 is only known after a generic function is specialized.
 
+**Outcome.** A `Dict` key or `Set` element that is not `Int`, `String` or `Byte` is an error now,
+`Bool` included. It is reported at the written type, at the call that an inferred type comes from
+or, for generic functions, at the use that chose the type, across calls, contracts and modules.
+The editor does not show the generic case, because it does not specialize functions. A generic
+function with an `IndexRead<E>` bound that never reads an element no longer stops the compiler.
+
 ## Task 15: A short-lived second version makes every later write copy
+
+**On hold**, see Order.
 
 The Task 9 fixes are correct but permanent: once a vector has shared its structure, it
 stays persistent even after the other version is dead. These forms were safely in
@@ -495,6 +544,18 @@ which passes overflow first and how much stack each statement costs. Then choose
 larger host stack, flatter or iterative walks in the passes that overflow, and the general
 transform. Statement count alone should not decide whether a program compiles: aim for
 thousands of statements in one function and at top level, and state the limits that remain.
+
+`==` on an enum of about 200 variants without payload fails in the same way, because it is
+expanded in place. Enums with payload are compared by generated functions and are fine.
+
+**Outcome.** The compiler ran on V8's stack for suspendable Wasm, about 1 MB, whose size is the
+smaller of two flags. Both are now 128 MB in the CLI and the npm package, so thousands of
+statements in a function or at top level compile in seconds. Nesting ends in an error after 1000
+branches or loops. Remaining: about a hundred loops in one function take seconds and a few hundred
+take a minute (ownership analysis, on hold), and browsers keep the engine's stack.
+
+A limit that long programs now reach: one function with more than 512 bindings turns off the
+optimizer and typed vectors for the whole program (Task 38).
 
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
@@ -737,6 +798,19 @@ relied on the old behaviour.
 A related check: a line after `break` is read as its value, so the program gets a
 confusing parse error; the line break should end the statement.
 
+A closure inside a function that updates a top-level value by index stops the compiler with
+"assign_slots: missing slot". It must be the same error.
+
+Spec 7.7 says that a closure captures by value. A closure made inside a named function reads a
+top-level variable when it runs, because the variable is not a local of that function. Say so
+there, and that the same closure written at the top level captures the value.
+
+Imports have the same kind of gap. In release 0.20.0 too, `use e.{nope}` is only an "unused
+import" warning when `e` has no `nope`, and `use e.{abs}` then silently means the prelude's
+`abs`. Report it at the import, and say so if the name exists without `pub`. An imported value
+with the name of an imported module, as in `use config` and `use a.{config}`, is a clash:
+`config.size` silently means the module. A function with the name of its module stays allowed.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw
@@ -879,6 +953,19 @@ A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself, wherever it o
 runtime had compared a cell by content if the program also had a record of the same shape,
 so `Cell.new(1) == Cell.new(1)` could be true.
 
+A record, enum, collection or tuple compared with the same reference is equal, and its parts
+are not looked at. Without that, comparing a value whose parts share parts of their own takes
+exponential time. Enums had this problem before, because the runtime compared copies of them;
+they now get a generated comparison. Two values built apart still take as long as there are
+paths through them. A type's own `eq` is called also for the same reference.
+
+A generated comparison compares the numbers and strings of a value first and ends in a tail
+call where it can. If several parts can recurse, they are compared a few at a time in
+functions of their own. So the size of a stack frame, and with it how deep a value may be, does
+not depend on how many variants or parts the type has. An enum with several hundred variants
+can be compared if some variant has a payload. `==` on one without any payload is expanded in
+place when it is lowered, and still exhausts the compiler's stack at about 200 variants.
+
 Struct symbols mark where the type name ends (`Aa$t25`), and the helpers that libraries
 export for records are named by type instead of by the bare name, which two modules can share.
 
@@ -887,6 +974,8 @@ type with its own `eq`. Assigning to an element of a slice, `xs[1..3][0] = x`, i
 compile error; it crashed the compiler before.
 
 ## Task 31: Ordinary vector operations slow down unrelated reads
+
+**On hold**, see Order.
 
 Taking two slices of a record's vector stores that field boxed in the whole program, so a
 function elsewhere that only reads it takes about 2.3 times as long at 100,000 elements.
@@ -912,6 +1001,10 @@ Print each comment once, where it stands. Check every operator, nested operands,
 calls and closures, comments at the end of a line and at the end of the operand, and that
 a second run changes nothing.
 
+The formatter also drops a `///` comment before a top-level value, as in `/// Doc.` above
+`pub x := 1`. Formatting must keep every comment, exactly once; test the comment forms before
+each kind of top-level item.
+
 ## Task 33: `Task` across modules, and checks that depend on order
 
 - A program fails to link with "imported FuncId .. targets missing function" when only an
@@ -932,6 +1025,44 @@ a second run changes nothing.
   returns `[stop]`, a top-level `Int`, or the result of a cycle of functions. The same code
   must be accepted or rejected alike at top level and in a function. Checking the top level
   again once the functions are done may be enough; that is untested.
+
+**Outcome.** These were five separate causes.
+
+- `Task`, `Set` and `SendError` were missing in a list of the builtin types, so a module
+  exported a second type of the same name. An alias of any builtin type exported its methods
+  as well. One list now serves all of it, and a test compares it with the builtin environment.
+- A closure with the wrong number of parameters is reported where it is checked.
+- Bounds are proved in the order in which types become known, not as declared, and
+  specialisation follows a chain of bounds to its end.
+- `"${c[0]}"` with a `c` of a type parameter kept only one of its two contract methods.
+- Checking the top level again was not enough. The two visits of a statement gave an open
+  value two types, and only some of them were linked, so `y := f()` could be a `Vector<Int>`
+  while the value that `f` returns was a `Vector<String>`. The statements are now checked
+  once, in order, before the functions, and every error and constraint is kept. A function
+  whose result depends on an open value gets its type where a statement first uses it, as a
+  closure there would. If a statement lacks a type, the bodies of the functions are asked.
+  The rule: a statement can use a type that a statement before it or the body of any function
+  tells, and in a function a top-level value has the type that it has in the end. So the
+  annotation of another value makes no difference. What a body tells is a condition that
+  must hold anyway, because every body is checked in full afterwards; an error that it has by
+  then is no verdict. Only the functions that share an open type with the statement are asked
+  at first, and only again if something that they use has changed. If a module has an error,
+  it is checked again, and functions see the types that the first check found for later values.
+  The result counts only if the values really get these types.
+- `Q.{ .. }`, `Q.Some(1)` and patterns with the name of an alias `Q` were an internal error or
+  an unknown name. An alias now stands for its target there too, within one module as well.
+- An alias that goes from one module of an import cycle to another was not expanded. The
+  members of a cycle are now resolved a second time, when the targets of all aliases are
+  known, and an alias that stands for itself across modules is an ordinary error.
+
+Reading a top-level value before its binding is now an error of the checker. It failed later
+in the compiler before.
+
+**Outcome.** A top-level statement needs its types from the statements before it. Function bodies
+are checked after all statements and decide what is still open then. If only a body tells the type
+that a statement needs, that is one error, which names the value and shows the annotation. Asking
+the functions was tried and dropped: a body that is asked early guesses types, so an unrelated
+annotation could decide whether a program was accepted.
 
 ## Task 34: Short forms in vector literals, and the missing-arm hint
 
@@ -966,6 +1097,141 @@ Checked before starting:
 - `missing_arm_text` feeds `fixes`, the one source for both the terminal hint and the LSP
   quick fix, so fix it there.
 
+**Outcome.** A short form whose type is not known yet now waits, and is checked once, when
+another part of the expression has given the type. That one rule covers vector
+literals, `if`, `case`, `cond`, comparisons, arguments that share a type parameter, and the results of functions without an annotation, at any
+depth. No part is checked twice. A form left without a type is reported once, with the
+name to write, and no longer brings "cannot infer type" errors with it. The spec states
+the rule in section 14.
+
+The suggested arm is `error("TODO: handle .Dot")` where the `case` gives a value. The fix
+also adds the comma that a last arm can lack, and writes `false`, not `.false`, for a
+`Bool`. A module that defines its own `error` can still get an arm that does not fit.
+
+The result type of a function without an annotation comes from its body alone. Before
+anything else is checked, `settle_results` infers these functions together with the
+top-level values they read, in groups that use each other, callees first. In a group every
+function starts with a result that fits everywhere; it is inferred again until nothing
+changes. If the types keep growing, the calls in the group share one type instead, and if
+that has to contain itself, it is an infinite type. A part that stays open becomes a type
+parameter of the function, with a name that is no identifier, so it clashes with nothing in a
+program; hover and signature help show an ordinary name. Lowering and monomorphization treat it like a declared one: they
+already take type arguments from the type of each use. A function whose result comes only
+from calls in its group is `Never`. So names of type parameters and the order of
+declarations have no effect, and no type of a caller can reach the body.
+
+Modules that import each other are settled together, by `settle_cycle`, before any of them is
+checked. Before, an unannotated function imported through a cycle had no type at its uses,
+and a wrong use gave invalid Wasm. A type that stays unknown there is an error at the use.
+
+Not generalized, and an error if a generic caller needs it: a part tied to an open top-level
+value, and a short form, whose type the body has to name.
+
+Arms of `case` and `cond` that end in a short form are checked after the others, so that the
+statements in them can use what the other arms tell.
+
+An integer literal is still a `Byte` only where one is already expected, so `if c { b } else
+{ 1 }` works and `if c { 1 } else { b }` does not. That needs a different mechanism.
+
+**Outcome.** Done, including inference of results across import cycles. Two limits are accepted: a
+function without a result type that calls itself at two types and passes values down through more
+than four calls can be rejected, and the cost of checking follows the size of the type, so types
+that double more than about 14 times are slow.
+
+## Task 35: A false deadlock after a task is received from a channel
+
+This prints 3, as it should, then stops with "task deadlock: remaining tasks are all blocked
+awaiting each other" and exit code 1. Release 0.20.0 does the same.
+
+```tw
+c: Channel<Task<Int>> = Channel.bounded(2)
+c.send(Task.spawn(fn() { 3 }))
+case c.recv() { .Some(t) => println("${t.await()}"), .None => {} }
+```
+
+Find the cause first; it may be in the scheduler of the JS runtime or in the generated code.
+Test tasks sent through bounded and unbuffered channels, awaited by the receiver, by another
+task and by nobody. A real deadlock must still be reported.
+
+**Outcome.** The scheduler took the short pause of a send, receive or await that has its answer
+at once for the end of a task's turn, started a second task beside the first and did not count
+the executing one. That gave false deadlocks, and programs that ended with exit code 0 while a
+task still had work. A task now keeps its turn until it waits, completes or fails. Real
+deadlocks are still reported. Open: a deadlock after a failed task that nobody awaits does not
+show that failure.
+
+## Task 36: Names that clash across modules, and private methods
+
+Release 0.20.0 does all of these too.
+
+- A module that imports a top-level value and defines a function of the same name, then calls
+  it, builds invalid Wasm: `use e.{x}` with `pub x := 5` there, and `fn x() Int { 1 }` here.
+- The compiler exhausts its stack when `a` declares `T`, `b` has `pub type T = a.T`, and `a`
+  imports `b.{T}`.
+- In modules that import each other, a method with the same name on a type and on an alias of
+  it is taken from either one, by the order of the imports. Without a cycle this is the error
+  "duplicate method".
+- A function without `pub` can be called as a method from another module: `d.mk().secret()`.
+  The spec says that `pub` exports a name, so this must be an error that says so. Check
+  field access through a private name and contracts as well, and add `pub` in the boot
+  source, stdlib and prelude where a method is really meant for other modules. A contract
+  such as `to_string`, `eq` or `compare` that the compiler calls itself needs a decision:
+  follow what the spec says about contracts, and stop to ask if it says nothing.
+
+- With `type S = Set<Int>`, `S.new()` is an undefined variable.
+
+**Outcome.** Such names now have one meaning, whatever the import order, the entry module or a
+cycle. Own functions and values hide imported ones, imports hide the prelude, and a variable
+hides a module of its name. Clashing types, one name given to two imported things and one method
+from two modules are errors. Private functions cannot be called as methods from other modules,
+while contracts still find them. Static functions work through an alias of a built-in type.
+
+## Task 37: Operators on operands of unknown type, and what the "not known here" error says
+
+**A. Operators (soundness).** An arithmetic operator whose operands are both still open unifies
+them and is never looked at again (`synth_arith_op`, and unary `-`, `<` and friends to check).
+Once the type is known, a wrong program is accepted, or a valid one breaks in the backend.
+Programs: (all fail on 71e0067d):
+- valid, must run: p1 (Byte + Byte, prints 194 with an annotation), p3 (the same in a closure whose
+  vector gets its type later; 366f8ec5 printed [97]);
+- wrong, must be the ordinary type error: p5 (`+` on strings prints `ss`), p6 (`-`/`<` on Bool),
+  s2, s5 (`<` on records), s7, s8, s9 (internal errors in the backend).
+
+Requirement: every operator is checked against the final types of its operands, whatever tells
+them and wherever that is. A top-level statement whose operands are still open when it ends follows
+the rule of spec 8.1 and gets the "not known here" error. Inside a closure or function the check
+waits until the type is known. `Byte + Byte` is `Int`, so the result type may not be fixed to the
+operand's type while the operand is open. Cover all binary and unary operators, both operands open
+and one open, in statements, closures, functions, generic functions and across an import cycle.
+The same guess can depend on the order of functions;
+fix that if the same change covers them, otherwise leave them as they are.
+
+**B. The error message.** - nm2, nm3: the error names `other`, but the result depends on `c`. Name the value that must be
+  annotated; if that can't be told, name every candidate in one error.
+- imptyp, imp2, imp3: the suggested annotation leaves out the module of an imported type
+  (`Pt<Int>` where `shape.Pt<Int>` is needed). A suggestion must compile when pasted.
+- iter, set, gen, twice: no suggestion is better than a wrong one (`Void`, an unbound `T`, the type
+  of another binding).
+- k3: `fn mk() { n := other[0].len()  1 }` returns a number that does not depend on `other`, but
+  counts as unknown. Accept it if that is simple, otherwise leave it.
+
+Tests apply every suggestion they expect and check that the program compiles. No change to the
+ownership analysis. Keep the change small: if part A needs a general system of deferred
+constraints, stop and report the options first.
+
+**Outcome.** Every operator is checked against the final types of its operands. One whose operand
+type is not known waits and is then checked by the same rules. A top-level statement with only open
+operands gets the "not known here" error, so p1 needs an annotation. That error names the value the
+result depends on, and shows an annotation only if it compiles when pasted.
+
+## Task 38: One long function slows down the whole program
+
+On hold with the other speed work, but independent of the spike. A function with more than 512
+bindings makes `optimize_module_with_semantics` return the module as it is, and typed vectors are
+off for the module as well. A sieve next to a function that is called once took 4.3 s with 100
+lines in that function and 15.9 s with 300. The output is right. Give up on the one function only,
+or raise the limit where the stack is large.
+
 ## Noted for later
 
 Found by the same reviews, and none gives a wrong value in a valid program that does
@@ -975,6 +1241,8 @@ not already break a rule:
   instead of reporting an error. A generic type that contains itself at an ever-growing
   type does the same.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
+- Storing an enum in a vector copies the whole enum value, once per path to a shared part.
+  With many shared parts that runs out of memory.
 - Joining vectors past 2^31 - 1 elements overflows the length without an error.
 - A closure created inside a named function reads a top-level variable's current value
   and does not capture it. Read literally, 7.7 says it should capture. Capturing would

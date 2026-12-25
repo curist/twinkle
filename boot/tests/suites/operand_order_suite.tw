@@ -338,13 +338,14 @@ fn test_suspension_vector() Result<Void, String> {
   assert_unchanged_by_wait("{ w := v\n w[0] = wait() + 5\n code(w, 0) }", "6230")
 }
 
-// Only top-level code assigns a top-level variable, so its own operands cannot change
-// while it waits, whatever the tasks it waits for do.
+// Only top-level code can assign a top-level variable, so its own operands cannot change
+// while it waits, whatever the tasks it waits for do with variables of the same names.
 fn test_suspension_in_top_level_code() Result<Void, String> {
   code := try codegen_harness.run_exit_code(
     suspension_header.concat(
       \\t := Task.spawn(fn() {
-      \\  n = 7
+      \\  n := 7
+      \\  v := v
       \\  v[0] = 7
       \\  gate.set(true)
       \\  n

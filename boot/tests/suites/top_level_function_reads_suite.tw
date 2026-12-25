@@ -264,8 +264,9 @@ fn test_diverging_assignment() Result<Void, String> {
     \\fn get() Int { k }
     \\if get() == 4 { k = error("four") }
     \\g := fn() {
-    \\  if k == 5 { k = error("five") }
-    \\  k
+    \\  own := k
+    \\  if k == 5 { own = error("five") }
+    \\  own
     \\}
     \\expect(g() == 3, 1)
     \\

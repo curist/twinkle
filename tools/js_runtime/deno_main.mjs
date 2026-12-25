@@ -150,8 +150,8 @@ main().catch((e) => {
   if (isWasmStackOverflow(e)) {
     console.error(
       "error: compiler stack exhausted while walking deeply nested IR. "
-        + "Refactor very large cond/if chains or long statement sequences; "
-        + "stack-safe compiler passes are being implemented.",
+        + "Split up deeply nested expressions, very long cond/if chains "
+        + "or very long functions.",
     );
     Deno.exit(1);
   }

@@ -525,8 +525,11 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
     _ => false,
   }
 
-  // Every unboxed vector has its own comparison; `eq` takes the others.
-  vec_eq := pvec_family_of(vt).map(fn(fam) { "eq_vec${fam.suffix}" })
+  // Every unboxed vector has its own comparison; `eq` takes the others. Both first ask
+  // whether the two sides are the same reference.
+  vec_eq := pvec_family_of(vt).map(fn(fam) {
+    "eq_vec${fam.suffix}"
+  })
   get_both: Vector<Instr> = if is_extern {
     [
       Instr.LocalGet(0),

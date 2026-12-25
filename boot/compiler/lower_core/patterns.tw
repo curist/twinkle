@@ -47,15 +47,10 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
       .{ pattern: .Variant(tid, .{ id: vid_idx }, lowered_pats), ctx: cur_ctx }
     },
     .QualifiedVariant(qualifier, name, sub_pats) => {
-      // Resolve TypeId from qualifier path; fall back to scrutinee type
-      qual_name := if qualifier.len() > 0 {
-        qualifier[qualifier.len() - 1]
-      } else {
-        ""
-      }
-      tid := case resolve_type_id(ctx.env, qual_name) {
+      // The checker made sure that the qualifier names the type of the scrutinee.
+      tid := case type_id_from_mono(scrut_ty, ctx.env) {
         .Some(id) => id,
-        .None => case type_id_from_mono(scrut_ty, ctx.env) {
+        .None => case resolve_type_id(ctx.env, qualifier.join(".")) {
           .Some(id) => id,
           .None => return .{ pattern: .Wildcard, ctx },
         },

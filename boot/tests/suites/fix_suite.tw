@@ -22,6 +22,8 @@ fn missing_variants_kind() DiagKind {
         span: s(0, 30),
         scrutinee_ty: compiler_mono_type_int(),
         missing: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
+        gives_value: false,
+        comma_at: .None,
         insert_at: 29,
       },
     ),
@@ -48,6 +50,33 @@ pub fn suite() runner.Suite {
         try assert.equal(edit.start, 29)
         try assert.equal(edit.end, 29)
         try assert.equal(edit.replacement, "  .Circle(value0) => {},\n  .UnitSquare => {},\n")
+        .Ok({})
+      },
+    )
+    .test(
+      "fixes: arms that give a value, after an arm without a comma",
+      fn() {
+        kind := DiagKind.Error(
+          .MissingVariants(
+            .{
+              span: s(0, 30),
+              scrutinee_ty: compiler_mono_type_int(),
+              missing: [.{ name: "Circle", arity: 1 }, .{ name: "false", arity: 0 }],
+              gives_value: true,
+              comma_at: .Some(27),
+              insert_at: 29,
+            },
+          ),
+        )
+        fix := diag.fixes(kind)[0]
+        try assert.equal(fix.edits.len(), 2)
+        try assert.equal(fix.edits[0].start, 27)
+        try assert.equal(fix.edits[0].replacement, ",")
+        try assert.equal(
+          fix.edits[1].replacement,
+          "  .Circle(value0) => error(\"TODO: handle .Circle\"),\n  false => error(\"TODO: handle false\"),\n",
+        )
+        try assert.equal(diag.fix_preview_lines(fix).len(), 3)
         .Ok({})
       },
     )

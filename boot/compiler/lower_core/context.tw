@@ -23,6 +23,8 @@ pub type LowerCtx = .{
   next_func: Int,
   hoisted: Vector<FunctionDef>,
   module_globals: Dict<String, LocalId>,
+  // The globals from this id on belong to other modules.
+  first_imported_global: Int,
   // Set only while named functions are lowered: top-level code knows what it reads.
   stale_guards: Dict<String, StaleGuard>,
   // Expressions, by id, whose value is already in a local, because the update being
@@ -32,6 +34,7 @@ pub type LowerCtx = .{
   current_fn_return_type: MonoType?,
   errors: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
+  interpolations: Dict<Int, MethodCallInfo>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   never_returning: Dict<Int, MonoType>,
   unreached_rebinds: Dict<Int, Bool>,
@@ -69,12 +72,14 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     next_func: reg.next_id,
     hoisted: [],
     module_globals: Dict.new(),
+    first_imported_global: 0,
     stale_guards: Dict.new(),
     evaluated: Dict.new(),
     next_global: 0,
     current_fn_return_type: .None,
     errors: [],
     method_calls: check_result.method_calls,
+    interpolations: check_result.interpolations,
     iterable_lowering: check_result.iterable_lowering,
     never_returning: check_result.never_returning,
     unreached_rebinds: check_result.unreached_rebinds,
@@ -148,6 +153,12 @@ pub fn lookup_local_or_global(ctx: LowerCtx, name: String) LocalId? {
   }
 }
 
+/// Whether `name` is a variable of this module here. It then hides a module of that name.
+pub fn is_own_variable(ctx: LowerCtx, name: String) Bool {
+  ctx.lookup_local(name).is_some()
+    or ctx.module_globals[name].map(fn(gid) { gid.id < ctx.first_imported_global }).unwrap_or(false)
+}
+
 pub fn lookup_func(ctx: LowerCtx, name: String) FuncId? {
   ctx.func_table[name]
 }
@@ -168,6 +179,11 @@ pub fn emit_error(ctx: LowerCtx, s: Span, msg: String) LowerCtx {
 
 pub fn note_stopping_functions(ctx: LowerCtx) LowerCtx {
   for sig in ctx.env.functions {
+    // The name of a prelude function can stand for an imported one.
+    if ctx.env.function_bindings[sig.name].unwrap_or(sig.name) != sig.name {
+      continue
+    }
+
     case sig.ret {
       .Some(.Never) => case ctx.func_table[sig.name] {
         .Some(func_id) => ctx.stopping[func_id.id] = true,

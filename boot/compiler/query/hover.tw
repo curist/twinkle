@@ -194,6 +194,7 @@ fn type_name_span(decl: TypeDecl) Span {
 }
 
 fn sig_to_string(env: ResolvedEnv, sig: FunctionSig) String {
+  sig = env.as_shown(sig)
   parts: Vector<String> = []
 
   for i in 0..sig.params.len() {
@@ -657,6 +658,11 @@ fn hover_variant_method(base: Expr, method: String, method_span: Span, typed: Ch
 fn hover_named_method(base: Expr, method: String, method_span: Span, typed: CheckResult) HoverResult? {
   func_name := try method_function_name(base, method, typed)
   sig := try typed.env.lookup_registered_function(func_name)
+
+  if typed.env.private_elsewhere(sig).is_some() {
+    return .None
+  }
+
   display_sig := call_resolve.instantiate_receiver_sig(sig, base, typed)
   .Some(.{ content: append_doc(sig_to_string(typed.env, display_sig), sig.doc), span: method_span })
 }

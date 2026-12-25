@@ -1,11 +1,14 @@
-.PHONY: help test boot-test rust-test stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test rust-test fuzz stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
 STAGE3_WASM ?= /tmp/twinkle-selfhost/stage3.wasm
 STAGE4_WASM ?= /tmp/twinkle-selfhost/stage4.wasm
 DENO_BIN    ?= deno
-TWK_CLI     ?= $(DENO_BIN) run --allow-read --allow-write --allow-env tools/js_runtime/deno_main.mjs
+# The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
+# suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
+DENO_V8_FLAGS := $(shell cat tools/deno_v8_flags)
+TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env tools/js_runtime/deno_main.mjs
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
@@ -18,6 +21,7 @@ help:
 	@printf '  make boot-test         Run boot compiler test suite\n'
 	@printf '  make rust-test         Run Rust test suite\n'
 	@printf '  make npm-test          Run JS runtime/lib/CLI test suite\n'
+	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
@@ -38,6 +42,12 @@ rust-test:
 	cargo test --release
 
 test: rust-test boot-test npm-test
+
+# Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
+# exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"
+FUZZ_FLAGS ?= --seconds 60
+fuzz:
+	python3 tools/program_fuzz/run.py $(FUZZ_FLAGS)
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.
@@ -92,7 +102,7 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o $@
 
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # Full standalone CLI rebuild: stage2 payload + Deno compile.

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { compile, runFile } from "./index.mjs";
+import { compile, runFile, runSource } from "./index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fix = (name) => join(here, "fixtures", name);
@@ -51,4 +51,24 @@ test("imports shadow globals", async () => {
   assert.equal(code, 0);
   assert.equal(lines.length, 1);
   assert.match(lines[0], /sqrt 16 = 4/);
+});
+
+test("a program of many statements compiles and runs", async () => {
+  const count = 1000;
+  const lines = Array.from({ length: count }, (_, i) => `g = g + ${i}\nprintln(get())\n`);
+  let out = "";
+  const code = await runSource(`g := 0\nfn get() Int { g }\n${lines.join("")}`, {
+    stdout: { write: (chunk) => { out += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk); return true; } },
+  });
+  assert.equal(code, 0);
+  assert.equal(out.trim().split("\n").at(-1), String((count * (count - 1)) / 2));
+});
+
+test("runaway recursion still ends in a RangeError, in Twinkle and in JavaScript", async () => {
+  await assert.rejects(
+    () => runSource("fn down(n: Int) Int { 1 + down(n + 1) }\nprintln(down(0))\n"),
+    RangeError,
+  );
+  const recurse = () => recurse() + 1;
+  assert.throws(recurse, RangeError);
 });

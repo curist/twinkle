@@ -126,6 +126,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "type parameters of an inferred result have ordinary names",
+      fn() {
+        src := "type A = .{ n: Int }\nfn pair<B>(x: B) { (x, []) }\np: (Int, Vector<Int>) = pair(1)\n"
+        state := state_with_doc("file:///a.tw", src)
+        step := state.handle_message(sig_help_request(1, "file:///a.tw", 2, 29))
+        info := try extract_sig_help(step)
+
+        case info {
+          .Some(h) => try assert.equal(h.label, "fn pair(x: B) (B, Vector<C>)"),
+          .None => return .Err("expected signature help, got null"),
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "cursor after first comma reports active parameter 1",
       fn() {
         // fn add(a: Int, b: Int) Int { a + b }

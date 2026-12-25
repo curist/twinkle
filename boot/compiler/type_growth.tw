@@ -1,0 +1,91 @@
+//! When to stop an inference that repeats itself until the types stay the same.
+//!
+//! The types of functions that use their own results at several types can grow without end, and
+//! no rule tells for each program whether they do. But types that settle get there step by
+//! step: each open part that was there at some point becomes known or joined with another one
+//! only once, and what still changes gets less. If neither happens for many rounds, only what
+//! was added lately changes, and that goes on.
+
+use .mono_type.{MonoType}
+use .type_util.{type_parts}
+
+pub type Growth = .{
+  // The rounds that any program gets, and those without progress that are allowed after them.
+  limit: Int,
+  rounds: Int,
+  // The types after the last round, and after the first `limit` ones.
+  last: Vector<MonoType>,
+  early: Vector<MonoType>,
+  // The fewest open parts of `early` that were still open, and the fewest that one round changed.
+  untouched: Int,
+  changed: Int,
+  idle: Int,
+}
+
+pub fn start(limit: Int) Growth {
+  .{ limit, rounds: 0, last: [], early: [], untouched: 0, changed: 0, idle: 0 }
+}
+
+/// Note the types that a round found. The open parts of each one are type variables.
+pub fn after_round(growth: Growth, types: Vector<MonoType>) Growth {
+  growth.rounds = .inc()
+
+  if growth.rounds <= growth.limit {
+    if growth.rounds == growth.limit {
+      growth.last = types
+      growth.early = types
+      growth.untouched = still_open(types, types)
+      growth.changed = growth.untouched
+    }
+
+    return growth
+  }
+
+  untouched := still_open(growth.early, types)
+  changed := still_open(growth.last, growth.last) - still_open(growth.last, types)
+  growth.idle = if untouched < growth.untouched or changed < growth.changed {
+    0
+  } else {
+    growth.idle + 1
+  }
+  growth.untouched = .min(untouched)
+  growth.changed = .min(changed)
+  growth.last = types
+  growth
+}
+
+/// Whether the types have not come closer to an end for many rounds.
+pub fn is_stuck(growth: Growth) Bool {
+  growth.idle >= growth.limit
+}
+
+// How many different open parts `after` has where `before` has open ones.
+fn still_open(before: Vector<MonoType>, after: Vector<MonoType>) Int {
+  count := 0
+
+  for ty, i in before {
+    count = count + open_in(ty, after[i], Dict.new()).len()
+  }
+
+  count
+}
+
+fn open_in(before: MonoType, after: MonoType, found: Dict<String, Bool>) Dict<String, Bool> {
+  case before {
+    .Var(_) => case after {
+      .Var(name) => found[name] = true,
+      _ => {},
+    },
+    _ => {
+      parts := type_parts(after)
+
+      for part, i in type_parts(before) {
+        if i < parts.len() {
+          found = open_in(part, parts[i], found)
+        }
+      }
+    },
+  }
+
+  found
+}

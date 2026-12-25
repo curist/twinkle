@@ -1,0 +1,252 @@
+// An operator is checked against the types that its operands have in the end, wherever they are
+// told. So a program whose values get their types after the use is accepted or rejected like
+// the one with annotations.
+use @std.testing as runner
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+use compiler.resolver.{ResolvedEnv}
+use tests.helpers.codegen_harness
+
+type Operand = .{ ty: String, value: String }
+
+// The operator, with `a` and `b` for its operands.
+type Use = .{ text: String, left: Operand, right: Operand }
+
+type Place = { Statement, Closure, Function }
+
+fn messages(source: String) Vector<String> {
+  messages_in(base_env.builtin_env(), source)
+}
+
+fn messages_in(env: ResolvedEnv, source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := env.resolve(parsed.value)
+
+  collect d in resolved.diagnostics.concat(
+    checker.check(parsed.value, resolved.env, false).diagnostics,
+  ) {
+    d.message()
+  }
+}
+
+fn operands() Vector<Operand> {
+  [
+    .{ ty: "Int", value: "7" },
+    .{ ty: "Float", value: "2.5" },
+    .{ ty: "Byte", value: "\"a\".utf8_bytes()[0]" },
+    .{ ty: "Bool", value: "true" },
+    .{ ty: "String", value: "\"s\"" },
+    .{ ty: "R", value: "R.{ x: 1 }" },
+    .{ ty: "E", value: "E.On" },
+  ]
+}
+
+// Each operator with both operands open, and with one.
+fn uses() Vector<Use> {
+  out: Vector<Use> = []
+  open := "a.get()[0]"
+
+  for left in operands() {
+    for op in ["-", "~", "!"] {
+      out = .append(.{ text: "${op}${open}", left, right: left })
+    }
+
+    for right in operands() {
+      for op in ["+", "%", "<", ">=", "==", "&", "<<", "..", "and"] {
+        // Different types matter only where `Int`, `Byte` and `Float` meet, or not at all.
+        if left.ty != right.ty and ![left.ty, right.ty].contains("Byte") {
+          continue
+        }
+
+        for (l, r) in [
+          (open, "b.get()[0]"),
+          (open, "(${right.value})"),
+          ("(${left.value})", "b.get()[0]"),
+        ] {
+          out = .append(.{ text: "${l} ${op} ${r}", left, right })
+        }
+      }
+    }
+  }
+
+  out
+}
+
+fn program(use_: Use, place: Place, annotated: Bool) String {
+  binding := fn(name: String, operand: Operand) {
+    ty := if annotated {
+      ": Cell<Vector<${operand.ty}>> ="
+    } else {
+      " :="
+    }
+    "${name}${ty} Cell.new([])"
+  }
+  tell := "a.set([${use_.left.value}])\nb.set([${use_.right.value}])"
+  before := "type R = .{ x: Int }\ntype E = { On, Off(Int) }\n${binding("a", use_.left)}\n${binding(
+    "b",
+    use_.right,
+  )}"
+  body := case place {
+    .Statement => "fn put() Void {\n${tell}\n}\nput()\nr := ${use_.text}",
+    .Closure => "f := fn() {\nr := ${use_.text}\n}\n${tell}\nf()",
+    .Function => "fn f() Void {\nr := ${use_.text}\n}\nfn put() Void {\n${tell}\n}\nput()\nf()",
+  }
+  "${before}\n${body}"
+}
+
+fn test_same_as_annotated() Result<Void, String> {
+  env := base_env.builtin_env()
+
+  for use_ in uses() {
+    for place in [Place.Statement, .Closure, .Function] {
+      expected := messages_in(env, use_.program(place, true))
+      source := use_.program(place, false)
+      found := messages_in(env, source)
+
+      if found == ["the type of `a` is not known here"]
+        or found == ["the type of `b` is not known here"] {
+        if place == .Statement {
+          continue
+        }
+      }
+
+      accepted := found.len() == 0
+
+      if accepted != (expected.len() == 0) {
+        return .Err("${found}, not ${expected}: ${source}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// A `Byte` gives an `Int`, and each operand is compiled with its own type.
+fn test_values() Result<Void, String> {
+  for (use_, expected) in [
+    ("a[0] + a[0]", 194),
+    ("a[0] + b[0]", 100),
+    ("b[0] + a[0]", 100),
+    ("a[0] + 1", 98),
+    ("0 - (1 - a[0])", 96),
+    ("0 - -a[0]", 97),
+    ("(a[0] + a[0]) / 2 - a[0]", 0),
+    ("(a[0] & a[0]) + (b[0] | a[0])", 196),
+    ("0 - ~a[0]", 98),
+    ("if a[0] == 97 { 1 } else { 0 }", 1),
+    ("if 97 == a[0] and a[0] != b[0] { 1 } else { 0 }", 1),
+    ("if b[0] < a[0] and a[0] >= a[0] { 1 } else { 0 }", 1),
+    ("\"\${a[0] + a[0]}\".len()", 3),
+  ] {
+    text := use_.replace("a[", "c.get()[").replace("b[", "d.get()[")
+    tell := "c.set(\"a\".utf8_bytes())\nd.set([3])"
+
+    for source in [
+      "f := fn() { ${text} }\n${tell}\nproc.exit(f())",
+      "fn f() Int { ${text} }\nfn put() Void {\n${tell}\n}\nput()\nproc.exit(f())",
+    ] {
+      got := try codegen_harness
+        .run_exit_code("use @std.proc\nc := Cell.new([])\nd := Cell.new([])\n${source}")
+        .map_err(fn(e) {
+          "${e}: ${source}"
+        })
+
+      if got != expected {
+        return .Err("exit code ${got}, not ${expected}: ${source}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// A closure takes its types from its uses.
+fn test_closure_parameters() Result<Void, String> {
+  for (closure, uses, expected) in [
+    ("fn(x, y) { x + y }", "r: Int = f(1, 2)", []),
+    ("fn(x, y) { x + y }", "r: Float = f(1.0, 2.0) * 2.0", []),
+    ("fn(x, y) { x + y }", "r := f(1, 2).to_string()", []),
+    ("fn(x, y) { x + y }", "r := f(\"a\", \"b\")", ["cannot concatenate strings with `+`"]),
+    (
+      "fn(x, y) { x < y }",
+      "r := f(true, false)",
+      ["type argument Bool does not satisfy Ord required by <: type Bool does not satisfy Ord"],
+    ),
+    ("fn(x) { x + 1 }", "r := f(b)", []),
+    ("fn(x) { x + 1 }", "r := f(true)", ["arithmetic operator not supported for Bool"]),
+    ("fn(x) { -x }", "r := f(true)", ["negation not supported for Bool"]),
+    ("fn(x) { x + 1 }", "", []),
+    ("fn(x) {\n y: Float = -x\n x.to_string() }", "r := f(1.0)", []),
+    ("fn(x) { x == error(\"no\") or error(\"no\") < x }", "r := f(1)", []),
+    ("fn(x) { x == error(\"no\") }", "", []),
+    (
+      "fn(x) { x + error(\"no\") }",
+      "",
+      ["cannot infer type for this expression", "cannot infer type for this expression"],
+    ),
+    // An `Int` where nothing else is told in time.
+    ("fn(x) {\n y := x + 1\n x.to_string() }", "r := f(1)", []),
+    ("fn(x) {\n y := x == 1\n case x { 1 => 2, _ => 3 } }", "r := f(1)", []),
+  ] {
+    for source in [
+      "b := \"a\".utf8_bytes()[0]\nf := ${closure}\n${uses}",
+      "fn all() Void {\nb := \"a\".utf8_bytes()[0]\nf := ${closure}\n${uses}\n}",
+    ] {
+      found := messages(source)
+      expected: Vector<String> = expected
+
+      if found != expected {
+        return .Err("${found}, not ${expected}: ${source}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// The result of a function without an annotation comes from an operator that waits.
+fn test_results() Result<Void, String> {
+  for functions in [
+    ["fn sum() { c.get()[0] + c.get()[0] }", "fn put() Void { c.set(\"a\".utf8_bytes()) }"],
+    [
+      "fn first() { c.get()[0] }",
+      "fn sum() { first() + first() }",
+      "fn put() Void { c.set(\"a\".utf8_bytes()) }",
+    ],
+  ] {
+    for order in [functions, functions.reverse()] {
+      source := "use @std.proc\nc := Cell.new([])\n${order.join("\n")}\nfn end() Void {\nr: Int = sum()\nproc.exit(r)\n}\nput()\nend()"
+      got := try codegen_harness
+        .run_exit_code(source)
+        .map_err(fn(e) {
+          "${e}: ${source}"
+        })
+
+      if got != 194 {
+        return .Err("exit code ${got}: ${source}")
+      }
+    }
+  }
+
+  // Not a function that gives any type.
+  found := messages(
+    "c := Cell.new([])\nfn sum() { c.get()[0] + c.get()[0] }\nfn use_() Void { s: String = sum() }\nfn put() Void { c.set([1]) }",
+  )
+
+  if found == ["type mismatch: expected String, found Int"] {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("open_operators")
+    .test("the types are told after the use", test_same_as_annotated)
+    .test("the values are right", test_values)
+    .test("the parameters of a closure", test_closure_parameters)
+    .test("the result of a function", test_results)
+}

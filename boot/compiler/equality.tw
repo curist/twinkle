@@ -5,10 +5,23 @@
 //! shape, nor a `Cell` from a record with one field. So wherever a type with a rule of its
 //! own is part of a larger one, the larger type gets a generated function that compares
 //! its parts, each by its own rule.
+//!
+//! Enums get such a function in any case. To pass one to the runtime, it is copied with
+//! everything that it holds directly, and a copy no longer shows that both sides are the
+//! same value.
+//!
+//! Every generated function first asks whether both sides are the same reference. Without
+//! that, comparing a value with shared parts takes as long as there are paths through it.
+//!
+//! Comparing a recursive value recurses, and every local of a function takes space in each of
+//! its frames. So a function that recurses compares only a few parts and leaves the rest to
+//! another function, by a tail call. An enum has one function that looks at the variant, and
+//! others for the payload of one variant each. How deep a value may be does then not depend
+//! on the number of its variants or parts.
 
 use compiler.builtin_refs
 use compiler.core_ir.{
-  CoreExpr, CoreExprKind, CorePattern, FieldId, FuncId, LocalId, MatchArm, Param, VariantId,
+  CoreExpr, CoreExprKind, CorePattern, FieldId, FuncId, LocalId, MatchArm, Param,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeDef}
@@ -24,8 +37,20 @@ pub type EqualityOps = .{
   dict_get_unsafe: FuncId,
 }
 
-/// A generated comparison of two values: the parameters and the body of a function.
-pub type EqualityFunction = .{ params: Vector<Param>, body: CoreExpr }
+/// A generated function that compares two values, or some of their parts. The functions of one type call each other by `method`, which is "eq"
+/// for the one that compares any two values. The other names contain a space, so no method
+/// of the type has them.
+pub type EqualityFunction = .{ method: String, params: Vector<Param>, body: CoreExpr }
+
+// The parts of a record, or of an enum value of one variant.
+type Shape = .{ variant: Int?, name: String, parts: Vector<MonoType> }
+
+// Each arm of a match and each part is a block inside the one before, and the compiler
+// recurses into them.
+max_nested := 64
+
+// How many parts a function compares if comparing them can recurse.
+max_recursing := 3
 
 /// Types that compile to a Wasm instruction or, for String, to a direct call.
 pub fn has_primitive_eq(ty: MonoType) Bool {
@@ -130,6 +155,21 @@ pub fn mentions(ty: MonoType, found: Dict<Int, Bool>) Bool {
   }
 }
 
+/// Whether values of type `ty` are compared by a generated function. `own_rule` holds the
+/// types that the runtime cannot compare.
+pub fn needs_generated_eq(env: ResolvedEnv, ty: MonoType, own_rule: Dict<Int, Bool>) Bool {
+  is_enum := case ty {
+    .Optional(_) => true,
+    .Result(_, _) => true,
+    .Named(tid, _) => case env.lookup_type_def(tid) {
+      .Some(.Sum(_, _, _)) => true,
+      _ => false,
+    },
+    _ => false,
+  }
+  is_enum or mentions(ty, own_rule)
+}
+
 /// Compare `left` and `right`, by the rule of their type.
 pub fn eq_expr(left: CoreExpr, right: CoreExpr) CoreExpr {
   .{ kind: .ContractCall(.Eq, "eq", left, [right]), ty: .Bool, span: left.span }
@@ -142,49 +182,83 @@ left_id: LocalId = .{ id: 0 }
 right_id: LocalId = .{ id: 1 }
 first_free_local := 2
 
-/// The function that compares two values of type `ty` part by part. Returns None for a
+/// The functions that compare two values of type `ty` part by part. Returns None for a
 /// type without parts.
-pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Span) EqualityFunction? {
+pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Span) Vector<
+  EqualityFunction,
+>? {
   b := EqualityBuilder.{ env, ops, span }
   left := b.local(left_id, ty)
   right := b.local(right_id, ty)
+  helpers: Vector<EqualityFunction> = []
   body := case ty {
     .Vector(elem) => b.compare_vectors(left, right, elem),
     .Dict(key, value) => b.compare_dicts(left, right, key, value),
     .Optional(inner) => {
       none := builtin_refs.option_none(env)
       some := builtin_refs.option_some(env)
-      b.compare_variants(left, right, none.tid, [(none.vid, []), (some.vid, [inner])])
+      shapes: Vector<Shape> = [
+        .{ variant: .Some(none.vid), name: "None", parts: [] },
+        .{ variant: .Some(some.vid), name: "Some", parts: [inner] },
+      ]
+      b.compare_variants(left, right, none.tid, shapes, 0)
     },
     .Result(ok_ty, err_ty) => {
       ok := builtin_refs.result_ok(env)
       err := builtin_refs.result_err(env)
-      b.compare_variants(left, right, ok.tid, [(ok.vid, [ok_ty]), (err.vid, [err_ty])])
+      shapes: Vector<Shape> = [
+        .{ variant: .Some(ok.vid), name: "Ok", parts: [ok_ty] },
+        .{ variant: .Some(err.vid), name: "Err", parts: [err_ty] },
+      ]
+      b.compare_variants(left, right, ok.tid, shapes, 0)
     },
     .Named(tid, args) => case try env.lookup_type_def(tid) {
       .Record(_, type_params, fields) => {
-        pairs := collect f, i in fields {
-          field_ty := subst_type_params(f.ty, type_params, args)
-          field := FieldId.{ id: i }
-          (b.expr(.RecordGet(left, field), field_ty), b.expr(.RecordGet(right, field), field_ty))
+        shape := Shape.{
+          variant: .None,
+          name: "part",
+          parts: fields.map(fn(f) { subst_type_params(f.ty, type_params, args) }),
         }
-        b.all_equal(pairs)
+        groups := shape.part_groups()
+        helpers = collect g in 1..groups.len() {
+          b.function(
+            shape.group_method(g),
+            left,
+            right,
+            b.compare_fields(left, right, shape, groups, g),
+          )
+        }
+        b.compare_fields(left, right, shape, groups, 0)
       },
       .Sum(_, type_params, variants) => {
         shapes := collect v, i in variants {
-          (i, v.fields.map(fn(f) { subst_type_params(f, type_params, args) }))
+          Shape.{
+            variant: .Some(i),
+            name: v.name,
+            parts: v.fields.map(fn(f) { subst_type_params(f, type_params, args) }),
+          }
         }
-        b.compare_variants(left, right, tid, shapes)
+        helpers = b.variant_functions(left, right, tid, shapes)
+        b.compare_variants(left, right, tid, shapes, 0)
       },
       .Alias(_, type_params, target) => {
         target_ty := subst_type_params(target, type_params, args)
-        eq_expr(b.local(left_id, target_ty), b.local(right_id, target_ty))
+        b.returned(eq_expr(b.local(left_id, target_ty), b.local(right_id, target_ty)))
       },
     },
     _ => return .None,
   }
 
-  .Some(.{ params: [.{ local: left_id, ty }, .{ local: right_id, ty }], body })
+  same := b.expr(.BinOp(.Eq, left, right), .Bool)
+  .Some(
+    [b.function("eq", left, right, b.expr(.If(same, b.bool_lit(true), body), .Bool))].concat(
+      helpers,
+    ),
+  )
+}
+
+fn function(b: EqualityBuilder, method: String, left: CoreExpr, right: CoreExpr, body: CoreExpr) EqualityFunction {
+  .{ method, params: [.{ local: left_id, ty: left.ty }, .{ local: right_id, ty: right.ty }], body }
 }
 
 fn expr(b: EqualityBuilder, kind: CoreExprKind, ty: MonoType) CoreExpr {
@@ -203,14 +277,25 @@ fn call(b: EqualityBuilder, func: FuncId, args: Vector<CoreExpr>, ty: MonoType) 
   b.expr(.Call(b.expr(.GlobalFunc(func), .Void), args), ty)
 }
 
-// Compare the pairs in order and stop at the first that differs.
-fn all_equal(b: EqualityBuilder, pairs: Vector<(CoreExpr, CoreExpr)>) CoreExpr {
-  result := b.bool_lit(true)
+// A call becomes a tail call only if it is returned where it stands.
+fn returned(b: EqualityBuilder, value: CoreExpr) CoreExpr {
+  b.expr(.Return(.Some(value)), .Bool)
+}
+
+// Leave by a tail call to another function of the same type.
+fn call_method(b: EqualityBuilder, method: String, left: CoreExpr, right: CoreExpr) CoreExpr {
+  b.returned(b.expr(.ContractCall(.Eq, method, left, [right]), .Bool))
+}
+
+// Compare the pairs in order and stop at the first that differs. If none does, `then`
+// decides. Without a `then`, the last pair is compared by a tail call.
+fn all_equal(b: EqualityBuilder, pairs: Vector<(CoreExpr, CoreExpr)>, then: CoreExpr?) CoreExpr {
+  result := then.unwrap_or(b.bool_lit(true))
 
   for i in 0..pairs.len() {
     (left, right) := pairs[pairs.len() - 1 - i]
-    result = if i == 0 {
-      eq_expr(left, right)
+    result = if i == 0 and then.is_none() {
+      b.returned(eq_expr(left, right))
     } else {
       b.expr(.If(eq_expr(left, right), result, b.bool_lit(false)), .Bool)
     }
@@ -219,42 +304,220 @@ fn all_equal(b: EqualityBuilder, pairs: Vector<(CoreExpr, CoreExpr)>) CoreExpr {
   result
 }
 
+// Which parts are compared by an operation, and which by a call that can recurse.
+fn split_parts(shape: Shape) (Vector<Int>, Vector<Int>) {
+  simple: Vector<Int> = []
+  recursing: Vector<Int> = []
+
+  for ty, i in shape.parts {
+    if has_primitive_eq(ty) {
+      simple = .append(i)
+    } else {
+      recursing = .append(i)
+    }
+  }
+
+  (simple, recursing)
+}
+
+// Which parts each function compares, by index. The simple ones come first: if they differ,
+// nothing else has to be compared, and if only one other follows, it gets a tail call.
+fn part_groups(shape: Shape) Vector<Vector<Int>> {
+  (simple, recursing) := shape.split_parts()
+
+  if simple.len() <= max_nested and recursing.len() <= 1 or shape.parts.len() <= max_recursing {
+    return [simple.concat(recursing)]
+  }
+
+  in_groups(simple, max_nested).concat(in_groups(recursing, max_recursing))
+}
+
+fn in_groups(parts: Vector<Int>, size: Int) Vector<Vector<Int>> {
+  groups: Vector<Vector<Int>> = []
+
+  for part, i in parts {
+    if i % size == 0 {
+      groups = .append([])
+    }
+
+    groups[groups.len() - 1] = groups[groups.len() - 1].append(part)
+  }
+
+  groups
+}
+
+// The name of the function for the group `g`.
+fn group_method(shape: Shape, g: Int) String {
+  if g == 0 {
+    "eq ${shape.name}"
+  } else {
+    "eq ${shape.name} ${g}"
+  }
+}
+
+fn after_group(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  shape: Shape,
+  groups: Vector<Vector<Int>>,
+  g: Int,
+) CoreExpr? {
+  if g + 1 < groups.len() {
+    .Some(b.call_method(shape.group_method(g + 1), left, right))
+  } else {
+    .None
+  }
+}
+
+fn compare_fields(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  shape: Shape,
+  groups: Vector<Vector<Int>>,
+  g: Int,
+) CoreExpr {
+  pairs := collect i in groups[g] {
+    ty := shape.parts[i]
+    field := FieldId.{ id: i }
+    (b.expr(.RecordGet(left, field), ty), b.expr(.RecordGet(right, field), ty))
+  }
+  b.all_equal(pairs, b.after_group(left, right, shape, groups, g))
+}
+
+// Whether the payload is compared where the variant is looked at: if no call other than a
+// tail call can recurse, or if the function has few locals anyway, as for a `Result`.
+fn is_compared_in_place(shape: Shape, variants: Vector<Shape>) Bool {
+  (simple, recursing) := shape.split_parts()
+
+  if simple.len() <= max_nested and recursing.len() <= 1 {
+    return true
+  }
+
+  variants.len() <= 2 and variants.fold(0, fn(n, v) { n + v.parts.len() }) <= 2
+}
+
+fn from_method(first: Int) String {
+  "eq from ${first}"
+}
+
+// Compare two values whose left one has a variant at `first` or after it.
 fn compare_variants(
   b: EqualityBuilder,
   left: CoreExpr,
   right: CoreExpr,
   tid: TypeId,
-  variants: Vector<(Int, Vector<MonoType>)>,
+  variants: Vector<Shape>,
+  first: Int,
 ) CoreExpr {
+  end := Int.min(first + max_nested, variants.len())
   next_local := first_free_local
-  different := MatchArm.{ pattern: .Wildcard, body: b.bool_lit(false) }
-  arms := collect variant in variants {
-    (vid, payload) := variant
-    pairs := collect ty, i in payload {
-      (b.local(.{ id: next_local + i }, ty), b.local(.{ id: next_local + payload.len() + i }, ty))
-    }
-    left_pattern := variant_of_locals(tid, vid, next_local, payload.len())
-    right_pattern := variant_of_locals(tid, vid, next_local + payload.len(), payload.len())
-    next_local = next_local + 2 * payload.len()
-    same := MatchArm.{ pattern: right_pattern, body: b.all_equal(pairs) }
-    right_arms := if variants.len() == 1 {
-      [same]
+  arms := collect i in first..end {
+    shape := variants[i]
+
+    if shape.is_compared_in_place(variants) {
+      groups := shape.part_groups()
+      arm := b.compare_payload(left, right, tid, shape, groups, 0, variants.len() == 1, next_local)
+      next_local = next_local + 2 * shape.parts.len()
+      arm
     } else {
-      [same, different]
+      MatchArm.{
+        pattern: shape.pattern(tid, [], 0),
+        body: b.call_method(shape.group_method(0), left, right),
+      }
     }
-    MatchArm.{ pattern: left_pattern, body: b.expr(.Match(right, right_arms), .Bool) }
   }
+
+  if end < variants.len() {
+    arms = .append(.{ pattern: .Wildcard, body: b.call_method(from_method(end), left, right) })
+  }
+
   b.expr(.Match(left, arms), .Bool)
 }
 
-fn variant_of_locals(tid: TypeId, vid: Int, first: Int, count: Int) CorePattern {
-  .Variant(
-    tid,
-    VariantId.{ id: vid },
-    collect i in 0..count {
-      CorePattern.Var(.{ id: first + i })
-    },
-  )
+// The functions that the comparison of an enum calls for some of its variants.
+fn variant_functions(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  tid: TypeId,
+  variants: Vector<Shape>,
+) Vector<EqualityFunction> {
+  out: Vector<EqualityFunction> = []
+  is_only := variants.len() == 1
+
+  for shape in variants {
+    if shape.is_compared_in_place(variants) {
+      continue
+    }
+
+    groups := shape.part_groups()
+
+    for g in 0..groups.len() {
+      arm := b.compare_payload(left, right, tid, shape, groups, g, is_only, first_free_local)
+      body := b.expr(.Match(left, b.or_different(arm, is_only)), .Bool)
+      out = .append(b.function(shape.group_method(g), left, right, body))
+    }
+  }
+
+  first := max_nested
+
+  for first < variants.len() {
+    body := b.compare_variants(left, right, tid, variants, first)
+    out = .append(b.function(from_method(first), left, right, body))
+    first = first + max_nested
+  }
+
+  out
+}
+
+// The arm for a left value of the variant `shape`. It compares the group `g` of the payload.
+fn compare_payload(
+  b: EqualityBuilder,
+  left: CoreExpr,
+  right: CoreExpr,
+  tid: TypeId,
+  shape: Shape,
+  groups: Vector<Vector<Int>>,
+  g: Int,
+  is_only: Bool,
+  first_local: Int,
+) MatchArm {
+  group := groups[g]
+  pairs := collect part, k in group {
+    ty := shape.parts[part]
+    (b.local(.{ id: first_local + k }, ty), b.local(.{ id: first_local + group.len() + k }, ty))
+  }
+  same := MatchArm.{
+    pattern: shape.pattern(tid, group, first_local + group.len()),
+    body: b.all_equal(pairs, b.after_group(left, right, shape, groups, g)),
+  }
+  .{
+    pattern: shape.pattern(tid, group, first_local),
+    body: b.expr(.Match(right, b.or_different(same, is_only)), .Bool),
+  }
+}
+
+fn or_different(b: EqualityBuilder, arm: MatchArm, is_only: Bool) Vector<MatchArm> {
+  if is_only {
+    [arm]
+  } else {
+    [arm, .{ pattern: .Wildcard, body: b.bool_lit(false) }]
+  }
+}
+
+// Match the variant and store the parts in `bound` in locals from `first_local` on.
+fn pattern(shape: Shape, tid: TypeId, bound: Vector<Int>, first_local: Int) CorePattern {
+  parts := collect _ in shape.parts {
+    CorePattern.Wildcard
+  }
+
+  for part, k in bound {
+    parts[part] = .Var(.{ id: first_local + k })
+  }
+
+  .Variant(tid, .{ id: shape.variant.unwrap() }, parts)
 }
 
 fn compare_vectors(b: EqualityBuilder, left: CoreExpr, right: CoreExpr, elem: MonoType) CoreExpr {

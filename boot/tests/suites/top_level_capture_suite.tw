@@ -443,13 +443,13 @@ fn test_defer_creating_closures() Result<Void, String> {
   )
 }
 
-// Each deferred block works on its own copy, as it does inside a function.
-fn test_defer_rebinding_its_capture() Result<Void, String> {
+// A new variable of a deferred block starts from the captured value.
+fn test_defer_binding_the_name_of_its_capture() Result<Void, String> {
   assert_deferred_log(
     \\n := 0
     \\defer note_int(n)
     \\defer {
-    \\  n = n + 1
+    \\  n := n + 1
     \\  note_int(n)
     \\}
     \\if true { n = 10 }
@@ -543,7 +543,7 @@ pub fn suite() runner.Suite {
     .test("imported variables", test_imported_variables)
     .test("defer keeps values from its statement", test_defer_updates)
     .test("closures created by a defer", test_defer_creating_closures)
-    .test("a defer that rebinds its capture", test_defer_rebinding_its_capture)
+    .test("a defer that binds the name of its capture", test_defer_binding_the_name_of_its_capture)
     .test("defers in top-level blocks", test_defer_in_top_level_blocks)
     .test("tasks that outlive an update", test_tasks_outlive_an_update)
     .test("a long block after a closure", test_long_block_after_a_closure)

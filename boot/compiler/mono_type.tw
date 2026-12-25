@@ -132,6 +132,24 @@ fn type_keys(head: String, args: Vector<MonoType>) String {
   key
 }
 
+/// The name of a type variable that the checker made up. No identifier begins like it.
+pub fn inferred_type_var(index: Int) String {
+  "'${index}"
+}
+
+pub fn is_inferred_type_var(name: String) Bool {
+  name.starts_with("'")
+}
+
+/// How to show a type variable to the user. One that is not in the source has no name.
+pub fn shown_type_var(name: String) String {
+  if is_inferred_type_var(name) {
+    "_"
+  } else {
+    name
+  }
+}
+
 // Debug-only type stringifier — Named types render as raw ids (e.g. "Named(3)").
 // Prefer ty_to_string_env (in resolver) for user-facing diagnostics.
 pub fn ty_to_string(ty: MonoType) String {
@@ -145,7 +163,7 @@ pub fn ty_to_string(ty: MonoType) String {
     .Anyref_ => "Anyref",
     .ExternRef(tid) => "ExternRef(${tid.id})",
     .Never => "Never",
-    .Var(n) => n,
+    .Var(n) => shown_type_var(n),
     .MetaVar(id) => "?${id}",
     .Vector(inner) => "Vector<${inner.ty_to_string()}>",
     .Dict(k, v) => "Dict<${k.ty_to_string()}, ${v.ty_to_string()}>",

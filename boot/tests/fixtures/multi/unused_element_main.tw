@@ -1,0 +1,5 @@
+use @std.proc
+
+use .unused_element_lib
+
+proc.exit(unused_element_lib.total())

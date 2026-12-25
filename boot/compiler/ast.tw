@@ -29,6 +29,14 @@ pub type ImportValueItem = .{ name: String, alias: String?, span: Span }
 
 pub type ImportTypeItem = .{ name: String, alias: String?, span: Span }
 
+/// The name in the module, the one it gets with `as`, and the place.
+pub fn parts(item: ImportItem) (String, String?, Span) {
+  case item {
+    .Value(v) => (v.name, v.alias, v.span),
+    .Type(t) => (t.name, t.alias, t.span),
+  }
+}
+
 pub type TypeParam = .{ name: String, bounds: Vector<TypePath>, span: Span }
 
 /// Extract plain type-parameter names from a list of TypeParam.
@@ -169,7 +177,7 @@ pub type ExprKind = {
   Index(Expr, Expr),
   BlockExpr(Block),
   If(Expr, Block, Expr?),
-  Case(Expr, Vector<CaseArm>),
+  Case(Expr, Vector<CaseArm>, CaseEnd),
   Cond(Vector<CondArm>),
   Array(Vector<Expr>),
   Tuple(Vector<Expr>),
@@ -197,6 +205,14 @@ pub type StringPart = { Literal(String), Interpolation(Expr) }
 pub type RecordEntry = .{ name: String, value: Expr?, span: Span }
 
 pub type CaseArm = .{ pattern: Pattern, expr: Expr, span: Span }
+
+// Where another arm can be added. The span of a `case` in parentheses includes those.
+pub type CaseEnd = .{
+  // The start of the closing brace.
+  brace: Int,
+  // Where a comma has to go first, if there is none after the last arm.
+  comma_at: Int?,
+}
 
 pub type CondArm = .{ condition: Expr?, body: Expr, span: Span }
 
@@ -323,6 +339,11 @@ pub fn mentioned_names(block: Block) Vector<String> {
   names_in_block([], block)
 }
 
+/// The names that an expression mentions, like `mentioned_names`.
+pub fn names_mentioned(expr: Expr) Vector<String> {
+  names_in_expr([], expr)
+}
+
 fn names_in_block(found: Vector<String>, block: Block) Vector<String> {
   block.fold_block(
     found,
@@ -351,6 +372,96 @@ pub fn pattern_variables(pat: Pattern) Vector<String> {
     _ => [],
   }
   subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+/// How the top level of a module declares a name.
+pub type Declared = { Exported, Private, InExtern(String), Nowhere }
+
+/// Whether another module can import `name`. Types start with an uppercase letter, functions
+/// and values do not, so a name says which of them it means.
+pub fn declared(module: Module, name: String) Declared {
+  found := Declared.Nowhere
+
+  for item in module.items {
+    is_pub := case item {
+      .Function(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .Type(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternType(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternFunction(decl) => {
+        if decl.name == name and decl.is_pub and found == Declared.Nowhere {
+          found = .InExtern(decl.module)
+        }
+
+        continue
+      },
+      .Stmt(stmt) => if stmt.bound_names().contains(name) {
+        case stmt {
+          .Let(ls) => ls.is_pub,
+          _ => false,
+        }
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+
+    if is_pub {
+      return .Exported
+    }
+
+    found = .Private
+  }
+
+  found
+}
+
+/// The names that a statement binds, but not one that it gives another value.
+pub fn bound_names(stmt: Stmt) Vector<String> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [ls.name]
+    },
+    .LetPattern(lp) => lp.pattern.pattern_variables(),
+    _ => [],
+  }
+}
+
+/// The names that `bound_names` gives, each with its place.
+pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [(ls.name, ls.name_span)]
+    },
+    .LetPattern(lp) => lp.pattern.places_in_pattern(),
+    _ => [],
+  }
+}
+
+fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
+  case pat.kind {
+    .Ident(name) => [(name, pat.span)],
+    .Tuple(subs) => subs.fold(
+      [],
+      fn(found: Vector<(String, Span)>, sub) { found.concat(sub.places_in_pattern()) },
+    ),
+    _ => [],
+  }
 }
 
 fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<String> {
@@ -440,7 +551,7 @@ fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
       names := params.map(fn(p) { p.name })
       found.under(names, name, fn(acc) { on_block(acc, body) })
     },
-    .Case(scrut, arms) => arms.fold(
+    .Case(scrut, arms, _) => arms.fold(
       on_expr(found, scrut),
       fn(acc, arm) {
         acc.under(
@@ -479,12 +590,12 @@ fn fold_optional<A>(expr: Expr?, acc: A, on_expr: fn(A, Expr) A) A {
   }
 }
 
-fn fold_block<A>(block: Block, acc: A, on_stmt: fn(A, Stmt) A, on_expr: fn(A, Expr) A) A {
+pub fn fold_block<A>(block: Block, acc: A, on_stmt: fn(A, Stmt) A, on_expr: fn(A, Expr) A) A {
   fold_optional(block.tail, block.stmts.fold(acc, on_stmt), on_expr)
 }
 
-// Visit the expressions and blocks directly inside a statement.
-fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+/// Visit the expressions and blocks directly inside a statement.
+pub fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
   case stmt {
     .Let(ls) => on_expr(acc, ls.value),
     .LetPattern(lp) => on_expr(acc, lp.value),
@@ -501,8 +612,9 @@ fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Bloc
   }
 }
 
-// Visit the expressions and blocks directly inside an expression.
-fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+/// Visit the expressions and blocks directly inside an expression. An entry written as
+/// `.{ name }` has none; see `punned_value`.
+pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
   on_entry := fn(cur: A, entry: RecordEntry) { fold_optional(entry.value, cur, on_expr) }
 
   case expr.kind {
@@ -532,7 +644,7 @@ fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Blo
       on_block(on_expr(acc, cond_e), then_block),
       on_expr,
     ),
-    .Case(scrut, arms) => arms.fold(on_expr(acc, scrut), fn(cur, arm) { on_expr(cur, arm.expr) }),
+    .Case(scrut, arms, _) => arms.fold(on_expr(acc, scrut), fn(cur, arm) { on_expr(cur, arm.expr) }),
     .Cond(arms) => arms.fold(
       acc,
       fn(cur, arm) { on_expr(fold_optional(arm.condition, cur, on_expr), arm.body) },
@@ -590,7 +702,7 @@ pub fn name(kind: ExprKind) String {
     .Index(_, _) => "Index",
     .BlockExpr(_) => "BlockExpr",
     .If(_, _, _) => "If",
-    .Case(_, _) => "Case",
+    .Case(_, _, _) => "Case",
     .Cond(_) => "Cond",
     .Array(_) => "Array",
     .Tuple(_) => "Tuple",

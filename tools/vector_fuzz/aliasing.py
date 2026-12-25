@@ -112,7 +112,7 @@ def gen(r,idx):
         elif c==20: L.append(p+f'acc = acc + mix({v}, {r.choice(V)}, {ie()})')
         elif c==21: L.append(p+f'acc = acc + mixg({g}.a, {g}, {ie()})')
         elif c==22:
-            f=fresh('f'); L.append(p+f'{f} := fn() {{ {v}[0] = «⟦{v}[0]⟧ + 1»  dg({v}) }}'); L.append(p+w(v)); L.append(p+f'acc = acc + {f}() + {f}()')
+            f=fresh('f'); L.append(p+f'{f} := fn() {{ own := {v}  own[0] = «⟦own[0]⟧ + 1»  dg(own) }}'); L.append(p+w(v)); L.append(p+f'acc = acc + {f}() + {f}()')
         elif c==23: L.append(p+f'cell.set({ve()})')
         elif c==24: L.append(p+f'{v} = cell.get()')
         elif c==25: L.append(p+f'cell.update(fn(x) {{ x[0] = «⟦x[0]⟧ + 3»  x }})')

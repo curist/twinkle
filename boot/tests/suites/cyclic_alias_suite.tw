@@ -1,0 +1,196 @@
+// Type aliases in modules that import each other. An alias stands for its target, from
+// whichever module of the cycle it is seen and whichever module is the entry.
+use @std.fs
+use @std.testing as runner
+
+use compiler.base_env.{builtin_env}
+use compiler.imports
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.codegen_harness
+
+// A name and the source of each module.
+type Program = Vector<(String, String)>
+
+root: String = "/tmp/twk_cyclic_alias_test"
+
+fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
+  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
+
+  for (name, source) in modules {
+    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  got := try codegen_harness
+    .run_path_exit_code("${root}/main.tw")
+    .map_err(fn(e) {
+      "${e}: ${modules}"
+    })
+
+  if got == expected {
+    .Ok({})
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${modules}")
+  }
+}
+
+fn error_messages(modules: Program, entry: String) Vector<String> {
+  docs := collect (name, text) in modules {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${root}/${name}.tw"),
+      text,
+      version: .Some(1),
+    }
+  }
+  env := builtin_env()
+  state := analyze.new_state(env, cache.empty(), overlay.from_documents(docs), root)
+  path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
+
+  collect d in analyze.analyze_module(identity.from_path(path), env, state).diagnostics {
+    case d.kind {
+      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      _ => continue,
+    }
+  }
+}
+
+// `a` declares the alias `T`, and `b` uses it, by name and with the name of the module.
+fn assert_alias(target: String, made: String, used: String) Result<Void, String> {
+  // An own alias of the other module's one, in both directions.
+  declared := "pub type ${target}\npub type Back = b.Again\npub fn z() Int { b.y() }\n"
+
+  for (import, name) in [("use a.{T}", "T"), ("use a.{T as Other}", "Other"), ("use a", "a.T")] {
+    applied := if target.starts_with("T<") {
+      "${name}<Int>"
+    } else {
+      name
+    }
+    b := [
+      import,
+      "pub type Again = ${applied}",
+      "pub type R = .{ one: ${applied}, some: ${applied}?, many: Vector<Again> }",
+      "pub fn make() ${applied} { ${made} }",
+      "pub fn read(x: ${applied}) Int { ${used} }",
+      "pub fn all() R { .{ one: make(), some: .Some(make()), many: [make()] } }",
+      "pub fn y() Int { f := fn(x: Again) ${applied} { x }\n read(f(make())) }",
+    ].join("\n")
+    body := "r := b.all()\nx: a.Back = r.one\nn := b.read(x) + b.read(r.many[0]) + b.read(r.some.unwrap_or(b.make())) + a.z()"
+
+    for uses in ["use a\nuse b", "use b\nuse a"] {
+      try assert_exits(
+        [
+          ("a", "use b\n${declared}"),
+          ("b", b),
+          ("main", "use @std.proc\n${uses}\n${body}\nproc.exit(n)\n"),
+        ],
+        28,
+      )
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_targets() Result<Void, String> {
+  for (target, made, used) in [
+    ("T = Int", "7", "x + 0"),
+    ("T = String", "\"sevenup\"", "x.len()"),
+    ("T = Vector<Int>", "[7]", "x[0]"),
+    ("T = Int?", ".Some(7)", "x.unwrap_or(0)"),
+    ("T = (Int, String)", "(7, \"a\")", "x._0"),
+    ("T = fn(Int) Int", "fn(n) { n + 6 }", "x(1)"),
+    ("T = Cell<Int>", "Cell.new(7)", "x.get()"),
+    ("T = Set<Int>", "Set.from_vector([1, 2, 3, 4, 5, 6, 7])", "x.len()"),
+    (
+      "T = Dict<String, Int>",
+      "{ d: Dict<String, Int> = Dict.new()\n d.set(\"a\", 7) }",
+      "x[\"a\"].unwrap_or(0)",
+    ),
+    ("T = Vector<Cell<Int>>", "[Cell.new(7)]", "x[0].get()"),
+    // Generic, and an alias of an alias.
+    ("T<A> = Vector<A>", "[7]", "x[0]"),
+    ("T<A> = Cell<(A, String)>", "Cell.new((7, \"a\"))", "x.get()._0"),
+    ("T = Mid\npub type Mid = Vector<Low>\npub type Low = Int", "[7]", "x[0]"),
+  ] {
+    try assert_alias(target, made, used)
+  }
+
+  .Ok({})
+}
+
+// Each alias names one of the other module.
+fn test_chain() Result<Void, String> {
+  a := "use b\npub type A = b.B\npub type C = b.D\npub type E = .{ n: Int }\npub fn z(x: A) Int { x[0].n }\n"
+  b := "use a\npub type B = Vector<a.C>\npub type D = a.E\npub fn make() a.A { [a.E.{ n: 9 }] }\npub fn y(x: B) Int { a.z(x) }\n"
+
+  for uses in ["use a\nuse b", "use b\nuse a"] {
+    try assert_exits(
+      [
+        ("a", a),
+        ("b", b),
+        ("main", "use @std.proc\n${uses}\nx: Vector<a.E> = b.make()\nproc.exit(b.y(x))\n"),
+      ],
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+// The methods of a type stay with it, also if the other module names it by an alias.
+fn test_methods() Result<Void, String> {
+  a := "use b\npub type P = .{ n: Int }\npub fn twice(p: P) Int { p.n * 2 }\npub type Same = b.Q\npub fn z(x: Same) Int { x.twice() }\n"
+  b := "use a\npub type Q = a.P\npub fn make() Q { .{ n: 4 } }\npub fn y() Int { a.z(make()) + 1 }\n"
+
+  for uses in ["use a\nuse b", "use b\nuse a"] {
+    try assert_exits(
+      [
+        ("a", a),
+        ("b", b),
+        ("main", "use @std.proc\n${uses}\nx: a.Same = b.make()\nproc.exit(b.y() + x.twice() - 8)\n"),
+      ],
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_circular() Result<Void, String> {
+  for (a, b) in [
+    ("pub type A = b.B", "pub type B = a.A"),
+    ("pub type A = Vector<b.B>", "pub type B = a.A?"),
+    ("pub type A = b.B\npub type C = b.D", "pub type B = a.C\npub type D = a.A"),
+    ("pub type A<T> = b.B<Vector<T>>", "pub type B<T> = a.A<T>"),
+  ] {
+    modules := [
+      ("a", "use b\n${a}\npub fn z() Int { 1 }\n"),
+      ("b", "use a\n${b}\npub fn y() Int { a.z() }\n"),
+      ("main", "use a\nprintln(\"\${a.z()}\")\n"),
+    ]
+
+    for entry in ["a", "b", "main"] {
+      found := error_messages(modules, entry)
+
+      if found.len() == 0
+        or !found.all(fn(m) { m.contains("circular") })
+        or !found.any(fn(m) { m.contains("/a.tw: ") })
+        or !found.any(fn(m) { m.contains("/b.tw: ") }) {
+        return .Err("${found}, not one for each module: ${modules}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("cyclic_aliases")
+    .test("an alias stands for any type", test_targets)
+    .test("a chain of aliases", test_chain)
+    .test("methods", test_methods)
+    .test("an alias that stands for itself", test_circular)
+}

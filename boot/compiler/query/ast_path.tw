@@ -294,7 +294,7 @@ fn path_in_expr_children(expr: Expr, offset: Int) Vector<NodeRef> {
         .None => [],
       }
     },
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       c := path_in_expr(scrutinee, offset)
 
       if c.len() > 0 {

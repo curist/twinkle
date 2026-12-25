@@ -4,6 +4,8 @@ import subprocess
 
 OUT = 'target/fuzz'
 os.makedirs(OUT, exist_ok=True)
+with open('tools/deno_v8_flags') as f:
+    V8_FLAGS = f.read().strip()
 
 
 def modes(wasm, reference):
@@ -18,7 +20,7 @@ def modes(wasm, reference):
 
 def run(path, compiler, env, command='run'):
     """Compiles and runs a program: exit code, output, end of the errors."""
-    p = subprocess.run(['deno', 'run', '--allow-read', '--allow-write', '--allow-env',
+    p = subprocess.run(['deno', 'run', f'--v8-flags={V8_FLAGS}', '--allow-read', '--allow-write', '--allow-env',
                         'tools/js_runtime/deno_main.mjs', command, path],
                        env={**os.environ, 'BOOT_WASM': compiler, **env},
                        capture_output=True, text=True, timeout=600)

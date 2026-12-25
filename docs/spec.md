@@ -91,6 +91,9 @@ Type alias — does **not** create a new distinct nominal type:
 type ID = Int
 ```
 
+The name of an alias also constructs and matches values like the name of its target: with
+`type Q = Point`, `Q.{ x: 1, y: 2 }` is a `Point`.
+
 Generic parameters may require one of Twinkle's compiler-recognized **contracts**
 as a bound (e.g. `<T: Stringify>`, `<C: IndexRead<E>, E>`) for syntax-level
 behavior. All other reusable behavior is passed explicitly as ordinary values,
@@ -109,7 +112,7 @@ type Point = .{ x: Int, y: Int }
 Record literal (two forms):
 
 ```tw
-// Anonymous — requires an expected record type from context
+// Anonymous — requires a record type from context (§14)
 p: Point = .{ x: 10, y: 20 }
 
 // Named constructor — always produces Point
@@ -141,6 +144,8 @@ case s {
   .UnitSquare => 1.0,
 }
 ```
+
+Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive unless it
 uses a `_ => ...` catch-all.
@@ -544,7 +549,25 @@ Consequences:
 
   ```tw
   x := 1
-  fn bad() { x = x + 1 }   // error: cannot rebind an outer-scope variable
+  fn bad() { x = x + 1 }   // error: cannot rebind `x`
+  ```
+
+  An update of a part (§7.6), as `x[0] = 1`, `x.f = 1` or `x = .append(1)`, rebinds the
+  variable too and is the same error. `x := x + 1` binds a new variable of the function.
+
+* **A top-level variable is not captured by a function**, since it is not a local of any
+  function. A named function reads it when it runs (§8.1), and so does a closure that is
+  created inside a named function. The same closure created by a top-level statement
+  captures the value:
+
+  ```tw
+  y := 1
+  at_top := fn() Int { y }                    // captures 1
+  fn make() fn() Int { fn() Int { y } }
+  inside := make()                            // reads y when it is called
+  y = 2
+  at_top()   // 1
+  inside()   // 2
   ```
 
 ### 7.8 Functions as Values
@@ -599,7 +622,11 @@ println("module loaded")
 Module-level value bindings are **module globals**: in scope for all functions
 regardless of source order, optionally `pub` for export, evaluated once at
 initialization. `pub` bindings cannot be rebound (each exported name is bound
-once); private bindings may be rebound at module scope following §7.4–7.5.
+once, so neither `=`, a second `:=` nor an update of a part, as `y[0] = 1`, may follow);
+private bindings may be rebound at module scope following §7.4–7.5. Only the module that
+binds a value can rebind it: `y = 1` and `y[0] = 1` are errors for an imported `y`, and
+`config.y[0] = 1` for a `y` of the module `config`. To share a value that changes, export a
+`Cell<T>`.
 
 A named function reads a module global when it runs, so it sees the value the
 variable has at the time of the call:
@@ -620,6 +647,39 @@ type is a runtime error.
 (no forward-declaration restriction). Value bindings and top-level expression
 statements execute top-to-bottom in source order, interleaved. Top-level
 expression statements introduce no name and must have type `Void`.
+
+**Type checking:** the top-level statements are checked first, in source order, like those of
+a function body. A statement can use only the values bound before it. Where it needs a type,
+as in `a[0].len()`, the statements before it must tell that type. The bodies of functions are
+checked after all statements, wherever the functions are declared, and decide what is still
+open then:
+
+```tw
+last := Cell.new([])
+fn put(n: Int) Void { last.set([n + step]) }        // last is a Cell<Vector<Int>>
+fn show() Void { println(last.get()[0].to_string()) }
+step := 2
+put(3)
+show()
+```
+
+If only the body of a function tells the type that a statement needs, the value needs an
+annotation. It makes no difference what else is annotated:
+
+```tw
+names: Cell<Vector<String>> = Cell.new([])   // an error without the type
+fn add(name: String) Void { names.update(fn(all) { all.append(name) }) }
+add("ada")
+println("${names.get()[0].len()}")
+```
+
+The same holds if the value is only used through a function without a result annotation, as
+`fn first() { names.get()[0] }`: the statement needs the result type of `first`.
+
+An operator needs the types of its operands too, so `a[0] + a[0]` is an error if no statement
+before it tells the type of `a`. In a closure or a function it is checked once the type is
+known, wherever that is told. So is `a[0] + 1`, also in a statement: it gives an `Int`, for an
+`Int` and for a `Byte`. If nothing else tells the type of `a[0]`, it is then an `Int`.
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
 no special `main`. When compiling to WebAssembly, this sequence lowers into a
@@ -670,7 +730,14 @@ use graphics.vector as gvec
 **Visibility.** `pub` exports a name; exported names are accessed qualified
 (`math.add`, `math.Point`). Values and types occupy **separate namespaces**, so a
 module may export both a type and a value of the same name without conflict
-(`option.Option<T>`, `option.Some`).
+(`option.Option<T>`, `option.Some`). Functions, top-level bindings and imported values
+share the value namespace.
+
+Without `pub`, only the module itself can use a name, also as a method: if `point.tw`
+declares `fn norm(p: Point) Int`, then `p.norm()` is an error in every other module. The
+fields of a record can be read wherever a value of its type is available. A method that
+provides a contract (§10.1) backs its operator or syntax in all modules without `pub`, so
+`"${p}"` works with a private `to_string`, while `p.to_string()` needs a public one.
 
 **Re-exports** have no special syntax — use explicit `pub` rebinding:
 
@@ -696,6 +763,11 @@ v.translate(3, 4)          // ok — inherent methods resolve via the type
 vector.scale(v, 2)         // error — "vector" is not in scope
 ```
 
+Each name must be exported by the module itself, with `pub`. Otherwise the `use` is an
+error, whether the name is used or not, and also if the prelude has a function of that name.
+A function of an extern block keeps the namespace of its block (§7.2): after `use e`, the
+function `abs` of `pub extern Math` in `e` is called `Math.abs`. It cannot be destructured.
+
 To use the type's inherent methods *and* the module as a qualified namespace,
 import both:
 
@@ -705,6 +777,23 @@ use math.vector.{Vec2}
 ```
 
 Wildcard imports (`use foo.*`) will never be supported.
+
+**Clashing names:**
+
+* A function or top-level binding of the module hides an imported function or value of the
+  same name. It is still available through its module: `use e` and `e.x`.
+* An imported function or value hides a prelude function of the same name.
+* Declaring a type with the name of an imported type is a compile-time error.
+* So is giving one name to two imported things, of two modules or of one, as in
+  `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
+  type from two modules, as with a re-export. Otherwise rename one: `use e.{x as e_x}`.
+* An imported value cannot have the name of an imported module: with `use config` and
+  `use a.{config}`, `config.size` could mean both. Name one of them with `as`. An imported
+  function may have the name of a module, as in `use date` and `use date.{date}`.
+* A parameter, a local or a top-level binding with the name of an imported module hides the
+  module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
+  `point.x` is the field. The types of the module can still be named, as in `point.Point`.
+* Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
 
 ---
 
@@ -727,17 +816,26 @@ Then `p.translate(1, 2)` desugars to a call to `translate` in the module where
 `Point` is declared. **Resolution is based on the receiver's type origin, not on
 imported module names** — the defining module need not be in scope, and a type
 obtained via destructured import (or received transitively) resolves methods the
-same way.
+same way. So a module that gets a value of a type can use the methods and contracts of
+that type, whether the value comes from an annotated result, an inferred one, a field or a
+top-level value, and in whatever order modules are imported. The name of the type still
+needs an import.
 
 **Dot resolution rules:**
 
 * Check record fields first, then the defining module's inherent methods.
 * A field-vs-inherent name collision makes the dot illegal.
+* A module that re-exports a type under its own name (`pub type Point = point.Point`) can add
+  methods to it. A method that another module has for that type already is a compile-time
+  error.
+* From another module, only a `pub` function can be called as a method (§8.2).
 * No trait/typeclass involvement; contract hooks (§10) are separate compiler rules.
 
 ### Built-in inherent methods
 
-Some built-in types define compiler-known inherent methods.
+Some built-in types define compiler-known inherent methods. Functions of these types that
+have no receiver are called through the type, as in `Set.new()`, or through an alias of it.
+With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 
 **Length** — exposed only via `.len()`:
 `Vector<T>.len()`, `String.len()` (UTF-8 byte length), `Dict<K,V>.len()`,
@@ -1116,7 +1214,9 @@ vs := collect (x, y), i in pairs { x + y + i } // destructured element + index
 ### Diverging branches
 
 Some paths do not complete normally: `return expr`, `break`, `continue`,
-`error("message")`, and infinite loops. `return`/`break`/`continue` are
+`error("message")`, and infinite loops. The value of a `return` starts on the same line: a
+line break after `return` or `break` ends the statement. Only a multiline string (§11) may
+start on the line after `return`. `return`/`break`/`continue` are
 statements, accepted directly as `case`/`cond` arm bodies (branch positions);
 elsewhere use a block when a statement is needed in expression position. When
 type-checking a multi-branch expression, branches that do not complete normally do
@@ -1188,7 +1288,8 @@ fn write_file(path: String, data: String) !IoError {
   scope, the top-level initialization sequence acts as an implicit enclosing
   block, so its defers run when that sequence completes.
 * **Ordering:** multiple defers in a block run LIFO.
-* **Capture:** variables are captured by value at declaration time (like closures).
+* **Capture:** variables are captured by value at declaration time (like closures). So a
+  deferred expression cannot rebind a variable that is bound outside of it (§7.7).
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
   `break`, `continue`, and `try`-propagated `Err`.
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is
@@ -1247,6 +1348,8 @@ giving O(log₃₂ n) get/set/has.
 
 * **Key constraint:** `K` must be `Int`, `String`, or `Byte` — a compiler-known
   closed set. `Bool` keys are excluded (a two-entry dict should be a record).
+  Another type is a compile error, also where only the use of a generic function
+  tells the type.
 * `m[k]` reads a key, returning `V?`; `m[k] = v` desugars to `m = Dict.set(m, k, v)`.
 * **Order:** iteration (via `for`, `collect`, `Dict.keys`) is first-insertion
   order — updating an existing key keeps its position, removing a key preserves
@@ -1265,9 +1368,10 @@ membership, so insertion order does not affect equality. `Set<K>` participates i
 `Cell<T>` is an opaque, mutate-in-place container for explicit shared state (one
 of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2).
 If multiple names refer to the same cell, an update through one is visible through
-all of them. `==` compares cells by identity, not by content. A `Cell` does **not** change update-sugar semantics — `x.y = v`,
-`arr[i] = v`, and `m[k] = v` still rebuild-and-rebind. Its operations
-(`Cell.new`/`get`/`set`/`update`) are in [docs/API.md](API.md).
+all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
+change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
+rebuild-and-rebind. Its operations (`Cell.new`/`get`/`set`/`update`) are in
+[docs/API.md](API.md).
 
 ### 13.7 Tuples
 
@@ -1377,16 +1481,65 @@ behavior.
 Most expressions **synthesize** a type bottom-up (classic HM); certain expressions
 are **checked** against an expected type from context:
 
-* **Anonymous record literals** (`.{ ... }`) — need an expected record type.
+* **Short forms** — variant literals (`.Dot`, `.Circle(1.0)`) and anonymous record
+  literals (`.{ ... }`) do not name their type, so the context has to give it (below).
 * **Annotated bindings** (`x: T = e`) — `e` is checked against `T`.
 * **Function arguments** — checked against the declared parameter type.
+* **Closures** — where a function type is expected, a closure must have the same number
+  of parameters.
 * **Integer/character literals in `Byte` context** — a literal is accepted as
   `Byte` only when a `Byte` is expected and the value is in `0..255`.
+
+### Short forms
+
+The type of a short form is the one that its place expects: an annotation, a parameter
+or field type, a declared result type. Where nothing is expected, the parts of an
+expression that must have the same type give it to each other. One part that names the
+type is enough, in any position and at any depth:
+
+```tw
+xs := [.Rect(2.0, 3.0), Shape.Circle(1.0)]          // Vector<Shape>
+ps := [Point.{ x: 1, y: 2 }, .{ x: 3, y: 4 }]       // Vector<Point>
+s := if big { .Circle(9.0) } else { Shape.Dot }     // Shape
+ys := [[.Dot], [Shape.Dot]]                         // Vector<Vector<Shape>>
+os := [.None, .Some(.Dot), Option.Some(Shape.Dot)]  // Vector<Shape?>
+.Dot == s
+```
+
+Such parts are the elements of a vector literal, the branches of `if`, `case` and
+`cond`, both operands of a comparison, arguments whose parameters share a type
+parameter, and the results of a function without a result annotation. A part that never
+completes (§12) gives no type.
+
+The body of a function with type parameters has to tell the type of a short form in its
+result; a use does not:
+
+```tw
+fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
+fn none<A>(x: A) { .None }                                     // error: name the type
+```
+
+The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
+an error: name the type of an element, or annotate the binding. The base of an index, a
+field access or a method call is an expression of its own, so `[.Dot][0] == s` is an
+error too.
 
 ### Generalization
 
 1. **`fn` declarations are generalized** — signature type variables are
    universally quantified (`fn id<A>(x: A) A { x }`).
+   Without a result annotation the result type comes from the body alone, never from a
+   use. A part that the body leaves open becomes a further type parameter, so each use
+   chooses it: `fn new_stack() { [] }` is `fn new_stack<T>() Vector<T>`. The order of
+   declarations does not matter, also among functions that call each other. A result
+   that comes only from such calls is `Never` (§12). The functions can also be in
+   modules that import each other. A type that would have to contain itself is an error.
+   Functions that call each other need annotations if their type gets very large.
+   An open part that belongs to a top-level value, as in `top := []` with
+   `fn all() { top }`, stays one type for all uses. The body cannot print or compare an
+   open part, because its type is not known there.
+   Type parameters can be declared in any order, also if the bound of one names another:
+   `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
 2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the
    binding site, so `f := id` is an error; annotate (`f: fn(Int) Int = id`) or use
    `fn`.
@@ -1404,6 +1557,7 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Int × Int -> Int`
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
+* unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
 
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
@@ -1415,7 +1569,8 @@ right operand (`right & 63`), including when negative; `>>` is arithmetic
 There is **no** implicit narrowing from `Int` to `Byte` (use `Byte.from_int`); the
 only exception is contextual typing of integer/character literals in a `Byte`
 position (`0..255`). There is no implicit mixing between `Byte`/`Int` and `Float`.
-Comparison operators require both operands to have the same type and yield `Bool`.
+Comparison operators require both operands to have the same type, or to be an `Int` and a
+`Byte`, and yield `Bool`.
 
 Operator precedence (tight to loose):
 
@@ -1461,10 +1616,14 @@ signatures are in [docs/API.md](API.md).
 * `Task.yield() Void` — yield control to the scheduler so another runnable task
   can make progress.
 
-Control switches between tasks only at these **task points** (`await`, `yield`) or
-at task-aware host operations (e.g. `time.sleep`, stdin reads). Between task points
-a task runs without interruption, so ordinary immutable values are never observed
-mid-update by another task.
+Control switches between tasks only at these **task points** (`await`, `yield`), at
+channel operations (below) or at task-aware host operations (e.g. `time.sleep`, stdin
+reads). Between task points a task runs without interruption, so ordinary immutable
+values are never observed mid-update by another task.
+
+An `await`, a send or a receive that does not have to wait does not switch: the task goes
+on. A loop that polls, for example a channel or a cell that another task fills, must
+therefore call `Task.yield()`, or the other tasks never run.
 
 ### Channels
 

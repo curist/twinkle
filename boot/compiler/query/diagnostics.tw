@@ -16,7 +16,9 @@ use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use lib.json.{Json}
 use lib.query.keys
-use lib.source.diagnostics.{DiagKind, Severity}
+use lib.source.diagnostics.{
+  DiagKind, Severity, captured_rebind_title, imported_rebind_title, missing_import_title,
+}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.span.{Span}
@@ -317,6 +319,7 @@ fn kind_to_message(kind: DiagKind) String {
       .NoMethod(d) => "no method `${d.name}`",
       .MissingField(d) => "missing field `${d.name}`",
       .ContractViolation(d) => "type does not satisfy ${d.contract}",
+      .UnsupportedKey(d) => "this type cannot be ${d.used_as}",
       .CannotSynthesize(_) => "cannot synthesize type",
       .AmbiguousType(_) => "ambiguous type",
       .InvalidMethodSig(d) => "invalid method signature for `${d.name}`",
@@ -327,6 +330,8 @@ fn kind_to_message(kind: DiagKind) String {
       .QualifierMismatch(d) => "qualifier `${d.qualifier}` mismatch",
       .IteratorNoIndex(_) => "iterator does not support indexed bindings",
       .PublicRebind(d) => "cannot rebind public binding `${d.name}`",
+      .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
+      .ImportedRebind(d) => imported_rebind_title(d.name),
       .InvalidAssignTarget(_) => "invalid assignment target",
       .InvalidOperand(d) => "${d.operation} not supported",
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
@@ -337,7 +342,12 @@ fn kind_to_message(kind: DiagKind) String {
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => "compiler bug: ${d.message}",
       .ReservedTypeName(d) => "type name '${d.name}' is reserved",
-      .DuplicateName(d) => "duplicate ${d.kind}: ${d.name}",
+      .DuplicateName(d) => case d.other {
+        .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
+        .None => "duplicate ${d.kind}: ${d.name}",
+      },
+      .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
+      .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method `${d.name}` conflicts with field `${d.name}` on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
       .UnknownContract(d) => "unknown contract '${d.name}'",

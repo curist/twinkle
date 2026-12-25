@@ -231,8 +231,9 @@ fn kept_elsewhere<T>(name: String, start: Vector<T>, v: T) {
   n := start.len()
   xs := put(start, 0, v)
   bump := fn(i: Int) Vector<T> {
-    xs[i] = v
-    xs
+    ys := xs
+    ys[i] = v
+    ys
   }
   one := bump(1)
   two := bump(2)

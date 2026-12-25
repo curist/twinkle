@@ -760,12 +760,16 @@ function makeTaskUnavailableImports() {
  * controls; resuming = resolving that Promise. All host imports speak plain
  * i32 task ids — JS never constructs or inspects a Task<T> GC struct.
  *
- * Concurrency invariant: when a task's Wasm code runs, scheduler.current is its
- * id. We keep this race-free by resuming strictly one task per microtask:
- * runOne sets current, then resolves exactly one parked Promise (or starts one
- * body); the resumed task runs until it next suspends or completes, and only
- * then does it call schedule() to advance. No two resumes interleave, so the
- * single global current is always valid for whichever stack is executing.
+ * Concurrency invariant: at most one task has the turn, and scheduler.current is
+ * its id. runOne gives the turn by resolving exactly one parked Promise (or
+ * starting one body); the task keeps it until it parks, completes or fails.
+ *
+ * Wasm code is not always on the stack during a turn: a Suspending import that
+ * has its answer at once (a send into free buffer space, an await of a finished
+ * task) still suspends the Wasm stack for a few microtasks, and a finished body
+ * reports through a Promise. Anything that calls schedule() in such a gap must
+ * neither start another task nor conclude that no task has work left, so
+ * schedule() does nothing while a turn is held.
  */
 function createTaskScheduler(bridge) {
   const TOP = 0;
@@ -780,6 +784,7 @@ function createTaskScheduler(bridge) {
     nextId: 1,
     nextChannelId: 1,
     current: TOP,
+    turnHeld: true, // a task is executing; top-level has the first turn
     tasks: new Map(),
     channels: new Map(),
     runnable: [], // entries: {kind:'start', id} | {kind:'resume', id, fire}
@@ -851,13 +856,19 @@ function createTaskScheduler(bridge) {
   }
 
   function schedule() {
-    if (s.pumping) return;
+    if (s.turnHeld || s.pumping) return;
     if (s.runnable.length === 0) {
       checkQuiescence();
       return;
     }
     s.pumping = true;
     queueMicrotask(runOne);
+  }
+
+  // The task that has the turn parked, completed or failed: let another one run.
+  function yieldTurn() {
+    s.turnHeld = false;
+    schedule();
   }
 
   function runOne() {
@@ -867,14 +878,15 @@ function createTaskScheduler(bridge) {
       checkQuiescence();
       return;
     }
+    s.turnHeld = true;
+    s.current = entry.id;
     if (entry.kind === "start") {
       const rec = s.tasks.get(entry.id);
       if (!rec || rec.state !== "new") {
-        schedule();
+        yieldTurn();
         return;
       }
       rec.state = "running";
-      s.current = entry.id;
       let p;
       try {
         p = s.promisingTaskRun(rec.closure);
@@ -885,7 +897,6 @@ function createTaskScheduler(bridge) {
       p.then((r) => onComplete(entry.id, r), (e) => onFail(entry.id, e));
     } else {
       // resume: deliver a parked value/rejection with current set to the owner.
-      s.current = entry.id;
       entry.fire();
     }
   }
@@ -922,7 +933,7 @@ function createTaskScheduler(bridge) {
       // Top-level finished; drain spawned-but-unawaited tasks before exit.
       s.topLevelDone = true;
     }
-    schedule();
+    yieldTurn();
   }
 
   function onFail(id, err) {
@@ -936,7 +947,7 @@ function createTaskScheduler(bridge) {
       return;
     }
     wakeWaiters(rec);
-    schedule();
+    yieldTurn();
   }
 
   // --- abstract suspension intrinsics (host import implementations) ---
@@ -949,8 +960,8 @@ function createTaskScheduler(bridge) {
       waiters: [], awaited: false,
     });
     s.runnable.push({ kind: "start", id });
-    // The currently running stack keeps control until it suspends/completes,
-    // at which point schedule() starts this body. No synchronous start here.
+    // The task that has the turn keeps it until it parks/completes, at which
+    // point yieldTurn() starts this body. No synchronous start here.
     return id;
   }
 
@@ -967,7 +978,7 @@ function createTaskScheduler(bridge) {
     const p = new Promise((resolve, reject) => {
       target.waiters.push({ id: caller, resolve, reject });
     });
-    schedule();
+    yieldTurn();
     return p;
   }
 
@@ -989,7 +1000,7 @@ function createTaskScheduler(bridge) {
     const p = new Promise((resolve, reject) => {
       target.waiters.push({ id: caller, resolve, reject, tryMode: true });
     });
-    schedule();
+    yieldTurn();
     return p;
   }
 
@@ -1016,6 +1027,9 @@ function createTaskScheduler(bridge) {
   // does not treat the yielding task as finished while the timer is in flight.
   function suspendYield() {
     const caller = s.current;
+    // The turn ends here, but the next one starts only in resume(): the hop is
+    // there to give the host event loop a pause from tasks.
+    s.turnHeld = false;
     return new Promise((resolve) => {
       const resume = () => {
         s.runnable.push({ kind: "resume", id: caller, fire: () => resolve() });
@@ -1053,7 +1067,7 @@ function createTaskScheduler(bridge) {
           },
         );
     });
-    schedule();
+    yieldTurn();
     return p;
   }
 
@@ -1116,7 +1130,7 @@ function createTaskScheduler(bridge) {
     const p = new Promise((resolve) => {
       ch.sendQ.push({ id: caller, value, resolve });
     });
-    schedule();
+    yieldTurn();
     return p;
   }
 
@@ -1150,7 +1164,7 @@ function createTaskScheduler(bridge) {
     const p = new Promise((resolve) => {
       ch.recvQ.push({ id: caller, resolve });
     });
-    schedule();
+    yieldTurn();
     return p;
   }
 
@@ -1201,7 +1215,6 @@ function createTaskScheduler(bridge) {
 
   s.onTopLevelComplete = () => onComplete(TOP, undefined);
   s.onTopLevelFail = (e) => onFail(TOP, e);
-  s.kick = () => schedule();
   return s;
 }
 
@@ -1693,7 +1706,6 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
       const start = WebAssembly.promising(instance.exports.__twinkle_start);
       scheduler.current = 0;
       start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
-      scheduler.kick();
       await scheduler.done;
     } else if (hasJspi) {
       await WebAssembly.promising(instance.exports.__twinkle_start)();
@@ -1796,7 +1808,6 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         const start = WebAssembly.promising(instance.exports.__twinkle_start);
         scheduler.current = 0;
         start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
-        scheduler.kick();
         await scheduler.done;
       } else if (hasJspi) {
         const start = WebAssembly.promising(instance.exports.__twinkle_start);

@@ -98,6 +98,25 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "type parameters of an inferred result have ordinary names",
+      fn() {
+        source := "fn pair<A>(x: A) {\n  xs := []\n  (x, xs, Option.None)\n}\np: (Int, Vector<Int>, Int?) = pair(1)\n"
+        state := state_with_doc("file:///a.tw", source)
+
+        for (line, character, expected) in [
+          (0, 4, "fn<A, B, C>(x: A) (A, Vector<B>, C?)"),
+          (4, 32, "fn<A, B, C>(x: A) (A, Vector<B>, C?)"),
+          (1, 3, "Vector<_>"),
+        ] {
+          step := state.handle_message(hover_request(1, "file:///a.tw", line, character))
+          content := try hover_content(step)
+          try assert.equal(content, "```twinkle\n${expected}\n```")
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "hover on string literal shows String",
       fn() {
         state := state_with_doc("file:///a.tw", "x := \"hello\"\n")

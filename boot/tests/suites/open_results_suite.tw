@@ -1,0 +1,513 @@
+// Functions without a result annotation whose body leaves a part of the result type open, as
+// `fn new_stack() { [] }`. Each use chooses it. The order of declarations, the names of type
+// parameters and the kind of use must not matter. Also functions that never return.
+use @std.testing as runner
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+use tests.helpers.codegen_harness
+
+fn assert_exits(source: String, expected: Int) Result<Void, String> {
+  got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
+
+  if got == expected {
+    .Ok({})
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${source}")
+  }
+}
+
+fn messages(source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := base_env.builtin_env().resolve(parsed.value)
+
+  collect d in resolved.diagnostics.concat(
+    checker.check(parsed.value, resolved.env, false).diagnostics,
+  ) {
+    d.message()
+  }
+}
+
+fn assert_message(source: String, expected: String) Result<Void, String> {
+  found := messages(source)
+
+  if found.any(fn(m) { m.contains(expected) }) and !found.any(fn(m) { m.contains("compiler bug") }) {
+    .Ok({})
+  } else {
+    .Err("${found}, not ${expected}: ${source}")
+  }
+}
+
+// `functions` stand before and after the uses, with one or another name for the type
+// parameter `@`, and before and after the value that some of them read.
+fn assert_everywhere(functions: Vector<String>, uses: String, expected: Int) Result<Void, String> {
+  one := "one := [1]"
+  helpers := functions.join("\n")
+  reversed := functions.reverse().join("\n")
+
+  for name in ["A", "B"] {
+    for order in [
+      [one, helpers, uses],
+      [helpers, one, uses],
+      [uses, one, helpers],
+      [uses, one, reversed],
+      [reversed, uses, one],
+    ] {
+      source := order.join("\n").replace("@", name)
+      try assert_exits("${source}\nfn run() Int { result() }\nproc.exit(run())\n", expected)
+    }
+  }
+
+  .Ok({})
+}
+
+// Helpers that give an empty vector: `make`, called as `call`.
+fn stacks() Vector<(Vector<String>, String)> {
+  [
+    (["fn make() { [] }"], "make()"),
+    (["fn make<@>(x: @) { [] }"], "make(x)"),
+    (["fn make<@>(x: @) { [] }"], "make(1)"),
+    (["fn make<@>(x: @) { if one.len() > 5 { println(\"n\") }\n [] }"], "make(\"s\")"),
+    (["fn make(n: Int) { if n == 0 { [] } else { make(n - 1) } }"], "make(2)"),
+    (
+      [
+        "fn make<@>(x: @, n: Int) { if n == 0 { [] } else { other(x, n - 1) } }",
+        "fn other<B>(y: B, n: Int) { if n == 0 { make(y, 0) } else { make(y, n - 1) } }",
+      ],
+      "make(x, 3)",
+    ),
+    (["fn make() { step(1) }", "fn step<@>(x: @) { last() }", "fn last() { [] }"], "make()"),
+  ]
+}
+
+fn test_two_types() Result<Void, String> {
+  for (functions, call) in stacks() {
+    at_int := call.replace("(x", "(4")
+    at_string := call.replace("(x", "(\"s\"")
+
+    for uses in [
+      "fn all<A>(x: A) Vector<A> { ${call} }\nfn result() Int { all(1).append(7)[0] + all(\"s\").append(\"ab\")[0].len() }",
+      "fn all<C>(x: C) Vector<C> { s := ${call}\n s = .append(x)\n s }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
+      "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
+      "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
+    ] {
+      try assert_everywhere(functions, uses, 9)
+    }
+
+    // These run at once, so the value that a helper reads has to come first.
+    helpers := functions.join("\n").replace("@", "A")
+    values := "xs: Vector<Int> = ${at_int}\nys: Vector<String> = ${at_string}\nfn result() Int { xs.append(7)[0] + ys.append(\"ab\")[0].len() }"
+    end := "proc.exit(result())\n"
+    try assert_exits("one := [1]\n${helpers}\n${values}\n${end}", 9)
+    try assert_exits("one := [1]\n${values}\n${helpers}\n${end}", 9)
+  }
+
+  .Ok({})
+}
+
+fn test_other_results() Result<Void, String> {
+  for (functions, uses) in [
+    (
+      ["fn missing() { Option.None }"],
+      "fn first<A>(x: A) A? { missing() }\nfn result() Int { first(1).unwrap_or(7) + first(\"s\").unwrap_or(\"ab\").len() }",
+    ),
+    (
+      ["fn new_index() { Dict.new() }"],
+      "fn index<A>(x: A) Dict<String, A> { d := new_index()\n d.set(\"k\", x) }\nfn result() Int { index(7).get(\"k\").unwrap_or(0) + index(\"ab\").get(\"k\").unwrap_or(\"\").len() }",
+    ),
+    (
+      ["fn same() { fn(x) { x } }"],
+      "fn apply<@>(x: @) @ { same()(x) }\nfn result() Int { apply(7) + apply(\"ab\").len() }",
+    ),
+    (
+      [
+        "type Held<T> = .{ v: T?, f: fn(T) T }",
+        "fn make<@>(z: @) { if one.len() > 5 { error(\"no\") }\n Held.{ v: .None, f: fn(x) { x } } }",
+      ],
+      "fn apply<A>(x: A) A { h: Held<A> = make(1.5)\n h.f(x) }\nfn result() Int { apply(7) + apply(\"ab\").len() }",
+    ),
+    (
+      ["fn new_cell() { Cell.new([]) }"],
+      "fn hold<@>(x: @) @ { c := new_cell()\n c.set([x])\n c.get()[0] }\nfn result() Int { hold(7) + hold(\"ab\").len() }",
+    ),
+    (
+      ["fn pair() { ([], Option.None) }"],
+      "fn both<@>(x: @) (Vector<Int>, @?) { pair() }\nfn result() Int { both(7)._1.unwrap_or(7) + both(\"ab\")._1.unwrap_or(\"ab\").len() }",
+    ),
+  ] {
+    try assert_everywhere(functions, uses, 9)
+  }
+
+  .Ok({})
+}
+
+fn test_function_values() Result<Void, String> {
+  for uses in [
+    "fn result() Int { f: fn() Vector<Int> = make\n g: fn() Vector<String> = make\n f().append(9)[0] + g().len() }",
+    "g := make\nfn result() Int { g().append(9)[0] }",
+    "fn all<@>(x: @) Vector<@> { fs: Vector<fn() Vector<@>> = [make, make]\n fs[1]().append(x) }\nfn result() Int { all(9)[0] + all(\"s\").len() - 1 }",
+  ] {
+    try assert_everywhere(["fn make() { [] }"], uses, 9)
+  }
+
+  .Ok({})
+}
+
+// A part that nothing depends on can have any type.
+fn test_part_without_type() Result<Void, String> {
+  try assert_everywhere(
+    ["fn make() { [] }"],
+    "fn result() Int { n := make().len()\n for x in make() { n = n + 5 }\n n + 9 }",
+    9,
+  )
+  assert_everywhere(
+    ["fn count(n: Int) { if n == 0 { [] } else { count(n - 1).append(n) } }"],
+    "fn result() Int { count(3).len() * 3 }",
+    9,
+  )
+}
+
+// A result that comes only from the calls among some functions is none at all.
+fn test_never_returning() Result<Void, String> {
+  for functions in [
+    ["fn fail(n: Int) { if n == 0 { error(\"x\") } else { fail(n - 1) } }"],
+    ["fn fail(n: Int) { fail(n + 1) }"],
+    [
+      "fn fail(n: Int) { fail_with(\"x\", n) }",
+      "fn fail_with<@>(x: @, n: Int) { if one.len() > n { error(\"x\") } else { fail(n - 1) } }",
+    ],
+  ] {
+    for uses in [
+      "fn first<T>(xs: Vector<T>) T { if xs.len() == 0 { fail(2) } else { xs[0] } }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+      "fn first<@>(xs: Vector<@>) @ { if xs.len() == 0 { return fail(2) }\n xs[0] }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+      "fn a(n: Int) Int { if n == 7 { n } else { fail(2) } }\nfn b(s: String) String { if s == \"ab\" { s } else { fail(2) } }\nfn result() Int { a(7) + b(\"ab\").len() }",
+    ] {
+      try assert_everywhere(functions, uses, 9)
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_errors() Result<Void, String> {
+  for (source, message) in [
+    ("fn make() { [] }\nx: Int = make()", "type mismatch"),
+    ("fn make() { [] }\nfn all<A>(x: A) Vector<A> { make().append(1) }", "type mismatch"),
+    // The open part belongs to `top`, which has one type.
+    (
+      "top := []\nfn make() { top }\nfn all<A>(x: A) Vector<A> { make() }",
+      "the body of `make` does not tell its result type",
+    ),
+    // It has to be a type that can be printed.
+    (
+      "fn make() { xs := []\n println(\"\${xs}\")\n xs }\nfn all<A>(x: A) Vector<A> { make() }",
+      "cannot interpolate",
+    ),
+    (
+      "fn make<A>(x: A) { fn(y) { if yes { y } else { x } } }\nyes := true\nfn all<B>(x: B) B { make(1)(x) }",
+      "type mismatch",
+    ),
+    (
+      "fn all<B>(x: B) B { make(1)(x) }\nfn make<A>(x: A) { fn(y) { if yes { y } else { x } } }\nyes := true",
+      "type mismatch",
+    ),
+    ("ok := 1.foo().all(fn(x) { x > 0 })", "no method 'foo'"),
+  ] {
+    try assert_message(source, message)
+  }
+
+  .Ok({})
+}
+
+// A top-level value that such a function uses does not make its result depend on it.
+fn test_top_level_values() Result<Void, String> {
+  try assert_exits(
+    "top := []\nfn make(n: Int) { top := top.append(n)\n [] }\nfn all<A>(x: A) Vector<A> { make(1).append(x) }\nfn run() Int { all(7)[0] + all(\"ab\")[0].len() }\nproc.exit(run())\n",
+    9,
+  )
+  try assert_exits(
+    "one := 1\none := \"a\"\nfn make() { if one.len() > 5 { error(\"no\") }\n [] }\nfn all<A>(x: A) Vector<A> { make().append(x) }\nfn run() Int { all(7)[0] + all(\"ab\")[0].len() }\nproc.exit(run())\n",
+    9,
+  )
+  assert_exits(
+    "count := make(0).len()\nfn make(n: Int) { if n > 3 { println(\"\${count}\") }\n [] }\nfn all<A>(x: A) Vector<A> { make(1).append(x) }\nfn run() Int { all(7)[0] + all(\"ab\")[0].len() + count }\nproc.exit(run())\n",
+    9,
+  )
+}
+
+// Other modules see the same signature.
+fn test_signature() Result<Void, String> {
+  parsed := parser.parse("fn make<A>(x: A) { ([x], Dict.new()) }", 0)
+  resolved := base_env.builtin_env().resolve(parsed.value)
+  env := checker.check(parsed.value, resolved.env, false).env
+  sig := try env.lookup_function("make").ok_or("no function `make`")
+  names := sig.type_params.map(fn(p) { p.name })
+
+  if names.len() == 3 and names[0] == "A" {
+    .Ok({})
+  } else {
+    .Err("type parameters ${names}")
+  }
+}
+
+// Types that would have to contain themselves. In each round of inference they can double.
+fn test_endless_types() Result<Void, String> {
+  for part in [
+    "(@, @)",
+    "[@]",
+    "Two.{ x: @, y: @ }",
+    "fn() { (@, @) }",
+    "{ d := Dict.new()\n d[1] = (@, @)\n d }",
+  ] {
+    counts := if part == "(@, @)" {
+      [1, 2, 3, 24]
+    } else {
+      [1, 2, 3]
+    }
+
+    for count in counts {
+      functions := collect i in 0..count {
+        "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { ${part.replace(
+          "@",
+          "f${(i + 1) % count}(n)",
+        )} } }"
+      }
+
+      for call in ["f0(1)", "fn go() { f0(1) }\ngo()"] {
+        source := "type Two<A, B> = .{ x: A, y: B }\n${functions.join("\n")}\n${call}\n"
+        found := messages(source)
+
+        if found.len() != 1 or !found[0].contains("infinite type") {
+          return .Err("${found}: ${source}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// `times` pairs around `first`, each with the one before in both places.
+fn doubled(first: String, times: Int) String {
+  text := "a0 := ${first}\n"
+
+  for i in 0..times {
+    text = .concat(" a${i + 1} := (a${i}, a${i})\n")
+  }
+
+  "${text} a${times}"
+}
+
+// Functions `f0`, `f1`, ... that each give a pair of the next one, and at last `last`.
+fn chain(count: Int) String {
+  functions := collect i in 0..count {
+    next := if i == count - 1 {
+      "last"
+    } else {
+      "f${i + 1}"
+    }
+    "fn f${i}(n: Int) { (${next}(n), ${next}(n)) }"
+  }
+  functions.join("\n")
+}
+
+// A type can be large without containing itself.
+fn test_large_types() Result<Void, String> {
+  last := "fn last(n: Int) { if n > 0 { f0(n - 1) }\n 1 }\n"
+
+  for source in [
+    // One function without recursion, and one that needs its own result in two ways.
+    "fn f() { ${doubled("1", 13)} }\nx: Int = f()${"._0".repeat(10)}._1._1._1\n",
+    "fn f(n: Int) { ${doubled("1", 10)}\n if n == 0 { (a10, []) } else { f(0)._1.append(\"s\")\n f(0)._1.append(1)\n f(n - 1) } }\nx: Vector<Int> = f(2)._1.append(1)\n",
+    // Functions that use each other.
+    "${last}${chain(11)}\nx: Int = f0(1)${"._0".repeat(11)}\n",
+  ] {
+    found := messages(source)
+
+    if found.len() > 0 {
+      return .Err("${found.len()} errors: ${source}")
+    }
+  }
+
+  // Not endless, but too large. An annotation helps.
+  found := messages("${last}${chain(40)}\nf0(1)\n")
+
+  if found.len() == 1 and found[0].contains("too large to infer") {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
+// Only a small part of the type grows, by one step in each round. The rest is large.
+fn test_slow_growth() Result<Void, String> {
+  large := collect i in 1..5 {
+    "b${i} := (b${i - 1}, b${i - 1}, b${i - 1}, b${i - 1})\n"
+  }
+
+  for (grown, base) in [
+    ("[@]", "[]"),
+    ("{ d := Dict.new()\n d[1] = @\n d }", "Dict.new()"),
+    ("fn() { @ }", "fn() { error(\"x\") }"),
+  ] {
+    for count in [1, 3] {
+      functions := collect i in 0..count {
+        next := grown.replace("@", "f${(i + 1) % count}(n - 1)._0")
+        "fn f${i}(n: Int) { b0 := (n, 1.0, \"s\", n)\n ${large.join("")} if n == 0 { (${base}, b4) } else { (${next}, b4) } }\n"
+      }
+      source := "${functions.join("")}f0(3)\n"
+      found := messages(source)
+
+      if found.len() != 1 or !found[0].contains("infinite type") {
+        return .Err("${found}: ${source}")
+      }
+    }
+  }
+
+  // Without any statement, with a result that would have been known in part.
+  found := messages("fn f(n: Int) { if n == 0 { ([], 1) } else { ([f(n - 1)._0], 1) } }")
+
+  if found.len() != 1 or !found[0].contains("infinite type") {
+    return .Err("${found}")
+  }
+
+  // Another error and an open value next to it.
+  found = messages(
+    "fn f(n: Int) { w := 1 + \"a\"\n if n == 0 { ([], n) } else { ([f(n - 1)._0], n) } }\nxs := []\nf(1)\n",
+  )
+
+  if found.len() == 2 and found.any(fn(m) { m.contains("infinite type") }) {
+    .Ok({})
+  } else {
+    .Err("${found}")
+  }
+}
+
+// The circle goes through a top-level value.
+fn test_endless_type_of_a_value() Result<Void, String> {
+  for count in [2, 3, 24] {
+    functions := collect i in 0..count {
+      part := if i == count - 1 {
+        "top"
+      } else {
+        "f${i + 1}(n)"
+      }
+      "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { (${part}, ${part}) } }"
+    }
+
+    for order in [functions.append("top := f0(1)"), ["top := f0(1)"].concat(functions)] {
+      found := messages(order.join("\n"))
+
+      if found.len() != 1 or !found[0].contains("infinite type") {
+        return .Err("${found}: ${order}")
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+// Each place gets its type from the next one, and the last one is used at two types. So the
+// calls cannot share one type, and still the types settle in the end.
+fn test_many_rounds_without_shared_type() Result<Void, String> {
+  size := 20
+
+  for (place, first) in [("@", "[]"), ("[@]", "1")] {
+    params := collect i in 0..size + 1 {
+      "A${i}"
+    }
+    fields := collect i in 0..size + 1 {
+      "f${i}: A${i}"
+    }
+    values := collect i in 0..size - 1 {
+      "f${i}: ${place.replace("@", "r.f${i + 1}")}"
+    }
+    found := messages(
+      "type R<${params.join(", ")}> = .{ ${fields.join(", ")} }\nfn f(n: Int) { if n < 0 { error(\"x\") } else { r := f(n - 1)\n f(n).f${size}.append(1)\n f(n).f${size}.append(\"a\")\n R.{ ${values.join(
+        ", ",
+      )}, f${size - 1}: ${first}, f${size}: [] } } }\nfn go() { f(1).f0 }\n",
+    )
+
+    if found.len() > 0 {
+      return .Err("${place}: ${found}")
+    }
+  }
+
+  .Ok({})
+}
+
+// Each call moves the types on by one place. It takes as many rounds to know them all, but
+// they fit a type that all calls share.
+fn test_many_rounds() Result<Void, String> {
+  size := 12
+  places := collect i in 0..size {
+    i
+  }
+  params := places.map(fn(i) {
+    "A${i}"
+  })
+  moved := params.slice(size - 1, size).concat(params.slice(0, size - 1))
+  fields := places.map(fn(i) {
+    "f${i}: Vector<A${i}>"
+  })
+  first := places.map(fn(i) {
+    if i == 0 {
+      "f0: [x]"
+    } else {
+      "f${i}: []"
+    }
+  })
+  move := places.map(fn(i) {
+    "f${i}: r.f${(i + size - 1) % size}"
+  })
+  types := "type R<${params.join(", ")}> = .{ ${fields.join(", ")} }\nfn move<${params.join(", ")}>(r: R<${params.join(
+    ", ",
+  )}>) R<${moved.join(", ")}> { R.{ ${move.join(", ")} } }"
+
+  for count in [1, 2, 3] {
+    functions := collect i in 0..count {
+      "fn f${i}<@>(x: @, n: Int) { if n == 0 { R.{ ${first.join(", ")} } } else { move(f${(i + 1)
+        % count}(x, n - 1)) } }"
+    }
+    try assert_everywhere(
+      functions.append(types),
+      "fn result() Int { f0(7, 1).f1[0] + f0(\"ab\", 2).f2[0].len() }",
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+// The names of the parameters that the checker adds are not those of the program.
+fn test_names_like_inferred_ones() Result<Void, String> {
+  for name in ["_T", "_Tag", "_T2", "T"] {
+    try assert_exits(
+      "fn make<${name}>(x: ${name}, n: Int) { if n == 0 { ([x], []) } else { make(x, n - 1) } }\nfn run() Int { make(7, 1)._0[0] + make(\"a\", 2)._1.append(\"ab\")[0].len() }\nproc.exit(run())\n",
+      9,
+    )
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("open_results")
+    .test("each use has its own type", test_two_types)
+    .test("any part of a result can be open", test_other_results)
+    .test("functions as values", test_function_values)
+    .test("a part that nothing depends on", test_part_without_type)
+    .test("functions that never return", test_never_returning)
+    .test("errors", test_errors)
+    .test("top-level values", test_top_level_values)
+    .test("types that contain themselves", test_endless_types)
+    .test("a large type with a small part that grows", test_slow_growth)
+    .test("a value whose type contains itself", test_endless_type_of_a_value)
+    .test("large types", test_large_types)
+    .test("types that take many rounds", test_many_rounds)
+    .test("many rounds without a type for all calls", test_many_rounds_without_shared_type)
+    .test("type parameters with unusual names", test_names_like_inferred_ones)
+    .test("the signature has the open parts as type parameters", test_signature)
+}

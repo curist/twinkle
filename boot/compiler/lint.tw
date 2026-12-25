@@ -233,7 +233,7 @@ fn refs_in_expr(expr: Expr, name: String) NameRefs {
       out = .merge_name_refs(refs_in_block(then_b, name))
       out.merge_name_refs(refs_in_opt_expr(else_e, name))
     },
-    .Case(scrut, arms) => {
+    .Case(scrut, arms, _) => {
       out := refs_in_expr(scrut, name)
 
       for arm in arms {
@@ -1091,7 +1091,7 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
   case expr.kind {
     .BlockExpr(b) => lint_block(b, ctx),
     .If(_, _, _) => lint_if_expr(expr, ctx),
-    .Case(scrut, arms) => {
+    .Case(scrut, arms, _) => {
       out := lint_expr(scrut, ctx)
 
       for arm in arms {
@@ -2541,7 +2541,7 @@ fn walk_expr(ctx: PrefixCtx, expr: Expr, expected: Bool) Vector<LintFinding> {
 
       out
     },
-    .Case(scrut, arms) => {
+    .Case(scrut, arms, _) => {
       out := ctx.walk_expr(scrut, false)
 
       for arm in arms {

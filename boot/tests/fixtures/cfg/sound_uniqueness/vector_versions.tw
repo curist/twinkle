@@ -143,8 +143,9 @@ fn captured(n: Int) {
   xs := scribble(mk(n), 50)
   read := fn() { xs[0] * 1000 + xs[xs.len() - 1] }
   write := fn() {
-    xs[0] = xs[0] + 1
-    xs[0]
+    ys := xs
+    ys[0] = ys[0] + 1
+    ys[0]
   }
   xs[0] = 77
   xs[n - 1] = 78
@@ -613,10 +614,11 @@ fn search(xs: Vector<Int>, k: Int) Int {
 // ── Top-level names and tasks ───────────────────────────────────────
 shared: Vector<Int> = mk(40)
 
-// A function rebinds its own name for a top-level value.
+// A function changes a version of its own.
 fn update_shared(v: Int) {
-  shared[0] = v
-  shared[1] = v
+  xs := shared
+  xs[0] = v
+  xs[1] = v
 }
 
 fn top_level() {
@@ -631,8 +633,9 @@ fn top_level() {
 fn in_task(n: Int) {
   xs := scribble(mk(n), 50)
   t := Task.spawn(fn() {
-    xs[0] = xs[0] + 1
-    xs
+    ys := xs
+    ys[0] = ys[0] + 1
+    ys
   })
   xs[0] = 77
   a := t.await()

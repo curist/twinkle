@@ -4,7 +4,7 @@
 //! Collects FuncId references from expression trees and resolves contract
 //! calls to their concrete implementations.
 
-use compiler.contracts.{BuiltinContract}
+use compiler.contracts.{BuiltinContract, elem_method}
 use compiler.core_ir.{CoreExpr, FuncId, FunctionDef}
 use compiler.mono_type.{MonoType}
 
@@ -124,9 +124,30 @@ fn build_method_refs_by_name(method_table: Dict<String, FuncId>) Dict<String, Ve
 
 fn get_body_refs(index: ReachabilityIndex, fid: Int) Vector<Int> {
   case index.funcs_by_id[fid] {
-    .Some(func) => collect_func_refs_indexed(func.body, index),
+    .Some(func) => collect_func_refs_indexed(func.body, index).concat(index.bound_refs(func)),
     .None => [],
   }
+}
+
+// A bound such as `C: IndexRead<E>` tells `E` by the type of a method, so monomorphization needs
+// that method of whichever type `C` stands for, even if the body does not call it.
+fn bound_refs(index: ReachabilityIndex, func: FunctionDef) Vector<Int> {
+  refs: Vector<Int> = []
+
+  for param in func.type_params {
+    for bound in param.bounds {
+      case bound {
+        .Builtin(contract, args) => if args.len() > 0 {
+          case elem_method(contract) {
+            .Some(name) => refs = .concat(index.method_refs_by_name[name].unwrap_or([])),
+            .None => {},
+          }
+        },
+      }
+    }
+  }
+
+  refs
 }
 
 // Resolve contract call references for DCE reachability.
