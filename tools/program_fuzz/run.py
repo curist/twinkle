@@ -19,7 +19,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
-GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks']
+GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
+              'vectors', 'vector_flows', 'large_vectors', 'index_writes', 'captures', 'function_values']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
@@ -165,7 +166,7 @@ def main():
                 rejected[name] += result is True
     print()
     for name in names:
-        print(f'{name:10} {done[name]:5} seeds, {rejected[name]} of them rejected as they should be, '
+        print(f'{name:15} {done[name]:5} seeds, {rejected[name]} of them rejected as they should be, '
               f'{failed[name]} failed')
     return 1 if any(failed.values()) else 0
 
