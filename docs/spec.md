@@ -591,8 +591,9 @@ options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
 ```
 
 * A function value has one concrete type. The type arguments of a generic function come
-  from the type expected at that point: `f: fn(Int) Int = id` is accepted, and `f := id`
-  is an error because nothing fixes the type.
+  from the type expected at that point, as in `f: fn(Int) Int = id`, or from the uses:
+  after `f := id`, the call `f(1)` makes `f` a `fn(Int) Int`, and `f("a")` is then an error.
+  If no use tells the type, `f := id` is an error.
 * The bounds of a generic function must hold for those type arguments, as in a call.
 * A constructor needs its type name: `Option.Some`, not `.Some`.
 * A variant without a payload is a value of its enum and not a function.
@@ -643,6 +644,10 @@ get()   // 2
 If top-level code binds the same name at several types, functions are checked against
 the last one. Reading the variable from a function while it holds a value of another
 type is a runtime error.
+
+A function called before the top-level value it reads is bound does not see a useful value:
+currently a number reads as 0 and most other types stop the program. Programs must not rely on
+this.
 
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
@@ -1551,13 +1556,15 @@ all have the same type. Once `xs := []` is given as a result by `return xs`, the
 
 A closure parameter without a type can have the type of a literal around the closure. The
 literal stays undecided in the body, so `bytes.fold(0, fn(acc, x) { x })` gives a `Byte`. A
-method call on the parameter and a `case` on it need its type at once. If nothing before
-them made the literal a `Byte`, it is an `Int`:
+method call on the parameter and a `case` on it need its type at once, and so does an integer
+pattern for a part of it, as in `(0, y)`. If nothing before them made the literal a `Byte`, it
+is an `Int`:
 
 ```tw
 fn both<T>(x: T, f: fn(T) T, y: T) Vector<T> { [f(x), y] }
 both(1, fn(a) { a }, b)               // Vector<Byte>
 both(1, fn(a) { a.abs() }, b)         // error: `a` is an `Int`
+both((0, 1), fn(a) { case a { (0, y) => (y, y), _ => a } }, (b, b))  // error: the 0 is an `Int`
 ```
 
 The base of an index, a field access or a method call is an expression of its own, so
@@ -1580,9 +1587,9 @@ with a value of unknown type waits for that type like the operator (§8.1).
    open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
-2. **`:=` bindings are monomorphic** — instantiated to a specific monotype at the
-   binding site, so `f := id` is an error; annotate (`f: fn(Int) Int = id`) or use
-   `fn`.
+2. **`:=` bindings are monomorphic** — after `f := id`, `f` has one type for all uses, and
+   the uses can tell it. It is an error only if none does; annotate (`f: fn(Int) Int = id`)
+   or use `fn`.
 3. **Annotated bindings** (`x: T = e`) use the annotation directly, no
    generalization.
 

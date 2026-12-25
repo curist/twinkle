@@ -1357,5 +1357,8 @@ not already break a rule:
   and does not capture it. Read literally, 7.7 says it should capture. Capturing would
   break programs that create the closure before the variable is set, so the behaviour
   stays, pending a decision, and the spec needs a sentence either way.
+- A function called before the top-level value it reads is bound reads 0 for a number and
+  stops with a null reference for most other types. The spec only says that programs must not
+  rely on it. Open question: should this stop with an error at run time?
 - In a library, `pub x` next to `pub fn __get_x` exports one name twice and gives invalid
   Wasm. The getter name is part of how a host reads an exported value.
