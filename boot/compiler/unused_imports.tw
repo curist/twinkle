@@ -531,6 +531,8 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
       collect_used_names_expr(base, used)
 
       // This can be a function of an extern block, which has the name of the block before it.
+      // A variable or another module can have the name of the block too. That is not looked at
+      // here, so an unused import of the block may then go unreported.
       case base.kind {
         .Ident(namespace) => mark(used, "${namespace}.${name}"),
         _ => {},
