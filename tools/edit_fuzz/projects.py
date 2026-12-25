@@ -1,12 +1,15 @@
-"""Random projects and random edits of them, as steps for replay.tw.
+"""Random projects and random edits of them, as steps for boot/tests/replay_edits.tw.
 
 A project is a model: modules with types, functions, methods and values that use each other. The
 text of a module is written from the model, so a project starts without errors. An edit changes the
 model and writes the text of one module again. The modules that use the changed thing keep their old
 text until a later step writes them again too, so they can have errors in between."""
 import random
+import re
 
 LEAVES = ['Int', 'String', 'Bool', 'Float']
+FUNCTION = 'fn(Int) Int'
+FUNCTION_VALUE = re.escape('fn(x: Int) Int { x }')
 
 
 class Type:
@@ -114,7 +117,7 @@ class Project:
         if f.generic:
             f.params.insert(0, (self.fresh('p'), 'T'))
         f.ret, f.body = self.some_type(m, 1), r.random()
-        f.shown = r.random() < .7
+        f.shown, f.extra = r.random() < .7, r.choice(['', 'bad'])
         f.doc = r.choice(['', f'About {f.name}.'])
         m.fns.append(f)
         return f
@@ -196,6 +199,8 @@ class Writer:
             return r.choice(['true', 'false'])
         if t == 'Float':
             return f'{r.randint(0, 99)}.5'
+        if t == FUNCTION:
+            return 'fn(x: Int) Int { x }'
         if t == 'T':
             return self.of_t
         kind, arg = t
@@ -236,6 +241,10 @@ class Writer:
         arg = 'Int' if self.of_t is None or r.random() < .7 else 'T'
         if arg == 'T' and f.bound:
             arg = 'String'
+        return self.call_of(r, f, arg, depth)
+
+    def call_of(self, r, f, arg, depth):
+        """A call of `f` with `arg` as its type argument, if the types of its parameters are known."""
         args = []
         for _, p in f.params:
             p = self.fill(p, arg)
@@ -300,11 +309,10 @@ class Writer:
         if f.extra == 'equal' and self.of_t:
             lines.append(f'  same := {self.of_t} == {self.of_t}\n')
         if f.extra == 'bad':
-            keyed = [g for o in [self.m, *self.m.imports] for g in o.fns
-                     if g.extra == 'key' and not g.bound and not g.self_type and len(g.params) == 1
-                     and (g.pub or o is self.m) and g is not f]
-            if keyed:
-                lines.append(f'  {self.name(r.choice(keyed))}(fn(x: Int) Int {{ x }})\n')
+            # An error once the parameter gets a bound or is used as a key.
+            free = [g for o in self.m.imports for g in o.fns if g.generic and not g.bound and g.pub]
+            call = self.call_of(r, r.choice(free), FUNCTION, 0) if free else None
+            lines.append(f'  _ := {call}\n' if call else '')
         for n in range(r.randint(0, 2)):
             t = r.choice(LEAVES + [(d, 'Int' if d.generic else None) for d in self.p.visible_types(self.m)])
             lines.append(f'  l{n}: {self.type(t)} = {self.value(r, t)}\n')
@@ -348,6 +356,16 @@ class Edits:
         self.changed.append(m)
         return m, self.r.choice(getattr(m, kind)) if kind and getattr(m, kind) else None
 
+    def pick_generic(self):
+        """A generic function, if possible one that another module calls with a function."""
+        generic = [f for m in self.p.modules for f in m.fns if f.generic]
+        called = [f for f in generic if any(re.search(rf'\b{f.name}\(.*{FUNCTION_VALUE}', text)
+                                            for text in self.p.text.values())]
+        if not generic: return None
+        f = self.r.choice(called or generic)
+        self.changed.append(f.module)
+        return f
+
     def refill(self, m, t):
         all_types = m.types
         m.types = all_types[:all_types.index(t)]
@@ -362,9 +380,11 @@ class Edits:
     edit_body_again = edit_body
 
     def edit_use_parameter(self):
-        _, f = self.pick('fns')
+        f = self.pick_generic()
         if not f: return False
         f.extra = self.r.choice(['', 'key', 'key', 'equal', 'bad', 'bad'])
+
+    edit_use_parameter_again = edit_use_parameter
 
     def edit_move_lines(self):
         m, _ = self.pick()
@@ -397,9 +417,11 @@ class Edits:
         f.shown = not f.shown
 
     def edit_bound(self):
-        _, f = self.pick('fns')
-        if not f or not f.generic: return False
+        f = self.pick_generic()
+        if not f: return False
         f.bound = self.r.choice(['', 'Eq', 'Stringify', 'Ord', 'Eq + Stringify'])
+
+    edit_bound_again = edit_bound
 
     def edit_function_doc(self):
         _, f = self.pick('fns')
