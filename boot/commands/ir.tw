@@ -7,16 +7,11 @@ use commands.common.{exit_usage_error, format_compile_error, get_positional, pri
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
-use compiler.cfg
 use compiler.codegen.builder_region
 use compiler.codegen.builder_region_produce
 use compiler.codegen.mutvec_region
 use compiler.ir_print
-use compiler.opt.semantics as semantics
-use compiler.ownership
 use compiler.pipeline
-use compiler.resolver.{build_ref_field_table}
-use compiler.summary
 use lib.argparse.app.{ParseResult}
 
 fn has_any_ir_flag(parsed: ParseResult) Bool {
@@ -50,19 +45,6 @@ fn print_ir_stage(title: String, body: String, first: Bool) Bool {
   )
   print(body)
   false
-}
-
-fn render_cfg_artifacts(artifacts: PipelineArtifacts) String {
-  b := artifacts.builtins
-  s := semantics
-    .make_prelude_optimizer_semantics(b)
-    .with_ref_fields(build_ref_field_table(artifacts.env))
-  view := ownership.prune_dead_merge(cfg.build_view(artifacts.opt, b))
-  table := summary.compute(view, b, s)
-  variants := summary.compute_variants(view, b, s, table)
-  resolver := variants.make_variant_resolver_for_render()
-  analyzed := ownership.analyze_with_summaries_resolved(view, b, s, table, resolver)
-  summary.render_cfg(view, analyzed, b, s, table, variants)
 }
 
 /// The certified-candidate keys still present in a (post-rewrite) module — i.e.
@@ -223,14 +205,6 @@ pub fn render_regions(artifacts: PipelineArtifacts) String {
   )
 }
 
-pub fn render_cfg_for_entry(file: String) String {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => error(format_compile_error(err)),
-  }
-  render_cfg_artifacts(artifacts)
-}
-
 pub fn run_ir_command(parsed: ParseResult) {
   file := case get_positional(parsed, 0, "file") {
     .Ok(path) => path,
@@ -247,11 +221,6 @@ pub fn run_ir_command(parsed: ParseResult) {
 
   if parsed.has_flag("regions") {
     print(render_regions(artifacts))
-    return
-  }
-
-  if parsed.has_flag("cfg") {
-    print(render_cfg_artifacts(artifacts))
     return
   }
 

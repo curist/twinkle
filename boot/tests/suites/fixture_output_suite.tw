@@ -7,6 +7,8 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use commands.common.{format_compile_error}
+use compiler.pipeline
 use lib.module.loader
 use tests.helpers.codegen_harness
 
@@ -67,5 +69,17 @@ pub fn suite() runner.Suite {
     },
     .Err(_) => s = .test("expected output", fn() { .Err("cannot read the file") }),
   }
+
+  // Its elements come from the host, which the tests do not provide.
+  s = .test(
+    "a program that keeps host values in vectors of records compiles",
+    fn() Result<Void, String> {
+      path := "${fixtures_dir()}/cfg/mutvec_call/recursive_record_externref.tw"
+      case pipeline.compile_entry_path(path) {
+        .Ok(artifacts) => assert.str_contains(pipeline.emit_wat(artifacts), "(module"),
+        .Err(e) => .Err(format_compile_error(e)),
+      }
+    },
+  )
   s
 }

@@ -754,7 +754,7 @@ pub fn suite() runner.Suite {
     .test(
       "a rewritten region no longer detects as a candidate (consumed invariant)",
       fn() Result<Void, String> {
-        // The census `consumed` column relies on this: a region actually replaced
+        // The `consumed` column of `twk ir --regions` relies on this: a region actually replaced
         // by the rewrite disappears from detection, so certified-before /
         // gone-after distinguishes consumed from produced-but-abandoned.
         a := compile_or_fail(
@@ -779,11 +779,9 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "typed Vector<Int> accumulator loop stays boxed (typed routing deferred to Plan 4)",
+      "typed Vector<Int> accumulator loop is rewritten to a boxed builder",
       fn() Result<Void, String> {
-        // First slice keeps vector builder regions boxed: the AAssign-rebound
-        // accumulator escapes route_typed_vec, so `vector$builder_*` (not `*_i64`)
-        // is emitted. Typed routing is a deferred follow-up (Plan 4).
+        // The rewrite works on boxed builders; the backend swaps in the ones for Int.
         a := compile_or_fail(
           "fn m() Void {\n  acc: Vector<Int> = []\n  for x in [1, 2, 3] { acc = acc.append(x) }\n  println(acc.len().to_string())\n}\nm()\n",
         )

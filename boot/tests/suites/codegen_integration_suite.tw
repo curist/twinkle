@@ -933,14 +933,10 @@ fn test_match_module_global_sum_scrutinee() Result<Void, String> {
 // These desugar to a temp binding plus positional `._N` field reads in
 // lower_stmts; run the generated Wasm to confirm binding order, nesting,
 // and single-evaluation of the RHS (not just that it type-checks).
-// ── Reconstruction-projection moves vs successor liveness ────────────
-// `reconstruction_projection_dead` (ownership.tw) licenses a field projection
-// to MOVE out of its record when the old shell dies in the same block. Its
-// no-rebind path only consulted the terminator and the outgoing edge args, so a
-// base still live in a *successor block* slipped through: the projected vector
-// was then treated as uniquely owned and `set_at` mutated the backing the old
-// record still reads. These run the generated Wasm, because the miscompile is
-// invisible in WAT shape assertions.
+// ── Vectors taken out of a record that is still used ─────────────────
+// `st.values.set_at(...)` must copy when `st` is read later, also when that read is in
+// another branch. These run the generated Wasm, because the mistake shows in the result
+// and not in the shape of the code.
 fn test_projection_move_sibling_read_in_successor() Result<Void, String> {
   // `st.values.set_at(...)` is projected inside the reconstruction; the `if`
   // arm then reads `st.values[0]` from the next block. Correct: 9. Unsound
@@ -1326,7 +1322,7 @@ fn test_index_read_emits_panic_oob_call() Result<Void, String> {
 }
 
 // Every user-reachable write/mutation entry in rt.arr — the functional `set`,
-// the in-place `set_in_place`, and the `mutvec_set`/`mutvec_get` cold arms
+// the checked `set_owned`, and the `mutvec_set`/`mutvec_get` cold arms
 // (across all element families) — guards its bounds by calling `__panic_oob`.
 // Inspect the arr runtime module structurally so the guard can't silently drop
 // out of a single family builder.

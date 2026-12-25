@@ -5,12 +5,10 @@ remove dead bindings, propagate copies, fold constants, simplify constant-condit
 branches, and eliminate `defer` nodes. All passes operate directly on the structured
 ANF tree.
 
-There is **no** uniqueness/COW-to-in-place rewrite here anymore, and no builder-region
-rewrite. Those passes (and the standalone liveness/ownership analyses that fed them)
-were removed in the sound-uniqueness rebuild. The optimizer emits no in-place mutation
-today; every collection op stays copy-on-write through codegen. Ownership facts now
-live outside `opt/` (see "CFG ownership facts" below) and are analysis-only — they
-drive no codegen yet.
+The optimizer never makes an update happen in place. Vectors are updated in place by a
+check at run time (`backend/runtime_ownership.tw`), and inside one function by the
+growable regions of `codegen/mutvec_region.tw` and `codegen/builder_region.tw`
+(`twk ir --regions` lists them).
 
 ## Pipeline Overview
 
@@ -52,7 +50,7 @@ counts how many times each `LocalId` appears in operand/atom position.
 - `count_uses(expr)` — counts all references including `AMakeClosure.free_vars`
 - `count_uses_excluding_free_vars(expr)` — excludes closure free var positions
   (used by copy propagation, since inlining a literal into a free var slot is invalid)
-- purity is decided via `is_pure_with_semantics` (from `semantics.tw`), so calls stay
+- purity is decided via `is_pure` (from `use_count.tw`), so calls stay
   non-eliminable
 
 Let binders and `AAssign` targets are not counted as uses.
@@ -66,9 +64,7 @@ Let(t, pure_op, body)  where  uses[t] == 0  and  t not assigned  ->  body
 Removes let-bindings whose bound local is never referenced and whose right-hand side
 is pure (no side effects). Locals that appear as `AAssign` targets are preserved even
 at zero use count, since the assignment itself may be meaningful. Pinned locals are
-merged into the assigned set so they are never eliminated. `dead_let_elim_with_pinned_and_semantics`
-consults the optimizer semantics for the purity decision; `dead_let_elim_with_pinned`
-is the semantics-free fallback.
+merged into the assigned set so they are never eliminated.
 
 Recurses into `AIf`, `AMatch`, `ALoop`, and `ADefer` sub-expressions.
 
@@ -160,49 +156,9 @@ of every function, because a snapshot can be named in more than one.
 
 ### analysis.tw — Fresh local minting
 
-The uniqueness/liveness analysis that once lived here was removed in the rebuild. The
-only survivor the optimizer still needs is `next_local_id(func)`, which `defer_elim`
-uses to mint fresh locals for snapshot captures.
-
-### semantics.tw — Shared Optimizer Semantics
-
-Central optimizer-facing metadata for builtin calls. Exposes per-builtin
-`CallSemantics` (effect classification `Pure`/`ReadOnly`/`Update`/`Allocate`/`Control`,
-`fresh_result`, and COW metadata such as `cow_base_arg`/`in_place_equivalent`/
-`retained_args`), plus builder-family config derived from
-`compiler/builder_family.tw` and `BuiltinRegistry`.
-
-This is **metadata only** — a static table describing builtins, not an analysis pass.
-The `in_place_equivalent` / `cow_base_arg` fields exist so that the census (and, later,
-the codegen track) can classify candidate COW ops; the optimizer itself does not emit
-any in-place rewrite. `is_pure_with_semantics` here backs the purity check used by
-dead-let and copy-prop. `CowConfig` remains a compatibility wrapper for older call
-sites/tests, with converters in both directions.
-
-`make_prelude_optimizer_semantics(reg)` builds the prelude semantics from
-`BuiltinRegistry`; `optimize_module_with_semantics` is the semantics-first entry point.
-
-## CFG ownership facts (outside opt/)
-
-The sound-uniqueness Phase 1–3 analysis lives in `compiler/`, not `compiler/opt/`:
-
-- `compiler/cfg.tw` — structural CFG view over optimized ANF (blocks, carried block
-  params, terminators, predecessor/successor edges, ANF instruction mappings).
-- `compiler/ownership.tw` — Phase 2 ownership facts (`Unique`/`Shared`/`Unknown`),
-  edge-arg-aware liveness, binding validity, and per-function summaries.
-- `compiler/summary.tw` — bottom-up interprocedural summary driver over call-graph
-  SCCs.
-
-This analysis is **the single source of truth** for ownership/liveness/publication
-facts; the old ownership-consuming optimizer passes were deleted in the rebuild, so
-there is no competing legality pass in `opt/`. It is **analysis-only**: it emits no
-codegen. Inspect it with `twk ir --cfg`, `twk ir --census`, and `twk ir --sites`.
+`next_local_id(func)`, which `defer_elim` uses to mint fresh locals for snapshot captures.
 
 ### Peephole decision: why these stay ANF-local
 
-`dead_let`, `copy_prop`, `const_fold`, and `branch_simp` remain plain ANF-local
-peepholes because none of them consult ownership or control-flow facts. Dead-let and
-copy-prop reason only about local use counts and syntactic purity; const-fold reasons
-only about literal operands; branch-simp reasons only about literal conditions. None
-needs the CFG/ownership facts, so there is no reason to route them through the CFG or
-to hold them back for the codegen track.
+`dead_let`, `copy_prop`, `const_fold`, and `branch_simp` reason only about local use
+counts, syntactic purity and literal operands. None needs control-flow facts.

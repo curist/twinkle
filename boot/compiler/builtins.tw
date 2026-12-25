@@ -251,7 +251,7 @@ fn mutvec_rt_defs(suffix: String) Vector<BuiltinSpec> {
 // One typed-vector family's ABI inputs — the six per-family ops shared by every
 // typed family (typed reads + boxed-builder collect + gather). Adding a family is
 // one row here (ABI) plus one `typed_vec_rt_defs` concat (registration). i64's
-// extra write ops (set/set_in_place) stay inline; they are not part of the six.
+// extra write ops stay inline; they are not part of the six.
 type TypedVecFamilySpec = .{
   suffix: String,
   elem: ValType, // get result / element type (.I64 / .I32 / .F64)
@@ -305,9 +305,6 @@ fn by_type_abi(name: String) AbiContract? {
   for s in typed_vec_specs() {
     cond {
       name == "vector$set${s.suffix}" => return .Some(abi([s.pvec_n, .I32, .Anyref], [s.pvec_nn])),
-      name == "vector$set_in_place${s.suffix}" => return .Some(
-        abi([s.pvec_n, .I32, .Anyref], [s.pvec_nn]),
-      ),
       name == "vector$set_owned${s.suffix}" => return .Some(
         abi([s.pvec_n, .I32, s.elem], [s.pvec_nn]),
       ),
@@ -344,7 +341,6 @@ fn update_rt_defs(suffix: String) Vector<BuiltinSpec> {
     rt("vector$retire_appended${suffix}", "rt.arr", "retire_appended${suffix}", .None),
     rt("vector$set_owned${suffix}", "rt.arr", "set_owned${suffix}", .None),
     rt("vector$set${suffix}", "rt.arr", "set${suffix}", .None),
-    rt("vector$set_in_place${suffix}", "rt.arr", "set_in_place${suffix}", .None),
   ]
 }
 
@@ -396,13 +392,11 @@ fn builtin_abi(name: String) AbiContract {
     "string$builder_freeze" => abi([sb_n()], [str_()]),
     "dict$new" => abi([], [dict_()]),
     "dict$set" => abi([dict_n(), .Anyref, .Anyref], [dict_()]),
-    "dict$set_in_place" => abi([dict_n(), .Anyref, .Anyref], [dict_()]),
     "dict$keys" => abi([dict_n()], [pvec_()]),
     "dict$get" => abi([dict_n(), .Anyref], [variant_()]),
     "dict$len" => abi([dict_n()], [.I32]),
     "dict$has" => abi([dict_n(), .Anyref], [.I32]),
     "dict$remove" => abi([dict_n(), .Anyref], [dict_()]),
-    "dict$remove_in_place" => abi([dict_n(), .Anyref], [dict_()]),
     "dict$bench_builder_rotation" => abi([.I32], []),
     "dict$bench_builders" => abi([dict_n()], [pvec_()]),
     "dict$bench_timings" => abi([], [pvec_()]),
@@ -447,7 +441,6 @@ fn builtin_abi(name: String) AbiContract {
     "vector$append" => abi([pvec_n(), .Anyref], [pvec_()]),
     "vector$get" => abi([pvec_n(), .I32], [.Anyref]),
     "vector$set" => abi([pvec_n(), .I32, .Anyref], [variant_()]),
-    "vector$set_in_place" => abi([pvec_n(), .I32, .Anyref], [pvec_()]),
     "vector$make" => abi([.I32, .Anyref], [pvec_()]),
     "dict$get_unsafe" => abi([dict_n(), .Anyref], [.Anyref]),
     "cell$new" => abi([.Anyref], [cell_n()]),
@@ -538,16 +531,6 @@ pub fn id(reg: BuiltinRegistry, name: String) FuncId {
 
 pub fn entry(reg: BuiltinRegistry, func_id: FuncId) BuiltinEntry? {
   reg.by_id[func_id.id]
-}
-
-// True if the builtin never returns (its call diverges). Today only the hidden
-// string sink `__error_string` (canonical rt.core `trap`). Used by the
-// noreturn-aware divergence predicate.
-pub fn is_noreturn(reg: BuiltinRegistry, fid: FuncId) Bool {
-  case reg.by_id[fid.id] {
-    .Some(e) => e.name == "__error_string",
-    .None => false,
-  }
 }
 
 pub fn with_canonical(reg: BuiltinRegistry, canonical: String, internal: String) BuiltinRegistry {
@@ -674,9 +657,6 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     rt("dict$len", "rt.dict", "len", .Some("Dict.len")),
     rt("dict$has", "rt.dict", "has", .Some("Dict.has")),
     rt("dict$remove", "rt.dict", "remove", .Some("Dict.remove")),
-    rt("vector$set_in_place", "rt.arr", "set_in_place", .None),
-    rt("dict$set_in_place", "rt.dict", "set_in_place", .None),
-    rt("dict$remove_in_place", "rt.dict", "remove_in_place", .None),
     intr("range_from", .Some("range_from")),
     intr("range", .Some("range")),
     intr("range_step", .Some("range_step")),
@@ -775,7 +755,6 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     // registered, like their boxed twins). `.None` canonical keeps them out of
     // user source. Behavioral coverage arrives via promoted-region fixtures.
     rt("vector$set_i64", "rt.arr", "set_i64", .None),
-    rt("vector$set_in_place_i64", "rt.arr", "set_in_place_i64", .None),
   ]
     .concat(typed_vec_rt_defs("_f64"))
     .concat(typed_vec_rt_defs("_byte"))

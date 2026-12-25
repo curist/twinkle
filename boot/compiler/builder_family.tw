@@ -11,17 +11,6 @@ pub type BuilderConfig = .{
   builder_freeze_id: FuncId,
 }
 
-pub fn empty_builder_config() BuilderConfig {
-  zero := FuncId.{ id: 0 }
-  .{
-    push_id: zero,
-    builder_new_id: zero,
-    builder_from_id: zero,
-    builder_push_id: zero,
-    builder_freeze_id: zero,
-  }
-}
-
 pub fn vector_builder_config(b: BuiltinRegistry) BuilderConfig {
   .{
     push_id: b.method_id("Vector", "append"),

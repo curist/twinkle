@@ -280,10 +280,9 @@ fn is_empty_array_value(op: AnfOp) Bool {
 // which copy the seed's tail into a private buffer and never mutate the seed, so a
 // non-empty (or shared/interned/aliased) seed is sound and needs no ownership proof.
 // A vector builder still shares the seed's tree, and so does the vector it freezes
-// to: whether that result may be updated in place is for the ownership analysis to
-// decide (see the builder entries in `opt/semantics.tw`). `acc_mono` is the
-// accumulator local's mono type, used to classify an `AInit(.ALocal)` seed whose
-// source is not structurally an empty array.
+// to; `backend/runtime_ownership.tw` therefore gives the seed up for updates in place.
+// `acc_mono` is the accumulator local's mono type, used to classify an `AInit(.ALocal)`
+// seed whose source is not structurally an empty array.
 fn seed_family(
   op: AnfOp,
   str_push: FuncId,

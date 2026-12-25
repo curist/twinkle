@@ -6,8 +6,7 @@ use compiler.builtins.{make_builtin_registry}
 use compiler.core_ir.{FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
 use compiler.opt.copy_prop.{copy_propagate, copy_propagate_with_pinned, subst_atom}
-use compiler.opt.dead_let.{dead_let_elim, dead_let_elim_with_pinned_and_semantics}
-use compiler.opt.semantics.{make_prelude_optimizer_semantics}
+use compiler.opt.dead_let.{dead_let_elim}
 use compiler.opt.use_count.{count_uses, count_uses_excluding_free_vars, is_pure}
 use lib.source.span
 
@@ -616,17 +615,15 @@ fn test_dead_let_keeps_unused_impure_if() Result<Void, String> {
   }
 }
 
-fn test_dead_let_semantics_keeps_read_only_call_parity() Result<Void, String> {
-  // Semantics knows vector$len is read-only, but Stage 1 should preserve current
-  // dead-let behavior: unused calls are still retained.
+fn test_dead_let_keeps_unused_read_only_call() Result<Void, String> {
+  // An unused call stays, even of a builtin that only reads.
   expr: AnfExpr = .Let(
     lid(0),
     .ACall(.AGlobalFunc(make_builtin_registry().id("vector$len")), [.ALocal(lid(9))]),
     span.unknown(),
     .Atom(.ALitVoid),
   )
-  semantics := make_prelude_optimizer_semantics(make_builtin_registry())
-  result := dead_let_elim_with_pinned_and_semantics(expr, Dict.new(), semantics)
+  result := dead_let_elim(expr)
   try assert.is_false(result.changed)
 
   case result.expr {
@@ -691,7 +688,7 @@ pub fn suite() runner.Suite {
   s = .test("dead_let: keeps unused impure if", test_dead_let_keeps_unused_impure_if)
   s = .test(
     "dead_let: semantics keeps read-only call parity",
-    test_dead_let_semantics_keeps_read_only_call_parity,
+    test_dead_let_keeps_unused_read_only_call,
   )
 
   // subst_atom

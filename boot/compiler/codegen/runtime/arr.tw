@@ -62,7 +62,7 @@
 //!   - Constants, qualified type names, and ref-type helpers.
 //!   - Core trie ops: new_path / push_tail / do_set / get_leaf / wrap_leaf /
 //!     concat_trees / make_relaxed — the shared trie machinery.
-//!   - Public boxed API: make / push / set / set_in_place / slice / concat /
+//!   - Public boxed API: make / push / set / slice / concat /
 //!     drop_last / pop_tail, plus from_array / to_array and friends.
 //!   - `PVecFamily` and the `pvec_*_fn` family builders shared across boxed,
 //!     i64, and bool.
@@ -306,7 +306,6 @@ pub fn module() WasmModule {
     make_fn(),
     family_boxed().pvec_get_fn(),
     family_boxed().pvec_set_fn(),
-    family_boxed().pvec_set_in_place_fn(),
     family_boxed().pvec_len_fn(),
     concat_fn(),
     slice_trim_right_fn(),
@@ -342,7 +341,6 @@ pub fn module() WasmModule {
     family_i64().pvec_mutvec_freeze_fn(),
     family_i64().pvec_push_fn(),
     family_i64().pvec_get_leaf_fn(),
-    family_i64().pvec_set_in_place_fn(),
     family_i64().pvec_do_set_fn(),
     family_i64().pvec_set_fn(),
     family_bool().pvec_len_fn(),
@@ -1636,7 +1634,7 @@ fn family_byte() PVecFamily {
 //
 // Call sites: the indexed *read* guard is emitted at the call site in
 // `emit_index_op` (emit/arrays.tw) as `.Call("rt_arr____panic_oob")`; the
-// indexed *write* (`pvec_set`/`pvec_set_in_place`) and the `mutvec` cold arms
+// indexed *write* (`pvec_set`) and the `mutvec` cold arms
 // guard from within this module via `.Call("__panic_oob")` (the linker adds the
 // `rt_arr` prefix).
 //
@@ -1715,7 +1713,7 @@ fn panic_oob_fn() FuncDef {
 // Unsigned bounds guard for a user `xs[i] = v` write: `if i u>= len {
 // __panic_oob(i, len) }`. Assumes p0 = vec (PVec of family f), p1 = i (i32).
 // A single unsigned compare (I32GeU) also catches a negative index (it arrives
-// as a large unsigned i32). Prepended to the `set`/`set_in_place` bodies so an
+// as a large unsigned i32). Prepended to the body of `set` so an
 // out-of-bounds write traps with the rich message instead of the native trie
 // trap. The raw index is passed through unmasked so a negative renders as `-N`.
 fn pvec_write_oob_guard(f: PVecFamily) Vector<Instr> {
@@ -2183,32 +2181,6 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// set_in_place/set_in_place_i64(vec, idx, val) -> PVec
-// True in-place mutation for vectors proven unique by the optimizer: locate the
-// leaf via get_leaf, convert the value with f.leaf_store, mutate the leaf directly.
-fn pvec_set_in_place_fn(f: PVecFamily) FuncDef {
-  // p0=vec, p1=idx, p2=val
-  head: Vector<Instr> = [
-    .LocalGet(0),
-    .RefAsNonNull,
-    .LocalGet(1),
-    .Call("get_leaf${f.suffix}"),
-    .LocalGet(2),
-  ]
-
-  .{
-    name: "set_in_place${f.suffix}",
-    params: [f.pvec_null, .I32, .Anyref],
-    results: [f.pvec_ref],
-    locals: [],
-    body: f
-      .pvec_write_oob_guard()
-      .concat(head)
-      .concat(f.leaf_store)
-      .concat([.ArraySet(f.arr_ty), .LocalGet(0), .RefAsNonNull]),
-  }
-}
-
 // builder_new/builder_new_i64() -> Array
 fn pvec_builder_new_fn(f: PVecFamily) FuncDef {
   .{
@@ -2465,7 +2437,6 @@ pub fn typed_update_fns() Vector<FuncDef> {
         f.pvec_get_leaf_fn(),
         f.pvec_do_set_fn(),
         f.pvec_set_fn(),
-        f.pvec_set_in_place_fn(),
         f.pvec_push_fn(),
       ],
     )

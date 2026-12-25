@@ -1100,37 +1100,6 @@ fn test_rt_arr_set_persistent() Result<Void, String> {
   .Ok({})
 }
 
-fn test_rt_arr_set_in_place() Result<Void, String> {
-  m := rt_arr.module()
-  f := try find_func(m.funcs, "set_in_place").ok_or("missing set_in_place func")
-  try assert.equal(f.params.len(), 3)
-  try assert.ok(
-    has_instr(
-      f.body,
-      fn(i: Instr) Bool {
-        case i {
-          .Call(sym) => sym == "get_leaf",
-          _ => false,
-        }
-      },
-    ),
-    "set_in_place should call get_leaf",
-  )
-  try assert.ok(
-    has_instr(
-      f.body,
-      fn(i: Instr) Bool {
-        case i {
-          .ArraySet(_) => true,
-          _ => false,
-        }
-      },
-    ),
-    "set_in_place should use ArraySet for in-place mutation",
-  )
-  .Ok({})
-}
-
 fn test_rt_arr_len() Result<Void, String> {
   m := rt_arr.module()
   f := try find_func(m.funcs, "len").ok_or("missing len func")
@@ -1546,68 +1515,6 @@ fn test_rt_dict_remove_two_pass() Result<Void, String> {
   .Ok({})
 }
 
-fn test_rt_dict_set_in_place() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "set_in_place").ok_or("missing set_in_place func")
-  try assert.equal(f.params.len(), 3)
-
-  // True in-place: calls node_set, mutates PDict via StructSet (no StructNew)
-  found_node_set := false
-  found_struct_set := false
-  found_struct_new := false
-
-  for instr in f.body {
-    case instr {
-      .Call(name) => if name == "node_set" {
-        found_node_set = true
-      },
-      .StructSet(name, _) => if name == "rt_types__PDict" {
-        found_struct_set = true
-      },
-      .StructNew(name) => if name == "rt_types__PDict" {
-        found_struct_new = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found_node_set, "set_in_place should call node_set")
-  try assert.ok(found_struct_set, "set_in_place should mutate PDict via StructSet")
-  try assert.ok(!found_struct_new, "set_in_place should not allocate new PDict")
-  .Ok({})
-}
-
-fn test_rt_dict_remove_in_place() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "remove_in_place").ok_or("missing remove_in_place func")
-  try assert.equal(f.params.len(), 2)
-
-  // True in-place: calls node_remove, mutates PDict via StructSet (no StructNew)
-  found_node_remove := false
-  found_struct_set := false
-  found_struct_new := false
-
-  for instr in f.body {
-    case instr {
-      .Call(name) => if name == "node_remove" {
-        found_node_remove = true
-      },
-      .StructSet(name, _) => if name == "rt_types__PDict" {
-        found_struct_set = true
-      },
-      .StructNew(name) => if name == "rt_types__PDict" {
-        found_struct_new = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found_node_remove, "remove_in_place should call node_remove")
-  try assert.ok(found_struct_set, "remove_in_place should mutate PDict via StructSet")
-  try assert.ok(!found_struct_new, "remove_in_place should not allocate new PDict")
-  .Ok({})
-}
-
 fn test_rt_dict_node_get_collision_path() Result<Void, String> {
   m := rt_dict.module()
   f := try find_func(m.funcs, "node_get").ok_or("missing node_get func")
@@ -1726,7 +1633,6 @@ pub fn suite() runner.Suite {
     .test("rt.arr: make calls push", test_rt_arr_make)
     .test("rt.arr: get navigates trie", test_rt_arr_get)
     .test("rt.arr: set is persistent", test_rt_arr_set_persistent)
-    .test("rt.arr: set_in_place mutates leaf via get_leaf", test_rt_arr_set_in_place)
     .test("rt.arr: len reads PVec.len", test_rt_arr_len)
     .test("rt.arr: concat merges trie spines", test_rt_arr_concat_structural)
     .test("rt.arr: slice trims boundary spines", test_rt_arr_slice_iterates)
@@ -1746,8 +1652,6 @@ pub fn suite() runner.Suite {
     .test("rt.dict: get_option returns Variant", test_rt_dict_get_option_returns_variant)
     .test("rt.dict: set is COW with DictEntry", test_rt_dict_set_cow)
     .test("rt.dict: remove uses two-pass scan+copy", test_rt_dict_remove_two_pass)
-    .test("rt.dict: set_in_place has in-place and append paths", test_rt_dict_set_in_place)
-    .test("rt.dict: remove_in_place early-returns on miss", test_rt_dict_remove_in_place)
     .test("rt.dict: emits valid WAT", test_rt_dict_emits_wat)
     .test("rt.dict: node_get calls collision_get", test_rt_dict_node_get_collision_path)
     .test("rt.dict: node_set calls collision_set", test_rt_dict_node_set_collision_path)

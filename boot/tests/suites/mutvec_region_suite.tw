@@ -120,10 +120,7 @@ fn rewritten_calls(src: String, name: String) Int {
   }
 }
 
-// Render the additive MutVec region-audit rows for a snippet (flag-independent:
-// `render_mutvec_rows` sources from records directly, so the fixed process env
-// does not suppress it — the flag gating of the full census report is checked
-// separately below).
+// The rows of `twk ir --regions` about vectors in growable storage.
 fn mutvec_census(src: String) String {
   case pipeline.compile_source(src) {
     .Ok(a) => ir.render_mutvec_rows(a),
@@ -649,7 +646,7 @@ pub fn suite() runner.Suite {
     .test(
       "census: the full report carries the mutvec section for a claimed module",
       fn() {
-        // The pass runs unconditionally, so the full census report surfaces the
+        // The full report surfaces the
         // region rows whenever a module claims one.
         case pipeline.compile_source(
           "fn f(n: Int) Vector<Int> {\n  xs := collect i in range(n) { i }\n  xs[0] = 42\n  xs\n}\nprintln(f(5).len().to_string())\n",

@@ -27,13 +27,6 @@ use .suites.builtins_canonical_suite
 use .suites.builtins_suite
 use .suites.bundle_suite
 use .suites.byte_suite
-use .suites.cfg_field_facts_suite
-use .suites.cfg_lattice_suite
-use .suites.cfg_ownership_facts_suite
-use .suites.cfg_ownership_suite
-use .suites.cfg_return_paths_suite
-use .suites.cfg_sound_uniqueness_fixtures_suite
-use .suites.cfg_summary_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.checker_coverage_suite
@@ -61,7 +54,6 @@ use .suites.file_identity_suite
 use .suites.fingerprint_suite
 use .suites.first_class_method_suite
 use .suites.fix_suite
-use .suites.fixresult_reuse_suite
 use .suites.fixture_output_suite
 use .suites.fmt_suite
 use .suites.function_value_suite
@@ -112,14 +104,12 @@ use .suites.opt_const_fold_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
-use .suites.opt_semantics_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.pathclass_suite
 use .suites.project_config_suite
 use .suites.project_context_suite
 use .suites.project_scaffold_suite
-use .suites.projected_borrow_suite
 use .suites.query_analyze_suite
 use .suites.query_cache_suite
 use .suites.query_diagnostics_suite
@@ -139,7 +129,6 @@ use .suites.scripting_string_suite
 use .suites.scripting_vector_suite
 use .suites.semantic_closure_rebinding_suite
 use .suites.semantic_control_flow_suite
-use .suites.semantic_id_maps_suite
 use .suites.semantic_suite
 use .suites.semantic_tree_stringify_suite
 use .suites.signature_drift_suite
@@ -240,7 +229,6 @@ runner.run_all([
   opt_dead_let_suite.suite(),
   opt_const_fold_suite.suite(),
   opt_pipeline_suite.suite(),
-  opt_semantics_suite.suite(),
   opt_defer_elim_suite.suite(),
   dce_funcs_suite.suite(),
   builtins_suite.suite(),
@@ -266,7 +254,6 @@ runner.run_all([
   pathclass_suite.suite(),
   project_config_suite.suite(),
   project_context_suite.suite(),
-  projected_borrow_suite.suite(),
   project_scaffold_suite.suite(),
   dependency_graph_suite.suite(),
   discovery_suite.suite(),
@@ -350,15 +337,6 @@ runner.run_all([
   string_edge_cases_suite.suite(),
   scripting_string_suite.suite(),
   scripting_vector_suite.suite(),
-  cfg_field_facts_suite.suite(),
-  cfg_lattice_suite.suite(),
-  semantic_id_maps_suite.suite(),
-  cfg_ownership_suite.suite(),
-  cfg_ownership_facts_suite.suite(),
-  cfg_return_paths_suite.suite(),
-  cfg_sound_uniqueness_fixtures_suite.suite(),
-  fixresult_reuse_suite.suite(),
-  cfg_summary_suite.suite(),
   uniqueness_guard_suite.suite(),
   builder_region_suite.suite(),
   mutvec_region_suite.suite(),
