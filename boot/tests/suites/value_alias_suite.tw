@@ -2,7 +2,11 @@ use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedOp}
+use compiler.builtins
+use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
 use compiler.pipeline
+use lib.source.span
 use tests.helpers.codegen_harness
 use tests.helpers.ownership_fixture.{assert_fixture_runs, compile_fixture}
 
@@ -51,18 +55,57 @@ fn test_where_length_changes_in_place() Result<Void, String> {
 // A new vector is filled by the function itself, however the loop is written. A vector that
 // was there before is continued by a builder.
 fn test_new_vectors_need_no_builder() Result<Void, String> {
-  for body in [
-    "ys := collect x in xs { x + 1 }  ys.len()",
-    "ys := collect i in 0..r.n { if i == 3 { break }  if i == 2 { continue }  i }  ys.len()",
-    "ys := collect i in 0..r.n { zs := collect k in 0..i { k }  zs.len() }  ys.len()",
-    "ys: Vector<Int> = []  for x in xs { ys = .append(x) }  ys.len()",
-  ] {
-    code := try code_of(body)
-    try assert.is_true(code.contains("call $rt_arr__of_first_i64"))
-    try assert.is_false(code.contains("call $rt_arr__builder"))
+  elems := [
+    ("Int", "i64", "i"),
+    ("Bool", "bool", "i > 1"),
+    ("Float", "f64", "1.5"),
+    ("Byte", "byte", "b"),
+  ]
+  for elem in elems {
+    (ty, suffix, x) := elem
+    new := "ys: Vector<${ty}> = []"
+    for body in [
+      "ys := collect i in 0..n { ${x} }",
+      "ys := collect i in 0..n { if i == 3 { break }  if i == 2 { continue }  ${x} }",
+      "ys := collect i in 0..n { zs := collect k in 0..i { ${x} }  zs[i / 2] }",
+      "${new}  for i in 0..n { ys = .append(${x}) }",
+      "${new}  for i in 0..n { if i % 3 == 0 { ys = .append(${x}) } }",
+      "${new}  for i in 0..n { if i % 3 == 0 { continue }  ys = .append(${x}) }",
+      "${new}  for i in 0..n { ys = .append(${x})  if i == 9 { break }  ys = .append(${x}) }",
+      "${new}  for i in 0..n { case i { 0 => {}, _ => ys = .append(${x}) } }",
+      "${new}  for i in 0..n { for k in 0..i { ys = .append(${x}) } }",
+      "${new}  for i in 0..n { zs := collect k in 0..i { ${x} }  ys = .append(zs[0]) }",
+    ] {
+      src := "fn f(n: Int, b: Byte) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65))\n"
+      code := try codegen_harness.user_func_wat(src, "f")
+      try assert.is_true(code.contains("call $rt_arr__of_first_${suffix}"))
+      try assert.is_false(code.contains("call $rt_arr__builder"))
+      try assert.is_false(code.contains("call $rt_arr__push"))
+    }
   }
   code := try code_of("ys := xs  for x in xs { ys = .append(x) }  ys.len() + xs.len()")
   assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
+}
+
+// The vector may have taken the array over.
+fn test_nothing_uses_a_finished_array() Result<Void, String> {
+  b := builtins.make_builtin_registry()
+  call := fn(name: String, args: Vector<PreparedAtom>) PreparedOp {
+    .ACall(.AGlobalFunc(b.id("vector$${name}_i64")), args)
+  }
+  builder := PreparedAtom.ASlot(.{ id: 0 })
+  push := call("builder_push_raw", [builder, .ALitInt(1)])
+  finish := call("builder_freeze", [builder])
+  found := fn(ops: Vector<PreparedOp>) Int {
+    body := PreparedExpr.Return(.None)
+    for op, i in [call("builder_new", [])].concat(ops).reverse() {
+      body = .Let(.{ id: ops.len() - i }, op, span.unknown(), body)
+    }
+    find_growing_arrays(body, builder_steps(b)).len()
+  }
+  try assert.equal(found([push, push, finish]), 1)
+  try assert.equal(found([push, finish, finish]), 0)
+  assert.equal(found([push, finish, push]), 0)
 }
 
 pub fn suite() runner.Suite {
@@ -105,6 +148,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_collect") },
     )
     .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
+    .test("nothing uses the array of a finished vector", test_nothing_uses_a_finished_array)
     .test("a vector that grew ends after its last element", test_end_of_grown_vectors)
     .test(
       "a vector changes its length in place only where it has no other name",

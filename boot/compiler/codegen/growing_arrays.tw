@@ -5,6 +5,10 @@
 //! number of elements in it can be two variables of the function. No other code sees them
 //! before `builder_freeze` makes a vector of them, so nothing has to be given up when a loop
 //! is left early or a task waits.
+//!
+//! The finished vector may take over the array itself, so the builder must have no use after
+//! that. A second one in the code is found here. That `builder_freeze` does not run again in a
+//! loop around it follows from how builders are made: it is in the same body as `builder_new`.
 
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedOp, SlotId, atoms, end_atoms, sub_bodies,
@@ -17,7 +21,12 @@ pub type BuilderStep = { New(ElemFamily), Push, Freeze }
 // `made_in` is the slot that the builder was made in. Copies of the slot share the variables.
 pub type GrowingArray = .{ made_in: SlotId, fam: ElemFamily }
 
-type Found = .{ arrays: Dict<Int, GrowingArray>, other_use: Dict<Int, Bool> }
+type Found = .{
+  arrays: Dict<Int, GrowingArray>,
+  // By the slot the builder was made in.
+  finished: Dict<Int, Bool>,
+  other_use: Dict<Int, Bool>,
+}
 
 /// What the operations on a builder do, by function id.
 pub fn builder_steps(builtins: BuiltinRegistry) Dict<Int, BuilderStep> {
@@ -34,7 +43,7 @@ pub fn find_growing_arrays(body: PreparedExpr, steps: Dict<Int, BuilderStep>) Di
   Int,
   GrowingArray,
 > {
-  found := scan(body, steps, .{ arrays: Dict.new(), other_use: Dict.new() })
+  found := scan(body, steps, .{ arrays: Dict.new(), finished: Dict.new(), other_use: Dict.new() })
   out: Dict<Int, GrowingArray> = Dict.new()
   for sid, a in found.arrays {
     if !found.other_use.has(a.made_in.id) {
@@ -67,7 +76,13 @@ fn scan_op(found: Found, sid: SlotId, op: PreparedOp, steps: Dict<Int, BuilderSt
         found.arrays[sid.id] = .{ made_in: sid, fam }
         return found
       },
-      .Some(_) => return args.drop_first().fold(found, use_otherwise),
+      .Some(step) => {
+        case args[0] {
+          .ASlot(builder) => found = .use_as_builder(builder, step),
+          _ => {},
+        }
+        return args.drop_first().fold(found, use_otherwise)
+      },
       .None => {},
     },
     .AInit(.ASlot(from)) => case found.arrays.get(from.id) {
@@ -81,6 +96,21 @@ fn scan_op(found: Found, sid: SlotId, op: PreparedOp, steps: Dict<Int, BuilderSt
     _ => {},
   }
   atoms(op).fold(found, use_otherwise)
+}
+
+fn use_as_builder(found: Found, builder: SlotId, step: BuilderStep) Found {
+  case found.arrays.get(builder.id) {
+    .Some(array) => {
+      if found.finished.has(array.made_in.id) {
+        found.other_use[array.made_in.id] = true
+      }
+      if step == .Freeze {
+        found.finished[array.made_in.id] = true
+      }
+    },
+    .None => {},
+  }
+  found
 }
 
 fn use_otherwise(found: Found, a: PreparedAtom) Found {

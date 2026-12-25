@@ -119,7 +119,8 @@ pub type EmitCtx = .{
   builder_steps: Dict<Int, BuilderStep>,
   // The builders that are an array and a number of elements in variables, by slot.
   growing_arrays: Dict<Int, GrowingArray>,
-  // The local that holds the array of a vector, by the slot of the vector.
+  // The local that holds the array of a vector or of a builder in `growing_arrays`, by its
+  // slot. The number of elements is in the next local.
   array_locals: Dict<Int, Int>,
   // The vectors whose array is loaded here. Loops inside are not emitted twice again.
   loaded: Dict<Int, LoopVec>,
