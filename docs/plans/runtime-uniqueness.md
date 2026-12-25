@@ -1,0 +1,1581 @@
+# Runtime uniqueness for in-place vector updates
+
+**Status:** Both spikes are done. The ownership check alone cannot replace the analysis. With
+flat storage as a run-time state most of the work across calls could go, but not every
+criterion holds. A third step showed that the type alone can decide how `Int` and `Bool`
+vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
+`Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
+analysis on the spike branch, where the compiler now builds itself in about a quarter of the
+time. A sixth recovered most of the speed lost with three small local optimizations. See the findings
+of each. Nothing here is adopted.
+
+## Goal
+
+Equivalent forms of a program should cost about the same: inline or through a helper,
+flat or nested in a record, direct call or closure. Today an update is made in place
+only where the compiler proves ownership. Anywhere else, every write copies a path.
+
+The end goal is to **remove the majority of the sound-uniqueness analysis and keep similar
+performance**, with a check at run time in its place. As one more layer on top of the
+analysis, the check is not worth having.
+
+The spike decides whether that is possible. It deletes nothing itself: it runs with the
+static proofs switched off to show what their removal would cost. Removal follows as its
+own plan once the result is accepted.
+
+## Decision under test
+
+[sound-uniqueness/architecture.md](sound-uniqueness/architecture.md) lists as non-goals
+"No runtime uniqueness flags or refcounts" and "No speculative runtime 'maybe shared' COW
+decision". This spec tests that choice. The non-goals stand until the spike is accepted;
+only then is that document changed.
+
+Why revisit it: the static approach was pushed as far as it would go, and each new shape
+of code needed more analysis. Whether a write copies then depends on what the optimizer
+recognizes, which a user cannot predict. With a check at run time it depends mostly on
+whether the program kept another reference to the value. That is expected to be smaller
+and easier to reason about; the spike has to show it.
+
+The "in-place updates that do not depend on style" task in
+`live-bugs-and-awfy-patterns.md` (branch `fix/live-bugs-and-awfy-patterns`) has the same
+goal by static means. Do not start its implementation before this spike has a result.
+
+## Evidence
+
+In a probe program, the generated code of an inline `xs[i] = v` loop calls
+`rt_arr__set_in_place_i64`. The same update through a record helper, or on a vector in a
+nested record, calls the persistent `rt_arr__set` on a boxed vector. The inline form ran
+several times faster.
+
+Two costs are mixed in that gap: copying the path, and boxing the elements. This work
+addresses only the first. The spike must measure them apart.
+
+## Design
+
+An `owned` state that defaults to **not owned**. A write goes in place only if everything
+from the vector's header to the written slot is owned; otherwise it copies what is not
+owned, and the copy is owned. There are no counts and no decrements: Wasm GC frees memory,
+and a stale "not owned" costs a copy, never a wrong answer.
+
+- **Header.** Mutable state on `PVec`, covering the root and the tail separately, because
+  a write to one leaves the other shared with the previous version.
+- **Nodes.** A mask of owned children on `VecInternal`. A copied node starts with none
+  owned except the child just copied. Leaves are bare arrays, so their parent holds the bit.
+- **Aliasing.** A use that may keep or write the vector while the variable is still live
+  clears its ownership. A last use moves it.
+- **Borrowing.** Reads do not clear ownership. A call to a function that only reads its
+  parameter must not either, or `xs[i] = f(xs, i)` would copy on every write. This needs a
+  small summary per function. Unknown and indirect callees count as keeping it.
+- **Structure sharing in the runtime.** Operations whose result shares nodes with an
+  argument (`slice`, `concat`, `push`, `drop_last`, builders) must clear that argument's
+  ownership of them. Otherwise a later write shows through the result.
+- **Records.** Aliasing a record aliases the vectors in it. `g.cells[i] = v` moves `cells`
+  out and back, which is only valid when `g` itself is not aliased.
+- **Everything else.** A vector read out of a container, enum, cell, closure, global,
+  task or host call counts as not owned.
+
+What stays static is a small analysis within one function: last uses, and vectors created
+and updated locally. It saves a check, and is not needed to avoid a copy. Flat mutable
+storage (`MutVec`) is the open question, because it is chosen at compile time and relies
+on ownership proofs. The spike must show how much speed depends on it, and whether the
+local analysis is enough to select it.
+
+### Why not a reference count
+
+A count would notice when an alias goes away; this state does not. A value that was
+aliased briefly costs one copy of each path written later, and is then in place again.
+Avoiding that copy takes decrements at every exit, on traps and suspended tasks, and
+through the children of each dropped value, on top of the garbage collector.
+
+The cost stays small unless the alias is created again on every iteration. Ordinary code
+does that:
+
+```tw
+for i in 0..n {
+  t := v.append(i) // used briefly
+  v[i] = t.len()
+}
+```
+
+`t` is a new vector that shares nodes with `v`, so each `append` clears the ownership of
+what they share, and the next write copies its path again.
+
+### What static analysis is for
+
+It keeps ownership from being cleared by an alias that is only temporary. When unsure, it
+clears, and the program pays for a copy. A wrong claim that a use only borrows still
+corrupts values, so each rule must be simple enough to check by hand.
+
+| Alias | Handling |
+|---|---|
+| Last use of the variable | Move. In the spike. |
+| Argument to a function that only reads it | Borrow, by function summary. In the spike. |
+| Local alias, or a result that shares nodes, that never escapes and is dead before the next write to either name | Could be a borrow. Deferred. |
+| Stored in a container or closure that is later dropped | Clears. Its last reference is not known statically. |
+| Argument to an unknown function | Clears. |
+
+Add the deferred rule only if measurements show real programs paying for those copies.
+Adding one more case at a time is how the present analysis grew.
+
+## Scope of the spike
+
+`Vector<Int>` as a local, a parameter and a record field, including where it is stored
+boxed. The boot compiler only, behind an environment switch, off by default.
+
+Not in scope: nested vectors, `Dict`, in-place record shells, flat storage, stage0, and
+deleting existing analysis. The mechanism on the vector does not depend on the element
+type; `Vector<Vector<T>>` adds marking of elements and is the next step if this one passes.
+
+## Correctness
+
+A missed alias silently corrupts a value, so this comes before any timing.
+
+- **Always-copy mode.** The switch has a setting in which the check always answers "not
+  owned". Programs must print the same in both modes.
+- **Aliasing fixtures**, with printed values, written before the implementation: old
+  version kept, closure capture, two record fields, record copied then updated, a helper
+  returning its parameter, `slice` / `concat` / `push` then a write to either side, loops
+  and branches, tasks.
+- The boot test suite passes with the switch off and on.
+
+## Measurements
+
+Same machine and session, repeated, with medians and spread, comparing off, always-copy
+and on.
+
+| Case | Question |
+|---|---|
+| Inline loop | Does the static path keep its speed? |
+| Record helper, nested record, indirect call | Is the gap closed, and what does boxing leave? |
+| Snapshot, then many writes | Is a path copied once instead of on every write? |
+| Read-only helper called between writes | Does borrowing hold? |
+| A short-lived result sharing nodes, made on every iteration (`t := v.append(i)`) | How much does the deferred local borrow rule matter? |
+| Old versions kept, few writes | What does the bookkeeping cost? |
+| All of the above and AWFY, with the static proofs off and the check on | What would removing the analysis cost, and which pass is each loss due to? |
+| Read-heavy program, AWFY, the compiler building itself | Is there a regression? |
+
+## Exit criteria
+
+Proposed thresholds, to be confirmed or changed before the result is judged.
+
+**Continue** if all hold:
+
+- no difference in output between modes, and no failing aliasing fixture;
+- the helper, nested, indirect and snapshot cases are at least twice as fast;
+- read-heavy programs and the compiler are at most 5% slower;
+- with the static proofs off, AWFY stays within 10% of today overall, and each larger loss
+  on a single benchmark is traced to a pass worth keeping or to the limited scope of the
+  spike;
+- the report sorts the existing passes into remove, reduce and keep, and the majority of
+  the analysis falls under remove.
+
+**Stop** if marking needs whole-program ownership facts of the kind it is meant to
+replace, or if the gap turns out to be mostly boxing. In that case the work belongs to
+representation, and this document records why.
+
+## Progress
+
+- [x] Aliasing fixtures and benchmark, with a baseline
+- [x] Ownership state on headers and nodes, always-copy mode
+- [x] Clearing on aliasing, and borrowed parameters
+- [x] Vectors in record fields
+- [x] Measurements, including with the static proofs off
+- [x] Recommendation, with each existing pass sorted into remove, reduce or keep
+
+## Findings
+
+### Recommendation
+
+**Do not remove the analysis on the strength of this check.** The check does what it was
+designed for: the forms that copied a path on every write are about ten times faster, with
+no wrong value found. But it cannot replace what the analysis is mostly used for today,
+which is choosing flat storage for a vector that is updated inside a helper. Without that,
+AWFY is 1.42x slower, against a limit of 1.10x, and keeping it keeps the analysis.
+
+Neither stop condition of this spec applies, but two of the continue conditions fail, so
+the plan as written should not go on. The question that decides whether it can be taken up
+again is about storage: can a helper such as `fn bubble(arr) { … arr }` get flat storage
+without a proof that its caller gave up the vector? One untested idea is to copy the
+parameter into flat storage on entry when the function loops over it. That needs no
+ownership, but it costs a copy per call, which suits `bubble` and not `permute`, whose
+`swap` is called for every exchange.
+
+### What was built
+
+`TWINKLE_RUNTIME_OWNERSHIP=on` or `copy` (always copy); off when unset.
+
+- `codegen/runtime/owned_vec.tw` adds the state and `set_owned` / `retire`.
+- `backend/runtime_ownership.tw` inserts them. It uses liveness and alias classes within a
+  function. Its only fact across functions is one bit per parameter: whether it is ever
+  more than read.
+- `TWINKLE_STATIC_SKIP` turns off single static passes: `region`, `call`, `param`,
+  `builder`, `vector`, `dict`, `record`.
+
+With the switch unset, generated code differs from before only in the function numbers in
+debug names.
+
+A fresh vector is not owned, so the first write to each part copies it once.
+
+### Results
+
+Medians in ms, with the range over runs. "Today" is static passes on, check off.
+
+Update forms, 5 runs:
+
+| Case | Today | Always copy | Check on | Check on, no static passes |
+|---|---|---|---|---|
+| Inline loop | 6.5 [6.3-6.8] | 7.0 | 6.4 [6.3-6.5] | 7.3 [6.8-7.6] |
+| Inline loop, stored boxed | 12.0 [11.9-12.7] | 13.6 | 12.0 [11.9-13.0] | 13.7 [12.4-14.8] |
+| Record helper | 148 [134-169] | 148 | 12.5 [12.4-12.9] | 14.1 [13.1-15.2] |
+| Nested record | 148 [117-155] | 124 | 14.7 [14.5-16.5] | 15.3 [14.4-17.2] |
+| Indirect call | 147 [121-150] | 146 | 13.2 [12.9-13.3] | 13.1 [12.5-14.2] |
+| Snapshot, then many writes | 74.7 [73.2-80.0] | 75.3 | 8.0 [7.5-8.5] | 8.2 [7.8-9.3] |
+| Read-only helper between writes | 835 [813-859] | 841 | 845 [817-855] | 851 [841-859] |
+| Old versions kept, few writes | 46.9 [40.3-49.4] | 42.2 | 43.6 [40.2-49.8] | 47.3 [39.8-48.4] |
+| Append, then write | 91.1 [86.6-97.2] | 96.8 | 90.3 [89.6-94.8] | 91.3 [89.6-99.7] |
+| Same, without the append | 3.3 [3.3-3.6] | 3.4 | 3.4 [3.3-3.4] | 3.9 [3.7-4.5] |
+| Same, without the write | 13.3 [12.9-14.6] | 14.3 | 13.5 [13.1-13.5] | 13.2 [13.0-15.3] |
+| Read-heavy | 26.0 [23.0-34.9] | 23.8 | 22.9 [22.7-23.6] | 23.5 [22.9-25.5] |
+
+The gap was path copying, not boxing. Boxing explains the step from 6.5 to 12 ms; path
+copying the step from 12 to 148.
+
+*Read-only helper* does not answer its question. The vector is stored unboxed and the
+helper takes it boxed, so every call converts all of it, today as well. That cost is large
+and exists without this work. A separate probe keeps the vector boxed in a record field and
+passes it to a reading helper before each write. It takes about 28 ms with the check and
+107 ms without, and its loop contains no `retire`, so borrowing holds.
+
+AWFY, ratio to today, all 17 benchmarks in the geometric mean:
+
+| Setting | Geometric mean | Losses above 10% |
+|---|---|---|
+| Check on, static passes on (5 runs) | 0.95x | `storage` 1.12x |
+| Check on, only the local flat-storage and builder passes (3 runs) | **1.42x** | `bubble` 18.8x, `sieve` 6.9x, `permute` 6.7x, `bounce` 1.17x, `storage` 1.17x |
+| Check on, only the builder pass (3 runs) | 1.99x | as above, and `bubble_direct` 14.6x, `sieve_direct` 9.4x, `queens` 1.21x |
+| Check off, only the local flat-storage and builder passes (3 runs) | 2.21x | `bubble` 98x, `sieve` 44x, `permute` 15.5x, `bounce` 9.0x, `queens` 1.17x |
+
+`nbody` runs in 0.4x of its time with the check on. Without `bubble`, `sieve` and `permute`
+the second row would be 0.94x.
+
+The compiler building itself, 8 interleaved runs per setting: 32.7 s [29.8-43.2] today,
+34.8 s [29.4-36.8] always copy, 34.1 s [30.1-37.0] with the check, 34.4 s [29.3-48.0] with
+the check and only the local passes. The medians differ by up to 6%, but comparing runs
+made next to each other gives 0.98x to 0.99x. Another session kept the machine busy, so
+this shows no slowdown and does not prove there is none.
+
+### What each loss is due to
+
+- `bubble`, `sieve`, `permute`: flat storage across calls. Removing the `call` and `param`
+  passes alone, or `variant_specialize` alone, costs 8x to 32x on each, with every other
+  pass on. `bubble_direct` and `sieve_direct` are the same programs without the helper and
+  lose nothing, because the local pass handles them.
+- `bubble_direct`, `sieve_direct`: the local flat-storage pass, which uses no ownership
+  facts. An owned tree is still 9 to 15 times slower than a flat array here, so the check
+  cannot make up for storage.
+- `storage`: the larger header. It allocates many small vectors, and the loss is there in
+  always-copy mode with the static passes on.
+- `bounce`: not isolated. The check recovers most of its 9x.
+
+The runs with one pass removed at a time were disturbed by other work on the machine.
+Only the losses of several times are used here; smaller ones say nothing.
+
+### What the switch-off measurement does not show
+
+- `TWINKLE_MUTABLE_PRODUCE=0` disables only the in-place decisions for vector writes, dict
+  writes and record updates. Flat storage, builders and specialization stay on. The rows
+  above use `TWINKLE_STATIC_SKIP` and `TWINKLE_VARIANT_SPECIALIZE=0` instead.
+- AWFY hardly uses `Dict`, so it says little about the in-place dict decisions.
+- Skipped passes do not produce results, but parts of the analysis may still run. The
+  compile time saved by removing it was not measured.
+
+### Short-lived append
+
+`append` copies a tail that has room, so only the tree stays shared and only its ownership
+is cleared. A full tail becomes a leaf of the result, and then both are cleared.
+
+The case runs in 90 ms with or without the check. Its two halves cost 3.4 and 13.5 ms, so
+the deferred local borrow rule could make it about five times faster at best. It is no
+slower than today.
+
+### Correctness
+
+- No difference in printed values between off, always-copy and on, with static passes on or
+  off: the new fixture `vector_versions.tw`, every program in both `sound_uniqueness`
+  fixture directories, and AWFY and benchmark checksums.
+- Random aliasing programs agree in all modes, and random `concat` / `slice` / `drop_last`
+  / `append` programs also agree with a separate model of the values. These generators are
+  not in the repository.
+- Taking out any one rule of the ownership pass makes the fixture or the random programs
+  fail. This found that vectors in globals had no test; the fixture now covers them.
+- The compiler built in each mode reaches a fixed point and emits the same bytes as today's.
+- The boot suite passes with the switch off. **With `on` four tests fail, and with `copy`
+  one of the same four.** All four look for a call named `rt_arr__set` in the generated
+  code, which is now `set_owned`; none checks a value. They are left failing.
+
+### Exit criteria
+
+| Continue if | Result |
+|---|---|
+| No output difference, no failing aliasing fixture | Met. The four failing tests above check code shape. |
+| Helper, nested, indirect and snapshot at least twice as fast | Met, by 9x to 12x. |
+| Read-heavy programs and the compiler at most 5% slower | Read-heavy: met. Compiler: no slowdown found, but the noise is wider than the 5% limit. |
+| Static proofs off: AWFY within 10%, larger losses traced | **Not met**: 1.42x. The large losses are traced; `bounce` is not. |
+| Majority of the analysis falls under remove | **Not met.** See below. |
+
+| Stop if | Result |
+|---|---|
+| Marking needs whole-program ownership facts | Does not apply. One read-only bit per parameter is enough. |
+| The gap is mostly boxing | Does not apply. |
+
+### Existing passes
+
+Lines are of the file, to show scale.
+
+| Pass | Sorted | Evidence |
+|---|---|---|
+| In-place vector writes, part of `mutable_produce` (1.4k) | Remove | The check matches it on every update form, and brings `bounce` from 9x to 1.17x. |
+| In-place dict writes and record updates, rest of `mutable_produce` | Keep for now | Out of scope: nothing here replaces them. AWFY and the compiler lost little without them, so whether they earn their place deserves its own test. |
+| `mutvec_region` (0.9k) | Keep | 9x to 15x on the direct benchmarks. Local, needs no ownership. |
+| `mutvec_call_*`, `mutvec_param_*`, `mutvec_aggregate_*`, `mutvec_propagate` (7.3k) | Keep | 7x to 19x on `bubble`, `sieve`, `permute`. The four parts were not separated. |
+| `variant_specialize` (0.9k) | Keep | The passes above are built on its result. |
+| `ownership`, `summary`, `param_shares`, `cfg`, `ownership_verdicts` (15.5k) | Keep, perhaps reduce | They feed the two rows above. How much only vector writes need was not determined. |
+| Builder regions | Keep | Different purpose; not affected. |
+
+The only part that can go is a fraction of `mutable_produce`. Against that, the check adds
+about 1.9k lines.
+
+## Follow-up: flat storage at run time
+
+The spike left one question: can a vector stay flat across a call without a proof? A
+vector without a root already keeps all its elements in the tail. If the tail may have any
+length, flat becomes a state of the vector. A last use hands it on unchanged, and a write
+goes in place while it is owned.
+
+`examples/performance/compiler/flat_storage/bench.mjs` on `spike/runtime-uniqueness` tests
+this in hand-written Wasm GC. **It measures a model, not the compiler.** Ratios are of the
+fastest runs, over three repetitions, because the machine was busy.
+
+| Case | Proven flat | Owned tree | Flat at run time |
+|---|---|---|---|
+| `bubble` in a helper | 1x | 11-14x | 2.2-2.3x |
+| `sieve`, writes in a helper | 1x | 5.7-6.5x | 1.2-1.3x |
+
+`permute` has six elements and never becomes a tree, so flat storage is not what it needs.
+Against proven flat, unboxed elements without the state record take 1.6x, with the record
+2.0-2.1x, and boxed elements with the record 3.3-4.1x. Its loss is boxing and allocation.
+
+Reading a tree costs no more that could be seen. The branch on the root takes the place of
+the present one on the length.
+
+### Writing a shared flat vector
+
+| Case, against the owned tree | Convert to a tree | Copy flat |
+|---|---|---|
+| `bubble` after one share | 1.1-1.3x | 0.2x |
+| Snapshot, then write all | 1.2x | 0.25x |
+| Share before every write, 100 elements | 0.8-1.0x | 0.8-1.1x |
+| The same, 1000 | 0.7-1.2x | 5-7x |
+| The same, 10000 | 1.0x | 28-29x |
+| The same, 100000 | 0.9-1.0x | 65-72x |
+
+Converting is the safe rule. It must rewrite the shared header itself, which no program can
+observe. Otherwise writing repeatedly to one old version would convert it every time.
+Copying flat is faster when many writes follow, but the cost of a bad guess grows with the
+length. It suits only vectors of about a hundred elements.
+
+### What it means
+
+Putting these ratios for the three benchmarks into the AWFY result gives about 1.05x to
+1.08x. In the real compiler the tree lost up to twice as much as in this model; allowing
+for that gives about 1.15x. The limit is 1.10x, so this is **promising and not settled**.
+
+Not covered: append and spare capacity, `slice` and `concat` on flat vectors, element types
+other than `Int`, and code size from the wider inline paths.
+
+## Second spike: flat storage in the compiler
+
+**Status:** Done, on `spike/runtime-uniqueness`. It works and is much faster in most forms, but
+not every criterion holds. See the findings below. Nothing here is adopted.
+
+Build the design above into the compiler, behind the same kind of switch, to decide
+whether the analysis can go. It is only worth adopting if the result is **simpler** than
+what it replaces, at similar or better performance.
+
+Scope: `Vector<Int>` and `Vector<Bool>` (`sieve` needs the second), stored unboxed in
+record fields too, because `permute` loses to boxing. Every operation must accept a flat
+vector; one without a flat path may convert it to a tree first. A shared flat vector that
+is written becomes a tree, unless it is short. Other element types, nested vectors and
+`Dict` stay as they are, and nothing existing is deleted.
+
+"Static passes off" means without in-place vector decisions, flat storage across calls and
+variant specialization. The local flat-storage pass and the builders stay on, since they
+need no ownership facts.
+
+**Early gate.** With flat `Vector<Int>` working and static passes off, `bubble` must be at
+most 4x slower than today. The owned tree was 18.8x. If it is not, stop and say why.
+
+**Adopt** if all hold:
+
+- no difference in output between modes, and the test suite passes apart from tests that
+  only look for a function name;
+- static passes off: AWFY at most 1.10x of today overall, and every single loss above 1.5x
+  explained;
+- the record helper, nested record, indirect call and snapshot forms stay at least twice
+  as fast as today;
+- sharing before every write is at most 1.5x slower than today, at every length;
+- reading trees, and the compiler building itself, are at most 5% slower, measured on a
+  quiet machine;
+- the code that could then be removed clearly outweighs the code added.
+
+**Stop** if any of these fails for a reason that belongs to the design. The analysis then
+stays, and the ownership check alone becomes a separate decision.
+
+- [x] Flat `Vector<Int>`, and the early gate
+- [x] `Vector<Bool>`
+- [x] Unboxed vectors in record fields
+- [x] Measurements and recommendation
+
+### Findings of the second spike
+
+**Recommendation: do not adopt it as it stands.** Flat storage as a run-time state gives
+the right output and makes most forms of an update cost the same, which was the goal. Two
+criteria fail, one was not measured, and the ownership analysis itself would stay:
+
+- Reading a tree is 1.6x slower at a place in the code that also reads flat vectors. This
+  comes with the design: one read now serves two layouts, and V8 leaves out the one it has
+  not seen by the time it optimizes. By the rule above that means **stop**. Whether this
+  case matters enough to stop for is a decision for the reader, not a measurement.
+- A new vector that is shared and then written once is up to 1.65x slower at one length.
+- What could go is the flat storage *across calls*, about 8,200 lines, and only once
+  `Float` and `Byte` vectors have the same state. `ownership`, `summary`, `param_shares` and
+  `cfg`, about 14,800 lines, must stay for `Dict` and record decisions.
+
+If it is taken further, the first three things to settle are the mixed reads, `Float` and
+`Byte`, and the grouping rule described under "What the losses are due to".
+
+#### What was built
+
+`TWINKLE_RUNTIME_OWNERSHIP=flat` turns it on, and `flat_copy` is the same but never writes in
+place. With the switch off the generated code is the same as before both spikes, apart from
+the numbers in function names.
+
+- **State.** A vector is flat when its root is null; the tail then has exactly as many
+  elements as the vector. Flat and owned is one value of the ownership word, so generated
+  code writes in place after one comparison and a range check.
+- **Sharing.** The first write to a shared flat vector longer than 64 elements makes it a
+  tree in its own header. A shorter one is copied.
+- **Creation.** Builders, `Vector.make` and the end of a local flat region make flat vectors.
+- **Append** has no spare capacity: past 32 elements it makes a tree. The append rows of the
+  benchmark are unchanged from today.
+- **Bare elements.** `vector_storage.tw` puts all places that exchange a vector into one
+  group: variables, parameters, results, captures, record fields and enum payloads. A
+  group is stored bare unless some member needs the boxed form. It replaces the typed
+  parameter analysis and the eligibility part of routing while the switch is on.
+
+#### Results
+
+Fastest-to-slowest range in brackets, medians otherwise. Today is the compiler from before
+the first spike. "Flat" has the static passes off as defined above, with `Dict` and record
+decisions on. The variants ran interleaved. The load average was 4 to 7, because another
+session kept using the machine.
+
+| Early gate, AWFY (ms) | Today | Flat | Ratio |
+| --- | --- | --- | --- |
+| `bubble` | 21.4 [21.0-43.4] | 36.8 [36.4-39.4] | 1.72x (gate: 4x) |
+| `sieve` | 0.8 [0.7-1.7] | 1.1 [1.0-1.7] | 1.50x |
+| `permute` | 85.2 [83.0-225.7] | 269.7 [267.3-272.9] | 3.17x |
+| `permute_mut` | 96.5 [95.8-222.1] | 118.5 [111.9-122.4] | 1.23x |
+| `bounce` | 228 [224-371] | 263 [258-265] | 1.15x |
+| `storage` | 1002 [774-2815] | 1107 [870-1185] | 1.10x |
+| `queens` | 243 [240-568] | 216 [212-224] | 0.89x |
+| `nbody` | 90.6 [86.4-261.7] | 34.4 [34.1-35.1] | 0.38x |
+| all, geometric mean | | | **1.08x** |
+
+The mean depends on `nbody`, whose `Float` fields are now stored bare. Without it the mean is
+1.15x. Leaving out `Dict` and record decisions as well gives 1.08x too. With all static passes
+on, flat gives 0.97x.
+
+| Update form (ms) | Today | Flat | Ratio |
+| --- | --- | --- | --- |
+| inline loop | 6.3 [6.3-6.3] | 0.9 [0.9-0.9] | 0.15x |
+| record helper | 135.6 [132.3-136.7] | 1.5 [1.5-1.5] | 0.01x |
+| nested record | 129.2 [124.3-130.3] | 3.3 [3.3-3.4] | 0.03x |
+| indirect call (boxed) | 135.4 [132.5-135.4] | 12.5 [12.3-12.7] | 0.09x |
+| snapshot, then writes | 68.1 [67.9-68.2] | 7.1 [6.9-7.1] | 0.10x |
+| append, then write | 79.4 [78.0-80.8] | 79.7 [78.2-80.0] | 1.00x |
+| append only | 11.9 [11.7-12.0] | 12.1 [11.8-12.3] | 1.02x |
+| mostly reads | 22.4 [22.0-23.0] | 3.1 [3.0-3.1] | 0.14x |
+
+| By length, ratio to today | 4-32 | 33-64 | 65-200 | 1000-1100 | 10000-100000 |
+| --- | --- | --- | --- | --- | --- |
+| the version before each write is kept | 0.86-1.00x | 0.40-0.75x | 1.06-1.20x | 1.03-1.11x | 0.99-1.07x |
+| every write starts from one old version | 0.89-0.96x | 0.37-0.68x | 1.07-1.14x | 1.00-1.06x | 1.01-1.05x |
+| new vector, shared, written once | 0.93-1.07x | 0.95-1.11x | 1.34-1.42x | 1.43-**1.65x** | 1.09-1.19x |
+| read a flat vector | 0.43x | | 0.27x | 0.23x | 0.06-0.09x |
+| read a tree, where only trees are read | | | 0.78x | 0.79x | 0.37-0.47x |
+| read a tree, where flat ones came first | | | **1.62x** | **1.69x** | 0.49-0.76x |
+
+#### What the losses are due to
+
+- **`permute`.** Today every record around the vector disappears: the whole recursion runs on
+  a flat buffer that is proven safe across the calls. With flat storage it allocates two
+  records per round and checks each access. The vector never loses its ownership. The gain
+  today depends on the exact form: the same recursion written with a plain loop and
+  indexed writes takes 192 ms today and 50 ms with flat storage.
+- **`bubble` and `sieve`.** The same proof across calls is replaced by a comparison and
+  reading the header on every access.
+- **Trees where flat vectors came first.** A program that reads only trees is faster than
+  today, so the walk itself is not slower. Moving the check into the called function
+  helped at one length, did nothing at another, and slowed `bubble`, so it was dropped.
+- **One boxed use boxes a whole group.** If one caller of a shared constructor puts its
+  vector into a container, a stored closure or a function value, every vector from that
+  constructor is boxed, anywhere in the program. An inline loop then took 11.9 ms against 6.3
+  today, and append 1.4x to 1.9x as long. The benchmark had exactly this shape at first; each
+  form now has its own constructor. The speed of a loop can thus still depend on
+  unrelated code, which is the kind of surprise the spike set out to remove.
+- **`Float` and `Byte` vectors** have no flat state yet. A `Float` vector passed through a helper
+  took 4.0 ms against 0.2 today, about 25x. In a record field it was faster than today.
+
+#### Correctness
+
+- The compiler builds itself to a fixed point with the switch off, `on`, `flat`, `flat` without
+  static passes, and `flat_copy`. Each of those compilers emits today's bytes.
+- The test suite passes with the switch off. `copy` and `on` fail only the tests known
+  from the first spike.
+- With `flat` the suite stops early, because some tests end the whole run when they do not
+  find a call by its name. In a scratch copy without those stops 21 tests fail. They look for a
+  function name, for a given form of a vector, or for a line of the audit table; none
+  compares what a program prints. Those tests would have to be rewritten on adoption.
+- All single-file fixtures and examples print the same in every mode, apart from timings.
+  When an index is out of range, the message and trace match today's, or today's for the
+  same code without the static passes.
+- Random programs that alias and resize vectors agree in seven modes.
+- Taking out any one rule of the ownership pass is caught by a fixture, except the
+  one about other live names of a consumed vector, which only the random programs catch.
+
+Defects found and fixed on the way: `Vector.get` and Bool `append` on bare vectors were
+rejected by the backend verifier, the modes of the first spike asked for functions that only
+flat storage has, and planning failed on a closure with the wrong number of captures.
+
+**A defect in the bootstrap compiler, not fixed.** The Rust stage0 took a constant of one
+module (`-1`) for one of another (`rt_BITS`, 5). The compiler it built emitted wrong shifts for
+vectors longer than 64 elements, so programs printed wrong values. The code here avoids the
+constant. Any new module constant can meet the same defect.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Early gate: `bubble` at most 4x | met, 1.72x |
+| No output difference; suite passes apart from tests that look for a name | met for output; 21 tests need new expectations, some on the form of a vector and not on a name |
+| AWFY at most 1.10x, losses above 1.5x explained | met, 1.08x; 1.15x without `nbody` |
+| Record helper, nested record, indirect call, snapshot at least twice as fast | met, 10x or more |
+| Sharing before every write at most 1.5x at every length | met for repeated writes, at most 1.20x; **not met** for a new vector written once, 1.65x at 1100 elements |
+| Reading trees at most 5% slower | **not met**: 1.6x where the code reads flat vectors too; faster than today otherwise |
+| Compiler building itself at most 5% slower | not measured: the machine was never quiet. Two disturbed rounds gave 31.3 and 28.9 s today, 31.7 and 32.6 s flat, 34.0 and 30.7 s flat without static passes. Flat was slower in both, by 1% to 13%, so this may well fail |
+| Removable code clearly outweighs added code | met only with `Float` and `Byte` covered: about 3,900 lines added by both spikes, about 10,100 removable |
+
+#### Existing passes
+
+| Pass | Lines | If adopted | Evidence |
+| --- | --- | --- | --- |
+| `mutvec_call_*`, `mutvec_param_*`, `mutvec_aggregate_*`, `mutvec_propagate` | 7,331 | remove, after `Float` and `Byte` have the state | off in the AWFY and form results; 25x loss for a `Float` parameter until then |
+| `typed_param_abi` | 853 | remove | not used with flat storage; only `prepare` imports it |
+| eligibility part of `route_typed_vec` | about 1,900 | remove | replaced by `vector_storage.tw` for every element type |
+| `variant_specialize`, `variant_route` | 936 | not decided | off in the results, but it also serves `Dict` and records, which were hardly measured |
+| vector part of `mutable_produce`, `ownership_verdicts` | part of 2,160 | reduce | vector decisions are off in the results |
+| `ownership`, `summary`, `param_shares`, `cfg` | 14,755 | keep | `mutable_produce` decides `Dict` and record updates from them |
+| `mutvec_region`, builder regions, `mutvec_repr` | about 2,850 | keep | local, need no ownership facts, and stayed on throughout |
+
+#### What was not tested
+
+- The compiler building itself on a quiet machine, and how much memory flat storage uses.
+- `Dict`-heavy programs without variant specialization. One small test was too noisy to use.
+- Wasm engines other than V8.
+
+## What the ownership core earns
+
+The second spike kept `ownership`, `summary`, `param_shares` and `cfg` because `Dict` and
+record updates are decided from them. This measures what those decisions are worth.
+Compared: today; flat storage with the core in use; and flat storage without it, so
+without `Dict` and record decisions and variant specialization as well. The generated code
+was checked to differ as intended. The machine was loaded, so ratios are of the fastest
+of several interleaved runs, and small ones mean little.
+
+**`Dict`: next to nothing.** `boot/bench/dict_record_updates_bench.tw` builds, counts,
+passes through helpers and records, and keeps snapshots. Without in-place writes these take
+0.97x to 1.09x of today, and inserting with removing 1.27x. Building 200000 keys is equal,
+and overwriting in a dict of 100000 is faster without them. The reason is in the runtime:
+`rt_dict__set_in_place` calls the copying `node_set` and reuses only the small header. The
+proof is made, and then hardly used.
+
+**Records: real, but small in absolute terms.**
+
+| Case | Without record decisions |
+|---|---|
+| Record in a loop | 6.3x |
+| Record through a helper | 4.9x |
+| Record in recursion | 2.2x |
+| Nested record | 1.4x |
+| Records in a vector | 1.0x |
+
+The first is about 2.5 ns for each update, the price of a small allocation. It shows where a
+loop does nothing else.
+
+**Real programs do not notice.** On AWFY, flat storage is at 1.11x of today with the core and
+1.12x without it, leaving out `smoke`, which takes no measurable time. Only `queens` moves,
+from 0.78x to 0.86x. Both are slightly above the limit of 1.10x; the earlier run gave 1.08x.
+The compiler built without `Dict` and record decisions builds itself in the same time
+(63.1 s of processor time against 63.9 s).
+
+**The analysis costs half of the compile time.** The compiler building itself, in pairs run
+side by side:
+
+| | Today | Without the core |
+|---|---|---|
+| First pair, elapsed / processor | 65.9 / 52.4 s | 45.8 / 28.3 s |
+| Second pair | 33.8 / 45.7 s | 15.2 / 23.3 s |
+
+The second pair's "today" is the compiler built without `Dict` and record decisions, which
+runs at the same speed. The right column includes the passes both spikes added. This also
+settles the criterion on the compiler building itself, which could not be measured before:
+with the analysis gone it is much faster, not up to 5% slower.
+
+### What changes
+
+The core need not stay for `Dict`, and for records its gain is confined to small loops. The
+reason given above for keeping it no longer holds, so its lines move from keep to
+**remove, if flat storage is adopted**. That is about 28,000 lines with the passes that
+only consume its facts, counted by file and not tried by deleting them.
+
+Still open before adoption:
+
+- one boxed use boxes every vector from the same constructor;
+- `Float` and `Byte` vectors need the flat state;
+- reading trees in code that also reads flat vectors, and a new vector shared and written
+  once, still miss their limits;
+- records updated in tight loops: accept the loss, or reuse them by a rule within one
+  function.
+
+## Third step: storage decided by the type alone
+
+**Status:** Done, on `spike/runtime-uniqueness`. The rule holds; findings below.
+
+The direction is to adopt flat storage and then remove the static analysis. The boxing
+problem comes first, because it could still sink the design: one vector kept in a container,
+a closure or a function value boxes every vector from the same constructor.
+
+Rule to try first: **`Vector<Int>` and `Vector<Bool>` are always unboxed**, in locals,
+parameters, fields, containers, closures and generic code. After monomorphization the
+element type is known where a vector is used. Where it is not, as in the runtime and at
+the host boundary, the value itself says which struct it is. This should replace the pass
+that chooses the storage, not add to it.
+
+**Continue** if all hold:
+
+- whether a vector is kept in a container, closure or function value does not change the
+  code generated for any other function that uses vectors of that type;
+- the update forms of the second spike keep their speed when they share a constructor with
+  a vector that is kept in a container;
+- no conversion of a whole vector on storing it, reading it back or calling a function;
+- programs that keep vectors in containers take at most 1.2x of today, and AWFY does not
+  get worse than flat storage is now;
+- output is the same in every mode;
+- the compiler gets smaller, counting what the rule makes unnecessary.
+
+**Stop** if it needs whole-vector conversions on ordinary paths, or another analysis of the
+whole program.
+
+### Findings of the third step
+
+**The rule holds. Recommendation: continue**, with `Float` and `Byte` next. `Vector<Int>`
+and `Vector<Bool>` have one form everywhere and nothing on an ordinary path converts them.
+One criterion is met only in part: the compiler gets smaller once `Float` and `Byte` follow
+the same rule, not before.
+
+#### Why vectors were boxed, and what each place needed
+
+| Place | Why it boxed | Now |
+| --- | --- | --- |
+| Containers, `Cell`, channels, tasks, function values, generic enum payloads | the helpers that store into an `anyref` converted first, and those that read cast to the boxed struct | stored as they are; the reader's type names the struct |
+| Closure captures | already stored as they are; the closure's arguments and result were not | as above |
+| Globals, record fields, results | the layout of a vector type was always the boxed struct | the layout follows the element type |
+| `slice`, `concat`, `drop_last`, `append` to an uneven tree, continuing a builder | existed for boxed vectors only | typed copies, made from the boxed ones by replacing the names of the element array and the vector struct (`retype.tw`) |
+| `sort`, `Dict.keys`, the positions given to `gather` | took or returned boxed vectors | typed forms |
+| Comparing values inside containers | compared elements of boxed vectors only | tests for the typed structs, and a loop for each |
+| Generic code | none is left after monomorphization; the operation chosen was still the boxed one | `typed_vector_ops.tw` replaces it, looking at the type of one operand and nothing else |
+| Exported library functions | the host reads and builds boxed vectors | see below |
+
+Nothing in this list needed a whole-program analysis.
+
+#### Remaining whole-vector conversions
+
+- **Host boundary of a library**, where a vector becomes an array of host values anyway: once
+  boxed on the way in and out. `Int` and `Bool` vectors cannot be passed to extern functions,
+  today or now.
+- None elsewhere. The backend verifier now rejects a conversion between the two forms of
+  these vectors, and the generated code of AWFY, the fixtures, the container benchmark
+  and the compiler calls none.
+
+Two costs that are not conversions but look alike: a flat vector longer than 64 elements still
+becomes a tree in its own header when it is cut, joined, or written while shared; and `Dict.keys`
+copies the keys into a new vector, as it does today.
+
+#### Results
+
+All static passes that use ownership facts are off for flat storage, `Dict` and record decisions
+included. "Before" is flat storage as the second spike left it. Median, with the range in
+brackets; ratios are to today.
+
+| Vectors kept in containers (ms) | Today | Before | By type | Ratio |
+| --- | --- | --- | --- | --- |
+| read a grid | 9.4 [9.3-10.1] | 9.4 | 5.6 [5.5-5.8] | 0.59x |
+| read a grid by rows | 10.2 [9.9-10.8] | 10.1 | 2.5 [2.5-2.7] | 0.25x |
+| write a grid | 63.6 [56.3-69.7] | 61.4 | 39.1 [38.6-43.7] | 0.62x |
+| take a row, write it, put it back | 12.6 [12.4-15.2] | 12.7 | 9.2 [9.0-10.3] | 0.73x |
+| game of life | 15.5 [14.9-16.6] | 36.7 | 9.5 [9.4-10.4] | 0.62x |
+| group into a `Dict` | 25.8 [24.3-27.2] | 26.0 | 22.0 [21.8-25.3] | 0.85x |
+| read groups | 24.3 [23.9-26.1] | 23.8 | 22.8 [22.5-29.3] | 0.94x |
+| adjacency lists | 35.0 [34.6-38.0] | 35.6 | 24.0 [23.7-38.0] | 0.69x |
+| sort groups | 3.4 [3.2-3.6] | 3.4 | 1.7 [1.7-1.9] | 0.50x |
+| cut rows and join them | 66.9 [66.3-73.0] | 37.4 | 51.9 [50.7-56.7] | 0.78x |
+| compare grids | 4.2 [4.1-4.3] | 4.2 | 0.7 [0.7-0.9] | 0.18x |
+| records in a vector | 52.9 [51.6-60.3] | 52.6 | 29.4 [29.1-36.0] | 0.56x |
+| captured by closures | 5.9 [5.8-11.8] | 3.2 | 3.2 [3.1-3.8] | 0.54x |
+
+| Update forms sharing one constructor (ms) | Today | Before | By type | Own constructors, by type |
+| --- | --- | --- | --- | --- |
+| inline loop | 6.4 [6.2-7.1] | 12.5 | 0.9 [0.9-0.9] | 0.9 |
+| record helper | 136.5 [126.2-156.1] | 12.9 | 2.1 [2.1-5.5] | 2.1 |
+| nested record | 125.0 [121.1-141.7] | 14.3 | 3.3 [3.3-5.4] | 3.3 |
+| indirect call | 129.0 [125.3-174.6] | 12.1 | 2.1 [2.0-2.2] | 2.1 |
+| snapshot, then writes | 70.8 [67.7-81.5] | 12.3 | 7.2 [7.1-13.4] | 7.1 |
+| append, then write | 82.9 [78.5-97.2] | 122.7 | 81.5 [78.9-113.1] | 79.3 |
+| append only | 12.6 [11.7-17.3] | 22.3 | 11.8 [11.3-17.9] | 11.3 |
+| mostly reads | 22.4 [22.1-34.6] | 22.1 | 2.6 [2.6-4.5] | 3.1 |
+
+**AWFY: 1.07x of today, against 1.09x before** (geometric mean of medians, seven runs, load
+average 5 to 11). A first set of nine runs under a load of 15 to 20 gave 1.16x and 1.07x, with ranges
+of a factor of two or more. What settles it is the code: `bounce`, `storage`, `json`, `permute` and
+`nbody` have the same instructions before and after, and the rest differ in the shape of
+unused locals or have fewer instructions. The losses against today stay those of the
+second spike: `permute` 3.05x, `bubble` 1.83x, `sieve` 1.49x.
+
+**The compiler building itself: not measured.** Other work kept disturbing the runs. The two or
+three runs of each took 36 to 69 s compiled as today, 31 to 41 s with flat storage before,
+and 35 to 56 s by type, which says nothing about a difference.
+
+#### Correctness
+
+- The compiler builds itself to a fixed point with the switch off, `on`, `flat`, `flat` without
+  static passes, and `flat_copy`, and each of those compilers emits today's bytes. With the
+  switch off, generated code is unchanged for the 69 programs compared.
+- The suite passes with the switch off. Compiled with flat storage and without static passes, and
+  then run, it passes too, without the five tests of `dict_builder_shapes`: they call a test-only
+  runtime function that takes boxed vectors, which the verifier rejects. Running the suite with
+  the switch on for the programs it compiles still needs new expectations, as found in the second
+  spike.
+- `vector_containers.tw` keeps vectors in each kind of value, reads them back, updates, compares,
+  prints and iterates them. All fixtures and examples print the same in every mode, apart
+  from timings and the trap text discussed in the second spike.
+- Random programs agree in eight modes: aliasing, resizing, and `containers.py`, which is new and
+  checks `Int` and `Bool` vectors in vectors, dicts, enums, records and closures against a model.
+- `independence.py` compares the code of a program with and without unrelated code that keeps a
+  vector somewhere. Before, 22 of its cases changed other functions; now none does.
+- A library with vector parameters and results, nested in vectors, records and dicts, gives the
+  host the same values with the switch off, `flat` and `flat_copy`.
+
+No wrong value was found. Two defects showed up as rejected programs while building this: the
+operation on a vector bound by a pattern was not replaced, and a record field kept the wrong
+ownership shape. The bootstrap compiler builds this branch; it does not specialize some
+functions that the self-hosted one does, before these changes as well.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Keeping a vector does not change other functions | met: 0 of the cases, 22 before |
+| Update forms keep their speed with a shared constructor | met: the same as with constructors of their own |
+| No whole-vector conversion on storing, reading back or calling | met; the verifier enforces it |
+| Container programs at most 1.2x of today, AWFY not worse than flat storage | met: 0.18x to 0.94x; AWFY 1.07x against 1.09x |
+| Output the same in every mode | met |
+| The compiler gets smaller, counting what the rule makes unnecessary | **not met for `Int` and `Bool` alone**; expected to be met with `Float` and `Byte`, see below |
+
+Neither stop condition applies.
+
+#### Code
+
+This step adds about 1,170 lines net to the compiler, of which about 450 are runtime operations for
+flat vectors, 200 the choice of operation and 180 the retyping. For `Int` and `Bool` vectors it
+makes `vector_storage.tw` (519 lines) and all of `route_typed_vec` (2,954) unnecessary with the
+switch on: neither finds anything left to do for them. Both files stay for `Float` and `Byte`.
+Of `route_typed_vec`, the second spike had already counted about 1,900 lines as removable, so
+what the rule adds to that is about 1,050 lines and `vector_storage.tw`, together some 1,570
+against the 1,170 added. This is counted, not tried by deleting.
+
+**`Float` and `Byte`** are not covered at almost no cost, so they are left for next. They need the
+ownership word in their headers, `set`, `append` and the in-place forms, which the generic
+runtime family can generate, and a decision for the byte operations on strings, which take the
+boxed form today. Containers, closures and comparison would then need nothing new.
+
+#### What was not tested
+
+- `Float` and `Byte` under this rule, and engines other than V8.
+- How much memory is used, and compile time on a quiet machine.
+
+## Fourth step: `Float` and `Byte` vectors
+
+**Status:** Done, on `spike/runtime-uniqueness`. The rule holds for every unboxed element type, and
+the passes that choose storage are not needed with it. One observable difference remains, for
+`NaN`; findings below.
+
+Give `Vector<Float>` and `Vector<Byte>` what `Int` and `Bool` vectors have: one unboxed form
+everywhere, decided by the type alone, with ownership and flat storage as run-time state. This is
+what makes `vector_storage.tw` and `route_typed_vec` unnecessary, so it decides whether the
+compiler gets smaller.
+
+`Float` comes first, since it should need only what the generic runtime family can generate.
+`Byte` needs a decision first: string and byte operations take boxed vectors today. List each of
+them, and what it would take to accept the unboxed form, before changing any.
+
+Continue if all of these hold:
+
+- Keeping a `Float` or `Byte` vector somewhere does not change the code of other functions.
+- The update forms on `Float` and `Byte` vectors cost about what they do on `Int` vectors, and none
+  is slower than today by more than 1.2x.
+- No ordinary path converts a whole vector between forms, string operations included. Making a
+  string from bytes, or bytes from a string, copies once, as it does today.
+- Programs heavy in strings and bytes take at most 1.2x of today, and AWFY is no worse than after
+  the third step.
+- Output is the same in every mode, `NaN` and negative zero included.
+- With the switch on, `vector_storage.tw` and `route_typed_vec` find nothing left to do. Show this
+  by leaving both out of the pipeline in that mode, not by counting.
+
+Stop and report if `Byte` needs two forms of the vector to coexist, or another whole-program
+analysis. `Float` can be kept without `Byte`; say what would then have to stay.
+
+No existing analysis is deleted in this step, and the switch stays off by default. Deleting the
+analysis on the spike branch, to replace the counted figures with real ones, comes after it.
+
+### Where byte vectors come from and go to
+
+Listed before anything was changed for `Byte`. "Host array" is the flat `$Array` of boxed values
+that every import and the JS bridge use; it is not a vector, and it keeps its form.
+
+| Place | Today | Needed for the unboxed form |
+|---|---|---|
+| `String.utf8_bytes` | string to host array, one element at a time, then `from_array` | Copy the string into a byte leaf (both are arrays of `i8`), and make that the flat vector |
+| `String.from_utf8` | `to_array`, then a check and a copy that read the host array | The same check and copy reading a byte leaf. A flat vector has that leaf already; a tree is copied into one |
+| `extern` parameter `Vector<Byte>` (`fs.write_bytes`, `stdout`/`stderr` `write_bytes`, `proc.run_wasm`, user externs) | `to_array` at the call | A `to_array` that reads a byte leaf |
+| `extern` result `Vector<Byte>` (`stdin.read_chunk`, `read_timeout`, user externs) | `from_array` at the call | A `from_array` that fills a byte leaf |
+| `extern` result `Result<Vector<Byte>, String>` (`fs.read_bytes`) | `from_read_file_result` changes the payload to a `PVec`; a generated helper builds the `Result` | The same with the other `from_array`; the helper names the type of the payload |
+| Library exports, both ways (`__lib_vec_to_array`, `__lib_vec_from_array`), and closures handed to JS | Boxed | The per-family forms that `Int` and `Bool` use. JS picks one by element type |
+| `Vector` operations and indexing, `collect`, literals, `Dict<Byte, _>.keys`, equality, `Channel`, `Task`, `Cell`, generic code | Boxed, or typed where the analysis allows it | Generated for the family, as for `Int`. Leaves are packed, so reads must be `array.get_u` |
+| `Vector<String>.join` in the prelude, `lib.json`, `@std.crypto`, `@std.buffer` `from_bytes`/`to_bytes`, the compiler's own Wasm writer | Twinkle code over the operations above | Nothing |
+| `String.get`, `slice`, `from_byte`, `from_char_code`, `builder_*`, `from_mem`, buffer loads and stores | Take or return single bytes or strings | Nothing |
+| Builtins `host_read_file`, `host_write_bytes`, `host_stdin_read_*`, `host_stdout_write_bytes`, `host_run_wasm` | Older form of the externs; no source name leads to them | Nothing |
+
+Every place knows from its type that it has a byte vector, so each can be decided by itself. No
+operation needs both forms of the vector, and none needs to know about the rest of the program.
+`Byte` can therefore go ahead.
+
+### Findings
+
+#### What changed
+
+- `Float` needed an entry in the family tables and nothing hand-written: the ownership word, `set`,
+  `append`, the in-place forms, flat state, `sort`, cutting and joining all come from the family or
+  from retyping the boxed code. The places that named `Int` and `Bool` now go through the family.
+- `Byte` needed the same entry, reads that do not extend the sign of a packed element, and the
+  conversions in the list above. A string now becomes a flat vector by one bulk copy. Reading a
+  string from bytes checks and copies the leaf of a flat vector directly; from a tree it copies
+  twice, as it does today.
+- The arrays given to and taken from a host are made straight from the unboxed vector, for `Int` and
+  `Bool` in library exports as well. The two conversions through a boxed vector that the third step
+  had left there are gone.
+
+#### The pipeline without the storage passes
+
+In flat mode, `prepare.tw` no longer calls `vector_storage.tw`, `route_typed_vec`, `typed_param_abi`
+or `tailify`. Nothing in them is still needed for code generation:
+
+- The compiler, the fixtures, the examples, AWFY and the benchmarks compile and pass.
+- The code is the same as with the passes in 74 of 76 programs compared, the compiler included. In
+  the other two, `tailify` had written a `return` where there is now a branch to the end of the
+  function.
+- What is left of `route_typed_vec` is one record type, `SwappedSetSite`, which
+  `typed_vector_ops.tw` uses to report the updates it chose. It would move there.
+
+The switch-off path still uses all four passes, so deleting them means making flat storage the only
+one.
+
+#### `NaN` in vectors that share content
+
+Two vectors that hold a `NaN` at the same place can compare differently than today:
+
+| Expression, with `a` holding a `NaN` | Today | Flat |
+| --- | --- | --- |
+| `a == a`, or a copy of `a` that was not updated | true | true |
+| `a == b`, built separately | false | false |
+| `a == a.append(x).drop_last()`, or `a` after an update that restored it | true | false |
+
+Today an element that both vectors share is one box, and `==` accepts a box as equal to itself.
+Unboxed elements have no identity, so they compare as numbers.
+
+Today's answer is not a fixed one either. It is false when both vectors happen to be stored unboxed.
+In this program the result of `r == s` changes from false to true when an unrelated `keep := [r.xs]`
+is added at the end:
+
+```tw
+type R = .{ xs: Vector<Float>, k: Int }
+r := R.{ xs: with_a_nan, k: 1 }
+s := bump(r)      // changes `k` and changes it back
+println("${r == s}")
+```
+
+The `Eq` contract in `docs/contracts.md` already covers this. `nan == nan` is false, a value compared
+with itself *may* skip its parts, and programs should not rely on either result. Both answers are
+within it, so this is a change in what some programs print, not a broken promise.
+
+With the type alone deciding, the answer no longer depends on other code. Matching today for all
+programs is not possible without boxes. Leaving `NaN` out, no difference was found; the bits of
+`NaN`, negative zero and subnormal elements are kept.
+
+#### Results
+
+All static passes that use ownership facts are off for flat storage. Median, with the range in
+brackets. Ratios are to today, on the same machine in interleaved runs.
+
+`boot/bench/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
+Five runs, load average 13 falling to 9:
+
+| Form (ms) | `Int` today | `Int` flat | `Float` today | `Float` flat | `Byte` today | `Byte` flat |
+| --- | --- | --- | --- | --- | --- | --- |
+| inline loop | 7.3 | 1.1 [1.1-1.1] | 18.5 | 1.1 [1.1-1.7] | 10.2 | 1.1 [1.1-3.2] |
+| record helper | 153.1 | 2.1 [2.1-5.2] | 129.7 | 2.1 [2.0-3.7] | 119.4 | 2.0 [2.0-2.2] |
+| nested record | 161.0 | 3.4 [3.2-7.3] | 187.1 | 3.7 [3.2-4.4] | 116.0 | 5.8 [3.2-9.6] |
+| indirect call | 149.1 | 2.7 [2.6-3.5] | 143.6 | 2.6 [2.6-2.8] | 94.9 | 2.6 [2.5-2.7] |
+| snapshot, then writes | 79.4 | 9.3 [7.6-13.6] | 174.3 | 7.9 [7.7-13.7] | 88.3 | 7.8 [7.3-11.9] |
+| append, then write | 86.6 | 96.4 [81.3-152.5] | 172.3 | 97.2 [84.7-137.3] | 120.3 | 76.6 [74.5-122.1] |
+| mostly reads | 27.1 | 3.1 [3.1-6.3] | 27.8 | 3.1 [3.1-6.0] | 27.2 | 3.1 [3.1-5.8] |
+| append in a helper | 3.0 | 3.1 [2.3-3.2] | 2.8 | 2.4 [2.3-3.2] | 2.8 | 2.1 [2.1-7.0] |
+
+After the third step the forms without an append took 12 to 25 ms for `Float` and `Byte`. The worst
+case against today is `Int` with an append before each write, 1.11x with overlapping ranges.
+
+`boot/bench/string_bytes_bench.tw`, seven runs, load average 7 to 8:
+
+| Case (ms) | Today | After the third step | Now | Ratio |
+| --- | --- | --- | --- | --- |
+| to bytes and back | 81.4 [79.7-84.8] | 80.0 | 4.0 [3.9-4.0] | 0.05x |
+| short strings | 11.9 [11.8-12.2] | 12.1 | 9.5 [9.4-9.6] | 0.80x |
+| scan bytes | 38.4 [37.9-40.7] | 38.5 | 2.5 [2.5-2.6] | 0.07x |
+| rebuild a string byte by byte | 80.9 [80.1-83.3] | 81.6 | 34.0 [33.7-34.5] | 0.42x |
+| lexer with bytes in a record | 36.0 [35.7-40.2] | 38.4 | 4.5 [4.4-5.2] | 0.12x |
+| cut and join | 49.1 [48.2-64.9] | 48.6 | 41.8 [41.3-42.3] | 0.85x |
+| join strings | 116.4 [115.2-122.9] | 119.6 | 89.7 [89.0-90.5] | 0.77x |
+| base64 | 27.8 [27.1-32.1] | 27.6 | 12.9 [12.5-13.8] | 0.46x |
+| SHA-256 | 25.4 [25.1-31.1] | 25.7 | 8.2 [8.1-8.7] | 0.32x |
+
+**Containers** (`Int` and `Bool`): 0.48x of today, the same as after the third step.
+
+**AWFY: unchanged from the third step.** Its 184 functions, runtime included, compile to the same
+code as before this step, once numbers in names are ignored. `nbody` had unboxed `Float` fields
+already. The timings of this step were too noisy to add anything.
+
+**The compiler building itself**, which the third step could not measure: compiled as today it takes
+37.8 s [32.9-40.0], and compiled flat without static passes 34.9 s [31.2-37.4]. In processor time
+that is 51.7 s [45.9-52.1] and 47.6 s [44.0-50.1]. These are six alternating runs of each at a load
+average of 6 to 10, both doing the same work with the same output. The ranges overlap, so the
+finding is that it is not slower. An attempt under a higher load was discarded.
+
+#### Correctness
+
+- Fixed points with the switch off, `on`, `flat`, `flat` without static passes, and `flat_copy`;
+  each of those compilers emits today's bytes. With the switch off, the code of the 70 programs
+  compared is that of the compiler before the spikes.
+- `twk test` with the switch off: 4128 passed. The suite compiled flat without static passes,
+  leaving out the five `dict_builder_shapes` tests as before: 4123 passed.
+- `vector_containers.tw` now also covers `NaN`, both zeros, infinities and a subnormal by their
+  bits, bytes 0 and 255, and lengths 64, 65 and 1056. `vector_bytes.tw` is new: strings, UTF-8
+  validation on flat vectors and trees, buffers, base64, hex, SHA-256 and streams, with updates
+  afterwards.
+- The random programs cover the four element types and agree in all eight modes, 40 of each kind in
+  the last round. The generated container programs are shorter than before: long ones exhausted the
+  stack of the compiler in every mode, today's included.
+- `independence.py` has a second program without updates and asks for the unboxed form in flat
+  modes. Before this step, 16 checks each failed for `Float` and `Byte`; now none does.
+- 192 out-of-range reads and writes give today's messages. Files, standard input and library exports
+  with `Float` and `Byte` vectors give the same results with the switch off, `flat` and `flat_copy`.
+- 796 fixtures and examples print what they print today, apart from timings and the function names
+  in the two traces already discussed in the second spike.
+
+One defect showed up, as a rejected program: the verifier expected byte vectors to be handed to an
+extern boxed. No wrong value was found.
+
+#### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| Keeping a vector does not change other functions | met: 0 differences for all four types, 32 failed checks before |
+| Update forms cost what `Int` ones do, none above 1.2x of today | met: equal within the noise; 0.02x to 0.83x of today for `Float` and `Byte` |
+| No ordinary path converts a whole vector; strings copy once | met: no conversion in the generated code of AWFY, the fixtures, the container benchmark and the compiler. The verifier rejects one |
+| String and byte programs at most 1.2x of today; AWFY no worse than after the third step | met: 0.05x to 0.85x; AWFY has the same code |
+| Output the same in every mode, `NaN` and negative zero included | **not met for one case**: comparing vectors that share a `NaN`, see above. Met for everything else |
+| The two storage passes have nothing left to do | met: left out of the pipeline, along with `typed_param_abi` and `tailify` |
+
+Neither stop condition applies.
+
+**Recommendation: continue** with deleting the analysis on the spike branch. The `NaN` difference is
+allowed by the `Eq` contract, so it does not stand in the way; mention it in the release notes on
+adoption.
+
+#### Code
+
+This step adds 311 lines net to the compiler: 84 for `Float`, 227 for `Byte` and the pipeline. All
+steps together add about 5,180. The four passes left out, with the plan type they share, have 4,540
+lines, and the seven test suites written for them 2,745. That is counted, but unlike before the
+compiler was shown to work without them.
+
+#### What was not tested
+
+- Engines other than V8, and memory use.
+- User-written externs outside the standard library; they take the same path as `@std.fs`.
+- The async host (`stdin` and `run_wasm` under JSPI), whose arrays have the same form.
+- `twk test` with the switch on for the programs it compiles, which needs the new expectations found
+  in the second spike.
+
+## Principle: analysis is local and contained
+
+The run-time check gives correct and reasonably fast code by itself. Analysis may make it faster,
+under these rules:
+
+- **Local.** It looks at one function at a time, after inlining. The one fact that crosses
+  functions is the bit that says a parameter is only read.
+- **Contained.** No other pass depends on its result for correctness, and it can be switched off
+  or deleted alone.
+- **Cheap to miss.** Where it does not apply, the program is slower by a small constant factor and
+  prints the same.
+- **Bounded.** All such optimizations together stay within 1,500 lines, tests not counted. One that
+  needs an exception to these rules is left out, and its cost is accepted.
+
+## Fifth step: delete the old analysis
+
+**Status:** Done, on `spike/runtime-uniqueness` only. `main` is not affected. Findings below.
+
+Make flat storage the only form on the branch, then delete what it replaces, in stages: the storage
+passes, the passes that select `MutVec` across functions, variant specialization, the static
+in-place decisions, and last the core (`ownership`, `summary`, `param_shares`, `cfg`). Each stage
+is one commit that builds itself and passes the suite, so that it can be reverted alone. If another
+pass still needs something from a file, move that part or name the reason to keep it.
+
+Tests that check behavior stay. Tests of generated code get new expectations. Tests that only
+describe a deleted pass go with it, and are listed.
+
+Keep a build of today's compiler as the baseline for all comparisons. Report the lines really
+removed and added, the time and memory of the compiler building itself, and AWFY.
+
+Stop and report if output changes other than for `NaN` as described above, or if a large part of
+the core turns out to be needed.
+
+### Findings of the fifth step
+
+**The analysis is gone and nothing of its core had to stay.** The compiler builds itself in about a
+quarter of the time. No program prints anything else, apart from `NaN` as described above and the
+text of two traps. AWFY measures 1.11x of today, just above the limit of 1.10x that the second spike
+set, with the same code as after the fourth step.
+
+"Today" is the compiler built from `7117c38a` with every switch unset: static passes on, flat storage
+off. All comparisons are with that build.
+
+#### Lines
+
+| Stage | Compiler | Tests |
+| --- | --- | --- |
+| Storage passes, flat storage always | +231 −5,811 | +194 −1,646 |
+| Record what the fixtures print | | +342 −1 |
+| `MutVec` across functions | +37 −7,891 | +37 −5,375 |
+| Variant specialization | +11 −1,181 | −576 |
+| Static in-place decisions | +68 −3,829 | +57 −3,789 |
+| Core | +66 −16,488 | +43 −9,069 |
+| Shared slots for retiring | +41 −17 | |
+
+Compared directly, the step removes 35,181 lines of the compiler and adds 418: from 131,993 lines to
+97,274 with the README in `opt/` left out. In the test code it removes 19,977 and adds 349. Against the compiler before the first
+spike it is 34,495 lines removed and 4,911 added, about 29,600 fewer. `boot.wasm` shrinks from 8.00 to 6.61 MB.
+
+#### The core
+
+`ownership`, `summary`, `param_shares`, `cfg`, `field_facts` and `projected_borrow` had no reader
+left outside the deleted passes and their debug output. With them went:
+
+- `opt/semantics`, the table of what each builtin retains. Dead-let elimination took it as an
+  argument, but its answers did not depend on it; what is left is `is_pure` in `opt/use_count`.
+- The id maps and sets, which only the analysis or nobody used.
+- `set_in_place` and `remove_in_place` of the runtime. Nothing updates without a check any more.
+- `twk ir --cfg`, `--census` and `--sites`. `twk ir --regions` lists the growable regions.
+
+Kept, and not part of the stages:
+
+- **Growable regions inside one function** (`mutvec_region`, `mutvec_repr`, `builder_region*`), 2,604
+  lines. They are local and use no ownership facts, but they alone are above the 1,500 lines that the
+  principle allows for all such optimizations. Whether they still earn their place next to the
+  run-time check was not measured. This needs a decision before the sixth step adds to them.
+- **`backend/runtime_ownership`**, 1,517 lines, which places the marks of the run-time check. It is
+  needed for correct results, so it is not an optimization in the sense of the principle. Its one
+  fact across functions is whether a parameter is only read.
+- The flag on record updates that lets them write in place. Nothing sets it now; the second part of
+  the sixth step would.
+
+`TWINKLE_ALWAYS_COPY=1` stays as a debugging aid. All other switches of the earlier steps are gone.
+
+#### The compiler building itself
+
+Five alternating runs of each, load average 5 to 22. The second round fell into the loaded time and
+gives the upper ends. Memory is the largest resident size.
+
+| | Elapsed (s) | Processor (s) | Memory (GiB) |
+| --- | --- | --- | --- |
+| Today's compiler builds its own sources | 30.4 [28.3-45.3] | 42.1 [38.9-46.7] | 2.62 [2.43-2.71] |
+| The new compiler builds its own sources | 7.8 [7.7-20.7] | 13.4 [13.2-19.9] | 2.06 [2.06-2.07] |
+| Today's compiler builds the new sources | 20.5 [20.3-57.0] | 29.3 [29.2-46.5] | 2.69 [2.68-2.69] |
+| The new compiler builds the old sources | 10.8 [10.2-28.1] | 17.1 [16.6-25.4] | 2.57 [2.57-2.57] |
+
+On the old sources the new compiler takes 0.36x of the time and 0.98x of the memory, on the new ones
+0.38x and 0.77x.
+
+#### Speed of programs
+
+AWFY, seven runs, load average 9 falling to 6. `smoke` takes no measurable time.
+
+| (ms) | Today | Now | Ratio |
+| --- | --- | --- | --- |
+| `permute` | 86.5 [84.9-95.8] | 270.8 [268.6-275.2] | **3.13x** |
+| `bubble` | 21.4 [21.3-21.4] | 37.5 [36.5-39.9] | **1.75x** |
+| `sieve` | 0.8 [0.7-1.1] | 1.2 [1.1-1.6] | **1.52x** |
+| `storage` | 923 [916-1036] | 1185 [1075-1303] | 1.28x |
+| `sieve_direct` | 0.7 [0.6-1.0] | 0.9 [0.6-1.0] | ranges overlap |
+| `bounce` | 226.9 [226.3-227.9] | 263.1 [262.2-266.3] | 1.16x |
+| `nbody_mut` | 50.2 [49.6-58.9] | 52.5 [52.2-53.2] | 1.05x |
+| `towers` | 828 [825-872] | 843 [834-875] | 1.02x |
+| `json` | 126.8 [125.1-127.7] | 124.5 [123.2-126.4] | 0.98x |
+| `queens` | 247.9 [238.6-256.4] | 232.9 [226.2-241.2] | 0.94x |
+| `nbody` | 88.2 [87.2-90.7] | 34.7 [34.3-35.3] | 0.39x |
+| all 17, geometric mean | | | **1.11x** |
+
+`bubble_direct`, `mandelbrot`, `permute_mut`, `bounce_mut` and `list` are at 1.00x. The three losses
+above 1.5x are those of the second spike. **This step did not change AWFY:** its functions, runtime
+included, compile to the same code as after the fourth step with the static passes off. That code
+has now measured between 1.07x and 1.12x, so the limit of 1.10x lies within the spread.
+
+| Benchmark, geometric mean | Ratio | Worst case |
+| --- | --- | --- |
+| Update forms | 0.08x | 1.00x, append before each write |
+| Element types | 0.10x | 1.04x, the same with `Int` |
+| Strings and bytes | 0.29x | 0.83x |
+| Containers | 0.56x | 0.96x |
+| Dicts and records | 1.48x | **6.6x**, a record in a loop |
+
+In the last row dicts take 0.99x to 1.04x, except inserting with removing at 1.31x. Records take 6.6x
+in a loop, 5.1x through a helper, 2.2x in recursion, 1.5x nested and 1.1x in a vector. That is the
+loss that the section on the core predicted.
+
+#### Differences in output
+
+721 programs from the fixtures, examples and tests were compiled and run by both compilers. Two
+differ, both on purpose out of bounds, and both stop at the same place with exit code 1:
+
+- `trap_write.tw` writes at index −1 and now stops with `unreachable` instead of `index -1 out of
+  bounds for length 3`. Today's compiler already says `unreachable` for such a write unless it can
+  use a growable vector. **Fewer writes get the better message now.**
+- `trap_read.tw` names the function in the trace `read_after_write`, not `read_after_write_mv`,
+  the name of a specialized copy.
+
+`NaN` in vectors that share content compares as described in the fourth step.
+
+#### A regression, found by the fuzzers and fixed
+
+After the core was deleted, 20 of 40 random programs with long functions no longer compiled in every run:
+the compiler ran out of stack. Each vector that is given up for updates in place was read into a local variable of its
+own, which doubled the locals of some recursive functions of the compiler. These variables are now
+shared. The flaw came with the run-time check, but the baseline compiler is itself built without it and
+does not show it. Afterwards 80 programs of this kind compiled.
+
+A single function with a long chain of `if` statements compiles up to about 440 of them, against
+about 120 today, because the deleted passes ran out of stack first.
+
+#### Correctness
+
+- Each stage builds itself to a fixed point. The suite passes after the storage, `MutVec` and core
+  stages. In the two between, the full run failed on three tests of deleted copies and on one wrong
+  expectation in a new test; after correcting the tests only the affected suites ran again for those
+  commits. At the end 3,687 tests pass, also with `TWINKLE_ALWAYS_COPY=1`. Stage0 builds the branch, and the compiler it builds produces the same
+  `boot.wasm` as the self-hosted one.
+- The fuzzers now compare with a second compiler, the Python models and a run in which every update
+  copies: 80 programs that resize, 60 with containers and 80 with aliases, no difference. The code of a
+  function does not depend on unrelated code.
+- 192 programs that read or write out of bounds stop alike under both, message included. Library
+  exports give the same values to JavaScript.
+- What 124 fixtures print under today's compiler is recorded in `boot/tests/fixtures/expected_output.txt`,
+  and the suite compares it.
+- The verifier now also rejects a call that takes a vector in the wrong form.
+
+#### Tests removed
+
+They describe only deleted passes. Some compile programs, none runs one:
+
+- Whole suites: `cfg_field_facts`, `cfg_lattice`, `cfg_ownership`, `cfg_ownership_facts`,
+  `cfg_return_paths`, `cfg_sound_uniqueness_fixtures`, `cfg_summary`, `dry_run`,
+  `field_backed_collection`, `fixresult_reuse`, `mutable_produce`, `mutable_select`, `mutvec_call`,
+  `opt_semantics`, `param_thaw`, `phys_plan`, `projected_borrow`, `return_field_ownership`,
+  `route_typed_vec`, `semantic_id_maps`, `typed_param_abi`, `uniqueness_census`, `variant_specialize`.
+- In `codegen_emit`: the tests that select or carry a static decision, and those that expect
+  `set_in_place`, `remove_in_place` or `struct.set` or their absence. For vectors, tests that a vector
+  is or is not given up for updates in place replace them. For dicts and records nothing replaces
+  them, since these always copy.
+- In `backend_prepare` three and in `wasm_plan` one test of the table of decisions; in `runtime` three
+  tests of the deleted operations; in `helper_alias` one of the summaries; in `opt_pipeline` one of
+  the semantics argument; in `backend_repr` one of choosing an operation by physical type; in
+  `tail_match_result_typing` one that compared accessors before and after a deleted pass; in
+  `param_thaw_runtime` three audits of specialized copies.
+- `typed_record_fields` and `typed_vector_write` keep their programs, and expect the unboxed form
+  where some expected a boxed one.
+- Fixtures that print nothing and that no test uses any more.
+
+#### What was not tested
+
+- Whether the growable regions still pay, as said above.
+- Memory of programs other than the compiler.
+- `make` with the playground and the web and node bundles; only library exports through `loadLib`.
+
+**Recommendation: go on with the sixth step**, after a decision about the lines of the growable
+regions. Records are the largest loss, and `permute` the largest in AWFY.
+
+## Sixth step: recover speed locally
+
+**Status:** Done, on `spike/runtime-uniqueness`. AWFY is at 0.99x of today, within the goal, but
+`permute` stays at 3.25x and the line limit is missed. Whether the vector regions go is open.
+
+First find out from generated code and profiles what each loss
+is due to; the causes given here are assumptions.
+
+1. **Check once per loop.** Where a loop neither shares nor resizes a vector, check before it that
+   the vector is flat and owned, and use the array directly inside. Otherwise run the normal loop.
+   Limit the size of loops that are duplicated. Aimed at `bubble` (1.83x) and `sieve` (1.49x).
+2. **Records in local variables.** Keep the fields of a record that does not escape in variables,
+   and build it only where it is needed whole, after inlining small helpers. Aimed at records in
+   loops (6.3x) and helpers (4.9x), and `permute` (3.05x).
+
+No ownership state is added to records. Updates through recursion (2.2x) are accepted.
+
+Keep an optimization only if it follows the principle above, gives at least 1.3x on what it is aimed
+at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
+build itself. The goal is AWFY at most 1.05x of today, and no single program above 2x. If that is
+missed, report what remains instead of adding a third optimization.
+
+The growable regions inside one function (2,604 lines) are local, but alone exceed the limit of
+1,500 lines. Before adding anything, measure what they gain next to the run-time check by leaving
+them out. Checking once per loop aims at the same loops, so it may replace them. Report the
+numbers with a recommendation; removing them is decided afterwards.
+
+An out-of-range write should name the index and the length, as a read does. Deleting the analysis
+made the poorer message more common. Fix it if the normal path does not get slower.
+
+### Causes, from generated code and profiles
+
+Measured with each benchmark alone, against the compiler from before this work ("today"). The gain
+to expect comes from editing the generated code, or the source, by hand.
+
+| Benchmark | Cause | After the change by hand |
+| --- | --- | --- |
+| `bubble` | Every access loads the state, the root, the array and its length again; V8 does not move that out of the loop. | 221 to 122 ms, as today, with the array loaded once |
+| `sieve` | The same, in the prelude function `set_at` that the inner loop calls. | Not tried by hand. Needs `set_at` inlined |
+| `permute` | `swap` does two reads and two writes, each with its own check, and has no loop. The rest is the record that the recursion takes and returns. | 1,715 to 1,254 ms with one check per `swap`; 710 ms if the record also crosses calls as separate values; today 915 ms |
+| Record in a loop | Every update of a field allocates all ten fields. | 3.2 to 0.5 ms with the fields in variables |
+| Record through a helper | The same, in the function called. | 3.0 ms with the function inlined, 0.6 ms with the fields in variables as well |
+| `storage` | Building and collecting nodes. A longer run alone gives 1.02x, so the 1.28x is mostly the timing of the garbage collector. | |
+| `bounce` | 1.11x alone. The vector holds records, is a tree and is checked per access. | |
+
+Two assumptions were wrong. Keeping the record of `permute` in variables gives nothing (1,737 ms),
+because V8 already does so within one function. Passing it as separate values would cross
+functions, which the principle excludes. `bounce` does not use flat storage, so there is no array
+to load once.
+
+### Growable regions, measured by leaving them out
+
+Four builds of one source: with both kinds of region, without the vector regions, without the
+builder regions, without either. Interleaved runs, load 4 to 8.
+
+| Measurement | No vector regions | No builder regions | Neither |
+| --- | --- | --- | --- |
+| AWFY `bubble_direct` | 1.95x | 1.01x | 1.95x |
+| AWFY `sieve_direct` | 2.06x | 1.04x | 2.00x |
+| Other AWFY programs | no difference | no difference | no difference |
+| Update forms, element types, containers | no loss | no loss | no loss |
+| Build one large string with `concat` in a loop | 1.0x | 129x at 20,000 steps, 251x at 40,000 | the same |
+| Append 300,000 `Int`s in a loop | 1.0x | 10.3x | 10.3x |
+| Append 100,000 records in a loop | 1.0x | 2.0x | 2.0x |
+| Write a vector made in the same function | 1.8x | 1.0x | 1.8x |
+| Compiler builds itself | within noise | within noise | within noise |
+
+`storage` (0.90x to 1.06x) and the string benchmark were too noisy to tell. The first three and the
+compiler itself hardly use these regions, so `boot/bench/accumulator_loops_bench.tw` has the loops
+that they exist for.
+
+- **Builder regions** (1,445 lines) are needed. Without them a string built in a loop takes
+  quadratic time, and nothing at run time replaces that.
+- **Vector regions** (1,159 lines) gain at most 2x, on loops that checking once also covers.
+
+### The merge of the correctness fixes
+
+The numbers above were measured before the merge of `a76418e8`, the tip of
+`fix/live-bugs-and-awfy-patterns`. Everything below is measured on the merged tree, and "today" is
+from here on the compiler built from `a76418e8` itself: the old analysis with their fixes.
+
+The three optimizations were already committed when the request to merge first arrived, so the merge
+(`ef029a66`) comes after them. Conflicts:
+
+- `insert_boundaries.tw`: their loop over statements stays, and in it our rule that a read from an
+  unboxed vector needs no unwrap.
+- `module_compiler.tw`: their limit on nesting is checked first, then the optimizer runs, then records
+  are split.
+- `tests/main.tw`: both lists of suites.
+- `runtime/core.tw` merged as text but did not compile. Their check whether two fields are the same
+  vector is left out, because our comparisons of unboxed vectors start with it.
+
+What the merge changed for us:
+
+- **Records in variables gave a wrong answer under their rule for equality.** Two references to one record are
+  now equal without a look at its fields, even if a field's own `eq` says that it is not equal to
+  itself. A record taken apart and built again is another reference. Such records now stay whole when
+  something needs them whole, like those with a `Float`. `docs/contracts.md` advises against relying on this,
+  but the optimization should not be what makes it visible.
+- Two test programs and one fuzzer assigned to variables from outside a function, and one fuzzer used
+  `Bool` as a key. Both are errors now, and the programs were changed.
+- Shared slots for retiring vectors (`51d7cdba`) and their larger stack are both kept. The larger stack
+  does not exist in browsers. On the default stack a `cond` compiles with up to 156 arms, 125 without
+  the shared slots, and 167 with today's compiler. A function of `if` statements compiles with 443, against 246.
+
+The merge by itself left AWFY as it was (0.99x to 1.01x where the machine was quiet enough to tell).
+
+### What was built
+
+| Commit | What | Compiler lines |
+| --- | --- | --- |
+| `3ce8bc90` | Out-of-range writes name the index and the length | |
+| `b353bea4` | **Small helpers in place.** A helper of at most 16 operations without a loop, match or early return is copied to where a loop calls it, at most 256 operations per function. `x = f(x)` then works on `x` itself. | +315 −9 |
+| `1b33bb37` | **Check once per loop.** A loop of at most 100 operations is emitted twice. The first copy runs if all its vectors are flat, and owned where it writes them, and keeps their arrays in variables. | +480 −94 |
+| `c2c5af5f`, `ece8f625`, `c47d57e0` | **Records in variables.** A record whose fields a loop updates, and which that loop does not need whole, is taken apart before the loop and built after it. | +500 −5 |
+
+All three look at one function at a time. The first copies the bodies of other functions into it, as
+the principle allows. Nothing else depends on them, and each was left out alone below; all fuzz
+programs still printed the same. No exception to the principle was needed.
+
+One design was tried and dropped: a single loop that uses the array and falls back inside. It gained
+nothing, because the calls on the slow path make V8 load everything again.
+
+### Results
+
+Each optimization is judged by leaving it out of the final compiler. "None" is without all three.
+
+| AWFY (ms) | Today | None | All | Without helpers | Without check once | Without records |
+| --- | --- | --- | --- | --- | --- | --- |
+| `permute` | 85.6 [83.8-86.1] | 3.24x | **3.25x** | 3.27x | 3.18x | 3.25x |
+| `bounce` | 226.9 [224.9-228.5] | 1.17x | **1.17x** | 1.20x | 1.17x | 1.20x |
+| `sieve` | 0.8 [0.7-1.2] | 1.61x | 1.09x | 1.61x | 1.01x | 1.32x |
+| `bubble` | 21.3 [20.8-21.4] | 1.76x | 0.95x | 0.96x | 1.88x | 0.96x |
+| `towers` | 838.8 [820.9-850.9] | 1.02x | 0.99x | 1.03x | 1.00x | 1.01x |
+| `queens` | 251.6 [245.9-260.3] | 0.92x | 0.64x | 0.93x | 0.73x | 0.66x |
+| `nbody_mut` | 51.2 [50.0-52.1] | 1.02x | 0.42x | 1.02x | 0.42x | 0.42x |
+| `nbody` | 87.8 [86.9-93.8] | 0.40x | 0.40x | 0.40x | 0.40x | 0.41x |
+| 16 programs, geometric mean | | 1.10x | **0.99x** | 1.10x | 1.04x | 1.02x |
+
+Seven rounds were run, each meant to wait until the load fell below 6. In three it did not fall in time.
+The table has the runs that started at a load below 12, four or five for each entry. With all runs the
+mean is 1.02x instead of 0.99x. `smoke` takes no measurable time and is left out. `mandelbrot`, `list`, `json`, `bubble_direct`, `permute_mut`
+and `bounce_mut` are between 0.97x and 1.03x.
+
+Two programs moved for no reason of ours. `storage` measured 1.41x with all optimizations and 1.16x with
+none, `sieve_direct` 1.32x and 0.92x, but compiled alone their code is **the same in both cases**. What
+they show is the spread. `sieve` is short as well. A hundred times as many rounds, measured before the merge, gave
+391 ms today, 583 without the optimizations, 376 with them.
+
+| Other benchmarks | None | All | Without helpers | Without check once | Without records |
+| --- | --- | --- | --- | --- | --- |
+| Record in a loop | 6.62x | **0.99x** | 0.99x | 0.99x | 6.60x |
+| Record through a helper | 5.08x | **1.00x** | 5.20x | 1.03x | 5.09x |
+| Nested record | 1.47x | 0.76x | 0.75x | 0.78x | 1.45x |
+| Record in recursion | 2.16x | 2.18x | 2.16x | 2.18x | 2.18x |
+| A lexer | 0.13x | 0.04x | 0.13x | 0.04x | 0.13x |
+| Dicts and records, mean | 1.47x | 1.07x | 1.22x | 1.07x | 1.48x |
+| Update forms, mean | 0.071x | 0.057x | 0.066x | 0.063x | 0.065x |
+| Element types, mean | 0.10x | 0.09x | 0.09x | 0.09x | 0.10x |
+| Containers, mean | 0.57x | 0.55x | 0.56x | 0.57x | 0.55x |
+| Strings and bytes, mean | 0.30x | 0.24x | 0.29x | 0.24x | 0.27x |
+| Loops that build something, mean | 0.88x | 0.90x | 0.89x | 0.90x | 0.89x |
+
+Five interleaved runs, load 4 to 20. The loops that build something compile to the same code with and
+without the optimizations, so the differences in their row are noise.
+
+| Criterion | Helpers in place | Check once | Records in variables |
+| --- | --- | --- | --- |
+| At least 1.3x on its target | **met**: record through a helper 5.2x, `sieve` 1.5x | **met on `bubble`**, 2.0x; nothing on `sieve` | **met**: record in a loop 6.7x; nothing on `permute` |
+| Nothing else more than 5% slower | no loss found | no loss found | no loss found |
+| Building the compiler | within noise | within noise | within noise |
+| Also faster | `nbody_mut` 2.4x, `queens` 1.5x, a lexer 3.7x, a hash 1.4x | `queens` 1.1x, scanning bytes 1.25x | a lexer 3.6x, nested records 1.9x |
+| Decision | keep | keep | keep |
+
+**The compiler building itself:** in five rounds at a load of 8 to 30, without the three optimizations it took 16.6 s of processor time
+[14.0-20.8] and with them 17.0 s [13.1-21.3], and 2.27 and 2.28 GiB. Before the merge, on a quieter machine, 7.7 s
+[7.6-8.1] and 7.9 s [7.5-8.3] elapsed. Today's compiler takes 38.6 s of processor time for the same sources. `boot.wasm` grows by 1.6%.
+
+### Goal
+
+- **AWFY at most 1.05x: met**, 0.99x (1.02x with the noisy runs).
+- **No program above 2x: missed.** `permute` is at 3.25x and none of the optimizations helps it.
+
+What remains slower than today:
+
+| | Ratio | Why |
+| --- | --- | --- |
+| `permute` | 3.25x | `swap` checks four accesses and has no loop. One check for all four gives at most 1.4x. The rest is a record that crosses a recursive call, which the principle excludes. |
+| Append and write in turns | 2.8x | Not looked into. The benchmark is new in this step, and it was as slow before it. |
+| Record in recursion | 2.2x | Accepted. |
+| Insert into and remove from a dict | 1.3x | Not looked into; as before this step. |
+| `bounce` | 1.17x | Its vector holds records and is a tree. |
+| Many short appends | 1.2x | Not looked into; as before this step. |
+
+### Growable regions: recommendation
+
+The vector regions were left out again, now with the optimizations in place:
+
+| | With | Without | Without, before the optimizations |
+| --- | --- | --- | --- |
+| `bubble_direct` | 0.99x | 0.98x | 1.95x |
+| Write a vector made in the same function | 0.99x | 0.98x | 1.8x |
+| `sieve` | 1.09x | 1.76x | not affected |
+| `sieve_direct` | 0.9x to 1.3x | 2.34x | 2.06x |
+| AWFY, mean | 0.99x | 1.05x | |
+| Other benchmarks, building the compiler | | no difference | |
+
+**Checking once covers two of the three loops that the vector regions are for, not `sieve`.** The loops of `sieve` are
+checked once, and with a vector from `Vector.make`, or with only the part that builds the vector,
+there is no difference. Only building by `append` and then writing in one function is slower, and why
+was not found. Over a hundred times as many rounds, before the merge, it is 500 ms against 350.
+
+- **Keep the builder regions** (1,445 lines). They are the difference between linear and quadratic
+  time, so they are not "cheap to miss" and do not fit the principle in that point either.
+- **Remove the vector regions** (1,159 lines) if `sieve` at 1.4x to 1.8x is acceptable; AWFY would
+  then be just at its limit. Otherwise find the cause in `sieve` first. Nothing was removed in this step.
+
+**The limit of 1,500 lines is missed either way.** The three optimizations add about 1,190 lines. With the
+builder regions that is about **2,630**, with the vector regions as well about 3,790. The builder
+regions alone nearly fill the limit. Either they are not counted, since they prevent quadratic
+time, or the limit has to be about 2,700.
+
+### Two wrong results found on the way
+
+- A loop checked once kept the array of a vector that a `case` inside the loop binds anew each round,
+  and stopped with a null pointer. The container benchmark found it, before the commit was final. The
+  fixtures and the loop fuzzer now have such loops.
+- `r = r` on a record in variables gave `r` back the fields it had before the loop. The fuzzer for
+  shared vectors found it. The loop fuzzer could not, because all its records had a `Float` field and
+  were never taken apart; now half of them do not.
+
+Both were in our own new code, and neither was found by the first tests written for it. The
+optimizations are small, but not free of risk.
+
+### Correctness
+
+On `2911d6d1`, against the compiler built from `a76418e8`:
+
+- The self-host build reaches its fixed point, and stage0 builds a compiler that produces the same one.
+- 3,852 tests pass, and the same with `TWINKLE_ALWAYS_COPY=1`. 87 tests of the JavaScript side pass.
+- Fuzzers: 300 programs each that share, resize and use containers, and 200 with loops, all in normal
+  and always-copy mode; the generators from the fix branch with 80 seeds of each kind in both modes. No difference. The merge
+  commit alone passed the same, except for the generators of the fix branch, which ran only on the later commit.
+- With each optimization left out, and without the vector regions, 60 programs with loops and 60 that
+  share vectors. No difference. The commits `b353bea4` and `1b33bb37` themselves were not checked in
+  full one by one.
+- 192 programs that read or write out of bounds stop at the same place and all name index and length.
+- 734 programs from fixtures, examples and tests: three print another error. One names an index
+  beyond 32 bits in full, and two no longer show the name of a specialized copy in the trace.
+
+A helper that was put in place is missing from the trace of an error inside it: the line is right,
+but it is listed under the function with the loop.
+
+### What was not tested
+
+- The playground and the `make` targets for it; other engines than V8.
+- Memory of programs other than the compiler.
+- How large functions grow in programs unlike the benchmarks. The limits (16, 256 and 100 operations) were
+  chosen once and not tuned.
+
+### Vectors that grow and are written
+
+A separate probe after the step looked at the loops that build stacks and heaps, on `Vector<Int>`,
+against the same baseline. Fastest of three runs in ns per step, load 10 to 15, with wide ranges:
+
+| Loop | 30 elements | 1,000 | 20,000 | 200,000 |
+| --- | --- | --- | --- | --- |
+| Append only | 0.91x | 0.43x | 0.20x | 0.13x |
+| Append twice, drop one, write the last | 0.67x | 0.66x | 0.68x | 0.59x |
+| Append, then write in the middle | 1.12x | **3.0x** | **3.7x** | **2.8x** |
+| Push onto a binary heap | 0.95x | **2.3x** | **2.1x** | 1.4x |
+
+The likely cause is in `flat_vec.tw`: the tail of a flat vector is exactly as long as the vector, so
+an append beyond the first leaf makes a tree, and each write after it walks that tree. Every
+vector that grows by `append` outside a builder region is affected. AWFY has no such program.
+
+**Proposed next: room to grow.** Let the tail of an owned flat vector be longer than the vector, and
+double it when it is full. This is a change of the runtime form, not an analysis. To be checked:
+
+- Only an owner may use the spare room. A shared vector that is appended to must not write into it.
+- Operations that take the length of the tail for the length of the vector.
+- Memory of vectors that stop growing, and an append to a vector that is shared each time.
+
+It may also explain why `sieve` still needs the vector regions, since only building by `append`
+and then writing in one function is slow there. That is a guess. If it holds, 1,159 lines more can go.
+
+## Queued: small records travel as their fields
+
+**Status:** Approved as an experiment. Starts when vectors have room to grow and that is checked.
+
+`permute` (3.25x of today) and records in recursion (2.2x) allocate a record per call only to hand
+its fields on. Let a function take and return such a record as separate values.
+
+Each function decides this **from its own body and signature**: a record parameter or result is
+passed as its fields if the function never needs it whole. Callers follow the signature. This is
+the second fact that may cross functions, next to "this parameter is only read". Recursion needs
+no treatment of its own, and no group of functions is analyzed. A limit on the size of recursive
+groups was considered and rejected: one more function in a group would make all of them slower for
+no reason that a reader can see.
+
+- Only records with few fields, at most 4 to 6, to be settled by measuring.
+- A function that needs the record whole, to store, capture, compare or print it, keeps it whole.
+- Function values, exports and externs use the ordinary form, through a wrapper where needed.
+- A record that has its own `eq`, or a part that has, must not show that it was rebuilt.
+
+Alone this is not enough for `permute`. By hand, with 1,715 ms now and 915 ms for today's compiler:
+one check for the four accesses in `swap` gives 1,254 ms, and passing the fields as well 710 ms. The
+single check for straight code belongs to the experiment, as an extension of checking once per loop.
+
+Keep it only if `permute` is below 2x of today, nothing else is more than 5% slower, output is the
+same in every check, and all local optimizations together stay within 1,500 lines, which leaves
+about 300. Otherwise accept `permute` as it is.
+
+### By hand first: the simple ending in the caller
+
+Before any code is written for this section, measure one more idea by editing programs only. A
+recursive function often starts with a short ending, such as `if n == 0`. If the caller checks it
+and handles it on the spot, the calls at the bottom go away. In `permute` with 6 elements these are
+5,040 of 8,660 calls, 58%. Copying the whole function into itself once would remove only 32%, and
+the code grows with each level, so that is not planned.
+
+Edit `permute` and a walk over a tree, and measure four versions of each: as they are, with the
+ending in the caller, with the fields passed as separate values, and with both. Use one check per
+`swap` in all versions of `permute`, and in addition the unchanged program.
+
+Report the numbers. Building it is a separate decision: passing fields comes first, and both have
+to fit into the same 1,500 lines.

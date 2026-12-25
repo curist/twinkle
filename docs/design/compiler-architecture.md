@@ -110,6 +110,7 @@ The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
 make stage2       # rebuild target/boot.wasm through the self-host loop
+make quick-stage2 # the same from the previous target/boot.wasm, without stage0
 make bundle-cli   # rebuild target/boot.wasm, then build target/twk
 make playground   # build the playground assets using the boot payload
 make test         # Rust tests + boot compiler tests
