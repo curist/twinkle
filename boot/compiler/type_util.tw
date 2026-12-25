@@ -3,6 +3,7 @@
 //! These helpers are semantic type utilities: they operate on resolver MonoType
 //! values and do not depend on backend preparation or Wasm layout facts.
 
+use compiler.contracts.{BuiltinContract}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedTypeParam}
 
@@ -16,20 +17,6 @@ pub fn type_parts(ty: MonoType) Vector<MonoType> {
     .Result(ok, err) => [ok, err],
     .Named(_, named_args) => named_args,
     _ => [],
-  }
-}
-
-/// `ty` with the types that it is directly made of replaced by `parts`, in the order of
-/// `type_parts`.
-pub fn with_type_parts(ty: MonoType, parts: Vector<MonoType>) MonoType {
-  case ty {
-    .Vector(_) => .Vector(parts[0]),
-    .Dict(_, _) => .Dict(parts[0], parts[1]),
-    .Function(params, _) => .Function(parts.slice(0, params.len()), parts[params.len()]),
-    .Optional(_) => .Optional(parts[0]),
-    .Result(_, _) => .Result(parts[0], parts[1]),
-    .Named(tid, _) => .Named(tid, parts),
-    _ => ty,
   }
 }
 
@@ -122,5 +109,125 @@ pub fn subst_type_params_lenient(
       subst_type_params_lenient(err, type_params, args),
     ),
     _ => ty,
+  }
+}
+
+/// Add to `out` what the type variables of `pattern` stand for where it matches `concrete`.
+pub fn match_type_against(pattern: MonoType, concrete: MonoType, out: Dict<String, MonoType>) Dict<
+  String,
+  MonoType,
+> {
+  case pattern {
+    .Var(name) => {
+      if !out.has(name) {
+        out[name] = concrete
+      }
+
+      out
+    },
+    .Vector(elem_p) => case concrete {
+      .Vector(elem_c) => match_type_against(elem_p, elem_c, out),
+      _ => out,
+    },
+    .Dict(kp, vp) => case concrete {
+      .Dict(kc, vc) => {
+        out = match_type_against(kp, kc, out)
+        match_type_against(vp, vc, out)
+      },
+      _ => out,
+    },
+    .Function(pp, rp) => case concrete {
+      .Function(pc, rc) => {
+        i := 0
+
+        for i < pp.len() and i < pc.len() {
+          out = match_type_against(pp[i], pc[i], out)
+          i = .inc()
+        }
+
+        match_type_against(rp, rc, out)
+      },
+      _ => out,
+    },
+    .Named(tid_p, ap) => case concrete {
+      .Named(tid_c, ac) => {
+        if tid_p.id != tid_c.id {
+          return out
+        }
+
+        i := 0
+
+        for i < ap.len() and i < ac.len() {
+          out = match_type_against(ap[i], ac[i], out)
+          i = .inc()
+        }
+
+        out
+      },
+      _ => out,
+    },
+    .Optional(inner_p) => case concrete {
+      .Optional(inner_c) => match_type_against(inner_p, inner_c, out),
+      _ => out,
+    },
+    .Result(ok_p, err_p) => case concrete {
+      .Result(ok_c, err_c) => {
+        out = match_type_against(ok_p, ok_c, out)
+        match_type_against(err_p, err_c, out)
+      },
+      _ => out,
+    },
+    _ => out,
+  }
+}
+
+/// The element type of a builtin collection that satisfies `contract` without a method.
+pub fn builtin_container_elem(recv: MonoType, contract: BuiltinContract) MonoType? {
+  case contract {
+    .IndexRead => case recv {
+      .Vector(e) => .Some(e),
+      .String => .Some(MonoType.Byte),
+      _ => .None,
+    },
+    .IndexWrite => case recv {
+      .Vector(e) => .Some(e),
+      _ => .None,
+    },
+    .IntoIterator => case recv {
+      .Vector(e) => .Some(e),
+      .String => .Some(MonoType.Byte),
+      _ => .None,
+    },
+    _ => .None,
+  }
+}
+
+/// Whether a type variable occurs in `ty`.
+pub fn contains_var(ty: MonoType) Bool {
+  case ty {
+    .Var(_) => true,
+    .Vector(e) => contains_var(e),
+    .Dict(k, v) => contains_var(k) or contains_var(v),
+    .Function(params, ret) => {
+      for p in params {
+        if contains_var(p) {
+          return true
+        }
+      }
+
+      contains_var(ret)
+    },
+    .Named(_, args) => {
+      for a in args {
+        if contains_var(a) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Optional(inner) => contains_var(inner),
+    .Result(ok, err) => contains_var(ok) or contains_var(err),
+    _ => false,
   }
 }

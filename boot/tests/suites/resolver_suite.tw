@@ -1098,6 +1098,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver.empty_env().with_functions([prelude_sig])
 
@@ -1128,6 +1129,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver.empty_env().with_functions([prelude_sig])
 
@@ -1251,6 +1253,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env = .add_function(sig1)
         sig2 := resolver.FunctionSig.{
@@ -1262,6 +1265,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env = .add_function(sig2)
         try assert.is_true(env.has_function("foo"))
@@ -1283,6 +1287,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env = .add_function(sig1)
 
@@ -1296,6 +1301,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env = .add_function(sig2)
 
@@ -1709,6 +1715,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
         env := resolver.empty_env().register_type_entry(entry, "dep.Support").with_functions([sig])
@@ -1764,6 +1771,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
         env := resolver
@@ -1895,6 +1903,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         resolve_sig := resolver.FunctionSig.{
           name: "dep.resolve",
@@ -1905,6 +1914,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver
           .empty_env()
@@ -1984,6 +1994,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         exports := resolver.ModuleExports.{
           doc: .None,
@@ -2255,6 +2266,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver.empty_env().with_functions([builtin_sig])
 
@@ -2396,6 +2408,7 @@ pub fn suite() runner.Suite {
             doc: .None,
             extern_module: .None,
             is_pub: true,
+            needs: [],
           },
         )
 
@@ -2418,6 +2431,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         local := resolver.FunctionSig.{
           name: "local_only",
@@ -2428,6 +2442,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         env := resolver
           .empty_env()
@@ -2454,6 +2469,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         exports := resolver.ModuleExports.{
           doc: .None,
@@ -2495,6 +2511,7 @@ pub fn suite() runner.Suite {
           doc: .None,
           extern_module: .None,
           is_pub: true,
+          needs: [],
         }
         exports := resolver.ModuleExports.{
           doc: .None,

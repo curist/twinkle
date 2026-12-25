@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
-GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'tasks']
+GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")

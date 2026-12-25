@@ -212,6 +212,7 @@ pub fn analyze_workspace_with_progress(
   } else {
     result.diagnostics
   }
+  combined = .concat(result.program_errors)
 
   // The freshly re-captured snapshot has empty dep diagnostics on the reuse path
   // (deps short-circuited); carry the unchanged closure diagnostics forward.
@@ -376,7 +377,6 @@ fn kind_to_message(kind: DiagKind) String {
       .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
       .UnreachableCaseArm(_) => "unreachable case arm",
       .ParseError(d) => d.message,
-      .LowerError(d) => d.message,
     },
     .Warning(w) => case w {
       .UnusedImport(_) => kind.message(),

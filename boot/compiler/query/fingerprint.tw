@@ -100,6 +100,10 @@ fn mix_sig(h: Int, sig: FunctionSig) Int {
     .None => h = mix_word(h, 0),
   }
 
+  for need in sig.needs {
+    h = mix_word(h, keys.hash_text(need.to_string()))
+  }
+
   if sig.is_pub {
     mix_word(h, 1)
   } else {

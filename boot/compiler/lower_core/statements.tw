@@ -1,8 +1,8 @@
 //! Block statement chain lowering.
 
 use compiler.ast.{Block, Expr, Stmt}
-use compiler.core_ir.{CoreExpr, LocalId}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.core_ir.{CoreExpr}
+use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
 use compiler.lower_core.helpers.{is_terminal, local_expr, void_expr}
 use compiler.lower_core.iteration.{lower_for}
 use compiler.lower_core.lvalues.{lower_update}
@@ -66,10 +66,7 @@ pub fn lower_stmts(
 
         target := case r.ctx.lookup_local_or_global(ls.name) {
           .Some(id) => id,
-          .None => {
-            r.ctx = .emit_error(ls.span, "undefined variable for assign: ${ls.name}")
-            LocalId.{ id: -1 }
-          },
+          .None => unexpected(ls.span, "undefined variable for assign: ${ls.name}"),
         }
         value := CoreExpr.{ kind: .Assign(target, r.expr), ty: .Void, span: ls.span }
         lowered = .append(.AnonLet(value, ls.span))
@@ -185,9 +182,7 @@ pub fn lower_stmts(
         lowered = .concat(br.stmts)
         cur_ctx = br.ctx
       },
-      _ => {
-        cur_ctx = .emit_error(block_span, "unsupported statement kind")
-      },
+      _ => unexpected(block_span, "unsupported statement kind"),
     }
 
     i = .inc()

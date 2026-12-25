@@ -1,0 +1,93 @@
+//! What a function asks of the type arguments that it is used with, beyond its declared bounds.
+
+use lib.source.diagnostics as diag
+use lib.source.span.{Span}
+
+use .mono_type.{MonoType}
+
+pub type KeyUse = { DictKey, SetElement }
+
+/// Whether the function with the error has type parameters. If it has none, its types are known
+/// even where only a generic function that nothing uses refers to it.
+pub type Place = { GenericFunction, PlainFunction }
+
+pub type Need = {
+  // The type parameter is hashed.
+  Key(String, KeyUse),
+  // This method of a contract is called on the type parameter. A bound that is only declared
+  // needs nothing.
+  Method(String, String),
+  // The function, or one that it uses, has this error with any type arguments. It counts only
+  // if the program uses the function. See `Place` for a generic function without a use.
+  Fails(diag.DiagKind, Place),
+}
+
+/// A function at one of its uses, by the name that the module has for it.
+pub type FunctionUse = .{ name: String, type_args: Vector<MonoType> }
+
+pub type BodyUse = {
+  Function(FunctionUse, Span),
+  // A method of a contract, for this type.
+  Method(MonoType, String, Span),
+  // A closure in a generic function that has no types with its type parameters. It is a function
+  // without type parameters.
+  PlainClosure(Body),
+}
+
+/// What a function has in its body, or the top-level statements of a module if it has no
+/// `name`: what it uses, and what it needs apart from that.
+pub type Body = .{ name: String, uses: Vector<BodyUse>, needs: Vector<Need> }
+
+/// `need` as the need of a function without type parameters.
+pub fn in_plain(need: Need) Need {
+  case need {
+    .Fails(error, _) => .Fails(error, .PlainFunction),
+    _ => need,
+  }
+}
+
+/// `needs` with `need`, unless it is there.
+///
+/// This does not use `==` on a `Need`. The stage0 compiler, which builds the first stage of this
+/// one, compares enum values that contain records or vectors by identity, so no error would ever
+/// be there and `signature_needs.settle` would not end.
+pub fn add_need(needs: Vector<Need>, need: Need) Vector<Need> {
+  is_known := needs.any(fn(other) {
+    case need {
+      .Key(name, _) => case other {
+        .Key(other_name, _) => name == other_name,
+        _ => false,
+      },
+      .Method(name, method_name) => case other {
+        .Method(other_name, other_method) => name == other_name and method_name == other_method,
+        _ => false,
+      },
+      .Fails(_, _) => case other {
+        .Fails(_, _) => need.to_string() == other.to_string(),
+        _ => false,
+      },
+    }
+  })
+
+  if is_known {
+    needs
+  } else {
+    needs.append(need)
+  }
+}
+
+/// The same text for two needs only if they are the same.
+pub fn to_string(need: Need) String {
+  case need {
+    .Key(name, used_as) => if used_as == .DictKey {
+      "key ${name}"
+    } else {
+      "element ${name}"
+    },
+    .Method(name, method_name) => "method ${name}.${method_name}",
+    .Fails(error, place) => {
+      at := error.span()
+      "error ${place == .PlainFunction} ${at.file_id}:${at.start}:${at.end} ${error.message()}"
+    },
+  }
+}

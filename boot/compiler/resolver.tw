@@ -19,6 +19,7 @@ use .mono_type.{
   MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
   stored_type,
 }
+use .needs.{Need}
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -144,6 +145,8 @@ pub type FunctionSig = .{
   doc: String?,
   extern_module: String?,
   is_pub: Bool,
+  // Found by `signature_needs` once the module is checked.
+  needs: Vector<Need>,
 }
 
 /// Canonical defining-site identity for an imported function.
@@ -464,36 +467,6 @@ pub fn with_types(env: ResolvedEnv, types: Vector<TypeEntry>, type_names: Vector
   env
 }
 
-/// Extend the types vector with entries from a larger accumulated vector.
-/// Keeps existing type_bindings intact; only adds new type entries
-/// (those beyond the current env.types.len()) without creating bindings.
-/// This ensures TypeIds are globally unique across modules.
-pub fn extend_types_from(
-  env: ResolvedEnv,
-  acc_types: Vector<TypeEntry>,
-  acc_type_names: Vector<String>,
-  acc_type_origins: Dict<Int, String>,
-) ResolvedEnv {
-  for i in 0..acc_types.len() {
-    entry := acc_types[i]
-
-    if env.find_type_entry_index(entry.id) == .None {
-      env.types = .append(entry)
-      env.type_names = .append(acc_type_names[i])
-      env.type_index[acc_type_names[i]] = env.types.len() - 1
-      env.type_id_index[entry.id.id] = env.types.len() - 1
-    }
-  }
-
-  for tid, origin in acc_type_origins {
-    if !env.type_origins.has(tid) {
-      env.type_origins[tid] = origin
-    }
-  }
-
-  env
-}
-
 fn with_functions_impl(env: ResolvedEnv, functions: Vector<FunctionSig>, bind_all_when_empty: Bool) ResolvedEnv {
   // Rebuild func index from scratch
   idx: Dict<String, Int> = Dict.new()
@@ -558,6 +531,17 @@ pub fn with_stored_types(env: ResolvedEnv) ResolvedEnv {
 
 pub fn with_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
   env.with_functions_impl(functions, true)
+}
+
+/// Replace the functions by the same ones with other types. The names stay, and with them
+/// the bindings, origins and the index.
+pub fn with_changed_signatures(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
+  if env.function_bindings.len() == 0 {
+    return env.with_functions(functions)
+  }
+
+  env.functions = functions
+  env
 }
 
 pub fn with_registered_functions(env: ResolvedEnv, functions: Vector<FunctionSig>) ResolvedEnv {
@@ -1422,6 +1406,12 @@ fn prelude_internal_function_name(alias: String, exported_name: String) String {
   }
 }
 
+// The signatures that every environment starts with do not have the `needs`.
+fn lacks_prelude_function(env: ResolvedEnv, name: String, origin: FunctionOrigin, sig: FunctionSig) Bool {
+  !env.has_function(name)
+    or sig.needs.len() > 0 and env.lookup_function_origin(name).unwrap_or(origin) == origin
+}
+
 pub fn merge_prelude_exports(
   env: ResolvedEnv,
   alias: String,
@@ -1433,7 +1423,13 @@ pub fn merge_prelude_exports(
   visible_functions := exports.visible_function_names()
 
   for exported in exports.all_exported_functions() {
-    if !cur.has_function(exported.name) {
+    // Re-exports preserve the original defining origin.
+    origin := case exported.origin {
+      .Some(o) => o,
+      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
+    }
+
+    if cur.lacks_prelude_function(exported.name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(exported.name, reg.type_ids))
     }
 
@@ -1447,17 +1443,12 @@ pub fn merge_prelude_exports(
 
     internal_name := prelude_internal_function_name(alias, exported.name)
 
-    if internal_name != exported.name and !cur.has_function(internal_name) {
+    if internal_name != exported.name
+      and cur.lacks_prelude_function(internal_name, origin, exported.sig) {
       cur = .register_function(exported.sig.remap_function_sig(internal_name, reg.type_ids))
     }
 
     // Set canonical imported origin for registered prelude function names.
-    // Re-exports preserve the original defining origin.
-    origin := case exported.origin {
-      .Some(o) => o,
-      .None => FunctionOrigin.{ module_path, func_name: exported.source_name },
-    }
-
     if !cur.function_origins.has(exported.name) {
       cur = .set_function_origin(exported.name, origin)
     }
@@ -2388,15 +2379,13 @@ fn set_type_def(env: ResolvedEnv, name: String, def: ResolvedTypeDef) ResolvedEn
 }
 
 fn set_type_def_by_id(env: ResolvedEnv, tid: TypeId, def: ResolvedTypeDef) ResolvedEnv {
-  new_types := collect entry in env.types {
-    if entry.id.id == tid.id {
-      entry.def = .Some(def)
-      entry
-    } else {
-      entry
-    }
+  // Only the definition changes, so names, bindings and indexes stay as they are.
+  case env.find_type_entry_index(tid) {
+    .Some(i) => env.types[i].def = .Some(def),
+    .None => {},
   }
-  env.with_types(new_types, env.type_names)
+
+  env
 }
 
 fn is_extern_safe_type(ty: MonoType, allow_void: Bool) Bool {
@@ -2474,6 +2463,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
     doc: .None,
     extern_module: .Some(decl.module),
     is_pub: decl.is_pub,
+    needs: [],
   })
   new_env.extern_namespaces[decl.module] = true
   .{ env: new_env, diagnostics: diags }
@@ -2522,6 +2512,7 @@ fn resolve_function_decl(env: ResolvedEnv, decl: FunctionDecl) ResolveResult {
     doc: decl.doc,
     extern_module: .None,
     is_pub: decl.is_pub,
+    needs: [],
   })
   .{ env: new_env, diagnostics: diags }
 }
@@ -3582,13 +3573,7 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
 }
 
 pub fn lookup_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
-  for entry in env.types {
-    if entry.id.id == tid.id {
-      return entry.def
-    }
-  }
-
-  .None
+  env.lookup_type_by_id(tid).and_then(fn(entry) { entry.def })
 }
 
 pub fn find_type_name(env: ResolvedEnv, tid: TypeId) String? {

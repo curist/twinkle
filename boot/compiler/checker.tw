@@ -13,8 +13,8 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
   ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, pattern_leaf_idents, pattern_variables, punned_value, rebinds_of,
-  returns_early,
+  Stmt, StringPart, TypeExpr, UnOp, expr_starts, pattern_leaf_idents, pattern_variables,
+  punned_value, rebinds_of, returns_early,
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
@@ -23,6 +23,7 @@ use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
 use .lint.{LintFinding}
 use .mono_type.{MonoType, TypeId, type_key}
+use .needs.{Body, FunctionUse}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
   inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
@@ -73,13 +74,14 @@ pub type InferCtx = .{
   loop_depth: Int,
   type_var_scope: Vector<ResolvedTypeParam>,
   type_map: Dict<Int, MonoType>,
-  expr_spans: Dict<Int, Int>,
   call_expected_ret: MonoType?,
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
   interpolations: Dict<Int, MethodCallInfo>,
+  // The functions that expressions name, by the id of the expression.
+  uses: Dict<Int, FunctionUse>,
   contract_cache: Dict<String, Bool>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   // Expressions, by id, that yield a function which never returns, with its own type.
@@ -201,7 +203,6 @@ type UnifyOut = .{ ctx: InferCtx, diags: Vector<DiagKind> }
 
 pub type CheckResult = .{
   type_map: Dict<Int, MonoType>,
-  expr_spans: Dict<Int, Int>,
   env: ResolvedEnv,
   diagnostics: Vector<DiagKind>,
   // Errors that count only if there is no other one in the module or, for an import cycle, in
@@ -212,6 +213,9 @@ pub type CheckResult = .{
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
   interpolations: Dict<Int, MethodCallInfo>,
+  uses: Dict<Int, FunctionUse>,
+  // Added by `body_needs`.
+  bodies: Vector<Body>,
   pub_values: Dict<String, MonoType>,
   // For each `:=` or annotated binding at top level, keyed by its value expression:
   // the declared type of every name it binds, left to right. Two bindings of one name
@@ -270,11 +274,11 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     loop_depth: 0,
     type_var_scope: [],
     type_map: Dict.new(),
-    expr_spans: Dict.new(),
     call_expected_ret: .None,
     pub_names: Dict.new(),
     method_calls: Dict.new(),
     interpolations: Dict.new(),
+    uses: Dict.new(),
     contract_cache: Dict.new(),
     iterable_lowering: Dict.new(),
     never_returning: Dict.new(),
@@ -384,12 +388,6 @@ fn module_value(ctx: InferCtx, target: Expr) (String, MonoType)? {
 
 fn set_type_map(ctx: InferCtx, id: Int, ty: MonoType) InferCtx {
   ctx.type_map[id] = ty
-  ctx
-}
-
-fn set_type_map_span(ctx: InferCtx, id: Int, span_start: Int, ty: MonoType) InferCtx {
-  ctx.type_map[id] = ty
-  ctx.expr_spans[id] = span_start
   ctx
 }
 
@@ -517,7 +515,7 @@ fn await_type(ctx: InferCtx, expr: Expr, ty: MonoType) InferCtx {
       is_compared: false,
     },
   )
-  ctx.set_type_map_span(expr.id, expr.span.start, ty)
+  ctx.set_type_map(expr.id, ty)
 }
 
 // The unknown type that `ty` stands for, if it is one.
@@ -2231,6 +2229,11 @@ fn check_instantiated_bounds(
   check_resolved_type_param_bounds(sig.name, sig.type_params, type_args, error_span, ctx, diags)
 }
 
+fn note_use(ctx: InferCtx, expr_id: Int, sig: FunctionSig, type_args: Vector<MonoType>) InferCtx {
+  ctx.uses[expr_id] = .{ name: sig.name, type_args }
+  ctx
+}
+
 // Remember to prove the bounds of `sig`, instantiated for the function value `expr_id`.
 fn note_value_bounds(
   ctx: InferCtx,
@@ -2243,7 +2246,7 @@ fn note_value_bounds(
     ctx.value_bounds[expr_id] = .{ sig, type_args, span, scope: ctx.type_var_scope }
   }
 
-  ctx
+  ctx.note_use(expr_id, sig, type_args)
 }
 
 fn check_value_bounds(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
@@ -2427,13 +2430,12 @@ fn check_instantiated_call(
   args: Vector<Expr>,
   error_span: Span,
   callee_id: Int,
-  callee_span_start: Int,
   method_meta: MethodCallInfo?,
 ) SynthOut {
   if args.len() != params.len() {
     return .{
       ty: ret,
-      ctx: ctx.set_type_map_span(callee_id, callee_span_start, MonoType.Function(params, ret)),
+      ctx: ctx.set_type_map(callee_id, MonoType.Function(params, ret)),
       diags: diags.append(
         .Error(.WrongArity(.{ span: error_span, expected: params.len(), found: args.len() })),
       ),
@@ -2442,7 +2444,7 @@ fn check_instantiated_call(
 
   ar := ctx.check_args(args, params, diags)
   callee_ty := MonoType.Function(params, ret)
-  final_ctx := ar.ctx.set_type_map_span(callee_id, callee_span_start, callee_ty)
+  final_ctx := ar.ctx.set_type_map(callee_id, callee_ty)
 
   case method_meta {
     .Some(meta) => final_ctx.method_calls[callee_id] = meta,
@@ -2601,7 +2603,7 @@ fn synth_part(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     _ => {},
   }
 
-  r.ctx = .set_type_map_span(expr.id, expr.span.start, r.ty)
+  r.ctx = .set_type_map(expr.id, r.ty)
 
   // What is around the expression can need its type.
   if r.ctx.open_operators.len() > 0
@@ -2634,7 +2636,7 @@ fn synth_needed(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
 fn synth_exact(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   outer := ctx.short_forms.len()
   r := ctx.synth_inner(expr, diags).open_if_failed(diags.len()).settled(outer)
-  .{ ty: r.ty, ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, r.ty), diags: r.diags }
+  .{ ty: r.ty, ctx: r.ctx.set_type_map(expr.id, r.ty), diags: r.diags }
 }
 
 // An expression with an error counts as `Void`, unless its type is told to be open.
@@ -2695,7 +2697,7 @@ fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?)
 
   m := ctx.unreached_result(ls.value.span)
   ty := MonoType.Function(params, m.ty)
-  m.ctx.set_type_map_span(ls.value.id, ls.value.span.start, ty).bind_local(ls.name, ty)
+  m.ctx.set_type_map(ls.value.id, ty).bind_local(ls.name, ty)
 }
 
 // Whether a value that is not checked yet is evidently a function that never returns.
@@ -2733,7 +2735,7 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     .BoolLit(_) => .{ ty: .Bool, ctx, diags },
     .StringLit(_) => .{ ty: .String, ctx, diags },
     .Ident(name) => synth_ident(name, expr.id, expr.span, ctx, diags),
-    .Call(callee, args) => synth_call(callee, args, expr.id, expr.span.start, expr.span, ctx, diags),
+    .Call(callee, args) => synth_call(callee, args, expr.id, expr.span, ctx, diags),
     .BlockExpr(block) => synth_block(block, ctx, diags),
     .Binary(op, lhs, rhs) => synth_binary(op, lhs, rhs, expr.span, ctx, diags),
     .Unary(op, operand) => synth_unary(op, operand, expr.span, ctx, diags),
@@ -2758,7 +2760,6 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
       type_name,
       entries,
       expr.id,
-      expr.span.start,
       expr.span,
       ctx,
       diags,
@@ -2816,7 +2817,6 @@ fn synth_call(
   callee: Expr,
   args: Vector<Expr>,
   call_id: Int,
-  call_span_start: Int,
   s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
@@ -2839,7 +2839,6 @@ fn synth_call(
             method_name,
             args,
             callee.id,
-            callee.span.start,
             callee.span,
             s,
             clean_ctx,
@@ -2892,7 +2891,7 @@ fn synth_call(
               cur_diags = bounds_r.diags
               callee_ty := MonoType.Function(info.field_types, named_ty)
               cur_ctx = .set_type_map(base.id, named_ty)
-              cur_ctx = .set_type_map_span(callee.id, callee.span.start, callee_ty)
+              cur_ctx = .set_type_map(callee.id, callee_ty)
               return .{ ty: named_ty, ctx: cur_ctx, diags: cur_diags }
             },
             _ => {},
@@ -2915,7 +2914,6 @@ fn synth_call(
         method_name,
         args,
         callee.id,
-        callee.span.start,
         callee.span,
         clean_ctx,
         diags,
@@ -2924,29 +2922,11 @@ fn synth_call(
 
       case method_call {
         .Some(r) => r,
-        .None => synth_call_general(
-          callee,
-          args,
-          call_id,
-          s.start,
-          s,
-          clean_ctx,
-          diags,
-          call_expected,
-        ),
+        .None => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
       }
     },
     .Ident(name) => case clean_ctx.lookup_local(name) {
-      .Some(_) => synth_call_general(
-        callee,
-        args,
-        call_id,
-        s.start,
-        s,
-        clean_ctx,
-        diags,
-        call_expected,
-      ),
+      .Some(_) => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
       .None => case clean_ctx.env.lookup_function(name) {
         .Some(sig) => {
           inst := instantiate(sig, clean_ctx, s)
@@ -2960,26 +2940,18 @@ fn synth_call(
             args,
             s,
             callee.id,
-            callee.span.start,
             .None,
           )
           bounds_r := check_instantiated_bounds(sig, inst.type_args, s, call_r.ctx, call_r.diags)
-          out_ctx := bounds_r.ctx.maybe_inherent_rewrite(s, name, name, inst.params, args)
+          out_ctx := bounds_r.ctx
+            .note_use(callee.id, sig, inst.type_args)
+            .maybe_inherent_rewrite(s, name, name, inst.params, args)
           .{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags }
         },
-        .None => synth_call_general(
-          callee,
-          args,
-          call_id,
-          s.start,
-          s,
-          clean_ctx,
-          diags,
-          call_expected,
-        ),
+        .None => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
       },
     },
-    _ => synth_call_general(callee, args, call_id, s.start, s, clean_ctx, diags, call_expected),
+    _ => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
   }
 }
 
@@ -2987,7 +2959,6 @@ fn synth_call_general(
   callee: Expr,
   args: Vector<Expr>,
   call_id: Int,
-  call_span_start: Int,
   s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
@@ -3013,11 +2984,7 @@ fn synth_call_general(
       cur_ctx = ar.ctx
       cur_diags = ar.diags
 
-      return .{
-        ty: ret_ty,
-        ctx: cur_ctx.set_type_map_span(call_id, call_span_start, ret_ty),
-        diags: cur_diags,
-      }
+      return .{ ty: ret_ty, ctx: cur_ctx.set_type_map(call_id, ret_ty), diags: cur_diags }
     },
     _ => {},
   }
@@ -3211,6 +3178,7 @@ fn builtin_sig(
     doc: .None,
     extern_module: .None,
     is_pub: true,
+    needs: [],
   }
 }
 
@@ -3425,7 +3393,6 @@ fn try_synth_module_qualified_call(
   method_name: String,
   args: Vector<Expr>,
   callee_id: Int,
-  callee_span_start: Int,
   callee_span: Span,
   call_span: Span,
   ctx: InferCtx,
@@ -3469,11 +3436,12 @@ fn try_synth_module_qualified_call(
     args,
     callee_span,
     callee_id,
-    callee_span_start,
     .Some(meta),
   )
   bounds_r := check_instantiated_bounds(sig, inst.type_args, callee_span, call_r.ctx, call_r.diags)
-  out_ctx := bounds_r.ctx.maybe_inherent_rewrite(call_span, method_name, fn_name, inst.params, args)
+  out_ctx := bounds_r.ctx
+    .note_use(callee_id, sig, inst.type_args)
+    .maybe_inherent_rewrite(call_span, method_name, fn_name, inst.params, args)
   .Some(.{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags })
 }
 
@@ -3482,7 +3450,6 @@ fn try_synth_method_call(
   method_name: String,
   args: Vector<Expr>,
   callee_id: Int,
-  callee_span_start: Int,
   callee_span: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
@@ -3529,7 +3496,6 @@ fn try_synth_method_call(
           args,
           callee_span,
           callee_id,
-          callee_span_start,
           .Some(meta),
         ),
       )
@@ -3601,11 +3567,16 @@ fn try_synth_method_call(
     args,
     callee_span,
     callee_id,
-    callee_span_start,
     .Some(meta),
   )
   bounds_r := check_instantiated_bounds(sig, inst.type_args, callee_span, call_r.ctx, call_r.diags)
-  .Some(.{ ty: call_r.ty, ctx: bounds_r.ctx, diags: bounds_r.diags })
+  .Some(
+    .{
+      ty: call_r.ty,
+      ctx: bounds_r.ctx.note_use(callee_id, sig, inst.type_args),
+      diags: bounds_r.diags,
+    },
+  )
 }
 
 fn try_synth_method_value(
@@ -4022,7 +3993,6 @@ fn synth_named_record(
   type_name: String,
   entries: Vector<RecordEntry>,
   record_id: Int,
-  record_span_start: Int,
   s: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
@@ -4042,11 +4012,7 @@ fn synth_named_record(
   expected := named.ty
   cr := check_record_lit(entries, expected, s, named.ctx, diags)
   bounds_r := check_type_instantiation_bounds(expected, s, cr.ctx, cr.diags)
-  .{
-    ty: expected,
-    ctx: bounds_r.ctx.set_type_map_span(record_id, record_span_start, expected),
-    diags: bounds_r.diags,
-  }
+  .{ ty: expected, ctx: bounds_r.ctx.set_type_map(record_id, expected), diags: bounds_r.diags }
 }
 
 fn check_record_lit(
@@ -4208,7 +4174,7 @@ fn synth_tuple(elems: Vector<Expr>, record_id: Int, s: Span, ctx: InferCtx, diag
   entries := collect i in range(elems.len()) {
     RecordEntry.{ name: "_${i}", value: .Some(elems[i]), span: elems[i].span }
   }
-  synth_named_record("Tuple${elems.len()}", entries, record_id, s.start, s, ctx, diags)
+  synth_named_record("Tuple${elems.len()}", entries, record_id, s, ctx, diags)
 }
 
 // ── Check mode ──────────────────────────────────────────────────────
@@ -4235,7 +4201,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
     .IntLit(n) => case zonk(expected, ctx.subst) {
       .Byte => {
         if int_literal_fits_byte(n) {
-          return .{ ctx: ctx.set_type_map_span(expr.id, expr.span.start, MonoType.Byte), diags }
+          return .{ ctx: ctx.set_type_map(expr.id, MonoType.Byte), diags }
         }
 
         return .{
@@ -4256,19 +4222,19 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
   case expr.kind {
     .BlockExpr(block) => {
       r := check_block(block, expected, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .If(cond_e, then_block, else_expr) => {
       r := check_if(cond_e, then_block, else_expr, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Case(scrut, arms, end) => {
       r := check_case(scrut, arms, end, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Cond(arms) => {
       r := check_cond(arms, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Record(entries) => {
       if ctx.open_meta(expected).is_some() {
@@ -4276,7 +4242,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       }
 
       r := check_record_lit(entries, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Tuple(elems) => case expand_alias(zonk(expected, ctx.subst), ctx.env, 0) {
       // Only push element types down when the expected type is a resolved tuple
@@ -4288,7 +4254,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
           RecordEntry.{ name: "_${i}", value: .Some(elems[i]), span: elems[i].span }
         }
         r := check_record_lit(tuple_entries, expected, expr.span, ctx, diags)
-        return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+        return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
       },
       _ => {},
     },
@@ -4298,11 +4264,11 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       }
 
       r := check_variant_lit(name, args, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Closure(params, ret_ty, body) => {
       r := check_closure(params, ret_ty, body, expected, expr.span, ctx, diags)
-      return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+      return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
     },
     .Array(elems) => {
       // Push expected element type into array check
@@ -4317,10 +4283,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
             cur_diags = er.diags
           }
 
-          return .{
-            ctx: cur_ctx.set_type_map_span(expr.id, expr.span.start, expected),
-            diags: cur_diags,
-          }
+          return .{ ctx: cur_ctx.set_type_map(expr.id, expected), diags: cur_diags }
         },
         _ => {},
       }
@@ -4328,7 +4291,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
     .Collect(ce) => case expand_alias(zonk(expected, ctx.subst), ctx.env, 0) {
       .Vector(elem_ty) => {
         r := check_collect(ce, elem_ty, expr.span, ctx, diags)
-        return .{ ctx: r.ctx.set_type_map_span(expr.id, expr.span.start, expected), diags: r.diags }
+        return .{ ctx: r.ctx.set_type_map(expr.id, expected), diags: r.diags }
       },
       _ => {},
     },
@@ -7627,7 +7590,7 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
 
             f
           }
-          bound_ctx.env = .with_functions(updated_fns)
+          bound_ctx.env = .with_changed_signatures(updated_fns)
           bound_ctx.note_open_result(decl.name).link_uses(settled.diags)
         },
       }
@@ -9728,19 +9691,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     pass0_fns = .append(f)
   }
 
-  // This only rewrites function ret types — names, order, func_index, bindings,
-  // and origins are all ret-independent and stay valid. When bindings are already
-  // populated, swap the updated vector in directly and skip with_functions' full
-  // index/binding/origin rebuild over every visible function (imports included).
-  // The empty-bindings case still routes through with_functions so it can seed
-  // identity bindings (its bind_all_when_empty path).
-  if ctx.env.function_bindings.len() > 0 {
-    new_env := ctx.env
-    new_env.functions = pass0_fns
-    ctx.env = new_env
-  } else {
-    ctx.env = .with_functions(pass0_fns)
-  }
+  ctx.env = .with_changed_signatures(pass0_fns)
 
   settled := settle_results(module, ctx)
   ctx = settled.ctx
@@ -9839,30 +9790,32 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   // Zonk all type_map entries and detect unsolved MetaVars.
   // Deduplicate by span_start so one root ambiguity emits at most one diagnostic.
-  final_map: Dict<Int, MonoType> = Dict.new()
+  final_map := ctx.type_map
+
+  // Only needed for an error.
+  starts: Dict<Int, Int>? = .None
   reported_spans: Dict<Int, Bool> = Dict.new()
   has_bad_key := false
 
   for key, ty in ctx.type_map {
-    // A meta-free type is unaffected by the substitution, so zonking would only
-    // rebuild an identical tree. Skip straight to the original with no rebuild;
-    // only entries that actually contain a MetaVar need the full zonk. Most
-    // type_map entries are already-concrete types, so this avoids the bulk of the
-    // finalize-sweep allocation.
+    // Most types have no meta, and stay as they are.
     zonked := if contains_meta(ty) {
-      zonk_with_meta(ty, ctx.subst)
+      out := zonk_with_meta(ty, ctx.subst)
+      final_map[key] = out.ty
+      out
     } else {
       ZonkMetaOut.{ ty, has_meta: false }
     }
-    final_map[key] = zonked.ty
     has_bad_key = has_bad_key or has_unsupported_key(ctx.env, zonked.ty)
 
     if zonked.has_meta {
-      // Only report for entries with a known source position.  Entries
-      // written via set_type_map (no span) are internal type-name nodes;
-      // they rarely stay ambiguous and must not share bucket 0 with real
-      // offset-0 expressions.
-      case ctx.expr_spans[key] {
+      starts = .or_else(
+        fn() {
+          .Some(expr_starts(module))
+        },
+      )
+
+      case starts.unwrap_or(Dict.new())[key] {
         .Some(span_start) => if !reported_spans.has(span_start) {
           reported_spans[span_start] = true
           cur_diags = .append(
@@ -9881,6 +9834,15 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     iterable_lowering[id] = info
   }
 
+  uses := ctx.uses
+
+  for id, used in ctx.uses {
+    if used.type_args.len() > 0 {
+      used.type_args = .map(fn(ty) { zonk(ty, ctx.subst) })
+      uses[id] = used
+    }
+  }
+
   never_returning: Dict<Int, MonoType> = Dict.new()
 
   for id, ty in ctx.never_returning {
@@ -9890,13 +9852,16 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Resolve inferred (meta-var) function return types so lowering reads
   // concrete signatures, consistent with the zonked call-site types above.
   zonked_fns := collect f in ctx.env.functions {
-    f.ret = case f.ret {
-      .Some(r) => .Some(zonk(r, ctx.subst)),
-      .None => .None,
+    case f.ret {
+      .Some(ret) => if contains_meta(ret) {
+        f.ret = .Some(zonk(ret, ctx.subst))
+      },
+      .None => {},
     }
+
     f
   }
-  ctx.env = .with_functions(zonked_fns)
+  ctx.env = .with_changed_signatures(zonked_fns)
 
   if has_errors(cur_diags) {
     // Inferred types can be wrong because of the other errors.
@@ -9940,12 +9905,13 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   .{
     type_map: final_map,
-    expr_spans: ctx.expr_spans,
     env: ctx.env,
     diagnostics: cur_diags,
     follow_ups,
     method_calls: ctx.method_calls,
     interpolations: ctx.interpolations,
+    uses,
+    bodies: [],
     pub_values,
     top_level_types: ctx.canonical_top_level_types(top_level.bindings),
     iterable_lowering,

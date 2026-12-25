@@ -4,9 +4,9 @@ use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
-use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func}
+use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func, unexpected}
 use compiler.lower_core.control_flow.{lower_try}
-use compiler.lower_core.helpers.{global_func_expr, variant_pattern, void_expr}
+use compiler.lower_core.helpers.{global_func_expr, variant_pattern}
 use compiler.lower_core.lvalues.{lower_update}
 use compiler.lower_core.types.{type_id_from_mono}
 use compiler.mono_type.{MonoType, TypeId}
@@ -346,10 +346,7 @@ pub fn lower_binary(
 
       case lower_update(ctx, lhs, rhs, ty, s, lower_expr_fn) {
         .Some(r) => r,
-        .None => {
-          bad_ctx := ctx.emit_error(s, "invalid assignment target")
-          .{ expr: void_expr(s), ctx: bad_ctx }
-        },
+        .None => unexpected(s, "invalid assignment target"),
       }
     },
     .Range => {

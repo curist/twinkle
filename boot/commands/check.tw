@@ -67,9 +67,9 @@ fn check_targets(parsed: ParseResult) Result<Vector<String>, String> {
 }
 
 fn check_one(file: String, seen_diags: Dict<String, Bool>) CheckOneResult {
-  case pipeline.compile_entry_path(file) {
-    .Ok(artifacts) => {
-      print_warnings(artifacts.warnings)
+  case pipeline.check_entry_path(file) {
+    .Ok(warnings) => {
+      print_warnings(warnings)
       println("Type checking succeeded: ${file}")
       .{ ok: true, seen_diags }
     },
