@@ -1,8 +1,4 @@
-//! Shared optimizer ANF utility: compute the next free local id for a function.
-//!
-//! The uniqueness/liveness analysis that previously lived here was removed; the
-//! only survivor still needed by the optimizer (by `defer_elim`, which mints
-//! fresh locals for snapshot captures) is `next_local_id`.
+//! The next free local id of a function, for passes that add locals.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.core_ir.{CorePattern}

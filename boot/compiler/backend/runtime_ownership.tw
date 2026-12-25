@@ -33,7 +33,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType, TypeId, type_key}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
@@ -1157,7 +1157,16 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
 }
 
 // ── Rewriting ───────────────────────────────────────────────────────
-type Rewriter = .{ ctx: Ctx, pf: PreparedFunc, retires: Retires, next_slot: Int, next_local: Int }
+type Rewriter = .{
+  ctx: Ctx,
+  pf: PreparedFunc,
+  retires: Retires,
+  next_slot: Int,
+  next_local: Int,
+  // The slots that hold a value only while it is retired. They are shared by the whole
+  // function: a slot for each use would make the frames of recursive functions much larger.
+  scratch: Dict<String, SlotId>,
+}
 
 type RewrittenExpr = .{ body: PreparedExpr, rw: Rewriter }
 
@@ -1196,7 +1205,27 @@ fn fresh_slot(rw: Rewriter, mono: MonoType, shape: Shape) NewSlot {
   .{ sid, rw }
 }
 
-fn retire_value(rw: Rewriter, atom: PreparedAtom, shape: Shape, appended: Bool, out: Vector<LetOp>) RetireLets {
+// The slot for values of type `mono` that are read `depth` fields below the retired value.
+fn scratch_slot(rw: Rewriter, mono: MonoType, shape: Shape, depth: Int) NewSlot {
+  key := "${depth} ${type_key(mono)}"
+  case rw.scratch.get(key) {
+    .Some(sid) => .{ sid, rw },
+    .None => {
+      s := rw.fresh_slot(mono, shape)
+      s.rw.scratch = .set(key, s.sid)
+      s
+    },
+  }
+}
+
+fn retire_value(
+  rw: Rewriter,
+  atom: PreparedAtom,
+  shape: Shape,
+  depth: Int,
+  appended: Bool,
+  out: Vector<LetOp>,
+) RetireLets {
   case shape {
     .Plain => .{ rw, lets: out },
     .Vec(storage) => {
@@ -1206,13 +1235,13 @@ fn retire_value(rw: Rewriter, atom: PreparedAtom, shape: Shape, appended: Bool, 
       } else {
         ids.retire
       }
-      s := rw.fresh_slot(.Void, .Plain)
+      s := rw.scratch_slot(.Void, .Plain, 0)
       .{ rw: s.rw, lets: out.append(.{ sid: s.sid, op: .ACall(.AGlobalFunc(fid), [atom]) }) }
     },
     .Rec(tid, fields) => {
       acc := RetireLets.{ rw, lets: out }
       for f in fields {
-        acc = acc.rw.retire_field(atom, tid, f, appended, acc.lets)
+        acc = acc.rw.retire_field(atom, tid, f, depth + 1, appended, acc.lets)
       }
       acc
     },
@@ -1224,13 +1253,15 @@ fn retire_field(
   atom: PreparedAtom,
   owner: TypeId,
   f: TrackedField,
+  depth: Int,
   appended: Bool,
   out: Vector<LetOp>,
 ) RetireLets {
-  s := rw.fresh_slot(f.mono, f.shape)
+  s := rw.scratch_slot(f.mono, f.shape, depth)
   s.rw.retire_value(
     .ASlot(s.sid),
     f.shape,
+    depth,
     appended,
     out.append(.{ sid: s.sid, op: .ARecordGet(atom, f.field, owner) }),
   )
@@ -1240,8 +1271,8 @@ fn retires_at(rw: Rewriter, key: Int) RetireLets {
   acc := RetireLets.{ rw, lets: [] }
   for t in rw.retires.get(key).unwrap_or([]) {
     acc = case t.field {
-      .Some(f) => acc.rw.retire_field(t.atom, t.owner, f, t.appended, acc.lets),
-      .None => acc.rw.retire_value(t.atom, t.shape, t.appended, acc.lets),
+      .Some(f) => acc.rw.retire_field(t.atom, t.owner, f, 0, t.appended, acc.lets),
+      .None => acc.rw.retire_value(t.atom, t.shape, 0, t.appended, acc.lets),
     }
   }
   acc
@@ -1478,7 +1509,7 @@ fn rewrite_func(ctx: Ctx, pf: PreparedFunc) PreparedFunc {
     next_slot = .max(sid + 1)
     next_local = .max(info.source_local.id + 1)
   }
-  rw := Rewriter.{ ctx, pf, retires: fc.decide(w.events), next_slot, next_local }
+  rw := Rewriter.{ ctx, pf, retires: fc.decide(w.events), next_slot, next_local, scratch: Dict.new() }
   r := rw.rewrite_expr(root_key, pf.body)
   out := r.rw.pf
   out.body = r.body
