@@ -3,7 +3,6 @@
 use @std.proc
 
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
-
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
@@ -98,6 +97,7 @@ fn render_region_rows(
     key := "fn${v.key.func_id} seed L${v.key.seed_site} loop L${v.key.loop_site} folds ${fs} freeze L${v.key.freeze_site} ${v.key.family}"
     consumed := if v.linearly_folded {
       if key_in(post_keys, v.key) {
+        v.reason = "NOT REWRITTEN: another region in its loop has the builder, or the rewrite did not find it"
         "no"
       } else {
         "yes"

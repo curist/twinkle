@@ -1,6 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use commands.ir
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
@@ -918,6 +919,23 @@ pub fn suite() runner.Suite {
           }
         }
         .Ok({})
+      },
+    )
+    .test(
+      "the report names a certified region that is not rewritten",
+      fn() Result<Void, String> {
+        report := fn(body: String) String {
+          ir.render_regions(
+            compile_or_fail(
+              "fn m() Void {\n  a := \"\"  b := \"\"\n  ${body}\n  println(a.concat(b))\n}\nm()\n",
+            ),
+          )
+        }
+        two := report("for c in [\"x\"] { a = a.concat(c)  b = b.concat(c) }")
+        try assert.is_true(two.contains("NOT REWRITTEN"))
+        one := report("for c in [\"x\"] { a = a.concat(c) }")
+        try assert.is_true(one.contains("certified"))
+        assert.is_false(one.contains("NOT REWRITTEN"))
       },
     )
     .test(
