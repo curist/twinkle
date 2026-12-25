@@ -1545,6 +1545,9 @@ in `300 == b` the literal stays an `Int`.
 The whole expression has to give the type; a later statement does not. `xs := [.Dot]` is
 an error: name the type of an element, or annotate the binding. In the same way, `xs := []`
 followed by `xs = .append(1)` makes a `Vector<Int>`, and a `Byte` cannot be added to it.
+The results of a function without a written result type are the exception, since they must
+all have the same type. Once `xs := []` is given as a result by `return xs`, the `1` in
+`xs = .append(1)` waits for the other results, and a later `return [b]` makes it a `Byte`.
 
 A closure parameter without a type can have the type of a literal around the closure. The
 literal stays undecided in the body, so `bytes.fold(0, fn(acc, x) { x })` gives a `Byte`. A
