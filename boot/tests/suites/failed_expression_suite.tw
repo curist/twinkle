@@ -1,0 +1,128 @@
+// An expression with an error causes no further errors: what uses it is checked as if its type
+// fitted.
+use @std.testing as runner
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+
+header :=
+  \\type P = .{ x: Int }
+  \\type E = { A, B(Int) }
+  \\fn g(n: Int) Int { n }
+  \\fn id<T>(x: T) T { x }
+  \\s := "abc"
+  \\p := P.{ x: 1 }
+  \\
+
+fn errors(source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := base_env.builtin_env().resolve(parsed.value)
+
+  collect d in parsed.diagnostics
+    .concat(resolved.diagnostics)
+    .concat(checker.check(parsed.value, resolved.env, false).diagnostics) {
+    d.message()
+  }
+}
+
+// The errors of `body` contain the expected parts, one each and in this order.
+fn assert_errors(body: String, expected: Vector<String>) Result<Void, String> {
+  found := errors("${header}${body}\n")
+  mismatch := expected.len() != found.len()
+    or (collect part, i in expected {
+      found[i].contains(part)
+    }).contains(false)
+
+  if !mismatch {
+    .Ok({})
+  } else {
+    .Err("expected ${expected}, found ${found}: ${body}")
+  }
+}
+
+fn assert_only(error: String, bodies: Vector<String>) Result<Void, String> {
+  for body in bodies {
+    try assert_errors(body, [error])
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("expressions with an error")
+    .test(
+      "an undefined name",
+      fn() {
+        assert_only(
+          "undefined variable: undef",
+          [
+            "println(undef(\"x\"))",
+            "println(undef)",
+            "println(undef.a.b)",
+            "println(undef.foo().bar())",
+            "println(undef[0])",
+            "println(undef + 1)",
+            "println(undef == 1)",
+            "println(g(undef))",
+            "println(id(undef))",
+            "for i in undef { println(i) }",
+            "case undef { .A => println(\"a\"), .B(n) => println(n) }",
+            "xs := [undef]\nprintln(xs[0])",
+            "x := undef\nprintln(x.len())\ny := x + 1\nprintln(\"\${y}\")",
+            "f := fn() { undef.x }\nprintln(f())",
+            "fn f() { undef }\nprintln(f())",
+            "(a, b) := undef\nprintln(a)",
+          ],
+        )
+      },
+    )
+    .test(
+      "an unknown field",
+      fn() {
+        assert_only(
+          "no field `zz` on type",
+          [
+            "println(p.zz)",
+            "println(\"\${p.zz}\")",
+            "println(-p.zz)",
+            "q: Int = p.zz",
+            "xs := [p.zz, 1]\nprintln(xs[1])",
+            "for i in p.zz { println(i) }",
+            "z := p.zz\nprintln(z.foo)\nprintln(z)",
+            "fn f() Int { p.zz }",
+          ],
+        )
+      },
+    )
+    .test(
+      "an unknown method",
+      fn() {
+        assert_only(
+          "type String has no method 'length'",
+          [
+            "println(s.length())",
+            "println(\"\${s.length()}\")",
+            "println(s.length() + 1)",
+            "println(s.length().foo())",
+            "println({ s.length() })",
+            "q: Int = s.length()",
+          ],
+        )
+      },
+    )
+    .test(
+      "each mistake is an error",
+      fn() {
+        try assert_errors("println(undef)\nprintln(p.zz)", ["variable: undef", "`zz`"])
+        try assert_errors("println(undef + p.zz)", ["variable: undef", "`zz`"])
+        try assert_errors("println(undef)\nn: Int = \"a\"", ["variable: undef", "type mismatch"])
+        try assert_errors("x := p.zz\nys := []\nprintln(x)", ["`zz`", "cannot infer type"])
+        try assert_errors("println(g(undef, \"a\"))", ["expected 1 arguments, got 2"])
+        try assert_errors("println(println(1))", ["Void"])
+        try assert_errors("println(\"\${println(1)}\")", ["cannot interpolate"])
+        assert_errors("x: Int = println(1)", ["type mismatch"])
+      },
+    )
+}

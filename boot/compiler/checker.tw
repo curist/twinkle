@@ -155,7 +155,12 @@ pub type OpenKind = {
 
 pub type OpenCall = .{ name: String, type_args: Vector<MonoType>, ret: MonoType, span: Span }
 
-pub type Unreached = .{ ty: MonoType, span: Span }
+pub type Unreached = .{
+  ty: MonoType,
+  span: Span,
+  // Whether the expression has an error. What else its type leads to is no error of its own.
+  is_failed: Bool,
+}
 
 pub type UnreachedProof = .{
   ty: MonoType,
@@ -401,7 +406,7 @@ fn set_subst(ctx: InferCtx, id: Int, ty: MonoType) InferCtx {
 // value of it ever exists, as in `v := [error("no")]`, and `settle_unreached` picks one.
 fn note_unreached(ctx: InferCtx, ty: MonoType, span: Span) InferCtx {
   if contains_meta(ty) {
-    ctx.unreached = .append(.{ ty, span })
+    ctx.unreached = .append(.{ ty, span, is_failed: false })
   }
 
   ctx
@@ -411,6 +416,69 @@ fn note_unreached(ctx: InferCtx, ty: MonoType, span: Span) InferCtx {
 fn unreached_type(ctx: InferCtx, span: Span) SynthOut {
   m := ctx.fresh_meta()
   .{ ty: m.ty, ctx: m.ctx.note_unreached(m.ty, span), diags: [] }
+}
+
+// The expression at `span` has the error `kind`. Any type fits it, so that this stays the only
+// error. If it is about a type that is open for another reason, that reason counts.
+fn failed(ctx: InferCtx, span: Span, kind: DiagKind, diags: Vector<DiagKind>) SynthOut {
+  m := ctx.fresh_meta()
+
+  case open_type_in(kind) {
+    .Some((_, ty)) => if !ctx.is_from_failed(ty) {
+      return .{ ty: m.ty, ctx: m.ctx, diags: diags.append(kind) }
+    },
+    .None => diags = .append(kind),
+  }
+
+  .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, span), diags }
+}
+
+fn note_failed(ctx: InferCtx, ty: MonoType, span: Span) InferCtx {
+  ctx.unreached = .append(.{ ty, span, is_failed: true })
+  ctx
+}
+
+// The unknown types that come from expressions with an error.
+fn failed_metas(ctx: InferCtx) Dict<Int, Bool> {
+  ids: Dict<Int, Bool> = Dict.new()
+
+  for u in ctx.unreached {
+    if u.is_failed {
+      for id in metas_of(zonk(u.ty, ctx.subst), []) {
+        ids[id] = true
+      }
+    }
+  }
+
+  ids
+}
+
+// Whether `ty` is open because an expression has an error.
+fn is_from_failed(ctx: InferCtx, ty: MonoType) Bool {
+  failed := ctx.failed_metas()
+  failed.len() > 0 and metas_of(zonk(ty, ctx.subst), []).any(fn(id) { failed.has(id) })
+}
+
+// Leave out the errors about the type of an expression that has an error itself.
+fn without_errors_of_failed(ctx: InferCtx, diags: Vector<DiagKind>) Vector<DiagKind> {
+  failed := ctx.failed_metas()
+
+  if failed.len() == 0 {
+    return diags
+  }
+
+  real := diags.filter(fn(d) {
+    case open_type_in(d) {
+      .Some((_, ty)) => !metas_of(zonk(ty, ctx.subst), []).any(fn(id) { failed.has(id) }),
+      .None => true,
+    }
+  })
+
+  if has_errors(real) {
+    real
+  } else {
+    diags
+  }
 }
 
 // The result type of a function that never returns, where one with any result fits.
@@ -2816,14 +2884,7 @@ fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<Diag
           // Try imported value binding (selective import of pub let)
           case ctx.env.value_bindings[name] {
             .Some(ty) => .{ ty, ctx, diags },
-            .None => {
-              m := ctx.fresh_meta()
-              .{
-                ty: m.ty,
-                ctx: m.ctx,
-                diags: diags.append(.Error(.UndefinedVar(.{ span: s, name }))),
-              }
-            },
+            .None => ctx.failed(s, .Error(.UndefinedVar(.{ span: s, name })), diags),
           }
         },
       }
@@ -3043,6 +3104,11 @@ fn synth_call_general(
   cur_ctx = ret_m.ctx
   expected_fn := MonoType.Function(arg_tys, ret_m.ty)
   u := cur_ctx.unify(callee_r.ty, expected_fn, s, cur_diags)
+
+  if u.diags.len() > cur_diags.len() {
+    u.ctx = .note_failed(ret_m.ty, s)
+  }
+
   .{ ty: ret_m.ty, ctx: u.ctx, diags: u.diags }
 }
 
@@ -3536,15 +3602,8 @@ fn try_synth_method_call(
             return .None
           }
 
-          return .Some(
-            .{
-              ty: .Void,
-              ctx: br.ctx,
-              diags: br.diags.append(
-                .Error(.NoMethod(.{ span: callee_span, ty: base_ty, name: method_name })),
-              ),
-            },
-          )
+          err: DiagKind = .Error(.NoMethod(.{ span: callee_span, ty: base_ty, name: method_name }))
+          return .Some(br.ctx.failed(callee_span, err, br.diags))
         },
       }
     },
@@ -3928,11 +3987,11 @@ fn synth_field(
     .Named(tid, type_args) => {
       def := case br.ctx.env.lookup_type_def(tid) {
         .Some(d) => d,
-        .None => return .{
-          ty: .Void,
-          ctx: br.ctx,
-          diags: br.diags.append(.Error(.NotARecord(.{ span: s, ty: zonked_base }))),
-        },
+        .None => return br.ctx.failed(
+          s,
+          .Error(.NotARecord(.{ span: s, ty: zonked_base })),
+          br.diags,
+        ),
       }
 
       // Reserved `.tag` accessor on enums: `Int` for a field-less enum, else D2.
@@ -3973,7 +4032,7 @@ fn synth_field(
             .Some(r) => r,
             .None => {
               err: DiagKind = .Error(.NoField(.{ span: s, name: field_name, ty: zonked_base }))
-              .{ ty: .Void, ctx: br.ctx, diags: br.diags.append(err) }
+              br.ctx.failed(s, err, br.diags)
             },
           }
         },
@@ -3982,11 +4041,7 @@ fn synth_field(
 
           case method_r {
             .Some(r) => r,
-            .None => .{
-              ty: .Void,
-              ctx: br.ctx,
-              diags: br.diags.append(.Error(.NotARecord(.{ span: s, ty: zonked_base }))),
-            },
+            .None => br.ctx.failed(s, .Error(.NotARecord(.{ span: s, ty: zonked_base })), br.diags),
           }
         },
       }
@@ -3998,9 +4053,8 @@ fn synth_field(
       case method_r {
         .Some(r) => r,
         .None => {
-          m := br.ctx.fresh_meta()
           err: DiagKind = .Error(.NoField(.{ span: s, name: field_name, ty: zonked_base }))
-          .{ ty: m.ty, ctx: m.ctx, diags: br.diags.append(err) }
+          br.ctx.failed(s, err, br.diags)
         },
       }
     },
@@ -4017,15 +4071,7 @@ fn synth_named_record(
 ) SynthOut {
   named := case ctx.type_by_name(type_name) {
     .Some(named) => named,
-    .None => {
-      m := ctx.fresh_meta()
-
-      return .{
-        ty: m.ty,
-        ctx: m.ctx,
-        diags: diags.append(.Error(.UndefinedType(.{ span: s, name: type_name }))),
-      }
-    },
+    .None => return ctx.failed(s, .Error(.UndefinedType(.{ span: s, name: type_name })), diags),
   }
   expected := named.ty
   cr := check_record_lit(entries, expected, s, named.ctx, diags)
@@ -4761,7 +4807,7 @@ fn is_case_scrutinee_supported(ty: MonoType, ctx: InferCtx) Bool {
     .Byte => true,
     .Never => true,
     // The patterns decide what a value that never exists would be.
-    .MetaVar(id) => ctx.find_unreached(id).is_some(),
+    .MetaVar(id) => ctx.find_unreached(id).is_some() and !ctx.is_from_failed(zonked),
     .Optional(_) => true,
     .Result(_, _) => true,
     .Named(tid, _) => {
@@ -4816,13 +4862,8 @@ fn synth_case(
   cur_diags := sr.diags
 
   if !is_case_scrutinee_supported(sr.ty, cur_ctx) {
-    return .{
-      ty: .Void,
-      ctx: cur_ctx,
-      diags: cur_diags.append(
-        .Error(.InvalidScrutinee(.{ span: scrut.span, ty: zonk(sr.ty, cur_ctx.subst) })),
-      ),
-    }
+    err: DiagKind = .Error(.InvalidScrutinee(.{ span: scrut.span, ty: zonk(sr.ty, cur_ctx.subst) }))
+    return cur_ctx.failed(scrut.span, err, cur_diags)
   }
 
   joined: JoinedArms = .{ ty: .None, ctx: cur_ctx, diags: cur_diags }
@@ -5753,7 +5794,7 @@ fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vecto
       case ty {
         .Var(_) => case lookup_scoped_contract_bound(ty, .IndexWrite, ctx.type_var_scope) {
           .Some(_) => out,
-          .None => report_not_indexable(out, inner, ty, .IndexWrite, inner.span),
+          .None => out.append(not_indexable(ty, .IndexWrite, inner.span)),
         },
         _ => out,
       }
@@ -5887,7 +5928,7 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
           .None => .{
             ty: MonoType.Void,
             ctx: br.ctx,
-            diags: report_not_indexable(br.diags, base, zonked_base, .IndexWrite, base.span),
+            diags: br.diags.append(not_indexable(zonked_base, .IndexWrite, base.span)),
           },
         },
       }
@@ -6869,14 +6910,7 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
               try_result
             },
             .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
-            _ => {
-              m := r.ctx.fresh_meta()
-              .{
-                ty: m.ty,
-                ctx: m.ctx,
-                diags: r.diags.append(.Error(.TryOperandError(.{ span: s, ty: zonked }))),
-              }
-            },
+            _ => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty: zonked })), r.diags),
           }
         },
       }
@@ -6884,31 +6918,14 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
   }
 }
 
-// Report that `base`, of type `ty`, cannot be indexed. Indexing a type parameter takes a
+// The error that a value of type `ty` cannot be indexed. Indexing a type parameter takes a
 // bound, so the message names the missing one.
-fn report_not_indexable(
-  diags: Vector<DiagKind>,
-  base: Expr,
-  ty: MonoType,
-  contract: BuiltinContract,
-  span: Span,
-) Vector<DiagKind> {
+fn not_indexable(ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
   missing_bound: String? = case ty {
     .Var(_) => .Some(contract_name(contract)),
-    // The type is unknown because `base` could not be indexed itself.
-    .MetaVar(_) => if diags.any(fn(d) {
-      case d {
-        .Error(.NotIndexable(found)) => found.span == base.span,
-        _ => false,
-      }
-    }) {
-      return diags
-    } else {
-      .None
-    },
     _ => .None,
   }
-  diags.append(.Error(.NotIndexable(.{ span, ty, missing_bound })))
+  .Error(.NotIndexable(.{ span, ty, missing_bound }))
 }
 
 fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
@@ -6968,24 +6985,10 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
         }
         .{ ty: elem_ty, ctx: result_ctx, diags: u.diags }
       },
-      .None => {
-        m := ir.ctx.fresh_meta()
-        .{
-          ty: m.ty,
-          ctx: m.ctx,
-          diags: report_not_indexable(ir.diags, base, zonked_base, .IndexRead, s),
-        }
-      },
+      .None => ir.ctx.failed(s, not_indexable(zonked_base, .IndexRead, s), ir.diags),
     },
     .Never => .{ ty: .Never, ctx: ir.ctx, diags: ir.diags },
-    _ => {
-      m := ir.ctx.fresh_meta()
-      .{
-        ty: m.ty,
-        ctx: m.ctx,
-        diags: report_not_indexable(ir.diags, base, zonked_base, .IndexRead, s),
-      }
-    },
+    _ => ir.ctx.failed(s, not_indexable(zonked_base, .IndexRead, s), ir.diags),
   }
 }
 
@@ -7030,7 +7033,7 @@ fn synth_slice(
     .{
       ty: zonked_base,
       ctx: cur_ctx,
-      diags: report_not_indexable(cur_diags, base, zonked_base, .Sliceable, s),
+      diags: cur_diags.append(not_indexable(zonked_base, .Sliceable, s)),
     }
   }
 }
@@ -9160,6 +9163,10 @@ fn first_unknown(r: CheckOut, ctx: InferCtx, module: Module, index: Int, before:
   for d in r.diags.slice(before, r.diags.len()).concat(waiting) {
     case open_type_in(d) {
       .Some((span, ty)) => {
+        if r.ctx.is_from_failed(ty) {
+          continue
+        }
+
         ids := metas_of(zonk(ty, r.ctx.subst), [])
 
         names := r.ctx.open_values(ctx, module, index, ids)
@@ -9818,7 +9825,11 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     }
   }
 
-  postponed := ctx.check_postponed(cur_diags)
+  // Before the types of what failed are chosen.
+  open_subst := ctx.subst
+  failed_metas := ctx.failed_metas()
+
+  postponed := ctx.check_postponed(ctx.without_errors_of_failed(cur_diags))
   ctx = postponed.ctx
   cur_diags = postponed.diags
 
@@ -9835,6 +9846,16 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     // Most types have no meta, and stay as they are.
     zonked := if contains_meta(ty) {
       out := zonk_with_meta(ty, ctx.subst)
+
+      if failed_metas.len() > 0 {
+        case zonk(ty, open_subst) {
+          .MetaVar(id) => if failed_metas.has(id) {
+            out.ty = .ErrorType
+          },
+          _ => {},
+        }
+      }
+
       final_map[key] = out.ty
       out
     } else {

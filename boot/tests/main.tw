@@ -65,6 +65,7 @@ use .suites.dry_run_suite
 use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
 use .suites.extern_option_suite
+use .suites.failed_expression_suite
 use .suites.field_backed_collection_suite
 use .suites.file_identity_suite
 use .suites.fingerprint_suite
@@ -403,6 +404,7 @@ runner.run_all([
   first_class_method_suite.suite(),
   byte_suite.suite(),
   byte_literal_suite.suite(),
+  failed_expression_suite.suite(),
   number_rules_suite.suite(),
   char_literal_suite.suite(),
   string_literal_suite.suite(),
