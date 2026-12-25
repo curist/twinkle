@@ -379,7 +379,7 @@ fn lower_analyzed_graph(
       "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  plan_deps=${ft.plan_deps}ms  dep_hashes=${ft.dep_hashes}ms",
     )
     eprintln(
-      "[time:frontend] env_extend=${ft.env_extend}ms  import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
+      "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
     )
     eprintln(
       "[time:frontend] publish=${ft.publish}ms  unused_imports=${ft.unused_imports}ms  lower=${lower_total_ms}ms",

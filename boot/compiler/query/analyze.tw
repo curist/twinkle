@@ -64,16 +64,12 @@ pub fn type_name_snapshot(env: ResolvedEnv) Dict<Int, String> {
   names
 }
 
-/// A type entry bundled with its name, stored together to prevent index drift.
-pub type SharedTypeEntry = .{ entry: TypeEntry, name: String }
-
 /// Accumulated state during recursive module-graph analysis.
 pub type FrontendTimings = .{
   load_source: Float,
   parse: Float,
   plan_deps: Float,
   dep_hashes: Float,
-  env_extend: Float,
   import_merge: Float,
   import_extend: Float,
   import_lookup: Float,
@@ -124,11 +120,13 @@ pub type AnalysisState = .{
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
-  shared_types: Vector<SharedTypeEntry>,
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
   shared_type_origins: Dict<Int, String>,
+  // The base environment with all shared types, without names for them. Every module starts
+  // from it.
+  shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
   timed: Bool,
@@ -170,8 +168,8 @@ pub type ClosureSnapshot = .{
   closure_modules: Vector<String>,
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
-  shared_types: Vector<SharedTypeEntry>,
   shared_type_origins: Dict<Int, String>,
+  shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
   failed: Dict<String, Bool>,
@@ -218,7 +216,6 @@ pub fn empty_timings() FrontendTimings {
     parse: 0.0,
     plan_deps: 0.0,
     dep_hashes: 0.0,
-    env_extend: 0.0,
     import_merge: 0.0,
     import_extend: 0.0,
     import_lookup: 0.0,
@@ -268,13 +265,6 @@ fn accumulate_check_timing(state: AnalysisState, checked: checker.CheckResult, c
 }
 
 pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, project_root: String) AnalysisState {
-  // Bundle base types and names into SharedTypeEntry pairs.
-  initial_shared: Vector<SharedTypeEntry> = []
-
-  for i in 0..base.types.len() {
-    initial_shared = .append(.{ entry: base.types[i], name: base.type_names[i] })
-  }
-
   .{
     cache: store,
     overlay: ov,
@@ -283,9 +273,9 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     exports: Dict.new(),
     interfaces: Dict.new(),
     failed: Dict.new(),
-    shared_types: initial_shared,
     inputs: Dict.new(),
     shared_type_origins: base.type_origins,
+    shared_env: base,
     module_order: [],
     module_runners: Dict.new(),
     timed: case proc.env("TWINKLE_TIMINGS") {
@@ -347,8 +337,8 @@ fn display_module_name(state: AnalysisState, canonical: String) String {
 pub fn restore_snapshot(state: AnalysisState, s: ClosureSnapshot) AnalysisState {
   state.exports = s.exports
   state.interfaces = s.interfaces
-  state.shared_types = s.shared_types
   state.shared_type_origins = s.shared_type_origins
+  state.shared_env = s.shared_env
   state.module_order = s.module_order
   state.module_runners = s.module_runners
   state.failed = s.failed
@@ -935,64 +925,18 @@ fn make_module_interface(
   }
 }
 
-fn extend_new_shared_types_from(env: ResolvedEnv, state: AnalysisState, shared_type_start: Int) ResolvedEnv {
-  if state.shared_types.len() <= shared_type_start {
-    return env
-  }
-
-  new_types: Vector<TypeEntry> = []
-  new_names: Vector<String> = []
-  new_origins: Dict<Int, String> = Dict.new()
-
-  for i in shared_type_start..state.shared_types.len() {
-    shared := state.shared_types[i]
-    new_types = .append(shared.entry)
-    new_names = .append(shared.name)
-
-    case state.shared_type_origins[shared.entry.id.id] {
-      .Some(origin) => new_origins[shared.entry.id.id] = origin,
-      .None => {},
-    }
-  }
-
-  env.extend_types_from(new_types, new_names, new_origins)
-}
-
-/// Extend an env with all shared types from state (used at dependency analysis start).
-fn extend_env_from_shared(base: ResolvedEnv, state: AnalysisState) ResolvedEnv {
-  types: Vector<TypeEntry> = []
-  names: Vector<String> = []
-
-  for shared in state.shared_types {
-    types = .append(shared.entry)
-    names = .append(shared.name)
-  }
-
-  base.extend_types_from(types, names, state.shared_type_origins)
-}
-
-/// Build the resolution env for a module from base + shared types + the already-published
+/// Build the resolution env for a module from the shared env + the already-published
 /// interfaces of its deps in `dep_plan`. Precondition: every dep's interface is already
 /// published in `state.interfaces`. Returns ok=false if a required dep interface is missing.
 /// Used by Phase 2 SCC resolution to construct a member's env from a fully-analyzed state.
 ///
-/// Accumulates the frontend import/env sub-timings (`env_extend`, `import_merge`, and the
+/// Accumulates the frontend import/env sub-timings (`import_merge` and the
 /// per-kind module/selective/prelude buckets + edge counts) so the SCC path reports the same
 /// instrumentation the old recursive analyzer did. `importer` tags each edge's `import_timings`
 /// entry with the module doing the importing.
-fn build_import_env(
-  base: ResolvedEnv,
-  state: AnalysisState,
-  dep_plan: imports.DependencyPlan,
-  importer: String,
-) ImportEnvResult {
+fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, importer: String) ImportEnvResult {
   cur := state
-  t_ext0 := date.now()
-  env := extend_env_from_shared(base, cur)
-
-  if cur.timed {
-    cur.timings.env_extend = cur.timings.env_extend + (date.now() - t_ext0)
-  }
+  env := cur.shared_env
 
   for dep in dep_plan.dependencies {
     t_import0 := date.now()
@@ -1053,7 +997,7 @@ fn build_import_env(
 
 // ── Type accumulation ────────────────────────────────────────────────
 /// Capture the types in `env.types[local_type_start..local_type_end)` as this
-/// module's locals, and refresh any shared types below `local_type_start`.
+/// module's locals, and add them to the environment that later modules start from.
 /// The explicit range is needed when group members' types are interleaved in one
 /// env so each member attributes only its own slice, not siblings'.
 fn capture_local_types_range(
@@ -1065,30 +1009,9 @@ fn capture_local_types_range(
 ) AnalysisState {
   reg := state.cache.type_registry
 
-  for i in range(local_type_start) {
-    entry := env.types[i]
-    name := env.type_names[i]
-
-    if entry.def == .None or reserved_stdlib_type_origin(name) == .None {
-      continue
-    }
-
-    found := false
-    for j in range(state.shared_types.len()) {
-      if state.shared_types[j].entry.id.id == entry.id.id {
-        state.shared_types[j] = .{ entry, name }
-        found = true
-      }
-    }
-    if !found {
-      state.shared_types = .append(.{ entry, name })
-    }
-  }
-
   for i in local_type_start..local_type_end {
     entry := env.types[i]
     name := env.type_names[i]
-    state.shared_types = .append(.{ entry, name })
 
     // Record the assignment for future stable TypeId enforcement.
     // The returned out.id is not yet used — TypeIds still come from the
@@ -1102,19 +1025,15 @@ fn capture_local_types_range(
       },
       .None => state.shared_type_origins[entry.id.id] = "${canonical}::${name}",
     }
+
+    state.shared_env = .register_type_entry(entry, name).set_type_origin(
+      entry.id,
+      state.shared_type_origins[entry.id.id].unwrap_or(""),
+    )
   }
 
   state.cache.type_registry = reg
   state
-}
-
-fn capture_local_types(
-  state: AnalysisState,
-  env: ResolvedEnv,
-  canonical: String,
-  local_type_start: Int,
-) AnalysisState {
-  state.capture_local_types_range(env, canonical, local_type_start, env.types.len())
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -1556,7 +1475,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   input := cur.discovered(canonical)
   dep_plan := input.dep_plan
 
-  ienv := build_import_env(base, cur, dep_plan, canonical)
+  ienv := build_import_env(cur, dep_plan, canonical)
   cur = ienv.state
 
   if !ienv.ok {
@@ -2025,12 +1944,12 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   // not just `base`'s builtins, but all shared/prelude types folded into the
   // members' import envs — or freshly collected decls would collide with
   // existing shared TypeIds and silently alias the wrong entry on dedup.
-  cursor := extend_env_from_shared(base, cur).next_type_id()
+  cursor := cur.shared_env.next_type_id()
   step_a: Vector<GroupMember> = []
 
   for lm in loaded_members {
     ext_plan := external_dep_plan(lm.dep_plan, mset)
-    ext_res := build_import_env(base, cur, ext_plan, lm.canonical)
+    ext_res := build_import_env(cur, ext_plan, lm.canonical)
     cur = ext_res.state
 
     if !ext_res.ok {
@@ -2368,8 +2287,8 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
           closure_modules: cur.module_order,
           exports: cur.exports,
           interfaces: cur.interfaces,
-          shared_types: cur.shared_types,
           shared_type_origins: cur.shared_type_origins,
+          shared_env: cur.shared_env,
           module_order: cur.module_order,
           module_runners: cur.module_runners,
           failed: cur.failed,

@@ -464,36 +464,6 @@ pub fn with_types(env: ResolvedEnv, types: Vector<TypeEntry>, type_names: Vector
   env
 }
 
-/// Extend the types vector with entries from a larger accumulated vector.
-/// Keeps existing type_bindings intact; only adds new type entries
-/// (those beyond the current env.types.len()) without creating bindings.
-/// This ensures TypeIds are globally unique across modules.
-pub fn extend_types_from(
-  env: ResolvedEnv,
-  acc_types: Vector<TypeEntry>,
-  acc_type_names: Vector<String>,
-  acc_type_origins: Dict<Int, String>,
-) ResolvedEnv {
-  for i in 0..acc_types.len() {
-    entry := acc_types[i]
-
-    if env.find_type_entry_index(entry.id) == .None {
-      env.types = .append(entry)
-      env.type_names = .append(acc_type_names[i])
-      env.type_index[acc_type_names[i]] = env.types.len() - 1
-      env.type_id_index[entry.id.id] = env.types.len() - 1
-    }
-  }
-
-  for tid, origin in acc_type_origins {
-    if !env.type_origins.has(tid) {
-      env.type_origins[tid] = origin
-    }
-  }
-
-  env
-}
-
 fn with_functions_impl(env: ResolvedEnv, functions: Vector<FunctionSig>, bind_all_when_empty: Bool) ResolvedEnv {
   // Rebuild func index from scratch
   idx: Dict<String, Int> = Dict.new()
