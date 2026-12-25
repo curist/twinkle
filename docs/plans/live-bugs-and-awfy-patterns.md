@@ -60,6 +60,10 @@ Update that document's status, including bug A, which landed in `6b92e68c`.
 `twk lint` also takes every call written `error(..)` for one that never returns, so after an own
 or imported `error` it reports "unreachable code" wrongly.
 
+The unused-import rule does not count a use of an extern namespace. With
+`pub extern Math { fn abs(x: Float) Float }` in `e`, a program that has `use e` and calls
+`Math.abs` gets "unused import `e`", and the fix removes the line that makes it compile.
+
 ## Task 3: `quartet_ok` ignores successor liveness
 
 Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
@@ -811,6 +815,13 @@ import" warning when `e` has no `nope`, and `use e.{abs}` then silently means th
 with the name of an imported module, as in `use config` and `use a.{config}`, is a clash:
 `config.size` silently means the module. A function with the name of its module stays allowed.
 
+**Outcome.** Rebinding or updating an outer variable in a function, closure or `defer` is an
+error that names the variable and suggests `Cell<T>`; so is binding an exported name twice.
+Importing a name that the module does not export is an error, and an imported value may not share
+the name of an imported module. A line break ends `return` and `break`, and the error for a value
+on the next line says so. The editor shows the same help as the command line. In a `case` or
+`cond` arm that returns a multiline string, the formatter puts the comma outside the string.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw
@@ -1004,6 +1015,14 @@ a second run changes nothing.
 The formatter also drops a `///` comment before a top-level value, as in `/// Doc.` above
 `pub x := 1`. Formatting must keep every comment, exactly once; test the comment forms before
 each kind of top-level item.
+
+It deletes comments too, also in release 0.20.0:
+
+- at the end of a `case` or `cond` arm: before the comma, at the end of a braced arm body, and
+  after the last arm;
+- between `return` and a multiline string on the next line.
+
+Check every place where a comment can stand, rather than only these.
 
 ## Task 33: `Task` across modules, and checks that depend on order
 
