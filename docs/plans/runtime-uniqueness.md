@@ -4,8 +4,9 @@
 flat storage as a run-time state most of the work across calls could go, but not every
 criterion holds. A third step showed that the type alone can decide how `Int` and `Bool`
 vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
-`Byte`, and the passes that choose storage are no longer needed with it. See the findings of
-each. Nothing here is adopted.
+`Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
+analysis on the spike branch, where the compiler now builds itself in about a quarter of the
+time. See the findings of each. Nothing here is adopted.
 
 ## Goal
 
@@ -1060,7 +1061,7 @@ under these rules:
 
 ## Fifth step: delete the old analysis
 
-**Status:** In progress, on `spike/runtime-uniqueness` only. `main` is not affected.
+**Status:** Done, on `spike/runtime-uniqueness` only. `main` is not affected. Findings below.
 
 Make flat storage the only form on the branch, then delete what it replaces, in stages: the storage
 passes, the passes that select `MutVec` across functions, variant specialization, the static
@@ -1077,9 +1078,184 @@ removed and added, the time and memory of the compiler building itself, and AWFY
 Stop and report if output changes other than for `NaN` as described above, or if a large part of
 the core turns out to be needed.
 
+### Findings of the fifth step
+
+**The analysis is gone and nothing of its core had to stay.** The compiler builds itself in about a
+quarter of the time. No program prints anything else, apart from `NaN` as described above and the
+text of two traps. AWFY measures 1.11x of today, just above the limit of 1.10x that the second spike
+set, with the same code as after the fourth step.
+
+"Today" is the compiler built from `7117c38a` with every switch unset: static passes on, flat storage
+off. All comparisons are with that build.
+
+#### Lines
+
+| Stage | Compiler | Tests |
+| --- | --- | --- |
+| Storage passes, flat storage always | +231 −5,811 | +194 −1,646 |
+| Record what the fixtures print | | +342 −1 |
+| `MutVec` across functions | +37 −7,891 | +37 −5,375 |
+| Variant specialization | +11 −1,181 | −576 |
+| Static in-place decisions | +68 −3,829 | +57 −3,789 |
+| Core | +66 −16,488 | +43 −9,069 |
+| Shared slots for retiring | +41 −17 | |
+
+Compared directly, the step removes 35,181 lines of the compiler and adds 418: from 131,993 lines to
+97,274 with the README in `opt/` left out. In the test code it removes 19,977 and adds 349. Against the compiler before the first
+spike it is 34,495 lines removed and 4,911 added, about 29,600 fewer. `boot.wasm` shrinks from 8.00 to 6.61 MB.
+
+#### The core
+
+`ownership`, `summary`, `param_shares`, `cfg`, `field_facts` and `projected_borrow` had no reader
+left outside the deleted passes and their debug output. With them went:
+
+- `opt/semantics`, the table of what each builtin retains. Dead-let elimination took it as an
+  argument, but its answers did not depend on it; what is left is `is_pure` in `opt/use_count`.
+- The id maps and sets, which only the analysis or nobody used.
+- `set_in_place` and `remove_in_place` of the runtime. Nothing updates without a check any more.
+- `twk ir --cfg`, `--census` and `--sites`. `twk ir --regions` lists the growable regions.
+
+Kept, and not part of the stages:
+
+- **Growable regions inside one function** (`mutvec_region`, `mutvec_repr`, `builder_region*`), 2,604
+  lines. They are local and use no ownership facts, but they alone are above the 1,500 lines that the
+  principle allows for all such optimizations. Whether they still earn their place next to the
+  run-time check was not measured. This needs a decision before the sixth step adds to them.
+- **`backend/runtime_ownership`**, 1,517 lines, which places the marks of the run-time check. It is
+  needed for correct results, so it is not an optimization in the sense of the principle. Its one
+  fact across functions is whether a parameter is only read.
+- The flag on record updates that lets them write in place. Nothing sets it now; the second part of
+  the sixth step would.
+
+`TWINKLE_ALWAYS_COPY=1` stays as a debugging aid. All other switches of the earlier steps are gone.
+
+#### The compiler building itself
+
+Five alternating runs of each, load average 5 to 22. The second round fell into the loaded time and
+gives the upper ends. Memory is the largest resident size.
+
+| | Elapsed (s) | Processor (s) | Memory (GiB) |
+| --- | --- | --- | --- |
+| Today's compiler builds its own sources | 30.4 [28.3-45.3] | 42.1 [38.9-46.7] | 2.62 [2.43-2.71] |
+| The new compiler builds its own sources | 7.8 [7.7-20.7] | 13.4 [13.2-19.9] | 2.06 [2.06-2.07] |
+| Today's compiler builds the new sources | 20.5 [20.3-57.0] | 29.3 [29.2-46.5] | 2.69 [2.68-2.69] |
+| The new compiler builds the old sources | 10.8 [10.2-28.1] | 17.1 [16.6-25.4] | 2.57 [2.57-2.57] |
+
+On the old sources the new compiler takes 0.36x of the time and 0.98x of the memory, on the new ones
+0.38x and 0.77x.
+
+#### Speed of programs
+
+AWFY, seven runs, load average 9 falling to 6. `smoke` takes no measurable time.
+
+| (ms) | Today | Now | Ratio |
+| --- | --- | --- | --- |
+| `permute` | 86.5 [84.9-95.8] | 270.8 [268.6-275.2] | **3.13x** |
+| `bubble` | 21.4 [21.3-21.4] | 37.5 [36.5-39.9] | **1.75x** |
+| `sieve` | 0.8 [0.7-1.1] | 1.2 [1.1-1.6] | **1.52x** |
+| `storage` | 923 [916-1036] | 1185 [1075-1303] | 1.28x |
+| `sieve_direct` | 0.7 [0.6-1.0] | 0.9 [0.6-1.0] | ranges overlap |
+| `bounce` | 226.9 [226.3-227.9] | 263.1 [262.2-266.3] | 1.16x |
+| `nbody_mut` | 50.2 [49.6-58.9] | 52.5 [52.2-53.2] | 1.05x |
+| `towers` | 828 [825-872] | 843 [834-875] | 1.02x |
+| `json` | 126.8 [125.1-127.7] | 124.5 [123.2-126.4] | 0.98x |
+| `queens` | 247.9 [238.6-256.4] | 232.9 [226.2-241.2] | 0.94x |
+| `nbody` | 88.2 [87.2-90.7] | 34.7 [34.3-35.3] | 0.39x |
+| all 17, geometric mean | | | **1.11x** |
+
+`bubble_direct`, `mandelbrot`, `permute_mut`, `bounce_mut` and `list` are at 1.00x. The three losses
+above 1.5x are those of the second spike. **This step did not change AWFY:** its functions, runtime
+included, compile to the same code as after the fourth step with the static passes off. That code
+has now measured between 1.07x and 1.12x, so the limit of 1.10x lies within the spread.
+
+| Benchmark, geometric mean | Ratio | Worst case |
+| --- | --- | --- |
+| Update forms | 0.08x | 1.00x, append before each write |
+| Element types | 0.10x | 1.04x, the same with `Int` |
+| Strings and bytes | 0.29x | 0.83x |
+| Containers | 0.56x | 0.96x |
+| Dicts and records | 1.48x | **6.6x**, a record in a loop |
+
+In the last row dicts take 0.99x to 1.04x, except inserting with removing at 1.31x. Records take 6.6x
+in a loop, 5.1x through a helper, 2.2x in recursion, 1.5x nested and 1.1x in a vector. That is the
+loss that the section on the core predicted.
+
+#### Differences in output
+
+721 programs from the fixtures, examples and tests were compiled and run by both compilers. Two
+differ, both on purpose out of bounds, and both stop at the same place with exit code 1:
+
+- `trap_write.tw` writes at index −1 and now stops with `unreachable` instead of `index -1 out of
+  bounds for length 3`. Today's compiler already says `unreachable` for such a write unless it can
+  use a growable vector. **Fewer writes get the better message now.**
+- `trap_read.tw` names the function in the trace `read_after_write`, not `read_after_write_mv`,
+  the name of a specialized copy.
+
+`NaN` in vectors that share content compares as described in the fourth step.
+
+#### A regression, found by the fuzzers and fixed
+
+After the core was deleted, 20 of 40 random programs with long functions no longer compiled in every run:
+the compiler ran out of stack. Each vector that is given up for updates in place was read into a local variable of its
+own, which doubled the locals of some recursive functions of the compiler. These variables are now
+shared. The flaw came with the run-time check, but the baseline compiler is itself built without it and
+does not show it. Afterwards 80 programs of this kind compiled.
+
+A single function with a long chain of `if` statements compiles up to about 440 of them, against
+about 120 today, because the deleted passes ran out of stack first.
+
+#### Correctness
+
+- Each stage builds itself to a fixed point. The suite passes after the storage, `MutVec` and core
+  stages. In the two between, the full run failed on three tests of deleted copies and on one wrong
+  expectation in a new test; after correcting the tests only the affected suites ran again for those
+  commits. At the end 3,687 tests pass, also with `TWINKLE_ALWAYS_COPY=1`. Stage0 builds the branch, and the compiler it builds produces the same
+  `boot.wasm` as the self-hosted one.
+- The fuzzers now compare with a second compiler, the Python models and a run in which every update
+  copies: 80 programs that resize, 60 with containers and 80 with aliases, no difference. The code of a
+  function does not depend on unrelated code.
+- 192 programs that read or write out of bounds stop alike under both, message included. Library
+  exports give the same values to JavaScript.
+- What 124 fixtures print under today's compiler is recorded in `boot/tests/fixtures/expected_output.txt`,
+  and the suite compares it.
+- The verifier now also rejects a call that takes a vector in the wrong form.
+
+#### Tests removed
+
+They describe only deleted passes. Some compile programs, none runs one:
+
+- Whole suites: `cfg_field_facts`, `cfg_lattice`, `cfg_ownership`, `cfg_ownership_facts`,
+  `cfg_return_paths`, `cfg_sound_uniqueness_fixtures`, `cfg_summary`, `dry_run`,
+  `field_backed_collection`, `fixresult_reuse`, `mutable_produce`, `mutable_select`, `mutvec_call`,
+  `opt_semantics`, `param_thaw`, `phys_plan`, `projected_borrow`, `return_field_ownership`,
+  `route_typed_vec`, `semantic_id_maps`, `typed_param_abi`, `uniqueness_census`, `variant_specialize`.
+- In `codegen_emit`: the tests that select or carry a static decision, and those that expect
+  `set_in_place`, `remove_in_place` or `struct.set` or their absence. For vectors, tests that a vector
+  is or is not given up for updates in place replace them. For dicts and records nothing replaces
+  them, since these always copy.
+- In `backend_prepare` three and in `wasm_plan` one test of the table of decisions; in `runtime` three
+  tests of the deleted operations; in `helper_alias` one of the summaries; in `opt_pipeline` one of
+  the semantics argument; in `backend_repr` one of choosing an operation by physical type; in
+  `tail_match_result_typing` one that compared accessors before and after a deleted pass; in
+  `param_thaw_runtime` three audits of specialized copies.
+- `typed_record_fields` and `typed_vector_write` keep their programs, and expect the unboxed form
+  where some expected a boxed one.
+- Fixtures that print nothing and that no test uses any more.
+
+#### What was not tested
+
+- Whether the growable regions still pay, as said above.
+- Memory of programs other than the compiler.
+- `make` with the playground and the web and node bundles; only library exports through `loadLib`.
+
+**Recommendation: go on with the sixth step**, after a decision about the lines of the growable
+regions. Records are the largest loss, and `permute` the largest in AWFY.
+
 ## Sixth step: recover speed locally
 
-Starts when the fifth step is done. First find out from generated code and profiles what each loss
+**Status:** In progress, on `spike/runtime-uniqueness`.
+
+First find out from generated code and profiles what each loss
 is due to; the causes given here are assumptions.
 
 1. **Check once per loop.** Where a loop neither shares nor resizes a vector, check before it that
@@ -1095,3 +1271,11 @@ Keep an optimization only if it follows the principle above, gives at least 1.3x
 at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
 build itself. The goal is AWFY at most 1.05x of today, and no single program above 2x. If that is
 missed, report what remains instead of adding a third optimization.
+
+The growable regions inside one function (2,604 lines) are local, but alone exceed the limit of
+1,500 lines. Before adding anything, measure what they gain next to the run-time check by leaving
+them out. Checking once per loop aims at the same loops, so it may replace them. Report the
+numbers with a recommendation; removing them is decided afterwards.
+
+An out-of-range write should name the index and the length, as a read does. Deleting the analysis
+made the poorer message more common. Fix it if the normal path does not get slower.
