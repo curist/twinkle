@@ -3,8 +3,7 @@
 
 For each place between two tokens, and each form of comment, the formatter has to keep the
 comment exactly once, change nothing in a second run, and leave the rest of the program as it
-is with only the line breaks. Places where a line break is an error are left out, and
-those where the result of `fmt` does not parse without the comment either.
+is with only the line breaks. Places where a line break is an error are left out.
 
     tools/fmt_comments/check.py [--twk target/twk] [--run] [--pairs] [FILE.tw ...]
 
@@ -30,6 +29,7 @@ FORMS = {
     'own line': '\n//@%d@\n',
     'end of line': ' //@%d@\n',
     'doc': '\n///@%d@\n',
+    'doc at end of line': ' ///@%d@\n',
 }
 SIMPLE = re.compile(r'0x[0-9a-fA-F_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?|\w+|:=|=>|==|!=|<=|>=|<<|>>|\.\.|.', re.S)
 
@@ -106,7 +106,8 @@ class Formatter:
         parts = [paths[i:i + 200] for i in range(0, len(paths), 200)]
         with ThreadPoolExecutor(6) as pool:
             errors = ''.join(pool.map(self.run, parts))
-        bad = set(re.findall(r'/p(\d+)\.tw:\d', errors))
+        errors = re.sub(r'\x1b\[[0-9;]*m', '', errors)
+        bad = set(re.findall(r'^error: .*\n *--> .*/p(\d+)\.tw:\d', errors, re.M))
         result = []
         for i, path in enumerate(paths):
             with open(path) as f:
@@ -153,7 +154,7 @@ def places(src, args):
         return
     for form, comment in FORMS.items():
         for n, at in enumerate(gaps):
-            if form == 'end of line' and at in text_ends:
+            if 'end of line' in form and at in text_ends:
                 continue
             line = src.count('\n', 0, at) + 1
             where = f'{line}: {shown[n][-20:]!r} | {shown[n + 1][:20]!r}'
@@ -174,12 +175,14 @@ def check(path, args, fmt):
     plain = fmt.format([without_blanks(b) for b in bare])
     again = fmt.format([p or '' for p in plain])
     keep = [i for i, p in enumerate(plain) if p is not None and again[i] is not None]
+    failures = [('the result without the comment does not parse', *found[i], plain[i])
+                for i, p in enumerate(plain) if p is not None and again[i] is None]
     once = fmt.format([variants[i] for i in keep])
     twice = fmt.format([o or '' for o in once])
     stripped = fmt.format([without_blanks(MARK.sub('', o or '')) for o in once])
     # The comments that a file already has can move, when there is a new one next to them.
     shape = (lambda t: [t[a:b] for a, b in tokens(t)[0]]) if args.tracked else without_blanks
-    failures, good = [], []
+    good = []
     for i, one, two, rest in zip(keep, once, twice, stripped):
         form, where, text, numbers = found[i]
         if one is None:
@@ -199,7 +202,7 @@ def check(path, args, fmt):
             else:
                 good.append((form, where, one, bare[i]))
                 continue
-        failures.append((problem, form, where, text, one))
+        failures.append((problem, form, where, text, numbers, one))
     if args.run:
         programs = sorted({text for g in good for text in (g[2], g[3])})
         with ThreadPoolExecutor(6) as pool:
@@ -207,7 +210,7 @@ def check(path, args, fmt):
                 lambda p: output(args.twk, p[1], fmt.folder, f'v{p[0]}'), enumerate(programs))))
         for form, where, one, without in good:
             if ran[one] != ran[without]:
-                failures.append((f'the output changed: {ran[one]}', form, where, '', one))
+                failures.append((f'the output changed: {ran[one]}', form, where, '', [], one))
     return len(found), len(keep), failures
 
 
@@ -235,7 +238,7 @@ def main():
             kinds = collections.Counter(f[0] for f in failures)
             print(f'{os.path.basename(path)}: {total} variants, {tried} tried, '
                   + (', '.join(f'{n} {k}' for k, n in kinds.items()) or 'all good'), flush=True)
-            for problem, form, where, _, one in failures:
+            for problem, form, where, _, _, one in failures:
                 failed = True
                 print(f'  {problem}: {form}, line {where}')
                 if args.show and one:

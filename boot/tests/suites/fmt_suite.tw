@@ -155,6 +155,13 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
+      "keeps a comment in the index of a rebind",
+      formats_to(
+        "xs[id(0, // offset\n 1)] = .add_one()\n",
+        "xs[id(\n  0, // offset\n  1,\n)] = .add_one()\n",
+      ),
+    )
+    .test(
       "keeps a doc comment at the end of its line",
       formats_to(
         "x := 1 /// about x\nfn g() {}\ntype C = {\n  Red, /// r\n  Green, /// g\n}\ntype R = .{\n  a: Int, /// a\n  b: Int /// b\n}\nextern m {\n  fn f() /// f\n  type T /// t\n}\ny := case x {\n  1 => 2, /// one\n  _ => 3 /// other\n}\n",
