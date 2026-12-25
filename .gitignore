@@ -17,3 +17,4 @@ playground/public/*
 /.pi-subagents/
 /.superpowers/
 /.worktrees/
+__pycache__/
