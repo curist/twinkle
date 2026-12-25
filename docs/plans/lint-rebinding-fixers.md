@@ -43,7 +43,13 @@ rewrite is expressible as safe byte-range edits.
 **Landed.** Shipped as rule `redundant-record-prefix` with auto-fix under
 `--fix-redundant-record-prefix`, covering three expected-typed positions
 (annotated `let`, declared return, record-field value) plus flow-through into
-`if`/`case`/`cond` arms and block tails. Applied across the boot compiler's
+`if`/`case`/`cond` arms and block tails. The field and return positions
+exclude generic types: a field declared as a type parameter gets its type from
+the value, so there the prefix is needed. A field counts when the literal
+around it names a type without type parameters, or, for an anonymous literal,
+when that literal is itself in a counted position; a return position counts when
+the declared type has no type arguments. An annotated `let` always counts.
+Applied across the boot compiler's
 own source (2026-08-06); self-host stayed green and byte-identical,
 confirming the rewrite is behavior-preserving. Call-argument anchoring was
 in the initial cut (commit `9ff74d08`) but was **dropped from v1**: self-
@@ -72,7 +78,7 @@ provable subset** covers most real cases without full type inference:
 * annotated binding — `let x: T = T.{ … }`
 * return position of a fn whose declared return type is `T`
 * `case` / `if` arm in one of the above positions
-* record field value whose field type is `T`
+* record field value whose field type is `T`, unless the record type is generic
 * argument to a param whose declared type is `T` (needs callee lookup — may
   defer)
 

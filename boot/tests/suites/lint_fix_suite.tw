@@ -1,0 +1,169 @@
+// Findings of `twk lint` for whole programs. A suggested fix must leave a program that compiles.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common
+use commands.lint
+use compiler.base_env.{builtin_env}
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+
+// The name and the source of each module. The first one is the entry.
+type Program = Vector<(String, String)>
+
+root: String = "/tmp/twk_lint_fix_test"
+
+fn path_of(name: String) String {
+  "${root}/${name}.tw"
+}
+
+// The prelude is analyzed once for all programs that start from this.
+fn prelude_cache() cache.Store {
+  analyzed([("main", "println(1)\n")], cache.empty()).state.cache
+}
+
+fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in program {
+    overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
+  }
+  env := builtin_env()
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  state.lint_mode = true
+  (entry, _) := program[0]
+  analyze.analyze_module(identity.from_path(path_of(entry)), env, state)
+}
+
+// What `rule` finds in a program that must compile.
+fn found(program: Program, rule: String, store: cache.Store) Result<Vector<lint.Finding>, String> {
+  result := lint.collect_findings(analyzed(program, store))
+
+  if result.diagnostics.len() > 0 {
+    return .Err("${program}: ${common.format_analysis_diags(result.diagnostics)}")
+  }
+
+  .Ok(result.findings.filter(fn(f) { f.rule == rule }))
+}
+
+fn assert_silent(program: Program, rule: String, store: cache.Store) Result<Void, String> {
+  findings := try found(program, rule, store)
+
+  if findings.len() == 0 {
+    .Ok({})
+  } else {
+    .Err("${findings[0].message} at ${findings[0].start}, not nothing: ${program}")
+  }
+}
+
+// The rule finds something, and its fixes turn the entry module into `expected`, which compiles
+// and has no more findings of the rule.
+fn assert_fixed(program: Program, rule: String, expected: String, store: cache.Store) Result<
+  Void,
+  String,
+> {
+  (entry, source) := program[0]
+
+  for _ in 0..10 {
+    edits := collect f in try found(program, rule, store) {
+      if f.path == path_of(entry) {
+        f
+      } else {
+        continue
+      }
+    }
+
+    if edits.len() == 0 {
+      break
+    }
+
+    // Two unused names of one `use` have the same edit.
+    source = lint.apply_edits(source, edits[0].edits)
+    program[0] = (entry, source)
+  }
+
+  assert.equal(source, expected)
+}
+
+// ── redundant-record-prefix ─────────────────────────────────────────
+prefix_types := "type Config = .{ a: Int }\ntype Wrap = .{ inner: Config }\ntype Box<T> = .{ value: T }\n"
+
+fn test_prefix_needed() Result<Void, String> {
+  store := prelude_cache()
+
+  for body in [
+    "b := Box.{ value: Config.{ a: 2 } }\nprintln(b.value.a)\n",
+    "fn g<T>(b: Box<T>) Int { 0 }\nprintln(g(.{ value: Config.{ a: 1 } }))\n",
+    "o := Option.Some(Config.{ a: 1 })\nprintln(o.is_some())\n",
+    // The same with the type in a deeper place.
+    "b := Box.{ value: if true { Config.{ a: 1 } } else { Config.{ a: 2 } } }\nprintln(b.value.a)\n",
+    "b := Box.{ value: Box.{ value: Config.{ a: 1 } } }\nprintln(b.value.value.a)\n",
+    "fn g<T>(b: Box<T>) Int { 0 }\nprintln(g(Box.{ value: Config.{ a: 1 } }))\n",
+    "type P<T> = { V(.{ v: T }), N }\nx := P.V(.{ v: Config.{ a: 1 } })\nprintln(1)\n",
+  ] {
+    try assert_silent([("main", "${prefix_types}${body}")], "redundant-record-prefix", store)
+  }
+
+  // With the generic type from another module.
+  e := ("e", "pub type Box<T> = .{ value: T }\n")
+  own := "type Config = .{ a: Int }\n"
+
+  for uses in ["use e\n${own}b := e.Box", "use e.{Box as B}\n${own}b := B"] {
+    main := ("main", "${uses}.{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n")
+    try assert_silent([main, e], "redundant-record-prefix", store)
+  }
+
+  .Ok({})
+}
+
+fn test_prefix_redundant() Result<Void, String> {
+  store := prelude_cache()
+
+  for (body, expected) in [
+    (
+      "w: Wrap = Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n",
+      "w: Wrap = .{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n",
+    ),
+    // The name before the outer braces says which type the field has.
+    (
+      "w := Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n",
+      "w := Wrap.{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n",
+    ),
+    // An annotation says it for a generic type too.
+    (
+      "b: Box<Config> = .{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n",
+      "b: Box<Config> = .{ value: .{ a: 1 } }\nprintln(b.value.a)\n",
+    ),
+    (
+      "type B = Box<Config>\nb := B.{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n",
+      "type B = Box<Config>\nb := B.{ value: .{ a: 1 } }\nprintln(b.value.a)\n",
+    ),
+    (
+      "fn f() Wrap { .{ inner: Config.{ a: 1 } } }\nprintln(f().inner.a)\n",
+      "fn f() Wrap { .{ inner: .{ a: 1 } } }\nprintln(f().inner.a)\n",
+    ),
+    (
+      "f := fn() Config { return Config.{ a: 1 } }\nprintln(f().a)\n",
+      "f := fn() Config { return .{ a: 1 } }\nprintln(f().a)\n",
+    ),
+  ] {
+    try assert_fixed(
+      [("main", "${prefix_types}${body}")],
+      "redundant-record-prefix",
+      "${prefix_types}${expected}",
+      store,
+    )
+  }
+
+  e := ("e", "pub type Config = .{ a: Int }\npub type Wrap = .{ inner: Config }\n")
+  main := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: Config.{ a: 1 } }\nprintln(w.inner.a)\n"
+  fixed := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: .{ a: 1 } }\nprintln(w.inner.a)\n"
+  assert_fixed([("main", main), e], "redundant-record-prefix", fixed, store)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lint fixes")
+    .test("a record prefix that gives a generic field its type is needed", test_prefix_needed)
+    .test("a record prefix is redundant where the type is known", test_prefix_redundant)
+}
