@@ -37,6 +37,7 @@ use .suites.cfg_sound_uniqueness_fixtures_suite
 use .suites.cfg_summary_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
+use .suites.check_command_suite
 use .suites.checker_coverage_suite
 use .suites.checker_suite
 use .suites.codegen_emit_suite
@@ -230,6 +231,7 @@ runner.run_all([
   api_int_suite.suite(),
   api_view_suite.suite(),
   dict_hash_suite.suite(),
+  check_command_suite.suite(),
   dict_keys_suite.suite(),
   dict_builder_shapes_suite.suite(),
   api_range_iterator_suite.suite(),

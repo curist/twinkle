@@ -154,6 +154,11 @@ pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> 
   module_compiler.compile_entry(path)
 }
 
+/// Check a program without compiling it to the end, and return its warnings.
+pub fn check_entry_path(path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
+  module_compiler.check_entry(path)
+}
+
 pub fn compile_entry_path_lib(path: String) Result<PipelineArtifacts, CompileError> {
   module_compiler.compile_entry_lib(path)
 }

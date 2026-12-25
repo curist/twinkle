@@ -1,0 +1,43 @@
+// `twk check` stops before the program is optimized. It must still find all errors and
+// warnings that compiling the program finds.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use compiler.pipeline
+use compiler.query.analyze
+
+fn shown(found: Vector<analyze.AnalysisDiag>) String {
+  "ok: ${found.map(fn(d) { d.kind.message() })}"
+}
+
+fn both(name: String) (String, String) {
+  path := "boot/tests/fixtures/check/${name}.tw"
+  checked := case pipeline.check_entry_path(path) {
+    .Ok(warnings) => shown(warnings),
+    .Err(err) => format_compile_error(err),
+  }
+  compiled := case pipeline.compile_entry_path(path) {
+    .Ok(artifacts) => shown(artifacts.warnings),
+    .Err(err) => format_compile_error(err),
+  }
+  (checked, compiled)
+}
+
+// `part` is in the message, so that the two do not agree by finding nothing.
+fn assert_same(name: String, part: String) Result<Void, String> {
+  (checked, compiled) := both(name)
+  try assert.equal(checked, compiled)
+  assert.str_contains(checked, part)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("check_command")
+    .test(
+      "a key type that only the use of a generic function tells",
+      fn() { assert_same("generic_key", "`Point` cannot be a key of a `Dict`") },
+    )
+    .test("branches that are nested too deeply", fn() { assert_same("deep_cond", "levels deep") })
+    .test("warnings", fn() { assert_same("unused_import", "unused import: Point") })
+}

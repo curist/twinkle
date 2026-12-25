@@ -1,0 +1,4 @@
+use .generic_key_lib
+use .generic_key_lib.{Point}
+
+println(generic_key_lib.count([Point.{ x: 1 }]))
