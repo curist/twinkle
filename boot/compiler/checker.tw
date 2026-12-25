@@ -657,6 +657,11 @@ fn settle_short_forms(ctx: InferCtx, outer: Int, diags: Vector<DiagKind>) CheckO
 
   // A later `return` can still make a literal a `Byte`, and so can what is around a closure.
   r := ctx.check_known_short_forms(outer, diags)
+
+  if r.ctx.short_forms.len() == outer {
+    return r
+  }
+
   literals := r.ctx.own_results().concat(r.ctx.outer_literals(outer))
   r = r.ctx.settle_literals(outer, literals).check_known_short_forms(outer, r.diags)
 
@@ -6464,7 +6469,10 @@ fn synth_comparison(
 // An operand of a comparison. An `Int` can be compared with a `Byte`, so the other operand does
 // not make a literal a `Byte`, as it does in `[1] == [b]`.
 fn synth_operand(ctx: InferCtx, expr: Expr, outer: Int, diags: Vector<DiagKind>) SynthOut {
-  ctx.synth_part(expr, diags).decided_operand(outer)
+  case expr.kind {
+    .IntLit(_) => ctx.synth(expr, diags),
+    _ => ctx.synth_part(expr, diags).decided_operand(outer),
+  }
 }
 
 fn decided_operand(r: SynthOut, outer: Int) SynthOut {
@@ -6588,8 +6596,11 @@ fn try_eq_directional(
 
 // Check `expr` against a type that nothing is known of.
 fn synth_unexpected(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
-  if !uses_expected_type(expr) {
-    return ctx.synth_part(expr, diags)
+  case expr.kind {
+    .IntLit(_) => return ctx.synth(expr, diags),
+    _ => if !uses_expected_type(expr) {
+      return ctx.synth_part(expr, diags)
+    },
   }
 
   m := ctx.fresh_meta()
