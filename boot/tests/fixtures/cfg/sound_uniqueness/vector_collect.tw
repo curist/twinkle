@@ -405,7 +405,7 @@ fn appended_inside<T>(e: Elems<T>, n: Int) Void {
   rows: Vector<Vector<T>> = []
   want: Vector<Vector<Int>> = []
   through: Vector<T> = []
-  empty: Vector<T> = []
+  start: Vector<T> = []
   for r in 0..6 {
     row: Vector<T> = []
     for i in 0..n {
@@ -414,13 +414,13 @@ fn appended_inside<T>(e: Elems<T>, n: Int) Void {
     rows = .append(row)
     want = .append(numbers(r, n + r))
 
-    // Starts from a vector that was new in the first round only.
-    more := empty
+    // Starts from a vector that was new in the first round only, and has elements later.
+    more := start
     for i in 0..n {
       more = .append(make(i))
     }
     rows = .append(more)
-    want = .append(numbers(0, n))
+    want = .append(numbers(0, r).concat(numbers(0, n)))
 
     if r % 2 == 0 {
       evens: Vector<T> = []
@@ -470,8 +470,7 @@ fn appended_inside<T>(e: Elems<T>, n: Int) Void {
         }
       },
     }
-    empty = .append(make(r))
-    empty = .drop_last()
+    start = .append(make(r))
   }
   for row, i in rows {
     check_both(e, "inside ${n}, ${i}", row, want[i])
