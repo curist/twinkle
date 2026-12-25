@@ -22,7 +22,6 @@ use compiler.query.fingerprint
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
-use compiler.query.type_registry
 use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
   duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
@@ -837,21 +836,17 @@ fn duplicate_methods_of_group(
   }
 }
 
-/// Publish a module's interface, capturing its local types from
-/// `env.types[local_type_start..local_type_end)`. The explicit range lets group
-/// members attribute only their own interleaved slice of a shared env.
-fn publish_interface_range(
+/// Publish a module's interface, and add its types to the environment of later modules.
+fn publish_interface(
   state: AnalysisState,
   canonical: String,
   parsed: cache.ParsedModule,
   checked: checker.CheckResult,
-  local_type_start: Int,
-  local_type_end: Int,
   errors: Vector<diag.DiagKind>,
   source_hash: Int,
   deps_hash: Int,
 ) AnalysisState {
-  cur := state.capture_local_types_range(checked.env, canonical, local_type_start, local_type_end)
+  cur := state.capture_own_types(checked.env, canonical)
   exports := extract_exports_for_module(checked.env, parsed.module, canonical, checked.pub_values)
   interface := make_module_interface(canonical, exports, errors, cur.shared_type_origins)
   cur.exports[canonical] = exports
@@ -860,28 +855,6 @@ fn publish_interface_range(
   cur.cache = .set_module_hash(canonical, keys.module_hash(source_hash, deps_hash))
   cur.module_order = .append(canonical)
   cur
-}
-
-fn publish_interface(
-  state: AnalysisState,
-  canonical: String,
-  parsed: cache.ParsedModule,
-  checked: checker.CheckResult,
-  local_type_start: Int,
-  errors: Vector<diag.DiagKind>,
-  source_hash: Int,
-  deps_hash: Int,
-) AnalysisState {
-  state.publish_interface_range(
-    canonical,
-    parsed,
-    checked,
-    local_type_start,
-    checked.env.types.len(),
-    errors,
-    source_hash,
-    deps_hash,
-  )
 }
 
 fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
@@ -1024,28 +997,12 @@ fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, impo
 }
 
 // ── Type accumulation ────────────────────────────────────────────────
-/// Capture the types in `env.types[local_type_start..local_type_end)` as this
-/// module's locals, and add them to the environment that later modules start from.
-/// The explicit range is needed when group members' types are interleaved in one
-/// env so each member attributes only its own slice, not siblings'.
-fn capture_local_types_range(
-  state: AnalysisState,
-  env: ResolvedEnv,
-  canonical: String,
-  local_type_start: Int,
-  local_type_end: Int,
-) AnalysisState {
-  reg := state.cache.type_registry
-
-  for i in local_type_start..local_type_end {
+/// Add the types that the module of `env` declares to the environment that later modules
+/// start from.
+fn capture_own_types(state: AnalysisState, env: ResolvedEnv, canonical: String) AnalysisState {
+  for i in env.own_types {
     entry := env.types[i]
     name := env.type_names[i]
-
-    // Record the assignment for future stable TypeId enforcement.
-    // The returned out.id is not yet used — TypeIds still come from the
-    // resolver/checker's sequential allocation.
-    out := type_registry.assign(reg, canonical, name)
-    reg = out.registry
 
     case env.type_origins[entry.id.id] {
       .Some(origin) => if !state.shared_type_origins.has(entry.id.id) {
@@ -1060,7 +1017,6 @@ fn capture_local_types_range(
     )
   }
 
-  state.cache.type_registry = reg
   state
 }
 
@@ -1429,18 +1385,6 @@ type GroupMember = .{
   dep_plan: DependencyPlan,
   decl_env: ResolvedEnv,
   decl_diags: Vector<diag.DiagKind>,
-  // [idx_start, idx_end) is an INDEX range into `decl_env.types`, not a TypeId
-  // range: the slice this member's declarations occupy, used for range-aware
-  // local-type capture on publish.
-  //
-  // INVARIANT: resolve_references and check must not insert type entries within
-  // [idx_start, idx_end); they fill defs in place and append only functions /
-  // sibling types past the slice. Step D applies this same range against the
-  // typechecked env (typed.env), which is only sound if that invariant holds. If
-  // the resolver or checker ever appends type entries within a member's slice,
-  // group capture must be recomputed on the typechecked env.
-  idx_start: Int,
-  idx_end: Int,
   resolved_env: ResolvedEnv,
   resolved_diags: Vector<diag.DiagKind>,
 }
@@ -1604,7 +1548,6 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     env = add_internal_buf_builtins(env)
   }
 
-  local_type_start := env.types.len()
   t_hash0 := date.now()
   hashes := dependency_hashes(cur.cache, dep_plan)
 
@@ -1612,12 +1555,11 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     cur.timings.dep_hashes = cur.timings.dep_hashes + (date.now() - t_hash0)
   }
 
-  context_hash := keys.mix_word(hashes.context_hash, local_type_start)
   runner := stage_runner.new(
     canonical,
     input.source_hash,
     hashes.deps_hash,
-    context_hash,
+    hashes.context_hash,
     dep_plan.is_internal,
   )
   cur.module_runners[canonical] = runner
@@ -1652,7 +1594,6 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     canonical,
     input.parsed,
     local.checked,
-    local_type_start,
     settled.errors,
     input.source_hash,
     hashes.deps_hash,
@@ -1773,23 +1714,22 @@ fn find_group_back_edge(
 /// Precondition: all deps OUTSIDE `members` are already published in `state`.
 ///
 /// Steps (see docs/plans/scc-module-groups-design.md "Group resolution"):
-///   A — collect declarations for all members against a shared TypeId cursor and
-///       per-member external-only envs; publish declaration-only interfaces so
+///   A — collect declarations for all members against per-member external-only
+///       envs; publish declaration-only interfaces so
 ///       siblings become visible.
 ///   B — resolve references for all members against own-decls + merged sibling
 ///       declaration interfaces; re-publish a signature-complete (opaque-type)
 ///       interface so a sibling's typecheck sees its function signatures.
 ///   C — circular-alias check over the whole group.
-///   D — typecheck + publish per member, attributing the member's own types via
-///       its step-A INDEX range.
+///   D — typecheck + publish per member.
 type GroupTypeBundle = .{
   types: Vector<TypeEntry>,
   names: Vector<String>,
   origins: Dict<Int, String>,
 }
 
-/// Collect every group member's own-declared types (their `[idx_start, idx_end)`
-/// slice) into one bundle, tagging each with the same synthetic origin
+/// Collect every group member's own-declared types
+/// into one bundle, tagging each with the same synthetic origin
 /// (`canonical::Name`) that `extract_exports_for_module` stamps on a module's
 /// own exported types. `use_resolved` picks the resolved env (full defs, for the
 /// typecheck phase) over the declaration env (for reference resolution).
@@ -1805,7 +1745,7 @@ fn group_member_type_bundle(members: Vector<GroupMember>, use_resolved: Bool) Gr
       m.decl_env
     }
 
-    for i in m.idx_start..m.idx_end {
+    for i in env.own_types {
       entry := env.types[i]
       name := env.type_names[i]
       types = .append(entry)
@@ -1973,8 +1913,6 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
         dep_plan: input.dep_plan,
         decl_env: base,
         decl_diags: empty_diags,
-        idx_start: 0,
-        idx_end: 0,
         resolved_env: base,
         resolved_diags: empty_diags,
       },
@@ -2037,16 +1975,9 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
   }
 
-  // Step A — collect declarations for all members against a shared TypeId
-  // cursor and per-member external-only envs. Each member's own declarations
-  // occupy [idx_start, idx_end) of its decl env; publish a declaration-only
-  // interface so step B's reference resolution can see sibling type names.
-  //
-  // The cursor must start above EVERY TypeId already visible to any member —
-  // not just `base`'s builtins, but all shared/prelude types folded into the
-  // members' import envs — or freshly collected decls would collide with
-  // existing shared TypeIds and silently alias the wrong entry on dedup.
-  cursor := cur.shared_env.next_type_id()
+  // Step A — collect declarations for all members, each in an environment with only its
+  // imports from outside of the group; publish a declaration-only interface so step B's
+  // reference resolution can see sibling type names.
   step_a: Vector<GroupMember> = []
 
   for lm in loaded_members {
@@ -2072,10 +2003,8 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       ext_env = add_internal_buf_builtins(ext_env)
     }
 
-    idx_start := ext_env.types.len()
-    c := ext_env.collect_declarations_from(lm.parsed.module, cursor)
-    idx_end := c.result.env.types.len()
-    cursor = c.next_id
+    c := ext_env.collect_declarations_from(lm.parsed.module, cur.cache.type_registry, lm.canonical)
+    cur.cache.type_registry = c.ids
     decl_exports := opaque_type_exports(
       extract_exports_for_module(c.result.env, lm.parsed.module, lm.canonical, Dict.new()),
     )
@@ -2084,8 +2013,6 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     member := lm
     member.decl_env = c.result.env
     member.decl_diags = c.result.diagnostics
-    member.idx_start = idx_start
-    member.idx_end = idx_end
     step_a = .append(member)
   }
 
@@ -2102,7 +2029,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   resolved_bundle := group_member_type_bundle(resolved.members, true)
   step_c := collect mb in resolved.members {
     env := inject_group_member_types(mb.resolved_env, resolved_bundle, true)
-    mb.resolved_diags = env.detect_circular_aliases(mb.idx_start..mb.idx_end, mb.resolved_diags)
+    mb.resolved_diags = env.detect_circular_aliases(env.own_types, mb.resolved_diags)
     mb
   }
 
@@ -2249,12 +2176,11 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       loaded_members,
       outside,
     )
-    context_hash := keys.mix_word(hashes.context_hash, mc.idx_start)
     runner := stage_runner.new(
       mc.canonical,
       mc.source_hash,
       group_deps_hash,
-      context_hash,
+      hashes.context_hash,
       mc.dep_plan.is_internal,
     )
     resolved_result := ResolveResult.{ env: tc_env, diagnostics: [] }
@@ -2307,18 +2233,11 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     typed.env = settled[i].env
     cur.module_runners[mc.canonical] = tm.runner
 
-    // Apply the step-A capture range against the typechecked env. This is
-    // sound because of the INVARIANT on GroupMember.idx_start/idx_end:
-    // resolve_references and check never insert type entries within
-    // [idx_start, idx_end), so the range captured on the declaration env
-    // correctly identifies the same member-owned slice in typed.env.
     cur.note_progress(.Publishing, mc.canonical)
-    cur = .publish_interface_range(
+    cur = .publish_interface(
       mc.canonical,
       mc.parsed,
       typed,
-      mc.idx_start,
-      mc.idx_end,
       settled[i].errors,
       mc.source_hash,
       tm.group_deps_hash,

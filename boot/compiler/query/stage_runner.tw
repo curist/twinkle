@@ -60,9 +60,10 @@ pub fn resolve(
   case lookup.value {
     .Some(resolved) => .{ store: lookup.store, value: resolved, cache_hit: true },
     .None => {
-      resolved := env.resolve(module.module)
-      next := lookup.store.put_resolved(runner.path, key, resolved)
-      .{ store: next, value: resolved, cache_hit: false }
+      out := env.resolve_with_ids(module.module, lookup.store.type_registry, runner.path)
+      next := lookup.store.put_resolved(runner.path, key, out.result)
+      next.type_registry = out.ids
+      .{ store: next, value: out.result, cache_hit: false }
     },
   }
 }
