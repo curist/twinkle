@@ -67,6 +67,11 @@ The unused-import rule does not count a use of an extern namespace. With
 An import that is only there for what the module does when it is loaded is reported as unused.
 Reporting it is fine, but no automatic fix may remove it.
 
+**Outcome.** The three rules report only what is wrong, and no automatic fix changes what a program
+does. The prefix rule says nothing where the type around the record is generic, which also loses
+some right findings. An unused import whose module does something when it is loaded is reported,
+but has to be removed by hand; a call in a top-level value counts as doing something.
+
 ## Task 3: `quartet_ok` ignores successor liveness
 
 Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
