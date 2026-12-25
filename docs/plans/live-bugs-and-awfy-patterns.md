@@ -1,7 +1,8 @@
 # Live bugs, then the remaining AWFY patterns
 
-**Status:** In progress. Coordinates existing work; the linked documents hold the
-detail and stay authoritative.
+**Status:** The correctness work is done, reviewed and on `main`. Tasks 4, 5, 6, 15, 31 and 38, which are
+about speed, are on hold. [correctness-round-notes.md](correctness-round-notes.md) lists what changed for
+users and what is left.
 
 **Specs:** [review-bench-live-bugs.md](review-bench-live-bugs.md),
 [param-sourced-thaw-followups.md](param-sourced-thaw-followups.md),
@@ -23,16 +24,15 @@ detail and stay authoritative.
 ## Order
 
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40, 41. Then
-review the whole branch and merge it to main.
+18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40, 41.
 
-Only correctness work goes on. The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
+The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
 are on hold: `spike/runtime-uniqueness` tests whether a check at run time can replace most
 of the ownership analysis, see `docs/plans/runtime-uniqueness.md` on main. Until it has a
 result, change the ownership analysis only to fix wrong output.
 
-Until these land, `TWINKLE_MUTABLE_PRODUCE=0` gives correct output for every known
-case, at a performance cost. Release 0.20.0 has the same defects.
+Release 0.20.0 has most of the defects. There, `TWINKLE_MUTABLE_PRODUCE=0` avoids those of the in-place
+updates at a performance cost.
 
 ## Goal for the in-place work
 

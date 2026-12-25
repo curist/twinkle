@@ -1,0 +1,64 @@
+# Notes from the correctness round of December 2026
+
+What the work in [live-bugs-and-awfy-patterns.md](live-bugs-and-awfy-patterns.md) changed for people who
+write Twinkle, what was decided on the way, and what is left. Raw material for the next release notes.
+
+## Programs that are errors now
+
+Most of these were wrong or lost silently in 0.20.0.
+
+- `Dict` keys and `Set` elements must be `Int`, `String` or `Byte`. `Bool` is excluded, as the spec says.
+- Rebinding or updating an outer variable inside a function, closure or `defer`. The write was lost.
+- Binding a `pub` value twice, also when the first binding is not `pub`.
+- Importing a name that a module does not export, and `use b.{D}` where `b` only uses `D`.
+- Calling a function without `pub` as a method from another module. Contract functions that the compiler
+  calls itself (`eq`, `to_string`, ...) do not need `pub`.
+- Two modules that give one type the same method, an own type named like an imported one, one name taken
+  from two modules, and a value named like an imported module.
+- Reading a top-level value before its binding.
+- An empty top-level value such as `s := []` that a statement reads before anything tells its type.
+- `return` and `break` end at the line break, so a value on the next line is not returned.
+- A function declared `Never` that can finish.
+
+## Results that changed
+
+- A type's own `eq` decides `==` everywhere, also inside other values and in generic code. A container
+  compared with itself is equal without visiting its parts. The order of comparing parts is not specified.
+- `Int` wraps on overflow for `+`, `-`, `*` and unary `-`. `/` stops for zero and for the smallest `Int` by
+  -1. Unary minus on a `Byte` gives an `Int`. `Float % Float` works, like `fmod`.
+- An integer literal is a `Byte` if another part of the same expression is one, in any order. A later
+  statement does not change it.
+- An assignment evaluates its index once, and arguments are read before later arguments rebind them.
+- Closures and `defer` at the top level capture values, not variables. `defer` runs at the end of its block.
+- `null` and `undefined` from the host are `.None` for `C?`. For a plain extern type they stop the call.
+- A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
+- Generated modules need the JS runtime of the same version.
+
+## Tools
+
+- `twk check` finds every error without compiling the program. Warnings no longer stop a command.
+- `twk fmt` keeps comments, escapes and `;`, and leaves a file alone if it cannot print it.
+- `twk lint --fix` makes no change that alters a program. An import whose module does something when it
+  is loaded is reported but not removed.
+- One mistake gives fewer follow-on errors, and a misspelled member is named together with its module or type.
+- `make fuzz` runs random programs with known results, `tools/edit_fuzz` random edits in the editor.
+
+## Known limits
+
+- Comparing two `Dict<Int, Vector<...>>` takes up to 1.7 times as long as in 0.20.0.
+- Compile time of a function with very many loops grows fast: 100 loops 6 s, 250 loops about 50 s. The
+  ownership analysis causes it.
+- Types from other modules appear as `Named(25)` or `ExternRef(25)` in some messages.
+- Errors about a key type can point at the use inside a generic function instead of the call.
+- A recursive function without a result annotation that is used at two types may need one.
+- The formatter can move a comment above merged `extern` items, and mixes line ends in CRLF files.
+- Stage0 still decides `Byte` literals by order and evaluates a nested index twice. Boot source needs neither.
+
+## Left to look into
+
+- The compiler built by stage0 emits a few functions less than the one it builds, although the next step
+  is a fixed point. Nothing points to wrong output, and nothing explains it.
+- Exports of a library that call host functions fail in Node 26 with "trying to suspend without
+  WebAssembly.promising". 0.20.0 does it too.
+- The tree-sitter grammar does not know that `return` and `break` end at the line break.
+- The held tasks and "Noted for later" in the plan.
