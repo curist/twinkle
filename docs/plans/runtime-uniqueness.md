@@ -1564,3 +1564,18 @@ single check for straight code belongs to the experiment, as an extension of che
 Keep it only if `permute` is below 2x of today, nothing else is more than 5% slower, output is the
 same in every check, and all local optimizations together stay within 1,500 lines, which leaves
 about 300. Otherwise accept `permute` as it is.
+
+### By hand first: the simple ending in the caller
+
+Before any code is written for this section, measure one more idea by editing programs only. A
+recursive function often starts with a short ending, such as `if n == 0`. If the caller checks it
+and handles it on the spot, the calls at the bottom go away. In `permute` with 6 elements these are
+5,040 of 8,660 calls, 58%. Copying the whole function into itself once would remove only 32%, and
+the code grows with each level, so that is not planned.
+
+Edit `permute` and a walk over a tree, and measure four versions of each: as they are, with the
+ending in the caller, with the fields passed as separate values, and with both. Use one check per
+`swap` in all versions of `permute`, and in addition the unchanged program.
+
+Report the numbers. Building it is a separate decision: passing fields comes first, and both have
+to fit into the same 1,500 lines.
