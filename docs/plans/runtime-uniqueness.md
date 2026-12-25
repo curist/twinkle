@@ -1537,3 +1537,30 @@ double it when it is full. This is a change of the runtime form, not an analysis
 
 It may also explain why `sieve` still needs the vector regions, since only building by `append`
 and then writing in one function is slow there. That is a guess. If it holds, 1,159 lines more can go.
+
+## Queued: small records travel as their fields
+
+**Status:** Approved as an experiment. Starts when vectors have room to grow and that is checked.
+
+`permute` (3.25x of today) and records in recursion (2.2x) allocate a record per call only to hand
+its fields on. Let a function take and return such a record as separate values.
+
+Each function decides this **from its own body and signature**: a record parameter or result is
+passed as its fields if the function never needs it whole. Callers follow the signature. This is
+the second fact that may cross functions, next to "this parameter is only read". Recursion needs
+no treatment of its own, and no group of functions is analyzed. A limit on the size of recursive
+groups was considered and rejected: one more function in a group would make all of them slower for
+no reason that a reader can see.
+
+- Only records with few fields, at most 4 to 6, to be settled by measuring.
+- A function that needs the record whole, to store, capture, compare or print it, keeps it whole.
+- Function values, exports and externs use the ordinary form, through a wrapper where needed.
+- A record that has its own `eq`, or a part that has, must not show that it was rebuilt.
+
+Alone this is not enough for `permute`. By hand, with 1,715 ms now and 915 ms for today's compiler:
+one check for the four accesses in `swap` gives 1,254 ms, and passing the fields as well 710 ms. The
+single check for straight code belongs to the experiment, as an extension of checking once per loop.
+
+Keep it only if `permute` is below 2x of today, nothing else is more than 5% slower, output is the
+same in every check, and all local optimizations together stay within 1,500 lines, which leaves
+about 300. Otherwise accept `permute` as it is.
