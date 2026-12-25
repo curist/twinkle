@@ -6,7 +6,8 @@ against a list model.
 
 Bodies skip elements, stop, return, wait in a task, build other vectors and capture
 variables. Loops that append do so in some rounds only, more than once, in inner loops and to a
-vector that has elements already, and may fill two vectors. Inner loops and their vectors are
+vector that has elements already, and may fill two vectors. Some are left
+from within, before or after they append. Inner loops and their vectors are
 in the body of the outer one or in its branches. Vectors built in a loop are kept, and written and read
 after it. The result is then written, resized and shared.
 """
@@ -137,6 +138,7 @@ class Function:
                 lines.append(f'{f} := fn() Int {{ {i} * {m} }}\n    {j} = ({j} + {f}()) % 1000')
                 steps.append(lambda a, x, w, m=m: w.append(a * m))
         value = f'elem({i} + {start} + {j})'
+        before_exit, leave = None, ''
         base = r.choice([0, 0, 0, 3, 40])
         ways = []
         if appends:
@@ -165,6 +167,16 @@ class Function:
                     one = f'for _ in 0..({i} + {start}) % {m} {{ {one} }}'
                     ways.append(lambda x, m=m, more=more: [more] * (x % m))
                 tail.append(one)
+            # Some loops are left from within, before, between or after the appends.
+            if not any('continue' in t for t in lines) and r.random() < .4:
+                head[-1:] = [f'{i} := -1', 'for true {']
+                before_exit = r.randrange(len(tail) + 1)
+                leave = f'return {f".Some({v})" if self.optional else v}' if depth == 0 and r.random() < .3 else 'break'
+                other = ''
+                if before_exit < len(tail) and r.random() < .5:
+                    other = f' else {{ {tail.pop(before_exit)} }}'
+                tail.insert(before_exit, f'if {i} == {n} {{ {leave} }}{other}')
+                lines.insert(0, f'{i} = {i} + 1')
         else:
             base = 0
             ways.append(lambda x: [0])
@@ -175,7 +187,7 @@ class Function:
             # The loop fills a second vector too.
             every = r.randrange(1, 5)
             before.append(f'{v}_two: Vector<ELEM> = []')
-            tail.insert(r.randrange(len(tail) + 1), f'if {i} % {every} == 0 {{ {v}_two = .append(elem({i})) }}')
+            tail.insert(len(tail) if leave else r.randrange(len(tail) + 1), f'if {i} % {every} == 0 {{ {v}_two = .append(elem({i})) }}')
             after.append(f'println("${{dg({v}_two)}}")')
             inside.append((two, 'two', 0))
 
@@ -194,7 +206,7 @@ class Function:
             out = [self.elem(b) for b in range(base)]
             for rounds, _, _ in inside:
                 rounds.clear()
-            for a in range(n):
+            for a in range(n + 1 if leave else n):
                 x, w, end = a + (o or 0) + k, [], None
                 j = 0
                 for s in steps:
@@ -204,6 +216,11 @@ class Function:
                     if end in ('continue', 'break'):
                         break
                 if end == 'break':
+                    break
+                if a == n:
+                    out += [self.elem(x + j + more) for way in ways[:before_exit] for more in way(x)]
+                    if leave != 'break':
+                        raise Leave(out)
                     break
                 if end != 'continue':
                     out += [self.elem(x + j + more) for way in ways for more in way(x)]

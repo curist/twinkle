@@ -298,6 +298,33 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "an accumulator that is used after the arm with its fold rejects",
+      fn() Result<Void, String> {
+        for loop in [
+          ("acc := \"\"", "acc = acc.concat(\"a\")"),
+          ("acc: Vector<String> = []", "acc = acc.append(\"a\")"),
+          ("acc: Vector<Int> = []", "acc = acc.append(i)"),
+          ("acc := base", "acc = acc.append(i)"),
+        ] {
+          (seed, fold) := loop
+          reasons := fn(after: String) Vector<String> {
+            candidates_for(
+              "fn m(base: Vector<Int>) Void {\n  ${seed}\n  i := 0\n  for true { if i == 3 { break } else { ${fold} }  ${after}  i = i + 1 }\n  println(\"\${acc.len()}\")\n}\nm([])\n",
+            )
+              .filter(fn(c) { c.func == "m" })
+              .map(fn(c) { c.reason })
+          }
+          try assert.equal(reasons(""), [""])
+          for after in ["i = i + acc.len()", "if i == 2 { println(\"\${acc.len()}\")  return }"] {
+            found := reasons(after)
+            try assert.equal(found.len(), 1)
+            try assert.is_true(found[0].contains("accumulator referenced outside the fold"))
+          }
+        }
+        .Ok({})
+      },
+    )
+    .test(
       "early return of accumulator rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(

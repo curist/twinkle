@@ -482,6 +482,101 @@ fn appended_inside<T>(e: Elems<T>, n: Int) Void {
   check_both(e, "through ${n}", through, numbers(0, 3 * n).map(fn(i) { i / n * 2 }))
 }
 
+// Loops that are left from within the body, before, between and after the appends.
+fn appended_forever<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  first: Vector<T> = []
+  i := 0
+  for true {
+    if i == n {
+      break
+    }
+    first = .append(make(i))
+    i = i + 1
+  }
+  check_both(e, "exit first ${n}", first, numbers(0, n))
+  last: Vector<T> = []
+  i = 0
+  for true {
+    last = .append(make(i))
+    i = i + 1
+    if i > n {
+      break
+    }
+  }
+  check_both(e, "exit last ${n}", last, numbers(0, n + 1))
+  middle: Vector<T> = []
+  i = 0
+  for true {
+    middle = .append(make(i))
+    if i == n {
+      break
+    } else {
+      middle = .append(make(i + 1))
+    }
+    if i % 2 == 0 {
+      middle = .append(make(i + 2))
+    }
+    i = i + 1
+  }
+  want: Vector<Int> = []
+  for k in 0..n {
+    want = .append(k)
+    want = .append(k + 1)
+    if k % 2 == 0 {
+      want = .append(k + 2)
+    }
+  }
+  check_both(e, "exit in the middle ${n}", middle, want.append(n))
+
+  // What was appended beside the exit is read or changed after it.
+  read: Vector<T> = []
+  lengths := 0
+  i = 0
+  for true {
+    if i == n {
+      break
+    } else {
+      read = .append(make(i))
+    }
+    lengths = lengths + read.len()
+    i = i + 1
+  }
+  check_both(e, "read after the exit ${n}", read, numbers(0, n))
+  if lengths != n * (n + 1) / 2 {
+    report("${e.name} lengths after the exit ${n}: ${lengths}")
+  }
+  check_both(e, "returned at the exit ${n}", return_at(e, n, true), numbers(0, n))
+  check_both(e, "returned after the append ${n}", return_at(e, n, false), numbers(0, n + 1))
+}
+
+fn return_at<T>(e: Elems<T>, n: Int, before: Bool) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  i := 0
+  if before {
+    for true {
+      if i == n {
+        return out
+      }
+      out = .append(make(i))
+      i = i + 1
+    }
+  }
+  for true {
+    if i > n {
+      break
+    } else {
+      out = .append(make(i))
+    }
+    if i == n {
+      return out
+    }
+    i = i + 1
+  }
+  []
+}
+
 // One loop fills several vectors.
 fn appended_apart<T>(e: Elems<T>, n: Int) Void {
   make := e.make
@@ -578,6 +673,7 @@ fn leaving_appends<T>(e: Elems<T>, n: Int) Void {
   }
   appended_apart(e, n)
   appended_inside(e, n)
+  appended_forever(e, n)
   check_both(e, "returned from the loop ${n}", append_until(e, n, n - 1), evens)
   if n > 1003 {
     check_both(
@@ -616,6 +712,24 @@ fn joined(n: Int) Void {
     })
   if s != ys.join("") or t != "ab${"x".repeat(last / 2)}" {
     report("strings ${n}: ${s} ${t}")
+  }
+  a := ""
+  lengths := ""
+  i := 0
+  for true {
+    if i == n {
+      break
+    } else {
+      a = .concat("a")
+    }
+    lengths = .concat("${a.len()},")
+    i = i + 1
+  }
+  seen := numbers(1, n + 1).map(fn(k) {
+    "${k},"
+  })
+  if a != "a".repeat(n) or lengths != seen.join("") {
+    report("strings after the exit ${n}: ${a} ${lengths}")
   }
 }
 

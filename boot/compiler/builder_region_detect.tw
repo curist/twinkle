@@ -392,7 +392,9 @@ fn is_break_exit(e: AnfExpr) Bool {
 }
 
 // Find the break-dispatch AIf on the loop body's top-level chain and return its
-// non-break (main) arm. `acc` must not be referenced before that AIf.
+// non-break (main) arm. `acc` must not be referenced before that AIf, nor after it: the
+// caller looks at the arm alone, and what follows the AIf runs in each round too, with the
+// value that the arm made.
 //
 // A non-break-dispatch AIf preceding the real break-dispatch (e.g. a range
 // loop's step-sign condition, verified: `int.eq step, 0` then `if ... then
@@ -400,20 +402,18 @@ fn is_break_exit(e: AnfExpr) Bool {
 // only when it does NOT reference `acc`; if it does, the accumulator is
 // observed before the fold and this bails to `.None`.
 //
-// Soundness note: when the body has no break-dispatch shape at all (falls
-// through to the base case below), this returns `.None` WITHOUT itself
-// scanning further. That is safe only because the sole caller, `find_region`,
-// re-scans the entire `ALoop` op with `op_references_deep` when no fold is
-// found via the main arm — so any `acc` reference in an unmatched shape is
-// still caught by that fallback. Keep the two together.
+// Soundness note: `.None` says nothing about `acc`. The sole caller, `find_region`,
+// then looks at the entire loop body: a fold in it is rejected, or left to
+// `scan_loop`, and any other `acc` reference is caught by `op_references_deep`.
+// Keep the two together.
 fn loop_main_arm(body: AnfExpr, acc: LocalId) AnfExpr? {
   case body {
     .Let(_, op, _, rest) => case op {
       .AIf(_, then_e, else_e) => if is_break_exit(then_e) and !is_break_exit(else_e) {
-        .Some(else_e)
+        arm_unless_used_after(else_e, rest, acc)
       } else {
         if is_break_exit(else_e) and !is_break_exit(then_e) {
-          .Some(then_e)
+          arm_unless_used_after(then_e, rest, acc)
         } else {
           // A non-break-dispatch AIf (e.g. range's step-sign condition computation)
           // that doesn't touch acc: skip it and keep looking for the real
@@ -433,6 +433,14 @@ fn loop_main_arm(body: AnfExpr, acc: LocalId) AnfExpr? {
       },
     },
     _ => .None,
+  }
+}
+
+fn arm_unless_used_after(arm: AnfExpr, rest: AnfExpr, acc: LocalId) AnfExpr? {
+  if expr_references(rest, acc) {
+    .None
+  } else {
+    .Some(arm)
   }
 }
 
@@ -460,7 +468,9 @@ fn find_region(after_seed: AnfExpr, acc: LocalId, seed: SeedFamily) FoundRegion?
           } else {
             case main_opt {
               .Some(m) => scan_main_arm(m, acc, push_id, []),
-              .None => reject("fold not reachable via a break-dispatch main arm"),
+              .None => reject(
+                "accumulator referenced outside the fold, or fold outside the arm of the exit test",
+              ),
             }
           }
           .Some(FoundRegion.{ loop_site: local, scan })
