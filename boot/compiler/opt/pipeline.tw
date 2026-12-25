@@ -8,12 +8,14 @@ use @std.date
 use @std.proc
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-use compiler.anf_analysis.{collect_free_locals, collect_init_binding_locals, set_has}
+use compiler.anf_analysis.{
+  collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
+}
 use compiler.builtins.{make_builtin_registry}
 use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
-use compiler.opt.copy_prop.{copy_propagate_with_pinned_and_monos}
+use compiler.opt.copy_prop.{copy_propagate_with_pinned}
 use compiler.opt.dead_let.{dead_let_elim_with_pinned, dead_let_elim_with_pinned_and_semantics}
 use compiler.opt.defer_elim.{eliminate_defers}
 use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
@@ -69,10 +71,35 @@ fn compute_pinned(module: AnfModule) Dict<Int, Bool> {
   pinned
 }
 
+// Module globals that more than one statement stores to. Only init functions store to
+// globals, and the first store of each comes before anything that reads it there.
+fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
+  written: Dict<Int, Bool> = Dict.new()
+  stored: Dict<Int, Bool> = Dict.new()
+
+  for f in module.functions {
+    if f.is_init {
+      for id in collect_global_stores(f.body) {
+        if stored.has(id) {
+          written[id] = true
+        }
+
+        stored[id] = true
+      }
+    }
+  }
+
+  written
+}
+
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{ pinned: Dict<Int, Bool>, semantics: OptimizerSemantics? }
+type OptimizerContext = .{
+  pinned: Dict<Int, Bool>,
+  written_globals: Dict<Int, Bool>,
+  semantics: OptimizerSemantics?,
+}
 
 type PassTiming = .{
   dead_let: Float,
@@ -152,7 +179,7 @@ fn anf_depth_exceeds(expr: AnfExpr, limit: Int) Bool {
 }
 
 fn optimizer_context(module: AnfModule, semantics: OptimizerSemantics?) OptimizerContext {
-  .{ pinned: compute_pinned(module), semantics }
+  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module), semantics }
 }
 
 // ── optimize_function_with_context ──────────────────────────────────
@@ -164,28 +191,17 @@ fn rebuild_func_with_body(func: AnfFunctionDef, body: AnfExpr) AnfFunctionDef {
 fn optimize_function_with_context(func: AnfFunctionDef, ctx: OptimizerContext) FunctionOptimizeResult {
   timing := zero_pass_timing()
 
-  // eliminate_defers first: branch_simplify would otherwise hoist ADefer nodes
-  // out of constant-condition branches, breaking block-scoped defer semantics.
-  ta0 := date.now()
-  deferred := eliminate_defers(func)
-  tb0 := date.now()
-  timing.defer_elim = timing.defer_elim + (tb0 - ta0)
-
-  if anf_depth_exceeds(deferred.body, max_stack_safe_opt_depth) {
-    return .{ func: deferred, timing, rounds: 0, at_cap: false }
+  if anf_depth_exceeds(func.body, max_stack_safe_opt_depth) {
+    return .{ func, timing, rounds: 0, at_cap: false }
   }
 
-  fixed := run_fixed_point_simplifications(deferred.body, deferred.op_result_mono, ctx)
+  fixed := run_fixed_point_simplifications(func.body, func.op_result_mono, ctx)
   timing = .add_pass_timing(fixed.timing)
-  optimized := rebuild_func_with_body(deferred, fixed.expr)
+  optimized := rebuild_func_with_body(func, fixed.expr)
   .{ func: optimized, timing, rounds: fixed.rounds, at_cap: fixed.at_cap }
 }
 
-fn run_fixed_point_simplifications(
-  expr: AnfExpr,
-  op_result_mono: Dict<Int, MonoType>,
-  ctx: OptimizerContext,
-) FixedPointResult {
+fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ctx: OptimizerContext) FixedPointResult {
   timing := zero_pass_timing()
   cur := expr
   round := 0
@@ -201,7 +217,7 @@ fn run_fixed_point_simplifications(
     cur = r1.expr
     tb := date.now()
     timing.dead_let = timing.dead_let + (tb - ta)
-    r2 := copy_propagate_with_pinned_and_monos(cur, ctx.pinned, op_result_mono)
+    r2 := copy_propagate_with_pinned(cur, ctx.pinned, ctx.written_globals)
     cur = r2.expr
     tc := date.now()
     timing.copy_prop = timing.copy_prop + (tc - tb)
@@ -209,7 +225,7 @@ fn run_fixed_point_simplifications(
     cur = r3.expr
     td := date.now()
     timing.const_fold = timing.const_fold + (td - tc)
-    r4 := branch_simplify(cur)
+    r4 := branch_simplify(cur, types)
     cur = r4.expr
     te := date.now()
     timing.branch_simp = timing.branch_simp + (te - td)
@@ -243,15 +259,20 @@ pub fn optimize_module_with_semantics(module: AnfModule, semantics: OptimizerSem
     }
   }
 
+  // Defers go before the peephole passes: branch_simplify would otherwise hoist
+  // ADefer nodes out of constant-condition branches, breaking block-scoped defer
+  // semantics.
+  ta := date.now()
+  module.functions = eliminate_defers(module.functions)
+  tb := date.now()
+
   if deep_module {
-    module.functions = collect f in module.functions {
-      eliminate_defers(f)
-    }
     return module
   }
 
   ctx := optimizer_context(module, semantics)
   timing := zero_pass_timing()
+  timing.defer_elim = tb - ta
   total_rounds: Int = 0
   funcs_at_cap: Int = 0
   new_funcs: Vector<AnfFunctionDef> = collect f in module.functions {

@@ -1,0 +1,17 @@
+//! Messages for faults of the compiler itself.
+
+/// Describes a program that passed type checking but that `check`, a check on the
+/// compiler's own output, rejected. `detail` is for the people who work on the compiler.
+pub fn internal_error_message(check: String, detail: String) String {
+  compiler_fault("the ${check} rejected the code generated for this program", detail)
+}
+
+/// Describes a program that passed type checking but that `pass`, a pass of the compiler,
+/// has no rule for.
+pub fn unexpected_program_message(pass: String, detail: String) String {
+  compiler_fault("${pass} cannot handle this program", detail)
+}
+
+fn compiler_fault(what: String, detail: String) String {
+  "internal compiler error: ${what}\n  ${detail}\n  This is a bug in the Twinkle compiler, not a mistake in your program."
+}

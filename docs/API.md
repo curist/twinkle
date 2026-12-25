@@ -12,7 +12,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
 | `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2) |
-| `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used only as a return type |
+| `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types
 
@@ -88,7 +88,7 @@ Mutable reference cell for imperative state.
 
 ### `Task<T>`
 
-Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep` / stdin reads; they are not CPU-parallel.
+Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep` / stdin reads; they are not CPU-parallel. An `await` of a task that has ended does not have to wait and does not switch. A loop that polls must call `Task.yield()`, or no other task runs.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -99,7 +99,7 @@ Cooperative task handle. Tasks run on the same program thread and switch only at
 
 ### `Channel<T>`
 
-Typed channel for passing values between tasks. Send and receive are task points: they suspend the current task and let the scheduler run others. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
+Typed channel for passing values between tasks. Send and receive are task points: when they have to wait, they suspend the current task and let the scheduler run others. Otherwise the task goes on without a switch, so a loop that polls a channel must call `Task.yield()`. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

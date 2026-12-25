@@ -1,0 +1,32 @@
+// Negative: forwarded handle. The direct callee does no indexed access of its
+// own — it hands the receiver straight to a second helper. A flat parameter
+// would have to survive an unproven second hop, so this stays persistent.
+fn inner(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + 2
+    i = .inc()
+  }
+  arr
+}
+
+fn outer(arr: Vector<Int>) Vector<Int> {
+  inner(arr)
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i
+  }
+  out := outer(xs)
+  sum := 0
+  k := 0
+  for k < out.len() {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5))

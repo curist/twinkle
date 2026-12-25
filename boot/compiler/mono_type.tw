@@ -50,6 +50,106 @@ pub fn method_table_key(receiver_ty: MonoType, method_name: String) String? {
   }
 }
 
+pub fn mentions_never(ty: MonoType) Bool {
+  case ty {
+    .Never => true,
+    .Named(_, args) => args.len() > 0 and args.any(mentions_never),
+    .Vector(inner) => inner.mentions_never(),
+    .Dict(k, v) => k.mentions_never() or v.mentions_never(),
+    .Function(params, ret) => ret.mentions_never() or params.any(mentions_never),
+    .Optional(inner) => inner.mentions_never(),
+    .Result(ok, err) => ok.mentions_never() or err.mentions_never(),
+    _ => false,
+  }
+}
+
+/// The type that a variable, parameter, field or type argument of type `ty` is compiled
+/// with. No value of type `Never` exists, so any type does for it.
+pub fn stored_type(ty: MonoType) MonoType {
+  if ty.mentions_never() {
+    ty.replace_never()
+  } else {
+    ty
+  }
+}
+
+/// The type that an expression or function result of type `ty` is compiled with. `Never`
+/// stays, because it says that control does not continue there.
+pub fn result_type(ty: MonoType) MonoType {
+  if ty == .Never {
+    ty
+  } else {
+    ty.stored_type()
+  }
+}
+
+fn replace_never(ty: MonoType) MonoType {
+  case ty {
+    .Never => .Int,
+    .Named(tid, args) => .Named(tid, args.map(replace_never)),
+    .Vector(inner) => .Vector(inner.replace_never()),
+    .Dict(k, v) => .Dict(k.replace_never(), v.replace_never()),
+    .Function(params, ret) => .Function(params.map(replace_never), ret.replace_never()),
+    .Optional(inner) => .Optional(inner.replace_never()),
+    .Result(ok, err) => .Result(ok.replace_never(), err.replace_never()),
+    _ => ty,
+  }
+}
+
+// A string that identifies a type: no two types share one. Each part has either no nested
+// types or a fixed number of them, given by the type itself or, for a function, by the
+// count. So the text can be read back in one way only, whatever is nested in it.
+pub fn type_key(ty: MonoType) String {
+  case ty {
+    .Int => "Int",
+    .Float => "Float",
+    .Bool => "Bool",
+    .Byte => "Byte",
+    .String => "String",
+    .Void => "Void",
+    .Anyref_ => "Anyref",
+    .ExternRef(tid) => "Ext${tid.id}",
+    .Never => "Never",
+    .Var(name) => "Var${name.len()}_${name}",
+    .MetaVar(id) => "M${id}",
+    .Vector(e) => "Vec_${e.type_key()}",
+    .Dict(k, v) => "Dict_${k.type_key()}_${v.type_key()}",
+    .Named(tid, args) => type_keys("T${tid.id}", args),
+    .Function(params, ret) => type_keys("Fn${params.len()}", params.append(ret)),
+    .Optional(inner) => "Opt_${inner.type_key()}",
+    .Result(ok, err) => "Res_${ok.type_key()}_${err.type_key()}",
+    .ErrorType => "Error",
+  }
+}
+
+fn type_keys(head: String, args: Vector<MonoType>) String {
+  key := head
+
+  for a in args {
+    key = "${key}_${a.type_key()}"
+  }
+
+  key
+}
+
+/// The name of a type variable that the checker made up. No identifier begins like it.
+pub fn inferred_type_var(index: Int) String {
+  "'${index}"
+}
+
+pub fn is_inferred_type_var(name: String) Bool {
+  name.starts_with("'")
+}
+
+/// How to show a type variable to the user. One that is not in the source has no name.
+pub fn shown_type_var(name: String) String {
+  if is_inferred_type_var(name) {
+    "_"
+  } else {
+    name
+  }
+}
+
 // Debug-only type stringifier — Named types render as raw ids (e.g. "Named(3)").
 // Prefer ty_to_string_env (in resolver) for user-facing diagnostics.
 pub fn ty_to_string(ty: MonoType) String {
@@ -63,11 +163,15 @@ pub fn ty_to_string(ty: MonoType) String {
     .Anyref_ => "Anyref",
     .ExternRef(tid) => "ExternRef(${tid.id})",
     .Never => "Never",
-    .Var(n) => n,
+    .Var(n) => shown_type_var(n),
     .MetaVar(id) => "?${id}",
     .Vector(inner) => "Vector<${inner.ty_to_string()}>",
     .Dict(k, v) => "Dict<${k.ty_to_string()}, ${v.ty_to_string()}>",
-    .Optional(inner) => "${inner.ty_to_string()}?",
+    .Optional(inner) => case inner {
+      // `fn(Int) Int?` is a function that returns an option.
+      .Function(_, _) => "Option<${inner.ty_to_string()}>",
+      _ => "${inner.ty_to_string()}?",
+    },
     .Result(ok, err) => "Result<${ok.ty_to_string()}, ${err.ty_to_string()}>",
     .Named(tid, args) => if args.len() == 0 {
       "Named(${tid.id})"

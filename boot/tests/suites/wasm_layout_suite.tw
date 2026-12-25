@@ -2,7 +2,8 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.wasm_layout.{
-  WasmRecordLayout, WasmValType, layout_of, mono_to_key, val_type_of, val_type_of_mono,
+  WasmRecordLayout, WasmValType, layout_of, mono_to_key, nominal_struct_sym, val_type_of,
+  val_type_of_mono,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
@@ -426,7 +427,7 @@ fn test_mono_to_key_dict() Result<Void, String> {
 
 fn test_mono_to_key_function() Result<Void, String> {
   k := mono_to_key(.Function([.Int, .Float], .Bool))
-  try assert.equal(k, "fn_i64_f64_i32")
+  try assert.equal(k, "fn2_i64_f64_i32")
   .Ok({})
 }
 
@@ -545,6 +546,21 @@ fn test_layout_sum_vector_int_payload_stays_boxed_when_not_flagged() Result<Void
   }
 }
 
+// ── Struct symbols ──────────────────────────────────────────────────
+// A type may be named like the symbol of another one, whatever its type id is.
+fn test_symbols_of_lookalike_names() Result<Void, String> {
+  inner: MonoType = .Named(TypeId.{ id: 26 }, [])
+  try assert.is_false(
+    nominal_struct_sym("Aa", .Named(TypeId.{ id: 25 }, [inner]))
+      == nominal_struct_sym("Aa_t25", inner),
+  )
+
+  env := env_with_record("Option_opt", 26, [])
+  option := val_type_of_mono(.Optional(inner), env)
+  payload := val_type_of_mono(inner, env)
+  assert.is_false(option == payload)
+}
+
 // ── Suite ───────────────────────────────────────────────────────────
 pub fn suite() runner.Suite {
   runner
@@ -583,6 +599,7 @@ pub fn suite() runner.Suite {
     .test("mono_to_key Optional", test_mono_to_key_optional)
     .test("mono_to_key Result", test_mono_to_key_result)
     .test("mono_to_key stable", test_mono_to_key_stable)
+    .test("struct symbols of lookalike names", test_symbols_of_lookalike_names)
     .test(
       "layout_of record Vector<Int> field becomes PVecI64 when flagged typed",
       test_layout_record_vector_int_field_becomes_pveci64_when_flagged,

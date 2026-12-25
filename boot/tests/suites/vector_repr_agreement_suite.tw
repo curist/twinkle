@@ -1,0 +1,307 @@
+// A primitive vector may be stored boxed, unboxed or as a flat mutable buffer. The
+// choice must never be visible: every place one vector flows through has to agree on
+// it, whatever the program does with the value. Each program runs for every element
+// type that has an unboxed form; `e(n)` makes an element and `n(e)` reads it back.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+type Elem = .{ name: String, make: String, read: String }
+
+elems: Vector<Elem> = [
+  .{ name: "Int", make: "n", read: "x" },
+  .{ name: "Float", make: "Int.to_float(n)", read: "Float.to_int(x)" },
+  .{ name: "Bool", make: "n % 2 == 1", read: "if x { 1 } else { 0 }" },
+  .{
+    name: "Byte",
+    make: "case Byte.from_int(n) { .Some(b) => b, .None => error(\"byte\") }",
+    read: "x.to_int()",
+  },
+]
+
+fn header(elem: Elem) String {
+  t := elem.name
+  "use @std.proc\ntype X = ${t}\nfn e(n: Int) ${t} { ${elem.make} }\nfn n(x: ${t}) Int { ${elem.read} }\n"
+    .concat(
+      "fn id<T>(x: T) T { x }\nfn expect(ok: Bool, code: Int) Void { if !ok { proc.exit(code) } }\n",
+    )
+    .concat("fn fresh(k: Int) Vector<${t}> { collect i in 0..k { e(i) } }\n")
+    .concat("type Row = .{ id: Int, items: Vector<${t}> }\n")
+    .concat("type Slot = { Empty, Full(Vector<${t}>) }\n")
+}
+
+// Elements are only ever 0 or 1, so that Bool can carry them too.
+fn assert_runs(body: String) Result<Void, String> {
+  for elem in elems {
+    code := try codegen_harness.run_exit_code(elem.header().concat(body).concat("run()\n"))
+    try assert.ok(code == 0, "${elem.name}: check ${code} failed")
+  }
+
+  .Ok({})
+}
+
+fn test_rebinds() Result<Void, String> {
+  assert_runs(
+    \\fn from_call(a: Vector<X>) Int {
+    \\  v: Vector<X> = (collect i in 0..5 { e(0) }).append(e(1))
+    \\  v = id(a.set_at(0, e(1)))
+    \\  v.len() * 10 + n(v[0])
+    \\}
+    \\fn from_branch(flag: Bool, a: Vector<X>) Int {
+    \\  v := (collect i in 0..5 { e(0) }).append(e(1))
+    \\  v = if flag { id(a) } else { v }
+    \\  v.len() * 10 + n(v[1])
+    \\}
+    \\fn in_loop(a: Vector<X>) Int {
+    \\  v := (collect i in 0..5 { e(0) }).append(e(1))
+    \\  for i in 0..2 { v = id(a.append(e(i))) }
+    \\  v.len() * 10 + n(v[2])
+    \\}
+    \\fn run() Void {
+    \\  expect(from_call([e(0), e(1)]) == 21, 1)
+    \\  expect(from_branch(true, [e(0), e(1)]) == 21, 2)
+    \\  expect(from_branch(false, [e(0), e(1)]) == 60, 3)
+    \\  expect(in_loop([e(0), e(0)]) == 31, 4)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_kept_originals() Result<Void, String> {
+  assert_runs(
+    \\fn appended() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.append(e(1))
+    \\  v[0] = e(1)
+    \\  n(w[0]) * 10 + n(v[0])
+    \\}
+    \\fn dropped() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.append(e(1)).drop_last()
+    \\  v[0] = e(1)
+    \\  n(w[0]) * 10 + n(v[0])
+    \\}
+    \\fn updated() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  w := v.set_at(0, e(1))
+    \\  v[1] = e(1)
+    \\  n(w[0]) * 1000 + n(w[1]) * 100 + n(v[0]) * 10 + n(v[1])
+    \\}
+    \\fn measured() Int {
+    \\  v := collect i in 0..5 { e(0) }
+    \\  k := v.append(e(1)).len()
+    \\  v[0] = e(1)
+    \\  k * 100 + v.len() * 10 + n(v[0])
+    \\}
+    \\fn run() Void {
+    \\  expect(appended() == 1, 1)
+    \\  expect(dropped() == 1, 2)
+    \\  expect(updated() == 1001, 3)
+    \\  expect(measured() == 651, 4)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_reads_of_results() Result<Void, String> {
+  assert_runs(
+    \\fn run() Void {
+    \\  v := collect i in 0..4 { e(i % 2) }
+    \\  w := v.append(e(1))
+    \\  w[0] = w.get(1).unwrap_or(e(0))
+    \\  expect(n(w[0]) == 1 and n(v[0]) == 0, 1)
+    \\  t := w.slice(0, 3)
+    \\  expect(t.len() == 3 and n(t[0]) == 1, 2)
+    \\  c := w.concat(t)
+    \\  expect(c.len() == 8 and n(c[5]) == 1, 3)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_fields_and_payloads() Result<Void, String> {
+  assert_runs(
+    \\g := collect i in 0..3 { e(1) }
+    \\fn row(k: Int) Row { Row.{ id: k, items: collect i in 0..k { e(0) } } }
+    \\fn with_global(r: Row) Row {
+    \\  r.items = g
+    \\  r
+    \\}
+    \\fn run() Void {
+    \\  expect(n(row(3).items[1]) == 0, 1)
+    \\  expect(n(with_global(row(3)).items[1]) == 1, 2)
+    \\  v := collect i in 0..5 { e(i % 2) }
+    \\  r := Row.{ id: 1, items: v }
+    \\  s := Slot.Full(v)
+    \\  k := case s {
+    \\    .Empty => 0,
+    \\    .Full(q) => n(q[1]),
+    \\  }
+    \\  expect(k == 1 and n(r.items[1]) == 1, 3)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_captures() Result<Void, String> {
+  assert_runs(
+    \\fn run() Void {
+    \\  r := Row.{ id: 1, items: collect i in 0..5 { e(i % 2) } }
+    \\  v := r.items
+    \\  f := fn() Int {
+    \\    g := fn() Int {
+    \\      h := fn() Int { n(v[1]) }
+    \\      h()
+    \\    }
+    \\    g() + n(v[0])
+    \\  }
+    \\  expect(f() == 1, 1)
+    \\  w := v.append(e(1))
+    \\  k := fn() Int { n(w[5]) + w.len() }
+    \\  expect(k() == 7, 2)
+    \\}
+    \\
+    ,
+  )
+}
+
+fn test_calls_and_loops() Result<Void, String> {
+  assert_runs(
+    \\fn last(v: Vector<X>) Int { n(v[v.len() - 1]) }
+    \\fn mark(v: Vector<X>, i: Int) Vector<X> {
+    \\  v[i] = e(1)
+    \\  v
+    \\}
+    \\fn run() Void {
+    \\  v := collect i in 0..4 { e(0) }
+    \\  kept := v
+    \\  for i in 0..3 {
+    \\    w := v.append(e(1))
+    \\    expect(last(w) == 1, 1)
+    \\    v = if i == 1 { w } else { mark(v, i) }
+    \\  }
+    \\  expect(v.len() == 5 and n(v[0]) == 1 and n(v[2]) == 1 and n(v[1]) == 0, 2)
+    \\  expect(kept.len() == 4 and n(kept[0]) == 0, 3)
+    \\}
+    \\
+    ,
+  )
+}
+
+// Compiles only when the import gets the boxed form its marshalling reads.
+fn test_extern_argument() Result<Void, String> {
+  case codegen_harness.codegen_src(
+    \\extern twinkle_runtime {
+    \\  fn write_bytes(path: String, bytes: Vector<Byte>) Void
+    \\}
+    \\fn byte(i: Int) Byte { case Byte.from_int(i) { .Some(b) => b, .None => error("byte") } }
+    \\fn save(k: Int) Int {
+    \\  b := collect i in 0..k { byte(i) }
+    \\  first := b[0]
+    \\  twinkle_runtime.write_bytes("out", b)
+    \\  first.to_int()
+    \\}
+    \\println(save(3))
+    \\
+    ,
+  ) {
+    .Ok(wat) => assert.ok(
+      wat.contains("call $rt_arr__box_byte"),
+      "an unboxed vector must be boxed for an extern call",
+    ),
+    .Err(msg) => .Err(msg),
+  }
+}
+
+fn test_tuple_patterns() Result<Void, String> {
+  assert_runs(
+    \\fn made(k: Int) (Vector<X>, Int) { (collect i in 0..k { e(i % 2) }, k) }
+    \\fn run() Void {
+    \\  w := collect i in 0..3 { e(i % 2) }
+    \\  a := case (w, 1) {
+    \\    (q, 0) => q.len(),
+    \\    (q, k) => n(q[1]) + k,
+    \\  }
+    \\  expect(a == 2, 1)
+    \\  b := case made(4) { (q, k) => q.len() * 10 + n(q[k - 1]) }
+    \\  expect(b == 41, 2)
+    \\  c := case ((1, made(4)), 2) { ((x, (q, _)), y) => n(q[1]) + x + y }
+    \\  expect(c == 4, 3)
+    \\  d := case Option.Some(made(4)) {
+    \\    .Some((q, k)) => n(q[0]) + k,
+    \\    .None => 0,
+    \\  }
+    \\  expect(d == 4, 4)
+    \\  s := collect i in 0..3 { e(1) }
+    \\  f := case (Slot.Full(s), 5) {
+    \\    (.Full(q), k) => n(q[2]) + k,
+    \\    _ => 0,
+    \\  }
+    \\  expect(f == 6, 5)
+    \\  g := case made(4) {
+    \\    (q, _) => {
+    \\      u := q
+    \\      z := fn() Int { n(u[1]) + u.append(e(1)).len() }
+    \\      z()
+    \\    },
+    \\  }
+    \\  expect(g == 6, 6)
+    \\}
+    \\
+    ,
+  )
+}
+
+// Naming a value in a local, or not, must not decide how it is stored. `body` reads
+// the vector `V`; the same program is compiled with `V` written as the field and as a
+// local that names it, and the function `total`, which only indexes the field, must
+// index it unboxed in both.
+fn assert_naming_is_free(body: String) Result<Void, String> {
+  program := fn(name: String, v: String) String { elems[0]
+    .header()
+    .concat("fn call(f: fn() Int) Int { f() }\n")
+    .concat(
+      "fn total(r: Row) Int {\n  s := 0\n  for i in 0..r.items.len() { s = s + n(r.items[i]) }\n  s\n}\n",
+    )
+    .concat("fn user(r: Row) Int {\n")
+    .concat(name)
+    .concat(body.replace("V", v))
+    .concat("}\n")
+    .concat("fn made(k: Int) Row { Row.{ id: k, items: collect i in 0..k { e(i) } } }\n")
+    .concat("println(total(made(4)) + user(made(4)))\n") }
+
+  for src in [program("", "r.items"), program("  named := r.items\n", "named")] {
+    wat := try codegen_harness.user_func_wat(src, "total")
+    unboxed := wat.contains("call $rt_arr__get_i64\n") and wat.contains("call $rt_arr__len_i64\n")
+    try assert.ok(unboxed, "`total` must index the field unboxed in:\n${src}")
+  }
+
+  .Ok({})
+}
+
+fn test_naming() Result<Void, String> {
+  try assert_naming_is_free("  V[1] + V.len()\n")
+  try assert_naming_is_free("  call(fn() { V[0] + V[1] })\n")
+  try assert_naming_is_free("  call(fn() { call(fn() { call(fn() { V[1] }) + V[0] }) })\n")
+  try assert_naming_is_free("  Task.spawn(fn() { V[0] + V[1] }).await()\n")
+  assert_naming_is_free("  g := fn() fn() Int { fn() Int { V[2] } }\n  h := g()\n  h()\n")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("vector representation agreement")
+    .test("a vector rebound to a boxed result", test_rebinds)
+    .test("an updated copy leaves the original alone", test_kept_originals)
+    .test("reads and bulk operations on an updated copy", test_reads_of_results)
+    .test("record fields and variant payloads", test_fields_and_payloads)
+    .test("nested closures", test_captures)
+    .test("arguments, returns, branches and loops", test_calls_and_loops)
+    .test("extern arguments", test_extern_argument)
+    .test("tuple patterns at every depth", test_tuple_patterns)
+    .test("a local naming a captured field keeps it unboxed", test_naming)
+}

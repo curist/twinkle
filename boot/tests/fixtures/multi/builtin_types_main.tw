@@ -1,0 +1,88 @@
+use @std.proc
+
+use .builtin_types_lib as lib
+use .builtin_types_lib.{Counter, Members, Work}
+use .builtin_types_mid as mid
+
+fn wait(task: Task<Int>) Int {
+  task.await()
+}
+
+fn first(set: Set<Int>) Int {
+  set.to_vector()[0]
+}
+
+fn rejected(sent: Result<Void, SendError>) Bool {
+  case sent {
+    .Err(.Closed) => true,
+    .Ok(_) => false,
+  }
+}
+
+fn sum(held: lib.Held) Int {
+  count := 0
+
+  for _ in held.range {
+    count = .inc()
+  }
+
+  count
+    + wait(held.task) + held.cell.get() + held.channel.recv().unwrap_or(0)
+    + held.iterator.next().map(fn(item) { item.value }).unwrap_or(0) + first(held.set)
+    + held.dict[count].unwrap_or(0) + held.buffer.len()
+    + if rejected(held.sent) {
+      1
+    } else {
+      0
+    }
+}
+
+fn check() Int {
+  own: Work = Task.spawn(fn() { 3 })
+  same: lib.Work = lib.work(4)
+  own = same
+
+  if wait(own) != 4 or lib.wait_for(Task.spawn(fn() { 5 })) != 5 or wait(lib.workers(6)[1]) != 7 {
+    return 1
+  }
+
+  if sum(lib.hold(2)) != 17 or sum(mid.hold(3)) != 25 {
+    return 2
+  }
+
+  for part in lib.wrap(8) {
+    ok := case part {
+      .Running(task) => wait(task) == 8,
+      .Elements(set) => first(set) == 8,
+      .Failed(reason) => reason == SendError.Closed,
+    }
+
+    if !ok {
+      return 3
+    }
+  }
+
+  members: Members = Set.from_vector([9])
+  counter: Counter = lib.counter(1)
+  counter.set(2)
+
+  if members != mid.members(9) or lib.count_of(members.insert(10)) != 2 or counter.get() != 2 {
+    return 4
+  }
+
+  if lib.chosen(3) != .Some(3) or lib.steps(4).next().is_none() {
+    return 5
+  }
+
+  if wait(lib.job) + wait(mid.job) != 2 or first(lib.elements) != 1 or mid.elements.len() != 2 {
+    return 6
+  }
+
+  if !rejected(lib.outcome) or !lib.is_closed(mid.outcome) {
+    return 7
+  }
+
+  42
+}
+
+proc.exit(check())

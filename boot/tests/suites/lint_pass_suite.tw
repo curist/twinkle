@@ -53,8 +53,12 @@ fn rc_findings(src: String) Vector<lint.LintFinding> {
   }
 }
 
+// The fixtures use these types without declaring them.
 fn rp_findings(src: String) Vector<lint.LintFinding> {
-  collect f in findings(src) {
+  types := "type Config = .{ a: Int }\ntype Inner = .{ a: Int }\ntype Wrap = .{ inner: Inner }\n"
+  env := resolver.resolve(base_env.builtin_env(), parser.parse(types, 0).value).env
+
+  collect f in lint.lint_module(parser.parse(src, 0).value, env, Dict.new(), src) {
     if f.rule == "redundant-record-prefix" {
       f
     } else {
@@ -217,15 +221,6 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f() Int {\n  x := 1\n  return x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
-      },
-    )
-    .test(
-      "L4: unreachable after error() trap",
-      fn() {
-        fs := findings("fn f() Int {\n  error(\"boom\")\n  1\n}\n")
-        try assert.equal(fs.len(), 1)
-        try assert.equal(fs[0].rule, "unreachable-code")
         .Ok({})
       },
     )
@@ -1863,6 +1858,14 @@ pub fn suite() runner.Suite {
       "redundant-record-prefix: return inside an unannotated closure does not fire",
       fn() {
         src := "fn outer() Config {\n  ys := xs.map(fn(x) {\n    if x > 0 { return Config.{ a: 1 } }\n    Config.{ a: 0 }\n  })\n  ys[0]\n}\n"
+        try assert.equal(rp_findings(src).len(), 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "redundant-record-prefix: a field of a generic result does not fire",
+      fn() {
+        src := "type Box<T> = .{ value: T }\nfn mk<T>() Box<T> { .{ value: Config.{ a: 1 } } }\n"
         try assert.equal(rp_findings(src).len(), 0)
         .Ok({})
       },

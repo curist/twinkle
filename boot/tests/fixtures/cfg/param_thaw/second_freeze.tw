@@ -1,0 +1,37 @@
+// Negative: two construction chains reach the handoff, so two freezes sit on the
+// call's own path. The second `collect` builds its handle by reading the first
+// one's already-frozen vector, so the argument is not "the single freeze of one
+// construction chain" the pass may own.
+//
+// Source `collect` freezes each builder exactly once, so this is the strongest
+// source-expressible version of the shape. A second freeze of the SAME builder
+// cannot be written in Twinkle at all; the harness covers that input as
+// constructed ANF (`synth_double_freeze_func` in param_thaw_suite.tw).
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  base: Vector<Int> = collect i in 0..size {
+    i
+  }
+  tripled: Vector<Int> = collect i in 0..size {
+    base[i] * 3
+  }
+  out := add_index(tripled)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5))

@@ -23,6 +23,8 @@ use compiler.mono_type.{MonoType}
 use compiler.opt.semantics.{
   CallSemantics, OptimizerSemantics, call_info, container_kind, sem_field_is_primitive,
 }
+use compiler.param_shares
+use compiler.param_shares.{ParamShares}
 use compiler.projected_borrow as pb
 use compiler.variant_id as vid
 
@@ -125,16 +127,28 @@ pub type SummaryTable = .{
   // whole view during summary.compute). A func is certified iff it has an entry here — the
   // certificate records the proof evidence for its obligations (design §3, §5.1).
   dedupe_helpers: Dict<Int, DedupeCertificate>,
+  // What each function's result or escapes may still alias (see `param_shares`). A
+  // `Summary` states what is proven owned; when a proof is missing or lost at a join
+  // it says nothing, so a caller must read its demotions from here.
+  param_shares: Dict<Int, ParamShares>,
 }
 
 pub fn empty_summary_table() SummaryTable {
-  .{ by_func: Dict.new(), dedupe_helpers: Dict.new() }
+  .{ by_func: Dict.new(), dedupe_helpers: Dict.new(), param_shares: Dict.new() }
 }
 
 pub fn table_is_dedupe_helper(t: SummaryTable, func_id: Int) Bool {
   case t.dedupe_helpers.get(func_id) {
     .Some(_) => true,
     .None => false,
+  }
+}
+
+// A callee nothing is known about is assumed to share every argument.
+fn shares_of(t: SummaryTable, func_id: Int, arity: Int) ParamShares {
+  case t.param_shares.get(func_id) {
+    .Some(s) => s,
+    .None => param_shares.shares_every_param(arity),
   }
 }
 
@@ -364,8 +378,9 @@ fn is_rebind_of_update(op: AnfOp, bid: Int, update_result: Int) Bool {
   }
 }
 
-// bid must be dead after the block: not read by the terminator and not fed on
-// any outgoing edge. Reuses term_uses (covers CondBranch/Match/Return/ValueBreak).
+// Whether the terminator reads `id` or an outgoing edge passes it as an argument.
+// This does not say `id` is dead: a successor can read a local that no edge
+// passes. A caller that needs that must use `dead_at_exit`.
 fn exit_mentions_local(blk: CfgBlock, id: Int) Bool {
   case blk.terminator {
     .Some(term) => {
@@ -387,6 +402,12 @@ fn exit_mentions_local(blk: CfgBlock, id: Int) Bool {
   false
 }
 
+// Whether nothing can read `id` once the block ends: not the terminator, not an
+// edge argument, and not a successor that reads it while it is still in scope.
+fn dead_at_exit(blk: CfgBlock, id: Int) Bool {
+  !exit_mentions_local(blk, id) and !live_contains_int(blk.exit.live, id)
+}
+
 // True iff, strictly after the projection at index `i` in this block:
 //  - there is EXACTLY ONE ARecordUpdate(base=bid, field=fid, v=_) (the write-back),
 //    and its replacement `v` is the projected field or a value derived from it;
@@ -396,8 +417,7 @@ fn exit_mentions_local(blk: CfgBlock, id: Int) Bool {
 //  - `bid.fid` is not read again before that rebind;
 //  - projected/derived locals only flow through known COW updates that actually
 //    consume their base according to the block liveness scan;
-//  - if there is no rebind, `bid` does NOT escape the block (not in terminator
-//    or any outgoing edge arg).
+//  - if there is no rebind, `bid` is dead when the block ends.
 fn quartet_ok(
   blk: CfgBlock,
   scan: BlockScan,
@@ -463,7 +483,7 @@ fn quartet_ok(
       }
     }
   }
-  matched and (rebound or !exit_mentions_local(blk, bid))
+  matched and (rebound or dead_at_exit(blk, bid))
 }
 
 // Pre-scan a block's instruction list, returning the set of ARecordGet
@@ -498,10 +518,8 @@ fn recognize_quartet_moves(
 // A reconstruction may read scalar siblings after taking an owned field. Prove
 // the old shell cannot expose that field again: until its rebind only sibling
 // projections may mention it, and the rebind must replace it with a fresh record
-// constructed in this block. Without a rebind the old shell must die here — in
-// the terminator/edge args AND by being live-out of the block. The edge-arg test
-// alone misses a base that a successor merely reads while still in scope (an
-// `if` arm reading `st.values[0]` crosses no argument).
+// constructed in this block. Without a rebind the old shell must be dead when the
+// block ends.
 // This only licenses the projection; field_own still has to prove ownership,
 // and the ordinary transfer checks every later use of the projected value.
 fn reconstruction_projection_dead(blk: CfgBlock, i: Int, base: Int, field: Int) Bool {
@@ -528,8 +546,7 @@ fn reconstruction_projection_dead(blk: CfgBlock, i: Int, base: Int, field: Int) 
       }
     }
   }
-  !records.is_empty()
-    and !exit_mentions_local(blk, base) and !live_contains_int(blk.exit.live, base)
+  !records.is_empty() and dead_at_exit(blk, base)
 }
 
 fn quartet_has(q: Dict<Int, Bool>, id: Int) Bool {
@@ -1101,7 +1118,10 @@ fn cc_dict_writes(flat: Vector<CcFlatInst>, carrier: Int, ops: DictVecOps) Vecto
 
 // Whether the callee's return flows from param index `i` (aliases it or owns a return path
 // from it) — i.e. the source escapes through the helper's result.
-fn cc_ret_flows_from_param(s: Summary, i: Int) Bool {
+fn cc_ret_flows_from_param(s: Summary, shares: ParamShares, i: Int) Bool {
+  if shares.returns_param(i) {
+    return true
+  }
   aliased := case s.ret {
     .MayAliasParams(idxs) => live_contains_int(idxs, i),
     _ => false,
@@ -1324,7 +1344,7 @@ pub fn analyze_copy_carriers(
                     case cc_arg_pos_of(args, source) {
                       .Some(i) => case table.summary_get(f.id) {
                         .Some(s) => if i < s.params.len() {
-                          flows := s.cc_ret_flows_from_param(i)
+                          flows := s.cc_ret_flows_from_param(table.shares_of(f.id, args.len()), i)
                           borrowed := case s.params[i].base_role {
                             .Borrowed => true,
                             _ => false,
@@ -3562,11 +3582,48 @@ pub fn with_dedupe_helpers(
 // Per-block analysis inputs that depend ONLY on block structure + the fixed
 // liveness scan (never on the dataflow state). Computing these once — rather than
 // per fixpoint visit — keeps the O(n^2) quartet recognizer off the iteration path.
-type BlockPrep = .{ scan: BlockScan, moves: Dict<Int, Bool>, transport: Dict<Int, Bool> }
+type BlockPrep = .{
+  scan: BlockScan,
+  moves: Dict<Int, Bool>,
+  transport: Dict<Int, Bool>,
+  // Locals whose value gets a second name on the way into a successor block.
+  shared_on_exit: Vector<Int>,
+}
+
+// A successor's parameter is a new name for the argument passed to it. The argument
+// moves into it only if the successor cannot reach the value any other way: under
+// the argument's own name, or through another parameter fed by the same local.
+fn edge_shared_locals(blk: CfgBlock, blocks: Vector<CfgBlock>) Vector<Int> {
+  out: Vector<Int> = []
+  for e in blk.succs {
+    if e.args.len() == 0 {
+      continue
+    }
+    succ := block_by_id(blocks, e.target.id)
+    fed: Vector<Int> = []
+    for p, i in succ.params {
+      if i < e.args.len() and live_contains_int(succ.entry.live, p.id) {
+        case atom_local_id(e.args[i]) {
+          .Some(src) => {
+            own_name_live := live_contains_int(succ.entry.live, src)
+              and param_index(succ, src) == .None
+            if own_name_live or live_contains_int(fed, src) {
+              out = insert_sorted(out, src)
+            }
+            fed = insert_sorted(fed, src)
+          },
+          .None => {},
+        }
+      }
+    }
+  }
+  out
+}
 
 // `blocks` is the whole function's block list — the transport recognizer needs it
-// for the field-path cross-block conditions. Summary/seed callers pass `[]` (no
-// transport moves; conservative). Only `ownership_stage` passes the real list.
+// for the field-path cross-block conditions, and the edge aliases are read from the
+// successors. A caller that only replays a block body from known entry facts passes
+// `[]`: it gets no transport moves (conservative) and must not drive `forward_block`.
 fn block_prep(
   blk: CfgBlock,
   sem: OptimizerSemantics,
@@ -3578,6 +3635,11 @@ fn block_prep(
     scan,
     moves: recognize_quartet_moves(blk, scan, sem, resolve),
     transport: recognize_transport_moves(blk, scan, blocks),
+    shared_on_exit: if blocks.len() == 0 {
+      []
+    } else {
+      edge_shared_locals(blk, blocks)
+    },
   }
 }
 
@@ -3596,12 +3658,13 @@ fn prep_blocks(blocks: Vector<CfgBlock>, sem: OptimizerSemantics, resolve: Varia
 fn prep_get(
   preps: Dict<Int, BlockPrep>,
   blk: CfgBlock,
+  blocks: Vector<CfgBlock>,
   sem: OptimizerSemantics,
   resolve: VariantResolver,
 ) BlockPrep {
   case preps.get(blk.id.id) {
     .Some(p) => p,
-    .None => block_prep(blk, sem, [], resolve),
+    .None => block_prep(blk, sem, blocks, resolve),
   }
 }
 
@@ -3815,6 +3878,36 @@ fn set_projected(st: ForwardState, id: Int, b: pb.ProjectedBorrow?) ForwardState
 // from an ordinary fresh subtree. No ownership is derived from this channel.
 type PathProvenance = .{ origins: Vector<Int>, projected: Vector<Int>? }
 
+// An origin that is not a parameter: a field or element borrowed from one, a global, or
+// a call result nobody proved fresh. An empty origin list covers both that and a fresh
+// value, and the ownership fact tells the two apart. Joining values with different
+// origins loses that distinction, so a value that is neither fresh nor a whole
+// parameter then contributes this origin instead of silently disappearing.
+foreign_origin: Int = -1
+
+// Whether an empty origin list stands for a value that is not fresh.
+fn is_untracked(own: LocalMap<Int>, a: Atom, origins: Vector<Int>) Bool {
+  if origins.len() > 0 {
+    return false
+  }
+  case a {
+    .ALocal(l) => !own_is_unique(own, l.id),
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+}
+
+// Widening sees two visits of one block without their ownership facts, so an origin
+// list that was or became empty counts as untracked.
+fn widen_origins(a: Vector<Int>, b: Vector<Int>) Vector<Int> {
+  joined := union_sorted(a, b)
+  if joined.len() > 0 and (a.len() == 0 or b.len() == 0) {
+    insert_sorted(joined, foreign_origin)
+  } else {
+    joined
+  }
+}
+
 fn ordinary_path(origins: Vector<Int>) PathProvenance {
   .{ origins, projected: .None }
 }
@@ -3921,20 +4014,32 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
   case st.prov.get(id) {
     .Some(origins) => {
       for o in origins {
-        st = .set_own_st(o, .Shared)
+        st = .publish_origin(o)
       }
     },
     .None => {},
   }
+  st.publish_path_origins(pp)
+}
+
+fn publish_origin(st: ForwardState, origin: Int) ForwardState {
+  if origin == foreign_origin {
+    st
+  } else {
+    st.set_own_st(origin, .Shared)
+  }
+}
+
+fn publish_path_origins(st: ForwardState, pp: Dict<Int, PathProvenance>) ForwardState {
   for k, provenance in pp {
     for o in provenance.origins {
-      st = .set_own_st(o, .Shared)
+      st = .publish_origin(o)
     }
     case provenance.projected {
       .Some(roots) => {
         for root in roots {
           path := ff.path_of_key(k)
-          if path.segs.len() > 0 {
+          if root != foreign_origin and path.segs.len() > 0 {
             seg := path.segs[path.segs.len() - 1]
             st = .set_field_own(root, st.field_own_get(root).remove_prefix(seg))
             st = .set_path_prov(root, remove_prefix_pp(st.path_prov_get(root), seg))
@@ -3947,10 +4052,27 @@ fn publish_local(st: ForwardState, id: Int) ForwardState {
   st
 }
 
+// `id` stops being the only name for its value: another local of this function now
+// holds the same value, or a version that shares its structure. Nothing leaves the
+// function, so the parameters `id` comes from are not published. Its field facts are
+// dropped with the shell, so what they said about parameters held inside is
+// published now.
+fn share_local(st: ForwardState, id: Int) ForwardState {
+  if !own_is_unique(st.own, id) {
+    return st
+  }
+  pp := st.path_prov_get(id)
+  st = .set_own_st(id, .Unknown)
+  st.publish_path_origins(pp)
+}
+
 fn publish_projected(st: ForwardState, id: Int) ForwardState {
   case st.projected_of(id) {
     .Some(borrow) => if borrow.path.segs.len() > 0 {
       for root in borrow.roots {
+        if root == foreign_origin {
+          continue
+        }
         seg := borrow.path.segs[0]
         st = .set_field_own(root, st.field_own_get(root).remove_prefix(seg))
         st = .set_path_prov(root, remove_prefix_pp(st.path_prov_get(root), seg))
@@ -4031,31 +4153,65 @@ fn field_store(st: ForwardState, a: Atom, last: Vector<Int>) ForwardState {
   }
 }
 
-// Consuming-op hinge on a named base (ARecordUpdate: base is the shell).
+// Consuming-op hinge on a named base. When the base cannot be consumed the update is
+// persistent, and the old and new versions share structure: neither owns it.
 fn consume_base(st: ForwardState, result: Int, base: Atom, last: Vector<Int>) ForwardState {
   case atom_local_id(base) {
     .Some(bid) => if local_reusable(st.own, st.valid, bid, last) {
       st = .set_own_st(result, .Unique)
       st.set_valid(bid, false)
     } else {
-      st.set_own_st(result, .Unknown)
+      st.share_local(bid).set_own_st(result, .Unknown)
     },
     .None => st.set_own_st(result, .Unknown),
   }
 }
 
+// The record form of `consume_base`. A persistent record update copies the struct, so
+// a base that stays live still owns its shell. The copy holds the same value in every
+// field but the updated one, so only that field can still be owned through the base.
+fn consume_record_base(st: ForwardState, result: Int, base: Atom, field: Int, last: Vector<Int>) ForwardState {
+  case atom_local_id(base) {
+    .Some(bid) => if own_is_unique(st.own, bid) and !st.shell_reusable(base, last) {
+      kept := ff.empty()
+      for k, v in st.field_own_get(bid).paths {
+        if ff.path_of_key(k).segs[0].seg_eq(.Field(field)) {
+          kept.paths[k] = v
+        }
+      }
+      st.set_field_own(bid, kept).set_own_st(result, .Unknown)
+    } else {
+      st.consume_base(result, base, last)
+    },
+    .None => st.set_own_st(result, .Unknown),
+  }
+}
+
+// An update whose result never shares structure with a base that stays live. A string
+// concatenation copies both operands, and a builder push writes to the builder itself.
+fn update_keeps_base_apart(sem: OptimizerSemantics, fid: FuncId) Bool {
+  fid.id == sem.string_builder.push_id.id
+    or fid.id == sem.string_builder.builder_push_id.id
+    or fid.id == sem.builder.builder_push_id.id
+}
+
 fn consume_call_base(
   st: ForwardState,
   result: Int,
+  fid: FuncId,
   cs: CallSemantics,
   args: Vector<Atom>,
   last: Vector<Int>,
+  sem: OptimizerSemantics,
 ) ForwardState {
   case cs.cow_base_arg {
-    .Some(k) => if k < args.len() {
-      st.consume_base(result, args[k], last)
-    } else {
-      st.set_own_st(result, .Unknown)
+    .Some(k) => cond {
+      k >= args.len() => st.set_own_st(result, .Unknown),
+      update_keeps_base_apart(sem, fid) and !st.shell_reusable(args[k], last) => st.set_own_st(
+        result,
+        .Unknown,
+      ),
+      _ => st.consume_base(result, args[k], last),
     },
     .None => st.set_own_st(result, .Unknown),
   }
@@ -4211,10 +4367,11 @@ fn transfer_call(
       .None => {
         au := call_arg_unique(st.own, st.valid, args, last)
         paths := st.call_arg_paths(args, au)
+        shares := table.shares_of(fid.id, args.len())
         case resolve(fid.id, paths) {
-          .Some(vs) => st.transfer_summarized_call(result, vs, args, last, suppress, fid.id),
+          .Some(vs) => st.transfer_summarized_call(result, vs, shares, args, last, suppress, fid.id),
           .None => case table.summary_get(fid.id) {
-            .Some(s) => st.transfer_summarized_call(result, s, args, last, suppress, fid.id),
+            .Some(s) => st.transfer_summarized_call(result, s, shares, args, last, suppress, fid.id),
             .None => st.publish_call(result, args, cc_suppress),
           },
         }
@@ -4307,7 +4464,7 @@ fn transfer_builtin_call(
         .Some(x) => st.single_retention(x, last, retained_atoms(ri, args)),
         .None => false,
       }
-      st = .consume_call_base(result, cs, args, last).carry_base_prov(result, cs, args).escape_retained_call_args(
+      st = .consume_call_base(result, fid, cs, args, last, sem).carry_base_prov(result, cs, args).escape_retained_call_args(
         args,
         ri,
         last,
@@ -4338,7 +4495,11 @@ fn transfer_builtin_call(
     // borrow: result not owned, but carries the cow_base_arg's provenance.
     .ReadOnly => st.set_own_st(result, .Unknown).carry_base_prov(result, cs, args),
     .Pure => st.set_own_st(result, .Unknown),
-    .Control => st.set_own_st(result, .Unknown),
+    .Control => if cs.fresh_result {
+      st.set_own_st(result, .Unique)
+    } else {
+      st.set_own_st(result, .Unknown)
+    },
   }
 }
 
@@ -4363,6 +4524,7 @@ fn transfer_summarized_call(
   st: ForwardState,
   result: Int,
   s: Summary,
+  shares: ParamShares,
   args: Vector<Atom>,
   last: Vector<Int>,
   suppress: Dict<Int, Bool>,
@@ -4406,16 +4568,41 @@ fn transfer_summarized_call(
         st = .set_prov_st(result, prov_of(pre_prov, args[k]))
       } else {
         origins: Vector<Int> = []
+        foreign := false
         for k in idxs {
           if k < args.len() {
             st = .publish_atom(args[k])
             origins = union_sorted(origins, prov_of(st.prov, args[k]))
+            if !arg_unique[k] and is_untracked(st.own, args[k], prov_of(st.prov, args[k])) {
+              foreign = true
+            }
           }
+        }
+        if foreign and origins.len() > 0 {
+          origins = insert_sorted(origins, foreign_origin)
         }
         st = .set_own_st(result, .Shared)
         st = .set_prov_st(result, origins)
       }
     },
+  }
+
+  // An argument handed back inside the result is judged per region below, starting
+  // from the facts it still has here.
+  handed := st
+
+  // Whatever the callee still shares is no longer exclusively the caller's. The
+  // claims above and below cover only what the callee proved, so this step cannot
+  // depend on them. An argument consumed here is dead and has no facts to correct.
+  for k in shares.whole {
+    if k < args.len() and !arg_unique[k] {
+      st = .publish_atom(args[k])
+    }
+  }
+  for sp in shares.fields {
+    if sp.param < args.len() {
+      st = .share_arg_path(args[sp.param], sp.path, sp.strict)
+    }
   }
 
   st = .set_projected(result, .None)
@@ -4465,7 +4652,9 @@ fn transfer_summarized_call(
     own_here := case rp.own {
       .OwnedFresh => true,
       .OwnedFromParam(k) => if k < args.len() and arg_unique[k] {
-        true
+        // Another reference to the argument survives the call: the result may hold it
+        // but does not own it.
+        shares.hand_back(k, rp.ret_path_segs()).sole
       } else {
         // publish-on-fail: the result may alias args[k], so publish it rather
         // than leaving an unpublished alias.
@@ -4511,7 +4700,13 @@ fn transfer_summarized_call(
           .Some(fN) => case rp.own {
             .OwnedFromParam(k) => {
               arg := args[k]
-              result_fields = .graft(ff.PathSeg.Field(fN), st.atom_field_own(arg))
+
+              // Only regions the callee left where they were keep the argument's facts.
+              arg_fields := handed.atom_field_own(arg)
+              for lost in shares.hand_back(k, rp.ret_path_segs()).lost {
+                arg_fields = param_shares.without_shared(arg_fields, lost.path, lost.strict)
+              }
+              result_fields = .graft(ff.PathSeg.Field(fN), arg_fields)
               result_pp = graft_path_prov(result_pp, ff.PathSeg.Field(fN), st, arg)
             },
             .OwnedFresh => {},
@@ -4530,6 +4725,22 @@ fn transfer_summarized_call(
   }
 }
 
+// Drop the caller's facts about one region of an argument. The argument's own shell
+// and its provenance stand: only ownership of the shared region is lost.
+fn share_arg_path(st: ForwardState, a: Atom, path: Vector<ff.PathSeg>, strict: Bool) ForwardState {
+  case atom_local_id(a) {
+    .Some(id) => {
+      fields := st.field_own_get(id)
+      if fields.is_empty() {
+        st
+      } else {
+        st.set_field_own(id, param_shares.without_shared(fields, path, strict))
+      }
+    },
+    .None => st,
+  }
+}
+
 fn atom_local_path_origins(st: ForwardState, a: Atom, field: Int) Vector<Int>? {
   case atom_local_id(a) {
     .Some(id) => case st.path_prov_get(id).get(ff.path_key(ff.field_path(field))) {
@@ -4540,30 +4751,34 @@ fn atom_local_path_origins(st: ForwardState, a: Atom, field: Int) Vector<Int>? {
   }
 }
 
-type RetPathRecord = .{ fields: ff.FieldMap, pp: Dict<Int, PathProvenance> }
-
-// Write EXACTLY ONE key (the one this ret_path names) into both `fields` (tag
-// Unique=0) and `pp` (origins). The key is built from the ret_path's via/field:
+// Where inside the result a return path points:
 //   Direct + Some(f)          -> [.Field(f)]
 //   Variant(tag,i) + None     -> [.Payload(tag,i)]        (payload shell)
 //   Variant(tag,i) + Some(f)  -> [.Payload(tag,i), .Field(f)]
-// Never synthesize a sibling key.
+fn ret_path_segs(rp: ReturnPathOwn) Vector<ff.PathSeg> {
+  case rp.via {
+    .Direct => case rp.field {
+      .Some(f) => [.Field(f)],
+      .None => [],
+    },
+    .Variant(tag, i) => case rp.field {
+      .None => [.Payload(tag, i)],
+      .Some(f) => [.Payload(tag, i), .Field(f)],
+    },
+  }
+}
+
+type RetPathRecord = .{ fields: ff.FieldMap, pp: Dict<Int, PathProvenance> }
+
+// Write EXACTLY ONE key (the one this ret_path names, see `ret_path_segs`) into both
+// `fields` (tag Unique=0) and `pp` (origins). Never synthesize a sibling key.
 fn record_ret_path(
   fields: ff.FieldMap,
   pp: Dict<Int, PathProvenance>,
   rp: ReturnPathOwn,
   origins: Vector<Int>,
 ) RetPathRecord {
-  ap := case rp.via {
-    .Direct => case rp.field {
-      .Some(f) => ff.field_path(f),
-      .None => ff.AccessPath.{ segs: [] },
-    },
-    .Variant(tag, i) => case rp.field {
-      .None => ff.AccessPath.{ segs: [.Payload(tag, i)] },
-      .Some(f) => ff.AccessPath.{ segs: [.Payload(tag, i), .Field(f)] },
-    },
-  }
+  ap := ff.AccessPath.{ segs: rp.ret_path_segs() }
   k := ff.path_key(ap)
   fields2 := fields.set_path(ap, 0)
   pp[k] = ordinary_path(origins)
@@ -5081,7 +5296,7 @@ fn transfer_op(
       }
       pre_update := st
       value_moved := pre_update.single_retention(v, last, [base, v])
-      st = .consume_base(result, base, last) // sets result shell Unique (if base Unique+last-use) else Unknown
+      st = .consume_record_base(result, base, f.id, last) // sets result shell Unique (if base Unique+last-use) else Unknown
       st = .field_store(v, last)
       st = .set_prov_st(result, origins)
 
@@ -5109,7 +5324,17 @@ fn transfer_op(
       st.set_prov_st(result, prov_of(st.prov, a))
     },
     .AAssign(local, a) => {
-      // rebind: result local's fact = fact(a); binding becomes valid again
+      // rebind: a source that is dead afterwards moves its facts to `local`; one that is
+      // still used leaves two names for the value, and neither owns it. The binding
+      // becomes valid again.
+      st = case atom_local_id(a) {
+        .Some(src) => if src == local.id or local_valid_at_last(st.valid, src, last) {
+          st
+        } else {
+          st.share_local(src)
+        },
+        .None => st,
+      }
       o := fact_of(st.own, a)
       projected := st.projected_atom(a)
       st = .set_own_st(local.id, o)
@@ -5218,7 +5443,11 @@ fn transport_origin_text(origins: Vector<Int>) String {
     "from(fresh)"
   } else {
     parts := collect o in origins {
-      "p${o}"
+      if o == foreign_origin {
+        "elsewhere"
+      } else {
+        "p${o}"
+      }
     }
     "from ${parts.join(",")}"
   }
@@ -5503,7 +5732,8 @@ fn forward_block_body(
 }
 
 // Drive the transfer over a block, then apply terminator publication for the
-// value leaving on this block's exit edge.
+// value leaving on this block's exit edge, and give up ownership of values that
+// gain a second name there.
 fn forward_block(
   blk: CfgBlock,
   entry: ForwardState,
@@ -5525,6 +5755,9 @@ fn forward_block(
       st = .publish_atom(a)
     },
     _ => {},
+  }
+  for id in prep.shared_on_exit {
+    st = .share_local(id)
   }
   st
 }
@@ -5901,8 +6134,9 @@ fn join_entry_valid(blk: CfgBlock, exit_valid: ValidExits, processed: BlockMap<B
 // ── Provenance join (param-origin sets) ─────────────────────────────
 // entry.prov for every live-in local (mirroring the ownership join): a block
 // param unions the origins its positional edge arg carries; a live-through
-// non-param local unions the same id's origins. Absent => empty.
-fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool>) LocalMap<
+// non-param local unions the same id's origins. Absent => empty. A union that names a
+// parameter also records whether another predecessor brings in a foreign value.
+fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, exits: OwnExits, processed: BlockMap<Bool>) LocalMap<
   Vector<Int>,
 > {
   entry: LocalMap<Vector<Int>> = local_map.local_map()
@@ -5916,6 +6150,7 @@ fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool
   for lid in blk.entry.live {
     pidx := param_index(blk, lid)
     acc: Vector<Int> = []
+    saw_empty := false
     for pe, pi in blk.preds {
       case sources[pi] {
         .None => {},
@@ -5931,15 +6166,49 @@ fn join_entry_prov(blk: CfgBlock, exit_prov: ProvExits, processed: BlockMap<Bool
               .None => [],
             },
           }
+          if src.len() == 0 {
+            saw_empty = true
+          }
           acc = union_sorted(acc, src)
         },
       }
     }
     if acc.len() > 0 {
+      if saw_empty and brings_foreign_value(blk, pidx, lid, sources, exits) {
+        acc = insert_sorted(acc, foreign_origin)
+      }
       entry = .set(lid, acc)
     }
   }
   entry
+}
+
+fn brings_foreign_value(
+  blk: CfgBlock,
+  pidx: Int?,
+  lid: Int,
+  sources: Vector<LocalMap<Vector<Int>>?>,
+  exits: OwnExits,
+) Bool {
+  for pe, pi in blk.preds {
+    case sources[pi] {
+      .None => {},
+      .Some(pv) => {
+        a: Atom = case pidx {
+          .Some(i) => if i < pe.args.len() {
+            pe.args[i]
+          } else {
+            .ALitVoid
+          },
+          .None => .ALocal(.{ id: lid }),
+        }
+        if is_untracked(nested_get(exits, pe.target.id), a, prov_of(pv, a)) {
+          return true
+        }
+      },
+    }
+  }
+  false
 }
 
 // The joined `candidate` is an `Option<ProjectedBorrow>` threaded across the
@@ -6155,10 +6424,14 @@ fn pp_of_atom(pp: LocalMap<Dict<Int, PathProvenance>>, a: Atom) Dict<Int, PathPr
 // Only processed preds contribute. A (local, PathKey) survives only if present on
 // EVERY contributing pred; on origin conflict across preds, keep the UNION of the
 // origin vectors (a divergent origin makes the path multi-origin, which a later
-// classifier drops — sound).
-fn join_entry_path_prov(blk: CfgBlock, exit_pp: PathExits, processed: BlockMap<Bool>) LocalMap<
-  Dict<Int, PathProvenance>,
-> {
+// classifier drops — sound). A path holding a foreign value on one predecessor and a
+// parameter on another is divergent too.
+fn join_entry_path_prov(
+  blk: CfgBlock,
+  exit_pp: PathExits,
+  exit_field: FieldExits,
+  processed: BlockMap<Bool>,
+) LocalMap<Dict<Int, PathProvenance>> {
   entry: LocalMap<Dict<Int, PathProvenance>> = local_map.local_map()
   if blk.entry.live.len() == 0 {
     return entry
@@ -6191,12 +6464,61 @@ fn join_entry_path_prov(blk: CfgBlock, exit_pp: PathExits, processed: BlockMap<B
     }
     case acc {
       .Some(m) => if m.keys().len() > 0 {
+        for k, provenance in m {
+          if provenance.origins.len() > 0
+            and path_brings_foreign_value(blk, pidx, lid, k, sources, exit_field) {
+            provenance.origins = insert_sorted(provenance.origins, foreign_origin)
+            m[k] = provenance
+          }
+        }
         entry = .set(lid, m)
       },
       .None => {},
     }
   }
   entry
+}
+
+fn path_is_untracked(pp: Dict<Int, PathProvenance>, fields: ff.FieldMap, key: Int) Bool {
+  case pp.get(key) {
+    .Some(provenance) => provenance.origins.len() == 0 and !fields.is_unique(ff.path_of_key(key)),
+    .None => false,
+  }
+}
+
+fn path_brings_foreign_value(
+  blk: CfgBlock,
+  pidx: Int?,
+  lid: Int,
+  key: Int,
+  sources: Vector<LocalMap<Dict<Int, PathProvenance>>?>,
+  exit_field: FieldExits,
+) Bool {
+  for pe, pi in blk.preds {
+    case sources[pi] {
+      .None => {},
+      .Some(pp) => {
+        id := case pidx {
+          .Some(i) => if i < pe.args.len() {
+            atom_local_id(pe.args[i])
+          } else {
+            .None
+          },
+          .None => .Some(lid),
+        }
+        case id {
+          .Some(id) => {
+            fields := field_of(nested_get(exit_field, pe.target.id), id)
+            if path_is_untracked(pp_of(pp, id), fields, key) {
+              return true
+            }
+          },
+          .None => {},
+        }
+      },
+    }
+  }
+  false
 }
 
 // Meet two per-local path_prov maps: a PathKey survives only if present in BOTH;
@@ -6265,6 +6587,8 @@ fn same_pp_local(a: Dict<Int, PathProvenance>, b: Dict<Int, PathProvenance>) Boo
 fn merge_path_prov_exit(
   old: LocalMap<Dict<Int, PathProvenance>>,
   next: LocalMap<Dict<Int, PathProvenance>>,
+  old_field: LocalMap<ff.FieldMap>,
+  next_field: LocalMap<ff.FieldMap>,
 ) LocalMap<Dict<Int, PathProvenance>> {
   result: LocalMap<Dict<Int, PathProvenance>> = local_map.local_map()
   for k in old.keys() {
@@ -6272,6 +6596,14 @@ fn merge_path_prov_exit(
       .Some(old_pp) => case next.get(k) {
         .Some(next_pp) => {
           merged := meet_path_prov(old_pp, next_pp)
+          for key, provenance in merged {
+            if provenance.origins.len() > 0
+              and (path_is_untracked(old_pp, field_of(old_field, k), key)
+                or path_is_untracked(next_pp, field_of(next_field, k), key)) {
+              provenance.origins = insert_sorted(provenance.origins, foreign_origin)
+              merged[key] = provenance
+            }
+          }
           if merged.keys().len() > 0 {
             result = .set(k, merged)
           }
@@ -6898,7 +7230,7 @@ fn run_fixpoint(
         }
         entry_own := join_entry_ownership_assumed(blk, exits, processed, seeds)
         entry_valid := join_entry_valid(blk, exit_valid, processed)
-        entry_prov := join_entry_prov(blk, exit_prov, processed)
+        entry_prov := join_entry_prov(blk, exit_prov, exits, processed)
         if blk.id.id == 0 {
           entry_prov = seed_param_prov(entry_prov, params)
           entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -6907,7 +7239,7 @@ fn run_fixpoint(
         if blk.id.id == 0 {
           entry_field = seed_param_field_own(entry_field, field_seed, params)
         }
-        entry_pp := join_entry_path_prov(blk, exit_path_prov, processed)
+        entry_pp := join_entry_path_prov(blk, exit_path_prov, exit_field_own, processed)
         entry_projected := join_entry_projected(blk, exit_projected, processed)
         st := ForwardState.{
           own: entry_own,
@@ -6936,7 +7268,7 @@ fn run_fixpoint(
         st = forward_block(
           blk,
           st,
-          prep_get(preps, blk, sem, resolve),
+          prep_get(preps, blk, blocks, sem, resolve),
           table,
           b,
           sem,
@@ -6993,7 +7325,7 @@ fn run_fixpoint(
             has_prev,
             force_lock_changed,
             [],
-            union_sorted,
+            widen_origins,
             same_live,
           )
           next_own = own_merge.map
@@ -7007,7 +7339,7 @@ fn run_fixpoint(
           next_field = merge_field_own_exit(old_field, st.field_own)
 
           // path_prov widening in lockstep: same conservative meet shape.
-          next_pp = merge_path_prov_exit(old_pp, st.path_prov)
+          next_pp = merge_path_prov_exit(old_pp, st.path_prov, old_field, st.field_own)
           next_projected = merge_projected_exit(old_projected, st.projected_shell)
         }
         if timed {
@@ -7697,7 +8029,7 @@ fn call_uniques_sited_with_live(
   for blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, f.params)
       entry_own = seed_param_own(entry_own, unique_seed, f.params)
@@ -7706,7 +8038,7 @@ fn call_uniques_sited_with_live(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, f.params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -8072,7 +8404,7 @@ fn ownership_stage(
   collect blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, params)
       entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -8081,7 +8413,7 @@ fn ownership_stage(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -8948,7 +9280,7 @@ fn collect_move_recovered_params(
   for blk in blocks {
     entry_own := join_entry_ownership(blk, fx.exits, done)
     entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-    entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+    entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
     if blk.id.id == 0 {
       entry_prov = seed_param_prov(entry_prov, params)
       entry_own = seed_param_own(entry_own, unique_seed, params)
@@ -8957,7 +9289,7 @@ fn collect_move_recovered_params(
     if blk.id.id == 0 {
       entry_field = seed_param_field_own(entry_field, field_seed, params)
     }
-    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+    entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
     entry_projected := join_entry_projected(blk, fx.exit_projected, done)
     st := ForwardState.{
       own: entry_own,
@@ -9469,7 +9801,7 @@ fn summarize_seeded(
       .Some(a) => {
         entry_own := join_entry_ownership(blk, fx.exits, done)
         entry_valid := join_entry_valid(blk, fx.exit_valid, done)
-        entry_prov := join_entry_prov(blk, fx.exit_prov, done)
+        entry_prov := join_entry_prov(blk, fx.exit_prov, fx.exits, done)
         if blk.id.id == 0 {
           entry_prov = seed_param_prov(entry_prov, f.params)
           entry_own = seed_param_own(entry_own, unique_seed, f.params)
@@ -9478,7 +9810,7 @@ fn summarize_seeded(
         if blk.id.id == 0 {
           entry_field = seed_param_field_own(entry_field, field_seed, f.params)
         }
-        entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, done)
+        entry_pp := join_entry_path_prov(blk, fx.exit_path_prov, fx.exit_field_own, done)
         entry_projected := join_entry_projected(blk, fx.exit_projected, done)
         st := ForwardState.{
           own: entry_own,
@@ -9520,11 +9852,12 @@ fn summarize_seeded(
         // shell prov -> OwnedFresh; only a directly-returned param (return x, shell
         // prov non-empty) aliases a param. Deep/field origins are the caller's
         // concern via the return hand-off, not the shell alias set.
-        idxs := prov_to_indices(f.params, prov_of(body.prov, a))
+        ret_prov := prov_of(body.prov, a)
+        idxs := prov_to_indices(f.params, ret_prov)
         borrow_here: ProjectedReturn? = case body.projected_atom(a) {
           .Some(borrow) => {
             roots := prov_to_indices(f.params, borrow.roots)
-            if roots.len() == 1 {
+            if roots.len() == 1 and borrow.roots.len() == 1 {
               .Some(.{ param: roots[0], path: borrow.path })
             } else {
               .None
@@ -9537,13 +9870,13 @@ fn summarize_seeded(
         } else {
           borrow_here
         }
-        r: ReturnEffect = if idxs.len() > 0 {
-          .MayAliasParams(idxs)
-        } else {
-          case fact_of(body.own, a) {
+        r: ReturnEffect = cond {
+          live_contains_int(ret_prov, foreign_origin) => .Shared,
+          idxs.len() > 0 => .MayAliasParams(idxs),
+          _ => case fact_of(body.own, a) {
             .Unique => .OwnedFresh,
             _ => .Shared,
-          }
+          },
         }
         ret = if seen {
           ret.join_return(r)

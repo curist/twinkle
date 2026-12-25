@@ -1,0 +1,34 @@
+// Negative: a call inside producer construction. The collect's fill loop calls
+// a helper, so the construction chain between the builder and its freeze is not
+// straight-line builder traffic. The parameter pass owns a chain of a fresh
+// builder, its initialization aliases and its pushes only, so this stays
+// persistent.
+fn scale(i: Int) Int {
+  i * 3
+}
+
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    scale(i)
+  }
+  out := add_index(xs)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(4))

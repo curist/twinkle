@@ -1,12 +1,17 @@
 # Param-sourced thaw — interprocedural MutVec slice 2
 
-**Status** — Design decisions resolved on 2026-12-12. Implementation pending.
+**Status** — Implemented. Design decisions resolved on 2026-12-12; the
+boot-compiler implementation landed on branch `param-sourced-thaw-mutvec`
+(slice 2), with the acceptance record in the
+[implementation plan](param-sourced-thaw-mutvec-plan.md#measurement-method-and-results);
+deferred work and defects found along the way live in
+[param-sourced-thaw-followups.md](../param-sourced-thaw-followups.md).
 See the [implementation plan](param-sourced-thaw-mutvec-plan.md) for tasks and gates.
 
-This extends the [caller-born wrapper optimization](archive/2026-08-27-interprocedural-mutvec-slice1.md)
-on the [S4 storage track](sound-uniqueness/storage/README.md#s4--owned-specialized-mutable-abi-across-calls).
-See also [Pattern D](inplace-pattern-coverage.md) and
-[MutVec Phase 9](mutvec-checklist.md).
+This extends the [caller-born wrapper optimization](2026-08-27-interprocedural-mutvec-slice1.md)
+on the [S4 storage track](../sound-uniqueness/storage/README.md#s4--owned-specialized-mutable-abi-across-calls).
+See also [Pattern D](../inplace-pattern-coverage.md) and
+[MutVec Phase 9](../mutvec-checklist.md).
 
 ## Goal
 
@@ -59,7 +64,7 @@ rewrite both ends together.
 
 ### Pass order and direct calls
 
-Keep the order in [prepare_codegen](../../boot/compiler/codegen/codegen.tw).
+Keep the order in [prepare_codegen](../../../boot/compiler/codegen/codegen.tw).
 Local MutVec (S2) and builder rewriting run before ownership specialization
 (8G). Run parameter lowering last within S4, after the wrapper and aggregate
 rewrites and before closure conversion. Inspect actual direct global calls.
@@ -70,7 +75,7 @@ its existing path. Never force or inhibit inlining to make a site qualify.
 
 ### Ownership at the call
 
-Use [ownership.call_uniques_sited](../../boot/compiler/ownership.tw) on the
+Use [ownership.call_uniques_sited](../../../boot/compiler/ownership.tw) on the
 original caller's pruned CFG with the matching summary table and optimizer
 semantics. Its `arg_unique[k]` already requires a unique, valid local at last
 use appearing once in the argument list. No new summary kind or lattice state
@@ -78,7 +83,7 @@ is needed. Join the proof to the surviving call by caller, result local,
 original callee, argument position and actual argument. Reconcile an 8G
 retarget only through its exact route.
 
-An 8G clone is optional. [candidate_variants](../../boot/compiler/summary.tw)
+An 8G clone is optional. [candidate_variants](../../../boot/compiler/summary.tw)
 ordinarily requires the vector to reach a return, which excludes a scalar
 reduction. The measured `bubble` also calls the generic function. Discover
 direct calls independently of published variants and require a separate
@@ -136,4 +141,4 @@ contradict that boundary. A materialized PVec cannot be cast to a MutVec.
 
 The direct loop also slows down relative to Node and Go at larger sizes.
 The cause remains unsettled. Track it separately from proving the handoff,
-as described in [Pattern D](inplace-pattern-coverage.md).
+as described in [Pattern D](../inplace-pattern-coverage.md).

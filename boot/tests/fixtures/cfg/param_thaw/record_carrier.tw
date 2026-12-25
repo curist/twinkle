@@ -1,0 +1,32 @@
+// Negative: record carrier. The vector is a field of `Bag`, so the handoff
+// passes the record and the callee reaches the vector through a field read.
+// Parameter thaw is scoped to a vector parameter, so this shape stays
+// persistent.
+type Bag = .{ items: Vector<Int> }
+
+fn bump(bag: Bag) Bag {
+  n := bag.items.len()
+  i := 0
+  for i < n {
+    bag.items[i] = bag.items[i] + 1
+    i = .inc()
+  }
+  bag
+}
+
+pub fn run(size: Int) Int {
+  items: Vector<Int> = collect i in 0..size {
+    i
+  }
+  bag := Bag.{ items }
+  out := bag.bump()
+  sum := 0
+  k := 0
+  for k < out.items.len() {
+    sum = sum + out.items[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(5))

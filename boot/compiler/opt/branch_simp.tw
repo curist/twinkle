@@ -1,16 +1,21 @@
 //! Branch simplification: eliminate AIf with literal bool condition.
 //!
 //! Let(t, AIf(ALitBool(b), then, else), body) → splice selected branch.
-//! If the selected branch terminates (Return/Break/Continue), the
-//! continuation body is unreachable and dropped.
+//! If the selected branch never completes, because it returns, breaks, continues or
+//! traps, the continuation body is unreachable and dropped.
+//!
+//! `types` gives the type of each local. A branch is only converted to the type of the
+//! `AIf` result while it is a branch, so splicing has to do that instead: a value that
+//! the `AIf` would discard is discarded, and one that is never there is not used.
 
-use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp}
+use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom}
 use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
 use lib.source.span
 
 pub type SimpResult = .{ expr: AnfExpr, changed: Bool }
 
-pub fn branch_simplify(expr: AnfExpr) SimpResult {
+pub fn branch_simplify(expr: AnfExpr, types: Dict<Int, MonoType>) SimpResult {
   case expr {
     .Let(local, op, sp, body) => case op {
       .AIf(.ALitBool(b), then_e, else_e) => {
@@ -19,12 +24,12 @@ pub fn branch_simplify(expr: AnfExpr) SimpResult {
         } else {
           else_e
         }
-        spliced := splice_branch(selected, local, body)
+        spliced := splice_branch(selected, local, body, types)
         .{ expr: spliced, changed: true }
       },
       _ => {
-        op_r := branch_simplify_op(op)
-        body_r := branch_simplify(body)
+        op_r := branch_simplify_op(op, types)
+        body_r := branch_simplify(body, types)
         .{ expr: .Let(local, op_r.op, sp, body_r.expr), changed: op_r.changed or body_r.changed }
       },
     },
@@ -32,38 +37,66 @@ pub fn branch_simplify(expr: AnfExpr) SimpResult {
   }
 }
 
-// Splice a selected branch into the continuation.
-// If the branch ends in Atom(a), rewrite to Let(result_local, AInit(a), continuation).
-// If the branch ends in a terminal (Return/Break/Continue), drop continuation.
-fn splice_branch(branch: AnfExpr, result_local: LocalId, continuation: AnfExpr) AnfExpr {
+// Splice a selected branch into the continuation, which reads the branch's value from
+// `result_local`.
+pub fn splice_branch(
+  branch: AnfExpr,
+  result_local: LocalId,
+  continuation: AnfExpr,
+  types: Dict<Int, MonoType>,
+) AnfExpr {
   case branch {
-    .Atom(a) => .Let(result_local, .AInit(a), span.unknown(), continuation),
+    .Atom(a) => if never_there(a, types) {
+      branch
+    } else {
+      value := if is_discarded(result_local, types) {
+        Atom.ALitVoid
+      } else {
+        a
+      }
+      .Let(result_local, .AInit(value), span.unknown(), continuation)
+    },
     .Return(_) => branch,
     .Break(_) => branch,
     .Continue => branch,
-    .Let(local, op, sp, body) => AnfExpr.Let(
+    .Let(local, op, sp, body) => .Let(
       local,
       op,
       sp,
-      splice_branch(body, result_local, continuation),
+      splice_branch(body, result_local, continuation, types),
     ),
+  }
+}
+
+fn never_there(atom: Atom, types: Dict<Int, MonoType>) Bool {
+  case atom {
+    .ALocal(local) => types[local.id] == .Some(.Never),
+    _ => false,
+  }
+}
+
+fn is_discarded(result_local: LocalId, types: Dict<Int, MonoType>) Bool {
+  case types[result_local.id] {
+    .Some(.Void) => true,
+    .Some(.Never) => true,
+    _ => false,
   }
 }
 
 // ── Recurse into sub-expressions ────────────────────────────────────
 type OpSimpResult = .{ op: AnfOp, changed: Bool }
 
-fn branch_simplify_op(op: AnfOp) OpSimpResult {
+fn branch_simplify_op(op: AnfOp, types: Dict<Int, MonoType>) OpSimpResult {
   case op {
     .AIf(cond_e, then_e, else_e) => {
-      then_r := branch_simplify(then_e)
-      else_r := branch_simplify(else_e)
+      then_r := branch_simplify(then_e, types)
+      else_r := branch_simplify(else_e, types)
       .{ op: .AIf(cond_e, then_r.expr, else_r.expr), changed: then_r.changed or else_r.changed }
     },
     .AMatch(scrutinee, arms) => {
       changed := false
       new_arms: Vector<AnfMatchArm> = collect arm in arms {
-        r := branch_simplify(arm.body)
+        r := branch_simplify(arm.body, types)
 
         if r.changed {
           changed = true
@@ -74,11 +107,11 @@ fn branch_simplify_op(op: AnfOp) OpSimpResult {
       .{ op: .AMatch(scrutinee, new_arms), changed }
     },
     .ALoop(body) => {
-      r := branch_simplify(body)
+      r := branch_simplify(body, types)
       .{ op: .ALoop(r.expr), changed: r.changed }
     },
     .ADefer(inner) => {
-      r := branch_simplify(inner)
+      r := branch_simplify(inner, types)
       .{ op: .ADefer(r.expr), changed: r.changed }
     },
     _ => .{ op, changed: false },

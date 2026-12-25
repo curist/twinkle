@@ -1,0 +1,28 @@
+// Negative: boxed elements. The receiver is a `Vector<String>`, so its element
+// representation is a GC reference rather than an unboxed family. Parameter
+// thaw is scoped to Int/Bool/Float/Byte, so this handoff must stay persistent.
+fn stutter(words: Vector<String>) Vector<String> {
+  n := words.len()
+  i := 0
+  for i < n {
+    words[i] = .concat("!")
+    i = .inc()
+  }
+  words
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<String> = collect i in 0..size {
+    i.to_string()
+  }
+  out := stutter(xs)
+  total := 0
+  k := 0
+  for k < out.len() {
+    total = total + out[k].len()
+    k = .inc()
+  }
+  total
+}
+
+println(run(5))

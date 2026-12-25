@@ -5,7 +5,7 @@ use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp}
 use compiler.builtins.{make_builtin_registry}
 use compiler.core_ir.{FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
-use compiler.opt.copy_prop.{copy_propagate, subst_atom}
+use compiler.opt.copy_prop.{copy_propagate, copy_propagate_with_pinned, subst_atom}
 use compiler.opt.dead_let.{dead_let_elim, dead_let_elim_with_pinned_and_semantics}
 use compiler.opt.semantics.{make_prelude_optimizer_semantics}
 use compiler.opt.use_count.{count_uses, count_uses_excluding_free_vars, is_pure}
@@ -400,6 +400,20 @@ fn test_copy_prop_inlines_global_func() Result<Void, String> {
   }
 }
 
+// A copy of a module global can stand for the global only if nothing writes it again.
+fn test_copy_prop_global_read() Result<Void, String> {
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.AGlobalLocal(.{ id: 7 })),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  try assert.is_true(copy_propagate(expr).changed)
+  written: Dict<Int, Bool> = Dict.new()
+  written[7] = true
+  assert.is_false(copy_propagate_with_pinned(expr, Dict.new(), written).changed)
+}
+
 fn test_copy_prop_forwards_local() Result<Void, String> {
   // Let(1, AInit(ALocal(5)), Atom(ALocal(1))) → Atom(ALocal(5))
   // Local-to-local forwarding when source isn't assigned
@@ -688,6 +702,7 @@ pub fn suite() runner.Suite {
   // copy_propagate
   s = .test("copy_prop: inlines literal", test_copy_prop_inlines_literal)
   s = .test("copy_prop: inlines global func", test_copy_prop_inlines_global_func)
+  s = .test("copy_prop: global read, unless written again", test_copy_prop_global_read)
   s = .test("copy_prop: forwards local", test_copy_prop_forwards_local)
   s = .test("copy_prop: keeps local when assigned", test_copy_prop_keeps_local_when_assigned)
   s = .test("copy_prop: inlines multi-use literal", test_copy_prop_inlines_multi_use_literal)

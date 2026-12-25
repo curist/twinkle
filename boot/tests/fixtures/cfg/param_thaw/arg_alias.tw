@@ -1,0 +1,47 @@
+// Negative: the caller keeps a second live name for the receiver across the
+// call. `arr` is no longer unique at its last use, so the handoff cannot be
+// proven and the call must stay on the persistent path.
+//
+// The original is weighted by position (`(k + 1) * original[k]`): sorting is a
+// permutation, so an unweighted sum of the original would read the same number
+// whether or not the receiver was sorted in place. Positional weighting makes
+// any mutation of the shared backing change the checksum.
+fn bubble(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    j := 0
+    for j < n - i - 1 {
+      if arr[j] > arr[j + 1] {
+        tmp := arr[j]
+        arr[j] = arr[j + 1]
+        arr[j + 1] = tmp
+      }
+      j = .inc()
+    }
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  if size <= 0 {
+    return 0
+  }
+  arr: Vector<Int> = collect i in 0..size {
+    (i * 48271 + 67) % size
+  }
+  original := arr
+  sorted := bubble(arr)
+
+  // Peel k = 0 so the alias read is unconditional after the handoff.
+  checksum := arr[0]
+  k := 1
+  for k < size {
+    checksum = checksum + (k + 1) * original[k] + k * sorted[k]
+    k = .inc()
+  }
+  checksum
+}
+
+println(run(2000))

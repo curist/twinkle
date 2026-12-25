@@ -5,9 +5,24 @@ use compiler.core_ir.{CoreExpr, LocalId}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{is_terminal, local_expr, void_expr}
 use compiler.lower_core.iteration.{lower_for}
-use compiler.lower_core.lvalues.{lower_lvalue_assign}
+use compiler.lower_core.lvalues.{lower_update}
 use compiler.lower_core.pattern_bindings.{LoweredStmt, lower_pattern_bindings, wrap_lowered}
 use lib.source.span.{Span}
+
+fn unreached_value(ctx: LowerCtx, stmt: Stmt) Expr? {
+  value := case stmt {
+    .Let(ls) => ls.value,
+    .LetPattern(lp) => lp.value,
+    .Expr(es) => es.expr,
+    _ => return .None,
+  }
+
+  if ctx.expr_type(value) == .Never {
+    .Some(value)
+  } else {
+    .None
+  }
+}
 
 pub fn lower_stmts(
   ctx: LowerCtx,
@@ -27,10 +42,28 @@ pub fn lower_stmts(
   for i < stmts.len() and !stopped {
     stmt := stmts[i]
 
+    // A statement whose value never arrives is the last one that runs.
+    case unreached_value(cur_ctx, stmt) {
+      .Some(value) => {
+        terminal = .Some(lower_expr_fn(cur_ctx, value))
+        stopped = true
+        continue
+      },
+      .None => {},
+    }
+
     case stmt {
       .Let(ls) => if ls.is_rebind {
         // x = expr  →  Let(_, Assign(x_local, lower(expr)), rest)
         r := lower_expr_fn(cur_ctx, ls.value)
+
+        if cur_ctx.unreached_rebinds.has(ls.value.id) {
+          lowered = .append(.AnonLet(r.expr, ls.span))
+          cur_ctx = r.ctx
+          i = .inc()
+          continue
+        }
+
         target := case r.ctx.lookup_local_or_global(ls.name) {
           .Some(id) => id,
           .None => {
@@ -50,28 +83,30 @@ pub fn lower_stmts(
       .Expr(es) => {
         // Check for lvalue assignment: expr = Binary(Assign, lhs, rhs)
         case es.expr.kind {
-          .Binary(.Assign, lhs, rhs) => {
-            rhs_r := lower_expr_fn(cur_ctx, rhs)
+          .Binary(.Assign, lhs, rhs) => case lower_update(
+            cur_ctx,
+            lhs,
+            rhs,
+            .Void,
+            es.span,
+            lower_expr_fn,
+          ) {
+            .Some(r) => {
+              lowered = .append(.AnonLet(r.expr, es.span))
+              cur_ctx = r.ctx
+            },
+            .None => {
+              // Fall through to generic expr lowering
+              r := lower_expr_fn(cur_ctx, es.expr)
 
-            case lower_lvalue_assign(rhs_r.ctx, lhs, rhs_r.expr, es.span, lower_expr_fn) {
-              .Some(lv) => {
-                value := CoreExpr.{ kind: .Assign(lv.root, lv.update), ty: .Void, span: es.span }
-                lowered = .append(.AnonLet(value, es.span))
-                cur_ctx = lv.ctx
-              },
-              .None => {
-                // Fall through to generic expr lowering
-                r := lower_expr_fn(cur_ctx, es.expr)
-
-                if is_terminal(r.expr) {
-                  terminal = .Some(r)
-                  stopped = true
-                } else {
-                  lowered = .append(.AnonLet(r.expr, es.span))
-                  cur_ctx = r.ctx
-                }
-              },
-            }
+              if is_terminal(r.expr) {
+                terminal = .Some(r)
+                stopped = true
+              } else {
+                lowered = .append(.AnonLet(r.expr, es.span))
+                cur_ctx = r.ctx
+              }
+            },
           },
           _ => {
             r := lower_expr_fn(cur_ctx, es.expr)
@@ -91,22 +126,8 @@ pub fn lower_stmts(
         .Some(val_expr) => {
           r := lower_expr_fn(cur_ctx, val_expr)
 
-          // `return {}` in a void function: treat as bare return
           terminal = .Some(
-            .{
-              expr: .{
-                kind: .Return(
-                  if r.expr.ty == .Void {
-                    .None
-                  } else {
-                    .Some(r.expr)
-                  },
-                ),
-                ty: .Void,
-                span: rs.span,
-              },
-              ctx: r.ctx,
-            },
+            .{ expr: .{ kind: .Return(.Some(r.expr)), ty: .Void, span: rs.span }, ctx: r.ctx },
           )
           stopped = true
         },
@@ -144,6 +165,13 @@ pub fn lower_stmts(
       },
       .For(for_stmt) => {
         r := lower_for(cur_ctx, for_stmt, lower_expr_fn, lower_block_fn)
+
+        if for_stmt.is_endless_loop() {
+          terminal = .Some(r.stop_after())
+          stopped = true
+          continue
+        }
+
         lowered = .append(.AnonLet(r.expr, for_stmt.span))
         cur_ctx = r.ctx
       },

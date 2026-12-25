@@ -14,27 +14,28 @@ drive no codegen yet.
 
 ## Pipeline Overview
 
-`pipeline.tw` orchestrates, per function:
+`pipeline.tw` orchestrates:
 
-1. **`eliminate_defers` first** — runs before the peephole loop so that
+1. **`eliminate_defers` first, on the whole module** — runs before the peephole loop so that
    `branch_simplify` cannot hoist `ADefer` nodes out of constant-condition branches
    and break block-scoped defer semantics.
-2. **Fixed-point peephole loop** (max 10 rounds): dead let elimination, copy
+2. **Fixed-point peephole loop** per function (max 10 rounds): dead let elimination, copy
    propagation, constant folding, branch simplification — repeated until no pass
    reports a change (or the round cap is hit).
 
 ```
 AnfModule
+  -> eliminate_defers            (runs first; see note above)
   -> per function:
-       eliminate_defers          (runs first; see note above)
        loop {
          dead_let_elim -> copy_propagate -> constant_fold -> branch_simplify
        } until stable (or 10 rounds)
   -> optimized AnfModule
 ```
 
-Functions whose ANF nesting exceeds `max_stack_safe_opt_depth` (512) skip the
-peephole loop (only `eliminate_defers` runs) to avoid deep recursion.
+If one function's ANF is nested deeper than `max_stack_safe_opt_depth` (512), the whole
+module skips the peephole loop (only `eliminate_defers` runs) to avoid deep recursion. Each
+binding nests the rest of its function one level deeper, so a long function counts too.
 
 ### Pinned locals
 
@@ -85,6 +86,8 @@ Propagation rules:
   `ALitVoid`, `AGlobalFunc`): always safe to duplicate, propagated at any use count >= 1.
 - **Local-to-local** (`ALocal(u)`): propagated only when `t` is used exactly once and
   neither `t` nor `u` is reassigned (`AAssign` target), to avoid observing stale values.
+- **Module globals** (`AGlobalLocal(g)`): propagated at any use count unless top-level code
+  assigns `g` after its definition, because a later read could see the newer value.
 
 Uses `count_uses_excluding_free_vars` so that closure free var positions (which cannot
 accept arbitrary atoms) don't inflate the use count. `ARecordUpdate.can_reuse` is a
@@ -128,7 +131,7 @@ into the continuation. Splicing walks the branch's let-chain:
 ### defer_elim.tw — Defer Elimination
 
 Removes all `ADefer` nodes by rewriting exit points to execute deferred expressions
-in LIFO order before transferring control. Runs **first** in the per-function order
+in LIFO order before transferring control. Runs **first**, on the whole module
 (see Pipeline Overview) so the peephole passes never see `ADefer`.
 
 Threads two defer lists through the walk:
@@ -148,7 +151,11 @@ Rewrite rules:
 **Capture-by-value**: at registration time, free locals in the deferred expression are
 snapshot-bound to fresh locals (`let snap = init(src)`). The deferred body is remapped
 to use the snapshots, ensuring it observes values at declaration time, not execution
-time. Fresh locals come from `analysis.tw`'s `next_local_id`.
+time. A closure created by the deferred expression is a function of its own whose body
+names what it captures, so the same snapshots are renamed there and in the closures
+nested in it. When several specializations of a function create the same closure, each
+capture list gets its own copy. Fresh locals start above `analysis.tw`'s `next_local_id`
+of every function, because a snapshot can be named in more than one.
 
 ## Support modules
 

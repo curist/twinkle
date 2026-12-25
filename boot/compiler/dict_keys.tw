@@ -1,0 +1,525 @@
+//! Which types can be the key of a `Dict` or the element of a `Set`, and where a module uses
+//! another one.
+//!
+//! The runtime can only hash a closed set of types. A type variable is no error, because the
+//! types that it stands for decide: `monomorphize` checks those.
+
+use lib.source.diagnostics as diag
+use lib.source.span.{Span}
+
+use .ast.{
+  Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, punned_value, type_param_names,
+}
+use .mono_type.{MonoType, TypeId, type_key}
+use .resolver.{ResolvedEnv}
+use .type_util.{type_parts}
+
+pub type KeyUse = { DictKey, SetElement }
+
+/// A type at a place where it is hashed.
+pub type HashedType = .{ ty: MonoType, used_as: KeyUse }
+
+pub fn is_key_type(env: ResolvedEnv, ty: MonoType) Bool {
+  case ty {
+    // Not known here, or an error of its own.
+    .MetaVar(_) => true,
+    .ErrorType => true,
+    .Anyref_ => true,
+    // No value of this type is ever hashed.
+    .Never => true,
+    .Named(tid, _) => case env.lookup_type_def(tid) {
+      .Some(.Alias(_, _, _)) => is_key_type(env, env.expand_aliases(ty)),
+      _ => false,
+    },
+    _ => is_usual_key(ty),
+  }
+}
+
+/// Whether a type within `ty` is hashed but cannot be.
+pub fn has_unsupported_key(env: ResolvedEnv, ty: MonoType) Bool {
+  has_unusual_key(ty) and unsupported_keys(env, ty, []).len() > 0
+}
+
+// A quick look that can only be wrong if it says yes. Nearly all types end here.
+fn has_unusual_key(ty: MonoType) Bool {
+  case ty {
+    .Vector(inner) => has_unusual_key(inner),
+    .Dict(key, value) => !is_usual_key(key) or has_unusual_key(value),
+    .Named(_, args) => args.len() > 0 and !args.all(is_usual_key),
+    .Function(params, ret) => has_unusual_key(ret) or params.any(has_unusual_key),
+    .Optional(inner) => has_unusual_key(inner),
+    .Result(ok, err) => has_unusual_key(ok) or has_unusual_key(err),
+    _ => false,
+  }
+}
+
+fn is_usual_key(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .String => true,
+    .Byte => true,
+    .Var(_) => true,
+    _ => false,
+  }
+}
+
+// Add to `found` the types within `ty` that are hashed but cannot be.
+fn unsupported_keys(env: ResolvedEnv, ty: MonoType, found: Vector<HashedType>) Vector<HashedType> {
+  hashed_types(env, ty, fn(key) { !is_key_type(env, key) }, found)
+}
+
+/// Add to `found` the type variables within `ty` that stand for a hashed type.
+pub fn hashed_vars(env: ResolvedEnv, ty: MonoType, found: Vector<HashedType>) Vector<HashedType> {
+  hashed_types(
+    env,
+    ty,
+    fn(key) {
+      case key {
+        .Var(_) => true,
+        _ => false,
+      }
+    },
+    found,
+  )
+}
+
+fn hashed_types(
+  env: ResolvedEnv,
+  ty: MonoType,
+  wanted: fn(MonoType) Bool,
+  found: Vector<HashedType>,
+) Vector<HashedType> {
+  case ty {
+    .Dict(key, value) => {
+      found = hashed_types(env, key, wanted, found)
+
+      if wanted(key) {
+        found = .append(.{ ty: key, used_as: .DictKey })
+      }
+
+      hashed_types(env, value, wanted, found)
+    },
+    .Named(tid, args) => {
+      for arg, i in args {
+        found = hashed_types(env, arg, wanted, found)
+
+        if wanted(arg) {
+          case use_of_param(env, tid, i) {
+            .Some(used_as) => found = .append(.{ ty: arg, used_as }),
+            .None => {},
+          }
+        }
+      }
+
+      found
+    },
+    .Vector(inner) => hashed_types(env, inner, wanted, found),
+    .Optional(inner) => hashed_types(env, inner, wanted, found),
+    .Result(ok, err) => hashed_types(env, err, wanted, hashed_types(env, ok, wanted, found)),
+    .Function(params, ret) => hashed_types(
+      env,
+      ret,
+      wanted,
+      params.fold(found, fn(acc, param) { hashed_types(env, param, wanted, acc) }),
+    ),
+    _ => found,
+  }
+}
+
+// A type parameter of a declared type.
+type ParamPlace = .{ tid: TypeId, index: Int, used_as: KeyUse }
+
+// Whether the values of the declared type `tid` hash its type parameter number `index`, in a
+// field of their own or of a type in one. Types can refer to each other in circles.
+fn use_of_param(env: ResolvedEnv, tid: TypeId, index: Int) KeyUse? {
+  places: Vector<ParamPlace> = [.{ tid, index, used_as: .DictKey }]
+  i := 0
+
+  for i < places.len() {
+    place := places[i]
+    i = .inc()
+    (type_name, params, parts) := case env.lookup_type_def(place.tid) {
+      .Some(.Record(name, params, fields)) => (name, params, fields.map(fn(f) { f.ty })),
+      .Some(.Sum(name, params, variants)) => (
+        name,
+        params,
+        variants.fold([], fn(all: Vector<MonoType>, v) { all.concat(v.fields) }),
+      ),
+      .Some(.Alias(name, params, target)) => (name, params, [target]),
+      .None => continue,
+    }
+
+    if place.index >= params.len() {
+      continue
+    }
+
+    if type_name == "Set" {
+      place.used_as = .SetElement
+    }
+
+    param := MonoType.Var(params[place.index].name)
+
+    if parts.any(fn(part) { has_key(part, param) }) {
+      return .Some(place.used_as)
+    }
+
+    places = parts.fold(places, fn(all, part) { add_places(all, part, param, place.used_as) })
+  }
+
+  .None
+}
+
+fn has_key(ty: MonoType, param: MonoType) Bool {
+  case ty {
+    .Dict(key, value) => key == param or has_key(key, param) or has_key(value, param),
+    _ => type_parts(ty).any(fn(part) { has_key(part, param) }),
+  }
+}
+
+// Add the places where `ty` gives `param` to a declared type.
+fn add_places(places: Vector<ParamPlace>, ty: MonoType, param: MonoType, used_as: KeyUse) Vector<
+  ParamPlace,
+> {
+  case ty {
+    .Named(tid, args) => {
+      for arg, index in args {
+        if arg == param and !places.any(fn(p) { p.tid == tid and p.index == index }) {
+          places = .append(.{ tid, index, used_as })
+        }
+      }
+    },
+    _ => {},
+  }
+
+  type_parts(ty).fold(places, fn(all, part) { add_places(all, part, param, used_as) })
+}
+
+/// The error for `key` at `span`. `reason` says how the code there needs it.
+pub fn unsupported_key_error(span: Span, key: HashedType, reason: String) diag.DiagKind {
+  .Error(
+    .UnsupportedKey(
+      .{
+        span,
+        ty: key.ty,
+        used_as: case key.used_as {
+          .DictKey => "a key of a `Dict`",
+          .SetElement => "an element of a `Set`",
+        },
+        reason,
+      },
+    ),
+  )
+}
+
+// ── Types in the source ─────────────────────────────────────────────
+type TypeScope = .{ env: ResolvedEnv, type_vars: Vector<String> }
+
+type KeyError = .{ key: HashedType, error: diag.DiagKind }
+
+// The types in the declarations of a module, apart from function bodies.
+fn declared_keys(env: ResolvedEnv, module: Module) Vector<KeyError> {
+  module.items.fold([], fn(found, item) { keys_in_declaration(env, item, found) })
+}
+
+fn keys_in_declaration(env: ResolvedEnv, item: Item, found: Vector<KeyError>) Vector<KeyError> {
+  case item {
+    .Type(decl) => {
+      scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
+
+      case decl.def {
+        .Record(fields) => fields.fold(found, fn(acc, f) { scope.in_type(acc, f.ty) }),
+        .Sum(variants) => variants.fold(found, fn(acc, v) { v.fields.fold(acc, scope.in_type) }),
+        .Alias(target) => scope.in_type(found, target),
+        .ErrorDef(_) => found,
+      }
+    },
+    .Function(decl) => {
+      scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
+      scope.in_signature(found, decl.params, decl.return_type)
+    },
+    _ => found,
+  }
+}
+
+// The types that function bodies and top-level statements write.
+fn keys_in_code(env: ResolvedEnv, module: Module) Vector<KeyError> {
+  found: Vector<KeyError> = []
+
+  for item in module.items {
+    case item {
+      .Function(decl) => {
+        scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
+        found = scope.types_in_block(found, decl.body)
+      },
+      .Stmt(stmt) => found = TypeScope.{ env, type_vars: [] }.types_in_stmt(found, stmt),
+      _ => {},
+    }
+  }
+
+  found
+}
+
+fn in_signature(scope: TypeScope, found: Vector<KeyError>, params: Vector<Param>, ret: TypeExpr?) Vector<
+  KeyError,
+> {
+  scope.in_optional_type(params.fold(found, fn(acc, p) { scope.in_optional_type(acc, p.ty) }), ret)
+}
+
+fn in_optional_type(scope: TypeScope, found: Vector<KeyError>, ty: TypeExpr?) Vector<KeyError> {
+  case ty {
+    .Some(written) => scope.in_type(found, written),
+    .None => found,
+  }
+}
+
+fn in_type(scope: TypeScope, found: Vector<KeyError>, written: TypeExpr) Vector<KeyError> {
+  case written.kind {
+    .Applied(path, args) => {
+      name := path.segments.join(".")
+      found = args.fold(found, scope.in_type)
+
+      for arg, i in args {
+        used_as := case name {
+          "Dict" => if i == 0 {
+            KeyUse.DictKey
+          } else {
+            continue
+          },
+          _ => case scope.env
+            .lookup_type(name)
+            .and_then(fn(entry) { use_of_param(scope.env, entry.id, i) }) {
+            .Some(used_as) => used_as,
+            .None => continue,
+          },
+        }
+
+        case scope.env.resolve_type_expr(arg, scope.type_vars).ty {
+          .Some(ty) => if !is_key_type(scope.env, ty) {
+            key := HashedType.{ ty, used_as }
+            error := unsupported_key_error(arg.span, key, "not allowed here")
+            found = .append(.{ key, error })
+          },
+          .None => {},
+        }
+      }
+
+      found
+    },
+    .Function(params, ret) => scope.in_type(params.fold(found, scope.in_type), ret),
+    .Optional(inner) => scope.in_type(found, inner),
+    .Result(ok, err) => scope.in_type(scope.in_type(found, ok), err),
+    .Tuple(elems) => elems.fold(found, scope.in_type),
+    _ => found,
+  }
+}
+
+fn types_in_block(scope: TypeScope, found: Vector<KeyError>, block: Block) Vector<KeyError> {
+  block.fold_block(found, scope.types_in_stmt, scope.types_in_expr)
+}
+
+fn types_in_stmt(scope: TypeScope, found: Vector<KeyError>, stmt: Stmt) Vector<KeyError> {
+  found = case stmt {
+    .Let(ls) => scope.in_optional_type(found, ls.ty),
+    .LetPattern(lp) => scope.in_optional_type(found, lp.ty),
+    _ => found,
+  }
+  stmt.fold_stmt(found, scope.types_in_expr, scope.types_in_block)
+}
+
+fn types_in_expr(scope: TypeScope, found: Vector<KeyError>, expr: Expr) Vector<KeyError> {
+  found = case expr.kind {
+    .Closure(params, ret, _) => scope.in_signature(found, params, ret),
+    _ => found,
+  }
+  expr.fold_parts(found, scope.types_in_expr, scope.types_in_block)
+}
+
+// ── Inferred types ──────────────────────────────────────────────────
+/// What the checker knows about the expressions of a module.
+pub type TypedModule = .{
+  env: ResolvedEnv,
+  module: Module,
+  type_map: Dict<Int, MonoType>,
+  // The function that a method call or a call through a module name calls, by callee.
+  called: fn(Int) String?,
+}
+
+// `sources` are uses of generic functions that bring such a type in, `others` the rest.
+type Inferred = .{ sources: Vector<KeyError>, others: Vector<KeyError> }
+
+pub type KeyErrors = .{
+  errors: Vector<diag.DiagKind>,
+  // Errors that can come from another module of an import cycle. They count only if no module
+  // of the cycle has another error.
+  follow_ups: Vector<diag.DiagKind>,
+}
+
+/// The errors at the types that are written in a module.
+pub fn written_errors(env: ResolvedEnv, module: Module) Vector<diag.DiagKind> {
+  declared_keys(env, module).concat(keys_in_code(env, module)).map(fn(e) { e.error })
+}
+
+/// One error for each mistake: at each written type, and where an inferred one comes from. A
+/// type that is inferred and also written somewhere is wrong there. `in_expressions` says
+/// whether an expression has such a type.
+pub fn key_errors(typed: TypedModule, in_expressions: Bool) KeyErrors {
+  declared := declared_keys(typed.env, typed.module)
+
+  if declared.len() == 0 and !in_expressions {
+    return .{ errors: [], follow_ups: [] }
+  }
+
+  written := declared.concat(keys_in_code(typed.env, typed.module))
+  found := Inferred.{ sources: [], others: [] }
+  statements := Inferred.{ sources: [], others: [] }
+
+  for item in typed.module.items {
+    case item {
+      .Function(decl) => {
+        own := typed.keys_in_block(.{ sources: [], others: [] }, decl.body)
+        found.sources = .concat(own.sources)
+        found.others = .concat(own.others)
+      },
+      .Stmt(stmt) => statements = typed.keys_in_stmt(statements, stmt),
+      _ => {},
+    }
+  }
+
+  sources := statements.sources.concat(found.sources).filter(fn(e) { !has_key_of(written, e) })
+  errors := in_source_order(written.concat(sources).map(fn(e) { e.error }))
+  others := statements.others.concat(found.others)
+
+  .{
+    errors,
+    follow_ups: if errors.len() == 0 and others.len() > 0 {
+      [others[0].error]
+    } else {
+      []
+    },
+  }
+}
+
+fn has_key_of(errors: Vector<KeyError>, other: KeyError) Bool {
+  key := type_key(other.key.ty)
+  errors.any(fn(e) { type_key(e.key.ty) == key })
+}
+
+fn keys_of(typed: TypedModule, found: Vector<HashedType>, expr: Expr) Vector<HashedType> {
+  case typed.type_map[expr.id] {
+    .Some(ty) => unsupported_keys(typed.env, ty, found),
+    .None => found,
+  }
+}
+
+fn keys_of_tail(typed: TypedModule, found: Vector<HashedType>, block: Block) Vector<HashedType> {
+  case block.tail {
+    .Some(tail) => typed.keys_of(found, tail),
+    .None => found,
+  }
+}
+
+fn keys_in_block(typed: TypedModule, found: Inferred, block: Block) Inferred {
+  block.fold_block(found, typed.keys_in_stmt, typed.keys_in_expr)
+}
+
+fn keys_in_stmt(typed: TypedModule, found: Inferred, stmt: Stmt) Inferred {
+  stmt.fold_stmt(found, typed.keys_in_expr, typed.keys_in_block)
+}
+
+fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
+  parts: Vector<HashedType> = []
+  is_source := typed.names_generic(expr)
+
+  case expr.kind {
+    // The type of a function shows what the call makes of it, so the call counts instead.
+    .Call(callee, args) => {
+      is_source = typed.names_generic(callee)
+      operands := case callee.kind {
+        .Field(base, _) => [base].concat(args),
+        _ => if is_source {
+          args
+        } else {
+          [callee].concat(args)
+        },
+      }
+      found = operands.fold(found, typed.keys_in_expr)
+      parts = operands.fold(parts, typed.keys_of)
+    },
+    _ => {
+      found = expr.fold_parts(found, typed.keys_in_expr, typed.keys_in_block)
+      parts = expr.fold_parts(parts, typed.keys_of, typed.keys_of_tail)
+      parts = entries(expr).fold(
+        parts,
+        fn(acc, entry) {
+          if entry.value.is_none() {
+            typed.keys_of(acc, punned_value(entry))
+          } else {
+            acc
+          }
+        },
+      )
+    },
+  }
+
+  for key in typed.keys_of([], expr) {
+    if parts.any(fn(part) { type_key(part.ty) == type_key(key.ty) }) {
+      continue
+    }
+
+    shown := typed.type_map[expr.id].map(fn(ty) { typed.env.ty_to_string_env(ty) }).unwrap_or("_")
+    error := unsupported_key_error(expr.span, key, "the type of this is `${shown}`")
+    entry := KeyError.{ key, error }
+
+    if !is_source {
+      found.others = .append(entry)
+    } else if !has_key_of(found.sources, entry) {
+      found.sources = .append(entry)
+    }
+  }
+
+  found
+}
+
+fn entries(expr: Expr) Vector<RecordEntry> {
+  case expr.kind {
+    .Record(entries) => entries,
+    .NamedRecord(_, entries) => entries,
+    _ => [],
+  }
+}
+
+// Whether `expr` names a function that has another type at each use.
+fn names_generic(typed: TypedModule, expr: Expr) Bool {
+  name := case expr.kind {
+    .Ident(name) => name,
+    .Field(base, field) => case typed.called(expr.id) {
+      .Some(name) => name,
+      .None => case base.kind {
+        .Ident(owner) => "${typed.env.static_owner(owner)}.${field}",
+        _ => return false,
+      },
+    },
+    _ => return false,
+  }
+  sig := typed.env
+    .lookup_function(name)
+    .or_else(fn() { typed.env.lookup_registered_function(name) })
+
+  case sig {
+    .Some(found) => found.type_params.len() > 0,
+    .None => false,
+  }
+}
+
+/// Sort errors by their place. Those of one file are together.
+pub fn in_source_order(errors: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  errors.sort_by(fn(a, b) {
+    (x, y) := (a.span(), b.span())
+
+    cond {
+      x.file_id != y.file_id => x.file_id.compare(y.file_id),
+      x.start != y.start => x.start.compare(y.start),
+      _ => x.end.compare(y.end),
+    }
+  })
+}

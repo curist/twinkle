@@ -763,7 +763,7 @@ fn test_tail_closure_call_emits_return_call_ref() Result<Void, String> {
 
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
-  try assert.str_contains(wat, "return_call_ref $$ft_fn_i64_i64")
+  try assert.str_contains(wat, "return_call_ref $$ft_fn1_i64_i64")
 
   // The ref.test fallback path still uses the universal call_ref
   try assert.str_contains(wat, "ref.test")
@@ -836,7 +836,6 @@ fn mk_emit_ctx(
     func_sym_map: Dict.new(),
     prepared_funcs: Dict.new(),
     extern_imports: Dict.new(),
-    is_init_func: false,
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table: Dict.new(),
@@ -1876,6 +1875,21 @@ fn test_link_program_keeps_vector_set_persistent_for_loop_alias() Result<Void, S
   .Ok({})
 }
 
+fn test_link_program_keeps_writes_to_uneven_vectors_persistent() Result<Void, String> {
+  // `set_in_place` has no coverage on uneven tries, so a change that starts to use it
+  // on these results must first test it there.
+  wat := try compile_fixture_to_linked_wat(
+    "${sound_uniqueness_fixtures_dir()}/uneven_vector_set.tw",
+  )
+  for op in ["concat", "slice", "drop_last", "set"] {
+    try assert.is_true(wat_has_call(wat, "rt_arr__${op}"))
+  }
+  for suffix in ["", "_i64"] {
+    try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place${suffix}"))
+  }
+  .Ok({})
+}
+
 fn test_link_program_emits_dict_set_in_place_for_owned_dict() Result<Void, String> {
   wat := try compile_fixture_to_linked_wat(
     "${sound_uniqueness_fixtures_dir()}/phase8d_dict_set_fresh.tw",
@@ -2082,6 +2096,10 @@ pub fn suite() runner.Suite {
     .test(
       "link_program keeps vector set persistent for a loop-carried aliased vector",
       test_link_program_keeps_vector_set_persistent_for_loop_alias,
+    )
+    .test(
+      "link_program keeps writes to joined, cut and shortened vectors persistent",
+      test_link_program_keeps_writes_to_uneven_vectors_persistent,
     )
     .test(
       "link_program emits dict$set_in_place for an owned dict",

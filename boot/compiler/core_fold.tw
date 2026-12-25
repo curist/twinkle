@@ -1,19 +1,20 @@
-//! Generic one-level child traversal for Core IR analysis passes.
+//! Generic one-level child traversal for Core IR passes: `fold_children` to analyse,
+//! `map_children` to rewrite.
 //!
-//! `fold_children` is the SINGLE exhaustive enumeration of every CoreExprKind's
-//! immediate CoreExpr children. Analysis passes keep explicit arms only for the
-//! nodes they specialize and delegate the rest via `_ => fold_children(...)`,
-//! whose default soundly recurses into all children.
+//! Together they are the SINGLE exhaustive enumeration of every CoreExprKind's
+//! immediate CoreExpr children. Passes keep explicit arms only for the nodes they
+//! specialize and delegate the rest via `_ => fold_children(...)` or
+//! `_ => map_children(...)`, whose default soundly recurses into all children.
 //!
-//! INVARIANT: keep this `case` exhaustive — NEVER add a `_ =>` arm here. Adding a
-//! CoreExprKind variant must break this function until its children are wired;
-//! that is the compiler-enforced checklist keeping every analysis pass correct.
+//! INVARIANT: keep each `case` exhaustive — NEVER add a `_ =>` arm here. Adding a
+//! CoreExprKind variant must break both functions until its children are wired;
+//! that is the compiler-enforced checklist keeping every pass correct.
 //!
-//! BINDING-UNAWARE: this folds `Let` body and `Match` arm bodies with no context
+//! BINDING-UNAWARE: they visit `Let` body and `Match` arm bodies with no context
 //! change. Scope-sensitive passes (threading a bound-set) must special-case
-//! `Let`/`Match` themselves and must NOT delegate them to `fold_children`.
+//! `Let`/`Match` themselves and must NOT delegate them.
 
-use compiler.core_ir.{CoreExpr}
+use compiler.core_ir.{CoreExpr, FieldInit, MatchArm}
 
 pub fn fold_children<A>(expr: CoreExpr, acc: A, f: fn(A, CoreExpr) A) A {
   case expr.kind {
@@ -78,4 +79,184 @@ pub fn fold_children<A>(expr: CoreExpr, acc: A, f: fn(A, CoreExpr) A) A {
       f(cur, idx)
     },
   }
+}
+
+/// Fold over a chain of `Let`s without recursing along it: `f` sees each bound value
+/// in order, then the expression the chain ends with. An `expr` that is not a `Let`
+/// is a chain of its own. Statement lists lower to such chains, and recursing over
+/// a long one exhausts the stack.
+pub fn fold_let_chain<A>(expr: CoreExpr, acc: A, f: fn(A, CoreExpr) A) A {
+  cur := expr
+  done := false
+
+  for !done {
+    case cur.kind {
+      .Let(_, value, body) => {
+        acc = f(acc, value)
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  f(acc, cur)
+}
+
+/// A rewritten expression together with the state threaded through the rewrite.
+pub type Mapped<S> = .{ expr: CoreExpr, state: S }
+
+type MappedList<S> = .{ exprs: Vector<CoreExpr>, state: S }
+
+fn map_list<S>(exprs: Vector<CoreExpr>, state: S, f: fn(S, CoreExpr) Mapped<S>) MappedList<S> {
+  out: Vector<CoreExpr> = []
+
+  for e in exprs {
+    r := f(state, e)
+    state = r.state
+    out = .append(r.expr)
+  }
+
+  .{ exprs: out, state }
+}
+
+/// Rebuild `expr` with each immediate child replaced by `f`, threading `state`
+/// through the children in order.
+pub fn map_children<S>(expr: CoreExpr, state: S, f: fn(S, CoreExpr) Mapped<S>) Mapped<S> {
+  case expr.kind {
+    .LitInt(_) => {},
+    .LitFloat(_) => {},
+    .LitBool(_) => {},
+    .LitStr(_) => {},
+    .LitVoid => {},
+    .Local(_) => {},
+    .GlobalLocal(_) => {},
+    .GlobalFunc(_) => {},
+    .MakeClosure(_, _) => {},
+    .Continue => {},
+    .Let(local, value, body) => {
+      v := f(state, value)
+      b := f(v.state, body)
+      state = b.state
+      expr.kind = .Let(local, v.expr, b.expr)
+    },
+    .Assign(local, value) => {
+      v := f(state, value)
+      state = v.state
+      expr.kind = .Assign(local, v.expr)
+    },
+    .GlobalSet(gid, value) => {
+      v := f(state, value)
+      state = v.state
+      expr.kind = .GlobalSet(gid, v.expr)
+    },
+    .BinOp(op, lhs, rhs) => {
+      l := f(state, lhs)
+      r := f(l.state, rhs)
+      state = r.state
+      expr.kind = .BinOp(op, l.expr, r.expr)
+    },
+    .UnOp(op, inner) => {
+      v := f(state, inner)
+      state = v.state
+      expr.kind = .UnOp(op, v.expr)
+    },
+    .Call(callee, args) => {
+      c := f(state, callee)
+      a := map_list(args, c.state, f)
+      state = a.state
+      expr.kind = .Call(c.expr, a.exprs)
+    },
+    .ContractCall(contract, method, recv, args) => {
+      r := f(state, recv)
+      a := map_list(args, r.state, f)
+      state = a.state
+      expr.kind = .ContractCall(contract, method, r.expr, a.exprs)
+    },
+    .If(cond_e, then_e, else_e) => {
+      c := f(state, cond_e)
+      t := f(c.state, then_e)
+      e := f(t.state, else_e)
+      state = e.state
+      expr.kind = .If(c.expr, t.expr, e.expr)
+    },
+    .Match(scrut, arms) => {
+      s := f(state, scrut)
+      state = s.state
+      new_arms: Vector<MatchArm> = []
+
+      for arm in arms {
+        b := f(state, arm.body)
+        state = b.state
+        new_arms = .append(.{ pattern: arm.pattern, body: b.expr })
+      }
+
+      expr.kind = .Match(s.expr, new_arms)
+    },
+    .Loop(body) => {
+      b := f(state, body)
+      state = b.state
+      expr.kind = .Loop(b.expr)
+    },
+    .Break(val) => case val {
+      .Some(v) => {
+        r := f(state, v)
+        state = r.state
+        expr.kind = .Break(.Some(r.expr))
+      },
+      .None => {},
+    },
+    .Return(val) => case val {
+      .Some(v) => {
+        r := f(state, v)
+        state = r.state
+        expr.kind = .Return(.Some(r.expr))
+      },
+      .None => {},
+    },
+    .Defer(inner) => {
+      r := f(state, inner)
+      state = r.state
+      expr.kind = .Defer(r.expr)
+    },
+    .Record(type_id, fields) => {
+      new_fields: Vector<FieldInit> = []
+
+      for fi in fields {
+        r := f(state, fi.value)
+        state = r.state
+        new_fields = .append(.{ field: fi.field, value: r.expr })
+      }
+
+      expr.kind = .Record(type_id, new_fields)
+    },
+    .RecordGet(target, field) => {
+      r := f(state, target)
+      state = r.state
+      expr.kind = .RecordGet(r.expr, field)
+    },
+    .RecordUpdate(base, field, value) => {
+      b := f(state, base)
+      v := f(b.state, value)
+      state = v.state
+      expr.kind = .RecordUpdate(b.expr, field, v.expr)
+    },
+    .Variant(type_id, variant, args) => {
+      a := map_list(args, state, f)
+      state = a.state
+      expr.kind = .Variant(type_id, variant, a.exprs)
+    },
+    .ArrayLit(elems) => {
+      a := map_list(elems, state, f)
+      state = a.state
+      expr.kind = .ArrayLit(a.exprs)
+    },
+    .Index(base, idx) => {
+      b := f(state, base)
+      i := f(b.state, idx)
+      state = i.state
+      expr.kind = .Index(b.expr, i.expr)
+    },
+  }
+
+  .{ expr, state }
 }

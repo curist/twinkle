@@ -277,12 +277,13 @@ fn is_empty_array_value(op: AnfOp) Bool {
 // String and Vector seeds both accept a non-empty local/param source (a
 // literal of any length, or a `String`- or `Vector<_>`-typed local/param): the
 // rewrite lowers them to `string$builder_from(acc)` / `vector$builder_from(acc)`,
-// which COPY the seed into a private builder (the runtime deep-copies the
-// seed's tail, `ArrayCopy` at `arr.tw:5414`) and never mutate it, so a non-empty
-// (or shared/interned/aliased) seed is sound — no ownership proof needed (Plan
-// 3, string and vector halves). `acc_mono` is the accumulator local's mono
-// type, used to classify an `AInit(.ALocal)` seed whose source is not
-// structurally an empty array.
+// which copy the seed's tail into a private buffer and never mutate the seed, so a
+// non-empty (or shared/interned/aliased) seed is sound and needs no ownership proof.
+// A vector builder still shares the seed's tree, and so does the vector it freezes
+// to: whether that result may be updated in place is for the ownership analysis to
+// decide (see the builder entries in `opt/semantics.tw`). `acc_mono` is the
+// accumulator local's mono type, used to classify an `AInit(.ALocal)` seed whose
+// source is not structurally an empty array.
 fn seed_family(
   op: AnfOp,
   str_push: FuncId,
@@ -298,7 +299,7 @@ fn seed_family(
       .Some(_) => .Some(SeedFamily.{ push_id: vec_push, family: "vector", from_base: false }),
       .None => case acc_mono {
         // A non-empty `String`- or `Vector<_>`-typed local seed (`acc := base`)
-        // — sound because `builder_from` copies.
+        // — sound because `builder_from` never writes to it.
         .Some(.String) => .Some(SeedFamily.{ push_id: str_push, family: "string", from_base: true }),
         .Some(.Vector(_)) => .Some(
           SeedFamily.{ push_id: vec_push, family: "vector", from_base: true },

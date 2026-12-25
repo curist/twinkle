@@ -15,6 +15,7 @@ use compiler.graph_scc
 use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.cache
 use compiler.query.fingerprint
 use compiler.query.progress
@@ -22,8 +23,8 @@ use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use compiler.query.type_registry
 use compiler.resolver.{
-  ExportedType, ModuleExports, ResolveResult, ResolvedEnv, TypeEntry, extract_exports_for_module,
-  has_top_level_statements,
+  ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
+  duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
 }
 use compiler.unused_imports
 use lib.json
@@ -119,6 +120,8 @@ pub type AnalysisState = .{
   shared_type_origins: Dict<Int, String>,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
+  // The modules that each module of the program imports, as discovery found them.
+  import_edges: Dict<String, Vector<String>>,
   timed: Bool,
   timings: FrontendTimings,
   counts: FrontendCounts,
@@ -275,6 +278,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     shared_type_origins: base.type_origins,
     module_order: [],
     module_runners: Dict.new(),
+    import_edges: Dict.new(),
     timed: case proc.env("TWINKLE_TIMINGS") {
       .Some(_) => true,
       .None => false,
@@ -516,6 +520,7 @@ fn resolve_and_check_local(
   env: ResolvedEnv,
   source: overlay.SourceText,
   prior_diagnostics: Vector<AnalysisDiag>,
+  dep_plan: DependencyPlan,
 ) LocalCheck!AnalysisError {
   shadow_diags := reserved_stdlib_shadow_diags(parsed, canonical)
   if shadow_diags.len() > 0 {
@@ -534,6 +539,18 @@ fn resolve_and_check_local(
   }
 
   resolved := resolved_out.value
+  missing := missing_imports(state.cache, dep_plan)
+  resolved.diagnostics = missing.diags
+    .concat(duplicate_imports(state.interfaces, dep_plan, resolved.env))
+    .concat(missing.without_follow_ups(resolved.diagnostics))
+    .concat(
+      duplicate_methods(
+        resolved.env,
+        state.interfaces,
+        canonical,
+        resolved.env.own_methods(parsed.module),
+      ),
+    )
 
   if resolved.diagnostics.len() > 0 {
     state.cache = .clear_typed_and_later(canonical)
@@ -553,14 +570,249 @@ fn resolve_and_check_local(
 
   checked := checked_out.value
 
-  if checked.diagnostics.len() > 0 {
+  errors := if checked.diagnostics.len() > 0 {
+    checked.diagnostics
+  } else {
+    checked.follow_ups
+  }
+
+  if errors.len() > 0 {
     state.cache = .clear_lowered_and_hash(canonical)
-    diags := wrap_diags(source, "check", checked.diagnostics, type_name_snapshot(checked.env))
+    diags := wrap_diags(source, "check", errors, type_name_snapshot(checked.env))
 
     return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
   }
 
   .Ok(.{ state, checked })
+}
+
+/// The errors for names that `use` takes from a module that does not export them, and these
+/// names as the importer would use them.
+type MissingImports = .{ diags: Vector<diag.DiagKind>, names: Dict<String, Bool> }
+
+fn missing_imports(store: cache.Store, dep_plan: DependencyPlan) MissingImports {
+  missing := MissingImports.{ diags: [], names: Dict.new() }
+
+  for dep in dep_plan.dependencies {
+    items := case dep.items {
+      .Some(items) => items,
+      .None => continue,
+    }
+    module := case store.latest_parsed(dep.canonical_path) {
+      .Some(parsed) => parsed.module,
+      .None => continue,
+    }
+
+    for item in items {
+      (name, alias, span) := item.parts()
+      reason: diag.MissingImportReason = case module.declared(name) {
+        .Exported => continue,
+        .Nowhere => .NotThere,
+        .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
+        .InExtern(block) => .InExtern(block),
+      }
+      missing.names[alias.unwrap_or(name)] = true
+      missing.diags = .append(
+        .Error(.MissingImport(.{ span, name, module_name: dep.label, reason })),
+      )
+    }
+  }
+
+  missing
+}
+
+/// The errors of a module but those that say again that a name is missing.
+fn without_follow_ups(missing: MissingImports, diags: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
+  diags.filter(fn(d) {
+    case d {
+      .Error(.UndefinedType(e)) => !missing.names.has(e.name),
+      _ => true,
+    }
+  })
+}
+
+type ImportedName = .{ dep: imports.PlannedDep, name: String, ty: MonoType? }
+
+/// The errors for names that `use` gives to two things, of two modules or of one, or to a value
+/// and a module. `env` knows all types.
+/// The same type can come from two modules, since one can re-export it.
+fn duplicate_imports(
+  interfaces: Dict<String, ModuleInterface>,
+  dep_plan: DependencyPlan,
+  env: ResolvedEnv,
+) Vector<diag.DiagKind> {
+  diags := imports.duplicate_modules(dep_plan.dependencies)
+
+  // Types start with an uppercase letter, functions and values do not.
+  bound: Dict<String, ImportedName> = Dict.new()
+
+  modules: Dict<String, Bool> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind == .Import and dep.items.is_none() {
+      modules[dep.alias] = true
+    }
+  }
+
+  for dep in dep_plan.dependencies {
+    exports := case interfaces[dep.canonical_path] {
+      .Some(interface) => interface.exports,
+      .None => continue,
+    }
+
+    for item in dep.items.unwrap_or([]) {
+      (name, alias, span) := item.parts()
+      ty := exports.visible_types
+        .find(fn(t) { t.name == name })
+        .map(fn(t) { env.meaning_of(t.entry.id) })
+      is_function := exports.functions.any(fn(f) { f.name == name })
+      is_value := !is_function and exports.values.any(fn(v) { v.name == name })
+      exported := ty.is_some() or is_function or is_value
+
+      if !exported {
+        continue
+      }
+
+      binding := alias.unwrap_or(name)
+
+      // `config.size` would mean the module. A function has no fields, so it is no clash.
+      if is_value and modules.has(binding) and !bound.has(binding) {
+        bound[binding] = .{ dep, name, ty }
+        diags = .append(
+          .Error(
+            .DuplicateName(
+              .{
+                span,
+                kind: "import",
+                name: binding,
+                other: .Some("a module is imported as `${binding}` too; name one of them with `as`"),
+              },
+            ),
+          ),
+        )
+        continue
+      }
+
+      first := bound[binding].unwrap_or(.{ dep, name, ty })
+      bound[binding] = first
+
+      same := first.dep.canonical_path == dep.canonical_path and first.name == name
+
+      if same or ty.is_some() and first.ty == ty {
+        continue
+      }
+
+      diags = .append(
+        .Error(
+          .DuplicateName(
+            .{
+              span,
+              kind: "import",
+              name: binding,
+              other: .Some("also imported from `${first.dep.label}`"),
+            },
+          ),
+        ),
+      )
+    }
+  }
+
+  diags
+}
+
+/// The module other than `canonical` with a method called `name` on the type `tid`.
+fn other_method_owner(
+  env: ResolvedEnv,
+  interfaces: Dict<String, ModuleInterface>,
+  canonical: String,
+  tid: TypeId,
+  name: String,
+) String? {
+  for module_path, interface in interfaces {
+    exports := interface.exports
+
+    for exported in exports.visible_types.concat(exports.support_types) {
+      if env.method_source_tid(exported.entry) != tid {
+        continue
+      }
+
+      for method in exports.methods[exported.entry.id.id].unwrap_or([]) {
+        if method.method_name != name {
+          continue
+        }
+
+        for f in exports.functions.concat(exports.support_functions) {
+          if f.name == method.function_name {
+            owner := f.origin.map(fn(origin) { origin.module_path }).unwrap_or(module_path)
+
+            if owner != canonical {
+              return .Some(owner)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  .None
+}
+
+/// The errors for the methods of a module that re-exports the type of another one, if a third
+/// module or that one has them too.
+fn duplicate_methods(
+  env: ResolvedEnv,
+  interfaces: Dict<String, ModuleInterface>,
+  canonical: String,
+  methods: Vector<OwnMethod>,
+) Vector<diag.DiagKind> {
+  collect method in methods {
+    if !method.imported {
+      continue
+    }
+
+    case other_method_owner(env, interfaces, canonical, method.tid, method.name) {
+      .Some(owner) => duplicate_method(method, owner),
+      .None => continue,
+    }
+  }
+}
+
+/// The same for a group of modules that import each other, for each of them. Its members do
+/// not have complete interfaces yet.
+fn duplicate_methods_of_group(
+  interfaces: Dict<String, ModuleInterface>,
+  members: Vector<GroupMember>,
+) Vector<Vector<diag.DiagKind>> {
+  for m in members {
+    interfaces = .remove(m.canonical)
+  }
+
+  own := collect m in members {
+    m.resolved_env.own_methods(m.parsed.module)
+  }
+
+  collect m, i in members {
+    diags := duplicate_methods(m.resolved_env, interfaces, m.canonical, own[i])
+
+    for method in own[i] {
+      if !method.imported {
+        continue
+      }
+
+      for other, j in members {
+        // Of two modules that re-export the type, only one gets the error.
+        same := own[j].any(fn(o) { o.tid == method.tid
+          and o.name == method.name and (!o.imported or other.canonical.compare(m.canonical) == .Lt) })
+
+        if i != j and same {
+          diags = .append(duplicate_method(method, other.canonical))
+          break
+        }
+      }
+    }
+
+    diags
+  }
 }
 
 /// Publish a module's interface, capturing its local types from
@@ -898,22 +1150,23 @@ fn convert_unused_import_diags(
       .Warning(.UnusedImport(d)) => d.binding,
       _ => "import",
     }
-    fix := report.SuggestedFix.{
-      title: "remove unused import `${binding}`",
-      edits: [
-        report.FixEdit.{
-          start: item.edit.use_span.start,
-          end: item.edit.use_span.end,
-          replacement: item.edit.replacement,
+    fixes: Vector<report.SuggestedFix> = case item.edit {
+      .Some(edit) => [
+        .{
+          title: "remove unused import `${binding}`",
+          edits: [
+            .{ start: edit.use_span.start, end: edit.use_span.end, replacement: edit.replacement },
+          ],
         },
       ],
+      .None => [],
     }
     AnalysisDiag.{
       identity: source.identity,
       version: source.version,
       kind: item.kind,
       stage: "import",
-      data: fixes_to_json([fix]),
+      data: fixes_to_json(fixes),
       type_names: empty_type_names(),
     }
   }
@@ -928,18 +1181,91 @@ type LocalFindings = .{
   lints: Vector<LintHit>,
 }
 
+// Whether something may happen because the `use` statement at `use_start` loads its module.
+// The modules that this one imports count too. What is not known counts as doing something.
+fn import_acts_on_load(state: AnalysisState, dep_plan: DependencyPlan, use_start: Int) Bool {
+  open := collect dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.span.start != use_start {
+      continue
+    }
+
+    dep.canonical_path
+  }
+
+  if open.len() == 0 {
+    return true
+  }
+
+  seen: Dict<String, Bool> = Dict.new()
+
+  for open.len() > 0 {
+    path := open[open.len() - 1]
+    open = .drop_last()
+
+    if seen.has(path) {
+      continue
+    }
+
+    seen[path] = true
+
+    case (state.cache.latest_parsed(path), state.import_edges[path]) {
+      (.Some(parsed), .Some(imported)) => if unused_imports.acts_on_load(parsed.module) {
+        return true
+      } else {
+        open = .concat(imported)
+      },
+      _ => return true,
+    }
+  }
+  false
+}
+
+// The public extern functions of each module that is imported as a whole, by the start of
+// its `use` statement.
+fn imported_extern_functions(state: AnalysisState, dep_plan: DependencyPlan) Dict<
+  Int,
+  Vector<String>,
+> {
+  found: Dict<Int, Vector<String>> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.items.is_some() {
+      continue
+    }
+
+    case state.interfaces[dep.canonical_path] {
+      .Some(interface) => found[dep.span.start] = collect f in interface.exports.functions {
+        if f.sig.extern_module.is_none() {
+          continue
+        }
+
+        f.name
+      },
+      .None => {},
+    }
+  }
+
+  found
+}
+
 fn collect_local_findings(
   state: AnalysisState,
   parsed: cache.ParsedModule,
   checked: checker.CheckResult,
   source: overlay.SourceText,
-  is_internal: Bool,
+  dep_plan: DependencyPlan,
 ) LocalFindings {
+  is_internal := dep_plan.is_internal
+
   // Unused import warnings for non-internal modules.
   warns: Vector<AnalysisDiag> = []
 
   if !is_internal {
-    import_result := unused_imports.check_unused_imports(parsed.module)
+    import_result := unused_imports.check_unused_imports(
+      parsed.module,
+      state.imported_extern_functions(dep_plan),
+      fn(use_start) { state.import_acts_on_load(dep_plan, use_start) },
+    )
 
     if import_result.items.len() > 0 {
       warns = convert_unused_import_diags(source, import_result)
@@ -1224,7 +1550,15 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
 /// invalidates every member's typecheck/lower artifacts, not just the edited
 /// file. Siblings are sorted for deterministic cache keys independent of Tarjan
 /// traversal order within the component.
-fn fold_group_sibling_hashes(deps_hash: Int, member: String, group: Vector<GroupMember>) Int {
+///
+/// The interfaces that only a sibling imports count too: a type or an inferred result from
+/// there can reach any member. `outside` has their hash for each member.
+fn fold_group_sibling_hashes(
+  deps_hash: Int,
+  member: String,
+  group: Vector<GroupMember>,
+  outside: Dict<String, Int>,
+) Int {
   h := keys.mix_word(deps_hash, keys.hash_text("group-siblings"))
   sorted := group.sort_by(fn(a, b) { a.canonical.compare(b.canonical) })
 
@@ -1235,6 +1569,7 @@ fn fold_group_sibling_hashes(deps_hash: Int, member: String, group: Vector<Group
 
     h = keys.mix_word(h, keys.hash_text(sib.canonical))
     h = keys.mix_word(h, sib.source_hash)
+    h = keys.mix_word(h, outside[sib.canonical].unwrap_or(0))
   }
 
   h
@@ -1324,6 +1659,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
   }
 
   env := ienv.env
+  env.module_path = canonical
 
   if dep_plan.is_internal {
     env = add_internal_buf_builtins(env)
@@ -1357,6 +1693,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     env,
     loaded.source,
     [],
+    dep_plan,
   ) {
     .Ok(v) => v,
     .Err(err) => return .{
@@ -1388,7 +1725,7 @@ fn resolve_singleton(base: ResolvedEnv, state: AnalysisState, canonical: String)
     parsed_load.parsed,
     local.checked,
     loaded.source,
-    dep_plan.is_internal,
+    dep_plan,
   )
 
   if next.timed {
@@ -1505,7 +1842,7 @@ fn find_group_back_edge(
 ///   B — resolve references for all members against own-decls + merged sibling
 ///       declaration interfaces; re-publish a signature-complete (opaque-type)
 ///       interface so a sibling's typecheck sees its function signatures.
-///   C — circular-alias check per member (see limitation note below).
+///   C — circular-alias check over the whole group.
 ///   D — typecheck + publish per member, attributing the member's own types via
 ///       its step-A INDEX range.
 type GroupTypeBundle = .{
@@ -1578,6 +1915,83 @@ fn inject_group_member_types(env: ResolvedEnv, bundle: GroupTypeBundle, overwrit
   }
 
   cur
+}
+
+fn has_alias(bundle: GroupTypeBundle) Bool {
+  bundle.types.any(is_alias)
+}
+
+fn is_alias(entry: TypeEntry) Bool {
+  case entry.def {
+    .Some(.Alias(_, _, _)) => true,
+    _ => false,
+  }
+}
+
+type ResolvedMembers = .{ state: AnalysisState, members: Vector<GroupMember> }
+
+/// Resolve the references of all members. Each member's env is its own declarations plus the
+/// selectively-merged declaration interfaces of the sibling group members it imports. After
+/// resolving, re-publish a signature-complete (opaque-type) interface so later members'
+/// typechecks see resolved sibling function signatures.
+fn resolve_group_references(
+  state: AnalysisState,
+  members: Vector<GroupMember>,
+  known: GroupTypeBundle,
+) ResolvedMembers {
+  mset := build_member_set(members.map(fn(m) { m.canonical }))
+  resolved := collect m in members {
+    // Seed sibling-declared types under their canonical ids + origins so the
+    // import-merge dedups references back to those ids rather than minting fresh
+    // ones (the cross-cycle identity split). Own types dedup harmlessly.
+    env := inject_group_member_types(m.decl_env, known, false)
+
+    for dep in m.dep_plan.dependencies {
+      if !mset.has(dep.canonical_path) {
+        continue
+      }
+
+      case state.interfaces[dep.canonical_path] {
+        .Some(iface) => env = merge_import_interface(env, dep, iface),
+        .None => {},
+      }
+    }
+
+    diags := m.decl_diags
+
+    // An imported type cannot have the name of one that the module declares.
+    for item in m.parsed.module.items {
+      decl := case item {
+        .Type(decl) => (decl.name, decl.span),
+        .ExternType(decl) => (decl.name, decl.span),
+        _ => continue,
+      }
+
+      own := m.decl_env.lookup_type(decl._0).map(fn(t) { t.id })
+
+      if env.lookup_type(decl._0).map(fn(t) { t.id }) != own {
+        diags = .append(duplicate_type(m.parsed.module, decl._0, decl._1))
+
+        // The declaration must not end up in the imported type.
+        env = own.map(fn(tid) { env.bind_type(decl._0, tid) }).unwrap_or(env)
+      }
+    }
+
+    r := env.resolve_references(m.parsed.module, diags)
+    exports := opaque_type_exports(
+      extract_exports_for_module(r.env, m.parsed.module, m.canonical, Dict.new()),
+    )
+    state.interfaces[m.canonical] = make_module_interface(
+      m.canonical,
+      exports,
+      state.shared_type_origins,
+    )
+    m.resolved_env = r.env
+    m.resolved_diags = r.diagnostics
+    m
+  }
+
+  .{ state, members: resolved }
 }
 
 fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String>) GroupResult {
@@ -1751,6 +2165,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
 
     ext_env := ext_res.env
+    ext_env.module_path = lm.canonical
 
     if lm.dep_plan.is_internal {
       ext_env = add_internal_buf_builtins(ext_env)
@@ -1773,54 +2188,86 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     step_a = .append(member)
   }
 
-  // Step B — resolve references for all members. Each member's env is its own
-  // declarations plus the selectively-merged declaration interfaces of the
-  // sibling group members it imports. After resolving, re-publish a
-  // signature-complete (opaque-type) interface so later members' typechecks see
-  // resolved sibling function signatures.
-  step_b: Vector<GroupMember> = []
+  // Step B — resolve references for all members.
   decl_bundle := group_member_type_bundle(step_a, false)
 
   for ma in step_a {
-    // Seed sibling-declared types under their canonical ids + origins so the
-    // import-merge dedups references back to those ids rather than minting fresh
-    // ones (the cross-cycle identity split). Own types dedup harmlessly.
-    env_b := inject_group_member_types(ma.decl_env, decl_bundle, false)
-
-    for dep in ma.dep_plan.dependencies {
-      if !mset.has(dep.canonical_path) {
-        continue
-      }
-
-      case cur.interfaces[dep.canonical_path] {
-        .Some(iface) => env_b = merge_import_interface(env_b, dep, iface),
-        .None => {},
-      }
-    }
-
     cur.note_progress(.Resolving, ma.canonical)
-    r := env_b.resolve_references(ma.parsed.module, ma.decl_diags)
-    sig_exports := opaque_type_exports(
-      extract_exports_for_module(r.env, ma.parsed.module, ma.canonical, Dict.new()),
-    )
-    sig_iface := make_module_interface(ma.canonical, sig_exports, cur.shared_type_origins)
-    cur.interfaces[ma.canonical] = sig_iface
-    member := ma
-    member.resolved_env = r.env
-    member.resolved_diags = r.diagnostics
-    step_b = .append(member)
   }
 
-  // Step C — circular-alias check. Run per member over its resolved env. A
-  // type-alias cycle that spans modules is an edge case neither this nor the
-  // back-edge path catches across the module boundary; per-member is acceptable
-  // for this MVP.
-  step_c: Vector<GroupMember> = []
+  resolved := cur.resolve_group_references(step_a, decl_bundle)
 
-  for mb in step_b {
-    member := mb
-    member.resolved_diags = mb.resolved_env.detect_circular_aliases(mb.resolved_diags)
-    step_c = .append(member)
+  // Step C — circular-alias check, over the aliases of all members.
+  resolved_bundle := group_member_type_bundle(resolved.members, true)
+  step_c := collect mb in resolved.members {
+    env := inject_group_member_types(mb.resolved_env, resolved_bundle, true)
+    mb.resolved_diags = env.detect_circular_aliases(mb.idx_start..mb.idx_end, mb.resolved_diags)
+    mb
+  }
+
+  // An alias stands for its target wherever its name is resolved. The first time, a member
+  // did not know the targets of its siblings' aliases, so resolve again with them.
+  if resolved_bundle.has_alias() and step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
+    all_types := inject_group_member_types(step_c[0].resolved_env, resolved_bundle, true)
+    decl_bundle.types = collect entry, i in decl_bundle.types {
+      known := resolved_bundle.types[i]
+
+      if is_alias(known) {
+        known.with_expanded_target(all_types)
+      } else {
+        entry
+      }
+    }
+    resolved = cur.resolve_group_references(step_a, decl_bundle)
+    step_c = resolved.members
+    resolved_bundle = group_member_type_bundle(step_c, true)
+  }
+
+  cur = resolved.state
+
+  missing := collect mc in step_c {
+    missing_imports(cur.cache, mc.dep_plan)
+  }
+  step_c = collect mc, i in step_c {
+    mc.resolved_diags = missing[i].without_follow_ups(mc.resolved_diags)
+    mc
+  }
+
+  // This needs types without another error, such as circular aliases.
+  if step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
+    method_diags := duplicate_methods_of_group(cur.interfaces, step_c)
+    step_c = collect mc, i in step_c {
+      env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
+      mc.resolved_diags = duplicate_imports(cur.interfaces, mc.dep_plan, env).concat(
+        method_diags[i],
+      )
+      mc
+    }
+  }
+
+  step_c = collect mc, i in step_c {
+    mc.resolved_diags = missing[i].diags.concat(mc.resolved_diags)
+    mc
+  }
+
+  // As without a cycle, a module is only checked if all names that it imports are clear.
+  unresolved: Vector<AnalysisDiag> = []
+
+  for mc in step_c {
+    unresolved = .concat(
+      wrap_diags(mc.source, "resolve", mc.resolved_diags, type_name_snapshot(mc.resolved_env)),
+    )
+  }
+
+  if unresolved.len() > 0 {
+    return .{
+      member_envs: Dict.new(),
+      state: cur.clear_group_artifacts(members).mark_members_failed(members),
+      diagnostics: unresolved,
+      ok: false,
+      rewrites: [],
+      lints: [],
+    }
   }
 
   // Step D — typecheck every member first, then publish only if the whole group
@@ -1832,9 +2279,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   group_lints: Vector<LintHit> = []
   typed_members: Vector<TypedGroupMember> = []
   group_ok := true
-  resolved_bundle := group_member_type_bundle(step_c, true)
-
-  for mc in step_c {
+  check_envs := collect mc in step_c {
     // Upgrade sibling types to their fully-resolved definitions so a value of a
     // sibling-defined record/enum keeps its fields during this member's typecheck.
     tc_env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
@@ -1850,12 +2295,45 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       }
     }
 
-    if mc.resolved_diags.len() > 0 {
-      diags := wrap_diags(mc.source, "resolve", mc.resolved_diags, type_name_snapshot(tc_env))
-      all_diags = .concat(diags)
-      group_ok = false
-      continue
+    // A function of the module itself hides an imported one.
+    for item in mc.parsed.module.items {
+      case item {
+        .Function(decl) => tc_env = .bind_function(decl.name, decl.name),
+        _ => {},
+      }
     }
+
+    tc_env
+  }
+  check_envs = with_methods_of_cycle(collect mc, i in step_c {
+    .{ path: mc.canonical, env: check_envs[i] }
+  })
+
+  // A function without a result annotation gets its type from its body, which can use
+  // functions of the other members. So these types are found for the whole group first.
+  settled := checker.settle_cycle(collect mc, i in step_c {
+    .{ path: mc.canonical, module: mc.parsed.module, env: check_envs[i] }
+  })
+  check_envs = settled.envs
+
+  for mc, i in step_c {
+    if settled.diagnostics[i].len() > 0 {
+      all_diags = .concat(
+        wrap_diags(mc.source, "check", settled.diagnostics[i], type_name_snapshot(check_envs[i])),
+      )
+      group_ok = false
+    }
+  }
+
+  follow_ups: Vector<AnalysisDiag> = []
+  outside: Dict<String, Int> = Dict.new()
+
+  for lm in loaded_members {
+    outside[lm.canonical] = dependency_hashes(cur.cache, external_dep_plan(lm.dep_plan, mset)).deps_hash
+  }
+
+  for mc, i in step_c {
+    tc_env := check_envs[i]
 
     t_hash0 := date.now()
     hashes := dependency_hashes(cur.cache, mc.dep_plan)
@@ -1864,7 +2342,12 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       cur.timings.dep_hashes = cur.timings.dep_hashes + (date.now() - t_hash0)
     }
 
-    group_deps_hash := fold_group_sibling_hashes(hashes.deps_hash, mc.canonical, loaded_members)
+    group_deps_hash := fold_group_sibling_hashes(
+      hashes.deps_hash,
+      mc.canonical,
+      loaded_members,
+      outside,
+    )
     context_hash := keys.mix_word(hashes.context_hash, mc.idx_start)
     runner := stage_runner.new(
       mc.canonical,
@@ -1890,7 +2373,16 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
       continue
     }
 
+    follow_ups = .concat(
+      wrap_diags(mc.source, "check", typed.follow_ups, type_name_snapshot(typed.env)),
+    )
     typed_members = .append(TypedGroupMember.{ member: mc, typed, runner, group_deps_hash })
+  }
+
+  // Without another error, these are the reason.
+  if group_ok and follow_ups.len() > 0 {
+    all_diags = follow_ups
+    group_ok = false
   }
 
   if !group_ok {
@@ -1928,7 +2420,7 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
     // Per-member unused-import + lint/rewrite findings, exactly as the per-module
     // path emits for each cycle member.
-    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan.is_internal)
+    findings := cur.collect_local_findings(mc.parsed, typed, mc.source, mc.dep_plan)
     all_diags = .concat(findings.diagnostics)
     group_rewrites = .concat(findings.rewrites)
     group_lints = .concat(findings.lints)
@@ -1969,6 +2461,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
 
   comps := graph_scc.strongly_connected(disc.order, disc.edges)
   cur := disc.state
+  cur.import_edges = disc.edges
   entry_env := base
   all_diags: Vector<AnalysisDiag> = []
   all_rewrites: Vector<RewriteHit> = []

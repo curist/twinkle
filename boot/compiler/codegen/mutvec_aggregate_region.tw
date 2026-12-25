@@ -421,6 +421,7 @@ fn atom_mono(f: AnfFunctionDef, a: Atom) MonoType? {
       .None => param_mono(f, l.id),
     },
     .ALitInt(_) => .Some(.Int),
+    .ALitByte(_) => .Some(.Byte),
     .ALitFloat(_) => .Some(.Float),
     .ALitBool(_) => .Some(.Bool),
     _ => .None,

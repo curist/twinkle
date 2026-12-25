@@ -1,17 +1,292 @@
 //! Lvalue assignment lowering.
+//!
+//! `w[i][j] = x` stands for `w = set(w, i, set(w[i], j, x))`, so the target appears
+//! twice: as what is written and as the old value inside it. A literal or a variable
+//! can stand in both places. Any other index is evaluated once, before the update, and
+//! kept in a local:
+//!
+//!     w[f()][g()][0] = x
+//!
+//!     a := f()
+//!     row := w[a]
+//!     b := g()
+//!     w = set(w, a, set(row, b, set(row[b], 0, x)))
+//!
+//! In generic code, `c[i]` may call the `at` of a user's type, and `c[i] = x` its `set_at`.
+//! A part of the target that `at` returns is therefore also kept in a local.
+//!
+//! What an index applies to is read before it, so `w[a]` fails before `g` runs. A
+//! variable in the target that may change while a later index runs is copied first.
 
 use compiler.ast.{Expr}
-use compiler.core_ir.{CoreExpr, CoreExprKind, FieldId, GlobalId, LocalId}
+use compiler.core_fold.{fold_children}
+use compiler.core_ir.{CoreExpr, CoreExprKind, FieldId, FuncId, GlobalId, LocalId}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.types.{find_field_index_in_type, type_id_from_mono}
+use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
-// ── Lvalue chain lowering ────────────────────────────────────────────
-pub type LvalueOut = .{ root: LocalId, update: CoreExpr, ctx: LowerCtx }
+type LvalueOut = .{ root: LocalId, update: CoreExpr, ctx: LowerCtx }
+
+type Binding = .{ local: LocalId, value: CoreExpr }
+
+// A variable in a target, by its expression id, and the bindings in front of it.
+// `shared` is true if other code can assign the variable during a call.
+type TargetVariable = .{ expr_id: Int, read: CoreExpr, position: Int, shared: Bool }
+
+// What to evaluate before the update, in order. `ctx.evaluated` has the locals.
+type TargetBindings = .{
+  bindings: Vector<Binding>,
+  variables: Vector<TargetVariable>,
+  ctx: LowerCtx,
+}
+
+/// Lower `target = value` for any target that starts from a variable, to an assignment
+/// of type `ty`. Returns None if the target cannot be assigned.
+pub fn lower_update(
+  ctx: LowerCtx,
+  target: Expr,
+  value: Expr,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut? {
+  enclosing := ctx.evaluated
+  out := bind_target(
+    .{ bindings: [], variables: [], ctx },
+    target,
+    starts_from_target(value, target),
+    lower_expr_fn,
+  )
+  vr := lower_expr_fn(out.ctx, value)
+  lv := try lower_lvalue_assign(vr.ctx, target, vr.expr, s, lower_expr_fn)
+  lv.ctx.evaluated = enclosing
+  result := CoreExpr.{ kind: .Assign(lv.root, lv.update), ty, span: s }
+
+  for i in 0..out.bindings.len() {
+    b := out.bindings[out.bindings.len() - 1 - i]
+    result = .{ kind: .Let(b.local, b.value, result), ty, span: s }
+  }
+
+  .Some(.{ expr: result, ctx: lv.ctx })
+}
+
+// `target = .method(x)` is parsed as `target = target.method(x)`, where the receiver
+// holds the very same index expressions as the target.
+fn starts_from_target(value: Expr, target: Expr) Bool {
+  target_index := case target.kind {
+    .Index(_, index) => index.id,
+    _ => return false,
+  }
+  cur := value
+
+  for true {
+    case cur.kind {
+      .Call(callee, _) => cur = callee,
+      .Field(base, _) => cur = base,
+      .Index(base, index) => {
+        if index.id == target_index {
+          return true
+        }
+
+        cur = base
+      },
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+// Evaluate into locals what the update would otherwise evaluate more than once. The
+// last index of a target is used once, unless the new value starts from the target.
+fn bind_target(
+  out: TargetBindings,
+  target: Expr,
+  repeat_last: Bool,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) TargetBindings {
+  case target.kind {
+    .Ident(_) => out.note_variable(target, false, lower_expr_fn),
+    .Field(base, _) => out.bind_base(base, lower_expr_fn),
+    .Index(base, index) => {
+      out = .bind_base(base, lower_expr_fn)
+
+      if !repeat_last {
+        return out
+      }
+
+      if is_literal_or_variable(index) {
+        return out.note_variable(index, true, lower_expr_fn)
+      }
+
+      case base.kind {
+        .Ident(_) => {},
+        _ => out = .bind_read(base, lower_expr_fn),
+      }
+
+      ir := lower_expr_fn(out.ctx, index)
+      out.ctx = ir.ctx
+
+      calls := has_call(ir.expr)
+
+      // Last to first, so that inserting a copy keeps the earlier positions valid.
+      for i in 0..out.variables.len() {
+        v := out.variables[out.variables.len() - 1 - i]
+
+        may_change := assigns(ir.expr, v.read) or v.shared and calls
+
+        if may_change and !out.ctx.evaluated.has(v.expr_id) {
+          out = .bind(v.expr_id, v.read, v.position)
+        }
+      }
+
+      out.bind(index.id, ir.expr, out.bindings.len())
+    },
+    _ => out,
+  }
+}
+
+// Bind what is evaluated to reach `base`, the part of the target that an index or a
+// field applies to.
+fn bind_base(out: TargetBindings, base: Expr, lower_expr_fn: fn(LowerCtx, Expr) ExprOut) TargetBindings {
+  out = .bind_target(base, true, lower_expr_fn)
+
+  // The `at` of a contract can be a function of the program, so it runs once.
+  case base.kind {
+    .Index(collection, _) => case out.ctx.expr_type(collection) {
+      .Var(_) => out.bind_read(base, lower_expr_fn),
+      _ => out,
+    },
+    _ => out,
+  }
+}
+
+// Read the part `base` of the target now and keep it in a local.
+fn bind_read(out: TargetBindings, base: Expr, lower_expr_fn: fn(LowerCtx, Expr) ExprOut) TargetBindings {
+  if out.ctx.evaluated.has(base.id) {
+    return out
+  }
+
+  r := lower_expr_fn(out.ctx, base)
+  out.ctx = r.ctx
+  out.bind(base.id, r.expr, out.bindings.len())
+}
+
+// A function that runs in a task may be suspended by a call, and top-level code then
+// assigns its variables. That matters for a variable used as an index. The target's
+// root is not affected: only top-level code can assign to a top-level variable, and
+// nothing else changes that variable while the assignment waits.
+fn note_variable(
+  out: TargetBindings,
+  expr: Expr,
+  is_index: Bool,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) TargetBindings {
+  name := case expr.kind {
+    .Ident(name) => name,
+    _ => return out,
+  }
+  in_function := out.ctx.current_fn_return_type != .None
+  shared := is_index and in_function and out.ctx.lookup_local(name) == .None
+  r := lower_expr_fn(out.ctx, expr)
+  out.ctx = r.ctx
+  out.variables = .append(.{ expr_id: expr.id, read: r.expr, position: out.bindings.len(), shared })
+  out
+}
+
+// Keep the value of the expression `expr_id` in a new local, bound at `position`.
+fn bind(out: TargetBindings, expr_id: Int, value: CoreExpr, position: Int) TargetBindings {
+  lo := out.ctx.alloc_anon_local()
+  out.ctx = lo.ctx
+  out.ctx.evaluated[expr_id] = lo.local
+
+  for v, i in out.variables {
+    if v.position > position {
+      out.variables[i].position = .inc()
+    }
+  }
+
+  out.bindings = .slice(0, position).append(.{ local: lo.local, value }).concat(
+    out.bindings.slice(position, out.bindings.len()),
+  )
+  out
+}
+
+fn is_literal_or_variable(expr: Expr) Bool {
+  case expr.kind {
+    .Ident(_) => true,
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    .Unary(.Neg, inner) => case inner.kind {
+      .IntLit(_) => true,
+      .FloatLit(_) => true,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+// Whether evaluating `expr` assigns the variable that `read` reads.
+fn assigns(expr: CoreExpr, read: CoreExpr) Bool {
+  case expr.kind {
+    .Assign(target, _) => {
+      same := case read.kind {
+        .Local(local) => local.id == target.id,
+        .GlobalLocal(gid) => gid.id == target.id,
+        _ => false,
+      }
+
+      if same {
+        return true
+      }
+    },
+    _ => {},
+  }
+
+  fold_children(expr, false, fn(found, child) { found or assigns(child, read) })
+}
+
+fn has_call(expr: CoreExpr) Bool {
+  case expr.kind {
+    .Call(_, _) => true,
+    .ContractCall(_, _, _, _) => true,
+    _ => fold_children(expr, false, fn(found, child) { found or has_call(child) }),
+  }
+}
+
+// Read the variable a target starts from. A local or parameter shadows a module
+// variable of the same name, as in any other read of the name.
+fn read_root(ctx: LowerCtx, base: Expr, name: String, root: LocalId, s: Span) CoreExpr {
+  kind: CoreExprKind = case ctx.evaluated[base.id] {
+    .Some(copy) => .Local(copy),
+    .None => case ctx.lookup_local(name) {
+      .Some(_) => .Local(root),
+      .None => .GlobalLocal(GlobalId.{ id: root.id }),
+    },
+  }
+  .{ kind, ty: ctx.expr_type(base), span: s }
+}
+
+// The collection `old` with `value` at `index`.
+fn replace_at(ctx: LowerCtx, old: CoreExpr, index: CoreExpr, value: CoreExpr, s: Span) CoreExpr {
+  builtin := fn(func_id: FuncId) {
+    CoreExprKind.Call(.{ kind: .GlobalFunc(func_id), ty: .Void, span: s }, [old, index, value])
+  }
+  ty := old.ty
+  kind := case ty {
+    .Var(_) => CoreExprKind.ContractCall(.IndexWrite, "set_at", old, [index, value]),
+    .Dict(_, _) => builtin(ctx.builtins.method_id("Dict", "set")),
+    _ => builtin(ctx.builtins.id("vector$set_unsafe")),
+  }
+  .{ kind, ty, span: s }
+}
 
 // Recursively lower an lvalue assignment: r.field = v, xs[i] = v, m[k] = v
 // Returns the root local and the update expression to assign to it.
-pub fn lower_lvalue_assign(
+fn lower_lvalue_assign(
   ctx: LowerCtx,
   lhs: Expr,
   rhs_core: CoreExpr,
@@ -35,16 +310,8 @@ pub fn lower_lvalue_assign(
             }
             fid_idx := find_field_index_in_type(ctx.env, base_ty, field_name)
             fid := FieldId.{ id: fid_idx }
-
-            // Decide base kind local-first so a local/param shadows a
-            // same-named module global (mirrors the Ident read path in
-            // lower_core.tw). A by-name module_globals check ignores shadowing.
-            base_kind: CoreExprKind = case ctx.lookup_local(name) {
-              .Some(_) => .Local(root_local),
-              .None => .GlobalLocal(GlobalId.{ id: root_local.id }),
-            }
             update := CoreExpr.{
-              kind: .RecordUpdate(.{ kind: base_kind, ty: base_ty, span: s }, fid, rhs_core),
+              kind: .RecordUpdate(read_root(ctx, base, name, root_local, s), fid, rhs_core),
               ty: base_ty,
               span: s,
             }
@@ -81,53 +348,21 @@ pub fn lower_lvalue_assign(
     .Index(base, index) => {
       // xs[i] = val → Assign(xs_local, Call(VECTOR_SET_UNSAFE, [xs, i, val]))
       // m[k] = val  → Assign(m_local, Call(DICT_SET, [m, k, val]))
+      // c[i] = val  → Assign(c_local, ContractCall(IndexWrite.set_at, [c, i, val]))
       case base.kind {
         .Ident(name) => case ctx.lookup_local_or_global(name) {
           .Some(root_local) => {
-            base_ty := ctx.expr_type(base)
             ir := lower_expr_fn(ctx, index)
-
-            // Dispatch on base type: Vector vs Dict
-            func_id := case base_ty {
-              .Dict(_, _) => ctx.builtins.method_id("Dict", "set"),
-              _ => ctx.builtins.id("vector$set_unsafe"),
-            }
-
-            // Decide base kind local-first so a local/param shadows a
-            // same-named module global (mirrors the Ident read path in
-            // lower_core.tw). A by-name module_globals check ignores shadowing.
-            base_kind: CoreExprKind = case ctx.lookup_local(name) {
-              .Some(_) => .Local(root_local),
-              .None => .GlobalLocal(GlobalId.{ id: root_local.id }),
-            }
-            update := CoreExpr.{
-              kind: .Call(
-                .{ kind: .GlobalFunc(func_id), ty: .Void, span: s },
-                [CoreExpr.{ kind: base_kind, ty: base_ty, span: s }, ir.expr, rhs_core],
-              ),
-              ty: base_ty,
-              span: s,
-            }
+            old := read_root(ctx, base, name, root_local, s)
+            update := replace_at(ctx, old, ir.expr, rhs_core, s)
             .Some(LvalueOut.{ root: root_local, update, ctx: ir.ctx })
           },
           .None => .None,
         },
         _ => {
-          base_ty := ctx.expr_type(base)
           br := lower_expr_fn(ctx, base)
           ir := lower_expr_fn(br.ctx, index)
-          func_id := case base_ty {
-            .Dict(_, _) => ctx.builtins.method_id("Dict", "set"),
-            _ => ctx.builtins.id("vector$set_unsafe"),
-          }
-          inner_update := CoreExpr.{
-            kind: .Call(
-              .{ kind: .GlobalFunc(func_id), ty: .Void, span: s },
-              [br.expr, ir.expr, rhs_core],
-            ),
-            ty: base_ty,
-            span: s,
-          }
+          inner_update := replace_at(ctx, br.expr, ir.expr, rhs_core, s)
           lower_lvalue_assign(ir.ctx, base, inner_update, s, lower_expr_fn)
         },
       }

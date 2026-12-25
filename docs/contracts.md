@@ -25,6 +25,9 @@ fn min<T: Ord>(a: T, b: T) T {
 }
 ```
 
+A method that provides a contract does not need `pub`: the compiler calls it for the types of
+other modules too. Only a call by name, as in `x.to_string()`, needs a public one there.
+
 Multiple bounds use `+`:
 
 ```tw
@@ -118,7 +121,44 @@ Auto-derivation:
 
 Explicit satisfaction:
 
-- A user-defined inherent `eq(self, other: Self) -> Bool` can witness `Eq`.
+- A user-defined inherent `eq(self, other: Self) -> Bool` witnesses `Eq` and replaces the
+  derived rule for that type. It applies wherever a value of the type is compared: with
+  `==`, on a type parameter, and as a part of a record, enum, tuple, `Vector`, `Option`,
+  `Result` or `Dict` value. (The keys of a `Dict` are looked up as usual.)
+- If the bounds of such an `eq` do not hold for some type arguments, the type does not
+  satisfy `Eq` with them.
+- A method called `eq` with other parameters or another result has no effect on `Eq`.
+- Inside such an `eq`, comparing a larger value that contains the type calls the `eq`
+  again. This is right for a part, as in `a.next == b.next` with `next: Self?`, but
+  `[a] == [b]` never ends and overflows the stack.
+
+Values with an identity:
+
+- Two values of type `Cell<T>`, `Channel<T>`, `Task<T>` or `Iterator<T>` are equal only if
+  they are the same one. `T` and what they hold do not matter: `Cell.new(1) == Cell.new(1)`
+  is false. This also holds where they are parts of larger values.
+
+The same reference on both sides:
+
+- A record, enum, tuple, `Vector`, `Option`, `Result` or `Dict` value compared with the same
+  reference is equal, and its parts are not compared. This also holds if a part has its own
+  `eq`, which is then not called. So `v == v` takes no time for a large `v`, and parts that
+  two values share are not walked.
+- A type's own `eq` is always called when two values of that type are compared, also when
+  both sides are the same reference: if it returns false for `a` and `a`, `a == a` is false.
+- The difference shows only if some part is not equal to itself: a NaN, or a value whose own
+  `eq` says so. `nan == nan` is false. With `v := [nan]`, `v == v` and `[v] == [v]` are true,
+  but `[nan] == [nan]` is false, because these are two vectors.
+- The order in which parts are compared is not specified, and comparing stops at the first
+  difference. An own `eq` should have no side effects, since it may not be called.
+- Do not rely on two values being the same reference. An enum, `Option` or `Result` value,
+  for example, is copied when it is stored in a `Vector` or read from one: with
+  `o: Float? = .Some(nan)`, `o == o` is true and `[o] == [o]` is false. To find a NaN, use
+  `Float.is_nan`.
+
+`x.eq(y)` is available on a type parameter with an `Eq` bound, as a call and as the
+function value `x.eq`, and means `x == y`. On a concrete type, `eq` is a method only if the
+type defines one.
 
 ## `Ord`
 
@@ -174,6 +214,15 @@ concrete operands, the type must satisfy the contract through the rules above.
 their direct positional read, and keyed `Dict<K, V>[K] -> V?` stays a separate
 special case (a future `KeyedRead<K, V>`).
 
+`c[i] = v` desugars to `c = IndexWrite.set_at(c, i, v)` when `c` is a type variable
+bounded `IndexWrite<E>`. A nested target such as `c[i][j] = v` and the shorthand
+`c[i] = .f()` also read `c[i]`, so they need `IndexRead<E>` as well. Evaluation order and
+nesting follow [spec §7.6](spec.md#76-update-syntax-desugaring). A missing bound is
+reported at the target.
+
+The indexing syntax is for `Vector`, `String`, `Dict` and type parameters. On a value of a
+user-defined type, call its `at` and `set_at` methods.
+
 `c[a..b]` desugars to `Sliceable.slice(c, a, b)` (returns `Self`, the half-open
 `[a, b)` sub-sequence). The index must be a literal range `a..b`; a stepped or
 stored `Range` value in index position is not accepted.
@@ -188,6 +237,18 @@ A general positional-access pattern over collections is provided by
 type with matching `len`/`at` inherent methods conforms. It backs the `c[i]`
 syntax hook above and lets generic algorithms (`find`/`position`/`region_eq`/
 `starts_with`) be written once over the bound and monomorphized to direct reads.
+
+**`IndexWrite<E>`** is implemented: `set_at(self, Int, E) Self` and
+`append(self, E) Self`. `Vector<T>` satisfies it (`E = T`), and so does any type with both
+inherent methods. It does not include reading; ask for `IndexRead<E> + IndexWrite<E>`
+where a function does both. `Dict<K, V>` is keyed and satisfies neither. Generic code over
+these two contracts compiles to the same operations as code written for `Vector`, in-place
+updates included.
+
+**`IntoIterator<E>`** is implemented: `iter(self) Iterator<E>`. `Set<T>` and `View<C>`
+satisfy it, and so does any type with a matching `iter`. `Vector`, `String` and `Dict` have
+no `iter` method: `for` handles them directly, and generic code can bound them by
+`IndexRead<E>` (not `Dict`).
 
 **`Sliceable`** is implemented: `slice(self, Int, Int) Self`. It is `Self`-only
 (no element type), so it needs none of the parameterized-contract machinery.

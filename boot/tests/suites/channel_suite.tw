@@ -32,6 +32,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a received task can be awaited by the receiver and by another task",
+      fn() {
+        ch: Channel<Task<Int>> = Channel.bounded(1)
+        try assert.is_ok(ch.send(Task.spawn(fn() { 3 })))
+        task := try ch.recv().ok_or("expected a task")
+        other := Task.spawn(fn() { task.await() + 1 })
+        try assert.equal(task.await(), 3)
+        try assert.equal(task.await(), 3)
+        try assert.equal(other.await(), 4)
+        .Ok({})
+      },
+    )
+    .test(
       "bounded channel buffers and drains in FIFO order",
       fn() {
         ch: Channel<Int> = Channel.bounded(2)

@@ -120,6 +120,18 @@ pub fn range_type_id(env: ResolvedEnv) TypeId {
   require_type_id(env, "Range")
 }
 
+/// The builtin types whose values have an identity. Two of them are equal only if they are
+/// the same one.
+pub fn identity_type_ids(env: ResolvedEnv) Vector<TypeId> {
+  collect name in ["Cell", "Channel", "Iterator", "Task"] {
+    case type_id_of(env, name) {
+      .Some(tid) => tid,
+      // An environment without builtin types has no values of them either.
+      .None => continue,
+    }
+  }
+}
+
 pub fn order_type(env: ResolvedEnv) MonoType {
   MonoType.Named(order_type_id(env), [])
 }

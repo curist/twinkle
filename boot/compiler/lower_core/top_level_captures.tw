@@ -1,0 +1,285 @@
+//! Capture by value for closures and defers created by top-level code.
+//!
+//! A module variable is a global, and rebinding the variable or updating an index or
+//! a field stores to that global again. A closure that reads the global when it runs
+//! would see the new value.
+//!
+//! So where a closure or a `defer` is created, each global that is stored to more than
+//! once and that it mentions is copied into a local, and the closure or deferred
+//! expression uses that local. From there it is an ordinary capture. Globals that are
+//! never written again keep being read directly and cost nothing.
+//!
+//! Named functions are not closures. They, and the closures they create, go on
+//! reading the module's variables when they run.
+
+use compiler.core_fold.{Mapped, fold_children, fold_let_chain, map_children}
+use compiler.core_ir.{CoreExpr, FunctionDef, LocalId}
+use compiler.mono_type.{MonoType}
+use lib.source.span.{Span}
+
+pub type TopLevelCaptures = .{
+  init_stmts: Vector<CoreExpr>,
+  hoisted: Vector<FunctionDef>,
+  next_local: Int,
+}
+
+// What stays fixed during the rewrite. `body_index` finds a closure's body in the
+// hoisted functions, `types` holds the declared types of this module's globals,
+// `written` the globals stored to after their definition, and `count` separates the
+// two kinds of `Assign` target: ids below it are globals.
+type Globals = .{
+  count: Int,
+  types: Dict<Int, MonoType>,
+  body_index: Dict<Int, Int>,
+  written: Dict<Int, Bool>,
+}
+
+// Globals stored to so far, and those stored to again.
+type Stores = .{ defined: Dict<Int, Bool>, written: Dict<Int, Bool> }
+
+type State = .{ hoisted: Vector<FunctionDef>, next_local: Int }
+
+type LetFrame = .{ local: LocalId, value: CoreExpr, ty: MonoType, span: Span }
+
+type GlobalCopy = .{ gid: Int, local: LocalId, ty: MonoType }
+
+/// `global_count` is the number of module globals; ids from there on are locals.
+pub fn capture_top_level_values(
+  init_stmts: Vector<CoreExpr>,
+  hoisted: Vector<FunctionDef>,
+  global_count: Int,
+  types: Dict<Int, MonoType>,
+  next_local: Int,
+) TopLevelCaptures {
+  globals := Globals.{ count: global_count, types, body_index: Dict.new(), written: Dict.new() }
+
+  for def, i in hoisted {
+    globals.body_index[def.func_id.id] = i
+  }
+
+  stores := Stores.{ defined: Dict.new(), written: Dict.new() }
+
+  for stmt in init_stmts {
+    stores = globals.collect_stores(stmt, hoisted, stores)
+  }
+
+  globals.written = stores.written
+
+  if globals.written.len() == 0 {
+    return .{ init_stmts, hoisted, next_local }
+  }
+
+  st := State.{ hoisted, next_local }
+
+  for stmt, i in init_stmts {
+    if creates_capture(stmt) {
+      r := globals.rewrite(stmt, st, Dict.new())
+      init_stmts[i] = r.expr
+      st = r.state
+    }
+  }
+
+  .{ init_stmts, hoisted: st.hoisted, next_local: st.next_local }
+}
+
+fn collect_stores(globals: Globals, expr: CoreExpr, hoisted: Vector<FunctionDef>, stores: Stores) Stores {
+  walk := fn(acc: Stores, e: CoreExpr) { globals.collect_stores(e, hoisted, acc) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, stores, walk),
+    .GlobalSet(gid, value) => {
+      if stores.defined.has(gid.id) {
+        stores.written[gid.id] = true
+      }
+
+      stores.defined[gid.id] = true
+      walk(stores, value)
+    },
+    .Assign(target, value) => {
+      if target.id >= 0 and target.id < globals.count {
+        stores.written[target.id] = true
+      }
+
+      walk(stores, value)
+    },
+    .MakeClosure(func_id, _) => case globals.body_index[func_id.id] {
+      .Some(i) => walk(stores, hoisted[i].body),
+      .None => stores,
+    },
+    _ => fold_children(expr, stores, walk),
+  }
+}
+
+fn creates_capture(expr: CoreExpr) Bool {
+  walk := fn(found: Bool, e: CoreExpr) { found or creates_capture(e) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, false, walk),
+    .MakeClosure(_, _) => true,
+    .Defer(_) => true,
+    _ => fold_children(expr, false, walk),
+  }
+}
+
+// The written globals that `expr` mentions, also through the closures it creates,
+// with their types.
+fn mentions(
+  globals: Globals,
+  expr: CoreExpr,
+  hoisted: Vector<FunctionDef>,
+  found: Dict<Int, MonoType>,
+) Dict<Int, MonoType> {
+  walk := fn(acc: Dict<Int, MonoType>, e: CoreExpr) { globals.mentions(e, hoisted, acc) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, found, walk),
+    .GlobalLocal(gid) => {
+      if globals.written.has(gid.id) {
+        found[gid.id] = expr.ty
+      }
+
+      found
+    },
+    .Assign(target, value) => {
+      if globals.written.has(target.id) and !found.has(target.id) {
+        // The value may be a diverging one, whose type is not the variable's.
+        found[target.id] = globals.types[target.id].unwrap_or(value.ty)
+      }
+
+      walk(found, value)
+    },
+    .MakeClosure(func_id, _) => case globals.body_index[func_id.id] {
+      .Some(i) => walk(found, hoisted[i].body),
+      .None => found,
+    },
+    _ => fold_children(expr, found, walk),
+  }
+}
+
+// Rewrites one expression. `copies` maps each global already copied for the closure
+// or defer around this expression to its local, and is empty in plain top-level code.
+fn rewrite(globals: Globals, expr: CoreExpr, st: State, copies: Dict<Int, LocalId>) Mapped<State> {
+  case expr.kind {
+    .GlobalLocal(gid) => case copies[gid.id] {
+      .Some(copy) => {
+        expr.kind = .Local(copy)
+        .{ expr, state: st }
+      },
+      .None => .{ expr, state: st },
+    },
+    .Assign(target, value) => {
+      r := globals.rewrite(value, st, copies)
+      expr.kind = .Assign(copies[target.id].unwrap_or(target), r.expr)
+      .{ expr, state: r.state }
+    },
+    .Let(_, _, _) => globals.rewrite_lets(expr, st, copies),
+    .MakeClosure(func_id, captures) => {
+      index := case globals.body_index[func_id.id] {
+        .Some(i) => i,
+        .None => return .{ expr, state: st },
+      }
+      used := globals.mentions(expr, st.hoisted, Dict.new())
+
+      if used.len() == 0 {
+        return .{ expr, state: st }
+      }
+
+      fresh := missing_copies(used, copies, st.next_local)
+      st.next_local = st.next_local + fresh.len()
+
+      copies = add_copies(copies, fresh)
+
+      // An assignment in the body lists the global itself as a capture.
+      captures = .filter(fn(id) { !globals.written.has(id.id) })
+
+      for gid in used.keys() {
+        case copies[gid] {
+          .Some(copy) => captures = .append(copy),
+          .None => {},
+        }
+      }
+
+      body := globals.rewrite(st.hoisted[index].body, st, copies)
+      st = body.state
+      st.hoisted[index].body = body.expr
+      expr.kind = .MakeClosure(func_id, captures)
+      .{ expr: bind_copies(fresh, expr), state: st }
+    },
+    .Defer(inner) => {
+      used := globals.mentions(inner, st.hoisted, Dict.new())
+      fresh := missing_copies(used, copies, st.next_local)
+      st.next_local = st.next_local + fresh.len()
+
+      copies = add_copies(copies, fresh)
+
+      r := globals.rewrite(inner, st, copies)
+      expr.kind = .Defer(r.expr)
+      .{ expr: bind_copies(fresh, expr), state: r.state }
+    },
+    _ => map_children(expr, st, fn(s, child) { globals.rewrite(child, s, copies) }),
+  }
+}
+
+// Statement chains are long, so walk them in a loop.
+fn rewrite_lets(globals: Globals, expr: CoreExpr, st: State, copies: Dict<Int, LocalId>) Mapped<
+  State,
+> {
+  frames: Vector<LetFrame> = []
+  cur := expr
+  done := false
+
+  for !done {
+    case cur.kind {
+      .Let(local, value, body) => {
+        r := globals.rewrite(value, st, copies)
+        st = r.state
+        frames = .append(.{ local, value: r.expr, ty: cur.ty, span: cur.span })
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  tail := globals.rewrite(cur, st, copies)
+  result := tail.expr
+
+  for i in 0..frames.len() {
+    frame := frames[frames.len() - 1 - i]
+    result = .{ kind: .Let(frame.local, frame.value, result), ty: frame.ty, span: frame.span }
+  }
+
+  .{ expr: result, state: tail.state }
+}
+
+fn missing_copies(used: Dict<Int, MonoType>, copies: Dict<Int, LocalId>, next_local: Int) Vector<
+  GlobalCopy,
+> {
+  fresh: Vector<GlobalCopy> = []
+
+  for gid, ty in used {
+    if !copies.has(gid) {
+      fresh = .append(.{ gid, local: .{ id: next_local + fresh.len() }, ty })
+    }
+  }
+
+  fresh
+}
+
+fn add_copies(copies: Dict<Int, LocalId>, fresh: Vector<GlobalCopy>) Dict<Int, LocalId> {
+  for copy in fresh {
+    copies[copy.gid] = copy.local
+  }
+
+  copies
+}
+
+// Read each global right before `expr`, which uses the copies.
+fn bind_copies(copies: Vector<GlobalCopy>, expr: CoreExpr) CoreExpr {
+  copies.fold(
+    expr,
+    fn(body, copy) {
+      global := CoreExpr.{ kind: .GlobalLocal(.{ id: copy.gid }), ty: copy.ty, span: body.span }
+      CoreExpr.{ kind: .Let(copy.local, global, body), ty: body.ty, span: body.span }
+    },
+  )
+}

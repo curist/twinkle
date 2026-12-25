@@ -1,0 +1,22 @@
+// Negative: the caller retains a closure over the receiver and invokes it after
+// the handoff. The original vector must stay persistent behind that capture.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    (i + 1) * 2
+  }
+  read_last := fn() Int { xs[size - 1] }
+  out := add_index(xs)
+  read_last() * 100 + out[size - 1]
+}
+
+println(run(4))

@@ -110,7 +110,6 @@ pub type EmitCtx = .{
   func_sym_map: Dict<Int, String>,
   prepared_funcs: Dict<Int, PreparedFunc>,
   extern_imports: Dict<Int, ExternImport>,
-  is_init_func: Bool,
   loop_depth: Int,
   scratch_anyref_local: Int,
   intrinsic_table: Dict<Int, IntrinsicTag>,

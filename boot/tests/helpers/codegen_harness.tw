@@ -31,6 +31,14 @@ pub fn run_exit_code(src: String) Result<Int, String> {
   .Ok(proc.run_wasm(wasm_bytes, ["test"], ""))
 }
 
+/// Like `run_exit_code`, for the program in the file `path` and the modules it uses.
+pub fn run_path_exit_code(path: String) Result<Int, String> {
+  case pipeline.compile_entry_path(path) {
+    .Ok(artifacts) => .Ok(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], "")),
+    .Err(err) => .Err(format_compile_error(err)),
+  }
+}
+
 pub fn codegen_src(src: String) Result<String, String> {
   inputs := try codegen_inputs(src)
   .Ok(codegen(inputs.anf, inputs.env, inputs.builtins))
@@ -63,5 +71,32 @@ pub fn codegen_linked(src: String) Result<LinkedModule, String> {
   case link(modules, .None) {
     .Ok(linked) => .Ok(linked),
     .Err(_) => .Err("link failed"),
+  }
+}
+
+// The WAT of the user function called `name` in the program `src`.
+pub fn user_func_wat(src: String, name: String) Result<String, String> {
+  wat := try codegen_src(src)
+  out := ""
+  found := false
+  in_func := false
+
+  for line in wat.lines() {
+    if in_func {
+      if line.starts_with("  (func ") {
+        return .Ok(out)
+      }
+      out = .concat(line).concat("\n")
+    } else if line.contains("(func $user__$") and line.contains("_".concat(name).concat(" ")) {
+      found = true
+      in_func = true
+      out = .concat(line).concat("\n")
+    }
+  }
+
+  if found {
+    .Ok(out)
+  } else {
+    .Err("missing user WAT function for ${name}")
   }
 }

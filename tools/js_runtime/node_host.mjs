@@ -19,6 +19,7 @@
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
+import { setFlagsFromString } from "node:v8";
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -152,3 +153,20 @@ export const nodeHost = {
   readStdinAsync: readStdinTimeoutAsync,
   isTerminal,
 };
+
+// 128 MB, the size tools/deno_v8_flags gives the Deno builds.
+const WASM_STACK_KB = 131072;
+
+/**
+ * Gives the compiler and the programs it runs more room than V8's default of about 1 MB.
+ *
+ * Both run on stacks made for suspendable Wasm, whose size is the smaller of these two V8
+ * flags at the time each stack is made. The main thread fixed its own limit when it started
+ * and keeps it, so runaway JavaScript still ends in a RangeError. The memory is reserved,
+ * not used, until a program recurses that deep. This works in Node; Deno reads the sizes
+ * only when the process starts.
+ */
+export function enlargeWasmStacks() {
+  setFlagsFromString(`--stack-size=${WASM_STACK_KB}`);
+  setFlagsFromString(`--wasm-stack-switching-stack-size=${WASM_STACK_KB}`);
+}

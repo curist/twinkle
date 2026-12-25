@@ -104,6 +104,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("expected ${fmt_ty(d.expected, ctx)}, found ${fmt_ty(d.found, ctx)}"),
     ),
+    .BareReturn(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found Void"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
     .WrongArity(d) => simple_error(
       "wrong number of arguments: expected ${d.expected}, found ${d.found}",
@@ -154,11 +160,18 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("not iterable"),
     ),
-    .NotIndexable(d) => simple_error(
-      "cannot index into `${fmt_ty(d.ty, ctx)}`",
-      d.span,
-      .Some("not indexable"),
-    ),
+    .NotIndexable(d) => {
+      message := "cannot index into `${fmt_ty(d.ty, ctx)}`"
+
+      case d.missing_bound {
+        .Some(bound) => simple_error(
+          "${message} without the bound `${bound}`",
+          d.span,
+          .Some("missing bound `${bound}`"),
+        ),
+        .None => simple_error(message, d.span, .Some("not indexable")),
+      }
+    },
     .NoMethod(d) => simple_error(
       "type `${fmt_ty(d.ty, ctx)}` has no method `${d.name}`",
       d.span,
@@ -174,11 +187,17 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some(d.reason),
     ),
+    .UnsupportedKey(d) => .{
+      severity: .Error,
+      title: "`${fmt_ty(d.ty, ctx)}` cannot be ${d.used_as}",
+      labels: [primary(d.span, .Some(d.reason))],
+      help_lines: diag.unsupported_key_help(d.ty),
+    },
     .CannotSynthesize(d) => .{
       severity: .Error,
-      title: "cannot synthesize type for this expression",
+      title: diag.unknown_type_title(d.form),
       labels: [primary(d.span, .None)],
-      help_lines: ["add a type annotation to help the type checker"],
+      help_lines: diag.unknown_type_help(d.named),
     },
     .AmbiguousType(d) => .{
       severity: .Error,
@@ -232,11 +251,24 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("use `for x in iter` instead of `for x, i in iter`"),
     ),
-    .PublicRebind(d) => simple_error(
-      "cannot rebind public binding `${d.name}`",
-      d.span,
-      .Some("public bindings are immutable"),
-    ),
+    .PublicRebind(d) => .{
+      severity: .Error,
+      title: "cannot rebind public binding `${d.name}`",
+      labels: [primary(d.span, .Some("an exported name is bound only once"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
+    .CapturedRebind(d) => .{
+      severity: .Error,
+      title: diag.captured_rebind_title(d.name, d.in_defer),
+      labels: [primary(d.span, .Some("bound outside"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
+    .ImportedRebind(d) => .{
+      severity: .Error,
+      title: diag.imported_rebind_title(d.name),
+      labels: [primary(d.span, .Some("only its own module can bind it"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .InvalidAssignTarget(d) => .{
       severity: .Error,
       title: "invalid assignment target",
@@ -293,8 +325,32 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
     .DuplicateName(d) => simple_error(
       "duplicate ${d.kind}: `${d.name}`",
       d.span,
-      .Some("already defined"),
+      .Some(d.other.unwrap_or("already defined")),
     ),
+    .MissingImport(d) => .{
+      severity: .Error,
+      title: diag.missing_import_title(d.name, d.module_name, d.reason),
+      labels: [
+        primary(
+          d.span,
+          case d.reason {
+            .Private(_) => .Some("only `${d.module_name}` can use it"),
+            _ => .Some("not exported by `${d.module_name}`"),
+          },
+        ),
+      ],
+      help_lines: diag.missing_import_help(d.name, d.reason),
+    },
+    .PrivateFunction(d) => .{
+      severity: .Error,
+      title: "function `${d.name}` of module `${d.module_name}` is not `pub`",
+      labels: [primary(d.span, .Some("only `${d.module_name}` can use it"))],
+      help_lines: if d.in_library {
+        []
+      } else {
+        ["declare it with `pub fn ${d.name}` to use it in other modules"]
+      },
+    },
     .FieldMethodCollision(d) => .{
       severity: .Error,
       title: "inherent method `${d.name}` conflicts with field `${d.name}` on `${d.type_name}`",
@@ -409,7 +465,11 @@ fn warning_to_report(w: WarningDiag, ctx: RenderCtx) Report {
       severity: .Warning,
       title: "unused import `${d.binding}`",
       labels: [primary(d.span, .None)],
-      help_lines: ["run `twk lint --fix-unused-imports` to remove automatically"],
+      help_lines: if d.acts_on_load {
+        ["its module does something when it is loaded; remove the import if you do not need that"]
+      } else {
+        ["run `twk lint --fix-unused-imports` to remove automatically"]
+      },
     },
     .MultilineSingleLine(d) => .{
       severity: .Warning,

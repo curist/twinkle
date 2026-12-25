@@ -1,0 +1,24 @@
+// Negative: a nested return would need its own freeze boundary. The ordinary
+// tail still returns the receiver, but the early exit keeps this persistent.
+fn early(xs: Vector<Int>) Vector<Int> {
+  n := xs.len()
+  i := 0
+  for i < n {
+    if xs[i] < 0 {
+      return xs
+    }
+    xs[i] = xs[i] + 1
+    i = .inc()
+  }
+  xs
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i - 2
+  }
+  out := early(xs)
+  out[0] * 10 + out[out.len() - 1]
+}
+
+println(run(5))

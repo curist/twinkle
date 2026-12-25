@@ -274,7 +274,7 @@ fn analyze_checker_cow() {
     eprintln!("\nTotal functions: {}", post_opt.functions.len());
 }
 
-const STALE_TWK_MESSAGE: &str = "missing `mutable decisions` section; target/twk is stale or was built before the mutable codegen audit. Rebuild with `make bundle-cli` or `make quick-bundle-cli`.";
+const STALE_TWK_MESSAGE: &str = "missing `post-S4 mutable decisions` section; target/twk is stale or was built before the mutable codegen audit. Rebuild with `make bundle-cli` or `make quick-bundle-cli`.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct MutableFamilySummary {
@@ -333,7 +333,7 @@ fn parse_mutable_codegen_audit(output: &str) -> Result<MutableCodegenAudit, Stri
 
     for line in output.lines() {
         let trimmed = line.trim();
-        if trimmed == "mutable decisions" {
+        if trimmed == "post-S4 mutable decisions" || trimmed == "mutable decisions" {
             in_mutable_decisions = true;
             continue;
         }
@@ -364,7 +364,7 @@ fn parse_mutable_codegen_audit(output: &str) -> Result<MutableCodegenAudit, Stri
         }
 
         if cols.len() != 9 {
-            return Err(format!("malformed mutable decisions row: {line:?}"));
+            break;
         }
 
         let func = cols[0];
@@ -623,12 +623,16 @@ fn mutable_codegen_default_analysis_paths_are_fast_fixtures() {
 fn parse_mutable_codegen_audit_counts_all_families() {
     let output = "family\tcandidates\tin_place\n\
 vector_set\t4\t0\n\
-mutable decisions\n\
+post-S4 mutable decisions\n\
 func\tlocal\tfamily\tpersistent\tmutable\temit\tstate\treason\tproof\n\
 fresh\tL3\tvector_set\tvector$set_unsafe\tvector$set_in_place\tvector$set_in_place\tselected\tMutableSelected\tphase8a:fresh:L3\n\
 alias\tL4\tvector_set\tvector$set_unsafe\tvector$set_in_place\tvector$set_unsafe\tabsent_fallback\tAbsent\t-\n\
 stale\tL5\tvector_set\tvector$set_unsafe\tvector$set_in_place\tvector$set_unsafe\tstale_or_ignored\tSourceLocalMismatch\tphase8a:stale:L5\n\
-dict\tL6\tdict_set\tDict.set\tdict$set_in_place\tDict.set\tpolicy_disabled\tPolicyDisabled\tphase8a:dict:L6\n";
+dict\tL6\tdict_set\tDict.set\tdict$set_in_place\tDict.set\tpolicy_disabled\tPolicyDisabled\tphase8a:dict:L6\n\
+\n\
+param-thaw\n\
+site\ttarget\treceiver\tfamily\texit\tselected_sibling\tfallback_reason\n\
+f1/L2\tbubble\tL1[0]\tvec_i64\tvector\tf3_bubble$mv\t-\n";
 
     let counts = parse_mutable_codegen_audit(output).expect("parse audit counts");
 

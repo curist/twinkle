@@ -10,7 +10,7 @@ use @std.testing as runner
 
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.prepare.{prepare_backend_preroute}
-use compiler.backend.prepared_ir.{PreparedFunc}
+use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc}
 use compiler.backend.route_typed_vec.{analyze_typed_payloads}
 use compiler.backend.tailify.{never_returning_funcs}
 use compiler.backend.typed_param_abi.{analyze_typed_repr, param_uses_typed_only}
@@ -138,6 +138,36 @@ boxed_capture_source :=
   \\run(8)
   \\
 
+// Two functions that each build one closure over a `Vector<Int>`: `typed` over a field
+// that is read unboxed, `boxed` over a parameter.
+shared_lambda_source :=
+  \\type Row = .{ id: Int, items: Vector<Int> }
+  \\fn typed(r: Row) fn() Int {
+  \\  items := r.items
+  \\  fn() { items[0] }
+  \\}
+  \\fn boxed(items: Vector<Int>) fn() Int { fn() { items[0] } }
+  \\f := typed(Row.{ id: 1, items: collect i in 0..3 { i } })
+  \\g := boxed([1, 2])
+  \\f() + g()
+  \\
+
+fn lambda_of(expr: PreparedExpr) Int? {
+  case expr {
+    .Let(_, .AMakeClosure(fid, _), _, _) => .Some(fid.id),
+    .Let(_, _, _, rest) => lambda_of(rest),
+    _ => .None,
+  }
+}
+
+fn build_lambda(expr: PreparedExpr, id: Int) PreparedExpr {
+  case expr {
+    .Let(slot, .AMakeClosure(_, fvs), sp, rest) => .Let(slot, .AMakeClosure(.{ id }, fvs), sp, rest),
+    .Let(slot, op, sp, rest) => .Let(slot, op, sp, build_lambda(rest, id)),
+    _ => expr,
+  }
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("typed param abi")
@@ -231,6 +261,38 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(repr.capture_abi.keys().len(), 0)
         .Ok({})
+      },
+    )
+    .test(
+      "a capture read typed-only keeps its field typed",
+      fn() {
+        p := try prepare_src(shared_lambda_source)
+        never := never_returning_funcs(p.funcs)
+        repr := analyze_typed_repr(p.funcs, p.builtins, first_user_type_id(), never)
+        try assert.equal(typed_count(repr.typed_fields), 1)
+        assert.equal(repr.capture_abi.len(), 1)
+      },
+    )
+    .test(
+      "a closure built from a boxed vector too demotes the field it captures",
+      fn() {
+        p := try prepare_src(shared_lambda_source)
+        shared := try p.funcs
+          .find(fn(pf) { pf.name == "typed" })
+          .and_then(fn(pf) { lambda_of(pf.body) })
+          .ok_or("no closure in `typed`")
+        funcs := p.funcs.map(fn(pf) {
+          if pf.name == "boxed" {
+            pf.body = build_lambda(pf.body, shared)
+          }
+          pf
+        })
+
+        // One capture slot cannot take both forms, and neither edge converts.
+        never := never_returning_funcs(funcs)
+        repr := analyze_typed_repr(funcs, p.builtins, first_user_type_id(), never)
+        try assert.equal(typed_count(repr.typed_fields), 0)
+        assert.equal(repr.capture_abi.len(), 0)
       },
     )
 }

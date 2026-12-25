@@ -1,0 +1,331 @@
+// A named function reads a top-level variable when it runs, so it must see the value
+// the variable has at that moment, however the top-level code around the call has
+// rebound it. Each program is compiled and run.
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use compiler.pipeline
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\type P = .{ x: Int, items: Vector<Int> }
+  \\type Q = .{ p: P, n: Int }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\
+
+// Runs `body` as top-level statements. A failed check exits with its own number.
+fn assert_checks_pass(body: String) Result<Void, String> {
+  code := try codegen_harness.run_exit_code(header.concat(body))
+  assert.equal(code, 0)
+}
+
+fn assert_traps(body: String) Result<Void, String> {
+  code := try codegen_harness.run_exit_code(header.concat(body).concat("proc.exit(77)\n"))
+  assert.is_true(code != 0 and code != 77)
+}
+
+fn test_assignment() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\expect(get() == 1, 1)
+    \\y = 2
+    \\expect(get() == 2, 2)
+    \\y = y + get()
+    \\expect(get() == 4, 3)
+    \\
+    ,
+  )
+}
+
+fn test_new_binding_of_the_same_type() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\expect(get() == 1, 1)
+    \\y := y + 1
+    \\expect(get() == 2, 2)
+    \\y: Int = 3
+    \\expect(get() == 3, 3)
+    \\
+    ,
+  )
+}
+
+fn test_rebinding_in_blocks_and_loops() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\if get() == 1 { y = 2 }
+    \\expect(get() == 2, 1)
+    \\for i in 0..3 {
+    \\  y = y + i
+    \\  expect(get() == y, 2)
+    \\}
+    \\y = 9
+    \\{
+    \\  y := 50
+    \\  y = y + 1
+    \\  expect(get() == 9 and y == 51, 3)
+    \\}
+    \\case get() {
+    \\  9 => y = 10,
+    \\  _ => {},
+    \\}
+    \\expect(get() == 10, 4)
+    \\
+    ,
+  )
+}
+
+fn test_vectors() Result<Void, String> {
+  assert_checks_pass(
+    \\v := [1]
+    \\fs := [1.5]
+    \\fn first() Int { v[0] }
+    \\fn whole() Vector<Int> { v }
+    \\fn float() Float { fs[0] }
+    \\expect(first() == 1 and float() == 1.5, 1)
+    \\held := whole()
+    \\v = v.append(2)
+    \\expect(whole().len() == 2 and held.len() == 1, 2)
+    \\v[0] = 7
+    \\expect(first() == 7 and held[0] == 1, 3)
+    \\held = whole()
+    \\v = [3]
+    \\v[0] = 4
+    \\fs := [2.5]
+    \\expect(first() == 4 and held[0] == 7 and float() == 2.5, 4)
+    \\
+    ,
+  )
+}
+
+fn test_records_dicts_and_strings() Result<Void, String> {
+  assert_checks_pass(
+    \\p := P.{ x: 1, items: [1] }
+    \\d: Dict<String, Int> = Dict.new()
+    \\s := "a"
+    \\o: Int? = .None
+    \\fn all() Int { p.x * 100 + p.items[0] * 10 + d["k"].unwrap_or(0) + s.len() + o.unwrap_or(0) }
+    \\expect(all() == 111, 1)
+    \\p = P.{ x: 2, items: [3] }
+    \\p.items[0] = 4
+    \\d["k"] = 5
+    \\expect(all() == 246, 2)
+    \\d = Dict.new()
+    \\s = "abc"
+    \\o = .Some(1000)
+    \\expect(all() == 1243, 3)
+    \\
+    ,
+  )
+}
+
+fn test_functions_called_through_others() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\fn twice() Int { get() + get() }
+    \\fn apply(f: fn() Int) Int { f() }
+    \\fn make() fn() Int { fn() { y * 10 } }
+    \\made := make()
+    \\expect(twice() == 2 and apply(get) == 1 and apply(made) == 10, 1)
+    \\y = 2
+    \\expect(twice() == 4 and apply(get) == 2 and apply(made) == 20, 2)
+    \\
+    ,
+  )
+}
+
+// Closures and defers written at top level keep the value from their creation.
+fn test_top_level_closures_still_capture() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\g := fn() { y * 10 + get() }
+    \\defer expect(y == 1 and get() == 3, 9)
+    \\expect(g() == 11, 1)
+    \\y = 2
+    \\expect(g() == 12, 2)
+    \\y := 3
+    \\expect(g() == 13, 3)
+    \\
+    ,
+  )
+}
+
+fn test_function_values() Result<Void, String> {
+  assert_checks_pass(
+    \\f := fn(n: Int) Int { n + 1 }
+    \\fn run() Int { f(1) }
+    \\expect(run() == 2, 1)
+    \\f = fn(n: Int) Int { n + 10 }
+    \\expect(run() == 11, 2)
+    \\f := fn(n: Int) Int { f(n) * 2 }
+    \\expect(run() == 22, 3)
+    \\
+    ,
+  )
+}
+
+fn test_destructured_names() Result<Void, String> {
+  assert_checks_pass(
+    \\a := 1
+    \\(a, b) := (a + 1, a + 2)
+    \\fn both() Int { a * 10 + b }
+    \\expect(both() == 23, 1)
+    \\(a, b) := (b, a)
+    \\expect(both() == 32, 2)
+    \\a = 7
+    \\expect(both() == 72, 3)
+    \\
+    ,
+  )
+}
+
+// A function is checked against the last type a name gets. While the variable holds a
+// value of an earlier type there is nothing it could read.
+fn test_name_reused_at_another_type() Result<Void, String> {
+  try assert_checks_pass(
+    \\y := 1
+    \\before := y
+    \\y := "a"
+    \\fn get() String { y }
+    \\expect(before == 1 and get() == "a", 1)
+    \\y = "b"
+    \\expect(get() == "b", 2)
+    \\
+    ,
+  )
+  try assert_checks_pass(
+    \\y := 1
+    \\fn get() Int { y }
+    \\expect(get() == 1, 1)
+    \\y := "a"
+    \\expect(y == "a", 2)
+    \\y := 3
+    \\expect(get() == 3, 3)
+    \\
+    ,
+  )
+  try assert_traps(
+    \\y := true
+    \\fn get() Int { y }
+    \\seen := get()
+    \\y := 1
+    \\
+    ,
+  )
+  assert_traps(
+    \\y := 1
+    \\fn wrap() P { .{ x: y, items: [] } }
+    \\y := "a"
+    \\seen := wrap()
+    \\y := 1
+    \\
+    ,
+  )
+}
+
+// The last binding decides the type also when some bindings are annotated.
+fn test_annotated_last_binding() Result<Void, String> {
+  try assert_checks_pass(
+    \\y := 1
+    \\z := y + 1
+    \\y: String = "a"
+    \\fn get() String { y }
+    \\expect(get() == "a" and z == 2, 1)
+    \\
+    ,
+  )
+  code := codegen_harness.run_exit_code("y := 1\ny: String = \"a\"\nfn get() Int { y }\n")
+  assert.is_true(code.is_err())
+}
+
+fn test_reads_before_the_first_binding() Result<Void, String> {
+  assert_checks_pass(
+    \\fn get() Int { y }
+    \\expect(get() == 0, 1)
+    \\y := 1
+    \\expect(get() == 1, 2)
+    \\
+    ,
+  )
+}
+
+// An assignment that never finishes must not decide the type of a copy.
+fn test_diverging_assignment() Result<Void, String> {
+  assert_checks_pass(
+    \\k := 3
+    \\fn get() Int { k }
+    \\if get() == 4 { k = error("four") }
+    \\g := fn() {
+    \\  own := k
+    \\  if k == 5 { own = error("five") }
+    \\  own
+    \\}
+    \\expect(g() == 3, 1)
+    \\
+    ,
+  )
+}
+
+fn test_task_reads_the_current_value() Result<Void, String> {
+  assert_checks_pass(
+    \\y := 1
+    \\ready := Cell.new(false)
+    \\fn read_twice() Int {
+    \\  before := y
+    \\  for !ready.get() { Task.yield() }
+    \\  before * 10 + y
+    \\}
+    \\t := Task.spawn(read_twice)
+    \\Task.yield()
+    \\y = 2
+    \\ready.set(true)
+    \\expect(t.await() == 12, 1)
+    \\
+    ,
+  )
+}
+
+fn run_fixture(name: String) Result<Int, String> {
+  case pipeline.compile_entry_path("boot/tests/fixtures/multi/${name}.tw") {
+    .Ok(a) => .Ok(proc.run_wasm(pipeline.emit_wasm(a), ["test"], "")),
+    .Err(err) => .Err(format_compile_error(err)),
+  }
+}
+
+fn test_imported_modules() Result<Void, String> {
+  assert.equal(try run_fixture("function_reads_main"), 0)
+}
+
+fn test_imported_name_reused_at_another_type() Result<Void, String> {
+  code := try run_fixture("function_reads_retyped")
+  assert.is_true(code != 0 and code != 77)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("top-level variables read by functions")
+    .test("assignment", test_assignment)
+    .test("new binding of the same type", test_new_binding_of_the_same_type)
+    .test("rebinding in blocks and loops", test_rebinding_in_blocks_and_loops)
+    .test("vectors", test_vectors)
+    .test("records, dicts and strings", test_records_dicts_and_strings)
+    .test("functions called through others", test_functions_called_through_others)
+    .test("top-level closures still capture", test_top_level_closures_still_capture)
+    .test("function values", test_function_values)
+    .test("destructured names", test_destructured_names)
+    .test("a name reused at another type", test_name_reused_at_another_type)
+    .test("an annotated last binding", test_annotated_last_binding)
+    .test("reads before the first binding", test_reads_before_the_first_binding)
+    .test("a diverging assignment", test_diverging_assignment)
+    .test("a task reads the current value", test_task_reads_the_current_value)
+    .test("imported modules", test_imported_modules)
+    .test("an imported name reused at another type", test_imported_name_reused_at_another_type)
+}

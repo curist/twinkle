@@ -1,0 +1,32 @@
+// Control: the same nested swap loop written in the function that builds the
+// vector, so no helper call survives for the parameter pass to look at. Local
+// MutVec (S2) owns this region — it is the shape a param-thaw site would
+// degrade to if an earlier optimization inlined the helper.
+pub fn run(size: Int) Int {
+  arr: Vector<Int> = collect i in 0..size {
+    (i * 48271 + 67) % size
+  }
+  n := arr.len()
+  i := 0
+  for i < n {
+    j := 0
+    for j < n - i - 1 {
+      if arr[j] > arr[j + 1] {
+        tmp := arr[j]
+        arr[j] = arr[j + 1]
+        arr[j + 1] = tmp
+      }
+      j = .inc()
+    }
+    i = .inc()
+  }
+  checksum := 0
+  k := 0
+  for k < size {
+    checksum = checksum + k * arr[k]
+    k = .inc()
+  }
+  checksum
+}
+
+println(run(2000))

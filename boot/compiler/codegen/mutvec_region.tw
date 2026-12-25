@@ -5,14 +5,15 @@
 //! the builder-region pass never claims (it only handles append-only folds). The
 //! scan is sound-by-rejection: it keys on an indexed update (`vector$set_unsafe`)
 //! whose base is a locally-born owned handle, then requires EVERY use of that
-//! handle to be a supported in-region op (set / append / index-read / len) and
+//! handle to be a supported in-region op (set / append / index-read / len), every
+//! write result to go straight back into the handle, and
 //! EXACTLY ONE terminal to return it. Any other use — passing the handle to a
 //! call, storing it in an aggregate, capturing it, a second exit, a `break value`
 //! — rejects the region (persistent fallback). Reuses builder_region_detect's
 //! reference-scan helpers so the two typed-vector-region passes converge cheaply.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom}
-use compiler.builder_region_detect.{atom_is_local, op_references_deep}
+use compiler.builder_region_detect.{atom_is_local, expr_references, op_references_deep}
 use compiler.builtins
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
@@ -186,7 +187,11 @@ fn scan_uses(e: AnfExpr, h: LocalId, ids: OpIds, s: UseScan) UseScan {
 fn scan_uses_at(e: AnfExpr, h: LocalId, ids: OpIds, s: UseScan, terminal_exit_ok: Bool) UseScan {
   case e {
     .Let(local, op, _, body) => {
-      s2 := scan_use_op(op, local, h, ids, s)
+      s2 := if is_handle_write(op, h, ids) and !write_reclaimed(body, local, h) {
+        s.reject()
+      } else {
+        scan_use_op(op, local, h, ids, s)
+      }
       scan_uses_at(body, h, ids, s2, terminal_exit_ok)
     },
     .Atom(a) => if atom_is_local(a, h) {
@@ -292,46 +297,92 @@ fn classify_leaf_use(op: AnfOp, local: LocalId, h: LocalId, ids: OpIds, s: UseSc
   }
 }
 
-// ── Foreign-rebind rejection ──
-// `h = val` is a legitimate threading step iff `val` is the handle itself or a
-// local whose defining op references the handle (e.g. `set_unsafe(h, ..)`,
-// `h.append(..)`). A rebind to a *fresh* producer (`collect`, `Vector.make`) is a
-// re-initialization: it would leave a new PVec value in what the repr pass types
-// as the MutVec handle slot, which the backend verifier rejects as a "physical
-// vector repr mismatch". Such regions fall back to persistent (boxed).
-fn handle_has_foreign_rebind(e: AnfExpr, h: LocalId, defs: Dict<Int, AnfOp>) Bool {
-  case e {
-    .Let(_, op, _, body) => op_has_foreign_rebind(op, h, defs)
-      or handle_has_foreign_rebind(body, h, defs),
+// ── Write reclaim ──
+fn is_handle_write(op: AnfOp, h: LocalId, ids: OpIds) Bool {
+  case op {
+    .ACall(.AGlobalFunc(f), args) => (f.id == ids.set_unsafe.id or f.id == ids.append.id)
+      and args.len() > 0 and atom_is_local(args[0], h),
     _ => false,
   }
 }
 
-fn op_has_foreign_rebind(op: AnfOp, h: LocalId, defs: Dict<Int, AnfOp>) Bool {
+// A persistent write leaves the handle's old value intact and returns a new one.
+// The flat form mutates the handle in place, so it is equivalent only when nobody
+// can tell the two apart: the result must go straight back into the handle
+// (`h = result`) and have no other use, with no read of the handle and no branch
+// in between. `w := h.append(x)` keeps both values alive and must stay persistent.
+fn write_reclaimed(rest: AnfExpr, result: LocalId, h: LocalId) Bool {
+  cur := rest
+
+  for true {
+    case cur {
+      .Let(_, op, _, after) => {
+        case op {
+          .AAssign(target, .ALocal(src)) => if target.id == h.id and src.id == result.id {
+            return !expr_references(after, result)
+          },
+          .AIf(_, _, _) => return false,
+          .AMatch(_, _) => return false,
+          .ALoop(_) => return false,
+          .ADefer(_) => return false,
+          _ => {},
+        }
+
+        if op_references_deep(op, h) or op_references_deep(op, result) {
+          return false
+        }
+
+        cur = after
+      },
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+// ── Foreign-rebind rejection ──
+// `h = val` is a legitimate threading step iff `val` is the handle itself or the
+// result of an in-region write on it (`set_unsafe(h, ..)`, `h.append(..)`). Merely
+// mentioning the handle is not enough: a branch that reads `h` can still produce
+// an unrelated vector. A rebind to a *fresh* producer (`collect`, `Vector.make`) is a
+// re-initialization: it would leave a new PVec value in what the repr pass types
+// as the MutVec handle slot, which the backend verifier rejects as a "physical
+// vector repr mismatch". Such regions fall back to persistent (boxed).
+fn handle_has_foreign_rebind(e: AnfExpr, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) Bool {
+  case e {
+    .Let(_, op, _, body) => op_has_foreign_rebind(op, h, defs, ids)
+      or handle_has_foreign_rebind(body, h, defs, ids),
+    _ => false,
+  }
+}
+
+fn op_has_foreign_rebind(op: AnfOp, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) Bool {
   case op {
-    .AAssign(target, val) => target.id == h.id and !rebind_threads_handle(val, h, defs),
-    .AIf(_, t, e) => handle_has_foreign_rebind(t, h, defs) or handle_has_foreign_rebind(e, h, defs),
+    .AAssign(target, val) => target.id == h.id and !rebind_threads_handle(val, h, defs, ids),
+    .AIf(_, t, e) => handle_has_foreign_rebind(t, h, defs, ids)
+      or handle_has_foreign_rebind(e, h, defs, ids),
     .AMatch(_, arms) => {
       for arm in arms {
-        if handle_has_foreign_rebind(arm.body, h, defs) {
+        if handle_has_foreign_rebind(arm.body, h, defs, ids) {
           return true
         }
       }
       false
     },
-    .ALoop(b) => handle_has_foreign_rebind(b, h, defs),
-    .ADefer(b) => handle_has_foreign_rebind(b, h, defs),
+    .ALoop(b) => handle_has_foreign_rebind(b, h, defs, ids),
+    .ADefer(b) => handle_has_foreign_rebind(b, h, defs, ids),
     _ => false,
   }
 }
 
-fn rebind_threads_handle(val: Atom, h: LocalId, defs: Dict<Int, AnfOp>) Bool {
+fn rebind_threads_handle(val: Atom, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) Bool {
   case val {
     .ALocal(t) => if t.id == h.id {
       true
     } else {
       case defs.get(t.id) {
-        .Some(op) => op_references_deep(op, h),
+        .Some(op) => is_handle_write(op, h, ids),
         .None => false,
       }
     },
@@ -366,7 +417,7 @@ fn eligible(f: AnfFunctionDef, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) M
 
   // Reject handles re-initialized from a fresh producer (see above): the repr
   // handoff can only type a single MutVec slot, so a PVec re-init would mismatch.
-  if handle_has_foreign_rebind(f.body, h, defs) {
+  if handle_has_foreign_rebind(f.body, h, defs, ids) {
     return .None
   }
 

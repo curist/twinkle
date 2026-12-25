@@ -2,7 +2,9 @@
 //! at every point where a typed value crosses an anyref representation
 //! boundary (calls to runtime helpers, container indexing).
 //!
-//! Phase D, Milestone 4.
+//! It also gives every function used as a value its value form, a closure. Before this
+//! pass such a use is a plain `AGlobalFunc` operand, which lets the optimizer call it
+//! directly. After it, `AGlobalFunc` is only ever the callee of a call.
 
 use compiler.anf.{
   AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, IndexKind,
@@ -13,11 +15,9 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
-use compiler.core_ir.{FieldId, FuncId, GlobalId, LocalId, VariantId}
-use compiler.mono_type.{MonoType, TypeId}
-use compiler.monomorphize.{contains_var}
-use compiler.resolver.{ResolvedEnv, lookup_type_def}
-use compiler.type_util.{subst_type_params}
+use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -28,8 +28,6 @@ type BCtx = .{
   env: ResolvedEnv,
   local_types: Dict<Int, MonoType>,
   next_local: Int,
-  current_return_mono: MonoType,
-  func_param_types: Dict<Int, Vector<MonoType>>,
   func_monos: Dict<Int, MonoType>,
   // Module-global types keyed by linked GlobalId (the authoritative oracle).
   global_monos: Dict<Int, MonoType>,
@@ -37,13 +35,20 @@ type BCtx = .{
 
 type AllocResult = .{ local: LocalId, ctx: BCtx }
 
-type ClosureLet = .{ local: LocalId, fid: FuncId }
+// One binding of a rewritten expression. Rewriting walks the statements of a body in a
+// loop and collects bindings; the nested `Let`s are built from them at the end. So the
+// number of statements in a function does not add to the stack, only nesting does.
+type Binding = {
+  Bound(LocalId, AnfOp, Span),
+  // A call whose raw result still has to be unwrapped to the given type.
+  UnwrappedCall(LocalId, AnfOp, Span, MonoType),
+}
 
-type WrapLet = .{ local: LocalId, atom: Atom, mono: MonoType }
+type Rewritten = .{ bindings: Vector<Binding>, ctx: BCtx }
 
-type MaterializeResult = .{ temp: LocalId, fid: FuncId, ctx: BCtx }
+type AtomResult = .{ atom: Atom, bindings: Vector<Binding>, ctx: BCtx }
 
-type MaterializeAtomsResult = .{ atoms: Vector<Atom>, closure_lets: Vector<ClosureLet>, ctx: BCtx }
+type OpResult = .{ op: AnfOp, bindings: Vector<Binding>, ctx: BCtx }
 
 fn alloc_local(ctx: BCtx) AllocResult {
   id := LocalId.{ id: ctx.next_local }
@@ -64,6 +69,7 @@ fn atom_mono(atom: Atom, ctx: BCtx) MonoType? {
       },
     },
     .ALitInt(_) => .Some(.Int),
+    .ALitByte(_) => .Some(.Byte),
     .ALitFloat(_) => .Some(.Float),
     .ALitBool(_) => .Some(.Bool),
     .ALitStr(_) => .Some(.String),
@@ -134,19 +140,17 @@ pub fn insert_boundaries(
   builtins: BuiltinRegistry,
   env: ResolvedEnv,
 ) AnfModule {
-  func_param_types: Dict<Int, Vector<MonoType>> = Dict.new()
   func_monos: Dict<Int, MonoType> = Dict.new()
 
   for func in anf.functions {
     params := collect p in func.params {
       p.ty
     }
-    func_param_types[func.func_id.id] = params
     func_monos[func.func_id.id] = .Function(params, func.return_ty)
   }
 
   new_funcs := collect func in anf.functions {
-    rewrite_func(func, registry, builtins, env, func_param_types, func_monos, anf.global_monos)
+    rewrite_func(func, registry, builtins, env, func_monos, anf.global_monos)
   }
   anf.functions = new_funcs
   anf
@@ -157,7 +161,6 @@ fn rewrite_func(
   registry: WasmTypeRegistry,
   builtins: BuiltinRegistry,
   env: ResolvedEnv,
-  func_param_types: Dict<Int, Vector<MonoType>>,
   func_monos: Dict<Int, MonoType>,
   global_monos: Dict<Int, MonoType>,
 ) AnfFunctionDef {
@@ -190,17 +193,7 @@ fn rewrite_func(
   }
 
   next = .inc()
-  ctx := BCtx.{
-    registry,
-    builtins,
-    env,
-    local_types,
-    next_local: next,
-    current_return_mono: func.return_ty,
-    func_param_types,
-    func_monos,
-    global_monos,
-  }
+  ctx := BCtx.{ registry, builtins, env, local_types, next_local: next, func_monos, global_monos }
 
   if !needs_boundary_rewrite_expr(func.body, ctx) {
     return func
@@ -246,20 +239,26 @@ fn needs_boundary_rewrite_expr(expr: AnfExpr, ctx: BCtx) Bool {
         cur = body
       },
       .Atom(a) => {
-        if atom_materializes_for_expected(a, ctx.current_return_mono, ctx) {
+        if is_func_atom(a) {
           return true
         }
 
         done = true
       },
       .Return(.Some(a)) => {
-        if atom_materializes_for_expected(a, ctx.current_return_mono, ctx) {
+        if is_func_atom(a) {
           return true
         }
 
         done = true
       },
-      .Return(.None) => done = true,
+      .Break(.Some(a)) => {
+        if is_func_atom(a) {
+          return true
+        }
+
+        done = true
+      },
       _ => done = true,
     }
   }
@@ -268,136 +267,87 @@ fn needs_boundary_rewrite_expr(expr: AnfExpr, ctx: BCtx) Bool {
 }
 
 fn needs_boundary_rewrite_op(local: LocalId, op: AnfOp, ctx: BCtx) Bool {
+  if value_operands(op).any(is_func_atom) {
+    return true
+  }
+
   case op {
     .ACall(callee, args) => call_needs_boundary_rewrite(local, callee, args, ctx),
-    .AIndex(base, index, kind, result_mono) => index_needs_boundary_rewrite(
+    .AIndex(_, index, kind, result_mono) => index_needs_boundary_rewrite(
       index,
       kind,
       result_mono,
       ctx,
     ),
-    .AInit(atom) => atom_materializes_for_local(atom, local, ctx),
-    .AAssign(target, atom) => atom_materializes_for_local(atom, target, ctx),
-    .AGlobalSet(gid, atom) => atom_materializes_for_global(atom, gid, ctx),
-    .AArrayLit(elems) => array_lit_needs_boundary_rewrite(local, elems, ctx),
-    .ARecord(tid, fields) => record_needs_boundary_rewrite(local, tid, fields, ctx),
-    .AVariant(tid, vid, args) => variant_needs_boundary_rewrite(local, tid, vid, args, ctx),
-    .ARecordUpdate(base, fid, value, _, tid) => record_update_needs_boundary_rewrite(
-      base,
-      fid,
-      value,
-      tid,
-      ctx,
-    ),
     .AIf(_, then_e, else_e) => needs_boundary_rewrite_expr(then_e, ctx)
       or needs_boundary_rewrite_expr(else_e, ctx),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if needs_boundary_rewrite_expr(arm.body, ctx) {
-          return true
-        }
-      }
-
-      false
-    },
+    .AMatch(_, arms) => arms.any(fn(arm) { needs_boundary_rewrite_expr(arm.body, ctx) }),
     .ALoop(inner) => needs_boundary_rewrite_expr(inner, ctx),
     .ADefer(_) => true,
     _ => false,
   }
 }
 
-fn atom_materializes_for_expected(atom: Atom, expected_mono: MonoType, ctx: BCtx) Bool {
+fn is_func_atom(atom: Atom) Bool {
   case atom {
-    .AGlobalFunc(_) => mono_is_function(expected_mono),
+    .AGlobalFunc(_) => true,
     _ => false,
   }
 }
 
-fn atom_materializes_for_local(atom: Atom, local: LocalId, ctx: BCtx) Bool {
-  case ctx.local_types[local.id] {
-    .Some(mono) => atom_materializes_for_expected(atom, mono, ctx),
-    .None => false,
-  }
-}
-
-fn atom_materializes_for_global(atom: Atom, gid: GlobalId, ctx: BCtx) Bool {
-  case ctx.global_monos[gid.id] {
-    .Some(mono) => atom_materializes_for_expected(atom, mono, ctx),
-    .None => false,
-  }
-}
-
-fn array_lit_needs_boundary_rewrite(local: LocalId, elems: Vector<Atom>, ctx: BCtx) Bool {
-  elem_mono := array_elem_mono(case ctx.local_types[local.id] {
-    .Some(m) => m,
-    .None => .Void,
-  })
-
-  case elem_mono {
-    .Some(mono) => {
-      for elem in elems {
-        if atom_materializes_for_expected(elem, mono, ctx) {
-          return true
-        }
-      }
-
-      false
+// The operands of `op` that are stored or passed on and can therefore hold a function.
+// The callee of a call is not one: it is called, not used as a value.
+fn value_operands(op: AnfOp) Vector<Atom> {
+  case op {
+    .ACall(_, args) => args,
+    .AInit(atom) => [atom],
+    .AAssign(_, atom) => [atom],
+    .AGlobalSet(_, atom) => [atom],
+    .AArrayLit(elems) => elems,
+    .AVariant(_, _, args) => args,
+    .ARecord(_, fields) => collect field in fields {
+      field.value
     },
-    .None => false,
+    .ARecordUpdate(_, _, value, _, _) => [value],
+    .AIndex(_, index, _, _) => [index],
+    .AIf(_, _, _) => [],
+    .AMatch(_, _) => [],
+    .ALoop(_) => [],
+    .ADefer(_) => [],
+    .ARecordGet(_, _, _) => [],
+    .AMakeClosure(_, _) => [],
+    .ABinOp(_, _, _, _) => [],
+    .AUnOp(_, _, _) => [],
+    .AWrapAnyref(_, _) => [],
+    .AUnwrapAnyref(_, _) => [],
   }
 }
 
-fn record_needs_boundary_rewrite(local: LocalId, tid: TypeId, fields: Vector<FieldAtom>, ctx: BCtx) Bool {
-  result_mono := case ctx.local_types[local.id] {
-    .Some(m) => m,
-    .None => .Named(tid, []),
+// `op` with `operands` in place of what `value_operands` returns for it.
+fn with_value_operands(op: AnfOp, operands: Vector<Atom>) AnfOp {
+  case op {
+    .ACall(callee, _) => .ACall(callee, operands),
+    .AInit(_) => .AInit(operands[0]),
+    .AAssign(target, _) => .AAssign(target, operands[0]),
+    .AGlobalSet(gid, _) => .AGlobalSet(gid, operands[0]),
+    .AArrayLit(_) => .AArrayLit(operands),
+    .AVariant(tid, vid, _) => .AVariant(tid, vid, operands),
+    .ARecord(tid, fields) => .ARecord(
+      tid,
+      collect field, i in fields {
+        FieldAtom.{ field: field.field, value: operands[i] }
+      },
+    ),
+    .ARecordUpdate(base, fid, _, can_reuse, tid) => .ARecordUpdate(
+      base,
+      fid,
+      operands[0],
+      can_reuse,
+      tid,
+    ),
+    .AIndex(base, _, kind, mono) => .AIndex(base, operands[0], kind, mono),
+    _ => op,
   }
-
-  for field in fields {
-    expected := record_field_mono_for_tid(tid, result_mono, field.field.id, ctx.env)
-    if atom_materializes_for_expected(field.value, expected, ctx) {
-      return true
-    }
-  }
-
-  false
-}
-
-fn variant_needs_boundary_rewrite(
-  local: LocalId,
-  tid: TypeId,
-  vid: VariantId,
-  args: Vector<Atom>,
-  ctx: BCtx,
-) Bool {
-  result_mono := case ctx.local_types[local.id] {
-    .Some(m) => m,
-    .None => .Named(tid, []),
-  }
-
-  for arg, i in args {
-    expected := variant_payload_mono_for_tid(tid, result_mono, vid.id, i, ctx.env)
-    if atom_materializes_for_expected(arg, expected, ctx) {
-      return true
-    }
-  }
-
-  false
-}
-
-fn record_update_needs_boundary_rewrite(
-  base: Atom,
-  fid: FieldId,
-  value: Atom,
-  tid: TypeId,
-  ctx: BCtx,
-) Bool {
-  base_mono := case atom_mono(base, ctx) {
-    .Some(m) => m,
-    .None => .Named(tid, []),
-  }
-  expected := record_field_mono_for_tid(tid, base_mono, fid.id, ctx.env)
-  atom_materializes_for_expected(value, expected, ctx)
 }
 
 fn index_needs_boundary_rewrite(index: Atom, kind: IndexKind, result_mono: MonoType, ctx: BCtx) Bool {
@@ -433,22 +383,14 @@ fn call_needs_boundary_rewrite(result_local: LocalId, callee: Atom, args: Vector
     },
     _ => .None,
   }
-  expected_param_monos := call_expected_param_monos(callee, ctx)
-
-  for arg, i in args {
-    if i < expected_param_monos.len()
-      and atom_materializes_for_expected(arg, expected_param_monos[i], ctx) {
-      return true
-    }
-  }
 
   case abi_contract {
     .None => false,
     .Some(abi) => {
       for arg, i in args {
         if i < abi.param_types.len() {
-          materialized_mono := atom_mono(arg, ctx)
-          should_wrap := case materialized_mono {
+          arg_mono := atom_mono(arg, ctx)
+          should_wrap := case arg_mono {
             .Some(mono) => needs_wrap(mono, abi.param_types[i], ctx.env),
             .None => false,
           }
@@ -477,505 +419,150 @@ fn call_needs_boundary_rewrite(result_local: LocalId, callee: Atom, args: Vector
 }
 
 fn rewrite_expr(expr: AnfExpr, ctx: BCtx) RewriteResult {
-  case expr {
-    .Let(local, op, sp, body) => {
-      op_result := rewrite_op(local, op, body, sp, ctx)
-      op_result
-    },
-    .Atom(a) => rewrite_tail_atom(a, ctx),
-    .Return(a) => rewrite_return_expr(a, ctx),
-    .Break(a) => .{ expr: .Break(a), ctx },
-    .Continue => .{ expr: .Continue, ctx },
+  out := Rewritten.{ bindings: [], ctx }
+  cur := expr
+  done := false
+
+  for !done {
+    case cur {
+      .Let(local, op, sp, body) => {
+        out = rewrite_op(local, op, sp, out)
+        cur = body
+      },
+      _ => done = true,
+    }
   }
+
+  tail := case cur {
+    .Atom(a) => {
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Atom(r.atom)
+    },
+    .Return(.Some(a)) => {
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Return(.Some(r.atom))
+    },
+    .Break(.Some(a)) => {
+      r := func_value(a, out.bindings, out.ctx)
+      out = .{ bindings: r.bindings, ctx: r.ctx }
+      AnfExpr.Break(.Some(r.atom))
+    },
+    _ => cur,
+  }
+  out.nest_bindings(tail)
 }
 
-fn rewrite_tail_atom(atom: Atom, ctx: BCtx) RewriteResult {
-  mat := materialize_global_func_for_expected_mono(atom, ctx.current_return_mono, ctx)
+fn nest_bindings(rewritten: Rewritten, tail: AnfExpr) RewriteResult {
+  expr := tail
+  ctx := rewritten.ctx
 
-  case mat {
-    .Some(pair) => .{
-      expr: .Let(pair.temp, .AMakeClosure(pair.fid, []), span.unknown(), .Atom(.ALocal(pair.temp))),
-      ctx: pair.ctx,
-    },
-    .None => .{ expr: .Atom(atom), ctx },
+  for binding in rewritten.bindings.reverse() {
+    case binding {
+      .Bound(local, op, sp) => expr = .Let(local, op, sp, expr),
+      .UnwrappedCall(local, op, sp, mono) => {
+        raw := ctx.alloc_local()
+        ctx = raw.ctx
+        ctx.local_types[raw.local.id] = .Anyref_
+        expr = .Let(local, .AUnwrapAnyref(.ALocal(raw.local), mono), sp, expr)
+        expr = .Let(raw.local, op, sp, expr)
+      },
+    }
   }
+
+  .{ expr, ctx }
 }
 
-fn rewrite_return_expr(atom: Atom?, ctx: BCtx) RewriteResult {
+// ── Function values ─────────────────────────────────────────────────
+// Replaces a function by a local that a new binding binds to its closure.
+fn func_value(atom: Atom, bindings: Vector<Binding>, ctx: BCtx) AtomResult {
   case atom {
-    .Some(a) => {
-      mat := materialize_global_func_for_expected_mono(a, ctx.current_return_mono, ctx)
-
-      case mat {
-        .Some(pair) => .{
-          expr: .Let(
-            pair.temp,
-            .AMakeClosure(pair.fid, []),
-            span.unknown(),
-            .Return(.Some(.ALocal(pair.temp))),
-          ),
-          ctx: pair.ctx,
-        },
-        .None => .{ expr: .Return(atom), ctx },
+    .AGlobalFunc(fid) => {
+      mono := case atom_mono(atom, ctx) {
+        .Some(m) => m,
+        .None => error("insert_boundaries: function F${fid.id} has no known type"),
       }
-    },
-    .None => .{ expr: .Return(atom), ctx },
-  }
-}
-
-fn rewrite_init(result_local: LocalId, atom: Atom, body: AnfExpr, sp: Span, ctx: BCtx) RewriteResult {
-  target_mono := case ctx.local_types[result_local.id] {
-    .Some(m) => m,
-    .None => .Void,
-  }
-  mat := materialize_global_func_for_expected_mono(atom, target_mono, ctx)
-
-  case mat {
-    .Some(pair) => {
-      body_r := rewrite_expr(body, pair.ctx)
+      tmp := ctx.alloc_local()
+      ctx = tmp.ctx
+      ctx.local_types[tmp.local.id] = mono
       .{
-        expr: .Let(
-          pair.temp,
-          .AMakeClosure(pair.fid, []),
-          span.unknown(),
-          .Let(result_local, .AInit(.ALocal(pair.temp)), sp, body_r.expr),
-        ),
-        ctx: body_r.ctx,
+        atom: .ALocal(tmp.local),
+        bindings: bindings.append(.Bound(tmp.local, .AMakeClosure(fid, []), span.unknown())),
+        ctx,
       }
     },
-    .None => {
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(result_local, .AInit(atom), sp, body_r.expr), ctx: body_r.ctx }
-    },
+    _ => .{ atom, bindings, ctx },
   }
 }
 
-fn rewrite_assign(
-  result_local: LocalId,
-  target: LocalId,
-  atom: Atom,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
-  target_mono := case ctx.local_types[target.id] {
-    .Some(m) => m,
-    .None => .Void,
+fn func_value_operands(op: AnfOp, bindings: Vector<Binding>, ctx: BCtx) OpResult {
+  values := collect operand in value_operands(op) {
+    r := func_value(operand, bindings, ctx)
+    bindings = r.bindings
+    ctx = r.ctx
+    r.atom
   }
-  mat := materialize_global_func_for_expected_mono(atom, target_mono, ctx)
-
-  case mat {
-    .Some(pair) => {
-      body_r := rewrite_expr(body, pair.ctx)
-      .{
-        expr: .Let(
-          pair.temp,
-          .AMakeClosure(pair.fid, []),
-          span.unknown(),
-          .Let(result_local, .AAssign(target, .ALocal(pair.temp)), sp, body_r.expr),
-        ),
-        ctx: body_r.ctx,
-      }
-    },
-    .None => {
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(result_local, .AAssign(target, atom), sp, body_r.expr), ctx: body_r.ctx }
-    },
-  }
+  .{ op: with_value_operands(op, values), bindings, ctx }
 }
 
-fn rewrite_global_set(
-  result_local: LocalId,
-  gid: GlobalId,
-  atom: Atom,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
-  target_mono := case ctx.global_monos[gid.id] {
-    .Some(m) => m,
-    .None => .Void,
-  }
-  mat := materialize_global_func_for_expected_mono(atom, target_mono, ctx)
-
-  case mat {
-    .Some(pair) => {
-      body_r := rewrite_expr(body, pair.ctx)
-      .{
-        expr: .Let(
-          pair.temp,
-          .AMakeClosure(pair.fid, []),
-          span.unknown(),
-          .Let(result_local, .AGlobalSet(gid, .ALocal(pair.temp)), sp, body_r.expr),
-        ),
-        ctx: body_r.ctx,
-      }
-    },
-    .None => {
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(result_local, .AGlobalSet(gid, atom), sp, body_r.expr), ctx: body_r.ctx }
-    },
-  }
-}
-
-fn rewrite_array_lit(result_local: LocalId, elems: Vector<Atom>, body: AnfExpr, sp: Span, ctx: BCtx) RewriteResult {
-  elem_mono := array_elem_mono(case ctx.local_types[result_local.id] {
-    .Some(m) => m,
-    .None => .Void,
-  })
-  pair := materialize_atoms_for_expected_mono(elems, elem_mono, ctx)
-  body_r := rewrite_expr(body, pair.ctx)
-  inner := AnfExpr.Let(result_local, .AArrayLit(pair.atoms), sp, body_r.expr)
-
-  for entry in pair.closure_lets.reverse() {
-    inner = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), inner)
+// Appends the bindings that `local = op` turns into.
+fn rewrite_op(local: LocalId, op: AnfOp, sp: Span, out: Rewritten) Rewritten {
+  if value_operands(op).any(is_func_atom) {
+    operands := func_value_operands(op, out.bindings, out.ctx)
+    op = operands.op
+    out = .{ bindings: operands.bindings, ctx: operands.ctx }
   }
 
-  .{ expr: inner, ctx: body_r.ctx }
-}
-
-fn rewrite_record(
-  result_local: LocalId,
-  tid: TypeId,
-  fields: Vector<FieldAtom>,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
-  result_mono := case ctx.local_types[result_local.id] {
-    .Some(m) => m,
-    .None => .Named(tid, []),
-  }
-  cur_ctx := ctx
-  new_fields: Vector<FieldAtom> = []
-  closure_lets: Vector<ClosureLet> = []
-
-  for field in fields {
-    expected := record_field_mono_for_tid(tid, result_mono, field.field.id, ctx.env)
-
-    case materialize_global_func_for_expected_mono(field.value, expected, cur_ctx) {
-      .Some(pair) => {
-        cur_ctx = pair.ctx
-        new_fields = .append(FieldAtom.{ field: field.field, value: .ALocal(pair.temp) })
-        closure_lets = .append(ClosureLet.{ local: pair.temp, fid: pair.fid })
-      },
-      .None => {
-        new_fields = .append(field)
-      },
-    }
-  }
-
-  body_r := rewrite_expr(body, cur_ctx)
-  inner := AnfExpr.Let(result_local, .ARecord(tid, new_fields), sp, body_r.expr)
-
-  for entry in closure_lets.reverse() {
-    inner = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), inner)
-  }
-
-  .{ expr: inner, ctx: body_r.ctx }
-}
-
-fn rewrite_record_update(
-  result_local: LocalId,
-  base: Atom,
-  fid: FieldId,
-  value: Atom,
-  is_mut: Bool,
-  tid: TypeId,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
-  base_mono := case atom_mono(base, ctx) {
-    .Some(m) => m,
-    .None => .Named(tid, []),
-  }
-  expected := record_field_mono_for_tid(tid, base_mono, fid.id, ctx.env)
-
-  case materialize_global_func_for_expected_mono(value, expected, ctx) {
-    .Some(pair) => {
-      body_r := rewrite_expr(body, pair.ctx)
-      .{
-        expr: .Let(
-          pair.temp,
-          .AMakeClosure(pair.fid, []),
-          span.unknown(),
-          .Let(
-            result_local,
-            .ARecordUpdate(base, fid, .ALocal(pair.temp), is_mut, tid),
-            sp,
-            body_r.expr,
-          ),
-        ),
-        ctx: body_r.ctx,
-      }
-    },
-    .None => {
-      body_r := rewrite_expr(body, ctx)
-      .{
-        expr: .Let(result_local, .ARecordUpdate(base, fid, value, is_mut, tid), sp, body_r.expr),
-        ctx: body_r.ctx,
-      }
-    },
-  }
-}
-
-fn rewrite_variant(
-  result_local: LocalId,
-  tid: TypeId,
-  vid: VariantId,
-  args: Vector<Atom>,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
-  result_mono := case ctx.local_types[result_local.id] {
-    .Some(m) => m,
-    .None => .Named(tid, []),
-  }
-  cur_ctx := ctx
-  new_args: Vector<Atom> = []
-  closure_lets: Vector<ClosureLet> = []
-
-  for arg, i in args {
-    expected := variant_payload_mono_for_tid(tid, result_mono, vid.id, i, ctx.env)
-
-    case materialize_global_func_for_expected_mono(arg, expected, cur_ctx) {
-      .Some(pair) => {
-        cur_ctx = pair.ctx
-        new_args = .append(.ALocal(pair.temp))
-        closure_lets = .append(ClosureLet.{ local: pair.temp, fid: pair.fid })
-      },
-      .None => {
-        new_args = .append(arg)
-      },
-    }
-  }
-
-  body_r := rewrite_expr(body, cur_ctx)
-  inner := AnfExpr.Let(result_local, .AVariant(tid, vid, new_args), sp, body_r.expr)
-
-  for entry in closure_lets.reverse() {
-    inner = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), inner)
-  }
-
-  .{ expr: inner, ctx: body_r.ctx }
-}
-
-fn materialize_atoms_for_expected_mono(atoms: Vector<Atom>, expected: MonoType?, ctx: BCtx) MaterializeAtomsResult {
-  cur_ctx := ctx
-  new_atoms: Vector<Atom> = []
-  closure_lets: Vector<ClosureLet> = []
-
-  for atom in atoms {
-    case expected {
-      .Some(mono) => {
-        mat := materialize_global_func_for_expected_mono(atom, mono, cur_ctx)
-
-        case mat {
-          .Some(pair) => {
-            cur_ctx = pair.ctx
-            new_atoms = .append(.ALocal(pair.temp))
-            closure_lets = .append(ClosureLet.{ local: pair.temp, fid: pair.fid })
-          },
-          .None => {
-            new_atoms = .append(atom)
-          },
-        }
-      },
-      .None => {
-        new_atoms = .append(atom)
-      },
-    }
-  }
-
-  .{ atoms: new_atoms, closure_lets, ctx: cur_ctx }
-}
-
-fn record_field_mono_for_tid(tid: TypeId, record_mono: MonoType, field_idx: Int, env: ResolvedEnv) MonoType {
-  resolved := case record_mono {
-    .Named(_, _) => record_mono,
-    _ => .Named(tid, []),
-  }
-  record_field_mono(resolved, field_idx, env)
-}
-
-fn record_field_mono(record_mono: MonoType, field_idx: Int, env: ResolvedEnv) MonoType {
-  case record_mono {
-    .Named(tid, args) => case lookup_type_def(env, tid) {
-      .Some(.Alias(_, type_params, target)) => record_field_mono(
-        subst_type_params(target, type_params, args),
-        field_idx,
-        env,
-      ),
-      .Some(.Record(_, type_params, fields)) => {
-        field_ty := fields[field_idx].ty
-        subst_type_params(field_ty, type_params, args)
-      },
-      _ => .Void,
-    },
-    _ => .Void,
-  }
-}
-
-fn variant_payload_mono_for_tid(
-  tid: TypeId,
-  sum_mono: MonoType,
-  vid: Int,
-  field_idx: Int,
-  env: ResolvedEnv,
-) MonoType {
-  resolved := case sum_mono {
-    .Named(_, _) => sum_mono,
-    .Optional(_) => sum_mono,
-    .Result(_, _) => sum_mono,
-    _ => .Named(tid, []),
-  }
-  variant_payload_mono(resolved, vid, field_idx, env)
-}
-
-fn variant_payload_mono(sum_mono: MonoType, vid: Int, field_idx: Int, env: ResolvedEnv) MonoType {
-  case sum_mono {
-    .Optional(inner) => if vid == 1 and field_idx == 0 {
-      inner
-    } else {
-      .Void
-    },
-    .Result(ok, err) => {
-      if vid == 0 and field_idx == 0 {
-        return ok
-      }
-
-      if vid == 1 and field_idx == 0 {
-        return err
-      }
-
-      .Void
-    },
-    .Named(tid, args) => case lookup_type_def(env, tid) {
-      .Some(.Alias(_, type_params, target)) => variant_payload_mono(
-        subst_type_params(target, type_params, args),
-        vid,
-        field_idx,
-        env,
-      ),
-      .Some(.Sum(_, type_params, variants)) => {
-        field_ty := variants[vid].fields[field_idx]
-        subst_type_params(field_ty, type_params, args)
-      },
-      _ => .Void,
-    },
-    _ => .Void,
-  }
-}
-
-fn array_elem_mono(mono: MonoType) MonoType? {
-  case mono {
-    .Vector(elem) => .Some(elem),
-    _ => .None,
-  }
-}
-
-fn materialize_global_func_for_expected_mono(atom: Atom, expected_mono: MonoType, ctx: BCtx) MaterializeResult? {
-  case atom {
-    .AGlobalFunc(fid) => if mono_is_function(expected_mono) {
-      pair := ctx.alloc_local()
-      tmp := pair.local
-      new_ctx := pair.ctx
-      new_ctx.local_types[tmp.id] = materialized_global_func_mono(atom, expected_mono, ctx)
-      .Some(.{ temp: tmp, fid, ctx: new_ctx })
-    } else {
-      .None
-    },
-    _ => .None,
-  }
-}
-
-fn materialized_global_func_mono(atom: Atom, expected_mono: MonoType, ctx: BCtx) MonoType {
-  case atom_mono(atom, ctx) {
-    .Some(m) => if contains_var(m) {
-      expected_mono
-    } else {
-      m
-    },
-    .None => expected_mono,
-  }
-}
-
-fn rewrite_op(local: LocalId, op: AnfOp, body: AnfExpr, sp: Span, ctx: BCtx) RewriteResult {
   case op {
-    .ACall(callee, args) => rewrite_call(local, callee, args, body, sp, ctx),
+    .ACall(callee, args) => rewrite_call(local, callee, args, sp, out),
     .AIndex(base, index, kind, result_mono) => rewrite_index(
       local,
       base,
       index,
       kind,
       result_mono,
-      body,
       sp,
-      ctx,
-    ),
-    .AInit(atom) => rewrite_init(local, atom, body, sp, ctx),
-    .AAssign(target, atom) => rewrite_assign(local, target, atom, body, sp, ctx),
-    .AGlobalSet(gid, atom) => rewrite_global_set(local, gid, atom, body, sp, ctx),
-    .AArrayLit(elems) => rewrite_array_lit(local, elems, body, sp, ctx),
-    .ARecord(tid, fields) => rewrite_record(local, tid, fields, body, sp, ctx),
-    .AVariant(tid, vid, args) => rewrite_variant(local, tid, vid, args, body, sp, ctx),
-    .ARecordUpdate(base, fid, value, is_mut, tid) => rewrite_record_update(
-      local,
-      base,
-      fid,
-      value,
-      is_mut,
-      tid,
-      body,
-      sp,
-      ctx,
+      out,
     ),
     .AIf(cond_e, then_e, else_e) => {
-      then_r := rewrite_expr(then_e, ctx)
+      then_r := rewrite_expr(then_e, out.ctx)
       else_r := rewrite_expr(else_e, then_r.ctx)
-      body_r := rewrite_expr(body, else_r.ctx)
-      .{
-        expr: .Let(local, .AIf(cond_e, then_r.expr, else_r.expr), sp, body_r.expr),
-        ctx: body_r.ctx,
-      }
+      out.ctx = else_r.ctx
+      out.bind(local, .AIf(cond_e, then_r.expr, else_r.expr), sp)
     },
     .AMatch(scrutinee, arms) => {
-      cur_ctx := ctx
+      cur_ctx := out.ctx
       new_arms := collect arm in arms {
         arm_r := rewrite_expr(arm.body, cur_ctx)
         cur_ctx = arm_r.ctx
         AnfMatchArm.{ pattern: arm.pattern, body: arm_r.expr }
       }
-      body_r := rewrite_expr(body, cur_ctx)
-      .{ expr: .Let(local, .AMatch(scrutinee, new_arms), sp, body_r.expr), ctx: body_r.ctx }
+      out.ctx = cur_ctx
+      out.bind(local, .AMatch(scrutinee, new_arms), sp)
     },
     .ALoop(inner) => {
-      inner_r := rewrite_expr(inner, ctx)
-      body_r := rewrite_expr(body, inner_r.ctx)
-      .{ expr: .Let(local, .ALoop(inner_r.expr), sp, body_r.expr), ctx: body_r.ctx }
+      inner_r := rewrite_expr(inner, out.ctx)
+      out.ctx = inner_r.ctx
+      out.bind(local, .ALoop(inner_r.expr), sp)
     },
     .ADefer(_) => error(
       "ADefer must be eliminated before boundary insertion (Phase D precondition)",
     ),
-    _ => {
-      // All other ops pass through unchanged
-      body_r := rewrite_expr(body, ctx)
-      .{ expr: .Let(local, op, sp, body_r.expr), ctx: body_r.ctx }
-    },
+    // All other ops pass through unchanged
+    _ => out.bind(local, op, sp),
   }
 }
 
+fn bind(out: Rewritten, local: LocalId, op: AnfOp, sp: Span) Rewritten {
+  out.bindings = .append(.Bound(local, op, sp))
+  out
+}
+
 // ── Call rewriting ──────────────────────────────────────────────────
-fn rewrite_call(
-  result_local: LocalId,
-  callee: Atom,
-  args: Vector<Atom>,
-  body: AnfExpr,
-  sp: Span,
-  ctx: BCtx,
-) RewriteResult {
+fn rewrite_call(result_local: LocalId, callee: Atom, args: Vector<Atom>, sp: Span, out: Rewritten) Rewritten {
+  ctx := out.ctx
+
   // Only rewrite calls to builtins with ABI contracts
   is_intrinsic := case callee {
     .AGlobalFunc(fid) => case bi.entry(ctx.builtins, fid) {
@@ -998,79 +585,27 @@ fn rewrite_call(
     },
     _ => .None,
   }
-  expected_param_monos := call_expected_param_monos(callee, ctx)
 
   case abi_contract {
-    .None => {
-      // No ABI contract — user function or unknown, still make function-value boundaries explicit.
-      cur_ctx := ctx
-      new_args: Vector<Atom> = []
-      closure_lets: Vector<ClosureLet> = []
-
-      for arg, i in args {
-        case arg {
-          .AGlobalFunc(arg_fid) => if i < expected_param_monos.len()
-            and mono_is_function(expected_param_monos[i]) {
-            pair := cur_ctx.alloc_local()
-            tmp := pair.local
-            tmp_mono := materialized_global_func_mono(arg, expected_param_monos[i], cur_ctx)
-            cur_ctx = pair.ctx
-            cur_ctx.local_types[tmp.id] = tmp_mono
-            new_args = .append(.ALocal(tmp))
-            closure_lets = .append(ClosureLet.{ local: tmp, fid: arg_fid })
-          } else {
-            new_args = .append(arg)
-          },
-          _ => {
-            new_args = .append(arg)
-          },
-        }
-      }
-
-      body_r := rewrite_expr(body, cur_ctx)
-      inner := body_r.expr
-      inner = .Let(result_local, .ACall(callee, new_args), sp, inner)
-
-      for entry in closure_lets.reverse() {
-        inner = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), inner)
-      }
-
-      .{ expr: inner, ctx: body_r.ctx }
-    },
+    // A user function or one without a declared ABI
+    .None => out.bind(result_local, .ACall(callee, args), sp),
     .Some(abi) => {
       cur_ctx := ctx
 
-      // Phase 1: materialize builtin/user global function values and wrap args that need it
+      // Phase 1: wrap args that need it
       new_args: Vector<Atom> = []
-      closure_lets: Vector<ClosureLet> = []
-      wrap_lets: Vector<WrapLet> = []
 
       for arg, i in args {
         if i < abi.param_types.len() {
           abi_param := abi.param_types[i]
-          materialized_arg: Atom = case arg {
-            .AGlobalFunc(arg_fid) => if i < expected_param_monos.len()
-              and mono_is_function(expected_param_monos[i]) {
-              pair := cur_ctx.alloc_local()
-              tmp := pair.local
-              tmp_mono := materialized_global_func_mono(arg, expected_param_monos[i], cur_ctx)
-              cur_ctx = pair.ctx
-              cur_ctx.local_types[tmp.id] = tmp_mono
-              closure_lets = .append(ClosureLet.{ local: tmp, fid: arg_fid })
-              .ALocal(tmp)
-            } else {
-              arg
-            },
-            _ => arg,
-          }
-          materialized_mono := atom_mono(materialized_arg, cur_ctx)
-          should_wrap := case materialized_mono {
+          arg_mono := atom_mono(arg, cur_ctx)
+          should_wrap := case arg_mono {
             .Some(mono) => needs_wrap(mono, abi_param, cur_ctx.env),
             .None => false,
           }
 
           if should_wrap {
-            mono: MonoType = case materialized_mono {
+            mono: MonoType = case arg_mono {
               .Some(m) => m,
               .None => .Void,
             }
@@ -1079,9 +614,9 @@ fn rewrite_call(
             cur_ctx = pair.ctx
             cur_ctx.local_types[wrap_local.id] = .Anyref_
             new_args = .append(.ALocal(wrap_local))
-            wrap_lets = .append(WrapLet.{ local: wrap_local, atom: materialized_arg, mono })
+            out = .bind(wrap_local, .AWrapAnyref(arg, mono), span.unknown())
           } else {
-            new_args = .append(materialized_arg)
+            new_args = .append(arg)
           }
         } else {
           new_args = .append(arg)
@@ -1094,85 +629,27 @@ fn rewrite_call(
       // clobber the result local's mono (setting it to Anyref_) which breaks
       // intrinsic emitters that need the semantic type (e.g. Option<T>).
       result_mono := cur_ctx.local_types[result_local.id]
-      result_needs_unwrap := if is_intrinsic {
-        false
-      } else {
+      unwrap_to: MonoType? = .None
+
+      if !is_intrinsic and abi.result_types.len() > 0 {
         case result_mono {
-          .Some(mono) => if abi.result_types.len() > 0 {
-            needs_unwrap(mono, abi.result_types[0], cur_ctx.env)
-          } else {
-            false
+          .Some(mono) => if needs_unwrap(mono, abi.result_types[0], cur_ctx.env) {
+            unwrap_to = .Some(mono)
           },
-          .None => false,
+          .None => {},
         }
       }
 
-      // Phase 3: build the rewritten let-chain
-      // Work backwards: body first, then unwrap, then call, then wraps
-      body_r := rewrite_expr(body, cur_ctx)
-      inner_expr := body_r.expr
-      final_ctx := body_r.ctx
-
-      // If result needs unwrap: insert intermediate local for raw anyref result
-      call_result_local := result_local
-
-      if result_needs_unwrap {
-        pair := final_ctx.alloc_local()
-        raw_local := pair.local
-        final_ctx = pair.ctx
-        mono: MonoType = case result_mono {
-          .Some(m) => m,
-          .None => .Void,
-        }
-        final_ctx.local_types[raw_local.id] = .Anyref_
-
-        // let result_local = AUnwrapAnyref(ALocal(raw_local), mono); inner_expr
-        inner_expr = .Let(result_local, .AUnwrapAnyref(.ALocal(raw_local), mono), sp, inner_expr)
-        call_result_local = raw_local
+      out.ctx = cur_ctx
+      call_op := AnfOp.ACall(callee, new_args)
+      case unwrap_to {
+        .Some(mono) => {
+          out.bindings = .append(.UnwrappedCall(result_local, call_op, sp, mono))
+          out
+        },
+        .None => out.bind(result_local, call_op, sp),
       }
-
-      // The call itself
-      inner_expr = .Let(call_result_local, .ACall(callee, new_args), sp, inner_expr)
-
-      for entry in wrap_lets.reverse() {
-        inner_expr = .Let(
-          entry.local,
-          .AWrapAnyref(entry.atom, entry.mono),
-          span.unknown(),
-          inner_expr,
-        )
-      }
-
-      for entry in closure_lets.reverse() {
-        inner_expr = .Let(entry.local, .AMakeClosure(entry.fid, []), span.unknown(), inner_expr)
-      }
-
-      .{ expr: inner_expr, ctx: final_ctx }
     },
-  }
-}
-
-fn mono_is_function(mono: MonoType) Bool {
-  case mono {
-    .Function(_, _) => true,
-    _ => false,
-  }
-}
-
-fn call_expected_param_monos(callee: Atom, ctx: BCtx) Vector<MonoType> {
-  case callee {
-    .AGlobalFunc(fid) => case ctx.func_param_types[fid.id] {
-      .Some(params) => params,
-      .None => case callable_targets.semantic_sig(fid, Dict.new(), ctx.builtins, ctx.env) {
-        .Some(target) => target.semantic_params,
-        .None => [],
-      },
-    },
-    .ALocal(lid) => case ctx.local_types[lid.id] {
-      .Some(.Function(params, _)) => params,
-      _ => [],
-    },
-    _ => [],
   }
 }
 
@@ -1183,64 +660,36 @@ fn rewrite_index(
   index: Atom,
   kind: IndexKind,
   result_mono: MonoType,
-  body: AnfExpr,
   sp: Span,
-  ctx: BCtx,
-) RewriteResult {
+  out: Rewritten,
+) Rewritten {
   case kind {
     .Array => {
       // Array get returns anyref; unwrap if element type is not anyref
-      if needs_unwrap(result_mono, .Anyref, ctx.env) {
+      if needs_unwrap(result_mono, .Anyref, out.ctx.env) {
         // Need to unwrap: raw_local = AIndex(...); result_local = AUnwrapAnyref(raw_local, mono)
-        pair := ctx.alloc_local()
-        raw_local := pair.local
-        new_ctx := pair.ctx
-        new_ctx.local_types[raw_local.id] = .Anyref_
-        body_r := rewrite_expr(body, new_ctx)
-        inner := AnfExpr.Let(
-          result_local,
-          .AUnwrapAnyref(.ALocal(raw_local), result_mono),
-          sp,
-          body_r.expr,
-        )
-        .{
-          expr: .Let(raw_local, .AIndex(base, index, kind, result_mono), sp, inner),
-          ctx: body_r.ctx,
-        }
+        raw := out.ctx.alloc_local()
+        out.ctx = raw.ctx
+        out.ctx.local_types[raw.local.id] = .Anyref_
+        out
+          .bind(raw.local, .AIndex(base, index, kind, result_mono), sp)
+          .bind(result_local, .AUnwrapAnyref(.ALocal(raw.local), result_mono), sp)
       } else {
         // Reference-typed payloads can flow through directly.
-        body_r := rewrite_expr(body, ctx)
-        .{
-          expr: .Let(result_local, .AIndex(base, index, kind, result_mono), sp, body_r.expr),
-          ctx: body_r.ctx,
-        }
+        out.bind(result_local, .AIndex(base, index, kind, result_mono), sp)
       }
     },
     .Dict => {
-      // Dict: key position is anyref, result is anyref
-      // Wrap key if needed, unwrap result if needed
-      cur_ctx := ctx
-      new_index := index
-      index_mono := atom_mono(index, cur_ctx)
-      wrap_key := case index_mono {
-        .Some(mono) => !is_anyref_subtype(mono_val_type(mono, cur_ctx.env)),
-        .None => false,
-      }
-      wrap_expr: AnfExpr? = .None
-
-      if wrap_key {
-        pair := cur_ctx.alloc_local()
-        key_local := pair.local
-        cur_ctx = pair.ctx
-        mono: MonoType = case index_mono {
-          .Some(m) => m,
-          .None => .Void,
-        }
-        cur_ctx.local_types[key_local.id] = .Anyref_
-        new_index = .ALocal(key_local)
-        wrap_expr = .Some(
-          .Let(key_local, .AWrapAnyref(index, mono), span.unknown(), .Atom(.ALitVoid)),
-        )
+      // The key position is anyref: wrap the key if needed.
+      case atom_mono(index, out.ctx) {
+        .Some(mono) => if !is_anyref_subtype(mono_val_type(mono, out.ctx.env)) {
+          key := out.ctx.alloc_local()
+          out.ctx = key.ctx
+          out.ctx.local_types[key.local.id] = .Anyref_
+          out = .bind(key.local, .AWrapAnyref(index, mono), span.unknown())
+          index = .ALocal(key.local)
+        },
+        .None => {},
       }
 
       // Dict indexing semantically produces Option<V>. Keep that egress typed
@@ -1248,36 +697,10 @@ fn rewrite_index(
       // consumer is an erased prelude ABI slot; typed GC refs can flow to anyref
       // at the call boundary. Only preserve the erased rt_dict__get_option path
       // when the destination itself is explicitly raw anyref.
-      body_r := rewrite_expr(body, cur_ctx)
-      inner := body_r.expr
-
-      inner = .Let(result_local, .AIndex(base, new_index, kind, result_mono), sp, inner)
-
-      case wrap_expr {
-        .Some(_) => {
-          key_lid := case new_index {
-            .ALocal(lid) => lid,
-            _ => error("expected ALocal for wrapped key"),
-          }
-          mono: MonoType = case index_mono {
-            .Some(m) => m,
-            .None => .Void,
-          }
-          inner = .Let(key_lid, .AWrapAnyref(index, mono), span.unknown(), inner)
-        },
-        .None => {},
-      }
-
-      .{ expr: inner, ctx: body_r.ctx }
+      out.bind(result_local, .AIndex(base, index, kind, result_mono), sp)
     },
-    .Str => {
-      // String indexing returns Byte (i32) — no anyref boundary
-      body_r := rewrite_expr(body, ctx)
-      .{
-        expr: .Let(result_local, .AIndex(base, index, kind, result_mono), sp, body_r.expr),
-        ctx: body_r.ctx,
-      }
-    },
+    // String indexing returns Byte (i32) — no anyref boundary
+    .Str => out.bind(result_local, .AIndex(base, index, kind, result_mono), sp),
   }
 }
 

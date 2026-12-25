@@ -823,12 +823,7 @@ fn remap_global_id(id: GlobalId, global_remap: Dict<Int, Int>) GlobalId {
   }
 }
 
-fn remap_expr(
-  expr: CoreExpr,
-  remap: Dict<Int, Int>,
-  global_remap: Dict<Int, Int>,
-  remap_assign_targets: Bool,
-) CoreExpr {
+fn remap_expr(expr: CoreExpr, remap: Dict<Int, Int>, global_remap: Dict<Int, Int>, is_init: Bool) CoreExpr {
   new_kind: CoreExprKind = case expr.kind {
     .LitInt(_) => expr.kind,
     .LitFloat(_) => expr.kind,
@@ -838,34 +833,42 @@ fn remap_expr(
     .Local(_) => expr.kind,
     .GlobalLocal(id) => .GlobalLocal(remap_global_id(id, global_remap)),
     .GlobalFunc(id) => .GlobalFunc(remap_func_id(id, remap)),
-    .Let(_, _, _) => remap_let_expr(expr, remap, global_remap, remap_assign_targets).kind,
-    .Assign(local, value) => .Assign(
-      if remap_assign_targets {
-        remap_local_id(local, global_remap)
+    .Let(_, _, _) => remap_let_expr(expr, remap, global_remap, is_init).kind,
+    .Assign(local, value) => {
+      linked := remap_expr(value, remap, global_remap, is_init)
+
+      // Module-local ids of globals and locals do not overlap, but linked ones do. So
+      // an assignment to a global becomes a global store here, while they still differ.
+      if is_init and global_remap.has(local.id) {
+        // A value that never arrives is not stored, and says nothing about the type.
+        if value.ty == .Never {
+          return linked
+        }
+
+        .GlobalSet(remap_global_id(.{ id: local.id }, global_remap), linked)
       } else {
-        local
-      },
-      remap_expr(value, remap, global_remap, remap_assign_targets),
-    ),
+        .Assign(local, linked)
+      }
+    },
     .GlobalSet(gid, value) => .GlobalSet(
       remap_global_id(gid, global_remap),
-      remap_expr(value, remap, global_remap, remap_assign_targets),
+      remap_expr(value, remap, global_remap, is_init),
     ),
     .BinOp(op, lhs, rhs) => .BinOp(
       op,
-      remap_expr(lhs, remap, global_remap, remap_assign_targets),
-      remap_expr(rhs, remap, global_remap, remap_assign_targets),
+      remap_expr(lhs, remap, global_remap, is_init),
+      remap_expr(rhs, remap, global_remap, is_init),
     ),
-    .UnOp(op, operand) => .UnOp(op, remap_expr(operand, remap, global_remap, remap_assign_targets)),
+    .UnOp(op, operand) => .UnOp(op, remap_expr(operand, remap, global_remap, is_init)),
     .Call(callee, args) => .Call(
-      remap_expr(callee, remap, global_remap, remap_assign_targets),
-      remap_exprs(args, remap, global_remap, remap_assign_targets),
+      remap_expr(callee, remap, global_remap, is_init),
+      remap_exprs(args, remap, global_remap, is_init),
     ),
     .ContractCall(contract, method_name, receiver, args) => .ContractCall(
       contract,
       method_name,
-      remap_expr(receiver, remap, global_remap, remap_assign_targets),
-      remap_exprs(args, remap, global_remap, remap_assign_targets),
+      remap_expr(receiver, remap, global_remap, is_init),
+      remap_exprs(args, remap, global_remap, is_init),
     ),
     .MakeClosure(func_id, captures) => {
       remapped_captures := collect c in captures {
@@ -873,54 +876,45 @@ fn remap_expr(
       }
       .MakeClosure(remap_func_id(func_id, remap), remapped_captures)
     },
-    .If(_, _, _) => remap_if_expr(expr, remap, global_remap, remap_assign_targets).kind,
+    .If(_, _, _) => remap_if_expr(expr, remap, global_remap, is_init).kind,
     .Match(scrutinee, arms) => {
       new_arms := collect arm in arms {
-        MatchArm.{
-          pattern: arm.pattern,
-          body: remap_expr(arm.body, remap, global_remap, remap_assign_targets),
-        }
+        MatchArm.{ pattern: arm.pattern, body: remap_expr(arm.body, remap, global_remap, is_init) }
       }
-      .Match(remap_expr(scrutinee, remap, global_remap, remap_assign_targets), new_arms)
+      .Match(remap_expr(scrutinee, remap, global_remap, is_init), new_arms)
     },
-    .Loop(body) => .Loop(remap_expr(body, remap, global_remap, remap_assign_targets)),
+    .Loop(body) => .Loop(remap_expr(body, remap, global_remap, is_init)),
     .Break(val) => case val {
-      .Some(v) => .Break(.Some(remap_expr(v, remap, global_remap, remap_assign_targets))),
+      .Some(v) => .Break(.Some(remap_expr(v, remap, global_remap, is_init))),
       .None => expr.kind,
     },
     .Continue => expr.kind,
     .Return(val) => case val {
-      .Some(v) => .Return(.Some(remap_expr(v, remap, global_remap, remap_assign_targets))),
+      .Some(v) => .Return(.Some(remap_expr(v, remap, global_remap, is_init))),
       .None => expr.kind,
     },
-    .Defer(body) => .Defer(remap_expr(body, remap, global_remap, remap_assign_targets)),
+    .Defer(body) => .Defer(remap_expr(body, remap, global_remap, is_init)),
     .Record(type_id, fields) => {
       new_fields := collect fi in fields {
-        FieldInit.{
-          field: fi.field,
-          value: remap_expr(fi.value, remap, global_remap, remap_assign_targets),
-        }
+        FieldInit.{ field: fi.field, value: remap_expr(fi.value, remap, global_remap, is_init) }
       }
       .Record(type_id, new_fields)
     },
-    .RecordGet(rec, field) => .RecordGet(
-      remap_expr(rec, remap, global_remap, remap_assign_targets),
-      field,
-    ),
+    .RecordGet(rec, field) => .RecordGet(remap_expr(rec, remap, global_remap, is_init), field),
     .RecordUpdate(rec, field, value) => .RecordUpdate(
-      remap_expr(rec, remap, global_remap, remap_assign_targets),
+      remap_expr(rec, remap, global_remap, is_init),
       field,
-      remap_expr(value, remap, global_remap, remap_assign_targets),
+      remap_expr(value, remap, global_remap, is_init),
     ),
     .Variant(type_id, variant_id, args) => .Variant(
       type_id,
       variant_id,
-      remap_exprs(args, remap, global_remap, remap_assign_targets),
+      remap_exprs(args, remap, global_remap, is_init),
     ),
-    .ArrayLit(elems) => .ArrayLit(remap_exprs(elems, remap, global_remap, remap_assign_targets)),
+    .ArrayLit(elems) => .ArrayLit(remap_exprs(elems, remap, global_remap, is_init)),
     .Index(arr, idx) => .Index(
-      remap_expr(arr, remap, global_remap, remap_assign_targets),
-      remap_expr(idx, remap, global_remap, remap_assign_targets),
+      remap_expr(arr, remap, global_remap, is_init),
+      remap_expr(idx, remap, global_remap, is_init),
     ),
   }
   expr.kind = new_kind
@@ -931,10 +925,10 @@ fn remap_exprs(
   exprs: Vector<CoreExpr>,
   remap: Dict<Int, Int>,
   global_remap: Dict<Int, Int>,
-  remap_assign_targets: Bool,
+  is_init: Bool,
 ) Vector<CoreExpr> {
   collect e in exprs {
-    remap_expr(e, remap, global_remap, remap_assign_targets)
+    remap_expr(e, remap, global_remap, is_init)
   }
 }
 
@@ -942,7 +936,7 @@ fn remap_let_expr(
   expr: CoreExpr,
   remap: Dict<Int, Int>,
   global_remap: Dict<Int, Int>,
-  remap_assign_targets: Bool,
+  is_init: Bool,
 ) CoreExpr {
   frames: Vector<RemapLetFrame> = []
   cur_expr := expr
@@ -954,7 +948,7 @@ fn remap_let_expr(
         frames = .append(
           .{
             local,
-            value: remap_expr(value, remap, global_remap, remap_assign_targets),
+            value: remap_expr(value, remap, global_remap, is_init),
             ty: cur_expr.ty,
             span: cur_expr.span,
           },
@@ -965,7 +959,7 @@ fn remap_let_expr(
     }
   }
 
-  result := remap_expr(cur_expr, remap, global_remap, remap_assign_targets)
+  result := remap_expr(cur_expr, remap, global_remap, is_init)
   i := frames.len() - 1
 
   for i >= 0 {
@@ -977,12 +971,7 @@ fn remap_let_expr(
   result
 }
 
-fn remap_if_expr(
-  expr: CoreExpr,
-  remap: Dict<Int, Int>,
-  global_remap: Dict<Int, Int>,
-  remap_assign_targets: Bool,
-) CoreExpr {
+fn remap_if_expr(expr: CoreExpr, remap: Dict<Int, Int>, global_remap: Dict<Int, Int>, is_init: Bool) CoreExpr {
   frames: Vector<RemapIfFrame> = []
   cur_expr := expr
   done := false
@@ -992,8 +981,8 @@ fn remap_if_expr(
       .If(cond_e, then_br, else_br) => {
         frames = .append(
           .{
-            condition: remap_expr(cond_e, remap, global_remap, remap_assign_targets),
-            then_expr: remap_expr(then_br, remap, global_remap, remap_assign_targets),
+            condition: remap_expr(cond_e, remap, global_remap, is_init),
+            then_expr: remap_expr(then_br, remap, global_remap, is_init),
             ty: cur_expr.ty,
             span: cur_expr.span,
           },
@@ -1004,7 +993,7 @@ fn remap_if_expr(
     }
   }
 
-  result := remap_expr(cur_expr, remap, global_remap, remap_assign_targets)
+  result := remap_expr(cur_expr, remap, global_remap, is_init)
   i := frames.len() - 1
 
   for i >= 0 {

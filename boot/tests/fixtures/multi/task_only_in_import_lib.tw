@@ -1,0 +1,7 @@
+pub fn spin() Task<Void> {
+  Task.spawn(fn() {
+    for true {
+      Task.yield()
+    }
+  })
+}

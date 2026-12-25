@@ -1,0 +1,333 @@
+// A nested update such as `w[i()].items[j()] = x` evaluates its target from left to
+// right and each index or key once, also when the new value starts from the old one, as
+// in `w[i()] = .append(x)`. Every program runs twice: with its statements inside a
+// function, where the variables are locals, and at top level, where they are module
+// variables.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+// `at(log, n)` records n and returns it, so `log` shows what ran and in which order.
+header: String =
+  \\use @std.proc
+  \\type Row = .{ id: Int, items: Vector<Int> }
+  \\type Table = .{ rows: Vector<Row>, names: Dict<Int, Int> }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\fn at(log: Cell<Vector<Int>>, n: Int) Int {
+  \\  log.update(fn(l) { l.append(n) })
+  \\  n
+  \\}
+  \\fn ran(log: Cell<Vector<Int>>) Vector<Int> {
+  \\  l := log.get()
+  \\  log.set([])
+  \\  l
+  \\}
+  \\fn row(id: Int) Row { .{ id, items: [id, id + 1, id + 2] } }
+  \\
+
+log_binding: String =
+  \\log: Cell<Vector<Int>> = Cell.new([])
+  \\
+
+fn assert_checks_pass(body: String) Result<Void, String> {
+  body = log_binding.concat(body)
+  in_function := header.concat("fn run() Void {\n").concat(body).concat("}\nrun()\n")
+  try assert.equal(try codegen_harness.run_exit_code(in_function), 0)
+  assert.equal(try codegen_harness.run_exit_code(header.concat(body)), 0)
+}
+
+fn test_vectors() Result<Void, String> {
+  assert_checks_pass(
+    \\w := [[1, 1], [2, 2], [3, 3]]
+    \\w[at(log, 1)][0] = 9
+    \\expect(w == [[1, 1], [9, 2], [3, 3]], 1)
+    \\expect(ran(log) == [1], 2)
+    \\w[at(log, 2)][at(log, 1)] = at(log, 7)
+    \\expect(w == [[1, 1], [9, 2], [3, 7]], 3)
+    \\expect(ran(log) == [2, 1, 7], 4)
+    \\w[0][at(log, 1)] = at(log, 5)
+    \\expect(w == [[1, 5], [9, 2], [3, 7]] and ran(log) == [1, 5], 5)
+    \\d := [[[0, 1], [2, 3]], [[4, 5], [6, 7]]]
+    \\d[at(log, 1)][at(log, 0)][at(log, 1)] = at(log, 8)
+    \\expect(d == [[[0, 1], [2, 3]], [[4, 8], [6, 7]]], 6)
+    \\expect(ran(log) == [1, 0, 1, 8], 7)
+    \\i := 1
+    \\d[i][at(log, 1)][0] = 3
+    \\expect(d[1] == [[4, 8], [3, 7]] and ran(log) == [1], 8)
+    \\d[at(log, 0)][i][0] = 4
+    \\expect(d[0] == [[0, 1], [4, 3]] and ran(log) == [0], 9)
+    \\
+    ,
+  )
+}
+
+fn test_changing_index() Result<Void, String> {
+  assert_checks_pass(
+    \\c := Cell.new(0)
+    \\next := fn() Int {
+    \\  c.set(c.get() + 1)
+    \\  c.get() - 1
+    \\}
+    \\w := [[1, 1], [2, 2], [3, 3]]
+    \\w[next()][0] = 9
+    \\expect(w == [[9, 1], [2, 2], [3, 3]] and c.get() == 1, 1)
+    \\
+    ,
+  )
+}
+
+fn test_fields() Result<Void, String> {
+  assert_checks_pass(
+    \\rows := [row(1), row(2), row(3)]
+    \\rows[at(log, 1)].id = at(log, 5)
+    \\expect(rows[1].id == 5 and rows[0].id == 1 and ran(log) == [1, 5], 1)
+    \\rows[at(log, 2)].items[at(log, 1)] = at(log, 6)
+    \\expect(rows[2].items == [3, 6, 5] and ran(log) == [2, 1, 6], 2)
+    \\t := Table.{ rows, names: Dict.new() }
+    \\t.rows[at(log, 0)].id = 4
+    \\expect(t.rows[0].id == 4 and ran(log) == [0], 3)
+    \\t.rows[at(log, 1)].items[at(log, 2)] = at(log, 9)
+    \\expect(t.rows[1].items == [2, 3, 9] and ran(log) == [1, 2, 9], 4)
+    \\expect(rows[1].items == [2, 3, 4] and rows[0].id == 1, 5)
+    \\
+    ,
+  )
+}
+
+fn test_dict_keys() Result<Void, String> {
+  assert_checks_pass(
+    \\empty: Dict<Int, Int> = Dict.new()
+    \\ds := [empty, empty]
+    \\ds[at(log, 1)][at(log, 4)] = at(log, 5)
+    \\expect(ds[0].len() == 0 and ds[1].len() == 1 and ds[1][4].unwrap_or(0) == 5, 1)
+    \\expect(ran(log) == [1, 4, 5], 2)
+    \\ts := [Table.{ rows: [], names: empty }]
+    \\ts[at(log, 0)].names[at(log, 3)] = at(log, 6)
+    \\expect(ts[0].names[3].unwrap_or(0) == 6 and ran(log) == [0, 3, 6], 3)
+    \\ts[at(log, 0)].names[at(log, 3)] = .unwrap_or(at(log, 1))
+    \\expect(ts[0].names[3].unwrap_or(0) == 6 and ran(log) == [0, 3, 1], 4)
+    \\words: Dict<String, Int> = Dict.new()
+    \\wv := [words]
+    \\wv[at(log, 0)]["k".concat(at(log, 2).to_string())] = 8
+    \\expect(wv[0]["k2"].unwrap_or(0) == 8 and ran(log) == [0, 2], 5)
+    \\
+    ,
+  )
+}
+
+fn test_receiver_shorthand() Result<Void, String> {
+  assert_checks_pass(
+    \\w := [[1], [2], [3]]
+    \\w[at(log, 1)] = .append(at(log, 7))
+    \\expect(w == [[1], [2, 7], [3]] and ran(log) == [1, 7], 1)
+    \\w[at(log, 1)] = .append(4).append(at(log, 5)).slice(1, 4)
+    \\expect(w == [[1], [7, 4, 5], [3]] and ran(log) == [1, 5], 2)
+    \\n := [[1, 2], [3, 4]]
+    \\n[at(log, 1)][at(log, 0)] = .max(at(log, 6))
+    \\expect(n == [[1, 2], [6, 4]] and ran(log) == [1, 0, 6], 3)
+    \\rows := [row(1), row(2)]
+    \\rows[at(log, 1)].items = .append(at(log, 8))
+    \\expect(rows[1].items == [2, 3, 4, 8] and ran(log) == [1, 8], 4)
+    \\rows[at(log, 0)].items[at(log, 2)] = .inc()
+    \\expect(rows[0].items == [1, 2, 4] and ran(log) == [0, 2], 5)
+    \\g: Dict<Int, Vector<Int>> = Dict.new()
+    \\g[at(log, 1)] = .unwrap_or([]).append(at(log, 2))
+    \\expect(g[1].unwrap_or([]) == [2] and ran(log) == [1, 2], 6)
+    \\m := [1, 2]
+    \\m[at(log, 1)] = m[at(log, 0)].max(4)
+    \\expect(m == [1, 4] and ran(log) == [1, 0], 7)
+    \\
+    ,
+  )
+}
+
+// The variables in the target keep the value they had when the target was evaluated.
+fn test_rebinding_in_an_index() Result<Void, String> {
+  assert_checks_pass(
+    \\w := [[1, 1], [2, 2]]
+    \\w[{ w = [[5, 5], [6, 6]]
+    \\  1 }][0] = 9
+    \\expect(w == [[1, 1], [9, 2]], 1)
+    \\i := 0
+    \\w[i][{ i = 1
+    \\  1 }] = 8
+    \\expect(w == [[1, 8], [9, 2]] and i == 1, 2)
+    \\d := [[[1, 1], [2, 2]], [[3, 3], [4, 4]]]
+    \\d[i][{ i = 0
+    \\  1 }][0] = 7
+    \\expect(d == [[[1, 1], [2, 2]], [[3, 3], [7, 4]]], 3)
+    \\i = 1
+    \\d[i][at(log, 0)][{ i = 0
+    \\  1 }] = 8
+    \\expect(d == [[[1, 1], [2, 2]], [[3, 8], [7, 4]]] and ran(log) == [0], 7)
+    \\d[i][{ d[0] = []
+    \\  i = 1
+    \\  1 }][{ i = 5
+    \\  0 }] = 6
+    \\expect(d == [[[1, 1], [6, 2]], [[3, 8], [7, 4]]] and i == 5, 8)
+    \\d[at(log, 1)][{ d = []
+    \\  0 }][{ d = [[]]
+    \\  1 }] = .max(at(log, 9))
+    \\expect(d == [[[1, 1], [6, 2]], [[3, 9], [7, 4]]] and ran(log) == [1, 9], 9)
+    \\w[at(log, 1)][0] = { w = [[0, 0], [0, 0]]
+    \\  5 }
+    \\expect(w == [[1, 8], [5, 2]] and ran(log) == [1], 4)
+    \\w[at(log, 0)] = .append({ w = []
+    \\  3 })
+    \\expect(w == [[1, 8, 3], [5, 2]] and ran(log) == [0], 5)
+    \\w[{ w[0][0] = 6
+    \\  0 }][at(log, 1)] = { w[1][1] = 6
+    \\  4 }
+    \\expect(w == [[1, 4, 3], [5, 2]] and ran(log) == [1], 6)
+    \\
+    ,
+  )
+}
+
+// The root of the target can be a record, a tuple or a dict in a record.
+fn test_rebinding_a_record_root_in_an_index() Result<Void, String> {
+  assert_checks_pass(
+    \\t := Table.{ rows: [row(1), row(2)], names: Dict.new() }
+    \\t.rows[{ t.names[7] = 5
+    \\  1 }].id = 9
+    \\expect(t.rows[1].id == 9 and t.names.len() == 0, 1)
+    \\t.rows[at(log, 0)].items[{ t.rows = []
+    \\  1 }] = .max(8)
+    \\expect(t.rows.len() == 2 and t.rows[0].items == [1, 8, 3] and ran(log) == [0], 2)
+    \\t.rows[{ t.rows[1].id = 6
+    \\  0 }].items = .append(4)
+    \\expect(t.rows[1].id == 9 and t.rows[0].items == [1, 8, 3, 4], 3)
+    \\t.names[{ t.names[1] = 1
+    \\  2 }] = .unwrap_or(3)
+    \\expect(t.names.len() == 1 and t.names[2].unwrap_or(0) == 3, 4)
+    \\t.rows[{ t = .{ rows: [row(5), row(6)], names: Dict.new() }
+    \\  1 }].items[0] = 7
+    \\expect(t.rows[0].id == 1 and t.rows[1].items == [7, 3, 4] and t.names.len() == 1, 5)
+    \\p := ([[1], [2]], 0)
+    \\p._0[{ p._1 = 5
+    \\  1 }][0] = 9
+    \\expect(p._0 == [[1], [9]] and p._1 == 0, 6)
+    \\p._0[{ p._1 = 5
+    \\  0 }] = .append(3)
+    \\expect(p._0 == [[1, 3], [9]] and p._1 == 0, 7)
+    \\empty: Dict<Int, Int> = Dict.new()
+    \\ds := (0, [empty, empty])
+    \\ds._1[{ ds._0 = 4
+    \\  1 }][at(log, 3)] = 2
+    \\expect(ds._0 == 0 and ds._1[1][3].unwrap_or(0) == 2 and ran(log) == [3], 8)
+    \\
+    ,
+  )
+}
+
+waiting_header: String =
+  \\gate := Cell.new(false)
+  \\fn wait() Int {
+  \\  for !gate.get() { Task.yield() }
+  \\  0
+  \\}
+  \\
+
+// Run `update` on a variable `v` in a task, from a named function and from a closure
+// made in one. While it waits, top-level code changes `n` and `m`. `m` is also bound at
+// another type, which makes functions check it before each read.
+fn assert_index_kept(start: String, update: String, expected: String) Result<Void, String> {
+  body := "  v := ${start}\n  ${update}\n  (${expected})\n"
+  code := try codegen_harness.run_exit_code(
+    header
+      .concat(waiting_header)
+      .concat("n := 1\nm := \"\"\nm := 1\n")
+      .concat("fn work() Bool {\n${body}}\nfn make() fn() Bool { fn() {\n${body}} }\n")
+      .concat("a := Task.spawn(work)\nb := Task.spawn(make())\nTask.yield()\n")
+      .concat("n = 2\nm = 2\ngate.set(true)\n")
+      .concat("expect(a.await(), 1)\nexpect(b.await(), 2)\n"),
+  )
+
+  if code == 0 {
+    .Ok({})
+  } else {
+    .Err("${update}: exit code ${code}")
+  }
+}
+
+fn test_index_variables_across_a_suspension() Result<Void, String> {
+  rows := "[row(1), row(2), row(3)]"
+  same_id := "v[1].id == 9 and v[2].id == 3"
+  empty := "[0, 1, 2].map(fn(_) { d: Dict<Int, Int> = Dict.new()\n d })"
+  try assert_index_kept("[[1], [2], [3]]", "v[n][wait()] = .max(9)", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[m][wait()] = .max(9)", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[n][wait()] = 9", "v == [[1], [9], [3]]")
+  try assert_index_kept("[[1], [2], [3]]", "v[n] = .append(wait())", "v == [[1], [2, 0], [3]]")
+  try assert_index_kept(
+    "[[[1]], [[2]], [[3]]]",
+    "v[n][wait()][0] = 9",
+    "v == [[[1]], [[9]], [[3]]]",
+  )
+  try assert_index_kept(
+    "[[[1]], [[2]], [[3]]]",
+    "v[m][wait()][0] = 9",
+    "v == [[[1]], [[9]], [[3]]]",
+  )
+  try assert_index_kept(
+    "[[row(1)], [row(2)], [row(3)]]",
+    "v[n][wait()].id = 9",
+    "v[1][0].id == 9 and v[2][0].id == 3",
+  )
+  try assert_index_kept(rows, "v[n].items[wait()] = .max(9)", "v[1].items[0] == 9")
+  try assert_index_kept(rows, "v[n].id = wait() + 9", same_id)
+  try assert_index_kept(
+    "([[1], [2], [3]], 0)",
+    "v._0[n][wait()] = .max(9)",
+    "v._0 == [[1], [9], [3]]",
+  )
+  assert_index_kept(empty, "v[n][wait()] = .unwrap_or(4)", "v[1].len() == 1 and v[2].len() == 0")
+}
+
+// Only top-level code can assign top-level variables, so a target there cannot change
+// while an index waits.
+fn test_top_level_targets_across_a_suspension() Result<Void, String> {
+  code := try codegen_harness.run_exit_code(
+    header
+      .concat(waiting_header)
+      .concat(
+        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  n := 2\n  w := w\n  w = []\n  t := t\n  t.rows = []\n  gate.set(true)\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
+      ),
+  )
+  assert.equal(code, 0)
+}
+
+// A target can hold another update, and the older value stays what it was.
+fn test_nested_statements_and_sharing() Result<Void, String> {
+  assert_checks_pass(
+    \\w := [[1, 1], [2, 2]]
+    \\old := w
+    \\v := [[0, 0]]
+    \\w[at(log, 1)][0] = { v[at(log, 0)][1] = .max(at(log, 3))
+    \\  v[0][1] }
+    \\expect(w == [[1, 1], [3, 2]] and v == [[0, 3]], 1)
+    \\expect(ran(log) == [1, 0, 3] and old == [[1, 1], [2, 2]], 2)
+    \\for k in 0..6 { w[at(log, k % 2)][k % 2] = .max(k + 1) }
+    \\expect(w == [[5, 1], [3, 6]], 3)
+    \\expect(ran(log) == [0, 1, 0, 1, 0, 1], 4)
+    \\if w.len() == 2 { w[at(log, 0)][0] = 4 } else { w[at(log, 1)][0] = 4 }
+    \\expect(w[0][0] == 4 and ran(log) == [0], 5)
+    \\
+    ,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("nested update targets")
+    .test("vectors of vectors", test_vectors)
+    .test("an index that changes", test_changing_index)
+    .test("fields", test_fields)
+    .test("dict keys", test_dict_keys)
+    .test("receiver shorthand", test_receiver_shorthand)
+    .test("rebinding in an index", test_rebinding_in_an_index)
+    .test("rebinding a record root in an index", test_rebinding_a_record_root_in_an_index)
+    .test("index variables across a suspension", test_index_variables_across_a_suspension)
+    .test("top-level targets across a suspension", test_top_level_targets_across_a_suspension)
+    .test("nested statements and sharing", test_nested_statements_and_sharing)
+}

@@ -24,8 +24,9 @@ use compiler.core_linker
 use compiler.imports
 use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
-use compiler.mono_type.{MonoType, ty_to_string}
+use compiler.mono_type.{MonoType, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
+use compiler.nesting
 use compiler.opt.dce_funcs
 use compiler.opt.pipeline.{optimize_module}
 use compiler.query.analyze
@@ -33,6 +34,7 @@ use compiler.query.cache as query_cache
 use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use lib.module.loader
+use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.pathclass
@@ -105,6 +107,42 @@ pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
 
 pub type CompileGraphError = { LowerDiagnostics(Vector<analyze.AnalysisDiag>), Internal(String) }
+
+fn nesting_error(at: Span, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
+  error := DiagKind.Error(
+    .InvalidControlFlow(
+      .{
+        span: at,
+        message: "branches or loops are nested more than ${nesting.max_nesting} levels deep",
+        help_lines: [
+          "each arm of a `cond` and each `else if` is one level deeper than the one before",
+          "use `case`, a loop over a table, or split the code into functions",
+        ],
+      },
+    ),
+  )
+  program_errors([error], store, env)
+}
+
+// Errors that show only once the modules are linked. The span of each one tells its file.
+fn program_errors(errors: Vector<DiagKind>, store: query_cache.Store, env: ResolvedEnv) CompileGraphError {
+  type_names := analyze.type_name_snapshot(env)
+  located := collect kind in errors {
+    record := case store.file_records.get(kind.span().file_id) {
+      .Some(found) => found,
+      .None => return .Internal(kind.message()),
+    }
+    analyze.AnalysisDiag.{
+      identity: identity.from_path(record.path),
+      version: .None,
+      kind,
+      stage: "lower",
+      data: .None,
+      type_names,
+    }
+  }
+  .LowerDiagnostics(located)
+}
 
 /// Compile an already-analyzed dependency graph through the shared post-analysis
 /// tail: lower every module, assemble link inputs, link, monomorphize, lower to
@@ -270,6 +308,7 @@ pub fn compile_analyzed_graph(
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
   t0 := date.now()
+  env = .with_stored_types()
   core := core_linker.link(compiled_modules, canonical_entry, env, builtins.next_id)
   t1 := date.now()
 
@@ -277,11 +316,16 @@ pub fn compile_analyzed_graph(
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
-  mono := monomorphize.monomorphize(core)
+  specialized := monomorphize.monomorphize(core, builtins)
+  mono := specialized.module
   t2 := date.now()
 
   if timing.enabled {
     eprintln("[time] monomorphize: ${t2 - t1}ms")
+  }
+
+  if specialized.diagnostics.len() > 0 {
+    return .Err(program_errors(specialized.diagnostics, cur_cache, env))
   }
 
   anf := lower_anf.lower_module(mono)
@@ -289,6 +333,11 @@ pub fn compile_analyzed_graph(
 
   if timing.enabled {
     eprintln("[time] lower_anf: ${t3 - t2}ms")
+  }
+
+  case nesting.find_excess(anf) {
+    .Some(at) => return .Err(nesting_error(at, cur_cache, env)),
+    .None => {},
   }
 
   opt := dce_funcs.sweep_dead_functions(optimize_module(anf))
@@ -360,19 +409,6 @@ pub fn select_lib_exports(
   for item in module.items {
     case item {
       .Function(decl) => if decl.is_pub {
-        if decl.type_params.len() > 0 {
-          warnings = .append(
-            lib_warning(
-              module_path,
-              decl.name_span,
-              decl.name,
-              "generic functions are not yet supported in lib exports",
-              type_names,
-            ),
-          )
-          continue
-        }
-
         sig := case typed.env.lookup_function(decl.name) {
           .Some(s) => s,
           .None => {
@@ -389,11 +425,24 @@ pub fn select_lib_exports(
           },
         }
 
+        if sig.type_params.len() > 0 {
+          warnings = .append(
+            lib_warning(
+              module_path,
+              decl.name_span,
+              decl.name,
+              "generic functions are not yet supported in lib exports",
+              type_names,
+            ),
+          )
+          continue
+        }
+
         params: Vector<LibType> = []
         unsupported := ""
 
         for ty in sig.params {
-          case lib_type(ty, env) {
+          case lib_type(stored_type(ty), env) {
             .Some(p) => params = .append(p),
             .None => if unsupported == "" {
               unsupported = "${ty_to_string(ty)} parameters are not yet supported in lib exports"
@@ -405,7 +454,7 @@ pub fn select_lib_exports(
           .Some(t) => t,
           .None => MonoType.Void,
         }
-        ret := case lib_type(ret_ty, env) {
+        ret := case lib_type(result_type(ret_ty), env) {
           .Some(p) => p,
           .None => {
             if unsupported == "" {

@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { resolve, dirname, join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { loadLibBytes, runWasmBytesAsync } from "./runtime.mjs";
-import { nodeHost } from "./node_host.mjs";
+import { enlargeWasmStacks, nodeHost } from "./node_host.mjs";
 
 const here = import.meta.dirname;
 
@@ -60,6 +60,7 @@ function collectingStream() {
  * @returns {Promise<Uint8Array>}
  */
 export async function compile(input, opts = {}) {
+  enlargeWasmStacks();
   const bootBytes = loadBootWasm();
 
   let srcPath;
@@ -136,6 +137,7 @@ export async function loadLib(wasm, opts = {}) {
  * @returns {Promise<number>} exit code
  */
 export async function run(wasmBytes, opts = {}) {
+  enlargeWasmStacks();
   return runWasmBytesAsync(wasmBytes, {
     programPath: opts.path ?? "<memory>.wasm",
     guestArgs: opts.args ?? [],

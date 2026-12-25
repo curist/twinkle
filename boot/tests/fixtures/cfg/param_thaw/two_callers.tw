@@ -1,0 +1,64 @@
+// Mixed callers of one helper: `fresh_caller` hands over a vector that dies at
+// the call, while `shared_caller` keeps a surviving alias of its own vector.
+// Only the first site can ever be proven, and the shared helper means the
+// rewrite must produce a private sibling instead of changing the helper's ABI.
+// Both callers run in the same executable.
+//
+// The shared caller weights its kept vector by position, because sorting is a
+// permutation: an unweighted sum of `kept` would print the same number whether
+// or not the shared receiver was sorted in place.
+fn bubble(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    j := 0
+    for j < n - i - 1 {
+      if arr[j] > arr[j + 1] {
+        tmp := arr[j]
+        arr[j] = arr[j + 1]
+        arr[j + 1] = tmp
+      }
+      j = .inc()
+    }
+    i = .inc()
+  }
+  arr
+}
+
+fn fresh_caller(size: Int) Int {
+  arr: Vector<Int> = collect i in 0..size {
+    (i * 48271 + 67) % size
+  }
+  sorted := bubble(arr)
+  checksum := 0
+  k := 0
+  for k < size {
+    checksum = checksum + k * sorted[k]
+    k = .inc()
+  }
+  checksum
+}
+
+fn shared_caller(size: Int) Int {
+  if size <= 0 {
+    return 0
+  }
+  arr: Vector<Int> = collect i in 0..size {
+    (i * 48271 + 67) % size
+  }
+  kept := arr
+  sorted := bubble(arr)
+
+  // Peel k = 0 so the alias read is unconditional after the handoff.
+  checksum := arr[0]
+  k := 1
+  for k < size {
+    checksum = checksum + (k + 1) * kept[k] + k * sorted[k]
+    k = .inc()
+  }
+  checksum
+}
+
+fresh := fresh_caller(2000)
+shared := shared_caller(2000)
+println(fresh + shared)

@@ -1049,8 +1049,8 @@ pub fn test_plan_nested_record_dependencies_are_ordered() Result<Void, String> {
     mono,
   )
   reg := plan(mk_module([f]), env, empty_builtins())
-  inner_idx := try reg.type_index["$Inner_t10"].ok_or("missing Inner type index")
-  outer_idx := try reg.type_index["$Outer_t11"].ok_or("missing Outer type index")
+  inner_idx := try reg.type_index["$Inner$t10"].ok_or("missing Inner type index")
+  outer_idx := try reg.type_index["$Outer$t11"].ok_or("missing Outer type index")
   try assert.ok(inner_idx < outer_idx, "expected Inner to be registered before Outer")
   .Ok({})
 }
@@ -1069,7 +1069,7 @@ pub fn test_plan_recursive_record_terminates() Result<Void, String> {
   )
   reg := plan(mk_module([f]), env, empty_builtins())
 
-  case reg.type_index["$Node_t12"] {
+  case reg.type_index["$Node$t12"] {
     .Some(_) => .Ok({}),
     .None => assert.fail("expected recursive Node type to be registered"),
   }

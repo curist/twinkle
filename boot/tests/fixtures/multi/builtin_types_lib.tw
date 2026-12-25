@@ -1,0 +1,115 @@
+// Values of builtin types in every place that another module can see.
+use @std.buffer
+use @std.buffer.{Buffer}
+
+pub type Held = .{
+  task: Task<Int>,
+  cell: Cell<Int>,
+  channel: Channel<Int>,
+  iterator: Iterator<Int>,
+  set: Set<Int>,
+  dict: Dict<Int, Int>,
+  range: Range,
+  buffer: Buffer,
+  sent: Result<Void, SendError>,
+}
+
+pub type Wrapped = { Running(Task<Int>), Elements(Set<Int>), Failed(SendError) }
+
+pub type Work = Task<Int>
+
+pub type Counter = Cell<Int>
+
+pub type Pipe = Channel<Int>
+
+pub type Steps = Iterator<Int>
+
+pub type Members = Set<Int>
+
+pub type Chosen = Option<Int>
+
+pub fn work(n: Int) Task<Int> {
+  Task.spawn(fn() { n })
+}
+
+pub fn workers(n: Int) {
+  [work(n), work(n + 1)]
+}
+
+pub fn pipe(n: Int) Channel<Int> {
+  ch: Channel<Int> = Channel.bounded(1)
+  _sent := ch.send(n)
+  ch
+}
+
+pub fn closed() Result<Void, SendError> {
+  ch: Channel<Int> = Channel.new()
+  ch.close()
+  ch.send(1)
+}
+
+pub fn once(n: Int) Iterator<Int> {
+  Iterator.unfold(
+    n,
+    fn(left: Int) {
+      if left > 0 {
+        UnfoldStep.Yield(left, 0)
+      } else {
+        UnfoldStep.Done
+      }
+    },
+  )
+}
+
+pub fn hold(n: Int) Held {
+  .{
+    task: work(n),
+    cell: Cell.new(n),
+    channel: pipe(n),
+    iterator: once(n),
+    set: Set.from_vector([n]),
+    dict: Dict.new().set(n, n),
+    range: 0..n,
+    buffer: buffer.new(n),
+    sent: closed(),
+  }
+}
+
+pub fn wrap(n: Int) Vector<Wrapped> {
+  [.Running(work(n)), .Elements(Set.from_vector([n])), .Failed(.Closed)]
+}
+
+pub fn wait_for(task: Task<Int>) Int {
+  task.await()
+}
+
+pub fn count_of(set: Set<Int>) Int {
+  set.len()
+}
+
+pub fn is_closed(sent: Result<Void, SendError>) Bool {
+  case sent {
+    .Err(.Closed) => true,
+    .Ok(_) => false,
+  }
+}
+
+pub fn counter(n: Int) Counter {
+  Cell.new(n)
+}
+
+pub fn members(n: Int) Members {
+  Set.from_vector([n])
+}
+
+pub fn chosen(n: Int) Chosen {
+  .Some(n)
+}
+
+pub fn steps(n: Int) Steps {
+  once(n)
+}
+
+pub job := work(1)
+pub elements := Set.from_vector([1, 2])
+pub outcome := closed()

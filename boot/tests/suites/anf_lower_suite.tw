@@ -31,7 +31,7 @@ fn anf_src(src: String) Result<AnfModule, String> {
   }
 
   lr := lower_core.lower_module(parsed.value, check_result, make_builtin_registry())
-  mono := monomorphize.monomorphize(lr.module)
+  mono := monomorphize.monomorphize(lr.module, make_builtin_registry()).module
   .Ok(lower_anf.lower_module(mono))
 }
 
@@ -163,6 +163,15 @@ fn test_literal_int() Result<Void, String> {
   case body {
     .Atom(.ALitInt(n)) => assert.equal(n, 42),
     _ => assert.fail("expected Atom(ALitInt(42)), got let-chain or other"),
+  }
+}
+
+fn test_literal_byte() Result<Void, String> {
+  body := try anf_body("fn f() Byte { 42 }")
+
+  case body {
+    .Atom(.ALitByte(n)) => assert.equal(n, 42),
+    _ => assert.fail("expected Atom(ALitByte(42))"),
   }
 }
 
@@ -363,6 +372,7 @@ pub fn suite() runner.Suite {
 
   // M2: Atoms & simple ops
   s = .test("literal int", test_literal_int)
+  s = .test("literal byte", test_literal_byte)
   s = .test("literal bool", test_literal_bool)
   s = .test("literal string", test_literal_string)
   s = .test("literal void", test_literal_void)

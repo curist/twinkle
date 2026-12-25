@@ -6,6 +6,33 @@
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedTypeParam}
 
+/// The types that `ty` is directly made of.
+pub fn type_parts(ty: MonoType) Vector<MonoType> {
+  case ty {
+    .Vector(inner) => [inner],
+    .Dict(k, v) => [k, v],
+    .Function(params, ret) => params.append(ret),
+    .Optional(inner) => [inner],
+    .Result(ok, err) => [ok, err],
+    .Named(_, named_args) => named_args,
+    _ => [],
+  }
+}
+
+/// `ty` with the types that it is directly made of replaced by `parts`, in the order of
+/// `type_parts`.
+pub fn with_type_parts(ty: MonoType, parts: Vector<MonoType>) MonoType {
+  case ty {
+    .Vector(_) => .Vector(parts[0]),
+    .Dict(_, _) => .Dict(parts[0], parts[1]),
+    .Function(params, _) => .Function(parts.slice(0, params.len()), parts[params.len()]),
+    .Optional(_) => .Optional(parts[0]),
+    .Result(_, _) => .Result(parts[0], parts[1]),
+    .Named(tid, _) => .Named(tid, parts),
+    _ => ty,
+  }
+}
+
 pub fn subst_type_params(
   ty: MonoType,
   type_params: Vector<ResolvedTypeParam>,

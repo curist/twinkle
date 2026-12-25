@@ -453,7 +453,7 @@ fn emit_tail_dense_data_table_match(
   range_guard := emit_dense_range_cond(tc.scrutinee_instrs, plan.min, max_val, is_byte)
   then_body := emit_dense_table_load(getter, tc.scrutinee_instrs, plan.min, is_byte).append(.Return)
   else_body: Vector<Instr> = [.I64Const(plan.default), .Return]
-  buf.concat(range_guard).append(.If(.None, then_body, else_body))
+  buf.concat(range_guard).append(.If(.None, then_body, else_body)).append(.Unreachable)
 }
 
 // Flat tail equivalent of emit_arm_chain. Tail bodies return (or tail-call)
@@ -552,7 +552,7 @@ fn emit_tail_br_table_match(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, bu
   }
 
   match_body := [Instr.Block(default_label, .None, nested_body)].concat(default_body)
-  buf.append(.Block(end_label, .None, match_body))
+  buf.append(.Block(end_label, .None, match_body)).append(.Unreachable)
 }
 
 fn emit_tail_match_arm_body(tc: TailMatchCtx, arm: PreparedMatchArm) Vector<Instr> {

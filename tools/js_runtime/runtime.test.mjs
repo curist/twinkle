@@ -179,6 +179,42 @@ test("loadLib round-trips a record", async () => {
   assert.deepEqual(lib.swap({ x: 3n, y: 4n }), { x: 4n, y: 3n });
 });
 
+test("loadLib tells records of the same name apart", async () => {
+  const lib = await loadLib(await compile(join(here, "fixtures", "same_name_records", "main.tw"), { lib: true }));
+  assert.deepEqual(lib.size(1n, 2n), { w: 1n, h: 2n });
+  assert.equal(lib.area({ w: 3n, h: 4n }), 12n);
+  assert.deepEqual(lib.label("a"), { text: "a" });
+  assert.equal(lib.text({ text: "b" }), "b");
+});
+
+test("loadLib round-trips a record whose vector fields are stored unboxed", async () => {
+  // Building each field with `collect` and only indexing it lets the compiler keep
+  // the vector unboxed inside the record; the host still sees plain arrays.
+  const src = [
+    "pub type Cols = .{ ints: Vector<Int>, floats: Vector<Float>, bools: Vector<Bool>, bytes: Vector<Byte> }",
+    "fn byte(i: Int) Byte { case Byte.from_int(i) { .Some(b) => b, .None => error(\"byte\") } }",
+    "pub fn mk(n: Int) Cols {",
+    "  Cols.{",
+    "    ints: collect i in 0..n { i },",
+    "    floats: collect i in 0..n { i.to_float() + 0.5 },",
+    "    bools: collect i in 0..n { i == 1 },",
+    "    bytes: collect i in 0..n { byte(i + 7) },",
+    "  }",
+    "}",
+    "pub fn at(c: Cols, i: Int) Float {",
+    "  if c.bools[i] { c.floats[i] + (c.ints[i] + c.bytes[i].to_int()).to_float() } else { 0.0 }",
+    "}",
+  ].join("\n");
+  const lib = await loadLib(await compile({ source: src }, { lib: true }));
+  const cols = lib.mk(3n);
+  assert.deepEqual(cols.ints, [0n, 1n, 2n]);
+  assert.deepEqual(cols.floats, [0.5, 1.5, 2.5]);
+  assert.deepEqual(cols.bools, [false, true, false]);
+  assert.deepEqual(Array.from(cols.bytes), [7, 8, 9]);
+  assert.equal(lib.at(cols, 1n), 10.5);
+  assert.equal(lib.at(cols, 0n), 0);
+});
+
 test("loadLib round-trips a Dict", async () => {
   const src = [
     "pub fn inc_all(m: Dict<String, Int>) Dict<String, Int> {",

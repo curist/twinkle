@@ -1,0 +1,30 @@
+// Negative: the collect is followed by a persistent append before the handoff,
+// so the handle is not the single freeze of a construction chain any more — the
+// argument is a foreign rebind of a second producer. The parameter pass must
+// leave this site alone.
+fn shift(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + 1
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = collect i in 0..size {
+    i
+  }
+  xs = .append(99)
+  out := shift(xs)
+  sum := 0
+  k := 0
+  for k < out.len() {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(6))

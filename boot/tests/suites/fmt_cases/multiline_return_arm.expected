@@ -1,0 +1,94 @@
+use @std.proc
+
+fn middle(n: Int) String {
+  case n {
+    1 => return
+      \\Value: ${n}
+      \\Done.
+    , // the comma cannot follow the string
+    2 => return
+      \\Two
+      \\Done.
+    ,
+    _ => return "other",
+  }
+}
+
+fn last(n: Int) String {
+  case n {
+    0 => "zero",
+    _ => return
+      \\Value: ${n}
+      \\Done.
+    ,
+  }
+}
+
+fn last_in_braces(n: Int) String {
+  case n {
+    0 => "zero",
+    _ => return
+      \\Value: ${n}
+      \\Done.
+    ,
+  }
+}
+
+fn in_cond(n: Int) String {
+  cond {
+    n == 1 => return
+      \\One
+      \\Done.
+    ,
+    _ => return
+      \\Value: ${n}
+      \\Done.
+    ,
+  }
+}
+
+fn nested(n: Int) String {
+  case n {
+    0 => "zero",
+    _ => case n {
+      1 => return
+        \\One
+        \\Done.
+      ,
+      _ => {
+        // the braces stay
+        return
+          \\Value: ${n}
+          \\Done.
+      },
+    },
+  }
+}
+
+found := [
+  middle(1),
+  middle(2),
+  middle(3),
+  last(4),
+  last_in_braces(5),
+  in_cond(1),
+  in_cond(6),
+  nested(1),
+  nested(7),
+]
+expected := [
+  "Value: 1\nDone.",
+  "Two\nDone.",
+  "other",
+  "Value: 4\nDone.",
+  "Value: 5\nDone.",
+  "One\nDone.",
+  "Value: 6\nDone.",
+  "One\nDone.",
+  "Value: 7\nDone.",
+]
+proc.exit(if found == expected {
+  0
+} else {
+  1
+})

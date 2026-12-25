@@ -2,8 +2,8 @@
 
 use compiler.ast.{Block, Param as AstParam}
 use compiler.core_fold.{fold_children}
-use compiler.core_ir.{CoreExpr, CorePattern, FunctionDef, LocalId, Param}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.core_ir.{CoreExpr, CorePattern, FuncId, FunctionDef, LocalId, Param}
+use compiler.lower_core.context.{ExprOut, LowerCtx, trap}
 use compiler.lower_core.types.{expand_alias_for_iter}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
@@ -189,4 +189,90 @@ pub fn lower_closure(
 
   // 8. Emit MakeClosure
   .{ expr: .{ kind: .MakeClosure(lambda_func_id, free_vars), ty, span: s }, ctx }
+}
+
+/// A closure of function type `ty` that captures `captures`. `body` makes its body from
+/// its parameters and result type.
+pub fn make_function_value(
+  ctx: LowerCtx,
+  ty: MonoType,
+  name: String,
+  captures: Vector<LocalId>,
+  s: Span,
+  body: fn(Vector<CoreExpr>, MonoType) CoreExpr,
+) ExprOut {
+  signature := case expand_alias_for_iter(ty, ctx.env, 0) {
+    .Function(param_tys, ret) => (param_tys, ret),
+    _ => error("make_function_value: ${name} does not have a function type"),
+  }
+  (param_tys, return_ty) := signature
+  fid := ctx.alloc_func_id()
+  ctx = fid.ctx
+  params: Vector<Param> = []
+
+  for param_ty in param_tys {
+    lo := ctx.alloc_anon_local()
+    ctx = lo.ctx
+    params = .append(.{ local: lo.local, ty: param_ty })
+  }
+
+  args := collect p in params {
+    CoreExpr.{ kind: .Local(p.local), ty: p.ty, span: s }
+  }
+  ctx.hoisted = .append(
+    .{
+      func_id: fid.func_id,
+      name,
+      is_init: false,
+      type_params: [],
+      params,
+      body: body(args, return_ty),
+      return_ty,
+    },
+  )
+  .{ expr: .{ kind: .MakeClosure(fid.func_id, captures), ty, span: s }, ctx }
+}
+
+/// Turn a function that never returns into one of type `ty`, by calling it from a closure
+/// of that type.
+pub fn promise_result(func: ExprOut, ty: MonoType) ExprOut {
+  s := func.expr.span
+
+  case expand_alias_for_iter(ty, func.ctx.env, 0) {
+    .Function(_, _) => {},
+    _ => return func,
+  }
+
+  tmp := func.ctx.alloc_anon_local()
+  after := tmp.ctx.alloc_anon_local()
+  callee := CoreExpr.{ kind: .Local(tmp.local), ty: func.expr.ty, span: s }
+  own_ret := case func.expr.ty {
+    .Function(_, ret) => ret,
+    _ => .Never,
+  }
+  closure := make_function_value(
+    after.ctx,
+    ty,
+    "__lambda",
+    [tmp.local],
+    s,
+    fn(args, _) {
+      call := CoreExpr.{ kind: .Call(callee, args), ty: own_ret, span: s }
+      .{ kind: .Let(after.local, call, trap("unreachable", after.ctx, s)), ty: .Never, span: s }
+    },
+  )
+  .{ expr: .{ kind: .Let(tmp.local, func.expr, closure.expr), ty, span: s }, ctx: closure.ctx }
+}
+
+/// The value of a named function that never returns, as a closure of type `ty`.
+pub fn stopping_function_value(ctx: LowerCtx, func_id: FuncId, ty: MonoType, s: Span) ExprOut {
+  callee := CoreExpr.{ kind: .GlobalFunc(func_id), ty: .Void, span: s }
+  make_function_value(
+    ctx,
+    ty,
+    "__lambda",
+    [],
+    s,
+    fn(args, ret) { ctx.call_expr(callee, args, ret, s) },
+  )
 }

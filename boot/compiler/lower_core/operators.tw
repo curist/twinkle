@@ -3,10 +3,11 @@
 use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
+use compiler.equality.{has_primitive_eq}
 use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func}
 use compiler.lower_core.control_flow.{lower_try}
 use compiler.lower_core.helpers.{global_func_expr, variant_pattern, void_expr}
-use compiler.lower_core.lvalues.{lower_lvalue_assign}
+use compiler.lower_core.lvalues.{lower_update}
 use compiler.lower_core.types.{type_id_from_mono}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
@@ -46,59 +47,23 @@ pub fn map_unop(op: AstUnOp) UnOp {
   }
 }
 
-pub fn uses_runtime_eq(ty: MonoType) Bool {
+// `Eq` of any type but the primitive ones is resolved like a call of the contract's
+// method, once every type parameter in it is known.
+fn lower_eq(ast_op: AstBinOp, left: CoreExpr, right: CoreExpr, s: Span) CoreExpr {
+  equal := CoreExpr.{ kind: .ContractCall(.Eq, "eq", left, [right]), ty: MonoType.Bool, span: s }
+
+  if ast_op == .Ne {
+    .{ kind: .UnOp(.Not, equal), ty: MonoType.Bool, span: s }
+  } else {
+    equal
+  }
+}
+
+fn has_eq_method(env: ResolvedEnv, ty: MonoType) Bool {
   case ty {
-    .Int => false,
-    .Byte => false,
-    .Float => false,
-    .Bool => false,
-    .String => false,
-    _ => true,
+    .Named(tid, _) => env.lookup_type_method(tid, "eq").is_some(),
+    _ => false,
   }
-}
-
-fn lower_eq_result(ast_op: AstBinOp, call_expr: CoreExpr, s: Span) CoreExpr {
-  case ast_op {
-    .Eq => call_expr,
-    .Ne => .{ kind: .UnOp(.Not, call_expr), ty: MonoType.Bool, span: s },
-    _ => error("lower_eq_result: expected Eq/Ne"),
-  }
-}
-
-pub fn lower_runtime_eq_call(
-  core_eq_id: FuncId,
-  ast_op: AstBinOp,
-  left: CoreExpr,
-  right: CoreExpr,
-  s: Span,
-) CoreExpr {
-  call_expr := CoreExpr.{
-    kind: .Call(global_func_expr(core_eq_id, s), [left, right]),
-    ty: MonoType.Bool,
-    span: s,
-  }
-  lower_eq_result(ast_op, call_expr, s)
-}
-
-fn explicit_eq_func_id(ctx: LowerCtx, ty: MonoType) FuncId? {
-  fn_name := case ty {
-    .Named(tid, _) => case ctx.env.lookup_type_method(tid, "eq") {
-      .Some(name) => name,
-      .None => return .None,
-    },
-    _ => return .None,
-  }
-  lookup_func(ctx, fn_name)
-}
-
-fn lower_custom_eq_call(fid: FuncId, ast_op: AstBinOp, left: CoreExpr, right: CoreExpr, s: Span) CoreExpr {
-  callee_ty := MonoType.Function([left.ty, right.ty], .Bool)
-  call_expr := CoreExpr.{
-    kind: .Call(CoreExpr.{ kind: .GlobalFunc(fid), ty: callee_ty, span: s }, [left, right]),
-    ty: MonoType.Bool,
-    span: s,
-  }
-  lower_eq_result(ast_op, call_expr, s)
 }
 
 type UnitVariantTag = .{ tid: TypeId, vid: Int }
@@ -379,12 +344,10 @@ pub fn lower_binary(
         _ => {},
       }
 
-      rr := lower_expr_fn(ctx, rhs)
-
-      case lower_lvalue_assign(rr.ctx, lhs, rr.expr, s, lower_expr_fn) {
-        .Some(lv) => .{ expr: .{ kind: .Assign(lv.root, lv.update), ty, span: s }, ctx: lv.ctx },
+      case lower_update(ctx, lhs, rhs, ty, s, lower_expr_fn) {
+        .Some(r) => r,
         .None => {
-          bad_ctx := rr.ctx.emit_error(s, "invalid assignment target")
+          bad_ctx := ctx.emit_error(s, "invalid assignment target")
           .{ expr: void_expr(s), ctx: bad_ctx }
         },
       }
@@ -429,30 +392,17 @@ pub fn lower_binary(
       lr := lower_expr_fn(ctx, lhs)
       rr := lower_expr_fn(lr.ctx, rhs)
 
+      is_eq := ast_op == .Eq or ast_op == .Ne
+
+      if is_eq and has_eq_method(rr.ctx.env, lr.expr.ty) {
+        return .{ expr: lower_eq(ast_op, lr.expr, rr.expr, s), ctx: rr.ctx }
+      }
+
       case lower_unit_variant_compare(rr.ctx.env, ast_op, lr.expr, rr.expr, s) {
         .Some(kind) => .{ expr: .{ kind, ty, span: s }, ctx: rr.ctx },
         .None => {
-          if ast_op == .Eq or ast_op == .Ne {
-            case explicit_eq_func_id(rr.ctx, lr.expr.ty) {
-              .Some(fid) => return .{
-                expr: lower_custom_eq_call(fid, ast_op, lr.expr, rr.expr, s),
-                ctx: rr.ctx,
-              },
-              .None => {},
-            }
-
-            if uses_runtime_eq(lr.expr.ty) {
-              return .{
-                expr: lower_runtime_eq_call(
-                  rr.ctx.builtins.id("core_eq"),
-                  ast_op,
-                  lr.expr,
-                  rr.expr,
-                  s,
-                ),
-                ctx: rr.ctx,
-              }
-            }
+          if is_eq and !has_primitive_eq(lr.expr.ty) {
+            return .{ expr: lower_eq(ast_op, lr.expr, rr.expr, s), ctx: rr.ctx }
           }
 
           case lower_ord_cmp(rr.ctx, ast_op, lr.expr, rr.expr, s) {

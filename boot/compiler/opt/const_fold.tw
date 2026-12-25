@@ -32,12 +32,26 @@ fn try_fold_op(op: AnfOp) Atom? {
   }
 }
 
+// Byte operands widen to their non-negative Int value, and arithmetic on them
+// yields Int, so both literal forms fold through the same Int rules.
+fn int_operand(a: Atom) Int? {
+  case a {
+    .ALitInt(n) => .Some(n),
+    .ALitByte(n) => .Some(n),
+    _ => .None,
+  }
+}
+
 fn fold_binop(op: BinOp, left: Atom, right: Atom) Atom? {
-  case left {
-    .ALitInt(a) => case right {
-      .ALitInt(b) => fold_int_binop(op, a, b),
-      _ => .None,
+  case int_operand(left) {
+    .Some(a) => case int_operand(right) {
+      .Some(b) => return fold_int_binop(op, a, b),
+      .None => return .None,
     },
+    .None => {},
+  }
+
+  case left {
     .ALitFloat(a) => case right {
       .ALitFloat(b) => fold_float_binop(op, a, b),
       _ => .None,

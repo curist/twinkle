@@ -567,4 +567,47 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a multiline string on the line after return is its value",
+      fn() {
+        plain := fn() String {
+          return
+            \\a
+            \\b
+        }
+        with_value := fn(n: Int) String {
+          if n == 0 {
+            return
+              \\n is ${n}
+              \\end
+          }
+
+          "other"
+        }
+        try assert.equal(plain(), "a\nb")
+        try assert.equal(with_value(1), "other")
+        assert.equal(with_value(0), "n is 0\nend")
+      },
+    )
+    .test(
+      "nothing after a break or return runs",
+      fn() {
+        seen := Cell.new(0)
+        leave := fn() Void {
+          for i in 0..3 {
+            if i == 1 {
+              break
+              seen.set(100)
+            }
+
+            seen.update(fn(n) { n + 1 })
+          }
+
+          return
+          seen.set(200)
+        }
+        leave()
+        assert.equal(seen.get(), 1)
+      },
+    )
 }

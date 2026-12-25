@@ -51,22 +51,29 @@ fn max_local_in_atom(a: Atom, m: Int) Int {
   }
 }
 
+// Walk the Let spine iteratively; recurse only into control-flow bodies, whose
+// nesting is shallow.
 fn max_local_in_expr(expr: AnfExpr, m: Int) Int {
-  case expr {
-    .Let(local, op, _, body) => {
-      m2 := if local.id > m {
-        local.id
-      } else {
-        m
-      }
-      m3 := max_local_in_op(op, m2)
-      max_local_in_expr(body, m3)
-    },
-    .Atom(a) => max_local_in_atom(a, m),
-    .Return(.Some(a)) => max_local_in_atom(a, m),
-    .Break(.Some(a)) => max_local_in_atom(a, m),
-    _ => m,
+  cur := expr
+
+  for true {
+    case cur {
+      .Let(local, op, _, body) => {
+        if local.id > m {
+          m = local.id
+        }
+
+        m = max_local_in_op(op, m)
+        cur = body
+      },
+      .Atom(a) => return max_local_in_atom(a, m),
+      .Return(.Some(a)) => return max_local_in_atom(a, m),
+      .Break(.Some(a)) => return max_local_in_atom(a, m),
+      _ => return m,
+    }
   }
+
+  m
 }
 
 fn max_local_in_op(op: AnfOp, m: Int) Int {

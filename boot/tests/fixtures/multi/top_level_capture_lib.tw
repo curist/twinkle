@@ -1,0 +1,13 @@
+//! Fixture: a module whose own top-level code updates a variable after a
+//! closure captured it.
+
+counts := [1]
+pub start := fn() Int { counts[0] }
+counts[0] = 2
+pub later := fn() Int { counts[0] }
+
+pub fn current() Int {
+  counts[0]
+}
+
+pub shared := [1]

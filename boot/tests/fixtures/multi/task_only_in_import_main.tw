@@ -1,0 +1,6 @@
+use @std.proc
+
+use .task_only_in_import_lib as lib
+
+_t := lib.spin()
+proc.exit(42)

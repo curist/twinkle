@@ -146,7 +146,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
         .None => result,
       }
     },
-    .Case(scrutinee, arms) => {
+    .Case(scrutinee, arms, _) => {
       result: Vector<FoldingRange> = [
         .{ start: expr.span.start, end: expr.span.end, kind: .Region },
       ]

@@ -1,0 +1,124 @@
+//! Comments that the printer has no layout for.
+
+use compiler.fmt.doc.{CommentSlot}
+use compiler.tokens.{Token, Trivia}
+
+/// The comments of a file that are not among those at the offsets `printed`, in source order.
+pub fn unprinted(tokens: Vector<Token>, printed: Vector<Int>) Vector<Trivia> {
+  written: Vector<Trivia> = []
+
+  for tok in tokens {
+    for t in tok.leading_trivia {
+      if t.kind != .BlankLine {
+        written = .append(t)
+      }
+    }
+
+    written = .concat(tok.trailing_trivia)
+  }
+
+  if written.len() == 0 {
+    return []
+  }
+
+  offsets: Dict<Int, Bool> = Dict.new()
+
+  for offset in printed {
+    offsets[offset] = true
+  }
+
+  written
+    .filter(fn(t) { !offsets.has(t.span.start) })
+    .sort_by(fn(a, b) { a.span.start.compare(b.span.start) })
+}
+
+/// Move each comment of `missing`, which is in source order, to the token whose leading comments
+/// the best slot prints: the smallest slot around it, else the next one after it, else the end
+/// of the file.
+pub fn move_to_slots(tokens: Vector<Token>, missing: Vector<Trivia>, slots: Vector<CommentSlot>) Vector<
+  Token,
+> {
+  end_of_file := tokens[tokens.len() - 1].span.start
+  moved: Dict<Int, Bool> = Dict.new()
+  arriving: Dict<Int, Vector<Trivia>> = Dict.new()
+  ordered := slots.sort_by(fn(a, b) { a.from.compare(b.from) })
+
+  // The slots before `next` start at or before the comment, and `around` are those of them that
+  // do not end before it. Both only move on, because the comments are in order.
+  next := 0
+  around: Vector<CommentSlot> = []
+
+  for t in missing {
+    offset := t.span.start
+    moved[offset] = true
+    around = .filter(fn(slot) { offset < slot.to })
+
+    for next < ordered.len() and ordered[next].from <= offset {
+      if offset < ordered[next].to {
+        around = .append(ordered[next])
+      }
+
+      next = .inc()
+    }
+
+    at := cond {
+      around.len() > 0 => smallest(around).at,
+      next < ordered.len() => ordered[next].at,
+      _ => end_of_file,
+    }
+    arriving[at] = case arriving.get(at) {
+      .Some(others) => others.append(t),
+      .None => [t],
+    }
+  }
+
+  stays := fn(t: Trivia) { !moved.has(t.span.start) }
+
+  collect tok in tokens {
+    if tok.leading_trivia.len() > 0 {
+      tok.leading_trivia = .filter(stays)
+    }
+
+    if tok.trailing_trivia.len() > 0 {
+      tok.trailing_trivia = .filter(stays)
+    }
+
+    case arriving.get(tok.span.start) {
+      .Some(added) => tok.leading_trivia = with_added(tok.leading_trivia, added, tok.span.start),
+      .None => {},
+    }
+
+    tok
+  }
+}
+
+fn smallest(slots: Vector<CommentSlot>) CommentSlot {
+  slots.fold(
+    slots[0],
+    fn(best, slot) {
+      if slot.to - slot.from < best.to - best.from {
+        slot
+      } else {
+        best
+      }
+    },
+  )
+}
+
+// Add comments to those before a token. A comment from after the token goes behind them, but a
+// doc comment has to stay right in front of what it describes, and to start its description.
+fn with_added(own: Vector<Trivia>, added: Vector<Trivia>, token_start: Int) Vector<Trivia> {
+  docs_start := own.len()
+
+  for docs_start > 0 and own[docs_start - 1].kind == .DocComment {
+    docs_start = .dec()
+  }
+
+  before := added.filter(fn(t) { t.span.start < token_start })
+  after := added.filter(fn(t) { t.span.start >= token_start })
+  before
+    .concat(own.slice(0, docs_start))
+    .concat(after.filter(fn(t) { t.kind != .DocComment }))
+    .concat(own.slice(docs_start, own.len()))
+    .concat(after.filter(fn(t) { t.kind == .DocComment }))
+}

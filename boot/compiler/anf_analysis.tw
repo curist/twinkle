@@ -3,7 +3,7 @@
 //! Uses Dict<Int, Bool> as a set (Twinkle has no HashSet).
 
 use .anf.{AnfExpr, AnfOp, Atom}
-use .core_ir.{CorePattern}
+use .core_ir.{CorePattern, FuncId, LocalId}
 
 // ── Set helpers (Dict<Int, Bool> as set) ────────────────────────────
 pub fn set_has(s: Dict<Int, Bool>, k: Int) Bool {
@@ -347,6 +347,123 @@ fn collect_bound_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
   }
 }
 
+// ── closure_sites ──────────────────────────────────────────────────
+/// Where a function body creates a closure, and the locals it captures there.
+pub type ClosureSite = .{ func_id: FuncId, free_vars: Vector<LocalId> }
+
+pub fn closure_sites(expr: AnfExpr) Vector<ClosureSite> {
+  add_closure_sites(expr, [])
+}
+
+// Walk the Let spine iteratively (long chains are the stack-overflow risk) and
+// recurse only into control-flow branch bodies, whose nesting is shallow. Keeps
+// native-call speed without per-node GC boxing into a Vector worklist.
+fn add_closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  cur := expr
+  done := false
+
+  for !done {
+    case cur {
+      .Let(_, op, _, body) => {
+        out = add_closure_sites_op(op, out)
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  out
+}
+
+fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  case op {
+    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
+    .AIf(_, then_e, else_e) => add_closure_sites(else_e, add_closure_sites(then_e, out)),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        out = add_closure_sites(arm.body, out)
+      }
+
+      out
+    },
+    .ALoop(body) => add_closure_sites(body, out),
+    .ADefer(body) => add_closure_sites(body, out),
+    _ => out,
+  }
+}
+
+// ── function references ─────────────────────────────────────────────
+/// The functions `expr` refers to: stored, passed on or made into a closure in any
+/// position and, with `called`, the targets of direct calls too.
+///
+/// Every operation is listed, so a new one cannot be missed here.
+pub fn collect_func_refs(expr: AnfExpr, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case expr {
+    .Let(_, op, _, body) => collect_func_refs(body, called, op_func_refs(op, called, out)),
+    .Atom(a) => atom_func_ref(a, out),
+    .Return(.Some(a)) => atom_func_ref(a, out),
+    .Return(.None) => out,
+    .Break(.Some(a)) => atom_func_ref(a, out),
+    .Break(.None) => out,
+    .Continue => out,
+  }
+}
+
+fn op_func_refs(op: AnfOp, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case op {
+    .ACall(callee, args) => atoms_func_refs(
+      args,
+      if called {
+        atom_func_ref(callee, out)
+      } else {
+        out
+      },
+    ),
+    .AIf(c, then_e, else_e) => collect_func_refs(
+      else_e,
+      called,
+      collect_func_refs(then_e, called, atom_func_ref(c, out)),
+    ),
+    .AMatch(scrut, arms) => arms.fold(
+      atom_func_ref(scrut, out),
+      fn(acc, arm) { collect_func_refs(arm.body, called, acc) },
+    ),
+    .ALoop(inner) => collect_func_refs(inner, called, out),
+    .ABinOp(_, l, r, _) => atom_func_ref(r, atom_func_ref(l, out)),
+    .AUnOp(_, x, _) => atom_func_ref(x, out),
+    .AMakeClosure(fid, _) => {
+      out[fid.id] = true
+      out
+    },
+    .ARecord(_, fields) => fields.fold(out, fn(acc, f) { atom_func_ref(f.value, acc) }),
+    .ARecordGet(x, _, _) => atom_func_ref(x, out),
+    .ARecordUpdate(base, _, v, _, _) => atom_func_ref(v, atom_func_ref(base, out)),
+    .AVariant(_, _, atoms) => atoms_func_refs(atoms, out),
+    .AArrayLit(atoms) => atoms_func_refs(atoms, out),
+    .AIndex(x, i, _, _) => atom_func_ref(i, atom_func_ref(x, out)),
+    .AInit(x) => atom_func_ref(x, out),
+    .AAssign(_, x) => atom_func_ref(x, out),
+    .AGlobalSet(_, x) => atom_func_ref(x, out),
+    .ADefer(inner) => collect_func_refs(inner, called, out),
+    .AWrapAnyref(x, _) => atom_func_ref(x, out),
+    .AUnwrapAnyref(x, _) => atom_func_ref(x, out),
+  }
+}
+
+fn atoms_func_refs(atoms: Vector<Atom>, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  atoms.fold(out, fn(acc, a) { atom_func_ref(a, acc) })
+}
+
+fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case a {
+    .AGlobalFunc(fid) => {
+      out[fid.id] = true
+      out
+    },
+    _ => out,
+  }
+}
+
 // ── collect_init_binding_locals ─────────────────────────────────────
 // Collect locals introduced by AInit bindings. In $init these correspond to
 // source-level module bindings; other let-bound locals are compiler temporaries
@@ -459,6 +576,34 @@ pub fn collect_assigned_locals(expr: AnfExpr) Dict<Int, Bool> {
         .Let(_, op, _, body) => {
           case op {
             .AAssign(local, _) => out = set_add(out, local.id),
+            _ => {},
+          }
+          stack = push_init_op_exprs(op, stack)
+          cur_expr = body
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  out
+}
+
+/// The module globals `expr` stores to, one entry per store.
+pub fn collect_global_stores(expr: AnfExpr) Vector<Int> {
+  out: Vector<Int> = []
+  stack: Vector<AnfExpr> = [expr]
+
+  for stack.len() > 0 {
+    cur_expr := stack[stack.len() - 1]
+    stack = .drop_last()
+    done := false
+
+    for !done {
+      case cur_expr {
+        .Let(_, op, _, body) => {
+          case op {
+            .AGlobalSet(gid, _) => out = .append(gid.id),
             _ => {},
           }
           stack = push_init_op_exprs(op, stack)

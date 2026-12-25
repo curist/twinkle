@@ -24,7 +24,9 @@ pub fn suite() runner.Suite {
     .test(
       "has_errors is false for warnings only",
       fn() {
-        w := DiagKind.Warning(.UnusedImport(.{ span: s(0, 5), binding: "foo" }))
+        w := DiagKind.Warning(
+          .UnusedImport(.{ span: s(0, 5), binding: "foo", acts_on_load: false }),
+        )
         try assert.is_false(diag.has_errors([w]))
         .Ok({})
       },
@@ -43,7 +45,9 @@ pub fn suite() runner.Suite {
       "has_errors is true when errors mixed with warnings",
       fn() {
         e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x" }))
-        w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused" }))
+        w := DiagKind.Warning(
+          .UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }),
+        )
         try assert.is_true(diag.has_errors([w, e]))
         .Ok({})
       },
@@ -96,6 +100,8 @@ pub fn suite() runner.Suite {
               span: s(2, 9),
               scrutinee_ty: MonoType.Bool,
               missing: [.{ name: "True", arity: 0 }, .{ name: "False", arity: 0 }],
+              gives_value: false,
+              comma_at: .None,
               insert_at: 9,
             },
           ),
@@ -115,7 +121,9 @@ pub fn suite() runner.Suite {
     .test(
       "span from Warning.UnusedImport",
       fn() {
-        k := DiagKind.Warning(.UnusedImport(.{ span: s(0, 10), binding: "bar" }))
+        k := DiagKind.Warning(
+          .UnusedImport(.{ span: s(0, 10), binding: "bar", acts_on_load: false }),
+        )
         try assert.equal(k.span().start, 0)
         try assert.equal(k.span().end, 10)
         .Ok({})

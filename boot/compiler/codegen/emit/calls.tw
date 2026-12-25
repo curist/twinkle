@@ -151,6 +151,18 @@ fn emit_direct_call(
       for a, i in args {
         out = fns.emit_atom(a, ctx, out)
 
+        // The import takes its vectors boxed, whatever form the argument is in.
+        out = case fns.atom_mono(a, ctx) {
+          .Vector(_) => emit_coerce_stack(
+            fns.atom_val_type(a, ctx),
+            .Ref(true, .Named("rt_types__PVec")),
+            fns.atom_mono(a, ctx),
+            ctx,
+            out,
+          ),
+          _ => out,
+        }
+
         if i < ext.param_tys.len() and extern_param_needs_to_array(ext.param_tys[i]) {
           out = .append(.Call("rt_arr__to_array"))
         }
@@ -274,17 +286,6 @@ fn emit_direct_arg(
   buf: Vector<Instr>,
   fns: CallEmitFns,
 ) Vector<Instr> {
-  case expected {
-    .Some(exp) => case exp.mono {
-      .Byte => case a {
-        .ALitInt(n) => return buf.append(.I32Const(n)),
-        _ => {},
-      },
-      _ => {},
-    },
-    _ => {},
-  }
-
   out := fns.emit_atom(a, ctx, buf)
 
   case expected {

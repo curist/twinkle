@@ -3,17 +3,20 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
+use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
-use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, SlotInfo}
+use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, ReprKind, SlotInfo}
+use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.verify.{verify_prepared_module, verify_prepared_module_with_level}
 use compiler.base_env
-use compiler.builtins.{BuiltinClosurePolicy, BuiltinRegistry, make_builtin_registry}
+use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.mutable_select
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.pipeline
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -59,34 +62,6 @@ fn empty_builtins() BuiltinRegistry {
 
 fn no_captures() Dict<Int, Vector<CaptureParam>> {
   Dict.new()
-}
-
-fn registry_with_closure_policy(
-  reg: BuiltinRegistry,
-  name: String,
-  closure_policy: BuiltinClosurePolicy,
-) BuiltinRegistry {
-  base_entry := case reg.by_name[name] {
-    .Some(entry) => entry,
-    .None => error("registry_with_closure_policy: unknown builtin: ${name}"),
-  }
-  base_entry.closure_policy = closure_policy
-  reg.by_name[name] = base_entry
-  reg.by_id[base_entry.func_id.id] = base_entry
-
-  case base_entry.canonical_name {
-    .Some(canonical) => reg.by_canonical[canonical] = base_entry,
-    .None => {},
-  }
-
-  reg.entries = collect entry in reg.entries {
-    if entry.name == name {
-      base_entry
-    } else {
-      entry
-    }
-  }
-  reg
 }
 
 fn mk_param(id: Int, ty: MonoType) Param {
@@ -228,6 +203,84 @@ fn slots_with_wasm_type(pf: PreparedFunc, target_sid: Int, wasm_type: ValType) D
   }
 
   out
+}
+
+// `f(v: Vector<Int>)` with `v` stored as `repr`, whose body calls `callee` on it
+// and returns the result.
+fn call_on_vector(
+  callee: String,
+  extra: Vector<Atom>,
+  ret: MonoType,
+  repr: ReprKind,
+  expected: String,
+) Result<Void, String> {
+  env := base_env.builtin_env()
+  builtins := empty_builtins()
+  args: Vector<Atom> = [.ALocal(lid(0))]
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(builtins.id(callee)), args.concat(extra)),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  func := mk_func_def(1, "f", [mk_param(0, .Vector(.Int))], ret, body, mk_mono_map([10], [ret]))
+  prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
+  try verify_ok_with_env(prepared, env, builtins)
+  pf := first_func(prepared)
+  sid := pf.params[0]
+  slots := pf.slots
+
+  case slots[sid.id] {
+    .Some(info) => {
+      info.repr = repr
+      info.wasm_type = wasm_type_of_repr(repr, info.mono, env)
+      slots[sid.id] = info
+    },
+    .None => return .Err("missing slot"),
+  }
+  verify_err_with_env(replace_func(prepared, rewrite_func(pf, slots)), env, builtins, expected)
+}
+
+// Compile `src`, store the vector slots of its function `f` that `pick` selects as
+// `repr`, and expect the verifier to reject the result. Unchanged, it must pass.
+fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expected: String) Result<
+  Void,
+  String,
+> {
+  artifacts := try pipeline.compile_source(src)
+  cc := convert_closures(artifacts.opt, artifacts.env)
+  prepared := prepare_backend(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
+  try verify_ok_with_env(prepared, artifacts.env, artifacts.builtins)
+  picked := false
+
+  prepared.funcs = collect pf in prepared.funcs {
+    if pf.name == "f" {
+      for sid, info in pf.slots {
+        is_vec := case info.mono {
+          .Vector(.Int) => true,
+          _ => false,
+        }
+
+        if is_vec and pick(info) {
+          info.repr = repr
+          info.wasm_type = wasm_type_of_repr(repr, info.mono, artifacts.env)
+          pf.slots[sid] = info
+          picked = true
+        }
+      }
+    }
+    pf
+  }
+
+  try assert.ok(picked, "no slot picked in `f`")
+  verify_err_with_env(prepared, artifacts.env, artifacts.builtins, expected)
+}
+
+fn is_pattern_slot(info: SlotInfo) Bool {
+  case info.role {
+    .PatternLocal => true,
+    _ => false,
+  }
 }
 
 pub fn suite() runner.Suite {
@@ -580,31 +633,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "supported builtin AMakeClosure is accepted",
-      fn() {
-        env := base_env.builtin_env()
-        builtins := empty_builtins()
-        int_to_string := builtins.id("int$to_string")
-        body: AnfExpr = .Let(
-          lid(10),
-          .AMakeClosure(int_to_string, []),
-          span.unknown(),
-          .Atom(.ALocal(lid(10))),
-        )
-        func := mk_func_def(
-          1,
-          "f",
-          [],
-          .Function([.Int], .String),
-          body,
-          mk_mono_map([10], [MonoType.Function([.Int], .String)]),
-        )
-        prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_ok_with_env(prepared, env, builtins)
-      },
-    )
-    .test(
-      "wrapper-backed builtin AMakeClosure is accepted",
+      "AMakeClosure of a builtin is rejected",
       fn() {
         env := base_env.builtin_env()
         builtins := empty_builtins()
@@ -624,110 +653,150 @@ pub fn suite() runner.Suite {
           mk_mono_map([10], [MonoType.Function([.Byte], .String)]),
         )
         prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_ok_with_env(prepared, env, builtins)
+        verify_err_with_env(prepared, env, builtins, "has no compiled function")
       },
     )
     .test(
-      "wrapper-backed cell_update AMakeClosure is accepted",
+      "a function used as a value without a closure is rejected",
+      fn() {
+        prepared := prepared_module(
+          [],
+          .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10)))),
+          mk_mono_map([10], [MonoType.Int]),
+          .Int,
+        )
+        pf := first_func(prepared)
+        pf.body = case pf.body {
+          .Let(sid, _, sp, rest) => .Let(sid, .AInit(.AGlobalFunc(fid(1))), sp, rest),
+          _ => return .Err("expected a let"),
+        }
+        verify_err(replace_func(prepared, pf), "without making a closure")
+      },
+    )
+    .test(
+      "an Int literal is rejected in a Byte slot",
       fn() {
         env := base_env.builtin_env()
         builtins := empty_builtins()
-        cell_update := builtins.id("cell$update")
-        cell_int := MonoType.Named(TypeId.{ id: 16 }, [MonoType.Int])
-        updater_ty := MonoType.Function([.Int], .Int)
-        body: AnfExpr = .Let(
-          lid(10),
-          .AMakeClosure(cell_update, []),
-          span.unknown(),
-          .Atom(.ALocal(lid(10))),
-        )
-        func := mk_func_def(
-          1,
-          "f",
-          [],
-          .Function([cell_int, updater_ty], .Void),
-          body,
-          mk_mono_map([10], [MonoType.Function([cell_int, updater_ty], .Void)]),
-        )
+        body: AnfExpr = .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10))))
+        func := mk_func_def(1, "f", [], .Byte, body, mk_mono_map([10], [MonoType.Byte]))
         prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_ok_with_env(prepared, env, builtins)
+        verify_err_with_env(prepared, env, builtins, "has mono Int, expected Byte")
       },
     )
     .test(
-      "wrapper-backed iterator_unfold AMakeClosure is accepted",
+      "an intrinsic read of an unboxed vector is rejected",
       fn() {
-        env := base_env.builtin_env()
-        builtins := empty_builtins()
-        iterator_unfold := builtins.id("iterator$unfold")
-        step_ty := MonoType.Function(
-          [.Int],
-          .Named(TypeId.{ id: 18 }, [MonoType.Int, MonoType.Int]),
+        // `vector$get` reads the boxed struct directly; nothing converts its operand.
+        call_on_vector(
+          "vector$get",
+          [.ALitInt(0)],
+          .Optional(.Int),
+          .TypedVec(.I64),
+          "vector repr mismatch at vector$get",
         )
-        iter_ty := MonoType.Named(TypeId.{ id: 17 }, [MonoType.Int])
-        body: AnfExpr = .Let(
-          lid(10),
-          .AMakeClosure(iterator_unfold, []),
-          span.unknown(),
-          .Atom(.ALocal(lid(10))),
-        )
-        func := mk_func_def(
-          1,
-          "f",
-          [],
-          .Function([.Int, step_ty], iter_ty),
-          body,
-          mk_mono_map([10], [MonoType.Function([.Int, step_ty], iter_ty)]),
-        )
-        prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_ok_with_env(prepared, env, builtins)
       },
     )
     .test(
-      "builtin AMakeClosure materialization follows registry policy",
+      "a flat buffer passed where a persistent vector is expected is rejected",
       fn() {
-        env := base_env.builtin_env()
-        builtins := registry_with_closure_policy(empty_builtins(), "vector$len", .GenericClosure)
-        vector_len := builtins.id("vector$len")
-        body: AnfExpr = .Let(
-          lid(10),
-          .AMakeClosure(vector_len, []),
-          span.unknown(),
-          .Atom(.ALocal(lid(10))),
-        )
-        func := mk_func_def(
-          1,
-          "f",
-          [],
-          .Function([.Vector(.Int)], .Int),
-          body,
-          mk_mono_map([10], [MonoType.Function([.Vector(.Int)], .Int)]),
-        )
-        prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_ok_with_env(prepared, env, builtins)
+        // Both are references, but no cast turns one struct into the other.
+        call_on_vector("vector$drop_last", [], .Vector(.Int), .MutVec(.I64), "MutVecI64")
       },
     )
     .test(
-      "builtin AMakeClosure with captures is rejected explicitly",
+      "a flat buffer cannot be appended to as a persistent vector",
       fn() {
-        env := base_env.builtin_env()
-        builtins := empty_builtins()
-        int_to_string := builtins.id("int$to_string")
-        body: AnfExpr = .Let(
-          lid(10),
-          .AMakeClosure(int_to_string, [lid(0)]),
-          span.unknown(),
-          .Atom(.ALocal(lid(10))),
+        call_on_vector(
+          "vector$append",
+          [.ALitInt(0)],
+          .Vector(.Int),
+          .MutVec(.I64),
+          "vector repr mismatch",
         )
-        func := mk_func_def(
-          1,
-          "f",
-          [mk_param(0, .Int)],
-          .Function([.Int], .String),
-          body,
-          mk_mono_map([10], [MonoType.Function([.Int], .String)]),
+      },
+    )
+    .test(
+      "an append result keeps the representation of its base",
+      fn() {
+        call_on_vector(
+          "vector$append",
+          [.ALitInt(0)],
+          .Vector(.Int),
+          .TypedVec(.I64),
+          "vector repr mismatch at result of vector$append",
         )
-        prepared := prepare_backend(mk_module([func]), env, builtins, no_captures())
-        verify_err_with_env(prepared, env, builtins, "must not capture locals")
+      },
+    )
+    .test(
+      "a tuple pattern binding in another vector form than the field is rejected",
+      fn() {
+        // The emitter reads the field as it is stored.
+        reject_slot_repr(
+          \\fn f(t: (Vector<Int>, Int)) Int { case t { (a, b) => a.slice(0, b).len() } }
+          \\println(f(([1, 2, 3], 1)))
+          \\
+          ,
+          is_pattern_slot,
+          .TypedVec(.I64),
+          "vector repr mismatch at tuple pattern binding",
+        )
+      },
+    )
+    .test(
+      "a tuple pattern nested in a variant pattern is checked too",
+      fn() {
+        reject_slot_repr(
+          \\fn f(t: Option<(Vector<Int>, Int)>) Int {
+          \\  case t {
+          \\    .Some((a, b)) => a.slice(0, b).len(),
+          \\    .None => 0,
+          \\  }
+          \\}
+          \\println(f(.Some(([1, 2, 3], 1))))
+          \\
+          ,
+          is_pattern_slot,
+          .TypedVec(.I64),
+          "vector repr mismatch at tuple pattern binding",
+        )
+      },
+    )
+    .test(
+      "a variant payload cannot be bound as a flat buffer",
+      fn() {
+        reject_slot_repr(
+          \\type E = { Non, Has(Vector<Int>) }
+          \\fn f(e: E) Int {
+          \\  case e {
+          \\    .Has(a) => a.slice(0, 1).len(),
+          \\    .Non => 0,
+          \\  }
+          \\}
+          \\println(f(.Has([1, 2, 3])))
+          \\
+          ,
+          is_pattern_slot,
+          .MutVec(.I64),
+          "vector repr mismatch at variant pattern binding",
+        )
+      },
+    )
+    .test(
+      "a vector read out of a vector cannot become a flat buffer",
+      fn() {
+        reject_slot_repr(
+          \\fn f(vs: Vector<Vector<Int>>) Int {
+          \\  v := vs[0]
+          \\  v.slice(0, 1).len()
+          \\}
+          \\println(f([[1, 2, 3]]))
+          \\
+          ,
+          fn(_info) { true },
+          .MutVec(.I64),
+          "vector repr mismatch at unwrap result",
+        )
       },
     )
 }

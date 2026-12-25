@@ -4,6 +4,7 @@
 //! Collects FuncId references from expression trees and resolves contract
 //! calls to their concrete implementations.
 
+use compiler.contracts.{BuiltinContract, elem_method}
 use compiler.core_ir.{CoreExpr, FuncId, FunctionDef}
 use compiler.mono_type.{MonoType}
 
@@ -123,22 +124,53 @@ fn build_method_refs_by_name(method_table: Dict<String, FuncId>) Dict<String, Ve
 
 fn get_body_refs(index: ReachabilityIndex, fid: Int) Vector<Int> {
   case index.funcs_by_id[fid] {
-    .Some(func) => collect_func_refs_indexed(func.body, index),
+    .Some(func) => collect_func_refs_indexed(func.body, index).concat(index.bound_refs(func)),
     .None => [],
   }
+}
+
+// A bound such as `C: IndexRead<E>` tells `E` by the type of a method, so monomorphization needs
+// that method of whichever type `C` stands for, even if the body does not call it.
+fn bound_refs(index: ReachabilityIndex, func: FunctionDef) Vector<Int> {
+  refs: Vector<Int> = []
+
+  for param in func.type_params {
+    for bound in param.bounds {
+      case bound {
+        .Builtin(contract, args) => if args.len() > 0 {
+          case elem_method(contract) {
+            .Some(name) => refs = .concat(index.method_refs_by_name[name].unwrap_or([])),
+            .None => {},
+          }
+        },
+      }
+    }
+  }
+
+  refs
 }
 
 // Resolve contract call references for DCE reachability.
 // For concrete receivers, uses exact resolution. For generic receivers (Var),
 // returns all method table entries matching ::method_name so monomorphization
-// can later pick the correct one.
-fn contract_call_refs(method_name: String, receiver_ty: MonoType, index: ReachabilityIndex) Vector<
-  Int,
-> {
+// can later pick the correct one. Comparing a value may also call the `eq` of the
+// types it consists of, so `Eq` keeps all of them.
+fn contract_call_refs(
+  contract: BuiltinContract,
+  method_name: String,
+  receiver_ty: MonoType,
+  index: ReachabilityIndex,
+) Vector<Int> {
+  all := index.method_refs_by_name[method_name].unwrap_or([])
+
+  if contract == .Eq {
+    return all
+  }
+
   case exact_contract_ref(receiver_ty, method_name, index.method_table) {
     .Some(fid) => [fid.id],
     .None => case receiver_ty {
-      .Var(_) => index.method_refs_by_name[method_name].unwrap_or([]),
+      .Var(_) => all,
       _ => [],
     },
   }
@@ -184,8 +216,8 @@ pub fn collect_func_refs_indexed(expr: CoreExpr, index: ReachabilityIndex) Vecto
         stack = push_exprs_reverse(stack, args)
         stack = push_expr(stack, callee)
       },
-      .ContractCall(_, method_name, receiver, args) => {
-        refs = contract_call_refs(method_name, receiver.ty, index).fold(
+      .ContractCall(contract, method_name, receiver, args) => {
+        refs = contract_call_refs(contract, method_name, receiver.ty, index).fold(
           refs,
           fn(out, id) { out.append(id) },
         )

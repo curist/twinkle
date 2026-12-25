@@ -212,7 +212,7 @@ the amount of timed work.
 
 | bench | size | warmup | iters | expected | exercises |
 |---|---|---|---|---|---|
-| bubble | 2000 | 2 | 10 | 2657177200 | bubble sort factored as `fn bubble(arr: Vector<Int>) Vector<Int>` — the array arrives as a **parameter**, so the in-place (MutVec) optimization does NOT fire and every read/write stays on the persistent trie. The param-sourced-thaw gap (Pattern D in `docs/plans/inplace-pattern-coverage.md`). Deterministic fill `(i*i*48271+i*12345+67)%size` + position-weighted checksum `Σ i·arr[i]`, both JS-safe |
+| bubble | 2000 | 2 | 10 | 2657177200 | bubble sort factored as `fn bubble(arr: Vector<Int>) Vector<Int>` — the array arrives as a **parameter**. Param-sourced thaw now keeps it flat through the helper (census: the `bubble` site selects a `$mv` sibling), so the body runs on `mutvec_get/set` and freezes once at the exit; without it the loop stays on the persistent trie. Deterministic fill `(i*i*48271+i*12345+67)%size` + position-weighted checksum `Σ i·arr[i]`, both JS-safe |
 | bubble_direct | 2000 | 2 | 10 | 2657177200 | flat-MutVec floor for `bubble`: the identical sort inlined over a locally-born `Vector<Int>`, so the in-place optimization fires (`mutvec_get_i64`/`set_i64`). Twinkle-only, mirroring `sieve_direct`; the ratio to `bubble` is the boundary penalty (~86× at this size) |
 | mandelbrot | 500 | 10 | 20 | 191 | pure `Float` loops, no heap |
 | sieve | 5000 | 10 | 40 | 669 | boolean array, index writes via `.set_at` (persistent `Vector<Bool>`) |

@@ -1,8 +1,8 @@
 # Two live bugs from the 2026-11-15 review bench
 
-**Status:** A **fixed** (uncommitted; self-host green). B **planned** — its fix shape was
-corrected here after reproduction showed three unsound anchors rather than one. Both
-bugs reproduced on `5909c51c` with the Sep-30 boot payload.
+**Status:** both fixed. A landed in `6b92e68c`, B with the commit "Keep a record prefix
+that gives a generic field its type". Both bugs reproduced on `5909c51c` with the Sep-30
+boot payload.
 
 **Origin:** a reviewer benchmark replayed two historical commits (`eec5b40c`,
 `90fcd7d7`) as uncommitted diffs. Independent reviewers converged on two defects
@@ -13,8 +13,6 @@ current compiler.
 |---|------|---------|------------|
 | A | ownership: reconstruction projection move | **miscompile**: a persistent vector is mutated in place while an old record still reads it | `eec5b40c` |
 | B | lint: `redundant-record-prefix` field anchor | `twk lint --fix` turns a compiling program into a type error | `90fcd7d7` |
-
-Fix A first. It is a soundness bug in generated code; B only produces bad lint advice.
 
 ---
 
@@ -170,20 +168,52 @@ condition (`ownership.tw:528`):
   the removed move", which timing cannot establish.
 - `blk.exit.live` population: verified on every path into `block_prep` (A2).
 
-### Follow-up surfaced by review
+### Follow-up surfaced by review — FIXED
 
-`quartet_ok` (`ownership.tw:466`) ends with the same terminator/edge-only no-rebind
-check, so it carries the same gap: reconstructed-`ARecordUpdate` shape followed by a
-successor read of the original field still licenses the projection as Unique (reproduced
-at the raw-ANF analysis seam: `projected value Unique: true` with live-out 1). No
-end-to-end source-level miscompile has been demonstrated for it yet — the repro needs an
-`ARecordUpdate` carrier rather than the `ARecord` reconstruction used here. Treat as a
-separate entry: write the source-level fixture first, then extend the same liveness
-condition.
+`quartet_ok` ended with the same terminator/edge-only check when the record is not
+rebound. A field that is projected, updated and written back with `ARecordUpdate`
+could be moved although a successor block still read the original record. Both
+recognizers now share one condition, `dead_at_exit`, which also requires the record
+not to be live-out.
+
+This was a latent gap, not a miscompile. No source program reaches it today:
+
+- `ARecordUpdate` comes only from field assignment syntax. Its base is the assigned
+  variable, which the next instruction rebinds; an unnamed temporary read only for
+  that update; or a module global, which is not a local.
+- Copy propagation never replaces a variable that is assigned somewhere, so it cannot
+  put another name in the base position.
+- An instrumented compiler never took the no-rebind path while compiling itself, its
+  test suite, the AWFY programs, the fixtures and the examples.
+
+A new lowering, an inliner or a record-update expression could make it reachable. The
+defect is therefore pinned on raw ANF in `cfg_field_facts_suite.tw`, next to a positive
+test where the successor reads only the new record. `alias_update_base.tw` checks
+printed values for the nearest source forms: a later branch, a loop, an early return, a
+helper and a nested record.
+
+The third caller of `exit_mentions_local`, the transport check, does not share the
+defect. It looks for mentions of the record in every block of the function, so a read
+in a successor is already seen.
 
 ---
 
-## B. `redundant-record-prefix` anchors generic record fields
+## B. `redundant-record-prefix` anchors generic record fields — FIXED
+
+**Outcome.** B-conservative, with one difference: the fields of a *named* literal are
+anchored by the arity of its name alone, also where the literal itself is not in an
+anchored position. `w := Wrap.{ inner: Config.{ .. } }` says which type `inner` has, so
+nothing is gained by staying silent there. An anonymous literal passes on the anchoring
+of its position, and a declared result anchors only if it is a type without parameters.
+Tests in `lint_fix_suite.tw` apply the fixes to whole programs and compile the result.
+
+The boot sources had no findings before or after, because the rule had been applied to
+them. For steps B3 and B4, a scratch copy got a name before each anonymous literal where
+one is in scope. About one in fifty findings disappears there. Nearly all of those are the
+outer literal of a function that returns a generic type, as in
+`fn block_map<T>() BlockMap<T> { BlockMap.{ .. } }`, where the shorter form does compile.
+That is the cost of B-conservative, and too little to justify B-precise. With all remaining
+fixes applied, that copy type-checks.
 
 ### Repro
 

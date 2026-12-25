@@ -1,0 +1,7 @@
+use @std.proc
+
+use .builtin_types_cycle_a as a
+use .builtin_types_cycle_b as b
+
+node := b.node(3)
+proc.exit(a.wait(node) + b.left(node.next))

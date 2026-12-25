@@ -4,6 +4,7 @@ use compiler.ast.{Block, CollectExpr, Expr, ForStmt, Pattern}
 use compiler.builder_family.{BuilderConfig, vector_builder_config}
 use compiler.builtin_refs
 use compiler.checker.{IterableLoweringKind}
+use compiler.core_fold.{fold_children, map_children}
 use compiler.core_ir.{CoreExpr, CoreExprKind, CorePattern, FieldId, LocalId, MatchArm}
 use compiler.lower_core.collect_helpers.{collect_builder_push, global_func_call}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
@@ -13,7 +14,7 @@ use compiler.lower_core.helpers.{
 }
 use compiler.lower_core.pattern_bindings.{lower_pattern_bindings, wrap_lowered}
 use compiler.lower_core.types.{find_field_index, iter_elem_type, resolve_type_id, type_id_from_mono}
-use compiler.mono_type.{MonoType}
+use compiler.mono_type.{MonoType, stored_type}
 use lib.source.span.{Span}
 
 // ── Shared indexed-iteration helpers ────────────────────────────────
@@ -55,7 +56,7 @@ fn setup_indexed_iter(
   // only if the record is somehow absent.
   lowering_info := ctx.iterable_lowering[iter_expr.id]
   elem_ty := case lowering_info {
-    .Some(i) => i.elem_ty,
+    .Some(i) => stored_type(i.elem_ty),
     .None => iter_elem_type(ar.expr.ty, ctx.env),
   }
   kind: IterableLoweringKind = case lowering_info {
@@ -632,6 +633,100 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
   .{ expr: result, ctx }
 }
 
+// ── Condition loops ─────────────────────────────────────────────────
+// `for cond { body }` is Loop(If(!cond, Break, body)).
+//
+// The condition stands outside the loop in the source, so a `break` or `continue` in it
+// belongs to the loop around this one. Here the condition is inside, where they would
+// apply to this loop. Such an exit therefore records itself and leaves this loop, and is
+// repeated after it.
+fn build_condition_loop(ctx: LowerCtx, cond_e: CoreExpr, body: CoreExpr, s: Span) ExprOut {
+  if !has_loop_exit(cond_e) {
+    return .{ expr: condition_loop(cond_e, body, s), ctx }
+  }
+
+  exit_lo := ctx.alloc_anon_local()
+  leaving := leave_loop_for_outer(cond_e, exit_lo.local, exit_lo.ctx)
+  ctx = leaving.ctx
+  loop_expr := condition_loop(leaving.expr, body, s)
+  repeat_exit := when_exit(
+    exit_lo.local,
+    outer_break,
+    .{ kind: .Break(.None), ty: .Void, span: s },
+    when_exit(exit_lo.local, outer_continue, .{ kind: .Continue, ty: .Void, span: s }, void_expr(s)),
+  )
+  ao := ctx.alloc_anon_local()
+  loop_then_exit := CoreExpr.{ kind: .Let(ao.local, loop_expr, repeat_exit), ty: .Void, span: s }
+  .{
+    expr: .{ kind: .Let(exit_lo.local, int_expr(0, s), loop_then_exit), ty: .Void, span: s },
+    ctx: ao.ctx,
+  }
+}
+
+fn condition_loop(cond_e: CoreExpr, body: CoreExpr, s: Span) CoreExpr {
+  loop_body := CoreExpr.{
+    kind: .If(
+      .{ kind: .UnOp(.Not, cond_e), ty: MonoType.Bool, span: s },
+      .{ kind: .Break(.None), ty: .Void, span: s },
+      body,
+    ),
+    ty: .Void,
+    span: s,
+  }
+  .{ kind: .Loop(loop_body), ty: .Void, span: s }
+}
+
+outer_break := 1
+
+outer_continue := 2
+
+fn int_expr(n: Int, s: Span) CoreExpr {
+  .{ kind: .LitInt(n), ty: .Int, span: s }
+}
+
+fn when_exit(exit: LocalId, code: Int, then_e: CoreExpr, else_e: CoreExpr) CoreExpr {
+  s := then_e.span
+  taken := CoreExpr.{
+    kind: .BinOp(.Eq, local_expr(exit, .Int, s), int_expr(code, s)),
+    ty: .Bool,
+    span: s,
+  }
+  .{ kind: .If(taken, then_e, else_e), ty: .Void, span: s }
+}
+
+fn has_loop_exit(expr: CoreExpr) Bool {
+  case expr.kind {
+    .Break(_) => true,
+    .Continue => true,
+    .Loop(_) => false,
+    _ => fold_children(expr, false, fn(found, child) { found or has_loop_exit(child) }),
+  }
+}
+
+fn leave_loop_for_outer(expr: CoreExpr, exit: LocalId, ctx: LowerCtx) ExprOut {
+  code := case expr.kind {
+    .Break(_) => outer_break,
+    .Continue => outer_continue,
+    .Loop(_) => return .{ expr, ctx },
+    _ => {
+      r := map_children(
+        expr,
+        ctx,
+        fn(cur, child) {
+          out := leave_loop_for_outer(child, exit, cur)
+          .{ expr: out.expr, state: out.ctx }
+        },
+      )
+      return .{ expr: r.expr, ctx: r.state }
+    },
+  }
+  s := expr.span
+  ao := ctx.alloc_anon_local()
+  record := CoreExpr.{ kind: .Assign(exit, int_expr(code, s)), ty: .Void, span: s }
+  leave := CoreExpr.{ kind: .Break(.None), ty: .Void, span: s }
+  .{ expr: .{ kind: .Let(ao.local, record, leave), ty: .Void, span: s }, ctx: ao.ctx }
+}
+
 // ── Collect lowering ──────────────────────────────────────────────
 fn lower_collect_builder_region(
   ctx: LowerCtx,
@@ -668,7 +763,6 @@ pub fn lower_collect(
   //   → Let(builder, Call(builder_new, []),
   //       Let(_, <for-loop appending to builder>,
   //         Call(builder_freeze, [Local(builder)])))
-  void_ty := MonoType.Void
   builder := vector_builder_config(ctx.builtins)
   builder_lo := ctx.alloc_anon_local()
   ctx = builder_lo.ctx
@@ -676,6 +770,11 @@ pub fn lower_collect(
 
   case ce.iter {
     .Some(iter_expr) => {
+      // Without a collection there is no loop.
+      if ctx.expr_type(iter_expr) == .Never {
+        return lower_expr_fn(ctx, iter_expr)
+      }
+
       setup := setup_indexed_iter(
         ctx,
         iter_expr,
@@ -704,17 +803,8 @@ pub fn lower_collect(
           ctx = body_r.ctx
           ctx = .pop_scope()
           push_call := collect_builder_push(builder, builder_local, body_r.expr, s)
-          loop_body := CoreExpr.{
-            kind: .If(
-              .{ kind: .UnOp(.Not, cr.expr), ty: MonoType.Bool, span: s },
-              .{ kind: .Break(.None), ty: void_ty, span: s },
-              push_call,
-            ),
-            ty: void_ty,
-            span: s,
-          }
-          loop_expr := CoreExpr.{ kind: .Loop(loop_body), ty: void_ty, span: s }
-          lower_collect_builder_region(ctx, builder, builder_local, loop_expr, ty, s)
+          loop_r := build_condition_loop(ctx, cr.expr, push_call, s)
+          lower_collect_builder_region(loop_r.ctx, builder, builder_local, loop_r.expr, ty, s)
         },
         .None => {
           ctx = .emit_error(s, "collect requires either iter or condition")
@@ -736,6 +826,10 @@ pub fn lower_for(
 
   case for_stmt.iter {
     .Some(iter_expr) => {
+      if ctx.expr_type(iter_expr) == .Never {
+        return lower_expr_fn(ctx, iter_expr)
+      }
+
       setup := setup_indexed_iter(
         ctx,
         iter_expr,
@@ -755,17 +849,7 @@ pub fn lower_for(
         .Some(cond_expr) => {
           cr := lower_expr_fn(ctx, cond_expr)
           body_r := lower_block_fn(cr.ctx, for_stmt.body)
-          void_ty := MonoType.Void
-          loop_body := CoreExpr.{
-            kind: .If(
-              .{ kind: .UnOp(.Not, cr.expr), ty: MonoType.Bool, span: s },
-              .{ kind: .Break(.None), ty: void_ty, span: s },
-              body_r.expr,
-            ),
-            ty: void_ty,
-            span: s,
-          }
-          .{ expr: .{ kind: .Loop(loop_body), ty: void_ty, span: s }, ctx: body_r.ctx }
+          build_condition_loop(body_r.ctx, cr.expr, body_r.expr, s)
         },
         .None => {
           // Infinite loop: for { body }  →  Loop(body)

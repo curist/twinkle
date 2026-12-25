@@ -96,7 +96,7 @@ fn test_basic_defer_at_function_exit() Result<Void, String> {
   )
   input: AnfExpr = .Let(lid(0), .ADefer(defer_body), span.unknown(), .Atom(.ALitVoid))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Should be: Let(1, ACall(f10, []), Atom(void))
   try assert.is_true(is_let_call(result.body))
@@ -114,7 +114,7 @@ fn test_no_defer_passthrough() Result<Void, String> {
   // Input: let 0 = init(42) in atom(local(0))
   input: AnfExpr = .Let(lid(0), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALocal(lid(0))))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Should be unchanged
   case result.body {
@@ -143,7 +143,7 @@ fn test_defer_fires_at_return() Result<Void, String> {
   )
   input: AnfExpr = .Let(lid(0), .ADefer(defer_body), span.unknown(), .Return(.Some(.ALitInt(42))))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Let(1, ACall(...), Return(Some(42)))
   try assert.is_true(is_let_call(result.body))
@@ -182,7 +182,7 @@ fn test_lifo_ordering() Result<Void, String> {
     .Let(lid(1), .ADefer(defer2), span.unknown(), .Atom(.ALitVoid)),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Outermost let should be call to second (200) — LIFO means last declared fires first
   // But actually prepend_defers folds declaration-order so first-declared wraps outermost
@@ -234,7 +234,7 @@ fn test_defer_in_loop_fires_at_break() Result<Void, String> {
   )
   input: AnfExpr = .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALocal(lid(0))))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Outer: Let(0, ALoop(inner), Atom(local(0)))
   case result.body {
@@ -272,7 +272,7 @@ fn test_defer_in_loop_fires_at_continue() Result<Void, String> {
   loop_body: AnfExpr = .Let(lid(2), .ADefer(defer_body), span.unknown(), .Continue)
   input: AnfExpr = .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALitVoid))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   case result.body {
     .Let(_, .ALoop(inner), _, _) => {
@@ -303,7 +303,7 @@ fn test_defer_in_loop_fires_at_iteration_end() Result<Void, String> {
   loop_body: AnfExpr = .Let(lid(2), .ADefer(defer_body), span.unknown(), .Atom(.ALitVoid))
   input: AnfExpr = .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALitVoid))
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   case result.body {
     .Let(_, .ALoop(inner), _, _) => {
@@ -354,7 +354,7 @@ fn test_return_in_loop_fires_all_defers() Result<Void, String> {
     .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALitVoid)),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // The loop body should have: call(200), call(100), return(1)
   // (loop_cleanup is innermost → fires first in LIFO)
@@ -407,7 +407,7 @@ fn test_defer_no_fire_in_if_branch() Result<Void, String> {
     ),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Should be: Let(1, AIf(true, Atom(1), Atom(2)), Let(10, call(50), Atom(local(1))))
   case result.body {
@@ -454,7 +454,7 @@ fn test_capture_semantics() Result<Void, String> {
   )
   params := [Param.{ local: lid(0), ty: .Int }]
   func := make_func_with_params(params, input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Should be: Let(snap, AInit(ALocal(0)), Let(2, AAssign(0, 99), Let(10, ACall(60, [snap]), Atom(void))))
   case result.body {
@@ -514,7 +514,7 @@ fn test_fn_defer_not_at_loop_iteration_end() Result<Void, String> {
     .Let(lid(1), .ALoop(loop_body), span.unknown(), .Atom(.ALitVoid)),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Loop body should be plain Atom(void) — no defers
   case result.body {
@@ -563,7 +563,7 @@ fn test_defer_in_if_branch_block_scoped() Result<Void, String> {
     .Atom(.ALitVoid),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   // Outer tail must be plain Atom(void) — no defer at function exit
   case result.body {
@@ -613,7 +613,7 @@ fn test_break_fires_only_loop_defers() Result<Void, String> {
     .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALocal(lid(0)))),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   case result.body {
     .Let(_, .ALoop(inner), _, tail) => {
@@ -668,7 +668,7 @@ fn test_continue_fires_only_loop_defers() Result<Void, String> {
     .Let(lid(0), .ALoop(loop_body), span.unknown(), .Atom(.ALocal(lid(0)))),
   )
   func := make_func(input)
-  result := eliminate_defers(func)
+  result := eliminate_defers([func])[0]
 
   case result.body {
     .Let(_, .ALoop(inner), _, tail) => {
@@ -688,6 +688,128 @@ fn test_continue_fires_only_loop_defers() Result<Void, String> {
   }
 }
 
+// ── Test: closures in a deferred expression use the snapshot too ───
+fn test_deferred_closure_renames_captures() Result<Void, String> {
+  // F1:  let 0 = init(1)
+  //      let 1 = defer { let 2 = make_closure(F2, [0]); let 3 = call(F9, [2]); void }
+  //      atom(void)
+  // F2:  let 4 = init(7); let 5 = make_closure(F3, [0]); atom(local 4)
+  // F3:  atom(local 0)
+  //
+  // Expected: F1's capture list, F2's inner capture list and F3's body all name
+  // the snapshot, and the snapshot is not local 4, which is taken in F2.
+  deferred: AnfExpr = .Let(
+    lid(2),
+    .AMakeClosure(fid(2), [lid(0)]),
+    span.unknown(),
+    .Let(lid(3), .ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(2))]), span.unknown(), .Atom(.ALitVoid)),
+  )
+  outer := make_func(
+    .Let(
+      lid(0),
+      .AInit(.ALitInt(1)),
+      span.unknown(),
+      .Let(lid(1), .ADefer(deferred), span.unknown(), .Atom(.ALitVoid)),
+    ),
+  )
+  middle := make_func(
+    .Let(
+      lid(4),
+      .AInit(.ALitInt(7)),
+      span.unknown(),
+      .Let(lid(5), .AMakeClosure(fid(3), [lid(0)]), span.unknown(), .Atom(.ALocal(lid(4)))),
+    ),
+  )
+  middle.func_id = fid(2)
+  inner := make_func(.Atom(.ALocal(lid(0))))
+  inner.func_id = fid(3)
+
+  // Callees first: the result must not depend on the order of the list.
+  result := eliminate_defers([inner, middle, outer])
+  snap := let_local(let_body(result[2].body)).id
+  try assert.is_true(snap > 5)
+
+  case let_op(let_body(let_body(result[2].body))) {
+    .AMakeClosure(_, vars) => try assert.equal(vars[0].id, snap),
+    _ => return .Err("expected the deferred closure after the snapshot"),
+  }
+
+  case let_op(let_body(result[1].body)) {
+    .AMakeClosure(_, vars) => try assert.equal(vars[0].id, snap),
+    _ => return .Err("expected the nested closure"),
+  }
+
+  case result[0].body {
+    .Atom(.ALocal(local)) => assert.equal(local.id, snap),
+    _ => .Err("expected the innermost body to read its capture"),
+  }
+}
+
+// ── Test: creators of one closure each capture their own snapshot ──
+fn test_shared_closure_gets_a_copy_per_creator() Result<Void, String> {
+  // F1 and F4 (two specializations of one function):
+  //      let 0 = init(1)
+  //      let 1 = defer { let 2 = make_closure(F2, [0]); void }
+  //      atom(void)
+  // F2:  let 5 = make_closure(F3, [0]); atom(void)
+  // F3:  atom(local 0)
+  deferred: AnfExpr = .Let(
+    lid(2),
+    .AMakeClosure(fid(2), [lid(0)]),
+    span.unknown(),
+    .Atom(.ALitVoid),
+  )
+  creator := make_func(
+    .Let(
+      lid(0),
+      .AInit(.ALitInt(1)),
+      span.unknown(),
+      .Let(lid(1), .ADefer(deferred), span.unknown(), .Atom(.ALitVoid)),
+    ),
+  )
+  other := creator
+  other.func_id = fid(4)
+  middle := make_func(
+    .Let(lid(5), .AMakeClosure(fid(3), [lid(0)]), span.unknown(), .Atom(.ALitVoid)),
+  )
+  middle.func_id = fid(2)
+  inner := make_func(.Atom(.ALocal(lid(0))))
+  inner.func_id = fid(3)
+  result := eliminate_defers([inner, middle, creator, other])
+
+  // One extra copy of the closure and one of the closure nested in it.
+  try assert.equal(result.len(), 6)
+  seen: Dict<Int, Bool> = Dict.new()
+
+  for f in result.filter(fn(f) { f.func_id.id == 1 or f.func_id.id == 4 }) {
+    case let_op(let_body(let_body(f.body))) {
+      .AMakeClosure(target, vars) => {
+        copy := try result.find(fn(g) { g.func_id.id == target.id }).ok_or("missing closure")
+        try assert.is_true(!seen.has(vars[0].id))
+        seen[vars[0].id] = true
+
+        case let_op(copy.body) {
+          .AMakeClosure(inner_target, inner_vars) => {
+            try assert.equal(inner_vars[0].id, vars[0].id)
+            leaf := try result
+              .find(fn(g) { g.func_id.id == inner_target.id })
+              .ok_or("missing nested closure")
+
+            case leaf.body {
+              .Atom(.ALocal(local)) => try assert.equal(local.id, vars[0].id),
+              _ => return .Err("expected the nested body to read its capture"),
+            }
+          },
+          _ => return .Err("expected the nested closure"),
+        }
+      },
+      _ => return .Err("expected the deferred closure after the snapshot"),
+    }
+  }
+
+  .Ok({})
+}
+
 // ── Suite ──────────────────────────────────────────────────────────
 pub fn suite() runner.Suite {
   s := runner.suite("Opt: Defer Elimination")
@@ -701,6 +823,8 @@ pub fn suite() runner.Suite {
   s = .test("return in loop fires all defers", test_return_in_loop_fires_all_defers)
   s = .test("defer does not fire in if branch", test_defer_no_fire_in_if_branch)
   s = .test("capture semantics snapshot", test_capture_semantics)
+  s = .test("deferred closures capture the snapshot", test_deferred_closure_renames_captures)
+  s = .test("a shared closure is copied per creator", test_shared_closure_gets_a_copy_per_creator)
   s = .test("fn defer not at loop iteration end", test_fn_defer_not_at_loop_iteration_end)
   s = .test("defer in if branch block-scoped", test_defer_in_if_branch_block_scoped)
   s = .test("break fires only loop defers", test_break_fires_only_loop_defers)

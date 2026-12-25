@@ -1,0 +1,282 @@
+// The result of a branch may be a value that still has a name of its own. An update
+// through either name must not be visible through the other.
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn mkp(n: Int) P {
+  P.{ a: mk(n), n: 0 }
+}
+
+// Order and values of every entry, so a damaged entry list shows up.
+fn digest(d: Dict<Int, Int>) Int {
+  s := 0
+  for k, v in d {
+    s = (s * 7 + k * 3 + v) % 100003
+  }
+  s * 100 + d.len()
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+type R = .{ x: Vector<Int>, y: Vector<Int> }
+
+fn new_name(n: Int, c: Bool) Int {
+  v := mk(n)
+  w := if c {
+    v
+  } else {
+    [9]
+  }
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn old_name(n: Int, c: Bool) Int {
+  v := mk(n)
+  w := if c {
+    v
+  } else {
+    [9]
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn dict_new_name(n: Int, c: Bool) Int {
+  d := mkd(n)
+  e := if c {
+    d
+  } else {
+    mkd(1)
+  }
+  e[0] = 77
+  e = .remove(1)
+  digest(d)
+}
+
+fn dict_old_name(n: Int, c: Bool) Int {
+  d := mkd(n)
+  e := if c {
+    d
+  } else {
+    mkd(1)
+  }
+  d = .remove(1)
+  d[0] = 77
+  digest(e)
+}
+
+fn record_new_name(n: Int, c: Bool) Int {
+  p := mkp(n)
+  q := if c {
+    p
+  } else {
+    mkp(1)
+  }
+  q.a[0] = 77
+  q.n = 5
+  q.a[0] * 1000 + p.a[0] + p.n
+}
+
+fn record_old_name(n: Int, c: Bool) Int {
+  p := mkp(n)
+  q := if c {
+    p
+  } else {
+    mkp(1)
+  }
+  p.a[0] = 77
+  p.n = 5
+  p.a[0] * 1000 + q.a[0] + q.n
+}
+
+fn boxed_record(n: Int, c: Bool) Int {
+  p := mkp(n)
+  w := [
+    if c {
+      p
+    } else {
+      p
+    },
+  ]
+  p.a = .append(9)
+  w[0].a.len()
+}
+
+fn boxed_vector(n: Int, c: Bool) Int {
+  rows := collect _ in 0..n {
+    mk(3)
+  }
+  w := if c {
+    rows
+  } else {
+    []
+  }
+  w[0][0] = 77
+  w[1] = [8]
+  w[0][0] * 1000 + rows[0][0] * 10 + rows[1][0]
+}
+
+fn nested_branch(n: Int, a: Bool, b: Bool) Int {
+  v := mk(n)
+  w := if a {
+    if b {
+      v
+    } else {
+      [5]
+    }
+  } else {
+    [6]
+  }
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn in_case(n: Int, o: Int?) Int {
+  v := mk(n)
+  w := case o {
+    .Some(_) => v,
+    .None => [9],
+  }
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn in_case_old(n: Int, o: Int?) Int {
+  v := mk(n)
+  w := case o {
+    .Some(_) => v,
+    .None => [9],
+  }
+  v[0] = 77
+  v[0] * 1000 + w[0]
+}
+
+fn in_cond(n: Int, k: Int) Int {
+  v := mk(n)
+  w := cond {
+    k < 0 => [6],
+    k == 0 => v,
+    _ => [7],
+  }
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn in_loop(n: Int) Int {
+  v := mk(n)
+  s := 0
+  for i in 0..4 {
+    w := if i % 2 == 0 {
+      v
+    } else {
+      [9]
+    }
+    w[0] = 70 + i
+    s = s * 100 + w[0] - v[0]
+  }
+  s
+}
+
+// The value goes round the loop under two names.
+fn carried(n: Int) Int {
+  v := mk(n)
+  prev := mk(1)
+  for i in 0..3 {
+    keep := if i > 0 {
+      v
+    } else {
+      prev
+    }
+    v[0] = v[0] + 10
+    prev = keep
+  }
+  prev[0] * 1000 + v[0]
+}
+
+fn tried(n: Int, c: Bool, o: Int?) Int? {
+  v := mk(n)
+  w := if c {
+    v
+  } else {
+    [9]
+  }
+  w[0] = try o
+  .Some(w[0] * 1000 + v[0])
+}
+
+fn collected(n: Int) Int {
+  v := mk(n)
+  heads := collect i in 0..4 {
+    w := if i < 2 {
+      v
+    } else {
+      [9]
+    }
+    w[0] = 70 + i
+    v[0]
+  }
+  heads[0] * 100 + heads[3]
+}
+
+// Both fields of the record come from the same value.
+fn both_arms(n: Int, c: Bool) Int {
+  v := mk(n)
+  x := if c {
+    v
+  } else {
+    [8]
+  }
+  y := if c {
+    v
+  } else {
+    [9]
+  }
+  r := R.{ x, y }
+  r.x[0] = 77
+  r.x[0] * 1000 + r.y[0]
+}
+
+for n in [3, 40, 1100] {
+  show("new_name ${n}", new_name(n, true), 77001)
+  show("old_name ${n}", old_name(n, true), 77001)
+  show("dict_new_name ${n}", dict_new_name(n, true), digest(mkd(n)))
+  show("dict_old_name ${n}", dict_old_name(n, true), digest(mkd(n)))
+  show("record_new_name ${n}", record_new_name(n, true), 77001)
+  show("record_old_name ${n}", record_old_name(n, true), 77001)
+  show("boxed_record ${n}", boxed_record(n, true), n)
+  show("boxed_vector ${n}", boxed_vector(n, true), 77011)
+  show("nested_branch ${n}", nested_branch(n, true, true), 77001)
+  show("in_case ${n}", in_case(n, .Some(1)), 77001)
+  show("in_case_old ${n}", in_case_old(n, .Some(1)), 77001)
+  show("in_cond ${n}", in_cond(n, 0), 77001)
+  show("in_loop ${n}", in_loop(n), 69707172)
+  show("carried ${n}", carried(n), 21031)
+  show("tried ${n}", tried(n, true, .Some(77)).unwrap_or(0), 77001)
+  show("collected ${n}", collected(n), 101)
+  show("both_arms ${n}", both_arms(n, true), 77001)
+}
+
+if failed.get() > 0 {
+  error("an update through one name changed another")
+}

@@ -1,0 +1,427 @@
+// Executable and emitted-code coverage for parameter-sourced MutVec handoffs.
+// Each run_* function builds an owned primitive vector and consumes it at one
+// direct mutating call. The checks execute in the suite binary produced by the
+// compiler under test; the WAT audit resolves the siblings selected by that
+// same preparation rather than inspecting a coexisting persistent generic.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use compiler.anf.{AnfModule}
+use compiler.codegen.codegen.{PreparedCodegen, prepare_codegen}
+use compiler.codegen.emit.helpers.{sanitize_name}
+use compiler.core_ir.{FuncId}
+use compiler.pipeline
+use lib.module.loader
+
+use .mutvec_call_suite
+
+fn bump_ints(xs: Vector<Int>) Vector<Int> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = xs[i] * 2 + 1
+    i = .inc()
+  }
+  xs
+}
+
+fn int_score(xs: Vector<Int>) Int {
+  total := 0
+  i := 0
+  for i < xs.len() {
+    total = total + (i + 1) * xs[i]
+    i = .inc()
+  }
+  total
+}
+
+fn int_collect(n: Int) Int {
+  xs: Vector<Int> = collect i in 0..n {
+    i % 4
+  }
+  int_score(bump_ints(xs))
+}
+
+fn int_make(n: Int) Int {
+  xs := Vector.make(n, 4)
+  int_score(bump_ints(xs))
+}
+
+fn sum_bumped_ints(xs: Vector<Int>) Int {
+  total := 0
+  i := 0
+  for i < xs.len() {
+    xs[i] = xs[i] + 1
+    total = total + xs[i]
+    i = .inc()
+  }
+  total
+}
+
+fn int_scalar_make(n: Int) Int {
+  xs := Vector.make(n, 7)
+  sum_bumped_ints(xs)
+}
+
+fn int_alias_preserved() Int {
+  xs: Vector<Int> = collect _ in 0..1 {
+    0
+  }
+  original := xs
+  transformed := bump_ints(xs)
+  original[0] * 10 + transformed[0]
+}
+
+fn flip_bools(xs: Vector<Bool>) Vector<Bool> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = !xs[i]
+    i = .inc()
+  }
+  xs
+}
+
+fn bool_score(xs: Vector<Bool>) Int {
+  total := 0
+  i := 0
+  for i < xs.len() {
+    total = total
+      + if xs[i] {
+        i + 1
+      } else {
+        10 * (i + 1)
+      }
+    i = .inc()
+  }
+  total
+}
+
+fn bool_collect(n: Int) Int {
+  xs: Vector<Bool> = collect i in 0..n {
+    i % 2 == 0
+  }
+  bool_score(flip_bools(xs))
+}
+
+fn bool_make(n: Int) Int {
+  xs := Vector.make(n, true)
+  bool_score(flip_bools(xs))
+}
+
+fn bump_floats(xs: Vector<Float>) Vector<Float> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = xs[i] + 1.25
+    i = .inc()
+  }
+  xs
+}
+
+fn float_sum(xs: Vector<Float>) Float {
+  total := 0.0
+  i := 0
+  for i < xs.len() {
+    total = total + xs[i]
+    i = .inc()
+  }
+  total
+}
+
+fn float_collect(n: Int) Float {
+  xs: Vector<Float> = collect i in 0..n {
+    if i % 2 == 0 {
+      0.5
+    } else {
+      2.0
+    }
+  }
+  float_sum(bump_floats(xs))
+}
+
+fn float_make(n: Int) Float {
+  xs := Vector.make(n, 2.5)
+  float_sum(bump_floats(xs))
+}
+
+fn next_byte(x: Byte) Byte {
+  case x {
+    0 => 1,
+    1 => 2,
+    2 => 3,
+    _ => 0,
+  }
+}
+
+fn bump_bytes(xs: Vector<Byte>) Vector<Byte> {
+  i := 0
+  for i < xs.len() {
+    xs[i] = next_byte(xs[i])
+    i = .inc()
+  }
+  xs
+}
+
+fn byte_score(xs: Vector<Byte>) Int {
+  total := 0
+  i := 0
+  for i < xs.len() {
+    total = total + (i + 1) * xs[i].to_int()
+    i = .inc()
+  }
+  total
+}
+
+fn byte_collect(n: Int) Int {
+  xs: Vector<Byte> = collect i in 0..n {
+    cond {
+      i % 3 == 0 => 0,
+      i % 3 == 1 => 1,
+      _ => 2,
+    }
+  }
+  byte_score(bump_bytes(xs))
+}
+
+fn byte_make(n: Int) Int {
+  xs: Vector<Byte> = Vector.make(n, 1)
+  byte_score(bump_bytes(xs))
+}
+
+fn mutate_get(xs: Vector<Int>, index: Int) Int {
+  xs[0] = xs[0] + 1
+  case xs.get(index) {
+    .Some(value) => value,
+    .None => -1,
+  }
+}
+
+fn optional_lookup(index: Int) Int {
+  xs := Vector.make(3, 7)
+  mutate_get(xs, index)
+}
+
+pub fn exercise() Int {
+  floats := float_collect(4) + float_make(3) + float_collect(0) + float_make(0) + float_collect(1)
+  if floats != 23.0 {
+    return -1
+  }
+  empty := int_collect(0)
+    + int_make(0) + bool_collect(0) + bool_make(0) + byte_collect(0) + byte_make(0)
+  if empty != 0 {
+    return -2
+  }
+  optional := optional_lookup(0)
+    + optional_lookup(-1) + optional_lookup(3) + optional_lookup(4294967296)
+    + optional_lookup(9223372036854775807)
+  int_collect(6)
+    + int_make(3) + bool_collect(6) + bool_make(3) + byte_collect(6) + byte_make(3)
+    + int_scalar_make(4) + int_alias_preserved() + int_collect(1) + bool_collect(1)
+    + byte_collect(1) + optional
+}
+
+fn source_path() String {
+  "${loader.find_project_root("boot")}/tests/fixtures/cfg/param_thaw/runtime_matrix.tw"
+}
+
+fn function_named(m: AnfModule, name: String) Result<FuncId, String> {
+  for f in m.functions {
+    if f.name == name {
+      return .Ok(f.func_id)
+    }
+  }
+  .Err("missing function ${name}")
+}
+
+fn selected_siblings(pc: PreparedCodegen, base: String, expected_sites: Int) Result<
+  Vector<Int>,
+  String,
+> {
+  generic := try function_named(pc.specialization.anf, base)
+  out: Vector<Int> = []
+  committed := 0
+  for d in pc.param_sites {
+    if d.candidate.generic_target == generic.id and d.selected_sibling >= 0 {
+      committed = .inc()
+      if !out.contains(d.selected_sibling) {
+        out = .append(d.selected_sibling)
+      }
+    }
+  }
+  if out.len() != 1 {
+    return .Err("${base} should select one shared flat sibling, found ${out.len().to_string()}")
+  }
+  if committed != expected_sites {
+    return .Err(
+      "${base} should commit ${expected_sites.to_string()} producer sites, found ${committed.to_string()}",
+    )
+  }
+  .Ok(out)
+}
+
+fn body_calls(body: String, op: String) Int {
+  n := 0
+  for line in body.split("\n") {
+    t := line.trim()
+    if t.starts_with("call ") and t.contains(op) {
+      n = .inc()
+    }
+  }
+  n
+}
+
+fn assert_flat_sibling(wat: String, m: AnfModule, sibling: Int, suffix: String, vector_exit: Bool) Result<
+  Void,
+  String,
+> {
+  name := case m.functions.find(fn(f) { f.func_id.id == sibling }) {
+    .Some(f) => f.name,
+    .None => return .Err("selected sibling f${sibling.to_string()} has no definition"),
+  }
+  symbol := "$f${sibling.to_string()}_${sanitize_name(name)}"
+  body := case mutvec_call_suite.wat_func_body(wat, "${symbol} ") {
+    .Some(text) => text,
+    .None => return .Err("selected sibling ${symbol} was not emitted"),
+  }
+  try assert.is_true(body_calls(body, "mutvec_get${suffix}") > 0)
+  try assert.is_true(body_calls(body, "mutvec_set${suffix}") > 0)
+  try assert.equal(
+    body_calls(body, "mutvec_freeze${suffix}"),
+    if vector_exit {
+      1
+    } else {
+      0
+    },
+  )
+  try assert.equal(body_calls(body, "rt_arr__get"), 0)
+  try assert.equal(body_calls(body, "rt_arr__set"), 0)
+  try assert.equal(body_calls(body, "rt_arr__len"), 0)
+  .Ok({})
+}
+
+fn audit_family_wat(base: String, suffix: String) Result<Void, String> {
+  artifacts := case pipeline.compile_entry_path(source_path()) {
+    .Ok(a) => a,
+    .Err(e) => return .Err(format_compile_error(e)),
+  }
+  pc := prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+  siblings := try selected_siblings(pc, base, 2)
+  try assert_flat_sibling(
+    pipeline.emit_wat(artifacts),
+    pc.mutvec_call_decision.module,
+    siblings[0],
+    suffix,
+    true,
+  )
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("param thaw runtime execution")
+    .test(
+      "Int collect and make producers preserve values at a vector exit",
+      fn() {
+        try assert.equal(int_collect(6), 73)
+        try assert.equal(int_make(3), 54)
+        .Ok({})
+      },
+    )
+    .test(
+      "Bool collect and repeated make values survive flat negation",
+      fn() {
+        try assert.equal(bool_collect(6), 102)
+        try assert.equal(bool_make(3), 60)
+        .Ok({})
+      },
+    )
+    .test(
+      "Float collect and repeated make values survive flat updates",
+      fn() {
+        try assert.equal(float_collect(4), 10.0)
+        try assert.equal(float_make(3), 11.25)
+        .Ok({})
+      },
+    )
+    .test(
+      "Byte collect and repeated make values survive flat updates",
+      fn() {
+        try assert.equal(byte_collect(6), 46)
+        try assert.equal(byte_make(3), 12)
+        .Ok({})
+      },
+    )
+    .test(
+      "empty and singleton producers work in every primitive family",
+      fn() {
+        try assert.equal(int_collect(0) + int_make(0), 0)
+        try assert.equal(bool_collect(0) + bool_make(0), 0)
+        try assert.equal(float_collect(0) + float_make(0), 0.0)
+        try assert.equal(byte_collect(0) + byte_make(0), 0)
+        try assert.equal(int_collect(1), 1)
+        try assert.equal(bool_collect(1), 10)
+        try assert.equal(float_collect(1), 1.75)
+        try assert.equal(byte_collect(1), 1)
+        .Ok({})
+      },
+    )
+    .test(
+      "a scalar exit returns the reduction and a live alias keeps its old value",
+      fn() {
+        try assert.equal(int_scalar_make(4), 32)
+        try assert.equal(int_alias_preserved(), 1)
+        .Ok({})
+      },
+    )
+    .test(
+      "optional indices preserve None for negative upper-bound and large Int inputs",
+      fn() {
+        try assert.equal(optional_lookup(0), 8)
+        for index in [-1, 3, 4294967296, 9223372036854775807] {
+          try assert.equal(optional_lookup(index), -1)
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "Int and Bool selected siblings use only flat receiver operations",
+      fn() Result<Void, String> {
+        try audit_family_wat("bump_ints", "_i64")
+        try audit_family_wat("flip_bools", "_bool")
+        .Ok({})
+      },
+    )
+    .test(
+      "Float and Byte selected siblings use only flat receiver operations",
+      fn() Result<Void, String> {
+        try audit_family_wat("bump_floats", "_f64")
+        try audit_family_wat("bump_bytes", "_byte")
+        .Ok({})
+      },
+    )
+    .test(
+      "the scalar sibling has no freeze and optional lookup stays persistent",
+      fn() Result<Void, String> {
+        artifacts := case pipeline.compile_entry_path(source_path()) {
+          .Ok(a) => a,
+          .Err(e) => return .Err(format_compile_error(e)),
+        }
+        pc := prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+        scalar := try selected_siblings(pc, "sum_bumped_ints", 1)
+        try assert_flat_sibling(
+          pipeline.emit_wat(artifacts),
+          pc.mutvec_call_decision.module,
+          scalar[0],
+          "_i64",
+          false,
+        )
+        optional := try function_named(pc.specialization.anf, "mutate_get")
+        rows := pc.param_sites.filter(fn(d) { d.candidate.generic_target == optional.id })
+        try assert.is_true(rows.len() > 0)
+        for row in rows {
+          try assert.equal(row.selected_sibling, -1)
+          try assert.equal(row.fallback_reason, "optional-read")
+        }
+        .Ok({})
+      },
+    )
+}

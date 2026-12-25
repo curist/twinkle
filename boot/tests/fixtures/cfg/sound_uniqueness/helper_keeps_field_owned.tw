@@ -1,0 +1,92 @@
+// Helpers that only read the record, return an element of a nested vector, or hand
+// the record back whole. The caller still owns the field afterwards, so its update
+// stays in place.
+type P = .{ a: Vector<Int>, n: Int }
+
+type G = .{ rows: Vector<Vector<Int>>, n: Int }
+
+type R = .{ p: P, k: Int }
+
+fn check(got: Int, want: Int) {
+  if got != want {
+    error("got ${got}, want ${want}")
+  }
+}
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn mkrows() Vector<Vector<Int>> {
+  collect _ in 0..3 {
+    [1, 2]
+  }
+}
+
+fn bump(p: P, k: Int) P {
+  P.{ a: p.a, n: p.n + k }
+}
+
+fn rebuilt() Int {
+  p := P.{ a: mk(4), n: 0 }
+  p = bump(p, 1)
+  p = bump(p, 1)
+  p.a[0] = 77
+  p.a[0] + p.n
+}
+
+fn total(p: P) Int {
+  t := p.n
+  for x in p.a {
+    t = t + x
+  }
+  t
+}
+
+fn width(p: P) Int {
+  p.a.len()
+}
+
+fn held(p: P) Int {
+  xs := p.a
+  ys := xs.slice(0, 2)
+  ys.len() + xs[0]
+}
+
+fn row(g: G, i: Int) Vector<Int> {
+  g.rows[i]
+}
+
+fn step(p: P, k: Int) R {
+  p.a[0] = k
+  R.{ p, k }
+}
+
+fn after_reader() Int {
+  p := P.{ a: mk(4), n: 0 }
+  t := total(p) + width(p) + held(p)
+  p.a[0] = t
+  p.a[0]
+}
+
+fn after_row() Int {
+  g := G.{ rows: mkrows(), n: 0 }
+  r := row(g, 1)
+  g.rows[0] = [5]
+  g.rows[0][0] + r[0]
+}
+
+fn after_handoff() Int {
+  p := P.{ a: mk(4), n: 0 }
+  r := step(p, 7)
+  p = r.p
+  p.a[1] = 9
+  p.a[0] * 10 + p.a[1]
+}
+
+check(after_reader(), 12)
+check(after_row(), 6)
+check(after_handoff(), 79)
+check(rebuilt(), 79)

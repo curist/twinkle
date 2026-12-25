@@ -1,0 +1,17 @@
+// Optional lookup is a distinct receiver operation from trapping `xs[i]`.
+// Verification classifies it separately so the rewrite cannot confuse its
+// Option<T> result with MutVec's element-returning get.
+fn mutate_get(xs: Vector<Int>, index: Int) Int {
+  xs[0] = xs[0] + 1
+  case xs.get(index) {
+    .Some(value) => value,
+    .None => 0,
+  }
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = Vector.make(size, 7)
+  mutate_get(xs, 0)
+}
+
+println(run(3))

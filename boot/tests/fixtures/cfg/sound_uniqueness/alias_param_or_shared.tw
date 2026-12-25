@@ -1,0 +1,364 @@
+// A helper returns either one of its parameters or something the caller does not own.
+// Handing it a fresh parameter does not make the result exclusively owned.
+type P = .{ a: Vector<Int>, n: Int }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn mkd(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i + 1
+  }
+  d
+}
+
+fn mkp(n: Int) P {
+  P.{ a: mk(n), n: 0 }
+}
+
+// Order and values of every entry, so a damaged entry list shows up.
+fn digest(d: Dict<Int, Int>) Int {
+  s := 0
+  for k, v in d {
+    s = (s * 7 + k * 3 + v) % 100003
+  }
+  s * 100 + d.len()
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+type Q = .{ p: P, k: Int }
+
+shared := mk(40)
+
+kept: Cell<Vector<Int>> = Cell.new(mk(40))
+
+fn field_or(p: P, d: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    p.a
+  } else {
+    d
+  }
+}
+
+fn field_or_rebound(p: P, d: Vector<Int>, c: Bool) Vector<Int> {
+  out := d
+  if c {
+    out = p.a
+  }
+  out
+}
+
+fn global_or(d: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    shared
+  } else {
+    d
+  }
+}
+
+fn cell_or(d: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    kept.get()
+  } else {
+    d
+  }
+}
+
+fn call_or(f: fn() Vector<Int>, d: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    f()
+  } else {
+    d
+  }
+}
+
+fn element_or(rows: Vector<Vector<Int>>, d: Vector<Int>, i: Int) Vector<Int> {
+  cond {
+    i < rows.len() => rows[i],
+    _ => d,
+  }
+}
+
+fn record_or(q: Q, d: P, c: Bool) P {
+  if c {
+    q.p
+  } else {
+    d
+  }
+}
+
+fn wrapped_or(p: P, d: Vector<Int>, c: Bool) P {
+  if c {
+    P.{ a: p.a, n: 1 }
+  } else {
+    P.{ a: d, n: 1 }
+  }
+}
+
+fn payload_or(p: P, d: Vector<Int>, c: Bool) Vector<Int>? {
+  if c {
+    .Some(p.a)
+  } else {
+    .Some(d)
+  }
+}
+
+fn value_in_record(p: P, d: Vector<Int>, c: Bool) P {
+  x := if c {
+    p.a
+  } else {
+    d
+  }
+  P.{ a: x, n: 1 }
+}
+
+fn pick(a: Vector<Int>, b: Vector<Int>, c: Bool) Vector<Int> {
+  if c {
+    a
+  } else {
+    b
+  }
+}
+
+fn picked(p: P, d: Vector<Int>, c: Bool) Vector<Int> {
+  pick(p.a, d, c)
+}
+
+fn last_field(p: P, d: Vector<Int>, n: Int) Vector<Int> {
+  out := d
+  for i in 0..n {
+    if i == n - 1 {
+      out = p.a
+    }
+  }
+  out
+}
+
+fn descend(p: P, d: Vector<Int>, k: Int) Vector<Int> {
+  cond {
+    k == 0 => p.a,
+    k == 1 => d,
+    _ => descend(p, d, k - 2),
+  }
+}
+
+// `ping` can only return the shared field through `pong`.
+fn ping(p: P, d: Vector<Int>, k: Int) Vector<Int> {
+  if k == 0 {
+    d
+  } else {
+    pong(p, d, k - 1)
+  }
+}
+
+fn pong(p: P, d: Vector<Int>, k: Int) Vector<Int> {
+  if k == 0 {
+    p.a
+  } else {
+    ping(p, d, k - 1)
+  }
+}
+
+fn boxed_unwrap(n: Int) Int {
+  d: Dict<Int, Vector<Int>> = Dict.new()
+  d[0] = mk(n)
+  v := d[0].unwrap_or([7])
+  v[0] = 77
+  v[0] * 1000 + d[0].unwrap_or([7])[0]
+}
+
+fn boxed_unwrap_old(n: Int) Int {
+  d: Dict<Int, Vector<Int>> = Dict.new()
+  d[0] = mk(n)
+  v := d[0].unwrap_or([7])
+  w := d[0].unwrap_or([7])
+  w[0] = 77
+  w[0] * 1000 + v[0]
+}
+
+fn vector_unwrap(n: Int) Int {
+  rows := collect _ in 0..n {
+    mk(n)
+  }
+  v := rows.get(0).unwrap_or([7])
+  v[0] = 77
+  v[0] * 1000 + rows[0][0]
+}
+
+fn record_unwrap(n: Int) Int {
+  d: Dict<Int, P> = Dict.new()
+  d[0] = mkp(n)
+  p := d[0].unwrap_or(mkp(1))
+  p.a[0] = 77
+  p.n = 5
+  q := d[0].unwrap_or(mkp(1))
+  p.a[0] * 1000 + q.a[0] + q.n
+}
+
+fn dict_unwrap(n: Int) Int {
+  d: Dict<Int, Dict<Int, Int>> = Dict.new()
+  d[0] = mkd(n)
+  e := d[0].unwrap_or(Dict.new())
+  e[0] = 77
+  e = .remove(1)
+  digest(d[0].unwrap_or(Dict.new()))
+}
+
+fn name_unwrap(n: Int) Int {
+  o: Vector<Int>? = .Some(mk(n))
+  v := o.unwrap_or([7])
+  v[0] = 77
+  v[0] * 1000 + o.unwrap_or([7])[0]
+}
+
+fn from_field(n: Int) Int {
+  p := mkp(n)
+  v := field_or(p, [7], true)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn from_field_old(n: Int) Int {
+  p := mkp(n)
+  v := field_or(p, [7], true)
+  p.a[0] = 77
+  p.a[0] * 1000 + v[0]
+}
+
+fn from_rebound(n: Int) Int {
+  p := mkp(n)
+  v := field_or_rebound(p, [7], true)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn from_global() Int {
+  v := global_or([7], true)
+  v[0] = 77
+  v[0] * 1000 + shared[0]
+}
+
+fn from_cell() Int {
+  v := cell_or([7], true)
+  v[0] = 77
+  v[0] * 1000 + kept.get()[0]
+}
+
+fn from_call(n: Int) Int {
+  held := mk(n)
+  v := call_or(fn() { held }, [7], true)
+  v[0] = 77
+  v[0] * 1000 + held[0]
+}
+
+fn from_element(n: Int) Int {
+  rows := collect _ in 0..n {
+    mk(n)
+  }
+  v := element_or(rows, [7], 0)
+  v[0] = 77
+  v[0] * 1000 + rows[0][0]
+}
+
+fn from_record(n: Int) Int {
+  q := Q.{ p: mkp(n), k: 0 }
+  p := record_or(q, mkp(1), true)
+  p.a[0] = 77
+  p.n = 5
+  p.a[0] * 1000 + q.p.a[0] + q.p.n
+}
+
+fn from_wrapped(n: Int) Int {
+  p := mkp(n)
+  r := wrapped_or(p, [7], true)
+  r.a[0] = 77
+  r.a[0] * 1000 + p.a[0]
+}
+
+fn from_payload(n: Int) Int {
+  p := mkp(n)
+  case payload_or(p, [7], true) {
+    .Some(v) => {
+      v[0] = 77
+      v[0] * 1000 + p.a[0]
+    },
+    .None => 0,
+  }
+}
+
+fn from_value_in_record(n: Int) Int {
+  p := mkp(n)
+  r := value_in_record(p, [7], true)
+  r.a[0] = 77
+  r.a[0] * 1000 + p.a[0]
+}
+
+fn from_picked(n: Int) Int {
+  p := mkp(n)
+  v := picked(p, [7], true)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn from_recursion(n: Int) Int {
+  p := mkp(n)
+  v := descend(p, [7], 4)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn from_mutual_recursion(n: Int) Int {
+  p := mkp(n)
+  v := ping(p, [7], 3)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+fn from_loop(n: Int) Int {
+  p := mkp(n)
+  v := last_field(p, [7], 3)
+  v[0] = 77
+  v[0] * 1000 + p.a[0]
+}
+
+for n in [3, 40, 1100] {
+  show("boxed_unwrap ${n}", boxed_unwrap(n), 77001)
+  show("boxed_unwrap_old ${n}", boxed_unwrap_old(n), 77001)
+  show("record_unwrap ${n}", record_unwrap(n), 77001)
+  show("dict_unwrap ${n}", dict_unwrap(n), digest(mkd(n)))
+  show("name_unwrap ${n}", name_unwrap(n), 77001)
+  show("from_field ${n}", from_field(n), 77001)
+  show("from_field_old ${n}", from_field_old(n), 77001)
+  show("from_rebound ${n}", from_rebound(n), 77001)
+  show("from_call ${n}", from_call(n), 77001)
+  show("from_record ${n}", from_record(n), 77001)
+  show("from_wrapped ${n}", from_wrapped(n), 77001)
+  show("from_payload ${n}", from_payload(n), 77001)
+  show("from_value_in_record ${n}", from_value_in_record(n), 77001)
+  show("from_picked ${n}", from_picked(n), 77001)
+  show("from_recursion ${n}", from_recursion(n), 77001)
+  show("from_mutual_recursion ${n}", from_mutual_recursion(n), 77001)
+  show("from_loop ${n}", from_loop(n), 77001)
+}
+for n in [3, 40] {
+  show("vector_unwrap ${n}", vector_unwrap(n), 77001)
+  show("from_element ${n}", from_element(n), 77001)
+}
+show("from_global", from_global(), 77001)
+show("from_cell", from_cell(), 77001)
+
+if failed.get() > 0 {
+  error("an update through one name changed another")
+}

@@ -1,0 +1,20 @@
+// Positive: the verified write is conditional and its loop may execute zero
+// times. The receiver still has one normal vector exit in either case.
+fn fill_even(xs: Vector<Int>, n: Int) Vector<Int> {
+  i := 0
+  for i < n {
+    if xs[i] % 2 == 0 {
+      xs[i] = xs[i] + 10
+    }
+    i = .inc()
+  }
+  xs
+}
+
+pub fn run(size: Int) Int {
+  xs: Vector<Int> = Vector.make(size, 2)
+  out := fill_even(xs, 0)
+  out.len()
+}
+
+println(run(4))

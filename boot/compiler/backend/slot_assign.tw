@@ -20,14 +20,14 @@
 //!   Fallback: .Void (indicates a missing type; should not occur for live locals)
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.backend.local_monos.{collect_pattern_monos, resolve_local_mono}
 use compiler.backend.prepared_ir.{
   CaptureParam, PreparedAtom, PreparedExpr, PreparedFieldAtom, PreparedFunc, PreparedMatchArm,
   PreparedOp, PreparedPattern, SlotId, SlotInfo, SlotRole,
 }
-use compiler.core_ir.{CorePattern, GlobalId, LocalId, VariantId}
-use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedEnv, lookup_type_def}
-use compiler.type_util.{subst_type_params}
+use compiler.core_ir.{CorePattern, GlobalId, LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
 // assign_slots_for_module builds a PreparedFunc for every function in the
@@ -388,6 +388,7 @@ fn lower_atom(atom: Atom, local_to_slot: Dict<Int, SlotId>) PreparedAtom {
     .AGlobalLocal(gid) => .AGlobalLocal(gid),
     .AGlobalFunc(fid) => .AGlobalFunc(fid),
     .ALitInt(n) => .ALitInt(n),
+    .ALitByte(n) => .ALitByte(n),
     .ALitFloat(f) => .ALitFloat(f),
     .ALitBool(b) => .ALitBool(b),
     .ALitStr(s) => .ALitStr(s),
@@ -423,20 +424,6 @@ fn lookup_slot_for(local_to_slot: Dict<Int, SlotId>, lid: Int, context: String, 
   case local_to_slot[lid] {
     .Some(sid) => sid,
     .None => error("assign_slots: function ${func_name}: missing slot for L${lid} (${context})"),
-  }
-}
-
-// ── Mono resolution ─────────────────────────────────────────────────
-fn resolve_local_mono(func: AnfFunctionDef, lid: LocalId) MonoType {
-  for p in func.params {
-    if p.local.id == lid.id {
-      return p.ty
-    }
-  }
-
-  case func.op_result_mono[lid.id] {
-    .Some(ty) => ty,
-    .None => .Void,
   }
 }
 
@@ -491,7 +478,7 @@ fn collect_pattern_lids(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
   }
 }
 
-// ── Pattern mono derivation (needs env for variant field types) ──────
+// ── Pattern-bound locals ────────────────────────────────────────────
 fn collect_pattern_local_set(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
   case expr {
     .Let(_, op, _, body) => {
@@ -536,217 +523,5 @@ fn mark_pattern_lids(pattern: CorePattern, out: Dict<Int, Bool>) Dict<Int, Bool>
       out
     },
     _ => out,
-  }
-}
-
-fn collect_pattern_monos(
-  expr: AnfExpr,
-  func: AnfFunctionDef,
-  env: ResolvedEnv,
-  global_monos: Dict<Int, MonoType>,
-  out: Dict<Int, MonoType>,
-) Dict<Int, MonoType> {
-  case expr {
-    .Let(_, op, _, body) => {
-      out = collect_pattern_monos_op(op, func, env, global_monos, out)
-      collect_pattern_monos(body, func, env, global_monos, out)
-    },
-    _ => out,
-  }
-}
-
-fn collect_pattern_monos_op(
-  op: AnfOp,
-  func: AnfFunctionDef,
-  env: ResolvedEnv,
-  global_monos: Dict<Int, MonoType>,
-  out: Dict<Int, MonoType>,
-) Dict<Int, MonoType> {
-  case op {
-    .AIf(_, then_e, else_e) => {
-      out = collect_pattern_monos(then_e, func, env, global_monos, out)
-      collect_pattern_monos(else_e, func, env, global_monos, out)
-    },
-    .AMatch(scrutinee, arms) => {
-      scrut_mono := atom_mono(func, scrutinee, out, global_monos)
-
-      for arm in arms {
-        out = collect_binding_monos(arm.pattern, scrut_mono, env, out)
-        out = collect_pattern_monos(arm.body, func, env, global_monos, out)
-      }
-
-      out
-    },
-    .ALoop(body) => collect_pattern_monos(body, func, env, global_monos, out),
-    .ADefer(body) => collect_pattern_monos(body, func, env, global_monos, out),
-    _ => out,
-  }
-}
-
-fn collect_binding_monos(
-  pattern: CorePattern,
-  scrutinee_mono: MonoType,
-  env: ResolvedEnv,
-  out: Dict<Int, MonoType>,
-) Dict<Int, MonoType> {
-  case pattern {
-    .Var(lid) => {
-      out[lid.id] = scrutinee_mono
-      out
-    },
-    .Variant(_, vid, fields) => if is_record_mono(scrutinee_mono, env) {
-      // Tuple (and other record) scrutinees reuse the `.Variant` Core
-      // pattern shape but have record, not sum, layout: fields are
-      // positional (field i == type-arg i), no tag/variant lookup involved.
-      for field, i in fields {
-        field_mono := record_field_mono(scrutinee_mono, i)
-        out = collect_binding_monos(field, field_mono, env, out)
-      }
-
-      out
-    } else if !is_matchable_sum(scrutinee_mono, env) {
-      out
-    } else {
-      for field, i in fields {
-        field_mono := get_variant_field_mono(scrutinee_mono, vid, i, env)
-        out = collect_binding_monos(field, field_mono, env, out)
-      }
-
-      out
-    },
-    _ => out,
-  }
-}
-
-// ── Record field mono resolution (mirrors emit.tw's is_record_scrutinee /
-// tuple_field_mono) ──────────────────────────────────────────────────
-fn is_record_mono(mono: MonoType, env: ResolvedEnv) Bool {
-  case mono {
-    .Named(tid, _) => case lookup_type_def(env, tid) {
-      .Some(.Record(_, _, _)) => true,
-      _ => false,
-    },
-    _ => false,
-  }
-}
-
-fn record_field_mono(mono: MonoType, field_idx: Int) MonoType {
-  case mono {
-    .Named(_, args) => if field_idx < args.len() {
-      args[field_idx]
-    } else {
-      .Void
-    },
-    _ => .Void,
-  }
-}
-
-fn atom_mono(
-  func: AnfFunctionDef,
-  atom: Atom,
-  pattern_monos: Dict<Int, MonoType>,
-  global_monos: Dict<Int, MonoType>,
-) MonoType {
-  case atom {
-    .ALocal(lid) => case pattern_monos[lid.id] {
-      .Some(mono) => mono,
-      .None => resolve_local_mono(func, lid),
-    },
-    // A module-global read carries the global's real mono type (from the
-    // global-set store oracle), so `case`-ing over a global scrutinee resolves
-    // its record/sum layout instead of erasing to anyref (which would leave
-    // pattern-bound field slots mistyped). Fall back to anyref when the global
-    // has no recorded mono (e.g. a function/closure global).
-    .AGlobalLocal(gid) => case global_monos[gid.id] {
-      .Some(mono) => mono,
-      .None => .Anyref_,
-    },
-    .AGlobalFunc(_) => .Anyref_,
-    .ALitInt(_) => .Int,
-    .ALitFloat(_) => .Float,
-    .ALitBool(_) => .Bool,
-    .ALitStr(_) => .String,
-    .ALitVoid => .Void,
-  }
-}
-
-// ── Variant field mono resolution (mirrors emit.tw logic) ───────────
-fn is_matchable_sum(mono: MonoType, env: ResolvedEnv) Bool {
-  case mono {
-    .Optional(_) => true,
-    .Result(_, _) => true,
-    .Named(tid, args) => case lookup_type_def(env, tid) {
-      .Some(def) => case def {
-        .Sum(_, _, _) => true,
-        .Alias(_, type_params, target) => is_matchable_sum(
-          subst_type_params(target, type_params, args),
-          env,
-        ),
-        _ => false,
-      },
-      .None => false,
-    },
-    _ => false,
-  }
-}
-
-fn get_variant_field_mono(
-  scrutinee_mono: MonoType,
-  vid: VariantId,
-  field_idx: Int,
-  env: ResolvedEnv,
-) MonoType {
-  case scrutinee_mono {
-    .Optional(inner) => {
-      if vid.id == 1 and field_idx == 0 {
-        return inner
-      }
-
-      .Void
-    },
-    .Result(ok, err) => {
-      if vid.id == 0 and field_idx == 0 {
-        return ok
-      }
-
-      if vid.id == 1 and field_idx == 0 {
-        return err
-      }
-
-      .Void
-    },
-    .Named(tid, args) => case lookup_type_def(env, tid) {
-      .Some(def) => case def {
-        .Alias(_, type_params, target) => get_variant_field_mono(
-          subst_type_params(target, type_params, args),
-          vid,
-          field_idx,
-          env,
-        ),
-        _ => resolve_named_variant_field(tid, args, vid, field_idx, env),
-      },
-      .None => resolve_named_variant_field(tid, args, vid, field_idx, env),
-    },
-    _ => .Void,
-  }
-}
-
-fn resolve_named_variant_field(
-  tid: TypeId,
-  args: Vector<MonoType>,
-  vid: VariantId,
-  field_idx: Int,
-  env: ResolvedEnv,
-) MonoType {
-  case lookup_type_def(env, tid) {
-    .Some(def) => case def {
-      .Sum(_, type_params, variants) => {
-        v := variants[vid.id]
-        field_ty := v.fields[field_idx]
-        subst_type_params(field_ty, type_params, args)
-      },
-      _ => .Void,
-    },
-    .None => .Void,
   }
 }

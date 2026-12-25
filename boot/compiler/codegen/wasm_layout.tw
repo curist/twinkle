@@ -60,6 +60,7 @@ pub type WasmClosureLayout = .{
 pub type WasmIteratorLayout = .{ state_sym: String, step_sym: String, yield_layout: WasmLayout }
 
 // ── mono_to_key ─────────────────────────────────────────────────────
+// Names the Wasm types and helpers that belong to a type, so no two types share a key.
 pub fn mono_to_key(ty: MonoType) String {
   case ty {
     .Int => "i64",
@@ -89,7 +90,9 @@ pub fn mono_to_key(ty: MonoType) String {
       parts := collect p in params {
         mono_to_key(p)
       }
-      "fn_${parts.join("_")}_${mono_to_key(ret)}"
+
+      // With the count, a parameter of function type cannot be read as two parameters.
+      "fn${params.len()}_${parts.append(mono_to_key(ret)).join("_")}"
     },
     .Optional(inner) => "opt_${mono_to_key(inner)}",
     .Result(ok, err) => "res_${mono_to_key(ok)}_${mono_to_key(err)}",
@@ -102,8 +105,18 @@ pub fn mono_to_key(ty: MonoType) String {
 /// The wasm struct symbol for a nominal type (record or sum), from its source
 /// name and full `Named` monotype. The single source of truth for this format,
 /// shared by layout emission and lib-export record marshalling.
+///
+/// A source name cannot contain `$`, so the second `$` marks where it ends. Without it,
+/// `Aa<X>` and a type that the user calls `Aa_t25` could get the same symbol, and so could
+/// `Option<X>` and a type called `Option_opt`.
 pub fn nominal_struct_sym(name: String, ty: MonoType) String {
-  "$${name}_${mono_to_key(ty)}"
+  "$${name}$${mono_to_key(ty)}"
+}
+
+/// Identifies a record towards the host of a library, in the names of the exported
+/// helpers that read and build it. Records of two modules can have the same name.
+pub fn lib_record_id(struct_sym: String) String {
+  struct_sym.slice(1, struct_sym.len())
 }
 
 // ── layout_of ───────────────────────────────────────────────────────

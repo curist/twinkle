@@ -185,6 +185,81 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a byte order mark at the start of a file is not a part of it",
+      fn() {
+        mod := try parse_ok("\u{feff}//! Module.\n\nfn f() Int { 1 }\n")
+        try assert.equal(try mod.doc.ok_or("missing module doc"), "Module.")
+        try assert.is_none((try parse_ok("\u{feff}")).doc)
+        documented := try parse_first_item("\u{feff}/// First.\nfn f() Int { 1 }\n")
+
+        case documented {
+          .Function(decl) => assert.equal(try decl.doc.ok_or("missing function doc"), "First."),
+          _ => assert.fail("expected function"),
+        }
+      },
+    )
+    .test(
+      "an unexpected character is an error of its own",
+      fn() {
+        for src in [
+          "x := 1 “q",
+          "x := 1\u{a0}+ 2",
+          "é := 1",
+          "x := 1\u{feff}",
+          "x := 1 \0",
+          "x := 1 😀",
+        ] {
+          found := lexer.lex(src, 0).diagnostics
+          try assert.equal(found.len(), 1)
+          try assert.equal(found[0].message(), "unexpected character in source")
+          try assert.ok(parser.parse(src, 0).diagnostics.len() > 0, "no error for ${src}")
+        }
+
+        // An unknown escape stays as it is written.
+        assert.equal(lexer.lex("\"\\é\"", 0).value[0].text, "\\é")
+      },
+    )
+    .test(
+      "a doc comment can start with a character of several bytes",
+      fn() {
+        mod := try parse_ok("//!é Module.\n\n///é First.\n/// ─ Second.\nfn f() Int { 1 }\n")
+        try assert.equal(try mod.doc.ok_or("missing module doc"), "é Module.")
+
+        case mod.items[0] {
+          .Function(decl) => assert.equal(
+            try decl.doc.ok_or("missing function doc"),
+            "é First.\n─ Second.",
+          ),
+          _ => assert.fail("expected function"),
+        }
+      },
+    )
+    .test(
+      "a line comment above a function can start with a character of several bytes",
+      fn() {
+        mod := try parse_ok("//─ Part.\nfn f() Int { 1 }\n")
+
+        case mod.items[0] {
+          .Function(decl) => assert.is_none(decl.doc),
+          _ => assert.fail("expected function"),
+        }
+      },
+    )
+    .test(
+      "the span of an extern function ends with its signature",
+      fn() {
+        src := "extern math fn floor(x: Float) Float\nx := 1\n"
+
+        case (try parse_ok(src)).items[0] {
+          .ExternFunction(decl) => assert.equal(
+            src.slice(decl.span.start, decl.span.end),
+            "extern math fn floor(x: Float) Float",
+          ),
+          _ => assert.fail("expected extern function"),
+        }
+      },
+    )
+    .test(
       "import: bare use",
       fn() {
         item := try parse_first_item("use foo.bar")
@@ -999,7 +1074,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(scrutinee, arms) => {
+          .Case(scrutinee, arms, _) => {
             try assert_expr_kind(scrutinee, "Ident")
             try assert.equal(arms.len(), 2)
 
@@ -1475,7 +1550,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try case arms[0].pattern.kind {
               .Wildcard => .Ok({}),
               _ => assert.fail("expected Wildcard pattern"),
@@ -1497,7 +1572,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try case arms[0].pattern.kind {
               .Literal(e) => assert_expr_kind(e, "IntLit"),
               _ => assert.fail("expected Literal pattern"),
@@ -1519,7 +1594,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .Variant(name, pats) => {
               try assert.equal(name, "Some")
               try assert.equal(pats.len(), 1)
@@ -1542,7 +1617,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .QualifiedVariant(path, name, pats) => {
               try assert.equal(path.len(), 1)
               try assert.equal(path[0], "Result")
@@ -1562,7 +1637,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail(src)
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].pattern.kind {
+          .Case(_, arms, _) => case arms[0].pattern.kind {
             .Tuple(subs) => assert.equal(subs.len(), 2),
             _ => assert.fail("expected Tuple pattern"),
           },
@@ -2247,7 +2322,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Int { case 1 { 1 => return 1, _ => 0 } }")
 
         case expr.kind {
-          .Case(_, arms) => {
+          .Case(_, arms, _) => {
             try assert.equal(arms.len(), 2)
 
             case arms[0].expr.kind {
@@ -2272,7 +2347,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Void { case true { true => return, _ => {} } }")
 
         case expr.kind {
-          .Case(_, arms) => case arms[0].expr.kind {
+          .Case(_, arms, _) => case arms[0].expr.kind {
             .BlockExpr(block) => case block.stmts[0] {
               .Return(s) => assert.is_none(s.value),
               _ => assert.fail("expected Return"),
@@ -2624,6 +2699,51 @@ pub fn suite() runner.Suite {
           },
           _ => assert.fail("expected LetPattern stmt"),
         }
+      },
+    )
+    .test(
+      "a line break ends break, continue and return",
+      fn() {
+        for (statement, expected) in [
+          ("break\n x := 1", 2),
+          ("break\n f()", 2),
+          ("break\n (1, 2)", 2),
+          ("break // done\n -1", 2),
+          ("continue\n f()", 2),
+          ("return\n x := 1", 2),
+          ("return\n f()", 2),
+          ("return x +\n 1", 1),
+          ("return x\n .len()", 1),
+          ("return", 1),
+          ("break", 1),
+        ] {
+          src := "fn f() Void {\n for true {\n ${statement}\n }\n}"
+          parsed := parser.parse(src, 0)
+          try assert.equal(parsed.diagnostics.len(), 0)
+
+          case try parse_body_stmt(src, 0) {
+            .For(fs) => {
+              tail := if fs.body.tail.is_some() {
+                1
+              } else {
+                0
+              }
+              found := fs.body.stmts.len() + tail
+              valued := case fs.body.stmts[0] {
+                .Break(b) => b.value.is_some(),
+                .Return(r) => r.value.is_some(),
+                _ => false,
+              }
+
+              if found != expected or valued != statement.starts_with("return x") {
+                return .Err("${found} statements, value ${valued}: ${statement}")
+              }
+            },
+            _ => return assert.fail("expected a loop"),
+          }
+        }
+
+        .Ok({})
       },
     )
 }

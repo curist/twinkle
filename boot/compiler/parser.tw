@@ -232,7 +232,8 @@ fn parse_expr_in(c: Cursor, context: String) ExprParse {
   }
 }
 
-fn arm_terminal_value_terminates(c: Cursor) Bool {
+// Whether `return` or `break` stands without a value. A line break ends the statement.
+fn terminal_value_ends(c: Cursor) Bool {
   k := c.kind()
   k == .Comma or k == .RBrace or k == .Semi or k == .Eof or c.preceded_by_newline()
 }
@@ -258,7 +259,7 @@ fn parse_arm_return_expr(c: Cursor) ExprParse {
   c = .advance()
   value: Expr? = .None
 
-  if !arm_terminal_value_terminates(c) {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -276,7 +277,7 @@ fn parse_arm_break_expr(c: Cursor) ExprParse {
   c = .advance()
   value: Expr? = .None
 
-  if !arm_terminal_value_terminates(c) {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -1505,7 +1506,7 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Sp
     name_span,
     params,
     return_type,
-    span: start_span.merge(c.span()),
+    span: start_span.merge(c.at(-1).span()),
   }
   .{ value: .ExternFunction(decl), cursor: c, diagnostics: diagnostics_out }
 }
@@ -1929,7 +1930,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
     diagnostics_out = .append(diag.error(c.span(), "expected '{' after case expression"))
     expr := Expr.{
       id: c.alloc_expr_id(),
-      kind: .Case(scrutinee, []),
+      kind: .Case(scrutinee, [], .{ brace: c.span().start, comma_at: .None }),
       span: c.span_through(start_pos),
     }
 
@@ -1938,6 +1939,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
 
   c = .advance()
   arms: Vector<CaseArm> = []
+  comma_at: Int? = .None
 
   for c.pos < c.tokens.len() and c.kind() != .RBrace {
     parsed_pattern := parse_pattern(c)
@@ -1960,6 +1962,11 @@ fn parse_case_expr(c: Cursor) ExprParse {
     arm_expr := parsed_arm_expr.value
     c = parsed_arm_expr.cursor
     arm_span := patt.span.merge(arm_expr.span)
+    comma_at = if c.kind() == .Comma {
+      .None
+    } else {
+      .Some(c.span_from(start_pos).end)
+    }
     arms = .append(CaseArm.{ pattern: patt, expr: arm_expr, span: arm_span })
 
     if c.kind() == .Comma {
@@ -1975,7 +1982,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
   if c.kind() == .RBrace {
     expr := Expr.{
       id: c.alloc_expr_id(),
-      kind: .Case(scrutinee, arms),
+      kind: .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
       span: c.span_through(start_pos),
     }
 
@@ -1983,7 +1990,11 @@ fn parse_case_expr(c: Cursor) ExprParse {
   }
 
   diagnostics_out = .append(diag.error(c.span(), "expected '}' to close case expression"))
-  expr := Expr.{ id: c.alloc_expr_id(), kind: .Case(scrutinee, arms), span: c.span_from(start_pos) }
+  expr := Expr.{
+    id: c.alloc_expr_id(),
+    kind: .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
+    span: c.span_from(start_pos),
+  }
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -2916,9 +2927,8 @@ fn parse_return_stmt(c: Cursor) StmtParse {
   start_pos := c.pos
   c = .advance()
   value: Expr? = .None
-  k := c.kind()
 
-  if k != .Semi and k != .RBrace and k != .Eof {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -2934,9 +2944,8 @@ fn parse_break_stmt(c: Cursor) StmtParse {
   start_pos := c.pos
   c = .advance()
   value: Expr? = .None
-  k := c.kind()
 
-  if k != .Semi and k != .RBrace and k != .Eof {
+  if !terminal_value_ends(c) {
     parsed := parse_expr_bp(c, 0)
     diagnostics_out = .concat(parsed.diagnostics)
     value = .Some(parsed.value)
@@ -3444,15 +3453,19 @@ fn module_doc_line_text(line: String) String? {
 fn prefixed_doc_line_text(line: String, marker: String) String? {
   trimmed := line.trim()
 
-  if trimmed.len() < marker.len() or trimmed.slice(0, marker.len()) != marker {
+  if !trimmed.starts_with(marker) {
     return .None
   }
 
-  if trimmed.len() > marker.len() and trimmed.slice(marker.len(), marker.len() + 1) == " " {
-    .Some(trimmed.slice(marker.len() + 1, trimmed.len()))
-  } else {
-    .Some(trimmed.slice(marker.len(), trimmed.len()))
-  }
+  rest := trimmed.slice(marker.len(), trimmed.len())
+
+  .Some(
+    if rest.starts_with(" ") {
+      rest.slice(1, rest.len())
+    } else {
+      rest
+    },
+  )
 }
 
 fn finish_doc_lines(lines: Vector<String>) String? {
@@ -3463,7 +3476,8 @@ fn finish_doc_lines(lines: Vector<String>) String? {
   }
 }
 
-fn extract_doc_comment(source: String, decl_start: Int) String? {
+/// The text of the `///` lines right above the declaration that starts at `decl_start`.
+pub fn extract_doc_comment(source: String, decl_start: Int) String? {
   pos := decl_start - 1
 
   for pos > 0 and source.char_code_at(pos) != 10 {
@@ -3483,7 +3497,7 @@ fn extract_doc_comment(source: String, decl_start: Int) String? {
       line_start = .dec()
     }
 
-    line := source.slice(line_start, pos + 1)
+    line := source.slice(line_start.max(lexer.text_start(source)), pos + 1)
 
     case doc_line_text(line) {
       .Some(rest) => {
@@ -3504,7 +3518,7 @@ fn extract_doc_comment(source: String, decl_start: Int) String? {
 
 fn extract_module_doc(source: String) String? {
   lines: Vector<String> = []
-  pos := 0
+  pos := lexer.text_start(source)
   len := source.len()
 
   for pos < len {

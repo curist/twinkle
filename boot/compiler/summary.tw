@@ -26,6 +26,7 @@ use compiler.ownership.{
   empty_summary_table, fix_cache_get, fix_cache_put, live_cache_put, summarize_function_cached,
   summarize_variant_resolved, summary_get, with_dedupe_helpers,
 }
+use compiler.param_shares
 use compiler.variant_id as vid
 
 fn timings_enabled() Bool {
@@ -438,24 +439,54 @@ fn scc_callers(
   callers
 }
 
-// Monotone dataflow worklist over one SCC. Round 1 summarizes every member once
-// from the conservative seed; thereafter only members whose in-SCC callees
-// changed are recomputed. The role/return lattices only move down
-// (Published->Consumed->Borrowed, Shared->alias->fresh, plus the alias set only grows), so
-// this reaches the exact same least fixed point as recomputing every member every
-// pass -- but in O(edges * lattice-height) analyses instead of O(members^2).
-// Hitting the safety cap leaves each member at its current (still-sound, only
-// more conservative) summary. Determinism: members and each round's dirty set are
-// processed in ascending id order.
-// run_scc threads a FixCache accumulator so the caller can collect reusable
-// members' FixResults captured during the summary fixpoint.
-type SccResult = .{ table: SummaryTable, cache: FixCache, live_cache: LiveCache }
+type SccResult = .{ table: SummaryTable, cache: FixCache, live_cache: LiveCache, converged: Bool }
 
 // compute_for_roots_cached returns the summary table plus the reuse cache built
 // for the candidate roots. See docs/plans/performance/fixresult-reuse-design.md.
 pub type SummaryCacheResult = .{ table: SummaryTable, fix_cache: FixCache, live_cache: LiveCache }
 
+// Summarize one SCC. A recursive call returns whatever the other returns of its SCC
+// supply, so a member that hands its parameter back through the recursion can only be
+// recognized by assuming that the recursive call adds nothing of its own, and checking
+// the assumption: a converged solution holds for every recursion depth by induction.
+// Starting from "returns something shared" would confirm itself instead. Without
+// convergence nothing was checked, and the conservative start is used.
 fn run_scc(
+  scc: Vector<Int>,
+  index: Dict<Int, CfgFunction>,
+  user_ids: Dict<Int, Bool>,
+  table: SummaryTable,
+  b: BuiltinRegistry,
+  sem: OptimizerSemantics,
+  cache_ids: Dict<Int, Bool>,
+  cache_in: FixCache,
+  live_in: LiveCache,
+) SccResult {
+  seeded := table
+  for id in scc {
+    s := conservative_summary(index[id].unwrap())
+    s.ret = .OwnedFresh
+    seeded = table_put(seeded, id, s)
+  }
+  out := solve_scc(scc, index, user_ids, seeded, b, sem, cache_ids, cache_in, live_in)
+  if out.converged {
+    out
+  } else {
+    solve_scc(scc, index, user_ids, table, b, sem, cache_ids, cache_in, live_in)
+  }
+}
+
+// Dataflow worklist over one SCC. Round 1 summarizes every member once from the seed
+// in `table`; thereafter only members whose in-SCC callees changed are recomputed.
+// This reaches the same fixed point as recomputing every member every pass -- but in
+// O(edges * lattice-height) analyses instead of O(members^2). From the conservative
+// seed the role/return lattices only move down (Published->Consumed->Borrowed,
+// Shared->alias->fresh, plus the alias set only grows), so hitting the safety cap
+// leaves each member at its current (still-sound, only more conservative) summary.
+// Determinism: members and each round's dirty set are processed in ascending id order.
+// A FixCache accumulator is threaded so the caller can collect reusable members'
+// FixResults captured during the summary fixpoint.
+fn solve_scc(
   scc: Vector<Int>,
   index: Dict<Int, CfgFunction>,
   user_ids: Dict<Int, Bool>,
@@ -583,7 +614,7 @@ fn run_scc(
       )
     }
   }
-  .{ table, cache, live_cache: live_acc }
+  .{ table, cache, live_cache: live_acc, converged: worklist.len() == 0 }
 }
 
 // ── Variant (ownership-specialized) summaries ───────────────────────
@@ -1927,6 +1958,21 @@ fn render_summary_body(s: Summary) String {
   "${parts.join(" ")} ret=${ret}${render_ret_paths(s.ret_paths)}${render_borrow(s.ret_borrow)}"
 }
 
+// The parameter fields a function's result or escapes may still alias.
+fn render_shares(table: SummaryTable, func_id: Int) String {
+  case table.param_shares.get(func_id) {
+    .Some(s) => if s.fields.is_empty() {
+      ""
+    } else {
+      parts: Vector<String> = collect sp in s.fields {
+        sp.render_shared_path()
+      }
+      "  shares=${parts.sort().join(",")}"
+    },
+    .None => "",
+  }
+}
+
 pub fn render_summary(s: Summary) String {
   "summary: ${render_summary_body(s)}"
 }
@@ -1983,7 +2029,7 @@ pub fn render_cfg(
   headers: Dict<Int, String> = Dict.new()
   for f in generic_analyzed.functions {
     case summary_get(table, f.func_id) {
-      .Some(s) => headers[f.func_id] = render_summary(s),
+      .Some(s) => headers[f.func_id] = "${render_summary(s)}${render_shares(table, f.func_id)}",
       .None => {},
     }
   }
@@ -2025,7 +2071,9 @@ pub fn compute_cached(
 
   cache := empty_fix_cache()
   live_cache := empty_live_cache()
-  for scc in order_sccs(view, index, user_ids) {
+  sccs := order_sccs(view, index, user_ids)
+  table.param_shares = param_shares.compute(sccs, index, b, sem, Dict.new())
+  for scc in sccs {
     r := run_scc(scc, index, user_ids, table, b, sem, cache_ids, cache, live_cache)
     table = r.table
     cache = r.cache
@@ -2089,6 +2137,17 @@ pub fn dependency_closure(view: CfgView, roots: Dict<Int, Bool>) Dict<Int, Bool>
   }
 
   closed
+}
+
+// The components that touch `wanted`, in the same callee-first order.
+fn wanted_sccs(sccs: Vector<Vector<Int>>, wanted: Dict<Int, Bool>) Vector<Vector<Int>> {
+  out: Vector<Vector<Int>> = []
+  for scc in sccs {
+    if scc.any(fn(id) { in_set(wanted, id) }) {
+      out = .append(scc)
+    }
+  }
+  out
 }
 
 // Summaries scoped to the dependency closure of `roots`. Functions outside the
@@ -2168,6 +2227,7 @@ pub fn compute_for_roots_cached(
 
   cache := empty_fix_cache()
   sccs := order_sccs(view, index, user_ids)
+  table.param_shares = param_shares.compute(wanted_sccs(sccs, wanted), index, b, sem, Dict.new())
   t_order := if timed {
     date.now()
   } else {
@@ -2359,6 +2419,22 @@ pub fn compute_for_roots_reusing(
   }
 
   sccs := order_sccs(view, index, user_ids)
+
+  // A function outside `unsafe` reaches only unchanged bodies, so its carried result
+  // stands for the same reason its carried summary does.
+  recompute: Dict<Int, Bool> = Dict.new()
+  for id, _flag in wanted {
+    if in_set(unsafe, id) or !carried.param_shares.has(id) {
+      recompute[id] = true
+    }
+  }
+  table.param_shares = param_shares.compute(
+    wanted_sccs(sccs, recompute),
+    index,
+    b,
+    sem,
+    carried.param_shares,
+  )
   run_sccs := 0
   skipped_sccs := 0
   for scc in sccs {
@@ -2389,7 +2465,14 @@ pub fn compute_for_roots_reusing(
     // fixed point) and roots keep the carried fix.
     if in_wanted and (!all_safe or root_missing_fix) {
       run_sccs = .inc()
-      r := run_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+
+      // Carried summaries are already the fixed point; running from them only
+      // recovers the missing fixes.
+      r := if all_safe {
+        solve_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+      } else {
+        run_scc(scc, index, user_ids, table, b, sem, roots, cache, empty_live_cache())
+      }
       table = r.table
       cache = r.cache
     } else {

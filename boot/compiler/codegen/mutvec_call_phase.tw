@@ -544,7 +544,7 @@ fn apply_mutvec_call_rewrite(
 // site to the same original clone (the reject half of the partition) keeps its
 // persistent target. Empty `retarget` (the all-accepted or no-partition case) →
 // `f` unchanged, preserving byte-identity for boot and the sieve direct path.
-fn retarget_caller_calls(f: AnfFunctionDef, retarget: Dict<Int, Int>) AnfFunctionDef {
+pub fn retarget_caller_calls(f: AnfFunctionDef, retarget: Dict<Int, Int>) AnfFunctionDef {
   if retarget.keys().len() == 0 {
     return f
   }
@@ -694,11 +694,20 @@ fn recv_param_suffix(clone: AnfFunctionDef, recv: LocalId) String? {
 }
 
 // Op ids the clone-body rewrite keys on: the generic boxed ops it swaps FROM
-// and the family's flat mutvec ops it swaps TO.
-type CloneRwIds = .{ set_unsafe: Int, get: Int, len: Int, mset: FuncId, mget: FuncId, mlen: FuncId }
+// and the family's flat mutvec ops it swaps TO. Public for the parameter
+// sibling rewrite, which supplies an exact approved-result set instead of
+// slice 1's whole-receiver mapping.
+pub type MutVecFlatOpIds = .{
+  set_unsafe: Int,
+  get: Int,
+  len: Int,
+  mset: FuncId,
+  mget: FuncId,
+  mlen: FuncId,
+}
 
-fn rewrite_clone_body(clone: AnfFunctionDef, recv: LocalId, suffix: String, b: BuiltinRegistry) AnfFunctionDef {
-  ids: CloneRwIds = .{
+pub fn mutvec_flat_op_ids(suffix: String, b: BuiltinRegistry) MutVecFlatOpIds {
+  .{
     set_unsafe: builtins.id(b, "vector$set_unsafe").id,
     get: builtins.id(b, "vector$get").id,
     len: builtins.id(b, "vector$len").id,
@@ -706,15 +715,19 @@ fn rewrite_clone_body(clone: AnfFunctionDef, recv: LocalId, suffix: String, b: B
     mget: builtins.id(b, "vector$__mutvec_get${suffix}"),
     mlen: builtins.id(b, "vector$__mutvec_len${suffix}"),
   }
+}
+
+fn rewrite_clone_body(clone: AnfFunctionDef, recv: LocalId, suffix: String, b: BuiltinRegistry) AnfFunctionDef {
+  ids := mutvec_flat_op_ids(suffix, b)
   clone.body = rewrite_clone_expr(clone.body, recv, ids)
   clone
 }
 
-fn rewrite_clone_expr(e: AnfExpr, recv: LocalId, ids: CloneRwIds) AnfExpr {
+fn rewrite_clone_expr(e: AnfExpr, recv: LocalId, ids: MutVecFlatOpIds) AnfExpr {
   case e {
     .Let(local, op, sp, body) => .Let(
       local,
-      rewrite_clone_op(op, recv, ids),
+      rewrite_clone_control(rewrite_clone_op(local, op, recv, ids), recv, ids),
       sp,
       rewrite_clone_expr(body, recv, ids),
     ),
@@ -722,7 +735,42 @@ fn rewrite_clone_expr(e: AnfExpr, recv: LocalId, ids: CloneRwIds) AnfExpr {
   }
 }
 
-fn rewrite_clone_op(op: AnfOp, recv: LocalId, ids: CloneRwIds) AnfOp {
+fn rewrite_clone_op(local: LocalId, op: AnfOp, recv: LocalId, ids: MutVecFlatOpIds) AnfOp {
+  // `.None` retains slice 1's whole-receiver behavior. A parameter sibling uses
+  // `.Some` and rewrites only its verifier-certified result locals.
+  rewrite_flat_receiver_op(local, op, recv, ids, .None)
+}
+
+fn rewrite_clone_control(op: AnfOp, recv: LocalId, ids: MutVecFlatOpIds) AnfOp {
+  case op {
+    .AIf(cnd, t, e) => .AIf(cnd, rewrite_clone_expr(t, recv, ids), rewrite_clone_expr(e, recv, ids)),
+    .AMatch(scrut, arms) => .AMatch(
+      scrut,
+      collect arm in arms {
+        AnfMatchArm.{ pattern: arm.pattern, body: rewrite_clone_expr(arm.body, recv, ids) }
+      },
+    ),
+    .ALoop(body) => .ALoop(rewrite_clone_expr(body, recv, ids)),
+    .ADefer(body) => .ADefer(rewrite_clone_expr(body, recv, ids)),
+    _ => op,
+  }
+}
+
+// Rewrite one leaf receiver op. Control-flow recursion stays with the caller so
+// a certified rewrite can key permission on the let-bound result local.
+pub fn rewrite_flat_receiver_op(
+  local: LocalId,
+  op: AnfOp,
+  recv: LocalId,
+  ids: MutVecFlatOpIds,
+  approved: Dict<Int, Bool>?,
+) AnfOp {
+  case approved {
+    .Some(sites) => if !sites.has(local.id) {
+      return op
+    },
+    .None => {},
+  }
   case op {
     .ACall(.AGlobalFunc(f), args) => cond {
       f.id == ids.set_unsafe and args.len() == 3 and atom_is_local(args[0], recv) => .ACall(
@@ -744,15 +792,6 @@ fn rewrite_clone_op(op: AnfOp, recv: LocalId, ids: CloneRwIds) AnfOp {
     } else {
       op
     },
-    .AIf(cnd, t, e) => .AIf(cnd, rewrite_clone_expr(t, recv, ids), rewrite_clone_expr(e, recv, ids)),
-    .AMatch(scrut, arms) => .AMatch(
-      scrut,
-      collect arm in arms {
-        AnfMatchArm.{ pattern: arm.pattern, body: rewrite_clone_expr(arm.body, recv, ids) }
-      },
-    ),
-    .ALoop(body) => .ALoop(rewrite_clone_expr(body, recv, ids)),
-    .ADefer(body) => .ADefer(rewrite_clone_expr(body, recv, ids)),
     _ => op,
   }
 }

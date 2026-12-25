@@ -72,6 +72,9 @@ x = 2
 // prints: x was 1
 ```
 
+As in a closure, a captured variable cannot be rebound: `defer { x = x + 1 }` is an error.
+Bind a new variable with `:=`, or use a `Cell<T>` for a value that later code sees.
+
 ### `return` unwinds nested blocks
 
 When `return` exits from inside a nested block, defers run from innermost
@@ -121,6 +124,13 @@ IR and into ANF. It is eliminated by the ANF optimisation pass
   prepended (function-exit semantics).
 - **`Return`**: all active defers (`fn_defers ++ loop_defers`) are prepended.
 - **`Break` / `Continue`**: only `loop_defers` are prepended.
+
+A bare block (an expression of its own, not the body of a function, branch or
+loop) has no node in the ANF: its statements join the ones around it. When such a
+block contains a `defer`, the boot compiler lowers it to a `Match` on `Void` with a
+single wildcard arm, so it gets the scoping of a branch. The pass splices the arm
+back into the surrounding code once its defers are placed. Blocks without a
+`defer` are lowered as before.
 
 After this pass no `ADefer` nodes remain and the WAT backend sees only plain
 sequenced code — zero runtime overhead.

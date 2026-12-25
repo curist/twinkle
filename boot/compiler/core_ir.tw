@@ -130,8 +130,8 @@ pub type LibType = {
   Fn(Vector<LibType>, LibType),
   Vec(LibType),
   Dct(LibType, LibType),
-  // Rec carries the source name (for the host descriptor + helper key) and the
-  // wasm struct symbol (for StructGet/StructNew in codegen).
+  // Rec carries the source name (for the host descriptor) and the wasm struct
+  // symbol (for StructGet/StructNew in codegen and the names of the host helpers).
   Rec(String, String, Vector<LibField>),
 }
 

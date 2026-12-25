@@ -254,6 +254,32 @@ fn is_not_vector(p: VecPhys) Bool {
   }
 }
 
+// True iff both types are vector representations and they differ. The generic
+// Ref -> Ref rules treat such a pair as castable, but the structs are unrelated,
+// so the cast would trap.
+pub fn vec_phys_mismatch(from: ValType, to: ValType) Bool {
+  fp := vec_phys_of_val_type(from)
+  tp := vec_phys_of_val_type(to)
+  !fp.is_not_vector() and !tp.is_not_vector() and !fp.vec_phys_eq(tp)
+}
+
+// Erased storage holds only boxed vectors: every reader casts anyref back to the
+// boxed struct. A Coercing edge boxes a typed vector on the way in; nothing can
+// convert a flat mutable buffer.
+fn erases_unboxed_vector(from: VecPhys, to: ValType, edge: EdgeClass) Bool {
+  case to {
+    .Anyref => case from {
+      .MutVec => true,
+      .TypedPVec(_) => case edge {
+        .NonCoercing => true,
+        .Coercing => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 // Returns .Some(message) when the edge is an illegal physical mismatch for its
 // class. `val_type_name` stringifies a ValType — it is NOT Stringify, so do not
 // use `${vt}` / `vt.to_string()`.
@@ -261,6 +287,9 @@ pub fn check_repr_edge(from: ValType, to: ValType, edge: EdgeClass, cap: ReprEdg
   fp := vec_phys_of_val_type(from)
   tp := vec_phys_of_val_type(to)
   cond {
+    fp.erases_unboxed_vector(to, edge) => .Some(
+      "unboxed vector erased at ${ctx}: ${val_type_name(from)} stored as ${val_type_name(to)}",
+    ),
     // Not both vector physical types → not this check's concern.
     fp.is_not_vector() or tp.is_not_vector() => .None,
     // Equal physical class (same family, incl. MutVec == MutVec) is fine.

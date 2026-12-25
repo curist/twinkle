@@ -13,7 +13,9 @@ use .core_ir.{
 use .mono_type.{MonoType, TypeId}
 
 // ── Auxiliary enums ─────────────────────────────────────────────────
-pub type OpKind = { Int, Float, Bool, Str }
+/// How the operands of an operation are represented. `Ref` is for asking whether two
+/// references are the same one.
+pub type OpKind = { Int, Float, Bool, Str, Ref }
 
 pub type IndexKind = { Array, Dict, Str }
 
@@ -23,6 +25,9 @@ pub type Atom = {
   AGlobalLocal(GlobalId),
   AGlobalFunc(FuncId),
   ALitInt(Int),
+  // An integer literal typed as `Byte`. Atoms carry no separate type, so the
+  // variant is what tells every boundary to box and pass it as a Byte.
+  ALitByte(Int),
   ALitFloat(Float),
   ALitBool(Bool),
   ALitStr(String),

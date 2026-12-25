@@ -1,0 +1,50 @@
+//! Functions with a bound that names an element type which their bodies do not use, and types
+//! that only this module knows.
+
+pub fn size<C: IndexRead<E>, E>(c: C) Int {
+  c.len()
+}
+
+pub fn grown<C: IndexWrite<E>, E>(c: C) C {
+  c
+}
+
+pub fn given<C: IntoIterator<E>, E>(c: C, n: Int) Int {
+  n
+}
+
+type Bag<T> = .{ items: Vector<T> }
+
+fn len<T>(b: Bag<T>) Int {
+  b.items.len()
+}
+
+fn at<T>(b: Bag<T>, i: Int) T {
+  b.items[i]
+}
+
+fn set_at<T>(b: Bag<T>, i: Int, x: T) Bag<T> {
+  .{ items: b.items.set_at(i, x) }
+}
+
+fn append<T>(b: Bag<T>, x: T) Bag<T> {
+  .{ items: b.items.append(x) }
+}
+
+fn iter<T>(b: Bag<T>) Iterator<T> {
+  Iterator.unfold(
+    0,
+    fn(i) {
+      if i < b.items.len() {
+        .Yield(b.items[i], i + 1)
+      } else {
+        .Done
+      }
+    },
+  )
+}
+
+pub fn total() Int {
+  bag := Bag.{ items: ["a", "b"] }
+  size(bag) * 10 + size(grown(bag)) + given(bag, 20)
+}

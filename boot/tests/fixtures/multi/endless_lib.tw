@@ -1,0 +1,30 @@
+pub type Keep<T> = .{ run: fn() T }
+
+fn wait() Void {}
+
+pub fn worker() {
+  fn() {
+    for true {
+      wait()
+    }
+  }
+}
+
+pub fn fail(message: String) {
+  fn() { error(message) }
+}
+
+pub workers := [
+  fn() {
+    for true {
+      wait()
+    }
+  },
+]
+pub failing := Cell.new(fn() { error("no") })
+pub kept := Keep.{ run: worker() }
+pub job := Task.spawn(fn() {
+  for true {
+    Task.yield()
+  }
+})

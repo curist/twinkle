@@ -1,8 +1,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.core_fold.{fold_children}
-use compiler.core_ir.{CoreExpr}
+use compiler.core_fold.{fold_children, fold_let_chain, map_children}
+use compiler.core_ir.{CoreExpr, CoreExprKind, FieldInit, MatchArm}
 use lib.source.span
 
 fn lit_int(n: Int) CoreExpr {
@@ -99,6 +99,79 @@ pub fn suite() runner.Suite {
         // Visits `inner` (a Call, not a LitInt) and lit_int(2); does NOT descend
         // into `inner` to reach lit_int(9).
         try assert.equal(child_ints(e), [2])
+        .Ok({})
+      },
+    )
+    .test(
+      "let chain visits every value, then the end",
+      fn() {
+        e := lit_int(3)
+
+        for n in [2, 1] {
+          e = .{ kind: .Let(.{ id: n }, lit_int(n), e), ty: .Void, span: span.new(0, 0, 0) }
+        }
+
+        visited := fold_let_chain(
+          e,
+          [],
+          fn(acc, part) {
+            case part.kind {
+              .LitInt(n) => acc.append(n),
+              _ => acc,
+            }
+          },
+        )
+        try assert.equal(visited, [1, 2, 3])
+        .Ok({})
+      },
+    )
+    .test(
+      "map replaces each child and threads state in order",
+      fn() {
+        arm := fn(n: Int) MatchArm { .{ pattern: .Wildcard, body: lit_int(n) } }
+        field := fn(n: Int) FieldInit { .{ field: .{ id: n }, value: lit_int(n) } }
+        kinds: Vector<CoreExprKind> = [
+          .Let(.{ id: 0 }, lit_int(1), lit_int(2)),
+          .Assign(.{ id: 0 }, lit_int(1)),
+          .GlobalSet(.{ id: 0 }, lit_int(1)),
+          .BinOp(.Add, lit_int(1), lit_int(2)),
+          .UnOp(.Neg, lit_int(1)),
+          .Call(lit_int(1), [lit_int(2), lit_int(3)]),
+          .ContractCall(.IntoIterator, "iter", lit_int(1), [lit_int(2)]),
+          .If(lit_int(1), lit_int(2), lit_int(3)),
+          .Match(lit_int(1), [arm(2), arm(3)]),
+          .Loop(lit_int(1)),
+          .Break(.Some(lit_int(1))),
+          .Return(.Some(lit_int(1))),
+          .Defer(lit_int(1)),
+          .Record(.{ id: 0 }, [field(1), field(2)]),
+          .RecordGet(lit_int(1), .{ id: 0 }),
+          .RecordUpdate(lit_int(1), .{ id: 0 }, lit_int(2)),
+          .Variant(.{ id: 0 }, .{ id: 0 }, [lit_int(1), lit_int(2)]),
+          .ArrayLit([lit_int(1), lit_int(2)]),
+          .Index(lit_int(1), lit_int(2)),
+          .Break(.None),
+          .MakeClosure(.{ id: 0 }, []),
+        ]
+
+        for kind in kinds {
+          e := CoreExpr.{ kind, ty: .Void, span: span.new(0, 0, 0) }
+          before := child_ints(e)
+          seen: Vector<Int> = []
+          r := map_children(
+            e,
+            seen,
+            fn(st, child) {
+              case child.kind {
+                .LitInt(n) => .{ expr: lit_int(n * 10), state: st.append(n) },
+                _ => .{ expr: child, state: st },
+              }
+            },
+          )
+          try assert.equal(r.state, before)
+          try assert.equal(child_ints(r.expr), before.map(fn(n) { n * 10 }))
+        }
+
         .Ok({})
       },
     )

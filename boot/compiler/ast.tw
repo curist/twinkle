@@ -29,6 +29,14 @@ pub type ImportValueItem = .{ name: String, alias: String?, span: Span }
 
 pub type ImportTypeItem = .{ name: String, alias: String?, span: Span }
 
+/// The name in the module, the one it gets with `as`, and the place.
+pub fn parts(item: ImportItem) (String, String?, Span) {
+  case item {
+    .Value(v) => (v.name, v.alias, v.span),
+    .Type(t) => (t.name, t.alias, t.span),
+  }
+}
+
 pub type TypeParam = .{ name: String, bounds: Vector<TypePath>, span: Span }
 
 /// Extract plain type-parameter names from a list of TypeParam.
@@ -169,7 +177,7 @@ pub type ExprKind = {
   Index(Expr, Expr),
   BlockExpr(Block),
   If(Expr, Block, Expr?),
-  Case(Expr, Vector<CaseArm>),
+  Case(Expr, Vector<CaseArm>, CaseEnd),
   Cond(Vector<CondArm>),
   Array(Vector<Expr>),
   Tuple(Vector<Expr>),
@@ -197,6 +205,14 @@ pub type StringPart = { Literal(String), Interpolation(Expr) }
 pub type RecordEntry = .{ name: String, value: Expr?, span: Span }
 
 pub type CaseArm = .{ pattern: Pattern, expr: Expr, span: Span }
+
+// Where another arm can be added. The span of a `case` in parentheses includes those.
+pub type CaseEnd = .{
+  // The start of the closing brace.
+  brace: Int,
+  // Where a comma has to go first, if there is none after the last arm.
+  comma_at: Int?,
+}
 
 pub type CondArm = .{ condition: Expr?, body: Expr, span: Span }
 
@@ -232,6 +248,417 @@ pub fn pattern_leaf_idents(pat: Pattern) Vector<String> {
       out
     },
     _ => [],
+  }
+}
+
+/// The value of a record entry written as `.{ name }`, which means `.{ name: name }`. Its id
+/// comes from the position, as a negative number to keep clear of the parser's ids.
+pub fn punned_value(entry: RecordEntry) Expr {
+  .{ id: -1 - entry.span.start, kind: .Ident(entry.name), span: entry.span }
+}
+
+/// `for true { .. }` without a `break` of its own.
+pub fn is_endless_loop(loop_stmt: ForStmt) Bool {
+  case loop_stmt.condition {
+    .Some(cond_e) => cond_e.kind == .BoolLit(true)
+      and loop_stmt.iter.is_none() and !block_breaks(false, loop_stmt.body),
+    .None => false,
+  }
+}
+
+// Whether running a block can end the loop around it with a `break`, or `found`. A `break`
+// in the body of another loop ends that one.
+fn block_breaks(found: Bool, block: Block) Bool {
+  found
+    or block.fold_block(
+      false,
+      fn(inner, stmt) {
+        case stmt {
+          .Break(_) => true,
+          .For(fs) => fold_optional(
+            fs.condition,
+            fold_optional(fs.iter, inner, expr_breaks),
+            expr_breaks,
+          ),
+          _ => stmt.fold_stmt(inner, expr_breaks, block_breaks),
+        }
+      },
+      expr_breaks,
+    )
+}
+
+fn expr_breaks(found: Bool, expr: Expr) Bool {
+  if found {
+    return true
+  }
+
+  case expr.kind {
+    .Closure(_, _, _) => false,
+    .Collect(ce) => fold_optional(
+      ce.condition,
+      fold_optional(ce.iter, false, expr_breaks),
+      expr_breaks,
+    ),
+    _ => expr.fold_parts(false, expr_breaks, block_breaks),
+  }
+}
+
+/// Whether running a block can leave the function around it early, with `return` or `try`.
+pub fn returns_early(block: Block) Bool {
+  block_returns(false, block)
+}
+
+fn block_returns(found: Bool, block: Block) Bool {
+  found
+    or block.fold_block(
+      false,
+      fn(inner, stmt) {
+        case stmt {
+          .Return(_) => true,
+          _ => stmt.fold_stmt(inner, expr_returns, block_returns),
+        }
+      },
+      expr_returns,
+    )
+}
+
+fn expr_returns(found: Bool, expr: Expr) Bool {
+  if found {
+    return true
+  }
+
+  case expr.kind {
+    .Closure(_, _, _) => false,
+    .Unary(.Try, _) => true,
+    _ => expr.fold_parts(false, expr_returns, block_returns),
+  }
+}
+
+/// The names that a block mentions: variables, functions, and fields or methods.
+pub fn mentioned_names(block: Block) Vector<String> {
+  names_in_block([], block)
+}
+
+/// The names that an expression mentions, like `mentioned_names`.
+pub fn names_mentioned(expr: Expr) Vector<String> {
+  names_in_expr([], expr)
+}
+
+fn names_in_block(found: Vector<String>, block: Block) Vector<String> {
+  block.fold_block(
+    found,
+    fn(acc, stmt) { stmt.fold_stmt(acc, names_in_expr, names_in_block) },
+    names_in_expr,
+  )
+}
+
+fn names_in_expr(found: Vector<String>, expr: Expr) Vector<String> {
+  case expr.kind {
+    .Ident(name) => found = .append(name),
+    .Field(_, name) => found = .append(name),
+    _ => {},
+  }
+
+  expr.fold_parts(found, names_in_expr, names_in_block)
+}
+
+/// All names that a pattern binds, in source order.
+pub fn pattern_variables(pat: Pattern) Vector<String> {
+  subs: Vector<Pattern> = case pat.kind {
+    .Ident(name) => return [name],
+    .Tuple(elems) => elems,
+    .Variant(_, args) => args,
+    .QualifiedVariant(_, _, args) => args,
+    _ => [],
+  }
+  subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+/// How the top level of a module declares a name.
+pub type Declared = { Exported, Private, InExtern(String), Nowhere }
+
+/// Whether another module can import `name`. Types start with an uppercase letter, functions
+/// and values do not, so a name says which of them it means.
+pub fn declared(module: Module, name: String) Declared {
+  found := Declared.Nowhere
+
+  for item in module.items {
+    is_pub := case item {
+      .Function(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .Type(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternType(decl) => if decl.name == name {
+        decl.is_pub
+      } else {
+        continue
+      },
+      .ExternFunction(decl) => {
+        if decl.name == name and decl.is_pub and found == Declared.Nowhere {
+          found = .InExtern(decl.module)
+        }
+
+        continue
+      },
+      .Stmt(stmt) => if stmt.bound_names().contains(name) {
+        case stmt {
+          .Let(ls) => ls.is_pub,
+          _ => false,
+        }
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+
+    if is_pub {
+      return .Exported
+    }
+
+    found = .Private
+  }
+
+  found
+}
+
+/// The names that a statement binds, but not one that it gives another value.
+pub fn bound_names(stmt: Stmt) Vector<String> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [ls.name]
+    },
+    .LetPattern(lp) => lp.pattern.pattern_variables(),
+    _ => [],
+  }
+}
+
+/// The names that `bound_names` gives, each with its place.
+pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [(ls.name, ls.name_span)]
+    },
+    .LetPattern(lp) => lp.pattern.places_in_pattern(),
+    _ => [],
+  }
+}
+
+fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
+  case pat.kind {
+    .Ident(name) => [(name, pat.span)],
+    .Tuple(subs) => subs.fold(
+      [],
+      fn(found: Vector<(String, Span)>, sub) { found.concat(sub.places_in_pattern()) },
+    ),
+    _ => [],
+  }
+}
+
+fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<String> {
+  names: Vector<String> = case element {
+    .Some(pat) => pat.pattern_variables(),
+    .None => [],
+  }
+
+  for name in [pattern, index] {
+    case name {
+      .Some(n) => names = .append(n),
+      .None => {},
+    }
+  }
+
+  names
+}
+
+/// What happens to a variable in the rest of its scope: the `values` it is given with
+/// `name = value`, and the names that are newly `bound` anywhere in there.
+pub type Rebinds = .{ values: Vector<Expr>, bound: Vector<String> }
+
+/// Follow the variable `name` through the statements `stmts` and the expression `tail`
+/// after them. Where its name is bound anew, by a statement, a loop, a pattern or a closure
+/// parameter, it means another variable.
+pub fn rebinds_of(stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
+  Rebinds.{ values: [], bound: [] }.in_scope(stmts, tail, name)
+}
+
+fn in_scope(found: Rebinds, stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
+  in_expr := fn(acc: Rebinds, expr: Expr) { acc.in_expr(expr, name) }
+  in_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
+
+  for stmt in stmts {
+    case stmt {
+      .For(fs) => {
+        found = fold_optional(fs.iter, found, in_expr)
+        names := loop_variables(fs.pattern, fs.element_pattern, fs.index)
+        found = .under(
+          names,
+          name,
+          fn(acc) { in_block(fold_optional(fs.condition, acc, in_expr), fs.body) },
+        )
+      },
+      _ => found = stmt.fold_stmt(found, in_expr, in_block),
+    }
+
+    case stmt {
+      .Let(ls) => if ls.is_rebind {
+        if ls.name == name {
+          found.values = .append(ls.value)
+        }
+      } else if ls.name == name {
+        return found
+      } else {
+        found.bound = .append(ls.name)
+      },
+      .LetPattern(lp) => {
+        names := lp.pattern.pattern_variables()
+
+        if names.contains(name) {
+          return found
+        }
+
+        found.bound = .concat(names)
+      },
+      _ => {},
+    }
+  }
+
+  fold_optional(tail, found, in_expr)
+}
+
+fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
+  on_expr := fn(acc: Rebinds, part: Expr) { acc.in_expr(part, name) }
+  on_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
+
+  case expr.kind {
+    .Binary(.Assign, target, value) => {
+      if target.kind == .Ident(name) {
+        found.values = .append(value)
+      }
+
+      on_expr(on_expr(found, target), value)
+    },
+    .Closure(params, _, body) => {
+      names := params.map(fn(p) { p.name })
+      found.under(names, name, fn(acc) { on_block(acc, body) })
+    },
+    .Case(scrut, arms, _) => arms.fold(
+      on_expr(found, scrut),
+      fn(acc, arm) {
+        acc.under(
+          arm.pattern.pattern_variables(),
+          name,
+          fn(inner: Rebinds) { on_expr(inner, arm.expr) },
+        )
+      },
+    ),
+    .Collect(ce) => {
+      names := loop_variables(ce.pattern, ce.element_pattern, ce.index)
+      fold_optional(ce.iter, found, on_expr).under(
+        names,
+        name,
+        fn(acc) { on_block(fold_optional(ce.condition, acc, on_expr), ce.body) },
+      )
+    },
+    _ => expr.fold_parts(found, on_expr, on_block),
+  }
+}
+
+// Continue with a part in which `names` are bound, unless one of them hides the variable.
+fn under(found: Rebinds, names: Vector<String>, name: String, visit: fn(Rebinds) Rebinds) Rebinds {
+  if names.contains(name) {
+    return found
+  }
+
+  found.bound = .concat(names)
+  visit(found)
+}
+
+fn fold_optional<A>(expr: Expr?, acc: A, on_expr: fn(A, Expr) A) A {
+  case expr {
+    .Some(e) => on_expr(acc, e),
+    .None => acc,
+  }
+}
+
+pub fn fold_block<A>(block: Block, acc: A, on_stmt: fn(A, Stmt) A, on_expr: fn(A, Expr) A) A {
+  fold_optional(block.tail, block.stmts.fold(acc, on_stmt), on_expr)
+}
+
+/// Visit the expressions and blocks directly inside a statement.
+pub fn fold_stmt<A>(stmt: Stmt, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+  case stmt {
+    .Let(ls) => on_expr(acc, ls.value),
+    .LetPattern(lp) => on_expr(acc, lp.value),
+    .For(fs) => on_block(
+      fold_optional(fs.condition, fold_optional(fs.iter, acc, on_expr), on_expr),
+      fs.body,
+    ),
+    .Return(rs) => fold_optional(rs.value, acc, on_expr),
+    .Break(bs) => fold_optional(bs.value, acc, on_expr),
+    .Continue(_) => acc,
+    .Defer(ds) => on_expr(acc, ds.expr),
+    .Expr(es) => on_expr(acc, es.expr),
+    .ErrorStmt(_) => acc,
+  }
+}
+
+/// Visit the expressions and blocks directly inside an expression. An entry written as
+/// `.{ name }` has none; see `punned_value`.
+pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A, Block) A) A {
+  on_entry := fn(cur: A, entry: RecordEntry) { fold_optional(entry.value, cur, on_expr) }
+
+  case expr.kind {
+    .Ident(_) => acc,
+    .IntLit(_) => acc,
+    .FloatLit(_) => acc,
+    .StringLit(_) => acc,
+    .BoolLit(_) => acc,
+    .ErrorExpr => acc,
+    .StringInterp(parts) => parts.fold(
+      acc,
+      fn(cur, part) {
+        case part {
+          .Interpolation(e) => on_expr(cur, e),
+          .Literal(_) => cur,
+        }
+      },
+    ),
+    .Unary(_, operand) => on_expr(acc, operand),
+    .Binary(_, lhs, rhs) => on_expr(on_expr(acc, lhs), rhs),
+    .Call(callee, args) => args.fold(on_expr(acc, callee), on_expr),
+    .Field(base, _) => on_expr(acc, base),
+    .Index(base, idx) => on_expr(on_expr(acc, base), idx),
+    .BlockExpr(block) => on_block(acc, block),
+    .If(cond_e, then_block, else_e) => fold_optional(
+      else_e,
+      on_block(on_expr(acc, cond_e), then_block),
+      on_expr,
+    ),
+    .Case(scrut, arms, _) => arms.fold(on_expr(acc, scrut), fn(cur, arm) { on_expr(cur, arm.expr) }),
+    .Cond(arms) => arms.fold(
+      acc,
+      fn(cur, arm) { on_expr(fold_optional(arm.condition, cur, on_expr), arm.body) },
+    ),
+    .Array(elems) => elems.fold(acc, on_expr),
+    .Tuple(elems) => elems.fold(acc, on_expr),
+    .Record(entries) => entries.fold(acc, on_entry),
+    .NamedRecord(_, entries) => entries.fold(acc, on_entry),
+    .Variant(_, args) => args.fold(acc, on_expr),
+    .Closure(_, _, body) => on_block(acc, body),
+    .Collect(ce) => on_block(
+      fold_optional(ce.condition, fold_optional(ce.iter, acc, on_expr), on_expr),
+      ce.body,
+    ),
   }
 }
 
@@ -275,7 +702,7 @@ pub fn name(kind: ExprKind) String {
     .Index(_, _) => "Index",
     .BlockExpr(_) => "BlockExpr",
     .If(_, _, _) => "If",
-    .Case(_, _) => "Case",
+    .Case(_, _, _) => "Case",
     .Cond(_) => "Cond",
     .Array(_) => "Array",
     .Tuple(_) => "Tuple",

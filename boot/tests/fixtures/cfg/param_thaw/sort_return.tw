@@ -1,0 +1,37 @@
+// Positive: the AWFY `bubble` shape — a caller-local `collect` vector handed at
+// last use to a helper whose nested loop swaps pairs in place and returns the
+// receiver. Today the helper's indexed reads and writes go through the
+// persistent array ops; the parameter-thaw sibling should make them flat.
+pub fn bubble(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    j := 0
+    for j < n - i - 1 {
+      if arr[j] > arr[j + 1] {
+        tmp := arr[j]
+        arr[j] = arr[j + 1]
+        arr[j + 1] = tmp
+      }
+      j = .inc()
+    }
+    i = .inc()
+  }
+  arr
+}
+
+pub fn run(size: Int) Int {
+  arr: Vector<Int> = collect i in 0..size {
+    (i * i * 48271 + i * 12345 + 67) % size
+  }
+  sorted := bubble(arr)
+  checksum := 0
+  k := 0
+  for k < size {
+    checksum = checksum + k * sorted[k]
+    k = .inc()
+  }
+  checksum
+}
+
+println(run(2000))

@@ -1,0 +1,33 @@
+// Negative: the receiver is not born in this caller. `make_seq` builds and
+// freezes the vector in another function and returns it, so `run` receives an
+// arbitrary incoming PVec with no construction chain of its own to thaw. The
+// parameter pass must leave the handoff alone.
+fn add_index(arr: Vector<Int>) Vector<Int> {
+  n := arr.len()
+  i := 0
+  for i < n {
+    arr[i] = arr[i] + i
+    i = .inc()
+  }
+  arr
+}
+
+fn make_seq(size: Int) Vector<Int> {
+  collect i in 0..size {
+    i * 2
+  }
+}
+
+pub fn run(size: Int) Int {
+  xs := make_seq(size)
+  out := add_index(xs)
+  sum := 0
+  k := 0
+  for k < size {
+    sum = sum + out[k]
+    k = .inc()
+  }
+  sum
+}
+
+println(run(6))

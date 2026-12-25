@@ -266,6 +266,57 @@ fn test_link_runtime_emits_valid_wat() Result<Void, String> {
   .Ok({})
 }
 
+// Every runtime function that `name` can call, directly or through others.
+fn reachable_funcs(wat: String, name: String) Set<String> {
+  callees: Dict<String, Vector<String>> = Dict.new()
+  current := ""
+  for line in wat.lines() {
+    words := line.trim().split(" ")
+    if words.len() < 2 {
+      continue
+    }
+    if words[0] == "(func" {
+      current = words[1]
+    } else if words[0] == "call" {
+      callees[current] = callees.get(current).unwrap_or([]).append(words[1])
+    }
+  }
+  seen := Set.new().insert("$${name}")
+  pending := ["$${name}"]
+  for pending.len() > 0 {
+    next := pending[pending.len() - 1]
+    pending = .drop_last()
+    for callee in callees.get(next).unwrap_or([]) {
+      if !seen.contains(callee) {
+        seen = .insert(callee)
+        pending = .append(callee)
+      }
+    }
+  }
+  seen
+}
+
+// A slice must cost what its window costs. These two helpers copy every element of
+// the vector they are given, so `slice` may not reach them for any window size.
+fn test_slice_never_copies_the_whole_source() Result<Void, String> {
+  linked := try link(runtime_modules(empty_eq_layouts()), .None).map_err(fn(_) { "link should succeed" })
+  reached := reachable_funcs(emit_wat(linked), "rt_arr__slice")
+  try assert.is_true(reached.contains("$rt_arr__slice_trim_left"))
+  try assert.ok(!reached.contains("$rt_arr__to_array"), "slice copies the source into an array")
+  try assert.ok(!reached.contains("$rt_arr__copy_leaves"), "slice copies every leaf of the source")
+  .Ok({})
+}
+
+// The height rules keep every shift at 35 or below. Descending from a higher one traps,
+// so losing them fails a test instead of only making reads slower.
+fn test_vector_descent_rejects_an_impossible_height() Result<Void, String> {
+  linked := try link(runtime_modules(empty_eq_layouts()), .None).map_err(fn(_) { "link should succeed" })
+  after := emit_wat(linked).split("(func $rt_arr__vi_nav ")
+  try assert.equal(after.len(), 2)
+  words := after[1].split("(func ")[0].split("\n").map(fn(line) { line.trim() }).join(" ")
+  assert.str_contains(words, "i32.const 35 i32.gt_s (if (then unreachable")
+}
+
 fn test_link_runtime_host_imports_preserved() Result<Void, String> {
   mods := runtime_modules(empty_eq_layouts())
 
@@ -431,64 +482,57 @@ fn test_cell_update_wraps_named_function_as_closure() Result<Void, String> {
   .Ok({})
 }
 
-fn test_builtin_first_class_function_arg_uses_builtin_trampolines() Result<Void, String> {
+fn test_builtin_first_class_function_arg() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
     "fn apply(f: fn(Int) String, x: Int) String { f(x) }\nprintln(apply(Int.to_string, 5))\n",
     "builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "call $rt_str__from_i64")
   .Ok({})
 }
 
-fn test_wrapper_backed_builtin_first_class_function_arg_uses_wrapper_trampoline() Result<
-  Void,
-  String,
-> {
+fn test_byte_to_string_builtin_first_class_function_arg() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
     "fn apply(f: fn(Byte) String, x: Byte) String { f(x) }\ncase Byte.from_int(42) {\n  .Some(b) => println(apply(Byte.to_string, b)),\n  .None => println(\"none\"),\n}\n",
-    "wrapper-backed builtin first-class function arg",
+    "Byte.to_string builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "i64.extend_i32_u")
   try assert.str_contains(wat, "call $rt_str__from_i64")
   .Ok({})
 }
 
-fn test_cell_update_builtin_first_class_function_arg_uses_wrapper_trampoline() Result<Void, String> {
+fn test_cell_update_builtin_first_class_function_arg() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
     "fn inc(x: Int) Int { x + 1 }\nfn apply_update(f: fn(Cell<Int>, fn(Int) Int) Void, c: Cell<Int>, g: fn(Int) Int) Void { f(c, g) }\nc := Cell.new(1)\napply_update(Cell.update, c, inc)\nprintln(Int.to_string(c.get()))\n",
     "cell update builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   try assert.str_contains(wat, "struct.set $user__$Cell_i64 0")
   .Ok({})
 }
 
-fn test_iterator_unfold_builtin_first_class_function_arg_uses_wrapper_trampoline() Result<
-  Void,
-  String,
-> {
+fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
     "fn step(i: Int) UnfoldStep<Int, Int> { if i >= 3 { UnfoldStep.Done } else { UnfoldStep.Yield(i, i + 1) } }\nfn apply_unfold(f: fn(Int, fn(Int) UnfoldStep<Int, Int>) Iterator<Int>, seed: Int, g: fn(Int) UnfoldStep<Int, Int>) Iterator<Int> { f(seed, g) }\nit := apply_unfold(Iterator.unfold, 0, step)\nprintln(Int.to_string(it.take(2).to_vector().len()))\n",
     "iterator unfold builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "struct.new $rt_types__IterState")
   .Ok({})
 }
 
 fn test_builtin_stored_in_local_then_called() Result<Void, String> {
   // A builtin function value stored in a local and called through that local.
-  // Tests that insert_boundaries inserts AMakeClosure at the AInit boundary
-  // and that the indirect call emits correctly.
+  // The builtin has no compiled function, so the closure holds one that calls it.
   wat := try assert_codegen_src_compiles(
     "f: fn(Int) String = Int.to_string\nprintln(f(42))\n",
     "builtin stored in local then called",
   )
   try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   .Ok({})
 }
 
@@ -500,7 +544,7 @@ fn test_builtin_returned_from_function_then_called() Result<Void, String> {
     "builtin returned from function then called",
   )
   try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   .Ok({})
 }
 
@@ -512,7 +556,7 @@ fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
     "builtin stored in record field then called",
   )
   try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $rt_types__Closure")
+  try assert.str_contains(wat, "struct.new $user__$closure_fn")
   .Ok({})
 }
 
@@ -673,6 +717,121 @@ fn test_match_named_sum_multi_variant() Result<Void, String> {
 fn assert_runs_to(src: String, expected: Int, label: String) Result<Void, String> {
   code := try codegen_harness.run_exit_code(src)
   assert.equal(code, expected)
+}
+
+// An integer literal checked in a `Byte` position is a Byte value from then on.
+// These programs send one across an erased (anyref) or typed boundary where the
+// only record of its type is the literal itself, then read it back as a Byte.
+fn assert_byte_literal_runs(body: String, expected: Int, label: String) Result<Void, String> {
+  prelude := "use @std.proc\ntype Box<T> = .{ v: T }\nfn id<T>(x: T) T { x }\nfn wrap<T>(x: T) Vector<T> { [x] }\nfn fill<T>(n: Int, x: T) Vector<T> { Vector.make(n, x) }\none: Byte = 1\n"
+  assert_runs_to(prelude.concat(body), expected, label)
+}
+
+fn test_byte_literal_vector_make() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = Vector.make(4, 7)\nproc.exit(xs[0].to_int())\n",
+    7,
+    "annotated Vector.make fill",
+  )
+  assert_byte_literal_runs(
+    "fn f() Vector<Byte> { Vector.make(4, 'a') }\nproc.exit(f()[3].to_int())\n",
+    97,
+    "character literal fill through a return type",
+  )
+}
+
+fn test_byte_literal_nested_vector_make() Result<Void, String> {
+  assert_byte_literal_runs(
+    "xs: Vector<Vector<Byte>> = [Vector.make(2, 5)]\nproc.exit(xs[0][1].to_int())\n",
+    5,
+    "Vector.make nested in a collection literal",
+  )
+}
+
+fn test_byte_literal_vector_mutators() Result<Void, String> {
+  assert_byte_literal_runs(
+    "ys: Vector<Byte> = []\nxs := ys.append(3)\nxs[0] = 4\nzs := xs.append(5)\nproc.exit(zs[0].to_int() * 10 + zs[1].to_int())\n",
+    45,
+    "append and index write",
+  )
+}
+
+fn test_byte_literal_collect() Result<Void, String> {
+  assert_byte_literal_runs(
+    "xs: Vector<Byte> = collect _ in 0..3 { 5 }\nproc.exit(xs[2].to_int())\n",
+    5,
+    "collect body",
+  )
+}
+
+fn test_byte_literal_cell() Result<Void, String> {
+  assert_byte_literal_runs(
+    "c: Cell<Byte> = Cell.new(2)\na := c.get().to_int()\nc.set(3)\nproc.exit(a * 10 + c.get().to_int())\n",
+    23,
+    "Cell.new and Cell.set",
+  )
+}
+
+fn test_byte_literal_dict() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "d: Dict<String, Byte> = Dict.new()\nd[\"a\"] = 6\nproc.exit(d.get(\"a\").unwrap_or(9).to_int())\n",
+    6,
+    "dict value",
+  )
+
+  // A mis-boxed key does not trap; it silently misses.
+  assert_byte_literal_runs(
+    "d: Dict<Byte, Int> = Dict.new()\nd[one] = 8\nproc.exit(d.get(1).unwrap_or(99))\n",
+    8,
+    "dict key",
+  )
+}
+
+fn test_byte_literal_closure_argument() Result<Void, String> {
+  assert_byte_literal_runs(
+    "f: fn(Byte) Int = fn(b) { b.to_int() }\nproc.exit(f(4))\n",
+    4,
+    "closure argument",
+  )
+}
+
+fn test_byte_literal_user_generics() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = fill(2, id(6))\nys: Vector<Byte> = wrap(2)\nproc.exit(xs[1].to_int() * 10 + ys[0].to_int())\n",
+    62,
+    "nested user-defined generic calls",
+  )
+  assert_byte_literal_runs(
+    "b: Box<Byte> = .{ v: 3 }\nb.v = 4\no: Byte? = .Some(5)\nproc.exit(b.v.to_int() * 10 + o.unwrap_or(9).to_int())\n",
+    45,
+    "generic record and variant payloads",
+  )
+}
+
+fn test_byte_literal_results() Result<Void, String> {
+  try assert_byte_literal_runs(
+    "fn f(c: Bool) Byte {\n  if c { return 7 }\n  9\n}\nproc.exit(f(true).to_int() * 10 + f(false).to_int())\n",
+    79,
+    "early return and tail value",
+  )
+
+  // Enough constant arms to be a candidate for the Int lookup-table lowering.
+  assert_byte_literal_runs(
+    "fn f(x: Int) Byte {\n  case x { 0 => 1, 1 => 2, 2 => 3, 3 => 4, _ => 0 }\n}\nproc.exit(f(2).to_int())\n",
+    3,
+    "dense case with Byte results",
+  )
+}
+
+fn test_byte_literal_out_of_range_generic() Result<Void, String> {
+  // The direct annotation and the solved type variable report the same error.
+  for src in ["x: Byte = 300\n", "xs: Vector<Byte> = Vector.make(4, 300)\n"] {
+    case codegen_harness.codegen_src(src) {
+      .Ok(_) => return .Err("expected an out-of-range Byte literal error for: ${src}"),
+      .Err(msg) => try assert.is_true(msg.contains("300")),
+    }
+  }
+  .Ok({})
 }
 
 fn test_tuple_pattern_flat_irrefutable_bind() Result<Void, String> {
@@ -1197,6 +1356,33 @@ fn test_index_write_and_mutvec_emit_panic_oob() Result<Void, String> {
   .Ok({})
 }
 
+// The type ids are not known here, so there is a type for every id near them.
+fn test_types_named_like_symbols() Result<Void, String> {
+  src :=
+    \\use @std.proc
+    \\type Rec<T> = .{ v: T, n: Int }
+    \\type Sum<T> = { No, Yes(T, Int) }
+    \\type Option_opt = .{ s: String, n: Int }
+    \\x: Option_opt? = .Some(.{ s: "q", n: 3 })
+    \\if x.unwrap().n != 3 { proc.exit(1) }
+    \\
+  suffixes := 10..60
+
+  for n in suffixes {
+    src = .concat("type Rec_t${n} = .{ s: String }\ntype Sum_t${n} = { None_, Some_(String) }\n")
+  }
+
+  for n in suffixes {
+    src = .concat("r${n} := Rec.{ v: Rec_t${n}.{ s: \"r\" }, n: 1 }\n").concat(
+      "if r${n}.v.s != \"r\" { proc.exit(2) }\n",
+    ).concat("s${n}: Sum<Sum_t${n}> = .Yes(.Some_(\"s\"), 1)\n").concat(
+      "case s${n} { .Yes(.Some_(\"s\"), 1) => {}, _ => proc.exit(3) }\n",
+    )
+  }
+
+  assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("codegen integration (M11)")
@@ -1247,6 +1433,11 @@ pub fn suite() runner.Suite {
     .test("runtime_modules has correct namespaces", test_runtime_modules_namespaces)
     .test("linking runtime resolves all inter-module imports", test_link_runtime_resolves_imports)
     .test("linked runtime emits valid WAT with qualified names", test_link_runtime_emits_valid_wat)
+    .test("slice never copies the whole source", test_slice_never_copies_the_whole_source)
+    .test(
+      "vector descent rejects an impossible height",
+      test_vector_descent_rejects_an_impossible_height,
+    )
     .test("linked runtime preserves host imports", test_link_runtime_host_imports_preserved)
     .test("runtime-only link has no start function", test_link_runtime_no_start_function)
     .test("vector index emits checked i64→i32 narrowing", test_checked_narrowing_vector_index)
@@ -1274,21 +1465,18 @@ pub fn suite() runner.Suite {
       "cell update wraps named function as closure",
       test_cell_update_wraps_named_function_as_closure,
     )
+    .test("builtin first-class function arg", test_builtin_first_class_function_arg)
     .test(
-      "builtin first-class function arg uses builtin trampolines",
-      test_builtin_first_class_function_arg_uses_builtin_trampolines,
+      "Byte.to_string builtin first-class function arg",
+      test_byte_to_string_builtin_first_class_function_arg,
     )
     .test(
-      "wrapper-backed builtin first-class function arg uses wrapper trampoline",
-      test_wrapper_backed_builtin_first_class_function_arg_uses_wrapper_trampoline,
+      "cell update builtin first-class function arg",
+      test_cell_update_builtin_first_class_function_arg,
     )
     .test(
-      "cell update builtin first-class function arg uses wrapper trampoline",
-      test_cell_update_builtin_first_class_function_arg_uses_wrapper_trampoline,
-    )
-    .test(
-      "iterator unfold builtin first-class function arg uses wrapper trampoline",
-      test_iterator_unfold_builtin_first_class_function_arg_uses_wrapper_trampoline,
+      "iterator unfold builtin first-class function arg",
+      test_iterator_unfold_builtin_first_class_function_arg,
     )
     .test(
       "builtin function stored in local then called indirectly",
@@ -1364,6 +1552,16 @@ pub fn suite() runner.Suite {
       test_for_element_pattern_destructure_with_index,
     )
     .test("collect: element-pattern destructure", test_collect_element_pattern_destructure)
+    .test("byte literal: Vector.make fill", test_byte_literal_vector_make)
+    .test("byte literal: nested Vector.make", test_byte_literal_nested_vector_make)
+    .test("byte literal: append and index write", test_byte_literal_vector_mutators)
+    .test("byte literal: collect body", test_byte_literal_collect)
+    .test("byte literal: Cell contents", test_byte_literal_cell)
+    .test("byte literal: dict key and value", test_byte_literal_dict)
+    .test("byte literal: closure argument", test_byte_literal_closure_argument)
+    .test("byte literal: user-defined generics", test_byte_literal_user_generics)
+    .test("byte literal: function and case results", test_byte_literal_results)
+    .test("byte literal: out of range through a generic", test_byte_literal_out_of_range_generic)
     .test("linked program exports host-callable entry", test_structural_linked_module_exports_entry)
     .test(
       "linked program includes runtime type definitions",
@@ -1376,6 +1574,7 @@ pub fn suite() runner.Suite {
       test_structural_option_produces_typed_sum_struct,
     )
     .test("dict index materializes typed Option", test_dict_index_materializes_typed_option)
+    .test("types named like struct symbols", test_types_named_like_symbols)
     .test(
       "anon record variant compiles to WAT",
       fn() {

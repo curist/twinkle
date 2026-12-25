@@ -1,0 +1,18 @@
+use geometry
+use labels
+
+pub fn size(w: Int, h: Int) geometry.Item {
+  .{ w, h }
+}
+
+pub fn area(i: geometry.Item) Int {
+  i.w * i.h
+}
+
+pub fn label(text: String) labels.Item {
+  .{ text }
+}
+
+pub fn text(i: labels.Item) String {
+  i.text
+}

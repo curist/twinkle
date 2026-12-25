@@ -1,0 +1,55 @@
+use @std.testing as runner
+
+use tests.helpers.ownership_fixture.{
+  assert_fixture_runs, assert_in_place_updates, assert_runs_clean, compile_fixture,
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("value_alias")
+    .test(
+      "a value assigned to a second name is not updated in place through either",
+      fn() Result<Void, String> { assert_fixture_runs("alias_rebind") },
+    )
+    .test(
+      "a branch result that still has another name is not updated in place",
+      fn() Result<Void, String> { assert_fixture_runs("alias_branch_result") },
+    )
+    .test(
+      "neither version of a persistently updated value is updated in place",
+      fn() Result<Void, String> { assert_fixture_runs("alias_update_base") },
+    )
+    .test(
+      "a helper returning its parameter or a shared value does not return ownership",
+      fn() Result<Void, String> { assert_fixture_runs("alias_param_or_shared") },
+    )
+    .test(
+      "a builder started from a value in use does not make its result exclusive",
+      fn() Result<Void, String> { assert_fixture_runs("alias_builder_seed") },
+    )
+    .test(
+      "a value whose earlier name is dead is still updated in place",
+      fn() Result<Void, String> {
+        artifacts := try compile_fixture("alias_moves_in_place")
+        try assert_runs_clean(artifacts)
+        assert_in_place_updates(
+          artifacts,
+          [
+            "rebound",
+            "rebound_in_loop",
+            "branch_result",
+            "case_result",
+            "append_result",
+            "append_then_set",
+            "dict_versions",
+            "record_versions",
+            "fresh_or_given",
+            "checked_result",
+            "grown",
+            "grown_other_name",
+            "grown_from_empty",
+          ],
+        )
+      },
+    )
+}

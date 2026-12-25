@@ -1,0 +1,676 @@
+// A helper returns or stores a field of its parameter, or stores a whole parameter in
+// a field of its result. Each case then updates that
+// field through the caller's record, or updates the returned alias, and reads both
+// sides: the update must be visible on one side only.
+type P = .{ a: Vector<Int>, n: Int }
+
+type Q = .{ p: P, k: Int }
+
+type D = .{ d: Dict<String, Int>, n: Int }
+
+type G = .{ rows: Vector<Vector<Int>>, n: Int }
+
+type W = .{ x: Vector<Int>, y: Vector<Int> }
+
+type E = { One(Vector<Int>), Two(Vector<Int>), Nil }
+
+type H = .{ e: E, n: Int }
+
+type R = .{ rec: P, seen: Vector<Int> }
+
+type RR = .{ rec: P, seen: Vector<Vector<Int>> }
+
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn mkp() P {
+  P.{ a: mk(4), n: 0 }
+}
+
+fn get(p: P) Vector<Int> {
+  p.a
+}
+
+fn bump(p: P, k: Int) P {
+  P.{ a: p.a, n: p.n + k }
+}
+
+fn fwd(p: P) Vector<Int> {
+  get(p)
+}
+
+fn fwd2(p: P) P {
+  q := bump(p, 1)
+  bump(q, 1)
+}
+
+fn maybe(p: P, c: Bool) Vector<Int> {
+  if c {
+    p.a
+  } else {
+    mk(4)
+  }
+}
+
+fn early(p: P, c: Bool) Vector<Int> {
+  if c {
+    return p.a
+  }
+  mk(4)
+}
+
+fn bump_maybe(p: P, c: Bool) P {
+  if c {
+    P.{ a: p.a, n: 1 }
+  } else {
+    P.{ a: mk(4), n: 1 }
+  }
+}
+
+fn deep(q: Q) Vector<Int> {
+  q.p.a
+}
+
+fn deepp(q: Q) P {
+  q.p
+}
+
+fn opt(p: P) Vector<Int>? {
+  .Some(p.a)
+}
+
+fn res(p: P, c: Bool) Result<Vector<Int>, Vector<Int>> {
+  if c {
+    .Ok(p.a)
+  } else {
+    .Err(mk(3))
+  }
+}
+
+fn tup(p: P) (Int, Vector<Int>) {
+  (p.n, p.a)
+}
+
+fn getd(d: D) Dict<String, Int> {
+  d.d
+}
+
+fn row(g: G, i: Int) Vector<Int> {
+  g.rows[i]
+}
+
+fn all_rows(g: G) Vector<Vector<Int>> {
+  g.rows
+}
+
+fn rec1(p: P, n: Int) Vector<Int> {
+  if n == 0 {
+    p.a
+  } else {
+    rec1(p, n - 1)
+  }
+}
+
+fn ma(p: P, n: Int) Vector<Int> {
+  if n == 0 {
+    p.a
+  } else {
+    mb(p, n - 1)
+  }
+}
+
+fn mb(p: P, n: Int) Vector<Int> {
+  if n == 0 {
+    p.a
+  } else {
+    ma(p, n - 1)
+  }
+}
+
+fn pay(h: H) Vector<Int> {
+  case h.e {
+    .One(v) => v,
+    .Two(v) => v,
+    .Nil => [],
+  }
+}
+
+fn wrapa(p: P) Vector<Vector<Int>> {
+  [p.a]
+}
+
+fn both(xs: Vector<Int>) W {
+  W.{ x: xs, y: xs }
+}
+
+fn whole_maybe(xs: Vector<Int>, c: Bool) Vector<Int>? {
+  if c {
+    .Some(xs)
+  } else {
+    .Some([9])
+  }
+}
+
+fn withold(p: P) R {
+  old := p.a
+  p.n = 5
+  R.{ rec: p, seen: old }
+}
+
+fn dup_in(p: P) RR {
+  RR.{ rec: p, seen: [p.a] }
+}
+
+fn clos(p: P) fn() Int {
+  xs := p.a
+  fn() { xs[0] }
+}
+
+fn stash(c: Cell<Vector<Int>>, p: P) {
+  c.set(p.a)
+}
+
+fn slc(p: P) Vector<Int> {
+  p.a.slice(0, 2)
+}
+
+fn viaset(p: P) Vector<Int> {
+  ys := p.a
+  ys[1] = 5
+  ys
+}
+
+fn lp(p: P, n: Int) Vector<Int> {
+  out := mk(1)
+  for i in 0..n {
+    out = p.a
+  }
+  out
+}
+
+fn dval(d: Dict<String, Vector<Int>>) Vector<Int> {
+  case d.get("a") {
+    .Some(v) => v,
+    .None => [],
+  }
+}
+
+type DV = .{ m: Dict<String, Vector<Int>> }
+
+fn dvget(d: DV) Vector<Int> {
+  case d.m.get("a") {
+    .Some(v) => v,
+    .None => [],
+  }
+}
+
+fn t_get() Int {
+  p := mkp()
+  q := p.get()
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_bump() Int {
+  p := mkp()
+  q := bump(p, 1)
+  p.a[0] = 77
+  p.a[0] * 1000 + q.a[0]
+}
+
+fn t_bump_alias() Int {
+  p := mkp()
+  q := bump(p, 1)
+  q.a[0] = 77
+  q.a[0] * 1000 + p.a[0]
+}
+
+fn t_get_alias() Int {
+  p := mkp()
+  q := get(p)
+  q[0] = 77
+  q[0] * 1000 + p.a[0]
+}
+
+fn t_fwd() Int {
+  p := mkp()
+  q := fwd(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_fwd2() Int {
+  p := mkp()
+  q := fwd2(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q.a[0]
+}
+
+fn t_maybe() Int {
+  p := mkp()
+  q := maybe(p, true)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_early() Int {
+  p := mkp()
+  q := early(p, true)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_bump_maybe() Int {
+  p := mkp()
+  q := bump_maybe(p, true)
+  p.a[0] = 77
+  p.a[0] * 1000 + q.a[0]
+}
+
+fn t_deep() Int {
+  q := Q.{ p: mkp(), k: 0 }
+  v := deep(q)
+  q.p.a[0] = 77
+  q.p.a[0] * 1000 + v[0]
+}
+
+fn t_deepp() Int {
+  q := Q.{ p: mkp(), k: 0 }
+  v := deepp(q)
+  q.p.a[0] = 77
+  q.p.a[0] * 1000 + v.a[0]
+}
+
+fn t_nested_arg() Int {
+  q := Q.{ p: mkp(), k: 0 }
+  v := get(q.p)
+  q.p.a[0] = 77
+  q.p.a[0] * 1000 + v[0]
+}
+
+fn t_opt() Int {
+  p := mkp()
+  o := opt(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + o.unwrap_or([])[0]
+}
+
+fn t_res() Int {
+  p := mkp()
+  o := res(p, true)
+  p.a[0] = 77
+  r := case o {
+    .Ok(v) => v[0],
+    .Err(v) => v[1],
+  }
+  p.a[0] * 1000 + r
+}
+
+fn t_tup() Int {
+  p := mkp()
+  (_, o) := tup(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + o[0]
+}
+
+fn t_dict() Int {
+  d0: Dict<String, Int> = Dict.new()
+  d0["a"] = 0
+  d := D.{ d: d0, n: 0 }
+  e := getd(d)
+  d.d["a"] = 77
+  d.d["a"].unwrap_or(1) * 1000 + e["a"].unwrap_or(1)
+}
+
+fn t_row() Int {
+  g := G.{
+    rows: collect _ in 0..3 {
+      mk(4)
+    },
+    n: 0,
+  }
+  r := row(g, 1)
+  g.rows[1][0] = 77
+  g.rows[1][0] * 1000 + r[0]
+}
+
+fn t_rows() Int {
+  g := G.{
+    rows: collect _ in 0..3 {
+      mk(4)
+    },
+    n: 0,
+  }
+  r := all_rows(g)
+  g.rows[1] = [77]
+  g.rows[1][0] * 1000 + r[1][0]
+}
+
+fn t_rec() Int {
+  p := mkp()
+  q := rec1(p, 3)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_mut() Int {
+  p := mkp()
+  q := ma(p, 3)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_pay() Int {
+  h := H.{ e: .One(mk(4)), n: 0 }
+  q := pay(h)
+  r := case h.e {
+    .One(v) => {
+      v[0] = 77
+      v[0]
+    },
+    _ => 0,
+  }
+  r * 1000 + q[0]
+}
+
+fn t_wrapa() Int {
+  p := mkp()
+  q := wrapa(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0][0]
+}
+
+fn t_both() Int {
+  w := both(mk(4))
+  w.x[0] = 77
+  w.x[0] * 1000 + w.y[0]
+}
+
+fn t_both2() Int {
+  xs := mk(4)
+  w := both(xs)
+  xs[0] = 77
+  xs[0] * 1000 + w.y[0]
+}
+
+fn t_whole() Int {
+  xs := mk(4)
+  w := whole_maybe(xs, true)
+  xs[0] = 77
+  xs[0] * 1000 + w.unwrap_or([5])[0]
+}
+
+fn t_withold() Int {
+  r := withold(mkp())
+  r.rec.a[0] = 77
+  r.rec.a[0] * 1000 + r.seen[0]
+}
+
+fn t_dupin() Int {
+  r := dup_in(mkp())
+  r.rec.a[0] = 77
+  r.rec.a[0] * 1000 + r.seen[0][0]
+}
+
+fn t_clos() Int {
+  p := mkp()
+  f := clos(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + f()
+}
+
+fn t_stash() Int {
+  p := mkp()
+  c := Cell.new(mk(1))
+  stash(c, p)
+  p.a[0] = 77
+  p.a[0] * 1000 + c.get()[0]
+}
+
+fn t_slc() Int {
+  p := mkp()
+  q := slc(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_viaset() Int {
+  p := mkp()
+  q := viaset(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_viaset2() Int {
+  p := mkp()
+  q := viaset(p)
+  p.a[0] = 77
+  p.a[0] * 1000 + p.a[1] - 1 + q[1] - 5
+}
+
+fn t_lp() Int {
+  p := mkp()
+  q := lp(p, 3)
+  p.a[0] = 77
+  p.a[0] * 1000 + q[0]
+}
+
+fn t_loop() Int {
+  p := mkp()
+  saved: Vector<P> = []
+  for i in 0..3 {
+    saved = .append(bump(p, i))
+    p.a[0] = p.a[0] + 10
+  }
+  p.a[0] * 1000 + saved[0].a[0] + saved[1].a[0] * 10
+}
+
+fn t_dval() Int {
+  m: Dict<String, Vector<Int>> = Dict.new()
+  m["a"] = mk(4)
+  d := DV.{ m }
+  v := dvget(d)
+  d.m["a"] = [77]
+  x := d.m["a"].unwrap_or([])
+  x[0] * 1000 + v[0]
+}
+
+fn t_twoargs() Int {
+  p := mkp()
+  r := pick(p, mkp(), true)
+  p.a[0] = 77
+  p.a[0] * 1000 + r[0]
+}
+
+fn pick(p: P, q: P, c: Bool) Vector<Int> {
+  if c {
+    p.a
+  } else {
+    q.a
+  }
+}
+
+failed: Cell<Int> = Cell.new(0)
+
+fn show(name: String, got: Int, want: Int) {
+  if got != want {
+    println("${name}: got ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+show("get", t_get(), 77000)
+show("bump", t_bump(), 77000)
+show("bump_alias", t_bump_alias(), 77000)
+show("get_alias", t_get_alias(), 77000)
+show("fwd", t_fwd(), 77000)
+show("fwd2", t_fwd2(), 77000)
+show("maybe", t_maybe(), 77000)
+show("early", t_early(), 77000)
+show("bump_maybe", t_bump_maybe(), 77000)
+show("deep", t_deep(), 77000)
+show("deepp", t_deepp(), 77000)
+show("nested_arg", t_nested_arg(), 77000)
+show("opt", t_opt(), 77000)
+show("res", t_res(), 77000)
+show("tup", t_tup(), 77000)
+show("dict", t_dict(), 77000)
+show("row", t_row(), 77000)
+show("rows", t_rows(), 77000)
+show("rec", t_rec(), 77000)
+show("mutual", t_mut(), 77000)
+show("pay", t_pay(), 77000)
+show("wrapa", t_wrapa(), 77000)
+show("both", t_both(), 77000)
+show("both2", t_both2(), 77000)
+show("whole", t_whole(), 77000)
+show("withold", t_withold(), 77000)
+show("dupin", t_dupin(), 77000)
+show("clos", t_clos(), 77000)
+show("stash", t_stash(), 77000)
+show("slc", t_slc(), 77000)
+show("viaset", t_viaset(), 77000)
+show("viaset2", t_viaset2(), 77000)
+show("lp", t_lp(), 77000)
+show("loop", t_loop(), 30100)
+show("dval", t_dval(), 77000)
+show("twoargs", t_twoargs(), 77000)
+
+// The helper stores one parameter in a field of the other.
+fn put(p: Holder, v: Vector<Int>) Holder {
+  p.v = v
+  p
+}
+
+fn put_fwd(p: Holder, v: Vector<Int>) Holder {
+  put(p, v)
+}
+
+type Holder = .{ v: Vector<Int>, n: Int }
+
+fn setter_original() Int {
+  x := [0, 1, 2]
+  s := put(.{ v: [], n: 0 }, x)
+  x[0] = 77
+  x[0] * 1000 + s.v[0]
+}
+
+fn setter_stored() Int {
+  x := [0, 1, 2]
+  s := put(.{ v: [], n: 0 }, x)
+  s.v[0] = 77
+  s.v[0] * 1000 + x[0]
+}
+
+fn setter_forwarded() Int {
+  x := collect i in 0..4 {
+    i
+  }
+  s := put_fwd(.{ v: [], n: 0 }, x)
+  x[0] = 77
+  x[0] * 1000 + s.v[0]
+}
+
+fn setter_loop() Int {
+  x := collect i in 0..4 {
+    i
+  }
+  s := Holder.{ v: [], n: 0 }
+  for i in 0..3 {
+    s = put(s, x)
+    x[0] = 77 + i
+  }
+  x[0] * 1000 + s.v[0]
+}
+
+show("setter_original", setter_original(), 77000)
+show("setter_stored", setter_stored(), 77000)
+show("setter_forwarded", setter_forwarded(), 77000)
+show("setter_loop", setter_loop(), 79078)
+
+// Any field of the parameter can land in any field of the result, which is more
+// combinations than the analysis lists one by one.
+type Wide = .{
+  a: Vector<Int>,
+  b: Vector<Int>,
+  c: Vector<Int>,
+  d: Vector<Int>,
+  e: Vector<Int>,
+  f: Vector<Int>,
+  g: Vector<Int>,
+  h: Vector<Int>,
+}
+
+fn pick_wide(w: Wide, k: Int) Vector<Int> {
+  cond {
+    k == 0 => w.a,
+    k == 1 => w.b,
+    k == 2 => w.c,
+    k == 3 => w.d,
+    k == 4 => w.e,
+    k == 5 => w.f,
+    k == 6 => w.g,
+    _ => w.h,
+  }
+}
+
+fn shuffle(w: Wide, k: Int) Wide {
+  Wide.{
+    a: pick_wide(w, (k + 0) % 8),
+    b: pick_wide(w, (k + 1) % 8),
+    c: pick_wide(w, (k + 2) % 8),
+    d: pick_wide(w, (k + 3) % 8),
+    e: pick_wide(w, (k + 4) % 8),
+    f: pick_wide(w, (k + 5) % 8),
+    g: pick_wide(w, (k + 6) % 8),
+    h: pick_wide(w, (k + 7) % 8),
+  }
+}
+
+fn wide(n: Int) Vector<Int> {
+  collect i in 0..n + 4 {
+    i
+  }
+}
+
+fn wide_original() Int {
+  w := Wide.{
+    a: wide(0),
+    b: wide(1),
+    c: wide(2),
+    d: wide(3),
+    e: wide(4),
+    f: wide(5),
+    g: wide(6),
+    h: wide(7),
+  }
+  s := shuffle(w, 3)
+  w.d[0] = 77
+  w.d[0] * 1000 + s.a[0]
+}
+
+fn wide_result() Int {
+  w := Wide.{
+    a: wide(0),
+    b: wide(1),
+    c: wide(2),
+    d: wide(3),
+    e: wide(4),
+    f: wide(5),
+    g: wide(6),
+    h: wide(7),
+  }
+  s := shuffle(w, 3)
+  s.a[0] = 77
+  s.a[0] * 1000 + w.d[0]
+}
+
+show("wide_original", wide_original(), 77000)
+show("wide_result", wide_result(), 77000)
+
+if failed.get() > 0 {
+  error("an update through one reference changed another")
+}

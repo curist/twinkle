@@ -1,0 +1,21 @@
+// Values of functions that never return, used in another module than the one they come from.
+use @std.proc
+
+use .endless_lib
+use .endless_lib.{Keep}
+
+fn work(all: Vector<fn() Void>) Void {}
+
+fn keep(k: Keep<Void>) Void {}
+
+fn supervise(t: Task<Void>) Void {}
+
+work(endless_lib.workers)
+work([endless_lib.worker(), endless_lib.fail("no"), endless_lib.failing.get()])
+keep(endless_lib.kept)
+supervise(endless_lib.job)
+
+// The result is itself a function that never returns, so it fits any result type.
+count: fn() Int = endless_lib.fail("no")
+label: fn() String = endless_lib.worker()
+proc.exit(5)

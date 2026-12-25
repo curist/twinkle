@@ -648,6 +648,47 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "closure conversion types a passed-through capture in any function order",
+      fn() {
+        outer := mk_func_def(
+          1,
+          "outer",
+          [mk_param(0, .Int)],
+          .Function([], .Function([], .Int)),
+          .Let(lid(10), .AMakeClosure(fid(99), [lid(0)]), span.unknown(), .Atom(.ALocal(lid(10)))),
+          mk_mono_map([10], [MonoType.Function([], .Function([], .Int))]),
+        )
+        middle := mk_func_def(
+          99,
+          "middle",
+          [],
+          .Function([], .Int),
+          .Let(lid(11), .AMakeClosure(fid(100), [lid(0)]), span.unknown(), .Atom(.ALocal(lid(11)))),
+          mk_mono_map([11], [MonoType.Function([], .Int)]),
+        )
+        inner := mk_func_def(100, "inner", [], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+        orders := [
+          [outer, middle, inner],
+          [outer, inner, middle],
+          [middle, outer, inner],
+          [middle, inner, outer],
+          [inner, outer, middle],
+          [inner, middle, outer],
+        ]
+
+        for order in orders {
+          converted := convert_closures(mk_module(order), empty_env())
+          for closure_id in [99, 100] {
+            caps := try converted.captures[closure_id].ok_or("missing capture metadata")
+            try assert.equal(caps.len(), 1)
+            try assert.is_true(caps[0].ty == .Int)
+          }
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "closure conversion resolves captured pattern local mono",
       fn() {
         some_arm := AnfMatchArm.{

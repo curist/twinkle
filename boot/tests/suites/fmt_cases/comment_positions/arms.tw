@@ -1,0 +1,54 @@
+type Shape = { Circle(Int), Rect(Int, Int), Empty }
+
+fn area(s: Shape, extra: Int) Int {
+  case s {
+    .Circle(r) => r * r,
+    Shape.Rect(w, h) => {
+      a := w * h
+      a + extra
+    },
+    .Empty => return -1,
+  }
+}
+
+fn word(n: Int, s: String) String {
+  case (n, s) {
+    (0, "a") => "zero",
+    (9, _) => { "nine" },
+    (k, _) => cond {
+      k > 10 and k < 20 => "teen",
+      k == 5 => {
+        t := "five"
+        t
+      },
+      k == 6 => return \\six
+        \\lines ${k}
+      ,
+      _ => if k > 100 {
+        "many"
+      } else if k > 50 {
+        "half"
+      } else {
+        "some"
+      },
+    },
+  }
+}
+
+fn first(xs: Vector<Int>) Int {
+  for x in xs {
+    case x {
+      0 => continue,
+      1 => {},
+      2 => break,
+      _ => return x,
+    }
+  }
+
+  0
+}
+
+println("${area(.Circle(2), 1)} ${area(.Rect(2, 3), 1)} ${area(.Empty, 1)}")
+println(word(0, "a").concat(word(9, "")).concat(word(12, "")).concat(word(5, "")))
+println(word(6, "").concat(word(60, "")))
+println("${first([0, 1, 7])}")
