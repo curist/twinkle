@@ -21,7 +21,11 @@ fn format_source(src: String) Result<Formatted, String> {
     return .Err("does not parse:\n${src}")
   }
 
-  text := formatter.format(parsed.value, lexed.value, src)
+  text := try formatter
+    .format(parsed.value, lexed.value, src)
+    .map_err(fn(d) {
+      "${d.message()} in:\n${src}"
+    })
   .Ok(.{ text, before: program_shape.module_shape(parsed.value) })
 }
 
@@ -227,10 +231,18 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
+      "keeps an empty extern block",
+      prints("extern m {}\npub extern n {\n}\n", "extern m {}\n\npub extern n {}\n"),
+    )
+    .test(
       "keeps escapes as written",
       prints(
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := (\"\\0\")\nd := (0x10)\ne := (r\"\\q\")\n",
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := \"\\0\"\nd := 0x10\ne := r\"\\q\"\n",
       ),
+    )
+    .test(
+      "formats a program with a warning",
+      prints("fn f() String {\n    \\\\one line\n}\n", "fn f() String {\n  \\\\one line\n}\n"),
     )
 }

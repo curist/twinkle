@@ -3,11 +3,14 @@ use compiler.fmt.comments
 use compiler.fmt.layout
 use compiler.fmt.printer
 use compiler.tokens.{Token}
+use lib.source.diagnostics
+use lib.source.diagnostics.{DiagKind}
 
 /// Format a module AST into a canonical source string. `source` is the original
 /// text the module was parsed from; the printer reads it to recover string
-/// literal surface forms (raw/multiline) that the AST does not retain.
-pub fn format(module: Module, tokens: Vector<Token>, source: String) String {
+/// literal surface forms (raw/multiline) that the AST does not retain. The result is
+/// an error if there is something in the module that the printer cannot print.
+pub fn format(module: Module, tokens: Vector<Token>, source: String) Result<String, DiagKind> {
   // A comment can stand between any two tokens, and the printer has a layout only for those in
   // the usual places. Move the others to the nearest place that it does print. Comments can
   // change the layout, and with it the places, so look again. The end of the file always
@@ -15,10 +18,15 @@ pub fn format(module: Module, tokens: Vector<Token>, source: String) String {
   for last_try in [false, false, false, true] {
     d := printer.format_module(module, tokens, source)
     rendered := layout.render(d)
+
+    if rendered.unprintable.len() > 0 {
+      return .Err(diagnostics.error(rendered.unprintable[0], "cannot format this"))
+    }
+
     missing := comments.unprinted(tokens, rendered.comments)
 
     if missing.len() == 0 {
-      return rendered.text
+      return .Ok(rendered.text)
     }
 
     slots := if last_try {
@@ -29,5 +37,5 @@ pub fn format(module: Module, tokens: Vector<Token>, source: String) String {
     tokens = comments.move_to_slots(tokens, missing, slots)
   }
 
-  layout.render(printer.format_module(module, tokens, source)).text
+  .Ok(layout.render(printer.format_module(module, tokens, source)).text)
 }

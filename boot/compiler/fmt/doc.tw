@@ -1,3 +1,5 @@
+use lib.source.span.{Span}
+
 /// A place where comments can be printed: before the token at the source offset `at`. It is
 /// meant for the comments between the offsets `from` and `to`.
 pub type CommentSlot = .{ at: Int, from: Int, to: Int }
@@ -10,6 +12,8 @@ pub type Doc = {
   Comment(Int, String),
   // Prints nothing.
   Slot(CommentSlot),
+  // Something at this place in the source has no text.
+  Unprintable(Span),
   Line,
   HardLine,
   Indent(Int, Doc),
@@ -26,6 +30,11 @@ pub fn text(s: String) Doc {
 
 pub fn comment(offset: Int, s: String) Doc {
   .Comment(offset, s)
+}
+
+/// Says that the printer cannot print what is at `where`, so there is no text for the file.
+pub fn unprintable(where: Span) Doc {
+  .Unprintable(where)
 }
 
 pub fn slot(at: Int, from: Int, to: Int) Doc {
@@ -101,6 +110,7 @@ pub fn flat_width(d: Doc) Int {
     .Text(s) => s.len(),
     .Comment(_, _) => -1,
     .Slot(_) => 0,
+    .Unprintable(_) => 0,
     .Line => 1,
     .HardLine => -1,
     .Indent(_, inner) => inner.flat_width(),

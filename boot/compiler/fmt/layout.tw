@@ -1,7 +1,9 @@
 use compiler.fmt.doc.{Doc, flat_width}
+use lib.source.span.{Span}
 
-/// The text of a doc, and the source offset of each comment in it.
-pub type Rendered = .{ text: String, comments: Vector<Int> }
+/// The text of a doc, the source offset of each comment in it, and what it lacks because it
+/// cannot be printed.
+pub type Rendered = .{ text: String, comments: Vector<Int>, unprintable: Vector<Span> }
 
 type Mode = { Flat, Break }
 
@@ -26,6 +28,7 @@ pub fn render(doc: Doc) Rendered {
 pub fn render_with_width(doc: Doc, width: Int) Rendered {
   buf: Vector<String> = []
   comments: Vector<Int> = []
+  unprintable: Vector<Span> = []
   col := 0
   pending_indent := -1
   stack: Vector<StackEntry> = [StackEntry.{ indent: 0, mode: .Break, doc }]
@@ -58,6 +61,7 @@ pub fn render_with_width(doc: Doc, width: Int) Rendered {
         top = pushed.top
       },
       .Slot(_) => {},
+      .Unprintable(where) => unprintable = .append(where),
       .Line => case entry.mode {
         .Flat => {
           if pending_indent >= 0 {
@@ -221,7 +225,7 @@ pub fn render_with_width(doc: Doc, width: Int) Rendered {
     }
   }
 
-  .{ text: buf.join(""), comments }
+  .{ text: buf.join(""), comments, unprintable }
 }
 
 /// Check whether a doc fits in `remaining` columns when rendered flat.
@@ -245,6 +249,7 @@ fn fits(doc: Doc, indent: Int, remaining: Int) Bool {
       },
       .Comment(_, _) => return false,
       .Slot(_) => {},
+      .Unprintable(_) => {},
       .Line => {
         // In flat mode, Line becomes a single space
         rem = .dec()

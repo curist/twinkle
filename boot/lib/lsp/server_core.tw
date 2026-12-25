@@ -50,6 +50,7 @@ use lib.lsp.workspace_symbol as lsp_workspace_symbol
 use lib.module.loader
 use lib.project.config
 use lib.query.keys
+use lib.source.diagnostics as source_diagnostics
 use lib.source.identity
 use lib.text.line_index
 
@@ -883,17 +884,16 @@ fn handle_formatting(state: State, req: protocol.Request) Step {
   }
   lexed := lexer.lex(doc.text, 0)
 
-  if lexed.diagnostics.len() > 0 {
-    return state.empty_array_response_step(req)
-  }
-
   parsed := parser.parse_tokens(doc.text, 0, lexed.value, lexed.diagnostics)
 
-  if parsed.diagnostics.len() > 0 {
+  if source_diagnostics.has_errors(parsed.diagnostics) {
     return state.empty_array_response_step(req)
   }
 
-  formatted := formatter.format(parsed.value, lexed.value, doc.text)
+  formatted := case formatter.format(parsed.value, lexed.value, doc.text) {
+    .Ok(text) => text,
+    .Err(_) => return state.empty_array_response_step(req),
+  }
 
   if formatted == doc.text {
     return state.empty_array_response_step(req)

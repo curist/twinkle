@@ -20,7 +20,7 @@ fn format_source(src: String) String? {
   if parsed.diagnostics.len() > 0 {
     .None
   } else {
-    .Some(formatter.format(parsed.value, lexed.value, src))
+    formatter.format(parsed.value, lexed.value, src).ok()
   }
 }
 

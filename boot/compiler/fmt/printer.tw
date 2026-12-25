@@ -749,8 +749,45 @@ fn format_item(item: Item, tm: TriviaMap) Doc {
     .ExternFunction(decl) => format_extern_fn(decl),
     .ExternType(decl) => format_extern_type(decl),
     .Stmt(stmt) => format_stmt(stmt, tm),
-    .ErrorItem(_) => doc.text("/* error */"),
+    .ErrorItem(sp) => format_empty_extern(sp, tm),
   }
+}
+
+// An extern block without items has no item of its own in the syntax tree.
+fn format_empty_extern(sp: Span, tm: TriviaMap) Doc {
+  idx := tm.token_index(sp.start)
+  is_pub := tm.tokens[idx].kind == .Pub
+
+  if is_pub {
+    idx = .inc()
+  }
+
+  if tm.tokens[idx].kind != .Extern or idx + 3 >= tm.tokens.len() {
+    return doc.unprintable(sp)
+  }
+
+  closer := tm.tokens[idx + 3]
+
+  if tm.tokens[idx + 2].kind != .LBrace or closer.kind != .RBrace {
+    return doc.unprintable(sp)
+  }
+
+  visibility := if is_pub {
+    "pub "
+  } else {
+    ""
+  }
+  comments := tm.closing_comments(closer, tm.tokens[idx + 2].span.end)
+  doc.concat([
+    doc.text("${visibility}extern ${tm.tokens[idx + 1].text} {"),
+    comments.indent(),
+    if has_comment_in_trivia(closer.leading_trivia) {
+      doc.hard_line()
+    } else {
+      doc.nil()
+    },
+    doc.text("}"),
+  ])
 }
 
 // --- Imports ---
@@ -838,8 +875,8 @@ fn format_type_decl(decl: TypeDecl, tm: TriviaMap) Doc {
     .Alias(ty) => {
       parts = .append(format_type_expr(ty))
     },
-    .ErrorDef(_) => {
-      parts = .append(doc.text("/* error */"))
+    .ErrorDef(sp) => {
+      parts = .append(doc.unprintable(sp))
     },
   }
 
@@ -933,7 +970,7 @@ fn format_type_expr(ty: TypeExpr) Doc {
       }
       doc.tight_bracketed("(", ")", elem_docs)
     },
-    .ErrorType => doc.text("/* error */"),
+    .ErrorType => doc.unprintable(ty.span),
   }
 }
 
@@ -1347,7 +1384,7 @@ fn format_stmt(stmt: Stmt, tm: TriviaMap) Doc {
     .Continue(_) => doc.text("continue"),
     .Defer(s) => format_defer(s, tm),
     .Expr(s) => format_expr(s.expr, tm),
-    .ErrorStmt(_) => doc.text("/* error */"),
+    .ErrorStmt(sp) => doc.unprintable(sp),
   }
 }
 
@@ -1633,7 +1670,7 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     },
     .Closure(params, ret_ty, body) => format_closure(params, ret_ty, body, tm),
     .Collect(coll) => format_collect(coll, tm),
-    .ErrorExpr => doc.text("/* error */"),
+    .ErrorExpr => doc.unprintable(expr.span),
   }
 }
 
@@ -2341,7 +2378,7 @@ fn format_pattern(pat: Pattern, tm: TriviaMap) Doc {
       }
       doc.tight_bracketed("(", ")", sub_docs)
     },
-    .ErrorPattern => doc.text("/* error */"),
+    .ErrorPattern => doc.unprintable(pat.span),
   }
 }
 
@@ -2365,9 +2402,9 @@ fn format_literal_expr(expr: Expr, tm: TriviaMap) Doc {
     .Unary(op, inner) => case op {
       .Neg => doc.concat([doc.text("-"), format_literal_expr(inner, tm)]),
       .Not => doc.concat([doc.text("!"), format_literal_expr(inner, tm)]),
-      _ => doc.text("/* error */"),
+      _ => doc.unprintable(expr.span),
     },
-    _ => doc.text("/* error */"),
+    _ => doc.unprintable(expr.span),
   }
 }
 
