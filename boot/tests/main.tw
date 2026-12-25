@@ -69,6 +69,7 @@ use .suites.line_index_suite
 use .suites.linker_suite
 use .suites.lint_command_suite
 use .suites.lint_pass_suite
+use .suites.loop_optimizations_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
 use .suites.lsp_diagnostics_suite
@@ -290,6 +291,7 @@ runner.run_all([
   lib_json_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
+  loop_optimizations_suite.suite(),
   lsp_protocol_suite.suite(),
   lsp_framing_suite.suite(),
   lsp_params_suite.suite(),
