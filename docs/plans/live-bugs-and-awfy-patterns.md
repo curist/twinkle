@@ -57,6 +57,9 @@ followed by `xs[0].to_int()` traps with an illegal cast; a fill bound to a
 Spec: review-bench-live-bugs.md, section B, steps B1 onward, using B-conservative.
 Update that document's status, including bug A, which landed in `6b92e68c`.
 
+`twk lint` also takes every call written `error(..)` for one that never returns, so after an own
+or imported `error` it reports "unreachable code" wrongly.
+
 ## Task 3: `quartet_ok` ignores successor liveness
 
 Spec: review-bench-live-bugs.md, "Follow-up surfaced by review".
@@ -163,6 +166,16 @@ Task 37 settled the first part: unary `-` on a `Byte` is an `Int`.
 unsupported op". The two must agree. Wasm has no instruction for it, so either give it a correct
 implementation in both compilers or make it a type error, whichever the spec calls for.
 
+Also in this area:
+
+- `~`, `&`, `|`, `^`, `<<` and `>>` as statements on operands of unknown type are rejected,
+  although the result is `Int` either way. Release 0.20.0 accepted them.
+- A short form compared with an operand of unknown type is rejected inside a closure.
+- The spec does not say how `/` rounds, which sign `%` has, or that `x + 1` followed by a method
+  call takes `x` for an `Int`. Write down what the compiler does.
+- A value that never comes, given to a function with an `IntoIterator` bound, is rejected with a
+  message that names `Int`.
+
 ## Task 9: Aliases the ownership analysis misses
 
 Each program gives a wrong answer today. All expected values come from the
@@ -217,6 +230,12 @@ each alias. Comparing against `TWINKLE_MUTABLE_PRODUCE=0` alone would miss defec
 common to both paths.
 
 This task adds tests only. Fix wrong output it finds, but do not extend the analysis.
+
+**Outcome.** `make fuzz` runs the generators of `tools/program_fuzz`: updates of shared values,
+closures, order of evaluation, early exits, inference, modules, equality and tasks. Each compares
+what a program prints, its error or its rejection with an independent model or an equivalent
+program, and each finds a known bug in an older build. They found one more, now fixed: in an
+import cycle, a module's own function that hides an import was linked as the imported one.
 
 ## Task 11: Two representations of one vector disagree
 
@@ -352,6 +371,12 @@ vector.
 `d: Dict<K, Int>` with a record `K` is accepted, then `d[k] = 1` traps with an illegal
 cast. Report a clear error at the type or at the first use, including when the key type
 is only known after a generic function is specialized.
+
+**Outcome.** A `Dict` key or `Set` element that is not `Int`, `String` or `Byte` is an error now,
+`Bool` included. It is reported at the written type, at the call that an inferred type comes from
+or, for generic functions, at the use that chose the type, across calls, contracts and modules.
+The editor does not show the generic case, because it does not specialize functions. A generic
+function with an `IndexRead<E>` bound that never reads an element no longer stops the compiler.
 
 ## Task 15: A short-lived second version makes every later write copy
 
@@ -776,6 +801,16 @@ confusing parse error; the line break should end the statement.
 A closure inside a function that updates a top-level value by index stops the compiler with
 "assign_slots: missing slot". It must be the same error.
 
+Spec 7.7 says that a closure captures by value. A closure made inside a named function reads a
+top-level variable when it runs, because the variable is not a local of that function. Say so
+there, and that the same closure written at the top level captures the value.
+
+Imports have the same kind of gap. In release 0.20.0 too, `use e.{nope}` is only an "unused
+import" warning when `e` has no `nope`, and `use e.{abs}` then silently means the prelude's
+`abs`. Report it at the import, and say so if the name exists without `pub`. An imported value
+with the name of an imported module, as in `use config` and `use a.{config}`, is a clash:
+`config.size` silently means the module. A function with the name of its module stays allowed.
+
 ## Task 27: A nested update evaluates its index twice
 
 ```tw
@@ -1118,6 +1153,13 @@ Find the cause first; it may be in the scheduler of the JS runtime or in the gen
 Test tasks sent through bounded and unbuffered channels, awaited by the receiver, by another
 task and by nobody. A real deadlock must still be reported.
 
+**Outcome.** The scheduler took the short pause of a send, receive or await that has its answer
+at once for the end of a task's turn, started a second task beside the first and did not count
+the executing one. That gave false deadlocks, and programs that ended with exit code 0 while a
+task still had work. A task now keeps its turn until it waits, completes or fails. Real
+deadlocks are still reported. Open: a deadlock after a failed task that nobody awaits does not
+show that failure.
+
 ## Task 36: Names that clash across modules, and private methods
 
 Release 0.20.0 does all of these too.
@@ -1137,6 +1179,12 @@ Release 0.20.0 does all of these too.
   follow what the spec says about contracts, and stop to ask if it says nothing.
 
 - With `type S = Set<Int>`, `S.new()` is an undefined variable.
+
+**Outcome.** Such names now have one meaning, whatever the import order, the entry module or a
+cycle. Own functions and values hide imported ones, imports hide the prelude, and a variable
+hides a module of its name. Clashing types, one name given to two imported things and one method
+from two modules are errors. Private functions cannot be called as methods from other modules,
+while contracts still find them. Static functions work through an alias of a built-in type.
 
 ## Task 37: Operators on operands of unknown type, and what the "not known here" error says
 
