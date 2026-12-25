@@ -47,7 +47,7 @@ fn assert_fmt_case(name: String) fn() Result<Void, String> {
 
 fn test_unicode_escape_formatting() Result<Void, String> {
   formatted := try format_ok("fn f() String { \"\\u{0065}\" }")
-  assert.equal(formatted, "fn f() String {\n  \"e\"\n}\n")
+  assert.equal(formatted, "fn f() String {\n  \"\\u{0065}\"\n}\n")
 }
 
 fn test_tuple_formatting() Result<Void, String> {
@@ -139,7 +139,7 @@ pub fn suite() runner.Suite {
     .test("preserves right-nested non-associative binary parens", assert_fmt_case("binary_parens"))
     .test("breaks logical or chains by alternative", assert_fmt_case("logical_or_chain"))
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
-    .test("formats unicode escapes as scalars", test_unicode_escape_formatting)
+    .test("keeps unicode escapes as written", test_unicode_escape_formatting)
     .test("formats tuple literals and types, idempotent", test_tuple_formatting)
     .test("keeps parens around a not'd binary expression", test_unary_not_preserves_binary_parens)
     .test("keeps parens around a negated binary expression", test_unary_neg_preserves_binary_parens)

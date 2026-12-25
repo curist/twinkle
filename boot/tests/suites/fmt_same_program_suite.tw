@@ -241,6 +241,7 @@ pub fn suite() runner.Suite {
         "a := \"\\u{7f}\\0\\x41\\'\\e \${b} \\u{e9}\"\nc := \"\\0\"\nd := 0x10\ne := r\"\\q\"\n",
       ),
     )
+    .test("ignores a byte order mark", prints("\u{feff}x := 1\n", "x := 1\n"))
     .test(
       "formats a program with a warning",
       prints("fn f() String {\n    \\\\one line\n}\n", "fn f() String {\n  \\\\one line\n}\n"),

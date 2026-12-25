@@ -6,7 +6,7 @@ use compiler.ast.{
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
-use compiler.tokens.{Token, Trivia}
+use compiler.tokens.{Token, TokenKind, Trivia}
 use lib.source.span.{Span}
 
 // --- Trivia helpers ---
@@ -33,6 +33,8 @@ type TriviaMap = .{
   trailing: Dict<Int, Vector<Trivia>>,
   literal_text: Dict<Int, String>,
   string_form: Dict<Int, StringForm>,
+  // The source text of each `"…"` string by its start: the parts around the interpolations.
+  cooked_parts: Dict<Int, Vector<String>>,
   leading_positions: Vector<Int>,
   trailing_positions: Vector<Int>,
   tokens: Vector<Token>,
@@ -46,11 +48,17 @@ type BinaryPiece = .{ op: BinOp, expr: Expr }
 
 type BinaryChain = .{ first: Expr, pieces: Vector<BinaryPiece> }
 
+fn is_string_token(kind: TokenKind) Bool {
+  kind == .StringLit or kind == .StringStart or kind == .StringContinue or kind == .StringEnd
+}
+
 fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
   leading: Dict<Int, Vector<Trivia>> = Dict.new()
   trailing: Dict<Int, Vector<Trivia>> = Dict.new()
   literal_text: Dict<Int, String> = Dict.new()
   string_form: Dict<Int, StringForm> = Dict.new()
+  cooked_parts: Dict<Int, Vector<String>> = Dict.new()
+  open_strings: Vector<Int> = []
   leading_positions: Vector<Int> = []
   trailing_positions: Vector<Int> = []
 
@@ -71,6 +79,28 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
 
     if tok.kind == .StringLit or tok.kind == .StringStart {
       string_form[tok.span.start] = detect_string_form(source, tok.span.start)
+      open_strings = .append(tok.span.start)
+    }
+
+    if is_string_token(tok.kind) {
+      host := open_strings[open_strings.len() - 1]
+      ends := tok.kind == .StringLit or tok.kind == .StringEnd
+
+      if string_form.get(host) == .Some(StringForm.Cooked) {
+        // It ends with a quote, or with `${`.
+        text_end := tok.span.end
+          - if ends {
+            1
+          } else {
+            2
+          }
+        parts := cooked_parts.get(host).unwrap_or([])
+        cooked_parts[host] = parts.append(source.slice(tok.span.start + 1, text_end))
+      }
+
+      if ends {
+        open_strings = .drop_last()
+      }
     }
   }
 
@@ -79,6 +109,7 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
     trailing,
     literal_text,
     string_form,
+    cooked_parts,
     leading_positions,
     trailing_positions,
     tokens,
@@ -107,6 +138,17 @@ fn token_index(tm: TriviaMap, offset: Int) Int {
 
 fn token_from(tm: TriviaMap, offset: Int) Token {
   tm.tokens[tm.token_index(offset)]
+}
+
+// Where the token of a literal starts. The span of a literal in parentheses includes them.
+fn literal_start(tm: TriviaMap, offset: Int) Int {
+  idx := tm.token_index(offset)
+
+  for tm.tokens[idx].kind == .LParen {
+    idx = .inc()
+  }
+
+  tm.tokens[idx].span.start
 }
 
 // The end of the token before the one at `offset`.
@@ -1610,11 +1652,11 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
 
   case expr.kind {
     .Ident(name) => doc.text(name),
-    .IntLit(n) => case tm.literal_text.get(expr.span.start) {
+    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(n.to_string()),
     },
-    .FloatLit(f) => case tm.literal_text.get(expr.span.start) {
+    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(format_float_literal(f)),
     },
@@ -2385,11 +2427,11 @@ fn format_pattern(pat: Pattern, tm: TriviaMap) Doc {
 // Format a literal expression (used in patterns).
 fn format_literal_expr(expr: Expr, tm: TriviaMap) Doc {
   case expr.kind {
-    .IntLit(n) => case tm.literal_text.get(expr.span.start) {
+    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(n.to_string()),
     },
-    .FloatLit(f) => case tm.literal_text.get(expr.span.start) {
+    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(format_float_literal(f)),
     },
@@ -2740,18 +2782,20 @@ fn format_collect(coll: CollectExpr, tm: TriviaMap) Doc {
 // end-of-line, so it is only emitted in statement-final position; elsewhere a
 // multiline value falls back to cooked.
 fn multiline_block_doc_for(value: Expr, tm: TriviaMap) Doc? {
-  is_multi := case tm.string_form.get(value.span.start) {
-    .Some(.Multiline) => true,
-    _ => false,
-  }
-
-  if !is_multi {
-    return .None
-  }
+  is_multi := fn() { tm.string_form.get(tm.literal_start(value.span.start))
+    == .Some(StringForm.Multiline) }
 
   case value.kind {
-    .StringLit(text) => .Some(multiline_block_doc(text)),
-    .StringInterp(parts) => .Some(multiline_interp_block_doc(parts, tm)),
+    .StringLit(text) => if is_multi() {
+      .Some(multiline_block_doc(text))
+    } else {
+      .None
+    },
+    .StringInterp(parts) => if is_multi() {
+      .Some(multiline_interp_block_doc(parts, tm))
+    } else {
+      .None
+    },
     _ => .None,
   }
 }
@@ -2795,9 +2839,7 @@ fn multiline_interp_block_doc(parts: Vector<StringPart>, tm: TriviaMap) Doc {
         }
       },
       .Interpolation(expr) => {
-        docs = .append(doc.text("\${"))
-        docs = .append(format_expr(expr, tm))
-        docs = .append(doc.text("}"))
+        docs = .append(format_interpolation(expr, tm))
       },
     }
   }
@@ -2839,28 +2881,31 @@ fn format_assigned(intro: Vector<Doc>, value: Expr, value_doc: Doc, tm: TriviaMa
   }
 }
 
-// Emit a non-interpolated string literal in its original surface form. Raw
-// (`r"…"`) content is verbatim — it has no escapes and cannot contain `"` — so
-// the decoded value is dropped in unescaped.
+// Emit a string literal without interpolations as it was written, `"…"` or raw. A multiline
+// block here is not at the end of a statement, so what follows would become a part of its text;
+// it turns into a `"…"` string.
 fn format_string_lit(s: String, start: Int, tm: TriviaMap) Doc {
-  case tm.string_form.get(start) {
+  literal := tm.literal_start(start)
+
+  case tm.string_form.get(literal) {
     .Some(.Raw) => doc.text("r\"${s}\""),
+    .Some(.Cooked) => doc.text("\"${tm.cooked_parts.get(literal).unwrap_or([]).join("")}\""),
     _ => doc.text("\"${escape_string(s)}\""),
   }
 }
 
-// Emit an interpolated string in its surface form. Raw (`r"…"`) literal segments
-// are verbatim (no escapes, no `"`); cooked segments are escaped. A multiline
-// (`\\`) interpolation reaching here is in a non-tail position — it cannot be a
-// block there (a following delimiter would be swallowed) — so it falls back to
-// the cooked form; tail positions are handled earlier by `format_assigned`.
+// The same for a string with interpolations. Tail positions of a multiline block are handled
+// earlier, by `format_assigned`.
 fn format_string_interp(parts: Vector<StringPart>, start: Int, tm: TriviaMap) Doc {
-  raw := case tm.string_form.get(start) {
-    .Some(.Raw) => true,
-    _ => false,
+  literal := tm.literal_start(start)
+  form := tm.string_form.get(literal).unwrap_or(.Cooked)
+
+  if form == .Cooked {
+    return format_cooked_interp(parts, tm.cooked_parts.get(literal).unwrap_or([]), tm)
   }
+
   docs: Vector<Doc> = [
-    doc.text(if raw {
+    doc.text(if form == .Raw {
       "r\""
     } else {
       "\""
@@ -2871,23 +2916,41 @@ fn format_string_interp(parts: Vector<StringPart>, start: Int, tm: TriviaMap) Do
     case part {
       .Literal(s) => {
         docs = .append(
-          doc.text(if raw {
+          doc.text(if form == .Raw {
             s
           } else {
             escape_string(s)
           }),
         )
       },
-      .Interpolation(expr) => {
-        docs = .append(doc.text("\${"))
-        docs = .append(format_expr(expr, tm))
-        docs = .append(doc.text("}"))
-      },
+      .Interpolation(expr) => docs = .append(format_interpolation(expr, tm)),
     }
   }
 
   docs = .append(doc.text("\""))
   doc.concat(docs)
+}
+
+fn format_interpolation(expr: Expr, tm: TriviaMap) Doc {
+  doc.concat([doc.text("\${"), format_expr(expr, tm), doc.text("}")])
+}
+
+// `texts` is the source text before, between and after the interpolations.
+fn format_cooked_interp(parts: Vector<StringPart>, texts: Vector<String>, tm: TriviaMap) Doc {
+  docs: Vector<Doc> = [doc.text("\"")]
+  next := 0
+
+  for part in parts {
+    case part {
+      .Literal(_) => {},
+      .Interpolation(expr) => {
+        docs = .append(doc.text(texts[next])).append(format_interpolation(expr, tm))
+        next = .inc()
+      },
+    }
+  }
+
+  doc.concat(docs.append(doc.text(texts[next])).append(doc.text("\"")))
 }
 
 // --- Helpers ---
