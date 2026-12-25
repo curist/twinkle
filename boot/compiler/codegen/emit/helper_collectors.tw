@@ -3,6 +3,7 @@
 use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.helpers.{get_sum_layout, variant_field_mono}
+use compiler.codegen.emit.variants.{is_nullable_extern_option}
 use compiler.codegen.wasm_layout.{layout_of, mono_to_key}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
 use compiler.core_ir.{FuncId}
@@ -167,11 +168,14 @@ fn collect_dict_get_inner_types_expr(expr: PreparedExpr, func: PreparedFunc, wan
   out
 }
 
-pub fn is_sum_mono(mono: MonoType, env: ResolvedEnv) Bool {
+/// Whether a value of this type becomes a `Variant` where its type is erased. An option of an
+/// extern type does too, although it is a plain reference elsewhere.
+pub fn erases_to_variant(mono: MonoType, env: ResolvedEnv) Bool {
   case mono {
     .Never => false,
     _ => case layout_of(mono, env) {
       .Sum(_) => true,
+      .Scalar(.WNullableExternref) => true,
       _ => false,
     },
   }
@@ -188,7 +192,7 @@ fn remember_sum_helper(mono: MonoType, env: ResolvedEnv, state: SumHelperState) 
   cached := case state.is_sum[key] {
     .Some(b) => b,
     .None => {
-      b := is_sum_mono(mono, env)
+      b := erases_to_variant(mono, env)
       state.is_sum[key] = b
       b
     },
@@ -197,6 +201,10 @@ fn remember_sum_helper(mono: MonoType, env: ResolvedEnv, state: SumHelperState) 
   if cached and !state.seen.has(key) {
     state.seen[key] = mono
     state.order = .append(key)
+
+    if is_nullable_extern_option(mono) {
+      return state
+    }
 
     sum_layout := get_sum_layout(mono, env)
 
@@ -218,7 +226,7 @@ pub fn collect_sum_variant_helpers(
 ) Vector<MonoType> {
   seen: Dict<String, MonoType> = Dict.new()
 
-  // Cache is_sum_mono results per mono_to_key to avoid repeated layout_of calls
+  // Cache erases_to_variant results per mono_to_key to avoid repeated layout_of calls
   // (layout_of → find_type_entry does a linear scan of env.types per call).
   // Most functions share the same MonoTypes across slots, so this reduces
   // ~N_total_slots calls down to ~N_unique_types calls.

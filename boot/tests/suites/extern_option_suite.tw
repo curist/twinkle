@@ -1,7 +1,12 @@
 // An option of an extern type is a reference that can be null, not an enum.
+use @std.testing.assert as assert
 use @std.testing as runner
 
 use tests.helpers.codegen_harness
+
+fn test_every_place() Result<Void, String> {
+  assert.equal(try codegen_harness.run_path_exit_code("boot/tests/fixtures/extern_option.tw"), 7)
+}
 
 fn test_program_for_both_compilers() Result<Void, String> {
   try codegen_harness.codegen_path("tests/run/extern_types_nullable.tw")
@@ -11,5 +16,6 @@ fn test_program_for_both_compilers() Result<Void, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("extern option")
+    .test("`.None` and `.Some` in every place", test_every_place)
     .test("builds the program that stage0 builds too", test_program_for_both_compilers)
 }

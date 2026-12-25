@@ -50,7 +50,9 @@ pub fn emit_box_to_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<Instr
     .Scalar(.WI32) => buf.append(.RefI31),
     .Scalar(.WAnyref) => buf,
     .Scalar(.WExternref) => buf.append(.AnyConvertExtern),
-    .Scalar(.WNullableExternref) => buf.append(.AnyConvertExtern),
+    // A null reference would look like a missing entry inside a dict, so `.None` of an extern
+    // type erases to a value, like that of any other option.
+    .Scalar(.WNullableExternref) => buf.append(.Call(sum_to_variant_helper_sym(mono))),
     // Records stay identity-based even across erased boundaries.
     .Record(_) => buf,
     // Typed sums erase through the generic Variant bridge so runtime equality
@@ -108,7 +110,9 @@ pub fn emit_unbox_from_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<I
     },
     .Scalar(.WAnyref) => buf,
     .Scalar(.WExternref) => buf.append(.ExternConvertAny),
-    .Scalar(.WNullableExternref) => buf.append(.ExternConvertAny),
+    .Scalar(.WNullableExternref) => buf
+      .append(.RefCast(true, .Named("rt_types__Variant")))
+      .append(.Call(variant_to_sum_helper_sym(mono))),
     .Record(r) => buf.append(.RefCast(false, .Named(r.sym))),
     .Sum(_) => buf
       .append(.RefCast(true, .Named("rt_types__Variant")))
