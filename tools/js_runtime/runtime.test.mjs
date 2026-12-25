@@ -91,6 +91,28 @@ test("bridge round-trips boxed int and float", () => {
   assert.equal(b.boxed_float_get(bf), 3.5);
 });
 
+test("a library without statements exports functions whose closures are partly unused", async () => {
+  const src = [
+    "type Foo = .{ n: Int }",
+    "fn double_x(foo: Foo) Int { foo.n * 2 }",
+    "fn call(f: fn() Int) Int { f() }",
+    "pub fn unused(n: Int) Int {",
+    "  foo := Foo.{ n }",
+    "  f := foo.double_x",
+    "  g := fn() { fn() { foo.double_x() } }",
+    "  n + 1",
+    "}",
+    "pub fn used(n: Int) Int {",
+    "  foo := Foo.{ n }",
+    "  call(foo.double_x) + call(fn() { n })",
+    "}",
+    "",
+  ].join("\n");
+  const lib = await loadLib(await compile({ source: src }, { lib: true }));
+  assert.equal(lib.unused(4), 5n);
+  assert.equal(lib.used(4), 12n);
+});
+
 test("loadLib exposes primitive and String pub exports and skips ineligible ones", async () => {
   const src = [
     "pub fn add(a: Int, b: Int) Int {",
