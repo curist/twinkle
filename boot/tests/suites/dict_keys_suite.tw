@@ -426,6 +426,39 @@ fn test_import_cycles() Result<Void, String> {
   )
 }
 
+// The type of a literal can depend on a `Byte` that comes after it. The error names the type that
+// the whole expression gives it.
+fn test_literals() Result<Void, String> {
+  declarations :=
+    \\type Many<T> = .{ items: Vector<T> }
+    \\fn eq<T>(a: Many<T>, b: Many<T>) Bool { Set.from_vector(a.items) == Set.from_vector(b.items) }
+    \\fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }
+    \\fn via<K>(k: K, l: K) Int { count([k, l]) }
+    \\b: Byte = 7
+    \\
+  assert_all(collect (code, expected) in [
+    ("println(count([1, b]) + count([1, 2]))\n", []),
+    ("println(count([[1], [b]]))\n", [bad_element("count([[1], [b]])", "Vector<Byte>")]),
+    ("println(count([[1], [2]]))\n", [bad_element("count([[1], [2]])", "Vector<Int>")]),
+    ("println(count([(1, b), (b, 2)]))\n", [bad_element("count([(1, b), (b, 2)])", "(Byte, Byte)")]),
+    ("println(via(1, b) + via([1], [b]))\n", [bad_element("via([1], [b])", "Vector<Byte>")]),
+    (
+      "println(Set.from_vector([.Some(1), Option.Some(b)]).len())\n",
+      [bad_element("Set.from_vector([.Some(1), Option.Some(b)])", "Byte?")],
+    ),
+    (
+      "fn f(x: Bool) { if x { return [1] }\n [b] }\nprintln(count([f(true)]))\n",
+      [bad_element("count([f(true)])", "Vector<Byte>")],
+    ),
+    (
+      "println(Many.{ items: [[1]] } == Many.{ items: [[b]] })\n",
+      [bad_element("Many.{ items: [[1]] } == Many.{ items: [[b]] }", "Vector<Byte>")],
+    ),
+  ] {
+    (declarations.concat(code), expected)
+  })
+}
+
 // `main` sees neither the type with the `eq` nor the module that defines it.
 fn test_rules_of_types_out_of_sight() Result<Void, String> {
   store := prelude_cache()
@@ -674,6 +707,7 @@ pub fn suite() runner.Suite {
     .test("equality", test_equality)
     .test("function values", test_function_values)
     .test("import cycles", test_import_cycles)
+    .test("literals", test_literals)
     .test("rules of types out of sight", test_rules_of_types_out_of_sight)
     .test("containers with their own methods", test_own_containers)
     .test("several uses at one place", test_uses_at_one_place)

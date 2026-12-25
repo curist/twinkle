@@ -2562,11 +2562,7 @@ fn expand_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
 // ── Synthesis ───────────────────────────────────────────────────────
 fn synth(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   case expr.kind {
-    .IntLit(_) => return .{
-      ty: .Int,
-      ctx: ctx.set_type_map_span(expr.id, expr.span.start, .Int),
-      diags,
-    },
+    .IntLit(_) => return .{ ty: .Int, ctx: ctx.set_type_map(expr.id, .Int), diags },
     _ => {},
   }
 
@@ -4211,7 +4207,7 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       },
       .MetaVar(id) => return .{ ctx: ctx.await_literal(expr, id), diags },
       _ => {
-        ctx = .set_type_map_span(expr.id, expr.span.start, .Int)
+        ctx = .set_type_map(expr.id, .Int)
         u := ctx.unify(.Int, expected, expr.span, diags)
         return .{ ctx: u.ctx, diags: u.diags }
       },

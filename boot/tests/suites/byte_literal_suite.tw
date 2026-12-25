@@ -14,6 +14,12 @@ header: String =
   \\type Tree<A> = { Leaf, Node(A, Vector<Tree<A>>) }
   \\type Pair<A> = .{ first: A, second: A }
   \\fn same<A>(x: A, y: A) A { if [x].len() == 1 { x } else { y } }
+  \\type Bag<A> = .{ items: Vector<A> }
+  \\fn eq<A>(a: Bag<A>, b: Bag<A>) Bool { Set.from_vector(a.items).len() == Set.from_vector(b.items).len() }
+  \\fn counts<A>(xs: Vector<A>) Dict<A, Int> { xs.fold(Dict.new(), fn(d: Dict<A, Int>, x: A) { d.set(x, (d[x]).unwrap_or(0) + 1) }) }
+  \\fn distinct<C: IndexRead<E>, E>(xs: C) Set<E> { s: Set<E> = Set.new()
+  \\for x in xs { s = .insert(x) }
+  \\s }
   \\fn yes() Bool { "a".len() == 1 }
   \\fn bytes_of(xs: Vector<Byte>) Int { xs.fold(0, fn(sum: Int, x: Byte) { sum * 10 + x.to_int() }) }
   \\fn ints_of(xs: Vector<Int>) Int { xs.fold(0, fn(sum: Int, x: Int) { sum * 10 + x }) }
@@ -138,6 +144,27 @@ pub fn suite() runner.Suite {
           ("f := fn(x: Bool) { if x { return 1 }\nb }\nf(false).to_int()", 7),
           ("f := fn(x: Bool) { if x { return b }\n1 }\nf(false).to_int()", 1),
           ("f := fn(x: Bool) { for i in 0..3 { if x { return i }\nreturn 1 }\n2 }\nf(true)", 0),
+        ])
+      },
+    )
+    .test(
+      "a key of a Dict and an element of a Set",
+      fn() {
+        assert_all([
+          ("bytes_of(Set.from_vector([1, b, 7, 1]).to_vector())", 17),
+          ("bytes_of(counts([1, b, 7, 1]).keys())", 17),
+          ("counts([1, b, 7])[b].unwrap_or(0)", 2),
+          ("bytes_of(distinct([1, b, 7]).to_vector())", 17),
+          ("bytes_of(counts([[1, 7], [b]][0]).keys())", 17),
+          ("f := fn(x: Bool) { if x { return [1, 7] }\n[b] }\nbytes_of(counts(f(true)).keys())", 17),
+          ("count := counts\nbytes_of(count([1, b, 7]).keys())", 17),
+          ("d := Dict.new()\nd[b] = 1\nd[1] = 2\nbytes_of(d.keys())", 71),
+          ("if Bag.{ items: [1, 7] } == Bag.{ items: [1, 7, b] } { 1 } else { 2 }", 1),
+          ("if [Bag.{ items: [1] }] == [Bag.{ items: [b] }] { 1 } else { 2 }", 1),
+          ("d := Dict.new()\nd[1] = b\nd[300] = 2\nd.keys()[1] - 290", 10),
+          ("ints_of(counts([1, 7, 1]).keys())", 17),
+          ("ints_of(distinct([1, n, 3]).to_vector())", 13),
+          ("ints_of(Set.from_vector([1, 2, 1]).to_vector())", 12),
         ])
       },
     )
