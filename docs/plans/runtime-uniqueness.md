@@ -1600,7 +1600,7 @@ it never changes its argument.
 
 **Memory.** At most half of the array is unused after growth, and a vector that shrinks keeps its
 largest array. A vector that is finished and stored keeps its room. Builders cut to
-the exact length, as before. Sharing a vector does not cut its room: the measured memory did not ask for it.
+the exact length, as before (since the eighth step, only builders of strings and boxed elements do). Sharing a vector does not cut its room: the measured memory did not ask for it.
 
 **Boxed vectors.** Not built. They are always trees. Appending to an owned one could write into a
 tail with room for 32 elements instead of copying the tail each time, which is the same idea on a
@@ -1814,6 +1814,11 @@ since their vectors are trees.
 `collect`, and a loop that only appends to a new vector, are both lowered to the same three operations:
 make a builder, push, finish. So they get the same code, also if the append is in a helper that is put in place.
 
+**Where the loop may append.** Anywhere: under `if` or in a `case`, after `continue`, in an inner loop, several times per
+round, and to several new vectors. It must not mention the vector in another way. Any other read, capture or assignment
+in the loop leaves it as it was. This holds for new vectors of unboxed elements only. For strings, boxed elements and loops that
+go on from an existing vector the append still has to be the only one and unconditional, see "Appends in some rounds only".
+
 **Which builders.** One scan of the function's own body, when its code is written out
 (`codegen/growing_arrays.tw`). The array lives in variables if the builder was made empty and is only
 pushed to, finished, or copied to another name for the same builder. Any other use leaves it a builder. No source program was
@@ -1828,13 +1833,14 @@ found where that happens. It decides nothing about ownership.
 | Elements whose representation is decided later | Does not happen. Generic functions have been specialized by then, and the type alone decides since the third step. |
 | A loop that goes on from an existing vector | Keeps the builder, which shares the leaves of that vector. |
 
-**Room.** 8 elements at first, then at least 32, then twice as many each time. The length is not estimated in
+**Room.** None before the first element, so a loop that never appends makes no array. Then 8 elements, then at least 32, then twice as many each time. The length is not estimated in
 advance, so no estimate can be wrong or too large (`collect i in 0..far` with a `break`). Starting with 4 and
 doubling was up to 1.19x of the time with the regions at 5 to 50 elements, and going from 4 to 32 at once up to 1.44x at 5.
 
-**The finished vector has no spare room**, as before. If the array is not full, its elements are copied to one
-of the exact length. Keeping the room would save about 5% to 10% of the filling and could cost twice the
-memory for as long as the vector lives.
+**The finished vector may have spare room.** It takes the array over if at least half of it is used, and is copied to its
+exact length otherwise. At first it was always copied, as builders do. That copy takes about two cycles per element, a third of
+filling a long vector, and a loop with a conditional append had not paid it before, since a vector that grows in place
+keeps its room. The price is up to twice the memory of the elements for as long as the vector lives, see "Memory" below.
 
 ### By hand first
 
@@ -1852,7 +1858,8 @@ for `Bool` 1.7x the cycles. Keeping array and count in variables removes the hea
 
 ### Results
 
-"With" is the compiler of this step. "Boxed only" and "without" are the same compiler with the vector regions limited to
+The first three tables were measured on `8c6995e9`, before loops could append anywhere and before finished vectors kept
+their room. "With" is the compiler of this step. "Boxed only" and "without" are the same compiler with the vector regions limited to
 boxed elements, or left out. All against `baseline3`, the compiler before this step. Load 2 to 3.
 
 **The three programs that kept the regions**, repeated until a run takes 0.4 s:
@@ -1895,15 +1902,49 @@ is at 0.75x to 1.02x for 5 to 30 elements with the final sizes, and at most 1.07
 | Strings and bytes | 1.00x | 0.13x |
 | Element types | 1.00x | 0.065x |
 
-"Collect Int" and "append Int" take 0.48x, and the append-only loops 0.45x to 0.61x. Of the programs that take 1 ms or more, the
-slowest are "record helper", 1.10x, and growing a stack of 200,000, 1.17x, both without a change in what they do.
-"Push and write", 0.04 ms, shows 1.66x; repeated for longer it takes the same instructions and cycles.
+Final compiler against `baseline3`: AWFY 1.02x in its own short times and at most 1.00x in instructions and 1.01x in cycles for each program alone,
+growing and shared vectors 0.93x, dicts and records 0.99x, loops that build something 0.84x, update forms 0.99x, containers 0.98x,
+strings and bytes 0.95x, element types 0.98x. "Collect Int" takes 0.37x, "append Int" 0.35x and
+"append Int, if" 0.72x.
+
+**Slower inside the larger program only.** On `8c6995e9` two programs of 1 ms or more were slower in every run:
+`bubble_direct` at 1.14x (20 ms, still so with ten times the rounds) and `record_helper` at 1.10x. Their loops are the same code. Run alone, neither
+takes more instructions, 1.000x and 0.971x, or more cycles, 1.000x and 0.988x. So it depends on what else is in the program, perhaps
+on where code or data are placed. The cause is not proven. With the final compiler, which changed neither loop, neither is above 1.05x.
+Growing a stack of 200,000 varies between 0.8x and 1.3x from run to run with the same code.
+
+### Appends in some rounds only
+
+Before, only a loop with one unconditional append got the new code. Under `if` each append was a call with an ownership check, about
+1.2x to 1.5x of a plain append. Time against `baseline3`, new vectors of `Int`:
+
+| Elements or rounds | 1 | 5 | 30 | 1,000 | 50,000 |
+| --- | --- | --- | --- | --- | --- |
+| Plain append | 0.69x | 0.36x | 0.49x | 0.36x | 0.33x |
+| Under `if`, always true | 1.01x | 0.43x | 0.42x | 0.66x | 0.68x |
+| Under `if`, every third round | 1.00x | 0.74x | 0.74x | 0.80x | 0.85x |
+| After `continue` | 0.86x | 0.82x | 0.48x | 0.51x | 0.51x |
+| Twice per round | 0.81x | 0.80x | 0.52x | 0.40x | 0.47x |
+| Under `if`, one round in 200 | 0.82x | 0.84x | 1.03x | 0.89x | 0.91x |
+| Under `if`, never true | 0.79x | 0.82x | 0.98x | 0.96x | 1.01x |
+
+Two vectors in one loop take 0.55x to 0.96x in cycles if each gets half of the elements, and up to 1.05x if both get very few. Some of the
+rare cases take up to 1.09x the instructions, and 1.14x where a loop fills two vectors in 2 rounds, but at most 1.05x the cycles.
+
+**Not for strings, boxed elements and existing vectors.** Their builder is an object that is made in advance and has to be turned into a tree.
+With the same rule loops of 1,000 rounds took 0.3x, but loops of one to five rounds that seldom append 3x to 7x. A new vector of
+strings still costs 3.7x of a plain append if the append is under an `if` that is always true, at 1,000 elements, and 5.7x at 30. As
+before this step. It needs a cheap way to start a boxed builder. For the same reason only one such vector per loop gets a builder.
 
 **The compiler building itself**, five rounds: 152 billion instructions, 11.5 to 12.1 s of processor time and 1.79 GiB, all the
-same as before. Today's compiler takes 419 billion, 28 s and 2.65 GiB.
+same as before, also with the final compiler. Today's compiler takes 419 billion, 28 s and 2.65 GiB.
 
 **Memory** of 16 million `Int`s in collected vectors of 30, 1,000 and 5,000: 272, 231 and 230 MiB, before 268, 232 and
 232, today 638, 636 and 626.
+
+With room, whole process including the compiler, for the same vectors, however they are filled: 5,000 elements in room for 8,192 take about 472 MiB instead of
+381. A conditional append took 475 before. For 30 and 1,000 elements it is within 7 MiB. Today it is about 800 for all three. These were measured without the lower
+limit of half, which does not matter at these lengths.
 
 ### The vector regions: kept
 
@@ -1931,23 +1972,25 @@ described above. It was not done, because the goal of this step was to delete th
 | Criterion | Result |
 | --- | --- |
 | No benchmark more than 5% slower without the vector regions | **missed** by records in a vector. Met for unboxed elements in instructions and cycles, not in the 0.7 ms that AWFY times |
-| `collect`, a loop with `append` and helpers cost about the same | **met**, within 0.08x of each other |
+| `collect`, a loop with `append` and helpers cost about the same | **partly met**. For new vectors of unboxed elements it holds wherever the loop appends. Under `if` or more than once per round, strings and boxed elements cost several times a plain append |
+| No form of loop more than 5% slower than before | **met** in cycles, not in instructions for some very short or rare appends |
 | Analysis within one function | **met**, one scan that follows a builder |
 | At most 1,500 lines | **missed** with the regions, see below |
-| Finished vectors have the exact length | **met** |
+| Finished vectors have the exact length | **given up** on purpose: up to twice the memory, for a third less time |
 
 ### Lines of this step
 
 | | Lines |
 | --- | --- |
-| This step, compiler: scan 95, generated code 83, runtime 63, the rest wiring | +285 −11 |
+| This step, compiler: scan, generated code, runtime, wiring | about 285 more |
 | Three optimizations of the sixth step | about 1,190 |
 | Vector regions | 1,159 |
-| **Counted against 1,500**, with all of this step | **about 2,620, missed**. About 1,460 without the regions |
+| **Counted against 1,500**, with all of this step | **about 2,630, missed**. About 1,470 without the regions |
+| Builder regions, not counted: 1,445 before, now they find appends anywhere in a loop | about 1,530 |
 
 ### Correctness
 
-All of this ran on `8c6995e9`. This text was added afterwards.
+All of this ran on `8c6995e9`, before loops could append anywhere. The checks of the final compiler follow below.
 
 | Check | Result |
 | --- | --- |
@@ -1971,7 +2014,20 @@ two and the fuzzer cover nested loops, every way to leave a body, captures, task
 - a vector is resized in place although it is still used
 
 Two more changes were not caught, rightly. Not cutting the room leaves a valid vector that takes more memory. Ignoring other uses of a builder
-changes nothing, since the compiler makes no such use today: the check only guards against a later change.
+changes nothing, since the compiler makes no such use today: the check only guards against a later change. A second finish counts as such a use,
+and a test builds one by hand.
+
+**The final compiler**, `8bc2b71e`: `make bundle-cli` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
+as does `make npm-test`. All vector fuzzers, the random programs over vectors with room in both modes, and
+`tools/program_fuzz/run.py`, 300 s normal and 200 s always-copy, found nothing. `cargo test` was not repeated, since nothing in `src/` changed.
+
+`collecting.py` could not notice before if two vectors that were built in a loop shared an array, because it looked at each only in its round. Now it keeps them,
+and writes and reads them after the loop. It appends in some rounds, several times, in inner loops, to two vectors, and
+to vectors that had elements. Some loops also read or return what they build. Three more mistakes were put in on purpose, and it caught each:
+
+- a new builder keeps the array of the one before
+- a loop that reads the vector is accepted
+- a loop that returns the vector is accepted
 
 ### What was not tested
 
@@ -2004,8 +2060,8 @@ one check for the four accesses in `swap` gives 1,254 ms, and passing the fields
 single check for straight code belongs to the experiment, as an extension of checking once per loop.
 
 Keep it only if `permute` is below 2x of today, nothing else is more than 5% slower, output is the
-same in every check, and all local optimizations together stay within 1,500 lines, which leaves
-about 300. Otherwise accept `permute` as it is.
+same in every check, and all local optimizations together stay within 1,500 lines. Without the
+vector regions about 30 are left. With them, as it is now, the limit is already exceeded. Otherwise accept `permute` as it is.
 
 ### By hand first: the simple ending in the caller
 
