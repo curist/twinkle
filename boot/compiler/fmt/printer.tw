@@ -327,7 +327,7 @@ fn emit_comment(t: Trivia) Doc {
 /// follow on the same line, so it is left for the next place that accepts comments.
 fn emit_trailing_trivia(trivia: Vector<Trivia>) Doc {
   for t in trivia {
-    if t.kind == .LineComment {
+    if is_comment_trivia(t) {
       return doc.concat([doc.text(" "), emit_comment(t)])
     }
   }

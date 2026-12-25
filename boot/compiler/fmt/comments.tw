@@ -105,8 +105,8 @@ fn smallest(slots: Vector<CommentSlot>) CommentSlot {
   )
 }
 
-// Add comments to those before a token. A comment from after the token goes last, but a doc
-// comment has to stay right in front of what it describes.
+// Add comments to those before a token. A comment from after the token goes behind them, but a
+// doc comment has to stay right in front of what it describes, and to start its description.
 fn with_added(own: Vector<Trivia>, added: Vector<Trivia>, token_start: Int) Vector<Trivia> {
   docs_start := own.len()
 
@@ -116,5 +116,9 @@ fn with_added(own: Vector<Trivia>, added: Vector<Trivia>, token_start: Int) Vect
 
   before := added.filter(fn(t) { t.span.start < token_start })
   after := added.filter(fn(t) { t.span.start >= token_start })
-  before.concat(own.slice(0, docs_start)).concat(after).concat(own.slice(docs_start, own.len()))
+  before
+    .concat(own.slice(0, docs_start))
+    .concat(after.filter(fn(t) { t.kind != .DocComment }))
+    .concat(own.slice(docs_start, own.len()))
+    .concat(after.filter(fn(t) { t.kind == .DocComment }))
 }

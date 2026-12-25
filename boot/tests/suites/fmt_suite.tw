@@ -154,6 +154,20 @@ pub fn suite() runner.Suite {
         "use lib.{\n  // about a\n  a,\n  b, // about b\n  // last\n}\nuse m.{\n  // about c\n  c,\n  d,\n}\n",
       ),
     )
+    .test(
+      "keeps a doc comment at the end of its line",
+      formats_to(
+        "x := 1 /// about x\nfn g() {}\ntype C = {\n  Red, /// r\n  Green, /// g\n}\ntype R = .{\n  a: Int, /// a\n  b: Int /// b\n}\nextern m {\n  fn f() /// f\n  type T /// t\n}\ny := case x {\n  1 => 2, /// one\n  _ => 3 /// other\n}\n",
+        "x := 1 /// about x\n\nfn g() {}\n\ntype C = {\n  Red, /// r\n  Green, /// g\n}\n\ntype R = .{\n  a: Int, /// a\n  b: Int, /// b\n}\n\nextern m {\n  fn f() /// f\n  type T /// t\n}\n\ny := case x {\n  1 => 2, /// one\n  _ => 3, /// other\n}\n",
+      ),
+    )
+    .test(
+      "a doc comment inside a declaration does not start its description",
+      formats_to(
+        "/// Main.\nfn f()\n/// Result.\nInt { 1 }\n",
+        "/// Main.\n/// Result.\nfn f() Int {\n  1\n}\n",
+      ),
+    )
     .test("formats tuple literals and types, idempotent", test_tuple_formatting)
     .test("keeps parens around a not'd binary expression", test_unary_not_preserves_binary_parens)
     .test("keeps parens around a negated binary expression", test_unary_neg_preserves_binary_parens)
