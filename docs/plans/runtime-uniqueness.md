@@ -1831,6 +1831,16 @@ These still append one by one, with an ownership check each time:
 - a loop after a single append to the same vector
 - a vector that is declared outside a loop and set to `[]` in each round
 - strings, boxed elements and vectors that go on from another, if they are declared in the body of a loop or branch
+- an `if` or `case` as a value, `out = if c { out.append(x) } else { out }`, 1.28x of the same as a statement
+- a helper that appends in some cases only, `out = add_if(out, x)`, also 1.28x. A helper that always appends is fine
+- two appends in one expression, `out = out.append(a).append(b)`
+- a vector in a field of a record, `r.xs = .append(x)`
+- `xs.fold([], fn(acc, x) { acc.append(x) })`
+- a loop that looks at the vector, as in `if out.len() >= max { break }` or a `return` of the vector
+- a vector built in a `defer` of a function with several exits. The deferred body is copied to each exit, and the copies cannot be told apart. The region
+  report shows them as `NOT REWRITTEN`
+
+A vector that starts as `[x]`, `Vector.make(0, ..)`, a slice, or what a function returns goes on from another vector, also if that is empty.
 
 **Which builders.** One scan of the function's own body, when its code is written out
 (`codegen/growing_arrays.tw`). The array lives in variables if the builder was made empty and is only
@@ -1970,7 +1980,29 @@ of strings would take 0.2x to 0.3x at 30 to 1,000 elements. And **a string built
 take 80 ms, with a builder well below 1 ms. A builder that costs nothing until the first element, or only after a few, would solve both.
 
 **Visible in the report.** `twk ir --regions` now says `NOT REWRITTEN` for a region that was accepted and then not rewritten, and a test checks that this does not happen for
-five kinds of loops in five places. In the compiler itself 1 of 59 accepted regions is not rewritten, down from 30, because its loop has a builder already.
+five kinds of loops in five places. In the compiler itself 1 of 78 accepted regions is not rewritten, down from 35 of 111, because its loop has a builder already.
+
+**Loops that are left from within.** `for true { if i == n { break }  out = .append(i)  .. }` was not found at first: the search for appends looked only beside the exit test. Now
+the whole loop is searched. Time against `baseline3`, `Int`:
+
+| Elements | 1 | 5 | 30 | 1,000 | 50,000 |
+| --- | --- | --- | --- | --- | --- |
+| Exit first | 0.92x | 0.59x | 0.65x | 0.60x | 0.62x |
+| Exit last | 0.92x | 0.61x | 0.65x | 0.59x | 0.62x |
+| Exit between two appends | 0.66x | 0.67x | 0.59x | 0.41x | 0.42x |
+| Append in the `else` of the exit | 0.60x | 0.48x | 0.54x | 0.34x | 0.42x |
+| The same as `for i < n` | 0.58x | 0.48x | 0.54x | 0.34x | 0.42x |
+
+"Exit last" took 1.28x at first at 50,000 elements, with 0.80x of the instructions. V8 puts `more_room` into the loop and then kept the loop's own counter on the stack, so each round waited
+for it. The compiler now marks that branch as unlikely in the standard section for branch hints. That also made appends in some or several places per round faster, up to 0.48x instead of
+0.71x. A vector of exactly one element pays for it, since there the branch is always taken: the worst form takes 1.08x of the cycles of `baseline3`, before 0.96x.
+
+**A wrong result found on the way**, in every compiler so far, also today's. In
+
+    for true { if i == n { break } else { s = s.concat("a") }  t = t + s.len()  i = i + 1 }
+
+`s.len()` gave the length from before the loop, and `return s` in that place the old string. The same went for vectors. The detector looked for other uses only in the branch beside the exit, not in what follows it. Now a
+loop where the value is mentioned after that branch keeps its appends, or is searched as a whole for new vectors of unboxed elements. **`main` still has this mistake.**
 
 **Not for strings, boxed elements and existing vectors.** Their builder is an object that is made in advance and has to be turned into a tree.
 With the same rule loops of 1,000 rounds took 0.3x, but loops of one to five rounds that seldom append 3x to 7x. A new vector of
@@ -2021,7 +2053,7 @@ described above. It was not done, because the goal of this step was to delete th
 | --- | --- |
 | No benchmark more than 5% slower without the vector regions | **missed** by records in a vector. Met for unboxed elements in instructions and cycles, not in the 0.7 ms that AWFY times |
 | `collect`, a loop with `append` and helpers cost about the same | **partly met**. For new vectors of unboxed elements it holds wherever the loop appends and in whichever body the vector is declared, if the loop is in the same one. The exceptions are listed under "Where the vector may be declared". Strings and boxed elements cost several times a plain append under `if`, more than once per round, or declared in an inner body |
-| No form of loop more than 5% slower than before | **met** |
+| No form of loop more than 5% slower than before | **met**, except for vectors of exactly one element in the bodies of two loops, 1.08x in cycles |
 | Analysis within one function | **met**, one scan that follows a builder |
 | At most 1,500 lines | **missed** with the regions, see below |
 | Finished vectors have the exact length | **given up** on purpose: up to twice the memory of the elements, for a third less time |
@@ -2030,11 +2062,11 @@ described above. It was not done, because the goal of this step was to delete th
 
 | | Lines |
 | --- | --- |
-| This step, compiler: scan, generated code, runtime, wiring | about 260 more |
+| This step, compiler: scan, generated code, runtime, wiring | about 310 more, 50 of them for branch hints in the Wasm writer |
 | Three optimizations of the sixth step | about 1,190 |
 | Vector regions | 1,159 |
-| **Counted against 1,500**, with all of this step | **about 2,610, missed**. About 1,450 without the regions |
-| Builder regions, not counted: 1,445 before, now they find appends anywhere in a loop, in any body | about 1,540 |
+| **Counted against 1,500**, with all of this step | **about 2,660, missed**. About 1,500 without the regions, so exactly at the limit |
+| Builder regions, not counted: 1,445 before, now they find appends anywhere in a loop, in any body | about 1,550 |
 
 ### Correctness
 
@@ -2065,9 +2097,10 @@ Two more changes were not caught, rightly. Not cutting the room leaves a valid v
 changes nothing, since the compiler makes no such use today: the check only guards against a later change. A second finish counts as such a use,
 and a test builds one by hand.
 
-**The final compiler**, `0d9f1b68`: `make bundle-cli` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
-as does `make npm-test`. All vector fuzzers, the random programs over vectors with room in both modes, and
-`tools/program_fuzz/run.py`, 300 s normal and 200 s always-copy, found nothing. `cargo test` was not repeated, since nothing in `src/` changed.
+**The final compiler**, `3b80f34b`: `make bundle-cli` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
+as does `make npm-test`. `collecting.py`, `growing.py`, the random programs over vectors with room in both modes, and
+`tools/program_fuzz/run.py`, 200 s normal and 150 s always-copy, found nothing. The other vector fuzzers last ran on `0d9f1b68`. `cargo test` was not repeated, since nothing in `src/` changed.
+`collecting.py` now needs the new compiler as its reference too, since `baseline3` fails on loops that are left from within. It checks against its own model in any case.
 
 `collecting.py` could not notice before if two vectors that were built in a loop shared an array, because it looked at each only in its round. Now it keeps them,
 and writes and reads them after the loop. It appends in some rounds, several times, in inner loops, to two vectors, and
@@ -2077,6 +2110,8 @@ in branches. Three more mistakes were put in on purpose, and it caught each:
 - a new builder keeps the array of the one before
 - a loop that reads the vector is accepted
 - a loop that returns the vector is accepted
+
+The fixture also catches a start that is taken for new although it was empty only in the first round.
 
 ### What was not tested
 
@@ -2109,8 +2144,8 @@ one check for the four accesses in `swap` gives 1,254 ms, and passing the fields
 single check for straight code belongs to the experiment, as an extension of checking once per loop.
 
 Keep it only if `permute` is below 2x of today, nothing else is more than 5% slower, output is the
-same in every check, and all local optimizations together stay within 1,500 lines. Without the
-vector regions about 50 are left. With them, as it is now, the limit is already exceeded. Otherwise accept `permute` as it is.
+same in every check, and all local optimizations together stay within 1,500 lines. Even without the
+vector regions nothing is left. With them, as it is now, the limit is exceeded by more than 1,100. Otherwise accept `permute` as it is.
 
 ### By hand first: the simple ending in the caller
 
