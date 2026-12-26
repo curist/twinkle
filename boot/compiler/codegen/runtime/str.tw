@@ -2,6 +2,7 @@
 //!
 //! Mirrors stage0 src/runtime/str.rs.
 
+use compiler.codegen.runtime.owned_vec.{doubled}
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
 
 // Cross-module qualified names (already linked form)
@@ -487,8 +488,8 @@ fn from_bool_fn() FuncDef {
 // The first piece is the chunk itself. If such a piece or the chunk behind it is as long as the
 // whole, the three are joined into a new whole, at least twice as long. That copies no more than
 // one plain `concat` does, and one string less was made before. Otherwise the piece moves to an
-// array of twice the length and 8 bytes more, and from then on it only does that. So a long
-// whole is not copied again.
+// array of twice the length and 8 bytes more, see `doubled`, and from then on it only does that.
+// So a long whole is not copied again.
 fn grow_fn() FuncDef {
   ts := t_STRING
   len := fn(of: Int) Vector<Instr> {
@@ -528,17 +529,9 @@ fn grow_fn() FuncDef {
       .append(.I32GeU)
       .concat(len(3))
       .concat(len(0))
+      .concat([.I32GeU, .I32Or, .I32And, .If(.None, join, []), .I32Const(0)])
+      .concat(doubled([.LocalGet(4), .I32Const(4), .I32Add], .I8))
       .concat([
-        .I32GeU,
-        .I32Or,
-        .I32And,
-        .If(.None, join, []),
-        .I32Const(0),
-        .LocalGet(4),
-        .I32Const(2),
-        .I32Mul,
-        .I32Const(8),
-        .I32Add,
         .ArrayNew(ts),
         .LocalSet(5),
         .LocalGet(5),

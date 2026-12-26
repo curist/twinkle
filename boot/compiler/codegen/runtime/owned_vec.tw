@@ -46,6 +46,26 @@ pub type Family = .{
   val: ValType,
 }
 
+// V8 makes no array longer than this many bytes, other engines may stop earlier.
+most_BYTES := 1073741760
+
+/// Twice `length`, for an array that has become too short. From more than half of what an array
+/// can have it is all of that.
+pub fn doubled(length: Vector<Instr>, elem: ValType) Vector<Instr> {
+  most := most_BYTES
+    / case elem {
+      .I64 => 8,
+      .F64 => 8,
+      .I32 => 4,
+      _ => 1,
+    }
+  [Instr.I32Const(most)]
+    .concat(length)
+    .concat([.I32Const(2), .I32Mul])
+    .concat(length)
+    .concat([.I32Const(most / 2), .I32Sub, .I32Const(most / 2), .I32LtU, .Select])
+}
+
 fn family_boxed() Family {
   .{
     suffix: "",

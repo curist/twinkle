@@ -23,8 +23,8 @@
 
 use compiler.codegen.runtime.arr.{concat_with, sort_numbers_between}
 use compiler.codegen.runtime.owned_vec.{
-  Family, add_functions, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT, pv_SHIFT,
-  pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN, vi_SIZES,
+  Family, add_functions, doubled, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT,
+  pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN, vi_SIZES,
 }
 use compiler.codegen.runtime.retype.{retyped}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
@@ -715,6 +715,15 @@ fn push_leaf_fn(f: Family) FuncDef {
   }
 }
 
+// What an array has for each element. Bytes are packed.
+fn elem_type(f: Family) ValType {
+  if f.suffix == "_byte" {
+    .I8
+  } else {
+    f.elem
+  }
+}
+
 // grow(vec) — more room for a flat vector that is owned.
 fn grow_fn(f: Family) FuncDef {
   // L1=length, L2=new array
@@ -724,11 +733,9 @@ fn grow_fn(f: Family) FuncDef {
     results: [],
     locals: [.I32, leaf_null(f)],
     body: field(f, pv_LEN)
+      .concat([.LocalSet(1)])
+      .concat(doubled([.LocalGet(1)], elem_type(f)))
       .concat([
-        .LocalSet(1),
-        .LocalGet(1),
-        .I32Const(2),
-        .I32Mul,
         .I32Const(least_ROOM),
         .LocalGet(1),
         .I32Const(least_ROOM / 2),
@@ -767,17 +774,8 @@ fn more_room_fn(f: Family) FuncDef {
       .append(.ArrayLen)
       .append(.I32Eqz)
       .append(.If(.None, [.I32Const(least_ROOM), .ArrayNewDefault(f.leaf), .Return], []))
-      .concat(old)
-      .concat([
-        .ArrayLen,
-        .I32Const(2),
-        .I32Mul,
-        .ArrayNewDefault(f.leaf),
-        .LocalSet(1),
-        .LocalGet(1),
-        .RefAsNonNull,
-        .I32Const(0),
-      ])
+      .concat(doubled(old.append(.ArrayLen), elem_type(f)))
+      .concat([.ArrayNewDefault(f.leaf), .LocalSet(1), .LocalGet(1), .RefAsNonNull, .I32Const(0)])
       .concat(old)
       .append(.I32Const(0))
       .concat(old)
@@ -1425,7 +1423,9 @@ fn builder_push_raw_fn(f: Family) FuncDef {
   store := fn(i: Int, value: Vector<Instr>) Vector<Instr> {
     ins([.LocalGet(0), .RefAsNonNull, .I32Const(i)]).concat(value).append(.ArraySet(t_BUILDER))
   }
-  grow := ins([f.zero, .LocalGet(2), .I32Const(1), .I32Shl, .ArrayNew(f.leaf), .LocalSet(4)])
+  grow := ins([f.zero])
+    .concat(doubled([.LocalGet(2)], elem_type(f)))
+    .concat([.ArrayNew(f.leaf), .LocalSet(4)])
     .concat([
       .LocalGet(4),
       .RefAsNonNull,
