@@ -297,6 +297,31 @@ for i in 0..2 {
 }
 check("read by what changes it", "${grid[0]} ${grid[1]}", "373 744")
 
+// Read only by the functions that `==` and interpolation call.
+type Tagged = .{ n: Int }
+
+fn eq(a: Tagged, b: Tagged) Bool {
+  a.n == b.n and marks[0] % 2 == 1
+}
+
+fn to_string(t: Tagged) String {
+  "${t.n}:${marks}:${tail}"
+}
+
+marks := [1]
+tail := "."
+equal: Vector<Bool> = []
+shown: Vector<String> = []
+for i in 0..3 {
+  equal = .append(Tagged.{ n: 1 } == Tagged.{ n: 1 })
+  marks = .append(i)
+  marks[0] = marks[0] + 1
+  tail = .concat("!")
+  shown = .append("${[Tagged.{ n: i }]}")
+}
+check("read by an own eq", "${equal}", "[true, false, true]")
+check("read by an own to_string", shown[2], "[2:[4, 0, 1, 2]:.!!!]")
+
 if failed.get() > 0 {
   error("${failed.get()} mismatches")
 }

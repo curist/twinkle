@@ -11,7 +11,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.anf_analysis.{collect_free_locals}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{map_bodies, next_local_id}
+use compiler.opt.analysis.{is_loop, map_bodies, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
@@ -157,11 +157,7 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
         },
         .None => {},
       }
-      within := in_loop
-        or case op {
-          .ALoop(_) => true,
-          _ => false,
-        }
+      within := in_loop or is_loop(op)
       op = map_bodies(op, fn(b) { inl.walk(b, within, nesting) })
       .Let(local, op, sp, inl.walk(rest, in_loop, nesting))
     },

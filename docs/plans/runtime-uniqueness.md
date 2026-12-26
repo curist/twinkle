@@ -2340,7 +2340,7 @@ below. This is the first form anyone writes, as a program has no `main` function
 Only top-level code stores to such a variable. Named functions read it when they run; closures of top-level code have a
 copy. So the pass `opt/module_vars.tw` keeps variables in local ones:
 
-- A variable that no function and no other module mentions is a local variable altogether.
+- A variable that a loop uses and that no function and no other module mentions is a local variable altogether.
 - Any other one is held in a local during the outermost loop that stores to it, and stored back after that loop, if nothing
   that runs in the loop reads it. The module variable is empty meanwhile, so that the vector in it has one owner.
 
@@ -2363,9 +2363,12 @@ What makes such a loop slow again. Each costs what it cost before, not more:
 - The loop calls a function that reads the variable, directly or through others. A string is quadratic then, and a write to a
   vector copies a path. The same holds if it calls a function value, also through an iterator or `Cell.update`, and a function
   that reads the variable is used as a value anywhere.
-- The program spawns tasks, the loop does something that may wait, `println` included, and a function that reads the variable
-  is used as a value anywhere.
+- The program spawns tasks, the loop does something that may wait, and a function that reads the variable is used as a value
+  anywhere. What may wait is awaiting, yielding, a send or receive on a channel, and any call of an `extern` function, which
+  `time.sleep` and most of the standard library's host access are. Ranges, cells, `println` and `error` do not.
 - The loop has a `return` at the top level, and a function reads the variable.
+- The file has more than 500 variables that loops use. Those after the first 500 are held during a loop only, and after 500
+  times not even that (`max_moved_variables`). The engine limits the locals of a function, and passes take longer with many.
 
 Two forms are faster than before but not as fast as in a function: vectors with elements that are references, if a function
 reads the variable, and vectors that a function reads in a program that spawns tasks. A suspended task may still have the

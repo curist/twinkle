@@ -1,6 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.base_env.{builtin_env}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_ir.{AbiContract}
 use compiler.core_ir.{FuncId}
@@ -227,6 +228,47 @@ pub fn suite() runner.Suite {
         fid := try reg.try_method_id("Vector", "len").ok_or("expected Some")
         try assert.equal(fid.id, reg.id("vector$len").id)
         .Ok({})
+      },
+    )
+    .test(
+      "a builtin that is given a function is known to call one",
+      fn() {
+        env := builtin_env()
+        reg := make_builtin_registry()
+        for entry in reg.entries {
+          takes_function := case env.lookup_function(entry.name) {
+            .Some(sig) => sig.params.any(fn(p) {
+              case p {
+                .Function(_, _) => true,
+                _ => false,
+              }
+            }),
+            .None => false,
+          }
+
+          if takes_function and !entry.calls_function() {
+            return .Err("${entry.name} takes a function, which its ABI does not say")
+          }
+        }
+
+        next := try reg.entry(reg.id("iterator$next")).ok_or("missing")
+        assert.is_true(next.calls_function())
+      },
+    )
+    .test(
+      "only builtins that switch tasks count as waiting",
+      fn() {
+        waiting := collect entry in make_builtin_registry().entries {
+          if !entry.may_wait() or entry.name.starts_with("host_") {
+            continue
+          }
+
+          entry.name
+        }
+        assert.equal(
+          waiting,
+          ["task$await", "task$try_await", "task$yield", "channel$send", "channel$recv"],
+        )
       },
     )
     .test(

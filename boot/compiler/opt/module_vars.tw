@@ -4,8 +4,8 @@
 //! Only top-level code stores to a module variable. Named functions read it when they run,
 //! while closures of top-level code have a copy (see `lower_core/top_level_captures.tw`).
 //!
-//!   - A variable that no function and no other module mentions is a local variable of the
-//!     top-level code altogether.
+//!   - A variable that a loop uses and that no function and no other module mentions is a local
+//!     variable of the top-level code altogether.
 //!   - Any other one is held in a local during a loop that stores to it, and stored back after
 //!     the loop, if nothing that runs in the loop reads it. It is the outermost such loop.
 //!
@@ -18,7 +18,7 @@ use compiler.anf_analysis.{op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, GlobalId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{Step, bodies, followed_by, map_bodies, next_local_id}
+use compiler.opt.analysis.{Step, bodies, followed_by, is_loop, map_bodies, next_local_id}
 use compiler.opt.defer_elim.{Renames, remap_expr, remap_op}
 
 // What a piece of code mentions itself. `calls_unknown` is set for a call through a function
@@ -26,6 +26,9 @@ use compiler.opt.defer_elim.{Renames, remap_expr, remap_op}
 type Facts = .{
   globals: Dict<Int, Bool>,
   stored: Dict<Int, Bool>,
+  // Those of `globals` that a loop mentions, and whether the code at hand is in one.
+  looped: Dict<Int, Bool>,
+  in_loop: Bool,
   calls: Dict<Int, Bool>,
   taken: Dict<Int, Bool>,
   calls_unknown: Bool,
@@ -33,17 +36,22 @@ type Facts = .{
   returns: Bool,
 }
 
+// How many variables of a file become locals, and how many times one is held during a loop. The
+// others stay as they are. The engine has a limit on locals, and passes take longer with many.
+max_moved_variables := 500
+
 type Holder = .{
   builtins: BuiltinRegistry,
   functions: Dict<Int, Facts>,
   // The functions whose value is taken.
   taken: Dict<Int, Bool>,
   has_tasks: Bool,
-  // The variables that only one function mentions.
+  // The variables that loops use and only one function mentions.
   own: Dict<Int, Bool>,
   global_types: Dict<Int, MonoType>,
   // Of the function that is rewritten.
   next: Cell<Int>,
+  room: Cell<Int>,
   types: Cell<Dict<Int, MonoType>>,
 }
 
@@ -56,6 +64,7 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
     own: Dict.new(),
     global_types: module.global_monos,
     next: Cell.new(0),
+    room: Cell.new(0),
     types: Cell.new(Dict.new()),
   }
   spawn := builtins.id("task$spawn")
@@ -72,7 +81,7 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
     h.taken = .merge(facts.taken)
     h.has_tasks = h.has_tasks or facts.calls.has(spawn.id)
     for gid in facts.globals.keys() {
-      if h.own.has(gid) {
+      if h.own.has(gid) or !facts.looped.has(gid) {
         shared[gid] = true
       }
       h.own[gid] = true
@@ -86,7 +95,10 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
     if f.is_init {
       h.next.set(next_local_id(f))
       h.types.set(f.op_result_mono)
-      f.body = h.hold_in_loops(h.localize_own(f.body))
+      h.room.set(max_moved_variables)
+      f.body = h.localize_own(f.body)
+      h.room.set(max_moved_variables)
+      f.body = h.hold_in_loops(f.body)
       f.op_result_mono = h.types.get()
     }
     f
@@ -193,6 +205,11 @@ fn fresh(h: Holder, ty: MonoType) LocalId {
 
 // A variable whose value never arrives has no type.
 fn fresh_for(h: Holder, gid: GlobalId) LocalId? {
+  if h.room.get() == 0 {
+    return .None
+  }
+
+  h.room.set(h.room.get() - 1)
   h.global_types[gid.id].map(fn(ty) { h.fresh(ty) })
 }
 
@@ -201,6 +218,8 @@ fn no_facts() Facts {
   .{
     globals: Dict.new(),
     stored: Dict.new(),
+    looped: Dict.new(),
+    in_loop: false,
     calls: Dict.new(),
     taken: Dict.new(),
     calls_unknown: false,
@@ -238,37 +257,40 @@ fn gather_op(f: Facts, op: AnfOp, builtins: BuiltinRegistry) Facts {
     .ACall(_, _) => f.calls_unknown = true,
     .AMakeClosure(fid, _) => f.taken[fid.id] = true,
     .AGlobalSet(gid, _) => {
-      f.globals[gid.id] = true
+      f = .mention(.AGlobalLocal(gid))
       f.stored[gid.id] = true
     },
     _ => {},
   }
   f = atoms.fold(f, fn(acc, a) { acc.mention(a) })
-  bodies(op).fold(f, fn(acc, body) { acc.gather(body, builtins) })
+  outside := f.in_loop
+  f.in_loop = outside or is_loop(op)
+  f = bodies(op).fold(f, fn(acc, body) { acc.gather(body, builtins) })
+  f.in_loop = outside
+  f
 }
 
 fn mention(f: Facts, a: Atom) Facts {
   case a {
-    .AGlobalLocal(gid) => f.globals[gid.id] = true,
+    .AGlobalLocal(gid) => {
+      f.globals[gid.id] = true
+
+      if f.in_loop {
+        f.looped[gid.id] = true
+      }
+    },
     .AGlobalFunc(fid) => f.taken[fid.id] = true,
     _ => {},
   }
   f
 }
 
-// Types whose builtin functions neither call a function they are given nor wait.
-quiet_types := ["string", "vector", "dict", "int", "float", "bool", "byte"]
-
 fn call(f: Facts, fid: FuncId, builtins: BuiltinRegistry) Facts {
   f.calls[fid.id] = true
   case builtins.by_id[fid.id] {
     .Some(entry) => {
-      type_name := entry.name.split("$")[0]
-      cond {
-        quiet_types.contains(type_name) => {},
-        type_name == "iterator" or entry.name == "cell$update" => f.calls_unknown = true,
-        _ => f.waits = true,
-      }
+      f.calls_unknown = f.calls_unknown or entry.calls_function()
+      f.waits = f.waits or entry.may_wait()
     },
     .None => {},
   }

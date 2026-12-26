@@ -22,7 +22,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bodies}
+use compiler.opt.analysis.{bodies, is_loop}
 
 pub type BuilderRegionKey = .{
   func_id: Int,
@@ -208,13 +208,6 @@ fn chain_goes_on(expr: AnfExpr, partial: LocalId, acc: LocalId, push_id: FuncId)
     }
   }
   false
-}
-
-fn is_loop(op: AnfOp) Bool {
-  case op {
-    .ALoop(_) => true,
-    _ => false,
-  }
 }
 
 fn leaves_round(expr: AnfExpr) Bool {

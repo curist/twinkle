@@ -211,3 +211,10 @@ pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
     _ => op,
   }
 }
+
+pub fn is_loop(op: AnfOp) Bool {
+  case op {
+    .ALoop(_) => true,
+    _ => false,
+  }
+}

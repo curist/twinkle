@@ -1,0 +1,21 @@
+// Calls a function of the file that uses it. See `module_loops_across.tw`.
+kept: Cell<Vector<fn() String>> = Cell.new([])
+total := 0
+sizes: Vector<Int> = []
+
+pub fn keep(f: fn() String) Void {
+  kept.set([f])
+}
+
+pub fn look() String {
+  kept.get()[0]()
+}
+
+pub fn summary() String {
+  "${total} ${sizes}"
+}
+
+for i in 0..4 {
+  total = total + i
+  sizes = .append(total)
+}
