@@ -314,9 +314,37 @@ fn test_compared_short_forms() Result<Void, String> {
   .Ok({})
 }
 
+// The argument of the closure is a literal that waits for the type of `n`. The operand has the
+// type of `v` all the same, which can be compared with an `Int`.
+fn test_literals_inside_operands() Result<Void, String> {
+  for op in ["==", "!=", "<", ">=", "+", "&"] {
+    for call in ["(fn(n) { v })(5)", "(fn(n, k) { v })(5, [3])", "(fn(n) { fn(k) { v } })(5)(6)"] {
+      for other in ["3", "300", "v", "(v + v)", "(fn(n) { 7 })(5)", "(fn(n) { v + v })(5)", call] {
+        for operation in ["${call} ${op} ${other}", "${other} ${op} ${call}"] {
+          for source in [
+            "v := \"a\".utf8_bytes()[0]\nprintln(${operation})",
+            "f := fn(v) { ${operation} }\nprintln(f(\"a\".utf8_bytes()[0]))",
+          ] {
+            found := messages(source)
+
+            if !found.is_empty() {
+              return .Err("${found}: ${source}")
+            }
+          }
+        }
+      }
+    }
+  }
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("open_operators")
+    .test(
+      "a literal inside an operand does not wait for the other one",
+      test_literals_inside_operands,
+    )
     .test("the types are told after the use", test_same_as_annotated)
     .test("the values are right", test_values)
     .test("the parameters of a closure", test_closure_parameters)

@@ -6566,9 +6566,28 @@ fn synth_comparison(
 // An operand of a comparison. An `Int` can be compared with a `Byte`, so the other operand does
 // not make a literal a `Byte`, as it does in `[1] == [b]`.
 fn synth_operand(ctx: InferCtx, expr: Expr, outer: Int, diags: Vector<DiagKind>) SynthOut {
+  own := ctx.short_forms.len()
+
   case expr.kind {
     .IntLit(_) => ctx.synth(expr, diags),
-    _ => ctx.synth_part(expr, diags).decided_operand(outer),
+    _ => ctx.synth_part(expr, diags).decided_operand(outer).settled_inside(own),
+  }
+}
+
+// The other operand tells nothing to a short form that is not part of the type of `r`, such as
+// the argument in `(fn(n) { b })(5) < 3`.
+fn settled_inside(r: SynthOut, outer: Int) SynthOut {
+  ids := metas_of(zonk(r.ty, r.ctx.subst), [])
+  told := r.ctx.short_forms
+    .slice(outer, r.ctx.short_forms.len())
+    .any(fn(form) {
+      metas_of(zonk(form.ty, r.ctx.subst), []).any(fn(id) { ids.contains(id) })
+    })
+
+  if told {
+    r
+  } else {
+    r.settled(outer)
   }
 }
 
@@ -6672,7 +6691,7 @@ fn try_eq_directional(
 
   // An `Int` can be compared with a `Byte`, so then an open type stays open.
   if lr.ctx.short_forms.len() == outer and (is_int_or_byte(known) or is_meta_var(known)) {
-    rr := lr.ctx.synth_unexpected(check_side, lr.diags).decided_operand(outer)
+    rr := lr.ctx.synth_unexpected(check_side, lr.diags).decided_operand(outer).settled_inside(outer)
     found := zonk(rr.ty, rr.ctx.subst)
     fits := found == known or is_meta_var(found) or is_meta_var(known)
 
