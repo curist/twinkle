@@ -248,6 +248,61 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
+      "an accumulator that is used after the arm with its fold rejects",
+      fn() Result<Void, String> {
+        for loop in [
+          ("acc := \"\"", "acc = acc.concat(\"a\")"),
+          ("acc: Vector<String> = []", "acc = acc.append(\"a\")"),
+          ("acc: Vector<Int> = []", "acc = acc.append(i)"),
+          ("acc := base", "acc = acc.append(i)"),
+        ] {
+          (seed, fold) := loop
+          for exit in [
+            "if i == 3 { break } else { ${fold} }",
+            "if i != 3 { ${fold} } else { break }",
+          ] {
+            reasons := fn(after: String) Vector<String> {
+              candidates_for(
+                "fn m(base: Vector<Int>) Void {\n  ${seed}\n  i := 0\n  for true { ${exit}  ${after}  i = i + 1 }\n  println(\"\${acc.len()}\")\n}\nm([])\n",
+              )
+                .filter(fn(c) { c.func == "m" })
+                .map(fn(c) { c.reason })
+            }
+            try assert.equal(reasons(""), [""])
+            for after in [
+              "i = i + acc.len()",
+              "if i == 2 { println(\"\${acc.len()}\")  return }",
+              fold,
+            ] {
+              found := reasons(after)
+              try assert.equal(found.len(), 1)
+              try assert.str_contains(found[0], "accumulator referenced outside the fold")
+            }
+          }
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "a fold in a loop with a condition or over a collection is still a region",
+      fn() Result<Void, String> {
+        for loop in [
+          "for i < 3 { acc = acc.append(i)  i = i + 1 }",
+          "for k in 0..3 { acc = acc.append(k) }",
+          "for x in base { acc = acc.append(x) }",
+          "for x, k in base { acc = acc.append(x + k) }",
+        ] {
+          try assert.equal(
+            certified_count(
+              "fn m(base: Vector<Int>) Void {\n  acc: Vector<Int> = []\n  i := 0\n  ${loop}\n  println(\"\${acc.len()} \${i}\")\n}\nm([1])\n",
+            ),
+            1,
+          )
+        }
+        .Ok({})
+      },
+    )
+    .test(
       "early return of accumulator rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(

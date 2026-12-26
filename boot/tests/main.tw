@@ -91,6 +91,7 @@ use .suites.lint_command_suite
 use .suites.lint_fix_suite
 use .suites.lint_pass_suite
 use .suites.long_programs_suite
+use .suites.loop_exit_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
 use .suites.lsp_diagnostics_suite
@@ -424,6 +425,7 @@ runner.run_all([
   uniqueness_guard_suite.suite(),
   dry_run_suite.suite(),
   builder_region_suite.suite(),
+  loop_exit_suite.suite(),
   mutvec_region_suite.suite(),
   variant_specialize_suite.suite(),
   mutvec_call_suite.suite(),
