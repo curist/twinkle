@@ -8,7 +8,7 @@ vectors are stored, which removes the boxing problem. A fourth did the same for 
 analysis on the spike branch, where the compiler now builds itself in about a quarter of the
 time. A sixth recovered most of the speed lost with three small local optimizations. A seventh gave
 flat vectors room to grow, so that stacks and heaps built by `append` stay fast. An eighth fills
-new vectors without a builder. See the findings of each. Nothing here is adopted.
+new vectors without a builder, and a ninth builds strings in the same way. See the findings of each. Nothing here is adopted.
 
 ## Goal
 
@@ -1808,15 +1808,15 @@ because loops over vectors of records lose a lot without them.
 
 **What holds the vector.** While it is filled there is no vector. The function keeps the array and the
 number of elements in two variables of its own, and stores each element itself, without a call. Finishing makes
-the header. This applies to `Int`, `Bool`, `Float` and `Byte`. Strings and boxed elements keep the builder,
-since their vectors are trees.
+the header. This applies to `Int`, `Bool`, `Float` and `Byte`. Vectors of strings and of other boxed elements keep the builder,
+since they are trees. Strings themselves got a form of their own in the ninth step.
 
 `collect`, and a loop that only appends to a new vector, are both lowered to the same three operations:
 make a builder, push, finish. So they get the same code, also if the append is in a helper that is put in place.
 
 **Where the loop may append.** Anywhere: under `if` or in a `case`, after `continue`, in an inner loop, several times per
 round, and to several new vectors. The loop must not mention the vector in another way. Any other read, capture or assignment
-in it leaves it as it was. This holds for new vectors of unboxed elements only. For strings, boxed elements and loops that
+in it leaves it as it was. This holds for new vectors of unboxed elements only, and since the ninth step for strings. For boxed elements and loops that
 go on from an existing vector the append still has to be the only one and unconditional, see "Appends in some rounds only".
 
 **Where the vector may be declared.** In any body: of the function, a loop, an `if` or a `case`, at any depth. The loop has to be a statement of
@@ -1830,15 +1830,16 @@ These still append one by one, with an ownership check each time:
 - a second loop that goes on with the same vector
 - a loop after a single append to the same vector
 - a vector that is declared outside a loop and set to `[]` in each round
-- strings, boxed elements and vectors that go on from another, if they are declared in the body of a loop or branch
+- vectors of boxed elements and vectors that go on from another, if they are declared in the body of a loop or branch
 - an `if` or `case` as a value, `out = if c { out.append(x) } else { out }`, 1.28x of the same as a statement
 - a helper that appends in some cases only, `out = add_if(out, x)`, also 1.28x. A helper that always appends is fine
-- two appends in one expression, `out = out.append(a).append(b)`
 - a vector in a field of a record, `r.xs = .append(x)`
 - `xs.fold([], fn(acc, x) { acc.append(x) })`
 - a loop that looks at the vector, as in `if out.len() >= max { break }` or a `return` of the vector
 - a vector built in a `defer` of a function with several exits. The deferred body is copied to each exit, and the copies cannot be told apart. The region
   report shows them as `NOT REWRITTEN`
+
+Two appends in one expression, `out = out.append(a).append(b)`, were on this list until the ninth step.
 
 A vector that starts as `[x]`, `Vector.make(0, ..)`, a slice, or what a function returns goes on from another vector, also if that is empty.
 
@@ -1978,10 +1979,11 @@ Against the `collect` in the last row, in time and not relative to before, the p
 
 "Declared outside" had the new code before. Of the forms with one element, the slowest is 1.11x with the hint, 1.04x without.
 
-**Not for strings and boxed elements in these bodies.** Tried as well: at 1 element vectors of strings took 2.6x to 3.0x and at 2 1.6x to 1.9x, strings built by `concat`
+**Not for strings and boxed elements in these bodies**, with the builder of that time. Tried as well: at 1 element vectors of strings took 2.6x to 3.0x and at 2 1.6x to 1.9x, strings built by `concat`
 1.4x to 1.6x at up to 5 rounds. So the detector rejects them there. That has a high price for long ones: with a builder, vectors
-of strings would take 0.2x to 0.3x at 30 to 1,000 elements. And **a string built by `concat` in the body of a loop or branch still takes quadratic time**, as before this step: 50,000 rounds
-take 80 ms, with a builder well below 1 ms. A builder that costs nothing until the first element, or only after a few, would solve both.
+of strings would take 0.2x to 0.3x at 30 to 1,000 elements. And a string built by `concat` in the body of a loop or branch still took quadratic time, as before this step: 50,000 rounds
+took 80 ms, with a builder well below 1 ms. A builder that costs nothing until the first element, or only after a few, would solve both. Strings
+got one in the ninth step.
 
 **Visible in the report.** `twk ir --regions` now says `NOT REWRITTEN` for a region that was accepted and then not rewritten, and a test checks that this does not happen for
 five kinds of loops in five places. In the compiler itself 1 of 78 accepted regions is not rewritten, down from 35 of 111, because its loop has a builder already.
@@ -2019,9 +2021,9 @@ elements take 1.04x to 1.08x of the same without the hint, `collect` 1.10x to 1.
     for true { if i == n { break } else { s = s.concat("a") }  t = t + s.len()  i = i + 1 }
 
 `s.len()` gave the length from before the loop, and `return s` in that place the old string. The same went for vectors. The detector looked for other uses only in the branch beside the exit, not in what follows it. Now a
-loop where the value is mentioned after that branch keeps its appends, or is searched as a whole for new vectors of unboxed elements. **`main` still has this mistake.**
+loop where the value is mentioned after that branch keeps its appends, or is searched as a whole for new vectors of unboxed elements. `main` has the correction too.
 
-**Not for strings, boxed elements and existing vectors.** Their builder is an object that is made in advance and has to be turned into a tree.
+**Not for boxed elements and existing vectors**, nor for strings before the ninth step. Their builder is an object that is made in advance and has to be turned into a tree.
 With the same rule loops of 1,000 rounds took 0.3x, but loops of one to five rounds that seldom append 3x to 7x. A new vector of
 strings still costs 3.7x of a plain append if the append is under an `if` that is always true, at 1,000 elements, and 5.7x at 30. As
 before this step. It needs a cheap way to start a boxed builder. For the same reason only one such vector per loop gets a builder.
@@ -2069,7 +2071,7 @@ described above. It was not done, because the goal of this step was to delete th
 | Criterion | Result |
 | --- | --- |
 | No benchmark more than 5% slower without the vector regions | **missed** by records in a vector. Met for unboxed elements in instructions and cycles, not in the 0.7 ms that AWFY times |
-| `collect`, a loop with `append` and helpers cost about the same | **partly met**. For new vectors of unboxed elements it holds wherever the loop appends and in whichever body the vector is declared, if the loop is in the same one. The exceptions are listed under "Where the vector may be declared". Strings and boxed elements cost several times a plain append under `if`, more than once per round, or declared in an inner body |
+| `collect`, a loop with `append` and helpers cost about the same | **partly met**. For new vectors of unboxed elements it holds wherever the loop appends and in whichever body the vector is declared, if the loop is in the same one. The exceptions are listed under "Where the vector may be declared". Boxed elements, and strings until the ninth step, cost several times a plain append under `if`, more than once per round, or declared in an inner body |
 | No form of loop more than 5% slower than before | **met**, except for vectors of exactly one element in the bodies of two loops, 1.08x in cycles, or of a `case` in a loop, 1.11x in time |
 | Analysis within one function | **met**, one scan that follows a builder |
 | At most 1,500 lines | **missed** with the regions, see below |
@@ -2135,6 +2137,210 @@ The fixture also catches a start that is taken for new although it was empty onl
 - Other engines than V8, and the playground.
 - The compilers with the regions limited or left out: they were only measured, and built themselves identically.
 - Why V8 switches to optimized code later without the regions, beyond the times of single runs.
+
+## Ninth step: strings built in a loop
+
+**Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever the string is
+declared and wherever the loop appends. Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
+Everything else was quadratic. Loops that also look at the string still are, see "What stays slow".
+
+### Design
+
+**What holds the string.** Three variables of the function, no object:
+
+- `whole`, a string, at first the one that the loop starts from
+- `piece`, an array with what follows it
+- `count`, how many bytes of `piece` are used
+
+**Appending a chunk:**
+
+| Case | What happens | Copies |
+| --- | --- | --- |
+| `whole` is empty | it becomes the chunk | nothing |
+| `piece` is empty | it becomes the chunk, `count` its length | nothing |
+| the chunk fits into `piece`, with at least one byte left | it is copied there | the chunk |
+| else, and `piece` is a chunk as it came: it or the new chunk is as long as `whole` | the three are joined to a new `whole`, and `piece` is empty | all of it, but the new `whole` is at least twice as long |
+| else | `piece` moves to an array of twice the length | `piece` and the chunk |
+
+The first three are written out in the loop, the other two are one runtime function, `rt_str__grow`. At the end `whole` and `piece` are joined, or `whole` is
+the result as it is.
+
+So a loop that appends nothing returns the string it started from, and one that appends once to `""` returns the chunk. For three short chunks one string is
+made instead of the two that `concat` makes. A long string is copied a few times in all, and a long start only once, at the end.
+
+**No string that anyone else can see is written to.** Chunks are taken as `piece` without a copy, and others may know them. They need no mark: a chunk fills its array, and only an array
+with a byte left is ever written to. Those come from `grow` alone, which always leaves some, and none leaves the function: the result is a copy.
+
+**Which loops.** Every loop that appends to a string from outside of it and does not mention it in another way. The append may be under `if` or in a `case`, after `continue`, in inner loops, several
+times per round, and to several strings. The string may be a parameter or a variable of any body, start empty or not, have been appended to before, and be set anew in each round of a loop
+further out. If several loops around each other qualify, the outermost has the variables.
+
+These are the same to the compiler now, for new vectors of unboxed elements too, where they were on the list of slow forms:
+
+- `s.concat(a).concat(b)`, a chain in one expression. Between its parts the code must not leave the round, as in `s.concat(a).concat(if c { break } else { b })`: then
+  `s` would not have got `a`
+- `"${s}${a},${b}"`, which is lowered to such a chain. Before, it began with `"".concat(s)`, for the empty text in front, and that was no append to `s`
+- `add(add(s, a), b)` with a helper that is put in place. It left a copy of `s` that was used at once, which is now removed in any code
+
+What finds and rewrites the loops is the code that was there, `builder_region_detect.tw` and `codegen/builder_region.tw`. What fills variables instead of an object is that of the eighth step.
+The builder object of strings and its three runtime functions are gone.
+
+| Question | Answer |
+| --- | --- |
+| `break`, `continue`, `return`, `try` | The variables belong to the function. Leaving it drops them, `break` finishes with what is there. |
+| A chunk that is the string itself | Another use of it, so the loop is left as it was. A chunk that is made from it as well. |
+| One string appended to another in the same loop | The other one is only appended to and gets the variables. The first is read, and does not. |
+| A body that waits in a task | Variables belong to the call. |
+| A string that is made in each round | Not from outside of the loop, so the loop is not taken for it. |
+
+### By hand first
+
+Hand-written Wasm, chunks of 1 to 40 bytes, start `""`, time against plain `concat`:
+
+| Rounds | 1 | 2 | 3 | 5 | 30 |
+| --- | --- | --- | --- | --- | --- |
+| The builder object | 1.4x to 1.9x | 1.2x to 1.6x | 1.4x to 1.6x | 1.1x to 1.3x | 0.36x to 0.44x |
+| `whole`, `piece`, `count`, joined up to 16 bytes | 0.4x to 0.8x | 0.7x to 0.9x | 0.6x to 1.0x | 0.6x to 0.9x | 0.3x to 0.5x |
+
+With a start of 1,000 bytes the object took 3x to 5x for one append, since it copies the start. Two variables, one array with an exact length while it is short, were worse than
+three: each append copies the start again until the array has room.
+
+When to join was the only choice that mattered much. In compiled programs, not joining short strings takes 1.2x at 3 rounds, as one more array is made. Joining everything up to 16 bytes repaired that, but took up to 1.35x of the old builder for 16 chunks of one byte, which were
+joined seven times. Joining only if the new part is as long as `whole` needs no such limit and is good at both.
+
+### Results
+
+Cycles against `baseline3`, chunks of 2 bytes, start `""`. "In a loop" and the forms below it run ten rounds of the outer loop. The last column is time in ms for 50,000 rounds, before and now;
+in the row "Declared outside" for ten times as many. Above 1.05x in bold. Load 2 to 3.
+
+| Rounds | 0 | 1 | 2 | 3 | 5 | 10 | 30 | 1,000 | 50,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Plain append | 0.78x | 0.72x | 0.77x | 0.63x | 0.79x | 0.71x | 0.89x | 0.95x | 0.12, 0.07 |
+| Under `if`, always true | 1.02x | 0.80x | 0.92x | 0.85x | 0.95x | 0.59x | 0.35x | 0.18x | 81, 0.08 |
+| Under `if`, every third round | 1.01x | 0.81x | 0.81x | 0.82x | 0.95x | 0.99x | 0.77x | 0.59x | 11, 0.04 |
+| After `continue`, every third round | 1.02x | 1.01x | 0.82x | 0.94x | 0.87x | 0.93x | 0.43x | 0.29x | 36, 0.06 |
+| Under `if`, one round in 200 | 1.00x | 1.01x | 1.01x | 1.01x | 1.05x | 0.92x | 0.96x | **1.07x** | 0.03, 0.03 |
+| Under `if`, never true | 1.01x | 1.01x | 1.01x | 1.02x | 1.03x | **1.05x** | 1.04x | 1.05x | 0.02, 0.02 |
+| Twice per round | 1.02x | 0.94x | 0.92x | 0.83x | 0.56x | 0.35x | 0.21x | 0.07x | 442, 0.13 |
+| `s.concat(x).concat(x)` | 1.02x | 0.95x | 0.96x | 0.83x | 0.56x | 0.36x | 0.21x | 0.07x | 440, 0.13 |
+| `"${s}${x}"` | 1.01x | 0.68x | 0.64x | 0.49x | 0.49x | 0.25x | 0.11x | 0.07x | 246, 0.07 |
+| `add(add(s, x), x)`, a helper | 1.02x | 0.94x | 0.92x | 0.83x | 0.56x | 0.36x | 0.21x | 0.07x | 448, 0.12 |
+| `for true`, exit between two appends | 0.83x | 0.87x | 0.96x | 0.74x | 0.62x | 0.34x | 0.20x | 0.06x | 517, 0.13 |
+| Start of 10 bytes, under `if`, always true | 1.02x | **1.07x** | 1.02x | 0.85x | 0.61x | 0.52x | 0.30x | 0.18x | 80, 0.09 |
+| Start of 10 bytes, never true | 1.02x | 1.01x | 1.02x | 1.02x | 1.02x | **1.07x** | 1.05x | 1.04x | 0.02, 0.02 |
+| Two strings in turn | **1.07x** | 0.92x | 0.87x | 0.79x | 0.81x | 1.04x | 0.53x | 0.29x | 44, 0.08 |
+| In a loop | **1.07x** | 0.81x | 0.93x | 0.81x | 1.01x | 0.59x | 0.33x | 0.18x | 81, 0.07 |
+| In an `if` in a loop | 1.05x | 0.83x | 0.92x | 0.87x | 1.01x | 0.65x | 0.39x | 0.28x | 41, 0.05 |
+| In a `case` in a loop | 1.04x | 0.82x | 0.91x | 0.87x | 1.01x | 0.65x | 0.39x | 0.27x | 40, 0.05 |
+| Two loops deep | 1.04x | 0.77x | 0.85x | 0.83x | 1.02x | 0.60x | 0.34x | 0.18x | 82, 0.10 |
+| In a loop, every third round | **1.08x** | 0.82x | 0.88x | 0.89x | 0.97x | 1.01x | 0.73x | 0.60x | 11, 0.04 |
+| In a loop, never true | **1.07x** | 1.04x | **1.06x** | **1.05x** | **1.06x** | **1.05x** | 1.04x | 1.04x | 0.02, 0.02 |
+| Declared outside, appended to in the inner loop | **1.08x** | 0.69x | 0.48x | 0.39x | 0.31x | 0.23x | 0.13x | 0.02x | 18,600, 0.7 |
+| Loop in an `if`, string outside | 1.01x | 0.80x | 0.93x | 0.87x | 0.96x | 0.58x | 0.33x | 0.17x | 79, 0.07 |
+| Two loops, one after the other | 0.89x | 0.79x | 0.91x | 0.72x | 0.65x | 0.49x | 0.39x | 0.10x | 463, 0.24 |
+| After an append before the loop | 1.01x | 1.03x | 1.03x | 0.83x | 0.61x | 0.49x | 0.29x | 0.17x | 81, 0.09 |
+| Outside, set to `""` in each round | **1.08x** | 0.80x | 0.90x | 0.85x | 1.03x | 0.60x | 0.33x | 0.18x | 84, 0.10 |
+
+All forms take about the same per append now, 1.2 to 2.5 ns at 50,000 rounds. The plain form was linear before.
+
+**Above the limit of 5%:**
+
+- An inner loop that runs 0 rounds, up to 1.08x. Three variables are set each time the loop is reached, 0.4 ns more on 1.3 ns when the outer loop does nothing else.
+- A loop that seldom or never appends, up to 1.07x at some lengths. Such a round takes 0.36 to 0.39 ns in both compilers.
+- One append to a short start, 1.07x.
+- The plain form with chunks of 40 bytes at exactly 8, 16 and 32 rounds, 1.22x, and 1.03x at 15. The array of the old builder was full to the byte there and became the string. At 6, 7, 9 to 12, 17, 20, 24, 33 and 48 rounds it is 0.79x to 0.88x.
+
+**Other chunks**, plain form, cycles:
+
+| Rounds | 1 | 3 | 5 | 30 | 300 | 3,000 | 20,000 | 200,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 byte | 0.75x | 0.74x | 0.85x | 0.81x | 0.77x | | | |
+| 2 bytes | 0.72x | 0.63x | 0.79x | 0.89x | | 0.75x | 0.76x | 0.65x |
+| 40 bytes | 0.58x | 0.48x | 0.79x | 1.05x | 0.90x | 0.95x | 0.95x | 0.85x |
+| 480 bytes | | | | 1.00x | | 0.81x | 0.73x | 0.81x |
+
+The highest of the long ones are 1.06x with 1,000 chunks of 40 bytes and 1.10x with 14,000 of 480.
+
+**The copy at the end is part of the loop's own function.** As a runtime function it was called once per string. If V8 optimizes the caller while its first loop still runs, it has not seen that call yet and leaves it out of line, and
+the function itself is called too seldom to be optimized at all. Its quick first code sets a new array byte by byte. So strings of 480 to 800 KB took 1.4x to 2.0x. The old builder had the same problem from about 960 KB on, which is why
+long strings of 40-byte chunks now take 0.58x to 0.85x.
+
+**Memory.** The result has its exact length, as before. While it is built there are up to 2x of it in the array, and the copy. For one string of 80 MB the process takes 307 MiB, before 216, and
+for one of 40 MB 116, before 155: it depends on where the doubling falls. A million strings of 60 bytes take 192 MiB, as before.
+
+**Benchmarks**, time against `baseline3`, geometric means: `accumulator_loops` 0.24x (0.81x before this step), `string_bytes` 0.94x, `vector_growth` 0.92x to 0.93x,
+`vector_element_types` 0.94x, `vector_container` 0.97x, `vector_update_forms` 0.99x, `dict_record_updates` 1.00x, AWFY 1.01x to 1.03x. In AWFY `sieve` takes 1.20x to 1.32x and `towers` 1.03x. Both did before this step
+(1.24x and 1.02x). In `string_bytes` no row is above 1.01x, and `rebuilt` takes 0.82x, `base64` 0.87x, `join` 0.88x.
+
+Single rows of loops over vectors took 1.1x to 1.7x in one run and not in the next. Three of them that were higher than with the compiler before this step (`stack`, `append record`, `record Int`) have the same code as there but for the numbers in names,
+and the last two, run alone, take the same cycles, 0.99x and 1.00x. The others were not looked into.
+
+**The compiler building itself:** 153.1 G instructions, before 151.8 (+0.9%), 11.7 s of CPU time against 11.6, and 1.79 GiB in both.
+
+### What stays slow
+
+Any other use of the string in the loop leaves it as it was, quadratic. Same cost as before, cycles 0.96x to 1.02x at up to 1,000 rounds. Time for 50,000 rounds, chunks of 2 bytes, where an append that qualifies takes 0.1 ms:
+
+| Form | ms |
+| --- | --- |
+| `if s != "" { s = .concat(",") }`, a separator that depends on the string itself. With `if i > 0` it is fast | 290 |
+| A loop that looks at the string, `if s.len() > max { break }` | 82 |
+| `return` of the string from within the loop | 82 |
+| A closure that captures it | 82 |
+| `s = if c { s.concat(x) } else { s }`, the branch as a value | 11 |
+| A helper that appends in some cases only, `s = add_if(s, x, c)` | 11 |
+| A string in a field of a record, `r.s = r.s.concat(x)` | 82 |
+| `xs.fold("", fn(s, x) { s.concat(x) })` | 81 |
+| `s = x.concat(s)`, appending in front | 81 |
+
+Reading and `return` could be served by finishing the string at that place, which costs a copy each time, and the branch as a value by turning it into a statement. Neither was tried. A string in a module variable
+that a function appends to is not found either.
+
+### Criteria
+
+| Criterion | Result |
+| --- | --- |
+| All forms take linear time and cost about the same | **met** for every loop that only appends |
+| No form more than 5% slower at any length | **met, with the exceptions above**: up to 1.08x for inner loops of 0 rounds, up to 1.07x where little or nothing is appended, 1.22x at powers of two of the plain form with chunks of 40 bytes |
+| Interpolation behaves like `concat` | **met** |
+| No other use of the string is allowed | **met**, the rule is the same, and also holds within a chain |
+| Analysis within one function | **met** |
+| Few lines | **met**, the compiler is 18 lines shorter than before this step |
+
+### Correctness
+
+On the final code: `make bundle-cli` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
+`tools/vector_fuzz` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/program_fuzz` with 107 seeds per kind of program, and 66 with copying forced.
+
+New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/vector_fuzz/strings.py`, and a test that notices quadratic time without a clock: it compiles 17 loops in 7 places each and looks for
+`concat` in the generated code, of which nothing may be left. The fixture compares each result with one that is joined from bytes, for six kinds of chunks, six starts and up to 40 rounds, and checks that the start and the chunks have not changed. The
+fuzzer prints a program as Twinkle and runs the same in Python. In 12 programs about 450 loops were rewritten and 1,040 left as they were.
+
+**Do they catch mistakes?** These were put in on purpose:
+
+| Mistake | Caught by |
+| --- | --- |
+| The start of the loop is written to | fixture, fuzzer |
+| `count` does not start again when a loop makes another string | fixture, fuzzer |
+| The parts are joined in the wrong order | fixture, fuzzer |
+| The end forgets `piece` | fixture, fuzzer |
+| `break` within a chain is accepted | fixture, detector test, fuzzer |
+| A string that is made in each round is taken for one from outside | detector test and fuzzer. The detector test caught it only after it was corrected |
+| A chain that appends the string to itself is accepted | detector test, and fixture and fuzzer since they have such a chain |
+| An append to the string within another one, `s.concat(a).concat(if c { s = .concat("lost")  "b" } else { b })`, is accepted | fixture, detector test, fuzzer, all three only since they have this form |
+
+The last one was nothing that was put in on purpose at first. Without the check no test failed, so it was taken out as unnecessary, and gave wrong results in such programs: the inner append is lost, as
+the outer one started from the string before it. Reading the code again showed it. The check is back.
+
+One more changed no result, rightly: joining also when `piece` has room only costs time.
+
+A mistake in how fast arrays grow would only show in the benchmarks. `accumulator_loops_bench.tw` has two more rows for strings.
+
+### What was not tested
+
+- Other engines than V8, and the playground.
+- Strings above 200 MB.
+- Chunks of very different lengths in one loop, except for correctness.
 
 ## Queued: small records travel as their fields
 
