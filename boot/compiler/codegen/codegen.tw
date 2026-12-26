@@ -6,23 +6,19 @@
 //! ARCHITECTURE NOTE: prepare_backend() is the explicit boundary between
 //! optimized semantic ANF and the backend. All backend passes must flow
 //! through that boundary. See boot/compiler/backend/prepare.tw for the
-//! migration contract and per-phase plan. Phase 8A ownership decisions are
-//! produced from optimized semantic ANF before closure conversion, because
-//! summary/ownership analysis is defined for that stage. The resulting
-//! decision table is threaded into prepare_backend_with_mutable_config; the
-//! prepared-site selector remains the freshness gate, so closure-converted
-//! shape drift falls back persistently instead of being re-proved in codegen.
+//! migration contract and per-phase plan.
 
 use @std.buffer.{Buffer}
 use @std.date
 use @std.proc
 
+use compiler.always_copy.{always_copies}
 use compiler.anf.{AnfModule}
 use compiler.artifacts.{DebugFile}
-use compiler.backend.closure_convert.{ClosureConversion, convert_closures}
+use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext}
-use compiler.backend.mutvec_repr
-use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend_with_mutable_config}
+use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
+use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
@@ -30,20 +26,16 @@ use compiler.codegen.emit.{emit_module}
 use compiler.codegen.intrinsics as cg_intrinsics
 use compiler.codegen.linker.{LinkedModule, link}
 use compiler.codegen.linker_dce.{eliminate_dead_wasm}
-use compiler.codegen.mutable_produce
-use compiler.codegen.mutable_select
-use compiler.codegen.mutvec_call_phase
-use compiler.codegen.mutvec_param_rewrite
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
 use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
+use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.stack_check.{check_stack}
-use compiler.codegen.variant_route
-use compiler.codegen.variant_specialize
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
 use compiler.codegen.wasm_layout.{EqTypeLayouts, collect_eq_type_layouts, lib_record_id}
@@ -53,8 +45,7 @@ use compiler.codegen.wat.{emit_wat}
 use compiler.core_ir.{LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
-use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
-use compiler.resolver.{ResolvedEnv, build_ref_field_table}
+use compiler.resolver.{ResolvedEnv}
 
 fn timings_enabled() Bool {
   case proc.env("TWINKLE_TIMINGS") {
@@ -70,22 +61,6 @@ fn log_time(label: String, ms: Float) {
 fn log_phase(label: String) {
   if timings_enabled() {
     eprintln("[time:phase] ${label}")
-  }
-}
-
-fn mutable_produce_enabled() Bool {
-  case proc.env("TWINKLE_MUTABLE_PRODUCE") {
-    .Some("0") => false,
-    _ => true,
-  }
-}
-
-// Phase 8G ownership specialization is on by default; TWINKLE_VARIANT_SPECIALIZE=0
-// is the kill-switch (both compilers fall back to the generic persistent path).
-fn variant_specialize_enabled() Bool {
-  case proc.env("TWINKLE_VARIANT_SPECIALIZE") {
-    .Some("0") => false,
-    _ => true,
   }
 }
 
@@ -108,204 +83,44 @@ pub fn runtime_modules(eq_layouts: EqTypeLayouts) Vector<WasmModule> {
   ]
 }
 
-// Shared result for the semantic-ANF-to-prepared-backend codegen preparation
-// sequence. `prepared` is the backend boundary consumed by verification,
-// planning, and emission; the earlier fields are exposed for inspection tools
-// that render the authoritative ownership/mutable audit.
-pub type PreparedCodegen = .{
-  optimizer_semantics: OptimizerSemantics,
-  builder_anf: AnfModule,
-  specialization: variant_specialize.SpecializeResult,
-  // The HP-2/HP-4 interprocedural-MutVec decision (`mutvec_call_phase.run_mutvec_call`), carried
-  // forward past its computation point so a later pass (e.g. Task 7's
-  // clone-body + caller-region rewrite) can reach `mutvec_call_decision.abi_upgrades`
-  // without re-running discovery/verify. Not yet consumed by anything in
-  // `prepared` below — see `mutvec_repr.tw`'s header for why acting on
-  // `abi_upgrades` needs that later rewrite first.
-  mutvec_call_decision: mutvec_call_phase.MutVecCallDecision,
-  // Final parameter-handoff dispositions, including persistent fallbacks.
-  param_sites: Vector<mutvec_param_rewrite.MutVecParamSiteDecision>,
-  closure_conversion: ClosureConversion,
-  produced_decisions: mutable_produce.ProducedDecisions,
-  prepared: PreparedModule,
-}
-
-pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedCodegen {
+// From optimized ANF to the backend form that verification, planning and emission read.
+pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   timed := timings_enabled()
 
-  // Env-aware semantics: the reference-typed record-field table lets ownership
-  // specialization and mutable-decision production classify primitive vs
-  // reference-typed fields exactly as the analysis/test path does. Built once and
-  // threaded through both codegen stages below.
-  sem_env := make_prelude_optimizer_semantics(builtins).with_ref_fields(build_ref_field_table(env))
-
-  // Builder-region rewrite -> ANF'. Runs before closure conversion and the
-  // call-swap producer so both consume the rewritten ANF (the call-swap stale-artifact
-  // guard keys off the ANF fingerprint, which must be ANF').
-  // MutVec region lowering runs immediately before builder_region and fully
-  // rewrites every region it claims, so builder_region sees no surviving
-  // builder-visible shape at those sites (no exclusion parameter needed).
-  // Unclaimed code is byte-identical, so boot's own self-host (which claims no
-  // regions) stays at the fixed point.
-  anf_mutvec := mutvec_region.rewrite_module(anf, builtins)
-
-  log_phase("begin builder_region_rewrite")
+  // Both rewrites replace whole regions within one function by growable storage. Vector
+  // regions come first, so that the builder pass does not see what they claimed.
+  log_phase("begin regions")
   tbr := date.now()
-  anf_prime := builder_region.rewrite_module(anf_mutvec, builtins)
-  tbr2 := date.now()
-
-  if timed {
-    log_time("builder_region_rewrite", tbr2 - tbr)
-  }
-
-  // Ownership-specialized function variants (Phase 8G) -> ANF''. Physically
-  // clones callees under a proven owned precondition and routes satisfying caller
-  // sites to the clone, so the seeded decision producer emits in-place at the
-  // clone's own sites. Disabled via TWINKLE_VARIANT_SPECIALIZE=0.
-  log_phase("begin variant_specialize")
-  spec := if variant_specialize_enabled() {
-    variant_specialize.specialize_module_with_sem(anf_prime, builtins, sem_env)
-  } else {
-    variant_specialize.SpecializeResult.{
-      anf: anf_prime,
-      seeds: variant_route.empty_seed_table(),
-      routes: [],
-      summary: variant_specialize.no_reuse_summary(),
-      pruned_view: variant_specialize.no_reuse_view(),
-      changed_funcs: Dict.new(),
-      fix_cache: variant_specialize.no_reuse_fix_cache(),
-    }
-  }
-
-  tvs := date.now()
-
-  if timed {
-    log_time("variant_specialize", tvs - tbr2)
-  }
-
-  // S4 (interprocedural MutVec): discover + verify producer-rooted call-thread
-  // regions over the post-specialize module and rewrite any accepted region's
-  // caller + upgraded clone body to flat `mutvec_*` ops. Byte-identical when no
-  // region is claimed (boot claims none), so self-host stays at the fixed point.
-  base_decision := mutvec_call_phase.run_mutvec_call(spec, builtins)
-  t_mvc := date.now()
-
-  if timed {
-    log_time("run_mutvec_call", t_mvc - tvs)
-  }
-
-  // Parameter-sourced handoffs run last within S4. The result carries the
-  // original decision byte-for-byte when no complete group commits.
-  param_rewrite := mutvec_param_rewrite.run_mutvec_param_rewrite(
-    anf_prime,
-    base_decision,
-    builtins,
-    sem_env,
-  )
-  decision := param_rewrite.decision
-  anf_spec := decision.module
-  t_mvp := date.now()
-
-  if timed {
-    log_time("run_mutvec_param", t_mvp - t_mvc)
-  }
-
-  // Final closure conversion.
-  log_phase("begin closure_convert")
+  anf = builder_region.rewrite_module(mutvec_region.rewrite_module(anf, builtins), builtins)
   t0 := date.now()
-  closure_conversion := convert_closures(anf_spec, env)
+
+  if timed {
+    log_time("regions", t0 - tbr)
+  }
+
+  log_phase("begin closure_convert")
+  closure_conversion := convert_closures(anf, env)
   t1 := date.now()
 
   if timed {
     log_time("closure_convert", t1 - t0)
   }
 
-  // Produce mutable decisions over the optimized semantic ANF: update-call
-  // families (vector/dict set and remove) plus record-shell updates. Ownership
-  // summaries are pre-closure facts; backend emission consumes them only after
-  // the prepared-site selector validates that the closure-converted site still
-  // matches the recorded shape.
-  log_phase("begin produce_mutable_decisions")
-
-  // A committed parameter rewrite changes callers after 8G's reusable analysis
-  // was computed. Keep its owned seeds, but rebuild the view, summary and
-  // fixpoint cache rather than joining stale facts to the rewritten module.
-  produced_decisions := if mutable_produce_enabled() {
-    mutable_produce.produce_mutable_decisions_seeded_with_sem(
-      anf_spec,
-      builtins,
-      spec.seeds,
-      sem_env,
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_summary()
-      } else {
-        spec.summary
-      },
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_view()
-      } else {
-        spec.pruned_view
-      },
-      spec.changed_funcs,
-      if param_rewrite.changed {
-        variant_specialize.no_reuse_fix_cache()
-      } else {
-        spec.fix_cache
-      },
-    )
-  } else {
-    mutable_produce.ProducedDecisions.{
-      table: mutable_select.empty_decision_table(),
-      rows: [],
-      artifact_computed: false,
-    }
-  }
-  t1p := date.now()
-
-  if timed {
-    log_time("produce_mutable_decisions", t1p - t1)
-  }
-
-  // Prepare backend IR, wired with those decisions.
   log_phase("begin prepare_backend")
-  prepared0 := prepare_backend_with_mutable_config(
-    closure_conversion.anf,
-    env,
-    builtins,
-    closure_conversion.captures,
-    produced_decisions.table,
-    mutable_select.enabled_emit_policy(),
-  )
-
-  // HP-4: consume the S4 ABI-upgrade decision. `run_mutvec_call` already rewrote the ANF
-  // (upgraded clone bodies + accepted caller regions now use `mutvec_*` ops);
-  // `assign_mutvec_reprs` inside prepare typed the local handle slots. This
-  // supplies the two function-ABI facts the slot seed cannot: each upgraded
-  // clone's MutVec `phys_return` + receiver param, and every routed caller's
-  // call-result slot. Empty upgrades (boot's own source) → byte-identical.
-  prepared := prepared0
-  prepared.funcs = mutvec_repr.apply_mutvec_call_abi_upgrades(
-    prepared0.funcs,
-    decision.abi_upgrades,
-    env,
-    builtins,
-  )
+  prepared := prepare_backend(closure_conversion.anf, env, builtins, closure_conversion.captures)
   t2 := date.now()
 
   if timed {
-    log_time("prepare_backend", t2 - t1p)
+    log_time("prepare_backend", t2 - t1)
   }
 
-  .{
-    optimizer_semantics: sem_env,
-    builder_anf: anf_prime,
-    specialization: spec,
-    mutvec_call_decision: decision,
-    param_sites: param_rewrite.sites,
-    closure_conversion,
-    produced_decisions,
-    prepared,
+  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+
+  if timed {
+    log_time("insert_ownership", date.now() - t2)
   }
+
+  prepared
 }
 
 pub fn link_program(
@@ -314,8 +129,7 @@ pub fn link_program(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  prepared_codegen := prepare_codegen(anf, env, builtins)
-  prepared := prepared_codegen.prepared
+  prepared := prepare_codegen(anf, env, builtins)
   backend_ctx := backend_context(env, prepared)
   registry := verify_and_plan(prepared, backend_ctx, builtins)
   user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
@@ -381,6 +195,8 @@ fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) Linked
   log_phase("begin link")
   eq_layouts := collect_eq_type_layouts(registry.layout_cache)
   modules := runtime_modules(eq_layouts).append(user_module)
+  modules = owned_vec.with_ownership(modules, always_copies())
+  modules = flat_vec.with_flat_storage(modules, always_copies())
   linked := case link(modules, .None) {
     .Ok(l) => l,
     .Err(errors) => {

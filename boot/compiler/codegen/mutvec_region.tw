@@ -1,4 +1,5 @@
-//! MutVec region detector (storage slice 1) — analysis only, no emit yet.
+//! Finds the vectors that a function creates, writes and returns, which can be a growable
+//! array until then.
 //!
 //! Recognizes an owned local `Vector<Int>` that carries at least one indexed
 //! update and is published at a single return boundary — the genuinely-new shape
@@ -50,8 +51,7 @@ pub type MutVecRegion = .{
 
 // Resolved builtin FuncIds the detector keys on. The boxed `freeze_box` and each
 // family's typed builder freeze both count as a collect producer: a `collect`
-// over a claimable vector lowers to the boxed builder unless typed-vector routing
-// promoted it to the family builder, so accept either (the element-family gate is
+// over a claimable vector may end in either, so accept both (the element-family gate is
 // what actually restricts the claim set). `typed_freeze` maps a family suffix to
 // its `vector$builder_freeze<suffix>` id, resolved per registered mutvec family.
 type OpIds = .{
@@ -87,10 +87,7 @@ fn resolve_ids(b: BuiltinRegistry) OpIds {
 }
 
 // ── Definition map (local id -> its defining op), for producer classification ──
-// `pub` so `mutvec_call_region.tw` (the post-builder_region producer recognizer) can
-// reuse this generic AST walker instead of duplicating it — it has no
-// family/suffix dependency, unlike the rest of this module's detector state.
-pub fn collect_defs(e: AnfExpr, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
+fn collect_defs(e: AnfExpr, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
   case e {
     .Let(local, op, _, body) => {
       defs[local.id] = op
@@ -100,7 +97,7 @@ pub fn collect_defs(e: AnfExpr, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
   }
 }
 
-pub fn collect_defs_in_op(op: AnfOp, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
+fn collect_defs_in_op(op: AnfOp, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
   case op {
     .AIf(_, t, e) => collect_defs(e, collect_defs(t, defs)),
     .AMatch(_, arms) => {
@@ -897,22 +894,6 @@ fn regions_for(all: Vector<MutVecRegion>, func_id: FuncId) Vector<MutVecRegion> 
     }
   }
   out
-}
-
-// Reusable single-function region rewrite for S4's caller-born producer chains.
-// The S4 interprocedural phase (mutvec_call_phase) discovers producer-rooted regions
-// whose only mutation is a routed owned-clone call (no in-function
-// `vector$set_unsafe`), so those regions never satisfy this module's own
-// set-base detector — but the LOWERING is identical to a CollectSeed/MakeSeed
-// region: the producer chain flattens to mutvec ops, index reads become
-// mutvec_get, `len` becomes mutvec_len, and the boundary freeze fires only on an
-// escaping exit. The threaded owned-clone call (not a set/append/len op) and its
-// `assign handle = <call result>` rebind pass through `rewrite_op` unchanged. Exposed
-// so `mutvec_call_phase` reuses the builder-chain lowering verbatim rather than
-// duplicating it; `regions` must already be verified by the S4 continuation
-// verifier and gated on the clone's ABI upgrade.
-pub fn rewrite_regions_in_func(f: AnfFunctionDef, regions: Vector<MutVecRegion>, b: BuiltinRegistry) AnfFunctionDef {
-  rewrite_func(f, regions, resolve_ids(b), b)
 }
 
 // Rewrite every claimed MutVec region in the module to its flat mutable form.

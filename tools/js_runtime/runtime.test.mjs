@@ -269,6 +269,55 @@ test("loadLib round-trips nested compounds", async () => {
   assert.deepEqual(lib.group([1n, 2n, 3n]), { all: [1n, 2n, 3n] });
 });
 
+test("loadLib gives the guest vectors that nobody writes in place", async () => {
+  // A row that is read twice out of an argument has two names, whatever the host put it in.
+  const kinds = [
+    ["Int", "7", [1n, 2n], 7n],
+    ["Bool", "true", [false, false], true],
+    ["Float", "7.5", [1.5, 2.5], 7.5],
+    ["Byte", "Byte.from_int(7).unwrap()", [1, 2], 7],
+  ];
+  for (const [ty, literal, row, seven] of kinds) {
+    const src = `
+pub type P = .{ xs: Vector<${ty}>, k: Int }
+pub type Q = .{ ps: Vector<P>, d: Dict<String, Vector<${ty}>> }
+fn put(xs: Vector<${ty}>) Vector<${ty}> { xs[0] = ${literal}  xs }
+pub fn rows(n: Vector<Vector<${ty}>>) Vector<Vector<${ty}>> { a := n[0]  a[0] = ${literal}  return [a, n[0]] }
+pub fn grown(n: Vector<Vector<${ty}>>) Vector<Vector<${ty}>> { a := n[0]  a = .append(${literal})  return [a, n[0]] }
+pub fn cut(n: Vector<Vector<${ty}>>) Vector<Vector<${ty}>> { a := n[0]  a = .drop_last()  return [a, n[0]] }
+pub fn records(ps: Vector<P>) Vector<P> { a := ps[0]  a.xs[0] = ${literal}  return [a, ps[0]] }
+pub fn field(p: P) Vector<Vector<${ty}>> { a := p.xs  a[0] = ${literal}  return [a, p.xs] }
+pub fn values(d: Dict<String, Vector<${ty}>>) Dict<String, Vector<${ty}>> {
+  v := d.get("k").unwrap()
+  v[0] = ${literal}
+  d["new"] = v
+  d
+}
+pub fn deep(q: Q) Vector<Vector<${ty}>> {
+  [put(q.ps[0].xs), q.ps[0].xs, put(q.d.get("k").unwrap()), q.d.get("k").unwrap()]
+}
+pub fn options(n: Vector<Vector<${ty}>>) Vector<Vector<${ty}>> {
+  o := n.get(0)
+  [put(o.unwrap()), o.unwrap(), n[0]]
+}
+`;
+    const lib = await loadLib(await compile({ source: src }, { lib: true }));
+    const plain = (rows) => rows.map((xs) => Array.from(xs));
+    const changed = [seven, row[1]];
+    assert.deepEqual(plain(lib.rows([row])), [changed, row], `rows of ${ty}`);
+    assert.deepEqual(plain(lib.grown([row])), [[...row, seven], row], `grown ${ty}`);
+    assert.deepEqual(plain(lib.cut([row])), [[row[0]], row], `cut ${ty}`);
+    assert.deepEqual(plain(lib.records([{ xs: row, k: 0 }]).map((p) => p.xs)), [changed, row], `records of ${ty}`);
+    assert.deepEqual(plain(lib.field({ xs: row, k: 0 })), [changed, row], `field of ${ty}`);
+    const values = lib.values({ k: row });
+    assert.deepEqual(plain([values.new, values.k]), [changed, row], `values of ${ty}`);
+    assert.deepEqual(
+      plain(lib.deep({ ps: [{ xs: row, k: 0 }], d: { k: row } })), [changed, row, changed, row], `deep ${ty}`,
+    );
+    assert.deepEqual(plain(lib.options([row])), [changed, row, row], `options of ${ty}`);
+  }
+});
+
 test("loadLib returns a callable closure", async () => {
   const src = [
     "pub fn adder(n: Int) fn(Int) Int {",

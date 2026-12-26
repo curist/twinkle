@@ -1,0 +1,264 @@
+//! Finds loops that need to check only once whether a vector is flat and owned.
+//!
+//! Such a loop is emitted twice. The first copy runs if every vector named here may be used
+//! directly when the loop starts: it is flat and, if the loop writes it, owned. It keeps the
+//! arrays and the lengths of those vectors in variables. Otherwise the second copy runs, which checks every access.
+//!
+//! What was true at the start stays true, because of what the loop does not do:
+//!   - It gives none of these vectors a new value, except by writing an element.
+//!   - It has no other use of a vector that it writes, and gives up no vector of the same
+//!     kind. So nothing takes the ownership away.
+//! The content of a vector that it only reads cannot change: whoever writes the vector
+//! through another reference writes a copy.
+
+use compiler.always_copy.{always_copies}
+use compiler.backend.prepared_ir.{
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, atoms, end_atoms, pattern_slots,
+  sub_bodies,
+}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
+
+pub type LoopVec = .{ slot: SlotId, fam: ElemFamily, written: Bool }
+
+pub type LoopArrays = .{
+  // The vectors of a loop, by the slot of the loop's result.
+  by_loop: Dict<Int, Vector<LoopVec>>,
+  // One variable for the array and one for the length per vector, whatever the number of loops.
+  vecs: Dict<Int, LoopVec>,
+}
+
+type Finder = .{
+  pf: PreparedFunc,
+  lens: Dict<Int, Bool>,
+  // Writes, and the operations that give up a vector, by function id.
+  writes: Dict<Int, Bool>,
+  retires: Dict<Int, ElemFamily>,
+  mentions: Dict<Int, Int>,
+}
+
+type VecUse = .{ accessed: Bool, written: Bool, other: Bool, set_inside: Bool }
+
+type LoopUse = .{ vecs: Dict<Int, VecUse>, retired: Dict<String, Bool>, size: Int }
+
+// The most operations in a loop that is emitted twice.
+max_SIZE := 100
+
+pub fn no_loop_arrays() LoopArrays {
+  .{ by_loop: Dict.new(), vecs: Dict.new() }
+}
+
+pub fn find_loop_arrays(pf: PreparedFunc, builtins: BuiltinRegistry) LoopArrays {
+  out := no_loop_arrays()
+  if always_copies() or !has_flat_slot(pf) {
+    return out
+  }
+  f := Finder.{
+    pf,
+    lens: Dict.new(),
+    writes: Dict.new(),
+    retires: Dict.new(),
+    mentions: count_mentions(pf.body, Dict.new()),
+  }
+  for fam in all_families() {
+    f.lens[builtins.id("vector$len${fam.suffix}").id] = true
+    f.writes[builtins.id("vector$set_owned${fam.suffix}").id] = true
+    f.retires[builtins.id("vector$retire${fam.suffix}").id] = fam
+    f.retires[builtins.id("vector$retire_appended${fam.suffix}").id] = fam
+  }
+  f.visit(pf.body, out)
+}
+
+fn has_flat_slot(pf: PreparedFunc) Bool {
+  for _, info in pf.slots {
+    if pvec_family_of(info.wasm_type).is_some() {
+      return true
+    }
+  }
+  false
+}
+
+fn count_mentions(expr: PreparedExpr, out: Dict<Int, Int>) Dict<Int, Int> {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        out = atoms(op).fold(out, add_mention)
+        out = sub_bodies(op).fold(out, fn(acc, b) { count_mentions(b, acc) })
+        expr = rest
+      },
+      _ => return end_atoms(expr).fold(out, add_mention),
+    }
+  }
+  out
+}
+
+fn add_mention(out: Dict<Int, Int>, a: PreparedAtom) Dict<Int, Int> {
+  case a {
+    .ASlot(sid) => out[sid.id] = out.get(sid.id).unwrap_or(0) + 1,
+    _ => {},
+  }
+  out
+}
+
+fn visit(f: Finder, expr: PreparedExpr, out: LoopArrays) LoopArrays {
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        case op {
+          .ALoop(body) => {
+            vecs := f.worth_checking(
+              f.scan(body, .{ vecs: Dict.new(), retired: Dict.new(), size: 0 }),
+            )
+            if vecs.len() > 0 {
+              out.by_loop[sid.id] = vecs
+            }
+            for v in vecs {
+              out.vecs[v.slot.id] = v
+            }
+          },
+          _ => {},
+        }
+        for body in sub_bodies(op) {
+          out = f.visit(body, out)
+        }
+        expr = rest
+      },
+      _ => return out,
+    }
+  }
+  out
+}
+
+fn worth_checking(f: Finder, u: LoopUse) Vector<LoopVec> {
+  out: Vector<LoopVec> = []
+  if u.size > max_SIZE {
+    return out
+  }
+  for id, v in u.vecs {
+    if !v.accessed or v.set_inside {
+      continue
+    }
+    case f.family_of(.{ id }) {
+      .Some(fam) => {
+        kept_apart := !v.other and !u.retired.has(fam.mono_key)
+        if !v.written or kept_apart {
+          out = .append(.{ slot: .{ id }, fam, written: v.written })
+        }
+      },
+      .None => {},
+    }
+  }
+  out
+}
+
+fn family_of(f: Finder, sid: SlotId) ElemFamily? {
+  info := try f.pf.slots.get(sid.id)
+  pvec_family_of(info.wasm_type)
+}
+
+fn scan(f: Finder, expr: PreparedExpr, u: LoopUse) LoopUse {
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        u.size = .inc()
+        u = f.note(u, .ASlot(sid), is_set)
+        case f.written_back(op, rest) {
+          .Some(w) => {
+            u = f.note(u, w.args[0], is_written)
+            u = f.note(f.note(u, w.args[1], is_used), w.args[2], is_used)
+            expr = w.rest
+          },
+          .None => {
+            u = f.scan_op(op, u)
+            expr = rest
+          },
+        }
+      },
+      .Return(_) => return u,
+      _ => return end_atoms(expr).fold(u, fn(acc, a) { f.note(acc, a, is_used) }),
+    }
+  }
+  u
+}
+
+fn scan_op(f: Finder, op: PreparedOp, u: LoopUse) LoopUse {
+  case op {
+    .AIndex(vec, index, .Array, _) => return f.note(f.note(u, vec, is_read), index, is_used),
+    .AAssign(target, value) => return f.note(f.note(u, .ASlot(target), is_set), value, is_used),
+    .ACall(.AGlobalFunc(fid), args) => {
+      if f.lens.has(fid.id) {
+        return u
+      }
+      case f.retires.get(fid.id) {
+        .Some(fam) => u.retired[fam.mono_key] = true,
+        .None => {},
+      }
+    },
+    .AMatch(_, arms) => {
+      for arm in arms {
+        u = pattern_slots(arm.pattern).fold(
+          u,
+          fn(acc, sid) {
+            f.note(acc, .ASlot(sid), is_set)
+          },
+        )
+      }
+    },
+    _ => {},
+  }
+  u = atoms(op).fold(u, fn(acc, a) { f.note(acc, a, is_used) })
+  sub_bodies(op).fold(u, fn(acc, body) { f.scan(body, acc) })
+}
+
+type WrittenBack = .{ args: Vector<PreparedAtom>, rest: PreparedExpr }
+
+// `v = set_owned(v, i, x)`, whose result has no other use.
+fn written_back(f: Finder, op: PreparedOp, rest: PreparedExpr) WrittenBack? {
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => if f.writes.has(fid.id) {
+      case rest {
+        .Let(_, .AAssign(target, .ASlot(result)), _, after) => {
+          once := f.mentions.get(result.id) == .Some(1)
+          if once and args[0] == .ASlot(target) {
+            return .Some(.{ args, rest: after })
+          }
+        },
+        _ => {},
+      }
+    },
+    _ => {},
+  }
+  .None
+}
+
+fn note(f: Finder, u: LoopUse, a: PreparedAtom, change: fn(VecUse) VecUse) LoopUse {
+  case a {
+    .ASlot(sid) => if f.family_of(sid).is_some() {
+      none := VecUse.{ accessed: false, written: false, other: false, set_inside: false }
+      u.vecs[sid.id] = change(u.vecs.get(sid.id).unwrap_or(none))
+    },
+    _ => {},
+  }
+  u
+}
+
+fn is_read(v: VecUse) VecUse {
+  v.accessed = true
+  v
+}
+
+fn is_written(v: VecUse) VecUse {
+  v.accessed = true
+  v.written = true
+  v
+}
+
+fn is_used(v: VecUse) VecUse {
+  v.other = true
+  v
+}
+
+fn is_set(v: VecUse) VecUse {
+  v.set_inside = true
+  v
+}

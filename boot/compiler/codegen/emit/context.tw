@@ -3,7 +3,8 @@
 use compiler.backend.context.{BackendContext}
 use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotId}
 use compiler.builtins.{BuiltinRegistry}
-use compiler.codegen.mutable_select
+use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
+use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
@@ -113,8 +114,16 @@ pub type EmitCtx = .{
   loop_depth: Int,
   scratch_anyref_local: Int,
   intrinsic_table: Dict<Int, IntrinsicTag>,
-  mutable_decisions: mutable_select.MutableDecisionTable,
-  mutable_emit_policy: mutable_select.MutableEmitPolicy,
+  loop_arrays: LoopArrays,
+  // What the operations on a builder do, by function id.
+  builder_steps: Dict<Int, BuilderStep>,
+  // The builders that are an array and a number of elements in variables, by slot.
+  growing_arrays: Dict<Int, GrowingArray>,
+  // The local that holds the array of a vector or of a builder in `growing_arrays`, by its
+  // slot. The number of elements is in the next local.
+  array_locals: Dict<Int, Int>,
+  // The vectors whose array is loaded here. Loops inside are not emitted twice again.
+  loaded: Dict<Int, LoopVec>,
 }
 
 pub fn current_prepared_func(ctx: EmitCtx) PreparedFunc? {

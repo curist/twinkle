@@ -61,7 +61,7 @@ Reference docs:
 
 - [../archive/pvec-performance-enhancements.md](../archive/pvec-performance-enhancements.md)
 - [../archive/dict-performance-enhancements.md](../archive/dict-performance-enhancements.md)
-- [../sound-uniqueness/](../sound-uniqueness/)
+- [../runtime-uniqueness.md](../runtime-uniqueness.md)
 - [../archive/static-uniqueness-plan.md](../archive/static-uniqueness-plan.md) — historical notes from the older optimizer line
 
 Useful incremental work includes cheaper PVec builders and bulk conversions,

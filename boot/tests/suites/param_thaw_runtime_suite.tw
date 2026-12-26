@@ -1,20 +1,10 @@
-// Executable and emitted-code coverage for parameter-sourced MutVec handoffs.
-// Each run_* function builds an owned primitive vector and consumes it at one
-// direct mutating call. The checks execute in the suite binary produced by the
-// compiler under test; the WAT audit resolves the siblings selected by that
-// same preparation rather than inspecting a coexisting persistent generic.
+// Functions that update a vector which their caller has just built, for every primitive
+// element type and for empty vectors.
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use commands.common.{format_compile_error}
-use compiler.anf.{AnfModule}
-use compiler.codegen.codegen.{PreparedCodegen, prepare_codegen}
-use compiler.codegen.emit.helpers.{sanitize_name}
-use compiler.core_ir.{FuncId}
-use compiler.pipeline
 use lib.module.loader
-
-use .mutvec_call_suite
+use tests.helpers.codegen_harness.{run_path_exit_code}
 
 fn bump_ints(xs: Vector<Int>) Vector<Int> {
   i := 0
@@ -219,100 +209,11 @@ pub fn exercise() Int {
     + byte_collect(1) + optional
 }
 
-fn source_path() String {
-  "${loader.find_project_root("boot")}/tests/fixtures/cfg/param_thaw/runtime_matrix.tw"
-}
-
-fn function_named(m: AnfModule, name: String) Result<FuncId, String> {
-  for f in m.functions {
-    if f.name == name {
-      return .Ok(f.func_id)
-    }
-  }
-  .Err("missing function ${name}")
-}
-
-fn selected_siblings(pc: PreparedCodegen, base: String, expected_sites: Int) Result<
-  Vector<Int>,
-  String,
-> {
-  generic := try function_named(pc.specialization.anf, base)
-  out: Vector<Int> = []
-  committed := 0
-  for d in pc.param_sites {
-    if d.candidate.generic_target == generic.id and d.selected_sibling >= 0 {
-      committed = .inc()
-      if !out.contains(d.selected_sibling) {
-        out = .append(d.selected_sibling)
-      }
-    }
-  }
-  if out.len() != 1 {
-    return .Err("${base} should select one shared flat sibling, found ${out.len().to_string()}")
-  }
-  if committed != expected_sites {
-    return .Err(
-      "${base} should commit ${expected_sites.to_string()} producer sites, found ${committed.to_string()}",
-    )
-  }
-  .Ok(out)
-}
-
-fn body_calls(body: String, op: String) Int {
-  n := 0
-  for line in body.split("\n") {
-    t := line.trim()
-    if t.starts_with("call ") and t.contains(op) {
-      n = .inc()
-    }
-  }
-  n
-}
-
-fn assert_flat_sibling(wat: String, m: AnfModule, sibling: Int, suffix: String, vector_exit: Bool) Result<
-  Void,
-  String,
-> {
-  name := case m.functions.find(fn(f) { f.func_id.id == sibling }) {
-    .Some(f) => f.name,
-    .None => return .Err("selected sibling f${sibling.to_string()} has no definition"),
-  }
-  symbol := "$f${sibling.to_string()}_${sanitize_name(name)}"
-  body := case mutvec_call_suite.wat_func_body(wat, "${symbol} ") {
-    .Some(text) => text,
-    .None => return .Err("selected sibling ${symbol} was not emitted"),
-  }
-  try assert.is_true(body_calls(body, "mutvec_get${suffix}") > 0)
-  try assert.is_true(body_calls(body, "mutvec_set${suffix}") > 0)
-  try assert.equal(
-    body_calls(body, "mutvec_freeze${suffix}"),
-    if vector_exit {
-      1
-    } else {
-      0
-    },
-  )
-  try assert.equal(body_calls(body, "rt_arr__get"), 0)
-  try assert.equal(body_calls(body, "rt_arr__set"), 0)
-  try assert.equal(body_calls(body, "rt_arr__len"), 0)
-  .Ok({})
-}
-
-fn audit_family_wat(base: String, suffix: String) Result<Void, String> {
-  artifacts := case pipeline.compile_entry_path(source_path()) {
-    .Ok(a) => a,
-    .Err(e) => return .Err(format_compile_error(e)),
-  }
-  pc := prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
-  siblings := try selected_siblings(pc, base, 2)
-  try assert_flat_sibling(
-    pipeline.emit_wat(artifacts),
-    pc.mutvec_call_decision.module,
-    siblings[0],
-    suffix,
-    true,
-  )
-  .Ok({})
+// The program must stop at an index that is out of bounds.
+fn assert_traps(name: String) Result<Void, String> {
+  root := loader.find_project_root("boot")
+  code := try run_path_exit_code("${root}/tests/fixtures/cfg/param_thaw_traps/${name}.tw")
+  assert.is_true(code != 0)
 }
 
 pub fn suite() runner.Suite {
@@ -382,46 +283,6 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
-    .test(
-      "Int and Bool selected siblings use only flat receiver operations",
-      fn() Result<Void, String> {
-        try audit_family_wat("bump_ints", "_i64")
-        try audit_family_wat("flip_bools", "_bool")
-        .Ok({})
-      },
-    )
-    .test(
-      "Float and Byte selected siblings use only flat receiver operations",
-      fn() Result<Void, String> {
-        try audit_family_wat("bump_floats", "_f64")
-        try audit_family_wat("bump_bytes", "_byte")
-        .Ok({})
-      },
-    )
-    .test(
-      "the scalar sibling has no freeze and optional lookup stays persistent",
-      fn() Result<Void, String> {
-        artifacts := case pipeline.compile_entry_path(source_path()) {
-          .Ok(a) => a,
-          .Err(e) => return .Err(format_compile_error(e)),
-        }
-        pc := prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
-        scalar := try selected_siblings(pc, "sum_bumped_ints", 1)
-        try assert_flat_sibling(
-          pipeline.emit_wat(artifacts),
-          pc.mutvec_call_decision.module,
-          scalar[0],
-          "_i64",
-          false,
-        )
-        optional := try function_named(pc.specialization.anf, "mutate_get")
-        rows := pc.param_sites.filter(fn(d) { d.candidate.generic_target == optional.id })
-        try assert.is_true(rows.len() > 0)
-        for row in rows {
-          try assert.equal(row.selected_sibling, -1)
-          try assert.equal(row.fallback_reason, "optional-read")
-        }
-        .Ok({})
-      },
-    )
+    .test("a read out of bounds stops the program", fn() { assert_traps("trap_read") })
+    .test("a write out of bounds stops the program", fn() { assert_traps("trap_write") })
 }

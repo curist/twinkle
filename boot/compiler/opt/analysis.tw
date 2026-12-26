@@ -1,8 +1,5 @@
-//! Shared optimizer ANF utility: compute the next free local id for a function.
-//!
-//! The uniqueness/liveness analysis that previously lived here was removed; the
-//! only survivor still needed by the optimizer (by `defer_elim`, which mints
-//! fresh locals for snapshot captures) is `next_local_id`.
+//! What several passes ask about the code: the next free local id of a function, for passes that
+//! add locals, and the bodies inside an operation.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.core_ir.{CorePattern}
@@ -132,7 +129,7 @@ fn max_local_in_op(op: AnfOp, m: Int) Int {
       r
     },
     .ARecordGet(target, _, _) => max_local_in_atom(target, m),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       r := max_local_in_atom(base, m)
       max_local_in_atom(value, r)
     },
@@ -170,5 +167,18 @@ fn max_local_in_op(op: AnfOp, m: Int) Int {
     .AGlobalSet(_, value) => max_local_in_atom(value, m),
     .AWrapAnyref(a, _) => max_local_in_atom(a, m),
     .AUnwrapAnyref(a, _) => max_local_in_atom(a, m),
+  }
+}
+
+/// The bodies that are part of an operation: branches, arms, a loop, a deferred body.
+pub fn bodies(op: AnfOp) Vector<AnfExpr> {
+  case op {
+    .AIf(_, a, b) => [a, b],
+    .AMatch(_, arms) => collect arm in arms {
+      arm.body
+    },
+    .ALoop(body) => [body],
+    .ADefer(body) => [body],
+    _ => [],
   }
 }

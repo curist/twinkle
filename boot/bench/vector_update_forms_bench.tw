@@ -1,0 +1,267 @@
+//! Times one vector update loop written in several equivalent forms, so that a form
+//! that copies on every write stands out from one that updates in place.
+//!
+//! Every form creates its vector in a function of its own. A vector that is stored boxed
+//! somewhere makes a shared constructor return boxed ones, and then all forms are boxed.
+//!
+//! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition. Compare rows of the
+//! same form across compiler settings, and the forms with each other within one setting.
+
+use @std.date
+
+type G = .{ cells: Vector<Int>, w: Int }
+
+type H = .{ g: G, tag: Int }
+
+type Step = fn(Vector<Int>, Int, Int) Vector<Int>
+
+fn mk_inline_loop(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn inline_loop(n: Int, r: Int) Int {
+  xs := mk_inline_loop(n)
+  for k in 0..r {
+    for i in 0..n {
+      xs[i] = xs[i] + k
+    }
+  }
+  xs[n - 1]
+}
+
+fn put(g: G, i: Int, v: Int) G {
+  g.cells[i] = v
+  g
+}
+
+fn mk_record_helper(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn record_helper(n: Int, r: Int) Int {
+  g := G.{ cells: mk_record_helper(n), w: 1 }
+  for k in 0..r {
+    for i in 0..n {
+      g = put(g, i, g.cells[i] + k)
+    }
+  }
+  g.cells[n - 1]
+}
+
+fn mk_nested_record(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn nested_record(n: Int, r: Int) Int {
+  h := H.{ g: .{ cells: mk_nested_record(n), w: 1 }, tag: 0 }
+  for k in 0..r {
+    for i in 0..n {
+      h.g.cells[i] = h.g.cells[i] + k
+    }
+  }
+  h.g.cells[n - 1]
+}
+
+fn mk_indirect_call(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn indirect_call(n: Int, r: Int) Int {
+  steps: Vector<Step> = [
+    fn(v: Vector<Int>, i: Int, k: Int) Vector<Int> {
+      v[i] = v[i] + k
+      v
+    },
+  ]
+  xs := mk_indirect_call(n)
+  for k in 0..r {
+    for i in 0..n {
+      xs = steps[0](xs, i, k)
+    }
+  }
+  xs[n - 1]
+}
+
+// One version is kept per round, and every element is written in between.
+fn mk_snapshot_then_writes(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn snapshot_then_writes(n: Int, r: Int) Int {
+  xs := mk_snapshot_then_writes(n)
+  kept := xs
+  total := 0
+  for k in 0..r {
+    kept = xs
+    for i in 0..n {
+      xs[i] = xs[i] + k
+    }
+    total = total + kept[n - 1]
+  }
+  total + xs[n - 1]
+}
+
+// The same loop on a vector that is stored boxed throughout, because it goes into an
+// indirect call once. What it costs above `inline_loop` is boxing, not copying.
+fn mk_inline_boxed(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn inline_boxed(n: Int, r: Int) Int {
+  ends: Vector<fn(Vector<Int>) Int> = [fn(v: Vector<Int>) Int { v[v.len() - 1] }]
+  xs := mk_inline_boxed(n)
+  for k in 0..r {
+    for i in 0..n {
+      xs[i] = xs[i] + k
+    }
+  }
+  ends[0](xs)
+}
+
+fn window(xs: Vector<Int>, i: Int) Int {
+  n := xs.len()
+  xs[i] + xs[(i + 1) % n] + xs[(i + 7) % n]
+}
+
+fn mk_read_helper_between(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn read_helper_between(n: Int, r: Int) Int {
+  xs := mk_read_helper_between(n)
+  for k in 0..r {
+    for i in 0..n {
+      xs[i] = window(xs, i) % 1000 + k
+    }
+  }
+  xs[n - 1]
+}
+
+// Every version stays reachable, so no write can be saved: only bookkeeping shows.
+fn mk_all_versions_kept(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn all_versions_kept(n: Int, r: Int) Int {
+  xs := mk_all_versions_kept(n)
+  kept: Vector<Vector<Int>> = []
+  for k in 0..r * 1000 {
+    kept = .append(xs)
+    xs[k * 97 % n] = k
+  }
+  kept.len() + kept[kept.len() - 1][5] + xs[n - 1]
+}
+
+// A result that shares nodes with the vector, dropped before the next round. The two
+// loops after it leave out the append and the write in turn.
+fn mk_append_then_write(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn append_then_write(n: Int, r: Int) Int {
+  v := mk_append_then_write(n)
+  for _ in 0..r {
+    for i in 0..n {
+      t := v.append(i)
+      v[i] = t.len()
+    }
+  }
+  v[0] + v[n - 1]
+}
+
+fn mk_write_without_append(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn write_without_append(n: Int, r: Int) Int {
+  v := mk_write_without_append(n)
+  for _ in 0..r {
+    for i in 0..n {
+      v[i] = v.len() + 1
+    }
+  }
+  v[0] + v[n - 1]
+}
+
+fn mk_append_without_write(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn append_without_write(n: Int, r: Int) Int {
+  v := mk_append_without_write(n)
+  total := 0
+  for _ in 0..r {
+    for i in 0..n {
+      t := v.append(i)
+      total = total + t.len()
+    }
+  }
+  total
+}
+
+fn mk_read_heavy(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn read_heavy(n: Int, r: Int) Int {
+  g := G.{ cells: mk_read_heavy(n), w: 1 }
+  total := 0
+  for k in 0..r * 4 {
+    for i in 0..n {
+      total = total + g.cells[i] * k
+    }
+    g.cells[k % n] = total % 7
+  }
+  total
+}
+
+fn time(label: String, f: fn() Int) {
+  for _ in 0..6 {
+    start := date.now()
+    x := f()
+    println("${label}\t${date.now() - start}\t${x}")
+  }
+}
+
+size := 10000
+rounds := 100
+
+time("inline_loop", fn() { inline_loop(size, rounds) })
+time("inline_boxed", fn() { inline_boxed(size, rounds) })
+time("record_helper", fn() { record_helper(size, rounds) })
+time("nested_record", fn() { nested_record(size, rounds) })
+time("indirect_call", fn() { indirect_call(size, rounds) })
+time("snapshot_then_writes", fn() { snapshot_then_writes(size, rounds) })
+
+// Smaller, because a caller and a helper that disagree on how the vector is stored
+// convert all of it on every call.
+time("read_helper_between", fn() { read_helper_between(size / 10, rounds) })
+time("all_versions_kept", fn() { all_versions_kept(size, rounds) })
+time("append_then_write", fn() { append_then_write(size, rounds) })
+time("write_without_append", fn() { write_without_append(size, rounds) })
+time("append_without_write", fn() { append_without_write(size, rounds) })
+time("read_heavy", fn() { read_heavy(size, rounds) })

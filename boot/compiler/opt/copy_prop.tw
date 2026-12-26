@@ -4,8 +4,9 @@
 //! Also provides subst_atom for general atom substitution.
 
 use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, FieldAtom}
-use compiler.anf_analysis.{collect_assigned_locals, set_has}
+use compiler.anf_analysis.{collect_assigned_locals, op_atoms, set_has}
 use compiler.core_ir.{LocalId}
+use compiler.opt.analysis.{bodies}
 use compiler.opt.use_count.{count_uses_and_free_var_flags}
 
 pub type PropResult = .{ expr: AnfExpr, changed: Bool }
@@ -82,11 +83,10 @@ fn subst_op(op: AnfOp, target: LocalId, replacement: Atom) AnfOp {
       AnfOp.ARecord(type_id, new_fields)
     },
     .ARecordGet(t, field, type_id) => .ARecordGet(sa(t), field, type_id),
-    .ARecordUpdate(base, field, value, can_reuse, type_id) => AnfOp.ARecordUpdate(
+    .ARecordUpdate(base, field, value, type_id) => AnfOp.ARecordUpdate(
       sa(base),
       field,
       sa(value),
-      can_reuse,
       type_id,
     ),
     .AVariant(type_id, variant, args) => {
@@ -172,6 +172,20 @@ fn can_propagate(lit: Atom, use_count: Int, target_assigned: Bool, written: Writ
   }
 }
 
+// Is `local` an operand of the statement that follows? Nothing is assigned until then.
+fn used_at_once(body: AnfExpr, local: LocalId) Bool {
+  case body {
+    .Let(_, op, _, _) => bodies(op).is_empty()
+      and op_atoms(op).any(fn(a) {
+        case a {
+          .ALocal(l) => l.id == local.id,
+          _ => false,
+        }
+      }),
+    _ => false,
+  }
+}
+
 fn copy_prop_inner(
   expr: AnfExpr,
   uses: Dict<Int, Int>,
@@ -184,7 +198,8 @@ fn copy_prop_inner(
         use_count := uses[local.id].unwrap_or(0)
 
         if !set_has(free_var_uses, local.id)
-          and can_propagate(lit, use_count, set_has(written.locals, local.id), written) {
+          and (can_propagate(lit, use_count, set_has(written.locals, local.id), written)
+            or use_count == 1 and !set_has(written.locals, local.id) and used_at_once(body, local)) {
           new_body := subst_atom(body, local, lit)
           return .{ expr: new_body, changed: true }
         }

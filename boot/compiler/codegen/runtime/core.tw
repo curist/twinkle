@@ -4,7 +4,7 @@
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
 use compiler.codegen.wasm_layout.{EqTypeLayouts, WasmRecordLayout, WasmSumLayout}
-use compiler.elem_family.{pvec_family_of}
+use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
 
 fn str_null() ValType {
   ValType.Ref(true, HeapType.Named("rt_types__String"))
@@ -77,6 +77,7 @@ pub fn module(eq_layouts: EqTypeLayouts) WasmModule {
     eq_dict_fn(),
     eq_variant_fn(),
   ]
+    .concat(all_families().map(eq_typed_vec_fn))
     .concat(rec_eq_funcs)
     .concat(sum_eq_funcs)
     .append(eq_fn(eq_layouts))
@@ -472,6 +473,55 @@ fn eq_vec_fn() FuncDef {
   }
 }
 
+// eq_vec_<family>(a, b) -> i32
+fn eq_typed_vec_fn(fam: ElemFamily) FuncDef {
+  // p0=a, p1=b, L2=length, L3=i
+  vec := ValType.Ref(true, .Named(fam.pvec_type))
+  differ := case fam.elem_wasm {
+    .I64 => Instr.I64Ne,
+    .F64 => Instr.F64Ne,
+    _ => Instr.I32Ne,
+  }
+  read := fn(local: Int) Vector<Instr> {
+    [Instr.LocalGet(local), Instr.LocalGet(3), Instr.Call(fam.get_call)]
+  }
+  answer_no := Instr.If(.None, [Instr.I32Const(0), Instr.Return], [])
+  each := [Instr.LocalGet(3), Instr.LocalGet(2), Instr.I32GeS, Instr.BrIf("exit")]
+    .concat(read(0))
+    .concat(read(1))
+    .concat([
+      differ,
+      answer_no,
+      Instr.LocalGet(3),
+      Instr.I32Const(1),
+      Instr.I32Add,
+      Instr.LocalSet(3),
+      Instr.Br("loop"),
+    ])
+  .{
+    name: "eq_vec${fam.suffix}",
+    params: [vec, vec],
+    results: [.I32],
+    locals: [.I32, .I32],
+    body: [
+      Instr.LocalGet(0),
+      Instr.LocalGet(1),
+      Instr.RefEq,
+      Instr.If(.None, [Instr.I32Const(1), Instr.Return], []),
+      Instr.LocalGet(0),
+      Instr.Call("rt_arr__len${fam.suffix}"),
+      Instr.LocalSet(2),
+      Instr.LocalGet(1),
+      Instr.Call("rt_arr__len${fam.suffix}"),
+      Instr.LocalGet(2),
+      Instr.I32Ne,
+      answer_no,
+      Instr.Block("exit", .None, [Instr.Loop("loop", .None, each)]),
+      Instr.I32Const(1),
+    ],
+  }
+}
+
 // eq_dict(a: ref PDict, b: ref PDict) -> i32
 fn eq_dict_fn() FuncDef {
   .{
@@ -588,11 +638,11 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
     _ => false,
   }
 
-  // A typed PVecI64 field/payload (storage-site typed Vector<Int>) is not
-  // understood by generic `eq`, which compares only boxed PVec structurally and
-  // falls back to reference equality for the distinct PVecI64 struct. Box both
-  // operands to PVec first (rt_arr__box_i64) so `eq` compares by contents.
-  pvec_fam := pvec_family_of(vt)
+  // Every unboxed vector has its own comparison; `eq` takes the others. Both first ask
+  // whether the two sides are the same reference.
+  vec_eq := pvec_family_of(vt).map(fn(fam) {
+    "eq_vec${fam.suffix}"
+  })
   get_both: Vector<Instr> = if is_extern {
     [
       Instr.LocalGet(0),
@@ -601,22 +651,6 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
       Instr.LocalGet(1),
       Instr.StructGet(qualified_sym, field_idx),
       Instr.AnyConvertExtern,
-    ]
-  } else if case pvec_fam {
-    .Some(_) => true,
-    .None => false,
-  } {
-    box_call := case pvec_fam {
-      .Some(fam) => fam.box_call,
-      .None => error("field_eq_instrs: pvec family disappeared"),
-    }
-    [
-      Instr.LocalGet(0),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.Call(box_call),
-      Instr.LocalGet(1),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.Call(box_call),
     ]
   } else {
     [
@@ -631,25 +665,11 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
     .I32 => [Instr.I32Eq],
     .I64 => [Instr.I64Eq],
     .F64 => [Instr.F64Eq],
-    _ => [Instr.Call("eq")],
+    _ => [Instr.Call(vec_eq.unwrap_or("eq"))],
   }
-  differs := get_both
+  get_both
     .concat(compare)
     .concat([Instr.I32Eqz, Instr.If(.None, [Instr.I32Const(0), Instr.Return], [])])
-
-  case pvec_fam {
-    // Boxing makes a new vector, so ask first whether both are the same one.
-    .Some(_) => [
-      Instr.LocalGet(0),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.LocalGet(1),
-      Instr.StructGet(qualified_sym, field_idx),
-      Instr.RefEq,
-      Instr.I32Eqz,
-      Instr.If(.None, differs, []),
-    ],
-    .None => differs,
-  }
 }
 
 fn gen_record_eq_fn(rec: WasmRecordLayout) FuncDef {
@@ -787,6 +807,35 @@ fn record_eq_dispatch(record_layouts: Vector<WasmRecordLayout>) Vector<Instr> {
     )
   }
 
+  instrs
+}
+
+fn typed_vec_eq_dispatch() Vector<Instr> {
+  instrs: Vector<Instr> = []
+  for fam in all_families() {
+    vec := HeapType.Named(fam.pvec_type)
+    instrs = .concat(
+      [
+        Instr.LocalGet(0),
+        Instr.RefTest(false, vec),
+        Instr.LocalGet(1),
+        Instr.RefTest(false, vec),
+        Instr.I32And,
+        Instr.If(
+          .None,
+          [
+            Instr.LocalGet(0),
+            Instr.RefCast(false, vec),
+            Instr.LocalGet(1),
+            Instr.RefCast(false, vec),
+            Instr.Call("eq_vec${fam.suffix}"),
+            Instr.Return,
+          ],
+          [],
+        ),
+      ],
+    )
+  }
   instrs
 }
 
@@ -929,6 +978,7 @@ fn eq_fn(eq_layouts: EqTypeLayouts) FuncDef {
         [],
       ),
     ]
+      .concat(typed_vec_eq_dispatch())
       .concat(record_eq_dispatch(eq_layouts.records))
       .concat(sum_eq_dispatch(eq_layouts.sums))
       .concat([

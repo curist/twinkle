@@ -1,112 +1,18 @@
-//! Typed Vector<Int> indexed-write promotion (sub-project A).
-//!
-//! Two harness styles:
-//!  - Routing assertions: compile a snippet, run prepare_backend_preroute +
-//!    route_typed_vectors, and inspect the routed IR by builtin FuncId (exact,
-//!    no WAT-substring trap). A promoted indexed set swaps set_unsafe -> set_i64
-//!    and the vector slots retype to PVecI64; negatives keep neither.
-//!  - Execution assertions: ordinary Twinkle that runs as part of the suite (the
-//!    current promoting compiler builds it), proving the in-place vs functional
-//!    (COW) semantics of a promoted write end to end. The emit-time in-place
-//!    op selection (set_in_place_i64) is exercised here, since route_typed_vectors
-//!    alone emits the functional set_i64 (in-place is chosen later at emit).
+//! Writes to vectors of unboxed elements: the code generated for them, and what they do to
+//! the vector and to other names for it.
 
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.backend.closure_convert.{convert_closures}
-use compiler.backend.phys_plan
-use compiler.backend.prepare.{prepare_backend_preroute}
-use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp, SlotInfo}
-use compiler.backend.route_typed_vec.{route_typed_vectors}
-use compiler.builtins.{BuiltinRegistry}
-use compiler.pipeline
 use tests.helpers.codegen_harness
 
-type RouteInputs = .{ funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry }
-
-// Prepare + route a snippet with empty whole-program facts: a local
-// collect/make producer promotes on its own (candidate path), which is all these
-// fixtures exercise.
-fn route_src(src: String) Result<RouteInputs, String> {
-  artifacts := try pipeline.compile_source(src)
-  cc := convert_closures(artifacts.opt, artifacts.env)
-  pre := prepare_backend_preroute(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
-  routed := route_typed_vectors(
-    pre.funcs,
-    artifacts.builtins,
-    phys_plan.empty(),
-    Dict.new(),
-    Dict.new(),
-  ).funcs
-  .Ok(.{ funcs: routed, builtins: artifacts.builtins })
-}
-
-fn is_pvec_i64(info: SlotInfo) Bool {
-  case info.wasm_type {
-    .Ref(_, ht) => case ht {
-      .Named(n) => n == "rt_types__PVecI64",
-      _ => false,
-    },
-    _ => false,
-  }
-}
-
-fn pvec_i64_slot_count(funcs: Vector<PreparedFunc>) Int {
-  n := 0
-
-  for pf in funcs {
-    for sid in pf.slots.keys() {
-      case pf.slots[sid] {
-        .Some(info) => if is_pvec_i64(info) {
-          n = .inc()
-        },
-        .None => {},
-      }
-    }
-  }
-
-  n
-}
-
-// True if any function body calls the builtin whose FuncId is `fid_id`.
-fn funcs_call_fid(funcs: Vector<PreparedFunc>, fid_id: Int) Bool {
-  for pf in funcs {
-    if expr_calls_fid(pf.body, fid_id) {
-      return true
-    }
-  }
-
-  false
-}
-
-fn expr_calls_fid(expr: PreparedExpr, fid_id: Int) Bool {
-  case expr {
-    .Let(_, op, _, body) => op_calls_fid(op, fid_id) or expr_calls_fid(body, fid_id),
-    _ => false,
-  }
-}
-
-fn op_calls_fid(op: PreparedOp, fid_id: Int) Bool {
-  case op {
-    .ACall(callee, _) => case callee {
-      .AGlobalFunc(fid) => fid.id == fid_id,
-      _ => false,
-    },
-    .AIf(_, then_e, else_e) => expr_calls_fid(then_e, fid_id) or expr_calls_fid(else_e, fid_id),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if expr_calls_fid(arm.body, fid_id) {
-          return true
-        }
-      }
-
-      false
-    },
-    .ALoop(inner) => expr_calls_fid(inner, fid_id),
-    .ADefer(inner) => expr_calls_fid(inner, fid_id),
-    _ => false,
-  }
+// The function `name` of `src` stores its vectors as `form` only.
+fn assert_only_form(src: String, name: String, form: String) Result<String, String> {
+  fn_wat := try codegen_harness.user_func_wat(src, name)
+  try assert.str_contains(fn_wat, "$rt_types__${form})")
+  try assert_boxed_pvec_absent(fn_wat)
+  try assert_call_absent_exact(fn_wat, "rt_arr__set_unsafe")
+  .Ok(fn_wat)
 }
 
 // collect-born producer with an indexed set + a read + return.
@@ -131,7 +37,7 @@ make_set_source :=
   \\println(f().len().to_string())
   \\
 
-// Negative: Vector<Float> indexed set (no typed float family, so no promotion).
+// Vector<Float> indexed set.
 float_set_source :=
   \\fn f(n: Int) Vector<Float> {
   \\  xs := collect i in range(n) { 1.0 }
@@ -141,8 +47,7 @@ float_set_source :=
   \\println(f(4).len().to_string())
   \\
 
-// Negative: a Vector<Int> with an indexed set that escapes into a dict value —
-// the dict store disqualifies the group, so it stays boxed.
+// A Vector<Int> with an indexed set that is then stored in a dict.
 dict_escape_source :=
   \\fn f(n: Int) Dict<Int, Vector<Int>> {
   \\  m := Dict.new()
@@ -227,20 +132,8 @@ fn assert_boxed_pvec_absent(fn_wat: String) Result<Void, String> {
   .Ok({})
 }
 
-// ── Multi-family execution guard (physical-repr-planner-refactor, Task 12) ──
-//
-// Self-host output is i64-dominated, so a wrong bool/f64/byte family tag or a
-// pvec_wasm_type mismatch would NOT perturb the stage3==stage4 fixed point. This
-// is a standing execution guard for the Float family, run by every `make
-// boot-test` (this suite compiles and runs as ordinary Twinkle, so route_typed_vec
-// physically routes these functions the same way it would any user program): a
-// typed RETURN threaded through a caller, and a typed CAPTURE (a sort_by
-// comparator closure reading a captured local Vector<Float> typed-only). A wrong
-// family tag traps (struct-type mismatch) or reads garbage bits into a wrong
-// numeric result, not just a differently-shaped WAT — matching WAT evidence for
-// this same computation lives in fixtures/typed_vec_family_return_capture.tw.
-// Typed RETURN: a collect-born Vector<Float>, returned and consumed typed-only
-// (index + len) by its single caller.
+// The compiler itself holds hardly any vectors of floats, so building itself does not tell
+// whether they work.
 fn family_build_scores(n: Int) Vector<Float> {
   collect i in range(n) {
     i.to_float() * 1.5
@@ -273,48 +166,30 @@ pub fn suite() runner.Suite {
   runner
     .suite("typed vector write")
     .test(
-      "collect-born indexed set swaps set_unsafe -> set_i64 and retypes to PVecI64",
+      "indexed set on a collected vector",
       fn() {
-        p := try route_src(collect_set_source)
-        set_i64 := p.builtins.id("vector$set_i64").id
-        try assert.ok(funcs_call_fid(p.funcs, set_i64), "expected the set to route to set_i64")
-        try assert.ok(pvec_i64_slot_count(p.funcs) > 0, "expected PVecI64 vector slots")
+        try assert_only_form(collect_set_source, "f", "PVecI64")
         .Ok({})
       },
     )
     .test(
-      "Vector.make-born indexed set promotes to set_i64 + PVecI64",
+      "indexed set on a vector from Vector.make",
       fn() {
-        p := try route_src(make_set_source)
-        set_i64 := p.builtins.id("vector$set_i64").id
-        try assert.ok(funcs_call_fid(p.funcs, set_i64), "expected the set to route to set_i64")
-        try assert.ok(pvec_i64_slot_count(p.funcs) > 0, "expected PVecI64 vector slots")
+        try assert_only_form(make_set_source, "f", "PVecI64")
         .Ok({})
       },
     )
     .test(
-      "Vector<Float> indexed set stays boxed (only vec_i64 promotes)",
+      "indexed set on a Vector<Float>",
       fn() {
-        p := try route_src(float_set_source)
-        set_i64 := p.builtins.id("vector$set_i64").id
-        try assert.is_false(funcs_call_fid(p.funcs, set_i64))
-        try assert.equal(pvec_i64_slot_count(p.funcs), 0)
+        try assert_only_form(float_set_source, "f", "PVecF64")
         .Ok({})
       },
     )
     .test(
-      "indexed-set vector stored into a dict stays boxed",
+      "indexed set on a vector that a dict keeps",
       fn() {
-        p := try route_src(dict_escape_source)
-        set_i64 := p.builtins.id("vector$set_i64").id
-        set_unsafe := p.builtins.id("vector$set_unsafe").id
-        try assert.is_false(funcs_call_fid(p.funcs, set_i64))
-
-        // The boxed set path is retained.
-        try assert.ok(
-          funcs_call_fid(p.funcs, set_unsafe),
-          "expected the boxed set_unsafe to remain",
-        )
+        try assert_only_form(dict_escape_source, "f", "PVecI64")
         .Ok({})
       },
     )
@@ -339,21 +214,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "append-only accumulator stays boxed",
+      "append-only accumulator",
       fn() {
-        fn_wat := try codegen_harness.user_func_wat(append_only_source, "append_only_acc")
-        try assert_call_absent_exact(fn_wat, "rt_arr__push_i64")
-        try assert.is_false(fn_wat.contains("$rt_types__PVecI64"))
+        try assert_only_form(append_only_source, "append_only_acc", "PVecI64")
         .Ok({})
       },
     )
     .test(
-      "Vector<Float> set plus append stays boxed",
+      "set and append on a Vector<Float>",
       fn() {
         fn_wat := try codegen_harness.user_func_wat(float_set_append_source, "float_set_append")
-        try assert_call_absent_exact(fn_wat, "rt_arr__push_i64")
-        try assert.is_false(fn_wat.contains("$rt_types__PVecI64"))
-        .Ok({})
+        assert_boxed_pvec_absent(fn_wat)
       },
     )
     .test(

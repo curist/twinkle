@@ -1,0 +1,85 @@
+//! Runs the programs under `fixtures` that print something and compares what they print
+//! with `fixtures/expected_output.txt`. Each program keeps vectors, dicts or records under
+//! several names, or passes them through functions that update them.
+
+use @std.fs
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use compiler.pipeline
+use lib.module.loader
+use tests.helpers.codegen_harness
+
+type Expected = .{ path: String, output: String }
+
+fn fixtures_dir() String {
+  "${loader.find_project_root("boot")}/tests/fixtures"
+}
+
+// A line `== path` starts the output of the program at that path.
+fn parse_expected(text: String) Vector<Expected> {
+  out: Vector<Expected> = []
+  for part in text.split("== ") {
+    case part.index_of("\n") {
+      .Some(end) => out = .append(
+        .{ path: part.slice(0, end), output: part.slice(end + 1, part.len()) },
+      ),
+      .None => {},
+    }
+  }
+  out
+}
+
+// The program gathers what it would print, and exits with 1 if that is not its argument.
+fn gathering(src: String) String {
+  \\use @std.proc
+  \\said := Cell.new("")
+  \\fn say<T: Stringify>(x: T) Void { said.set(said.get().concat(x.to_string()).concat("\n")) }
+  \\
+    .concat(src.replace("println(", "say("))
+    .concat(
+      \\
+      \\if proc.args()[0] != said.get() {
+      \\  println("printed:\n".concat(said.get()))
+      \\  proc.exit(1)
+      \\}
+      \\
+      ,
+    )
+}
+
+fn check(e: Expected) Result<Void, String> {
+  src := case fs.read_text("${fixtures_dir()}/${e.path}") {
+    .Ok(text) => text,
+    .Err(_) => return .Err("cannot read the program"),
+  }
+  code := try codegen_harness.run_with_args(gathering(src), [e.output])
+  assert.equal(code, 0)
+}
+
+pub fn suite() runner.Suite {
+  s := runner.suite("fixture output")
+  case fs.read_text("${fixtures_dir()}/expected_output.txt") {
+    .Ok(text) => {
+      for e in parse_expected(text) {
+        s = .test(e.path, fn() { check(e) })
+      }
+    },
+    .Err(_) => s = .test("expected output", fn() { .Err("cannot read the file") }),
+  }
+
+  // Its elements come from the host, which the tests do not provide.
+  s = .test(
+    "a program that keeps host values in vectors of records compiles",
+    fn() Result<Void, String> {
+      path := "${fixtures_dir()}/cfg/mutvec_call/recursive_record_externref.tw"
+      case pipeline.compile_entry_path(path) {
+        .Ok(artifacts) => assert.str_contains(pipeline.emit_wat(artifacts), "(module"),
+        .Err(e) => .Err(format_compile_error(e)),
+      }
+    },
+  )
+  s
+}

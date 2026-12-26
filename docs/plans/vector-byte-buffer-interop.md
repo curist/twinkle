@@ -4,7 +4,7 @@
 > records *what changes once `Vector<Byte>` is unboxed* and the one honest ceiling
 > on "fast conversion," so the work is scoped correctly when picked up. **The hard
 > prerequisite `PVecByte`** (the typed `array i8` family —
-> [`mutvec-later-slices.md`](mutvec-later-slices.md) Phase 4) **has landed**, so
+> [`mutvec-later-slices.md`](archive/mutvec-later-slices.md) Phase 4) **has landed**, so
 > the two narrow follow-ups below (typed-leaf conversion path, and re-benching the
 > codec go/no-go against the unboxed baseline) are now actionable rather than
 > blocked. The AWFY suite already reflects the upstream half of this: on Sieve the

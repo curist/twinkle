@@ -16,6 +16,7 @@ use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{LocalId}
+use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -308,7 +309,7 @@ fn value_operands(op: AnfOp) Vector<Atom> {
     .ARecord(_, fields) => collect field in fields {
       field.value
     },
-    .ARecordUpdate(_, _, value, _, _) => [value],
+    .ARecordUpdate(_, _, value, _) => [value],
     .AIndex(_, index, _, _) => [index],
     .AIf(_, _, _) => [],
     .AMatch(_, _) => [],
@@ -338,13 +339,7 @@ fn with_value_operands(op: AnfOp, operands: Vector<Atom>) AnfOp {
         FieldAtom.{ field: field.field, value: operands[i] }
       },
     ),
-    .ARecordUpdate(base, fid, _, can_reuse, tid) => .ARecordUpdate(
-      base,
-      fid,
-      operands[0],
-      can_reuse,
-      tid,
-    ),
+    .ARecordUpdate(base, fid, _, tid) => .ARecordUpdate(base, fid, operands[0], tid),
     .AIndex(base, _, kind, mono) => .AIndex(base, operands[0], kind, mono),
     _ => op,
   }
@@ -352,7 +347,7 @@ fn with_value_operands(op: AnfOp, operands: Vector<Atom>) AnfOp {
 
 fn index_needs_boundary_rewrite(index: Atom, kind: IndexKind, result_mono: MonoType, ctx: BCtx) Bool {
   case kind {
-    .Array => needs_unwrap(result_mono, .Anyref, ctx.env),
+    .Array => !reads_bare(result_mono) and needs_unwrap(result_mono, .Anyref, ctx.env),
     .Dict => case atom_mono(index, ctx) {
       .Some(mono) => !is_anyref_subtype(mono_val_type(mono, ctx.env)),
       .None => false,
@@ -654,6 +649,11 @@ fn rewrite_call(result_local: LocalId, callee: Atom, args: Vector<Atom>, sp: Spa
 }
 
 // ── Index rewriting ─────────────────────────────────────────────────
+// Whether a vector of `elem` always holds bare elements, so that a read needs no unwrap.
+fn reads_bare(elem: MonoType) Bool {
+  elem_family_of(.Vector(elem)).is_some()
+}
+
 fn rewrite_index(
   result_local: LocalId,
   base: Atom,
@@ -666,7 +666,7 @@ fn rewrite_index(
   case kind {
     .Array => {
       // Array get returns anyref; unwrap if element type is not anyref
-      if needs_unwrap(result_mono, .Anyref, out.ctx.env) {
+      if !reads_bare(result_mono) and needs_unwrap(result_mono, .Anyref, out.ctx.env) {
         // Need to unwrap: raw_local = AIndex(...); result_local = AUnwrapAnyref(raw_local, mono)
         raw := out.ctx.alloc_local()
         out.ctx = raw.ctx
@@ -775,7 +775,7 @@ fn find_max_local_op(op: AnfOp, m: Int) Int {
       }
     },
     .ARecordGet(target, _, _) => r = find_max_local_atom(target, r),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       r = find_max_local_atom(base, r)
       r = find_max_local_atom(value, r)
     },

@@ -60,6 +60,7 @@ pub fn emit_box_to_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<Instr
     .Sum(_) => buf.append(.Call(sum_to_variant_helper_sym(mono))),
     .Closure(_) => buf,
     .Vector_(_) => buf,
+    .TypedVector_(_) => buf,
     .Dict_(_, _) => buf,
     .Iterator_(_) => buf,
     .Cell_(_) => buf,
@@ -119,6 +120,7 @@ pub fn emit_unbox_from_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<I
       .append(.Call(variant_to_sum_helper_sym(mono))),
     .Closure(_) => buf.append(.RefCast(false, .Named("rt_types__Closure"))),
     .Vector_(_) => buf.append(.RefCast(false, .Named("rt_types__PVec"))),
+    .TypedVector_(name) => buf.append(.RefCast(false, .Named(name))),
     .Dict_(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Iterator_(it) => buf.append(.RefCast(false, .Named(it.state_sym))),
     .Cell_(inner) => {

@@ -2,11 +2,6 @@
 // call's own path. The second `collect` builds its handle by reading the first
 // one's already-frozen vector, so the argument is not "the single freeze of one
 // construction chain" the pass may own.
-//
-// Source `collect` freezes each builder exactly once, so this is the strongest
-// source-expressible version of the shape. A second freeze of the SAME builder
-// cannot be written in Twinkle at all; the harness covers that input as
-// constructed ANF (`synth_double_freeze_func` in param_thaw_suite.tw).
 fn add_index(arr: Vector<Int>) Vector<Int> {
   n := arr.len()
   i := 0

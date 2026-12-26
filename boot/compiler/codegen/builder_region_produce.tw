@@ -149,7 +149,7 @@ fn count_op_uses(op: AnfOp, local: LocalId) Int {
       n
     },
     .ARecordGet(t, _, _) => atom_use(t, local),
-    .ARecordUpdate(base, _, v, _, _) => atom_use(base, local) + atom_use(v, local),
+    .ARecordUpdate(base, _, v, _) => atom_use(base, local) + atom_use(v, local),
     .AVariant(_, _, args) => args_uses(args, local),
     .AArrayLit(elems) => args_uses(elems, local),
     .AIndex(base, idx, _, _) => atom_use(base, local) + atom_use(idx, local),
@@ -203,7 +203,15 @@ fn shares_fold_site(a: RegionCandidate, b: RegionCandidate) Bool {
 }
 
 fn overlaps(a: RegionCandidate, b: RegionCandidate) Bool {
-  a.accumulator.id == b.accumulator.id or a.loop_site.id == b.loop_site.id or shares_fold_site(a, b)
+  later := if key_less(a.region_key(), b.region_key()) {
+    b
+  } else {
+    a
+  }
+  same_loop := a.loop_site.id == b.loop_site.id
+  a.accumulator.id == b.accumulator.id and (same_loop or a.family != "string")
+    or same_loop and !later.any_fold
+    or shares_fold_site(a, b)
 }
 
 fn group_overlaps(g: Vector<RegionCandidate>, c: RegionCandidate) Bool {
@@ -225,10 +233,12 @@ fn min_key_candidate(g: Vector<RegionCandidate>) RegionCandidate {
   best
 }
 
-// Group certified candidates by transitive overlap (shared accumulator, loop
-// site, or fold site) and keep the lowest-key member of each group. Independent
-// regions (distinct accumulators/loops/folds) form singleton groups and all
-// survive.
+// Group certified candidates by transitive overlap (shared accumulator or fold
+// site) and keep the lowest-key member of each group. Independent regions form
+// singleton groups and all survive. One loop may fill several accumulators, as
+// none is mentioned in the folds of another. But a builder that is expensive for
+// a short loop, see `any_fold`, is made only for the first of them. A string may
+// have a builder in each of several loops, one after the other.
 pub fn resolve_overlaps(cands: Vector<RegionCandidate>) Vector<RegionCandidate> {
   groups: Vector<Vector<RegionCandidate>> = []
   for c in cands {

@@ -10,7 +10,6 @@
 //! Dict is COW in Twinkle, so every function threads and returns the updated dict.
 
 use compiler.anf.{AnfExpr, AnfOp, Atom}
-use compiler.opt.semantics.{OptimizerSemantics, empty_optimizer_semantics, is_pure_with_semantics}
 
 fn inc(uses: Dict<Int, Int>, id: Int) Dict<Int, Int> {
   uses[id] = uses[id].unwrap_or(0) + 1
@@ -103,7 +102,7 @@ fn count_op_branch(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
       }
     },
     .ARecordGet(target, _, _) => u = count_atom(target, u),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       u = count_atom(base, u)
       u = count_atom(value, u)
     },
@@ -197,7 +196,7 @@ fn count_op(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
       u
     },
     .ARecordGet(target, _, _) => count_atom(target, uses),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       u := count_atom(base, uses)
       count_atom(value, u)
     },
@@ -292,26 +291,48 @@ fn count_op_ex(op: AnfOp, uses: Dict<Int, Int>, free_var_uses: Dict<Int, Bool>) 
 }
 
 // ── is_pure ─────────────────────────────────────────────────────────
+// Whether an unused `op` can be removed. Calls stay, whatever they do.
 pub fn is_pure(op: AnfOp) Bool {
-  is_pure_with_semantics(op, empty_optimizer_semantics())
+  case op {
+    .AInit(_) => true,
+    .ABinOp(binop, _, _, kind) => case kind {
+      .Int => case binop {
+        .Div => false,
+        .Mod => false,
+        _ => true,
+      },
+      _ => true,
+    },
+    .AUnOp(_, _, _) => true,
+    .ARecord(_, _) => true,
+    .ARecordGet(_, _, _) => true,
+    .ARecordUpdate(_, _, _, _) => true,
+    .AVariant(_, _, _) => true,
+    .AArrayLit(_) => true,
+    .AMakeClosure(_, _) => true,
+    .AIf(_, then_e, else_e) => expr_is_pure(then_e) and expr_is_pure(else_e),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        if !expr_is_pure(arm.body) {
+          return false
+        }
+      }
+
+      true
+    },
+    _ => false,
+  }
 }
 
-pub fn is_pure_with_optimizer_semantics(op: AnfOp, body: AnfExpr, semantics: OptimizerSemantics) Bool {
-  is_pure_with_semantics(op, semantics) and expr_is_pure_with_semantics(body, semantics)
-}
-
-fn expr_is_pure_with_semantics(expr: AnfExpr, semantics: OptimizerSemantics) Bool {
+/// Whether `expr` only computes a value: it neither calls, assigns nor jumps.
+pub fn expr_is_pure(expr: AnfExpr) Bool {
   cur := expr
   done := false
 
   for !done {
     case cur {
       .Let(_, op, _, body) => {
-        if !is_pure_with_semantics(op, semantics) {
-          return false
-        }
-
-        if !op_branches_pure(op, semantics) {
+        if !is_pure(op) {
           return false
         }
 
@@ -325,23 +346,4 @@ fn expr_is_pure_with_semantics(expr: AnfExpr, semantics: OptimizerSemantics) Boo
   }
 
   true
-}
-
-fn op_branches_pure(op: AnfOp, semantics: OptimizerSemantics) Bool {
-  case op {
-    .AIf(_, then_e, else_e) => expr_is_pure_with_semantics(then_e, semantics)
-      and expr_is_pure_with_semantics(else_e, semantics),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if !expr_is_pure_with_semantics(arm.body, semantics) {
-          return false
-        }
-      }
-
-      true
-    },
-    .ALoop(loop_body) => expr_is_pure_with_semantics(loop_body, semantics),
-    .ADefer(inner) => expr_is_pure_with_semantics(inner, semantics),
-    _ => true,
-  }
 }

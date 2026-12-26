@@ -4,13 +4,15 @@ use compiler.anf.{IndexKind}
 use compiler.backend.prepared_ir.{PreparedAtom}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_erased_container_egress}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
-use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.emit.context.{EmitCtx, lookup_slot}
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.layout_helpers.{get_sum_layout_ctx}
 use compiler.codegen.emit.variants.{is_nullable_extern_option}
+use compiler.codegen.loop_arrays.{LoopVec}
+use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
-use compiler.elem_family.{pvec_family_of}
+use compiler.elem_family.{ElemFamily, elem_family_of, elem_mono, leaf_get, pvec_family_of}
 use compiler.mono_type.{MonoType}
 
 pub type ArrayEmitFns = .{
@@ -34,6 +36,10 @@ pub fn emit_array_literal(
     _ => error("emit_array_literal: expected Vector result, got ${mono_to_key(result_mono)}"),
   }
   elem_vt := val_type_of_mono(elem_mono, ctx.env)
+  case elem_family_of(result_mono) {
+    .Some(fam) => return emit_typed_literal(items, fam, elem_mono, ctx, buf, fns),
+    .None => {},
+  }
 
   // Small literals fit entirely in the tail.
   if n <= 32 {
@@ -83,14 +89,38 @@ pub fn emit_array_literal(
   out
 }
 
+// All elements of a flat vector are in one array, whatever its length.
+fn emit_typed_literal(
+  items: Vector<PreparedAtom>,
+  fam: ElemFamily,
+  elem_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  // Wasm limits how many elements one instruction may take.
+  at_once := items.len().min(4000)
+  emit_item := fn(item: PreparedAtom, out: Vector<Instr>) Vector<Instr> {
+    out = fns.emit_atom(item, ctx, out)
+    emit_coerce_stack(fns.atom_val_type(item, ctx), fam.elem_wasm, elem_mono, ctx, out)
+  }
+  out := buf.concat([.I32Const(at_once), .I32Const(0), .RefNull(.Named("rt_types__VecInternal"))])
+  for i in 0..at_once {
+    out = emit_item(items[i], out)
+  }
+  out = .append(.ArrayNewFixed(fam.leaf_type, at_once)).append(.StructNew(fam.pvec_type))
+  for i in at_once..items.len() {
+    out = emit_item(items[i], out).append(.Call("rt_arr__push${fam.suffix}"))
+  }
+  out
+}
+
 // Emit a bounds-check guard for a PVec-family indexed read. On `index < 0` or
 // `index >= len` it formats a rich "index N out of bounds for length L" trap via
 // the hidden rt.arr `__panic_oob` helper, reloading index/len inside the cold
 // branch; otherwise it falls through leaving the stack empty. `pvec_type` is the
 // struct whose field 0 holds the length (`rt_types__PVec`, or a typed family's
-// struct). A raw `i32.wrap_i64` (not the checked narrow) keeps a negative index
-// intact so it renders as `-N` rather than re-trapping in the narrow guard. The
-// caller emits the element read after this. The PVecI64 fast path and the boxed
+// struct). The caller emits the element read after this. The PVecI64 fast path and the boxed
 // path share this so their bounds logic can't drift.
 fn emit_pvec_oob_guard(
   pvec_type: String,
@@ -100,7 +130,7 @@ fn emit_pvec_oob_guard(
   fns: ArrayEmitFns,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  panic_body: Vector<Instr> = fns.emit_atom(index, ctx, []).append(.I32WrapI64)
+  panic_body := fns.emit_atom(index, ctx, [])
   panic_body = fns.emit_atom(base, ctx, panic_body)
   panic_body = .append(.RefAsNonNull).append(.StructGet(pvec_type, 0)).append(
     .Call("rt_arr____panic_oob"),
@@ -118,6 +148,146 @@ fn emit_pvec_oob_guard(
     .append(.If(.None, panic_body, []))
 }
 
+// Whether `index` is below the length of `vec`. The array of a flat vector may be longer.
+fn emit_in_range(
+  fam: ElemFamily,
+  vec: PreparedAtom,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  out := fns.emit_atom(index, ctx, buf)
+  fns
+    .emit_atom(vec, ctx, out)
+    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 0), .I64ExtendI32U, .I64LtU])
+}
+
+fn emit_flat_read(
+  fam: ElemFamily,
+  base: PreparedAtom,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  element := fns.emit_atom(base, ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
+  element = fns.emit_atom(index, ctx, element).concat([.I32WrapI64, leaf_get(fam)])
+  otherwise := fns
+    .emit_atom(index, ctx, fns.emit_atom(base, ctx, []))
+    .append(.Call("rt_arr__read_tree${fam.suffix}"))
+  out := fns
+    .emit_atom(base, ctx, buf)
+    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 2), .RefIsNull])
+  emit_in_range(fam, base, index, ctx, out, fns)
+    .append(.I32And)
+    .append(.If(.Some(fam.elem_wasm), element, otherwise))
+}
+
+// ── One check per loop ──────────────────────────────────────────────
+fn vec_field(vec: LoopVec, i: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+  buf.concat([
+    .LocalGet(lookup_slot(ctx, vec.slot).index),
+    .RefAsNonNull,
+    .StructGet(vec.fam.pvec_type, i),
+  ])
+}
+
+/// Whether all of `vecs` are flat, and owned if the loop writes them.
+pub fn emit_are_usable(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+  for vec, i in vecs {
+    buf = if vec.written {
+      vec_field(vec, 4, ctx, buf).concat([.I32Const(own_FLAT), .I32Eq])
+    } else {
+      vec_field(vec, 2, ctx, buf).append(.RefIsNull)
+    }
+    if i > 0 {
+      buf = .append(.I32And)
+    }
+  }
+  buf
+}
+
+pub fn emit_load_arrays(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+  for vec in vecs {
+    buf = vec_field(vec, 3, ctx, buf).append(.LocalSet(array_local(vec, ctx)))
+    buf = vec_field(vec, 0, ctx, buf).append(.LocalSet(length_local(vec, ctx)))
+  }
+  buf
+}
+
+fn array_local(vec: LoopVec, ctx: EmitCtx) Int {
+  ctx.array_locals.get(vec.slot.id).unwrap()
+}
+
+// The array may have room after the last element. The loop does not resize the vector.
+fn length_local(vec: LoopVec, ctx: EmitCtx) Int {
+  array_local(vec, ctx) + 1
+}
+
+fn loaded_vec(atom: PreparedAtom, ctx: EmitCtx) LoopVec? {
+  case atom {
+    .ASlot(sid) => ctx.loaded.get(sid.id),
+    _ => .None,
+  }
+}
+
+// Stops the program unless `index` is within the vector whose array is loaded.
+fn emit_in_array(
+  vec: LoopVec,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  length: Vector<Instr> = [.LocalGet(length_local(vec, ctx))]
+  panic := fns
+    .emit_atom(index, ctx, [])
+    .concat(length)
+    .concat([.Call("rt_arr____panic_oob"), .Unreachable])
+  fns
+    .emit_atom(index, ctx, buf)
+    .concat(length)
+    .concat([.I64ExtendI32U, .I64LtU, .If(.None, [], panic)])
+}
+
+/// `set_owned` on a vector that may be flat: stores in place when it is flat and owned.
+/// Leaves the vector on the stack.
+pub fn emit_flat_write(
+  fam: ElemFamily,
+  args: Vector<PreparedAtom>,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  store := fns.emit_atom(args[0], ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
+  store = fns.emit_atom(args[1], ctx, store).append(.I32WrapI64)
+  emit_elem := fn(at: Vector<Instr>) Vector<Instr> {
+    at = fns.emit_atom(args[2], ctx, at)
+    emit_coerce_stack(fns.atom_val_type(args[2], ctx), fam.elem_wasm, elem_mono(fam), ctx, at)
+  }
+  case loaded_vec(args[0], ctx) {
+    .Some(vec) => if vec.written {
+      at := emit_in_array(vec, args[1], ctx, buf, fns)
+      at = .concat([.LocalGet(array_local(vec, ctx)), .RefAsNonNull])
+      at = emit_elem(fns.emit_atom(args[1], ctx, at).append(.I32WrapI64))
+      return fns.emit_atom(args[0], ctx, at.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
+    },
+    .None => {},
+  }
+  store = emit_elem(store)
+  otherwise := emit_elem(fns.emit_atom(args[1], ctx, fns.emit_atom(args[0], ctx, []))).append(
+    .Call("rt_arr__write_shared${fam.suffix}"),
+  )
+  store = fns.emit_atom(args[0], ctx, store.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
+  out := fns
+    .emit_atom(args[0], ctx, buf)
+    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 4), .I32Const(own_FLAT), .I32Eq])
+  emit_in_range(fam, args[0], args[1], ctx, out, fns)
+    .append(.I32And)
+    .append(.If(.Some(.Ref(false, .Named(fam.pvec_type))), store, otherwise))
+}
+
 pub fn emit_index_op(
   base: PreparedAtom,
   index: PreparedAtom,
@@ -130,19 +300,21 @@ pub fn emit_index_op(
 ) Vector<Instr> {
   case kind {
     .Array => {
-      // Typed-vector fast path: when the base is a PVecI64 (typed Vector<Int>),
-      // bounds-check against the PVecI64 length and read a raw i64 leaf via
-      // get_i64 — no anyref egress, no BoxedInt pointer-chase.
+      // An unboxed vector gives the element itself.
       base_vt := fns.atom_val_type(base, ctx)
 
       case pvec_family_of(base_vt) {
         .Some(fam) => {
-          out := emit_pvec_oob_guard(fam.pvec_type, base, index, ctx, fns, buf)
-          out = fns.emit_atom(base, ctx, out)
-          out = fns.emit_checked_i32_narrow(index, ctx, out)
-          out = .append(.Call(fam.get_call))
+          out := case loaded_vec(base, ctx) {
+            .Some(vec) => {
+              at := emit_in_array(vec, index, ctx, buf, fns)
+              at = .concat([.LocalGet(array_local(vec, ctx)), .RefAsNonNull])
+              fns.emit_atom(index, ctx, at).concat([.I32WrapI64, leaf_get(fam)])
+            },
+            .None => emit_flat_read(fam, base, index, ctx, buf, fns),
+          }
 
-          // get_call yields the family's element wasm type; coerce to the
+          // It has the family's element wasm type; coerce to the
           // expected slot type (identity when the result stays that type — the
           // win; boxes only if the slot was erased).
           return case result_vt {
@@ -236,10 +408,8 @@ pub fn emit_index_op(
       // String byte indexing: bounds check + array.get_u → byte (i32). The OOB
       // arm formats a rich "index N out of bounds for length L" trap (length =
       // the string's byte length) via the hidden rt.arr __panic_oob helper,
-      // instead of a bare `unreachable`. A raw `i32.wrap_i64` keeps a negative
-      // index intact so it renders as `-N` rather than re-trapping in the narrow
-      // guard.
-      panic_body: Vector<Instr> = fns.emit_atom(index, ctx, []).append(.I32WrapI64)
+      // instead of a bare `unreachable`.
+      panic_body := fns.emit_atom(index, ctx, [])
       panic_body = fns.emit_atom(base, ctx, panic_body)
       panic_body = .append(.ArrayLen).append(.Call("rt_arr____panic_oob")).append(.Unreachable)
       out := fns.emit_atom(index, ctx, buf)

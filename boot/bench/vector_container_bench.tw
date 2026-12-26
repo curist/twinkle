@@ -1,0 +1,262 @@
+//! Times programs that keep vectors of scalars in other values: grids, groups, options,
+//! channels of rows. Every read of such a vector goes through a value of unknown type.
+//!
+//! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition. Compare rows of the
+//! same form across compiler settings.
+
+use @std.date
+
+type Grid = Vector<Vector<Int>>
+
+type Row = .{ cells: Vector<Int>, name: Int }
+
+fn grid(rows: Int, cols: Int) Grid {
+  collect r in 0..rows {
+    collect c in 0..cols {
+      (r * 31 + c * 17) % 100
+    }
+  }
+}
+
+// Reads every element through both levels.
+fn grid_read(size: Int, rounds: Int) Int {
+  g := grid(size, size)
+  total := 0
+  for _ in 0..rounds {
+    for r in 0..size {
+      for c in 0..size {
+        total = total + g[r][c]
+      }
+    }
+  }
+  total
+}
+
+fn grid_rows(size: Int, rounds: Int) Int {
+  g := grid(size, size)
+  total := 0
+  for _ in 0..rounds {
+    for row in g {
+      for x in row {
+        total = total + x
+      }
+    }
+  }
+  total
+}
+
+// Shortest paths: writes elements in place, through both levels.
+fn grid_write(size: Int, rounds: Int) Int {
+  g := grid(size, size)
+  for _ in 0..rounds {
+    for r in 1..size {
+      for c in 1..size {
+        up := g[r - 1][c]
+        left := g[r][c - 1]
+        best := if up < left {
+          up
+        } else {
+          left
+        }
+        g[r][c] = (g[r][c] + best) % 100
+      }
+    }
+  }
+  g[size - 1].sum()
+}
+
+// Builds each row from the one before it and keeps all of them.
+fn grid_by_rows(size: Int, rounds: Int) Int {
+  total := 0
+  for k in 0..rounds {
+    table: Grid = [Vector.make(size, k)]
+    for r in 1..size {
+      last := table[r - 1]
+      row: Vector<Int> = []
+      for c in 0..size {
+        row = .append((last[c] + c) % 1000)
+      }
+      table = .append(row)
+    }
+    total = total + table[size - 1].sum()
+  }
+  total
+}
+
+fn life(size: Int, rounds: Int) Int {
+  board := collect r in 0..size {
+    collect c in 0..size {
+      (r * r + c * 3 + r * c) % 7 < 3
+    }
+  }
+  for _ in 0..rounds {
+    board = collect r in 0..size {
+      collect c in 0..size {
+        near := 0
+        for dr in [size - 1, 0, 1] {
+          line := board[(r + dr) % size]
+          for dc in [size - 1, 0, 1] {
+            if (dr != 0 or dc != 0) and line[(c + dc) % size] {
+              near = near + 1
+            }
+          }
+        }
+        near == 3 or near == 2 and board[r][c]
+      }
+    }
+  }
+  total := 0
+  for row in board {
+    total = total + row.count_where(fn(x) { x })
+  }
+  total
+}
+
+fn groups(n: Int, rounds: Int) Int {
+  total := 0
+  for k in 0..rounds {
+    by_key: Dict<Int, Vector<Int>> = Dict.new()
+    for i in 0..n {
+      key := (i * 7 + k) % 200
+      by_key[key] = by_key.get(key).unwrap_or([]).append(i)
+    }
+    for _, xs in by_key {
+      total = total + xs.sum()
+    }
+  }
+  total
+}
+
+fn groups_read(n: Int, rounds: Int) Int {
+  by_key: Dict<Int, Vector<Int>> = Dict.new()
+  for i in 0..n {
+    key := i * 7 % 200
+    by_key[key] = by_key.get(key).unwrap_or([]).append(i)
+  }
+  total := 0
+  for k in 0..rounds {
+    for i in 0..n {
+      case by_key.get(i % 200) {
+        .Some(xs) => total = total + xs[(i + k) % xs.len()],
+        .None => {},
+      }
+    }
+  }
+  total
+}
+
+fn adjacency(n: Int, rounds: Int) Int {
+  edges := collect i in 0..n {
+    [(i * 7 + 1) % n, (i * 13 + 5) % n, (i + 1) % n]
+  }
+  total := 0
+  for _ in 0..rounds {
+    seen := Vector.make(n, false)
+    todo := [0]
+    for todo.len() > 0 {
+      at := todo[todo.len() - 1]
+      todo = .drop_last()
+      if !seen[at] {
+        seen[at] = true
+        total = total + 1
+        for next in edges[at] {
+          if !seen[next] {
+            todo = .append(next)
+          }
+        }
+      }
+    }
+  }
+  total
+}
+
+fn sorted_groups(n: Int, rounds: Int) Int {
+  rows := collect r in 0..n / 100 {
+    collect c in 0..100 {
+      (r * 31 + c * 7919) % 1009
+    }
+  }
+  total := 0
+  for _ in 0..rounds {
+    for row in rows.map(fn(xs) { xs.sort() }) {
+      total = total + row[50]
+    }
+  }
+  total
+}
+
+fn joined(size: Int, rounds: Int) Int {
+  g := grid(size, size)
+  total := 0
+  for _ in 0..rounds {
+    total = total + g.flat_map(fn(row) { row.slice(1, size - 1) }).len()
+  }
+  total
+}
+
+fn compared(size: Int, rounds: Int) Int {
+  a := grid(size, size)
+  b := grid(size, size)
+  total := 0
+  for _ in 0..rounds {
+    if a == b {
+      total = total + 1
+    }
+  }
+  total
+}
+
+fn records_in_vector(size: Int, rounds: Int) Int {
+  rows := collect r in 0..size {
+    Row.{
+      cells: collect c in 0..size {
+        c + r
+      },
+      name: r,
+    }
+  }
+  for k in 0..rounds {
+    for r in 0..size {
+      for c in 0..size {
+        rows[r].cells[c] = rows[r].cells[c] + k
+      }
+    }
+  }
+  rows[size - 1].cells.sum()
+}
+
+fn captured(n: Int, rounds: Int) Int {
+  xs := collect i in 0..n {
+    i
+  }
+  reads: Vector<fn(Int) Int> = [fn(i: Int) Int { xs[i] }, fn(i: Int) Int { xs[n - 1 - i] }]
+  total := 0
+  for k in 0..rounds {
+    for i in 0..n {
+      total = total + reads[(i + k) % 2](i)
+    }
+  }
+  total
+}
+
+fn time(label: String, f: fn() Int) {
+  for _ in 0..6 {
+    start := date.now()
+    x := f()
+    println("${label}\t${date.now() - start}\t${x}")
+  }
+}
+
+time("grid_read", fn() { grid_read(100, 200) })
+time("grid_rows", fn() { grid_rows(100, 400) })
+time("grid_write", fn() { grid_write(100, 60) })
+time("grid_by_rows", fn() { grid_by_rows(100, 60) })
+time("life", fn() { life(64, 60) })
+time("groups", fn() { groups(20000, 10) })
+time("groups_read", fn() { groups_read(20000, 40) })
+time("adjacency", fn() { adjacency(5000, 60) })
+time("sorted_groups", fn() { sorted_groups(10000, 20) })
+time("joined", fn() { joined(100, 200) })
+time("compared", fn() { compared(100, 60) })
+time("records_in_vector", fn() { records_in_vector(100, 60) })
+time("captured", fn() { captured(10000, 100) })

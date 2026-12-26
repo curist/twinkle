@@ -1,7 +1,9 @@
 //! Call emission for direct, runtime, intrinsic, and closure calls.
 
+use compiler.always_copy.{always_copies}
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId}
 use compiler.builtins.{RuntimeInfo}
+use compiler.codegen.emit.arrays.{ArrayEmitFns, emit_flat_write}
 use compiler.codegen.emit.coercions.{adapt_runtime_result, emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, lookup_func_sym}
 use compiler.codegen.emit.defaults.{emit_default_value}
@@ -13,6 +15,7 @@ use compiler.codegen.emit.runtime_abi.{
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, from_array_call, to_array_call}
 use compiler.mono_type.{MonoType}
 
 pub type CallEmitFns = .{
@@ -152,19 +155,24 @@ fn emit_direct_call(
         out = fns.emit_atom(a, ctx, out)
 
         // The import takes its vectors boxed, whatever form the argument is in.
-        out = case fns.atom_mono(a, ctx) {
-          .Vector(_) => emit_coerce_stack(
-            fns.atom_val_type(a, ctx),
-            .Ref(true, .Named("rt_types__PVec")),
-            fns.atom_mono(a, ctx),
-            ctx,
-            out,
-          ),
+        mono := fns.atom_mono(a, ctx)
+        out = case mono {
+          .Vector(_) => if elem_family_of(mono).is_some() {
+            out
+          } else {
+            emit_coerce_stack(
+              fns.atom_val_type(a, ctx),
+              .Ref(true, .Named("rt_types__PVec")),
+              mono,
+              ctx,
+              out,
+            )
+          },
           _ => out,
         }
 
         if i < ext.param_tys.len() and extern_param_needs_to_array(ext.param_tys[i]) {
-          out = .append(.Call("rt_arr__to_array"))
+          out = .append(.Call(to_array_call(ext.param_tys[i])))
         }
       }
 
@@ -175,7 +183,9 @@ fn emit_direct_call(
       out = case conv {
         // The extern import returns (ref null $Array); rt_arr__from_array expects
         // non-null, so insert ref.as_non_null to satisfy the type system.
-        .ConvFromArray => out.append(.RefAsNonNull).append(.Call("rt_arr__from_array")),
+        .ConvFromArray => out
+          .append(.RefAsNonNull)
+          .append(.Call(from_array_call(ext.return_ty.unwrap_or(.Void)))),
         // read_file: rt_arr__from_read_file_result rewrites the $Array payload to
         // a $PVec (still a Variant), then host_read_file_result_helper builds the
         // typed Result<Vector<Byte>, String> struct. Mirrors the magic path.
@@ -221,17 +231,8 @@ fn emit_direct_call(
         },
         .Never => out,
         _ => {
-          // Coerce the callee's physical return vt to the destination slot vt.
-          // Consistent routing keeps these equal (no-op on the hot path); the
-          // coercion exists so a mismatched call boundary emits valid Wasm (a
-          // residual box/unbox) rather than a Wasm type mismatch.
-          callee_ret_vt := case expected_func {
-            .Some(pf) => case pf.phys_return {
-              .Some(vt) => vt,
-              .None => val_type_of_mono(result_mono, ctx.env),
-            },
-            .None => val_type_of_mono(result_mono, ctx.env),
-          }
+          // What the callee returns has the form its type tells; the slot may hold it erased.
+          callee_ret_vt := val_type_of_mono(result_mono, ctx.env)
           dest_vt := case result_vt {
             .Some(vt) => vt,
             .None => val_type_of_mono(result_mono, ctx.env),
@@ -360,6 +361,35 @@ fn emit_runtime_arg(
   emit_host_arg_shim(entry_name, index, out2)
 }
 
+fn is_vector_write(entry_name: String) Bool {
+  entry_name == "vector$set_unsafe"
+    or entry_name == "vector$set_owned"
+    or all_families().any(fn(f) { entry_name == "vector$set${f.suffix}"
+      or entry_name == "vector$set_owned${f.suffix}" })
+}
+
+// The index of a write, as the i32 that the runtime takes. The runtime reports one that is
+// out of range, but cannot see one that does not fit.
+fn emit_write_index(
+  vec: PreparedAtom,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: CallEmitFns,
+) Vector<Instr> {
+  vec_type := case fns.atom_val_type(vec, ctx) {
+    .Ref(_, .Named(name)) => name,
+    _ => return fns.emit_checked_i32_narrow(index, ctx, buf),
+  }
+  panic := fns
+    .emit_atom(vec, ctx, fns.emit_atom(index, ctx, []))
+    .concat([.RefAsNonNull, .StructGet(vec_type, 0), .Call("rt_arr____panic_oob"), .Unreachable])
+  out := fns
+    .emit_atom(index, ctx, buf)
+    .concat([.I64Const(2147483648), .I64LtU, .If(.None, [], panic)])
+  fns.emit_atom(index, ctx, out).append(.I32WrapI64)
+}
+
 fn emit_runtime_call(
   fid: FuncId,
   info: RuntimeInfo,
@@ -380,13 +410,38 @@ fn emit_runtime_call(
     .Some(e) => e.name,
     .None => "",
   }
-  out := buf
-
-  for a, i in args {
-    out = emit_runtime_arg(a, abi, i, entry_name, ctx, out, fns)
+  flat_write: ElemFamily? = cond {
+    always_copies() => .None,
+    _ => all_families().find(fn(f) { entry_name == "vector$set_owned${f.suffix}" }),
   }
+  out := case flat_write {
+    .Some(fam) => emit_flat_write(
+      fam,
+      args,
+      ctx,
+      buf,
+      ArrayEmitFns.{
+        emit_atom: fns.emit_atom,
+        atom_val_type: fns.atom_val_type,
+        atom_mono: fns.atom_mono,
+        emit_checked_i32_narrow: fns.emit_checked_i32_narrow,
+        emit_erased_container_ingress: fns.emit_atom,
+      },
+    ),
+    .None => {
+      at := buf
 
-  out = .append(.Call(import_sym))
+      for a, i in args {
+        at = if i == 1 and is_vector_write(entry_name) {
+          emit_write_index(args[0], a, ctx, at, fns)
+        } else {
+          emit_runtime_arg(a, abi, i, entry_name, ctx, at, fns)
+        }
+      }
+
+      at.append(.Call(import_sym))
+    },
+  }
 
   // ABI shim: reshape host results back into PVec representation.
   out = emit_host_result_shim(entry_name, out)

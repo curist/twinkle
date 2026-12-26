@@ -5,7 +5,7 @@ for benchmark, census/WAT, self-build and residual-attribution evidence.
 Decisions are recorded in the [spec](param-sourced-thaw-mutvec.md). Applies to
 the boot compiler, S4 slice 2. Everything deferred during implementation —
 including defects found along the way — is tracked in
-[param-sourced-thaw-followups.md](../param-sourced-thaw-followups.md).
+[param-sourced-thaw-followups.md](param-sourced-thaw-followups.md).
 
 ## What should change
 
@@ -225,7 +225,7 @@ TWINKLE_VARIANT_SPECIALIZE=0 target/twk run "$entry"
 
 **Acceptance** — Implemented and verified against the following record. Keep
 larger-input flat-array performance in the
-[separate investigation](../inplace-pattern-coverage.md).
+[separate investigation](inplace-pattern-coverage.md).
 
 ### Measurement method and results
 

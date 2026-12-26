@@ -37,6 +37,7 @@ use compiler.codegen.emit.context.{
 use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_table_globals}
+use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
 use compiler.codegen.emit.helper_collectors.{
   collect_dict_get_inner_types, collect_iterator_next_helpers, collect_sum_variant_helpers,
 }
@@ -50,21 +51,24 @@ use compiler.codegen.emit.layout_helpers.{
 }
 use compiler.codegen.emit.match as match_emit
 use compiler.codegen.emit.module_globals.{emit_module_globals}
-use compiler.codegen.emit.mutable_sites
 use compiler.codegen.emit.records as record_emit
 use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
 }
 use compiler.codegen.emit.variants as variant_emit
+use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
+use compiler.codegen.intrinsics.{bytes_array}
+use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
-  DataSegment, ExportDef, FuncDef, GlobalDef, ImportDef, Instr, TypeDef, ValType, WasmModule,
+  DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
+  WasmModule,
 }
 use compiler.codegen.wasm_layout.{layout_of_backend, lib_record_id, mono_to_key, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
-use compiler.elem_family.{ElemFamily, elem_family_of, pvec_family_of}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
@@ -146,8 +150,11 @@ pub fn emit_module(
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
-    mutable_decisions: prepared.mutable_decisions,
-    mutable_emit_policy: prepared.mutable_emit_policy,
+    loop_arrays: no_loop_arrays(),
+    builder_steps: builder_steps(builtins),
+    growing_arrays: Dict.new(),
+    array_locals: Dict.new(),
+    loaded: Dict.new(),
   }
 
   // Emit user functions
@@ -333,13 +340,13 @@ pub fn emit_module(
       name: "string_utf8_bytes_helper",
       as_sym: "string_utf8_bytes_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
-      results: [.Ref(false, .Named("rt_types__Array"))],
+      results: [.Ref(false, .Named(bytes_array))],
     })
     .append(.{
       module: "codegen.intrinsics",
       name: "string_from_utf8_helper",
       as_sym: "string_from_utf8_helper",
-      params: [.Ref(true, .Named("rt_types__Array"))],
+      params: [.Ref(true, .Named(bytes_array))],
       results: [.Anyref],
     })
     .append(.{
@@ -486,7 +493,7 @@ fn emit_lib_exports(
         params: [.Anyref],
         results: [.Ref(false, .Named("rt_types__Array"))],
         locals: [],
-        body: [.LocalGet(0), .RefCast(true, .Named("rt_types__PVec")), .Call("rt_arr__to_array")],
+        body: vec_to_array(),
       },
     ).append(
       FuncDef.{
@@ -500,6 +507,24 @@ fn emit_lib_exports(
     exports = .append(ExportDef.{ wasm_name: "__lib_vec_to_array", func_sym: "__lib_vec_to_array" }).append(
       ExportDef.{ wasm_name: "__lib_vec_from_array", func_sym: "__lib_vec_from_array" },
     )
+
+    // The host picks one of these by the element type, and the owned form for a vector that
+    // is an argument itself or a field of one.
+    for fam in all_families() {
+      for op in ["from_array", "owned_from_array"] {
+        name := "__lib_vec_${op}${fam.suffix}"
+        funcs = .append(
+          .{
+            name,
+            params: [.Ref(false, .Named("rt_types__Array"))],
+            results: [.Ref(false, .Named(fam.pvec_type))],
+            locals: [],
+            body: [.LocalGet(0), .Call("rt_arr__${op}${fam.suffix}")],
+          },
+        )
+        exports = .append(.{ wasm_name: name, func_sym: name })
+      }
+    }
   }
 
   // Generic straight-line Dict primitives (keys/get/new/set); the host drives the
@@ -618,6 +643,22 @@ fn emit_lib_exports(
   .{ funcs, exports, imports }
 }
 
+// From a vector in whichever form its type has to a flat array of boxed elements.
+fn vec_to_array() Vector<Instr> {
+  body: Vector<Instr> = []
+  for fam in all_families() {
+    vec: HeapType = .Named(fam.pvec_type)
+    typed: Vector<Instr> = [
+      .LocalGet(0),
+      .RefCast(false, vec),
+      .Call("rt_arr__to_array${fam.suffix}"),
+      .Return,
+    ]
+    body = .concat([.LocalGet(0), .RefTest(false, vec), .If(.None, typed, [])])
+  }
+  body.concat([.LocalGet(0), .RefCast(true, .Named("rt_types__PVec")), .Call("rt_arr__to_array")])
+}
+
 fn emit_lib_function_wrapper(
   exp: LibExport,
   fid: FuncId,
@@ -648,7 +689,7 @@ fn emit_lib_function_wrapper(
   case exp.ret {
     .Void => {},
     _ => {
-      from_vt := prepared_return_vt(prepared, ctx.env)
+      from_vt := val_type_of_mono(prepared.return_mono, ctx.env)
       to_vt := results[0]
       body = emit_coerce_stack(from_vt, to_vt, lib_type_to_mono(exp.ret), ctx, body)
     },
@@ -665,13 +706,6 @@ fn emit_lib_function_wrapper(
 
 fn prepared_param_vt(prepared: PreparedFunc, builder_slots: Dict<Int, Bool>, index: Int) ValType {
   slot_phys_vt(prepared, prepared.params[index], builder_slots)
-}
-
-fn prepared_return_vt(prepared: PreparedFunc, env: ResolvedEnv) ValType {
-  case prepared.phys_return {
-    .Some(vt) => vt,
-    .None => val_type_of_mono(prepared.return_mono, env),
-  }
 }
 
 // True when the callee's physical param/return types already equal the public
@@ -696,7 +730,10 @@ fn lib_export_is_identity_abi(
 
   case exp.ret {
     .Void => {},
-    _ => if !val_type_eq(prepared_return_vt(prepared, env), lib_boundary_val_type(exp.ret)) {
+    _ => if !val_type_eq(
+      val_type_of_mono(prepared.return_mono, env),
+      lib_boundary_val_type(exp.ret),
+    ) {
       identity = false
     },
   }
@@ -713,7 +750,12 @@ fn lib_boundary_val_type(t: LibType) ValType {
     .Void => .Anyref,
     .Str => .Ref(true, .Named("rt_types__String")),
     .Fn(_, _) => .Ref(false, .Named("rt_types__Closure")),
-    .Vec(_) => .Ref(true, .Named("rt_types__PVec")),
+    .Vec(_) => .Ref(
+      true,
+      .Named(
+        elem_family_of(lib_type_to_mono(t)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec"),
+      ),
+    ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Rec(_, sym, _) => .Ref(true, .Named(sym)),
   }
@@ -852,7 +894,7 @@ fn emit_unbox_lib_field(ty: LibType, backend: BackendContext, buf: Vector<Instr>
     .Bool => emit_unbox_from_anyref(.Bool, backend, buf),
     .Byte => emit_unbox_from_anyref(.Byte, backend, buf),
     .Str => buf.append(.RefCast(false, .Named("rt_types__String"))),
-    .Vec(_) => buf.append(.RefCast(false, .Named("rt_types__PVec"))),
+    .Vec(_) => emit_unbox_from_anyref(lib_type_to_mono(ty), backend, buf),
     .Dct(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Rec(_, csym, _) => buf.append(.RefCast(false, .Named(csym))),
     _ => error("emit_unbox_lib_field: unexpected field type"),
@@ -1110,16 +1152,27 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   extra_locals = .append(.Anyref)
   idx = .inc()
 
-  // Return type. A physical-return override (typed-return bridge) wins over the
-  // mono-derived (boxed) type, so a function returning a typed Vector<Int> can
-  // expose a PVecI64 result ABI.
-  ret_vt: Vector<ValType> = case prepared.phys_return {
-    .Some(vt) => [vt],
-    .None => case prepared.return_mono {
-      .Void => [],
-      .Never => [],
-      _ => [prepared_return_vt(prepared, base_ctx.env)],
-    },
+  loop_arrays := find_loop_arrays(prepared, base_ctx.builtins)
+  array_locals: Dict<Int, Int> = Dict.new()
+  for sid, vec in loop_arrays.vecs {
+    array_locals[sid] = idx
+    extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type))).append(.I32)
+    idx = idx + 2
+  }
+  growing_arrays := find_growing_arrays(prepared.body, base_ctx.builder_steps)
+  for sid, array in growing_arrays {
+    if array.made_in.id == sid {
+      array_locals[sid] = idx
+      own := locals_of(array)
+      extra_locals = .concat(own)
+      idx = idx + own.len()
+    }
+  }
+
+  ret_vt: Vector<ValType> = case prepared.return_mono {
+    .Void => [],
+    .Never => [],
+    mono => [val_type_of_mono(mono, base_ctx.env)],
   }
   ctx := EmitCtx.{
     registry: base_ctx.registry,
@@ -1138,17 +1191,14 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     loop_depth: 0,
     scratch_anyref_local,
     intrinsic_table: base_ctx.intrinsic_table,
-    mutable_decisions: base_ctx.mutable_decisions,
-    mutable_emit_policy: base_ctx.mutable_emit_policy,
+    loop_arrays,
+    builder_steps: base_ctx.builder_steps,
+    growing_arrays,
+    array_locals,
+    loaded: Dict.new(),
   }
 
-  // A phys_return function emits its body in tail context so every return point
-  // routes through emit_tail_expr (which coerces to the physical return type).
-  // Ordinary functions keep the implicit-stack-return path unchanged.
-  body_instrs := case prepared.phys_return {
-    .Some(_) => emit_tail_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, []),
-    .None => emit_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, []),
-  }
+  body_instrs := emit_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, [])
 
   sym := lookup_func_sym(base_ctx.func_sym_map, func.func_id)
   fd := FuncDef.{
@@ -1164,10 +1214,10 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   .{ func_def: fd, trampolines: tramps }
 }
 
-// Identifies builder slots across all builder families (vector and string).
+// Identifies builder slots of vectors. A builder of a string has the type `String`.
 // `creators` maps a builtin FuncId whose *result* is a builder handle (e.g.
-// `vector$builder_from`, `string$builder_from`); `consumers` maps a builtin
-// whose *arg 0* is a builder handle (push/extend/freeze). Builder slots are
+// `vector$builder_from`); `consumers` maps a builtin whose *arg 0* is a builder
+// handle (push/freeze). Builder slots are
 // emitted as raw `anyref` rather than the base value's wasm type, because the
 // rewritten region holds the transient builder there.
 type BuilderSlotIds = .{ creators: Dict<Int, Bool>, consumers: Dict<Int, Bool> }
@@ -1177,20 +1227,26 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   consumers: Dict<Int, Bool> = Dict.new()
   creators[bi.id(builtins, "vector$builder_new").id] = true
   creators[bi.id(builtins, "vector$builder_from").id] = true
-  creators[bi.id(builtins, "string$builder_from").id] = true
   consumers[bi.id(builtins, "vector$builder_push").id] = true
   consumers[bi.id(builtins, "vector$builder_freeze").id] = true
-  consumers[bi.id(builtins, "string$builder_extend").id] = true
-  consumers[bi.id(builtins, "string$builder_freeze").id] = true
+
+  for fam in all_families() {
+    creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
+    creators[bi.id(builtins, "vector$builder_from${fam.suffix}").id] = true
+    consumers[bi.id(builtins, "vector$builder_push_raw${fam.suffix}").id] = true
+    consumers[bi.id(builtins, "vector$builder_freeze${fam.suffix}").id] = true
+  }
+
   .{ creators, consumers }
 }
 
-fn collect_vector_builder_slots(expr: PreparedExpr, builtins: BuiltinRegistry) Dict<Int, Bool> {
+/// Slots that hold a transient builder although their type says vector.
+pub fn collect_vector_builder_slots(expr: PreparedExpr, builtins: BuiltinRegistry) Dict<Int, Bool> {
   collect_vector_builder_slots_expr(expr, builder_slot_ids(builtins), Dict.new())
 }
 
 // The authoritative physical Wasm type of a slot. A slot rewritten to a
-// transient vector/string builder is held as an opaque anyref; everything else
+// transient vector builder is held as an opaque anyref; everything else
 // uses its assigned wasm_type. Both `emit_func` (declaring the function's ABI)
 // and the lib-export boundary wrapper derive param types through here so the
 // two never disagree.
@@ -1366,23 +1422,12 @@ fn current_return_mono(ctx: EmitCtx, fallback: MonoType) MonoType {
   }
 }
 
-// Coerce a returned atom to the function's physical return type. With a
-// phys_return override (typed-return bridge) the target is that ValType (e.g.
-// PVecI64) — the returned value is already PVecI64, so this is a no-op instead of
-// the boxing coercion emit_atom_for_expected would apply to the boxed return_mono.
+// Coerce a returned atom to the type the function returns.
 fn emit_return_coerce(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: Vector<Instr>) Vector<
   Instr,
 > {
   ret_mono := current_return_mono(ctx, exp.mono)
-  phys := case current_prepared_func(ctx) {
-    .Some(pf) => pf.phys_return,
-    .None => .None,
-  }
-  ret_exp := case phys {
-    .Some(vt) => .{ vt: .Some(vt), mono: ret_mono },
-    .None => expected(ret_mono, ctx.env),
-  }
-  emit_atom_for_expected(atom, ret_exp, ctx, buf)
+  emit_atom_for_expected(atom, expected(ret_mono, ctx.env), ctx, buf)
 }
 
 fn emit_atom_for_expected(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: Vector<Instr>) Vector<
@@ -1607,28 +1652,6 @@ fn try_emit_tail_if_spine(
 //    → if with tail-position branches
 // 3. Let(slot, AMatch(scrut, arms), Return(Some(ASlot(slot))))
 //    → match with tail-position arms
-// phys_return ABIs are equal when both absent, or both the same Named ref type.
-// Today the only typed-return ABI is PVecI64, so a structural Named compare is
-// sufficient; anything else is treated conservatively as unequal.
-fn phys_abi_eq(a: ValType?, b: ValType?) Bool {
-  case a {
-    .None => case b {
-      .None => true,
-      .Some(_) => false,
-    },
-    .Some(av) => case b {
-      .None => false,
-      .Some(bv) => case av {
-        .Ref(_, .Named(an)) => case bv {
-          .Ref(_, .Named(bn)) => an == bn,
-          _ => false,
-        },
-        _ => false,
-      },
-    },
-  }
-}
-
 // The emitted code always leaves the function, so nothing may follow it. Wasm
 // validation does not infer that from branches: the end of an `if` or `block` counts
 // as reachable even when every path inside returns. Each such construct is therefore
@@ -1684,22 +1707,8 @@ fn try_emit_tail_op(
         .None => false,
       }
 
-      // A return_call requires the callee's physical return type to equal the
-      // current function's. emit_direct_tail_call does no result adaptation, so
-      // a typed-return callee (phys_return = PVecI64) tail-called from a
-      // boxed-return function would be invalid Wasm. Gate on matching ABI;
-      // mismatches fall back to a normal call + coercion + return.
-      callee_phys := case ctx.prepared_funcs[fid.id] {
-        .Some(pf) => pf.phys_return,
-        .None => .None,
-      }
-      self_phys := case current_prepared_func(ctx) {
-        .Some(pf) => pf.phys_return,
-        .None => .None,
-      }
-
       case bi.entry(ctx.builtins, fid) {
-        .None => if is_extern_with_conv or !phys_abi_eq(callee_phys, self_phys) {
+        .None => if is_extern_with_conv {
           .None
         } else {
           .Some(
@@ -1868,6 +1877,10 @@ fn emit_op(
   case op {
     .AInit(atom) => emit_atom(atom, ctx, buf).append(.LocalSet(result_idx)),
     .AAssign(target, atom) => {
+      // The only assignment to such a vector is the one after a write in place.
+      if ctx.loaded.has(target.id) {
+        return buf
+      }
       tgt := lookup_slot(ctx, target)
       buf2 := emit_atom(atom, ctx, buf)
 
@@ -1892,21 +1905,9 @@ fn emit_op(
       buf2 := emit_unop(uop, operand, kind, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ACall(callee, args) => {
-      callee2 := case callee {
-        .AGlobalFunc(fid) => case mutable_sites.select_call_for_emit(
-          ctx.mutable_decisions,
-          fid,
-          args,
-          entry,
-          ctx,
-        ) {
-          .Some(selected) => PreparedAtom.AGlobalFunc(selected.emit_func),
-          .None => callee,
-        },
-        _ => callee,
-      }
-      emit_call(callee2, args, result_idx, result_vt, result_mono, ctx, buf)
+    .ACall(callee, args) => case emit_builder_step(callee, args, result_slot, ctx, buf, array_fns()) {
+      .Some(done) => done,
+      .None => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
     },
     .AIf(cond_e, then_e, else_e) => emit_if_op(
       cond_e,
@@ -1927,7 +1928,24 @@ fn emit_op(
       ctx,
       buf,
     ),
-    .ALoop(body) => emit_loop_op(body, result_idx, result_vt, ctx, buf),
+    .ALoop(body) => {
+      vecs := ctx.loop_arrays.by_loop.get(result_slot.id).unwrap_or([])
+      if vecs.len() == 0 or ctx.loaded.len() > 0 {
+        return emit_loop_op(body, result_idx, result_vt, ctx, buf)
+      }
+      checked := emit_loop_op(body, result_idx, result_vt, ctx, [])
+      for vec in vecs {
+        ctx.loaded[vec.slot.id] = vec
+      }
+      direct := emit_loop_op(
+        body,
+        result_idx,
+        result_vt,
+        ctx,
+        array_emit.emit_load_arrays(vecs, ctx, []),
+      )
+      array_emit.emit_are_usable(vecs, ctx, buf).append(.If(.None, direct, checked))
+    },
     .ARecord(tid, fields) => {
       buf2 := emit_record_literal(tid, fields, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
@@ -1936,21 +1954,8 @@ fn emit_op(
       buf2 := emit_record_get(target, fid, tid, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ARecordUpdate(base, fid, value, can_reuse, tid) => {
-      selected := mutable_sites.select_record_update_for_emit(
-        ctx.mutable_decisions,
-        base,
-        fid,
-        tid,
-        can_reuse,
-        entry,
-        ctx,
-      )
-      can_reuse2 := case selected {
-        .Some(s) => s.emit_can_reuse,
-        .None => can_reuse,
-      }
-      buf2 := emit_record_update(base, fid, value, can_reuse2, tid, result_mono, ctx, buf)
+    .ARecordUpdate(base, fid, value, tid) => {
+      buf2 := emit_record_update(base, fid, value, tid, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
     .AVariant(tid, vid, args) => {
@@ -1959,6 +1964,10 @@ fn emit_op(
     },
     .AArrayLit(items) => {
       buf2 := emit_array_literal(items, result_mono, ctx, buf)
+      if elem_family_of(result_mono).is_none() {
+        boxed := ValType.Ref(true, .Named("rt_types__PVec"))
+        buf2 = emit_coerce_stack(boxed, entry.val_type, result_mono, ctx, buf2)
+      }
       buf2.append(.LocalSet(result_idx))
     },
     .AIndex(base, index, kind, mono) => {
@@ -2590,7 +2599,7 @@ fn emit_intrinsic_vector_append(
       buf4.append(.Call("rt_arr__push_i64")).append(.LocalSet(result_idx))
     } else {
       error(
-        "append emitter reached typed non-i64 vector base (${fam.mono_key}); routing should have demoted it",
+        "append emitter reached a typed vector base without push (${fam.mono_key}); it has an operation of its own",
       )
     },
     .None => buf4.append(.Call("rt_arr__push")).append(.LocalSet(result_idx)),
@@ -2643,12 +2652,22 @@ fn emit_intrinsic_vector_get(
   }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
+  // A typed vector yields the bare element, which is also how the payload is stored.
+  typed_family := pvec_family_of(atom_val_type(args[0], ctx))
+  vec_type := case typed_family {
+    .Some(fam) => fam.pvec_type,
+    .None => "rt_types__PVec",
+  }
+  read: Vector<Instr> = case typed_family {
+    .Some(fam) => [.Call(fam.get_call)],
+    .None => emit_erased_container_egress(elem_mono, ctx.backend, [.Call("rt_arr__get")]),
+  }
+
   // Nested sub-bodies must use fresh []
   then_instrs: Vector<Instr> = [Instr.I32Const(1)]
     .concat(emit_atom(args[0], ctx, []))
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
-    .concat([.Call("rt_arr__get")])
-    .concat(emit_erased_container_egress(elem_mono, ctx.backend, []))
+    .concat(read)
     .concat([.StructNew(sum_layout.sym)])
   else_instrs: Vector<Instr> = [Instr.I32Const(0)]
     .concat(default_payload)
@@ -2661,7 +2680,7 @@ fn emit_intrinsic_vector_get(
   buf5 := emit_atom(args[0], ctx, buf4)
   buf5
     .append(.RefAsNonNull)
-    .append(.StructGet("rt_types__PVec", 0))
+    .append(.StructGet(vec_type, 0))
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)
@@ -2686,12 +2705,17 @@ fn emit_intrinsic_vector_set(
   }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
+  (vec_type, suffix) := case pvec_family_of(atom_val_type(args[0], ctx)) {
+    .Some(fam) => (fam.pvec_type, fam.suffix),
+    .None => ("rt_types__PVec", ""),
+  }
+
   // Nested sub-bodies must use fresh []
   then_instrs: Vector<Instr> = [Instr.I32Const(1)]
     .concat(emit_atom(args[0], ctx, []))
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
     .concat(emit_erased_container_ingress(args[2], ctx, []))
-    .concat([.Call("rt_arr__set"), .StructNew(sum_layout.sym)])
+    .concat([.Call("rt_arr__set${suffix}"), .StructNew(sum_layout.sym)])
   else_instrs: Vector<Instr> = [Instr.I32Const(0)]
     .concat(default_payload)
     .concat([.StructNew(sum_layout.sym)])
@@ -2701,7 +2725,7 @@ fn emit_intrinsic_vector_set(
   buf5 := emit_atom(args[0], ctx, buf4)
   buf5
     .append(.RefAsNonNull)
-    .append(.StructGet("rt_types__PVec", 0))
+    .append(.StructGet(vec_type, 0))
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)
@@ -2718,9 +2742,8 @@ fn emit_intrinsic_vector_make(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // The router retypes a make-produced slot to a typed PVec family only when that
-  // slot's uses are typed-safe. When it did, emit the typed make (raw fill, no
-  // boxing); otherwise keep the boxed `rt_arr__make` path.
+  // The type of the elements decides how the vector is stored. For an unboxed one, emit the
+  // typed make (raw fill, no boxing), and `rt_arr__make` for any other.
   fam: ElemFamily? = case result_vt {
     .Some(vt) => pvec_family_of(vt),
     .None => .None,
@@ -2728,8 +2751,7 @@ fn emit_intrinsic_vector_make(
 
   case fam {
     .Some(f) => {
-      // Guard against routing/layout drift: a typed PVec destination must agree
-      // with the source-level element family.
+      // A typed PVec destination must agree with the source-level element family.
       case elem_family_of(result_mono) {
         .Some(mf) => if mf.pvec_type != f.pvec_type {
           error(
@@ -3047,12 +3069,13 @@ fn emit_intrinsic_string_utf8_bytes(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Helper returns flat $Array; wrap to PVec
+  // Helper returns a flat array of the bytes; wrap to a vector
   buf2 := emit_atom(args[0], ctx, buf)
-  buf2
-    .append(.Call("string_utf8_bytes_helper"))
-    .append(.Call("rt_arr__from_array"))
-    .append(.LocalSet(result_idx))
+  wrap := case elem_family_of(.Vector(.Byte)) {
+    .Some(fam) => "rt_arr__adopt${fam.suffix}",
+    .None => "rt_arr__from_array",
+  }
+  buf2.append(.Call("string_utf8_bytes_helper")).append(.Call(wrap)).append(.LocalSet(result_idx))
 }
 
 // ── string_from_utf8 ──────────────────────────────────────────────────
@@ -3063,10 +3086,14 @@ fn emit_intrinsic_string_from_utf8(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // User passes PVec; helper expects flat $Array
+  // User passes a vector; helper expects a flat array of the bytes
   buf2 := emit_atom(args[0], ctx, buf)
+  unwrap := case elem_family_of(.Vector(.Byte)) {
+    .Some(fam) => "rt_arr__leaf_of${fam.suffix}",
+    .None => "rt_arr__to_array",
+  }
   buf2
-    .append(.Call("rt_arr__to_array"))
+    .append(.Call(unwrap))
     .append(.Call("string_from_utf8_helper"))
     .append(.RefCast(true, .Named("rt_types__Variant")))
     .append(.Call(option_from_variant_helper_sym(MonoType.String)))
@@ -3666,7 +3693,6 @@ fn emit_record_update(
   base: PreparedAtom,
   fid: FieldId,
   value: PreparedAtom,
-  can_reuse: Bool,
   tid: TypeId,
   result_mono: MonoType,
   ctx: EmitCtx,
@@ -3676,7 +3702,6 @@ fn emit_record_update(
     base,
     fid,
     value,
-    can_reuse,
     tid,
     result_mono,
     ctx,
@@ -3712,19 +3737,11 @@ fn emit_array_literal(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  array_emit.emit_array_literal(
-    items,
-    result_mono,
-    ctx,
-    buf,
-    array_emit.ArrayEmitFns.{
-      emit_atom,
-      atom_val_type,
-      atom_mono,
-      emit_checked_i32_narrow,
-      emit_erased_container_ingress,
-    },
-  )
+  array_emit.emit_array_literal(items, result_mono, ctx, buf, array_fns())
+}
+
+fn array_fns() array_emit.ArrayEmitFns {
+  .{ emit_atom, atom_val_type, atom_mono, emit_checked_i32_narrow, emit_erased_container_ingress }
 }
 
 fn emit_index_op(
@@ -3736,22 +3753,7 @@ fn emit_index_op(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  array_emit.emit_index_op(
-    base,
-    index,
-    kind,
-    result_ty,
-    result_vt,
-    ctx,
-    buf,
-    array_emit.ArrayEmitFns.{
-      emit_atom,
-      atom_val_type,
-      atom_mono,
-      emit_checked_i32_narrow,
-      emit_erased_container_ingress,
-    },
-  )
+  array_emit.emit_index_op(base, index, kind, result_ty, result_vt, ctx, buf, array_fns())
 }
 
 // ── If emission ────────────────────────────────────────────────────────

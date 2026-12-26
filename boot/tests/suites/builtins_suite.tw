@@ -68,10 +68,10 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "runtime vector$set_in_place carries PVec ABI result",
+      "runtime vector$set_owned carries PVec ABI result",
       fn() {
-        reg := empty_registry().runtime("vector$set_in_place", "rt.arr", "set_in_place")
-        entry := try reg.entry(reg.id("vector$set_in_place")).ok_or("missing")
+        reg := empty_registry().runtime("vector$set_owned", "rt.arr", "set_owned")
+        entry := try reg.entry(reg.id("vector$set_owned")).ok_or("missing")
         try assert.equal(entry.abi.result_types.len(), 1)
 
         case entry.abi.result_types[0] {
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
             try assert.equal(name, "rt_types__PVec")
             .Ok({})
           },
-          _ => .Err("expected vector$set_in_place ABI result to be non-null rt_types__PVec"),
+          _ => .Err("expected vector$set_owned ABI result to be non-null rt_types__PVec"),
         }
       },
     )
@@ -186,9 +186,9 @@ pub fn suite() runner.Suite {
         _ := reg.id("dict$new")
         _ := reg.id("dict$set")
 
-        // in-place variants
-        _ := reg.id("vector$set_in_place")
-        _ := reg.id("dict$set_in_place")
+        // updates that check at run time whether the vector may be changed
+        _ := reg.id("vector$set_owned")
+        _ := reg.id("vector$retire")
 
         // host ops
         _ := reg.id("host_read_file")

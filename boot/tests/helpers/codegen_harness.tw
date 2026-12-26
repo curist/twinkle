@@ -26,9 +26,14 @@ pub fn codegen_inputs(src: String) Result<CodegenInputs, String> {
 // (import `@std.proc`); this is for end-to-end semantic assertions where
 // inspecting the emitted WAT text isn't enough to pin down runtime behavior.
 pub fn run_exit_code(src: String) Result<Int, String> {
+  run_with_args(src, ["test"])
+}
+
+/// Like `run_exit_code`, for a program that is given `args`.
+pub fn run_with_args(src: String, args: Vector<String>) Result<Int, String> {
   artifacts := try pipeline.compile_source(src)
   wasm_bytes := pipeline.emit_wasm(artifacts)
-  .Ok(proc.run_wasm(wasm_bytes, ["test"], ""))
+  .Ok(proc.run_wasm(wasm_bytes, args, ""))
 }
 
 /// Like `run_exit_code`, for the program in the file `path` and the modules it uses.

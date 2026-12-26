@@ -1,45 +1,6 @@
-use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.artifacts.{PipelineArtifacts}
-use compiler.cfg
-use compiler.opt.semantics as semantics
-use compiler.ownership
-use compiler.resolver
-use compiler.summary
-use tests.helpers.ownership_fixture.{
-  assert_fixture_runs, assert_in_place_updates, assert_runs_clean, compile_fixture,
-}
-
-// The rendered summary line of each function in a compiled fixture.
-fn summaries_of(artifacts: PipelineArtifacts) Dict<String, String> {
-  b := artifacts.builtins
-  sem := semantics
-    .make_prelude_optimizer_semantics(b)
-    .with_ref_fields(resolver.build_ref_field_table(artifacts.env))
-  view := ownership.prune_dead_merge(cfg.build_view(artifacts.opt, b))
-  table := summary.compute(view, b, sem)
-  rendered := summary.render_cfg(view, view, b, sem, table, summary.empty_variant_table())
-  out: Dict<String, String> = Dict.new()
-  func := ""
-  for line in rendered.split("\n") {
-    if line.starts_with("fn ") {
-      func = line.split(" ")[1]
-    } else if line.contains("summary:") {
-      out[func] = line
-    }
-  }
-  out
-}
-
-fn assert_shares(summaries: Dict<String, String>, func: String, shares: String) Result<Void, String> {
-  line := try summaries[func].ok_or("missing function ${func}")
-  if line.split("shares=").len() == 2 {
-    assert.equal(line.split("shares=")[1], shares)
-  } else {
-    .Err("${func} publishes no shared field: ${line}")
-  }
-}
+use tests.helpers.ownership_fixture.{assert_fixture_runs}
 
 pub fn suite() runner.Suite {
   runner
@@ -57,30 +18,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("helper_rewrites_result") },
     )
     .test(
-      "a summary names the parameter field its result or escapes share",
-      fn() Result<Void, String> {
-        s := summaries_of(try compile_fixture("helper_shares_field"))
-        try assert_shares(s, "get", "p0.f0")
-        try assert_shares(s, "bump", "p0.f0")
-        try assert_shares(s, "fwd", "p0.f0")
-        try assert_shares(s, "maybe", "p0.f0")
-        try assert_shares(s, "bump_maybe", "p0.f0")
-        try assert_shares(s, "deep", "p0.f0.f0")
-        try assert_shares(s, "lp", "p0.f0")
-        try assert_shares(s, "ma", "p0.f0")
-        try assert_shares(s, "clos", "p0.f0")
-        try assert_shares(s, "stash", "p1.f0")
-
-        // An element leaves the vector that held it alone.
-        assert_shares(s, "row", "p0.f0[]")
-      },
-    )
-    .test(
-      "a helper that shares nothing leaves the caller's update in place",
-      fn() Result<Void, String> {
-        artifacts := try compile_fixture("helper_keeps_field_owned")
-        try assert_runs_clean(artifacts)
-        assert_in_place_updates(artifacts, ["after_reader", "after_row", "after_handoff"])
-      },
+      "a helper that shares nothing leaves the caller's update correct",
+      fn() Result<Void, String> { assert_fixture_runs("helper_keeps_field_owned") },
     )
 }

@@ -1,6 +1,0 @@
-// Executable root for the shared param-thaw runtime matrix. Keeping the helpers
-// in the suite lets its assertions and this standalone CLI run execute the same
-// selected siblings and compare identical checksums with specialization disabled.
-use tests.suites.param_thaw_runtime_suite as runtime
-
-println(runtime.exercise())

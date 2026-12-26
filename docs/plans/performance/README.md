@@ -9,7 +9,7 @@ scattered across `docs/plans/`.
 | Track | Goal | Start here |
 |------|------|------------|
 | Compiled-program performance | Make Wasm produced by Twinkle run faster. This is the primary runtime/user-program performance track. | [compiled-programs.md](compiled-programs.md) |
-| Sound uniqueness and mutable lowering | Rebuild the boot compiler's proof-driven mutation optimization so ordinary immutable `Vector`/`Dict`/record code reaches the performance class currently requiring Buffer/transient workarounds. | [../sound-uniqueness/](../sound-uniqueness/) |
+| Updates in place at run time | Update a vector in place whenever nobody else holds it, so that equivalent forms of a program cost about the same. | [../runtime-uniqueness.md](../runtime-uniqueness.md) |
 | Compiler performance | Make the self-hosted Twinkle compiler build programs faster. | [compiler.md](compiler.md) |
 
 ## Focused subtracks
@@ -25,17 +25,11 @@ remains a bench asset at `examples/performance/dataframe/`.
 
 ## Current runtime priority stack
 
-1. **Sound uniqueness and mutable lowering.** Rebuild the boot compiler's
-   proof-driven optimization so normal immutable collection and record-update code can use private
-   mutable `Vector`/`Dict`/record representations when ownership is proven. **The
-   integer/bool write-heavy case has largely landed** (MutVec for `Int`/`Bool`/
-   `Float`/`Byte`, plus interprocedural S4): AWFY `sieve` on the *persistent*
-   path now matches — and slightly beats — its manual `*_mut` Buffer variant
-   (~0.6 ms vs ~0.8 ms total), and `bounce`/`nbody` have closed much of the gap.
-   Remaining: `Float`/`Byte` `set_in_place` write-routing and param-sourced thaw;
-   `nbody`'s residual gap is float codegen, not persistence. Net direction holds —
-   Buffer is no longer the recommended workaround for ordinary local collection
-   updates, only for FFI / shared-memory / dense byte codecs.
+1. **Updates in place.** Whether a vector is updated in place is checked at run time, and vectors of `Int`, `Bool`, `Float` and
+   `Byte` are always unboxed. What is still slow is listed in [../runtime-uniqueness.md](../runtime-uniqueness.md): loops at the
+   top level of a file first, then records that travel through recursion. A dict copies the path to the
+   entry that changes, and a record is copied except in loops within one function. Buffer is no
+   workaround for ordinary local updates, only for FFI, shared memory and dense byte codecs.
 2. **Typed container representation.** Continue moving hot monomorphic containers
    away from erased `anyref` storage and universal helper APIs. The current lead
    is `Vector<Int>` through the boundaries that real programs use. The

@@ -162,7 +162,7 @@ fn collect_free_op_iter(
       }
     },
     .ARecordGet(target, _, _) => cur_free = add_free_atom(target, declared, cur_free),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       cur_free = add_free_atom(base, declared, cur_free)
       cur_free = add_free_atom(value, declared, cur_free)
     },
@@ -272,7 +272,7 @@ fn collect_free_op(op: AnfOp, declared: Dict<Int, Bool>, free: Dict<Int, Bool>) 
       st
     },
     .ARecordGet(target, _, _) => free_atom(target, st),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       st = free_atom(base, st)
       free_atom(value, st)
     },
@@ -437,7 +437,7 @@ fn op_func_refs(op: AnfOp, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
     },
     .ARecord(_, fields) => fields.fold(out, fn(acc, f) { atom_func_ref(f.value, acc) }),
     .ARecordGet(x, _, _) => atom_func_ref(x, out),
-    .ARecordUpdate(base, _, v, _, _) => atom_func_ref(v, atom_func_ref(base, out)),
+    .ARecordUpdate(base, _, v, _) => atom_func_ref(v, atom_func_ref(base, out)),
     .AVariant(_, _, atoms) => atoms_func_refs(atoms, out),
     .AArrayLit(atoms) => atoms_func_refs(atoms, out),
     .AIndex(x, i, _, _) => atom_func_ref(i, atom_func_ref(x, out)),
@@ -677,5 +677,34 @@ pub fn op_always_diverges(op: AnfOp) Bool {
       true
     },
     _ => false,
+  }
+}
+
+/// The operands of `op`, without those in its bodies.
+pub fn op_atoms(op: AnfOp) Vector<Atom> {
+  case op {
+    .ACall(callee, args) => args.append(callee),
+    .AIf(c, _, _) => [c],
+    .AMatch(s, _) => [s],
+    .ALoop(_) => [],
+    .ABinOp(_, a, b, _) => [a, b],
+    .AUnOp(_, a, _) => [a],
+    .AMakeClosure(_, captured) => collect sid in captured {
+      Atom.ALocal(sid)
+    },
+    .ARecord(_, fields) => collect f in fields {
+      f.value
+    },
+    .ARecordGet(a, _, _) => [a],
+    .ARecordUpdate(a, _, v, _) => [a, v],
+    .AVariant(_, _, args) => args,
+    .AArrayLit(items) => items,
+    .AIndex(a, k, _, _) => [a, k],
+    .AInit(a) => [a],
+    .AAssign(_, a) => [a],
+    .AGlobalSet(_, a) => [a],
+    .ADefer(_) => [],
+    .AWrapAnyref(a, _) => [a],
+    .AUnwrapAnyref(a, _) => [a],
   }
 }

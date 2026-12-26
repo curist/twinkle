@@ -31,7 +31,7 @@ fn sort_suite_sum(xs: Vector<Int>) Int {
 // Regression: a collect-built Vector<Int> read with `xs[i]` is promoted to the
 // typed PVecI64 repr; reassigning that same local from a boxed slice-wrapper
 // (take / drop_first / drop) in a loop must not store a boxed value into the
-// typed slot. Before the route_typed_vec fix this failed WASM validation (typed
+// typed slot. That once failed WASM validation (typed
 // slot vs boxed value) at codegen, so a passing build is itself the guard.
 fn typed_drain_take(n: Int) Int {
   acc: Vector<Int> = collect i in range(n) {

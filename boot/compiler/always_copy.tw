@@ -1,0 +1,16 @@
+//! A debugging aid for updates of vectors that happen in place at run time.
+
+use @std.proc
+
+from_env := proc.env("TWINKLE_ALWAYS_COPY") == .Some("1")
+
+/// Whether an update never takes a vector for its own at run time, although the bookkeeping
+/// of ownership stays. A program that prints something else with `TWINKLE_ALWAYS_COPY=1` has
+/// an alias that was not marked.
+///
+/// This says nothing about what the compiler itself knows to be new: the vectors that a
+/// function holds as a growable array until it returns them (`mutvec_*`), the arrays that
+/// `collect` and loops fill, and strings that grow. They are written in place in either mode.
+pub fn always_copies() Bool {
+  from_env
+}

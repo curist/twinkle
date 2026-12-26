@@ -120,10 +120,7 @@ fn rewritten_calls(src: String, name: String) Int {
   }
 }
 
-// Render the additive MutVec region-audit rows for a snippet (flag-independent:
-// `render_mutvec_rows` sources from records directly, so the fixed process env
-// does not suppress it — the flag gating of the full census report is checked
-// separately below).
+// The rows of `twk ir --regions` about vectors in growable storage.
 fn mutvec_census(src: String) String {
   case pipeline.compile_source(src) {
     .Ok(a) => ir.render_mutvec_rows(a),
@@ -131,14 +128,10 @@ fn mutvec_census(src: String) String {
   }
 }
 
-// ── Task 6: mutvec repr respects route-owned typed slots ──
-// Run a source snippet through the REAL codegen pipeline (mutvec_region rewrite
-// -> route_typed_vec -> mutvec_repr, exactly as prepare_codegen wires it) and
-// return the prepared functions, so this inspects the same PreparedModule the
-// emitter consumes rather than a hand-assembled fixture.
+// The functions of `src` as they reach the emitter.
 fn prepared_funcs(src: String) Vector<PreparedFunc> {
   case pipeline.compile_source(src) {
-    .Ok(a) => prepare_codegen(a.opt, a.env, a.builtins).prepared.funcs,
+    .Ok(a) => prepare_codegen(a.opt, a.env, a.builtins).funcs,
     .Err(e) => error("compile failed: ${e}"),
   }
 }
@@ -651,15 +644,15 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "census: full --sites report carries the mutvec section for a claimed module",
+      "census: the full report carries the mutvec section for a claimed module",
       fn() {
-        // The pass runs unconditionally, so the full census report surfaces the
+        // The full report surfaces the
         // region rows whenever a module claims one.
         case pipeline.compile_source(
           "fn f(n: Int) Vector<Int> {\n  xs := collect i in range(n) { i }\n  xs[0] = 42\n  xs\n}\nprintln(f(5).len().to_string())\n",
         ) {
           .Ok(a) => {
-            full := ir.render_census_report(a, true)
+            full := ir.render_regions(a)
             try assert.is_true(full.contains("mutvec regions:"))
             .Ok({})
           },
@@ -674,7 +667,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Vector<Int> {\n  acc: Vector<Int> = []\n  for i in range(n) { acc = acc.append(i) }\n  acc\n}\nprintln(f(5).len().to_string())\n",
         ) {
           .Ok(a) => {
-            full := ir.render_census_report(a, true)
+            full := ir.render_regions(a)
             try assert.is_false(full.contains("mutvec regions:"))
             .Ok({})
           },
@@ -683,14 +676,8 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "prepared IR: mutvec_repr never rewrites route's typed freeze slot",
+      "prepared IR: a handle is a growable vector and its frozen result a persistent one",
       fn() {
-        // Same escaping-region fixture as the census tests above, run through the
-        // real prepare_codegen pipeline: mutvec_region rewrite claims the region
-        // (live handle for xs, freeze at the return boundary), then route_typed_vec
-        // recognizes the freeze result as a typed PVecI64 producer and records it
-        // in the routed plan, then mutvec_repr assigns the handle slots. This
-        // checks all three passes agree on the boundary between them.
         funcs := prepared_funcs(
           "fn esc(n: Int) Vector<Int> {\n  xs := collect i in range(n) { i }\n  xs[0] = 42\n  xs\n}\nprintln(esc(5).len().to_string())\n",
         )
@@ -705,8 +692,6 @@ pub fn suite() runner.Suite {
               .MutVec(_) => {
                 mutvec_slots = .inc()
 
-                // A live handle slot must be physically MutVecI64, never the
-                // route-owned frozen PVecI64 wasm type.
                 try assert.ok(
                   is_named_wasm_type(info, "rt_types__MutVecI64"),
                   "MutVec-repr slot S${sid.to_string()} must be wasm type rt_types__MutVecI64",
@@ -715,15 +700,13 @@ pub fn suite() runner.Suite {
               .TypedVec(_) => {
                 pvec_slots = .inc()
 
-                // The freeze-result / return slot is route-owned: it must stay
-                // PVecI64 and must never be rewritten to the MutVec wasm type.
                 try assert.ok(
                   is_named_wasm_type(info, "rt_types__PVecI64"),
                   "TypedVec-repr slot S${sid.to_string()} must be wasm type rt_types__PVecI64",
                 )
                 try assert.ok(
                   !is_named_wasm_type(info, "rt_types__MutVecI64"),
-                  "route-owned TypedVec slot S${sid.to_string()} must not be MutVecI64",
+                  "TypedVec slot S${sid.to_string()} must not be MutVecI64",
                 )
               },
               _ => {},
@@ -733,7 +716,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(mutvec_slots >= 1, "expected at least one live MutVec handle slot")
-        try assert.ok(pvec_slots >= 1, "expected the freeze-result slot to be route-owned PVecI64")
+        try assert.ok(pvec_slots >= 1, "expected the freeze-result slot to be PVecI64")
         .Ok({})
       },
     )

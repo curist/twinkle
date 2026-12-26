@@ -395,12 +395,10 @@ fn render_anf_op(
       indent,
       "record_get ${atom_string(atom)} .${field_name(env, tid, field)}",
     ),
-    .ARecordUpdate(atom, field, value, in_place, tid) => line(
+    .ARecordUpdate(atom, field, value, tid) => line(
       lines,
       indent,
-      "record_update ${atom_string(atom)} .${field_name(env, tid, field)} = ${atom_string(value)} [in_place=${bool_name(
-        in_place,
-      )}]",
+      "record_update ${atom_string(atom)} .${field_name(env, tid, field)} = ${atom_string(value)}",
     ),
     .AVariant(tid, vid, args) => {
       rendered := collect arg in args {

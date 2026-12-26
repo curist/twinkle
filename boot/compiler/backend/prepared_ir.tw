@@ -118,7 +118,7 @@ pub type PreparedOp = {
   AMakeClosure(FuncId, Vector<SlotId>),
   ARecord(TypeId, Vector<PreparedFieldAtom>),
   ARecordGet(PreparedAtom, FieldId, TypeId),
-  ARecordUpdate(PreparedAtom, FieldId, PreparedAtom, Bool, TypeId),
+  ARecordUpdate(PreparedAtom, FieldId, PreparedAtom, TypeId),
   AVariant(TypeId, VariantId, Vector<PreparedAtom>),
   AArrayLit(Vector<PreparedAtom>),
   AIndex(PreparedAtom, PreparedAtom, IndexKind, MonoType),
@@ -164,9 +164,72 @@ pub type PreparedFunc = .{
   slots: Dict<Int, SlotInfo>,
   body: PreparedExpr,
   return_mono: MonoType,
-  // Physical return-ABI override (Task 2.4 / typed-return bridge). When .Some(vt)
-  // the function's wasm result type is `vt` (e.g. PVecI64) instead of the boxed
-  // representation derived from `return_mono`, and the return coercion targets it.
-  // .None => derive from return_mono (the default for every function).
-  phys_return: ValType?,
+}
+
+// ── Operands and bodies ────────────────────────────────────────────
+/// The operands of `op`, without those in its bodies.
+pub fn atoms(op: PreparedOp) Vector<PreparedAtom> {
+  case op {
+    .ACall(callee, args) => args.append(callee),
+    .AIf(c, _, _) => [c],
+    .AMatch(s, _) => [s],
+    .ALoop(_) => [],
+    .ABinOp(_, a, b, _) => [a, b],
+    .AUnOp(_, a, _) => [a],
+    .AMakeClosure(_, captured) => collect sid in captured {
+      PreparedAtom.ASlot(sid)
+    },
+    .ARecord(_, fields) => collect f in fields {
+      f.value
+    },
+    .ARecordGet(a, _, _) => [a],
+    .ARecordUpdate(a, _, v, _) => [a, v],
+    .AVariant(_, _, args) => args,
+    .AArrayLit(items) => items,
+    .AIndex(a, k, _, _) => [a, k],
+    .AInit(a) => [a],
+    .AAssign(_, a) => [a],
+    .AGlobalSet(_, a) => [a],
+    .ADefer(_) => [],
+    .AWrapAnyref(a, _) => [a],
+    .AUnwrapAnyref(a, _) => [a],
+  }
+}
+
+/// The bodies of a branch, match, loop or deferred block.
+pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
+  case op {
+    .AIf(_, a, b) => [a, b],
+    .AMatch(_, arms) => collect arm in arms {
+      arm.body
+    },
+    .ALoop(body) => [body],
+    .ADefer(body) => [body],
+    _ => [],
+  }
+}
+
+/// The value that ends a body.
+pub fn end_atoms(expr: PreparedExpr) Vector<PreparedAtom> {
+  case expr {
+    .Atom(a) => [a],
+    .Return(.Some(a)) => [a],
+    .Break(.Some(a)) => [a],
+    _ => [],
+  }
+}
+
+/// The slots that `p` gives a value.
+pub fn pattern_slots(p: PreparedPattern) Vector<SlotId> {
+  case p {
+    .Var(s) => [s],
+    .Variant(_, _, subs) => {
+      out: Vector<SlotId> = []
+      for s in subs {
+        out = .concat(s.pattern_slots())
+      }
+      out
+    },
+    _ => [],
+  }
 }

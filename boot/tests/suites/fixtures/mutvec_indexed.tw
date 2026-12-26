@@ -1,4 +1,4 @@
-// Census fixture for the MutVec region-audit rows (Task 12).
+// Fixture for the rows about growable vectors in `twk ir --regions`.
 //
 // Two claimable MutVec(I64) regions in one module:
 //   `build`   — collect-born, indexed set + index read + len, RETURNED (escapes
@@ -6,12 +6,8 @@
 //   `reduce`  — Vector.make-born, indexed set + read-reduced to a scalar, never
 //               published (a pure scratch buffer -> exit=scratch, no freeze).
 //
-// Under the `--census --sites` view must print a `mutvec
-// regions:` section with one row per region (region_id, begin_site, family,
-// op_sites, exit, would_use, consumed). Flag-off, no mutvec rows appear.
-//
-//   target/twk ir <this file> --census --sites   # -> mutvec rows
-//   target/twk ir <this file> --census --sites                    # -> no mutvec rows
+// `twk ir --regions` must print a `mutvec regions:` section with one row per region
+// (region_id, begin_site, family, op_sites, exit, would_use, consumed).
 fn build(n: Int) Vector<Int> {
   xs := collect i in range(n) {
     i

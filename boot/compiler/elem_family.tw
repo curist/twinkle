@@ -1,19 +1,16 @@
-use compiler.codegen.wasm_ir.{ValType}
+use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
 
 // Physically-typed vector element family. Pure: no BuiltinRegistry. `*_call` are
-// runtime function symbols the emitter calls directly (index fast path, box/unbox
-// coercions, bridge, equality). Builtin ids for the router live in FamilyIds
-// (route_typed_vec.tw), which the emitter does not need.
+// runtime function symbols the emitter calls directly.
 pub type ElemFamily = .{
   mono_key: String, // "vec_i64" / "vec_bool" — FamilyTag
   suffix: String, // builtin-name suffix, e.g. "_i64"
   pvec_type: String, // "rt_types__PVecI64"
+  leaf_type: String, // "rt_types__ArrayI64"
   elem_wasm: ValType, // .I64 / .I32
-  get_call: String, // "rt_arr__get_i64"
+  get_call: String, // "rt_arr__get_within_i64", for an index within the vector
   make_call: String, // "rt_arr__make_i64"
-  box_call: String, // "rt_arr__box_i64"
-  unbox_call: String, // "rt_arr__unbox_i64"
 }
 
 pub fn all_families() Vector<ElemFamily> {
@@ -25,11 +22,10 @@ fn family_i64() ElemFamily {
     mono_key: "vec_i64",
     suffix: "_i64",
     pvec_type: "rt_types__PVecI64",
+    leaf_type: "rt_types__ArrayI64",
     elem_wasm: .I64,
-    get_call: "rt_arr__get_i64",
+    get_call: "rt_arr__get_within_i64",
     make_call: "rt_arr__make_i64",
-    box_call: "rt_arr__box_i64",
-    unbox_call: "rt_arr__unbox_i64",
   }
 }
 
@@ -38,11 +34,10 @@ fn family_bool() ElemFamily {
     mono_key: "vec_bool",
     suffix: "_bool",
     pvec_type: "rt_types__PVecBool",
+    leaf_type: "rt_types__ArrayBool",
     elem_wasm: .I32,
-    get_call: "rt_arr__get_bool",
+    get_call: "rt_arr__get_within_bool",
     make_call: "rt_arr__make_bool",
-    box_call: "rt_arr__box_bool",
-    unbox_call: "rt_arr__unbox_bool",
   }
 }
 
@@ -51,11 +46,10 @@ fn family_float() ElemFamily {
     mono_key: "vec_f64",
     suffix: "_f64",
     pvec_type: "rt_types__PVecF64",
+    leaf_type: "rt_types__ArrayF64",
     elem_wasm: .F64,
-    get_call: "rt_arr__get_f64",
+    get_call: "rt_arr__get_within_f64",
     make_call: "rt_arr__make_f64",
-    box_call: "rt_arr__box_f64",
-    unbox_call: "rt_arr__unbox_f64",
   }
 }
 
@@ -66,11 +60,10 @@ fn family_byte() ElemFamily {
     mono_key: "vec_byte",
     suffix: "_byte",
     pvec_type: "rt_types__PVecByte",
+    leaf_type: "rt_types__ArrayByte",
     elem_wasm: .I32,
-    get_call: "rt_arr__get_byte",
+    get_call: "rt_arr__get_within_byte",
     make_call: "rt_arr__make_byte",
-    box_call: "rt_arr__box_byte",
-    unbox_call: "rt_arr__unbox_byte",
   }
 }
 
@@ -82,11 +75,10 @@ pub fn family_boxed() ElemFamily {
     mono_key: "vec_boxed",
     suffix: "",
     pvec_type: "rt_types__PVec",
+    leaf_type: "rt_types__Array",
     elem_wasm: .Anyref,
     get_call: "rt_arr__get",
     make_call: "rt_arr__make",
-    box_call: "",
-    unbox_call: "",
   }
 }
 
@@ -116,6 +108,26 @@ pub fn boxed_mutvec_family_of(vector_mono: MonoType) ElemFamily? {
   }
 }
 
+/// Reads an element of a leaf. The bytes in one are packed.
+pub fn leaf_get(f: ElemFamily) Instr {
+  if f.mono_key == "vec_byte" {
+    .ArrayGetU(f.leaf_type)
+  } else {
+    .ArrayGet(f.leaf_type)
+  }
+}
+
+/// The type of the elements of an unboxed family.
+pub fn elem_mono(f: ElemFamily) MonoType {
+  case f.mono_key {
+    "vec_i64" => .Int,
+    "vec_bool" => .Bool,
+    "vec_f64" => .Float,
+    "vec_byte" => .Byte,
+    _ => error("elem_mono: ${f.mono_key} has elements of many types"),
+  }
+}
+
 pub fn family_by_pvec_name(name: String) ElemFamily? {
   for f in all_families() {
     if f.pvec_type == name {
@@ -133,7 +145,9 @@ pub fn pvec_family_of(vt: ValType) ElemFamily? {
   }
 }
 
-// The single family selector. Replaces the scattered is_int_vector / mono_key_of.
+/// The family that every vector of type `mono` has, wherever it is kept. The type alone
+/// tells how a vector is stored: in a slot, a field, a container, a closure or as an
+/// argument of a function value. `.None` for vectors with boxed elements.
 pub fn elem_family_of(mono: MonoType) ElemFamily? {
   key := case mono {
     .Vector(.Int) => "vec_i64",
@@ -152,6 +166,21 @@ pub fn elem_family_of(mono: MonoType) ElemFamily? {
   .None
 }
 
+/// The runtime functions between a vector of type `mono` and the array of boxed elements
+/// that a host takes and gives.
+pub fn to_array_call(mono: MonoType) String {
+  "rt_arr__to_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
+}
+
+/// The new vector is owned, so it must go to compiled code before anything stores it.
+pub fn from_array_call(mono: MonoType) String {
+  elem_family_of(mono)
+    .map(fn(f) {
+      "rt_arr__owned_from_array${f.suffix}"
+    })
+    .unwrap_or("rt_arr__from_array")
+}
+
 // Families with MutVec runtime ops registered — the single source of truth for
 // which owned vectors the region pass can claim into flat mutable storage. A
 // strict subset of all_families (typed reads exist for more families than have
@@ -164,8 +193,7 @@ pub fn mutvec_families() Vector<ElemFamily> {
 // `.None` when no MutVec ops are registered for it. This is the ONE decision
 // point the region detector and the repr handoff share: given a handle's element
 // MonoType it yields the family suffix (`"_i64"`) used to resolve `mutvec_*`
-// builtin ids per region. Phase 3/4 widen the claim set purely by extending
-// `mutvec_families`.
+// builtin ids per region. `mutvec_families` alone decides which there are.
 pub fn elem_family_suffix(mono: MonoType) String? {
   candidate := case elem_family_of(mono) {
     .Some(f) => .Some(f),

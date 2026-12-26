@@ -25,9 +25,7 @@ pub fn boxed_mutvec_family_of(vector_mono: MonoType) ElemFamily? {
 }
 
 /// candidate_typed_vec_family returns the *candidate* typed element family for a
-/// Vector<T> whose T is a currently-supported primitive, else .None. Whether a
-/// given storage site actually uses a typed repr is decided elsewhere (e.g.
-/// route_typed_vec / typed-storage layout) — not by this function.
+/// Vector<T> whose T is a currently-supported primitive, else .None.
 /// Eligibility is defined by the elem_family registry: any element type with a
 /// registered family is a candidate.
 pub fn candidate_typed_vec_family(mono: MonoType) ElemRepr? {
@@ -58,10 +56,7 @@ fn elem_repr_of(vt: ValType) ElemRepr {
   }
 }
 
-/// Bridge from a family's `mono_key` string (the form the func-id-keyed ABI
-/// analyses carry) to the ElemRepr repr-kind tag PhysPlan stores. Used by
-/// phys_plan_from_analysis to project typeable_return / capture_abi entries
-/// (which already ARE the family mono_key) into PhysPlan's ElemRepr entries.
+/// The element form of the family with this `mono_key`.
 pub fn elem_repr_of_mono_key(key: String) ElemRepr? {
   case key {
     "vec_i64" => .Some(.I64),
@@ -70,20 +65,5 @@ pub fn elem_repr_of_mono_key(key: String) ElemRepr? {
     "vec_byte" => .Some(.Byte),
     "vec_boxed" => .Some(.Boxed),
     _ => .None,
-  }
-}
-
-/// Inverse of elem_repr_of_mono_key: bridge PhysPlan's ElemRepr repr-kind tag
-/// back to the family mono_key string the func-id-keyed ABI analyses (route's
-/// typeable_return / capture_abi maps) carry. Used by route_typed_vec's
-/// elig_return_family / elig_capture_family eligibility-oracle helpers to answer
-/// FromPlan queries in the same mono_key currency as the FromMaps side.
-pub fn mono_key_of_elem_repr(elem: ElemRepr) String {
-  case elem {
-    .I64 => "vec_i64",
-    .I32 => "vec_bool",
-    .F64 => "vec_f64",
-    .Byte => "vec_byte",
-    .Boxed => "vec_boxed",
   }
 }

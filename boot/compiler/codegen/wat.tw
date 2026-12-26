@@ -446,6 +446,7 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .I64GtS => ["${pad}i64.gt_s"],
     .I64LeS => ["${pad}i64.le_s"],
     .I64GeS => ["${pad}i64.ge_s"],
+    .I64LtU => ["${pad}i64.lt_u"],
     .I64And => ["${pad}i64.and"],
     .I64Or => ["${pad}i64.or"],
     .I64Xor => ["${pad}i64.xor"],
@@ -635,8 +636,9 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .F64Store(align, offset) => ["${pad}f64.store offset=${offset} align=${1 << align}"],
     .MemoryGrow => ["${pad}memory.grow"],
     .MemorySize => ["${pad}memory.size"],
-    // Debug-only pseudo-instruction: no textual output.
+    // Pseudo-instructions: no textual output.
     .SpanMark(_) => [],
+    .Unlikely => [],
   }
 }
 

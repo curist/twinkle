@@ -1,8 +1,5 @@
 //! Fixed-point optimization pipeline: wire dead_let, copy_prop, const_fold,
 //! branch_simp into a loop, with module-level orchestration and pinned locals.
-//!
-//! The uniqueness/liveness rewrite (COW -> in-place, builder-region) was removed;
-//! this pipeline now only runs defer elimination + the general peephole passes.
 
 use @std.date
 use @std.proc
@@ -11,14 +8,13 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
 use compiler.anf_analysis.{
   collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
 }
-use compiler.builtins.{make_builtin_registry}
 use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
 use compiler.opt.copy_prop.{copy_propagate_with_pinned}
-use compiler.opt.dead_let.{dead_let_elim_with_pinned, dead_let_elim_with_pinned_and_semantics}
+use compiler.opt.dead_let.{dead_let_elim_with_pinned}
 use compiler.opt.defer_elim.{eliminate_defers}
-use compiler.opt.semantics.{OptimizerSemantics, make_prelude_optimizer_semantics}
+use compiler.opt.inline.{find_helpers, inline_helpers}
 
 // ── compute_pinned ──────────────────────────────────────────────────
 // Compute the set of locals in $init that are free in other functions.
@@ -95,11 +91,7 @@ fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{
-  pinned: Dict<Int, Bool>,
-  written_globals: Dict<Int, Bool>,
-  semantics: OptimizerSemantics?,
-}
+type OptimizerContext = .{ pinned: Dict<Int, Bool>, written_globals: Dict<Int, Bool> }
 
 type PassTiming = .{
   dead_let: Float,
@@ -178,8 +170,8 @@ fn anf_depth_exceeds(expr: AnfExpr, limit: Int) Bool {
   false
 }
 
-fn optimizer_context(module: AnfModule, semantics: OptimizerSemantics?) OptimizerContext {
-  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module), semantics }
+fn optimizer_context(module: AnfModule) OptimizerContext {
+  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module) }
 }
 
 // ── optimize_function_with_context ──────────────────────────────────
@@ -210,10 +202,7 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
   for round < cap {
     round = .inc()
     ta := date.now()
-    r1 := case ctx.semantics {
-      .Some(sem) => dead_let_elim_with_pinned_and_semantics(cur, ctx.pinned, sem),
-      .None => dead_let_elim_with_pinned(cur, ctx.pinned),
-    }
+    r1 := dead_let_elim_with_pinned(cur, ctx.pinned)
     cur = r1.expr
     tb := date.now()
     timing.dead_let = timing.dead_let + (tb - ta)
@@ -240,12 +229,6 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
 
 // ── optimize_module ─────────────────────────────────────────────────
 pub fn optimize_module(module: AnfModule) AnfModule {
-  reg := make_builtin_registry()
-  semantics := make_prelude_optimizer_semantics(reg)
-  optimize_module_with_semantics(module, .Some(semantics))
-}
-
-pub fn optimize_module_with_semantics(module: AnfModule, semantics: OptimizerSemantics?) AnfModule {
   timed := case proc.env("TWINKLE_TIMINGS") {
     .Some(_) => true,
     .None => false,
@@ -270,7 +253,7 @@ pub fn optimize_module_with_semantics(module: AnfModule, semantics: OptimizerSem
     return module
   }
 
-  ctx := optimizer_context(module, semantics)
+  ctx := optimizer_context(module)
   timing := zero_pass_timing()
   timing.defer_elim = tb - ta
   total_rounds: Int = 0
@@ -299,6 +282,12 @@ pub fn optimize_module_with_semantics(module: AnfModule, semantics: OptimizerSem
     eprintln("[time:opt] defer_elim=${timing.defer_elim.to_string()}ms")
   }
 
-  module.functions = new_funcs
+  helpers := find_helpers(new_funcs)
+  module.functions = collect f in new_funcs {
+    case inline_helpers(f, helpers) {
+      .Some(g) => optimize_function_with_context(g, ctx).func,
+      .None => f,
+    }
+  }
   module
 }

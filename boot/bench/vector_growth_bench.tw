@@ -1,0 +1,265 @@
+//! Times vectors that grow and shrink while they are read and written, by length, with and
+//! without earlier versions that stay in use.
+//!
+//! Each row is `form length<TAB>ms<TAB>checksum`, one row per repetition.
+
+use @std.date
+
+fn append_only(n: Int) Int {
+  xs: Vector<Int> = []
+  for i in 0..n {
+    xs = .append(i)
+  }
+  xs[n / 2]
+}
+
+// A function that only appends, called in a loop that the compiler cannot see through.
+fn add(xs: Vector<Int>, i: Int, limit: Int) Vector<Int> {
+  if i > limit {
+    return add(xs, i - 1, limit)
+  }
+  xs.append(i)
+}
+
+fn append_called(n: Int) Int {
+  xs: Vector<Int> = []
+  for i in 0..n {
+    xs = add(xs, i, n)
+  }
+  xs[n / 2]
+}
+
+fn append_write(n: Int) Int {
+  xs: Vector<Int> = []
+  for i in 0..n {
+    xs = .append(i)
+    xs[i / 2] = xs[i / 2] + 1
+  }
+  xs[n / 3]
+}
+
+fn append_write_float(n: Int) Int {
+  xs: Vector<Float> = []
+  for i in 0..n {
+    xs = .append(0.5)
+    xs[i / 2] = xs[i / 2] + 1.0
+  }
+  xs[n / 3].to_int()
+}
+
+fn append_write_byte(n: Int) Int {
+  xs: Vector<Byte> = []
+  b := Byte.from_int(7).unwrap()
+  for i in 0..n {
+    xs = .append(b)
+    xs[i / 2] = xs[i]
+  }
+  xs[n / 3].to_int()
+}
+
+fn stack(n: Int) Int {
+  xs: Vector<Int> = [0]
+  for i in 0..n {
+    xs = .append(i)
+    xs = .append(i + 1)
+    xs = .drop_last()
+    xs[xs.len() - 1] = i
+  }
+  for xs.len() > 1 {
+    xs = .drop_last()
+  }
+  xs[0] + xs.len()
+}
+
+fn sift_up(h: Vector<Int>) Vector<Int> {
+  c := h.len() - 1
+  for c > 0 {
+    p := (c - 1) / 2
+    if h[p] <= h[c] {
+      break
+    }
+    t := h[p]
+    h[p] = h[c]
+    h[c] = t
+    c = p
+  }
+  h
+}
+
+fn sift_down(h: Vector<Int>) Vector<Int> {
+  p := 0
+  for 2 * p + 1 < h.len() {
+    c := 2 * p + 1
+    if c + 1 < h.len() and h[c + 1] < h[c] {
+      c = c + 1
+    }
+    if h[p] <= h[c] {
+      break
+    }
+    t := h[p]
+    h[p] = h[c]
+    h[c] = t
+    p = c
+  }
+  h
+}
+
+fn heap_push(n: Int) Int {
+  h: Vector<Int> = []
+  for i in 0..n {
+    h = sift_up(h.append(i * 7919 % 100003))
+  }
+  h[0] + h[n / 2]
+}
+
+fn heap_sort(n: Int) Int {
+  h: Vector<Int> = []
+  for i in 0..n {
+    h = sift_up(h.append(i * 7919 % 100003))
+  }
+  sum := 0
+  for h.len() > 0 {
+    sum = (sum * 3 + h[0]) % 1000003
+    h[0] = h[h.len() - 1]
+    h = sift_down(h.drop_last())
+  }
+  sum
+}
+
+type Queue = .{ items: Vector<Int>, pushed: Int }
+
+fn push(q: Queue, i: Int) Queue {
+  q.items = .append(i)
+  q.items[i / 2] = i
+  q.pushed = q.pushed + 1
+  q
+}
+
+fn in_record(n: Int) Int {
+  q := Queue.{ items: [], pushed: 0 }
+  for i in 0..n {
+    q = push(q, i)
+  }
+  q.items[n / 3] + q.pushed
+}
+
+// ── With another version in use ─────────────────────────────────────
+fn mk(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn shared_append(n: Int) Int {
+  xs := mk(n)
+  before := xs
+  for i in 0..n {
+    before = xs
+    xs = .append(i)
+  }
+  before[n / 2] + xs.len() + before.len()
+}
+
+fn shared_append_write(n: Int) Int {
+  xs := mk(n)
+  total := 0
+  for i in 0..n {
+    before := xs
+    xs = .append(i)
+    xs[i] = 5
+    total = total + before[i] + xs[i]
+  }
+  total
+}
+
+fn shared_write(n: Int) Int {
+  xs := mk(n)
+  total := 0
+  for i in 0..n {
+    before := xs
+    xs[i * 7 % n] = i
+    total = total + before[i] + xs[i]
+  }
+  total
+}
+
+fn shared_stack(n: Int) Int {
+  xs := mk(n)
+  total := 0
+  for i in 0..n {
+    before := xs
+    xs = .drop_last().append(i)
+    total = total + before[n - 1] + xs[n - 1]
+  }
+  total
+}
+
+// Every version starts from the same vector.
+fn from_old(n: Int) Int {
+  xs := mk(n)
+  total := 0
+  for i in 0..n {
+    longer := xs.append(i)
+    shorter := xs.drop_last()
+    total = total + longer[i] + shorter.len()
+  }
+  total + xs.len()
+}
+
+fn append_beside(n: Int) Int {
+  xs := mk(n)
+  for i in 0..n {
+    t := xs.append(i)
+    xs[i] = t.len()
+  }
+  xs[n / 2]
+}
+
+// A new vector each time, which is grown in place and then shared once.
+fn grown_shared_once(n: Int) Int {
+  total := 0
+  for k in 0..4 {
+    xs: Vector<Int> = []
+    for i in 0..n / 4 {
+      xs = .append(i)
+      xs[i / 2] = i
+    }
+    before := xs
+    xs = .append(k)
+    total = total + before.len() + xs.len()
+  }
+  total
+}
+
+fn time(label: String, n: Int, f: fn(Int) Int) Void {
+  rounds := 200000 / n
+  for _ in 0..5 {
+    start := date.now()
+    x := 0
+    for _ in 0..rounds {
+      x = f(n)
+    }
+    println("${label} ${n}\t${date.now() - start}\t${x}")
+  }
+}
+
+for n in [30, 1000, 20000, 200000] {
+  time("append_only", n, append_only)
+  time("append_called", n, append_called)
+  time("append_write", n, append_write)
+  time("append_write_float", n, append_write_float)
+  time("append_write_byte", n, append_write_byte)
+  time("stack", n, stack)
+  time("heap_push", n, heap_push)
+  time("heap_sort", n, heap_sort)
+  time("in_record", n, in_record)
+}
+for n in [4, 16, 32, 33, 64, 65, 100, 1000, 20000, 200000] {
+  time("shared_append", n, shared_append)
+  time("shared_append_write", n, shared_append_write)
+  time("shared_write", n, shared_write)
+  time("shared_stack", n, shared_stack)
+  time("from_old", n, from_old)
+  time("append_beside", n, append_beside)
+  time("grown_shared_once", n, grown_shared_once)
+}

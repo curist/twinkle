@@ -1,0 +1,157 @@
+//! Times programs that spend their time on strings and byte vectors: conversions both ways,
+//! joining, encoding, hashing, scanning, and bytes that are kept and changed.
+//!
+//! Each row is `case<TAB>ms<TAB>checksum`, one row per repetition.
+
+use @std.crypto
+use @std.date
+
+fn text(n: Int) String {
+  (collect i in 0..n {
+    "${i * 7919 % 100003} "
+  }).join("")
+}
+
+long := text(20000)
+words := long.split(" ")
+
+fn to_bytes_and_back(r: Int) Int {
+  total := 0
+  for _ in 0..r {
+    bytes := long.utf8_bytes()
+    total = total + String.from_utf8(bytes).unwrap().len()
+  }
+  total
+}
+
+fn short_strings(r: Int) Int {
+  total := 0
+  for _ in 0..r {
+    for w in words {
+      bytes := w.utf8_bytes()
+      total = total + String.from_utf8(bytes).unwrap_or("").len() + bytes.len()
+    }
+  }
+  total
+}
+
+fn scan(r: Int) Int {
+  bytes := long.utf8_bytes()
+  spaces := 0
+  for _ in 0..r {
+    for b in bytes {
+      if b == ' ' {
+        spaces = spaces + 1
+      }
+    }
+  }
+  spaces
+}
+
+fn upper(s: String) String {
+  out: Vector<Byte> = []
+  for b in s.utf8_bytes() {
+    n := b.to_int()
+    out = .append(
+      Byte
+        .from_int(if n >= 97 and n <= 122 {
+          n - 32
+        } else {
+          n
+        })
+        .unwrap(),
+    )
+  }
+  String.from_utf8(out).unwrap()
+}
+
+fn rebuilt(r: Int) Int {
+  total := 0
+  for _ in 0..r {
+    total = total + upper(long).len()
+  }
+  total
+}
+
+type Lexer = .{ source: Vector<Byte>, at: Int, seen: Vector<Byte> }
+
+fn next(l: Lexer) Lexer {
+  b := l.source[l.at]
+  l.at = l.at + 1
+  l.seen[b.to_int()] = b
+  l
+}
+
+fn lexer(r: Int) Int {
+  total := 0
+  for _ in 0..r {
+    l := Lexer.{ source: long.utf8_bytes(), at: 0, seen: Vector.make(256, '0') }
+    for l.at < l.source.len() {
+      l = next(l)
+    }
+    total = total + l.at + l.seen[32].to_int()
+  }
+  total
+}
+
+fn cut_and_joined(r: Int) Int {
+  bytes := long.utf8_bytes()
+  total := 0
+  for k in 0..r {
+    out: Vector<Byte> = []
+    at := 0
+    for at < bytes.len() {
+      end := (at + 100 + k).min(bytes.len())
+      out = .concat(bytes.slice(at, end))
+      at = end
+    }
+    total = total + out.len()
+  }
+  total
+}
+
+fn time(label: String, f: fn() Int) {
+  for _ in 0..6 {
+    start := date.now()
+    x := f()
+    println("${label}\t${date.now() - start}\t${x}")
+  }
+}
+
+time("to bytes and back", fn() { to_bytes_and_back(30) })
+time("short strings", fn() { short_strings(20) })
+time("scan", fn() { scan(30) })
+time("rebuilt", fn() { rebuilt(10) })
+time("lexer", fn() { lexer(10) })
+time("cut and joined", fn() { cut_and_joined(20) })
+time(
+  "join",
+  fn() {
+    total := 0
+    for _ in 0..20 {
+      total = total + words.join(", ").len()
+    }
+    total
+  },
+)
+time(
+  "base64",
+  fn() {
+    total := 0
+    for _ in 0..3 {
+      coded := crypto.base64_encode(long.utf8_bytes())
+      total = total + crypto.base64_decode(coded).unwrap_or([]).len()
+    }
+    total
+  },
+)
+time(
+  "hash",
+  fn() {
+    total := 0
+    for _ in 0..5 {
+      total = total + crypto.to_bytes(crypto.sha256_bytes(long.utf8_bytes()))[0].to_int()
+    }
+    total
+  },
+)

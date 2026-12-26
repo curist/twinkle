@@ -1,7 +1,7 @@
 // Runtime-correctness coverage for the compiler-private boxed MutVec family
 // (docs/plans/archive/2026-09-28-boxed-reference-mutvec.md, Task 4/7).
 //
-// The other boxed suites (mutvec_call, backend_repr) assert the *structure* of
+// The other boxed suite (backend_repr) asserts the *structure* of
 // the generated code — that the boxed get/set/freeze ops appear and the
 // persistent ops do not. This suite closes the complementary gap: it actually
 // *executes* the boxed route and checks the element values that come back.

@@ -1,0 +1,232 @@
+//! Times the same update loops on vectors of `Int`, `Float` and `Byte`, so that an element
+//! type whose vectors are stored in another way stands out from the others.
+//!
+//! The loops only move elements, so the work besides the vector is the same for all types.
+//! Every form fills its own vector: a constructor they shared would be compiled for the
+//! form with the strictest needs.
+//!
+//! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition.
+
+use @std.date
+
+type G<T> = .{ cells: Vector<T>, w: Int }
+
+type H<T> = .{ g: G<T>, tag: Int }
+
+fn count<T>(xs: Vector<T>, a: T) Int {
+  n := 0
+  for x, i in xs {
+    if x == a {
+      n = n + i
+    }
+  }
+  n
+}
+
+fn inline_loop<T>(a: T, b: T, n: Int, r: Int) Int {
+  xs := collect i in 0..n {
+    if i % 3 == 0 {
+      a
+    } else {
+      b
+    }
+  }
+  for k in 0..r {
+    for i in 0..n {
+      xs[i] = xs[(i + k) % n]
+    }
+  }
+  count(xs, a)
+}
+
+fn put<T>(g: G<T>, i: Int, v: T) G<T> {
+  g.cells[i] = v
+  g
+}
+
+fn record_helper<T>(a: T, b: T, n: Int, r: Int) Int {
+  g: G<T> = .{
+    cells: collect i in 0..n {
+      if i % 3 == 0 {
+        a
+      } else {
+        b
+      }
+    },
+    w: 1,
+  }
+  for k in 0..r {
+    for i in 0..n {
+      g = put(g, i, g.cells[(i + k) % n])
+    }
+  }
+  count(g.cells, a)
+}
+
+fn nested_record<T>(a: T, b: T, n: Int, r: Int) Int {
+  h: H<T> = .{
+    g: .{
+      cells: collect i in 0..n {
+        if i % 3 == 0 {
+          a
+        } else {
+          b
+        }
+      },
+      w: 1,
+    },
+    tag: 0,
+  }
+  for k in 0..r {
+    for i in 0..n {
+      h.g.cells[i] = h.g.cells[(i + k) % n]
+    }
+  }
+  count(h.g.cells, a)
+}
+
+fn indirect_call<T>(a: T, b: T, n: Int, r: Int) Int {
+  steps: Vector<fn(Vector<T>, Int, Int) Vector<T>> = [
+    fn(v: Vector<T>, i: Int, j: Int) Vector<T> {
+      v[i] = v[j]
+      v
+    },
+  ]
+  xs := collect i in 0..n {
+    if i % 3 == 0 {
+      a
+    } else {
+      b
+    }
+  }
+  for k in 0..r {
+    for i in 0..n {
+      xs = steps[0](xs, i, (i + k) % n)
+    }
+  }
+  count(xs, a)
+}
+
+// One version is kept per round, and every element is written in between.
+fn snapshot_then_writes<T>(a: T, b: T, n: Int, r: Int) Int {
+  xs := collect i in 0..n {
+    if i % 3 == 0 {
+      a
+    } else {
+      b
+    }
+  }
+  total := 0
+  for k in 0..r {
+    kept := xs
+    for i in 0..n {
+      xs[i] = xs[(i + k) % n]
+    }
+    if kept[n - 1] == a {
+      total = total + 1
+    }
+  }
+  total + count(xs, a)
+}
+
+fn append_then_write<T>(a: T, b: T, n: Int, r: Int) Int {
+  v := collect i in 0..n {
+    if i % 3 == 0 {
+      a
+    } else {
+      b
+    }
+  }
+  for k in 0..r {
+    for i in 0..n {
+      t := v.append(a)
+      v[i] = t[(i + k) % t.len()]
+    }
+  }
+  count(v, a)
+}
+
+fn read_heavy<T>(a: T, b: T, n: Int, r: Int) Int {
+  g: G<T> = .{
+    cells: collect i in 0..n {
+      if i % 3 == 0 {
+        a
+      } else {
+        b
+      }
+    },
+    w: 1,
+  }
+  total := 0
+  for k in 0..r * 4 {
+    for i in 0..n {
+      if g.cells[i] == a {
+        total = total + k
+      }
+    }
+    g.cells[k % n] = b
+  }
+  total
+}
+
+// Grows from nothing in one place, a function away from the loop.
+fn add<T>(xs: Vector<T>, x: T) Vector<T> {
+  xs.append(x)
+}
+
+fn append_helper<T>(a: T, b: T, n: Int, r: Int) Int {
+  total := 0
+  for _ in 0..r / 10 {
+    xs: Vector<T> = []
+    for i in 0..n {
+      xs = add(
+        xs,
+        if i % 3 == 0 {
+          a
+        } else {
+          b
+        },
+      )
+    }
+    total = total + xs.len()
+  }
+  total
+}
+
+fn time(label: String, f: fn() Int) {
+  for _ in 0..6 {
+    start := date.now()
+    x := f()
+    println("${label}\t${date.now() - start}\t${x}")
+  }
+}
+
+size := 10000
+rounds := 100
+byte_a := Byte.from_int(255).unwrap()
+byte_b := Byte.from_int(0).unwrap()
+
+time("inline Int", fn() { inline_loop(7, 9, size, rounds) })
+time("inline Float", fn() { inline_loop(7.5, 9.5, size, rounds) })
+time("inline Byte", fn() { inline_loop(byte_a, byte_b, size, rounds) })
+time("record Int", fn() { record_helper(7, 9, size, rounds) })
+time("record Float", fn() { record_helper(7.5, 9.5, size, rounds) })
+time("record Byte", fn() { record_helper(byte_a, byte_b, size, rounds) })
+time("nested Int", fn() { nested_record(7, 9, size, rounds) })
+time("nested Float", fn() { nested_record(7.5, 9.5, size, rounds) })
+time("nested Byte", fn() { nested_record(byte_a, byte_b, size, rounds) })
+time("indirect Int", fn() { indirect_call(7, 9, size, rounds) })
+time("indirect Float", fn() { indirect_call(7.5, 9.5, size, rounds) })
+time("indirect Byte", fn() { indirect_call(byte_a, byte_b, size, rounds) })
+time("snapshot Int", fn() { snapshot_then_writes(7, 9, size, rounds) })
+time("snapshot Float", fn() { snapshot_then_writes(7.5, 9.5, size, rounds) })
+time("snapshot Byte", fn() { snapshot_then_writes(byte_a, byte_b, size, rounds) })
+time("append+write Int", fn() { append_then_write(7, 9, size, rounds) })
+time("append+write Float", fn() { append_then_write(7.5, 9.5, size, rounds) })
+time("append+write Byte", fn() { append_then_write(byte_a, byte_b, size, rounds) })
+time("read Int", fn() { read_heavy(7, 9, size, rounds) })
+time("read Float", fn() { read_heavy(7.5, 9.5, size, rounds) })
+time("read Byte", fn() { read_heavy(byte_a, byte_b, size, rounds) })
+time("append Int", fn() { append_helper(7, 9, size, rounds) })
+time("append Float", fn() { append_helper(7.5, 9.5, size, rounds) })
+time("append Byte", fn() { append_helper(byte_a, byte_b, size, rounds) })

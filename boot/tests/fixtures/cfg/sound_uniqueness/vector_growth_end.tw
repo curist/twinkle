@@ -1,0 +1,80 @@
+// Accesses at the end of vectors that grew by one element at a time. The array behind such
+// a vector may be longer than the vector, but an access after the last element has to stop
+// the program all the same. The first argument names the access and the second one is 1 for an
+// access after the last element and 0 for the last one itself.
+use @std.proc
+
+fn grown<T>(x: T, n: Int) Vector<T> {
+  xs: Vector<T> = []
+  for i in 0..n {
+    xs = .append(x)
+    xs[i / 2] = xs[i]
+  }
+  xs
+}
+
+fn shrunk<T>(x: T, n: Int) Vector<T> {
+  xs := grown(x, n + 3)
+  for _ in 0..3 {
+    xs = .drop_last()
+  }
+  xs
+}
+
+fn read_loop<T>(xs: Vector<T>, end: Int) T {
+  last := xs[0]
+  for i in 0..end {
+    last = xs[i]
+  }
+  last
+}
+
+fn write_loop<T>(xs: Vector<T>, end: Int, x: T) Vector<T> {
+  for i in 0..end {
+    xs[i] = x
+  }
+  xs
+}
+
+fn access<T>(what: String, xs: Vector<T>, beyond: Int, x: T) Int {
+  at := xs.len() - 1 + beyond
+  case what {
+    "read" => {
+      y := xs[at]
+      [y].len()
+    },
+    "write" => {
+      xs[at] = x
+      xs.len()
+    },
+    "read loop" => [read_loop(xs, at + 1)].len(),
+    "write loop" => write_loop(xs, at + 1, x).len(),
+    "slice" => xs.slice(0, at + 1).len(),
+    _ => error("unknown access"),
+  }
+}
+
+args := proc.args()
+beyond := if args[2] == "1" {
+  1
+} else {
+  0
+}
+kind := args[3]
+for n in [5, 33, 70] {
+  done := case kind {
+    "Int" => access(args[1], grown(n, n), beyond, 1) + access(args[1], shrunk(n, n), beyond, 1),
+    "Bool" => access(args[1], grown(true, n), beyond, false),
+    "Float" => access(args[1], grown(0.5, n), beyond, 1.5),
+    "Byte" => access(
+      args[1],
+      shrunk(Byte.from_int(n).unwrap(), n),
+      beyond,
+      Byte.from_int(1).unwrap(),
+    ),
+    _ => error("unknown element type"),
+  }
+  if done == 0 {
+    error("nothing was accessed")
+  }
+}

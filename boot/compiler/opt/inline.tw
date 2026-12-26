@@ -1,0 +1,301 @@
+//! Puts the body of a small helper in place of a call to it inside a loop, so that what is
+//! known about the loop's own variables also holds for what the helper does with them.
+//!
+//! A helper is a function whose body is short and runs straight through: no loop, match,
+//! closure, deferred code or early exit. Leaving a call as it is is always correct.
+//!
+//! `x = f(x, ...)` works on `x` itself: the helper's parameter does not become a variable of
+//! its own, because the value it starts with is not used again.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.anf_analysis.{collect_free_locals}
+use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{next_local_id}
+use compiler.opt.branch_simp.{splice_branch}
+use compiler.opt.defer_elim.{remap_expr}
+use compiler.opt.use_count.{count_uses}
+use lib.source.span.{Span}
+
+// The most operations in a helper, and the most that one function may gain.
+helper_SIZE := 16
+
+added_SIZE := 256
+
+// Helpers may call helpers.
+max_NESTING := 3
+
+type Inliner = .{
+  helpers: Dict<Int, AnfFunctionDef>,
+  uses: Dict<Int, Int>,
+  next: Cell<Int>,
+  room: Cell<Int>,
+  types: Cell<Dict<Int, MonoType>>,
+}
+
+/// The helpers among `functions`, by function id.
+pub fn find_helpers(functions: Vector<AnfFunctionDef>) Dict<Int, AnfFunctionDef> {
+  out: Dict<Int, AnfFunctionDef> = Dict.new()
+  for f in functions {
+    if f.is_init or f.return_ty == .Never {
+      continue
+    }
+    if room_after(f.body, helper_SIZE, true) >= 0 and is_closed(f) {
+      out[f.func_id.id] = f
+    }
+  }
+  out
+}
+
+fn is_closed(f: AnfFunctionDef) Bool {
+  declared: Dict<Int, Bool> = Dict.new()
+  for p in f.params {
+    declared[p.local.id] = true
+  }
+  collect_free_locals(f.body, declared).len() == 0
+}
+
+// What is left of `room` operations after `expr`, or less than zero if it is too long or does
+// not run straight through.
+fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
+  for room >= 0 {
+    case expr {
+      .Let(_, op, _, rest) => {
+        room = case op {
+          .AIf(_, a, b) => room_after(b, room_after(a, room - 1, false), false),
+          .AMatch(_, _) => -1,
+          .ALoop(_) => -1,
+          .ADefer(_) => -1,
+          .AMakeClosure(_, _) => -1,
+          .AGlobalSet(_, _) => -1,
+          _ => room - 1,
+        }
+        expr = rest
+      },
+      .Atom(_) => return room,
+      .Return(.Some(_)) => return if at_end {
+        room
+      } else {
+        -1
+      },
+      _ => return -1,
+    }
+  }
+  room
+}
+
+/// `func` with the helpers it calls in loops put in place, or `.None` if there are none.
+pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) AnfFunctionDef? {
+  if func.is_init or !calls_helper(func.body, helpers, false) {
+    return .None
+  }
+
+  // Stage0 gives a cell made from a constant directly the wrong type.
+  room: Int = added_SIZE
+  inl := Inliner.{
+    helpers,
+    uses: count_uses(func.body),
+    next: Cell.new(next_local_id(func)),
+    room: Cell.new(room),
+    types: Cell.new(func.op_result_mono),
+  }
+  func.body = inl.walk(func.body, false, 0)
+  func.op_result_mono = inl.types.get()
+  .Some(func)
+}
+
+fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp) AnfFunctionDef? {
+  case op {
+    .ACall(.AGlobalFunc(fid), _) => helpers[fid.id],
+    _ => .None,
+  }
+}
+
+fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool) Bool {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        found := case op {
+          .AIf(_, a, b) => calls_helper(a, helpers, in_loop) or calls_helper(b, helpers, in_loop),
+          .AMatch(_, arms) => arms.any(fn(arm) { calls_helper(arm.body, helpers, in_loop) }),
+          .ALoop(body) => calls_helper(body, helpers, true),
+          _ => in_loop and helper_of(helpers, op).is_some(),
+        }
+        if found {
+          return true
+        }
+        expr = rest
+      },
+      _ => return false,
+    }
+  }
+  false
+}
+
+fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
+  case expr {
+    .Let(local, op, sp, rest) => {
+      helper: AnfFunctionDef? = if in_loop and nesting < max_NESTING {
+        helper_of(inl.helpers, op)
+      } else {
+        .None
+      }
+      case helper {
+        .Some(f) => {
+          left := room_after(f.body, inl.room.get(), true)
+          if left >= 0 {
+            inl.room.set(left)
+            return inl.put_in_place(
+              f,
+              call_args(op),
+              local,
+              sp,
+              inl.walk(rest, in_loop, nesting),
+              nesting,
+            )
+          }
+        },
+        .None => {},
+      }
+      op = case op {
+        .AIf(c, a, b) => .AIf(c, inl.walk(a, in_loop, nesting), inl.walk(b, in_loop, nesting)),
+        .AMatch(s, arms) => .AMatch(
+          s,
+          collect arm in arms {
+            arm.body = inl.walk(arm.body, in_loop, nesting)
+            arm
+          },
+        ),
+        .ALoop(body) => .ALoop(inl.walk(body, true, nesting)),
+        _ => op,
+      }
+      .Let(local, op, sp, inl.walk(rest, in_loop, nesting))
+    },
+    _ => expr,
+  }
+}
+
+fn call_args(op: AnfOp) Vector<Atom> {
+  case op {
+    .ACall(_, args) => args,
+    _ => [],
+  }
+}
+
+fn put_in_place(
+  inl: Inliner,
+  f: AnfFunctionDef,
+  args: Vector<Atom>,
+  result: LocalId,
+  sp: Span,
+  rest: AnfExpr,
+  nesting: Int,
+) AnfExpr {
+  target := inl.updated_by(args, result, rest)
+  names: Dict<Int, Int> = Dict.new()
+  for id in bound_locals(f.body, []) {
+    names[id] = inl.fresh(f.op_result_mono[id])
+  }
+  for p, i in f.params {
+    is_target := target.map(fn(x) { args[i] == .ALocal(x) }).unwrap_or(false)
+    names[p.local.id] = if is_target {
+      target.unwrap().id
+    } else {
+      inl.fresh(.Some(p.ty))
+    }
+  }
+
+  body := remap_expr(f.body, .{ locals: names, closures: Dict.new() })
+  updated := target.is_some() and value_of(body) == target.map(fn(x) { Atom.ALocal(x) })
+  body = inl.walk(body, true, nesting + 1)
+  body = if updated {
+    followed_by(body, without_assign(rest))
+  } else {
+    splice_branch(without_return(body), result, rest, inl.types.get())
+  }
+  for p, i in f.params {
+    if args[i] != .ALocal(LocalId.{ id: names[p.local.id].unwrap_or(-1) }) {
+      body = .Let(LocalId.{ id: names[p.local.id].unwrap_or(-1) }, .AInit(args[i]), sp, body)
+    }
+  }
+  body
+}
+
+// The variable `x` in `x = f(x, ...)`, if `x` is passed once and the result goes nowhere else.
+fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) LocalId? {
+  case rest {
+    .Let(_, .AAssign(x, .ALocal(from)), _, _) => {
+      once := args.filter(fn(a) { a == .ALocal(x) }).len() == 1
+      same_type := inl.types.get()[x.id] == inl.types.get()[result.id]
+      if from == result and once and same_type and inl.uses[result.id] == .Some(1) {
+        .Some(x)
+      } else {
+        .None
+      }
+    },
+    _ => .None,
+  }
+}
+
+fn fresh(inl: Inliner, ty: MonoType?) Int {
+  id := inl.next.get()
+  inl.next.set(id + 1)
+  case ty {
+    .Some(t) => inl.types.update(fn(types) {
+      types[id] = t
+      types
+    }),
+    .None => {},
+  }
+  id
+}
+
+fn bound_locals(expr: AnfExpr, out: Vector<Int>) Vector<Int> {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        out = .append(local.id)
+        case op {
+          .AIf(_, a, b) => out = bound_locals(b, bound_locals(a, out)),
+          _ => {},
+        }
+        expr = rest
+      },
+      _ => return out,
+    }
+  }
+  out
+}
+
+fn value_of(expr: AnfExpr) Atom? {
+  case expr {
+    .Let(_, _, _, rest) => value_of(rest),
+    .Return(a) => a,
+    .Atom(a) => .Some(a),
+    _ => .None,
+  }
+}
+
+// The variable already has the value that the first statement of `rest` gives it.
+fn without_assign(rest: AnfExpr) AnfExpr {
+  case rest {
+    .Let(local, .AAssign(_, _), sp, after) => .Let(local, .AInit(.ALitVoid), sp, after),
+    _ => rest,
+  }
+}
+
+// `body` without its value, then `rest`.
+fn followed_by(body: AnfExpr, rest: AnfExpr) AnfExpr {
+  case body {
+    .Let(local, op, sp, after) => .Let(local, op, sp, followed_by(after, rest)),
+    _ => rest,
+  }
+}
+
+fn without_return(expr: AnfExpr) AnfExpr {
+  case expr {
+    .Let(local, op, sp, rest) => .Let(local, op, sp, without_return(rest)),
+    .Return(.Some(a)) => .Atom(a),
+    _ => expr,
+  }
+}

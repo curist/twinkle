@@ -29,13 +29,15 @@ justifies a change on its own. For codegen/ownership work, gate every change on
 **byte-identical output** (A/B diff) plus the `make stage2` fixed point
 (stage3 == stage4).
 
-## Ownership throughput (2026-12-12)
+## Current state (2026-12-26)
 
-See the [ownership throughput plan](ownership-throughput.md) for the current
-measurements and implementation queue. The backward liveness worklist reduced
-median self-build time by 0.61 s (2.8%) on frozen `51c73ee1`. It preserves
-reverse vector order and schedules predecessors only on live-in changes.
-The next experiment concerns speculative field-tier specialization.
+The ownership analysis was removed, see [runtime-uniqueness.md](../runtime-uniqueness.md). The compiler builds itself with about
+155 G instructions in 11.7 s of CPU time, about a quarter of the time before.
+
+**These parts describe deleted passes** (`variant_specialize`, `produce_mutable_decisions`, `run_mutvec_call`, `ownership.tw`) and are kept
+for their lessons only: the baseline that follows with its sections up to "Landed wins", and there "Reuse 8G's pruned CFG",
+"Interprocedural MutVec", "Sound-uniqueness codegen", the items about loop seeds, `call_uniques` and fixpoint maps, and the
+"Sound-uniqueness floor" under "Open levers". The last work on the analysis itself is in [ownership-throughput.md](../archive/ownership-throughput.md).
 
 ## Earlier baseline (2026-09-30, after recursive-aggregate + boxed-reference MutVec)
 

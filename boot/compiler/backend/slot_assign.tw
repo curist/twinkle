@@ -146,7 +146,6 @@ pub fn assign_slots(
     slots,
     body: lower_expr(func.body, local_to_slot, func.name),
     return_mono: func.return_ty,
-    phys_return: .None,
   }
 }
 
@@ -338,11 +337,10 @@ fn lower_op(op: AnfOp, local_to_slot: Dict<Int, SlotId>, func_name: String, dept
       },
     ),
     .ARecordGet(target, fid, tid) => .ARecordGet(lower_atom(target, local_to_slot), fid, tid),
-    .ARecordUpdate(base, fid, value, can_reuse, tid) => .ARecordUpdate(
+    .ARecordUpdate(base, fid, value, tid) => .ARecordUpdate(
       lower_atom(base, local_to_slot),
       fid,
       lower_atom(value, local_to_slot),
-      can_reuse,
       tid,
     ),
     .AVariant(tid, vid, args) => .AVariant(

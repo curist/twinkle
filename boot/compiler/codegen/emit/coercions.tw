@@ -5,7 +5,6 @@ use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
 use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
 use compiler.core_ir.{FuncId}
-use compiler.elem_family.{ElemFamily, elem_family_of}
 use compiler.mono_type.{MonoType}
 
 pub fn emit_coerce_stack(
@@ -19,79 +18,13 @@ pub fn emit_coerce_stack(
     return buf
   }
 
-  case from {
-    .Ref(_, .Named(from_name)) => case to {
-      .Ref(_, .Named(to_name)) => {
-        // Typed <-> boxed Vector<T> representation boundary for every activated
-        // primitive-element family. The typed PVec wrapper must be rebuilt as the
-        // universal PVec (or vice versa); a raw ref.cast would trap because the
-        // leaf array types differ.
-        case elem_family_of(mono) {
-          .Some(fam) => {
-            if to_name == "rt_types__PVec" and from_name == fam.pvec_type {
-              return buf.append(.Call(fam.box_call))
-            }
-            if from_name == "rt_types__PVec" and to_name == fam.pvec_type {
-              return buf.append(.Call(fam.unbox_call))
-            }
-          },
-          .None => {},
-        }
-      },
-      _ => {},
-    },
-    _ => {},
-  }
-
   case to {
-    .Anyref => {
-      // A typed PVec family value must be boxed to PVec before erasing to
-      // anyref: a bare upcast of the distinct typed struct would trap on the
-      // later cast back to PVec. Box first, then use the normal vector erase.
-      pre := case from {
-        .Ref(_, .Named(fname)) => case elem_family_of(mono) {
-          .Some(fam) => if fname == fam.pvec_type {
-            buf.append(.Call(fam.box_call))
-          } else {
-            buf
-          },
-          .None => buf,
-        },
-        _ => buf,
-      }
-      return emit_box_to_anyref(mono, ctx.backend, pre)
-    },
+    .Anyref => return emit_box_to_anyref(mono, ctx.backend, buf),
     _ => {},
   }
 
   case from {
-    .Anyref => {
-      // Mirror of the typed-family egress above. When the destination is a
-      // physically typed family PVec, unbox anyref to the boxed universal PVec
-      // first, then rebuild the typed wrapper via fam.unbox_call — a bare
-      // emit_unbox_from_anyref leaves a boxed rt_types__PVec where a
-      // PVecI64/PVecBool is required, which would trap on the later use. The
-      // guard (to_name == fam.pvec_type) leaves every non-typed destination on
-      // the generic path unchanged.
-      typed_dest: ElemFamily? = case to {
-        .Ref(_, .Named(to_name)) => case elem_family_of(mono) {
-          .Some(fam) => if to_name == fam.pvec_type {
-            .Some(fam)
-          } else {
-            .None
-          },
-          .None => .None,
-        },
-        _ => .None,
-      }
-
-      case typed_dest {
-        .Some(fam) => return emit_unbox_from_anyref(mono, ctx.backend, buf).append(
-          .Call(fam.unbox_call),
-        ),
-        .None => return emit_unbox_from_anyref(mono, ctx.backend, buf),
-      }
-    },
+    .Anyref => return emit_unbox_from_anyref(mono, ctx.backend, buf),
     _ => {},
   }
 

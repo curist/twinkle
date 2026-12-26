@@ -1,0 +1,157 @@
+//! Calls the typed form of each runtime operation on a vector that is unboxed because of
+//! its type (`elem_family.elem_family_of`).
+//!
+//! The source knows one operation for all element types. Which form an operand has follows
+//! from its type, so every call is decided by itself. Runs before boundary insertion,
+//! which then boxes an element only where the chosen operation asks for it.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
+use compiler.backend.local_monos.{collect_pattern_monos}
+use compiler.backend.prepared_ir.{CaptureParam}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{FuncId, LocalId}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+use lib.source.span.{Span}
+
+// What to call instead, by function id and family.
+type Forms = .{
+  // Decided by the type of the first argument.
+  by_operand: Dict<Int, Dict<String, FuncId>>,
+  // Decided by the type of the result.
+  by_result: Dict<Int, Dict<String, FuncId>>,
+}
+
+type Ctx = .{
+  forms: Forms,
+  locals: Dict<Int, MonoType>,
+  globals: Dict<Int, MonoType>,
+}
+
+type LetOp = .{ local: LocalId, op: AnfOp, at: Span }
+
+pub fn use_typed_ops(
+  anf: AnfModule,
+  env: ResolvedEnv,
+  captures: Dict<Int, Vector<CaptureParam>>,
+  builtins: BuiltinRegistry,
+) AnfModule {
+  forms := forms_of(all_families(), builtins)
+  anf.functions = collect func in anf.functions {
+    ctx := Ctx.{
+      forms,
+      locals: local_types(func, captures.get(func.func_id.id).unwrap_or([]), env, anf.global_monos),
+      globals: anf.global_monos,
+    }
+    func.body = ctx.rewrite(func.body)
+    func
+  }
+  anf
+}
+
+fn forms_of(families: Vector<ElemFamily>, b: BuiltinRegistry) Forms {
+  typed := fn(name: String) Dict<String, FuncId> {
+    out: Dict<String, FuncId> = Dict.new()
+    for f in families {
+      out[f.mono_key] = b.id("${name}${f.suffix}")
+    }
+    out
+  }
+  by_operand: Dict<Int, Dict<String, FuncId>> = Dict.new()
+  for op in [
+    "len",
+    "gather",
+    "slice",
+    "concat",
+    "drop_last",
+    "append",
+    "builder_from",
+    "builder_freeze",
+  ] {
+    by_operand[b.id("vector$${op}").id] = typed("vector$${op}")
+  }
+  by_operand[b.id("vector$builder_push").id] = typed("vector$builder_push_raw")
+  by_operand[b.id("vector$set_unsafe").id] = typed("vector$set")
+  by_result: Dict<Int, Dict<String, FuncId>> = Dict.new()
+  by_result[b.id("vector$builder_new").id] = typed("vector$builder_new")
+  by_result[b.id("dict$keys").id] = typed("dict$keys")
+  .{ by_operand, by_result }
+}
+
+fn local_types(
+  func: AnfFunctionDef,
+  captures: Vector<CaptureParam>,
+  env: ResolvedEnv,
+  globals: Dict<Int, MonoType>,
+) Dict<Int, MonoType> {
+  out := func.op_result_mono
+  for p in func.params {
+    out[p.local.id] = p.ty
+  }
+  for c in captures {
+    out[c.local_id.id] = c.ty
+    out[c.param_local.id] = c.ty
+  }
+  for local, ty in collect_pattern_monos(func.body, func, env, globals, Dict.new()) {
+    out[local] = ty
+  }
+  out
+}
+
+fn type_of(ctx: Ctx, atom: Atom) MonoType? {
+  case atom {
+    .ALocal(lid) => ctx.locals.get(lid.id),
+    .AGlobalLocal(gid) => ctx.globals.get(gid.id),
+    _ => .None,
+  }
+}
+
+fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId? {
+  operand := fn() MonoType? { ctx.type_of(try args.first()) }
+  (forms, ty) := case ctx.forms.by_operand.get(fid.id) {
+    .Some(forms) => (forms, operand()),
+    .None => (try ctx.forms.by_result.get(fid.id), ctx.locals.get(result.id)),
+  }
+  fam := try elem_family_of(try ty)
+  forms.get(fam.mono_key)
+}
+
+fn rewrite(ctx: Ctx, body: AnfExpr) AnfExpr {
+  lets: Vector<LetOp> = []
+  cur := body
+  done := false
+  for !done {
+    case cur {
+      .Let(local, op, at, rest) => {
+        case op {
+          .ACall(.AGlobalFunc(fid), args) => case ctx.typed_form(local, fid, args) {
+            .Some(typed) => op = .ACall(.AGlobalFunc(typed), args),
+            .None => {},
+          },
+          .AIf(c, a, b) => op = .AIf(c, ctx.rewrite(a), ctx.rewrite(b)),
+          .AMatch(scrutinee, arms) => {
+            typed_arms := collect arm in arms {
+              arm.body = ctx.rewrite(arm.body)
+              arm
+            }
+            op = .AMatch(scrutinee, typed_arms)
+          },
+          .ALoop(inner) => op = .ALoop(ctx.rewrite(inner)),
+          .ADefer(inner) => op = .ADefer(ctx.rewrite(inner)),
+          _ => {},
+        }
+        lets = .append(.{ local, op, at })
+        cur = rest
+      },
+      _ => done = true,
+    }
+  }
+  i := lets.len() - 1
+  for i >= 0 {
+    l := lets[i]
+    cur = .Let(l.local, l.op, l.at, cur)
+    i = .dec()
+  }
+  cur
+}

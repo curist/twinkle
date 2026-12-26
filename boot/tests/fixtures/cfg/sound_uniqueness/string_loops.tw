@@ -1,0 +1,870 @@
+// Strings that loops append to, in every place and with every way to leave the loop. What
+// must come out is joined from the parts, which goes by way of bytes.
+failed: Cell<Int> = Cell.new(0)
+
+fn check(what: String, got: String, want: Vector<String>) Void {
+  joined := want.join("")
+  if got != joined or got.len() != joined.len() {
+    println("${what}: ${got.len()} bytes, want ${joined.len()}: ${got} -- ${joined}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn picked(xs: Vector<String>, f: fn(Int) Vector<Int>) Vector<String> {
+  out: Vector<String> = []
+  for i in 0..xs.len() {
+    for k in f(i) {
+      out = .append(xs[k])
+    }
+  }
+  out
+}
+
+fn plain(s: String, xs: Vector<String>) String {
+  for x in xs {
+    s = .concat(x)
+  }
+  s
+}
+
+fn in_branches(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    if i % 3 == 0 {
+      s = .concat(x)
+    } else {
+      case i % 3 {
+        1 => {},
+        _ => s = .concat(x),
+      }
+    }
+  }
+  s
+}
+
+fn after_continue(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    if i % 3 == 1 {
+      continue
+    }
+    s = .concat(x)
+  }
+  s
+}
+
+fn never(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    if i < 0 {
+      s = .concat(x)
+    }
+  }
+  s
+}
+
+fn chained(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    s = if i % 2 == 0 {
+      s.concat(x).concat(xs[0]).concat(x)
+    } else {
+      s.concat(x)
+    }
+  }
+  s
+}
+
+fn in_chain(s: String, xs: Vector<String>) String {
+  for x in xs {
+    s = .concat(x).concat(xs[0]).concat(x)
+  }
+  s
+}
+
+fn interpolated(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    s = "${s}${x}<${i}>"
+  }
+  s
+}
+
+fn leaves_in_chain(s: String, xs: Vector<String>, stop: Bool) String {
+  for x, i in xs {
+    s = .concat(x).concat(
+      if i % 5 == 3 {
+        if stop {
+          break
+        } else {
+          continue
+        }
+      } else {
+        x
+      },
+    )
+  }
+  s
+}
+
+fn tried(s: String, xs: Vector<String>, last: Int) String? {
+  for i in 0..xs.len() + 3 {
+    s = .concat("+").concat(try xs.get(i))
+    if i == last {
+      break
+    }
+    s = .concat("|")
+  }
+  .Some(s)
+}
+
+fn returns(s: String, xs: Vector<String>, at: Int) String {
+  for x, i in xs {
+    s = .concat(x)
+    if i == at {
+      return "early"
+    }
+  }
+  s
+}
+
+fn returns_it(s: String, xs: Vector<String>, at: Int) String {
+  for x, i in xs {
+    s = .concat(x)
+    if i == at {
+      return s
+    }
+  }
+  s.concat("!")
+}
+
+fn exits(s: String, xs: Vector<String>, where: Int) String {
+  i := 0
+  case where {
+    0 => {
+      for true {
+        if i == xs.len() {
+          break
+        }
+        s = .concat(xs[i])
+        i = i + 1
+      }
+    },
+    1 => {
+      for true {
+        if i == xs.len() {
+          break
+        } else {
+          s = .concat(xs[i])
+        }
+        i = i + 1
+      }
+    },
+    2 => {
+      for true {
+        s = .concat("a")
+        if i == xs.len() {
+          break
+        }
+        s = .concat(xs[i])
+        i = i + 1
+      }
+    },
+    _ => {
+      for true {
+        s = .concat("a")
+        i = i + 1
+        if i > xs.len() {
+          break
+        }
+      }
+    },
+  }
+  s
+}
+
+// The outer string gets each inner one, which is also kept.
+fn nested(xs: Vector<String>) (String, Vector<String>) {
+  all := ""
+  kept: Vector<String> = []
+  for i in 0..xs.len() {
+    line := ""
+    for x, k in xs {
+      if k > i {
+        break
+      }
+      line = .concat(x)
+    }
+    all = .concat(line).concat("\n")
+    kept = .append(line)
+  }
+  (all, kept)
+}
+
+fn through_all(s: String, xs: Vector<String>) String {
+  for x in xs {
+    for y, k in xs {
+      if k == 3 {
+        break
+      }
+      s = .concat(y)
+    }
+    s = .concat(x)
+  }
+  s
+}
+
+// One string is started anew each round, the other takes it over.
+fn started_anew(xs: Vector<String>) Vector<String> {
+  s := "old"
+  out: Vector<String> = []
+  for x in xs {
+    s = x
+    for y in xs {
+      s = .concat(y)
+    }
+    out = .append(s)
+  }
+  out
+}
+
+fn found(xs: Vector<String>) Vector<String> {
+  out: Vector<String> = []
+  for i in 0..xs.len() {
+    case xs.get(i) {
+      .Some(s) => {
+        for y in xs {
+          s = .concat(y)
+        }
+        out = .append(s)
+      },
+      .None => {},
+    }
+  }
+  out
+}
+
+fn both(xs: Vector<String>) (String, String) {
+  a := ""
+  b := ""
+  for x, i in xs {
+    a = .concat(x)
+    if i % 2 == 0 {
+      b = .concat(x)
+    } else {
+      b = .concat("-").concat(x)
+    }
+  }
+  (a, b)
+}
+
+fn one_to_other(xs: Vector<String>) (String, String) {
+  a := ""
+  b := ""
+  for x in xs {
+    a = .concat(x)
+    b = .concat(a)
+  }
+  (a, b)
+}
+
+fn twice(s: String, xs: Vector<String>) (String, String) {
+  for x in xs {
+    s = .concat(x)
+  }
+  middle := s
+  for x in xs {
+    s = .concat(x)
+  }
+  (middle, s)
+}
+
+// The append within the other one is lost, as that started from the string before it.
+fn appends_in_chain(s: String, xs: Vector<String>) String {
+  for x, i in xs {
+    s = .concat(x).concat(
+      if i % 2 == 0 {
+        s = .concat("lost")
+        "a"
+      } else {
+        "b"
+      },
+    )
+  }
+  s
+}
+
+fn doubles_in_chain(s: String, n: Int) String {
+  for _ in 0..n {
+    s = .concat("-").concat(s)
+  }
+  s
+}
+
+fn doubles(s: String, n: Int) String {
+  for _ in 0..n {
+    s = .concat(s)
+  }
+  s
+}
+
+fn reads(xs: Vector<String>) (String, Int) {
+  s := ""
+  n := 0
+  for x, i in xs {
+    if i > 0 {
+      s = .concat(", ")
+    }
+    s = .concat(x)
+    now := s
+    n = n + (fn() Int { now.len() })()
+  }
+  (s, n)
+}
+
+fn waits(name: String, xs: Vector<String>) String {
+  s := name
+  for x, i in xs {
+    s = .concat(x)
+    if i % 3 == 0 {
+      Task.yield()
+    }
+    s = .concat(name)
+  }
+  s
+}
+
+fn add(s: String, x: String) String {
+  s.concat(x)
+}
+
+fn helped(s: String, xs: Vector<String>) String {
+  for x in xs {
+    s = add(add(s, x), x)
+  }
+  s
+}
+
+// The separator depends on what is there.
+fn separated(s: String, xs: Vector<String>, how: Int) String {
+  for x in xs {
+    if how == 0 and s != "" or how == 1 and !("" == s) or how == 2 and !s.is_empty() {
+      s = .concat(", ")
+    }
+    s = .concat(x)
+  }
+  s
+}
+
+// Lengths before, between and after the appends, some of them in what is appended.
+fn measured(s: String, xs: Vector<String>) (String, Vector<Int>) {
+  lens: Vector<Int> = []
+  for x, i in xs {
+    lens = .append(s.len())
+    s = .concat(x).concat(
+      if i % 2 == 0 {
+        "${s.len()}"
+      } else {
+        ""
+      },
+    )
+    lens = .append(s.len())
+    s = "${s}[${s.len()}]"
+    lens = .append(s.len())
+  }
+  (s, lens)
+}
+
+fn measured_in_chain(s: String, xs: Vector<String>) String {
+  for x in xs {
+    s = "${s}${x}${s.len()},"
+  }
+  s
+}
+
+fn measured_alone(s: String, xs: Vector<String>) (String, Vector<Int>) {
+  lens: Vector<Int> = []
+  for x in xs {
+    lens = .append(s.len())
+    s = .concat("${s.len()}").concat(x)
+    lens = .append(s.len())
+    s = .concat(x)
+  }
+  (s, lens)
+}
+
+fn at_most(s: String, xs: Vector<String>, most: Int, how: Int) String {
+  i := 0
+  if how == 0 {
+    for s.len() < most and i < xs.len() {
+      s = .concat(xs[i])
+      i = i + 1
+    }
+    return s
+  }
+  for true {
+    if i == xs.len() or how == 1 and s.len() >= most {
+      break
+    }
+    s = .concat(xs[i])
+    i = i + 1
+    if s.len() >= most {
+      break
+    }
+  }
+  s
+}
+
+type Text = .{ text: String, at: Int, inner: (String, Int) }
+
+fn some_of(s: String, xs: Vector<String>, at: Int) String? {
+  for x, i in xs {
+    s = .concat(x)
+    if i == at {
+      return .Some(s)
+    }
+  }
+  .None
+}
+
+fn record_of(s: String, xs: Vector<String>, at: Int) Result<Text, String> {
+  for x, i in xs {
+    if i == at {
+      return .Ok(.{ text: s, at: i, inner: (s, s.len()) })
+    }
+    s = .concat(x).concat("-")
+    if i > at {
+      return .Err(s)
+    }
+  }
+  .Err(s)
+}
+
+// Both strings are finished, from an inner loop.
+fn both_of(s: String, xs: Vector<String>, at: Int) (String, String) {
+  t := s
+  for x, i in xs {
+    s = .concat(x)
+    for y, k in xs {
+      if k > i {
+        break
+      }
+      t = .concat(y)
+      if i == at and k == at {
+        return (s, t)
+      }
+    }
+  }
+  (t, s)
+}
+
+// For the string of the inner loop as well as for that of the outer one.
+fn inner_of(xs: Vector<String>, at: Int) String {
+  all := ""
+  for x, i in xs {
+    s := x
+    for y in xs {
+      s = .concat(y)
+      if s.len() > 12 and i == at {
+        return s
+      }
+    }
+    all = .concat(s)
+    if i > at {
+      return all
+    }
+  }
+  "none"
+}
+
+fn check_reads(start: String, xs: Vector<String>) Void {
+  what := "start ${start.len()}, ${xs.len()} parts"
+  want := [start]
+  for x in xs {
+    if want.join("") != "" {
+      want = .append(", ")
+    }
+    want = .append(x)
+  }
+  for how in 0..3 {
+    check("separated ${how}, ${what}", separated(start, xs, how), want)
+  }
+
+  want = [start]
+  lens: Vector<Int> = []
+  len := fn(parts: Vector<String>) Int {
+    parts.fold(0, fn(n, p) { n + p.len() })
+  }
+  for x, i in xs {
+    lens = .append(len(want))
+    want = if i % 2 == 0 {
+      want.append(x).append("${len(want)}")
+    } else {
+      want.append(x)
+    }
+    lens = .append(len(want))
+    want = .append("[${len(want)}]")
+    lens = .append(len(want))
+  }
+  (s, got) := measured(start, xs)
+  check("measured, ${what}", s, want)
+  check("lengths, ${what}", "${got}", ["${lens}"])
+
+  want = [start]
+  for x in xs {
+    want = .append(x).append("${len(want)},")
+  }
+  check("measured in a chain, ${what}", measured_in_chain(start, xs), want)
+
+  want = [start]
+  lens = []
+  for x in xs {
+    lens = .append(len(want))
+    want = .append("${len(want)}").append(x)
+    lens = .append(len(want))
+    want = .append(x)
+  }
+  (alone, alone_got) := measured_alone(start, xs)
+  check("measured alone, ${what}", alone, want)
+  check("lengths alone, ${what}", "${alone_got}", ["${lens}"])
+
+  for most in [0, 5, 40, 3000] {
+    want = [start]
+    i := 0
+    for len(want) < most and i < xs.len() {
+      want = .append(xs[i])
+      i = i + 1
+    }
+    check("at most ${most}, ${what}", at_most(start, xs, most, 0), want)
+    check("at most ${most} in the loop, ${what}", at_most(start, xs, most, 1), want)
+    if want.len() == 1 and xs.len() > 0 {
+      want = .append(xs[0])
+    }
+    check("at most ${most} after one, ${what}", at_most(start, xs, most, 2), want)
+  }
+
+  for at in 0..xs.len() {
+    upto := [start].concat(xs.slice(0, at + 1))
+    check("some, ${what}", some_of(start, xs, at).unwrap_or("none"), upto)
+    dashed: Vector<String> = [start]
+    for x in xs.slice(0, at) {
+      dashed = .append(x).append("-")
+    }
+    case record_of(start, xs, at) {
+      .Ok(r) => {
+        check("record, ${what}", r.text, dashed)
+        (text, len_of_it) := r.inner
+        check("record in it, ${what}", text, dashed)
+        check("record's length, ${what}", "${len_of_it} ${r.at}", ["${len(dashed)} ${at}"])
+      },
+      .Err(_) => check("record, ${what}", "an error", dashed),
+    }
+    if xs.len() < 10 {
+      (a, b) := both_of(start, xs, at)
+      check("both, ${what}", a, upto)
+      upto = [start]
+      for i in 0..at + 1 {
+        upto = .concat(xs.slice(0, i + 1))
+      }
+      check("both, the other, ${what}", b, upto)
+
+      upto = []
+      found := false
+      for x, i in xs {
+        own := [x]
+        for y in xs {
+          own = .append(y)
+          if len(own) > 12 and i == at {
+            found = true
+            break
+          }
+        }
+        if found {
+          upto = own
+          break
+        }
+        upto = .concat(own)
+        if i > at {
+          found = true
+          break
+        }
+      }
+      check(
+        "inner, ${what}",
+        inner_of(xs, at),
+        if found {
+          upto
+        } else {
+          ["none"]
+        },
+      )
+    }
+  }
+  case record_of(start, xs, -1) {
+    .Ok(_) => check("error, ${what}", "a record", []),
+    .Err(s) => check(
+      "error, ${what}",
+      s,
+      if xs.len() == 0 {
+        [start]
+      } else {
+        [start, xs[0], "-"]
+      },
+    ),
+  }
+}
+
+fn check_all(start: String, xs: Vector<String>) Void {
+  before := xs.map(fn(x) { x.utf8_bytes() })
+  start_before := start.utf8_bytes()
+  n := xs.len()
+  of := fn(f: fn(Int) Vector<Int>) Vector<String> { [start].concat(picked(xs, f)) }
+  what := "start ${start.len()}, ${n} parts of ${if n > 0 {
+    xs[n - 1].len()
+  } else {
+    0
+  }}"
+  every := of(fn(i) {
+    [i]
+  })
+  some := of(fn(i) {
+    if i % 3 == 1 {
+      []
+    } else {
+      [i]
+    }
+  })
+  chain := of(fn(i) {
+    [i, 0, i]
+  })
+  check("plain, ${what}", plain(start, xs), every)
+  check("in_branches, ${what}", in_branches(start, xs), some)
+  check("after_continue, ${what}", after_continue(start, xs), some)
+  check("never, ${what}", never(start, xs), [start])
+  check(
+    "chained, ${what}",
+    chained(start, xs),
+    of(fn(i) {
+      if i % 2 == 0 {
+        [i, 0, i]
+      } else {
+        [i]
+      }
+    }),
+  )
+  check("in_chain, ${what}", in_chain(start, xs), chain)
+  check(
+    "helped, ${what}",
+    helped(start, xs),
+    of(fn(i) {
+      [i, i]
+    }),
+  )
+  marked: Vector<String> = [start]
+  for x, i in xs {
+    marked = .append(x).append("<").append(i.to_string()).append(">")
+  }
+  check("interpolated, ${what}", interpolated(start, xs), marked)
+  check(
+    "continue in a chain, ${what}",
+    leaves_in_chain(start, xs, false),
+    of(fn(i) {
+      if i % 5 == 3 {
+        []
+      } else {
+        [i, i]
+      }
+    }),
+  )
+  check(
+    "break in a chain, ${what}",
+    leaves_in_chain(start, xs, true),
+    of(fn(i) {
+      if i < 3 {
+        [i, i]
+      } else {
+        []
+      }
+    }),
+  )
+  for at in [0, 1, n - 1, n] {
+    pieces: Vector<String> = [start]
+    for x, i in xs {
+      if i <= at {
+        pieces = .append("+").append(x)
+      }
+      if i < at {
+        pieces = .append("|")
+      }
+    }
+    case tried(start, xs.concat([]), at) {
+      .Some(s) => check("tried until ${at}, ${what}", s, pieces),
+      .None => check(
+        "tried until ${at}, ${what}",
+        "",
+        if at >= 0 and at < n {
+          ["there is one"]
+        } else {
+          []
+        },
+      ),
+    }
+    check(
+      "returns at ${at}, ${what}",
+      returns(start, xs, at),
+      if at < 0 or at >= n {
+        every
+      } else {
+        ["early"]
+      },
+    )
+    check(
+      "returns it at ${at}, ${what}",
+      returns_it(start, xs, at),
+      if at < 0 or at >= n {
+        every.append("!")
+      } else {
+        of(fn(i) {
+          if i <= at {
+            [i]
+          } else {
+            []
+          }
+        })
+      },
+    )
+  }
+  check("exit first, ${what}", exits(start, xs, 0), every)
+  check("exit first with else, ${what}", exits(start, xs, 1), every)
+  mixed: Vector<String> = [start, "a"]
+  for x in xs {
+    mixed = .append(x).append("a")
+  }
+  check("exit in the middle, ${what}", exits(start, xs, 2), mixed)
+  check("exit last, ${what}", exits(start, xs, 3), [start].concat(Vector.make(n + 1, "a")))
+
+  (middle, end) := twice(start, xs)
+  check("first of two loops, ${what}", middle, every)
+  check("second of two loops, ${what}", end, every.concat(xs))
+  check(
+    "through_all, ${what}",
+    through_all(start, xs),
+    of(fn(i) { (collect k in 0..n.min(3) {
+      k
+    }).append(i) }),
+  )
+
+  check_reads(start, xs)
+
+  // Neither the start nor a part has changed.
+  if start.utf8_bytes() != start_before or xs.map(fn(x) { x.utf8_bytes() }) != before {
+    check("${what}: a string that was there before", "changed", [])
+  }
+}
+
+fn check_several(xs: Vector<String>) Void {
+  what := "${xs.len()} parts"
+  (all, kept) := nested(xs)
+  lines: Vector<String> = []
+  for line, i in kept {
+    check("inner string ${i} of ${what}", line, xs.slice(0, i + 1))
+    lines = .concat(xs.slice(0, i + 1)).append("\n")
+  }
+  check("outer string, ${what}", all, lines)
+  for s, i in started_anew(xs) {
+    check("started anew ${i}, ${what}", s, [xs[i]].concat(xs))
+  }
+  for s, i in found(xs) {
+    check("found ${i}, ${what}", s, [xs[i]].concat(xs))
+  }
+  (a, b) := both(xs)
+  check("first of two, ${what}", a, xs)
+  second: Vector<String> = []
+  for x, i in xs {
+    second = if i % 2 == 0 {
+      second.append(x)
+    } else {
+      second.append("-").append(x)
+    }
+  }
+  check("second of two, ${what}", b, second)
+  (c, d) := one_to_other(xs)
+  check("appended to the other, ${what}", c, xs)
+  sums: Vector<String> = []
+  for i in 0..xs.len() {
+    sums = .concat(xs.slice(0, i + 1))
+  }
+  check("made of the other, ${what}", d, sums)
+  (r, n) := reads(xs)
+  check("read in the loop, ${what}", r, [xs.join(", ")])
+  bytes := 0
+  for i in 0..xs.len() {
+    bytes = bytes + xs.slice(0, i + 1).join(", ").len()
+  }
+  check("lengths in the loop, ${what}", "${n}", ["${bytes}"])
+}
+
+parts := [
+  fn(i: Int) String {
+    "${i % 10}"
+  },
+  fn(i: Int) String {
+    if i % 2 == 0 {
+      ""
+    } else {
+      "ab"
+    }
+  },
+  fn(i: Int) String {
+    "é漢🙂".concat("${i}")
+  },
+  fn(i: Int) String { "0123456789abcdefghijklmnopqrstuvwxyz".repeat(i % 4) },
+  fn(i: Int) String {
+    if i == 5 {
+      "long".repeat(300)
+    } else {
+      "s"
+    }
+  },
+  fn(i: Int) String { "one string" },
+]
+starts := ["", "x", "0123456", "0123456789abcdef", "ü".repeat(40), "start".repeat(400)]
+for part in parts {
+  for n in [0, 1, 2, 3, 4, 5, 6, 9, 17, 40] {
+    xs := collect i in 0..n {
+      part(i)
+    }
+    for start in starts {
+      check_all(start, xs)
+    }
+    if n < 18 {
+      check_several(xs)
+    }
+
+    // Every part is the string that the loop starts from.
+    if n > 0 {
+      check_all(xs[n - 1], Vector.make(n, xs[n - 1]))
+    }
+  }
+}
+check(
+  "appended to itself after a part",
+  doubles_in_chain("ab", 7),
+  ["ab"].concat(Vector.make(127, "-ab")),
+)
+check("an append within another", appends_in_chain("s", ["x", "y", "z"]), ["sxaybza"])
+check("appended to itself", doubles("ab", 8), Vector.make(256, "ab"))
+
+names := ["a", "bc", "d".repeat(30)]
+letters := collect i in 0..50 {
+  "${i}"
+}
+tasks := collect name in names {
+  Task.spawn(fn() String { waits(name, letters) })
+}
+for task, i in tasks {
+  want := [names[i]]
+  for x in letters {
+    want = .append(x).append(names[i])
+  }
+  check("in task ${i}", task.await(), want)
+}
+
+if failed.get() > 0 {
+  error("${failed.get()} mismatches")
+}

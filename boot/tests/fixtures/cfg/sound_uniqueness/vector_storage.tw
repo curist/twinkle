@@ -1,0 +1,301 @@
+// The storage of a vector may change with its length, its element type and with whether
+// it is shared. None of that may show: these cases keep several versions of one vector,
+// move them through every kind of place, and go on writing all of them.
+type Box<T> = .{ items: Vector<T>, spare: Vector<T>, tag: Int }
+
+type Outer<T> = .{ box: Box<T>, name: String }
+
+type Slot<T> = { Free, Used(Vector<T>), Boxed(Box<T>) }
+
+failed: Cell<Int> = Cell.new(0)
+
+fn check(name: String, ok: Bool) {
+  if !ok {
+    println("${name}: wrong")
+    failed.set(failed.get() + 1)
+  }
+}
+
+fn ints(n: Int, by: Int) Vector<Int> {
+  collect i in 0..n {
+    i * by
+  }
+}
+
+fn bits(n: Int, by: Int) Vector<Bool> {
+  collect i in 0..n {
+    i % by == 0
+  }
+}
+
+fn texts(n: Int, by: Int) Vector<String> {
+  collect i in 0..n {
+    "${i * by}"
+  }
+}
+
+// Compares element by element, through a fresh read of both.
+fn same<T>(a: Vector<T>, b: Vector<T>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for x, i in a {
+    if x != b[i] {
+      return false
+    }
+  }
+  a == b
+}
+
+// ── Generic code over any element type ──────────────────────────────
+fn put<T>(xs: Vector<T>, i: Int, v: T) Vector<T> {
+  xs[i] = v
+  xs
+}
+
+fn swap_ends<T>(xs: Vector<T>) Vector<T> {
+  n := xs.len()
+  t := xs[0]
+  xs[0] = xs[n - 1]
+  xs[n - 1] = t
+  xs
+}
+
+fn box_put<T>(b: Box<T>, i: Int, v: T) Box<T> {
+  b.items[i] = v
+  b
+}
+
+fn box_swap<T>(b: Box<T>) Box<T> {
+  .{ items: b.spare, spare: b.items, tag: b.tag + 1 }
+}
+
+fn box_twice<T>(b: Box<T>) Box<T> {
+  .{ items: b.items, spare: b.items, tag: b.tag }
+}
+
+fn outer_put<T>(o: Outer<T>, i: Int, v: T) Outer<T> {
+  o.box.items[i] = v
+  o
+}
+
+fn slot_items<T>(s: Slot<T>, otherwise: Vector<T>) Vector<T> {
+  case s {
+    .Free => otherwise,
+    .Used(xs) => xs,
+    .Boxed(b) => b.items,
+  }
+}
+
+// A plain model of the expected content: the start value with some elements replaced.
+fn expect<T>(start: Vector<T>, changes: Dict<Int, T>) Vector<T> {
+  collect x, i in start {
+    changes.get(i).unwrap_or(x)
+  }
+}
+
+// ── Writing an old version, again and again ─────────────────────────
+fn old_written<T>(name: String, start: Vector<T>, v: T) {
+  n := start.len()
+  a := put(start, 0, v)
+  a[n - 1] = v
+  old := a
+  a[n / 2] = v
+
+  // The old version is written many times while the new one is still in use.
+  for i in 0..n {
+    old[i] = start[n - 1 - i]
+  }
+  late := old
+  for i in 0..n {
+    if i % 3 == 0 {
+      late[i] = v
+    }
+  }
+  a[1] = v
+  check(
+    "${name} new",
+    same(a, expect(start, Dict.new().set(0, v).set(1, v).set(n / 2, v).set(n - 1, v))),
+  )
+  reversed := collect i in 0..n {
+    start[n - 1 - i]
+  }
+  check("${name} old", same(old, reversed))
+  check(
+    "${name} late",
+    same(
+      late,
+      collect i in 0..n {
+        if i % 3 == 0 {
+          v
+        } else {
+          start[n - 1 - i]
+        }
+      },
+    ),
+  )
+}
+
+// The version before every write is kept, and all of them are written later.
+fn each_kept<T>(name: String, start: Vector<T>, v: T) {
+  n := start.len()
+  xs := put(start, 0, start[0])
+  before: Vector<Vector<T>> = []
+  for k in 0..5 {
+    before = .append(xs)
+    xs[k * 11 % n] = v
+  }
+  for k in 0..5 {
+    w := before[k]
+    w[n - 1] = v
+    kept := expect(
+      start,
+      (collect j in 0..k {
+        (j * 11 % n, v)
+      }).fold(
+        Dict.new(),
+        fn(d: Dict<Int, T>, p: (Int, T)) Dict<Int, T> {
+          (i, x) := p
+          d.set(i, x)
+        },
+      ),
+    )
+    check("${name} kept ${k}", same(before[k], kept))
+    check("${name} written ${k}", same(w, put(kept, n - 1, v)))
+  }
+}
+
+// ── Records and enums ───────────────────────────────────────────────
+fn in_records<T>(name: String, start: Vector<T>, v: T) {
+  n := start.len()
+  other := swap_ends(start)
+  b: Box<T> = .{ items: put(start, 0, v), spare: other, tag: 0 }
+  first := b
+  b = box_put(b, n - 1, v)
+  twice := box_twice(b)
+  twice = box_put(twice, 1, start[2])
+  swapped := box_swap(b)
+  swapped = box_put(swapped, 1, v)
+  o: Outer<T> = .{ box: b, name }
+  o2 := outer_put(o, 2, v)
+  o2 = outer_put(o2, 1, v)
+
+  zero := put(start, 0, v)
+  last := put(zero, n - 1, v)
+  check("${name} first", same(first.items, zero) and same(first.spare, other))
+  check("${name} box", same(b.items, last))
+  check("${name} twice", same(twice.items, put(last, 1, start[2])) and same(twice.spare, last))
+  check("${name} swapped", same(swapped.items, put(other, 1, v)) and same(swapped.spare, last))
+  check("${name} outer", same(o.box.items, last) and same(o2.box.items, put(put(last, 1, v), 2, v)))
+  check("${name} equal", b == o.box)
+
+  used: Slot<T> = .Used(b.items)
+  boxed: Slot<T> = .Boxed(b)
+  xs := slot_items(used, [])
+  xs[1] = v
+  ys := slot_items(boxed, [])
+  ys[2] = v
+  check("${name} enum", same(slot_items(used, []), last) and same(slot_items(boxed, []), last))
+  check("${name} from enum", same(xs, put(last, 1, v)) and same(ys, put(last, 2, v)))
+}
+
+// ── Growing, joining and cutting ────────────────────────────────────
+fn grown<T>(name: String, start: Vector<T>, v: T) {
+  n := start.len()
+  a := put(start, 0, v)
+  b := a.append(v)
+  a[0] = start[0]
+  c := b
+  for i in 0..40 {
+    c = .append(start[i % n])
+    c[i % n] = v
+  }
+  b[n] = start[1]
+  check("${name} grown a", same(a, start))
+  check("${name} grown b", same(b, put(start, 0, v).append(start[1])))
+  check("${name} grown c", c.len() == n + 41 and c[n] == v and c[n + 40] == start[39 % n])
+
+  joined := a.concat(b)
+  cut := joined.slice(1, n + 1)
+  joined[0] = v
+  cut[0] = v
+  check("${name} joined", joined.len() == 2 * n + 1 and joined[1] == start[1] and same(a, start))
+  check("${name} cut", cut.len() == n and cut[0] == v and cut[n - 1] == v)
+  short := a.drop_last()
+  a[0] = v
+  check("${name} short", short.len() == n - 1 and short[0] == start[0])
+}
+
+// ── Kept by functions, cells, dicts and optionals ───────────────────
+fn kept_elsewhere<T>(name: String, start: Vector<T>, v: T) {
+  n := start.len()
+  xs := put(start, 0, v)
+  bump := fn(i: Int) Vector<T> {
+    ys := xs
+    ys[i] = v
+    ys
+  }
+  one := bump(1)
+  two := bump(2)
+  xs[n - 1] = v
+  zero := put(start, 0, v)
+  check("${name} closure", same(one, put(zero, 1, v)) and same(two, put(zero, 2, v)))
+
+  cell := Cell.new(xs)
+  got := cell.get()
+  got[1] = v
+  check("${name} cell", same(cell.get(), put(zero, n - 1, v)))
+  table: Dict<String, Vector<T>> = Dict.new().set("a", got)
+  got[2] = v
+  check("${name} dict", same(table["a"].unwrap(), put(put(zero, n - 1, v), 1, v)))
+  maybe: Vector<T>? = .Some(got)
+  got[1] = start[1]
+  check("${name} optional", same(maybe.unwrap(), put(put(put(zero, n - 1, v), 1, v), 2, v)))
+  pair := (got, 1)
+  got[2] = start[2]
+  (from_pair, _) := pair
+  check("${name} tuple", same(from_pair, put(put(zero, n - 1, v), 2, v)))
+  check("${name} last", same(got, put(zero, n - 1, v)))
+}
+
+// ── Fields read with a check and grown in place, at a known element type ──
+type Fields = .{ ints: Vector<Int>, flags: Vector<Bool> }
+
+fn known_fields(n: Int) {
+  r := Fields.{ ints: ints(n, 3), flags: bits(n, 3) }
+  old := r
+  r.ints[1] = 77
+  r.flags[1] = !old.flags[1]
+  r.ints = .append(78)
+  r.flags = .append(true)
+  check("ints read ${n}", r.ints.get(1) == .Some(77) and old.ints.get(1) == .Some(old.ints[1]))
+  check("flags read ${n}", r.flags.get(1) == .Some(!old.flags[1]))
+  check("ints end ${n}", r.ints.get(n) == .Some(78) and old.ints.get(n) == .None)
+  check("flags end ${n}", r.flags.get(n) == .Some(true) and old.flags.get(n) == .None)
+  check("before start ${n}", r.ints.get(0 - 1) == .None and r.flags.get(0 - 1) == .None)
+}
+
+fn all<T>(name: String, start: Vector<T>, v: T) {
+  old_written(name, start, v)
+  each_kept(name, start, v)
+  in_records(name, start, v)
+  grown(name, start, v)
+  kept_elsewhere(name, start, v)
+}
+
+for n in [5, 31, 32, 33, 34, 63, 64, 65, 66, 96, 97, 128, 129, 1023, 1024, 1025, 1057, 2500] {
+  known_fields(n)
+  all("Int ${n}", ints(n, 3), 0 - 7)
+  all("Bool ${n}", bits(n, 3), true)
+  all("made Int ${n}", put(Vector.make(n, 5), 1, 6), 9)
+  all("made Bool ${n}", put(Vector.make(n, false), 1, true), true)
+}
+
+for n in [5, 33, 1025] {
+  all("String ${n}", texts(n, 3), "changed")
+}
+
+if failed.get() > 0 {
+  error("the storage of a vector showed")
+}
+println("ok")

@@ -2,7 +2,8 @@
 //!
 //! Mirrors stage0 src/runtime/str.rs.
 
-use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, ValType, WasmModule}
+use compiler.codegen.runtime.owned_vec.{doubled}
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
 
 // Cross-module qualified names (already linked form)
 fn str_null() ValType {
@@ -15,16 +16,6 @@ fn str_ref() ValType {
 
 t_STRING := "rt_types__String"
 
-t_STRBUILDER := "rt_types__StrBuilder"
-
-fn sb_ref() ValType {
-  .Ref(false, HeapType.Named("rt_types__StrBuilder"))
-}
-
-fn sb_null() ValType {
-  .Ref(true, HeapType.Named("rt_types__StrBuilder"))
-}
-
 pub fn module() WasmModule {
   funcs := [
     len_fn(),
@@ -35,9 +26,7 @@ pub fn module() WasmModule {
     from_i64_fn(),
     from_f64_fn(),
     from_bool_fn(),
-    builder_from_fn(),
-    builder_extend_fn(),
-    builder_freeze_fn(),
+    grow_fn(),
   ]
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
@@ -55,7 +44,9 @@ pub fn module() WasmModule {
       },
     ],
     funcs,
-    globals: [],
+    globals: [
+      .{ name: "empty", ty: str_ref(), mutable: false, init: [.ArrayNewFixed(t_STRING, 0)] },
+    ],
     tables: [],
     elems: [],
     exports,
@@ -484,212 +475,75 @@ fn from_bool_fn() FuncDef {
   }
 }
 
-// ── String builder (transient, internal-only) ──────────────────────────────
-// StrBuilder { len: i32 (mut), buf: String (mut) }. Field 0 = len, field 1 = buf.
-// All inputs are valid UTF-8 String values, so the buffer is always valid UTF-8
-// and freeze needs no validation. See docs/plans/string-builder-uniqueness-plan.md.
-// builder_from(base: String?) -> StrBuilder
-// Initial capacity == base length (an empty base allocates a 0-length buffer).
-fn builder_from_fn() FuncDef {
+// ── Strings that grow in a loop ─────────────────────────────────────────────
+// Such a string is held in variables of the function, see codegen/growing_arrays.tw: `whole`
+// is a string, `piece` an array with what follows it in its first `count` bytes. `empty` is
+// the piece while there is none.
+//
+// grow(whole: String?, piece: String?, count: i32, chunk: String?)
+//   -> whole: String, piece: String, count: i32
+//
+// Appends `chunk` when `piece` has no room for it.
+//
+// The first piece is the chunk itself. If such a piece or the chunk behind it is as long as the
+// whole, the three are joined into a new whole, at least twice as long. That copies no more than
+// one plain `concat` does, and one string less was made before. Otherwise the piece moves to an
+// array of twice the length and 8 bytes more, see `doubled`, and from then on it only does that.
+// So a long whole is not copied again.
+fn grow_fn() FuncDef {
   ts := t_STRING
-  tb := t_STRBUILDER
+  len := fn(of: Int) Vector<Instr> {
+    [Instr.LocalGet(of), .RefAsNonNull, .ArrayLen]
+  }
 
-  // p0=base; L1=len; L2=buf
+  // Copies all of the string `from` into the new string, L5, at `at`.
+  copy := fn(from: Int, at: Vector<Instr>) Vector<Instr> {
+    [Instr.LocalGet(5), .RefAsNonNull]
+      .concat(at)
+      .concat([.LocalGet(from), .RefAsNonNull, .I32Const(0)])
+      .concat(len(from))
+      .append(.ArrayCopy(ts, ts))
+  }
+
+  join: Vector<Instr> = [Instr.I32Const(0), .LocalGet(4)]
+    .concat(len(0))
+    .concat([.I32Add, .ArrayNew(ts), .LocalSet(5)])
+    .concat(copy(0, [.I32Const(0)]))
+    .concat(copy(1, len(0)))
+    .concat(copy(3, len(0).concat([.LocalGet(2), .I32Add])))
+    .concat([.LocalGet(5), .RefAsNonNull, .GlobalGet("empty"), .I32Const(0), .Return])
+
+  // L4=count with the chunk, L5=new string
   .{
-    name: "builder_from",
-    params: [str_null()],
-    results: [sb_ref()],
+    name: "grow",
+    params: [str_null(), str_null(), .I32, str_null()],
+    results: [str_ref(), str_ref(), .I32],
     locals: [.I32, str_null()],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalGet(1),
-      .ArrayNew(ts),
-      .LocalSet(2),
-      .LocalGet(1),
-      .I32Eqz,
-      .If(
-        .None,
-        [],
-        [
-          .LocalGet(2),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(0),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(1),
-          .ArrayCopy(ts, ts),
-        ],
-      ),
-      .LocalGet(1),
-      .LocalGet(2),
-      .RefAsNonNull,
-      .StructNew(tb),
-    ],
-  }
-}
-
-// builder_extend(builder: StrBuilder?, chunk: String?) -> void
-// Appends chunk's bytes, doubling the backing buffer when it must grow.
-fn builder_extend_fn() FuncDef {
-  ts := t_STRING
-  tb := t_STRBUILDER
-
-  // p0=builder, p1=chunk
-  // L2=cur_len, L3=chunk_len, L4=needed, L5=buf, L6=cap, L7=new_cap, L8=new_buf
-  .{
-    name: "builder_extend",
-    params: [sb_null(), str_null()],
-    results: [],
-    locals: [.I32, .I32, .I32, str_null(), .I32, .I32, str_null()],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(tb, 0),
-      .LocalSet(2),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(3),
-      .LocalGet(2),
-      .LocalGet(3),
-      .I32Add,
-      .LocalSet(4),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(tb, 1),
-      .LocalSet(5),
-      .LocalGet(5),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(6),
-      .LocalGet(4),
-      .LocalGet(6),
-      .I32GtS,
-      .If(
-        .None,
-        [
-          .LocalGet(6),
-          .I32Const(2),
-          .I32Mul,
-          .LocalSet(7),
-          .LocalGet(7),
-          .LocalGet(4),
-          .I32LtS,
-          .If(.None, [.LocalGet(4), .LocalSet(7)], []),
-          .I32Const(0),
-          .LocalGet(7),
-          .ArrayNew(ts),
-          .LocalSet(8),
-          .LocalGet(2),
-          .I32Eqz,
-          .If(
-            .None,
-            [],
-            [
-              .LocalGet(8),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(5),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(2),
-              .ArrayCopy(ts, ts),
-            ],
-          ),
-          .LocalGet(0),
-          .RefAsNonNull,
-          .LocalGet(8),
-          .RefAsNonNull,
-          .StructSet(tb, 1),
-          .LocalGet(8),
-          .LocalSet(5),
-        ],
-        [],
-      ),
-      .LocalGet(3),
-      .I32Eqz,
-      .If(
-        .None,
-        [],
-        [
-          .LocalGet(5),
-          .RefAsNonNull,
-          .LocalGet(2),
-          .LocalGet(1),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(3),
-          .ArrayCopy(ts, ts),
-        ],
-      ),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .LocalGet(4),
-      .StructSet(tb, 0),
-    ],
-  }
-}
-
-// builder_freeze(builder: StrBuilder?) -> String
-// Returns the backing buffer directly when it is exactly full, else an
-// exact-size copy.
-fn builder_freeze_fn() FuncDef {
-  ts := t_STRING
-  tb := t_STRBUILDER
-
-  // p0=builder; L1=len; L2=buf; L3=result
-  .{
-    name: "builder_freeze",
-    params: [sb_null()],
-    results: [str_ref()],
-    locals: [.I32, str_null(), str_null()],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(tb, 0),
-      .LocalSet(1),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(tb, 1),
-      .LocalSet(2),
-      .LocalGet(1),
-      .LocalGet(2),
-      .RefAsNonNull,
-      .ArrayLen,
-      .I32Eq,
-      .If(
-        .Some(str_ref()),
-        [.LocalGet(2), .RefAsNonNull],
-        [
-          .I32Const(0),
-          .LocalGet(1),
-          .ArrayNew(ts),
-          .LocalSet(3),
-          .LocalGet(1),
-          .I32Eqz,
-          .If(
-            .None,
-            [],
-            [
-              .LocalGet(3),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(2),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(1),
-              .ArrayCopy(ts, ts),
-            ],
-          ),
-          .LocalGet(3),
-          .RefAsNonNull,
-        ],
-      ),
-    ],
+    body: [Instr.LocalGet(2)]
+      .concat(len(3))
+      .concat([.I32Add, .LocalSet(4), .LocalGet(2)])
+      .concat(len(1))
+      .append(.I32Eq)
+      .append(.LocalGet(2))
+      .concat(len(0))
+      .append(.I32GeU)
+      .concat(len(3))
+      .concat(len(0))
+      .concat([.I32GeU, .I32Or, .I32And, .If(.None, join, []), .I32Const(0)])
+      .concat(doubled([.LocalGet(4), .I32Const(4), .I32Add], .I8))
+      .concat([
+        .ArrayNew(ts),
+        .LocalSet(5),
+        .LocalGet(5),
+        .RefAsNonNull,
+        .I32Const(0),
+        .LocalGet(1),
+        .RefAsNonNull,
+        .I32Const(0),
+        .LocalGet(2),
+        .ArrayCopy(ts, ts),
+      ])
+      .concat(copy(3, [.LocalGet(2)]))
+      .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(5), .RefAsNonNull, .LocalGet(4)]),
   }
 }

@@ -1,5 +1,9 @@
 # Sound Uniqueness and Mutable Lowering Plan
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** Draft
 
 ## Goal
@@ -933,8 +937,8 @@ Expected verification style:
 ## Non-goals
 
 - No user-visible borrow checker or ownership annotations.
-- No runtime uniqueness flags or refcounts.
-- No speculative runtime "maybe shared" COW decision for optimizer correctness.
+- No reference counts. Two non-goals next to this one, against flags for ownership at run time and against deciding there
+  whether to copy, were dropped on 2026-12-26: that is how it works now.
 - No requirement that every persistent update optimize.
 - No whole-program alias theorem prover as a first milestone.
 - No Rust stage0 port unless bootstrapping or reference parity requires it.

@@ -1482,7 +1482,7 @@ function coerceLibArg(value, kind, b, instance, registry, ids) {
       if (ids) ids.push(cbid);
       return instance.exports["__lib_make_cb_" + cbKey(kind)](cbid);
     }
-    return jsToGuest(value, kind, b, instance); // vec / dict / rec
+    return jsToGuest(value, kind, b, instance, true); // vec / dict / rec
   }
   switch (kind) {
     case "int": return typeof value === "bigint" ? value : BigInt(value);
@@ -1541,9 +1541,9 @@ function guestElemToJs(ref, desc, b, instance) {
     : boxedGuestToJs(ref, desc, b);
 }
 
-function jsElemToGuest(value, desc, b, instance) {
+function jsElemToGuest(value, desc, b, instance, tracked = false) {
   return (desc && typeof desc === "object")
-    ? jsToGuest(value, desc, b, instance)
+    ? jsToGuest(value, desc, b, instance, tracked)
     : boxedJsToGuest(value, desc, b);
 }
 
@@ -1610,8 +1610,10 @@ function guestToJs(ref, desc, b, instance) {
   return ref;
 }
 
-// Build a guest compound (its GC ref) from a plain JS value.
-function jsToGuest(value, desc, b, instance) {
+// Build a guest compound (its GC ref) from a plain JS value. The guest may write a vector in
+// place as long as nothing else leads to it. It keeps track of that for arguments and their
+// fields (`tracked`), but not for what is in a vector or dict.
+function jsToGuest(value, desc, b, instance, tracked = false) {
   if (desc.kind === "vec") {
     // A Vector<Byte> is bulk-copied through linear memory (childBytes can be
     // multi-MB); other element types box one ref per element.
@@ -1624,13 +1626,16 @@ function jsToGuest(value, desc, b, instance) {
         }
         return a;
       })();
-    return instance.exports.__lib_vec_from_array(flat);
+    // With the type alone deciding how a vector is stored, some have a form of their own.
+    const typed = { int: "_i64", bool: "_bool", float: "_f64", byte: "_byte" }[desc.elem];
+    const build = tracked ? "__lib_vec_owned_from_array" : "__lib_vec_from_array";
+    return (instance.exports[build + typed] ?? instance.exports.__lib_vec_from_array)(flat);
   }
   if (desc.kind === "rec") {
     const flat = b.array_new(desc.fields.length);
     for (let i = 0; i < desc.fields.length; i++) {
       const [fname, fdesc] = desc.fields[i];
-      b.array_set(flat, i, jsElemToGuest(value[fname], fdesc, b, instance));
+      b.array_set(flat, i, jsElemToGuest(value[fname], fdesc, b, instance, tracked));
     }
     return instance.exports["__lib_make_rec_" + recId(desc)](flat);
   }

@@ -122,6 +122,22 @@ Related historical context outside this folder:
 | [dict-bottom-up-hamt-builder.md](dict-bottom-up-hamt-builder.md) | Successful bottom-up HAMT construction spike: counting-partition by 5-bit hash fragments, exact-size node/slot allocation, bulk order build — materially cheaper dense publication, shifting the flat→persistent crossover to k/n ≈ 0.12–0.15 at 1M. Production adapter landed (see the publication-adapter rows above); residual spike-surface cleanup stays gated on S5 being reopened. |
 | [2026-08-29-mutdict-evidence-closure.md](2026-08-29-mutdict-evidence-closure.md) | Completed execution plan that closed the S5 MutDict representation gate: full same-session Candidate M vs Candidate H vs persistent arena measurements (timed construction, k/n=1/8·1·4, churned-physical clone, HAMT/order split) plus the boot-compiler workload census. Verdict folded into `mutdict-dense-freeze-input.md` and `sound-uniqueness/storage/README.md`: **STOP WITHOUT SELECTION** — the boot compiler is build-once/low-overwrite, so no update-dense customer justifies building the runtime. |
 
+## Plans for the removed ownership analysis
+
+Replaced by the check at run time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The files and commands that these
+documents name, such as `ownership.tw`, `twk ir --cfg` and `twk ir --census`, no longer exist.
+
+| Plan | Description |
+|------|-------------|
+| [../sound-uniqueness/](../sound-uniqueness/README.md) | The analysis itself, how its results were used, and the storage it chose |
+| [inplace-pattern-coverage.md](inplace-pattern-coverage.md) | What the analysis did not cover in AWFY: `towers`, `nbody`, `queens` |
+| [mutvec-checklist.md](mutvec-checklist.md), [mutvec-later-slices.md](mutvec-later-slices.md) | Growable arrays for vectors within a function, which remain, and across calls, which are gone |
+| [param-sourced-thaw-followups.md](param-sourced-thaw-followups.md) | Work left over from passing growable arrays to helpers |
+| [ownership-coverage-report.md](ownership-coverage-report.md) | Design of a report that says why an update is not in place. Never built |
+| [ownership-throughput.md](ownership-throughput.md) | Making the analysis faster |
+
+---
+
 ## Archived Cross-Cutting Plans
 
 | Plan | Description |

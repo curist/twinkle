@@ -1,5 +1,9 @@
 # Internal Borrow/Effect Framework
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** Framework landing page — analysis work is complete; active work is now on the
 codegen and storage tracks (see the [top-level README](../README.md)). The completed Phases 0-6
 ownership/provenance work is preserved as the historical phase log in

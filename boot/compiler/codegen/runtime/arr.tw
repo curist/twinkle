@@ -62,7 +62,7 @@
 //!   - Constants, qualified type names, and ref-type helpers.
 //!   - Core trie ops: new_path / push_tail / do_set / get_leaf / wrap_leaf /
 //!     concat_trees / make_relaxed — the shared trie machinery.
-//!   - Public boxed API: make / push / set / set_in_place / slice / concat /
+//!   - Public boxed API: make / push / set / slice / concat /
 //!     drop_last / pop_tail, plus from_array / to_array and friends.
 //!   - `PVecFamily` and the `pvec_*_fn` family builders shared across boxed,
 //!     i64, and bool.
@@ -306,7 +306,6 @@ pub fn module() WasmModule {
     make_fn(),
     family_boxed().pvec_get_fn(),
     family_boxed().pvec_set_fn(),
-    family_boxed().pvec_set_in_place_fn(),
     family_boxed().pvec_len_fn(),
     concat_fn(),
     slice_trim_right_fn(),
@@ -340,13 +339,10 @@ pub fn module() WasmModule {
     family_i64().pvec_mutvec_get_fn(),
     family_i64().pvec_mutvec_len_fn(),
     family_i64().pvec_mutvec_freeze_fn(),
-    push_i64_fn(),
+    family_i64().pvec_push_fn(),
     family_i64().pvec_get_leaf_fn(),
-    family_i64().pvec_set_in_place_fn(),
     family_i64().pvec_do_set_fn(),
     family_i64().pvec_set_fn(),
-    family_i64().pvec_box_fn(),
-    unbox_i64_fn(),
     family_bool().pvec_len_fn(),
     family_bool().pvec_get_fn(),
     family_bool().pvec_promote_full_tail_fn(),
@@ -358,8 +354,6 @@ pub fn module() WasmModule {
     family_bool().pvec_builder_push_raw_fn(),
     family_bool().pvec_builder_freeze_fn(),
     family_bool().pvec_make_fn(),
-    family_bool().pvec_box_fn(),
-    unbox_bool_fn(),
     family_bool().pvec_gather_fn(),
     family_float().pvec_len_fn(),
     family_float().pvec_get_fn(),
@@ -371,8 +365,6 @@ pub fn module() WasmModule {
     family_float().pvec_builder_push_raw_fn(),
     family_float().pvec_builder_freeze_fn(),
     family_float().pvec_make_fn(),
-    family_float().pvec_box_fn(),
-    unbox_f64_fn(),
     family_float().pvec_gather_fn(),
     family_byte().pvec_len_fn(),
     family_byte().pvec_get_fn(),
@@ -384,8 +376,6 @@ pub fn module() WasmModule {
     family_byte().pvec_builder_push_raw_fn(),
     family_byte().pvec_builder_freeze_fn(),
     family_byte().pvec_make_fn(),
-    family_byte().pvec_box_fn(),
-    unbox_byte_fn(),
     family_byte().pvec_gather_fn(),
     family_boxed().pvec_builder_new_fn(),
     builder_from_fn(),
@@ -1634,7 +1624,7 @@ fn family_byte() PVecFamily {
   }
 }
 
-// __panic_oob(index: i32, len: i32) -> (never)
+// __panic_oob(index: i64, len: i32) -> (never)
 //
 // The hidden out-of-bounds panic helper for user `xs[i]` access. Formats
 // "index {index} out of bounds for length {len}" and traps through the same
@@ -1644,7 +1634,7 @@ fn family_byte() PVecFamily {
 //
 // Call sites: the indexed *read* guard is emitted at the call site in
 // `emit_index_op` (emit/arrays.tw) as `.Call("rt_arr____panic_oob")`; the
-// indexed *write* (`pvec_set`/`pvec_set_in_place`) and the `mutvec` cold arms
+// indexed *write* (`pvec_set`) and the `mutvec` cold arms
 // guard from within this module via `.Call("__panic_oob")` (the linker adds the
 // `rt_arr` prefix).
 //
@@ -1653,14 +1643,14 @@ fn family_byte() PVecFamily {
 // `rt_str__from_i64` (Int→String), `rt_str__concat`, and `rt_core__trap` (the
 // `__error_string` sink). `rename_func` (linker.tw) leaves `rt_`-prefixed
 // symbols unchanged, so no FuncId reservation, builtin registration, or stage0
-// parity change is required. Indices widen signed so a negative index renders
-// as `-N`.
+// parity change is required. The index is as wide as in the source, so the
+// message names the one the program used.
 fn panic_oob_fn() FuncDef {
   ts := t_STRING
 
   .{
     name: "__panic_oob",
-    params: [.I32, .I32],
+    params: [.I64, .I32],
     results: [],
     locals: [],
     body: [
@@ -1676,7 +1666,6 @@ fn panic_oob_fn() FuncDef {
       .ArrayNewFixed(ts, 6),
       // + int_to_string(index)
       .LocalGet(0),
-      .I64ExtendI32S,
       .Call("rt_str__from_i64"),
       .Call("rt_str__concat"),
       // + " out of bounds for length "
@@ -1723,14 +1712,17 @@ fn panic_oob_fn() FuncDef {
 // Unsigned bounds guard for a user `xs[i] = v` write: `if i u>= len {
 // __panic_oob(i, len) }`. Assumes p0 = vec (PVec of family f), p1 = i (i32).
 // A single unsigned compare (I32GeU) also catches a negative index (it arrives
-// as a large unsigned i32). Prepended to the `set`/`set_in_place` bodies so an
+// as a large unsigned i32). Prepended to the body of `set` so an
 // out-of-bounds write traps with the rich message instead of the native trie
-// trap. The raw index is passed through unmasked so a negative renders as `-N`.
+// trap. The index is widened with its sign, so that a negative one renders as `-N`.
 fn pvec_write_oob_guard(f: PVecFamily) Vector<Instr> {
   len_load: Vector<Instr> = [.LocalGet(0), .RefAsNonNull, .StructGet(f.pvec_ty, pv_LEN)]
   panic_arm: Vector<Instr> = len_load.concat([.Call("__panic_oob"), .Unreachable])
   idx: Vector<Instr> = [.LocalGet(1)]
-  idx.concat(len_load).append(.I32GeU).append(.If(.None, idx.concat(panic_arm), []))
+  idx
+    .concat(len_load)
+    .append(.I32GeU)
+    .append(.If(.None, idx.append(.I64ExtendI32S).concat(panic_arm), []))
 }
 
 // len/len_i64(vec: PVec?) -> i32
@@ -2191,32 +2183,6 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// set_in_place/set_in_place_i64(vec, idx, val) -> PVec
-// True in-place mutation for vectors proven unique by the optimizer: locate the
-// leaf via get_leaf, convert the value with f.leaf_store, mutate the leaf directly.
-fn pvec_set_in_place_fn(f: PVecFamily) FuncDef {
-  // p0=vec, p1=idx, p2=val
-  head: Vector<Instr> = [
-    .LocalGet(0),
-    .RefAsNonNull,
-    .LocalGet(1),
-    .Call("get_leaf${f.suffix}"),
-    .LocalGet(2),
-  ]
-
-  .{
-    name: "set_in_place${f.suffix}",
-    params: [f.pvec_null, .I32, .Anyref],
-    results: [f.pvec_ref],
-    locals: [],
-    body: f
-      .pvec_write_oob_guard()
-      .concat(head)
-      .concat(f.leaf_store)
-      .concat([.ArraySet(f.arr_ty), .LocalGet(0), .RefAsNonNull]),
-  }
-}
-
 // builder_new/builder_new_i64() -> Array
 fn pvec_builder_new_fn(f: PVecFamily) FuncDef {
   .{
@@ -2348,12 +2314,12 @@ fn pvec_make_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// push_i64(vec: PVecI64, val: anyref) -> PVecI64
-// Persistent typed append for Vector<Int>. The element crosses the public vector
-// ABI as BoxedInt, but storage stays ArrayI64 after a single unbox. Full tails
-// are promoted through promote_full_tail_i64 with a prefix whose length excludes
+// push_i64/push_bool(vec, val: anyref) -> vec
+// Persistent typed append. The element crosses the public vector ABI boxed, but
+// storage stays typed after a single unbox. Full tails
+// are promoted through promote_full_tail_<fam> with a prefix whose length excludes
 // that tail, matching the builder append path's length contract.
-fn push_i64_fn() FuncDef {
+fn pvec_push_fn(f: PVecFamily) FuncDef {
   p_vec := 0
   p_val := 1
   l_elem := 2
@@ -2365,99 +2331,112 @@ fn push_i64_fn() FuncDef {
   l_promoted := 8
 
   .{
-    name: "push_i64",
-    params: [pvec_i64_ref(), .Anyref],
-    results: [pvec_i64_ref()],
-    locals: [.I64, .I32, .I32, arr_i64_null(), arr_i64_null(), pvec_i64_null(), pvec_i64_null()],
-    body: [
-      .LocalGet(p_val),
-      .RefCast(false, .Named(t_BOXED_INT)),
-      .StructGet(t_BOXED_INT, 0),
-      .LocalSet(l_elem),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC_I64, pv_LEN),
-      .LocalSet(l_len),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC_I64, pv_TAIL),
-      .LocalSet(l_tail),
-      .LocalGet(l_tail),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(l_tail_len),
-      .LocalGet(l_tail_len),
-      .I32Const(rt_BF),
-      .I32LtS,
-      .If(
-        .Some(pvec_i64_ref()),
-        [
-          .I64Const(0),
-          .LocalGet(l_tail_len),
-          .I32Const(1),
-          .I32Add,
-          .ArrayNew(t_ARRAY_I64),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(l_tail),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(l_tail_len),
-          .ArrayCopy(t_ARRAY_I64, t_ARRAY_I64),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .LocalGet(l_tail_len),
-          .LocalGet(l_elem),
-          .ArraySet(t_ARRAY_I64),
-          .LocalGet(l_len),
-          .I32Const(1),
-          .I32Add,
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .StructNew(t_PVEC_I64),
-        ],
-        [
-          .LocalGet(l_len),
-          .I32Const(rt_BF),
-          .I32Sub,
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .GlobalGet("empty_leaf_i64"),
-          .StructNew(t_PVEC_I64),
-          .LocalSet(l_prefix),
-          .LocalGet(l_prefix),
-          .RefAsNonNull,
-          .LocalGet(l_tail),
-          .RefAsNonNull,
-          .Call("promote_full_tail_i64"),
-          .LocalSet(l_promoted),
-          .LocalGet(l_elem),
-          .ArrayNewFixed(t_ARRAY_I64, 1),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_LEN),
-          .I32Const(1),
-          .I32Add,
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_SHIFT),
-          .LocalGet(l_promoted),
-          .RefAsNonNull,
-          .StructGet(t_PVEC_I64, pv_ROOT),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .StructNew(t_PVEC_I64),
-        ],
-      ),
-    ],
+    name: "push${f.suffix}",
+    params: [f.pvec_ref, .Anyref],
+    results: [f.pvec_ref],
+    locals: [f.elem_ty, .I32, .I32, f.arr_null, f.arr_null, f.pvec_null, f.pvec_null],
+    body: ins([.LocalGet(p_val)])
+      .concat(f.leaf_store)
+      .concat([
+        .LocalSet(l_elem),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_LEN),
+        .LocalSet(l_len),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_TAIL),
+        .LocalSet(l_tail),
+        .LocalGet(l_tail),
+        .RefAsNonNull,
+        .ArrayLen,
+        .LocalSet(l_tail_len),
+        .LocalGet(l_tail_len),
+        .I32Const(rt_BF),
+        .I32LtS,
+        .If(
+          .Some(f.pvec_ref),
+          [
+            f.zero_value,
+            .LocalGet(l_tail_len),
+            .I32Const(1),
+            .I32Add,
+            .ArrayNew(f.arr_ty),
+            .LocalSet(l_new_tail),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .I32Const(0),
+            .LocalGet(l_tail),
+            .RefAsNonNull,
+            .I32Const(0),
+            .LocalGet(l_tail_len),
+            .ArrayCopy(f.arr_ty, f.arr_ty),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .LocalGet(l_tail_len),
+            .LocalGet(l_elem),
+            .ArraySet(f.arr_ty),
+            .LocalGet(l_len),
+            .I32Const(1),
+            .I32Add,
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .StructNew(f.pvec_ty),
+          ],
+          [
+            .LocalGet(l_len),
+            .I32Const(rt_BF),
+            .I32Sub,
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .GlobalGet(f.empty_leaf_global),
+            .StructNew(f.pvec_ty),
+            .LocalSet(l_prefix),
+            .LocalGet(l_prefix),
+            .RefAsNonNull,
+            .LocalGet(l_tail),
+            .RefAsNonNull,
+            .Call(f.promote_name),
+            .LocalSet(l_promoted),
+            .LocalGet(l_elem),
+            .ArrayNewFixed(f.arr_ty, 1),
+            .LocalSet(l_new_tail),
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_LEN),
+            .I32Const(1),
+            .I32Add,
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_SHIFT),
+            .LocalGet(l_promoted),
+            .RefAsNonNull,
+            .StructGet(f.pvec_ty, pv_ROOT),
+            .LocalGet(l_new_tail),
+            .RefAsNonNull,
+            .StructNew(f.pvec_ty),
+          ],
+        ),
+      ]),
   }
+}
+
+// Gives a list literal its element type, so that it can start a chain of `concat`s.
+fn ins(body: Vector<Instr>) Vector<Instr> {
+  body
+}
+
+/// Updates of the unboxed vectors that are never updated without runtime ownership.
+pub fn typed_update_fns() Vector<FuncDef> {
+  out: Vector<FuncDef> = []
+  for f in [family_bool(), family_float(), family_byte()] {
+    out = .concat([f.pvec_get_leaf_fn(), f.pvec_do_set_fn(), f.pvec_set_fn(), f.pvec_push_fn()])
+  }
+  out
 }
 
 // ── MutVec<Fam> — flat, unboxed, growable mutable vector (storage slice 1) ──
@@ -2623,7 +2602,7 @@ fn pvec_mutvec_set_fn(f: PVecFamily) FuncDef {
       .I64ExtendI32U,
       .I64GeS,
       .I32Or,
-      .If(.None, [.LocalGet(1), .I32WrapI64, .LocalGet(3), .Call("__panic_oob"), .Unreachable], []),
+      .If(.None, [.LocalGet(1), .LocalGet(3), .Call("__panic_oob"), .Unreachable], []),
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(f.mutvec_ty, 0),
@@ -2658,7 +2637,7 @@ fn pvec_mutvec_get_fn(f: PVecFamily) FuncDef {
       .I64ExtendI32U,
       .I64GeS,
       .I32Or,
-      .If(.None, [.LocalGet(1), .I32WrapI64, .LocalGet(2), .Call("__panic_oob"), .Unreachable], []),
+      .If(.None, [.LocalGet(1), .LocalGet(2), .Call("__panic_oob"), .Unreachable], []),
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(f.mutvec_ty, 0),
@@ -3104,212 +3083,6 @@ fn pvec_builder_push_raw_fn(f: PVecFamily) FuncDef {
           .ArraySet(ta),
         ],
       ),
-    ],
-  }
-}
-
-// set(vec: PVec?, idx: i32, val: anyref) -> PVec
-// ═══════════════════════════════════════════════════════════════════════
-// Typed i64 persistent vector (PVecI64) — de-risking spike for the typed
-// Vector<Int> representation. Mirrors the boxed ops above with i64 leaves and
-// tail; the trie-build helpers (new_path/wrap_leaf/concat_trees/vi_nav) are
-// shared (leaves are opaque `ref eq`). Only these thin PVecI64-struct wrappers
-// are i64-specific. Reads return raw i64 — no BoxedInt pointer-chase or cast.
-// ═══════════════════════════════════════════════════════════════════════
-// builder_push_i64(builder: Array?, elem: i64) -> void
-// box/box_i64/box_bool(vec) -> PVec
-// Representation-boundary adapter for returning a locally typed Vector through
-// the ordinary boxed Vector ABI: read each raw element via get_<fam>, box it
-// with f.elem_box, and push into the universal boxed builder. This pays one
-// boxing pass at the boundary while preserving raw storage for indexed reads.
-fn pvec_box_fn(f: PVecFamily) FuncDef {
-  // p0=vec; L1=n, L2=i, L3=boxed_builder
-  box_loop: Vector<Instr> = [
-    .LocalGet(2),
-    .LocalGet(1),
-    .I32GeS,
-    .BrIf("brk"),
-    .LocalGet(3),
-    .LocalGet(0),
-    .LocalGet(2),
-    .Call(f.get_name),
-  ]
-  loop_body := box_loop
-    .concat(f.elem_box)
-    .concat([.Call("builder_push"), .LocalGet(2), .I32Const(1), .I32Add, .LocalSet(2), .Br("lp")])
-
-  .{
-    name: "box${f.suffix}",
-    params: [f.pvec_null],
-    results: [pvec_ref()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call(f.len_name),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new"),
-      .LocalSet(3),
-      .Block("brk", .None, [.Loop("lp", .None, loop_body)]),
-      .LocalGet(3),
-      .Call("builder_freeze"),
-    ],
-  }
-}
-
-// unbox_i64(vec: PVec?) -> PVecI64
-// Reverse of box_i64: rebuild a typed PVecI64 from a boxed PVec. Reads the boxed
-// vector element-by-element and pushes each BoxedInt straight into the typed
-// builder (builder_push_i64 unboxes it internally), so a boxed Vector<Int>
-// result coming back from a universal helper can re-enter typed code. One-time
-// build cost, not the hot read path.
-fn unbox_i64_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_i64",
-    params: [pvec_null()],
-    results: [pvec_i64_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_i64"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_i64"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_i64"),
-    ],
-  }
-}
-
-// unbox_f64(vec: PVec?) -> PVecF64
-// Float sibling of unbox_i64: rebuild a typed PVecF64 from a boxed PVec. Reads
-// each BoxedFloat via `get` and pushes it into builder_push_f64 (which unboxes
-// via the family leaf_store), so a boxed Vector<Float> can re-enter typed code.
-fn unbox_f64_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_f64",
-    params: [pvec_null()],
-    results: [pvec_f64_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_f64"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_f64"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_f64"),
-    ],
-  }
-}
-
-// unbox_byte(vec: PVec?) -> PVecByte
-// Byte sibling of unbox_f64: rebuild a typed PVecByte from a boxed PVec. Reads
-// each boxed Byte (ref.i31) via `get` and pushes it into builder_push_byte (which
-// unboxes via the family leaf_store), so a boxed Vector<Byte> — e.g. a readfile
-// result — can re-enter typed code.
-fn unbox_byte_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_byte",
-    params: [pvec_null()],
-    results: [pvec_byte_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_byte"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .Call("builder_push_byte"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_byte"),
     ],
   }
 }
@@ -3884,9 +3657,23 @@ fn wrap_leaf_fn() FuncDef {
 
 // concat(a: PVec?, b: PVec?) -> PVec
 fn concat_fn() FuncDef {
+  concat_with([
+    .LocalGet(0),
+    .Call("builder_from"),
+    .LocalSet(2),
+    .LocalGet(2),
+    .LocalGet(1),
+    .Call("builder_extend"),
+    .LocalGet(2),
+    .Call("builder_freeze"),
+  ])
+}
+
+/// `short_b` joins the vectors in locals 0 and 1 when the second has no tree. It may use
+/// the array in local 2.
+pub fn concat_with(short_b: Vector<Instr>) FuncDef {
   p_a := 0
   p_b := 1
-  l_builder := 2
   l_a_node := 3
   l_a_shift := 4
   l_merged := 5
@@ -3923,16 +3710,7 @@ fn concat_fn() FuncDef {
               .RefIsNull,
               .If(
                 .Some(pvec_ref()),
-                [
-                  .LocalGet(p_a),
-                  .Call("builder_from"),
-                  .LocalSet(l_builder),
-                  .LocalGet(l_builder),
-                  .LocalGet(p_b),
-                  .Call("builder_extend"),
-                  .LocalGet(l_builder),
-                  .Call("builder_freeze"),
-                ],
+                short_b,
                 [
                   .LocalGet(p_a),
                   .RefAsNonNull,
@@ -5209,69 +4987,6 @@ fn gather_fn() FuncDef {
   }
 }
 
-// builder_push_bool(builder: Array?, elem: Bool anyref) -> void
-// Same as builder_push_i64 but the boxed element is a ref.i31 (Bool fits an
-// i31), so it is decoded with RefCast(.I31)+I31GetU to a raw i32 instead of
-// unwrapping a BoxedInt struct. Leaves are ArrayBool (i32) and the prefix is a
-// PVecBool. Boxed element in so the typed-vector router can swap
-// builder_push -> builder_push_bool without rewriting the push argument.
-// box_bool(vec: PVecBool?) -> PVec
-// Reverse of unbox_bool: rebuild a boxed PVec from a typed PVecBool. Reads each
-// raw i32 leaf via get_bool and wraps it into a ref.i31 (Bool fits an i31)
-// before pushing into the universal boxed builder.
-// unbox_bool(vec: PVec?) -> PVecBool
-// Reverse of box_bool: rebuild a typed PVecBool from a boxed PVec. Each boxed
-// element is a ref.i31 (Bool fits an i31), decoded with RefCast(.I31)+I31GetU
-// to a raw i32 and pushed straight into the typed builder (builder_push_bool_raw).
-fn unbox_bool_fn() FuncDef {
-  // p0=vec (boxed PVec); L1=n, L2=i, L3=typed builder (boxed Array handle)
-  .{
-    name: "unbox_bool",
-    params: [pvec_null()],
-    results: [pvec_bool_null()],
-    locals: [.I32, .I32, arr_null()],
-    body: [
-      .LocalGet(0),
-      .Call("len"),
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Call("builder_new_bool"),
-      .LocalSet(3),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeS,
-              .BrIf("brk"),
-              .LocalGet(3),
-              .LocalGet(0),
-              .LocalGet(2),
-              .Call("get"),
-              .RefCast(false, .I31),
-              .I31GetU,
-              .Call("builder_push_bool_raw"),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(3),
-      .Call("builder_freeze_bool"),
-    ],
-  }
-}
-
 // Typed sort element descriptor. The trie/vector scaffolding is shared; only
 // leaf array type, boxed input/output type, value type, and comparison op vary.
 type VecElem = .{
@@ -5319,9 +5034,119 @@ fn sort_typed_fn(e: VecElem) FuncDef {
   p_vec := 0
   l_n := 1
   l_src := 2
-  l_aux := 3
   l_i := 4
   l_builder := 5
+  load: Vector<Instr> = [
+    .LocalGet(l_n),
+    .ArrayNewDefault(e.arr_ty),
+    .LocalSet(l_src),
+    .LocalGet(l_n),
+    .ArrayNewDefault(e.arr_ty),
+    .LocalSet(3),
+    .I32Const(0),
+    .LocalSet(l_i),
+    .Block(
+      "copy_brk",
+      .None,
+      [
+        .Loop(
+          "copy_lp",
+          .None,
+          [
+            .LocalGet(l_i),
+            .LocalGet(l_n),
+            .I32GeS,
+            .BrIf("copy_brk"),
+            .LocalGet(l_src),
+            .RefAsNonNull,
+            .LocalGet(l_i),
+            .LocalGet(p_vec),
+            .LocalGet(l_i),
+            .Call("get"),
+            .RefCast(false, .Named(e.boxed_ty)),
+            .StructGet(e.boxed_ty, 0),
+            .ArraySet(e.arr_ty),
+            .LocalGet(l_i),
+            .I32Const(1),
+            .I32Add,
+            .LocalSet(l_i),
+            .Br("copy_lp"),
+          ],
+        ),
+      ],
+    ),
+  ]
+  finish: Vector<Instr> = [
+    .Call("builder_new"),
+    .LocalSet(l_builder),
+    .I32Const(0),
+    .LocalSet(l_i),
+    .Block(
+      "push_brk",
+      .None,
+      [
+        .Loop(
+          "push_lp",
+          .None,
+          [
+            .LocalGet(l_i),
+            .LocalGet(l_n),
+            .I32GeS,
+            .BrIf("push_brk"),
+            .LocalGet(l_builder),
+            .LocalGet(l_src),
+            .RefAsNonNull,
+            .LocalGet(l_i),
+            .ArrayGet(e.arr_ty),
+            .StructNew(e.boxed_ty),
+            .Call("builder_push"),
+            .LocalGet(l_i),
+            .I32Const(1),
+            .I32Add,
+            .LocalSet(l_i),
+            .Br("push_lp"),
+          ],
+        ),
+      ],
+    ),
+    .LocalGet(l_builder),
+    .Call("builder_freeze"),
+  ]
+  e.sort_between(pvec_null(), pvec_ref(), "len", load, finish)
+}
+
+/// Sorts a vector of numbers in whichever form it has. `load` creates the arrays in locals 2
+/// and 3, of the length in local 1, and fills the first one from the vector in local 0.
+/// `finish` makes a vector of the first one.
+pub fn sort_numbers_between(
+  elem: ValType,
+  vec: ValType,
+  result: ValType,
+  len: String,
+  load: Vector<Instr>,
+  finish: Vector<Instr>,
+) FuncDef {
+  e := if elem == ValType.F64 {
+    elem_f64()
+  } else {
+    elem_i64()
+  }
+  e.sort_between(vec, result, len, load, finish)
+}
+
+fn sort_between(
+  e: VecElem,
+  vec: ValType,
+  result: ValType,
+  len: String,
+  load: Vector<Instr>,
+  finish: Vector<Instr>,
+) FuncDef {
+  p_vec := 0
+  l_n := 1
+  l_src := 2
+  l_aux := 3
+  l_i := 4
   l_width := 6
   l_lo := 7
   l_mid := 8
@@ -5334,8 +5159,8 @@ fn sort_typed_fn(e: VecElem) FuncDef {
   // L6=width, L7=lo, L8=mid, L9=hi, L10=j, L11=k, L12=tmp(typed[])
   .{
     name: "sort_${e.suffix}",
-    params: [pvec_null()],
-    results: [pvec_ref()],
+    params: [vec],
+    results: [result],
     locals: [
       .I32,
       e.arr_null,
@@ -5352,267 +5177,197 @@ fn sort_typed_fn(e: VecElem) FuncDef {
     ],
     body: [
       .LocalGet(p_vec),
-      .Call("len"),
+      .Call(len),
       .LocalSet(l_n),
       .LocalGet(l_n),
       .I32Const(1),
       .I32LeS,
       .If(
-        .Some(pvec_ref()),
+        .Some(result),
         [.LocalGet(p_vec), .RefAsNonNull],
-        [
-          .LocalGet(l_n),
-          .ArrayNewDefault(e.arr_ty),
-          .LocalSet(l_src),
-          .LocalGet(l_n),
-          .ArrayNewDefault(e.arr_ty),
-          .LocalSet(l_aux),
-          .I32Const(0),
-          .LocalSet(l_i),
-          .Block(
-            "copy_brk",
-            .None,
-            [
-              .Loop(
-                "copy_lp",
-                .None,
-                [
-                  .LocalGet(l_i),
-                  .LocalGet(l_n),
-                  .I32GeS,
-                  .BrIf("copy_brk"),
-                  .LocalGet(l_src),
-                  .RefAsNonNull,
-                  .LocalGet(l_i),
-                  .LocalGet(p_vec),
-                  .LocalGet(l_i),
-                  .Call("get"),
-                  .RefCast(false, .Named(e.boxed_ty)),
-                  .StructGet(e.boxed_ty, 0),
-                  .ArraySet(e.arr_ty),
-                  .LocalGet(l_i),
-                  .I32Const(1),
-                  .I32Add,
-                  .LocalSet(l_i),
-                  .Br("copy_lp"),
-                ],
-              ),
-            ],
-          ),
-          .I32Const(1),
-          .LocalSet(l_width),
-          .Block(
-            "w_brk",
-            .None,
-            [
-              .Loop(
-                "w_lp",
-                .None,
-                [
-                  .LocalGet(l_width),
-                  .LocalGet(l_n),
-                  .I32GeS,
-                  .BrIf("w_brk"),
-                  .I32Const(0),
-                  .LocalSet(l_lo),
-                  .Block(
-                    "lo_brk",
-                    .None,
-                    [
-                      .Loop(
-                        "lo_lp",
-                        .None,
-                        [
-                          .LocalGet(l_lo),
-                          .LocalGet(l_n),
-                          .I32GeS,
-                          .BrIf("lo_brk"),
-                          .LocalGet(l_lo),
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_n),
-                          .LocalGet(l_lo),
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_n),
-                          .I32LtS,
-                          .Select,
-                          .LocalSet(l_mid),
-                          .LocalGet(l_lo),
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_n),
-                          .LocalGet(l_lo),
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_n),
-                          .I32LtS,
-                          .Select,
-                          .LocalSet(l_hi),
-                          .LocalGet(l_lo),
-                          .LocalSet(l_i),
-                          .LocalGet(l_mid),
-                          .LocalSet(l_j),
-                          .LocalGet(l_lo),
-                          .LocalSet(l_k),
-                          .Block(
-                            "m_brk",
-                            .None,
-                            [
-                              .Loop(
-                                "m_lp",
-                                .None,
-                                [
-                                  .LocalGet(l_k),
-                                  .LocalGet(l_hi),
-                                  .I32GeS,
-                                  .BrIf("m_brk"),
-                                  .LocalGet(l_aux),
-                                  .RefAsNonNull,
-                                  .LocalGet(l_k),
-                                  .LocalGet(l_i),
-                                  .LocalGet(l_mid),
-                                  .I32GeS,
-                                  .If(
-                                    .Some(e.elem_ty),
-                                    [
-                                      .LocalGet(l_src),
-                                      .RefAsNonNull,
-                                      .LocalGet(l_j),
-                                      .ArrayGet(e.arr_ty),
-                                      .LocalGet(l_j),
-                                      .I32Const(1),
-                                      .I32Add,
-                                      .LocalSet(l_j),
-                                    ],
-                                    [
-                                      .LocalGet(l_j),
-                                      .LocalGet(l_hi),
-                                      .I32GeS,
-                                      .If(
-                                        .Some(e.elem_ty),
-                                        [
-                                          .LocalGet(l_src),
-                                          .RefAsNonNull,
-                                          .LocalGet(l_i),
-                                          .ArrayGet(e.arr_ty),
-                                          .LocalGet(l_i),
-                                          .I32Const(1),
-                                          .I32Add,
-                                          .LocalSet(l_i),
-                                        ],
-                                        [
-                                          .LocalGet(l_src),
-                                          .RefAsNonNull,
-                                          .LocalGet(l_i),
-                                          .ArrayGet(e.arr_ty),
-                                          .LocalGet(l_src),
-                                          .RefAsNonNull,
-                                          .LocalGet(l_j),
-                                          .ArrayGet(e.arr_ty),
-                                          e.le_op,
-                                          .If(
-                                            .Some(e.elem_ty),
-                                            [
-                                              .LocalGet(l_src),
-                                              .RefAsNonNull,
-                                              .LocalGet(l_i),
-                                              .ArrayGet(e.arr_ty),
-                                              .LocalGet(l_i),
-                                              .I32Const(1),
-                                              .I32Add,
-                                              .LocalSet(l_i),
-                                            ],
-                                            [
-                                              .LocalGet(l_src),
-                                              .RefAsNonNull,
-                                              .LocalGet(l_j),
-                                              .ArrayGet(e.arr_ty),
-                                              .LocalGet(l_j),
-                                              .I32Const(1),
-                                              .I32Add,
-                                              .LocalSet(l_j),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                  .ArraySet(e.arr_ty),
-                                  .LocalGet(l_k),
-                                  .I32Const(1),
-                                  .I32Add,
-                                  .LocalSet(l_k),
-                                  .Br("m_lp"),
-                                ],
-                              ),
-                            ],
-                          ),
-                          .LocalGet(l_lo),
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalGet(l_width),
-                          .I32Add,
-                          .LocalSet(l_lo),
-                          .Br("lo_lp"),
-                        ],
-                      ),
-                    ],
-                  ),
-                  .LocalGet(l_src),
-                  .LocalSet(l_tmp),
-                  .LocalGet(l_aux),
-                  .LocalSet(l_src),
-                  .LocalGet(l_tmp),
-                  .LocalSet(l_aux),
-                  .LocalGet(l_width),
-                  .I32Const(1),
-                  .I32Shl,
-                  .LocalSet(l_width),
-                  .Br("w_lp"),
-                ],
-              ),
-            ],
-          ),
-          .Call("builder_new"),
-          .LocalSet(l_builder),
-          .I32Const(0),
-          .LocalSet(l_i),
-          .Block(
-            "push_brk",
-            .None,
-            [
-              .Loop(
-                "push_lp",
-                .None,
-                [
-                  .LocalGet(l_i),
-                  .LocalGet(l_n),
-                  .I32GeS,
-                  .BrIf("push_brk"),
-                  .LocalGet(l_builder),
-                  .LocalGet(l_src),
-                  .RefAsNonNull,
-                  .LocalGet(l_i),
-                  .ArrayGet(e.arr_ty),
-                  .StructNew(e.boxed_ty),
-                  .Call("builder_push"),
-                  .LocalGet(l_i),
-                  .I32Const(1),
-                  .I32Add,
-                  .LocalSet(l_i),
-                  .Br("push_lp"),
-                ],
-              ),
-            ],
-          ),
-          .LocalGet(l_builder),
-          .Call("builder_freeze"),
-        ],
+        load
+          .concat([
+            .I32Const(1),
+            .LocalSet(l_width),
+            .Block(
+              "w_brk",
+              .None,
+              [
+                .Loop(
+                  "w_lp",
+                  .None,
+                  [
+                    .LocalGet(l_width),
+                    .LocalGet(l_n),
+                    .I32GeS,
+                    .BrIf("w_brk"),
+                    .I32Const(0),
+                    .LocalSet(l_lo),
+                    .Block(
+                      "lo_brk",
+                      .None,
+                      [
+                        .Loop(
+                          "lo_lp",
+                          .None,
+                          [
+                            .LocalGet(l_lo),
+                            .LocalGet(l_n),
+                            .I32GeS,
+                            .BrIf("lo_brk"),
+                            .LocalGet(l_lo),
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_n),
+                            .LocalGet(l_lo),
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_n),
+                            .I32LtS,
+                            .Select,
+                            .LocalSet(l_mid),
+                            .LocalGet(l_lo),
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_n),
+                            .LocalGet(l_lo),
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_n),
+                            .I32LtS,
+                            .Select,
+                            .LocalSet(l_hi),
+                            .LocalGet(l_lo),
+                            .LocalSet(l_i),
+                            .LocalGet(l_mid),
+                            .LocalSet(l_j),
+                            .LocalGet(l_lo),
+                            .LocalSet(l_k),
+                            .Block(
+                              "m_brk",
+                              .None,
+                              [
+                                .Loop(
+                                  "m_lp",
+                                  .None,
+                                  [
+                                    .LocalGet(l_k),
+                                    .LocalGet(l_hi),
+                                    .I32GeS,
+                                    .BrIf("m_brk"),
+                                    .LocalGet(l_aux),
+                                    .RefAsNonNull,
+                                    .LocalGet(l_k),
+                                    .LocalGet(l_i),
+                                    .LocalGet(l_mid),
+                                    .I32GeS,
+                                    .If(
+                                      .Some(e.elem_ty),
+                                      [
+                                        .LocalGet(l_src),
+                                        .RefAsNonNull,
+                                        .LocalGet(l_j),
+                                        .ArrayGet(e.arr_ty),
+                                        .LocalGet(l_j),
+                                        .I32Const(1),
+                                        .I32Add,
+                                        .LocalSet(l_j),
+                                      ],
+                                      [
+                                        .LocalGet(l_j),
+                                        .LocalGet(l_hi),
+                                        .I32GeS,
+                                        .If(
+                                          .Some(e.elem_ty),
+                                          [
+                                            .LocalGet(l_src),
+                                            .RefAsNonNull,
+                                            .LocalGet(l_i),
+                                            .ArrayGet(e.arr_ty),
+                                            .LocalGet(l_i),
+                                            .I32Const(1),
+                                            .I32Add,
+                                            .LocalSet(l_i),
+                                          ],
+                                          [
+                                            .LocalGet(l_src),
+                                            .RefAsNonNull,
+                                            .LocalGet(l_i),
+                                            .ArrayGet(e.arr_ty),
+                                            .LocalGet(l_src),
+                                            .RefAsNonNull,
+                                            .LocalGet(l_j),
+                                            .ArrayGet(e.arr_ty),
+                                            e.le_op,
+                                            .If(
+                                              .Some(e.elem_ty),
+                                              [
+                                                .LocalGet(l_src),
+                                                .RefAsNonNull,
+                                                .LocalGet(l_i),
+                                                .ArrayGet(e.arr_ty),
+                                                .LocalGet(l_i),
+                                                .I32Const(1),
+                                                .I32Add,
+                                                .LocalSet(l_i),
+                                              ],
+                                              [
+                                                .LocalGet(l_src),
+                                                .RefAsNonNull,
+                                                .LocalGet(l_j),
+                                                .ArrayGet(e.arr_ty),
+                                                .LocalGet(l_j),
+                                                .I32Const(1),
+                                                .I32Add,
+                                                .LocalSet(l_j),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                    .ArraySet(e.arr_ty),
+                                    .LocalGet(l_k),
+                                    .I32Const(1),
+                                    .I32Add,
+                                    .LocalSet(l_k),
+                                    .Br("m_lp"),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            .LocalGet(l_lo),
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalGet(l_width),
+                            .I32Add,
+                            .LocalSet(l_lo),
+                            .Br("lo_lp"),
+                          ],
+                        ),
+                      ],
+                    ),
+                    .LocalGet(l_src),
+                    .LocalSet(l_tmp),
+                    .LocalGet(l_aux),
+                    .LocalSet(l_src),
+                    .LocalGet(l_tmp),
+                    .LocalSet(l_aux),
+                    .LocalGet(l_width),
+                    .I32Const(1),
+                    .I32Shl,
+                    .LocalSet(l_width),
+                    .Br("w_lp"),
+                  ],
+                ),
+              ],
+            ),
+          ])
+          .concat(finish),
       ),
     ],
   }

@@ -221,6 +221,7 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .I64GtS => .{ pops: 2, pushes: 1 },
     .I64LeS => .{ pops: 2, pushes: 1 },
     .I64GeS => .{ pops: 2, pushes: 1 },
+    .I64LtU => .{ pops: 2, pushes: 1 },
     .I64And => .{ pops: 2, pushes: 1 },
     .I64Or => .{ pops: 2, pushes: 1 },
     .I64Xor => .{ pops: 2, pushes: 1 },
@@ -305,5 +306,6 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .MemoryGrow => .{ pops: 1, pushes: 1 },
     .MemorySize => .{ pops: 0, pushes: 1 },
     .SpanMark(_) => .{ pops: 0, pushes: 0 },
+    .Unlikely => .{ pops: 0, pushes: 0 },
   }
 }

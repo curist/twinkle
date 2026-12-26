@@ -63,6 +63,7 @@ pub type Instr = {
   I64GtS,
   I64LeS,
   I64GeS,
+  I64LtU,
   I64And,
   I64Or,
   I64Xor,
@@ -150,6 +151,9 @@ pub type Instr = {
   // originate at `Span`. `encode_instrs` emits no bytes for it and instead
   // notes (current body offset -> span) in the function's debug line program.
   SpanMark(Span),
+  // Zero-byte pseudo-instruction: the `If` that follows is hardly ever entered. The
+  // engine then keeps what the code around it needs in registers.
+  Unlikely,
 }
 
 // ── Function definitions ────────────────────────────────────────────

@@ -263,7 +263,7 @@ flag was retired), the bulk-freeze made it a strict win at every mutation
 density, and boot's own two regions lower correctly (self-host fixed point).
 
 The deferred work is captured, with its real dependencies and value ranking, in
-**[docs/plans/mutvec-later-slices.md](../mutvec-later-slices.md)**:
+**[docs/plans/mutvec-later-slices.md](mutvec-later-slices.md)**:
 
 - `Bool` / `Float` / boxed element families — generalize the seven `mutvec_*`
   ops over `PVecFamily` (depends on [rt-arr-family-dedup.md](../rt-arr-family-dedup.md);

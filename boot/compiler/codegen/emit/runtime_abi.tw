@@ -23,11 +23,15 @@ pub fn is_host_vector_arg(name: String, index: Int) Bool {
 
 // The builder buffer (the transient builder handle) is held in an erased
 // anyref local; its arg-0 position in push/extend/freeze must be cast back to
-// the concrete builder type before the call. Covers both families.
+// the concrete builder type before the call.
 pub fn is_builder_buffer_arg(name: String, index: Int) Bool {
   index == 0
     and (name == "vector$builder_push"
       or name == "vector$builder_freeze"
+      or name == "vector$builder_push_raw_i64"
+      or name == "vector$builder_push_raw_bool"
+      or name == "vector$builder_push_raw_f64"
+      or name == "vector$builder_push_raw_byte"
       or name == "vector$builder_push_i64"
       or name == "vector$builder_freeze_i64"
       or name == "vector$builder_push_bool"
@@ -35,21 +39,22 @@ pub fn is_builder_buffer_arg(name: String, index: Int) Bool {
       or name == "vector$builder_push_f64"
       or name == "vector$builder_freeze_f64"
       or name == "vector$builder_push_byte"
-      or name == "vector$builder_freeze_byte"
-      or name == "string$builder_extend"
-      or name == "string$builder_freeze")
+      or name == "vector$builder_freeze_byte")
 }
 
-// The in-builder append op (vector push / string extend) returns void but is
+// The in-builder append op returns void but is
 // bound to a non-void (now-dead) result local by the loop rewrite, so a default
 // placeholder value must be pushed before the local.set.
 pub fn is_builder_void_push(name: String) Bool {
   name == "vector$builder_push"
+    or name == "vector$builder_push_raw_i64"
+    or name == "vector$builder_push_raw_bool"
+    or name == "vector$builder_push_raw_f64"
+    or name == "vector$builder_push_raw_byte"
     or name == "vector$builder_push_i64"
     or name == "vector$builder_push_bool"
     or name == "vector$builder_push_f64"
     or name == "vector$builder_push_byte"
-    or name == "string$builder_extend"
 }
 
 // The builder seed (from/new) returns the raw builder handle, which is stored
@@ -61,20 +66,17 @@ pub fn is_builder_seed(name: String) Bool {
     or name == "vector$builder_new_f64"
     or name == "vector$builder_new_byte"
     or name == "vector$builder_from"
-    or name == "string$builder_from"
+    or name == "vector$builder_from_i64"
+    or name == "vector$builder_from_bool"
+    or name == "vector$builder_from_f64"
+    or name == "vector$builder_from_byte"
 }
 
 // ABI shim: builder regions keep transient builders as erased anyref locals;
 // cast back to the concrete builder type before the push/extend/freeze call.
 pub fn emit_builder_arg_shim(entry_name: String, index: Int, buf: Vector<Instr>) Vector<Instr> {
   if is_builder_buffer_arg(entry_name, index) {
-    cast_type := if entry_name == "string$builder_extend" or entry_name == "string$builder_freeze" {
-      "rt_types__StrBuilder"
-    } else {
-      "rt_types__Array"
-    }
-
-    return buf.append(.RefCast(true, .Named(cast_type)))
+    return buf.append(.RefCast(true, .Named("rt_types__Array")))
   }
 
   buf

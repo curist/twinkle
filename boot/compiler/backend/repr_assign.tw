@@ -20,11 +20,13 @@
 //! pass (it would require tracking which anyrefs previously held typed sums).
 
 use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo}
+use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{
   WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, val_type_of_mono,
 }
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_by_pvec_name}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -44,13 +46,15 @@ pub fn assign_repr_for_module(
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
 ) Vector<PreparedFunc> {
-  // Builtin ids whose *result* is a transient builder handle (vector or
-  // string family); their result slots erase to OpaqueAnyref. Mirrors
+  // Builtin ids whose *result* is a transient builder of a vector; their result slots erase to OpaqueAnyref. Mirrors
   // `builder_slot_ids`'s `creators` map in codegen/emit.tw.
   creators: Dict<Int, Bool> = Dict.new()
   creators[builtins.id("vector$builder_new").id] = true
   creators[builtins.id("vector$builder_from").id] = true
-  creators[builtins.id("string$builder_from").id] = true
+  for f in all_families() {
+    creators[builtins.id("vector$builder_new${f.suffix}").id] = true
+    creators[builtins.id("vector$builder_from${f.suffix}").id] = true
+  }
   cache := ReprAssignCache.{
     repr_cache: Dict.new(),
     val_type_cache: Dict.new(),
@@ -161,11 +165,19 @@ fn scan_op(
 // ── ReprKind derivation ─────────────────────────────────────────────
 type ReprWasmResult = .{ repr: ReprKind, wasm_type: ValType, cache: ReprAssignCache }
 
-// Single source of truth for the *default* vector repr. Vectors are TypedRef
-// (boxed PVec ABI) by default; a PVecI64 physical repr comes only from
-// site-aware sources (route_typed_vec slots, typed-storage layout), never here.
+// The type alone tells how a vector is stored.
 fn vector_default_repr(mono: MonoType) ReprKind {
-  .TypedRef(mono)
+  case elem_family_of(mono) {
+    .Some(fam) => typed_repr(fam),
+    .None => .TypedRef(mono),
+  }
+}
+
+fn typed_repr(fam: ElemFamily) ReprKind {
+  case elem_repr_of_mono_key(fam.mono_key) {
+    .Some(elem) => .TypedVec(elem),
+    .None => error("repr_assign: no typed storage for ${fam.mono_key}"),
+  }
 }
 
 type CachedLayoutResult = .{ layout: WasmLayout, cache: ReprAssignCache }
@@ -255,6 +267,10 @@ fn repr_of_named_cached(mono: MonoType, env: ResolvedEnv, cache: ReprAssignCache
     .Closure(_) => .{ repr: .ClosureRef, cache: cache2 },
     .Cell_(_) => .{ repr: .TypedRef(mono), cache: cache2 },
     .Vector_(_) => .{ repr: vector_default_repr(mono), cache: cache2 },
+    .TypedVector_(name) => case family_by_pvec_name(name) {
+      .Some(fam) => .{ repr: typed_repr(fam), cache: cache2 },
+      .None => error("repr_assign: ${name} is not a typed vector"),
+    },
     .Dict_(_, _) => .{ repr: .TypedRef(mono), cache: cache2 },
     .Iterator_(_) => .{ repr: .TypedRef(mono), cache: cache2 },
     // Alias resolves to a scalar-backed type (Int, Float, Bool, Byte, Void,

@@ -3,7 +3,6 @@
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId, SlotInfo}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
-use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, LocalEntry, lookup_func_sym, lookup_slot}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
@@ -409,22 +408,6 @@ fn emit_capture_extract(cap: SlotInfo, ctx: EmitCtx, body: Vector<Instr>) Vector
   }
 }
 
-// Convert the target's physical result to the generic representation of its return
-// type. A function may return an unboxed typed vector to its direct callers, but a
-// call through a function value only knows the declared type.
-fn emit_generic_return(func: PreparedFunc, ctx: EmitCtx, body: Vector<Instr>) Vector<Instr> {
-  case func.phys_return {
-    .Some(vt) => emit_coerce_stack(
-      vt,
-      val_type_of_mono(func.return_mono, ctx.env),
-      func.return_mono,
-      ctx,
-      body,
-    ),
-    .None => body,
-  }
-}
-
 fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) FuncDef {
   // Universal trampoline: (env: anyref, args: anyref) → anyref
   tramp_sym := "$tramp_${func.func_id.id}"
@@ -453,7 +436,6 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
   }
 
   body = .append(.Call(func_sym))
-  body = emit_generic_return(func, ctx, body)
 
   case func.return_mono {
     .Void => {
@@ -491,11 +473,7 @@ fn emit_typed_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) Fu
 
   // A tail call through a function value enters here, so this has to be a tail call
   // too; a plain call would leave one frame behind for each step of a recursion.
-  // Converting the result has to happen after the call returns.
-  body = case func.phys_return {
-    .Some(_) => emit_generic_return(func, ctx, body.append(.Call(func_sym))),
-    .None => body.append(.ReturnCall(func_sym)),
-  }
+  body = .append(.ReturnCall(func_sym))
 
   // Build typed functype params: [ref null ClosureEnv, param_types...]
   params: Vector<ValType> = [.Ref(true, .Named("rt_types__ClosureEnv"))]

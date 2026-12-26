@@ -25,6 +25,8 @@ pub type WasmLayout = {
   Sum(WasmSumLayout),
   Closure(WasmClosureLayout),
   Vector_(WasmLayout),
+  // A vector that is unboxed because of its type, by the name of its struct.
+  TypedVector_(String),
   Dict_(WasmLayout, WasmLayout),
   Iterator_(WasmIteratorLayout),
   Cell_(WasmLayout),
@@ -120,20 +122,11 @@ pub fn lib_record_id(struct_sym: String) String {
 }
 
 // ── layout_of ───────────────────────────────────────────────────────
-pub fn layout_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
-  layout_of_with_facts(ty, env, env.typed_vector_fields, env.typed_vector_payloads)
-}
-
 pub fn layout_of_backend(ty: MonoType, ctx: BackendContext) WasmLayout {
-  layout_of_with_facts(ty, ctx.env, ctx.typed_vector_fields, ctx.typed_vector_payloads)
+  layout_of(ty, ctx.env)
 }
 
-fn layout_of_with_facts(
-  ty: MonoType,
-  env: ResolvedEnv,
-  typed_vector_fields: Dict<String, Bool>,
-  typed_vector_payloads: Dict<String, Bool>,
-) WasmLayout {
+pub fn layout_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
   case ty {
     .Int => .Scalar(.WI64),
     .Float => .Scalar(.WF64),
@@ -144,8 +137,11 @@ fn layout_of_with_facts(
     .ExternRef(_) => .Scalar(.WExternref),
     .String => .Scalar(.WAnyref),
     .Never => error("layout_of called on Never — must be handled as unreachable"),
-    .Named(tid, args) => layout_of_named(tid, args, env, typed_vector_fields, typed_vector_payloads),
-    .Vector(elem) => .Vector_(layout_hint_of(elem, env)),
+    .Named(tid, args) => layout_of_named(tid, args, env),
+    .Vector(elem) => case elem_family_of(ty) {
+      .Some(fam) => .TypedVector_(fam.pvec_type),
+      .None => .Vector_(layout_hint_of(elem, env)),
+    },
     .Dict(k, v) => .Dict_(layout_hint_of(k, env), layout_hint_of(v, env)),
     .Function(params, ret) => layout_of_function(params, ret, env),
     .Optional(inner) => layout_of_optional(inner, env),
@@ -222,8 +218,6 @@ fn layout_of_named(
   tid: TypeId,
   args: Vector<MonoType>,
   env: ResolvedEnv,
-  typed_vector_fields: Dict<String, Bool>,
-  typed_vector_payloads: Dict<String, Bool>,
 ) WasmLayout {
   if is_cell_type(env, tid) {
     inner := if args.len() > 0 {
@@ -285,18 +279,7 @@ fn layout_of_named(
       field_layouts := collect f, i in fields {
         // Substitute type params with concrete args
         field_ty := subst_type_params(f.ty, type_params, args)
-
-        // Typed-field key uses the field's position i, which equals its FieldId.id
-        // (record fields are numbered 0..n-1 positionally); matches the "${tid}:${fid}"
-        // keys the typed-field analysis produces from ARecord/ARecordGet FieldIds.
-        vt: ValType = if typed_vector_fields.has("${tid.id}:${i}") {
-          case elem_family_of(field_ty) {
-            .Some(fam) => .Ref(true, .Named(fam.pvec_type)),
-            .None => val_type_of_mono(field_ty, env),
-          }
-        } else {
-          val_type_of_mono(field_ty, env)
-        }
+        vt := val_type_of_mono(field_ty, env)
         WasmFieldLayout.{ field_id: .{ id: i }, name: f.name, val_type: vt }
       }
       .Record(WasmRecordLayout.{ type_id: tid, sym, fields: field_layouts })
@@ -315,8 +298,6 @@ fn layout_of_named(
         type_params,
         variants,
         env,
-        typed_vector_fields,
-        typed_vector_payloads,
       )
     },
     .Alias(name, type_params, target) => {
@@ -327,11 +308,9 @@ fn layout_of_named(
       }
 
       // Resolve alias and compute layout of the target
-      layout_of_with_facts(
+      layout_of(
         subst_type_params(target, type_params, args),
         env,
-        typed_vector_fields,
-        typed_vector_payloads,
       )
     },
   }
@@ -344,8 +323,6 @@ fn layout_of_sum_def(
   type_params: Vector<ResolvedTypeParam>,
   variants: Vector<ResolvedVariant>,
   env: ResolvedEnv,
-  typed_vector_fields: Dict<String, Bool>,
-  typed_vector_payloads: Dict<String, Bool>,
 ) WasmLayout {
   sym := nominal_struct_sym(name, .Named(tid, args))
 
@@ -354,15 +331,7 @@ fn layout_of_sum_def(
   var_layouts := collect v, i in variants {
     payload_types := collect f, j in v.fields {
       field_ty := subst_type_params(f, type_params, args)
-      vt: ValType = if typed_vector_payloads.has("${tid.id}:${i}:${j}") {
-        case elem_family_of(field_ty) {
-          .Some(fam) => .Ref(true, .Named(fam.pvec_type)),
-          .None => val_type_of_mono(field_ty, env),
-        }
-      } else {
-        val_type_of_mono(field_ty, env)
-      }
-      vt
+      val_type_of_mono(field_ty, env)
     }
     vl := WasmVariantLayout.{
       variant_id: .{ id: i },
@@ -479,6 +448,7 @@ pub fn val_type_of(layout: WasmLayout) ValType {
     .Sum(s) => .Ref(true, .Named(s.sym)),
     .Closure(c) => .Ref(true, .Named(c.closure_sym)),
     .Vector_(_) => .Ref(true, .Named("rt_types__PVec")),
+    .TypedVector_(name) => .Ref(true, .Named(name)),
     .Dict_(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Iterator_(it) => .Ref(true, .Named(it.state_sym)),
     .Cell_(inner) => .Ref(true, .Named("$Cell_${inner.cell_layout_key()}")),
@@ -497,6 +467,7 @@ fn val_type_key(layout: WasmLayout) String {
     .Sum(s) => s.sym,
     .Closure(c) => c.closure_sym,
     .Vector_(_) => "arr",
+    .TypedVector_(name) => name,
     .Dict_(_, _) => "dict",
     .Iterator_(it) => it.state_sym,
     .Cell_(inner) => "cell_${inner.cell_layout_key()}",
@@ -604,7 +575,10 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
         ),
       }
     },
-    .Vector(_) => .Ref(true, .Named("rt_types__PVec")),
+    .Vector(_) => case elem_family_of(ty) {
+      .Some(fam) => .Ref(true, .Named(fam.pvec_type)),
+      .None => .Ref(true, .Named("rt_types__PVec")),
+    },
     .Dict(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Function(_, _) => .Ref(true, .Named("rt_types__Closure")),
     .Optional(inner) => case inner {

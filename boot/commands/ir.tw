@@ -3,29 +3,14 @@
 use @std.proc
 
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
-use compiler.anf.{AnfModule}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
-use compiler.census
+use compiler.codegen.builder_region
 use compiler.codegen.builder_region_produce
-use compiler.codegen.codegen
-use compiler.codegen.dry_run
-use compiler.codegen.mutable_audit
-use compiler.codegen.mutable_produce
-use compiler.codegen.mutvec_aggregate_region
-use compiler.codegen.mutvec_aggregate_verify
-use compiler.codegen.mutvec_param_rewrite
-use compiler.codegen.mutvec_param_verify
 use compiler.codegen.mutvec_region
-use compiler.codegen.ownership_verdicts
-use compiler.codegen.variant_specialize
 use compiler.ir_print
-use compiler.opt.semantics as semantics
-use compiler.ownership
 use compiler.pipeline
-use compiler.resolver.{build_ref_field_table}
-use compiler.summary
 use lib.argparse.app.{ParseResult}
 
 fn has_any_ir_flag(parsed: ParseResult) Bool {
@@ -59,18 +44,6 @@ fn print_ir_stage(title: String, body: String, first: Bool) Bool {
   )
   print(body)
   false
-}
-
-fn render_cfg_artifacts(artifacts: PipelineArtifacts) String {
-  b := artifacts.builtins
-  s := semantics
-    .make_prelude_optimizer_semantics(b)
-    .with_ref_fields(build_ref_field_table(artifacts.env))
-  owned := ownership_verdicts.compute_artifacts(artifacts.opt, b, s)
-  variants := summary.compute_variants(owned.view, b, s, owned.table)
-  resolver := variants.make_variant_resolver_for_render()
-  analyzed := ownership.analyze_with_summaries_resolved(owned.view, b, s, owned.table, resolver)
-  summary.render_cfg(owned.view, analyzed, b, s, owned.table, variants)
 }
 
 /// The certified-candidate keys still present in a (post-rewrite) module — i.e.
@@ -124,6 +97,7 @@ fn render_region_rows(
     key := "fn${v.key.func_id} seed L${v.key.seed_site} loop L${v.key.loop_site} folds ${fs} freeze L${v.key.freeze_site} ${v.key.family}"
     consumed := if v.linearly_folded {
       if key_in(post_keys, v.key) {
+        v.reason = "NOT REWRITTEN: another region in its loop has the builder, or the rewrite did not find it"
         "no"
       } else {
         "yes"
@@ -180,93 +154,6 @@ fn mutvec_proof_present(rs: Vector<mutvec_region.MutVecRegion>, proof_id: String
   false
 }
 
-fn aggregate_exit_name(e: mutvec_aggregate_region.AggregateMutVecExit) String {
-  case e {
-    .DeadField => "dead_field",
-    .PublishRecord => "publish_record",
-    .PublishField => "publish_field",
-  }
-}
-
-fn aggregate_verdict_reason(v: mutvec_aggregate_verify.AggregateVerdict) String {
-  case v {
-    .Accept => "accept",
-    .Reject(reason) => case reason {
-      .CarrierAliasSurvives => "carrier-alias-survives",
-      .FieldAliasSurvives => "field-alias-survives",
-      .MixedFieldLineage => "mixed-field-lineage",
-      .RecursiveRouteMissing => "recursive-route-missing",
-      .CalleeRepublishes => "callee-republishes",
-      .ExitUnclassified => "exit-unclassified",
-      .ReprDisagree => "repr-disagree",
-      .UnsupportedScalarField => "unsupported-scalar-field",
-      .UnsupportedScalarArity => "unsupported-scalar-arity",
-    },
-  }
-}
-
-fn param_exit_name(exit: mutvec_param_verify.MutVecParamExit?) String {
-  case exit {
-    .Some(.VectorReturn) => "vector",
-    .Some(.ScalarReturn) => "scalar",
-    .None => "-",
-  }
-}
-
-fn param_func_name(m: AnfModule, id: Int) String {
-  for f in m.functions {
-    if f.func_id.id == id {
-      return f.name
-    }
-  }
-  "f${id.to_string()}"
-}
-
-// Report the committed disposition, not discovery's preliminary verdict: a
-// selected sibling names the emitted flat target, while every other row keeps
-// the fallback produced by the last gate that actually refused the handoff.
-fn render_param_rows(sites: Vector<mutvec_param_rewrite.MutVecParamSiteDecision>, m: AnfModule) String {
-  out := "\nparam-thaw\nsite\ttarget\treceiver\tfamily\texit\tselected_sibling\tfallback_reason\n"
-  for d in sites {
-    c := d.candidate
-    family := case c.family {
-      .Some(f) => f.mono_key,
-      .None => "-",
-    }
-    selected := if d.selected_sibling >= 0 {
-      "f${d.selected_sibling.to_string()}_${param_func_name(m, d.selected_sibling)}"
-    } else {
-      "-"
-    }
-    reason := if d.fallback_reason == "" {
-      "-"
-    } else {
-      d.fallback_reason
-    }
-    site := "f${c.caller.to_string()}/L${c.result.id.to_string()}"
-    receiver := "L${c.receiver.id.to_string()}[${c.receiver_index.to_string()}]"
-    target := param_func_name(m, c.generic_target)
-    out = .concat(
-      "${site}\t${target}\t${receiver}\t${family}\t${param_exit_name(d.exit)}\t${selected}\t${reason}\n",
-    )
-  }
-  out
-}
-
-fn render_aggregate_region_row(r: mutvec_aggregate_region.AggregateMutVecRegion, reason: String) String {
-  scalar_ids := collect s in r.scalar_fields {
-    ".f${s.field.id}"
-  }
-  scalars := if scalar_ids.len() > 0 {
-    scalar_ids.join(",")
-  } else {
-    "-"
-  }
-  "f${r.generic_func.id}\tf${r.clone_func.id}\tp${r.carrier_param}\t.f${r.vector_field.id}\t${r.family}\t${scalars}\t${r.recursive_calls.len()}\t${aggregate_exit_name(
-    r.exit,
-  )}\tfalse\t${reason}\t${r.proof_id}\n"
-}
-
 /// Render the MutVec region-audit table: one additive row per claimed
 /// `MutVec(I64)` region, sourced from `mutvec_region.detect_regions`. `consumed`
 /// reports whether `rewrite_module` ACTUALLY lowered the region — a consumed
@@ -302,95 +189,20 @@ pub fn render_mutvec_rows(artifacts: PipelineArtifacts) String {
   out
 }
 
-/// Render `--census` output: the family tally, plus (when `include_sites`) the
-/// update-site dry-run table joining candidates with ownership verdicts.
-/// Replaces the old per-site `census.render_sites` listing.
-pub fn render_census_report(artifacts: PipelineArtifacts, include_sites: Bool) String {
-  sites := census.census_sites(artifacts.opt, artifacts.builtins)
-  out := "pre-specialization census\n"
-  out = .concat(census.tally_from_sites(sites).render_census())
-  if include_sites {
-    prepared_codegen := codegen.prepare_codegen(artifacts.opt, artifacts.env, artifacts.builtins)
-    s := prepared_codegen.optimizer_semantics
-    owned := ownership_verdicts.compute_artifacts(artifacts.opt, artifacts.builtins, s)
+/// Render `--regions` output: the loops that build a vector or a string in a builder, and the
+/// vectors that one function keeps in growable storage.
+pub fn render_regions(artifacts: PipelineArtifacts) String {
+  b := artifacts.builtins
 
-    // Pre-specialization candidate table (whole-local update sites joined with
-    // verdicts). Informational; the authoritative view is the post-prepare audit.
-    dry := dry_run.dry_run_sites_with_artifacts(artifacts.opt, artifacts.builtins, owned)
-    out = .concat("pre-specialization candidates\n")
-    out = .concat(dry_run.render_dry_run(dry))
-
-    // Authoritative post-prepare audit: consume the same prepared-codegen result
-    // as `link_program`, then re-run the emit selector. This is the authority for
-    // what actually emits, including `record_backed_<family>` rows with
-    // `MutableSelected`.
-    spec := prepared_codegen.specialization
-    produced := prepared_codegen.produced_decisions
-    prepared := prepared_codegen.prepared
-    audit_rows := mutable_audit.audit_prepared_calls(prepared, artifacts.env, artifacts.builtins)
-    out = .concat("\npost-S4 mutable decisions\n")
-    out = .concat(mutable_audit.render_audit_rows(audit_rows))
-    out = .concat(
-      render_param_rows(prepared_codegen.param_sites, prepared_codegen.mutvec_call_decision.module),
-    )
-
-    region_vs := region_fact.region_verdicts(artifacts.opt, artifacts.builtins)
-
-    // "consumed" reflects ACTUAL rewrite application, not mere production: a
-    // certified region is consumed iff it no longer detects as a candidate after
-    // rewrite_module (its fold was replaced). Produced-but-splice-abandoned
-    // regions still detect their fold, so they read "no".
-    post_keys := collect_certified_keys(
-      detect.detect_candidates(prepared_codegen.builder_anf, artifacts.builtins),
-    )
-    out = .concat(render_region_rows(region_vs, post_keys))
-
-    // Phase 8G variant-routing: which callees get an ownership-specialized clone.
-    routes_txt := variant_specialize.render_routes(spec.routes)
-    if routes_txt.len() > 0 {
-      out = .concat("\nvariant routes\n")
-      out = .concat(routes_txt)
-      out = .concat("\n")
-    }
-
-    // Recursive aggregate MutVec carriers: one row per detected record-carried
-    // vector lineage, joined with the verifier verdict. `would_use` stays false
-    // until the decomposed ABI rewrite lands; `reason` is `accept` for a region
-    // the gate would upgrade, else the exact rejection reason.
-    agg := mutvec_aggregate_region.detect_aggregate_regions(spec, artifacts.builtins)
-    if agg.len() > 0 {
-      out = .concat("\nmutvec aggregate regions\n")
-      out = .concat(
-        "func\tclone\tcarrier\tvector_field\tfamily\tscalars\trecursion\texit\twould_use\treason\tproof\n",
-      )
-      for r in agg {
-        verdict := mutvec_aggregate_verify.verify_aggregate_region(r, spec, artifacts.builtins)
-        out = .concat(render_aggregate_region_row(r, aggregate_verdict_reason(verdict)))
-      }
-    }
-
-    // Phase 8H field-backed producer rows (accept/reject reasons for each quartet),
-    // complementing the emit audit above.
-    fb_rows := produced.rows.filter(fn(r) { r.family.contains("record_backed_") })
-    if fb_rows.len() > 0 {
-      out = .concat("\nfield-backed decisions\n")
-      out = .concat(mutable_produce.render_candidate_rows(fb_rows))
-    }
-
-    // MutVec region audit (additive): one row per claimed MutVec(I64) region.
-    // Empty for modules that claim none, so existing census output is unchanged
-    // there.
-    out = .concat(render_mutvec_rows(artifacts))
-  }
-  out
-}
-
-pub fn render_cfg_for_entry(file: String) String {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => error(format_compile_error(err)),
-  }
-  render_cfg_artifacts(artifacts)
+  // "consumed" reflects ACTUAL rewrite application, not mere production: a
+  // certified region is consumed iff it no longer detects as a candidate after
+  // rewrite_module (its fold was replaced). Produced-but-splice-abandoned
+  // regions still detect their fold, so they read "no".
+  rewritten := builder_region.rewrite_module(mutvec_region.rewrite_module(artifacts.opt, b), b)
+  post_keys := collect_certified_keys(detect.detect_candidates(rewritten, b))
+  render_region_rows(region_fact.region_verdicts(artifacts.opt, b), post_keys).concat(
+    render_mutvec_rows(artifacts),
+  )
 }
 
 pub fn run_ir_command(parsed: ParseResult) {
@@ -407,13 +219,8 @@ pub fn run_ir_command(parsed: ParseResult) {
   }
   print_warnings(artifacts.warnings)
 
-  if parsed.has_flag("census") {
-    print(render_census_report(artifacts, parsed.has_flag("sites")))
-    return
-  }
-
-  if parsed.has_flag("cfg") {
-    print(render_cfg_artifacts(artifacts))
+  if parsed.has_flag("regions") {
+    print(render_regions(artifacts))
     return
   }
 

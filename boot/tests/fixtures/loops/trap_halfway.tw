@@ -1,0 +1,13 @@
+// The last write of the loop is out of range. Nothing after it runs.
+fn fill(xs: Vector<Int>, to: Int) Vector<Int> {
+  for i in 0..to {
+    xs[i] = xs[i] + 1
+    println("wrote ${i}")
+  }
+  xs
+}
+
+xs := fill([1, 2, 3], 3)
+println("whole ${xs[2]}")
+xs = fill(xs, 4)
+println("not reached")

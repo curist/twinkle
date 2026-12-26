@@ -97,7 +97,7 @@ fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
 }
 
 // Locals and closures to replace in one function body.
-type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
+pub type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
 
 // A function to finish: where it goes in the output, which body it starts from,
 // and what its captures are called now.
@@ -524,9 +524,14 @@ fn remap_atom(atom: Atom, renames: Renames) Atom {
   }
 }
 
-fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
+pub fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
   case expr {
-    .Let(local, op, sp, body) => .Let(local, remap_op(op, renames), sp, remap_expr(body, renames)),
+    .Let(local, op, sp, body) => .Let(
+      LocalId.{ id: remap_local(local.id, renames.locals) },
+      remap_op(op, renames),
+      sp,
+      remap_expr(body, renames),
+    ),
     .Atom(a) => .Atom(remap_atom(a, renames)),
     .Return(.Some(a)) => .Return(.Some(remap_atom(a, renames))),
     .Return(.None) => .Return(.None),
@@ -536,7 +541,7 @@ fn remap_expr(expr: AnfExpr, renames: Renames) AnfExpr {
   }
 }
 
-fn remap_op(op: AnfOp, renames: Renames) AnfOp {
+pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
   case op {
     .ACall(callee, args) => .ACall(
       remap_atom(callee, renames),
@@ -580,11 +585,10 @@ fn remap_op(op: AnfOp, renames: Renames) AnfOp {
       field_id,
       type_id,
     ),
-    .ARecordUpdate(base, field_id, value, can_reuse, type_id) => .ARecordUpdate(
+    .ARecordUpdate(base, field_id, value, type_id) => .ARecordUpdate(
       remap_atom(base, renames),
       field_id,
       remap_atom(value, renames),
-      can_reuse,
       type_id,
     ),
     .AVariant(type_id, variant_id, args) => .AVariant(

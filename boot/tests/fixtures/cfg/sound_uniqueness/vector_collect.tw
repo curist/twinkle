@@ -1,0 +1,810 @@
+// Vectors made by `collect` and by loops that append, with every way to leave the body.
+// The same steps are made on a vector of strings, which is stored in another way, and the
+// two are compared.
+type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
+
+failed: Cell<Int> = Cell.new(0)
+
+fn report(what: String) Void {
+  println(what)
+  failed.set(failed.get() + 1)
+}
+
+fn check<T>(e: Elems<T>, what: String, got: Vector<T>, want: Vector<String>) Void {
+  text := e.text
+  if got.len() != want.len() {
+    report("${e.name} ${what}: length ${got.len()}, want ${want.len()}")
+    return
+  }
+  for w, i in want {
+    if text(got[i]) != w {
+      report("${e.name} ${what}: ${text(got[i])} at ${i} of ${want.len()}, want ${w}")
+      return
+    }
+  }
+  if got.get(want.len()).is_some() {
+    report("${e.name} ${what}: there is an element after the last")
+  }
+}
+
+fn numbers(from: Int, to: Int) Vector<Int> {
+  out: Vector<Int> = []
+  for i in from..to {
+    out = .append(i)
+  }
+  out
+}
+
+fn texts<T>(e: Elems<T>, from: Vector<Int>) Vector<String> {
+  make := e.make
+  text := e.text
+  from.map(fn(i) { text(make(i)) })
+}
+
+// The result goes on growing and shrinking, next to a version of it that is kept.
+fn check_goes_on<T>(e: Elems<T>, what: String, xs: Vector<T>, from: Vector<Int>) Void {
+  make := e.make
+  want := texts(e, from)
+  kept := xs
+  for i in 0..40 {
+    xs = .append(make(i))
+    if i % 5 == 4 {
+      xs = .drop_last()
+    }
+  }
+  xs[0] = make(5)
+  check(e, "${what}, kept", kept, want)
+  grown := numbers(0, 40).filter(fn(i) { i % 5 != 4 })
+  longer := want.concat(texts(e, grown))
+  longer[0] = texts(e, [5])[0]
+  check(e, "${what}, longer", xs, longer)
+}
+
+fn check_both<T>(e: Elems<T>, what: String, xs: Vector<T>, from: Vector<Int>) Void {
+  check(e, what, xs, texts(e, from))
+  check_goes_on(e, what, xs, from)
+  check(e, "${what}, afterwards", xs, texts(e, from))
+}
+
+// ── Leaving the body ────────────────────────────────────────────────
+fn skipping<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  collect i in 0..n {
+    if i % 3 == 1 {
+      continue
+    }
+    make(i)
+  }
+}
+
+fn stopping<T>(e: Elems<T>, n: Int, at: Int) Vector<T> {
+  make := e.make
+  collect i in 0..n {
+    if i == at {
+      break
+    }
+    make(i)
+  }
+}
+
+fn returning<T>(e: Elems<T>, n: Int, at: Int) Vector<T> {
+  make := e.make
+  whole := collect i in 0..n {
+    if i == at {
+      return [make(i)]
+    }
+    make(i)
+  }
+  whole.append(make(n))
+}
+
+fn trying<T>(e: Elems<T>, n: Int, at: Int) Vector<T>? {
+  make := e.make
+  whole := collect i in 0..n {
+    j: Int? = if i == at {
+      .None
+    } else {
+      .Some(i)
+    }
+    make(try j)
+  }
+  .Some(whole)
+}
+
+fn while_below<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  i := 0
+  collect i < n {
+    i = i + 1
+    make(i - 1)
+  }
+}
+
+fn over_pairs<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  pairs := collect i in 0..n {
+    (i, i + 1)
+  }
+  collect (a, b), i in pairs {
+    make(a + b - i - 1)
+  }
+}
+
+fn deferring<T>(e: Elems<T>, n: Int, log: Cell<Vector<T>>) Vector<T> {
+  make := e.make
+  collect i in 0..n {
+    defer log.update(fn(xs) { xs.append(make(i)) })
+    if i % 2 == 0 {
+      continue
+    }
+    make(i)
+  }
+}
+
+fn left_early<T>(e: Elems<T>, n: Int) Void {
+  all := numbers(0, n)
+  check_both(e, "skipping ${n}", skipping(e, n), all.filter(fn(i) { i % 3 != 1 }))
+  check_both(e, "stopping ${n}", stopping(e, n, n / 2), numbers(0, n / 2))
+  check_both(e, "far end ${n}", stopping(e, 4000000000000, n), all)
+  check_both(
+    e,
+    "returning ${n}",
+    returning(e, n, n / 2),
+    if n == 0 {
+      [0]
+    } else {
+      [n / 2]
+    },
+  )
+  check_both(e, "not returning ${n}", returning(e, n, -1), all.append(n))
+  case trying(e, n, n - 1) {
+    .Some(xs) => if n > 0 {
+      report("${e.name} trying ${n}: ${xs.len()} elements")
+    },
+    .None => {},
+  }
+  check_both(e, "trying ${n}", trying(e, n, -1).unwrap_or([]), all)
+  check_both(e, "while ${n}", while_below(e, n), all)
+  check_both(e, "pairs ${n}", over_pairs(e, n), all)
+  log: Cell<Vector<T>> = Cell.new([])
+  check_both(e, "deferring ${n}", deferring(e, n, log), all.filter(fn(i) { i % 2 == 1 }))
+  check(e, "deferred ${n}", log.get(), texts(e, all))
+}
+
+// ── Collects in other bodies ────────────────────────────────────────
+fn nested<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  rows := collect r in 0..5 {
+    row := collect i in 0..n {
+      inner := collect k in i..i + 3 {
+        make(k)
+      }
+      inner[r % 3]
+    }
+    row
+  }
+  for row, r in rows {
+    check_both(e, "row ${r} of ${n}", row, numbers(0, n).map(fn(i) { i + r % 3 }))
+  }
+}
+
+fn sum_to(xs: Vector<Int>, depth: Int) Vector<Int> {
+  if depth == 0 {
+    return xs
+  }
+  collect x in xs {
+    x + sum_to(xs, depth - 1).len() - xs.len()
+  }
+}
+
+// The functions made in the body run after the vector is finished.
+fn captured<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  fs: Cell<Vector<fn() T>> = Cell.new([])
+  before: Cell<Vector<T>> = Cell.new([])
+  xs := collect i in 0..n {
+    x := make(i)
+    fs.update(fn(v) {
+      v.append(fn() { x })
+    })
+    before.update(fn(v) { v.append(x) })
+    x
+  }
+  again := collect f in fs.get() {
+    f()
+  }
+  check_both(e, "captured ${n}", xs, numbers(0, n))
+  check_both(e, "from captures ${n}", again, numbers(0, n))
+  check(e, "beside ${n}", before.get(), texts(e, numbers(0, n)))
+}
+
+fn waiting<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  tasks := collect t in 0..3 {
+    Task.spawn(fn() {
+      collect i in 0..n {
+        if i % 16 == t {
+          Task.yield()
+        }
+        make(i + t)
+      }
+    })
+  }
+  for t, k in tasks {
+    check_both(e, "task ${k} of ${n}", t.await(), numbers(k, n + k))
+  }
+}
+
+// ── Loops that append ───────────────────────────────────────────────
+fn add<T>(xs: Vector<T>, x: T) Vector<T> {
+  xs.append(x)
+}
+
+fn appended<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  xs: Vector<T> = []
+  ys: Vector<T> = []
+  for i in 0..n {
+    xs = .append(make(i))
+    ys = add(ys, make(i))
+  }
+  check_both(e, "appended ${n}", xs, numbers(0, n))
+  check_both(e, "appended by a function ${n}", ys, numbers(0, n))
+  parts := collect k in 0..4 {
+    part: Vector<T> = []
+    for i in 0..n {
+      part = .append(make(i + k))
+    }
+    part
+  }
+  for part, k in parts {
+    check_both(e, "part ${k} of ${n}", part, numbers(k, n + k))
+  }
+
+  // Goes on from a vector that stays in use.
+  more := xs
+  for i in 0..n {
+    more = .append(make(i))
+  }
+  check_both(e, "continued ${n}", more, numbers(0, n).concat(numbers(0, n)))
+  check(e, "continued from ${n}", xs, texts(e, numbers(0, n)))
+}
+
+// The accumulator grows in some rounds only, more than once, or in a loop inside the loop.
+fn appended_sometimes<T>(e: Elems<T>, n: Int, base: Vector<T>, from: Vector<Int>) Void {
+  make := e.make
+  chosen := base
+  after_continue := base
+  twice := base
+  in_match := base
+  inner := base
+  until := base
+  never := base
+  for i in 0..n {
+    if i % 3 == 0 {
+      chosen = .append(make(i))
+    }
+  }
+  for i in 0..n {
+    if i % 3 != 0 {
+      continue
+    }
+    after_continue = .append(make(i))
+  }
+  for i in 0..n {
+    twice = .append(make(i))
+    if i % 2 == 0 {
+      twice = .append(make(i + 1))
+    } else {
+      twice = add(twice, make(i + 2))
+    }
+  }
+  for i in 0..n {
+    case i % 4 {
+      0 => in_match = .append(make(i)),
+      1 => {
+        in_match = .append(make(i + 1))
+        in_match = .append(make(i + 2))
+      },
+      _ => {},
+    }
+  }
+  for i in 0..n {
+    for k in 0..i % 3 {
+      inner = .append(make(i + k))
+    }
+  }
+  for i in 0..n {
+    if i == n / 2 {
+      break
+    }
+    if i % 2 == 1 {
+      until = .append(make(i))
+    }
+  }
+  for i in 0..n {
+    if i > n {
+      never = .append(make(i))
+    }
+  }
+  all := numbers(0, n)
+  thirds := from.concat(all.filter(fn(i) { i % 3 == 0 }))
+  check_both(e, "chosen ${n}", chosen, thirds)
+  check_both(e, "after continue ${n}", after_continue, thirds)
+  check_both(
+    e,
+    "twice ${n}",
+    twice,
+    from.concat(
+      all.flat_map(fn(i) {
+        [i, i + 1 + i % 2]
+      }),
+    ),
+  )
+  check_both(
+    e,
+    "in a match ${n}",
+    in_match,
+    from.concat(
+      all.flat_map(fn(i) {
+        case i % 4 {
+          0 => [i],
+          1 => [i + 1, i + 2],
+          _ => [],
+        }
+      }),
+    ),
+  )
+  check_both(
+    e,
+    "in an inner loop ${n}",
+    inner,
+    from.concat(all.flat_map(fn(i) { numbers(i, i + i % 3) })),
+  )
+  check_both(e, "until ${n}", until, from.concat(numbers(0, n / 2).filter(fn(i) { i % 2 == 1 })))
+  check_both(e, "never ${n}", never, from)
+  check(e, "base ${n}", base, texts(e, from))
+}
+
+fn append_and_leave<T>(e: Elems<T>, n: Int, at: Int) Vector<T>? {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    j: Int? = if i == at {
+      .None
+    } else {
+      .Some(i)
+    }
+    if i % 2 == 0 {
+      out = .append(make(try j))
+    }
+    if i == at + 1000 {
+      return .Some(out.append(make(at)))
+    }
+  }
+  .Some(out)
+}
+
+fn append_until<T>(e: Elems<T>, n: Int, at: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      out = .append(make(i))
+    }
+    if i == at {
+      return out
+    }
+  }
+  []
+}
+
+// New vectors in the bodies of loops and branches, all kept until the end.
+fn appended_inside<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  rows: Vector<Vector<T>> = []
+  want: Vector<Vector<Int>> = []
+  through: Vector<T> = []
+  start: Vector<T> = []
+  for r in 0..6 {
+    row: Vector<T> = []
+    for i in 0..n {
+      row = .append(make(i + r))
+    }
+    rows = .append(row)
+    want = .append(numbers(r, n + r))
+
+    // Starts from a vector that was new in the first round only, and has elements later.
+    more := start
+    for i in 0..n {
+      more = .append(make(i))
+    }
+    rows = .append(more)
+    want = .append(numbers(0, r).concat(numbers(0, n)))
+
+    if r % 2 == 0 {
+      evens: Vector<T> = []
+      for i in 0..n {
+        if i % 2 == 0 {
+          evens = .append(make(i))
+        }
+
+        // Goes on from the rounds before.
+        through = .append(make(r))
+      }
+      rows = .append(evens)
+      want = .append(numbers(0, n).filter(fn(i) { i % 2 == 0 }))
+    } else {
+      odds: Vector<T> = []
+      for i in 0..n {
+        if i % 2 == 0 {
+          continue
+        }
+        odds = .append(make(i))
+      }
+      rows = .append(odds)
+      want = .append(numbers(0, n).filter(fn(i) { i % 2 == 1 }))
+    }
+    case r {
+      1 => {
+        until: Vector<T> = []
+        for i in 0..n {
+          if i == 9 {
+            break
+          }
+          until = .append(make(i))
+        }
+        rows = .append(until)
+        want = .append(numbers(0, n).filter(fn(i) { i < 9 }))
+      },
+      _ => {
+        for q in 0..2 {
+          twice: Vector<T> = []
+          for i in 0..n {
+            for k in 0..2 {
+              twice = .append(make(i + q))
+            }
+          }
+          rows = .append(twice)
+          want = .append(numbers(0, 2 * n).map(fn(i) { i / 2 + q }))
+        }
+      },
+    }
+    start = .append(make(r))
+  }
+  for row, i in rows {
+    check_both(e, "inside ${n}, ${i}", row, want[i])
+  }
+  for row, i in rows {
+    check(e, "inside ${n}, ${i}, after changes", row, texts(e, want[i]))
+  }
+  check_both(e, "through ${n}", through, numbers(0, 3 * n).map(fn(i) { i / n * 2 }))
+}
+
+// Loops that are left from within the body, before, between and after the appends.
+fn appended_forever<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  first: Vector<T> = []
+  i := 0
+  for true {
+    if i == n {
+      break
+    }
+    first = .append(make(i))
+    i = i + 1
+  }
+  check_both(e, "exit first ${n}", first, numbers(0, n))
+  last: Vector<T> = []
+  i = 0
+  for true {
+    last = .append(make(i))
+    i = i + 1
+    if i > n {
+      break
+    }
+  }
+  check_both(e, "exit last ${n}", last, numbers(0, n + 1))
+  middle: Vector<T> = []
+  i = 0
+  for true {
+    middle = .append(make(i))
+    if i == n {
+      break
+    } else {
+      middle = .append(make(i + 1))
+    }
+    if i % 2 == 0 {
+      middle = .append(make(i + 2))
+    }
+    i = i + 1
+  }
+  want: Vector<Int> = []
+  for k in 0..n {
+    want = .append(k)
+    want = .append(k + 1)
+    if k % 2 == 0 {
+      want = .append(k + 2)
+    }
+  }
+  check_both(e, "exit in the middle ${n}", middle, want.append(n))
+
+  // What was appended beside the exit is read or changed after it.
+  read: Vector<T> = []
+  lengths := 0
+  i = 0
+  for true {
+    if i == n {
+      break
+    } else {
+      read = .append(make(i))
+    }
+    lengths = lengths + read.len()
+    i = i + 1
+  }
+  check_both(e, "read after the exit ${n}", read, numbers(0, n))
+  if lengths != n * (n + 1) / 2 {
+    report("${e.name} lengths after the exit ${n}: ${lengths}")
+  }
+  check_both(e, "returned at the exit ${n}", return_at(e, n, true), numbers(0, n))
+  check_both(e, "returned after the append ${n}", return_at(e, n, false), numbers(0, n + 1))
+}
+
+fn return_at<T>(e: Elems<T>, n: Int, before: Bool) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  i := 0
+  if before {
+    for true {
+      if i == n {
+        return out
+      }
+      out = .append(make(i))
+      i = i + 1
+    }
+  }
+  for true {
+    if i > n {
+      break
+    } else {
+      out = .append(make(i))
+    }
+    if i == n {
+      return out
+    }
+    i = i + 1
+  }
+  []
+}
+
+// One loop fills several vectors.
+fn appended_apart<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  even: Vector<T> = []
+  odd: Vector<T> = []
+  all: Vector<T> = []
+  words: Vector<String> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      even = .append(make(i))
+    } else {
+      odd = .append(make(i))
+    }
+    all = .append(make(i))
+    words = .append("${i}")
+  }
+  check_both(e, "even ${n}", even, numbers(0, n).filter(fn(i) { i % 2 == 0 }))
+  check_both(e, "odd ${n}", odd, numbers(0, n).filter(fn(i) { i % 2 == 1 }))
+  check_both(e, "all ${n}", all, numbers(0, n))
+  if words.join(" ")
+    != numbers(0, n)
+      .map(fn(i) {
+        "${i}"
+      })
+      .join(" ") {
+    report("${e.name} words ${n}")
+  }
+}
+
+// Every loop here also uses the accumulator in another way.
+fn appended_and_used<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  lengths := 0
+  read: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      read = .append(make(i))
+    }
+    lengths = lengths + read.len()
+  }
+  kept: Vector<Vector<T>> = []
+  part: Vector<T> = []
+  for i in 0..n {
+    if i % 4 == 0 {
+      kept = .append(part)
+    }
+    if i % 9 == 0 {
+      part = []
+    }
+    part = .append(make(i))
+  }
+  seen: Vector<fn() Int> = []
+  caught: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      caught = .append(make(i))
+    }
+    now := caught
+    seen = .append(fn() { now.len() })
+  }
+  evens := numbers(0, n).filter(fn(i) { i % 2 == 0 })
+  check_both(e, "read ${n}", read, evens)
+  if lengths != numbers(0, n).fold(0, fn(s, i) { s + i / 2 + 1 }) {
+    report("${e.name} lengths ${n}: ${lengths}")
+  }
+  for k, r in kept {
+    check(
+      e,
+      "kept ${r} of ${n}",
+      k,
+      texts(
+        e,
+        if r == 0 {
+          []
+        } else {
+          numbers((r * 4 - 1) / 9 * 9, r * 4)
+        },
+      ),
+    )
+  }
+  check(e, "caught ${n}", caught, texts(e, evens))
+  for f, i in seen {
+    if f() != i / 2 + 1 {
+      report("${e.name} seen ${i} of ${n}: ${f()}")
+    }
+  }
+}
+
+fn leaving_appends<T>(e: Elems<T>, n: Int) Void {
+  evens := numbers(0, n).filter(fn(i) { i % 2 == 0 })
+  check_both(e, "appends to the end ${n}", append_and_leave(e, n, -5000).unwrap(), evens)
+  if n > 2 and append_and_leave(e, n, 2).is_some() {
+    report("${e.name} append and leave ${n}")
+  }
+  appended_apart(e, n)
+  appended_inside(e, n)
+  appended_forever(e, n)
+  check_both(e, "returned from the loop ${n}", append_until(e, n, n - 1), evens)
+  if n > 1003 {
+    check_both(
+      e,
+      "appends and returns ${n}",
+      append_and_leave(e, n, 3).unwrap(),
+      numbers(0, 1004).filter(fn(i) { i % 2 == 0 }).append(3),
+    )
+  }
+}
+
+fn joined(n: Int) Void {
+  s := ""
+  t := "ab"
+  for i in 0..n {
+    if i % 3 == 0 {
+      s = .concat("${i}")
+      s = .concat(",")
+    }
+    for _ in 0..i % 2 {
+      t = .concat("x")
+    }
+    if i == n - 2 {
+      break
+    }
+  }
+  last := if n >= 2 {
+    n - 1
+  } else {
+    n
+  }
+  ys := numbers(0, last)
+    .filter(fn(i) { i % 3 == 0 })
+    .map(fn(i) {
+      "${i},"
+    })
+  if s != ys.join("") or t != "ab${"x".repeat(last / 2)}" {
+    report("strings ${n}: ${s} ${t}")
+  }
+  a := ""
+  lengths := ""
+  i := 0
+  for true {
+    if i == n {
+      break
+    } else {
+      a = .concat("a")
+    }
+    lengths = .concat("${a.len()},")
+    i = i + 1
+  }
+  seen := numbers(1, n + 1).map(fn(k) {
+    "${k},"
+  })
+  if a != "a".repeat(n) or lengths != seen.join("") {
+    report("strings after the exit ${n}: ${a} ${lengths}")
+  }
+}
+
+fn appended_to<T>(e: Elems<T>, n: Int) Vector<T> {
+  numbers(0, n).map(e.make)
+}
+
+fn main_for<T>(e: Elems<T>) Void {
+  for n in [0, 1, 2, 3, 4, 5, 8, 9, 31, 32, 33, 64, 65, 300, 1100] {
+    left_early(e, n)
+    nested(e, n)
+    captured(e, n)
+    waiting(e, n)
+    appended(e, n)
+    appended_sometimes(e, n, [], [])
+    appended_sometimes(e, n, appended_to(e, 3), numbers(0, 3))
+    appended_sometimes(e, n, appended_to(e, 70), numbers(0, 70))
+    appended_and_used(e, n)
+    leaving_appends(e, n)
+  }
+}
+
+main_for(Elems.{
+  name: "Int",
+  make: fn(i: Int) Int { i * 7919 },
+  text: fn(x: Int) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Bool",
+  make: fn(i: Int) Bool { i % 3 == 0 },
+  text: fn(x: Bool) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Float",
+  make: fn(i: Int) Float { i.to_float() / 4.0 },
+  text: fn(x: Float) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Byte",
+  make: fn(i: Int) Byte { Byte.from_int(i % 256).unwrap() },
+  text: fn(x: Byte) String {
+    "${x.to_int()}"
+  },
+})
+main_for(Elems.{
+  name: "String",
+  make: fn(i: Int) String {
+    "${i}"
+  },
+  text: fn(x: String) String { x },
+})
+
+for n in [0, 1, 2, 3, 7, 40, 300] {
+  joined(n)
+}
+
+if sum_to([1, 2, 3], 3) != [1, 2, 3] {
+  report("a collect in a recursive function")
+}
+if collect i in 0..0 {
+  i
+}
+!= []
+  or collect i in 0..3 {
+    i
+  }
+  == [0, 1] {
+  report("comparison with a literal")
+}
+
+if failed.get() > 0 {
+  error("${failed.get()} mismatches")
+}

@@ -12,14 +12,18 @@
 //! cannot be matched cleanly, or the rewritten push count does not equal the
 //! recorded fold count, the region is left persistent.
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp}
 use compiler.builder_family.{BuilderConfig, string_builder_config, vector_builder_config}
-use compiler.builder_region_detect.{fold_chunk}
+use compiler.builder_region_detect.{
+  atom_is_local, builder_len, fold_chunk, is_consume_reassign, returns_with,
+}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region_produce
 use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegionDecisionTable}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{bodies}
+use compiler.opt.copy_prop.{subst_atom}
 use lib.source.span
 
 // ── Region representation (ported from the deleted opt/builder_region.tw) ──
@@ -70,109 +74,81 @@ fn lower_builder_region(region: BuilderRegion, builder: BuilderConfig) AnfExpr {
 // ── Loop-body rewrite (ported from the deleted opt/loop_builder.tw) ──
 // The fold-recognition (`fold_chunk`) is imported from `builder_region_detect`,
 // so the rewrite transforms exactly the shape the detector certified — one source
-// of truth, no drift when the fold shape evolves (Plans 3/5).
-fn rewrite_loop_expr(
-  expr: AnfExpr,
-  base: LocalId,
-  builder: LocalId,
-  push_id: FuncId,
-  builder_push_id: FuncId,
-) AnfExpr {
+// of truth, no drift when the fold shape changes.
+//
+// Where a string is returned, it is finished first. That gives it the same name as after the
+// loop, `finished`: only one of these places is ever reached.
+type Rewrite = .{ base: LocalId, builder: LocalId, finished: LocalId, ids: BuilderConfig }
+
+fn rewrite_loop_expr(rw: Rewrite, expr: AnfExpr) AnfExpr {
+  // In a chain of folds the result so far, see `fold_chunk`.
+  rw.rewrite_folds(expr, rw.base)
+}
+
+fn rewrite_folds(rw: Rewrite, expr: AnfExpr, so_far: LocalId) AnfExpr {
+  if rw.ids.text != .None and returns_with(expr, rw.base) {
+    return .Let(
+      rw.finished,
+      .ACall(.AGlobalFunc(rw.ids.builder_freeze_id), [.ALocal(rw.builder)]),
+      span.unknown(),
+      subst_atom(expr, rw.base, .ALocal(rw.finished)),
+    )
+  }
   case expr {
-    .Let(local, op, sp, body) => {
-      case fold_chunk(op, body, base, push_id, local) {
-        .Some(elem) => {
-          new_op := AnfOp.ACall(.AGlobalFunc(builder_push_id), [.ALocal(builder), elem])
-
-          case body {
-            .Let(assign_local, _, _, rest) => {
-              new_assign := AnfOp.AInit(.ALitVoid)
-              return AnfExpr.Let(
-                local,
-                new_op,
-                sp,
-                AnfExpr.Let(
-                  assign_local,
-                  new_assign,
-                  sp,
-                  rewrite_loop_expr(rest, base, builder, push_id, builder_push_id),
-                ),
-              )
-            },
-            _ => {},
-          }
-        },
-        .None => {},
-      }
-
-      new_op := rewrite_loop_op_subexpr(op, base, builder, push_id, builder_push_id)
-      AnfExpr.Let(
+    .Let(local, op, sp, rest) => case fold_chunk(op, rest, so_far, rw.base, rw.ids.push_id, local) {
+      .Some(chunk) => AnfExpr.Let(
         local,
-        new_op,
+        .ACall(.AGlobalFunc(rw.ids.builder_push_id), [.ALocal(rw.builder), chunk]),
         sp,
-        rewrite_loop_expr(body, base, builder, push_id, builder_push_id),
-      )
+        rw.rewrite_folds(rest, local),
+      ),
+      .None => if so_far.id != rw.base.id and is_consume_reassign(expr, rw.base, so_far) {
+        .Let(local, .AInit(.ALitVoid), sp, rw.rewrite_folds(rest, rw.base))
+      } else {
+        .Let(local, rw.rewrite_bodies(op), sp, rw.rewrite_folds(rest, so_far))
+      },
     },
     _ => expr,
   }
 }
 
-fn rewrite_loop_op_subexpr(
-  op: AnfOp,
-  base: LocalId,
-  builder: LocalId,
-  push_id: FuncId,
-  builder_push_id: FuncId,
-) AnfOp {
+fn rewrite_bodies(rw: Rewrite, op: AnfOp) AnfOp {
   case op {
-    .AIf(cond_e, then_e, else_e) => AnfOp.AIf(
+    .AIf(cond_e, then_e, else_e) => .AIf(
       cond_e,
-      rewrite_loop_expr(then_e, base, builder, push_id, builder_push_id),
-      rewrite_loop_expr(else_e, base, builder, push_id, builder_push_id),
+      rw.rewrite_loop_expr(then_e),
+      rw.rewrite_loop_expr(else_e),
     ),
-    .AMatch(scrutinee, arms) => {
-      new_arms: Vector<AnfMatchArm> = collect arm in arms {
-        AnfMatchArm.{
-          pattern: arm.pattern,
-          body: rewrite_loop_expr(arm.body, base, builder, push_id, builder_push_id),
-        }
-      }
-      AnfOp.AMatch(scrutinee, new_arms)
-    },
-    .ALoop(body) => AnfOp.ALoop(rewrite_loop_expr(body, base, builder, push_id, builder_push_id)),
-    .ADefer(body) => AnfOp.ADefer(rewrite_loop_expr(body, base, builder, push_id, builder_push_id)),
-    _ => op,
-  }
-}
-
-// ── Call-site counter (coverage guard) ──
-fn count_global_call_sites(expr: AnfExpr, target: FuncId) Int {
-  case expr {
-    .Let(_, op, _, body) => count_op_call_sites(op, target) + count_global_call_sites(body, target),
-    _ => 0,
-  }
-}
-
-fn count_op_call_sites(op: AnfOp, target: FuncId) Int {
-  case op {
-    .ACall(callee, _) => case callee {
-      .AGlobalFunc(f) => if f.id == target.id {
-        1
-      } else {
-        0
+    .AMatch(scrutinee, arms) => .AMatch(
+      scrutinee,
+      collect arm in arms {
+        .{ pattern: arm.pattern, body: rw.rewrite_loop_expr(arm.body) }
       },
-      _ => 0,
+    ),
+    .ALoop(body) => .ALoop(rw.rewrite_loop_expr(body)),
+    _ => case builder_len(op, rw.base, rw.ids.text) {
+      .Some(len) => .ACall(.AGlobalFunc(len), [.ALocal(rw.builder)]),
+      .None => op,
     },
-    .AIf(_, t, e) => count_global_call_sites(t, target) + count_global_call_sites(e, target),
-    .AMatch(_, arms) => {
-      n := 0
-      for arm in arms {
-        n = n + count_global_call_sites(arm.body, target)
+  }
+}
+
+// ── Coverage guard ──
+// Pushes to `builder`. The loop may push to other builders too, such as that of a `collect`.
+fn count_pushes(expr: AnfExpr, builder: LocalId, push_id: FuncId) Int {
+  case expr {
+    .Let(_, op, _, rest) => {
+      here := case op {
+        .ACall(.AGlobalFunc(f), args) => if f.id == push_id.id and atom_is_local(args[0], builder) {
+          1
+        } else {
+          0
+        },
+        _ => 0,
       }
-      n
+      bodies(op).fold(here, fn(n, b) { n + count_pushes(b, builder, push_id) })
+        + count_pushes(rest, builder, push_id)
     },
-    .ALoop(b) => count_global_call_sites(b, target),
-    .ADefer(b) => count_global_call_sites(b, target),
     _ => 0,
   }
 }
@@ -186,169 +162,108 @@ fn config_for(family: String, b: BuiltinRegistry) BuilderConfig {
   }
 }
 
-// Splice within the seed's continuation: skip unrelated Lets on the spine until
-// the recorded loop_site Let is reached, then replace it with the lowered builder
-// region. Mirrors `find_region`'s skip-unrelated traversal. `.None` abandons.
-fn splice_loop(
-  expr: AnfExpr,
-  base: LocalId,
-  loop_site: LocalId,
-  init: BuilderInit,
-  builder: BuilderConfig,
-  push_id: FuncId,
-  builder_local: LocalId,
-  freeze_local: LocalId,
-  assign_local: LocalId,
-  fold_count: Int,
-) AnfExpr? {
+// One region to rewrite. The decision carries PRE-ALLOCATED fresh locals and where the loop is.
+type Splice = .{ region: BuilderRegionDecision, builder: BuilderConfig, init: BuilderInit }
+
+// Find the loop, also in the bodies of loops and branches, and put the lowered builder region
+// in its place. So the builder is made anew each time the loop is reached. For an accumulator
+// from outside of several nested loops the detector takes the outer loop, where possible, and
+// the builder goes on from round to round. `.None` abandons.
+fn splice_loop(splice: Splice, expr: AnfExpr) AnfExpr? {
+  r := splice.region
   case expr {
-    .Let(local, op, sp, body) => if local.id == loop_site.id {
+    .Let(local, op, sp, body) => if local.id == r.loop_site.id {
       case op {
         .ALoop(loop_body) => {
-          rewritten := rewrite_loop_expr(
-            loop_body,
-            base,
-            builder_local,
-            push_id,
-            builder.builder_push_id,
-          )
+          b := splice.builder
+          rw := Rewrite.{
+            base: r.accumulator,
+            builder: r.builder_local,
+            finished: r.freeze_local,
+            ids: b,
+          }
+          rewritten := rw.rewrite_loop_expr(loop_body)
 
           // Coverage guard: rewritten push count must match the recorded folds.
-          if count_global_call_sites(rewritten, builder.builder_push_id) != fold_count {
+          if count_pushes(rewritten, r.builder_local, b.builder_push_id) != r.fold_sites.len() {
             return .None
           }
           region := BuilderRegion.{
             bind_local: local,
-            base_local: base,
-            builder_local,
-            freeze_local,
-            assign_local,
-            init,
+            base_local: r.accumulator,
+            builder_local: r.builder_local,
+            freeze_local: r.freeze_local,
+            assign_local: r.assign_local,
+            init: splice.init,
             loop_body: rewritten,
             cont: body,
           }
-          .Some(region.lower_builder_region(builder))
+          .Some(region.lower_builder_region(b))
         },
         _ => .None,
       }
     } else {
-      case splice_loop(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
+      case splice.splice_loop_in_op(op) {
+        .Some(new_op) => .Some(.Let(local, new_op, sp, body)),
+        .None => .Some(.Let(local, op, sp, try splice.splice_loop(body))),
       }
     },
     _ => .None,
   }
 }
 
-// Walk the function-body spine for the seed Let (binds `base`), leaving it in
-// place and splicing the loop within its continuation. `.None` abandons.
-fn splice_seed(
-  expr: AnfExpr,
-  base: LocalId,
-  loop_site: LocalId,
-  init: BuilderInit,
-  builder: BuilderConfig,
-  push_id: FuncId,
-  builder_local: LocalId,
-  freeze_local: LocalId,
-  assign_local: LocalId,
-  fold_count: Int,
-) AnfExpr? {
-  case expr {
-    .Let(local, op, sp, body) => if local.id == base.id {
-      case splice_loop(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
-      }
-    } else {
-      case splice_seed(
-        body,
-        base,
-        loop_site,
-        init,
-        builder,
-        push_id,
-        builder_local,
-        freeze_local,
-        assign_local,
-        fold_count,
-      ) {
-        .Some(nb) => .Some(AnfExpr.Let(local, op, sp, nb)),
-        .None => .None,
-      }
+fn splice_loop_in_op(splice: Splice, op: AnfOp) AnfOp? {
+  case op {
+    .AIf(c, t, e) => case splice.splice_loop(t) {
+      .Some(new_t) => .Some(.AIf(c, new_t, e)),
+      .None => .Some(.AIf(c, t, try splice.splice_loop(e))),
     },
+    .AMatch(scrutinee, arms) => {
+      for arm, i in arms {
+        case splice.splice_loop(arm.body) {
+          .Some(body) => {
+            arms[i] = .{ pattern: arm.pattern, body }
+            return .Some(.AMatch(scrutinee, arms))
+          },
+          .None => {},
+        }
+      }
+      .None
+    },
+    .ALoop(body) => .Some(.ALoop(try splice.splice_loop(body))),
+    // No `ADefer`: these are gone, and their bodies are copied to the exits.
     _ => .None,
   }
 }
 
-// Rewrite a single region from its decision record. The record carries
-// PRE-ALLOCATED fresh locals (builder/freeze/assign) and the naming boundaries;
-// this re-validates the recorded shape STRUCTURALLY via `splice_seed` (the
-// recorded seed/loop must still match the ANF) plus the coverage guard
-// (rewritten push count == recorded fold count). Any mismatch — including a
-// missing accumulator mono — leaves `f` unchanged (persistent fallback).
+// Rewrite a single region from its decision record. This re-validates the recorded
+// shape STRUCTURALLY via `splice_loop` (the recorded loop must still match the
+// ANF) plus the coverage guard (rewritten push count == recorded fold count). Any
+// mismatch — including a missing accumulator mono — leaves `f` unchanged (persistent
+// fallback). `twk ir --regions` shows such a region as not consumed.
 fn rewrite_one_decision(f: AnfFunctionDef, d: BuilderRegionDecision, b: BuiltinRegistry) AnfFunctionDef {
-  case f.op_result_mono.get(d.accumulator.id) {
+  base_type: MonoType? = if d.family == "string" {
+    .Some(MonoType.String)
+  } else {
+    f.op_result_mono.get(d.accumulator.id)
+  }
+  case base_type {
     .Some(base_mono) => {
-      // `builder.push_id` is provably identical to the detector's stored
-      // `push_id`: both come from `string_builder_config(b)`/
-      // `vector_builder_config(b).push_id` for the same family + registry, so
-      // the decision record need not carry it.
-      builder := config_for(d.family, b)
       init: BuilderInit = if d.from_base {
         .FromBase(d.accumulator)
       } else {
         .New
       }
-      case splice_seed(
-        f.body,
-        d.accumulator,
-        d.loop_site,
-        init,
-        builder,
-        builder.push_id,
-        d.builder_local,
-        d.freeze_local,
-        d.assign_local,
-        d.fold_sites.len(),
-      ) {
+
+      // The detector took `push_id` from the same config.
+      splice := Splice.{ region: d, builder: config_for(d.family, b), init }
+      case splice.splice_loop(f.body) {
         .Some(new_body) => {
-          om := f.op_result_mono
-          om[d.builder_local.id] = base_mono
-          om[d.freeze_local.id] = base_mono
-          om[d.assign_local.id] = MonoType.Void
-          .{
-            func_id: f.func_id,
-            name: f.name,
-            is_init: f.is_init,
-            params: f.params,
-            op_result_mono: om,
-            body: new_body,
-            return_ty: f.return_ty,
-          }
+          f.op_result_mono[d.builder_local.id] = base_mono
+          f.op_result_mono[d.freeze_local.id] = base_mono
+          f.op_result_mono[d.assign_local.id] = MonoType.Void
+          f.body = new_body
+          f
         },
         .None => f,
       }

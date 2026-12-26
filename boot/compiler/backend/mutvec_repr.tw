@@ -1,44 +1,10 @@
-//! MutVec physical-repr assignment (storage slice 1).
+//! Marks the slots that hold a growable flat vector.
 //!
-//! After `mutvec_region.rewrite_module` lowers a claimed region to `mutvec_*`
-//! runtime ops, the live handle slots still carry the default boxed `Vector<Int>`
-//! repr (`TypedRef`) because `repr_assign` derives reprs from MonoType, which
-//! stays `Vector<Int>`. This pass is the site-aware override that marks those
-//! handle slots as `MutVec(I64)` — the role `route_typed_vec` plays for PVecI64
-//! slots. It reads the already-rewritten prepared IR (it does NOT re-prove
-//! ownership or exits — the region rewrite already committed to those): a slot
-//! that flows through a `mutvec_*` op is a `MutVec(I64)` handle.
-//!
-//! The `mutvec_freeze_i64` *result* slot (the materialized PVecI64) is NOT owned
-//! here — `route_typed_vec` recognizes `mutvec_freeze_i64` as a typed producer
-//! and types it explicitly to the PVecI64 wasm type (and sets phys_return + types
-//! caller result slots). Marking it here with `TypedVec(I64)` would duplicate and
-//! conflict with that ownership, so this pass leaves frozen slots to route.
-//!
-//! ── HP-4 (interprocedural S4) ABI-upgrade consumption (Task 7) ──
-//!
-//! `mutvec_call_phase.run_mutvec_call` computes `MutVecCallDecision.abi_upgrades: Vector<MutVecCallAbiUpgrade>` —
-//! for every owned clone whose EVERY routed call site is an accepted
-//! interprocedural region, a record naming the clone's receiver param(s) +
-//! return as safe to type `MutVec<fam>` instead of the persistent PVec ABI —
-//! AND rewrites the ANF so the upgraded clone body and its accepted caller
-//! regions use `mutvec_*` ops (see `mutvec_call_phase`'s header). Only after that ANF
-//! rewrite is consuming `abi_upgrades` sound: typing the receiver SLOT
-//! `MutVec(fam)` while the body still called the boxed PVec ops would fall
-//! through `emit_coerce_stack`'s fully-generic `.RefCast` fallback (it bridges
-//! only a family's boxed PVec <-> that family's typed PVec via
-//! `fam.box_call`/`fam.unbox_call`; MutVec has no boxed counterpart, only the
-//! one-way `mutvec_freeze`), a `ref.cast` between unrelated GC structs that
-//! fails validation / traps.
-//!
-//! Post-rewrite, `assign_mutvec_reprs` (above) already types the local handle
-//! slots that flow through those `mutvec_*` ops — including the clone's receiver
-//! PARAM (arg0 of `mutvec_set`/`get`/`len`) via the seed. The two remaining
-//! function-ABI facts no slot flow implies — the clone's MutVec `phys_return`
-//! and each routed caller's call-RESULT slot — are supplied by
-//! `apply_mutvec_call_abi_upgrades` (below), the consumer wired at `codegen.prepare_codegen`
-//! after `prepare_backend`. `route_typed_vec` still owns the escape-path
-//! `mutvec_freeze` RESULT slot (a materialized PVec), so the two never collide.
+//! `mutvec_region.rewrite_module` replaces a vector that one function builds, writes and
+//! reads by `mutvec_*` runtime calls. The type of such a slot is still `Vector<T>`, from
+//! which `repr_assign` derives a persistent vector, so this pass marks each slot that flows
+//! through a `mutvec_*` call. It reads the rewritten program and proves nothing itself. The
+//! result of `mutvec_freeze` is a persistent vector and keeps the form its type tells.
 
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo,
@@ -47,8 +13,6 @@ use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.repr_policy.{ElemRepr, boxed_mutvec_family_of, candidate_typed_vec_family}
 use compiler.builtins
 use compiler.builtins.{BuiltinRegistry}
-use compiler.codegen.mutvec_call_phase.{MutVecCallAbiUpgrade}
-use compiler.codegen.wasm_layout.{mutvec_wasm_type}
 use compiler.elem_family.{mutvec_families}
 use compiler.resolver.{ResolvedEnv}
 
@@ -246,23 +210,8 @@ fn assign_in_func(pf: PreparedFunc, ids: MutVecIds, env: ResolvedEnv) PreparedFu
   // Fixpoint the init/assign propagation of the producer chain.
   handle := propagate_fixpoint(pf.body, seeded.handle)
 
-  // Only handle slots are overridden here. The freeze-result (materialized
-  // PVecI64) slot is left to route_typed_vec, which recognizes mutvec_freeze_i64
-  // as a typed producer and types it explicitly to the PVecI64 wasm type (and in
-  // turn sets phys_return + types caller result slots). Overriding it here with
-  // `.TypedVec(.I64)` would duplicate and conflict with that ownership. Handles
-  // have no such producer, so they still need MutVec.
   new_slots: Dict<Int, SlotInfo> = Dict.new()
   for sid, info in pf.slots {
-    route_typed := case info.repr {
-      .TypedVec(_) => true,
-      _ => false,
-    }
-    if route_typed and handle.has(info.slot.id) {
-      error(
-        "mutvec_repr: slot S${info.slot.id.to_string()} is both route-owned Typed and MutVec handle in ${pf.name}",
-      )
-    }
     new_slots[sid] = if handle.has(info.slot.id) {
       // The ElemRepr follows the handle slot's element family (its mono is the
       // claimed `Vector<T>`); `.I64` for the i64 family. Physical wasm type is
@@ -290,187 +239,12 @@ fn elem_repr_for_handle(info: SlotInfo, func_name: String) ElemRepr {
   }
 }
 
-// Override the physical repr of every MutVec handle slot across the module (the
-// freeze *result* slot is route-owned, not touched here — see the module doc and
-// assign_in_func). A no-op for functions with no mutvec op (the common case), so
-// the flag-off pipeline is unaffected.
+// Override the physical repr of every MutVec handle slot across the module.
 pub fn assign_mutvec_reprs(funcs: Vector<PreparedFunc>, env: ResolvedEnv, builtins: BuiltinRegistry) Vector<
   PreparedFunc,
 > {
   ids := resolve_ids(builtins)
   collect pf in funcs {
     assign_in_func(pf, ids, env)
-  }
-}
-
-// ── HP-4: interprocedural S4 ABI-upgrade consumption ──────────────────────
-//
-// `mutvec_call_phase.run_mutvec_call` already rewrote the ANF so an upgraded clone body writes/reads
-// its receiver via `mutvec_*` ops and the accepted caller region flattened its
-// producer chain (see `mutvec_call_phase.apply_mutvec_call_rewrite`). After that rewrite,
-// `assign_mutvec_reprs` (above) has already typed the *local* handle slots that
-// flow through those `mutvec_*` ops — including the clone's receiver PARAM (arg0
-// of `mutvec_set`/`get`/`len`) via the seed. What the seed cannot type are the
-// two FUNCTION-ABI facts, because they are not tied to any `mutvec_*` op result
-// or arg0 in the reader's own body:
-//   - the upgraded clone's MutVec RETURN ABI (`phys_return`) — it returns its
-//     receiver, but `phys_return` is a function-level fact no slot flow implies;
-//   - each routed caller's call-RESULT slot (`flags = clone(flags, i, v)`), whose
-//     defining op is the clone call, not a `mutvec_*` op, so the seed leaves it
-//     boxed — a boxed-PVec slot fed a MutVec-returning callee traps at emit.
-// This pass supplies exactly those two (plus, defensively, the receiver param
-// slot itself, so a degenerate clone that never reads/writes its receiver still
-// gets a MutVec param that agrees with its callers). `route_typed_vec` owns the
-// escape-path `mutvec_freeze` RESULT slot (a materialized PVec) as before, so the
-// two never collide. Empty `upgrades` (boot's own source — no qualifying S4
-// shape) returns `funcs` byte-identical, so self-host stays at the fixed point.
-pub fn apply_mutvec_call_abi_upgrades(
-  funcs: Vector<PreparedFunc>,
-  upgrades: Vector<MutVecCallAbiUpgrade>,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-) Vector<PreparedFunc> {
-  if upgrades.len() == 0 {
-    return funcs
-  }
-  collect pf in funcs {
-    upgrade_func(pf, upgrades, env)
-  }
-}
-
-fn find_clone_upgrade(upgrades: Vector<MutVecCallAbiUpgrade>, fid: Int) MutVecCallAbiUpgrade? {
-  for u in upgrades {
-    if u.clone_func == fid {
-      return .Some(u)
-    }
-  }
-  .None
-}
-
-fn recv_local_of(u: MutVecCallAbiUpgrade, local_id: Int) Bool {
-  for l in u.param_slots {
-    if l == local_id {
-      return true
-    }
-  }
-  false
-}
-
-fn upgrade_func(pf: PreparedFunc, upgrades: Vector<MutVecCallAbiUpgrade>, env: ResolvedEnv) PreparedFunc {
-  clone_u := find_clone_upgrade(upgrades, pf.func_id.id)
-
-  // (a) Seed the slots MutVec-by-ABI: an upgraded clone's receiver param(s), and
-  //     every call-result slot whose callee returns the MutVec handle. Also expose
-  //     the clone's MutVec return ABI when it returns the handle (`return_mutvec`);
-  //     an aggregate `$mvagg` returns a scalar, so it keeps its param MutVec but
-  //     its `phys_return` scalar.
-  seed: Dict<Int, Bool> = Dict.new()
-  clone_fam: ElemRepr = .I64
-  has_clone_fam := false
-  cur := case clone_u {
-    .Some(u) => {
-      for sid, info in pf.slots {
-        if recv_local_of(u, info.source_local.id) {
-          seed[info.slot.id] = true
-        }
-      }
-      clone_fam = u.fam
-      has_clone_fam = true
-      if u.return_mutvec {
-        pf.phys_return = .Some(mutvec_wasm_type(u.fam))
-      }
-      pf
-    },
-    .None => pf,
-  }
-  results := collect_call_result_fams(cur.body, upgrades, Dict.new())
-  for rid, f in results {
-    seed[rid] = true
-    if !has_clone_fam {
-      clone_fam = f
-      has_clone_fam = true
-    }
-  }
-  if seed.keys().len() == 0 {
-    return cur
-  }
-
-  // (b) Propagate MutVec-ness through the `init`/`assign` alias chains (an
-  //     aggregate clone threads the handle through many `init vec(carrier)` copies
-  //     that no `mutvec_*` op touches, so `assign_mutvec_reprs`' op-seed misses
-  //     them). Then override every handle slot, using each call-result slot's own
-  //     callee family and the clone family elsewhere; a route-owned TypedVec slot
-  //     (the materialized freeze result) is left to `route_typed_vec`.
-  handle := propagate_fixpoint(cur.body, seed)
-  new_slots: Dict<Int, SlotInfo> = cur.slots
-  for sid, info in cur.slots {
-    if handle.has(info.slot.id) {
-      route_typed := case info.repr {
-        .TypedVec(_) => true,
-        _ => false,
-      }
-      if !route_typed {
-        f := case results.get(info.slot.id) {
-          .Some(rf) => rf,
-          .None => clone_fam,
-        }
-        new_slots[sid] = override_slot(info, .MutVec(f), env)
-      }
-    }
-  }
-  cur.slots = new_slots
-  cur
-}
-
-// Map each call-result slot id whose op is a call to an upgraded clone to that
-// clone's element family. Walks control flow so a threaded call nested in a loop
-// or branch is covered.
-fn collect_call_result_fams(
-  e: PreparedExpr,
-  upgrades: Vector<MutVecCallAbiUpgrade>,
-  acc: Dict<Int, ElemRepr>,
-) Dict<Int, ElemRepr> {
-  case e {
-    .Let(slot, op, _, body) => collect_call_result_fams(
-      body,
-      upgrades,
-      call_result_fams_op(slot.id, op, upgrades, acc),
-    ),
-    _ => acc,
-  }
-}
-
-fn call_result_fams_op(
-  rid: Int,
-  op: PreparedOp,
-  upgrades: Vector<MutVecCallAbiUpgrade>,
-  acc: Dict<Int, ElemRepr>,
-) Dict<Int, ElemRepr> {
-  case op {
-    .ACall(.AGlobalFunc(f), _) => case find_clone_upgrade(upgrades, f.id) {
-      // Only a handle-returning callee makes its caller's result slot a MutVec; an
-      // aggregate `$mvagg` returns a scalar, so its result slot keeps its repr.
-      .Some(u) => if u.return_mutvec {
-        acc[rid] = u.fam
-        acc
-      } else {
-        acc
-      },
-      .None => acc,
-    },
-    .AIf(_, t, e) => collect_call_result_fams(
-      e,
-      upgrades,
-      collect_call_result_fams(t, upgrades, acc),
-    ),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        acc = collect_call_result_fams(arm.body, upgrades, acc)
-      }
-      acc
-    },
-    .ALoop(inner) => collect_call_result_fams(inner, upgrades, acc),
-    .ADefer(inner) => collect_call_result_fams(inner, upgrades, acc),
-    _ => acc,
   }
 }

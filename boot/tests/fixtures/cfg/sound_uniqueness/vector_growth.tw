@@ -1,0 +1,422 @@
+// Vectors that grow and shrink while they are read and written, next to earlier versions
+// that stay in use. Every step is also made on a vector of strings, which is stored in
+// another way, and the two are compared.
+type Held<T> = .{ xs: Vector<T>, other: Vector<T>, tag: Int }
+
+type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
+
+type Kept<T> = { One(Vector<T>), Pair(Vector<T>, Vector<T>), Empty }
+
+failed: Cell<Int> = Cell.new(0)
+
+fn report(what: String) Void {
+  println(what)
+  failed.set(failed.get() + 1)
+}
+
+fn check<T>(e: Elems<T>, what: String, got: Vector<T>, want: Vector<String>) Void {
+  if got.len() != want.len() {
+    report("${e.name} ${what}: length ${got.len()}, want ${want.len()}")
+    return
+  }
+  text := e.text
+  for w, i in want {
+    if text(got[i]) != w {
+      report("${e.name} ${what}: ${text(got[i])} at ${i} of ${want.len()}, want ${w}")
+      return
+    }
+  }
+  i := 0
+  for x in got {
+    if text(x) != want[i] {
+      report("${e.name} ${what}: iteration gives another element at ${i}")
+      return
+    }
+    i = i + 1
+  }
+  if got.get(want.len()).is_some() {
+    report("${e.name} ${what}: there is an element after the last")
+  }
+}
+
+fn push<T>(xs: Vector<T>, x: T) Vector<T> {
+  xs.append(x)
+}
+
+fn pop<T>(xs: Vector<T>) Vector<T> {
+  xs.drop_last()
+}
+
+fn made<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  collect i in 0..n {
+    make(i)
+  }
+}
+
+fn texts<T>(e: Elems<T>, n: Int) Vector<String> {
+  make := e.make
+  text := e.text
+  collect i in 0..n {
+    text(make(i))
+  }
+}
+
+// Appends, reading in between so that the vector is a whole one after each step.
+fn grown<T>(e: Elems<T>, xs: Vector<T>, n: Int) Vector<T> {
+  make := e.make
+  for i in 0..n {
+    xs = .append(make(xs.len() + i))
+    if xs.len() % 7 == 0 {
+      xs[xs.len() / 2] = xs[0]
+    }
+  }
+  xs
+}
+
+fn grown_texts<T>(e: Elems<T>, xs: Vector<String>, n: Int) Vector<String> {
+  make := e.make
+  text := e.text
+  for i in 0..n {
+    xs = .append(text(make(xs.len() + i)))
+    if xs.len() % 7 == 0 {
+      xs[xs.len() / 2] = xs[0]
+    }
+  }
+  xs
+}
+
+// ── One name ────────────────────────────────────────────────────────
+fn stack<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  text := e.text
+  xs := made(e, n)
+  ys := texts(e, n)
+  for i in 0..150 {
+    if i % 5 < 3 {
+      xs = .append(make(i * 3))
+      ys = .append(text(make(i * 3)))
+    } else if xs.len() > 0 {
+      xs = .drop_last()
+      ys = .drop_last()
+    }
+    if xs.len() > 0 {
+      xs[xs.len() - 1] = make(i)
+      ys[ys.len() - 1] = text(make(i))
+    }
+  }
+  check(e, "stack from ${n}", xs, ys)
+  for xs.len() > 0 {
+    xs = .drop_last()
+    ys = .drop_last()
+  }
+  check(e, "emptied from ${n}", xs, ys)
+  xs = .drop_last()
+  check(e, "still empty", xs, ys)
+  xs = grown(e, xs, 40)
+  check(e, "grown again", xs, grown_texts(e, ys, 40))
+}
+
+// ── Versions ────────────────────────────────────────────────────────
+// Both versions go on growing after they part.
+fn both_sides<T>(e: Elems<T>, n: Int, more: Int) Void {
+  make := e.make
+  text := e.text
+  xs := grown(e, made(e, n), more)
+  ys := grown_texts(e, texts(e, n), more)
+  a := xs
+  b := xs
+  wa := ys
+  wb := ys
+  for i in 0..70 {
+    a = .append(make(i))
+    wa = .append(text(make(i)))
+    b = .append(make(i + 1))
+    wb = .append(text(make(i + 1)))
+    if i == 3 {
+      a[0] = make(77)
+      wa[0] = text(make(77))
+    }
+  }
+  check(e, "first side from ${n}", a, wa)
+  check(e, "second side from ${n}", b, wb)
+  check(e, "start of both from ${n}", xs, ys)
+}
+
+fn shorter_and_longer<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  text := e.text
+  xs := grown(e, made(e, n), 5)
+  ys := grown_texts(e, texts(e, n), 5)
+  short := xs.drop_last()
+  long := short.append(make(500))
+  longer := xs.append(make(600))
+  check(e, "start from ${n}", xs, ys)
+  check(e, "one less than ${n}", short, ys.drop_last())
+  check(e, "another end of ${n}", long, ys.drop_last().append(text(make(500))))
+  check(e, "one more than ${n}", longer, ys.append(text(make(600))))
+}
+
+fn every_version<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  text := e.text
+  xs := made(e, n)
+  ys := texts(e, n)
+  kept: Vector<Vector<T>> = []
+  wants: Vector<Vector<String>> = []
+  for i in 0..80 {
+    kept = .append(xs)
+    wants = .append(ys)
+    if i % 4 == 3 {
+      xs = .drop_last()
+      ys = .drop_last()
+    } else {
+      xs = .append(make(i))
+      ys = .append(text(make(i)))
+    }
+  }
+  for k, i in kept {
+    check(e, "version ${i} from ${n}", k, wants[i])
+  }
+  check(e, "last version from ${n}", xs, ys)
+}
+
+// The first name is only read again after the loop.
+fn beside<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  xs := grown(e, made(e, n), 9)
+  ys := grown_texts(e, texts(e, n), 9)
+  lengths := 0
+  for i in 0..20 {
+    t := xs.append(make(i))
+    s := xs.drop_last()
+    lengths = lengths + t.len() - s.len()
+    xs[i % xs.len()] = make(i + 1)
+    text := e.text
+    ys[i % ys.len()] = text(make(i + 1))
+  }
+  if lengths != 40 {
+    report("${e.name} beside ${n}: ${lengths}")
+  }
+  check(e, "beside ${n}", xs, ys)
+}
+
+fn grows_while_iterated<T>(e: Elems<T>, n: Int) Void {
+  xs := grown(e, made(e, n), 3)
+  ys := grown_texts(e, texts(e, n), 3)
+  rounds := 0
+  for x in xs {
+    xs = .append(x)
+    rounds = rounds + 1
+  }
+  for y in ys {
+    ys = .append(y)
+  }
+  if rounds != n + 3 {
+    report("${e.name} grows while iterated: ${rounds} rounds")
+  }
+  check(e, "grown while iterated ${n}", xs, ys)
+}
+
+// The functions resize their own parameter, which the caller goes on using.
+fn through_calls<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  text := e.text
+  xs := grown(e, made(e, n), 5)
+  ys := grown_texts(e, texts(e, n), 5)
+  longer := push(xs, make(1))
+  shorter := pop(xs)
+  check(e, "after calls ${n}", xs, ys)
+  check(e, "longer from a call ${n}", longer, ys.append(text(make(1))))
+  check(e, "shorter from a call ${n}", shorter, ys.drop_last())
+}
+
+// ── Vectors in other values ─────────────────────────────────────────
+fn add<T>(h: Held<T>, x: T) Held<T> {
+  h.xs = .append(x)
+  h
+}
+
+fn in_record<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  h := Held.{ xs: made(e, n), other: made(e, 2), tag: 0 }
+  for i in 0..50 {
+    h = add(h, make(i))
+    h.xs[0] = make(i)
+  }
+  old := h
+  h = add(h, make(1))
+  h.other = h.xs
+  h = add(h, make(2))
+  text := e.text
+  want := texts(e, n).concat(texts(e, 50))
+  want[0] = text(make(49))
+  check(e, "old record ${n}", old.xs, want)
+  check(e, "other field ${n}", h.other, want.append(text(make(1))))
+  check(e, "record ${n}", h.xs, want.append(text(make(1))).append(text(make(2))))
+}
+
+fn in_containers<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  xs := grown(e, made(e, n), 4)
+  want := grown_texts(e, texts(e, n), 4)
+  seen := fn() Vector<T> { xs }
+  cell := Cell.new(xs)
+  d: Dict<String, Vector<T>> = Dict.new()
+  d["k"] = xs
+  kept: Kept<T> = .Pair(xs, xs.append(make(3)))
+  for i in 0..40 {
+    xs = .append(make(i))
+  }
+  cell.update(fn(v) { v.append(make(8)).append(make(9)) })
+  d["k"] = .unwrap().append(make(5))
+  text := e.text
+  check(e, "captured ${n}", seen(), want)
+  check(e, "cell ${n}", cell.get(), want.append(text(make(8))).append(text(make(9))))
+  check(e, "dict ${n}", d["k"].unwrap(), want.append(text(make(5))))
+  case kept {
+    .Pair(a, b) => {
+      a = .append(make(6))
+      check(e, "variant ${n}", a, want.append(text(make(6))))
+      check(e, "variant, second ${n}", b, want.append(text(make(3))))
+    },
+    _ => {},
+  }
+}
+
+// ── Other operations on a vector with room ──────────────────────────
+fn parts<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  xs := grown(e, made(e, n), 6)
+  ys := grown_texts(e, texts(e, n), 6)
+  m := xs.len()
+  for cut in [0, 1, m / 2, m - 1, m] {
+    check(e, "up to ${cut} of ${m}", xs.slice(0, cut), ys.slice(0, cut))
+    check(e, "from ${cut} of ${m}", xs.slice(cut, m), ys.slice(cut, m))
+    check(
+      e,
+      "joined at ${cut} of ${m}",
+      xs.slice(cut, m).concat(xs.slice(0, cut)).append(make(4)),
+      ys.slice(cut, m).concat(ys.slice(0, cut)).append(texts(e, 5)[4]),
+    )
+  }
+  for k in [0, 1, 40, 200] {
+    more := grown(e, made(e, k), 3)
+    more_texts := grown_texts(e, texts(e, k), 3)
+    check(e, "${m} and ${k}", xs.concat(more), ys.concat(more_texts))
+    check(e, "${k} and ${m}", more.concat(xs), more_texts.concat(ys))
+  }
+  check(e, "after its parts ${m}", xs, ys)
+}
+
+fn main_for<T>(e: Elems<T>) Void {
+  for n in [0, 1, 3, 4, 31, 32, 33, 63, 64, 65, 200, 1100] {
+    stack(e, n)
+    both_sides(e, n, 1)
+    both_sides(e, n, 40)
+    shorter_and_longer(e, n)
+    every_version(e, n)
+    beside(e, n)
+    grows_while_iterated(e, n)
+    through_calls(e, n)
+    in_record(e, n)
+    in_containers(e, n)
+    parts(e, n)
+  }
+}
+
+main_for(Elems.{
+  name: "Int",
+  make: fn(i: Int) Int { i * 7919 },
+  text: fn(x: Int) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Bool",
+  make: fn(i: Int) Bool { i % 3 == 0 },
+  text: fn(x: Bool) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Float",
+  make: fn(i: Int) Float { i.to_float() / 4.0 },
+  text: fn(x: Float) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Byte",
+  make: fn(i: Int) Byte { Byte.from_int(i % 256).unwrap() },
+  text: fn(x: Byte) String {
+    "${x.to_int()}"
+  },
+})
+
+// ── What only some element types have ───────────────────────────────
+// What was dropped still lies after the end. It must not count.
+fn left_over(n: Int, other: Int) Vector<Int> {
+  xs := collect i in 0..n {
+    n - i
+  }
+  for i in 0..9 {
+    xs = .append(other + i)
+    if i > 4 {
+      xs[0] = xs.len()
+    }
+  }
+  for _ in 0..9 {
+    xs = .drop_last()
+  }
+  xs
+}
+
+for n in [1, 5, 32, 40, 64, 300] {
+  a := left_over(n, 1000)
+  b := left_over(n, -5)
+  if a != b {
+    report("${n}: equal vectors differ")
+  }
+  if a.append(1) == b.append(2) or a == b.append(1) {
+    report("${n}: different vectors are equal")
+  }
+  sorted := a.sort()
+  if sorted.len() != n or !sorted.all(fn(x) { x > 0 and x < 400 }) {
+    report("${n}: sorted into ${sorted}")
+  }
+  if "${a}" != "${b}" {
+    report("${n}: ${a} is not shown as ${b}")
+  }
+  if a.map(fn(x) { x + 1 }).len() != n or a.reverse()[0] != a[n - 1] {
+    report("${n}: a mapped or reversed vector is wrong")
+  }
+}
+
+fn typed(n: Int) Vector<Byte> {
+  out: Vector<Byte> = []
+  for i in 0..n {
+    out = .append(Byte.from_int(97 + i % 26).unwrap())
+    if out[0].to_int() != 97 {
+      report("typed ${i}")
+    }
+    if i % 10 == 9 {
+      s := String.from_utf8(out).unwrap()
+      if s.len() != out.len() or !s.starts_with("abc") {
+        report("text of ${i}: ${s}")
+      }
+    }
+  }
+  out
+}
+
+for n in [3, 40, 70, 500] {
+  s := String.from_utf8(typed(n)).unwrap()
+  if s.len() != n or s.utf8_bytes() != typed(n) {
+    report("text of ${n} bytes: ${s}")
+  }
+}
+
+if failed.get() > 0 {
+  error("${failed.get()} failed")
+}
