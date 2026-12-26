@@ -1,5 +1,9 @@
 # In-place pattern coverage for AWFY parity
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** Umbrella / catalog. No implementation yet — this doc names the
 remaining in-place-optimization patterns surfaced by the AWFY benchmarks, maps
 each to an existing track or a genuinely new capability, and defers detailed
@@ -26,7 +30,7 @@ real work deliberately.
 
 ### Foundation this builds on
 
-- [`sound-uniqueness/`](sound-uniqueness/) — the single home for owned-collection
+- [`sound-uniqueness/`](../sound-uniqueness) — the single home for owned-collection
   in-place analysis and mutable lowering; printable ownership facts before codegen.
 - [`mutvec-checklist.md`](mutvec-checklist.md) — living MutVec tracker (Int/Bool/
   Float/Byte shipped; boxed + `set_in_place` write-routing + param-sourced thaw
@@ -46,7 +50,7 @@ These are **not three separate analyses.** `sound-uniqueness/` is already a sing
 unified dataflow analysis — a fact lattice + an exhaustive per-op transfer
 function over the closed `AnfOp` enum + a CFG fixpoint + interprocedural
 summaries. Its whole decision reduces to one **linearity hinge** (from
-[`analysis/worked-examples.md`](sound-uniqueness/analysis/worked-examples.md)):
+[`analysis/worked-examples.md`](../sound-uniqueness/analysis/worked-examples.md)):
 
 > `AInit` is a **move** iff the source is dead afterward, else an **alias**
 > (→ stay persistent).

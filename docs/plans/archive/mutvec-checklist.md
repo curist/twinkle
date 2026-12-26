@@ -1,5 +1,10 @@
 # MutVec — Progress Checklist
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. Growable arrays for vectors that a function creates, writes and returns (`codegen/mutvec_region.tw`) are
+> still there; those across calls are gone. The text below is as it was.
+
 **Purpose:** A single at-a-glance tracker for the MutVec effort (owned `Vector<T>`
 → flat unboxed mutable Wasm-GC storage → freeze to persistent `PVec<fam>`).
 
@@ -11,7 +16,7 @@ this checklist except where an item explicitly says "cross-track".
 **Detail lives elsewhere.** This file is the checklist only. Design rationale,
 per-op file maps, gotchas, and bench numbers are in
 [mutvec-later-slices.md](mutvec-later-slices.md) and the slice-1 design under
-[sound-uniqueness/storage/mutvec-slice1-design.md](sound-uniqueness/storage/mutvec-slice1-design.md).
+[sound-uniqueness/storage/mutvec-slice1-design.md](../sound-uniqueness/storage/mutvec-slice1-design.md).
 
 Legend: ✅ done · ◐ partial · ⏳ deferred (tracked, not started) · ⬜ not started
 
@@ -119,13 +124,13 @@ not in-place.
 
 ### Phase 9 — Param-sourced owned vectors / thaw-from-`PVec` ◑ (cross-track)
 S4 already handles thin wrappers and recursive aggregate carriers. The
-[landed slice](archive/param-sourced-thaw-mutvec.md) lets a caller produce a
+[landed slice](param-sourced-thaw-mutvec.md) lets a caller produce a
 flat vector for a helper that contains the update loop. Materialized PVec
 inputs still need a separate conversion strategy.
 
 - [x] Recursive aggregate carrier slice: flat helper propagation, dead-result
       zero-freeze exit, observed-result single-freeze exit, persistent fallback
-- [x] [Bare parameter handoff](archive/param-sourced-thaw-mutvec-plan.md) from caller-local `collect` or `Vector.make`
+- [x] [Bare parameter handoff](param-sourced-thaw-mutvec-plan.md) from caller-local `collect` or `Vector.make`
 - [ ] General thaw from a materialized `PVec` (deferred)
 
 ---
@@ -142,7 +147,7 @@ inputs still need a separate conversion strategy.
   entry + one `mutvec_wasm_type` arm + (if typed reads) one `typed_vec_specs` row +
   the three `emit/runtime_abi.tw` `_byte`-style builder-name entries (the only
   remaining hardcoded per-family names).
-- ⏳ **`Vector<Byte>` ↔ Buffer interop** — [vector-byte-buffer-interop.md](vector-byte-buffer-interop.md)
+- ⏳ **`Vector<Byte>` ↔ Buffer interop** — [vector-byte-buffer-interop.md](../vector-byte-buffer-interop.md)
   (placeholder; blocked on nothing now that `PVecByte` exists — narrow follow-ups:
   typed-leaf `from_bytes`/`to_bytes`, re-bench codec go/no-go vs unboxed baseline).
 

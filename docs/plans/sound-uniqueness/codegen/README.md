@@ -1,5 +1,9 @@
 # Codegen Track
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 > **Orientation (read first).**
 > - **Landed:** in-place emission for the three call-swap families (vector `set`,
 >   dict `set`, dict `remove`), local record-shell updates, ownership-specialized
@@ -114,7 +118,7 @@ per region.
 multiplier, now unblocked by Plan 3's 115 certified vector regions) → Plan 5 (most
 detector work). By contrast, broadening the `mutvec` indexed-write pass across
 element families
-([../../mutvec-later-slices.md](../../mutvec-later-slices.md)) adds ~0 boot regions
+([../../mutvec-later-slices.md](../../archive/mutvec-later-slices.md)) adds ~0 boot regions
 (boot claims ~2 scratch `Int` mutvec regions and appends rather than index-writes) —
 it is a *user-numerics* optimization, not a self-build lever.
 

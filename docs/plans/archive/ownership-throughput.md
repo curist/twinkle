@@ -1,8 +1,12 @@
 # Ownership analysis throughput
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 Goal — reduce the time the self-hosted compiler takes to compile
 `boot/main.tw` while preserving ownership decisions and emitted Wasm.
-This work is separate from [param-sourced thaw](../archive/param-sourced-thaw-mutvec.md),
+This work is separate from [param-sourced thaw](param-sourced-thaw-mutvec.md),
 which targets generated user programs.
 
 | Priority | Work | State |
@@ -150,7 +154,7 @@ ownership solve before failing a necessary condition for publication.
   boxed vectors, record reconstruction and the boot self-build. Apply the
   protocol below and document the decision.
 
-The [prior investigation](compiler.md) attributes the variants regression to
+The [prior investigation](../performance/compiler.md) attributes the variants regression to
 additional field candidates and more expensive solves. Gating
 `projected_shell` alone was a measured dead end.
 

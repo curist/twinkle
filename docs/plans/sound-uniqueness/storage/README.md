@@ -1,12 +1,16 @@
 # Storage Representation Track
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** In progress. **MutVec slice 1 has landed and runs unconditionally.** The
 S1/S2/S3 first vector slice — an owned, locally-born `collect`/`make` region with ≥1
 indexed write, lowered to flat typed `MutVec<fam>` and frozen back to a typed
 `PVec<fam>` — now compiles end-to-end for **Int, Bool, Float, and Byte** (typed
 `array<i64>` / `array<i32>` / `array<f64>` / packed `array<i8>`); the self-host fixed
-point holds and boot-test is green. See [../../mutvec-checklist.md](../../mutvec-checklist.md)
-for the per-family ledger and [../../mutvec-later-slices.md](../../mutvec-later-slices.md)
+point holds and boot-test is green. See [../../mutvec-checklist.md](../../archive/mutvec-checklist.md)
+for the per-family ledger and [../../mutvec-later-slices.md](../../archive/mutvec-later-slices.md)
 for the family-fold mechanism. Remaining storage work: the boxed/record element family (spike
 done, ~2× lever, deferred pending a workload) and Float/Byte **param-sourced**
 `set_in_place` write-routing. The first **S4** slice has landed for a recursive

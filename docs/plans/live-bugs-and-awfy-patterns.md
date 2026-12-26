@@ -1,19 +1,19 @@
 # Live bugs, then the remaining AWFY patterns
 
-**Status:** The correctness work is done, reviewed and on `main`. Tasks 4, 5, 6, 15, 31 and 38, which are
-about speed, are on hold. [correctness-round-notes.md](correctness-round-notes.md) lists what changed for
+**Status:** The correctness work is done, reviewed and on `main`. Of the tasks about speed, 4, 5, 15 and 31 were
+replaced or answered by [runtime-uniqueness.md](runtime-uniqueness.md). Task 6 is to be looked at again, and 38 is open. [correctness-round-notes.md](correctness-round-notes.md) lists what changed for
 users and what is left.
 
 **Specs:** [review-bench-live-bugs.md](review-bench-live-bugs.md),
-[param-sourced-thaw-followups.md](param-sourced-thaw-followups.md),
-[inplace-pattern-coverage.md](inplace-pattern-coverage.md).
+[param-sourced-thaw-followups.md](archive/param-sourced-thaw-followups.md),
+[inplace-pattern-coverage.md](archive/inplace-pattern-coverage.md).
 
 ## Global Constraints
 
 - Test-driven: write the failing test, record its failing output, then fix.
 - The boot compiler in `boot/` is primary. Change Rust stage0 in `src/` only when
   bootstrap or correctness parity requires it.
-- An unproven ownership case must stay persistent. Soundness beats coverage.
+- A value that anyone else can still see must never change. Soundness beats speed.
 - Run heavy verification one command at a time: `make bundle-cli` (must reach the
   stage3 == stage4 fixed point), `make boot-test`, then `cargo test --release` for
   tasks that touch stage0 or emitted code.
@@ -26,10 +26,9 @@ users and what is left.
 Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
 18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40, 41.
 
-The in-place work (4, 5, 6) and the slowdowns (15, 31, 38)
-are on hold: `spike/runtime-uniqueness` tests whether a check at run time can replace most
-of the ownership analysis, see `docs/plans/runtime-uniqueness.md` on main. Until it has a
-result, change the ownership analysis only to fix wrong output.
+The in-place work (4, 5, 6) and the slowdowns (15, 31, 38) waited for
+[runtime-uniqueness.md](runtime-uniqueness.md), which was adopted on 2026-12-26 and deleted the ownership
+analysis. Each of these tasks says what became of it.
 
 Release 0.20.0 has most of the defects. There, `TWINKLE_MUTABLE_PRODUCE=0` avoids those of the in-place
 updates at a performance cost.
@@ -88,7 +87,7 @@ pinned on raw ANF instead. Generated code for AWFY and for the compiler is uncha
 
 ## Task 4: In-place updates that do not depend on style
 
-**On hold**, see Order.
+**Replaced** by the check at run time, see [runtime-uniqueness.md](runtime-uniqueness.md). What was planned:
 
 Replaces the towers-only design. General mechanisms, in order: in-place append and
 `drop_last` on ordinary vectors; deciding ownership where a value is updated instead
@@ -98,16 +97,17 @@ and gets its own document before implementation.
 
 ## Task 5: Record allocation in `Vector<record>` update loops (`nbody`)
 
-**On hold**, see Order.
+**Much faster already**: `nbody` takes 0.4x of its former time, because `Float` fields are stored bare. Each update still makes a
+record. Nothing is planned. What was planned:
 
 The ownership half moves into Task 4. What remains is a representation choice, with
 its own spec.
 
 ## Task 6: Mutate-and-restore backtracking (`queens`)
 
-**On hold**, see Order.
+**To be looked at again**: the text below assumes the deleted analysis. `queens` takes about 0.7x of its former time without it.
 
-Needs a new transient outcome, because the old vectors really are read again.
+Needed a new transient outcome, because the old vectors really are read again.
 Separate spec, last.
 
 ## Task 7: A field returned by a helper is still treated as unique
@@ -404,7 +404,10 @@ function with an `IndexRead<E>` bound that never reads an element no longer stop
 
 ## Task 15: A short-lived second version makes every later write copy
 
-**On hold**, see Order.
+**Mostly solved** by the check at run time. A vector that has shared its elements is copied once, at the next write, and then
+updated in place again. 200,000 writes to 10,000 elements took 17 to 24 ms in each of these forms with the analysis. Now a plain loop takes 0.15 ms, as does the
+one after `m := if c { a } else { b }`, and one after `s := v.append(9).len()` 0.8 ms. A second version made **in every round** stays
+slow, 17 ms, since the vector is shared again before each write. What was planned:
 
 The Task 9 fixes are correct but permanent: once a vector has shared its structure, it
 stays persistent even after the other version is dead. These forms were safely in
@@ -576,7 +579,7 @@ expanded in place. Enums with payload are compared by generated functions and ar
 smaller of two flags. Both are now 128 MB in the CLI and the npm package, so thousands of
 statements in a function or at top level compile in seconds. Nesting ends in an error after 1000
 branches or loops. Remaining: about a hundred loops in one function take seconds and a few hundred
-take a minute (ownership analysis, on hold), and browsers keep the engine's stack.
+take a minute (in the ownership analysis, since removed; not measured again), and browsers keep the engine's stack.
 
 A limit that long programs now reach: one function with more than 512 bindings turns off the
 optimizer and typed vectors for the whole program (Task 38).
@@ -1006,7 +1009,8 @@ compile error; it crashed the compiler before.
 
 ## Task 31: Ordinary vector operations slow down unrelated reads
 
-**On hold**, see Order.
+**Answered**: the type of the elements alone decides now how a vector is stored, so no operation can change it elsewhere in the
+program. The problem was:
 
 Taking two slices of a record's vector stores that field boxed in the whole program, so a
 function elsewhere that only reads it takes about 2.3 times as long at 100,000 elements.
@@ -1274,7 +1278,7 @@ result depends on, and shows an annotation only if it compiles when pasted.
 
 ## Task 38: One long function slows down the whole program
 
-On hold with the other speed work, but independent of the spike. A function with more than 512
+**Open**, and independent of how updates are done. A function with more than 512
 bindings makes `optimize_module_with_semantics` return the module as it is, and typed vectors are
 off for the module as well. A sieve next to a function that is called once took 4.3 s with 100
 lines in that function and 15.9 s with 300. The output is right. Give up on the one function only,

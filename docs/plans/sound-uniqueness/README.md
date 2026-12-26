@@ -1,5 +1,9 @@
 # Sound Uniqueness and Mutable Lowering
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** Draft plan area
 
 This folder tracks the from-scratch boot-compiler work for sound uniqueness

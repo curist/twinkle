@@ -5,13 +5,13 @@ boot-compiler implementation landed on branch `param-sourced-thaw-mutvec`
 (slice 2), with the acceptance record in the
 [implementation plan](param-sourced-thaw-mutvec-plan.md#measurement-method-and-results);
 deferred work and defects found along the way live in
-[param-sourced-thaw-followups.md](../param-sourced-thaw-followups.md).
+[param-sourced-thaw-followups.md](param-sourced-thaw-followups.md).
 See the [implementation plan](param-sourced-thaw-mutvec-plan.md) for tasks and gates.
 
 This extends the [caller-born wrapper optimization](2026-08-27-interprocedural-mutvec-slice1.md)
 on the [S4 storage track](../sound-uniqueness/storage/README.md#s4--owned-specialized-mutable-abi-across-calls).
-See also [Pattern D](../inplace-pattern-coverage.md) and
-[MutVec Phase 9](../mutvec-checklist.md).
+See also [Pattern D](inplace-pattern-coverage.md) and
+[MutVec Phase 9](mutvec-checklist.md).
 
 ## Goal
 
@@ -141,4 +141,4 @@ contradict that boundary. A materialized PVec cannot be cast to a MutVec.
 
 The direct loop also slows down relative to Node and Go at larger sizes.
 The cause remains unsettled. Track it separately from proving the handoff,
-as described in [Pattern D](../inplace-pattern-coverage.md).
+as described in [Pattern D](inplace-pattern-coverage.md).

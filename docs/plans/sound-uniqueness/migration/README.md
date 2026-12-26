@@ -1,5 +1,9 @@
 # Migration Track
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
 **Status:** Planned; starts after existing-hook codegen lowering and the storage
 representation track prove the end-to-end performance path.
 

@@ -1,6 +1,10 @@
 # Param-sourced thaw follow-ups — work deferred out of S4 slice 2
 
-Tracks everything deferred while implementing [param-sourced thaw](archive/param-sourced-thaw-mutvec.md)
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. The text below is as it was.
+
+Tracks everything deferred while implementing [param-sourced thaw](param-sourced-thaw-mutvec.md)
 (interprocedural MutVec storage S4 slice 2, landed on branch
 `param-sourced-thaw-mutvec`). The feature itself is complete: the caller's
 producer, the private `$mv` sibling, the ABI upgrade, the census table and the

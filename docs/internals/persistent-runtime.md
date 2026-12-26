@@ -71,7 +71,6 @@ partly as runtime calls:
   - `vector_get`
   - `vector_set`
   - `vector_make`
-  - `vector_set_in_place` (optimizer fast path)
 - **Dict runtime helpers**:
   - `dict_new`
   - `dict_get` (`Option`-returning lookup)
@@ -80,15 +79,14 @@ partly as runtime calls:
   - `dict_keys`
   - `dict_set`
   - `dict_remove`
-  - `dict_set_in_place` (optimizer fast path)
-  - `dict_remove_in_place` (optimizer fast path)
 - **Optional internal helper**:
   - `dict_get_unsafe` if lowering/codegen still wants raw lookup without `Option`
 
 These extra helpers exist for current lowering and optimizer structure:
 
 - `collect` lowers through vector builder ops.
-- loop-region uniqueness rewrites target vector builder ops and in-place helpers.
+- loops that only append are rewritten to vector builder ops.
+- a vector knows at run time whether it has a single owner; its updates are then made in place.
 - `arr[i] = v` lowers to raw persistent update (`vector_set_unsafe`).
 - `m[k] = v` lowers to `dict_set`.
 - dict iteration currently depends on `Dict.keys`, so key order is observable through
@@ -103,9 +101,8 @@ These extra helpers exist for current lowering and optimizer structure:
 - Traps/errors match language semantics (OOB, div-by-zero, explicit `error`).
 - Types/shapes exposed to user code stay consistent (no leaking backend internals).
 - Structural sharing is allowed but not observable.
-- Optimizer-only in-place helpers are allowed, but they must only be used when the
-  compiler has already proved uniqueness. They are ABI hooks, not user-visible
-  semantic operations.
+- An update may be made in place only if nobody else can see the value. The Wasm GC backend
+  marks a vector when it gets a second holder, and checks the mark at each update.
 
 ---
 
@@ -127,7 +124,7 @@ These extra helpers exist for current lowering and optimizer structure:
 - Target selection (e.g. `--target wasm-gc | js-immer | c-immer | jvm`).
 - A mapping table from semantic ops to backend symbols/imports.
 - A second mapping layer, if needed, from current boot operational helpers
-  (`vector_builder_*`, `*_set_in_place`, etc.) to the backend's implementation.
+  (`vector_builder_*`, etc.) to the backend's implementation.
 - One long-term lowering pipeline should ideally emit only the semantic surface, but
   the current boot compiler still emits the larger operational surface listed above.
 
@@ -140,6 +137,6 @@ These extra helpers exist for current lowering and optimizer structure:
 - Backend-integration tests for the current operational hooks:
   - builder-driven `collect`
   - indexed assignment
-  - optimizer rewrites to in-place helpers
+  - updates in place of a vector with a single owner
   - dict iteration order via `keys`
 - Perf tests can be backend-specific but must not affect semantics.

@@ -1,14 +1,20 @@
 # Runtime uniqueness for in-place vector updates
 
-**Status:** Both spikes are done. The ownership check alone cannot replace the analysis. With
-flat storage as a run-time state most of the work across calls could go, but not every
-criterion holds. A third step showed that the type alone can decide how `Int` and `Bool`
-vectors are stored, which removes the boxing problem. A fourth did the same for `Float` and
-`Byte`, and the passes that choose storage are no longer needed with it. A fifth deleted the
-analysis on the spike branch, where the compiler now builds itself in about a quarter of the
-time. A sixth recovered most of the speed lost with three small local optimizations. A seventh gave
-flat vectors room to grow, so that stacks and heaps built by `append` stay fast. An eighth fills
-new vectors without a builder, and a ninth builds strings in the same way. See the findings of each. Nothing here is adopted.
+**Status: adopted on 2026-12-26 by the owner's decision.** Whether a vector is updated in place is decided at run time, and
+the analysis that proved it at compile time is deleted. The type alone decides how a vector is stored. AWFY runs at the
+speed it had with the analysis, and the compiler builds itself in about a quarter of the time. Accepted with it: `permute` takes about 3x
+of what it took, records in recursion 2.2x, and the limit of 1,500 lines for local optimizations is exceeded.
+
+The document keeps the order in which the steps were done, on the branch `spike/runtime-uniqueness`. "Today" and `main` in
+its tables mean the compiler with the analysis. Two spikes tried the check and flat storage as a run-time state. The third and fourth steps let
+the type decide the storage, for `Int` and `Bool`, then `Float` and `Byte`. The fifth deleted the analysis. The sixth recovered speed with three
+small local optimizations, the seventh gave flat vectors room to grow, the eighth fills new vectors without a builder, and the ninth builds
+strings in the same way.
+
+What comes next:
+
+- Loops at the top level of a file, see "What stays slow" in the ninth step.
+- Small records as fields, see the last section. Not built; a new design study is under way.
 
 ## Goal
 
@@ -28,8 +34,7 @@ own plan once the result is accepted.
 
 [sound-uniqueness/architecture.md](sound-uniqueness/architecture.md) lists as non-goals
 "No runtime uniqueness flags or refcounts" and "No speculative runtime 'maybe shared' COW
-decision". This spec tests that choice. The non-goals stand until the spike is accepted;
-only then is that document changed.
+decision". This spec tested that choice. With the adoption both were dropped there.
 
 Why revisit it: the static approach was pushed as far as it would go, and each new shape
 of code needed more analysis. Whether a write copies then depends on what the optimizer
@@ -39,7 +44,7 @@ and easier to reason about; the spike has to show it.
 
 The "in-place updates that do not depend on style" task in
 `live-bugs-and-awfy-patterns.md` has the same
-goal by static means. Do not start its implementation before this spike has a result.
+goal by static means and is replaced by this.
 
 ## Evidence
 
@@ -397,7 +402,7 @@ other than `Int`, and code size from the wider inline paths.
 ## Second spike: flat storage in the compiler
 
 **Status:** Done, on `spike/runtime-uniqueness`. It works and is much faster in most forms, but
-not every criterion holds. See the findings below. Nothing here is adopted.
+not every criterion holds. See the findings below.
 
 Build the design above into the compiler, behind the same kind of switch, to decide
 whether the analysis can go. It is only worth adopting if the result is **simpler** than
@@ -1065,7 +1070,7 @@ under these rules:
 
 ## Fifth step: delete the old analysis
 
-**Status:** Done, on `spike/runtime-uniqueness` only. `main` is not affected. Findings below.
+**Status:** Done, on `spike/runtime-uniqueness`. Findings below.
 
 Make flat storage the only form on the branch, then delete what it replaces, in stages: the storage
 passes, the passes that select `MutVec` across functions, variant specialization, the static
@@ -2422,9 +2427,10 @@ record has its own fields told apart too. 200,000 writes to a vector of 2,000 `I
 **The last form stays slow**: from the third level on, all vectors of a field count as one. Going deeper would be the same code with a
 path of any length, at the cost of more nodes for each record variable.
 
-## Queued: small records travel as their fields
+## Not built: small records travel as their fields
 
-**Status:** Measured by hand, not built. The recommendation is not to build it, see "By hand first". The decision is open.
+**Status:** Not built. It was measured by hand, and the recommendation was not to build it in this form, see "By hand first". A new
+design study is under way.
 
 `permute` (3.25x of today) and records in recursion (2.2x) allocate a record per call only to hand
 its fields on. Let a function take and return such a record as separate values.

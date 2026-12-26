@@ -1,5 +1,10 @@
 # MutVec Storage — Later Slices Implementation Plan
 
+> **History.** This describes the ownership analysis that was removed on 2026-12-26. Updates in place are now decided at run
+> time, see [runtime-uniqueness.md](../runtime-uniqueness.md). The passes named here are deleted, and so are `twk ir --cfg` and
+> `twk ir --census`. Growable arrays for vectors that a function creates, writes and returns (`codegen/mutvec_region.tw`) are
+> still there; those across calls are gone. The text below is as it was.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 > **Scope / driver (read before picking this up):** This plan optimizes **user
