@@ -2142,7 +2142,7 @@ The fixture also catches a start that is taken for new although it was empty onl
 
 **Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever the string is
 declared and wherever the loop appends. Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
-Everything else was quadratic. Loops that also look at the string still are, see "What stays slow".
+Everything else was quadratic. The loop may also ask for the length of the string and return it. Loops that use the string in another way are still quadratic, see "What stays slow".
 
 ### Design
 
@@ -2171,7 +2171,7 @@ made instead of the two that `concat` makes. A long string is copied a few times
 **No string that anyone else can see is written to.** Chunks are taken as `piece` without a copy, and others may know them. They need no mark: a chunk fills its array, and only an array
 with a byte left is ever written to. Those come from `grow` alone, which always leaves some, and none leaves the function: the result is a copy.
 
-**Which loops.** Every loop that appends to a string from outside of it and does not mention it in another way. The append may be under `if` or in a `case`, after `continue`, in inner loops, several
+**Which loops.** Every loop that appends to a string from outside of it and, but for its length and `return`, does not mention it in another way. The append may be under `if` or in a `case`, after `continue`, in inner loops, several
 times per round, and to several strings. The string may be a parameter or a variable of any body, start empty or not, have been appended to before, and be set anew in each round of a loop
 further out. If several loops around each other qualify, the outermost has the variables.
 
@@ -2182,12 +2182,23 @@ These are the same to the compiler now, for new vectors of unboxed elements too,
 - `"${s}${a},${b}"`, which is lowered to such a chain. Before, it began with `"".concat(s)`, for the empty text in front, and that was no append to `s`
 - `add(add(s, a), b)` with a helper that is put in place. It left a copy of `s` that was used at once, which is now removed in any code
 
+**The length.** `s.len()`, `s.is_empty()`, `s == ""` and `s != ""` may stand anywhere in the loop, also in its condition and in what is appended. The answer is the length of `whole` and `count`, so nothing is copied. A comparison with `""` is
+lowered to `s.len() == 0` in all code. In a chain, as in `s.concat(a).concat("${s.len()}")`, the variables have got `a` already and `s` has not. There the loop is rejected as before.
+
+**`return`** of the string finishes it at that place, also within variants, records and tuples, `return .Ok((s, n))`. The variables are not used again after that. All the same they are left in order,
+so that an append after it would not add the last part twice. Another statement with the string before the `return` still rejects the loop.
+
 What finds and rewrites the loops is the code that was there, `builder_region_detect.tw` and `codegen/builder_region.tw`. What fills variables instead of an object is that of the eighth step.
 The builder object of strings and its three runtime functions are gone.
 
+**Very long strings.** V8 makes no array longer than 1 GiB less 32 bytes. Doubling reached that at half the length, so a loop could stop with "requested new array is too large" for a string that plain `concat` could make.
+900 chunks of 1 MiB did, for example. Now the array has the greatest length instead, and strings up to that limit work (tried: 900 and 1,010 MiB).
+The same went for vectors of unboxed elements, already in `baseline3`: 70 million appended `Int`s stopped, which works on `main`, where long vectors are trees. They use the same rule now, and 130 million work. More than 134 million `Int`s
+do not fit into a flat vector.
+
 | Question | Answer |
 | --- | --- |
-| `break`, `continue`, `return`, `try` | The variables belong to the function. Leaving it drops them, `break` finishes with what is there. |
+| `break`, `continue`, `return`, `try` | The variables belong to the function. Leaving it drops them, `break` finishes with what is there, and so does `return` of the string. |
 | A chunk that is the string itself | Another use of it, so the loop is left as it was. A chunk that is made from it as well. |
 | One string appended to another in the same loop | The other one is only appended to and gets the variables. The first is read, and does not. |
 | A body that waits in a task | Variables belong to the call. |
@@ -2243,9 +2254,25 @@ in the row "Declared outside" for ten times as many. Above 1.05x in bold. Load 2
 
 All forms take about the same per append now, 1.2 to 2.5 ns at 50,000 rounds. The plain form was linear before.
 
+**With reads of the length and `return`**, measured in the same way, and with the time for 50,000 rounds before and now. The separator is one byte:
+
+| Rounds | 0 | 1 | 2 | 3 | 5 | 10 | 30 | 1,000 | 50,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `if s != "" { s = .concat(",") }`, then an append | 1.02x | 0.79x | 0.91x | 0.93x | 0.66x | 0.42x | 0.22x | 0.08x | 309, 0.16 |
+| The same with `s.len() > 0` | 1.02x | 0.81x | 0.93x | 0.95x | 0.66x | 0.40x | 0.22x | 0.08x | |
+| The same with `s != ""` in a loop | **1.08x** | 0.74x | 0.81x | 0.96x | 0.59x | 0.41x | 0.21x | 0.09x | 294, 0.13 |
+| `if s.len() > max { break }` | 1.00x | 0.79x | 0.93x | 0.88x | 0.98x | 0.60x | 0.36x | 0.18x | 88, 0.08 |
+| `for s.len() < max { … }` | 1.01x | 0.83x | 0.86x | 0.88x | 1.02x | 0.59x | 0.33x | 0.17x | 86, 0.07 |
+| `"${s}${s.len()}"` | 0.98x | 0.75x | 0.70x | 0.66x | 0.67x | 0.56x | 0.31x | 0.09x | 415, 0.56 |
+| `return s` | 1.03x | 0.82x | 0.85x | 0.80x | 0.84x | 0.50x | 0.29x | 0.17x | 89, 0.07 |
+| `return .Some(s)` | **1.08x** | 0.88x | 0.98x | 0.94x | 0.98x | 0.60x | 0.33x | 0.17x | 85, 0.07 |
+| `return (s, i)` | **1.07x** | 0.85x | 0.94x | 0.89x | 0.94x | 0.59x | 0.35x | 0.18x | |
+
+Eleven forms of the first table were measured again with this, at 0, 1, 3, 10 and 100 rounds against the compiler before: 0.98x to 1.02x, but for loops that never append in a loop, 0.89x to 1.04x with the same instructions.
+
 **Above the limit of 5%:**
 
-- An inner loop that runs 0 rounds, up to 1.08x. Three variables are set each time the loop is reached, 0.4 ns more on 1.3 ns when the outer loop does nothing else.
+- An inner loop that runs 0 rounds, and a function that returns from the first round, up to 1.08x. Three variables are set each time the loop is reached, 0.4 ns more on 1.3 ns when the outer loop does nothing else.
 - A loop that seldom or never appends, up to 1.07x at some lengths. Such a round takes 0.36 to 0.39 ns in both compilers.
 - One append to a short start, 1.07x.
 - The plain form with chunks of 40 bytes at exactly 8, 16 and 32 rounds, 1.22x, and 1.03x at 15. The array of the old builder was full to the byte there and became the string. At 6, 7, 9 to 12, 17, 20, 24, 33 and 48 rounds it is 0.79x to 0.88x.
@@ -2268,12 +2295,13 @@ long strings of 40-byte chunks now take 0.58x to 0.85x.
 **Memory.** The result has its exact length, as before. While it is built there are up to 2x of it in the array, and the copy. For one string of 80 MB the process takes 307 MiB, before 216, and
 for one of 40 MB 116, before 155: it depends on where the doubling falls. A million strings of 60 bytes take 192 MiB, as before.
 
-**Benchmarks**, time against `baseline3`, geometric means: `accumulator_loops` 0.24x (0.81x before this step), `string_bytes` 0.94x, `vector_growth` 0.92x to 0.93x,
-`vector_element_types` 0.94x, `vector_container` 0.97x, `vector_update_forms` 0.99x, `dict_record_updates` 1.00x, AWFY 1.01x to 1.03x. In AWFY `sieve` takes 1.20x to 1.32x and `towers` 1.03x. Both did before this step
+**Benchmarks**, time against `baseline3`, geometric means: `accumulator_loops` 0.31x to 0.36x for the rows that were there before this step, where it was 0.81x. The three rows that were added here take next to nothing of the time before, but for short strings, 0.90x. Then, `string_bytes` 0.95x, `vector_growth` 0.92x to 0.95x,
+`vector_element_types` 0.94x, `vector_container` 0.97x, `vector_update_forms` 0.99x, `dict_record_updates` 1.00x, AWFY 1.00x to 1.03x. In AWFY `sieve` takes 1.20x to 1.32x and `towers` 1.03x. Both did before this step
 (1.24x and 1.02x). In `string_bytes` no row is above 1.01x, and `rebuilt` takes 0.82x, `base64` 0.87x, `join` 0.88x.
 
 Single rows of loops over vectors took 1.1x to 1.7x in one run and not in the next. Three of them that were higher than with the compiler before this step (`stack`, `append record`, `record Int`) have the same code as there but for the numbers in names,
 and the last two, run alone, take the same cycles, 0.99x and 1.00x. The others were not looked into.
+Very short stacks take 1% more instructions with the check for the longest array, and 0.8x of the cycles of `baseline3`.
 
 **The compiler building itself:** 153.1 G instructions, before 151.8 (+0.9%), 11.7 s of CPU time against 11.6, and 1.79 GiB in both.
 
@@ -2283,9 +2311,9 @@ Any other use of the string in the loop leaves it as it was, quadratic. Same cos
 
 | Form | ms |
 | --- | --- |
-| `if s != "" { s = .concat(",") }`, a separator that depends on the string itself. With `if i > 0` it is fast | 290 |
-| A loop that looks at the string, `if s.len() > max { break }` | 82 |
-| `return` of the string from within the loop | 82 |
+| A length in the middle of a chain, `"${s}${x}${s.len()}"` | 280 to 340 |
+| A comparison with another string, `if s == x`, or `case s { "" => … }` | 12, and 56 for the `case`, which adds a separator |
+| `return` of something made from the string, `return "${s}!"`, or after another statement that uses it | 12 |
 | A closure that captures it | 82 |
 | `s = if c { s.concat(x) } else { s }`, the branch as a value | 11 |
 | A helper that appends in some cases only, `s = add_if(s, x, c)` | 11 |
@@ -2293,28 +2321,34 @@ Any other use of the string in the loop leaves it as it was, quadratic. Same cos
 | `xs.fold("", fn(s, x) { s.concat(x) })` | 81 |
 | `s = x.concat(s)`, appending in front | 81 |
 
-Reading and `return` could be served by finishing the string at that place, which costs a copy each time, and the branch as a value by turning it into a statement. Neither was tried. A string in a module variable
-that a function appends to is not found either.
+A string in a module variable that a function appends to is not found either.
+
+What it would take, none of it was built:
+
+- **Any use just before a `return`**, such as `println(s)` or a closure: almost nothing. The string is finished there anyway, and the check of what stands between would only have to look for ways back into the loop.
+- **`s == "abc"` and `s.starts_with("abc")`**: a small runtime function for each that reads both parts. No copy.
+- **The branch as a value**: turning it into a statement.
+- **`println(s)`, closures and other uses of the whole string in each round**: they need the string, which is a copy per round. Quadratic by nature.
 
 ### Criteria
 
 | Criterion | Result |
 | --- | --- |
-| All forms take linear time and cost about the same | **met** for every loop that only appends |
-| No form more than 5% slower at any length | **met, with the exceptions above**: up to 1.08x for inner loops of 0 rounds, up to 1.07x where little or nothing is appended, 1.22x at powers of two of the plain form with chunks of 40 bytes |
+| All forms take linear time and cost about the same | **met** for every loop that only appends, asks for the length or returns the string |
+| No form more than 5% slower at any length | **met, with the exceptions above**: up to 1.08x for loops of 0 rounds, up to 1.07x where little or nothing is appended, 1.22x at powers of two of the plain form with chunks of 40 bytes |
 | Interpolation behaves like `concat` | **met** |
-| No other use of the string is allowed | **met**, the rule is the same, and also holds within a chain |
+| No other use of the string is allowed | **met**, but for the length and `return`. Within a chain not even these |
 | Analysis within one function | **met** |
-| Few lines | **met**, the compiler is 18 lines shorter than before this step |
+| Few lines | **met**, the compiler is 106 lines longer than before this step, 18 shorter without the length, `return` and the longest arrays, which take 111 and 13 |
 
 ### Correctness
 
 On the final code: `make bundle-cli` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
-`tools/vector_fuzz` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/program_fuzz` with 107 seeds per kind of program, and 66 with copying forced.
+`tools/vector_fuzz` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/program_fuzz` with 86 seeds per kind of program, and 31 with copying forced.
 
-New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/vector_fuzz/strings.py`, and a test that notices quadratic time without a clock: it compiles 17 loops in 7 places each and looks for
+New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/vector_fuzz/strings.py`, and a test that notices quadratic time without a clock: it compiles 23 loops in 7 places each, and 6 that return the string, and looks for
 `concat` in the generated code, of which nothing may be left. The fixture compares each result with one that is joined from bytes, for six kinds of chunks, six starts and up to 40 rounds, and checks that the start and the chunks have not changed. The
-fuzzer prints a program as Twinkle and runs the same in Python. In 12 programs about 450 loops were rewritten and 1,040 left as they were.
+fuzzer prints a program as Twinkle and runs the same in Python. In 4 programs that were looked at 128 loops were rewritten and 532 left as they were.
 
 **Do they catch mistakes?** These were put in on purpose:
 
@@ -2329,17 +2363,23 @@ fuzzer prints a program as Twinkle and runs the same in Python. In 12 programs a
 | A chain that appends the string to itself is accepted | detector test, and fixture and fuzzer since they have such a chain |
 | An append to the string within another one, `s.concat(a).concat(if c { s = .concat("lost")  "b" } else { b })`, is accepted | fixture, detector test, fuzzer, all three only since they have this form |
 
-The last one was nothing that was put in on purpose at first. Without the check no test failed, so it was taken out as unnecessary, and gave wrong results in such programs: the inner append is lost, as
+| The length without `count` | fixture, fuzzer, other suites |
+| The length is read after the first part of a chain | detector test, fuzzer, and the fixture since it has the plain form |
+| The string is finished twice, and the last part added twice | fixture, fuzzer. With the variables left in order, as they are now, finishing twice changes nothing |
+| `return` gives the string from before the loop | fixture, fuzzer |
+| Other statements before the `return` are accepted | detector test. The rule is narrower than it needs to be, see above |
+
+The append within another one was nothing that was put in on purpose at first. Without the check no test failed, so it was taken out as unnecessary, and gave wrong results in such programs: the inner append is lost, as
 the outer one started from the string before it. Reading the code again showed it. The check is back.
 
 One more changed no result, rightly: joining also when `piece` has room only costs time.
 
-A mistake in how fast arrays grow would only show in the benchmarks. `accumulator_loops_bench.tw` has two more rows for strings.
+A mistake in how fast arrays grow would only show in the benchmarks. `accumulator_loops_bench.tw` has three more rows for strings.
 
 ### What was not tested
 
 - Other engines than V8, and the playground.
-- Strings above 200 MB.
+- Strings above 1,010 MiB. The largest arrays were tried by hand only, no test does it, as it takes 3 GB of memory.
 - Chunks of very different lengths in one loop, except for correctness.
 
 ## Queued: small records travel as their fields
