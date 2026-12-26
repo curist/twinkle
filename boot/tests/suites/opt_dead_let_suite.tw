@@ -444,6 +444,40 @@ fn test_copy_prop_keeps_local_when_assigned() Result<Void, String> {
   }
 }
 
+// The source is assigned, but only after the copy has been used.
+fn test_copy_prop_forwards_local_used_at_once() Result<Void, String> {
+  copied := fn(op: AnfOp) AnfExpr {
+    .Let(
+      lid(1),
+      .AInit(.ALocal(lid(5))),
+      span.unknown(),
+      .Let(
+        lid(2),
+        op,
+        span.unknown(),
+        .Let(lid(3), .AAssign(lid(5), .ALocal(lid(2))), span.unknown(), .Atom(.ALitVoid)),
+      ),
+    )
+  }
+  result := copy_propagate(copied(.ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(1)), .ALitInt(1)])))
+  case result.expr {
+    .Let(_, .ACall(_, args), _, _) => case args[0] {
+      .ALocal(id) => try assert.equal(id.id, 5),
+      _ => return .Err("expected the source as an argument"),
+    },
+    _ => return .Err("expected the call alone"),
+  }
+
+  // A branch may assign the source before it uses the copy.
+  branch := AnfExpr.Let(
+    lid(4),
+    .AAssign(lid(5), .ALitInt(0)),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  assert.is_false(copy_propagate(copied(.AIf(.ALitBool(true), branch, .Atom(.ALitInt(0))))).changed)
+}
+
 fn test_copy_prop_inlines_multi_use_literal() Result<Void, String> {
   // Let(1, AInit(ALitInt(42)), ABinOp(Add, ALocal(1), ALocal(1)))
   // Literals are safe to duplicate → should propagate into both uses
@@ -702,6 +736,7 @@ pub fn suite() runner.Suite {
   s = .test("copy_prop: global read, unless written again", test_copy_prop_global_read)
   s = .test("copy_prop: forwards local", test_copy_prop_forwards_local)
   s = .test("copy_prop: keeps local when assigned", test_copy_prop_keeps_local_when_assigned)
+  s = .test("copy_prop: forwards local used at once", test_copy_prop_forwards_local_used_at_once)
   s = .test("copy_prop: inlines multi-use literal", test_copy_prop_inlines_multi_use_literal)
   s = .test("copy_prop: keeps closure-only use", test_copy_prop_keeps_closure_only_use)
   s = .test(
