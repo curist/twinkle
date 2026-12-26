@@ -309,7 +309,7 @@ fn value_operands(op: AnfOp) Vector<Atom> {
     .ARecord(_, fields) => collect field in fields {
       field.value
     },
-    .ARecordUpdate(_, _, value, _, _) => [value],
+    .ARecordUpdate(_, _, value, _) => [value],
     .AIndex(_, index, _, _) => [index],
     .AIf(_, _, _) => [],
     .AMatch(_, _) => [],
@@ -339,13 +339,7 @@ fn with_value_operands(op: AnfOp, operands: Vector<Atom>) AnfOp {
         FieldAtom.{ field: field.field, value: operands[i] }
       },
     ),
-    .ARecordUpdate(base, fid, _, can_reuse, tid) => .ARecordUpdate(
-      base,
-      fid,
-      operands[0],
-      can_reuse,
-      tid,
-    ),
+    .ARecordUpdate(base, fid, _, tid) => .ARecordUpdate(base, fid, operands[0], tid),
     .AIndex(base, _, kind, mono) => .AIndex(base, operands[0], kind, mono),
     _ => op,
   }
@@ -781,7 +775,7 @@ fn find_max_local_op(op: AnfOp, m: Int) Int {
       }
     },
     .ARecordGet(target, _, _) => r = find_max_local_atom(target, r),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       r = find_max_local_atom(base, r)
       r = find_max_local_atom(value, r)
     },

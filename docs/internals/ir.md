@@ -213,7 +213,7 @@ AnfOp =
 
     | ARecord       { type_id: TypeId, fields: Vec<(FieldId, Atom)> }
     | ARecordGet    { target: Atom, field: FieldId }
-    | ARecordUpdate { base: Atom, field: FieldId, value: Atom, can_reuse_in_place: bool }
+    | ARecordUpdate { base: Atom, field: FieldId, value: Atom }
 
     | AVariant  { type_id: TypeId, variant: VariantId, args: Vec<Atom> }
 

@@ -1010,7 +1010,6 @@ pub fn suite() runner.Suite {
             .ALocal(lid(0)),
             FieldId.{ id: 0 },
             .AGlobalFunc(fid(2)),
-            false,
             TypeId.{ id: 10 },
           ),
           span.unknown(),

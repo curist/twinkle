@@ -57,7 +57,7 @@ pub type AnfOp = {
   AMakeClosure(FuncId, Vector<LocalId>),
   ARecord(TypeId, Vector<FieldAtom>),
   ARecordGet(Atom, FieldId, TypeId),
-  ARecordUpdate(Atom, FieldId, Atom, Bool, TypeId),
+  ARecordUpdate(Atom, FieldId, Atom, TypeId),
   AVariant(TypeId, VariantId, Vector<Atom>),
   AArrayLit(Vector<Atom>),
   AIndex(Atom, Atom, IndexKind, MonoType),

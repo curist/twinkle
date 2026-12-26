@@ -771,7 +771,7 @@ fn test_non_tail_closure_call_no_return_call_ref() Result<Void, String> {
   .Ok({})
 }
 
-// ── Task 4: ARecordUpdate wiring keeps the copy path when can_reuse=false ──
+// ── Record updates ──
 record_update_bump_source: String = "type Point = .{ x: Int, y: Int }\nfn bump(p: Point) Point {\n  q := p\n  p.x = p.x + 1\n  println(q.x.to_string())\n  p\n}\n"
 
 fn sound_uniqueness_fixtures_dir() String {

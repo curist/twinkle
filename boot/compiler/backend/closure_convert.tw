@@ -226,11 +226,10 @@ fn rewrite_op(op: AnfOp, rename: Dict<Int, LocalId>) AnfOp {
       },
     ),
     .ARecordGet(target, fid, tid) => .ARecordGet(rewrite_atom(target, rename), fid, tid),
-    .ARecordUpdate(base, fid, value, can_reuse, tid) => .ARecordUpdate(
+    .ARecordUpdate(base, fid, value, tid) => .ARecordUpdate(
       rewrite_atom(base, rename),
       fid,
       rewrite_atom(value, rename),
-      can_reuse,
       tid,
     ),
     .AVariant(tid, vid, args) => .AVariant(
@@ -395,10 +394,7 @@ fn max_local_id_op(op: AnfOp) Int {
       m
     },
     .ARecordGet(target, _, _) => max_local_id_atom(target),
-    .ARecordUpdate(base, _, value, _, _) => max_int(
-      max_local_id_atom(base),
-      max_local_id_atom(value),
-    ),
+    .ARecordUpdate(base, _, value, _) => max_int(max_local_id_atom(base), max_local_id_atom(value)),
     .AVariant(_, _, args) => max_local_id_atoms(args),
     .AArrayLit(items) => max_local_id_atoms(items),
     .AIndex(base, index, _, _) => max_int(max_local_id_atom(base), max_local_id_atom(index)),

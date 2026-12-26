@@ -1954,8 +1954,8 @@ fn emit_op(
       buf2 := emit_record_get(target, fid, tid, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ARecordUpdate(base, fid, value, can_reuse, tid) => {
-      buf2 := emit_record_update(base, fid, value, can_reuse, tid, result_mono, ctx, buf)
+    .ARecordUpdate(base, fid, value, tid) => {
+      buf2 := emit_record_update(base, fid, value, tid, result_mono, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
     .AVariant(tid, vid, args) => {
@@ -2751,8 +2751,7 @@ fn emit_intrinsic_vector_make(
 
   case fam {
     .Some(f) => {
-      // Guard against routing/layout drift: a typed PVec destination must agree
-      // with the source-level element family.
+      // A typed PVec destination must agree with the source-level element family.
       case elem_family_of(result_mono) {
         .Some(mf) => if mf.pvec_type != f.pvec_type {
           error(
@@ -3694,7 +3693,6 @@ fn emit_record_update(
   base: PreparedAtom,
   fid: FieldId,
   value: PreparedAtom,
-  can_reuse: Bool,
   tid: TypeId,
   result_mono: MonoType,
   ctx: EmitCtx,
@@ -3704,7 +3702,6 @@ fn emit_record_update(
     base,
     fid,
     value,
-    can_reuse,
     tid,
     result_mono,
     ctx,

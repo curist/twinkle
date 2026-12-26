@@ -585,11 +585,10 @@ pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
       field_id,
       type_id,
     ),
-    .ARecordUpdate(base, field_id, value, can_reuse, type_id) => .ARecordUpdate(
+    .ARecordUpdate(base, field_id, value, type_id) => .ARecordUpdate(
       remap_atom(base, renames),
       field_id,
       remap_atom(value, renames),
-      can_reuse,
       type_id,
     ),
     .AVariant(type_id, variant_id, args) => .AVariant(

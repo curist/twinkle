@@ -149,7 +149,7 @@ fn count_op_uses(op: AnfOp, local: LocalId) Int {
       n
     },
     .ARecordGet(t, _, _) => atom_use(t, local),
-    .ARecordUpdate(base, _, v, _, _) => atom_use(base, local) + atom_use(v, local),
+    .ARecordUpdate(base, _, v, _) => atom_use(base, local) + atom_use(v, local),
     .AVariant(_, _, args) => args_uses(args, local),
     .AArrayLit(elems) => args_uses(elems, local),
     .AIndex(base, idx, _, _) => atom_use(base, local) + atom_use(idx, local),

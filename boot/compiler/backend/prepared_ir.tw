@@ -118,7 +118,7 @@ pub type PreparedOp = {
   AMakeClosure(FuncId, Vector<SlotId>),
   ARecord(TypeId, Vector<PreparedFieldAtom>),
   ARecordGet(PreparedAtom, FieldId, TypeId),
-  ARecordUpdate(PreparedAtom, FieldId, PreparedAtom, Bool, TypeId),
+  ARecordUpdate(PreparedAtom, FieldId, PreparedAtom, TypeId),
   AVariant(TypeId, VariantId, Vector<PreparedAtom>),
   AArrayLit(Vector<PreparedAtom>),
   AIndex(PreparedAtom, PreparedAtom, IndexKind, MonoType),
@@ -183,7 +183,7 @@ pub fn atoms(op: PreparedOp) Vector<PreparedAtom> {
       f.value
     },
     .ARecordGet(a, _, _) => [a],
-    .ARecordUpdate(a, _, v, _, _) => [a, v],
+    .ARecordUpdate(a, _, v, _) => [a, v],
     .AVariant(_, _, args) => args,
     .AArrayLit(items) => items,
     .AIndex(a, k, _, _) => [a, k],

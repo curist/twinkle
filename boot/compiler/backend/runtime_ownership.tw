@@ -431,7 +431,7 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
       }
       out
     },
-    .ARecordUpdate(base, field, value, _, _) => {
+    .ARecordUpdate(base, field, value, _) => {
       kept := places.copy_to(base, dst).filter(fn(u) { !u.is_field(field) })
       kept.concat(places.copy_to_field(value, dst, field))
     },

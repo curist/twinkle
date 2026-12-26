@@ -73,7 +73,7 @@ fn updates_in_loop(expr: AnfExpr, in_loop: Bool) Bool {
     case expr {
       .Let(_, op, _, rest) => {
         found := case op {
-          .ARecordUpdate(_, _, _, _, _) => in_loop,
+          .ARecordUpdate(_, _, _, _) => in_loop,
           .ALoop(body) => updates_in_loop(body, true),
           _ => bodies(op).any(fn(b) { updates_in_loop(b, in_loop) }),
         }
@@ -271,7 +271,7 @@ type WrittenBack = .{
 // `r.x = v`: an update whose result has no use but to be the new `r`.
 fn written_back(op: AnfOp, rest: AnfExpr, uses: Dict<Int, Int>) WrittenBack? {
   case op {
-    .ARecordUpdate(.ALocal(record), field, value, _, _) => case rest {
+    .ARecordUpdate(.ALocal(record), field, value, _) => case rest {
       .Let(done, .AAssign(target, .ALocal(result)), _, after) => if target == record
         and uses[result.id] == .Some(1) {
         .Some(.{ record, field, value, done, rest: after })

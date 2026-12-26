@@ -129,7 +129,7 @@ fn max_local_in_op(op: AnfOp, m: Int) Int {
       r
     },
     .ARecordGet(target, _, _) => max_local_in_atom(target, m),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       r := max_local_in_atom(base, m)
       max_local_in_atom(value, r)
     },

@@ -288,14 +288,12 @@ fn test_op_record_update() Result<Void, String> {
     .ALocal(LocalId.{ id: 0 }),
     FieldId.{ id: 1 },
     .ALitInt(99),
-    false,
     TypeId.{ id: 7 },
   )
 
   case op {
-    .ARecordUpdate(base, fid, val, reuse, tid) => {
+    .ARecordUpdate(base, fid, val, tid) => {
       try assert.equal(fid.id, 1)
-      try assert.equal(reuse, false)
       assert.equal(tid.id, 7)
     },
     _ => assert.fail("expected ARecordUpdate"),

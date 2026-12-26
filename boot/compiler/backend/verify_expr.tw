@@ -289,7 +289,7 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
       try ctx.require_local_repr_if_local(target, [.TypedRef(.Void)], "record get target")
       ctx.verify_record_get_result_repr(result_info, target, fid)
     },
-    .ARecordUpdate(base, fid, value, _, _) => {
+    .ARecordUpdate(base, fid, value, _) => {
       try ctx.verify_atom_use(base, "record update base")
       try ctx.verify_atom_use(value, "record update value")
       try ctx.require_local_repr_if_local(base, [.TypedRef(.Void)], "record update base")
@@ -540,12 +540,10 @@ fn default_vec_type(ty: MonoType) ValType {
 }
 
 // Check the vector representation of an atom against the type it flows into.
-fn verify_vec_atom_edge(
-  ctx: VerifyCtx,
-  atom: PreparedAtom,
-  to: ValType,
-  context: String,
-) Result<Void, String> {
+fn verify_vec_atom_edge(ctx: VerifyCtx, atom: PreparedAtom, to: ValType, context: String) Result<
+  Void,
+  String,
+> {
   case ctx.infer_atom_val_type(atom) {
     .Some(vt) => ctx.check_vec_edge(vt, to, context),
     .None => .Ok({}),
@@ -617,23 +615,11 @@ fn verify_call_result(
         .Intrinsic => ctx.verify_intrinsic_result(entry.name, args, result_info),
       },
       .None => case ctx.funcs_by_id[fid.id] {
-        .Some(f) => ctx.check_vec_edge(
-          default_vec_type(f.return_mono),
-          to,
-          "result of ${f.name}",
-        ),
-        .None => ctx.check_vec_edge(
-          default_vec_type(result_info.mono),
-          to,
-          "extern call result",
-        ),
+        .Some(f) => ctx.check_vec_edge(default_vec_type(f.return_mono), to, "result of ${f.name}"),
+        .None => ctx.check_vec_edge(default_vec_type(result_info.mono), to, "extern call result"),
       },
     },
-    _ => ctx.check_vec_edge(
-      default_vec_type(result_info.mono),
-      to,
-      "closure call result",
-    ),
+    _ => ctx.check_vec_edge(default_vec_type(result_info.mono), to, "closure call result"),
   }
 }
 
@@ -700,7 +686,7 @@ fn verify_builtin_call_shape(ctx: VerifyCtx, fid: Int, args: Vector<PreparedAtom
   }
 
   // These read their vector in whichever form it has.
-  any_form := (entry.name == "vector$get" or entry.name == "vector$set")
+  any_form := entry.name == "vector$get" or entry.name == "vector$set"
 
   for arg, i in args {
     if i > 0 or !any_form {
@@ -1239,11 +1225,7 @@ fn verify_pattern_field_edge(
 
   case layout_of_backend(scrut_mono, ctx.backend) {
     .Record(rec) => if i < rec.fields.len() {
-      return ctx.check_vec_edge(
-        rec.fields[i].val_type,
-        info.wasm_type,
-        "tuple pattern binding",
-      )
+      return ctx.check_vec_edge(rec.fields[i].val_type, info.wasm_type, "tuple pattern binding")
     },
     .Sum(sum) => {
       for variant in sum.variants {
@@ -1358,10 +1340,7 @@ fn verify_value_for_slot(ctx: VerifyCtx, target: SlotInfo, atom: PreparedAtom, c
   }
 }
 
-fn check_vec_edge(ctx: VerifyCtx, from: ValType, to: ValType, context: String) Result<
-  Void,
-  String,
-> {
+fn check_vec_edge(ctx: VerifyCtx, from: ValType, to: ValType, context: String) Result<Void, String> {
   if val_type_eq(from, to) {
     return .Ok({})
   }

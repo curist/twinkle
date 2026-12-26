@@ -121,7 +121,7 @@ pub fn op_references_deep(op: AnfOp, local: LocalId) Bool {
       false
     },
     .ARecordGet(t, _, _) => atom_is_local(t, local),
-    .ARecordUpdate(base, _, v, _, _) => atom_is_local(base, local) or atom_is_local(v, local),
+    .ARecordUpdate(base, _, v, _) => atom_is_local(base, local) or atom_is_local(v, local),
     .AVariant(_, _, args) => any_arg_is_local(args, local),
     .AArrayLit(elems) => any_arg_is_local(elems, local),
     .AIndex(base, idx, _, _) => atom_is_local(base, local) or atom_is_local(idx, local),

@@ -157,7 +157,7 @@ fn scan_op(op: PreparedOp, builtins: BuiltinRegistry, is_init: Bool, out: ScanRe
       cur
     },
     .ARecordGet(target, _, _) => scan_atom(target, is_init, out),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       cur := scan_atom(base, is_init, out)
       scan_atom(value, is_init, cur)
     },

@@ -633,7 +633,7 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowe
       }
 
       tid := type_id_from(base.ty)
-      ops.bind(.ARecordUpdate(ops.atoms[0], field, ops.atoms[1], false, tid), expr)
+      ops.bind(.ARecordUpdate(ops.atoms[0], field, ops.atoms[1], tid), expr)
     },
     .Variant(type_id, variant, args) => {
       ops := atomize_operands(args, state, accum)

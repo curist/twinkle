@@ -102,7 +102,7 @@ fn count_op_branch(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
       }
     },
     .ARecordGet(target, _, _) => u = count_atom(target, u),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       u = count_atom(base, u)
       u = count_atom(value, u)
     },
@@ -196,7 +196,7 @@ fn count_op(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
       u
     },
     .ARecordGet(target, _, _) => count_atom(target, uses),
-    .ARecordUpdate(base, _, value, _, _) => {
+    .ARecordUpdate(base, _, value, _) => {
       u := count_atom(base, uses)
       count_atom(value, u)
     },
@@ -306,7 +306,7 @@ pub fn is_pure(op: AnfOp) Bool {
     .AUnOp(_, _, _) => true,
     .ARecord(_, _) => true,
     .ARecordGet(_, _, _) => true,
-    .ARecordUpdate(_, _, _, _, _) => true,
+    .ARecordUpdate(_, _, _, _) => true,
     .AVariant(_, _, _) => true,
     .AArrayLit(_) => true,
     .AMakeClosure(_, _) => true,
