@@ -28,6 +28,7 @@ use compiler.mono_type.{MonoType, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
 use compiler.nesting
 use compiler.opt.dce_funcs
+use compiler.opt.module_vars.{hold_module_variables}
 use compiler.opt.pipeline.{optimize_module}
 use compiler.opt.record_vars.{split_records}
 use compiler.query.analyze
@@ -302,7 +303,10 @@ pub fn compile_analyzed_graph(
 
   nesting.verify(anf)
 
-  opt := dce_funcs.sweep_dead_functions(split_records(optimize_module(anf), env, core.method_table))
+  held := hold_module_variables(anf, builtins)
+  opt := dce_funcs.sweep_dead_functions(
+    split_records(optimize_module(held), env, core.method_table),
+  )
   t4 := date.now()
 
   if timing.enabled {

@@ -8,8 +8,9 @@
 //! ask for the length of the string, which the builder knows, and return the string, which
 //! finishes it early.
 //!
-//! Variables of the module are not followed. They are written by `AGlobalSet` and not by
-//! `AAssign`, so a loop that appends to a string declared at the top level stays quadratic.
+//! Variables of the module are not followed. A loop at the top level appends to a local that
+//! stands for the variable, unless a function reads the variable during the loop, see
+//! `opt/module_vars.tw`.
 //!
 //! Shared by builder_region_fact.tw and builder_region_produce.tw. It runs on optimized code,
 //! where no `ADefer` is left: their bodies have been copied to the exits.

@@ -13,7 +13,6 @@ strings in the same way.
 
 What comes next:
 
-- Loops at the top level of a file, see "What stays slow" in the ninth step.
 - Small records as fields, see the last section. Not built; a new design study is under way.
 
 ## Goal
@@ -2154,7 +2153,7 @@ The fixture also catches a start that is taken for new although it was empty onl
 ## Ninth step: strings built in a loop
 
 **Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever in a function or block the string is
-declared and wherever the loop appends. A variable of the module is not covered, see "What stays slow". Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
+declared and wherever the loop appends. A variable of the module is covered too, see "Variables of the module" under "What stays slow". Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
 Everything else was quadratic. The loop may also ask for the length of the string and return it. Loops that use the string in another way are still quadratic, see "What stays slow".
 
 ### Design
@@ -2335,17 +2334,45 @@ Any other use of the string in the loop leaves it as it was, quadratic. Same cos
 | `xs.fold("", fn(s, x) { s.concat(x) })` | 81 |
 | `s = x.concat(s)`, appending in front | 81 |
 
-**Variables of the module.** A string declared at the top level of a file, outside of any block, stays quadratic. The loop is at the top level then too, as functions cannot rebind such a variable. It is written
-with an operation of its own that the search for loops does not follow. This is the first form anyone writes, as a program has no `main` function. It is not slower than on `main`. Writes to vectors and records at the top level cost a constant factor more
-than in a function, because helpers are not put in place there and records are not taken apart:
+**Variables of the module.** Loops at the top level of a file run at the speed of a function, with two exceptions
+below. This is the first form anyone writes, as a program has no `main` function, and a string that grew there was quadratic.
 
-| At the top level of a file | ms | In a function |
-| --- | --- | --- |
-| `s = s.concat("ab")`, 100,000 rounds | 930 to 1,070 | 1.9, and 1.6 within `if true { … }` at the top level |
-| `v[i] = x`, 2 million writes | 320 to 480, on `main` 530 to 580 | 30 to 53 |
-| Record updates, as many | 180 | 16 to 40 |
+Only top-level code stores to such a variable. Named functions read it when they run; closures of top-level code have a
+copy. So the pass `opt/module_vars.tw` keeps variables in local ones:
 
-Next step after the adoption: hold such a variable in a local one during a loop that calls nothing which can read it.
+- A variable that no function and no other module mentions is a local variable altogether.
+- Any other one is held in a local during the outermost loop that stores to it, and stored back after that loop, if nothing
+  that runs in the loop reads it. The module variable is empty meanwhile, so that the vector in it has one owner.
+
+What runs in a loop is found by following calls. A call of an unknown function counts as a call of every function whose value
+is taken anywhere, and so does an operation that may let another task go on. The host cannot see a variable half way, as it
+gets no function before the top-level code has ended, and nothing runs after a trap in that code. Helpers are now put in
+place and records taken apart at the top level as well.
+
+| 100,000 rounds, ms | In a function | Top level before | Now | Now, if a function reads it elsewhere |
+| --- | --- | --- | --- | --- |
+| `s = s.concat("ab")` | 1.9 | 944 | 1.9 | 1.9 |
+| `v = v.append(i)` | 0.71 | 2.9 | 0.75 | 0.88 |
+| `v[i] = x` | 0.71 | 12.7 | 0.70 | 0.53 |
+| `v[i] = x`, elements that are references | 0.93 | 14.1 | 0.89 | 4.2 |
+| Record update | 0.52 | 1.3 | 0.51 | 0.51 |
+| Nested loops | 0.97 | 11.4 | 0.93 | 0.63 |
+
+What makes such a loop slow again. Each costs what it cost before, not more:
+
+- The loop calls a function that reads the variable, directly or through others. A string is quadratic then, and a write to a
+  vector copies a path. The same holds if it calls a function value, also through an iterator or `Cell.update`, and a function
+  that reads the variable is used as a value anywhere.
+- The program spawns tasks, the loop does something that may wait, `println` included, and a function that reads the variable
+  is used as a value anywhere.
+- The loop has a `return` at the top level, and a function reads the variable.
+
+Two forms are faster than before but not as fast as in a function: vectors with elements that are references, if a function
+reads the variable, and vectors that a function reads in a program that spawns tasks. A suspended task may still have the
+vector from before the loop, so the module variable is not emptied and the first write copies.
+
+A possible next step is to write `v[i] = x` in place on the module variable itself, for loops that call a function which
+reads it.
 
 What it would take, none of it was built:
 

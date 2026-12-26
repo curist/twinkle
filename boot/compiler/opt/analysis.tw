@@ -1,8 +1,20 @@
 //! What several passes ask about the code: the next free local id of a function, for passes that
-//! add locals, and the bodies inside an operation.
+//! add locals, the bodies inside an operation, and a chain of statements as a list.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
-use compiler.core_ir.{CorePattern}
+use compiler.core_ir.{CorePattern, LocalId}
+use lib.source.span.{Span}
+
+pub type Step = .{ local: LocalId, op: AnfOp, span: Span }
+
+/// The statements in `steps`, then `rest`.
+pub fn followed_by(steps: Vector<Step>, rest: AnfExpr) AnfExpr {
+  for i in 0..steps.len() {
+    s := steps[steps.len() - 1 - i]
+    rest = .Let(s.local, s.op, s.span, rest)
+  }
+  rest
+}
 
 pub fn next_local_id(func: AnfFunctionDef) Int {
   m := 0
@@ -180,5 +192,22 @@ pub fn bodies(op: AnfOp) Vector<AnfExpr> {
     .ALoop(body) => [body],
     .ADefer(body) => [body],
     _ => [],
+  }
+}
+
+/// `op` with each of its bodies replaced.
+pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
+  case op {
+    .AIf(c, a, b) => .AIf(c, f(a), f(b)),
+    .AMatch(s, arms) => .AMatch(
+      s,
+      collect arm in arms {
+        arm.body = f(arm.body)
+        arm
+      },
+    ),
+    .ALoop(body) => .ALoop(f(body)),
+    .ADefer(body) => .ADefer(f(body)),
+    _ => op,
   }
 }

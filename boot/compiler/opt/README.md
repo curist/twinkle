@@ -23,6 +23,10 @@ growable regions of `codegen/mutvec_region.tw` and `codegen/builder_region.tw`
 3. **`inline_helpers`** (`inline.tw`) copies small helpers to where a loop calls them, and the
    loop of step 2 runs again on the functions that changed.
 
+`module_vars.tw` runs before the optimizer, on the whole module: it keeps module variables in local
+ones, for good or during a loop, so that the other passes and the backend see what they see in a
+function.
+
 `record_vars.tw` runs after the optimizer, on the whole module: it keeps the fields of a record in
 variables while a loop updates them.
 

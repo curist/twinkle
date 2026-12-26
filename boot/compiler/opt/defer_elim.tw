@@ -96,8 +96,13 @@ fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
   out
 }
 
-// Locals and closures to replace in one function body.
-pub type Renames = .{ locals: Dict<Int, Int>, closures: Dict<Int, FuncId> }
+// Locals and closures to replace in one function body. A module variable in `globals` becomes
+// the local given there.
+pub type Renames = .{
+  locals: Dict<Int, Int>,
+  closures: Dict<Int, FuncId>,
+  globals: Dict<Int, LocalId>,
+}
 
 // A function to finish: where it goes in the output, which body it starts from,
 // and what its captures are called now.
@@ -188,7 +193,10 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
     }
 
     if item.locals.len() > 0 or closures.len() > 0 {
-      out[item.index].body = remap_expr(item.source.body, .{ locals: item.locals, closures })
+      out[item.index].body = remap_expr(
+        item.source.body,
+        .{ locals: item.locals, closures, globals: Dict.new() },
+      )
     }
   }
 
@@ -292,7 +300,7 @@ fn elim(
         deferred := if captures.remap.len() == 0 {
           d
         } else {
-          remap_expr(d, .{ locals: captures.remap, closures: Dict.new() })
+          remap_expr(d, .{ locals: captures.remap, closures: Dict.new(), globals: Dict.new() })
         }
 
         // The deferred expression is a block of its own: defers inside it fire
@@ -520,6 +528,10 @@ fn remap_local(id: Int, remap: Dict<Int, Int>) Int {
 fn remap_atom(atom: Atom, renames: Renames) Atom {
   case atom {
     .ALocal(id) => .ALocal(LocalId.{ id: remap_local(id.id, renames.locals) }),
+    .AGlobalLocal(gid) => case renames.globals[gid.id] {
+      .Some(local) => .ALocal(local),
+      .None => atom,
+    },
     other => other,
   }
 }
@@ -614,7 +626,10 @@ pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
       LocalId.{ id: remap_local(local.id, renames.locals) },
       remap_atom(value, renames),
     ),
-    .AGlobalSet(gid, value) => .AGlobalSet(gid, remap_atom(value, renames)),
+    .AGlobalSet(gid, value) => case renames.globals[gid.id] {
+      .Some(local) => .AAssign(local, remap_atom(value, renames)),
+      .None => .AGlobalSet(gid, remap_atom(value, renames)),
+    },
     .ADefer(body) => .ADefer(remap_expr(body, renames)),
     .AWrapAnyref(a, mono) => .AWrapAnyref(remap_atom(a, renames), mono),
     .AUnwrapAnyref(a, mono) => .AUnwrapAnyref(remap_atom(a, renames), mono),

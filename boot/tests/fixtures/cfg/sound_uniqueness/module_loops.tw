@@ -1,0 +1,302 @@
+// Loops at the top level of a file that change its variables, while functions, closures and
+// other names of the same value look on. Every reader must see what a program without
+// optimizations shows. No task is started, see `module_loops_tasks` for that.
+failed: Cell<Int> = Cell.new(0)
+
+fn check(what: String, got: String, want: String) Void {
+  if got != want {
+    println("${what}: ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+type P = .{ x: Int, y: Int }
+
+type Q = .{ xs: Vector<Int>, p: P, n: Int }
+
+type Look = .{ look: fn() Int }
+
+// ── No function reads these ─────────────────────────────────────────
+text := ""
+nums: Vector<Int> = []
+words: Vector<String> = []
+total := 0
+point := P.{ x: 0, y: 0 }
+for i in 0..70 {
+  text = .concat("${i % 10}")
+  nums = .append(i)
+  words = .append("w${i}")
+  total = total + i
+  point.x = point.x + i
+  point.y = point.x
+}
+check("text", "${text.len()} ${text.slice(60, 70)}", "70 0123456789")
+check("nums", "${nums.len()} ${nums[69]} ${words[69]} ${total} ${point.y}", "70 69 w69 2415 2415")
+
+// Another name keeps the value from before the loop, and one from the middle of it.
+before := nums
+middle: Vector<Int> = []
+for i in 0..nums.len() {
+  if i == 35 {
+    middle = nums
+  }
+  nums[i] = nums[i] * 2
+}
+check("before", "${before[1]} ${before[69]}", "1 69")
+check("middle", "${middle[34]} ${middle[35]} ${middle[69]}", "68 35 69")
+check("doubled", "${nums[34]} ${nums[69]}", "68 138")
+
+// ── A function reads these ──────────────────────────────────────────
+grid := Vector.make(70, 1)
+line := "a"
+rec := Q.{ xs: Vector.make(70, 0), p: P.{ x: 1, y: 2 }, n: 0 }
+count := 0
+
+fn grid_sum() Int {
+  s := 0
+  for g in grid {
+    s = s + g
+  }
+  s + count
+}
+
+fn the_grid() Vector<Int> {
+  grid
+}
+
+fn line_len() Int {
+  line.len()
+}
+
+fn rec_sum() Int {
+  rec.xs[0] + rec.xs[69] + rec.p.x + rec.p.y + rec.n
+}
+
+fn through(f: fn() Int) Int {
+  f()
+}
+
+fn deep(n: Int) Int {
+  if n == 0 {
+    grid_sum()
+  } else {
+    deep(n - 1)
+  }
+}
+
+// Not called in the loop, but it has the value from before.
+got_before := the_grid()
+for i in 0..70 {
+  grid[i] = i
+  line = .concat("b")
+  rec.xs[i] = i
+  rec.n = rec.n + 1
+  rec.p.x = rec.p.x + 1
+  count = count + 1
+}
+check("after", "${grid_sum()} ${line_len()} ${rec_sum()}", "2485 71 212")
+check("got before", "${got_before[0]} ${got_before[69]}", "1 1")
+
+// Two loops after each other, the function between them.
+got_between := the_grid()
+for i in 0..70 {
+  grid[i] = 0
+}
+check("between", "${got_between[69]} ${grid_sum()}", "69 70")
+
+// Another name for what the function reads, and for a part of it.
+for i in 0..70 {
+  grid[i] = 5
+  rec.xs[i] = 5
+}
+same := grid
+part := rec.xs
+whole := rec
+for i in 0..70 {
+  grid[i] = 0
+  rec.xs[i] = 0
+}
+check("same", "${same[0]} ${same[69]} ${grid_sum()}", "5 5 70")
+check("part", "${part[0]} ${whole.xs[69]} ${rec.xs[69]}", "5 5 0")
+
+// Called in the loop, in every way.
+seen: Vector<Int> = []
+for i in 0..4 {
+  grid[i] = 1
+  seen = .append(grid_sum())
+}
+check("direct", "${seen}", "[71, 72, 73, 74]")
+
+seen = []
+for i in 0..4 {
+  grid[i] = 2
+  count = 0
+  seen = .append(deep(2))
+}
+check("through others", "${seen}", "[5, 6, 7, 8]")
+
+seen = []
+looks := [Look.{ look: grid_sum }]
+for i in 0..4 {
+  grid[i] = 3
+  seen = .append(through(grid_sum)).append(looks[0].look())
+}
+check("as a value", "${seen}", "[9, 9, 10, 10, 11, 11, 12, 12]")
+
+seen = []
+closure := fn() Int { grid_sum() + 100 }
+cell := Cell.new(0)
+for i in 0..4 {
+  grid[i] = 4
+  cell.update(fn(_) { grid_sum() })
+  seen = .append(closure()).append(cell.get())
+}
+check("in a closure", "${seen}", "[113, 13, 114, 14, 115, 15, 116, 16]")
+
+seen = []
+steps := Iterator.unfold(
+  0,
+  fn(n) {
+    if n < 3 {
+      .Yield(grid_sum() + n, n + 1)
+    } else {
+      .Done
+    }
+  },
+)
+for x in steps {
+  grid[5] = grid[5] + 10
+  seen = .append(x)
+}
+check("in an iterator", "${seen}", "[16, 27, 38]")
+
+// The closure has a copy, whatever the loop does later.
+looking: Vector<fn() Int> = []
+for i in 0..3 {
+  grid[0] = 100 + i
+  looking = .append(fn() Int { grid[0] })
+}
+check(
+  "captured",
+  "${collect f in looking {
+    f()
+  }}",
+  "[100, 101, 102]",
+)
+
+// Only the inner loop can keep the variable to itself.
+seen = []
+for i in 0..3 {
+  for j in 0..70 {
+    grid[j] = i
+    line = .concat("c")
+  }
+  seen = .append(grid_sum() + line_len())
+}
+check("inner", "${seen}", "[141, 281, 421]")
+
+// Every value that the function gave away stays as it was.
+kept: Vector<Vector<Int>> = []
+for i in 0..3 {
+  for j in 0..70 {
+    grid[j] = grid[j] + 1
+  }
+  kept = .append(the_grid())
+}
+check(
+  "given away",
+  "${collect g in kept {
+    g[0] + g[69]
+  }}",
+  "[6, 8, 10]",
+)
+
+// ── Ways to run and leave a loop ────────────────────────────────────
+for true {
+  count = count + 1
+  if count % 2 == 0 {
+    continue
+  }
+  line = "x"
+  if count > 10 {
+    break
+  }
+}
+check("left", "${count} ${line_len()}", "11 1")
+for line.len() < 5 {
+  line = "${line}y"
+}
+check("condition", line, "xyyyy")
+for _ in 0..0 {
+  line = "never"
+  grid = []
+}
+check("no rounds", "${line_len()} ${grid.len()}", "5 70")
+
+if count > 0 {
+  for i in 0..3 {
+    line = .concat("${i}")
+    grid = .append(i)
+  }
+}
+case count {
+  11 => {
+    for _ in 0..3 {
+      count = count + 1
+    }
+  },
+  _ => {},
+}
+check("in a branch", "${line} ${grid.len()} ${grid_sum()}", "xyyyy012 73 367")
+
+(left, right) := ("l", [1])
+for i in 0..3 {
+  left = .concat("${right.len()}")
+  right = .concat(right)
+}
+check("parts", "${left} ${right.len()}", "l124 8")
+
+evens := collect i in 0..6 {
+  count = count + 1
+  if i % 2 == 1 {
+    continue
+  }
+  count
+}
+check("collected", "${evens} ${grid_sum() - count}", "[15, 17, 19] 353")
+
+fn noted() String {
+  "${note}"
+}
+
+note := 1
+for i in 0..3 {
+  note = note + i
+}
+note := "n"
+for i in 0..3 {
+  note = .concat("${i}")
+}
+check("bound at another type", "${note} ${noted()}", "n012 n012")
+
+ends: Cell<Vector<Int>> = Cell.new([])
+for i in 0..3 {
+  defer ends.update(fn(xs) { xs.append(count).append(grid_sum() - count) })
+  count = count + 1
+  grid[0] = i
+}
+check("deferred", "${ends.get()}", "[20, 349, 21, 350, 22, 351]")
+
+fn fill(xs: Vector<Int>, i: Int) Vector<Int> {
+  xs[i] = grid_sum()
+  xs
+}
+
+for i in 0..2 {
+  grid = fill(grid, i)
+}
+check("read by what changes it", "${grid[0]} ${grid[1]}", "373 744")
+
+if failed.get() > 0 {
+  error("${failed.get()} mismatches")
+}

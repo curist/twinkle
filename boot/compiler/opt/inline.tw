@@ -11,7 +11,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.anf_analysis.{collect_free_locals}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{next_local_id}
+use compiler.opt.analysis.{map_bodies, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
@@ -86,7 +86,7 @@ fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
 
 /// `func` with the helpers it calls in loops put in place, or `.None` if there are none.
 pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) AnfFunctionDef? {
-  if func.is_init or !calls_helper(func.body, helpers, false) {
+  if !calls_helper(func.body, helpers, false) {
     return .None
   }
 
@@ -157,18 +157,12 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
         },
         .None => {},
       }
-      op = case op {
-        .AIf(c, a, b) => .AIf(c, inl.walk(a, in_loop, nesting), inl.walk(b, in_loop, nesting)),
-        .AMatch(s, arms) => .AMatch(
-          s,
-          collect arm in arms {
-            arm.body = inl.walk(arm.body, in_loop, nesting)
-            arm
-          },
-        ),
-        .ALoop(body) => .ALoop(inl.walk(body, true, nesting)),
-        _ => op,
-      }
+      within := in_loop
+        or case op {
+          .ALoop(_) => true,
+          _ => false,
+        }
+      op = map_bodies(op, fn(b) { inl.walk(b, within, nesting) })
       .Let(local, op, sp, inl.walk(rest, in_loop, nesting))
     },
     _ => expr,
@@ -205,7 +199,7 @@ fn put_in_place(
     }
   }
 
-  body := remap_expr(f.body, .{ locals: names, closures: Dict.new() })
+  body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
   updated := target.is_some() and value_of(body) == target.map(fn(x) { Atom.ALocal(x) })
   body = inl.walk(body, true, nesting + 1)
   body = if updated {
