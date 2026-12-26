@@ -70,6 +70,7 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
       "ys := collect i in 0..n { if i == 3 { break }  if i == 2 { continue }  ${x} }",
       "ys := collect i in 0..n { zs := collect k in 0..i { ${x} }  zs[i / 2] }",
       "${new}  for i in 0..n { ys = .append(${x}) }",
+      "${new}  for i in 0..n { ys = ys.append(${x}).append(${x}) }",
       "${new}  for i in 0..n { if i % 3 == 0 { ys = .append(${x}) } }",
       "${new}  for i in 0..n { if i % 3 == 0 { continue }  ys = .append(${x}) }",
       "${new}  for i in 0..n { ys = .append(${x})  if i == 9 { break }  ys = .append(${x}) }",
@@ -97,6 +98,48 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
   }
   code := try code_of("ys := xs  for x in xs { ys = .append(x) }  ys.len() + xs.len()")
   assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
+}
+
+// A string that a loop appends to is never copied whole in each round, which would take
+// quadratic time: there is no `concat` left, wherever the string and the append are.
+fn test_strings_grow_without_concat() Result<Void, String> {
+  loops := [
+    "for x in xs { s = .concat(x) }",
+    "for x, i in xs { if i % 3 == 0 { s = .concat(x) } }",
+    "for x, i in xs { if i % 3 == 0 { continue }  s = .concat(x) }",
+    "for x in xs { s = .concat(x)  s = .concat(\",\") }",
+    "for x in xs { s = s.concat(x).concat(\",\") }",
+    "for x in xs { s = \"\${s}\${x}\" }",
+    "for x, i in xs { s = \"\${s}\${i}: \${x},\" }",
+    "for x in xs { s = add(s, x) }",
+    "for x in xs { s = add(add(s, x), x) }",
+    "for x, i in xs { case i { 0 => {}, _ => s = .concat(x) } }",
+    "for x in xs { for y in xs { s = .concat(y) }  s = .concat(x) }",
+    "for x in xs { s = .concat(x) }  for x in xs { s = .concat(x) }",
+    "t := \"\"  for x, i in xs { if i > 1 { s = .concat(x) } else { t = .concat(x) } }  n = n + t.len()",
+    "i := 0  for true { if i == n { break }  s = .concat(b)  i = i + 1 }",
+    "i := 0  for true { s = .concat(b)  if i == n { break }  s = .concat(b)  i = i + 1 }",
+    "i := 0  for true { s = .concat(b)  i = i + 1  if i > n { break } }",
+    "for x, i in xs { if i == 9 { return 0 }  s = .concat(x)  if i == 7 { break } }",
+  ]
+  for loop in loops {
+    for body in [
+      "s := \"\"  ${loop}  n = n + s.len()",
+      "s := b  ${loop}  n = n + s.len() + b.len()",
+      "for q in xs { s := q  ${loop}  n = n + s.len() }",
+      "if n > 2 { s := \"\"  ${loop}  n = n + s.len() }",
+      "case n { 1 => {}, _ => { s := \"\"  ${loop}  n = n + s.len() } }",
+      "for q in xs { for r in xs { s := r  ${loop}  n = n + s.len() } }",
+      "s := \"\"  for q in xs { s = \"\"  ${loop}  n = n + s.len() }",
+    ] {
+      src := "fn add(s: String, x: String) String { s.concat(x) }\nfn f(xs: Vector<String>, b: String, n: Int) Int {\n  ${body}\n  n\n}\nprintln(f([\"a\"], \"b\", 3))\n"
+      code := try codegen_harness.user_func_wat(src, "f")
+      if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
+        return .Err("copies the string in each round: ${body}")
+      }
+    }
+  }
+  .Ok({})
 }
 
 // The vector may have taken the array over.
@@ -160,6 +203,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("vector_collect") },
     )
     .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
+    .test(
+      "a string that grows in a loop has its parts in order, and no other string changes",
+      fn() Result<Void, String> { assert_fixture_runs("string_loops") },
+    )
+    .test("a string grows in a loop without a copy per round", test_strings_grow_without_concat)
     .test("nothing uses the array of a finished vector", test_nothing_uses_a_finished_array)
     .test("a vector that grew ends after its last element", test_end_of_grown_vectors)
     .test(

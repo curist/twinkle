@@ -19,6 +19,28 @@ fn str_interp(n: Int) Int {
   s.len()
 }
 
+fn str_if(n: Int) Int {
+  s := ""
+  for i in 0..n {
+    if i % 3 != 0 {
+      s = .concat("ab")
+    }
+  }
+  s.len()
+}
+
+fn str_short(n: Int) Int {
+  total := 0
+  for i in 0..n / 4 {
+    s := ""
+    for j in 0..4 {
+      s = .concat("ab")
+    }
+    total = total + s.len()
+  }
+  total
+}
+
 type Tag = .{ id: Int, name: String }
 
 fn append_int(n: Int) Int {
@@ -102,6 +124,8 @@ fn time(name: String, f: fn() Int) Void {
 time("string concat 20k", fn() { str_loop(20000) })
 time("string concat 40k", fn() { str_loop(40000) })
 time("string interp 20k", fn() { str_interp(20000) })
+time("string concat 40k, if", fn() { str_if(40000) })
+time("string concat short", fn() { str_short(300000) })
 time("append Int", fn() { append_int(300000) })
 time("append Int, if", fn() { append_int_if(300000) })
 time("append record", fn() { append_record(100000) })

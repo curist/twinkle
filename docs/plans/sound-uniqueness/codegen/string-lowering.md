@@ -32,8 +32,8 @@ persistent `String.concat`.
 - Builder seed: `string$builder_from`.
 - Builder step: `string$builder_extend`.
 - Builder finalization: `string$builder_freeze`.
-- Builder buffer ABI: erased builder local cast back to `rt_types__StrBuilder` by
-  the existing builder argument shim.
+- Builder buffer ABI: none. The builder is held in variables of the function, see the ninth
+  step in `docs/plans/runtime-uniqueness.md`.
 
 ## Non-targets
 

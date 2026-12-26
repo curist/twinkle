@@ -26,7 +26,7 @@ use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{
   WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, val_type_of_mono,
 }
-use compiler.elem_family.{ElemFamily, all_families, family_by_pvec_name, elem_family_of}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_by_pvec_name}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -46,13 +46,11 @@ pub fn assign_repr_for_module(
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
 ) Vector<PreparedFunc> {
-  // Builtin ids whose *result* is a transient builder handle (vector or
-  // string family); their result slots erase to OpaqueAnyref. Mirrors
+  // Builtin ids whose *result* is a transient builder of a vector; their result slots erase to OpaqueAnyref. Mirrors
   // `builder_slot_ids`'s `creators` map in codegen/emit.tw.
   creators: Dict<Int, Bool> = Dict.new()
   creators[builtins.id("vector$builder_new").id] = true
   creators[builtins.id("vector$builder_from").id] = true
-  creators[builtins.id("string$builder_from").id] = true
   for f in all_families() {
     creators[builtins.id("vector$builder_new${f.suffix}").id] = true
     creators[builtins.id("vector$builder_from${f.suffix}").id] = true

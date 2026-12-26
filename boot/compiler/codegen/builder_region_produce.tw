@@ -208,8 +208,10 @@ fn overlaps(a: RegionCandidate, b: RegionCandidate) Bool {
   } else {
     a
   }
-  same_loop := a.loop_site.id == b.loop_site.id and !later.any_fold
-  a.accumulator.id == b.accumulator.id or same_loop or shares_fold_site(a, b)
+  same_loop := a.loop_site.id == b.loop_site.id
+  a.accumulator.id == b.accumulator.id and (same_loop or a.family != "string")
+    or same_loop and !later.any_fold
+    or shares_fold_site(a, b)
 }
 
 fn group_overlaps(g: Vector<RegionCandidate>, c: RegionCandidate) Bool {
@@ -235,7 +237,8 @@ fn min_key_candidate(g: Vector<RegionCandidate>) RegionCandidate {
 // site) and keep the lowest-key member of each group. Independent regions form
 // singleton groups and all survive. One loop may fill several accumulators, as
 // none is mentioned in the folds of another. But a builder that is expensive for
-// a short loop, see `any_fold`, is made only for the first of them.
+// a short loop, see `any_fold`, is made only for the first of them. A string may
+// have a builder in each of several loops, one after the other.
 pub fn resolve_overlaps(cands: Vector<RegionCandidate>) Vector<RegionCandidate> {
   groups: Vector<Vector<RegionCandidate>> = []
   for c in cands {

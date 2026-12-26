@@ -37,7 +37,7 @@ use compiler.codegen.emit.context.{
 use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_table_globals}
-use compiler.codegen.emit.growing_arrays.{emit_builder_step}
+use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
 use compiler.codegen.emit.helper_collectors.{
   collect_dict_get_inner_types, collect_iterator_next_helpers, collect_sum_variant_helpers,
 }
@@ -1160,8 +1160,9 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   for sid, array in growing_arrays {
     if array.made_in.id == sid {
       array_locals[sid] = idx
-      extra_locals = .append(.Ref(true, .Named(array.fam.leaf_type))).append(.I32)
-      idx = idx + 2
+      own := locals_of(array)
+      extra_locals = .concat(own)
+      idx = idx + own.len()
     }
   }
 
@@ -1210,10 +1211,10 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
   .{ func_def: fd, trampolines: tramps }
 }
 
-// Identifies builder slots across all builder families (vector and string).
+// Identifies builder slots of vectors. A builder of a string has the type `String`.
 // `creators` maps a builtin FuncId whose *result* is a builder handle (e.g.
-// `vector$builder_from`, `string$builder_from`); `consumers` maps a builtin
-// whose *arg 0* is a builder handle (push/extend/freeze). Builder slots are
+// `vector$builder_from`); `consumers` maps a builtin whose *arg 0* is a builder
+// handle (push/freeze). Builder slots are
 // emitted as raw `anyref` rather than the base value's wasm type, because the
 // rewritten region holds the transient builder there.
 type BuilderSlotIds = .{ creators: Dict<Int, Bool>, consumers: Dict<Int, Bool> }
@@ -1223,11 +1224,8 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   consumers: Dict<Int, Bool> = Dict.new()
   creators[bi.id(builtins, "vector$builder_new").id] = true
   creators[bi.id(builtins, "vector$builder_from").id] = true
-  creators[bi.id(builtins, "string$builder_from").id] = true
   consumers[bi.id(builtins, "vector$builder_push").id] = true
   consumers[bi.id(builtins, "vector$builder_freeze").id] = true
-  consumers[bi.id(builtins, "string$builder_extend").id] = true
-  consumers[bi.id(builtins, "string$builder_freeze").id] = true
 
   for fam in all_families() {
     creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
@@ -1239,13 +1237,13 @@ fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   .{ creators, consumers }
 }
 
-/// Slots that hold a transient builder although their type says vector or string.
+/// Slots that hold a transient builder although their type says vector.
 pub fn collect_vector_builder_slots(expr: PreparedExpr, builtins: BuiltinRegistry) Dict<Int, Bool> {
   collect_vector_builder_slots_expr(expr, builder_slot_ids(builtins), Dict.new())
 }
 
 // The authoritative physical Wasm type of a slot. A slot rewritten to a
-// transient vector/string builder is held as an opaque anyref; everything else
+// transient vector builder is held as an opaque anyref; everything else
 // uses its assigned wasm_type. Both `emit_func` (declaring the function's ABI)
 // and the lib-export boundary wrapper derive param types through here so the
 // two never disagree.

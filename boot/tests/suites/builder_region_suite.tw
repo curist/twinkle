@@ -242,13 +242,92 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "conditional fold of a string rejects",
+      "conditional fold of a boxed vector rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
-          "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { if c == \"a\" { acc = acc.concat(c) } }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm()\n",
         ),
         0,
       ) },
+    )
+    .test(
+      "a string may be folded anywhere in the loop, wherever it comes from",
+      fn() Result<Void, String> {
+        folds := [
+          "acc = acc.concat(x)",
+          "if x == \"1\" { acc = acc.concat(x) }",
+          "if x == \"1\" { continue }  acc = acc.concat(x)",
+          "acc = acc.concat(x)  acc = acc.concat(\"a\")",
+          "acc = acc.concat(x).concat(\"a\").concat(x)",
+          "acc = \"\${acc}\${x},\"",
+          "case x { \"1\" => acc = acc.concat(x), _ => {} }",
+          "for y in xs { acc = acc.concat(y) }",
+          "if x == \"2\" { return }  acc = acc.concat(x)  if x == \"1\" { break }",
+        ]
+        for fold in folds {
+          loop := "for x in xs { ${fold} }"
+          for body in [
+            "acc := \"\"  ${loop}",
+            "acc := b  ${loop}",
+            "acc := b  acc = acc.concat(b)  ${loop}",
+            "for q in xs { acc := q  ${loop}  println(acc) }",
+            "acc := \"\"  for q in xs { acc = \"\"  ${loop}  println(acc) }",
+            "acc := \"\"  if b == \"\" { ${loop} }",
+            "case xs.get(0) { .Some(acc) => { ${loop}  println(acc) }, .None => {} }",
+          ] {
+            end := if body.starts_with("acc") {
+              "println(acc)"
+            } else {
+              ""
+            }
+            try assert.equal(
+              clean_count(
+                "fn m(xs: Vector<String>, b: String) Void {\n  ${body}\n  ${end}\n}\nm([], \"\")\n",
+              ),
+              1,
+            )
+          }
+        }
+        .Ok({})
+      },
+    )
+    .test(
+      "another use of a string in the loop rejects, wherever it is",
+      fn() Result<Void, String> {
+        for body in [
+          "if acc.len() > 0 { acc = acc.concat(\",\") }  acc = acc.concat(x)",
+          "acc = acc.concat(x)  n = n + acc.len()",
+          "acc = acc.concat(acc)",
+          "acc = acc.concat(x).concat(acc)",
+          "acc = acc.concat(x).concat(\"\${acc.len()}\")",
+          "acc = acc.concat(x).concat(if x == \"1\" { acc = acc.concat(\"a\")  \"b\" } else { x })",
+          "acc = acc.concat(x).concat(if x == \"1\" { acc = \"\"  \"b\" } else { x })",
+          "acc = \"\${x}\${acc}\"",
+          "acc = \"\${acc}\${acc.len()}\"",
+          "if x == \"1\" { acc = \"\" }  acc = acc.concat(x)",
+          "acc = acc.concat(x)  if x == \"1\" { println(acc)  return }",
+          "acc = acc.concat(x)  f := fn() Int { acc.len() }  n = n + f()",
+          "acc = acc.concat(if x == \"1\" { acc } else { x })",
+          "acc = acc.concat(x).concat(if x == \"1\" { break } else { x })",
+          "acc = acc.concat(x).concat(if x == \"1\" { continue } else { x })",
+          "part := acc.concat(x)  n = n + part.len()  acc = part",
+        ] {
+          try assert.equal(
+            clean_count(
+              "fn m(xs: Vector<String>) Void {\n  acc := \"\"  n := 0\n  for x in xs { ${body} }\n  println(\"\${acc}\${n}\")\n}\nm([])\n",
+            ),
+            0,
+          )
+        }
+
+        // A string of one round is not built by the loop.
+        assert.equal(
+          clean_count(
+            "fn m(xs: Vector<String>) Void {\n  for x in xs { acc := x  acc = acc.concat(x) }\n  for o in [xs.get(0)] { case o { .Some(acc) => { acc = acc.concat(\"a\") }, .None => {} } }\n}\nm([])\n",
+          ),
+          0,
+        )
+      },
     )
     .test(
       "a new unboxed vector may be folded anywhere in the loop",
@@ -301,7 +380,7 @@ pub fn suite() runner.Suite {
       "an accumulator that is used after the arm with its fold rejects",
       fn() Result<Void, String> {
         for loop in [
-          ("acc := \"\"", "acc = acc.concat(\"a\")", false),
+          ("acc := \"\"", "acc = acc.concat(\"a\")", true),
           ("acc: Vector<String> = []", "acc = acc.append(\"a\")", false),
           ("acc: Vector<Int> = []", "acc = acc.append(i)", true),
           ("acc := base", "acc = acc.append(i)", false),
@@ -373,10 +452,10 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "continue-guarded fold of a string rejects",
+      "continue-guarded fold of a boxed vector rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
-          "fn m() Void {\n  acc := \"\"\n  for c in [\"a\", \"b\"] { if c == \"b\" { continue }\n  acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\", \"b\"] { if c == \"b\" { continue }\n  acc = acc.append(c) }\n  println(acc.len().to_string())\n}\nm()\n",
         ),
         0,
       ) },
@@ -400,10 +479,10 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "nested loop over the accumulator rejects",
+      "nested loop over a boxed vector rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
-          "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { for d in [\"x\"] { acc = acc.concat(d) } }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { for d in [\"x\"] { acc = acc.append(d) } }\n  println(acc.len().to_string())\n}\nm()\n",
         ),
         0,
       ) },
@@ -557,7 +636,7 @@ pub fn suite() runner.Suite {
       "conditional fold on a range loop rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
-          "fn m() Void {\n  acc := \"\"\n  for i in range(3) { if i > 0 { acc = acc.concat(\"x\") } }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<String> = []\n  for i in range(3) { if i > 0 { acc = acc.append(\"x\") } }\n  println(acc.len().to_string())\n}\nm()\n",
         ),
         0,
       ) },
@@ -584,7 +663,7 @@ pub fn suite() runner.Suite {
       "conditional fold renders as a rejected candidate",
       fn() Result<Void, String> {
         vs := verdicts_for(
-          "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { if c == \"a\" { acc = acc.concat(c) } }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm()\n",
         )
         try assert.equal(vs.len(), 1)
         try assert.is_false(vs[0].linearly_folded)
@@ -596,7 +675,7 @@ pub fn suite() runner.Suite {
       "re-folded accumulator surfaces as a rejected candidate (FU-2)",
       fn() Result<Void, String> {
         vs := verdicts_for(
-          "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { acc = acc.concat(c) }\n  println(acc)\n  for c in [\"b\"] { acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
+          "fn m() Void {\n  acc: Vector<Int> = []\n  for c in [1] { acc = acc.append(c) }\n  println(acc.len().to_string())\n  for c in [2] { acc = acc.append(c) }\n  println(acc.len().to_string())\n}\nm()\n",
         )
         try assert.equal(vs.len(), 2)
         certified := 0
@@ -905,18 +984,14 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "a string built in the body of a loop stays persistent",
+      "a string built in the body of a loop has a builder of its own",
       fn() Result<Void, String> {
-        // Its builder is too expensive for a loop that may be short and run often. The
-        // outer loop has control flow (the inner loop), which a string does not allow.
         a := compile_or_fail(
           "fn m() Void {\n  acc := \"\"\n  for c in [\"a\", \"b\"] {\n    inner := \"\"\n    for d in [\"1\", \"2\"] { inner = inner.concat(d) }\n    acc = acc.concat(inner)\n  }\n  println(acc)\n}\nm()\n",
         )
-        anf2 := builder_region.rewrite_module(a.opt, a.builtins)
-        fn_m := find_func(anf2, "m")
-        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("string$builder_extend")), 0)
-        try assert.is_true(count_calls_to(fn_m.body, a.builtins.method_id("String", "concat")) >= 1)
-        .Ok({})
+        fn_m := find_func(builder_region.rewrite_module(a.opt, a.builtins), "m")
+        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("string$builder_extend")), 2)
+        assert.equal(count_calls_to(fn_m.body, a.builtins.method_id("String", "concat")), 0)
       },
     )
     .test(
@@ -942,6 +1017,18 @@ pub fn suite() runner.Suite {
           ("String", "acc: Vector<String> = []  for x in xs { acc = acc.append(\"a\") }"),
           ("Int", "acc := xs  for x in xs { acc = acc.append(x) }"),
           ("String", "acc := \"\"  for x in xs { acc = acc.concat(\"a\") }"),
+          (
+            "String",
+            "acc := \"\"  for x in xs { if x > 1 { acc = acc.concat(\"a\").concat(\"b\") } }",
+          ),
+          (
+            "String",
+            "acc := \"\"  for x in xs { for y in xs { if x == y { continue }  acc = \"\${acc}\${y}\" } }",
+          ),
+          (
+            "String",
+            "acc := \"\"  for x in xs { acc = acc.concat(\"a\") }  for x in xs { acc = acc.concat(\"b\") }",
+          ),
         ]
         places := [
           fn(l: String) String { l },
@@ -968,7 +1055,7 @@ pub fn suite() runner.Suite {
               .detect_candidates(m, a.builtins)
               .filter(fn(c) { c.func == "m" and c.structural_ok })
               .len() }
-            try assert.equal(certified(a.opt) > 0, i < 2 or k == 0)
+            try assert.equal(certified(a.opt) > 0, i < 2 or i > 3 or k == 0)
             try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)
           }
         }
@@ -981,13 +1068,13 @@ pub fn suite() runner.Suite {
         report := fn(body: String) String {
           ir.render_regions(
             compile_or_fail(
-              "fn m() Void {\n  a := \"\"  b := \"\"\n  ${body}\n  println(a.concat(b))\n}\nm()\n",
+              "fn m() Void {\n  a: Vector<String> = []  b: Vector<String> = []\n  ${body}\n  println(\"\${a.len()}\${b.len()}\")\n}\nm()\n",
             ),
           )
         }
-        two := report("for c in [\"x\"] { a = a.concat(c)  b = b.concat(c) }")
+        two := report("for c in [\"x\"] { a = a.append(c)  b = b.append(c) }")
         try assert.is_true(two.contains("NOT REWRITTEN"))
-        one := report("for c in [\"x\"] { a = a.concat(c) }")
+        one := report("for c in [\"x\"] { a = a.append(c) }")
         try assert.is_true(one.contains("certified"))
         assert.is_false(one.contains("NOT REWRITTEN"))
       },
