@@ -2599,7 +2599,7 @@ fn emit_intrinsic_vector_append(
       buf4.append(.Call("rt_arr__push_i64")).append(.LocalSet(result_idx))
     } else {
       error(
-        "append emitter reached a typed vector base without push (${fam.mono_key}); routing should have demoted it",
+        "append emitter reached a typed vector base without push (${fam.mono_key}); it has an operation of its own",
       )
     },
     .None => buf4.append(.Call("rt_arr__push")).append(.LocalSet(result_idx)),
@@ -2742,9 +2742,8 @@ fn emit_intrinsic_vector_make(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // The router retypes a make-produced slot to a typed PVec family only when that
-  // slot's uses are typed-safe. When it did, emit the typed make (raw fill, no
-  // boxing); otherwise keep the boxed `rt_arr__make` path.
+  // The type of the elements decides how the vector is stored. For an unboxed one, emit the
+  // typed make (raw fill, no boxing), and `rt_arr__make` for any other.
   fam: ElemFamily? = case result_vt {
     .Some(vt) => pvec_family_of(vt),
     .None => .None,

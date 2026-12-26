@@ -24,7 +24,7 @@ pub type BuilderRegionKey = .{
   seed_site: Int,
   loop_site: Int,
   fold_sites: Vector<Int>, // sorted ascending
-  freeze_site: Int, // Plan 1 has no rewrite/freeze: set = loop_site (documented proxy)
+  freeze_site: Int, // the same as loop_site
   family: String,
 }
 
@@ -278,7 +278,7 @@ fn scan_main_arm(arm: AnfExpr, acc: LocalId, push_id: FuncId, folds: Vector<Loca
         is_control_flow_op(op) => .{
           ok: false,
           fold_sites: [],
-          reason: "control flow on the loop main arm (conditional/continue-guarded fold) — deferred to Plan 5",
+          reason: "control flow on the loop main arm (conditional/continue-guarded fold)",
         },
         op_references_deep(op, acc) => .{
           ok: false,

@@ -264,10 +264,8 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
             // conversion) and the trampoline downcasts the env slot to the capture
             // param's physical type. So the free var's physical repr must EQUAL the
             // lambda's capture param repr — a PVecI64 free var into a boxed PVec
-            // capture (or vice versa) traps on the trampoline ref.cast. This guards
-            // the C2 captured-column path: route_func types a capture only when the
-            // enclosing free var is also typed, and this confirms they stayed in
-            // agreement. callee slots are read from ctx.funcs_by_id (post-route).
+            // capture (or vice versa) traps on the trampoline ref.cast. Both
+            // follow from the type of the variable, and this confirms that they agree.
             try ctx.verify_capture_store_repr(result_info, fid, i, info)
 
             try ctx.reject_dead_use(info, "closure capture")

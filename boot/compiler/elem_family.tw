@@ -193,8 +193,7 @@ pub fn mutvec_families() Vector<ElemFamily> {
 // `.None` when no MutVec ops are registered for it. This is the ONE decision
 // point the region detector and the repr handoff share: given a handle's element
 // MonoType it yields the family suffix (`"_i64"`) used to resolve `mutvec_*`
-// builtin ids per region. Phase 3/4 widen the claim set purely by extending
-// `mutvec_families`.
+// builtin ids per region. `mutvec_families` alone decides which there are.
 pub fn elem_family_suffix(mono: MonoType) String? {
   candidate := case elem_family_of(mono) {
     .Some(f) => .Some(f),

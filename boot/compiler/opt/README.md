@@ -64,11 +64,12 @@ Let binders and `AAssign` targets are not counted as uses.
 ### dead_let.tw — Dead Let Elimination
 
 ```
-Let(t, pure_op, body)  where  uses[t] == 0  and  t not assigned  ->  body
+Let(t, pure_op, body)  where  uses[t] == 0,  t not assigned,  body pure  ->  body
 ```
 
 Removes let-bindings whose bound local is never referenced and whose right-hand side
-is pure (no side effects). Locals that appear as `AAssign` targets are preserved even
+is pure (no side effects), if everything after them in the same body is pure as well. So a
+dead binding before a call, an assignment or a `return` stays. Locals that appear as `AAssign` targets are preserved even
 at zero use count, since the assignment itself may be meaningful. Pinned locals are
 merged into the assigned set so they are never eliminated.
 
@@ -91,8 +92,7 @@ Propagation rules:
   assigns `g` after its definition, because a later read could see the newer value.
 
 Uses `count_uses_excluding_free_vars` so that closure free var positions (which cannot
-accept arbitrary atoms) don't inflate the use count. `ARecordUpdate.can_reuse` is a
-structural field carried through unchanged — copy propagation does not compute or set it.
+accept arbitrary atoms) don't inflate the use count.
 
 Provides `subst_atom(expr, target, replacement)` as a general-purpose atom substitution
 utility, with a shadow-stop guard: if a nested `Let` rebinds the target, substitution

@@ -74,7 +74,7 @@ fn lower_builder_region(region: BuilderRegion, builder: BuilderConfig) AnfExpr {
 // ── Loop-body rewrite (ported from the deleted opt/loop_builder.tw) ──
 // The fold-recognition (`fold_chunk`) is imported from `builder_region_detect`,
 // so the rewrite transforms exactly the shape the detector certified — one source
-// of truth, no drift when the fold shape evolves (Plans 3/5).
+// of truth, no drift when the fold shape changes.
 //
 // Where a string is returned, it is finished first. That gives it the same name as after the
 // loop, `finished`: only one of these places is ever reached.

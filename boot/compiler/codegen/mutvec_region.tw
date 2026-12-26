@@ -1,4 +1,5 @@
-//! MutVec region detector (storage slice 1) — analysis only, no emit yet.
+//! Finds the vectors that a function creates, writes and returns, which can be a growable
+//! array until then.
 //!
 //! Recognizes an owned local `Vector<Int>` that carries at least one indexed
 //! update and is published at a single return boundary — the genuinely-new shape
