@@ -4,26 +4,21 @@ use @std.testing as runner
 
 use commands.common.{format_compile_error}
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-
 use compiler.backend.prepare.{PreparedModule, backend_context}
-
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, PreparedPattern, ReprKind,
   SlotId, SlotInfo, SlotRole,
 }
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.codegen
-
 use compiler.codegen.emit.{emit_module}
 use compiler.codegen.wasm_ir.{HeapType, ValType, WasmModule}
 use compiler.codegen.wasm_layout.{
   WasmClosureLayout, WasmLayout, WasmSumLayout, WasmVariantLayout, mono_to_key,
 }
-
 use compiler.codegen.wasm_plan_types.{ModuleGlobalEntry, WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat, emit_wat_unlinked_for_test}
 use compiler.core_ir.{FuncId, LocalId, Param, VariantId}
-
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.pipeline
 use compiler.resolver
@@ -119,11 +114,7 @@ fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {
     return_mono: MonoType.Int,
     is_init: false,
   }
-  prepared := PreparedModule.{
-    anf,
-    closure_captures: Dict.new(),
-    funcs: [prepared_func],
-  }
+  prepared := PreparedModule.{ anf, closure_captures: Dict.new(), funcs: [prepared_func] }
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.str_contains(wat, "global $global_local_0")
@@ -171,11 +162,7 @@ fn make_one_func_module(
     return_mono,
     is_init: false,
   }
-  .{
-    anf,
-    closure_captures: Dict.new(),
-    funcs: [prepared_func],
-  }
+  .{ anf, closure_captures: Dict.new(), funcs: [prepared_func] }
 }
 
 fn test_tail_call_emits_return_call() Result<Void, String> {
@@ -870,9 +857,34 @@ fn test_vectors_with_a_live_alias_are_retired() Result<Void, String> {
   .Ok({})
 }
 
+// Whether a loop with `line` in it gives up a vector of the record `h`, which has a record with
+// several vectors in it.
+fn nested_loop_retires(line: String) Result<Bool, String> {
+  src := "type G = .{ a: Vector<Int>, b: Vector<Int>, c: Vector<Bool> }\ntype H = .{ g: G, d: Vector<Int> }\nfn f(h: H, n: Int) H {\n  for i in 0..n { LINE }\n  h\n}\nprintln(f(.{ g: .{ a: [1, 2], b: [3, 4], c: [true, false] }, d: [5, 6] }, 2).g.a)\n"
+  wat := try codegen_harness.user_func_wat(src.replace("LINE", line), "f")
+  .Ok(wat.contains("call $rt_arr__retire"))
+}
+
+fn test_vectors_next_to_each_other_in_a_nested_record() Result<Void, String> {
+  try assert.is_false(try nested_loop_retires("h.g.a[i] = i"))
+  try assert.is_false(try nested_loop_retires("h.g.c[i] = true"))
+  try assert.is_false(try nested_loop_retires("h.g.a[i] = i  h.g.b[i] = h.g.a[i]  h.d[i] = i"))
+  try assert.is_false(try nested_loop_retires("g := h.g  g.a[i] = i  g.b[i] = i  h.g = g"))
+
+  // The same vector under two names of it.
+  try assert.is_true(try nested_loop_retires("h.g.b = h.g.a  h.g.a[i] = i"))
+  try assert.is_true(try nested_loop_retires("h.d = h.g.a  h.g.a[i] = i"))
+  try assert.is_true(try nested_loop_retires("g := h.g  g.a[i] = i  h.d = g.a"))
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("codegen emit")
+    .test(
+      "two vectors of a record in a record are not taken for the same",
+      test_vectors_next_to_each_other_in_a_nested_record,
+    )
     .test(
       "function slots are not reinterpreted as module globals",
       test_param_local_id_can_overlap_module_global_id,

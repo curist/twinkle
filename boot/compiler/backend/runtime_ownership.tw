@@ -48,10 +48,12 @@ type Shape = {
   // Holds no vector that is ever updated through `set_owned`, or only retired ones.
   Plain,
   Vec(Storage),
-  Rec(TypeId, Vector<TrackedField>),
+  // The tracked fields, and the one that each node of the record belongs to (see below).
+  Rec(TypeId, Vector<TrackedField>, Vector<TrackedField>),
 }
 
-type TrackedField = .{ field: FieldId, mono: MonoType, shape: Shape }
+// `at` is the first node of the field, counted from the first of the record.
+type TrackedField = .{ field: FieldId, mono: MonoType, shape: Shape, at: Int }
 
 type ShapeCtx = .{
   env: ResolvedEnv,
@@ -76,15 +78,23 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
       shape := case ctx.env.lookup_type_def(tid) {
         .Some(.Record(_, params, fields)) => {
           tracked: Vector<TrackedField> = []
+          nodes: Vector<TrackedField> = []
           for f, i in fields {
             field_ty := subst_type_params(f.ty, params, args)
             field_shape := ctx.shape_of(field_ty)
             if field_shape.is_tracked() {
-              tracked = .append(.{ field: .{ id: i }, mono: field_ty, shape: field_shape })
+              tracked_field := TrackedField.{
+                field: .{ id: i },
+                mono: field_ty,
+                shape: field_shape,
+                at: nodes.len(),
+              }
+              tracked = .append(tracked_field)
+              nodes = .concat(tracked_field.parts())
             }
           }
           if tracked.len() > 0 {
-            Shape.Rec(tid, tracked)
+            Shape.Rec(tid, tracked, nodes)
           } else {
             Shape.Plain
           }
@@ -96,6 +106,17 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
       shape
     },
     _ => .Plain,
+  }
+}
+
+// The field once for each of its nodes, with only what that node stands for.
+fn parts(f: TrackedField) Vector<TrackedField> {
+  case f.shape {
+    .Rec(tid, inner, _) => collect g in inner {
+      f.shape = .Rec(tid, [g], [g])
+      f
+    },
+    _ => [f],
   }
 }
 
@@ -119,7 +140,7 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
         .None => .Plain,
       },
     },
-    .Rec(_, _) => case info.wasm_type {
+    .Rec(_, _, _) => case info.wasm_type {
       .Ref(_, .Named(_)) => shape,
       _ => .Plain,
     },
@@ -127,8 +148,10 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
 }
 
 // ── References ──────────────────────────────────────────────────────
-// Every tracked slot or global is a run of nodes: one for a vector, one per tracked
-// field for a record. A node stands for all vectors below that field.
+// Every tracked slot or global is a run of nodes: one for a vector, and for a record those of
+// its tracked fields. A field that is a record itself has one node per tracked field of its
+// own, which stands for all vectors below that. So two vectors of a record are never taken
+// for one another only because the record is in another one.
 type Place = .{ first: Int, shape: Shape }
 
 type FuncPlaces = .{
@@ -143,13 +166,38 @@ fn node_count(s: Shape) Int {
   case s {
     .Plain => 0,
     .Vec(_) => 1,
-    .Rec(_, fields) => fields.len(),
+    .Rec(_, _, nodes) => nodes.len(),
+  }
+}
+
+fn nodes_as_field(s: Shape) Int {
+  case s {
+    .Rec(_, fields, _) => fields.len(),
+    _ => s.node_count(),
   }
 }
 
 fn nodes_of(p: Place) Vector<Int> {
   collect i in 0..p.shape.node_count() {
     p.first + i
+  }
+}
+
+// The nodes of the tracked field `i` of a record, or the one of a vector.
+fn nodes_of_field(p: Place, i: Int) Vector<Int> {
+  case p.shape {
+    .Rec(_, fields, _) => collect j in 0..fields[i].shape.nodes_as_field() {
+      p.first + fields[i].at + j
+    },
+    _ => p.nodes_of(),
+  }
+}
+
+// Which tracked field of a record its node `node` belongs to.
+fn field_of_node(s: Shape, node: Int) Int {
+  case s {
+    .Rec(_, fields, _) => fields.count_where(fn(f) { f.at <= node }) - 1,
+    _ => 0,
   }
 }
 
@@ -292,7 +340,7 @@ fn uses_of(places: FuncPlaces, atom: PreparedAtom, kind: fn(Int) UseKind) Vector
           target: .{ atom, field: .None, owner: .{ id: 0 }, shape: p.shape, appended: false },
         },
       ],
-      .Rec(tid, fields) => collect f, i in fields {
+      .Rec(tid, _, nodes) => collect f, i in nodes {
         Use.{
           node: p.first + i,
           kind: kind(i),
@@ -339,13 +387,13 @@ fn copy_to(places: FuncPlaces, atom: PreparedAtom, dst: Place?) Vector<Use> {
 fn copy_to_field(places: FuncPlaces, atom: PreparedAtom, dst: Place?, field: FieldId) Vector<Use> {
   case dst {
     .Some(d) => case d.shape {
-      .Rec(_, fields) => {
-        for f, i in fields {
+      .Rec(_, fields, _) => {
+        for f in fields {
           if f.field.id == field.id {
             return places.uses_of(
               atom,
-              fn(_) {
-                .Copy([d.first + i])
+              fn(node) {
+                .Copy([d.first + f.at + f.shape.field_of_node(node)])
               },
             )
           }
@@ -375,7 +423,7 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
       for u in places.use_all([base], .Escape) {
         if u.is_field(field) {
           case dst {
-            .Some(d) => u.kind = .Copy(d.nodes_of()),
+            .Some(d) => u.kind = .Copy(d.nodes_of_field(out.len())),
             .None => {},
           }
           out = .append(u)
@@ -980,8 +1028,30 @@ fn loop_exits(places: FuncPlaces, sid: SlotId, entry: Dict<Int, Bool>, after: Di
 type Retires = Dict<Int, Vector<Target>>
 
 fn add_retire(r: Retires, key: Int, t: Target) Retires {
-  r[key] = r.get(key).unwrap_or([]).append(t)
+  targets := r.get(key).unwrap_or([])
+  r[key] = case together(targets.last(), t) {
+    .Some(both) => targets.drop_last().append(both),
+    .None => targets.append(t),
+  }
   r
+}
+
+// Two parts of the same field of a record, so that the field is read once for both.
+fn together(before: Target?, t: Target) Target? {
+  a := try before
+  f := try a.field
+  g := try t.field
+  case (f.shape, g.shape) {
+    (.Rec(tid, xs, nodes), .Rec(_, ys, _)) => if a.atom == t.atom
+      and f.field.id == g.field.id and a.appended == t.appended {
+      f.shape = .Rec(tid, xs.concat(ys), nodes)
+      a.field = .Some(f)
+      .Some(a)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
 }
 
 fn used_elsewhere(uses: Vector<Use>, index: Int, node: Int) Bool {
@@ -1206,7 +1276,7 @@ fn retire_value(
       s := rw.scratch_slot(.Void, .Plain, 0)
       .{ rw: s.rw, lets: out.append(.{ sid: s.sid, op: .ACall(.AGlobalFunc(fid), [atom]) }) }
     },
-    .Rec(tid, fields) => {
+    .Rec(tid, fields, _) => {
       acc := RetireLets.{ rw, lets: out }
       for f in fields {
         acc = acc.rw.retire_field(atom, tid, f, depth + 1, appended, acc.lets)

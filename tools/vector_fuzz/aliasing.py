@@ -23,12 +23,17 @@ HEAD='''use @std.view
 ELEMENTS
 type G = .{ a: Vector<Int>, b: Vector<Int>, w: Int }
 type H = .{ g: G, t: Int, c: Vector<Int> }
+type O = .{ d: Vector<Int>, h: H, g: G }
 type E = { No, Vv(Vector<Int>), Gg(G) }
 fn mk(n: Int, s: Int) Vector<Int> { collect i in 0..n { «i * 3 + s» } }
 fn mkg(n: Int, s: Int) G { .{ a: mk(n, s), b: mk(3, s), w: s } }
 fn dg(xs: Vector<Int>) Int { s := xs.len()  for x in xs { s = (s * 31 + ⟦x⟧) % 1000003 }  s }
 fn dgg(g: G) Int { dg(g.a) * 7 + dg(g.b) * 3 + g.w }
 fn dgh(h: H) Int { dgg(h.g) * 5 + dg(h.c) + h.t }
+fn dgo(o: O) Int { dg(o.d) + dgh(o.h) * 3 + dgg(o.g) * 5 }
+fn oswap(o: O) O { .{ d: o.h.c, h: .{ g: o.g, t: o.h.t, c: o.d }, g: o.h.g } }
+fn oput(o: O, i: Int, v: ELEM) O { o.h.g.b[i % o.h.g.b.len()] = v  o.g.a[i % o.g.a.len()] = v  o }
+fn hput(h: H, i: Int, v: ELEM) H { h.g.a[i % h.g.a.len()] = v  h.c[i % h.c.len()] = v  h }
 fn wr(xs: Vector<Int>, i: Int, v: ELEM) Vector<Int> { xs[i % xs.len()] = v  xs }
 fn wr2(xs: Vector<Int>, i: Int, v: Int) Vector<Int> { ys := xs  ys[i % ys.len()] = «v»  if v % 2 == 0 { xs } else { ys } }
 fn idv(xs: Vector<Int>) Vector<Int> { xs }
@@ -100,7 +105,7 @@ def gen(r,idx):
         if c==4: return f'rd({r.choice(V)}, {r.randrange(50)})'
         return f'({r.randrange(99)} + k)'
     def st(ind,d):
-        p='  '*ind; c=r.randrange(33); v=r.choice(V); g=r.choice(Gs)
+        p='  '*ind; c=r.randrange(37); v=r.choice(V); g=r.choice(Gs)
         def w(t):
             i=ie(); return f'{t}[({i}) % {t}.len()] = «{ie()}»'
         if c<6: L.append(p+w(v))
@@ -137,15 +142,19 @@ def gen(r,idx):
             L.append(p+'}')
         elif d<2 and c==32:
             x=fresh('x'); L.append(p+f'for {x}, i{x} in {v} {{'); L.append(p+f'  if i{x} > 3 {{ break }}'); st(ind+1,d+1); L.append(p+f'  {v}[i{x} % {v}.len()] = «⟦{x}⟧ + 1»'); L.append(p+'}')
+        elif c==33: L.append(p+w(r.choice(['o.h.g.a','o.h.g.b','o.h.c','o.g.a','o.g.b','o.d'])))
+        elif c==34: L.append(p+r.choice([f'o.h = h',f'o.g = {g}',f'h = o.h',f'{g} = o.h.g',f'{g} = o.g','o.h.g = o.g','o.g = o.h.g',f'{v} = o.h.g.b',f'{v} = o.h.c']))
+        elif c==35: L.append(p+f'{r.choice(["o.d","o.h.c","o.h.g.a","o.g.b"])} = {ve()}')
+        elif c==36: L.append(p+r.choice([f'o = oswap(o)',f'o = oput(o, {ie()}, «{ie()}»)',f'h = hput(h, {ie()}, «{ie()}»)',f'o.h = hput(o.h, {ie()}, «{ie()}»)',f'acc = acc + dgo(o) + dgh(o.h)',f'o = .{{ d: {v}, h, g: {g} }}']))
         else: L.append(p+w(v))
     L.append(f'fn t{idx}(n: Int, k: Int) Int {{')
     for i,v in enumerate(V): L.append(f'  {v} := mk({r.choice(["n","n","n + 5","32","40"])}, {i})')
-    L+=['  g0 := mkg(n, 5)','  g1 := mkg(n, 6)','  h := H.{ g: mkg(n, 7), t: 1, c: mk(n, 8) }','  cell := Cell.new(mk(n, 9))','  acc := 0',
+    L+=['  g0 := mkg(n, 5)','  g1 := mkg(n, 6)','  h := H.{ g: mkg(n, 7), t: 1, c: mk(n, 8) }','  o := O.{ d: mk(n, 11), h, g: g0 }','  cell := Cell.new(mk(n, 9))','  acc := 0',
         '  kept: Vector<Vector<Int>> = [mk(n, 10)]',
         '  fs: Vector<fn(Vector<Int>, Int) Vector<Int>> = [fn(x: Vector<Int>, i: Int) Vector<Int> { x[i % x.len()] = «i»  x }, fn(x: Vector<Int>, i: Int) Vector<Int> { y := x  y[i % y.len()] = «1»  if i % 2 == 0 { x } else { y } }]']
     for _ in range(r.randrange(8,22)): st(1,0)
     L.append('  for x in kept { acc = (acc * 3 + dg(x)) % 1000003 }')
-    L.append('  acc * 3 + dg(v0) + dg(v1) * 3 + dg(v2) * 5 + dg(v3) * 7 + dgg(g0) + dgg(g1) * 3 + dgh(h) + dg(cell.get())')
+    L.append('  acc * 3 + dg(v0) + dg(v1) * 3 + dg(v2) * 5 + dg(v3) * 7 + dgg(g0) + dgg(g1) * 3 + dgh(h) + dg(cell.get()) + dgo(o)')
     L.append('}')
     return '\n'.join(L)+'\n'
 
