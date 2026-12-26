@@ -1506,7 +1506,15 @@ On `2911d6d1`, against the compiler built from `a76418e8`:
   beyond 32 bits in full, and two no longer show the name of a specialized copy in the trace.
 
 A helper that was put in place is missing from the trace of an error inside it: the line is right,
-but it is listed under the function with the loop.
+but it is listed under the function with the loop, and the position of the call is lost. If a function calls the helper
+twice, the trace does not tell which call failed:
+
+| `t = t + lib.deep(100 - i)  t = t + lib.deep(50 - i)` | Trace |
+| --- | --- |
+| Before | `helper`, `deep`, `run3 (m3.tw:18:13)` |
+| Now | `run3 (lib.tw:9:25)`, a function under a file that it is not in |
+
+To repair it, the code that was put in place would have to keep the position of its call.
 
 ### What was not tested
 
@@ -2140,8 +2148,8 @@ The fixture also catches a start that is taken for new although it was empty onl
 
 ## Ninth step: strings built in a loop
 
-**Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever the string is
-declared and wherever the loop appends. Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
+**Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever in a function or block the string is
+declared and wherever the loop appends. A variable of the module is not covered, see "What stays slow". Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
 Everything else was quadratic. The loop may also ask for the length of the string and return it. Loops that use the string in another way are still quadratic, see "What stays slow".
 
 ### Design
@@ -2322,7 +2330,17 @@ Any other use of the string in the loop leaves it as it was, quadratic. Same cos
 | `xs.fold("", fn(s, x) { s.concat(x) })` | 81 |
 | `s = x.concat(s)`, appending in front | 81 |
 
-A string in a module variable that a function appends to is not found either.
+**Variables of the module.** A string declared at the top level of a file, outside of any block, stays quadratic. The loop is at the top level then too, as functions cannot rebind such a variable. It is written
+with an operation of its own that the search for loops does not follow. This is the first form anyone writes, as a program has no `main` function. It is not slower than on `main`. Writes to vectors and records at the top level cost a constant factor more
+than in a function, because helpers are not put in place there and records are not taken apart:
+
+| At the top level of a file | ms | In a function |
+| --- | --- | --- |
+| `s = s.concat("ab")`, 100,000 rounds | 930 to 1,070 | 1.9, and 1.6 within `if true { … }` at the top level |
+| `v[i] = x`, 2 million writes | 320 to 480, on `main` 530 to 580 | 30 to 53 |
+| Record updates, as many | 180 | 16 to 40 |
+
+Next step after the adoption: hold such a variable in a local one during a loop that calls nothing which can read it.
 
 What it would take, none of it was built:
 
@@ -2341,6 +2359,12 @@ What it would take, none of it was built:
 | No other use of the string is allowed | **met**, but for the length and `return`. Within a chain not even these |
 | Analysis within one function | **met** |
 | Few lines | **met**, the compiler is 106 lines longer than before this step, 18 shorter without the length, `return` and the longest arrays, which take 111 and 13 |
+
+### The limit of 1,500 lines
+
+**It is exceeded, by about 1,160 lines**: 2,660 of what counts, namely the three optimizations of the sixth step, the vector regions and `collect` without a builder.
+What makes strings linear is not counted, and neither are the builder regions, because without them time is quadratic. Without the vector regions it would be about 1,500, but they were kept for `sieve`. New
+optimizations have to replace something or be worth an exception.
 
 ### Correctness
 
@@ -2382,6 +2406,21 @@ A mistake in how fast arrays grow would only show in the benchmarks. `accumulato
 - Other engines than V8, and the playground.
 - Strings above 1,010 MiB. The largest arrays were tried by hand only, no test does it, as it takes 3 GB of memory.
 - Chunks of very different lengths in one loop, except for correctness.
+
+## Vectors of a record in a record
+
+`h.g.a[i] = v` in a loop copied the vector on every write if `g` had a second vector field. The pass that marks shared vectors told
+the fields of `h` apart, but not those of `h.g`, so `a` and `b` counted as one vector that is still in use. Now a field that is a
+record has its own fields told apart too. 200,000 writes to a vector of 2,000 `Int`s, in ms:
+
+| Path | `main` | Before | Now |
+| --- | --- | --- | --- |
+| `h.g.a[i] = v`, `g` with one vector | | 0.6 | 0.6 |
+| `h.g.a[i] = v`, `g` with several | 17 to 20 | 14 to 19 | 0.4 |
+| `o.h.g.a[i] = v`, `g` with several | 16 to 20 | 14 to 18 | **14 to 18** |
+
+**The last form stays slow**: from the third level on, all vectors of a field count as one. Going deeper would be the same code with a
+path of any length, at the cost of more nodes for each record variable.
 
 ## Queued: small records travel as their fields
 

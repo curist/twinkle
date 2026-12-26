@@ -4,8 +4,12 @@
 //!
 //! A vector is followed from its start, see `seed_family`, to the first loop that mentions
 //! it. The builder of a string costs nothing until something is appended, so for strings
-//! every such loop is fine, wherever the string is declared. It may also ask for the length of
-//! the string, which the builder knows, and return the string, which finishes it early.
+//! every such loop is fine, in whichever body of a function the string is declared. It may also
+//! ask for the length of the string, which the builder knows, and return the string, which
+//! finishes it early.
+//!
+//! Variables of the module are not followed. They are written by `AGlobalSet` and not by
+//! `AAssign`, so a loop that appends to a string declared at the top level stays quadratic.
 //!
 //! Shared by builder_region_fact.tw and builder_region_produce.tw. It runs on optimized code,
 //! where no `ADefer` is left: their bodies have been copied to the exits.
