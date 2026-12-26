@@ -2314,6 +2314,7 @@ Any other use of the string in the loop leaves it as it was, quadratic. Same cos
 | A length in the middle of a chain, `"${s}${x}${s.len()}"` | 280 to 340 |
 | A comparison with another string, `if s == x`, or `case s { "" => … }` | 12, and 56 for the `case`, which adds a separator |
 | `return` of something made from the string, `return "${s}!"`, or after another statement that uses it | 12 |
+| `return` of a list with it, `return .Ok([.Some(s)])` | 82 |
 | A closure that captures it | 82 |
 | `s = if c { s.concat(x) } else { s }`, the branch as a value | 11 |
 | A helper that appends in some cases only, `s = add_if(s, x, c)` | 11 |
@@ -2384,8 +2385,7 @@ A mistake in how fast arrays grow would only show in the benchmarks. `accumulato
 
 ## Queued: small records travel as their fields
 
-**Status:** Approved as an experiment, not started. What it waited for is done: vectors have room to
-grow, see the seventh step.
+**Status:** Measured by hand, not built. The recommendation is not to build it, see "By hand first". The decision is open.
 
 `permute` (3.25x of today) and records in recursion (2.2x) allocate a record per call only to hand
 its fields on. Let a function take and return such a record as separate values.
@@ -2402,7 +2402,7 @@ no reason that a reader can see.
 - Function values, exports and externs use the ordinary form, through a wrapper where needed.
 - A record that has its own `eq`, or a part that has, must not show that it was rebuilt.
 
-Alone this is not enough for `permute`. By hand, with 1,715 ms now and 915 ms for today's compiler:
+Alone this was thought not to be enough for `permute` (it is, see the results below). By hand, with 1,715 ms now and 915 ms for today's compiler:
 one check for the four accesses in `swap` gives 1,254 ms, and passing the fields as well 710 ms. The
 single check for straight code belongs to the experiment, as an extension of checking once per loop.
 
@@ -2424,3 +2424,117 @@ ending in the caller, with the fields passed as separate values, and with both. 
 
 Report the numbers. Building it is a separate decision: passing fields comes first, and both have
 to fit into the same 1,500 lines.
+
+**Results.** The fields were passed by rewriting the WAT that the compiler writes: a record that is only read field by field becomes one local, parameter or result per field, with several results per
+function. The single check was put into the WAT as well, with the old code as the other branch. The ending was moved in the source. No compiler was changed, all versions of a program print the same,
+and the load was 2.4 to 4.4. Medians of 5 to 7 interleaved runs, less an empty program.
+
+#### `permute`
+
+| | ms | Of today | Cycles |
+| --- | --- | --- | --- |
+| Today's compiler | 960 [940-1210] | 1.00x | 1.00x |
+| Unchanged, this branch | 2,870 [2,820-3,110] | **2.99x** | 2.95x |
+| Ending in the caller only | 2,540 [2,510-3,590] | 2.65x | 2.64x |
+| Fields only | 1,440 [1,390-1,620] | **1.50x** | 1.50x |
+| Fields and ending | 1,210 [1,200-1,360] | 1.26x | 1.26x |
+| One check per `swap` | 2,320 [2,310-2,580] | 2.42x | 2.40x |
+| One check, ending | 2,050 [2,020-2,070] | 2.14x | 2.12x |
+| One check, fields | 1,040 [1,010-1,080] | 1.08x | 1.08x |
+| One check, fields and ending | 770 [740-940] | 0.80x | 0.79x |
+
+- **The fields decide it.** Alone they take half the time and bring `permute` below 2x. It was wrong above that they are not enough alone.
+- The single check alone takes 19% off, the ending 11%. Neither gets below 2x, nor do both together.
+- There is a way without crossing functions: the ending in the caller, and the fields of `st` in variables between the calls. That gives 1.90x, and 1.21x with the single check. The variables alone give nothing, 2.97x.
+
+#### A walk over a tree
+
+1,000 nodes. The first walk returns a sum and a depth, the second takes and returns a sum and a count. Today's compiler takes the same time as this branch.
+
+| | Returns a record | Takes and returns one |
+| --- | --- | --- |
+| As it is | 400 ms | 290 ms |
+| Ending in the caller | 0.82x | 0.79x |
+| Fields | 0.57x | 0.72x |
+| Both | 0.35x | 0.38x |
+| Fields for the result only | | **1.41x** |
+
+#### Other programs
+
+Fields only, against this branch. "Unchanged" is this branch against today.
+
+| | Unchanged | Fields | |
+| --- | --- | --- | --- |
+| `towers` | 1.03x | 0.81x | Four fields, taken and returned. The ending in the caller alone gives 1.00x |
+| `storage` | 1.09x | 0.84x, cycles 0.70x | Four fields, returned |
+| `bounce` | 1.33x | 0.90x | |
+| `json` | 0.9x | 1.00x, cycles 0.96x | |
+| A parser with `.{ value, pos }`, written for this | 0.6x | 0.92x | |
+| Rays with vectors of three `Float`, written for this | 1.0x | 0.75x, cycles 0.79x | 1.11x in cycles if only functions that also return the record take it as fields |
+| `nbody`, `list`, `queens`, `dict_record_updates` | | not affected | No parameter or result qualifies: the records are in vectors, needed whole, have more fields, or do not cross a call |
+| **The compiler building itself** | | **1.00x** | 153.0 G instructions in both, 1% less in an earlier series; the output is identical |
+
+By calculation from these numbers AWFY would be at about 0.93x of this branch, half of that from `permute`.
+
+The compiler was converted by the same script. It allocates 31.0 GiB, with the fields 30.6. Of 1,045 results with at most 4 fields 675 can travel as fields, of 3,930 parameters 1,501. With 6 fields it is 983 of 1,390 and 1,862 of 4,596.
+In all 1,722 of 11,786 functions change. This counts functions after inlining and specialization, tuples included and `Option` and `Result` not. It is exact in that the
+converted compiler passes the validator and builds the same compiler. With `Option` and `Result` as fields as well it takes 0.99x.
+
+#### What it costs
+
+Time with fields against the whole record, small functions that do little else, `Int` fields:
+
+| Fields | 1 | 2 | 3 | 4 | 6 | 8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| New record passed in each call | 0.74x | 0.71x | 0.66x | 0.64x | 0.67x | 0.70x |
+| New record returned from each call | 0.35x | 0.28x | 0.32x | 0.33x | 0.31x | 0.27x |
+| Both | 0.40x | 0.32x | 0.33x | 0.28x | 0.29x | 0.44x |
+| The same record handed down unchanged, two fields read | 1.00x | 1.03x | **1.06x** | **1.11x** | **1.31x** | **1.40x** |
+| Returned from a vector, one field read | **1.06x** | 1.00x | **1.17x** | **1.28x** | **1.34x** | **1.30x** |
+| Handed on to a function that compares it, so built again there | **1.12x** | **1.15x** | **1.21x** | **1.25x** | **1.36x** | **1.48x** |
+| Each result stored in a vector, built by the caller | 0.93x | 0.95x | 0.96x | 0.95x | **1.15x** | **1.20x** |
+| Through a function value, with a wrapper | 0.94x | 0.97x | 0.98x | 1.00x | 1.00x | **1.88x** |
+
+**The number of fields is not what decides.** A record that is made for the call gains with 8 fields too. One that exists already loses from 3 fields on. Up to 4 fields the loss is at most 1.3x here.
+
+#### What V8 removes itself
+
+A function that takes and returns a record of two fields, called in a loop, counted by the runs of the garbage collector:
+
+- V8 inlines functions of up to 500 bytes, within a budget that depends on the size of the caller. With four calls per round, at 128 bytes all four are inlined and three of the four records go. From 224 bytes on only one call is, from 416 none.
+- The record that goes from one round to the next always stays, even with one small call. Our own inliner does not change that. So does every record that goes through a recursion.
+- A record costs 1.5 to 1.7 ns. With 16 multiplications in the function that is 9% of the time, with 64 it is 3%.
+
+#### Can one function decide it?
+
+**That it may pass the fields: yes. That it pays: no.** The body shows whether the record is needed whole, and callers can follow the signature. But it does not show what gain and loss depend on:
+
+- **Whether the callers have the record already.** The record handed down unchanged in the table is the context record that our own guidelines recommend. Its functions look like those that gain.
+- **Whether a function it hands the record on to needs it whole.** If handing on counts as needing it, `permute` cannot pass its own record on, unless recursion is treated after all, for whole groups.
+  If it does not count, the record is built again at each such call. In the compiler the two rules give 1.00x and 1.01x.
+- **A call at the end of a function that replaces it.** Both functions must return the same form, or the stack grows. So the results of functions that end in each other's calls have to be decided together.
+
+A safer rule, to take fields only where the same record is returned, keeps the gain of `permute` (1.49x of today), `storage` and `bounce`, and half of that of `towers` (0.89x). It loses 1.11x on the rays.
+
+Small changes that make a program suddenly slow. The first was measured, the others follow from the rules:
+
+- **One line that needs the record whole, even if it never runs.** `permute` with `if st.count < 0 { kept := [st] … }` in its ending takes 2,340 ms instead of 1,390, 2.5x of today instead of 1.5x. Building the record only
+  on that path would avoid it, but then a path that does run often pays for it each time.
+  Without fields the line costs nothing, 2,840 ms with and without. Today's compiler goes from 940 to 12,660 ms with it.
+- A fifth field, with a limit of four.
+- One branch that returns a record that exists already, such as a default from a module variable.
+- A function called at the end that needs the record whole.
+
+Without the optimization none of these matters: a record costs the same wherever it is made.
+
+#### Recommendation: do not build it
+
+- It gains on programs whose recursion does little but hand on a record, and nothing on the largest program there is, the compiler.
+- It misses the criterion that nothing gets more than 5% slower, by 1.1x to 1.3x with up to 4 fields, and no local rule was found that avoids it.
+- Speed would depend on details like those above, which people should not have to know.
+- The limit of 1,500 lines is already exceeded by more than 1,100. The fields need an estimated 500 to 700 lines: the decision, functions with several results from the IR to the Wasm writer and its verifier, building records at
+  the borders, wrappers. The single check needs 200 to 250, about as much as the one per loop, and has no other known use. The ending in the caller needs 150 to 200 and copies code. These are guesses, nothing was tried.
+
+If `permute` at 3x is not acceptable, build the fields alone, with at most 4, and neither of the others. That meets the goal of 2x.
+
+**What was not tested:** other engines than V8; how much deeper or less deep a recursion can go with larger frames; records in records, taken apart more than one level; fields of the types `Float` and references, beyond the programs above.
