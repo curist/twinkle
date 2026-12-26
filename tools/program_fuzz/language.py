@@ -236,7 +236,7 @@ class Scope:
 class Code:
     # How often each form of an expression and of a statement occurs.
     EXPRESSIONS = dict(variable=8, place=5, literal=2, make=4, choose=2, cases=1, block=2, call=3, helper=3)
-    STATEMENTS = dict(let=4, show=2, assign=6, update=2, swap=1, branch=2, loop=2, scan=1, block=1, stash=1)
+    STATEMENTS = dict(let=4, show=2, assign=6, update=2, swap=1, branch=2, loop=2, grow=1, scan=1, block=1, stash=1)
     LET = ['Int', 'Int', 'Vec', 'Vec', 'Rec', 'Out', 'Nest', 'Recs', 'Map', 'Pair', 'Opt', 'Bool', 'Str']
     SIZES = [3, 3, 5, 33, 40]
     LEAVE = 0        # share of expressions and branches that leave instead of having a value
@@ -965,6 +965,66 @@ class Code:
         text, body = self.body(s.inner({q: 'Int'}, loop=True), self.r.randrange(1, 4))
         return f'for {q} in 0..{n} {text}', \
             lambda e, deferred: self.repeat(body, (e.inner(**{q: x}) for x in range(n)))
+
+    def do_grow(self, s):
+        """A loop that makes a value piece by piece and is left by an `if` with `break` in one
+        arm. The value grows in the other arm, and the rest of the round uses it."""
+        t, piece = self.r.choice([('Vec', 'Int'), ('Vec', 'Int'), ('Str', 'Str'), ('Nest', 'Vec'), ('Recs', 'Rec')])
+        # A new vector is too short for the indexes used elsewhere, so only the loop knows it.
+        hidden = t != 'Str' and self.r.random() < .4
+        if hidden:
+            name = self.new('g')
+            start, first = f'{name}: {TYPES[t][0]} = []', lambda e, deferred: e.frames[-1].update({name: ()})
+        else:
+            start, first = self.let(t, s, self.expr(t, s))
+            name = start.split(' ')[0].rstrip(':')
+        q, n = self.new('q'), self.r.randrange(1, 5)
+        s.blocks[-1][q] = ('Int', False)
+        inner = s.inner(loop=True)
+        a, value = self.expr(piece, s.inner())
+        join = 'concat' if t == 'Str' else 'append'
+        grow = f'{{ {name} = .{join}({a}) }}'
+        test = f'if {q} == {n} {{ break }} else {grow}' if self.r.random() < .5 else f'if {q} != {n} {grow} else {{ break }}'
+        rest = [self.statements(inner, self.r.randrange(0, 3))]
+        if hidden or self.r.random() < .7:
+            rest.insert(self.r.randrange(2), self.look(t, name))
+
+        def turn(e, deferred):
+            if e[q] == n:
+                raise Break
+            x = value(e.inner())
+            e.assign(name, self.sized(e[name] + (x if t == 'Str' else (x,))))
+            for _, use in rest:
+                use(e, deferred)
+        turn = self.scoped(turn)
+
+        def rounds(e):
+            for x in range(n + 1):
+                e.assign(q, x)
+                yield e
+        tag = self.new('p')
+
+        def do(e, deferred):
+            first(e, deferred)
+            e.frames[-1][q] = -1
+            self.repeat(turn, rounds(e))
+            self.print(f'{tag} {SHOWN[t][1](e[name])}')
+        shown = SHOWN[t][0].format(name)
+        lines = [start, f'{q} := -1', 'for true {', f'{q} = {q} + 1', test] + [text for text, _ in rest if text]
+        return '\n'.join(lines) + f'\n}}\nprintln("{tag} ${{{shown}}}")', do
+
+    def look(self, t, name):
+        """A use of the value that a loop is making: read, passed on, captured or tested."""
+        tag, f = self.new('p'), self.new('u')
+        form = self.r.randrange(4)
+        if form == 3:
+            def skip(e, deferred):
+                if len(e[name]) % 2 == 0:
+                    raise Continue
+            return f'if {name}.len() % 2 == 0 {{ continue }}', skip
+        before, x = [('', name), ('', f'same({name})'), (f'{f} := fn() {TYPES[t][0]} {{ {name} }}\n', f'{f}()')][form]
+        shown = SHOWN[t][0].format(x)
+        return f'{before}println("{tag} ${{{shown}}}")', lambda e, deferred: self.print(f'{tag} {SHOWN[t][1](e[name])}')
 
     def do_scan(self, s):
         """A loop over the elements of a vector, of three at most."""

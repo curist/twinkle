@@ -269,7 +269,22 @@ class Gen:
                         f(e, o)
                     for n in set(e) - keep:
                         del e[n]
-            return f"for {i} in 0..{m} {{\n{b}\n}}", loop
+            if r.random() < 0.6:
+                return f"for {i} in 0..{m} {{\n{b}\n}}", loop
+            # Left by an `if` with `break` in one arm, while the other arm adds an element.
+            n = s.fresh("v")
+            e, f = s.vex(t, sc)
+            x, fx = s.iex({**sc, i: ("I", False)})
+            grow = f"{{ {n} = .append({MK[t](x)}) }}"
+            test = r.choice([f"if {i} == {m} {{ break }} else {grow}", f"if {i} != {m} {grow} else {{ break }}"])
+            b, fb = s.block({**sc, i: ("I", False), n: ("V" + t, True)}, d + 1, r.randrange(1, 4))
+            sc[n] = ("V" + t, True)
+            fb.insert(0, lambda e, o: e.update({n: s.cap(e[n] + [img(fx(e))])}))
+
+            def grown(e, o):
+                e[n] = f(e)
+                loop(e, o)
+            return f"{n} := {e}\n{i} := -1\nfor true {{\n{i} = {i} + 1\n{test}\n{b}\n}}", grown
         if s.quiet and r.random() < 0.9:
             x, fx = s.iex(sc)
             return f'println("${{{x}}}")', lambda en, o: o.append(str(fx(en)))
