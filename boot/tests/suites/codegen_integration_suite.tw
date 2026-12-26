@@ -1273,7 +1273,7 @@ fn test_extern_vector_byte_import_uses_array_type() Result<Void, String> {
   // extern twinkle_runtime { fn echo_bytes(xs: Vector<Byte>) Vector<Byte> }
   // The host boundary must declare the import as $Array (not $PVec) for both
   // param and result. The call site must wrap the arg with rt_arr__to_array and
-  // unwrap the result with rt_arr__from_array.
+  // unwrap the result with rt_arr__owned_from_array_byte.
   src := "extern twinkle_runtime {\n  fn echo_bytes(xs: Vector<Byte>) Vector<Byte>\n}\nfn go(xs: Vector<Byte>) Vector<Byte> { twinkle_runtime.echo_bytes(xs) }\ngo([1, 2, 3])\n"
   wat := try assert_codegen_src_compiles(src, "extern Vector<Byte> marshaling")
 
@@ -1290,7 +1290,7 @@ fn test_extern_vector_byte_import_uses_array_type() Result<Void, String> {
   try assert.str_contains(wat, "call $rt_arr__to_array")
 
   // Call site must unwrap the Array result to PVec after the call
-  try assert.str_contains(wat, "call $rt_arr__from_array")
+  try assert.str_contains(wat, "call $rt_arr__owned_from_array_byte")
 
   .Ok({})
 }

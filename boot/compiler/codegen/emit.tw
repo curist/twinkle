@@ -508,19 +508,22 @@ fn emit_lib_exports(
       ExportDef.{ wasm_name: "__lib_vec_from_array", func_sym: "__lib_vec_from_array" },
     )
 
-    // The host picks one of these by the element type.
+    // The host picks one of these by the element type, and the owned form for a vector that
+    // is an argument itself or a field of one.
     for fam in all_families() {
-      name := "__lib_vec_from_array${fam.suffix}"
-      funcs = .append(
-        .{
-          name,
-          params: [.Ref(false, .Named("rt_types__Array"))],
-          results: [.Ref(false, .Named(fam.pvec_type))],
-          locals: [],
-          body: [.LocalGet(0), .Call("rt_arr__from_array${fam.suffix}")],
-        },
-      )
-      exports = .append(.{ wasm_name: name, func_sym: name })
+      for op in ["from_array", "owned_from_array"] {
+        name := "__lib_vec_${op}${fam.suffix}"
+        funcs = .append(
+          .{
+            name,
+            params: [.Ref(false, .Named("rt_types__Array"))],
+            results: [.Ref(false, .Named(fam.pvec_type))],
+            locals: [],
+            body: [.LocalGet(0), .Call("rt_arr__${op}${fam.suffix}")],
+          },
+        )
+        exports = .append(.{ wasm_name: name, func_sym: name })
+      }
     }
   }
 

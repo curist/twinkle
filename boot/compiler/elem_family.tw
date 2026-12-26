@@ -172,8 +172,13 @@ pub fn to_array_call(mono: MonoType) String {
   "rt_arr__to_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
 }
 
+/// The new vector is owned, so it must go to compiled code before anything stores it.
 pub fn from_array_call(mono: MonoType) String {
-  "rt_arr__from_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
+  elem_family_of(mono)
+    .map(fn(f) {
+      "rt_arr__owned_from_array${f.suffix}"
+    })
+    .unwrap_or("rt_arr__from_array")
 }
 
 // Families with MutVec runtime ops registered — the single source of truth for
