@@ -4,14 +4,15 @@
 //!
 //! A vector is followed from its start, see `seed_family`, to the first loop that mentions
 //! it. The builder of a string costs nothing until something is appended, so for strings
-//! every such loop is fine, wherever the string is declared.
+//! every such loop is fine, wherever the string is declared. It may also ask for the length of
+//! the string, which the builder knows, and return the string, which finishes it early.
 //!
 //! Shared by builder_region_fact.tw and builder_region_produce.tw. It runs on optimized code,
 //! where no `ADefer` is left: their bodies have been copied to the exits.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.anf_analysis.{collect_free_locals}
-use compiler.builder_family.{string_builder_config, vector_builder_config}
+use compiler.builder_family.{TextReads, string_builder_config, vector_builder_config}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_of}
@@ -323,10 +324,16 @@ fn finish(folds: Vector<LocalId>) ScanResult {
 // number of places, and is mentioned NOWHERE else. Then no value of it is seen before the
 // loop is left, whichever rounds fold and however the loop ends, and a round that does not
 // fold leaves the builder as it is.
-fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, scan: ScanResult) ScanResult {
+//
+// With `text`, `acc` is a string. Its length may be read, and it may be returned. Not within a
+// chain, where the builder is ahead of `acc`, see `chain_goes_on`.
+fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, text: TextReads?, scan: ScanResult) ScanResult {
   // In a chain of folds the result so far, see `fold_chunk`.
   base := acc
   for scan.ok {
+    if text != .None and returns_with(expr, acc) {
+      return scan
+    }
     case expr {
       .Let(local, op, _, rest) => {
         if fold_chunk(op, rest, base, acc, push_id, local).is_some() {
@@ -336,7 +343,7 @@ fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, scan: ScanResult) Sca
           if base.id != acc.id and is_consume_reassign(expr, acc, base) {
             base = acc
           } else {
-            scan = scan_loop_op(op, acc, push_id, scan)
+            scan = scan_loop_op(op, acc, push_id, text, scan)
           }
         }
         expr = rest
@@ -351,18 +358,19 @@ fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, scan: ScanResult) Sca
   scan
 }
 
-fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, scan: ScanResult) ScanResult {
+fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, text: TextReads?, scan: ScanResult) ScanResult {
   case op {
     .AIf(c, a, b) => if !atom_is_local(c, acc) {
-      return scan_loop(b, acc, push_id, scan_loop(a, acc, push_id, scan))
+      return scan_loop(b, acc, push_id, text, scan_loop(a, acc, push_id, text, scan))
     },
     .AMatch(scrutinee, arms) => if !atom_is_local(scrutinee, acc) {
-      return arms.fold(scan, fn(found, arm) { scan_loop(arm.body, acc, push_id, found) })
+      return arms.fold(scan, fn(found, arm) { scan_loop(arm.body, acc, push_id, text, found) })
     },
-    .ALoop(body) => return scan_loop(body, acc, push_id, scan),
+    .ALoop(body) => return scan_loop(body, acc, push_id, text, scan),
     _ => {},
   }
   cond {
+    builder_len(op, acc, text) != .None => scan,
     is_fold_attempt(op, acc, push_id) => reject(if is_self_concat(op, acc) {
       "self-concat: chunk aliases the accumulator"
     } else {
@@ -372,6 +380,33 @@ fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, scan: ScanResult) Scan
       "accumulator referenced outside the fold (interior read / capture / publication)",
     ),
     _ => scan,
+  }
+}
+
+// If `op` asks for the length of `acc`, the function that answers it from the builder.
+pub fn builder_len(op: AnfOp, acc: LocalId, text: TextReads?) FuncId? {
+  reads := try text
+  case op {
+    .ACall(.AGlobalFunc(f), args) => if f.id == reads.len_id.id and atom_is_local(args[0], acc) {
+      .Some(reads.builder_len_id)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+// Does `expr` do no more than return `acc`, as it is or in variants and records?
+pub fn returns_with(expr: AnfExpr, acc: LocalId) Bool {
+  only_returns(expr) and expr_references(expr, acc)
+}
+
+fn only_returns(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, .AVariant(_, _, _), _, rest) => only_returns(rest),
+    .Let(_, .ARecord(_, _), _, rest) => only_returns(rest),
+    .Return(_) => true,
+    _ => false,
   }
 }
 
@@ -502,7 +537,7 @@ fn find_region(after_seed: AnfExpr, acc: LocalId, seed: SeedFamily) FoundRegion?
         }
         if folds {
           scan := if seed.any_fold {
-            scan_loop(loop_body, acc, push_id, .{ ok: true, fold_sites: [], reason: "" })
+            scan_loop(loop_body, acc, push_id, .None, .{ ok: true, fold_sites: [], reason: "" })
           } else {
             case main_opt {
               .Some(m) => scan_main_arm(m, acc, push_id, []),
@@ -694,6 +729,7 @@ fn string_loops(
   f: AnfFunctionDef,
   expr: AnfExpr,
   push_id: FuncId,
+  text: TextReads?,
   inside: Dict<Int, Bool>,
   cands: Vector<RegionCandidate>,
 ) Vector<RegionCandidate> {
@@ -708,7 +744,7 @@ fn string_loops(
             if inside.has(acc.id) or !from_outside.has(acc.id) {
               continue
             }
-            scan := scan_loop(body, acc, push_id, .{ ok: true, fold_sites: [], reason: "" })
+            scan := scan_loop(body, acc, push_id, text, .{ ok: true, fold_sites: [], reason: "" })
             if scan.ok {
               within[acc.id] = true
             }
@@ -731,7 +767,7 @@ fn string_loops(
           }
         }
         for body in bodies(op) {
-          cands = string_loops(f, body, push_id, within, cands)
+          cands = string_loops(f, body, push_id, text, within, cands)
         }
         expr = rest
       },
@@ -765,7 +801,7 @@ fn appended_to(expr: AnfExpr, push_id: FuncId, found: Vector<LocalId>) Vector<Lo
 }
 
 pub fn detect_candidates(m: AnfModule, b: BuiltinRegistry) Vector<RegionCandidate> {
-  strings := string_builder_config(b).push_id
+  strings := string_builder_config(b)
   vec_push := vector_builder_config(b).push_id
   out: Vector<RegionCandidate> = []
   for f in m.functions {
@@ -787,7 +823,7 @@ pub fn detect_candidates(m: AnfModule, b: BuiltinRegistry) Vector<RegionCandidat
     }
     refolds := scan_refold_loops(f.body, f.func_id, f.name, vec_push, claimed, [])
     out = .concat(primaries).concat(refolds)
-    out = string_loops(f, f.body, strings, Dict.new(), out)
+    out = string_loops(f, f.body, strings.push_id, strings.text, Dict.new(), out)
   }
   out
 }

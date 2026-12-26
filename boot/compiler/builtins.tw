@@ -646,6 +646,7 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     rt("vector$builder_from", "rt.arr", "builder_from", .None),
     intr("string$builder_from", .None),
     intr("string$builder_extend", .None),
+    intr("string$builder_len", .None),
     intr("string$builder_freeze", .None),
     rt("dict$new", "rt.dict", "make", .Some("Dict.new")),
     rt("dict$set", "rt.dict", "set", .Some("Dict.set")),

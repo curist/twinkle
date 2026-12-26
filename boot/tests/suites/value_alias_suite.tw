@@ -121,6 +121,12 @@ fn test_strings_grow_without_concat() Result<Void, String> {
     "i := 0  for true { s = .concat(b)  if i == n { break }  s = .concat(b)  i = i + 1 }",
     "i := 0  for true { s = .concat(b)  i = i + 1  if i > n { break } }",
     "for x, i in xs { if i == 9 { return 0 }  s = .concat(x)  if i == 7 { break } }",
+    "for x in xs { if s != \"\" { s = .concat(\",\") }  s = .concat(x) }",
+    "for x in xs { if \"\" == s { s = .concat(\",\") }  s = .concat(x) }",
+    "for x in xs { if !s.is_empty() { s = .concat(\",\") }  s = .concat(x) }",
+    "for x in xs { s = .concat(x)  if s.len() > 80 { break } }",
+    "for s.len() < n { s = .concat(b) }",
+    "for x in xs { s = .concat(\"\${s.len()}\")  n = n + s.len() }",
   ]
   for loop in loops {
     for body in [
@@ -137,6 +143,21 @@ fn test_strings_grow_without_concat() Result<Void, String> {
       if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
         return .Err("copies the string in each round: ${body}")
       }
+    }
+  }
+  for returned in [
+    ("String", "s"),
+    ("String?", ".Some(s)"),
+    ("Result<String, Int>", ".Ok(s)"),
+    ("Result<Int, String>", ".Err(s)"),
+    ("(String, Int)", "(s, s.len())"),
+    ("Result<(Int, String), Int>", ".Ok((s.len(), s))"),
+  ] {
+    (ty, value) := returned
+    src := "fn f(xs: Vector<String>, s: String) ${ty} {\n  for x in xs { s = .concat(x)  if x == \"b\" { return ${value} } }\n  ${value}\n}\nprintln(\"\${f([\"a\"], \"b\")}\")\n"
+    code := try codegen_harness.user_func_wat(src, "f")
+    if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
+      return .Err("copies the string in each round to return ${value}")
     }
   }
   .Ok({})
@@ -160,7 +181,18 @@ fn test_nothing_uses_a_finished_array() Result<Void, String> {
   }
   try assert.equal(found([push, push, finish]), 1)
   try assert.equal(found([push, finish, finish]), 0)
-  assert.equal(found([push, finish, push]), 0)
+  try assert.equal(found([push, finish, push]), 0)
+
+  // A string is a copy, and may be finished wherever it is returned.
+  text := fn(name: String, args: Vector<PreparedAtom>) PreparedOp {
+    .ACall(.AGlobalFunc(b.id("string$builder_${name}")), args)
+  }
+  finish = text("freeze", [builder])
+  body := PreparedExpr.Return(.None)
+  for op, i in [finish, text("len", [builder]), finish, text("from", [.ALitStr("")])] {
+    body = .Let(.{ id: 3 - i }, op, span.unknown(), body)
+  }
+  assert.equal(find_growing_arrays(body, builder_steps(b)).len(), 1)
 }
 
 pub fn suite() runner.Suite {

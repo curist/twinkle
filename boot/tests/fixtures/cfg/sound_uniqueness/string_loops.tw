@@ -340,6 +340,275 @@ fn helped(s: String, xs: Vector<String>) String {
   s
 }
 
+// The separator depends on what is there.
+fn separated(s: String, xs: Vector<String>, how: Int) String {
+  for x in xs {
+    if how == 0 and s != "" or how == 1 and !("" == s) or how == 2 and !s.is_empty() {
+      s = .concat(", ")
+    }
+    s = .concat(x)
+  }
+  s
+}
+
+// Lengths before, between and after the appends, some of them in what is appended.
+fn measured(s: String, xs: Vector<String>) (String, Vector<Int>) {
+  lens: Vector<Int> = []
+  for x, i in xs {
+    lens = .append(s.len())
+    s = .concat(x).concat(
+      if i % 2 == 0 {
+        "${s.len()}"
+      } else {
+        ""
+      },
+    )
+    lens = .append(s.len())
+    s = "${s}[${s.len()}]"
+    lens = .append(s.len())
+  }
+  (s, lens)
+}
+
+fn measured_in_chain(s: String, xs: Vector<String>) String {
+  for x in xs {
+    s = "${s}${x}${s.len()},"
+  }
+  s
+}
+
+fn measured_alone(s: String, xs: Vector<String>) (String, Vector<Int>) {
+  lens: Vector<Int> = []
+  for x in xs {
+    lens = .append(s.len())
+    s = .concat("${s.len()}").concat(x)
+    lens = .append(s.len())
+    s = .concat(x)
+  }
+  (s, lens)
+}
+
+fn at_most(s: String, xs: Vector<String>, most: Int, how: Int) String {
+  i := 0
+  if how == 0 {
+    for s.len() < most and i < xs.len() {
+      s = .concat(xs[i])
+      i = i + 1
+    }
+    return s
+  }
+  for true {
+    if i == xs.len() or how == 1 and s.len() >= most {
+      break
+    }
+    s = .concat(xs[i])
+    i = i + 1
+    if s.len() >= most {
+      break
+    }
+  }
+  s
+}
+
+type Text = .{ text: String, at: Int, inner: (String, Int) }
+
+fn some_of(s: String, xs: Vector<String>, at: Int) String? {
+  for x, i in xs {
+    s = .concat(x)
+    if i == at {
+      return .Some(s)
+    }
+  }
+  .None
+}
+
+fn record_of(s: String, xs: Vector<String>, at: Int) Result<Text, String> {
+  for x, i in xs {
+    if i == at {
+      return .Ok(.{ text: s, at: i, inner: (s, s.len()) })
+    }
+    s = .concat(x).concat("-")
+    if i > at {
+      return .Err(s)
+    }
+  }
+  .Err(s)
+}
+
+// Both strings are finished, from an inner loop.
+fn both_of(s: String, xs: Vector<String>, at: Int) (String, String) {
+  t := s
+  for x, i in xs {
+    s = .concat(x)
+    for y, k in xs {
+      if k > i {
+        break
+      }
+      t = .concat(y)
+      if i == at and k == at {
+        return (s, t)
+      }
+    }
+  }
+  (t, s)
+}
+
+// For the string of the inner loop as well as for that of the outer one.
+fn inner_of(xs: Vector<String>, at: Int) String {
+  all := ""
+  for x, i in xs {
+    s := x
+    for y in xs {
+      s = .concat(y)
+      if s.len() > 12 and i == at {
+        return s
+      }
+    }
+    all = .concat(s)
+    if i > at {
+      return all
+    }
+  }
+  "none"
+}
+
+fn check_reads(start: String, xs: Vector<String>) Void {
+  what := "start ${start.len()}, ${xs.len()} parts"
+  want := [start]
+  for x in xs {
+    if want.join("") != "" {
+      want = .append(", ")
+    }
+    want = .append(x)
+  }
+  for how in 0..3 {
+    check("separated ${how}, ${what}", separated(start, xs, how), want)
+  }
+
+  want = [start]
+  lens: Vector<Int> = []
+  len := fn(parts: Vector<String>) Int {
+    parts.fold(0, fn(n, p) { n + p.len() })
+  }
+  for x, i in xs {
+    lens = .append(len(want))
+    want = if i % 2 == 0 {
+      want.append(x).append("${len(want)}")
+    } else {
+      want.append(x)
+    }
+    lens = .append(len(want))
+    want = .append("[${len(want)}]")
+    lens = .append(len(want))
+  }
+  (s, got) := measured(start, xs)
+  check("measured, ${what}", s, want)
+  check("lengths, ${what}", "${got}", ["${lens}"])
+
+  want = [start]
+  for x in xs {
+    want = .append(x).append("${len(want)},")
+  }
+  check("measured in a chain, ${what}", measured_in_chain(start, xs), want)
+
+  want = [start]
+  lens = []
+  for x in xs {
+    lens = .append(len(want))
+    want = .append("${len(want)}").append(x)
+    lens = .append(len(want))
+    want = .append(x)
+  }
+  (alone, alone_got) := measured_alone(start, xs)
+  check("measured alone, ${what}", alone, want)
+  check("lengths alone, ${what}", "${alone_got}", ["${lens}"])
+
+  for most in [0, 5, 40, 3000] {
+    want = [start]
+    i := 0
+    for len(want) < most and i < xs.len() {
+      want = .append(xs[i])
+      i = i + 1
+    }
+    check("at most ${most}, ${what}", at_most(start, xs, most, 0), want)
+    check("at most ${most} in the loop, ${what}", at_most(start, xs, most, 1), want)
+    if want.len() == 1 and xs.len() > 0 {
+      want = .append(xs[0])
+    }
+    check("at most ${most} after one, ${what}", at_most(start, xs, most, 2), want)
+  }
+
+  for at in 0..xs.len() {
+    upto := [start].concat(xs.slice(0, at + 1))
+    check("some, ${what}", some_of(start, xs, at).unwrap_or("none"), upto)
+    dashed: Vector<String> = [start]
+    for x in xs.slice(0, at) {
+      dashed = .append(x).append("-")
+    }
+    case record_of(start, xs, at) {
+      .Ok(r) => {
+        check("record, ${what}", r.text, dashed)
+        (text, len_of_it) := r.inner
+        check("record in it, ${what}", text, dashed)
+        check("record's length, ${what}", "${len_of_it} ${r.at}", ["${len(dashed)} ${at}"])
+      },
+      .Err(_) => check("record, ${what}", "an error", dashed),
+    }
+    if xs.len() < 10 {
+      (a, b) := both_of(start, xs, at)
+      check("both, ${what}", a, upto)
+      upto = [start]
+      for i in 0..at + 1 {
+        upto = .concat(xs.slice(0, i + 1))
+      }
+      check("both, the other, ${what}", b, upto)
+
+      upto = []
+      found := false
+      for x, i in xs {
+        own := [x]
+        for y in xs {
+          own = .append(y)
+          if len(own) > 12 and i == at {
+            found = true
+            break
+          }
+        }
+        if found {
+          upto = own
+          break
+        }
+        upto = .concat(own)
+        if i > at {
+          found = true
+          break
+        }
+      }
+      check(
+        "inner, ${what}",
+        inner_of(xs, at),
+        if found {
+          upto
+        } else {
+          ["none"]
+        },
+      )
+    }
+  }
+  case record_of(start, xs, -1) {
+    .Ok(_) => check("error, ${what}", "a record", []),
+    .Err(s) => check(
+      "error, ${what}",
+      s,
+      if xs.len() == 0 {
+        [start]
+      } else {
+        [start, xs[0], "-"]
+      },
+    ),
+  }
+}
+
 fn check_all(start: String, xs: Vector<String>) Void {
   before := xs.map(fn(x) { x.utf8_bytes() })
   start_before := start.utf8_bytes()
@@ -479,6 +748,8 @@ fn check_all(start: String, xs: Vector<String>) Void {
       k
     }).append(i) }),
   )
+
+  check_reads(start, xs)
 
   // Neither the start nor a part has changed.
   if start.utf8_bytes() != start_before or xs.map(fn(x) { x.utf8_bytes() }) != before {

@@ -14,13 +14,16 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp}
 use compiler.builder_family.{BuilderConfig, string_builder_config, vector_builder_config}
-use compiler.builder_region_detect.{atom_is_local, fold_chunk, is_consume_reassign}
+use compiler.builder_region_detect.{
+  atom_is_local, builder_len, fold_chunk, is_consume_reassign, returns_with,
+}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region_produce
 use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegionDecisionTable}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies}
+use compiler.opt.copy_prop.{subst_atom}
 use lib.source.span
 
 // ── Region representation (ported from the deleted opt/builder_region.tw) ──
@@ -72,7 +75,10 @@ fn lower_builder_region(region: BuilderRegion, builder: BuilderConfig) AnfExpr {
 // The fold-recognition (`fold_chunk`) is imported from `builder_region_detect`,
 // so the rewrite transforms exactly the shape the detector certified — one source
 // of truth, no drift when the fold shape evolves (Plans 3/5).
-type Rewrite = .{ base: LocalId, builder: LocalId, push_id: FuncId, builder_push_id: FuncId }
+//
+// Where a string is returned, it is finished first. That gives it the same name as after the
+// loop, `finished`: only one of these places is ever reached.
+type Rewrite = .{ base: LocalId, builder: LocalId, finished: LocalId, ids: BuilderConfig }
 
 fn rewrite_loop_expr(rw: Rewrite, expr: AnfExpr) AnfExpr {
   // In a chain of folds the result so far, see `fold_chunk`.
@@ -80,11 +86,19 @@ fn rewrite_loop_expr(rw: Rewrite, expr: AnfExpr) AnfExpr {
 }
 
 fn rewrite_folds(rw: Rewrite, expr: AnfExpr, so_far: LocalId) AnfExpr {
+  if rw.ids.text != .None and returns_with(expr, rw.base) {
+    return .Let(
+      rw.finished,
+      .ACall(.AGlobalFunc(rw.ids.builder_freeze_id), [.ALocal(rw.builder)]),
+      span.unknown(),
+      subst_atom(expr, rw.base, .ALocal(rw.finished)),
+    )
+  }
   case expr {
-    .Let(local, op, sp, rest) => case fold_chunk(op, rest, so_far, rw.base, rw.push_id, local) {
+    .Let(local, op, sp, rest) => case fold_chunk(op, rest, so_far, rw.base, rw.ids.push_id, local) {
       .Some(chunk) => AnfExpr.Let(
         local,
-        .ACall(.AGlobalFunc(rw.builder_push_id), [.ALocal(rw.builder), chunk]),
+        .ACall(.AGlobalFunc(rw.ids.builder_push_id), [.ALocal(rw.builder), chunk]),
         sp,
         rw.rewrite_folds(rest, local),
       ),
@@ -112,25 +126,28 @@ fn rewrite_bodies(rw: Rewrite, op: AnfOp) AnfOp {
       },
     ),
     .ALoop(body) => .ALoop(rw.rewrite_loop_expr(body)),
-    _ => op,
+    _ => case builder_len(op, rw.base, rw.ids.text) {
+      .Some(len) => .ACall(.AGlobalFunc(len), [.ALocal(rw.builder)]),
+      .None => op,
+    },
   }
 }
 
 // ── Coverage guard ──
-// Calls on `builder`. The loop may push to other builders too, such as that of a `collect`.
-fn count_uses_as_builder(expr: AnfExpr, builder: LocalId) Int {
+// Pushes to `builder`. The loop may push to other builders too, such as that of a `collect`.
+fn count_pushes(expr: AnfExpr, builder: LocalId, push_id: FuncId) Int {
   case expr {
     .Let(_, op, _, rest) => {
       here := case op {
-        .ACall(_, args) => if args.len() > 0 and atom_is_local(args[0], builder) {
+        .ACall(.AGlobalFunc(f), args) => if f.id == push_id.id and atom_is_local(args[0], builder) {
           1
         } else {
           0
         },
         _ => 0,
       }
-      bodies(op).fold(here, fn(n, b) { n + count_uses_as_builder(b, builder) })
-        + count_uses_as_builder(rest, builder)
+      bodies(op).fold(here, fn(n, b) { n + count_pushes(b, builder, push_id) })
+        + count_pushes(rest, builder, push_id)
     },
     _ => 0,
   }
@@ -162,13 +179,13 @@ fn splice_loop(splice: Splice, expr: AnfExpr) AnfExpr? {
           rw := Rewrite.{
             base: r.accumulator,
             builder: r.builder_local,
-            push_id: b.push_id,
-            builder_push_id: b.builder_push_id,
+            finished: r.freeze_local,
+            ids: b,
           }
           rewritten := rw.rewrite_loop_expr(loop_body)
 
           // Coverage guard: rewritten push count must match the recorded folds.
-          if count_uses_as_builder(rewritten, r.builder_local) != r.fold_sites.len() {
+          if count_pushes(rewritten, r.builder_local, b.builder_push_id) != r.fold_sites.len() {
             return .None
           }
           region := BuilderRegion.{

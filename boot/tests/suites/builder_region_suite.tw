@@ -263,6 +263,10 @@ pub fn suite() runner.Suite {
           "case x { \"1\" => acc = acc.concat(x), _ => {} }",
           "for y in xs { acc = acc.concat(y) }",
           "if x == \"2\" { return }  acc = acc.concat(x)  if x == \"1\" { break }",
+          "if acc.len() > 0 { acc = acc.concat(\",\") }  acc = acc.concat(x)",
+          "if acc != \"\" { acc = acc.concat(\",\") }  acc = acc.concat(x)",
+          "acc = acc.concat(x)  if \"\" == acc or acc.len() > 9 { break }",
+          "acc = \"\${acc}\${acc.len()}\"",
         ]
         for fold in folds {
           loop := "for x in xs { ${fold} }"
@@ -295,15 +299,18 @@ pub fn suite() runner.Suite {
       "another use of a string in the loop rejects, wherever it is",
       fn() Result<Void, String> {
         for body in [
-          "if acc.len() > 0 { acc = acc.concat(\",\") }  acc = acc.concat(x)",
-          "acc = acc.concat(x)  n = n + acc.len()",
+          "if acc == \"a\" { acc = acc.concat(\",\") }  acc = acc.concat(x)",
+          "if acc == x { acc = acc.concat(\",\") }  acc = acc.concat(x)",
+          "case acc { \"\" => {}, _ => { acc = acc.concat(\",\") } }  acc = acc.concat(x)",
+          "acc = acc.concat(x).concat(if acc != \"\" { x } else { \",\" })",
+          "acc = \"\${acc}\${x}\${acc.len()}\"",
+          "before := acc  acc = acc.concat(x)  n = n + before.len()",
           "acc = acc.concat(acc)",
           "acc = acc.concat(x).concat(acc)",
           "acc = acc.concat(x).concat(\"\${acc.len()}\")",
           "acc = acc.concat(x).concat(if x == \"1\" { acc = acc.concat(\"a\")  \"b\" } else { x })",
           "acc = acc.concat(x).concat(if x == \"1\" { acc = \"\"  \"b\" } else { x })",
           "acc = \"\${x}\${acc}\"",
-          "acc = \"\${acc}\${acc.len()}\"",
           "if x == \"1\" { acc = \"\" }  acc = acc.concat(x)",
           "acc = acc.concat(x)  if x == \"1\" { println(acc)  return }",
           "acc = acc.concat(x)  f := fn() Int { acc.len() }  n = n + f()",
@@ -327,6 +334,29 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
+      },
+    )
+    .test(
+      "a loop may return the string, but do nothing else with it",
+      fn() Result<Void, String> {
+        returned := fn(ty: String, fold: String) Int {
+          clean_count(
+            "fn m(xs: Vector<String>, acc: String) ${ty} {\n  for x in xs { ${fold} }\n  error(\"\")\n}\nprintln(\"\${m([], \"\")}\")\n",
+          )
+        }
+        try assert.equal(returned("String", "acc = acc.concat(x)  if x == \"1\" { return acc }"), 1)
+        try assert.equal(
+          returned("String?", "acc = acc.concat(x)  if x == \"1\" { return .Some(acc) }"),
+          1,
+        )
+        for fold in [
+          "acc = acc.concat(x).concat(if x == \"1\" { return acc } else { x })",
+          "acc = acc.concat(x)  if x == \"1\" { println(acc)  return acc }",
+          "acc = acc.concat(x)  if x == \"1\" { return x.concat(acc) }",
+        ] {
+          try assert.equal(returned("String", fold), 0)
+        }
+        .Ok({})
       },
     )
     .test(
@@ -398,7 +428,10 @@ pub fn suite() runner.Suite {
                 .map(fn(c) { c.reason })
             }
             try assert.equal(reasons(""), [""])
-            for after in ["i = i + acc.len()", "if i == 2 { println(\"\${acc.len()}\")  return }"] {
+            for after in [
+              "f := fn() Int { acc.len() }  i = i + f()",
+              "if i == 2 { println(\"\${acc}\")  return }",
+            ] {
               found := reasons(after)
               try assert.equal(found.len(), 1)
               try assert.str_contains(found[0], "accumulator referenced outside the fold")
@@ -431,13 +464,23 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "early return of accumulator rejects",
-      fn() Result<Void, String> { assert.equal(
-        clean_count(
-          "fn m() String {\n  acc := \"\"\n  for c in [\"a\"] { acc = acc.concat(c)\n  return acc }\n  acc\n}\nprintln(m())\n",
-        ),
-        0,
-      ) },
+      "early return of a string is fine, of a vector it rejects",
+      fn() Result<Void, String> {
+        returned := fn(ty: String, seed: String) Int {
+          clean_count(
+            "fn m() ${ty} {\n  acc: ${ty} = ${seed}\n  for c in [\"a\"] { acc = acc.concat(c)\n  return acc }\n  acc\n}\nprintln(\"\${m().len()}\")\n".replace(
+              "concat",
+              if ty == "String" {
+                "concat"
+              } else {
+                "append"
+              },
+            ),
+          )
+        }
+        try assert.equal(returned("String", "\"\""), 1)
+        assert.equal(returned("Vector<String>", "[]"), 0)
+      },
     )
     .test(
       "self concat rejects and renders as a near-miss",

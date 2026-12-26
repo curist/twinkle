@@ -97,6 +97,7 @@ fn array_step(
         .LocalSet(count),
       ])
     },
+    .Length => error("only strings have a length while they grow"),
     .Freeze => {
       vec := ctx.lookup_slot(result)
       emit_coerce_stack(
@@ -120,6 +121,8 @@ fn array_step(
 
 // `whole` is a string. What follows it is in the first `count` bytes of `piece`. As long as
 // `whole` is empty, `count` is 0.
+//
+// The operations can come in any order, also after `Freeze`.
 //
 // Only an array with room for more is ever written to. A string that others can see is taken
 // as `piece` with all of its bytes, so it has none, and an array from `grow` always has some.
@@ -198,6 +201,23 @@ fn text_step(
           ),
         ])
     },
+    .Length => {
+      len := ctx.lookup_slot(result)
+      emit_coerce_stack(
+        .I64,
+        len.val_type,
+        len.mono,
+        ctx,
+        buf.concat([
+          .LocalGet(whole),
+          .RefAsNonNull,
+          .ArrayLen,
+          .LocalGet(count),
+          .I32Add,
+          .I64ExtendI32U,
+        ]),
+      ).append(.LocalSet(len.index))
+    },
     // Written out here, as a function that is called this seldom may never be optimized by V8.
     // Unoptimized code sets each byte of a new array on its own.
     .Freeze => buf.concat([
@@ -232,6 +252,10 @@ fn text_step(
           .ArrayCopy(t_STRING, t_STRING),
           .LocalGet(chunk),
           .LocalSet(whole),
+          .GlobalGet("rt_str__empty"),
+          .LocalSet(piece),
+          .I32Const(0),
+          .LocalSet(count),
         ],
         [],
       ),

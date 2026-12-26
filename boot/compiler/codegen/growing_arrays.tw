@@ -10,6 +10,7 @@
 //! The finished vector may take over the array itself, so the builder must have no use after
 //! that. A second one in the code is found here. That `builder_freeze` does not run again in a
 //! loop around it follows from how builders are made: it is in the same body as `builder_new`.
+//! A string is copied, so it may be finished in several places.
 //!
 //! The builder of a string is always held like that, as a string and an array with what
 //! follows it. The first arrays are the strings that were appended, which others may know. An
@@ -25,7 +26,8 @@ use compiler.elem_family.{ElemFamily, all_families}
 // Elements of a vector, or the bytes of a string.
 pub type Filling = { Elements(ElemFamily), Text }
 
-pub type BuilderStep = { New(Filling), Push, Freeze }
+// `Length` is for strings only.
+pub type BuilderStep = { New(Filling), Push, Length, Freeze }
 
 // `made_in` is the slot that the builder was made in. Copies of the slot share the variables.
 pub type GrowingArray = .{ made_in: SlotId, filling: Filling }
@@ -47,6 +49,7 @@ pub fn builder_steps(builtins: BuiltinRegistry) Dict<Int, BuilderStep> {
   }
   out[builtins.id("string$builder_from").id] = .New(.Text)
   out[builtins.id("string$builder_extend").id] = .Push
+  out[builtins.id("string$builder_len").id] = .Length
   out[builtins.id("string$builder_freeze").id] = .Freeze
   out
 }
@@ -116,7 +119,7 @@ fn use_as_builder(found: Found, builder: SlotId, step: BuilderStep) Found {
       if found.finished.has(array.made_in.id) {
         found.other_use[array.made_in.id] = true
       }
-      if step == .Freeze {
+      if step == .Freeze and array.filling != .Text {
         found.finished[array.made_in.id] = true
       }
     },
