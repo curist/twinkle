@@ -8,8 +8,9 @@
 //! ask for the length of the string, which the builder knows, and return the string, which
 //! finishes it early.
 //!
-//! Variables of the module are not followed. They are written by `AGlobalSet` and not by
-//! `AAssign`, so a loop that appends to a string declared at the top level stays quadratic.
+//! Variables of the module are not followed. A loop at the top level appends to a local that
+//! stands for the variable, unless a function reads the variable during the loop, see
+//! `opt/module_vars.tw`.
 //!
 //! Shared by builder_region_fact.tw and builder_region_produce.tw. It runs on optimized code,
 //! where no `ADefer` is left: their bodies have been copied to the exits.
@@ -21,7 +22,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bodies}
+use compiler.opt.analysis.{bodies, is_loop}
 
 pub type BuilderRegionKey = .{
   func_id: Int,
@@ -207,13 +208,6 @@ fn chain_goes_on(expr: AnfExpr, partial: LocalId, acc: LocalId, push_id: FuncId)
     }
   }
   false
-}
-
-fn is_loop(op: AnfOp) Bool {
-  case op {
-    .ALoop(_) => true,
-    _ => false,
-  }
 }
 
 fn leaves_round(expr: AnfExpr) Bool {

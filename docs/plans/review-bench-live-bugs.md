@@ -4,6 +4,10 @@
 that gives a generic field its type". Both bugs reproduced on `5909c51c` with the Sep-30
 boot payload.
 
+**History:** `boot/compiler/ownership.tw`, which bug A cites below, was deleted with the static
+ownership analysis. Whether a vector is updated in place is now decided at run time, see
+`runtime-uniqueness.md`. The fixtures for bug A are still run.
+
 **Origin:** a reviewer benchmark replayed two historical commits (`eec5b40c`,
 `90fcd7d7`) as uncommitted diffs. Independent reviewers converged on two defects
 that the later fix commits never addressed. Both were then reproduced on the

@@ -412,7 +412,9 @@ fn test_checked_narrowing_string_index() Result<Void, String> {
 }
 
 fn test_large_vector_literal_uses_runtime_push() Result<Void, String> {
-  items := collect i in 0..33 { "\"s${i}\"" }
+  items := collect i in 0..33 {
+    "\"s${i}\""
+  }
   wat := try assert_codegen_src_compiles(
     "xs := [${items.join(", ")}]\nprintln(xs[0])\nprintln(xs[31])\nprintln(xs[32])\n",
     "large vector literal uses runtime push",
@@ -524,12 +526,12 @@ fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> 
   .Ok({})
 }
 
-fn test_builtin_stored_in_local_then_called() Result<Void, String> {
-  // A builtin function value stored in a local and called through that local.
+fn test_builtin_stored_in_variable_then_called() Result<Void, String> {
+  // A builtin function value stored in a variable and called through it by a function.
   // The builtin has no compiled function, so the closure holds one that calls it.
   wat := try assert_codegen_src_compiles(
-    "f: fn(Int) String = Int.to_string\nprintln(f(42))\n",
-    "builtin stored in local then called",
+    "f: fn(Int) String = Int.to_string\nfn show(n: Int) String { f(n) }\nprintln(show(42))\n",
+    "builtin stored in variable then called",
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
@@ -1443,10 +1445,7 @@ pub fn suite() runner.Suite {
       "large vector literals build through rt.arr.push",
       test_large_vector_literal_uses_runtime_push,
     )
-    .test(
-      "a Vector<Bool> argument is passed unboxed",
-      test_bool_vector_call_arg_is_unboxed,
-    )
+    .test("a Vector<Bool> argument is passed unboxed", test_bool_vector_call_arg_is_unboxed)
     .test("first-class function arg wraps as closure", test_closure_first_class_function_arg)
     .test("closure type is subtype of base", test_closure_struct_is_subtype_of_base)
     .test(
@@ -1475,8 +1474,8 @@ pub fn suite() runner.Suite {
       test_iterator_unfold_builtin_first_class_function_arg,
     )
     .test(
-      "builtin function stored in local then called indirectly",
-      test_builtin_stored_in_local_then_called,
+      "builtin function stored in variable then called indirectly",
+      test_builtin_stored_in_variable_then_called,
     )
     .test(
       "builtin function returned from function then called indirectly",

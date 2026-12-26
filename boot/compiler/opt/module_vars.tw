@@ -1,0 +1,333 @@
+//! Keeps module variables in local ones, so that a loop at the top level of a file gets what
+//! every loop in a function gets.
+//!
+//! Only top-level code stores to a module variable. Named functions read it when they run,
+//! while closures of top-level code have a copy (see `lower_core/top_level_captures.tw`).
+//!
+//!   - A variable that a loop uses and that no function and no other module mentions is a local
+//!     variable of the top-level code altogether.
+//!   - Any other one is held in a local during a loop that stores to it, and stored back after
+//!     the loop, if nothing that runs in the loop reads it. It is the outermost such loop.
+//!
+//! What runs in a loop is what it calls, directly or through others. If it calls a function
+//! value, or lets another task go on, that is every function whose value is taken anywhere. The
+//! host gets no function before the top-level code has ended, and none if that code traps.
+
+use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom}
+use compiler.anf_analysis.{op_atoms}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{FuncId, GlobalId, LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{Step, bodies, followed_by, is_loop, map_bodies, next_local_id}
+use compiler.opt.defer_elim.{Renames, remap_expr, remap_op}
+
+// What a piece of code mentions itself. `calls_unknown` is set for a call through a function
+// value, and `waits` where another task may go on.
+type Facts = .{
+  globals: Dict<Int, Bool>,
+  stored: Dict<Int, Bool>,
+  // Those of `globals` that a loop mentions, and whether the code at hand is in one.
+  looped: Dict<Int, Bool>,
+  in_loop: Bool,
+  calls: Dict<Int, Bool>,
+  taken: Dict<Int, Bool>,
+  calls_unknown: Bool,
+  waits: Bool,
+  returns: Bool,
+}
+
+// How many variables of a file become locals, and how many times one is held during a loop. The
+// others stay as they are. The engine has a limit on locals, and passes take longer with many.
+max_moved_variables := 500
+
+type Holder = .{
+  builtins: BuiltinRegistry,
+  functions: Dict<Int, Facts>,
+  // The functions whose value is taken.
+  taken: Dict<Int, Bool>,
+  has_tasks: Bool,
+  // The variables that loops use and only one function mentions.
+  own: Dict<Int, Bool>,
+  global_types: Dict<Int, MonoType>,
+  // Of the function that is rewritten.
+  next: Cell<Int>,
+  room: Cell<Int>,
+  types: Cell<Dict<Int, MonoType>>,
+}
+
+pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfModule {
+  h := Holder.{
+    builtins,
+    functions: Dict.new(),
+    taken: Dict.new(),
+    has_tasks: false,
+    own: Dict.new(),
+    global_types: module.global_monos,
+    next: Cell.new(0),
+    room: Cell.new(0),
+    types: Cell.new(Dict.new()),
+  }
+  spawn := builtins.id("task$spawn")
+  shared: Dict<Int, Bool> = Dict.new()
+  for ex in module.lib_exports {
+    case ex.target {
+      .Value(gid) => shared[gid.id] = true,
+      .Function(_) => {},
+    }
+  }
+  for f in module.functions {
+    facts := no_facts().gather(f.body, builtins)
+    h.functions[f.func_id.id] = facts
+    h.taken = .merge(facts.taken)
+    h.has_tasks = h.has_tasks or facts.calls.has(spawn.id)
+    for gid in facts.globals.keys() {
+      if h.own.has(gid) or !facts.looped.has(gid) {
+        shared[gid] = true
+      }
+      h.own[gid] = true
+    }
+  }
+  for gid in shared.keys() {
+    h.own = .remove(gid)
+  }
+
+  module.functions = collect f in module.functions {
+    if f.is_init {
+      h.next.set(next_local_id(f))
+      h.types.set(f.op_result_mono)
+      h.room.set(max_moved_variables)
+      f.body = h.localize_own(f.body)
+      h.room.set(max_moved_variables)
+      f.body = h.hold_in_loops(f.body)
+      f.op_result_mono = h.types.get()
+    }
+    f
+  }
+  module
+}
+
+// Makes the variables that nothing else mentions local. Each starts at its first store, which
+// stands among the outermost statements.
+fn localize_own(h: Holder, body: AnfExpr) AnfExpr {
+  names := Renames.{ locals: Dict.new(), closures: Dict.new(), globals: Dict.new() }
+  before := no_facts()
+  steps: Vector<Step> = []
+  for true {
+    case body {
+      .Let(local, op, span, rest) => {
+        body = rest
+        case op {
+          .AGlobalSet(gid, value) => if h.own.has(gid.id) and !before.globals.has(gid.id) {
+            case h.fresh_for(gid) {
+              .Some(own) => {
+                start := remap_op(.AInit(value), names)
+                steps = .append(.{ local: own, op: start, span })
+                names.globals[gid.id] = own
+                op = .AInit(.ALitVoid)
+              },
+              .None => {},
+            }
+          },
+          _ => {},
+        }
+        before = .gather_op(op, h.builtins)
+        steps = .append(.{ local, op: remap_op(op, names), span })
+      },
+      _ => return followed_by(steps, remap_expr(body, names)),
+    }
+  }
+  body
+}
+
+// Holds variables in the outermost loops that allow it.
+fn hold_in_loops(h: Holder, body: AnfExpr) AnfExpr {
+  steps: Vector<Step> = []
+  for true {
+    case body {
+      .Let(local, op, span, rest) => {
+        body = rest
+        names := case op {
+          .ALoop(b) => h.held_in(b),
+          _ => Dict.new(),
+        }
+        store := fn(steps: Vector<Step>, gid: Int, a: Atom) {
+          steps.append(.{ local: h.fresh(.Void), op: .AGlobalSet(.{ id: gid }, a), span })
+        }
+        for gid, held in names {
+          steps = .append(.{ local: held, op: .AInit(.AGlobalLocal(.{ id: gid })), span })
+
+          // Only the local has the value then, so a vector can be written in place. A task
+          // that waits may have it from before.
+          if !h.has_tasks {
+            steps = store(steps, gid, .ALitVoid)
+          }
+        }
+        if names.len() > 0 {
+          op = remap_op(op, .{ locals: Dict.new(), closures: Dict.new(), globals: names })
+        }
+        steps = .append(.{ local, op: map_bodies(op, fn(b) { h.hold_in_loops(b) }), span })
+        for gid, held in names {
+          steps = store(steps, gid, .ALocal(held))
+        }
+      },
+      _ => return followed_by(steps, body),
+    }
+  }
+  body
+}
+
+// The variables that a loop with this body stores to and that nothing it runs reads, each with
+// a local for it. A `return` would leave out the code that stores them back.
+fn held_in(h: Holder, body: AnfExpr) Dict<Int, LocalId> {
+  names: Dict<Int, LocalId> = Dict.new()
+  loop := no_facts().gather(body, h.builtins)
+  if loop.returns or loop.stored.is_empty() {
+    return names
+  }
+  read := h.read_during(loop)
+  for gid in loop.stored.keys() {
+    if !read.has(gid) {
+      case h.fresh_for(.{ id: gid }) {
+        .Some(held) => names[gid] = held,
+        .None => {},
+      }
+    }
+  }
+  names
+}
+
+fn fresh(h: Holder, ty: MonoType) LocalId {
+  id := h.next.get()
+  h.next.set(id + 1)
+  h.types.update(fn(types) { types.set(id, ty) })
+  .{ id }
+}
+
+// A variable whose value never arrives has no type.
+fn fresh_for(h: Holder, gid: GlobalId) LocalId? {
+  if h.room.get() == 0 {
+    return .None
+  }
+
+  h.room.set(h.room.get() - 1)
+  h.global_types[gid.id].map(fn(ty) { h.fresh(ty) })
+}
+
+// ── What code mentions ──────────────────────────────────────────────
+fn no_facts() Facts {
+  .{
+    globals: Dict.new(),
+    stored: Dict.new(),
+    looped: Dict.new(),
+    in_loop: false,
+    calls: Dict.new(),
+    taken: Dict.new(),
+    calls_unknown: false,
+    waits: false,
+    returns: false,
+  }
+}
+
+fn gather(f: Facts, expr: AnfExpr, builtins: BuiltinRegistry) Facts {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        f = .gather_op(op, builtins)
+        expr = rest
+      },
+      .Atom(a) => return f.mention(a),
+      .Break(.Some(a)) => return f.mention(a),
+      .Return(a) => {
+        f.returns = true
+        return f.mention(a.unwrap_or(.ALitVoid))
+      },
+      _ => return f,
+    }
+  }
+  f
+}
+
+fn gather_op(f: Facts, op: AnfOp, builtins: BuiltinRegistry) Facts {
+  atoms := op_atoms(op)
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => {
+      f = .call(fid, builtins)
+      atoms = args
+    },
+    .ACall(_, _) => f.calls_unknown = true,
+    .AMakeClosure(fid, _) => f.taken[fid.id] = true,
+    .AGlobalSet(gid, _) => {
+      f = .mention(.AGlobalLocal(gid))
+      f.stored[gid.id] = true
+    },
+    _ => {},
+  }
+  f = atoms.fold(f, fn(acc, a) { acc.mention(a) })
+  outside := f.in_loop
+  f.in_loop = outside or is_loop(op)
+  f = bodies(op).fold(f, fn(acc, body) { acc.gather(body, builtins) })
+  f.in_loop = outside
+  f
+}
+
+fn mention(f: Facts, a: Atom) Facts {
+  case a {
+    .AGlobalLocal(gid) => {
+      f.globals[gid.id] = true
+
+      if f.in_loop {
+        f.looped[gid.id] = true
+      }
+    },
+    .AGlobalFunc(fid) => f.taken[fid.id] = true,
+    _ => {},
+  }
+  f
+}
+
+fn call(f: Facts, fid: FuncId, builtins: BuiltinRegistry) Facts {
+  f.calls[fid.id] = true
+  case builtins.by_id[fid.id] {
+    .Some(entry) => {
+      f.calls_unknown = f.calls_unknown or entry.calls_function()
+      f.waits = f.waits or entry.may_wait()
+    },
+    .None => {},
+  }
+  f
+}
+
+// The variables that functions read while code with these facts runs.
+fn read_during(h: Holder, code: Facts) Dict<Int, Bool> {
+  read: Dict<Int, Bool> = Dict.new()
+  seen: Dict<Int, Bool> = Dict.new()
+  work := [code]
+  any_taken := false
+  for work.len() > 0 {
+    facts := work[work.len() - 1]
+    work = .drop_last()
+    runs := facts.calls
+    if !any_taken and (facts.calls_unknown or facts.waits and h.has_tasks) {
+      any_taken = true
+      runs = .merge(h.taken)
+    }
+    for id in runs.keys() {
+      if !seen.has(id) {
+        seen[id] = true
+        case h.functions[id] {
+          .Some(f) => {
+            read = .merge(f.globals)
+            work = .append(f)
+          },
+          // A function of the host may wait.
+          .None => if !h.builtins.by_id.has(id) {
+            f := no_facts()
+            f.waits = true
+            work = .append(f)
+          },
+        }
+      }
+    }
+  }
+  read
+}

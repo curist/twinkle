@@ -16,6 +16,46 @@ pub type BuiltinEntry = .{
   abi: AbiContract,
 }
 
+/// Whether calling the builtin can run a function that it was given, now or before.
+pub fn calls_function(entry: BuiltinEntry) Bool {
+  // An iterator has its function inside.
+  entry.name == "iterator$next" or entry.abi.param_types.contains(closure_n())
+}
+
+// Builtins of these types, or with these names, go on without letting another task run.
+quiet_groups := [
+  "string",
+  "vector",
+  "dict",
+  "int",
+  "float",
+  "bool",
+  "byte",
+  "cell",
+  "iterator",
+  "range",
+  "range_from",
+  "range_step",
+  "core_eq",
+  // The host has printed, or ended the program, when these return.
+  "__print_string",
+  "__println_string",
+  "__error_string",
+  "__eprint_string",
+  "__eprintln_string",
+]
+
+/// Whether another task can run before the builtin returns. True for one that is not known.
+pub fn may_wait(entry: BuiltinEntry) Bool {
+  name := entry.name
+
+  cond {
+    name.starts_with("buf_") => false,
+    ["task$spawn", "channel$new", "channel$bounded", "channel$close"].contains(name) => false,
+    _ => !quiet_groups.contains(name.split("$")[0]),
+  }
+}
+
 pub type BuiltinRegistry = .{
   by_name: Dict<String, BuiltinEntry>,
   by_id: Dict<Int, BuiltinEntry>,

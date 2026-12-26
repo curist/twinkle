@@ -15,7 +15,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{op_atoms}
 use compiler.core_ir.{FieldId, FuncId, LocalId}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.opt.analysis.{bodies, next_local_id}
+use compiler.opt.analysis.{Step, bodies, followed_by, map_bodies, next_local_id}
 use compiler.opt.defer_elim.{remap_op}
 use compiler.opt.use_count.{count_uses}
 use compiler.resolver.{ResolvedEnv}
@@ -59,7 +59,7 @@ type Rewriter = .{
 /// `methods` holds the methods of all types, by the key of the method table.
 pub fn split_records(module: AnfModule, env: ResolvedEnv, methods: Dict<String, FuncId>) AnfModule {
   module.functions = collect f in module.functions {
-    if f.is_init or !updates_in_loop(f.body, false) {
+    if !updates_in_loop(f.body, false) {
       f
     } else {
       split_in_function(f, env, methods)
@@ -121,7 +121,7 @@ fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv, methods: Dict<Strin
 
   func.body = rw.rewrite(func.body)
   for p in func.params {
-    func.body = rw.take_apart(p.local, func.body)
+    func.body = followed_by(rw.take_apart(p.local), func.body)
   }
   func.op_result_mono = rw.types.get()
   func
@@ -295,159 +295,132 @@ fn fresh(rw: Rewriter, ty: MonoType) LocalId {
   .{ id }
 }
 
+// The top level of a file is one long chain of statements, so they are taken in a loop.
 fn rewrite(rw: Rewriter, expr: AnfExpr) AnfExpr {
-  case expr {
-    .Let(local, op, sp, rest) => {
-      case written_back(op, rest, rw.uses) {
-        .Some(w) => case rw.parts[w.record.id] {
-          .Some(p) => {
-            store := AnfOp.AAssign(p.vars[w.field.id], w.value)
-            return rw.with_wholes(
-              store,
-              fn(store) {
-                .Let(w.done, store, sp, rw.rewrite(w.rest))
-              },
-            )
+  steps: Vector<Step> = []
+  for true {
+    case expr {
+      .Let(local, op, span, rest) => {
+        expr = rest
+        case written_back(op, rest, rw.uses) {
+          .Some(w) => case rw.parts[w.record.id] {
+            .Some(p) => {
+              op = .AAssign(p.vars[w.field.id], w.value)
+              local = w.done
+              expr = w.rest
+            },
+            .None => {},
           },
           .None => {},
-        },
-        .None => {},
-      }
-      rest = rw.rewrite(rest)
-      case op {
-        .ARecordGet(.ALocal(record), field, _) => case rw.parts[record.id] {
-          .Some(p) => return .Let(
-            local,
-            .AInit(.ALocal(p.vars[field.id])),
-            sp,
-            rw.take_apart(local, rest),
-          ),
-          .None => {},
-        },
-        // The target keeps its name, also if the value is the same record.
-        .AAssign(target, value) => if rw.parts.has(target.id) {
-          rest = rw.take_apart_again(target, rest)
-          return rw.end_with(
-            value,
-            fn(value) {
-              .Let(local, .AAssign(target, value), sp, rest)
-            },
-          )
-        },
-        _ => {},
-      }
-      rw.with_wholes(
-        rw.rewrite_bodies(op),
-        fn(op) {
-          .Let(local, op, sp, rw.take_apart(local, rest))
-        },
-      )
-    },
-    .Atom(a) => rw.end_with(
+        }
+        case op {
+          .ARecordGet(.ALocal(record), field, _) => case rw.parts[record.id] {
+            .Some(p) => op = .AInit(.ALocal(p.vars[field.id])),
+            .None => {},
+          },
+          // The target keeps its name, also if the value is the same record.
+          .AAssign(target, value) => if rw.parts.has(target.id) {
+            w := rw.with_whole(steps, value)
+            steps = w.steps
+              .append(.{ local, op: .AAssign(target, w.atom), span })
+              .concat(rw.take_apart_again(target))
+            continue
+          },
+          _ => {},
+        }
+        w := rw.with_wholes(steps, map_bodies(op, fn(b) { rw.rewrite(b) }))
+        steps = w.steps.append(.{ local, op: w.op, span }).concat(rw.take_apart(local))
+      },
+      _ => break,
+    }
+  }
+  end := fn(a: Atom, make: fn(Atom) AnfExpr) AnfExpr {
+    w := rw.with_whole(steps, a)
+    followed_by(w.steps, make(w.atom))
+  }
+  case expr {
+    .Atom(a) => end(
       a,
       fn(a) {
         .Atom(a)
       },
     ),
-    .Return(.Some(a)) => rw.end_with(
+    .Return(.Some(a)) => end(
       a,
       fn(a) {
         .Return(.Some(a))
       },
     ),
-    .Break(.Some(a)) => rw.end_with(
+    .Break(.Some(a)) => end(
       a,
       fn(a) {
         .Break(.Some(a))
       },
     ),
-    _ => expr,
+    _ => followed_by(steps, expr),
   }
 }
 
-fn rewrite_bodies(rw: Rewriter, op: AnfOp) AnfOp {
-  case op {
-    .AIf(c, a, b) => .AIf(c, rw.rewrite(a), rw.rewrite(b)),
-    .AMatch(s, arms) => .AMatch(
-      s,
-      collect arm in arms {
-        arm.body = rw.rewrite(arm.body)
-        arm
-      },
-    ),
-    .ALoop(body) => .ALoop(rw.rewrite(body)),
-    .ADefer(body) => .ADefer(rw.rewrite(body)),
-    _ => op,
+// `local` gets its first value: start the variables of its fields.
+fn take_apart(rw: Rewriter, local: LocalId) Vector<Step> {
+  case rw.parts[local.id] {
+    .Some(p) => collect v, i in p.vars {
+      Step.{ local: v, op: .ARecordGet(.ALocal(local), .{ id: i }, p.tid), span: span.unknown() }
+    },
+    .None => [],
   }
-}
-
-// `local` gets its first value: start the variables of its fields before `rest`.
-fn take_apart(rw: Rewriter, local: LocalId, rest: AnfExpr) AnfExpr {
-  p := case rw.parts[local.id] {
-    .Some(p) => p,
-    .None => return rest,
-  }
-  for v, i in p.vars {
-    rest = .Let(v, .ARecordGet(.ALocal(local), .{ id: i }, p.tid), span.unknown(), rest)
-  }
-  rest
 }
 
 // `local` gets another value.
-fn take_apart_again(rw: Rewriter, local: LocalId, rest: AnfExpr) AnfExpr {
+fn take_apart_again(rw: Rewriter, local: LocalId) Vector<Step> {
   p := rw.parts[local.id].unwrap()
-  types := rw.types.get()
-  for v, i in p.vars {
-    got := rw.fresh(types[v.id].unwrap())
-    rest = .Let(rw.fresh(.Void), .AAssign(v, .ALocal(got)), span.unknown(), rest)
-    rest = .Let(got, .ARecordGet(.ALocal(local), .{ id: i }, p.tid), span.unknown(), rest)
+  steps: Vector<Step> = []
+  for s, i in rw.take_apart(local) {
+    s.local = rw.fresh(rw.types.get()[p.vars[i].id].unwrap())
+    steps = .append(s).append(
+      .{ local: rw.fresh(.Void), op: .AAssign(p.vars[i], .ALocal(s.local)), span: span.unknown() },
+    )
   }
-  rest
+  steps
 }
 
+type WithWholes = .{ steps: Vector<Step>, op: AnfOp }
+
+type WithWhole = .{ steps: Vector<Step>, atom: Atom }
+
 // Builds the records that `op` needs whole, and gives `op` those instead.
-fn with_wholes(rw: Rewriter, op: AnfOp, use_op: fn(AnfOp) AnfExpr) AnfExpr {
+fn with_wholes(rw: Rewriter, steps: Vector<Step>, op: AnfOp) WithWholes {
   names: Dict<Int, Int> = Dict.new()
-  built: Vector<Int> = []
   for a in op_atoms(op) {
     case a {
-      .ALocal(local) => case rw.parts[local.id] {
-        .Some(p) => if !names.has(local.id) {
-          names[local.id] = rw.fresh(p.ty).id
-          built = .append(local.id)
-        },
-        .None => {},
+      .ALocal(local) => if !names.has(local.id) and rw.parts.has(local.id) {
+        w := rw.with_whole(steps, a)
+        steps = w.steps
+        names[local.id] = steps[steps.len() - 1].local.id
       },
       _ => {},
     }
   }
-  if built.len() == 0 {
-    return use_op(op)
+  if names.len() > 0 {
+    op = remap_op(op, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
   }
-  out := use_op(remap_op(op, .{ locals: names, closures: Dict.new() }))
-  for id in built {
-    out = .Let(.{ id: names[id].unwrap() }, rw.whole(id), span.unknown(), out)
-  }
-  out
+  .{ steps, op }
 }
 
-fn whole(rw: Rewriter, id: Int) AnfOp {
-  p := rw.parts[id].unwrap()
-  .ARecord(
-    p.tid,
-    collect v, i in p.vars {
-      FieldAtom.{ field: .{ id: i }, value: .ALocal(v) }
-    },
-  )
-}
-
-fn end_with(rw: Rewriter, a: Atom, end: fn(Atom) AnfExpr) AnfExpr {
-  case a {
-    .ALocal(local) => if rw.parts.has(local.id) {
-      id := rw.fresh(rw.parts[local.id].unwrap().ty)
-      return .Let(id, rw.whole(local.id), span.unknown(), end(.ALocal(id)))
+fn with_whole(rw: Rewriter, steps: Vector<Step>, atom: Atom) WithWhole {
+  case atom {
+    .ALocal(local) => case rw.parts[local.id] {
+      .Some(p) => {
+        fields := collect v, i in p.vars {
+          FieldAtom.{ field: .{ id: i }, value: .ALocal(v) }
+        }
+        whole := rw.fresh(p.ty)
+        steps = .append(.{ local: whole, op: .ARecord(p.tid, fields), span: span.unknown() })
+        atom = .ALocal(whole)
+      },
+      .None => {},
     },
     _ => {},
   }
-  end(a)
+  .{ steps, atom }
 }

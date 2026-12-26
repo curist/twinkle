@@ -1890,7 +1890,12 @@ fn emit_op(
     },
     .AGlobalSet(gid, atom) => case ctx.registry.module_globals[gid.id] {
       .Some(gentry) => {
-        buf2 := emit_atom(atom, ctx, buf)
+        // A variable that top-level code holds in a local for a while is empty.
+        buf2 := if atom == .ALitVoid and gentry.mono != .Void {
+          emit_default_value(val_type_of_mono(gentry.mono, ctx.env), buf)
+        } else {
+          emit_atom(atom, ctx, buf)
+        }
 
         // AGlobalSet produces void; no sentinel store (see AAssign above).
         buf2.append(.GlobalSet(gentry.sym))

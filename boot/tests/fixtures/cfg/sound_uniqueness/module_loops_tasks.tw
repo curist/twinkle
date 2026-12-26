@@ -1,0 +1,75 @@
+// Variables of a file that its loops change while tasks read them. A task that waits may
+// have a value from before the loop, and must keep it.
+failed: Cell<Int> = Cell.new(0)
+
+fn check(what: String, got: String, want: String) Void {
+  if got != want {
+    println("${what}: ${got}, want ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+grid := Vector.make(70, 1)
+line := "a"
+go := Cell.new(false)
+
+fn first_and_last(xs: Vector<Int>) Int {
+  first := xs[0]
+  for !go.get() {
+    Task.yield()
+  }
+  first * 100 + xs[69]
+}
+
+fn waiting() Int {
+  first_and_last(grid)
+}
+
+fn line_len() Int {
+  line.len()
+}
+
+// The task has `grid` as an argument when it waits, and the loop does not wait.
+waiter := Task.spawn(waiting)
+Task.yield()
+for i in 0..70 {
+  grid[i] = 7
+}
+go.set(true)
+check("argument of a waiting task", "${waiter.await()} ${grid[69]}", "101 7")
+
+// Another task looks while the loop waits.
+lens: Cell<Vector<Int>> = Cell.new([])
+go.set(false)
+watcher := Task.spawn(fn() Void {
+  for !go.get() {
+    lens.update(fn(xs) { xs.append(line_len()) })
+    Task.yield()
+  }
+})
+for _ in 0..3 {
+  line = .concat("b")
+  Task.yield()
+}
+go.set(true)
+watcher.await()
+check("seen while the loop waits", "${lens.get()}", "[2, 3, 4]")
+
+results: Channel<Int> = Channel.bounded(1)
+sender := Task.spawn(fn() Void {
+  for _ in 0..3 {
+    _ := results.send(line_len())
+  }
+})
+seen: Vector<Int> = []
+for _ in 0..3 {
+  line = .concat("c")
+  seen = .append(results.recv().unwrap())
+}
+sender.await()
+check("grows while others read", "${line_len()} ${seen.len()}", "7 3")
+check("never backwards", "${seen[0] <= seen[1] and seen[1] <= seen[2]}", "true")
+
+if failed.get() > 0 {
+  error("${failed.get()} mismatches")
+}

@@ -157,6 +157,8 @@ type Place = .{ first: Int, shape: Shape }
 type FuncPlaces = .{
   slots: Dict<Int, Place>,
   globals: Dict<Int, Place>,
+  // The slots that take the value of a global.
+  takes: Dict<Int, Bool>,
   // First node of a global; nodes from here on are always live.
   pinned_from: Int,
   count: Int,
@@ -218,8 +220,10 @@ type UseKind = {
   Copy(Vector<Int>),
   // Updated in place if owned, or handed to a function that may keep it.
   Consume,
-  // The same, but the operation (`true` for an append) also has a form that makes a new
-  // vector, for when this one is still in use.
+  // Leaves the global that it is read from, which has no value afterwards.
+  Take,
+  // The same as `Consume`, but the operation (`true` for an append) also has a form that makes
+  // a new vector, for when this one is still in use.
   Resize(Bool),
   // Goes where this pass does not track it.
   Escape,
@@ -438,9 +442,14 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
     .AVariant(_, _, args) => places.use_all(args, .Escape),
     .AArrayLit(items) => places.use_all(items, .Escape),
     .AIndex(base, key, _, _) => places.use_all([base], .Read).concat(places.use_all([key], .Escape)),
-    .AInit(a) => places.copy_to(a, dst),
+    .AInit(a) => if places.takes.has(sid.id) {
+      places.use_all([a], .Take)
+    } else {
+      places.copy_to(a, dst)
+    },
     .AAssign(target, a) => places.copy_to(a, places.slots.get(target.id)),
-    .AGlobalSet(gid, a) => places.copy_to(a, places.globals.get(gid.id)),
+    // From here on other functions may reach it, so this counts as a hand-over.
+    .AGlobalSet(_, a) => places.use_all([a], .Consume),
     .AWrapAnyref(a, _) => places.use_all([a], .Escape),
     .AUnwrapAnyref(a, _) => places.use_all([a], .Escape),
     .ABinOp(_, a, b, _) => places.use_all([a, b], .Read),
@@ -535,7 +544,7 @@ fn direct_call_uses(ctx: Ctx, places: FuncPlaces, target: PreparedFunc, args: Ve
 }
 
 fn empty_places() FuncPlaces {
-  .{ slots: Dict.new(), globals: Dict.new(), pinned_from: 0, count: 0 }
+  .{ slots: Dict.new(), globals: Dict.new(), takes: Dict.new(), pinned_from: 0, count: 0 }
 }
 
 // ── Which updates ask at run time ───────────────────────────────────
@@ -619,7 +628,25 @@ fn places_of_func(
       }
     }
   }
-  .{ slots, globals, pinned_from, count: next }
+  .{ slots, globals, takes: takes_from_globals(pf.body), pinned_from, count: next }
+}
+
+// The slots that are read from a global just before `()` is stored to it, which stands for no
+// value at all. `opt/module_vars.tw` does that where no function can still have the value.
+fn takes_from_globals(body: PreparedExpr) Dict<Int, Bool> {
+  takes: Dict<Int, Bool> = Dict.new()
+  read_by: Dict<Int, SlotId> = Dict.new()
+  for l in all_lets(body) {
+    case l.op {
+      .AInit(.AGlobalLocal(gid)) => read_by[gid.id] = l.sid,
+      .AGlobalSet(gid, .ALitVoid) => case read_by.get(gid.id) {
+        .Some(sid) => takes[sid.id] = true,
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+  takes
 }
 
 fn globals_used(body: PreparedExpr) Vector<Int> {
@@ -1105,6 +1132,7 @@ fn other_live_names(fc: FuncCtx, classes: Classes, e: Event, index: Int) Vector<
 fn is_consume(u: Use) Bool {
   case u.kind {
     .Consume => true,
+    .Take => true,
     .Resize(_) => true,
     _ => false,
   }
@@ -1133,6 +1161,7 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
           retires = add_retire(retires, e.key, t)
         },
         .Consume => consumes = true,
+        .Take => consumes = true,
         .Resize(_) => consumes = true,
         .Read => {},
       }
@@ -1181,7 +1210,7 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
   for e in events {
     for u, i in e.uses {
       if u.is_consume()
-        and (fc.is_live(e.live, u.node)
+        and (u.kind != UseKind.Take and fc.is_live(e.live, u.node)
           or used_elsewhere(e.uses, i, u.node)
           or fc.other_live_names(classes, e, i).len() > 0) {
         t := u.target

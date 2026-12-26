@@ -1,0 +1,24 @@
+// The variables that a loop changes are read by a function that another module calls.
+use .module_loops_lib
+
+line := "a"
+grid := [0, 0, 0]
+
+fn seen() String {
+  "${line}${grid}"
+}
+
+module_loops_lib.keep(seen)
+got: Vector<String> = []
+for i in 0..3 {
+  line = .concat("b")
+  grid[i] = i + 1
+  got = .append(module_loops_lib.look())
+}
+if "${got}" != "[ab[1, 0, 0], abb[1, 2, 0], abbb[1, 2, 3]]" {
+  error("${got}")
+}
+
+if module_loops_lib.summary() != "6 [0, 1, 3, 6]" {
+  error(module_loops_lib.summary())
+}
