@@ -14,7 +14,7 @@ use compiler.mono_type.{MonoType}
 use compiler.pipeline
 use lib.source.span
 
-// A param-seeded builder-region loop, used by the Plan 3 string-param
+// A param-seeded builder-region loop, used by the string-param
 // round-trip test to exercise the non-empty seed rewrite end-to-end through
 // the compiled pipeline.
 fn seeded_concat(prefix: String, chunks: Vector<String>) String {
@@ -24,7 +24,7 @@ fn seeded_concat(prefix: String, chunks: Vector<String>) String {
   prefix
 }
 
-// A non-empty vector param seed exercised end-to-end by the Plan 3 vector-half
+// A non-empty vector param seed exercised end-to-end by the vector
 // round-trip test. When compiled by a twk that has the vector-half rewrite, the
 // seed lowers to vector$builder_from(base); the caller's base value must remain
 // observably unchanged.
@@ -549,7 +549,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "non-empty string literal seed is detected (Plan 3)",
+      "non-empty string literal seed is detected",
       fn() Result<Void, String> { assert.equal(
         clean_count(
           "fn m() Void {\n  acc := \"x\"\n  for c in [\"a\"] { acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
@@ -558,7 +558,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "non-empty string literal seed certifies (Plan 3)",
+      "non-empty string literal seed certifies",
       fn() Result<Void, String> { assert.equal(
         certified_count(
           "fn m() Void {\n  acc := \"x\"\n  for c in [\"a\"] { acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
@@ -567,7 +567,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "string param/local seed is detected and certified (Plan 3)",
+      "string param/local seed is detected and certified",
       fn() Result<Void, String> {
         src := "fn build(prefix: String) String {\n  acc := prefix\n  for c in [\"a\", \"b\"] { acc = acc.concat(c) }\n  acc\n}\nprintln(build(\"[\"))\n"
         try assert.equal(clean_count(src), 1)
@@ -576,7 +576,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "string param seed rewrites to builder calls (Plan 3)",
+      "string param seed rewrites to builder calls",
       fn() Result<Void, String> {
         a := compile_or_fail(
           "fn build(prefix: String) String {\n  acc := prefix\n  for c in [\"a\", \"b\"] { acc = acc.concat(c) }\n  acc\n}\nprintln(build(\"[\"))\n",
@@ -591,13 +591,13 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "string param seed round-trips through the builder rewrite (Plan 3)",
+      "string param seed round-trips through the builder rewrite",
       fn() Result<Void, String> {
         assert.equal(seeded_concat(">>", ["a", "b", "c"]), ">>abc")
       },
     )
     .test(
-      "non-empty vector array-literal seed is detected (Plan 3 vector half)",
+      "non-empty vector array-literal seed is detected",
       fn() Result<Void, String> { assert.equal(
         clean_count(
           "fn m() Void {\n  acc: Vector<Int> = [1]\n  for x in [2, 3] { acc = acc.append(x) }\n  println(acc.len().to_string())\n}\nm()\n",
@@ -606,7 +606,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "non-empty vector param seed is detected and certified (Plan 3 vector half)",
+      "non-empty vector param seed is detected and certified",
       fn() Result<Void, String> {
         src := "fn build(base: Vector<Int>) Vector<Int> {\n  acc := base\n  for x in [1, 2] { acc = acc.append(x) }\n  acc\n}\nprintln(build([9]).len().to_string())\n"
         try assert.equal(clean_count(src), 1)
@@ -615,7 +615,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "rewrite emits string builder calls for a non-empty literal seed (Plan 3)",
+      "rewrite emits string builder calls for a non-empty literal seed",
       fn() Result<Void, String> {
         a := compile_or_fail(
           "fn m() Void {\n  acc := \"[\"\n  for c in [\"a\", \"b\"] { acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
@@ -630,7 +630,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "non-empty string literal seed round-trips through the builder rewrite (Plan 3)",
+      "non-empty string literal seed round-trips through the builder rewrite",
       fn() Result<Void, String> {
         acc := "["
         for c in ["a", "b", "c"] {
@@ -749,10 +749,7 @@ pub fn suite() runner.Suite {
     .test(
       "string accumulator loop links through the backend",
       fn() Result<Void, String> {
-        // Forward-looking smoke/link check: nothing emits string$builder_from
-        // yet, so this exercises today's persistent path. It starts guarding
-        // the repr_assign string-seed erasure once the loop->builder rewrite
-        // lands (a later Plan 2 task).
+        // What stands for the string in the loop has the types that the backend expects.
         assert.is_true(
           links_ok(
             "fn m() Void {\n  acc := \"\"\n  for c in [\"a\", \"b\"] { acc = acc.concat(c) }\n  println(acc)\n}\nm()\n",
@@ -796,7 +793,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "non-empty vector param seed rewrites to builder_from/push/freeze (Plan 3 vector half)",
+      "non-empty vector param seed rewrites to builder_from/push/freeze",
       fn() Result<Void, String> {
         a := compile_or_fail(
           "fn build(base: Vector<Int>) Vector<Int> {\n  acc := base\n  for x in [1, 2] { acc = acc.append(x) }\n  acc\n}\nprintln(build([9]).len().to_string())\n",
@@ -812,7 +809,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "non-empty vector seed loop links through the backend (Plan 3 vector half)",
+      "non-empty vector seed loop links through the backend",
       fn() Result<Void, String> { assert.is_true(
         links_ok(
           "fn build(base: Vector<Int>) Vector<Int> {\n  acc := base\n  for x in [1, 2] { acc = acc.append(x) }\n  acc\n}\nprintln(build([9]).len().to_string())\n",
@@ -820,7 +817,7 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "non-empty vector seed round-trips, forces a tail promotion, and leaves a shared-root base unchanged (Plan 3 vector half)",
+      "non-empty vector seed round-trips, forces a tail promotion, and leaves a shared-root base unchanged",
       fn() Result<Void, String> {
         // `base` has 70 elements, so tail_len = ((70-1) % 32) + 1 = 6 and
         // tailoff = 70 - 6 = 64: the trie root holds indices [0,64) (a
