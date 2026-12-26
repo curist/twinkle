@@ -3,7 +3,8 @@
 //! accumulator's only reference on the loop main path must be one top-level
 //! fold. A new vector of unboxed elements may be folded anywhere in the loop, but
 //! not be used there in another way. Emits clean candidates AND structurally-rejected near-misses (reason).
-//! Shared by builder_region_fact.tw and the Plan 2 producer.
+//! Shared by builder_region_fact.tw and the Plan 2 producer. It runs on optimized code, where
+//! no `ADefer` is left: their bodies have been copied to the exits.
 
 use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom}
 use compiler.builder_family.{string_builder_config, vector_builder_config}
@@ -197,7 +198,6 @@ fn is_control_flow_op(op: AnfOp) Bool {
     .AIf(_, _, _) => true,
     .AMatch(_, _) => true,
     .ALoop(_) => true,
-    .ADefer(_) => true,
     _ => false,
   }
 }
@@ -513,7 +513,6 @@ fn op_fold_ref(op: AnfOp, acc: LocalId, push_id: FuncId) Bool {
       false
     },
     .ALoop(b) => references_fold(b, acc, push_id),
-    .ADefer(b) => references_fold(b, acc, push_id),
     _ => false,
   }
 }
@@ -604,7 +603,6 @@ fn detect_in_op(
       cur
     },
     .ALoop(b) => detect_in_expr(b, func_id, func, str_push, vec_push, empty_arr, mono, cands),
-    .ADefer(b) => detect_in_expr(b, func_id, func, str_push, vec_push, empty_arr, mono, cands),
     _ => cands,
   }
 }
@@ -665,7 +663,6 @@ fn op_refold_hit(op: AnfOp, str_push: FuncId, vec_push: FuncId) RefoldHit? {
     // always SOUND because refold candidates are `structural_ok: false` (rejected,
     // never rewritten).
     .ALoop(b) => first_refold(b, str_push, vec_push),
-    .ADefer(b) => first_refold(b, str_push, vec_push),
     _ => .None,
   }
 }
@@ -743,7 +740,6 @@ fn scan_refold_loops_op(
     // first arm before the generic `.Let` arm (this function's only caller) is
     // reached, so `op` is never `.ALoop` here — it would be dead code. Nested
     // loops are covered by scan_refold_loops recursing into loop_body/rest.
-    .ADefer(b) => scan_refold_loops(b, func_id, func, str_push, vec_push, claimed, cands),
     _ => cands,
   }
 }

@@ -140,7 +140,6 @@ fn rewrite_loop_op_subexpr(
       AnfOp.AMatch(scrutinee, new_arms)
     },
     .ALoop(body) => AnfOp.ALoop(rewrite_loop_expr(body, base, builder, push_id, builder_push_id)),
-    .ADefer(body) => AnfOp.ADefer(rewrite_loop_expr(body, base, builder, push_id, builder_push_id)),
     _ => op,
   }
 }
@@ -171,7 +170,6 @@ fn count_op_uses_as_builder(op: AnfOp, builder: LocalId) Int {
       n
     },
     .ALoop(b) => count_uses_as_builder(b, builder),
-    .ADefer(b) => count_uses_as_builder(b, builder),
     _ => 0,
   }
 }
