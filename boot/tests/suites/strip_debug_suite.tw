@@ -4,81 +4,89 @@ use @std.testing as runner
 use compiler.pipeline
 use lib.debug.section
 
-// True if `bytes` is a valid wasm module (magic `\0asm` + version 1) that
-// contains an id-0 custom section whose name equals `want`. Mirrors the
-// section-framing walk in `section.decode_module`, but matches any custom
-// section name (not just "twinkle.debug").
-fn has_custom_section(bytes: Vector<Byte>, want: String) Bool {
-  // Minimal header check: 8-byte header, then a sequence of (id, uleb(len), payload).
-  if bytes.len() < 8 {
-    return false
-  }
+type Leb = .{ value: Int, next: Int }
 
-  want_bytes := want.utf8_bytes()
-  i := 8
-
-  for i < bytes.len() {
-    id := bytes[i].to_int()
-    i = .inc()
-
-    // Decode uleb section length.
-    len := 0
-    shift := 0
-
-    for i < bytes.len() {
-      byte := bytes[i].to_int()
-      i = .inc()
-      len = len | (byte & 0x7f) << shift
-      shift = shift + 7
-
-      if (byte & 0x80) == 0 {
-        break
-      }
+fn uleb(bytes: Vector<Byte>, at: Int) Leb {
+  value := 0
+  shift := 0
+  for true {
+    byte := bytes[at].to_int()
+    at = .inc()
+    value = value | (byte & 0x7f) << shift
+    shift = shift + 7
+    if byte < 0x80 {
+      break
     }
+  }
+  .{ value, next: at }
+}
 
-    payload_start := i
-    payload_end := i + len
+type Section = .{ id: Int, name: String, content: Int }
 
+// The sections of a wasm module, custom ones with their names. `content` is where the
+// payload begins, after the name if there is one.
+fn sections(bytes: Vector<Byte>) Vector<Section> {
+  out: Vector<Section> = []
+  at := 8
+  for at < bytes.len() {
+    id := bytes[at].to_int()
+    length := uleb(bytes, at + 1)
+    content := length.next
+    name := ""
     if id == 0 {
-      // Custom section: payload begins with uleb name length + name bytes.
-      j := payload_start
-      name_len := 0
-      nshift := 0
+      size := uleb(bytes, content)
+      content = size.next + size.value
+      name = String.from_utf8(bytes[size.next..content]).unwrap_or("")
+    }
+    out = .append(.{ id, name, content })
+    at = length.next + length.value
+  }
+  out
+}
 
-      for j < bytes.len() {
-        byte := bytes[j].to_int()
-        j = .inc()
-        name_len = name_len | (byte & 0x7f) << nshift
-        nshift = nshift + 7
+fn has_custom_section(bytes: Vector<Byte>, want: String) Bool {
+  sections(bytes).any(fn(s) { s.id == 0 and s.name == want })
+}
 
-        if (byte & 0x80) == 0 {
-          break
-        }
-      }
-
-      if name_len == want_bytes.len() {
-        matches := true
-        k := 0
-
-        for k < name_len {
-          if bytes[j + k].to_int() != want_bytes[k].to_int() {
-            matches = false
-            break
-          }
-
-          k = .inc()
-        }
-
-        if matches {
-          return true
-        }
+// What the code has at each place that a branch hint points to.
+fn hinted_bytes(bytes: Vector<Byte>) Vector<Int> {
+  // Functions are numbered from the imported ones on, and nothing else is imported here.
+  imported := 0
+  bodies: Vector<Int> = []
+  hints := 0
+  for s in sections(bytes) {
+    if s.name == "metadata.code.branch_hint" {
+      hints = s.content
+    }
+    if s.id == 2 {
+      imported = uleb(bytes, s.content).value
+    }
+    if s.id == 10 {
+      count := uleb(bytes, s.content)
+      at := count.next
+      for _ in 0..count.value {
+        size := uleb(bytes, at)
+        bodies = .append(size.next)
+        at = size.next + size.value
       }
     }
-
-    i = payload_end
   }
+  out: Vector<Int> = []
+  funcs := uleb(bytes, hints)
+  at := funcs.next
+  for _ in 0..funcs.value {
+    func := uleb(bytes, at)
+    count := uleb(bytes, func.next)
+    at = count.next
+    for _ in 0..count.value {
+      offset := uleb(bytes, at)
+      out = .append(bytes[bodies[func.value - imported] + offset.value].to_int())
 
-  false
+      // The length of the hint, 1, and the hint.
+      at = offset.next + 2
+    }
+  }
+  out
 }
 
 fn emit(src: String, strip: Bool) Vector<Byte> {
@@ -132,6 +140,20 @@ pub fn suite() runner.Suite {
         grows := "fn f(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3))\n"
         try assert.is_true(has_custom_section(emit(grows, false), hints))
         try assert.is_true(has_custom_section(emit(grows, true), hints))
+        .Ok({})
+      },
+    )
+    .test(
+      "each branch hint points at an `if`",
+      fn() {
+        // Enough code for offsets of more than one byte.
+        loops := (collect i in 0..40 {
+          "  xs${i} := collect i in 0..n { i * ${i} }\n  n = n + xs${i}[0]\n"
+        }).join("")
+        src := "fn f(n: Int) Int {\n${loops}  n\n}\nfn g(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3) + g(3))\n"
+        for strip in [false, true] {
+          try assert.equal(hinted_bytes(emit(src, strip)), Vector.make(41, 0x04))
+        }
         .Ok({})
       },
     )
