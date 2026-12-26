@@ -1754,6 +1754,8 @@ ambiguity by first character.
   name never terminates a postfix chain).
 * `.Foo.` on the same line, as an intermediate qualifier → allowed
   (`pt.Point.{ x: 1 }`).
+* `.{ ... }` on the same line → a record of the type named before it. After anything that
+  is not a name, it starts a new statement.
 
 **Newline boundary:** a `(` or `[` that begins a new line is never postfix, and
 `.Foo`/`.{` beginning a new line starts a fresh prefix expression (variant literal,

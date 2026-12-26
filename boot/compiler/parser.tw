@@ -2645,24 +2645,23 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
       }
 
       if c.at(1).kind() == .LBrace {
+        // `Name.{ .. }` is a record of that type. After anything else, a new statement starts.
+        name := case dotted_name_expr(expr) {
+          .Some(name) => name,
+          .None => break,
+        }
         parsed_record := parse_record_literal(c, c.pos, c.at(1))
         diagnostics_out = .concat(parsed_record.diagnostics)
 
-        // If base expr is a dotted type path, produce NamedRecord.
-        case dotted_name_expr(expr) {
-          .Some(name) => case parsed_record.value.kind {
-            .Record(entries) => {
-              expr = Expr.{
-                id: c.alloc_expr_id(),
-                kind: .NamedRecord(name, entries),
-                span: expr.span.merge(parsed_record.value.span),
-              }
-            },
-            _ => {
-              expr = parsed_record.value
-            },
+        case parsed_record.value.kind {
+          .Record(entries) => {
+            expr = Expr.{
+              id: c.alloc_expr_id(),
+              kind: .NamedRecord(name, entries),
+              span: expr.span.merge(parsed_record.value.span),
+            }
           },
-          .None => {
+          _ => {
             expr = parsed_record.value
           },
         }

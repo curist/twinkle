@@ -8,6 +8,8 @@ use compiler.lexer
 use compiler.parser
 use lib.source.diagnostics as diag
 use lib.source.registry
+use tests.helpers.codegen_harness
+use tests.helpers.program_shape.{module_shape}
 
 // ── Helpers ──────────────────────────────────────────────────────────
 fn parse_ok(src: String) Result<ast.Module, String> {
@@ -2744,6 +2746,39 @@ pub fn suite() runner.Suite {
         }
 
         .Ok({})
+      },
+    )
+    .test(
+      "a record literal does not replace what stands before it on the line",
+      fn() Result<Void, String> {
+        for first in [
+          "if c { return .{ x: 1 } }",
+          "if c { f() } else { g() }",
+          "case c { true => return .{ x: 1 }, _ => {} }",
+          "cond { c => return .{ x: 1 }, _ => {} }",
+          "for c { return .{ x: 1 } }",
+          "{ f() }",
+          "(f())",
+          "f()",
+          "p.f(1)[2]",
+          "y := 5",
+          "y := v[0]",
+          "y = \"a\"",
+          "y := .{ x: 1 }",
+          "y := P.{ x: 1 }",
+        ] {
+          one := try parse_ok("fn h(c: Bool) P { ${first} .{ x: 2 } }")
+          two := try parse_ok("fn h(c: Bool) P { ${first}\n.{ x: 2 } }")
+          try assert.equal(module_shape(one), module_shape(two))
+        }
+
+        parsed := parser.parse("fn h() P { (f() .{ x: 2 }) }", 0)
+        try assert.is_true(parsed.diagnostics.len() > 0)
+
+        code := try codegen_harness.run_exit_code(
+          "use @std.proc\ntype P = .{ x: Int }\nfn f(c: Bool) P { if c { return .{ x: 1 } }  .{ x: 2 } }\nproc.exit(f(true).x * 10 + f(false).x)",
+        )
+        assert.equal(code, 12)
       },
     )
 }
