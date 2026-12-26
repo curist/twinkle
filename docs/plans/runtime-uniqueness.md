@@ -1925,8 +1925,8 @@ was at 0.75x to 1.02x for 5 to 30 elements with room for 8 at first, and at most
 | Strings and bytes | 1.00x | 0.13x |
 | Element types | 1.00x | 0.065x |
 
-Final compiler against `baseline3`: AWFY 1.01x in its own short times, growing and shared vectors 0.92x, dicts and records 0.98x,
-loops that build something 0.81x, update forms 1.00x, containers 0.98x, strings and bytes 0.97x, element types 0.96x. "Collect Int" takes 0.35x,
+Final compiler against `baseline3`: AWFY 1.01x in its own short times, growing and shared vectors 0.94x, dicts and records 0.98x,
+loops that build something 0.78x, update forms 0.99x, containers 0.97x, strings and bytes 0.96x, element types 0.95x. "Collect Int" takes 0.35x,
 "append Int" 0.37x, "append Int, if" 0.78x and "append short", vectors of a few elements built in a loop, 0.59x. Single programs below 1 ms scatter up to 1.7x. Those
 above 1.2x were run alone, and take the same instructions and at most 1.01x the cycles.
 
@@ -1943,13 +1943,15 @@ Before, only a loop with one unconditional append got the new code. Under `if` e
 
 | Elements or rounds | 1 | 5 | 30 | 1,000 | 50,000 |
 | --- | --- | --- | --- | --- | --- |
-| Plain append | 0.57x | 0.47x | 0.57x | 0.35x | 0.35x |
-| Under `if`, always true | 0.85x | 0.57x | 0.63x | 0.61x | 0.57x |
-| Under `if`, every third round | 0.85x | 0.56x | 0.77x | 0.80x | 0.66x |
-| After `continue` | 0.87x | 0.58x | 0.64x | 0.60x | 0.62x |
-| Twice per round | 0.64x | 0.69x | 0.68x | 0.78x | 0.71x |
-| Under `if`, one round in 200 | 0.79x | 0.79x | 0.92x | 0.91x | 0.94x |
-| Under `if`, never true | 0.79x | 0.81x | 0.97x | 0.99x | 0.98x |
+| Plain append | 0.58x | 0.51x | 0.61x | 0.35x | 0.35x |
+| Under `if`, always true | 0.88x | 0.63x | 0.71x | 0.67x | 0.65x |
+| Under `if`, every third round | 0.90x | 0.55x | 0.72x | 0.73x | 0.59x |
+| After `continue` | 0.80x | 0.58x | 0.60x | 0.55x | 0.56x |
+| Twice per round | 0.67x | 0.69x | 0.67x | 0.48x | 0.48x |
+| Under `if`, one round in 200 | 0.75x | 0.78x | 0.93x | 0.92x | 0.94x |
+| Under `if`, never true | 0.75x | 0.78x | 0.96x | 0.98x | 0.97x |
+
+Measured with the final compiler, so with the branch hint described below.
 
 Two vectors in one loop take 0.45x to 0.99x, also if one or both get few elements.
 
@@ -1960,19 +1962,21 @@ vector for each row took 2.1x to 2.7x the cycles of the same `collect`. Time aga
 
 | Elements or rounds | 1 | 5 | 30 | 1,000 | 50,000 |
 | --- | --- | --- | --- | --- | --- |
-| In a loop | 0.84x | 0.60x | 0.63x | 0.59x | 0.63x |
-| In an `if` in a loop | 0.93x | 0.65x | 0.66x | 0.59x | 0.62x |
-| In a `case` in a loop | 1.03x | 0.66x | 0.62x | 0.59x | 0.64x |
-| Two loops deep | 0.91x | 0.68x | 0.66x | 0.59x | 0.64x |
-| In a loop, append every third round | 0.87x | 0.49x | 0.73x | 0.80x | 0.82x |
-| In a loop, append one round in 200 | 0.69x | 0.84x | 0.99x | 0.94x | 0.95x |
-| Declared outside, appended to in the inner loop | 0.71x | 0.66x | 0.65x | 0.64x | 0.68x |
-| `collect` in a loop | 0.33x | 0.45x | 0.48x | 0.34x | 0.43x |
+| In a loop | 0.94x | 0.70x | 0.70x | 0.63x | 0.42x |
+| In an `if` in a loop | 1.01x | 0.73x | 0.72x | 0.60x | 0.60x |
+| In a `case` in a loop | **1.11x** | 0.74x | 0.70x | 0.60x | 0.59x |
+| Two loops deep | 1.00x | 0.77x | 0.68x | 0.60x | 0.61x |
+| In a loop, append every third round | 0.93x | 0.55x | 0.70x | 0.73x | 0.74x |
+| In a loop, append one round in 200 | 0.65x | 0.77x | 0.99x | 0.93x | 0.95x |
+| Declared outside, appended to in the inner loop | 0.69x | 0.69x | 0.61x | 0.63x | 0.65x |
+| `collect` in a loop | 0.39x | 0.52x | 0.59x | 0.35x | 0.40x |
+
+Measured with the final compiler, so with the branch hint described below. Without it the first two columns are better, 0.85x and 0.56x in the first row, see there.
 
 Against the `collect` in the last row, in time and not relative to before, the plain append in a loop takes 1.48x at one element, 1.25x at 2, 1.18x at 5, 1.02x at 30 and
 1,000, and 0.64x at 50,000. For a short one the `[]` shows: it still makes an empty vector that nobody uses.
 
-"Declared outside" had the new code before. Of the forms with one element, the slowest is 1.03x.
+"Declared outside" had the new code before. Of the forms with one element, the slowest is 1.11x with the hint, 1.04x without.
 
 **Not for strings and boxed elements in these bodies.** Tried as well: at 1 element vectors of strings took 2.6x to 3.0x and at 2 1.6x to 1.9x, strings built by `concat`
 1.4x to 1.6x at up to 5 rounds. So the detector rejects them there. That has a high price for long ones: with a builder, vectors
@@ -1995,7 +1999,20 @@ the whole loop is searched. Time against `baseline3`, `Int`:
 
 "Exit last" took 1.28x at first at 50,000 elements, with 0.80x of the instructions. V8 puts `more_room` into the loop and then kept the loop's own counter on the stack, so each round waited
 for it. The compiler now marks that branch as unlikely in the standard section for branch hints. That also made appends in some or several places per round faster, up to 0.48x instead of
-0.71x. A vector of exactly one element pays for it, since there the branch is always taken: the worst form takes 1.08x of the cycles of `baseline3`, before 0.96x.
+0.71x.
+
+**Short vectors pay for the hint**, not only those of one element, since a short vector grows often for its length. Time against `baseline3`, `Int`, in inner bodies, without and with the hint:
+
+| Elements | 1 | 5 | 30 | 1,000 |
+| --- | --- | --- | --- | --- |
+| In a loop | 0.85x, 0.94x | 0.56x, 0.70x | 0.65x, 0.70x | 0.64x, 0.63x |
+| In an `if` | 0.97x, 1.01x | 0.63x, 0.73x | 0.67x, 0.72x | 0.60x, 0.60x |
+| In a `case` | 1.04x, 1.11x | 0.63x, 0.74x | 0.63x, 0.70x | 0.60x, 0.60x |
+| `collect` | 0.33x, 0.39x | 0.45x, 0.52x | 0.56x, 0.59x | 0.35x, 0.35x |
+
+Over all forms and lengths in inner bodies the mean goes from 0.676x to 0.691x, and among the outermost statements from 0.686x to 0.667x. In cycles, measured apart, loops of 1 to 30
+elements take 1.04x to 1.08x of the same without the hint, `collect` 1.10x to 1.11x. The forms with one element that are above the limit of 5%: in a `case` 1.11x in time, two loops deep
+1.08x in cycles, before 0.96x.
 
 **A wrong result found on the way**, in every compiler so far, also today's. In
 
@@ -2053,7 +2070,7 @@ described above. It was not done, because the goal of this step was to delete th
 | --- | --- |
 | No benchmark more than 5% slower without the vector regions | **missed** by records in a vector. Met for unboxed elements in instructions and cycles, not in the 0.7 ms that AWFY times |
 | `collect`, a loop with `append` and helpers cost about the same | **partly met**. For new vectors of unboxed elements it holds wherever the loop appends and in whichever body the vector is declared, if the loop is in the same one. The exceptions are listed under "Where the vector may be declared". Strings and boxed elements cost several times a plain append under `if`, more than once per round, or declared in an inner body |
-| No form of loop more than 5% slower than before | **met**, except for vectors of exactly one element in the bodies of two loops, 1.08x in cycles |
+| No form of loop more than 5% slower than before | **met**, except for vectors of exactly one element in the bodies of two loops, 1.08x in cycles, or of a `case` in a loop, 1.11x in time |
 | Analysis within one function | **met**, one scan that follows a builder |
 | At most 1,500 lines | **missed** with the regions, see below |
 | Finished vectors have the exact length | **given up** on purpose: up to twice the memory of the elements, for a third less time |
