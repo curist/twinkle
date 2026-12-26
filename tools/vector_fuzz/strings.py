@@ -8,7 +8,8 @@ in every kind of body, start empty or from another string, and get other strings
 one or more places of a loop: with `concat`, several at once, by interpolation or by a helper.
 Rounds are skipped and loops left at any place, also inside an append, and strings returned from
 there. Conditions and parts ask for the length of a string. Now and then a loop also captures,
-keeps or resets what it builds. All strings are kept and printed at the end,
+keeps or resets what it builds. Some of the code is at the top level of the file, where functions
+read the strings, in the loops or later. All strings are kept and printed at the end,
 so that a change to one that is in use elsewhere shows.
 """
 import os
@@ -24,6 +25,7 @@ seeds = range(int(sys.argv[3]), int(sys.argv[4]))
 CHUNKS = ['', 'a', 'xyz', '0123456', '01234567', 'é漢🙂', 'fifteen letters', 'sixteen letters!', 'long ' * 13,
           'longer than most ' * 40]
 HEAD = """fn add(s: String, x: String) String { s.concat(x) }
+fn call(f: fn() String) String { f() }
 fn below(i: Int, n: Int) Int? { if i < n { .Some(i) } else { .None } }
 fn dg(s: String) String {
   n := s.len()
@@ -61,12 +63,20 @@ RESULTS = [('String?', '.Some({})', '.Some(s) => {{ {} }}, .None => println("non
 
 
 class Function:
-    def __init__(self, r):
+    def __init__(self, r, top=''):
+        # `top` ends the names of top-level code. `seen` has its strings that functions read.
         self.r, self.names, self.work, self.result = r, 0, 0, r.choice(RESULTS)
+        self.top, self.seen, self.kept = top, {}, 'kept' + top
 
     def name(self, kind):
         self.names += 1
-        return f'{kind}{self.names}'
+        return f'{kind}{self.names}{self.top}'
+
+    def see(self, strs):
+        s = self.r.choice([s for s in strs if s in self.seen])
+        self.seen[s] = True
+        call = self.r.choice([f'see_{s}()', f'call(see_{s})'])
+        return [f'println({call})'], lambda v: v['out'].append(dg(v[s]))
 
     def cond(self, ints, strs=()):
         """A condition on the variables: its text, and a function from the variables."""
@@ -156,11 +166,15 @@ class Function:
 
     def statement(self, strs, ints, depth, looping):
         r, c = self.r, self.r.randrange(24)
+        if self.top and strs and r.random() < .06:
+            return self.see(strs)
         if not strs or c < 3 and (depth == 0 or r.random() < .7):
             s = self.name('s')
             source = r.choice(strs) if strs and r.random() < .4 else None
             n = r.choice([0, 0, 0, 1, 3, 7, 8])
             strs.append(s)
+            if self.top and depth == 0:
+                self.seen[s] = r.random() < .3
 
             def declare(v):
                 v[s] = v[source] if source else CHUNKS[n]
@@ -180,7 +194,7 @@ class Function:
         if c == 14 and looping:
             text, holds = self.cond(ints, strs)
             optional = self.result[0] == 'String?'
-            how = r.choice(['continue', 'break', 'break', 'return', 'return', 'try' if optional else 'return'])
+            how = r.choice(['continue', 'break', 'break'] + ['return', 'return', 'try' if optional else 'return'] * (not self.top))
             returned = r.choice(strs)
             at = r.randrange(1, 40)
             i = r.choice(ints)
@@ -195,12 +209,12 @@ class Function:
             s, form = r.choice(strs), r.randrange(4)
             text, holds = self.cond(ints)
             if form == 0:
-                return [f'kept = .append({s})'], lambda v: v['kept'].append(v[s])
+                return [f'{self.kept} = .append({s})'], lambda v: v['kept'].append(v[s])
             if form == 1:
                 return [f'if {text} {{ println("${{{s}.len()}}") }}'], lambda v: holds(v) and v['out'].append(str(len(v[s].encode())))
             if form == 2:
                 f = self.name('f')
-                return [f'{f} := fn() String {{ {s} }}', f'kept = .append({f}())'], lambda v: v['kept'].append(v[s])
+                return [f'{f} := fn() String {{ {s} }}', f'{self.kept} = .append({f}())'], lambda v: v['kept'].append(v[s])
 
             def reset(v):
                 v[s] = ''
@@ -209,7 +223,7 @@ class Function:
             return ['Task.yield()'], lambda v: None
         if c == 17:
             s = r.choice(strs)
-            return [f'kept = .append({s})'], lambda v: v['kept'].append(v[s])
+            return [f'{self.kept} = .append({s})'], lambda v: v['kept'].append(v[s])
         if depth >= 4:
             return self.append(strs, ints, looping)
         return self.loop(strs, ints, depth)
@@ -249,17 +263,25 @@ class Function:
         return lines, rounds
 
     def make(self, name):
-        strs = ['p']
+        p = 'p' + self.top
+        strs = [p]
+        if self.top:
+            self.seen[p] = self.r.random() < .3
         lines, go = self.body(strs, [], 0, False)
-        s = self.r.choice(['p'] + [t.split(' := ')[0] for t in lines if t.startswith('s') and ' := ' in t])
-        text = '\n  '.join(['kept: Vector<String> = []', *lines, 'for k in kept { println(dg(k)) }', 'println(dg(p))', self.result[1].format(s)])
-        text = f'fn {name}(p: String) {self.result[0]} {{\n  {text}\n}}\n'
-        v = {'kept': [], 'out': [], 'p': 'from outside'}
+        s = self.r.choice([p] + [t.split(' := ')[0] for t in lines if t.startswith('s') and ' := ' in t])
+        end = f'println(dg({s}))' if self.top else self.result[1].format(s)
+        text = '\n  '.join([f'{self.kept}: Vector<String> = []', *lines, f'for k in {self.kept} {{ println(dg(k)) }}', f'println(dg({p}))', end])
+        if self.top:
+            text = f'{p} := "from ".concat("outside")\n{text}\n'
+            text += ''.join(f'fn see_{t}() String {{ dg({t}) }}\n' for t, read in self.seen.items() if read)
+        else:
+            text = f'fn {name}(p: String) {self.result[0]} {{\n  {text}\n}}\n'
+        v = {'kept': [], 'out': [], p: 'from outside'}
         try:
             go(v)
         except Return as e:
             return text, v['out'] + ['none' if e.args[0] is False else dg(e.args[0])]
-        return text, v['out'] + [dg(k) for k in v['kept']] + [dg(v['p']), dg(v[s])]
+        return text, v['out'] + [dg(k) for k in v['kept']] + [dg(v[p]), dg(v[s])]
 
 
 def one(seed):
@@ -276,6 +298,14 @@ def one(seed):
         # The argument and the chunks must be the same after each call.
         calls.append(f'case {name}(given) {{ {function.result[2].format("println(dg(s))")} }}')
         want += out
+    first = []
+    for i in range(r.choice([0, 3, 6])):
+        try:
+            text, out = Function(r, f'_{i}').make('')
+        except OverflowError:
+            continue
+        src += text
+        first += out
     every = [dg('from outside')] + [dg(c) for c in CHUNKS]
     src = 'chunks := [' + ', '.join(f'"{c}"' for c in CHUNKS) + ']\n' + src
     src += 'fn main() Void {\n  given := "from ".concat("outside")\n  ' + '\n  '.join(calls)
@@ -289,9 +319,9 @@ def one(seed):
     problems = []
     for mode, how in MODES.items():
         code, out, err = run(path, *how)
-        got, expected = out.splitlines(), want
+        got, expected = out.splitlines(), first + want
         if twice:
-            got, expected = sorted(got), sorted(want + want)
+            got, expected = sorted(got), sorted(first + want + want)
         if code != 0 or got != expected:
             differ = [(i, a, b) for i, (a, b) in enumerate(zip(expected, got)) if a != b][:2]
             problems.append(f'{seed} {mode} differs, exit {code}: {differ} {err[-300:]}')

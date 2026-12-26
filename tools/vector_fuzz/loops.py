@@ -4,6 +4,9 @@ through small helpers, with a few statements in between that share, resize or re
 
     loops.py NEW.wasm REFERENCE.wasm FIRST_SEED LAST_SEED
 
+Some of them are top-level code, where the variables belong to the file. A function may read
+those, called from the loops, from a task or only later.
+
 Every program has to print the same as with the reference compiler, and with
 TWINKLE_ALWAYS_COPY=1. Programs that differ are kept.
 """
@@ -63,7 +66,10 @@ ELEMENTS = {
 }
 
 
-def gen(r, idx):
+def gen(r, idx, seen=None, tasks=False):
+    # `seen` is a list for top-level code: the variables that the function `see` reads, also
+    # in a task if there are any.
+    top = seen is not None
     vs, rs = ['v0', 'v1', 'v2'], ['r0', 'r1']
     lines = []
     count = [0]
@@ -82,6 +88,8 @@ def gen(r, idx):
     def stmt(ind, depth, at, rare):
         p = '  ' * ind
         v, w, q, u = r.choice(vs), r.choice(vs), r.choice(rs), r.choice(rs)
+        if seen and r.random() < 0.04:
+            lines.append(p + f'acc = (acc + {r.choice(["see()", "call(see)"])}) % 1000003')
         i, j = num(at), num(at)
         if r.random() < rare:
             c = r.randrange(19)
@@ -114,7 +122,7 @@ def gen(r, idx):
                 stmt(ind + 1, depth + 1, at, rare)
             lines.append(p + '}')
         elif c == 18 and depth < 3:
-            lines.append(p + f'if {i} % 11 == 10 {{ {r.choice(["break", "continue", f"return acc + dg({v}) + dr({q})"])} }}')
+            lines.append(p + f'if {i} % 11 == 10 {{ {r.choice(["break", "continue", "break" if top else f"return acc + dg({v}) + dr({q})"])} }}')
         elif c == 19 and depth < 2:
             loop(ind, depth + 1, rare)
         elif c == 20:
@@ -156,12 +164,19 @@ def gen(r, idx):
             stmt(ind + 1, depth, at, rare)
         lines.append(p + '}')
 
-    lines.append(f'fn t{idx}(n: Int, v0: Vector<ELEM>, r0: R) Int {{')
+    if top:
+        n = r.choice([2, 31, 33, 65, 200])
+        lines += [f'n := {n}', 'v0 := mk(n, 1)', 'r0 := mkr(n, 2)']
+    else:
+        lines.append(f'fn t{idx}(n: Int, v0: Vector<ELEM>, r0: R) Int {{')
     lines += [f'  v1 := {r.choice(["mk(n, 3)", "v0", "r0.xs", "mk(40, 1)"])}', '  v2 := mk(n + 1, 4)',
               f'  r1 := {r.choice(["mkr(n, 5)", "r0"])}', '  o := W.{ r: mkr(n, 6), n }', '  acc := 0',
               '  kept: Vector<Vector<ELEM>> = []', '  rows: Vector<R> = []', '  fs: Vector<fn() Int> = []']
     lines += ['  d: Dict<Int, Vector<ELEM>> = Dict.new()', '  for k in 1..4 { d[k] = mk(n + k, k) }',
               '  es: Vector<E> = [.Vv(v1), .No, .Rr(r1), .Both(r0, v0), .Vv(mk(5, 5))]']
+    if seen and tasks:
+        lines.append(f'task{idx} := Task.spawn(fn() Int {{ see() }})')
+        lines.append(f'acc = (acc + task{idx}.await()) % 1000003')
     for _ in range(r.randrange(1, 4)):
         for _ in range(r.randrange(3)):
             stmt(1, 3, 'n', 0.5)
@@ -172,8 +187,11 @@ def gen(r, idx):
     lines.append('  acc = (acc + dg(v0) + dg(v1) * 3 + dg(v2) * 5 + dr(o.r)) % 1000003')
     lines.append('  for x in d.values() { acc = (acc * 3 + dg(x)) % 1000003 }')
     lines.append('  same := if r0 == r1 { 1 } else { 0 }')
-    lines.append('  acc * 10 + dr(r0) * 7 + dr(r1) * 11 + same')
-    lines.append('}')
+    if top:
+        lines.append(f'println("top {idx} ${{acc * 10 + dr(r0) * 7 + dr(r1) * 11 + same}}")')
+    else:
+        lines.append('  acc * 10 + dr(r0) * 7 + dr(r1) * 11 + same')
+        lines.append('}')
     return '\n'.join(lines) + '\n'
 
 
@@ -185,6 +203,13 @@ def one(seed):
     count = 30
     for i in range(count):
         src += gen(r, i)
+    seen = [f'dg({v})' for v in ['v0', 'v1', 'v2'] if r.random() < 0.3]
+    seen += [f'dr({q})' for q in ['r0', 'r1', 'o.r'] if r.random() < 0.3] + ['acc'] * (r.random() < 0.3)
+    if seen:
+        src += f'fn call(f: fn() Int) Int {{ f() }}\nfn see() Int {{ ({" + ".join(seen)}) % 1000003 }}\n'
+    tasks = r.random() < 0.3
+    for i in range(8):
+        src += gen(r, i, seen, tasks and i % 3 == 0)
     # The arguments are still used after the call.
     for i in range(count):
         src += (f'for n in [2, 31, 33, 65, 200] {{\n  a := mk(n, 1)\n  b := mkr(n, 2)\n'
