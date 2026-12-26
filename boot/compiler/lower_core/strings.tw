@@ -35,7 +35,8 @@ pub fn lower_string_interp(
 
   for part in parts {
     case part {
-      .Literal(text) => {
+      // The parser puts a literal before, between and after the values, often an empty one.
+      .Literal(text) => if text != "" {
         str_parts = .append(.{ kind: .LitStr(text), ty: str_ty, span: s })
       },
       .Interpolation(expr) => {
