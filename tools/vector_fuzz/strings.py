@@ -6,8 +6,9 @@
 A program is a tree of statements that is printed as Twinkle and run here. Strings are declared
 in every kind of body, start empty or from another string, and get other strings appended in
 one or more places of a loop: with `concat`, several at once, by interpolation or by a helper.
-Rounds are skipped and loops left at any place, also inside an append. Now and then a loop also
-reads, captures, keeps or resets what it builds. All strings are kept and printed at the end,
+Rounds are skipped and loops left at any place, also inside an append, and strings returned from
+there. Conditions and parts ask for the length of a string. Now and then a loop also captures,
+keeps or resets what it builds. All strings are kept and printed at the end,
 so that a change to one that is in use elsewhere shows.
 """
 import os
@@ -52,16 +53,28 @@ class Return(Exception):
     pass
 
 
+# What a function returns: its type, a string made into that, and code that takes it out as `s`.
+RESULTS = [('String?', '.Some({})', '.Some(s) => {{ {} }}, .None => println("none")'),
+           ('Result<String, Int>', '.Ok({})', '.Ok(s) => {{ {} }}, .Err(_) => println("none")'),
+           ('Result<(Int, String), Int>', '.Ok((1, {}))', '.Ok(p) => {{ (_, s) := p  {} }}, .Err(_) => println("none")'),
+           ('String', '{}', 's => {{ {} }}')]
+
+
 class Function:
     def __init__(self, r):
-        self.r, self.names, self.work = r, 0, 0
+        self.r, self.names, self.work, self.result = r, 0, 0, r.choice(RESULTS)
 
     def name(self, kind):
         self.names += 1
         return f'{kind}{self.names}'
 
-    def cond(self, ints):
-        """A condition on the loop variables: its text, and a function from the variables."""
+    def cond(self, ints, strs=()):
+        """A condition on the variables: its text, and a function from the variables."""
+        if strs and self.r.random() < .3:
+            s, n = self.r.choice(strs), self.r.choice([1, 7, 20, 100])
+            return self.r.choice([(f'{s} == ""', lambda v: v[s] == ''), (f'"" != {s}', lambda v: v[s] != ''),
+                                  (f'!{s}.is_empty()', lambda v: v[s] != ''),
+                                  (f'{s}.len() > {n}', lambda v: len(v[s].encode()) > n)])
         i, m, k = self.r.choice(ints), self.r.choice([1, 2, 3, 5, 30]), self.r.randrange(4)
         return f'({i} + {k}) % {m} == 0', lambda v: (v[i] + k) % m == 0
 
@@ -74,6 +87,9 @@ class Function:
         if c < 6 and ints:
             i = self.r.choice(ints)
             return f'"${{{i}}}"', lambda v: str(v[i])
+        if c == 6:
+            s = self.r.choice(strs)
+            return f'"${{{s}.len()}}"', lambda v: str(len(v[s].encode()))
         n = self.r.randrange(len(CHUNKS) - (self.r.random() < .8))
         return f'chunks[{n}]', lambda v: CHUNKS[n]
 
@@ -83,13 +99,13 @@ class Function:
         leave = None
         if looping and r.random() < .1:
             # The loop goes on or is left when part of the append has been made.
-            at, (text, holds) = r.randrange(len(parts)), self.cond(ints)
+            at, (text, holds) = r.randrange(len(parts)), self.cond(ints, strs)
             how = r.choice(['break', 'continue'])
             leave, was = (holds, Break if how == 'break' else Continue), parts[at][0]
             parts[at] = (f'if {text} {{ {how} }} else {{ {was} }}', parts[at][1])
         elif ints and r.random() < .15:
             # An argument appends too, often to the same string, and that append is then lost.
-            at, (text, holds) = r.randrange(len(parts)), self.cond(ints)
+            at, (text, holds) = r.randrange(len(parts)), self.cond(ints, strs)
             inner, go = self.append(r.choice([[acc], strs]), ints, False)
             other, value = parts[at]
 
@@ -152,7 +168,7 @@ class Function:
         if c < 11 and looping or c < 5:
             return self.append(strs, ints, looping)
         if c < 14 and depth < 5 and ints:
-            text, holds = self.cond(ints)
+            text, holds = self.cond(ints, strs)
             then, go = self.branch(strs, ints, depth, looping)
             other, els = self.branch(strs, ints, depth, looping) if r.random() < .5 else ([], lambda v: None)
 
@@ -162,17 +178,19 @@ class Function:
                 return [f'case {text} {{', '  true => {', *then, '  },', '  false => {', *other, '  },', '}'], choose
             return [f'if {text} {{', *then, *(['} else {', *other] if other else []), '}'], choose
         if c == 14 and looping:
-            text, holds = self.cond(ints)
-            how = r.choice(['continue', 'break', 'break', 'return', 'try'])
+            text, holds = self.cond(ints, strs)
+            optional = self.result[0] == 'String?'
+            how = r.choice(['continue', 'break', 'break', 'return', 'return', 'try' if optional else 'return'])
+            returned = r.choice(strs)
             at = r.randrange(1, 40)
             i = r.choice(ints)
 
             def leave(v):
                 if how == 'try' and v[i] >= at or how != 'try' and holds(v):
-                    raise {'continue': Continue, 'break': Break}.get(how, Return)
+                    raise {'continue': Continue, 'break': Break}.get(how) or Return(how == 'return' and v[returned])
             if how == 'try':
                 return [f'_ := try below({i}, {at})'], leave
-            return [f'if {text} {{ {"return .None" if how == "return" else how} }}'], leave
+            return [f'if {text} {{ {"return " + self.result[1].format(returned) if how == "return" else how} }}'], leave
         if c == 15 and looping:
             s, form = r.choice(strs), r.randrange(4)
             text, holds = self.cond(ints)
@@ -234,13 +252,14 @@ class Function:
         strs = ['p']
         lines, go = self.body(strs, [], 0, False)
         s = self.r.choice(['p'] + [t.split(' := ')[0] for t in lines if t.startswith('s') and ' := ' in t])
-        text = '\n  '.join(['kept: Vector<String> = []', *lines, 'for k in kept { println(dg(k)) }', 'println(dg(p))', f'.Some({s})'])
+        text = '\n  '.join(['kept: Vector<String> = []', *lines, 'for k in kept { println(dg(k)) }', 'println(dg(p))', self.result[1].format(s)])
+        text = f'fn {name}(p: String) {self.result[0]} {{\n  {text}\n}}\n'
         v = {'kept': [], 'out': [], 'p': 'from outside'}
         try:
             go(v)
-        except Return:
-            return f'fn {name}(p: String) String? {{\n  {text}\n}}\n', v['out'] + ['none']
-        return f'fn {name}(p: String) String? {{\n  {text}\n}}\n', v['out'] + [dg(k) for k in v['kept']] + [dg(v['p']), dg(v[s])]
+        except Return as e:
+            return text, v['out'] + ['none' if e.args[0] is False else dg(e.args[0])]
+        return text, v['out'] + [dg(k) for k in v['kept']] + [dg(v['p']), dg(v[s])]
 
 
 def one(seed):
@@ -248,13 +267,14 @@ def one(seed):
     src, calls, want = HEAD, [], []
     while len(calls) < 10:
         name = f'f{len(calls)}'
+        function = Function(r)
         try:
-            text, out = Function(r).make(name)
+            text, out = function.make(name)
         except OverflowError:
             continue
         src += text
         # The argument and the chunks must be the same after each call.
-        calls.append(f'case {name}(given) {{ .Some(s) => println(dg(s)), .None => println("none") }}')
+        calls.append(f'case {name}(given) {{ {function.result[2].format("println(dg(s))")} }}')
         want += out
     every = [dg('from outside')] + [dg(c) for c in CHUNKS]
     src = 'chunks := [' + ', '.join(f'"{c}"' for c in CHUNKS) + ']\n' + src
