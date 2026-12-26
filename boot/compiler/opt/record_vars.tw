@@ -15,7 +15,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{op_atoms}
 use compiler.core_ir.{FieldId, FuncId, LocalId}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.opt.analysis.{next_local_id}
+use compiler.opt.analysis.{bodies, next_local_id}
 use compiler.opt.defer_elim.{remap_op}
 use compiler.opt.use_count.{count_uses}
 use compiler.resolver.{ResolvedEnv}
@@ -86,18 +86,6 @@ fn updates_in_loop(expr: AnfExpr, in_loop: Bool) Bool {
     }
   }
   false
-}
-
-fn bodies(op: AnfOp) Vector<AnfExpr> {
-  case op {
-    .AIf(_, a, b) => [a, b],
-    .AMatch(_, arms) => collect arm in arms {
-      arm.body
-    },
-    .ALoop(body) => [body],
-    .ADefer(body) => [body],
-    _ => [],
-  }
 }
 
 fn split_in_function(func: AnfFunctionDef, env: ResolvedEnv, methods: Dict<String, FuncId>) AnfFunctionDef {

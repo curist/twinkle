@@ -59,7 +59,7 @@ pub fn suite() runner.Suite {
       "a loop that shares the vector it writes checks every time",
       fn() {
         try assert_loops("xs[i] = 1  kept = .append(xs)", 1)
-        assert_loops("ys := xs  xs[i] = ys[0] + 1", 1)
+        assert_loops("ys := xs  xs[i] = 1  xs[0] = ys[0] + 1", 1)
       },
     )
     .test(

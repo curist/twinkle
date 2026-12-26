@@ -1,4 +1,5 @@
-//! The next free local id of a function, for passes that add locals.
+//! What several passes ask about the code: the next free local id of a function, for passes that
+//! add locals, and the bodies inside an operation.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.core_ir.{CorePattern}
@@ -166,5 +167,18 @@ fn max_local_in_op(op: AnfOp, m: Int) Int {
     .AGlobalSet(_, value) => max_local_in_atom(value, m),
     .AWrapAnyref(a, _) => max_local_in_atom(a, m),
     .AUnwrapAnyref(a, _) => max_local_in_atom(a, m),
+  }
+}
+
+/// The bodies that are part of an operation: branches, arms, a loop, a deferred body.
+pub fn bodies(op: AnfOp) Vector<AnfExpr> {
+  case op {
+    .AIf(_, a, b) => [a, b],
+    .AMatch(_, arms) => collect arm in arms {
+      arm.body
+    },
+    .ALoop(body) => [body],
+    .ADefer(body) => [body],
+    _ => [],
   }
 }
