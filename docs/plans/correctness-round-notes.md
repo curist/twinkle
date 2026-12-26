@@ -30,6 +30,8 @@ Most of these were wrong or lost silently in 0.20.0.
   statement does not change it.
 - An assignment evaluates its index once, and arguments are read before later arguments rebind them.
 - Closures and `defer` at the top level capture values, not variables. `defer` runs at the end of its block.
+- A string or vector that grows in the `else` of `if done { break }` has its new value in the rest of the
+  round, also in a `return` there. It had the one from before the loop.
 - `null` and `undefined` from the host are `.None` for `C?`. For a plain extern type they stop the call.
 - A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
 - Generated modules need the JS runtime of the same version.
