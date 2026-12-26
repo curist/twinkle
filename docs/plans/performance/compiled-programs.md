@@ -122,6 +122,23 @@ allocation.
 - Reassess numeric-loop scalar residency only where benchmarks show V8 is not
   already recovering the shape.
 
+### Queued: strings that can grow in place
+
+**Not started. Measure by hand before building anything.** Building a string in a loop is fast when the compiler recognizes the loop.
+These forms are not recognized and copy the whole string in each round, so they take time that grows with the square of the length
+(single runs, 40,000 appends; the recognized form takes 1 ms):
+
+| Form | Time |
+|---|---|
+| `s = if … { s.concat(…) } else { … }` | 342 ms |
+| String in a record field | 303 ms |
+| The whole text is read in each round | 312 ms |
+| Recursion instead of a loop | 938 ms |
+
+Idea: do what vectors do, see [runtime-uniqueness.md](../runtime-uniqueness.md). A string keeps some spare room and a mark that nobody
+else holds it, checked at run time. Adding at the front would stay slow. The risk is that ordinary short strings get slower or
+larger, so measure those, and the compiler building itself, first.
+
 ## Benchmark map
 
 | Workload | Purpose | Location |

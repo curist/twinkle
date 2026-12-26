@@ -441,6 +441,25 @@ broad rewrites unless instrumentation proves the structural cost is real.
   vectors; RRB-style concat/slice if instruction-buffer concat reappears;
   CHAMP-style HAMT layout if dict allocation/iteration locality resurfaces.
 
+### Queued: profile the compiler's own build
+
+**Not started.** Goal: a ranked list of what costs time and memory, with an estimated saving for each item. Decide what to change
+only after that. Measure on a quiet machine; include garbage collection.
+
+- **Debug information.** Writing the binary takes 0.8 to 1.0 s, but 0.4 s with `--strip-debug`, and the timing output does not show
+  that part. Likely cause, from reading the code only: `emit_wasm_parts` in `wasm.tw` looks up the line and column of the start and
+  the end of every position separately, and `registry.line_col` copies the line up to the position to count its characters.
+  Positions next to each other could share that work.
+- **`verify`.** A check of the compiler's own output. Could it be cheaper, or run only in tests and development builds?
+- The other large parts: `emit_module`, `link`, `prepare_backend`, `core_link`, `insert_ownership`.
+
+### Queued: checking that takes exponential time
+
+**Not started.** A file with many functions whose types stay open, such as `fn t() Bool { (fn(o) { o })([]) == [] }`, takes about
+twice as long with each one more: 16 take a second, 20 do not end in 8 seconds. This can hang the language server while a file
+is being edited. Start with a test that shows it, for `twk check` and for the server. A fix of this case only, not the checker
+rewrite that was decided against in [typecheck-speed.md](../typecheck-speed.md).
+
 ## Working rules for future updates
 
 - Keep only the current baseline plus durable lessons in this file.
