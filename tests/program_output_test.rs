@@ -222,3 +222,49 @@ println(trace.get())
         "[[1, 2], [9, 4]] [1, 8] [[1, 7]]\n[[7, 2], [3, 4]] 1 [5, 2]\n10901807"
     );
 }
+
+/// A variable that holds an `Option` or a `Result` can get its value on several paths.
+#[test]
+fn an_assigned_option_can_be_matched_after_a_loop_or_a_branch() {
+    let source = r#"
+type Rec = .{ name: String, n: Int }
+
+fn pick<T>(items: Vector<T>, i: Int) T? { items.get(i) }
+
+fn last(items: Vector<Rec>, change: Bool) String {
+  found: Rec? = .None
+  for i in 0..items.len() {
+    found = pick(items, i)
+  }
+  if change {
+    found = .Some(.{ name: "changed", n: 0 })
+  }
+  case found {
+    .Some(r) => "${r.name}${r.n}",
+    .None => "none",
+  }
+}
+
+fn total(n: Int) String {
+  sum: Result<Int, String> = .Ok(0)
+  for i in 0..n {
+    sum = case sum {
+      .Ok(s) => if s > 5 { .Err("over ${s}") } else { .Ok(s + i) },
+      .Err(e) => .Err(e),
+    }
+  }
+  case sum {
+    .Ok(s) => "${s}",
+    .Err(e) => e,
+  }
+}
+
+rows := [Rec.{ name: "a", n: 1 }, Rec.{ name: "b", n: 2 }]
+println("${last(rows, false)} ${last(rows, true)} ${last([], false)}")
+println("${total(3)} ${total(9)}")
+"#;
+    assert_eq!(
+        output_of("assigned-option", source),
+        "b2 changed0 none\n3 over 6"
+    );
+}

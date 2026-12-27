@@ -797,6 +797,11 @@ impl<'a> EmitCtx<'a> {
         self.local_map.get(&local_id)
     }
 
+    /// Whether the current function gives the local a value more than once.
+    pub fn is_rebound(&self, local_id: LocalId) -> bool {
+        self.assigned_locals.contains(&local_id) || self.rebound_locals.contains(&local_id)
+    }
+
     pub fn scratch_anyref_local(&self) -> u32 {
         self.scratch_anyref_local
             .expect("scratch anyref local requested before setup_locals")
@@ -1123,8 +1128,7 @@ impl<'a> EmitCtx<'a> {
                     if is_vector_builder_setup_op(op) {
                         inferred_mono = None;
                     }
-                    let erase_assignment = (self.assigned_locals.contains(local)
-                        || self.rebound_locals.contains(local))
+                    let erase_assignment = self.is_rebound(*local)
                         && inferred_mono
                             .as_ref()
                             .is_some_and(should_erase_assigned_local);

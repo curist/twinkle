@@ -1283,11 +1283,17 @@ fn restore_flow_typed_option_binding(
 /// whose Wasm type is either `Anyref` (universal) or a matching named ref type
 /// (e.g. `(ref null $option__i64)`). Storing in a mismatched ref type would
 /// cause a runtime cast failure.
+///
+/// A local that is assigned always holds the erased form. Which value it has after a loop or
+/// a branch is not known here, so the form must not depend on the value.
 fn local_can_store_typed_option(
     local: crate::ir::LocalId,
     mono: &MonoType,
     ctx: &EmitCtx<'_>,
 ) -> bool {
+    if ctx.is_rebound(local) {
+        return false;
+    }
     let Some((_, local_ty)) = ctx.local(local) else {
         return false;
     };
@@ -1508,7 +1514,10 @@ fn emit_let_binding(
             variant,
             args,
         } => {
-            let local_mono = ctx.local_mono.get(&local).cloned();
+            let local_mono = ctx.local_mono.get(&local).cloned().filter(|mono| {
+                !is_typed_general_sum_candidate(mono)
+                    || local_can_store_typed_option(local, mono, ctx)
+            });
             let mut instrs =
                 emit_variant_literal(*type_id, *variant, args, &bind_ty, local_mono.as_ref(), ctx);
             instrs.push(Instr::LocalSet(bind_idx));
