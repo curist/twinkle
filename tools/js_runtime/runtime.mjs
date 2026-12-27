@@ -723,10 +723,12 @@ export const hasJspi =
 
 function makeTaskUnavailableImports() {
   const unavailable = () => {
-    throw new Error(
+    const e = new Error(
       "Task concurrency requires a JSPI-capable runtime " +
       "(WebAssembly.Suspending/promising). This engine does not provide it.",
     );
+    e.code = "TWINKLE_NO_JSPI";
+    throw e;
   };
   return {
     task_create: unavailable,
