@@ -369,9 +369,15 @@ impl TypeChecker {
         } else {
             match self.synth_block(&decl.body) {
                 Ok(body_ty) => {
-                    let body_ty = self.zonk(&body_ty);
-                    if let Some(MonoType::MetaVar(id)) = sig.ret.as_ref() {
-                        self.meta_subst.insert(*id, body_ty.clone());
+                    let mut body_ty = self.zonk(&body_ty);
+                    if let Some(MonoType::MetaVar(id)) = sig.ret {
+                        if body_ty == MonoType::MetaVar(id) {
+                            // Only calls of itself give the result, so it never returns one.
+                            body_ty = MonoType::Never;
+                            self.meta_subst.insert(id, MonoType::Never);
+                        } else {
+                            let _ = self.solve_meta(id, body_ty.clone(), decl.body.span);
+                        }
                     }
                     // Update the function signature with the inferred return type
                     // so later source-order lookups can reuse it. If the type still

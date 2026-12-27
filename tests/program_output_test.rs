@@ -683,3 +683,19 @@ job.await()
 "#;
     assert_eq!(output_of("changed_during_call", source), "1 2");
 }
+
+#[test]
+fn a_function_without_a_result_type_can_call_only_itself() {
+    let source = r#"
+fn stop(n: Int) {
+  if n == 0 { error("stopped") } else { stop(n - 1) }
+}
+
+fn text(s: String) String { if s == "" { stop(2) } else { s } }
+
+fn number(n: Int) Int { if n == 0 { stop(2) } else { n } }
+
+println("${text("a")} ${number(3)}")
+"#;
+    assert_eq!(output_of("calls_only_itself", source), "a 3");
+}
