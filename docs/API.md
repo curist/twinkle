@@ -316,7 +316,7 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.starts_with(prefix)` | `fn(s: String, prefix: String) Bool` | Prefix check |
 | `.ends_with(suffix)` | `fn(s: String, suffix: String) Bool` | Suffix check |
 | `.split(sep)` | `fn(s: String, sep: String) Vector<String>` | Split on separator (empty sep returns `[s]`) |
-| `.lines()` | `fn(s: String) Vector<String>` | Split on newlines (handles both `\n` and `\r\n`). A newline at the end gives an empty last line; an empty string has no lines |
+| `.lines()` | `fn(s: String) Vector<String>` | Split on newlines (handles both `\n` and `\r\n`). A newline at the end gives an empty last line; an empty string has no lines. A `\r` at the very end is left out too |
 | `.trim()` | `fn(s: String) String` | Strip leading/trailing ASCII whitespace |
 | `.trim_start()` | `fn(s: String) String` | Strip leading ASCII whitespace only |
 | `.trim_end()` | `fn(s: String) String` | Strip trailing ASCII whitespace only |
@@ -705,7 +705,8 @@ input.
 | `Match.text()` | `fn(m: Match) String` | Whole-match text |
 
 Supported syntax: literals, `.`, character classes and ranges (`[abc]`, `[a-z]`,
-`[^...]`), predefined classes (`\d \w \s` and uppercase negations), greedy and
+`[^...]`), predefined classes (`\d \w \s`, and outside of `[...]` their uppercase
+negations), greedy and
 lazy quantifiers (`* + ? {m} {m,} {m,n}`, each with a trailing `?` for the lazy
 form), capturing, non-capturing, and named groups, alternation, `^`/`$`, and
 escapes (`\n \t \r \f \v \\` and escaped metacharacters). Replacement templates
@@ -765,10 +766,10 @@ Path manipulation (string-based, no I/O).
 | `is_absolute` | `fn(path: String) Bool` | Starts with `/` |
 | `join` | `fn(base: String, part: String) String` | Join two path segments |
 | `join_all` | `fn(parts: Vector<String>) String` | Join multiple segments |
-| `dirname` | `fn(path: String) String` | Directory component |
-| `basename` | `fn(path: String) String` | Filename component |
+| `dirname` | `fn(path: String) String` | Directory component: what is before the last `/`, so `a/b/` gives `a/b` |
+| `basename` | `fn(path: String) String` | Filename component: what is after the last `/`, so `a/b/` gives an empty string |
 | `stem` | `fn(path: String) String` | Filename without extension |
-| `extension` | `fn(path: String) String` | Extension including dot |
+| `extension` | `fn(path: String) String` | Extension including dot, or an empty string. `.profile` and `..` have none |
 | `normalize` | `fn(path: String) String` | Canonicalize (resolve `.` and `..`) |
 
 ### `@std.fs`
