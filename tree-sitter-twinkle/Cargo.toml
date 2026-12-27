@@ -1,7 +1,7 @@
 [package]
 name = "tree-sitter-twinkle"
 description = "Twinkle grammar for tree-sitter"
-version = "0.1.0"
+version = "0.1.6"
 authors = ["curist <curist.cyc@gmail.com>"]
 license = "MIT"
 readme = "README.md"
