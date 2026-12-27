@@ -29,10 +29,13 @@ fn without_blank_lines(src: String) String {
   src.split("\n").filter(fn(line) { line.trim() != "" }).join("\n").concat("\n")
 }
 
-// The program alone, in its usual format: without the comment and without blank lines.
+// The program alone, in its usual format and without blank lines. Those of `src` count: above an
+// extern item one decides whether a comment goes into the block with it. So a line that has only
+// the comment goes away as a whole, and does not leave a blank one.
 fn bare_format(src: String, comment: String) String? {
-  bare := src.split("/".concat(comment)).join("").split(comment).join("")
-  formatted := try format_source(without_blank_lines(bare))
+  lines := src.split("\n").filter(fn(line) { !["/${comment}", comment].contains(line.trim()) })
+  bare := lines.join("\n").split("/".concat(comment)).join("").split(comment).join("")
+  formatted := try format_source(bare)
   .Some(without_blank_lines(formatted))
 }
 
@@ -93,6 +96,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("fmt comment positions")
     .test("in declarations", check_program("declarations"))
+    .test("in extern items", check_program("externs"))
     .test("in case and cond", check_program("arms"))
     .test("in statements", check_program("statements"))
     .test("in expressions", check_program("expressions"))

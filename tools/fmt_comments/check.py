@@ -122,6 +122,12 @@ class Formatter:
         return p.stderr
 
 
+def without_marks(text):
+    """The text without the added comments. A line that has only such a comment goes away as a
+    whole: an empty line in its place would separate what is above it from what is below."""
+    return MARK.sub('', re.sub(r'^[ \t]*///?@\d+@\n', '', text, flags=re.M))
+
+
 def without_blanks(text):
     return re.sub(r'\n([ \t]*\n)+', '\n', text).lstrip('\n')
 
@@ -169,17 +175,24 @@ def places(src, args):
 def check(path, args, fmt):
     with open(path) as f:
         src = f.read()
+    if MARK.search(src):
+        sys.exit(f'{path} already has a comment like the ones that this tool adds')
     found = list(places(src, args))
     variants = [v[2] for v in found]
-    bare = [MARK.sub('', v) for v in variants]
-    plain = fmt.format([without_blanks(b) for b in bare])
+    bare = [without_marks(v) for v in variants]
+    # An empty line can decide where a comment belongs: above an extern item, whether it goes into
+    # the block with it. So the formatter gets the empty lines, and only the results are compared
+    # without them.
+    plain = fmt.format(bare)
     again = fmt.format([p or '' for p in plain])
     keep = [i for i, p in enumerate(plain) if p is not None and again[i] is not None]
     failures = [('the result without the comment does not parse', *found[i], plain[i])
                 for i, p in enumerate(plain) if p is not None and again[i] is None]
+    failures += [('a second run changes it, also without the comment', *found[i], plain[i])
+                 for i in keep if again[i] != plain[i]]
     once = fmt.format([variants[i] for i in keep])
     twice = fmt.format([o or '' for o in once])
-    stripped = fmt.format([without_blanks(MARK.sub('', o or '')) for o in once])
+    stripped = fmt.format([without_marks(o or '') for o in once])
     # The comments that a file already has can move, when there is a new one next to them.
     shape = (lambda t: [t[a:b] for a, b in tokens(t)[0]]) if args.tracked else without_blanks
     good = []

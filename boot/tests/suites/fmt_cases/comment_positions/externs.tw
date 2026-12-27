@@ -1,0 +1,45 @@
+//! Extern items with comments, to be merged into blocks.
+
+// Near the top.
+
+// The first one.
+extern math fn floor(x: Float) Float
+// The second one.
+extern math fn ceil(x: Float) Float // behind it
+
+/// After an empty line.
+extern math {
+  // In a block.
+  fn sqrt(x: Float) Float
+
+  type Handle
+  // At its end.
+}
+
+// Apart from the block.
+
+/// Right above the block.
+extern console {
+  fn log(text: String)
+}
+/// With documentation.
+extern console type Console
+extern host fn alone(
+  a: Int, // a
+  b: Int,
+) Int?
+
+// Not exported.
+
+extern host fn many(a: Int) Int
+/// Exported.
+pub extern host fn shown() Int
+pub extern host type Shown
+
+fn twice(n: Int) Int {
+  n * 2
+}
+
+// Behind a function.
+extern host type Last
+println("${twice(2)}")
