@@ -39,6 +39,8 @@ Most of these were wrong or lost silently in 0.20.0.
 ## Changed after 0.21.1
 
 - A very long function no longer turns off the optimizer for the whole program.
+- Compile time no longer explodes with the number of loops in a function: 250 of them add about a second,
+  where they took almost a minute.
 - Passing a value of a recursive type to a function with a bound, as in `same(Tree.Node(Box.{ v: 1 }, []))`,
   ended in "compiler stack exhausted" if `Box<T>` had its own `eq` and the literal had no other type.
 - A `to_string` or `compare` whose bounds lead back to the same type satisfies its contract, as `eq` did.
@@ -83,8 +85,6 @@ Most of these were wrong or lost silently in 0.20.0.
 ## Known limits
 
 - Comparing two `Dict<Int, Vector<...>>` takes up to 1.7 times as long as in 0.20.0.
-- Compile time of a function with very many loops grows fast: 100 loops 6 s, 250 loops about 50 s. The
-  ownership analysis causes it.
 - Types from other modules appear as `Named(25)` or `ExternRef(25)` in some messages.
 - Errors about a key type can point at the use inside a generic function instead of the call.
 - A recursive function without a result annotation that is used at two types may need one.

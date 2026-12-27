@@ -209,8 +209,6 @@ concretely throughout the codebase. This triggers the Path 3 → Path 4 mismatch
 ### Artifacts
 
 - `boot/repros/nested_variant_pattern_repro.tw` — basic nested pattern tests
-- `boot/repros/nested_variant_pattern_faithful_nested.tw` — faithful repro (nested form)
-- `boot/repros/nested_variant_pattern_faithful_two_step.tw` — faithful repro (two-step form)
 - `boot/repros/nested_variant_minimal.tw` — comprehensive nested pattern tests
   covering Color, Shape, Animal, Result, Option<Option>, and TypeDef patterns
 - `boot/repros/arm_chain_binding_test.tw` — tests arm-chain matches (< 3 arms)
