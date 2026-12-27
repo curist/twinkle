@@ -22,238 +22,264 @@
 /// After this pass no `ADefer` nodes remain; the WAT backend sees none.
 use std::collections::HashMap;
 
-use crate::ir::anf::analysis::collect_free_locals;
+use crate::ir::anf::analysis::{collect_closure_captures_in, collect_free_locals};
 use crate::ir::anf::{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Atom};
-use crate::ir::core::{CorePattern, LocalId};
+use crate::ir::core::{CorePattern, FuncId, LocalId};
 
-pub fn eliminate_defers(func: AnfFunctionDef) -> AnfFunctionDef {
-    let mut next_local = next_local_id(&func);
-    let body = elim(func.body, &[], &[], None, false, &mut next_local);
-    AnfFunctionDef { body, ..func }
+pub fn eliminate_defers(mut functions: Vec<AnfFunctionDef>) -> Vec<AnfFunctionDef> {
+    let mut elim = DeferElim {
+        // The snapshots of a function are also locals of the closures in its deferred
+        // expressions, so no other function may use their ids.
+        next_local: functions.iter().map(next_local_id).max().unwrap_or(0),
+        renamed: Vec::new(),
+    };
+    for func in &mut functions {
+        let body = std::mem::replace(&mut func.body, AnfExpr::Continue);
+        func.body = elim.elim(body, &[], &[], None, false);
+    }
+
+    let index_of: HashMap<_, _> = functions
+        .iter()
+        .enumerate()
+        .map(|(i, func)| (func.func_id, i))
+        .collect();
+    let mut renamed = elim.renamed;
+    while let Some((func_id, names)) = renamed.pop() {
+        let func = &mut functions[index_of[&func_id]];
+        note_renamed_captures(&func.body, &names, &mut renamed);
+        let body = std::mem::replace(&mut func.body, AnfExpr::Continue);
+        func.body = remap_expr(body, &names);
+    }
+    functions
 }
 
-/// Recursively rewrite `expr`, threading the active defer lists.
-///
-/// `fn_defers` — declared order (will be reversed on insertion).
-/// `loop_defers` — declared order (will be reversed on insertion).
-/// `branch_start` — `Some(n)` when inside an AIf/AMatch branch.  `n` is the
-///   length of `loop_defers` when the branch was entered, so `loop_defers[n..]`
-///   are the defers registered inside this branch (block-scoped).  Terminal `Atom`
-///   nodes fire only those branch-local defers.  `None` outside any branch.
-///   `Return`/`Break`/`Continue` always fire all active defers regardless.
-/// `in_loop` — true when inside a loop body. Controls whether a non-branch
-///   terminal `Atom` fires only loop_defers (loop iteration end) or all defers
-///   (function exit).
-fn elim(
-    expr: AnfExpr,
-    fn_defers: &[AnfExpr],
-    loop_defers: &[AnfExpr],
-    branch_start: Option<usize>,
-    in_loop: bool,
-    next_local: &mut u32,
-) -> AnfExpr {
-    match expr {
-        // ── ADefer: register and continue into body ───────────────────────────
-        AnfExpr::Let { local: _, op, body } if matches!(*op, AnfOp::ADefer(_)) => {
-            let AnfOp::ADefer(d) = *op else {
-                unreachable!()
-            };
+/// The new names that the locals which a closure captures have in its function.
+type RenamedCaptures = (FuncId, HashMap<LocalId, LocalId>);
 
-            // Defer capture-by-value: snapshot each free local referenced by
-            // the deferred expression into a fresh local at registration time,
-            // then rewrite the deferred body to read those snapshot locals.
-            let captures = collect_defer_captures(&d);
-            let mut remap = HashMap::new();
-            let mut snapshots = Vec::with_capacity(captures.len());
-            for src in captures {
-                let snap = LocalId(*next_local);
-                *next_local += 1;
-                remap.insert(src, snap);
-                snapshots.push((src, snap));
-            }
-            let deferred = if remap.is_empty() {
-                *d
-            } else {
-                remap_expr(*d, &remap)
-            };
-
-            // Add to loop_defers only — fn_defers is set by the loop handler
-            // when entering a loop (it folds loop_defers into fn_defers).
-            let mut new_loop = loop_defers.to_vec();
-            new_loop.push(deferred);
-
-            // The Let wrapper and the binding local are dropped — the ADefer op
-            // produced void and had no observable result beyond registration.
-            let rewritten_tail = elim(
-                *body,
-                fn_defers,
-                &new_loop,
-                branch_start,
-                in_loop,
-                next_local,
-            );
-            prepend_snapshot_inits(snapshots, rewritten_tail)
+/// Note the closures made in `expr` that capture a local with a new name.
+fn note_renamed_captures(
+    expr: &AnfExpr,
+    names: &HashMap<LocalId, LocalId>,
+    renamed: &mut Vec<RenamedCaptures>,
+) {
+    for (func_id, captures) in collect_closure_captures_in(expr) {
+        let captured: HashMap<_, _> = captures
+            .iter()
+            .filter_map(|local| Some((*local, *names.get(local)?)))
+            .collect();
+        if !captured.is_empty() {
+            renamed.push((func_id, captured));
         }
+    }
+}
 
-        // ── ALoop: reset loop_defers; fold old loop_defers into fn_defers ────
-        AnfExpr::Let { local, op, body } if matches!(*op, AnfOp::ALoop { .. }) => {
-            let AnfOp::ALoop { body: loop_body } = *op else {
-                unreachable!()
-            };
-            // Inside the loop, fn_defers grows by the current loop_defers;
-            // loop_defers resets to empty.
-            let mut inner_fn = fn_defers.to_vec();
-            inner_fn.extend_from_slice(loop_defers);
-            // Loop body is a tail position for the iteration (not a branch).
-            let new_loop_body = elim(*loop_body, &inner_fn, &[], None, true, next_local);
-            let new_op = AnfOp::ALoop {
-                body: Box::new(new_loop_body),
-            };
-            // Continuation (rest after the loop) keeps original defer lists.
-            let new_body = elim(
-                *body,
-                fn_defers,
-                loop_defers,
-                branch_start,
-                in_loop,
-                next_local,
-            );
-            AnfExpr::Let {
-                local,
-                op: Box::new(new_op),
-                body: Box::new(new_body),
+struct DeferElim {
+    next_local: u32,
+    renamed: Vec<RenamedCaptures>,
+}
+
+impl DeferElim {
+    /// Recursively rewrite `expr`, threading the active defer lists.
+    ///
+    /// `fn_defers` — declared order (will be reversed on insertion).
+    /// `loop_defers` — declared order (will be reversed on insertion).
+    /// `branch_start` — `Some(n)` when inside an AIf/AMatch branch.  `n` is the
+    ///   length of `loop_defers` when the branch was entered, so `loop_defers[n..]`
+    ///   are the defers registered inside this branch (block-scoped).  Terminal `Atom`
+    ///   nodes fire only those branch-local defers.  `None` outside any branch.
+    ///   `Return`/`Break`/`Continue` always fire all active defers regardless.
+    /// `in_loop` — true when inside a loop body. Controls whether a non-branch
+    ///   terminal `Atom` fires only loop_defers (loop iteration end) or all defers
+    ///   (function exit).
+    fn elim(
+        &mut self,
+        expr: AnfExpr,
+        fn_defers: &[AnfExpr],
+        loop_defers: &[AnfExpr],
+        branch_start: Option<usize>,
+        in_loop: bool,
+    ) -> AnfExpr {
+        match expr {
+            // ── ADefer: register and continue into body ───────────────────────────
+            AnfExpr::Let { local: _, op, body } if matches!(*op, AnfOp::ADefer(_)) => {
+                let AnfOp::ADefer(d) = *op else {
+                    unreachable!()
+                };
+
+                // Defer capture-by-value: snapshot each free local referenced by
+                // the deferred expression into a fresh local at registration time,
+                // then rewrite the deferred body to read those snapshot locals.
+                let captures = collect_defer_captures(&d);
+                let mut remap = HashMap::new();
+                let mut snapshots = Vec::with_capacity(captures.len());
+                for src in captures {
+                    let snap = LocalId(self.next_local);
+                    self.next_local += 1;
+                    remap.insert(src, snap);
+                    snapshots.push((src, snap));
+                }
+                note_renamed_captures(&d, &remap, &mut self.renamed);
+                let deferred = if remap.is_empty() {
+                    *d
+                } else {
+                    remap_expr(*d, &remap)
+                };
+
+                // Add to loop_defers only — fn_defers is set by the loop handler
+                // when entering a loop (it folds loop_defers into fn_defers).
+                let mut new_loop = loop_defers.to_vec();
+                new_loop.push(deferred);
+
+                // The Let wrapper and the binding local are dropped — the ADefer op
+                // produced void and had no observable result beyond registration.
+                let rewritten_tail = self.elim(*body, fn_defers, &new_loop, branch_start, in_loop);
+                prepend_snapshot_inits(snapshots, rewritten_tail)
             }
-        }
 
-        // ── General Let: recurse into op sub-expressions and body ─────────────
-        AnfExpr::Let { local, op, body } => {
-            let new_op = elim_op(*op, fn_defers, loop_defers, in_loop, next_local);
-            let new_body = elim(
-                *body,
-                fn_defers,
-                loop_defers,
-                branch_start,
-                in_loop,
-                next_local,
-            );
-            AnfExpr::Let {
-                local,
-                op: Box::new(new_op),
-                body: Box::new(new_body),
+            // ── ALoop: reset loop_defers; fold old loop_defers into fn_defers ────
+            AnfExpr::Let { local, op, body } if matches!(*op, AnfOp::ALoop { .. }) => {
+                let AnfOp::ALoop { body: loop_body } = *op else {
+                    unreachable!()
+                };
+                // Inside the loop, fn_defers grows by the current loop_defers;
+                // loop_defers resets to empty.
+                let mut inner_fn = fn_defers.to_vec();
+                inner_fn.extend_from_slice(loop_defers);
+                // Loop body is a tail position for the iteration (not a branch).
+                let new_loop_body = self.elim(*loop_body, &inner_fn, &[], None, true);
+                let new_op = AnfOp::ALoop {
+                    body: Box::new(new_loop_body),
+                };
+                // Continuation (rest after the loop) keeps original defer lists.
+                let new_body = self.elim(*body, fn_defers, loop_defers, branch_start, in_loop);
+                AnfExpr::Let {
+                    local,
+                    op: Box::new(new_op),
+                    body: Box::new(new_body),
+                }
             }
-        }
 
-        // ── Return: prepend all defers (LIFO) before returning ──────────────
-        AnfExpr::Return(v) => {
-            // prepend_defers executes the last element first, so place outer
-            // defers first and inner loop defers last to preserve true LIFO.
-            let all: Vec<AnfExpr> = fn_defers
-                .iter()
-                .chain(loop_defers.iter())
-                .cloned()
-                .collect();
-            prepend_defers(all, AnfExpr::Return(v))
-        }
-
-        // ── Break: prepend loop_defers (LIFO) before breaking ─────────────────
-        AnfExpr::Break(v) => prepend_defers(loop_defers.to_vec(), AnfExpr::Break(v)),
-
-        // ── Continue: prepend loop_defers (LIFO) before continuing ────────────
-        AnfExpr::Continue => prepend_defers(loop_defers.to_vec(), AnfExpr::Continue),
-
-        // ── Terminal Atom ──────────────────────────────────────────────────────
-        // Inside a branch (branch_start = Some(n)): block-scoped — fire only
-        // defers registered inside this branch (loop_defers[n..]).
-        // In loop body tail: fire loop_defers only (iteration end, like continue).
-        // In function body tail: fire all defers (function exit).
-        AnfExpr::Atom(a) => match branch_start {
-            Some(n) => {
-                // Block-scoped: fire only defers registered since entering this branch.
-                let branch_local: Vec<AnfExpr> = loop_defers[n..].to_vec();
-                prepend_defers(branch_local, AnfExpr::Atom(a))
+            // ── General Let: recurse into op sub-expressions and body ─────────────
+            AnfExpr::Let { local, op, body } => {
+                let new_op = self.elim_op(*op, fn_defers, loop_defers, in_loop);
+                let new_body = self.elim(*body, fn_defers, loop_defers, branch_start, in_loop);
+                AnfExpr::Let {
+                    local,
+                    op: Box::new(new_op),
+                    body: Box::new(new_body),
+                }
             }
-            None if in_loop => {
-                // End of loop iteration — only loop-body-local defers.
-                prepend_defers(loop_defers.to_vec(), AnfExpr::Atom(a))
-            }
-            None => {
-                // Function exit — all defers.
+
+            // ── Return: prepend all defers (LIFO) before returning ──────────────
+            AnfExpr::Return(v) => {
+                // prepend_defers executes the last element first, so place outer
+                // defers first and inner loop defers last to preserve true LIFO.
                 let all: Vec<AnfExpr> = fn_defers
                     .iter()
                     .chain(loop_defers.iter())
                     .cloned()
                     .collect();
-                prepend_defers(all, AnfExpr::Atom(a))
+                prepend_defers(all, AnfExpr::Return(v))
             }
-        },
-    }
-}
 
-/// Recurse into ops that contain sub-expressions.
-fn elim_op(
-    op: AnfOp,
-    fn_defers: &[AnfExpr],
-    loop_defers: &[AnfExpr],
-    in_loop: bool,
-    next_local: &mut u32,
-) -> AnfOp {
-    match op {
-        // Branches are block-scoped: pass branch_start=Some(loop_defers.len()) so
-        // terminal Atom nodes fire only the defers registered inside this branch.
-        AnfOp::AIf {
-            cond,
-            then_branch,
-            else_branch,
-        } => {
-            let bs = Some(loop_defers.len());
+            // ── Break: prepend loop_defers (LIFO) before breaking ─────────────────
+            AnfExpr::Break(v) => prepend_defers(loop_defers.to_vec(), AnfExpr::Break(v)),
+
+            // ── Continue: prepend loop_defers (LIFO) before continuing ────────────
+            AnfExpr::Continue => prepend_defers(loop_defers.to_vec(), AnfExpr::Continue),
+
+            // ── Terminal Atom ──────────────────────────────────────────────────────
+            // Inside a branch (branch_start = Some(n)): block-scoped — fire only
+            // defers registered inside this branch (loop_defers[n..]).
+            // In loop body tail: fire loop_defers only (iteration end, like continue).
+            // In function body tail: fire all defers (function exit).
+            AnfExpr::Atom(a) => match branch_start {
+                Some(n) => {
+                    // Block-scoped: fire only defers registered since entering this branch.
+                    let branch_local: Vec<AnfExpr> = loop_defers[n..].to_vec();
+                    prepend_defers(branch_local, AnfExpr::Atom(a))
+                }
+                None if in_loop => {
+                    // End of loop iteration — only loop-body-local defers.
+                    prepend_defers(loop_defers.to_vec(), AnfExpr::Atom(a))
+                }
+                None => {
+                    // Function exit — all defers.
+                    let all: Vec<AnfExpr> = fn_defers
+                        .iter()
+                        .chain(loop_defers.iter())
+                        .cloned()
+                        .collect();
+                    prepend_defers(all, AnfExpr::Atom(a))
+                }
+            },
+        }
+    }
+
+    /// Recurse into ops that contain sub-expressions.
+    fn elim_op(
+        &mut self,
+        op: AnfOp,
+        fn_defers: &[AnfExpr],
+        loop_defers: &[AnfExpr],
+        in_loop: bool,
+    ) -> AnfOp {
+        match op {
+            // Branches are block-scoped: pass branch_start=Some(loop_defers.len()) so
+            // terminal Atom nodes fire only the defers registered inside this branch.
             AnfOp::AIf {
                 cond,
-                then_branch: Box::new(elim(
-                    *then_branch,
-                    fn_defers,
-                    loop_defers,
-                    bs,
-                    in_loop,
-                    next_local,
-                )),
-                else_branch: Box::new(elim(
-                    *else_branch,
-                    fn_defers,
-                    loop_defers,
-                    bs,
-                    in_loop,
-                    next_local,
-                )),
+                then_branch,
+                else_branch,
+            } => {
+                let bs = Some(loop_defers.len());
+                AnfOp::AIf {
+                    cond,
+                    then_branch: Box::new(self.elim(
+                        *then_branch,
+                        fn_defers,
+                        loop_defers,
+                        bs,
+                        in_loop,
+                    )),
+                    else_branch: Box::new(self.elim(
+                        *else_branch,
+                        fn_defers,
+                        loop_defers,
+                        bs,
+                        in_loop,
+                    )),
+                }
             }
-        }
-        AnfOp::AMatch { scrutinee, arms } => {
-            let bs = Some(loop_defers.len());
-            AnfOp::AMatch {
-                scrutinee,
-                arms: arms
-                    .into_iter()
-                    .map(|AnfMatchArm { pattern, body }| AnfMatchArm {
-                        pattern,
-                        body: elim(body, fn_defers, loop_defers, bs, in_loop, next_local),
-                    })
-                    .collect(),
+            AnfOp::AMatch { scrutinee, arms } => {
+                let bs = Some(loop_defers.len());
+                AnfOp::AMatch {
+                    scrutinee,
+                    arms: arms
+                        .into_iter()
+                        .map(|AnfMatchArm { pattern, body }| AnfMatchArm {
+                            pattern,
+                            body: self.elim(body, fn_defers, loop_defers, bs, in_loop),
+                        })
+                        .collect(),
+                }
             }
-        }
-        // ALoop inside an op (not a Let): same reset logic as the Let arm.
-        // Loop body is a tail position (not a branch value).
-        AnfOp::ALoop { body } => {
-            let mut inner_fn = fn_defers.to_vec();
-            inner_fn.extend_from_slice(loop_defers);
-            AnfOp::ALoop {
-                body: Box::new(elim(*body, &inner_fn, &[], None, true, next_local)),
+            // ALoop inside an op (not a Let): same reset logic as the Let arm.
+            // Loop body is a tail position (not a branch value).
+            AnfOp::ALoop { body } => {
+                let mut inner_fn = fn_defers.to_vec();
+                inner_fn.extend_from_slice(loop_defers);
+                AnfOp::ALoop {
+                    body: Box::new(self.elim(*body, &inner_fn, &[], None, true)),
+                }
             }
+            // ADefer in op position means it was never inside a Let — invalid ANF.
+            // lower_anf always wraps ADefer as the op of a Let node.
+            AnfOp::ADefer(_) => {
+                unreachable!("ADefer in op position — invalid ANF; should always appear as Let op")
+            }
+            other => other,
         }
-        // ADefer in op position means it was never inside a Let — invalid ANF.
-        // lower_anf always wraps ADefer as the op of a Let node.
-        AnfOp::ADefer(_) => {
-            unreachable!("ADefer in op position — invalid ANF; should always appear as Let op")
-        }
-        other => other,
     }
 }
 

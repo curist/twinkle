@@ -318,6 +318,13 @@ pub fn collect_closure_captures(functions: &[AnfFunctionDef]) -> HashMap<FuncId,
     captures
 }
 
+/// The same for the closures that `expr` makes.
+pub fn collect_closure_captures_in(expr: &AnfExpr) -> HashMap<FuncId, HashSet<LocalId>> {
+    let mut captures = HashMap::new();
+    collect_closure_captures_expr(expr, &mut captures);
+    captures
+}
+
 fn collect_closure_captures_expr(expr: &AnfExpr, captures: &mut HashMap<FuncId, HashSet<LocalId>>) {
     if let AnfExpr::Let { op, body, .. } = expr {
         collect_closure_captures_op(op, captures);

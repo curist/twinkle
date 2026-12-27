@@ -699,3 +699,28 @@ println("${text("a")} ${number(3)}")
 "#;
     assert_eq!(output_of("calls_only_itself", source), "a 3");
 }
+
+#[test]
+fn a_closure_in_a_defer_sees_the_values_at_the_defer() {
+    let source = r#"
+fn f(n: Int, k: Int) Int {
+  defer {
+    g := fn(a: Int) Int {
+      defer println("inner ${[a].map(fn(x) { x + n + k })}")
+      h := fn(b: Int) Int { b * n }
+      h(a) + k
+    }
+    println("outer ${g(2)}")
+  }
+  n = 50
+  k = 60
+  n + k
+}
+
+println("${f(3, 4)}")
+"#;
+    assert_eq!(
+        output_of("closure_in_defer", source),
+        "inner [9]\nouter 10\n110"
+    );
+}

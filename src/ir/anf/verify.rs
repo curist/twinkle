@@ -23,7 +23,7 @@
 //!
 //! - **Post-lowering gate** (`compile_backend_anf`): all checks including `op_result_mono`
 //! - **Post-optimization gate** (`compile_backend_opt`): structural + type checks, no `op_result_mono`
-//! - **Per-pass hooks** (`optimize_func`): debug-only mid-optimization checks after each pass
+//! - **Per-pass hooks** (`optimize_module`): debug-only mid-optimization checks after each pass
 //!
 //! # Release-mode policy
 //!

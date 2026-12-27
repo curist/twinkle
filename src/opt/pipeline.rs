@@ -1,17 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::ir::anf::analysis::{
     collect_closure_captures, collect_free_locals, collect_init_binding_locals,
 };
 use crate::ir::anf::{AnfFunctionDef, AnfModule};
-use crate::ir::core::{FuncId, LocalId};
+use crate::ir::core::LocalId;
 use crate::opt::defer_elim::eliminate_defers;
 use crate::opt::passes::{
     branch_simplify, constant_fold, copy_propagate_with_pinned, dead_let_elim,
 };
-use crate::opt::uniqueness::{
-    TinyWrapperSummary, collect_tiny_wrapper_summaries, uniqueness_rewrite,
-};
+use crate::opt::uniqueness::{collect_tiny_wrapper_summaries, uniqueness_rewrite};
 use crate::opt::use_count::{collect_assigned_locals, count_uses};
 
 #[cfg(debug_assertions)]
@@ -58,24 +56,6 @@ fn run_peephole_passes(mut func: AnfFunctionDef, pinned: &HashSet<LocalId>) -> A
     func
 }
 
-/// Run all peephole optimization passes to a fixed point on a single function,
-/// then run uniqueness-based rewrites/annotations.
-pub fn optimize_func(
-    func: AnfFunctionDef,
-    pinned: &HashSet<LocalId>,
-    wrappers: &HashMap<FuncId, TinyWrapperSummary>,
-) -> AnfFunctionDef {
-    // eliminate_defers must run before peephole passes: branch_simplify would
-    // otherwise hoist ADefer nodes out of constant-condition branches into the
-    // enclosing function scope, breaking block-scoped defer semantics.
-    let mut func = eliminate_defers(func);
-    #[cfg(debug_assertions)]
-    verify_function_after_pass(&func, "eliminate_defers");
-    func = run_peephole_passes(func, pinned);
-    uniqueness_rewrite(&mut func, wrappers);
-    func
-}
-
 /// Optimize every function in an ANF module.
 pub fn optimize_module(module: AnfModule) -> AnfModule {
     let module_globals = collect_module_globals(&module);
@@ -83,16 +63,11 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
     // eliminate_defers first: branch_simplify (in peephole) would otherwise
     // hoist ADefer nodes out of constant-condition branches, breaking block-scoped
     // defer semantics.
-    let defer_eliminated = module
-        .functions
-        .into_iter()
-        .map(|func| {
-            let func = eliminate_defers(func);
-            #[cfg(debug_assertions)]
-            verify_function_after_pass(&func, "eliminate_defers");
-            func
-        })
-        .collect::<Vec<_>>();
+    let defer_eliminated = eliminate_defers(module.functions);
+    #[cfg(debug_assertions)]
+    for func in &defer_eliminated {
+        verify_function_after_pass(func, "eliminate_defers");
+    }
 
     let peepholed = defer_eliminated
         .into_iter()
