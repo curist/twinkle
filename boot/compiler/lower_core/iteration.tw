@@ -156,6 +156,17 @@ fn setup_indexed_iter(
   }
 }
 
+// Whether the expression is a range written in place whose step is one.
+fn has_unit_step(range: CoreExpr, ctx: LowerCtx) Bool {
+  case range.kind {
+    .Call(callee, _) => case callee.kind {
+      .GlobalFunc(id) => id == ctx.builtins.id("range") or id == ctx.builtins.id("range_from"),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   int_ty := MonoType.Int
   bool_ty := MonoType.Bool
@@ -259,11 +270,17 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   end_value := record_get_expr(range_local, end_fid, int_ty, s)
 
   // A step of more than one may go past the largest or smallest Int, and wrap, without
-  // meeting `end`. The value is then on the wrong side of the one before it. With a step of
-  // one, as in `a..b`, only the first comparison is left after constant folding.
+  // meeting `end`. The value is then on the wrong side of the one before it. A loop over
+  // `a..b` cannot do that, and does without the check: it would double the code.
+  unit_step := has_unit_step(setup.iter_core, ctx)
   previous_value := CoreExpr.{ kind: .BinOp(.Sub, current_value, step_value), ty: int_ty, span: s }
   is_done := fn(reached: BinOp, long_step: BinOp, unit: Int, wrapped: BinOp) CoreExpr {
     at_end := bool_op(reached, current_value, end_value)
+
+    if unit_step {
+      return at_end
+    }
+
     has_wrapped := choose(
       bool_op(.Gt, local_expr(setup.idx_local, int_ty, s), int_lit(0)),
       bool_op(wrapped, current_value, previous_value),
