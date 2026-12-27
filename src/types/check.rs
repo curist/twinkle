@@ -3318,6 +3318,11 @@ impl TypeChecker {
 
     fn synth_index(&mut self, base: &Expr, index: &Expr, _span: Span) -> Result<MonoType, ()> {
         let base_ty = self.synth_expr(base)?;
+        let base_ty = self.zonk(&base_ty);
+        if let Some(elem_ty) = self.index_read_bound_elem(&base_ty) {
+            self.check_expr(index, &MonoType::Int)?;
+            return Ok(elem_ty);
+        }
 
         match base_ty {
             MonoType::Vector(elem_ty) => {

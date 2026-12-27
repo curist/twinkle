@@ -400,6 +400,25 @@ println("${first.to_string()} ${rest[0].to_string()} ${box.value == .Some(67)}")
     assert_eq!(output_of("literal-types", source), "65 66 true");
 }
 
+/// `b[i]` reads from any type parameter with an `IndexRead` bound.
+#[test]
+fn a_type_parameter_with_a_bound_can_be_indexed() {
+    let source = r#"
+fn sum<C: IndexRead<Int>>(c: C) Int {
+  total := 0
+  for i in 0..c.len() {
+    total = total + c[i]
+  }
+  total
+}
+
+fn first<C: IndexRead<Byte>>(c: C) Int { c[0].to_int() }
+
+println("${sum([1, 2, 3])} ${first("ab")}")
+"#;
+    assert_eq!(output_of("indexed-parameter", source), "6 97");
+}
+
 /// Modules run in another order than they are compiled in. A variable inside a top-level
 /// statement of one must not be taken for a module variable of the other.
 #[test]

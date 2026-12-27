@@ -2814,6 +2814,14 @@ impl Lowerer {
                         callee: Box::new(func_expr),
                         args: vec![base_expr, index_expr],
                     })
+                } else if matches!(base_ty, Some(MonoType::Var(_))) {
+                    // The checker found an `IndexRead` bound on the type parameter.
+                    Some(CoreExprKind::ContractCall {
+                        contract: "IndexRead".to_string(),
+                        method: "at".to_string(),
+                        receiver: Box::new(base_expr),
+                        args: vec![index_expr],
+                    })
                 } else {
                     let result_ty = match base_ty {
                         Some(MonoType::Vector(inner)) => *inner,
