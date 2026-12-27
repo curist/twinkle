@@ -17,7 +17,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 ## Built-in Types
 
 ### `Option<T>`
-```tw
+```tw fragment
 type Option<T> = { None, Some(T) }
 ```
 Shorthand: `T?` is equivalent to `Option<T>`.
@@ -53,7 +53,7 @@ fn first_valid(a: Int?, b: Int?) Int? {
 ```
 
 ### `Result<T, E>`
-```tw
+```tw fragment
 type Result<T, E> = { Ok(T), Err(E) }
 ```
 Shorthand: `T!E` is equivalent to `Result<T, E>`.
@@ -139,13 +139,13 @@ Lazy iterator type.
 | `Iterator.to_vector` | `fn<T>(it: Iterator<T>) Vector<T>` | Materialize iterator into a vector. Equivalent to `collect x in it { x }`. Traverses the full iterator — infinite iterators will not terminate. O(n) memory. The iterator itself is persistent and can be reused. |
 
 Supporting types:
-```tw
+```tw fragment
 type IterItem<T> = .{ value: T, rest: Iterator<T> }
 type UnfoldStep<T, S> = { Done, Yield(T, S) }
 ```
 
 ### `Order`
-```tw
+```tw fragment
 type Order = { Lt, Eq, Gt }
 ```
 Comparison result type used by `sort_by` and primitive comparators.
@@ -162,7 +162,7 @@ Comparison result type used by `sort_by` and primitive comparators.
 work with generic helpers that require `Stringify` (e.g. `assert.equal`).
 
 Comparators can be passed directly as function references:
-```tw
+```tw fragment
 nums.sort_by(Int.compare)
 names.sort_by(String.compare)
 ```
@@ -184,12 +184,12 @@ names.sort_by(String.compare)
 | `Int.is_negative` | `fn(n: Int) Bool` | True when `n < 0` |
 | `Int.sign` | `fn(n: Int) Int` | `-1`, `0`, or `1` by sign |
 | `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`). Only 2^63, the divisor of the smallest `Int` and itself or 0, does not fit and wraps |
-| `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`) |
+| `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`). One that does not fit in an `Int` wraps |
 | `Int.pow` | `fn(base: Int, exp: Int) Int` | Integer exponentiation; traps on negative `exp`; `pow(0,0)=1` |
 | `Int.isqrt` | `fn(n: Int) Int` | Floor of the integer square root; traps when `n < 0` |
 | `Int.to_hex` | `fn(n: Int) String` | Render `n` as lowercase hexadecimal, no `0x` prefix, leading `-` for negatives (signed); `"0"` for zero |
 
-```tw
+```tw fragment
 lo.max(0).min(width)   // clamp via chained dot-calls
 i.clamp(0, xs.len())   // or directly
 i.inc()                // i + 1
@@ -225,12 +225,12 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `Int.to_string` | `fn(n: Int) String` | Convert `Int` to `String` |
-| `Float.to_string` | `fn(f: Float) String` | Convert `Float` to `String` |
+| `Float.to_string` | `fn(f: Float) String` | Shortest digits that read back as the same value, as in JavaScript: `1e21`, `NaN`, `Infinity`. Negative zero gives `0` |
 | `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest, with halves toward +∞. What is rounded is the number that `to_string` prints, so `1.45.to_fixed(1)` is `1.5`. Negative `digits` clamp to 0; NaN and the infinities give `NaN`, `Infinity` and `-Infinity` |
 | `Bool.to_string` | `fn(b: Bool) String` | Convert `Bool` to `String` |
 | `String.to_string` | `fn(s: String) String` | Identity (returns input) |
 | `Int.from_string` | `fn(s: String) Option<Int>` | Parse decimal digits with an optional `+` or `-`; `None` for anything else, also for spaces and for a number that does not fit in `Int` |
-| `Float.from_string` | `fn(s: String) Option<Float>` | Parse string to `Float` |
+| `Float.from_string` | `fn(s: String) Option<Float>` | Parse a whole string as a decimal number. Spaces around it and `Infinity` are accepted. `.None` if it is empty or not a number, `NaN` included |
 | `Int.to_float` | `fn(n: Int) Float` | Convert `Int` to `Float` |
 | `Float.to_int` | `fn(f: Float) Int` | Convert to `Int`, dropping the fraction (`2.9` gives `2`, `-2.9` gives `-2`). Traps on NaN and on numbers outside the range of `Int` |
 | `Float.bits` | `fn(f: Float) Int` | Return the IEEE 754 bit pattern of the float as an `Int` |
@@ -316,7 +316,7 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.starts_with(prefix)` | `fn(s: String, prefix: String) Bool` | Prefix check |
 | `.ends_with(suffix)` | `fn(s: String, suffix: String) Bool` | Suffix check |
 | `.split(sep)` | `fn(s: String, sep: String) Vector<String>` | Split on separator (empty sep returns `[s]`) |
-| `.lines()` | `fn(s: String) Vector<String>` | Split on newlines (handles both `\n` and `\r\n`) |
+| `.lines()` | `fn(s: String) Vector<String>` | Split on newlines (handles both `\n` and `\r\n`). A newline at the end gives an empty last line; an empty string has no lines |
 | `.trim()` | `fn(s: String) String` | Strip leading/trailing ASCII whitespace |
 | `.trim_start()` | `fn(s: String) String` | Strip leading ASCII whitespace only |
 | `.trim_end()` | `fn(s: String) String` | Strip trailing ASCII whitespace only |
@@ -356,7 +356,7 @@ Persistent vector with structural sharing. Literal syntax: `[1, 2, 3]`.
 | `.get(i)` | `fn<T>(v: Vector<T>, i: Int) Option<T>` | Safe index lookup. O(log n) |
 | `.set(i, val)` | `fn<T>(v: Vector<T>, i: Int, val: T) Option<Vector<T>>` | Safe update at index. O(log n) |
 | `.concat(other)` | `fn<T>(v: Vector<T>, other: Vector<T>) Vector<T>` | Concatenate two vectors structurally. O(log n), sharing both operands' trees |
-| `.slice(start, end)` | `fn<T>(v: Vector<T>, start: Int, end: Int) Vector<T>` | Subvector `[start, end)`. O(log n), sharing the source tree except boundary spines. Also written `v[start..end]` (the `Sliceable` contract) |
+| `.slice(start, end)` | `fn<T>(v: Vector<T>, start: Int, end: Int) Vector<T>` | Subvector `[start, end)`. O(log n), sharing the source tree except boundary spines. Traps unless `0 <= start <= end <= len`; `String.slice` clamps instead. Also written `v[start..end]` (the `Sliceable` contract) |
 | `.gather(idx)` | `fn<T>(xs: Vector<T>, idx: Vector<Int>) Vector<T>` | Bulk index: `result[k] = xs[idx[k]]`, length `idx.len()`. Traps on OOB index. Permute/select/duplicate in one op |
 | `.map(f)` | `fn<A,B>(xs: Vector<A>, f: fn(A) B) Vector<B>` | Transform each element |
 | `.filter(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A>` | Keep elements where `f` returns true |
@@ -422,7 +422,7 @@ collections, raw `Vector<T>` may still be faster due to lower overhead.
 
 The pop operations return a `Pop<T>` payload (the queue's own type):
 
-```tw
+```tw fragment
 pub type Pop<T> = .{ value: T, rest: Queue<T> }
 ```
 
@@ -468,7 +468,7 @@ for the heap when priorities arrive incrementally or you only need the top few.
 `pop` returns a `Pop<T>` payload (the heap's own type, distinct from
 `@std.queue`'s `Pop`):
 
-```tw
+```tw fragment
 pub type Pop<T> = .{ value: T, rest: Heap<T> }
 ```
 
@@ -553,7 +553,7 @@ seen: Set<Int> = Set.new()
 seen = seen.insert(3).insert(7)
 seen.contains(7)                   // true
 Set.from_vector([1, 1, 2]).len()   // 2
-for k in seen { ... }              // iterate directly
+for k in seen { println(k) }       // iterate directly
 ```
 
 ## Operators
@@ -697,7 +697,7 @@ input.
 | `regexp.must_with(pattern, opts)` | `fn(pattern: String, opts: CompileOptions) Regexp` | Compile with flags or trap |
 | `.test(s)` | `fn(re: Regexp, s: String) Bool` | True if the pattern matches anywhere |
 | `.find(s)` | `fn(re: Regexp, s: String) Match?` | Leftmost match, if any |
-| `.find_all(s)` | `fn(re: Regexp, s: String) Iterator<Match>` | Non-overlapping matches, including empty-match progress |
+| `.find_all(s)` | `fn(re: Regexp, s: String) Iterator<Match>` | Non-overlapping matches. After an empty match the search goes on one character later, as in JavaScript |
 | `.replace(s, repl)` | `fn(re: Regexp, s: String, repl: String) String` | Replace the first match |
 | `.replace_all(s, repl)` | `fn(re: Regexp, s: String, repl: String) String` | Replace every match |
 | `Match.group(i)` | `fn(m: Match, i: Int) String?` | Capture text by index, or `.None` if absent/unmatched |
@@ -710,6 +710,9 @@ lazy quantifiers (`* + ? {m} {m,} {m,n}`, each with a trailing `?` for the lazy
 form), capturing, non-capturing, and named groups, alternation, `^`/`$`, and
 escapes (`\n \t \r \f \v \\` and escaped metacharacters). Replacement templates
 expand `$0`..`$9`, with `$$` for a literal dollar.
+
+A backslash before any other letter stands for that letter, without an error: `\b`
+is a `b` and not a word boundary, and `\x41` is `x41`.
 
 **Flags** are ASCII-only and can be set globally (via `CompileOptions`) or inline:
 
@@ -770,7 +773,8 @@ Path manipulation (string-based, no I/O).
 
 ### `@std.fs`
 
-File system operations. Functions return `Result` types with `FsError`.
+File system operations. Functions return `Result` types with `FsError`; a failure
+without a case of its own is `.Other` with the message of the system.
 
 ```tw
 type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
@@ -787,7 +791,7 @@ type DirEntry = .{ name: String, kind: EntryKind }
 | `write_bytes` | `fn(path: String, bytes: Vector<Byte>) !FsError` | Write bytes to file |
 | `write_buffer` | `fn(path: String, buf: Buffer) !FsError` | Write bytes directly from a linear-memory buffer |
 | `mkdirp` | `fn(path: String) !FsError` | Create directory (and parents) |
-| `list_dir` | `fn(path: String) Vector<DirEntry>!FsError` | List directory entries |
+| `list_dir` | `fn(path: String) Vector<DirEntry>!FsError` | List directory entries, in no particular order. The kind is that of a link's target |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
 ### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
@@ -837,7 +841,7 @@ Process and environment.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `args` | `fn() Vector<String>` | Command-line arguments |
+| `args` | `fn() Vector<String>` | The path of the program, then its arguments: those after `--` in `twk run file.tw -- a b` |
 | `env` | `fn(name: String) Option<String>` | Environment variable lookup |
 | `cwd` | `fn() String` | Current working directory |
 | `exit` | `fn(code: Int) Never` | Exit process (never returns) |
@@ -942,7 +946,7 @@ r := qr._1   // 2
 
 // Value-and-rest multi-return (see Vector.pop):
 case [1, 2, 3].pop() {
-  .Some(p) => use(p._0, p._1),   // 3, [1, 2]
+  .Some(p) => println("${p._0} ${p._1}"),   // 3 [1, 2]
   .None => {},
 }
 ```

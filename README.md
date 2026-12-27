@@ -92,6 +92,9 @@ npm install -g @twinkle-lang/twinkle   # CLI
 npm install @twinkle-lang/twinkle      # library
 ```
 
+It needs Node.js 22 or newer. Programs that use tasks or channels, and `twk lsp`, need a
+version with WebAssembly JSPI, such as 24.24 or 26.
+
 See [docs/js-embedding.md](docs/js-embedding.md) for CLI usage and the
 JavaScript embedding/extern-wiring guide.
 

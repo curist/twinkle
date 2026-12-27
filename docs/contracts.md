@@ -30,7 +30,7 @@ other modules too. Only a call by name, as in `x.to_string()`, needs a public on
 
 Multiple bounds use `+`:
 
-```tw
+```tw fragment
 fn assert_equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
   if actual == expected { .Ok(()) } else { .Err(actual.to_string()) }
 }
@@ -40,7 +40,7 @@ fn assert_equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> 
 
 Required method:
 
-```tw
+```tw fragment
 to_string(self) -> String
 ```
 
@@ -87,7 +87,7 @@ fn to_string(p: Point) String {
 
 Required method:
 
-```tw
+```tw fragment
 eq(self, other: Self) -> Bool
 ```
 
@@ -164,7 +164,7 @@ type defines one.
 
 Required method:
 
-```tw
+```tw fragment
 compare(self, other: Self) -> Order
 ```
 
