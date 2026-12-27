@@ -207,6 +207,10 @@ fn lower_expr(
         }
 
         CoreExprKind::BinOp { op, left, right } => {
+            if left.ty == MonoType::Void {
+                // The only value of the type is equal to itself.
+                return AnfExpr::Atom(Atom::ALitBool(*op == crate::syntax::ast::BinOp::Eq));
+            }
             let operand_ty = binop_kind_from(*op, &left.ty);
             let [left_atom, right_atom] =
                 atomize_operands([left, right], next_temp, accum, op_result_mono);
@@ -906,6 +910,7 @@ mod tests {
             param_tys: vec![],
             body,
             return_ty: MonoType::Int,
+            eq_method_of: None,
         };
 
         let mut next_temp = 2;

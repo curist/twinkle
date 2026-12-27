@@ -48,8 +48,10 @@ pub fn eliminate_dead_code_with_roots(
     }
     // Preserve generic functions until monomorphization runs after linked Core IR.
     // Otherwise they can be stripped before deferred contract-backed calls are resolved.
+    // The same holds for the `eq` of a type, which `==` calls.
     for func in &module.functions {
-        if is_generic_func(func) && reachable.insert(func.func_id) {
+        if (is_generic_func(func) || func.eq_method_of.is_some()) && reachable.insert(func.func_id)
+        {
             queue.push_back(func.func_id);
         }
     }
@@ -402,6 +404,7 @@ mod tests {
             param_tys: vec![],
             body,
             return_ty: MonoType::Void,
+            eq_method_of: None,
         }
     }
 

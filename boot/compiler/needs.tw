@@ -56,26 +56,12 @@ pub fn in_plain(need: Need) Need {
   }
 }
 
-/// `needs` with `need`, unless it is there.
-///
-/// This does not use `==` on a `Need`. The stage0 compiler, which builds the first stage of this
-/// one, compares enum values that contain records or vectors by identity, so no error would ever
-/// be there and `signature_needs.settle` would not end.
+/// `needs` with `need`, unless it is there. A type parameter is a key once, whatever hashes it.
 pub fn add_need(needs: Vector<Need>, need: Need) Vector<Need> {
   is_known := needs.any(fn(other) {
-    case need {
-      .Key(name, _) => case other {
-        .Key(other_name, _) => name == other_name,
-        _ => false,
-      },
-      .Method(name, method_name) => case other {
-        .Method(other_name, other_method) => name == other_name and method_name == other_method,
-        _ => false,
-      },
-      .Fails(_, _) => case other {
-        .Fails(_, _) => need.to_string() == other.to_string(),
-        _ => false,
-      },
+    case (need, other) {
+      (.Key(name, _), .Key(other_name, _)) => name == other_name,
+      _ => need == other,
     }
   })
 

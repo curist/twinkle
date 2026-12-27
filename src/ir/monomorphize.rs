@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::intrinsics::registry;
 use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, FunctionDef, MatchArm};
+use crate::ir::equality::EqualityFunctions;
 use crate::types::ty::{MonoType, method_receiver_type_id};
 
 // ─── Public helpers (also used by tests) ─────────────────────────────────────
@@ -188,7 +189,7 @@ fn infer_call_subst(
 }
 
 /// Canonical short string for a type, used when naming specialisations.
-fn type_key(ty: &MonoType) -> String {
+pub fn type_key(ty: &MonoType) -> String {
     match ty {
         MonoType::Int => "Int".to_string(),
         MonoType::Float => "Float".to_string(),
@@ -1149,7 +1150,7 @@ fn rewrite_calls_in_kind(
 /// Rewrites all `GlobalFunc` references to use specialised FuncIds.
 /// Drops original generic `FunctionDef`s — no `MonoType::Var` survives.
 ///
-/// If the module contains no generic functions, returns it unchanged.
+/// Comparisons with `==` get their concrete meaning on the way, see [`EqualityFunctions`].
 pub fn monomorphize(mut module: CoreModule) -> CoreModule {
     // Clone generic FunctionDefs so we can later consume module.functions freely.
     let generic_owned: Vec<FunctionDef> = module
@@ -1158,10 +1159,6 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
         .filter(|f| is_generic(f))
         .cloned()
         .collect();
-
-    if generic_owned.is_empty() {
-        return module;
-    }
 
     // Build lookup map from cloned copies.
     let generic_funcs: HashMap<FuncId, &FunctionDef> =
@@ -1183,15 +1180,28 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
     let mut queue: VecDeque<(FuncId, HashMap<String, MonoType>)> = VecDeque::new();
     let mut processed: HashSet<(FuncId, Vec<MonoType>)> = HashSet::new();
 
-    // Seed: collect instantiations from all non-generic functions.
-    for func in &module.functions {
-        if !is_generic(func) {
-            collect_instantiations(&func.body, &module, &generic_funcs, &mut queue);
+    let mut fresh_func_id = || {
+        while prelude_ids.contains(&next_func_id) {
+            next_func_id += 1;
         }
+        next_func_id += 1;
+        FuncId(next_func_id - 1)
+    };
+    let mut equality = EqualityFunctions::default();
+    let mut new_funcs: Vec<FunctionDef> = Vec::new();
+
+    // Seed: collect instantiations from all non-generic functions.
+    let mut concrete: Vec<FunctionDef> = Vec::new();
+    for mut func in module.functions.iter().filter(|f| !is_generic(f)).cloned() {
+        equality.resolve(&mut func.body, &module, &mut fresh_func_id);
+        concrete.push(func);
+    }
+    new_funcs.extend(equality.take_written());
+    for func in concrete.iter().chain(&new_funcs) {
+        collect_instantiations(&func.body, &module, &generic_funcs, &mut queue);
     }
 
     // Process queue; each specialisation may reveal transitive instantiations.
-    let mut new_funcs: Vec<FunctionDef> = Vec::new();
     while let Some((orig_fid, subst)) = queue.pop_front() {
         let gf = match generic_funcs.get(&orig_fid) {
             Some(f) => *f,
@@ -1219,17 +1229,12 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
         }
         processed.insert(key.clone());
 
-        // Assign fresh FuncId and record the mapping, skipping prelude IDs.
-        while prelude_ids.contains(&next_func_id) {
-            next_func_id += 1;
-        }
-        let new_fid = FuncId(next_func_id);
-        next_func_id += 1;
+        let new_fid = fresh_func_id();
         spec_map.insert(key, new_fid);
 
         // Clone and substitute all type annotations.
         let suffix = type_args.iter().map(type_key).collect::<Vec<_>>().join("_");
-        let specialised = FunctionDef {
+        let mut specialised = FunctionDef {
             func_id: new_fid,
             name: format!("{}__{}", gf.name, suffix),
             params: gf.params.clone(),
@@ -1240,20 +1245,24 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
                 .collect(),
             body: apply_subst_to_expr(&gf.body, &subst),
             return_ty: apply_mono_subst(&gf.return_ty, &subst),
+            eq_method_of: None,
         };
 
         // Collect transitive instantiations from the now-concrete body.
-        collect_instantiations(&specialised.body, &module, &generic_funcs, &mut queue);
-        new_funcs.push(specialised);
+        equality.resolve(&mut specialised.body, &module, &mut fresh_func_id);
+        let mut added = equality.take_written();
+        added.push(specialised);
+        for func in &added {
+            collect_instantiations(&func.body, &module, &generic_funcs, &mut queue);
+        }
+        new_funcs.extend(added);
     }
 
     // Rewrite all call sites; drop original generic defs.
     let module_for_rewrite = module.clone();
     let prelude_sort_fid = resolve_prelude_vector_sort(&module_for_rewrite);
-    let rewritten: Vec<FunctionDef> = module
-        .functions
+    let rewritten: Vec<FunctionDef> = concrete
         .into_iter()
-        .filter(|f| !is_generic(f))
         .map(|f| {
             rewrite_calls_in_func(
                 f,
@@ -1520,6 +1529,7 @@ mod tests {
             param_tys,
             body,
             return_ty,
+            eq_method_of: None,
         }
     }
 

@@ -181,14 +181,6 @@ fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
   .Keep(b)
 }
 
-// Compares ids, since the stage0 compiler compares atoms by identity.
-fn is_local(a: Atom, local: LocalId) Bool {
-  case a {
-    .ALocal(l) => l.id == local.id,
-    _ => false,
-  }
-}
-
 fn call_args(op: AnfOp) Vector<Atom> {
   case op {
     .ACall(_, args) => args,
@@ -211,7 +203,7 @@ fn put_in_place(
     names[id] = inl.fresh(f.op_result_mono[id])
   }
   for p, i in f.params {
-    is_target := target.map(fn(x) { is_local(args[i], x) }).unwrap_or(false)
+    is_target := target.map(fn(x) { args[i] == .ALocal(x) }).unwrap_or(false)
     names[p.local.id] = if is_target {
       target.unwrap().id
     } else {
@@ -221,7 +213,7 @@ fn put_in_place(
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
   updated := case (target, value_of(body)) {
-    (.Some(x), .Some(a)) => is_local(a, x),
+    (.Some(x), .Some(a)) => a == .ALocal(x),
     _ => false,
   }
   body = inl.walk(body, true, nesting + 1)
@@ -231,8 +223,9 @@ fn put_in_place(
     splice_branch(without_return(body), result, rest, inl.types.get())
   }
   for p, i in f.params {
-    if !is_local(args[i], .{ id: names[p.local.id].unwrap_or(-1) }) {
-      body = .Let(LocalId.{ id: names[p.local.id].unwrap_or(-1) }, .AInit(args[i]), sp, body)
+    param := LocalId.{ id: names[p.local.id].unwrap_or(-1) }
+    if args[i] != .ALocal(param) {
+      body = .Let(param, .AInit(args[i]), sp, body)
     }
   }
   body
@@ -242,7 +235,7 @@ fn put_in_place(
 fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) LocalId? {
   case rest {
     .Let(_, .AAssign(x, .ALocal(from)), _, _) => {
-      once := args.filter(fn(a) { is_local(a, x) }).len() == 1
+      once := args.filter(fn(a) { a == .ALocal(x) }).len() == 1
       same_type := inl.types.get()[x.id] == inl.types.get()[result.id]
       if from.id == result.id and once and same_type and inl.uses[result.id] == .Some(1) {
         .Some(x)

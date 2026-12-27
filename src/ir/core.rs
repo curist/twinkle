@@ -253,6 +253,71 @@ impl CoreExpr {
         }
     }
 
+    /// Call `f` with each direct part, as [`Self::for_each_child`] does, to change it.
+    pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut CoreExpr)) {
+        use CoreExprKind::*;
+        match &mut self.kind {
+            LitInt(_)
+            | LitFloat(_)
+            | LitBool(_)
+            | LitStr(_)
+            | LitVoid
+            | Local(_)
+            | GlobalLocal(_)
+            | GlobalFunc(_)
+            | MakeClosure { .. }
+            | Continue => {}
+            Let { value, body, .. } => {
+                f(value);
+                f(body);
+            }
+            BinOp { left, right, .. } => {
+                f(left);
+                f(right);
+            }
+            Call {
+                callee: first,
+                args,
+            }
+            | ContractCall {
+                receiver: first,
+                args,
+                ..
+            } => {
+                f(first);
+                args.iter_mut().for_each(f);
+            }
+            If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                f(cond);
+                f(then_branch);
+                f(else_branch);
+            }
+            Match { scrutinee, arms } => {
+                f(scrutinee);
+                arms.iter_mut().for_each(|arm| f(&mut arm.body));
+            }
+            Break { value } | Return { value } => value.iter_mut().for_each(|v| f(v)),
+            Record { fields, .. } => fields.iter_mut().for_each(|(_, v)| f(v)),
+            Variant { args, .. } | ArrayLit { elements: args } => args.iter_mut().for_each(f),
+            Index { base, index: other }
+            | RecordUpdate {
+                base, value: other, ..
+            } => {
+                f(base);
+                f(other);
+            }
+            Assign { value: part, .. }
+            | UnOp { expr: part, .. }
+            | Loop { body: part }
+            | RecordGet { target: part, .. }
+            | Defer(part) => f(part),
+        }
+    }
+
     /// Whether this assigns the variable `id`.
     pub fn assigns(&self, id: LocalId) -> bool {
         if matches!(self.kind, CoreExprKind::Assign { local, .. } if local == id) {
@@ -316,6 +381,8 @@ pub struct FunctionDef {
     pub param_tys: Vec<MonoType>,
     pub body: CoreExpr,
     pub return_ty: MonoType,
+    /// The type of this module that has this function as its method `eq`.
+    pub eq_method_of: Option<TypeId>,
 }
 
 /// Module in Core IR

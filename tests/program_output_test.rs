@@ -276,6 +276,78 @@ println("${total(3)} ${total(9)}")
     );
 }
 
+/// Values with parts are compared part by part, however deep a record is in them.
+#[test]
+fn values_are_equal_if_their_parts_are() {
+    let source = r#"
+type Point = .{ x: Int, name: String }
+type Shape = { Empty, Dot(Point), Line(Vector<Point>, Int) }
+type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
+
+fn at(x: Int) Point { .{ x, name: "p${x}" } }
+
+fn same<T>(a: T, b: T) Bool { a == b }
+
+fn tree(x: Int) Tree<Point> { .Node(.Leaf, at(x), .Node(.Leaf, at(0), .Leaf)) }
+
+fn index(keys: Vector<Int>) Dict<Int, Point> {
+  d: Dict<Int, Point> = Dict.new()
+  for k in keys {
+    d[k] = at(k)
+  }
+  d
+}
+
+fn point(x: Int) Result<Point, String> {
+  if x > 0 { .Ok(at(x)) } else { .Err("none") }
+}
+
+println("${at(1) == at(1)} ${at(1) == at(2)} ${at(1) != at(1)}")
+println("${Shape.Dot(at(1)) == .Dot(at(1))} ${Shape.Dot(at(1)) == .Empty}")
+println("${Shape.Line([at(1)], 2) == .Line([at(1)], 2)} ${Shape.Empty != .Empty}")
+println("${[at(1), at(2)] == [at(1), at(2)]} ${[at(1)] == [at(1), at(2)]}")
+println("${tree(1) == tree(1)} ${tree(1) == tree(2)} ${same(tree(3), tree(3))}")
+println("${index([1, 2]) == index([2, 1])} ${index([1]) == index([2])}")
+println("${point(1) == point(1)} ${point(1) == point(0)} ${point(0) == point(0)}")
+println("${(1, at(1)) == (1, at(1))} ${Option.Some(at(1)) == .Some(at(2))}")
+"#;
+    let expected = "true false false
+true false
+true false
+true false
+true false true
+true false
+true false true
+true false";
+    assert_eq!(output_of("structural-equality", source), expected);
+}
+
+/// The `eq` of a type also decides where a value of the type is part of another one. A `Cell`
+/// is equal only to itself.
+#[test]
+fn the_eq_of_a_type_decides_what_is_equal() {
+    let source = r#"
+type User = .{ id: Int, note: String }
+type Tagged<T> = .{ value: T, tag: Int }
+
+fn eq(a: User, b: User) Bool { a.id == b.id }
+
+fn user(id: Int, note: String) User { .{ id, note } }
+
+fn tagged(id: Int, tag: Int) Tagged<User> { .{ value: user(id, "t${tag}"), tag } }
+
+fn same<T>(a: T, b: T) Bool { a == b }
+
+println("${user(1, "a") == user(1, "b")} ${user(1, "a") != user(2, "a")}")
+println("${[user(1, "a")] == [user(1, "b")]} ${same(user(1, "a"), user(1, "b"))}")
+println("${tagged(1, 2) == tagged(1, 2)} ${tagged(1, 2) == tagged(1, 3)}")
+cell := Cell.new(1)
+println("${cell == cell} ${cell == Cell.new(1)} ${[cell] == [cell]}")
+"#;
+    let expected = "true true\ntrue true\ntrue false\ntrue false true";
+    assert_eq!(output_of("own-equality", source), expected);
+}
+
 /// Modules run in another order than they are compiled in. A variable inside a top-level
 /// statement of one must not be taken for a module variable of the other.
 #[test]

@@ -2,6 +2,7 @@
 
 pub mod anf;
 pub mod core;
+pub mod equality;
 pub mod error;
 pub mod local_allocator;
 pub mod lower;

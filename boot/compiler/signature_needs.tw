@@ -241,8 +241,7 @@ type UseSite = .{
   needs: Vector<Need>,
   // Whether this use needs anything, new or not.
   has_need: Bool,
-  // The methods that are already looked at. The keys are text, since the stage0 compiler compares
-  // types by identity, and then the walk over a type that contains itself would not end.
+  // The methods that are already looked at, by the text of the type and the method.
   seen: Dict<String, (MonoType, String)>,
 }
 
@@ -356,20 +355,13 @@ fn add(at: UseSite, need: Need) UseSite {
 // Add an error at a place in the module itself.
 fn fail(at: UseSite, error: diag.DiagKind) UseSite {
   known := at.st.failures[at.m.path].unwrap_or([])
-  text := text_of(error)
-  index := known.position(fn(other) { text_of(other) == text }).unwrap_or(known.len())
+  index := known.position(fn(other) { other == error }).unwrap_or(known.len())
 
   if index == known.len() {
     at.st.failures[at.m.path] = known.append(error)
   }
 
   at.add(.Fails(.{ module: at.m.path, index }, .GenericFunction))
-}
-
-// Tells errors apart. For the reason in `add_need`, `==` does not.
-fn text_of(error: diag.DiagKind) String {
-  at := error.span()
-  "${at.file_id}:${at.start}:${at.end} ${error.message()}"
 }
 
 fn key(at: UseSite, hashed: HashedType) UseSite {
