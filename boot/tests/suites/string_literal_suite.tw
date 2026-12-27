@@ -129,6 +129,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a backslash does not carry a cooked string into the next line",
+      fn() {
+        for line_end in ["\n", "\r\n"] {
+          found := lexer.lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag.message)
+          try assert.is_true(found.contains("unterminated string literal"))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "the text of a comment ends before CRLF",
       fn() {
         toks := lex_tokens("/// a\r\nx // b\r\n// c\r\n")

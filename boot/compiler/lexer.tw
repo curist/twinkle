@@ -234,7 +234,8 @@ fn scan_string_segment(source: String, from: Int, content_start: Int) ScanString
       continue
     }
 
-    if ch == '\\' {
+    // The string cannot go on in the next line, also not behind a `\`.
+    if ch == '\\' and (i + 1 >= n or source[i + 1] != '\n') {
       escaped = true
       i = .inc()
       continue

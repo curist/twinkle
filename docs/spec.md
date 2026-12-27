@@ -1038,6 +1038,8 @@ Cooked string literals support:
 (`D800..DFFF`) and values above `10FFFF` are rejected. `"\x1b[31mred\x1b[0m"` and
 `"\u{1F44D}"` (👍) are valid.
 
+A cooked string cannot span a line, also not with a `\` at the end of the line.
+
 ### Raw string literals
 
 A raw string `r"…"` performs **no escape processing** — `\` is an ordinary
