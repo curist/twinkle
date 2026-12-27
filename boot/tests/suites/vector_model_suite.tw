@@ -118,11 +118,11 @@ fn near_edge(size: Int) Bool {
 }
 
 // Append every element of `ys` in a loop, which the compiler turns into a bulk
-// builder that starts from `xs`. Appending to `xs` itself keeps separate appends, so
-// the second name is deliberate.
+// builder that starts from `xs`. Appending to a parameter keeps separate appends, hence the
+// variable.
 fn extend<T>(xs: Vector<T>, ys: Vector<T>) Vector<T> {
-  out := xs
-  for y in ys {
+  (out, more) := (xs, ys)
+  for y in more {
     out = .append(y)
   }
   out

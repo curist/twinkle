@@ -4,8 +4,8 @@ use crate::intrinsics::registry::{self, IntrinsicDispatch};
 use crate::ir::FuncId;
 use crate::ir::lower::prelude as prelude_ids;
 use crate::runtime::types::{
-    T_VARIANT, ref_array_null, ref_pdict, ref_pdict_null, ref_pvec, ref_pvec_null,
-    ref_str_builder, ref_str_builder_null, ref_string, ref_string_null,
+    T_VARIANT, ref_array_null, ref_pdict, ref_pdict_null, ref_pvec, ref_pvec_null, ref_str_builder,
+    ref_str_builder_null, ref_string, ref_string_null,
 };
 use crate::wasm::ir::{FuncSym, HeapType, ValType};
 

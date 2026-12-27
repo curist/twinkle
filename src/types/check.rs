@@ -4180,23 +4180,12 @@ impl TypeChecker {
                     }
                 }
             }
-            // `(a, b) = e` — the LHS parses as a tuple literal desugared to a
-            // TupleN record constructor (see `parse_grouped`). Report a
-            // dedicated diagnostic rather than the generic "complex
-            // assignment target" error: tuple patterns can't be rebound in
-            // place, only freshly bound with `:=` or matched with `case`.
-            ExprKind::RecordLit {
-                name: Some(record_name),
-                ..
-            } if matches!(record_name.as_str(), "Tuple2" | "Tuple3" | "Tuple4") => {
-                self.errors.push(TypeError::UnsupportedFeature {
-                    feature: "tuple-pattern rebind",
-                    span,
-                    note: "tuple-pattern rebind not supported; use `:=` for a new binding or \
-                           `case` to match instead"
-                        .to_string(),
-                });
-                Err(())
+            // `(a, b) = e` gives existing names new values. The left side parses as a tuple
+            // literal, which is a TupleN record (see `parse_grouped`).
+            ExprKind::RecordLit { .. } if left.tuple_elements().is_some() => {
+                let expected = self.tuple_target_type(left, &mut Vec::new())?;
+                self.check_expr(right, &expected)?;
+                Ok(MonoType::Void)
             }
             _ => {
                 self.errors.push(TypeError::UnsupportedFeature {
@@ -4207,6 +4196,64 @@ impl TypeChecker {
                 });
                 Err(())
             }
+        }
+    }
+
+    /// The type that a value needs for the target `(a, b)` of a rebinding.
+    fn tuple_target_type(&mut self, target: &Expr, seen: &mut Vec<String>) -> Result<MonoType, ()> {
+        if let Some(elements) = target.tuple_elements() {
+            let Some(type_id) = tuple_type_id_for_arity(elements.len()) else {
+                return Err(());
+            };
+            let args = elements
+                .into_iter()
+                .map(|e| self.tuple_target_type(e, seen))
+                .collect::<Result<Vec<_>, ()>>()?;
+            return Ok(MonoType::Named { type_id, args });
+        }
+
+        let ExprKind::Ident(name) = &target.kind else {
+            self.errors.push(TypeError::UnsupportedFeature {
+                feature: "complex target in a tuple rebinding",
+                span: target.span,
+                note: "only names, `_` and nested tuples can be on the left".to_string(),
+            });
+            return Err(());
+        };
+
+        if name == "_" {
+            return Ok(self.fresh_meta());
+        }
+
+        if seen.contains(name) {
+            self.errors.push(TypeError::UnsupportedFeature {
+                feature: "repeated name in a tuple rebinding",
+                span: target.span,
+                note: format!("`{name}` would get two values"),
+            });
+            return Err(());
+        }
+
+        seen.push(name.clone());
+
+        if !self.in_function && self.pub_bindings.contains(name) {
+            self.errors.push(TypeError::PubBindingRebinding {
+                name: name.clone(),
+                span: target.span,
+            });
+            return Err(());
+        }
+
+        if let Some(ty) = self.local_env.lookup(name) {
+            Ok(ty.clone())
+        } else if let Some(ty) = self.value_env.lookup(name) {
+            Ok(ty)
+        } else {
+            self.errors.push(TypeError::UndefinedVariable {
+                name: name.clone(),
+                span: target.span,
+            });
+            Err(())
         }
     }
 
@@ -5132,21 +5179,28 @@ mod tests {
     }
 
     #[test]
-    fn test_tuple_pattern_rebind_is_rejected() {
-        // (a, b) = e — Task 8 deliberately left `=` unclaimed by the tuple-
-        // pattern parser, so this falls to the general Assign expression
-        // path; it must be rejected with a dedicated diagnostic rather than
-        // the generic "complex assignment target" message.
-        let result = typecheck("(a, b) := (1, 2)\n(a, b) = (3, 4)");
-        assert!(result.is_err(), "expected tuple-pattern rebind to fail");
-        let errors = result.unwrap_err();
-        assert!(
-            errors.iter().any(|e| matches!(
-                e,
-                TypeError::UnsupportedFeature { note, .. } if note.contains("rebind")
-            )),
-            "expected a diagnostic mentioning 'rebind', got: {errors:?}"
-        );
+    fn test_tuple_rebind() {
+        for good in [
+            "(a, b) = (b, a)",
+            "((a, _), b) = ((3, \"x\"), 4)",
+            "(_, _) = (1, \"x\")",
+        ] {
+            let result = typecheck(&format!("a := 1\nb := 2\n{good}"));
+            assert!(result.is_ok(), "{good}: {result:?}");
+        }
+
+        for bad in [
+            "(a, missing) = (3, 4)",
+            "(a, a) = (3, 4)",
+            "(a, (b, a)) = (3, (4, 5))",
+            "(a, b) = (3, 4, 5)",
+            "(a, b) = (\"x\", 4)",
+            "(a, 0) = (3, 4)",
+            "(a, b.x) = (3, 4)",
+        ] {
+            let result = typecheck(&format!("a := 1\nb := 2\n{bad}"));
+            assert!(result.is_err(), "{bad} should be rejected");
+        }
     }
 
     #[test]

@@ -2672,20 +2672,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "tuple-pattern rebind is a clean diagnostic",
+      "tuple rebind is an assignment expression",
       fn() {
-        src := "fn f() Int {\n  a := 1\n  b := 2\n  (a, b) = (3, 4)\n  a\n}"
-        parsed := parser.parse(src, 0)
-        try assert.is_true(parsed.diagnostics.len() >= 1)
-        found := false
+        stmt := try parse_body_stmt("fn f() Int {\n  (a, (b, _)) = (3, (4, 5))\n  a\n}", 0)
 
-        for d in parsed.diagnostics {
-          if d.message().contains("rebind") {
-            found = true
-          }
+        case stmt {
+          .Expr(es) => case es.expr.kind {
+            .Binary(.Assign, target, _) => case target.kind {
+              .Tuple(parts) => assert.equal(parts.len(), 2),
+              _ => assert.fail("expected a tuple target"),
+            },
+            _ => assert.fail("expected an assignment"),
+          },
+          _ => assert.fail("expected an expression statement"),
         }
-
-        assert.is_true(found)
       },
     )
     .test(
@@ -2701,18 +2701,16 @@ pub fn suite() runner.Suite {
             .Tuple(elems) => {
               try assert.is_true(elems.len() == 2)
 
+              try assert_wildcard_pattern(elems[1])
+
               case elems[0].kind {
                 .Tuple(inner) => {
                   try assert.is_true(inner.len() == 2)
                   try assert_ident_pattern(inner[0], "a")
-                  try assert_ident_pattern(inner[1], "b")
-                  .Ok({})
+                  assert_ident_pattern(inner[1], "b")
                 },
                 _ => assert.fail("expected nested tuple pattern"),
               }
-
-              try assert_wildcard_pattern(elems[1])
-              .Ok({})
             },
             _ => assert.fail("expected tuple pattern"),
           },

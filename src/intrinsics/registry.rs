@@ -448,8 +448,22 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
         StringFromMem
     ),
     spec!(FLOAT_BITS, "Float.bits", Intrinsic, true, true, FloatBits),
-    spec!(INT_TO_FLOAT, "Int.to_float", Intrinsic, true, true, IntToFloat),
-    spec!(FLOAT_TO_INT, "Float.to_int", Intrinsic, true, true, FloatToInt),
+    spec!(
+        INT_TO_FLOAT,
+        "Int.to_float",
+        Intrinsic,
+        true,
+        true,
+        IntToFloat
+    ),
+    spec!(
+        FLOAT_TO_INT,
+        "Float.to_int",
+        Intrinsic,
+        true,
+        true,
+        FloatToInt
+    ),
     spec!(
         INT_COMPARE,
         "Int.compare",

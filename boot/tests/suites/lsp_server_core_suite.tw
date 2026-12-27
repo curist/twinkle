@@ -603,7 +603,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "document symbols return empty while full_dirty and without inline analysis",
+      "document symbols follow an edit before the diagnostics do",
       fn() {
         opened := document_store.empty().open("file:///a.tw", "fn f() Void { }\n", .Some(1))
         warm := server_core.initial_state()
@@ -612,8 +612,6 @@ pub fn suite() runner.Suite {
         warm.diagnostics_tier = .Full
         warm.diagnostics_deadline_ms = 0.0
 
-        // A full pass warms the cache so a snapshot is available; full_dirty must
-        // still force an empty response (and never run inline analysis).
         state := warm.publish_due_diagnostics().state
         state.full_dirty = true
         req := protocol.Message.Request(.{
@@ -628,7 +626,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(req)
         out := try only_out(step)
         result := try out.decode(json.field("result", json.raw().list()))
-        try assert.equal(result.len(), 0)
+        try assert.equal(result.len(), 1)
         .Ok({})
       },
     )

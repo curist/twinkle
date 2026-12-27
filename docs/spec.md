@@ -1406,8 +1406,8 @@ meaningful names (coordinates, colors, parser state) want a record.
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
   binding patterns). `(a, b) :=` bindings and `for`/`collect` element binders
   also destructure tuples, restricted to irrefutable patterns — see
-  "Binding-position destructuring" below. Tuple-pattern *rebind*
-  (`(a, b) = expr`) and function-parameter tuple patterns are not supported.
+  "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
+  values — see "Tuple rebinding". Function-parameter tuple patterns are not supported.
 
 Tuples desugar to compiler-known nominal records `Tuple2`/`Tuple3`/`Tuple4`
 (fields `_0.._3`); the names are reserved and never written directly. Being
@@ -1471,11 +1471,29 @@ Two rules apply to every binding-position tuple pattern:
   or literal — anywhere in the binder is a **compile-time error**; use `case`
   instead.
 
-These forms don't (yet) support tuple-pattern *rebind* (`(a, b) = expr`
-reassigning already-bound names — only the declaration forms above),
-function-parameter tuple patterns, or `pub` (a module-level tuple-pattern
-`let` is always non-`pub`; `pub (a, b) := expr` is a parse error — export the
-individual names with separate `pub` bindings instead).
+These forms don't (yet) support function-parameter tuple patterns or `pub` (a
+module-level tuple-pattern `let` is always non-`pub`; `pub (a, b) := expr` is a
+parse error — export the individual names with separate `pub` bindings instead).
+
+#### Tuple rebinding
+
+`(a, b) = expr` rebinds several existing variables at once:
+
+```tw
+(a, b) = (b, a)              // swap
+(rest, digit) = divmod(rest, 10)
+((a, _), b) = ((3, 0), 4)
+```
+
+* The right-hand side is evaluated once, and completely, before any variable
+  changes.
+* The left side has names, `_` and nested tuples. A field or an element
+  (`(p.x, b) = ..`) is an error, and so is a name that appears twice.
+* Every name is an existing variable, and the rules for `name = expr` hold for
+  each: its type stays the same, and a variable from outside of the function,
+  an imported name and a `pub` name cannot be rebound. `(a, b) :=` is the form
+  for new variables; one tuple cannot mix the two.
+* Like any rebinding, it is an expression of type `Void`.
 
 ---
 

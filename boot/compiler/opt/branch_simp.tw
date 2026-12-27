@@ -8,7 +8,7 @@
 //! `AIf` result while it is a branch, so splicing has to do that instead: a value that
 //! the `AIf` would discard is discarded, and one that is never there is not used.
 
-use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, Binding, bind_all}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
 use lib.source.span
@@ -16,25 +16,37 @@ use lib.source.span
 pub type SimpResult = .{ expr: AnfExpr, changed: Bool }
 
 pub fn branch_simplify(expr: AnfExpr, types: Dict<Int, MonoType>) SimpResult {
-  case expr {
-    .Let(local, op, sp, body) => case op {
-      .AIf(.ALitBool(b), then_e, else_e) => {
-        selected := if b {
-          then_e
-        } else {
-          else_e
+  bindings: Vector<Binding> = []
+  changed := false
+  rest := expr
+
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        case op {
+          .AIf(.ALitBool(b), then_e, else_e) => {
+            selected := if b {
+              then_e
+            } else {
+              else_e
+            }
+            rest = splice_branch(selected, local, body, types)
+            changed = true
+            break
+          },
+          _ => {},
         }
-        spliced := splice_branch(selected, local, body, types)
-        .{ expr: spliced, changed: true }
+
+        r := branch_simplify_op(op, types)
+        bindings = .append(.{ local, op: r.op, sp })
+        changed = changed or r.changed
+        rest = body
       },
-      _ => {
-        op_r := branch_simplify_op(op, types)
-        body_r := branch_simplify(body, types)
-        .{ expr: .Let(local, op_r.op, sp, body_r.expr), changed: op_r.changed or body_r.changed }
-      },
-    },
-    _ => .{ expr, changed: false },
+      _ => break,
+    }
   }
+
+  .{ expr: bind_all(bindings, rest), changed }
 }
 
 // Splice a selected branch into the continuation, which reads the branch's value from
@@ -45,27 +57,32 @@ pub fn splice_branch(
   continuation: AnfExpr,
   types: Dict<Int, MonoType>,
 ) AnfExpr {
-  case branch {
-    .Atom(a) => if never_there(a, types) {
-      branch
-    } else {
-      value := if is_discarded(result_local, types) {
-        Atom.ALitVoid
-      } else {
-        a
-      }
-      .Let(result_local, .AInit(value), span.unknown(), continuation)
-    },
-    .Return(_) => branch,
-    .Break(_) => branch,
-    .Continue => branch,
-    .Let(local, op, sp, body) => .Let(
-      local,
-      op,
-      sp,
-      splice_branch(body, result_local, continuation, types),
-    ),
+  bindings: Vector<Binding> = []
+  rest := branch
+
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        bindings = .append(.{ local, op, sp })
+        rest = body
+      },
+      .Atom(a) => {
+        if !never_there(a, types) {
+          value := if is_discarded(result_local, types) {
+            Atom.ALitVoid
+          } else {
+            a
+          }
+          rest = .Let(result_local, .AInit(value), span.unknown(), continuation)
+        }
+
+        break
+      },
+      _ => break,
+    }
   }
+
+  bind_all(bindings, rest)
 }
 
 fn never_there(atom: Atom, types: Dict<Int, MonoType>) Bool {

@@ -895,6 +895,83 @@ impl Lowerer {
         acc
     }
 
+    /// Lower `(a, b) = value`. The value is kept in a local before any name gets its part, so
+    /// `(a, b) = (b, a)` swaps.
+    fn lower_tuple_rebind(
+        &mut self,
+        target: &Expr,
+        value: CoreExpr,
+        span: Span,
+    ) -> Option<CoreExpr> {
+        let void = |kind| CoreExpr {
+            kind,
+            ty: MonoType::Void,
+            span,
+        };
+
+        let Some(elements) = target.tuple_elements() else {
+            let ExprKind::Ident(name) = &target.kind else {
+                return None;
+            };
+            if name == "_" {
+                return Some(void(CoreExprKind::LitVoid));
+            }
+            let Some(local) = self.local_allocator.lookup(name) else {
+                self.errors.push(LowerError::InternalError {
+                    message: format!("no variable '{name}' to rebind"),
+                    span,
+                });
+                return None;
+            };
+            return Some(void(CoreExprKind::Assign {
+                local,
+                value: Box::new(value),
+            }));
+        };
+
+        let whole = self.local_allocator.alloc();
+        let ty = value.ty.clone();
+        let (type_id, field_tys) = match &ty {
+            MonoType::Named { type_id, args } => (*type_id, args.clone()),
+            _ => (TUPLE2_TYPE_ID, vec![]),
+        };
+        let mut writes = Vec::new();
+
+        for (i, element) in elements.into_iter().enumerate() {
+            let field = self
+                .type_env
+                .get_field_index(type_id, &format!("_{i}"))
+                .unwrap_or(i);
+            let part = CoreExpr {
+                kind: CoreExprKind::RecordGet {
+                    target: Box::new(CoreExpr {
+                        kind: CoreExprKind::Local(whole),
+                        ty: ty.clone(),
+                        span,
+                    }),
+                    field: FieldId(field),
+                },
+                ty: field_tys.get(i).cloned().unwrap_or(MonoType::Void),
+                span,
+            };
+            writes.push(self.lower_tuple_rebind(element, part, span)?);
+        }
+
+        let mut body = void(CoreExprKind::LitVoid);
+        for write in writes.into_iter().rev() {
+            body = void(CoreExprKind::Let {
+                local: self.local_allocator.alloc(),
+                value: Box::new(write),
+                body: Box::new(body),
+            });
+        }
+        Some(void(CoreExprKind::Let {
+            local: whole,
+            value: Box::new(value),
+            body: Box::new(body),
+        }))
+    }
+
     fn lower_stmt_head(&mut self, stmt: &Stmt, rest: &[Stmt], span: Span) -> Option<CoreExpr> {
         match stmt {
             Stmt::Let { pattern, value, .. } => {
@@ -1012,6 +1089,7 @@ impl Lowerer {
                     left,
                     right,
                 } = &e.kind
+                    && left.tuple_elements().is_none()
                 {
                     let rhs_core = self.lower_expr(right)?;
                     if let Some((root_local, update_expr)) = self.lower_lvalue_chain(left, rhs_core)
@@ -2520,6 +2598,10 @@ impl Lowerer {
                             local: existing_local,
                             value: Box::new(value_expr),
                         });
+                    }
+                    if left.tuple_elements().is_some() {
+                        let value = self.lower_expr(right)?;
+                        return Some(self.lower_tuple_rebind(left, value, span)?.kind);
                     }
                     // Complex lvalue: r.field = val, arr[i] = val, m[k] = val
                     let rhs_core = self.lower_expr(right)?;

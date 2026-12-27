@@ -1,0 +1,91 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.lsp.framing
+use lib.lsp.inbox
+
+fn request(id: String) String {
+  framing.encode_message("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"ask\"}")
+}
+
+fn cancel(id: String) String {
+  framing.encode_message(
+    "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\",\"params\":{\"id\":${id}}}",
+  )
+}
+
+fn edit() String {
+  framing.encode_message("{\"jsonrpc\":\"2.0\",\"method\":\"edit\"}")
+}
+
+// What the server does with all that waits, in order.
+fn drain(waiting: inbox.Inbox) (String, inbox.Inbox) {
+  done: Vector<String> = []
+
+  for true {
+    next := case waiting.next() {
+      .Some(found) => found,
+      .None => break,
+    }
+    waiting = next.inbox
+    what := case next.message {
+      .Request(req) => req.id.request_id_to_json().stringify(),
+      .Notification(note) => note.method,
+      .Response(_) => "response",
+    }
+    done = .append(
+      if next.is_cancelled {
+        "no ${what}"
+      } else {
+        what
+      },
+    )
+  }
+
+  (done.join(", "), waiting)
+}
+
+fn test_cancelled_while_waiting() Result<Void, String> {
+  text := "${request("1")}${edit()}${request("2")}${request("\"2\"")}${cancel("2")}"
+  waiting := try inbox.empty().receive(text.utf8_bytes())
+  (done, rest) := drain(waiting)
+  try assert.equal(done, "1, edit, no 2, \"2\"")
+
+  // The same id can come again.
+  again := try rest.receive(request("2").utf8_bytes())
+  (more, _) := drain(again)
+  assert.equal(more, "2")
+}
+
+fn test_cancelled_too_late() Result<Void, String> {
+  waiting := try inbox.empty().receive(request("1").utf8_bytes())
+  (_, rest) := drain(waiting)
+  late := try rest.receive("${cancel("1")}${request("1")}".utf8_bytes())
+  (done, _) := drain(late)
+  assert.equal(done, "1")
+}
+
+fn test_messages_in_pieces() Result<Void, String> {
+  waiting := inbox.empty()
+  seen: Vector<String> = []
+
+  for byte in "${request("1")}${edit()}${request("\"é\"")}".utf8_bytes() {
+    waiting = try waiting.receive([byte])
+    (done, rest) := drain(waiting)
+    waiting = rest
+
+    if done != "" {
+      seen = .append(done)
+    }
+  }
+
+  assert.equal(seen.join(", "), "1, edit, \"é\"")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp inbox")
+    .test("a request cancelled while it waits", test_cancelled_while_waiting)
+    .test("a request cancelled too late", test_cancelled_too_late)
+    .test("messages in pieces", test_messages_in_pieces)
+}

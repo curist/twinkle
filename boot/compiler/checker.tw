@@ -5864,13 +5864,8 @@ fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vecto
 
 // `name = value`. The value still has to fit a variable that cannot be rebound, since it can
 // tell the type of it.
-fn check_rebind(name: String, name_span: Span, value: Expr, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  case ctx.refused_rebinding(name, name_span) {
-    .Some(refused) => diags = .append(refused),
-    .None => {},
-  }
-
-  known: MonoType? = case ctx.lookup_local(name) {
+fn variable_type(ctx: InferCtx, name: String) MonoType? {
+  case ctx.lookup_local(name) {
     .Some(ty) => .Some(ty),
     .None => if ctx.env.has_function(name) {
       .None
@@ -5878,8 +5873,15 @@ fn check_rebind(name: String, name_span: Span, value: Expr, ctx: InferCtx, diags
       ctx.env.value_bindings[name]
     },
   }
+}
 
-  case known {
+fn check_rebind(name: String, name_span: Span, value: Expr, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  case ctx.refused_rebinding(name, name_span) {
+    .Some(refused) => diags = .append(refused),
+    .None => {},
+  }
+
+  case ctx.variable_type(name) {
     .Some(ty) => ctx.check_expr(value, ty, diags),
     .None => {
       r := ctx.synth(value, diags)
@@ -5992,12 +5994,84 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
         },
       }
     },
+    .Tuple(_) => {
+      t := ctx.tuple_target(lhs, [], diags)
+      r := t.ctx.check_expr(rhs, t.ty, t.diags)
+      .{ ty: MonoType.Void, ctx: r.ctx, diags: r.diags }
+    },
     _ => .{
       ty: MonoType.Void,
       ctx,
       diags: diags.append(.Error(.InvalidAssignTarget(.{ span: lhs.span }))),
     },
   }
+}
+
+type TupleTarget = .{
+  // What a value for the target has to be.
+  ty: MonoType,
+  // The names so far, from left to right.
+  names: Vector<String>,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+}
+
+// Check a target such as `(a, (b, _))`, or a part of it. The parts are existing variables.
+fn tuple_target(ctx: InferCtx, target: Expr, names: Vector<String>, diags: Vector<DiagKind>) TupleTarget {
+  case target.kind {
+    .Tuple(parts) => {
+      tid := case resolve_named_type_id(ctx.env, "Tuple${parts.len()}") {
+        .Some(found) => found,
+        .None => error("internal: a tuple with ${parts.len()} elements"),
+      }
+      tys: Vector<MonoType> = []
+
+      for part in parts {
+        t := ctx.tuple_target(part, names, diags)
+        tys = .append(t.ty)
+        names = t.names
+        ctx = t.ctx
+        diags = t.diags
+      }
+
+      return .{ ty: .Named(tid, tys), names, ctx, diags }
+    },
+    .Ident(name) => if name != "_" {
+      if names.contains(name) {
+        diags = .append(
+          error_with_help(
+            target.span,
+            "`${name}` is assigned twice",
+            ["use `_` for a value that is not needed"],
+          ),
+        )
+      }
+
+      names = .append(name)
+
+      case ctx.refused_rebinding(name, target.span) {
+        .Some(refused) => diags = .append(refused),
+        .None => {},
+      }
+
+      case ctx.variable_type(name) {
+        // The variable never got its first value, so the assignment is not reached.
+        .Some(.Never) => ctx.unreached_rebinds[target.id] = true,
+        .Some(ty) => return .{ ty, names, ctx: ctx.set_type_map(target.id, ty), diags },
+        .None => diags = .append(.Error(.UndefinedVar(.{ span: target.span, name }))),
+      }
+    },
+    _ => diags = .append(
+      error_with_help(
+        target.span,
+        "only variables can be assigned from a tuple",
+        ["name the value first, with `(a, b) := ..`, and assign it to this afterwards"],
+      ),
+    ),
+  }
+
+  m := ctx.fresh_meta()
+  .{ ty: m.ty, names, ctx: m.ctx, diags }
 }
 
 fn synth_range_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {

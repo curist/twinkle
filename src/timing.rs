@@ -45,7 +45,7 @@ pub fn dump_accumulated() {
     }
     let acc = accumulators().lock().expect("timing accumulator poisoned");
     let mut entries: Vec<_> = acc.iter().collect();
-    entries.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    entries.sort_by(|a, b| b.1.0.cmp(&a.1.0));
     for (label, (total, calls)) in entries {
         eprintln!(
             "[time:{label}] {:.1}ms ({calls} calls)",
@@ -62,6 +62,9 @@ pub fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     }
     let start = Instant::now();
     let result = f();
-    eprintln!("[time:{label}] {:.1}ms", start.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "[time:{label}] {:.1}ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     result
 }

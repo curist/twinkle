@@ -496,7 +496,9 @@ mod tests {
 
         // Import must declare $Array (not $PVec) for both param and result
         assert!(
-            wat.contains("(func (param (ref null $rt_types__Array)) (result (ref null $rt_types__Array)))"),
+            wat.contains(
+                "(func (param (ref null $rt_types__Array)) (result (ref null $rt_types__Array)))"
+            ),
             "extern import functype must use $Array for Vector<Byte> param/result:\n{wat}"
         );
 
@@ -509,7 +511,10 @@ mod tests {
             .and_then(|l| {
                 // extract the $<sym> token following "(func "
                 let after = l.split("(func ").nth(1)?;
-                after.split_whitespace().next().map(|s| s.trim_end_matches(')'))
+                after
+                    .split_whitespace()
+                    .next()
+                    .map(|s| s.trim_end_matches(')'))
             })
             .unwrap_or_else(|| panic!("could not find echo_bytes import line in WAT:\n{wat}"));
 
@@ -519,11 +524,8 @@ mod tests {
         let func_blocks = split_wat_func_blocks(&wat);
         let call_needle = format!("call {echo_sym}");
         let caller_block = func_blocks.iter().find(|b| b.contains(&call_needle));
-        let caller = caller_block.unwrap_or_else(|| {
-            panic!(
-                "no function block calls {echo_sym} in WAT:\n{wat}"
-            )
-        });
+        let caller = caller_block
+            .unwrap_or_else(|| panic!("no function block calls {echo_sym} in WAT:\n{wat}"));
 
         assert!(
             caller.contains("rt_arr__to_array"),

@@ -41,6 +41,12 @@ pub type CacheStats = .{
 
 type CacheEntry<T> = .{ key: Int, value: T, verified_at: Int, changed_at: Int }
 
+type Hidden = .{
+  resolved: CacheEntry<resolver.ResolveResult>,
+  typed: CacheEntry<checker.CheckResult>,
+  published: Published,
+}
+
 pub type Store = .{
   parsed: Dict<String, CacheEntry<ParsedModule>>,
   resolved: Dict<String, CacheEntry<resolver.ResolveResult>>,
@@ -48,6 +54,9 @@ pub type Store = .{
   lowered: Dict<String, CacheEntry<lower_core.LowerResult>>,
   // Each belongs to the entry in `typed`, and is dropped with it.
   published: Dict<String, Published>,
+  // What was found for modules before one of their imports had errors. Only `get_published`
+  // looks at it, so nothing is shown that may be out of date.
+  hidden: Dict<String, Hidden>,
   occurrences: Dict<String, CacheEntry<occurrences.OccurrenceIndex>>,
   module_hashes: Dict<String, Int>,
   source_hashes: Dict<String, Int>,
@@ -127,6 +136,7 @@ pub fn empty() Store {
     typed: Dict.new(),
     lowered: Dict.new(),
     published: Dict.new(),
+    hidden: Dict.new(),
     occurrences: Dict.new(),
     module_hashes: Dict.new(),
     source_hashes: Dict.new(),
@@ -216,8 +226,25 @@ pub fn keep_modules(store: Store, modules: Vector<String>) Store {
 pub fn clear_module(store: Store, module: String) Store {
   store.parsed = .remove(module)
   store.occurrences = .remove(module)
+  store.hidden = .remove(module)
   store = .clear_resolved_and_later(module)
   store
+}
+
+/// Hide what was found for a module while an import of it has errors. Once they are repaired it
+/// is often still right, and `get_published` takes it back.
+pub fn hide(store: Store, module: String) Store {
+  case (store.resolved[module], store.typed[module], store.published[module]) {
+    (.Some(resolved), .Some(typed), .Some(published)) => store.hidden[module] = .{
+      resolved,
+      typed,
+      published,
+    },
+    // It can be hidden already.
+    _ => {},
+  }
+
+  store.clear_resolved_and_later(module)
 }
 
 pub fn clear_resolved_and_later(store: Store, module: String) Store {
@@ -386,6 +413,16 @@ pub fn put_typed(store: Store, module: String, key: Int, value: checker.CheckRes
 
 /// What was published of the module, if that was under `key`.
 pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
+  case store.hidden[module] {
+    .Some(found) => if found.published.key == key {
+      store.resolved[module] = found.resolved
+      store.typed[module] = found.typed
+      store.published[module] = found.published
+      store.hidden = .remove(module)
+    },
+    .None => {},
+  }
+
   case (store.published[module], store.typed[module]) {
     (.Some(found), .Some(typed)) => if found.key == key {
       typed.verified_at = store.revision
@@ -401,6 +438,7 @@ pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
 
 pub fn put_published(store: Store, module: String, value: Published) Store {
   store.published[module] = value
+  store.hidden = .remove(module)
   store
 }
 

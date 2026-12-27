@@ -22,10 +22,6 @@ Limits that remain everywhere:
   `check` accepts fewer than 500 of them inside each other. `build` is too slow long before that:
   50 take about 10 s, and 100 do not finish in 40 s. The language server does not show this
   error, because the check runs after lowering and the server stops after type checking.
-- One function with more than 512 bindings (or that much nesting) turns off the optimizer and
-  typed vectors for the **whole program**: `optimize_module_with_semantics` in
-  `boot/compiler/opt/pipeline.tw` and `prepare_backend_with_mutable_decisions` in
-  `boot/compiler/backend/prepare.tw`. The program is correct but slower.
 
 ## Problem
 
@@ -193,10 +189,8 @@ codegen. So a partial fix only moves the wall.
 - **Phase 1:** Pick Option 1 or 2 and make the **lowering + opt** passes
   stack-safe first (that's the earliest wall — `check`/`ir` overflow). Kickoff:
   statement-chain lowering, key linker/monomorphize/ANF scans, and lower_anf's
-  deep `Let`/else-`If` paths now use explicit worklists. The optimizer also
-  detects very deep ANF and skips the recursive optimization suite after defer
-  elimination, preserving correctness while avoiding a crash. Continue replacing
-  the remaining recursive optimizer walkers so this fallback can be removed.
+  deep `Let`/else-`If` paths now use explicit worklists. The optimizer
+  follows a chain of statements in a loop too, so it has no limit of its own.
 - **Phase 2:** Make `prepare` + `emit_expr` stack-safe, and finish any remaining
   general-recursion gaps in `lower_anf`. **The `prepare` typed-vector routing
   bailout is now a correctness item, not just a missed optimization — see

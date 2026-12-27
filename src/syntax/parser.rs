@@ -2202,8 +2202,8 @@ impl Parser {
                 // Tuple-pattern LHS: (a, b) := expr or (a, b): Type = expr.
                 // Scan forward across balanced parens; if the token immediately
                 // after the matching `)` is `:=` or `:`, this is a let binding.
-                // A trailing `=` (tuple rebind, e.g. `(a, b) = expr`) is NOT
-                // claimed here — that falls through to the expression path.
+                // A trailing `=` (`(a, b) = expr`) gives existing names new values, so
+                // that is an assignment expression.
                 let mut depth: i32 = 0;
                 let mut i = self.pos;
                 loop {

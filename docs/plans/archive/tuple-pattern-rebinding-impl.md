@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft for review.
+**Status:** Done.
 
 **Goal:** Support `(a, b) = expression` as a simultaneous rebind of existing tuple-shaped names in both the boot and stage0 compilers.
 

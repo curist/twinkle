@@ -172,6 +172,19 @@ impl Expr {
     pub fn new(id: ExprId, kind: ExprKind, span: Span) -> Self {
         Self { id, kind, span }
     }
+
+    /// The elements of a tuple literal, which the parser turns into a TupleN record.
+    pub fn tuple_elements(&self) -> Option<Vec<&Expr>> {
+        match &self.kind {
+            ExprKind::RecordLit {
+                name: Some(name),
+                fields,
+            } if matches!(name.as_str(), "Tuple2" | "Tuple3" | "Tuple4") => {
+                Some(fields.iter().map(|(_, value)| value).collect())
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Expression variants

@@ -294,6 +294,8 @@ module.exports = grammar({
       $.wildcard_pattern,
       $.field_access,
       $.index_access,
+      // `(a, b) = e` gives existing variables new values.
+      $.tuple_pattern,
     ),
 
     logical_or_expression: $ => choice(

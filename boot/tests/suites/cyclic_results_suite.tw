@@ -17,18 +17,16 @@ use tests.helpers.codegen_harness
 // A name and the source of each module, `main` among them.
 type Program = Vector<(String, String)>
 
-fn root() String {
-  "/tmp/twk_cyclic_results_test"
-}
+root: String = "/tmp/twk_cyclic_results_test"
 
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
-  try fs.mkdirp(root()).map_err(fn(_) { "no directory for the test" })
+  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
 
   for (name, source) in modules {
-    try fs.write_text("${root()}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
   }
 
-  got := try codegen_harness.run_path_exit_code("${root()}/main.tw")
+  got := try codegen_harness.run_path_exit_code("${root}/main.tw")
 
   if got == expected {
     .Ok({})
@@ -40,17 +38,14 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
 fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
   docs := collect (name, text) in modules {
     overlay.OverlayDocument.{
-      identity: identity.from_path("${root()}/${name}.tw"),
+      identity: identity.from_path("${root}/${name}.tw"),
       text,
       version: .Some(1),
     }
   }
   env := builtin_env()
-  state := analyze.new_state(env, store, overlay.from_documents(docs), root())
-  path := imports.canonical_module_path(
-    "${root()}/${entry}.tw",
-    imports.make_canonical_roots(root()),
-  )
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
   analyze.analyze_module(identity.from_path(path), env, state)
 }
 
@@ -552,11 +547,11 @@ fn test_shown_names() Result<Void, String> {
 
   source := "use b\npub fn z() Int { 1 }\npub fn more() { b.mk().get(3) }\n"
   documents := collect (name, text) in others.append(("a", source)) {
-    diagnostics.DocumentInput.{ uri: "file://${root()}/${name}.tw", version: .Some(1), text }
+    diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
   }
   snapshot := semantic.snapshot_workspace(
     cache.empty(),
-    .{ entry_uri: "file://${root()}/a.tw", project_root: root(), open_documents: documents },
+    .{ entry_uri: "file://${root}/a.tw", project_root: root, open_documents: documents },
   )
   at := try source.index_of("(3)").ok_or("no call")
   help := try signature_help.signature_help(snapshot, at + 1, source).ok_or("no signature")

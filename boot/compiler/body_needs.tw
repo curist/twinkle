@@ -410,6 +410,8 @@ fn starts_from_variable(target: Expr) Bool {
     .Ident(_) => true,
     .Index(base, _) => starts_from_variable(base),
     .Field(base, _) => starts_from_variable(base),
+    // The checker allows only names in it.
+    .Tuple(_) => true,
     _ => false,
   }
 }

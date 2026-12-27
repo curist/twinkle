@@ -43,7 +43,11 @@ fn values_at_the_ends_of_the_range() {
 /// The divisions have constant operands, and must trap in the program, not in the compiler.
 #[test]
 fn divisions_that_trap() {
-    for (name, expr) in [("overflow", "n / (0 - 1)"), ("zero", "n / 0"), ("rem", "n % 0")] {
+    for (name, expr) in [
+        ("overflow", "n / (0 - 1)"),
+        ("zero", "n / 0"),
+        ("rem", "n % 0"),
+    ] {
         let source = std::env::temp_dir().join(format!(
             "twinkle-number-rules-{name}-{}.tw",
             std::process::id()

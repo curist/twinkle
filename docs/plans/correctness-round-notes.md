@@ -36,6 +36,20 @@ Most of these were wrong or lost silently in 0.20.0.
 - A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
 - Generated modules need the JS runtime of the same version.
 
+## Changed after 0.21.1
+
+- A very long function no longer turns off the optimizer for the whole program.
+- The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
+  hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with
+  the error `ContentModified`, so that an editor keeps what it shows.
+- Completion after a dot knows code that was never saved or checked.
+- Repairing an error in a module no longer checks the modules that import it again, unless it now looks
+  different to them.
+- Diagnostics could get lost until the next edit, because the timer for them ended a little early.
+- An edit ends a check that is running, and the next check goes on with what that one has found. A request
+  that the client cancels while it waits is not worked on.
+- `(a, b) = expr` rebinds existing variables from a tuple, so also `(a, b) = (b, a)`.
+
 ## Changed after 0.21.0
 
 - Prefix operators bind tighter than infix ones, as the spec says: `~a * b` is `(~a) * b`, and `try o * 2`

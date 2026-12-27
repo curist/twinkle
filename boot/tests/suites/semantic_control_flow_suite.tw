@@ -1,6 +1,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use tests.helpers.codegen_harness
+
 type Shape = { Circle(Float), Rect(Float, Float), UnitSquare }
 
 fn describe(s: Shape) String {
@@ -592,22 +594,11 @@ pub fn suite() runner.Suite {
     .test(
       "nothing after a break or return runs",
       fn() {
-        seen := Cell.new(0)
-        leave := fn() Void {
-          for i in 0..3 {
-            if i == 1 {
-              break
-              seen.set(100)
-            }
-
-            seen.update(fn(n) { n + 1 })
-          }
-
-          return
-          seen.set(200)
-        }
-        leave()
-        assert.equal(seen.get(), 1)
+        // A program of its own, because `twk lint` reports such code.
+        code := try codegen_harness.run_exit_code(
+          "use @std.proc\nseen := Cell.new(0)\nfn leave() Void {\n  for i in 0..3 {\n    if i == 1 {\n      break\n      seen.set(100)\n    }\n    seen.update(fn(n) { n + 1 })\n  }\n  return\n  seen.set(200)\n}\nleave()\nproc.exit(seen.get())",
+        )
+        assert.equal(code, 1)
       },
     )
 }

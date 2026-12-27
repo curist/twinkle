@@ -198,10 +198,13 @@ ReceiverShorthand =
 LValue =
       Identifier
     | PostfixExpr "." Identifier
-    | PostfixExpr "[" Expr "]" ;
+    | PostfixExpr "[" Expr "]"
+    | TuplePattern ;
 (* Implementation note:
    - LValue is a restricted form of PostfixExpr; avoids left-recursion via Expr.
-   - Examples: `x`, `obj.field`, `arr[i]`. *)
+   - Examples: `x`, `obj.field`, `arr[i]`, `(a, (b, _))`.
+   - A TuplePattern has only names of existing variables, `_` and nested tuples
+     here, and no name twice. *)
 
 RangeExpr =
       LogicalOrExpr ".." LogicalOrExpr
@@ -520,7 +523,7 @@ Statement =
     | ReturnStmt ;
 
 TopLevelStmt =
-      [ "pub" ] LetBinding   (* value binding, optionally exported; no rebinding at module scope *)
+      [ "pub" ] LetBinding   (* value binding, optionally exported *)
     | ForStmt
     | DeferStmt
     | Expr ;                  (* side-effecting expression; type must be Void *)
@@ -545,9 +548,8 @@ LetBinding =
    - These bindings do *not* form mutually recursive groups.
    - `pub` (see TopLevelStmt) is not currently supported with a TuplePattern
      LHS; module-level tuple-pattern lets are always non-`pub`.
-   - Tuple-pattern *rebind* (`(a, b) = expr` reassigning already-bound names)
-     is not supported; only the declaration forms above are — use `:=`/`: T =`
-     or `case`. *)
+   - `(a, b) = expr`, without `:` or a type, gives existing variables new
+     values; see LValue. *)
 
 DeferStmt =
     "defer" Expr ;

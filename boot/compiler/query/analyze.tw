@@ -144,6 +144,9 @@ pub type AnalysisState = .{
   // coarse stage events as it is analyzed. `.None` for build/CLI/test runs, so
   // those pay nothing.
   progress: ProgressSink?,
+  // Whether nobody waits for the result any more. Once true, it stays true. The analysis then
+  // ends early, and what it has found so far is in the cache for the next one.
+  is_outdated: fn() Bool,
 }
 
 /// A safe rewrite (`twk lint --fix-<rule>`) tagged with its file path. Populated
@@ -257,12 +260,19 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     import_timings: [],
     lint_mode: false,
     progress: .None,
+    is_outdated: fn() { false },
   }
 }
 
 /// Attach a progress sink so each analyzed module emits coarse stage events.
 pub fn with_progress(state: AnalysisState, sink: ProgressSink) AnalysisState {
   state.progress = .Some(sink)
+  state
+}
+
+/// End the analysis early when `is_outdated` says so.
+pub fn with_end(state: AnalysisState, is_outdated: fn() Bool) AnalysisState {
+  state.is_outdated = is_outdated
   state
 }
 
@@ -1184,7 +1194,7 @@ fn discover_module(
   use_span: Span?,
   acc: DiscoveryAcc,
 ) DiscoveryAcc {
-  if acc.seen.has(canonical) {
+  if acc.seen.has(canonical) or acc.state.is_outdated() {
     return acc
   }
 
@@ -1401,9 +1411,8 @@ fn resolve_singleton(state: AnalysisState, canonical: String, component: Int?) C
   key := case component {
     .Some(key) => key,
     .None => {
-      // An import has errors. Drop what was found for this module, so that nothing is shown
-      // that depends on what the import was before.
-      state.cache = .clear_resolved_and_later(canonical)
+      // An import has errors. Nothing must be shown that depends on what it was before.
+      state.cache = .hide(canonical)
       return state.failed_component([canonical], [])
     },
   }
@@ -1791,7 +1800,13 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
   key := case component {
     .Some(key) => key,
-    .None => return cur.clear_group_artifacts(members).failed_component(members, []),
+    .None => {
+      for m in members {
+        cur.cache = .hide(m)
+      }
+
+      return cur.clear_group_artifacts(members).failed_component(members, [])
+    },
   }
   acts_on_load := cur.acts_on_load(members)
 
@@ -2007,7 +2022,8 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   canonical := imports.canonical_module_path(id.path, state.canonical_roots)
   disc := discover_closure(id, state)
 
-  if disc.failed.len() > 0 {
+  // An outdated discovery can lack modules.
+  if disc.failed.len() > 0 or disc.state.is_outdated() {
     return .{
       env: base,
       state: disc.state,
@@ -2029,6 +2045,11 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   ok := true
 
   for comp in comps {
+    if cur.is_outdated() {
+      ok = false
+      break
+    }
+
     t_hash0 := date.now()
     key := cur.component_key(comp)
 

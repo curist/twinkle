@@ -148,6 +148,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a tuple rebinding emits a write for each name",
+      fn() {
+        src := "fn f(a: Int) Int {\n  b := 0\n  (a, (b, _)) = (b, (a, 1))\n  a + b\n}\n"
+        idx := build(src)
+        try assert.ok(has_role(idx, "a", .Write), "a should be written")
+        try assert.ok(has_role(idx, "b", .Write), "b should be written")
+
+        // The declaration, the write and two reads.
+        a_ref := try at_nth(idx, src, "a", 1).ok_or("expected the target a")
+        try assert.equal(idx.occurrences_for_symbol(a_ref.symbol_key).len(), 4)
+        .Ok({})
+      },
+    )
+    .test(
       "collect binder is visible in the body",
       fn() {
         src := "fn f(xs: Int) Int {\n  collect v in xs { v }\n  0\n}\n"

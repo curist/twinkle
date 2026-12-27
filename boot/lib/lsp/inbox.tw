@@ -1,0 +1,98 @@
+//! The messages of the client that wait for their turn.
+//!
+//! What arrives while the server is busy comes in together. So a request can be known to be
+//! cancelled before the work for it starts.
+
+use lib.lsp.framing
+use lib.lsp.protocol
+
+pub type Inbox = .{
+  // The start of a message whose rest has not arrived.
+  bytes: Vector<Byte>,
+  messages: Vector<protocol.Message>,
+  // The waiting requests that the client does not want any more, by `id_key`.
+  cancelled: Dict<String, Bool>,
+}
+
+pub type Next = .{ inbox: Inbox, message: protocol.Message, is_cancelled: Bool }
+
+pub fn empty() Inbox {
+  .{ bytes: [], messages: [], cancelled: Dict.new() }
+}
+
+pub fn receive(inbox: Inbox, chunk: Vector<Byte>) Result<Inbox, String> {
+  inbox.bytes = .concat(chunk)
+
+  for true {
+    decoded := try framing
+      .try_decode_frame_bytes(inbox.bytes)
+      .map_err(fn(msg) {
+        "invalid LSP frame: ${msg}"
+      })
+    case decoded {
+      .NeedMoreBytes => break,
+      .DecodedBytes(frame, rest) => {
+        message := try protocol
+          .parse_message(frame.body)
+          .map_err(fn(msg) {
+            "invalid JSON-RPC message: ${msg}"
+          })
+        inbox.bytes = rest
+        inbox = .put(message)
+      },
+    }
+  }
+
+  .Ok(inbox)
+}
+
+fn put(inbox: Inbox, message: protocol.Message) Inbox {
+  case message {
+    .Notification(note) => if note.method == "$/cancelRequest" {
+      return inbox.cancel(note)
+    },
+    _ => {},
+  }
+
+  inbox.messages = .append(message)
+  inbox
+}
+
+// A request that does not wait has its answer already.
+fn cancel(inbox: Inbox, note: protocol.Notification) Inbox {
+  id := case note.cancelled_request() {
+    .Some(found) => id_key(found),
+    .None => return inbox,
+  }
+  is_waiting := inbox.messages.any(fn(message) {
+    case message {
+      .Request(req) => id_key(req.id) == id,
+      _ => false,
+    }
+  })
+
+  if is_waiting {
+    inbox.cancelled[id] = true
+  }
+
+  inbox
+}
+
+pub fn next(inbox: Inbox) Next? {
+  message := try inbox.messages.get(0)
+  inbox.messages = .drop_first()
+  is_cancelled := false
+  case message {
+    .Request(req) => {
+      id := id_key(req.id)
+      is_cancelled = inbox.cancelled.has(id)
+      inbox.cancelled = .remove(id)
+    },
+    _ => {},
+  }
+  .Some(.{ inbox, message, is_cancelled })
+}
+
+fn id_key(id: protocol.RequestId) String {
+  id.request_id_to_json().stringify()
+}

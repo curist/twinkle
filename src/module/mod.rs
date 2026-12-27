@@ -639,15 +639,14 @@ fn compile_module_with_adapter<A: ModuleSourceAdapter>(
     let source = adapter.read_source(&canonical)?;
     let source_hash = query_keys::hash_text(&source);
     let parsed_stage_runner = ModuleStageRunner::new(&canonical, source_hash, 0, 0, false);
-    let parsed_result = match crate::timing::timed_acc("fe:parse", || {
-        parsed_stage_runner.parse(&source)
-    }) {
-        Ok(result) => result,
-        Err(err) => {
-            analysis_collector.record_parse_error(&canonical, &source, &err);
-            return Err(err);
-        }
-    };
+    let parsed_result =
+        match crate::timing::timed_acc("fe:parse", || parsed_stage_runner.parse(&source)) {
+            Ok(result) => result,
+            Err(err) => {
+                analysis_collector.record_parse_error(&canonical, &source, &err);
+                return Err(err);
+            }
+        };
     let parsed = parsed_result.value;
     record_stage_trace(
         stage_trace,
