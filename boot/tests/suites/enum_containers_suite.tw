@@ -49,11 +49,11 @@ fn to_string(s: Shape) String {
 fn depth(t: Tree) Int {
   case t {
     .Leaf => 1,
-    .Node(kids) => 1 + kids.fold(0, fn(d, k) { Int.max(d, k.depth()) }),
+    .Node(kids) => 1 + kids.fold(0, fn(d, k) { d.max(k.depth()) }),
     .Named(kids) => {
       most := 0
       for _, k in kids {
-        most = Int.max(most, k.depth())
+        most = .max(k.depth())
       }
       most + 1
     },
@@ -84,12 +84,10 @@ fn test_vectors() Result<Void, String> {
   try assert.is_false(colors == [.Blue, .Red, .Red])
   try assert.is_true(
     colors.sort_by(fn(a, b) {
-      if a == .Red {
-        .Lt
-      } else if b == .Red {
-        .Gt
-      } else {
-        .Eq
+      cond {
+        a == .Red => .Lt,
+        b == .Red => .Gt,
+        _ => .Eq,
       }
     })[0]
       == .Red,
@@ -212,9 +210,9 @@ fn test_iterators() Result<Void, String> {
   gaps: Iterator<Int?> = Iterator.unfold(
     0,
     fn(n) {
-      cond {
-        n == 3 => UnfoldStep.Done,
-        n == 1 => UnfoldStep.Yield(.None, n + 1),
+      case n {
+        3 => UnfoldStep.Done,
+        1 => UnfoldStep.Yield(.None, n + 1),
         _ => UnfoldStep.Yield(.Some(n), n + 1),
       }
     },
