@@ -43,6 +43,27 @@ pub fn complete(snap: SemanticSnapshot, offset: Int, source: String) Vector<
   }
 }
 
+/// The text with a name put in at `offset`, if a member name can begin there. Otherwise nothing
+/// can be checked while there is only the dot.
+pub fn with_member_name(source: String, offset: Int) String? {
+  if offset < 2 or source.slice(offset - 1, offset) != "." {
+    return .None
+  }
+
+  before := source.slice(offset - 2, offset - 1)
+  ends_value := before == ")"
+    or before == "]"
+    or before == "}"
+    or before == "\""
+    or cursor_context.extract_ident_before(source, offset - 1) != ""
+
+  if !ends_value {
+    return .None
+  }
+
+  .Some("${source.slice(0, offset)}member${source.slice(offset, source.len())}")
+}
+
 // ── Member completions ──────────────────────────────────────────────
 fn member_completions(snap: SemanticSnapshot, dot_offset: Int, source: String) Vector<
   lsp_completion.CompletionItem,

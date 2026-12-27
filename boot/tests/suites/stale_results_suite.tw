@@ -1,6 +1,7 @@
 //! What an editor sees after an edit must be what a check from scratch finds.
 
 use @std.fs
+use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.query.cache
@@ -198,7 +199,20 @@ fn change(c: Client, name: String, version: Int, text: String) Client {
 
 /// Save a file, which has the server check the project.
 fn save(c: Client, name: String) Client {
-  c = .tell("textDocument/didSave", [json.kv("uri", uri(name))], [])
+  c.tell("textDocument/didSave", [json.kv("uri", uri(name))], []).run_check()
+}
+
+/// Wait until the server has checked all that it wants to after an edit.
+fn pause(c: Client) Client {
+  for c.server.diagnostics_pending {
+    c.server.diagnostics_deadline_ms = 0.0
+    c = .run_check()
+  }
+
+  c
+}
+
+fn run_check(c: Client) Client {
   step := c.server.publish_due_diagnostics()
   c.server = step.state
 
@@ -314,6 +328,71 @@ fn test_references_in_a_file_with_errors() Result<Void, String> {
   expect("references", c.ask("textDocument/references", "dep.tw", 7).text, "main.tw")
 }
 
+fn test_type_errors_without_a_save() Result<Void, String> {
+  c := client().open("a.tw", "pub fn f() Int { 1 }").pause()
+  c = .change("a.tw", 2, "pub fn f() Int { \"\" }").pause()
+  try expect("after an edit", c.errors_of("a.tw"), "type mismatch")
+
+  // The error stays while only the syntax is checked again.
+  c = .change("a.tw", 3, "pub fn f() Int { \"b\" }")
+  c.server.diagnostics_deadline_ms = 0.0
+  c = .run_check()
+  try expect("after the syntax", c.errors_of("a.tw"), "type mismatch")
+  c = .change("a.tw", 4, "pub fn f() Int { (").pause()
+  try expect("with a syntax error", c.errors_of("a.tw"), "expected")
+  c = .change("a.tw", 5, "pub fn f() Int { 1 }").pause()
+  assert.equal(c.errors_of("a.tw"), "")
+}
+
+// The modules that import a repaired one are not checked again if it looks the same to them.
+fn test_repair_keeps_the_importers() Result<Void, String> {
+  main := "use dep\nfn g() Int { dep.f() }"
+  c := client()
+    .open("dep.tw", "pub fn f() Int { 1 }")
+    .open("main.tw", main)
+    .pause()
+    .change("dep.tw", 2, "pub fn f() Int { \"\" }")
+    .pause()
+  before := c.server.query_cache.get_stats().typecheck_misses
+  c = .change("dep.tw", 3, "pub fn f() Int { 2 }").pause()
+  try assert.equal(c.server.query_cache.get_stats().typecheck_misses - before, 1)
+  try assert.equal(c.errors_of("dep.tw"), "")
+
+  // A repair that changes what they see is another matter.
+  c = .change("dep.tw", 4, "pub fn f() Int { \"\" }").pause()
+  c = .change("dep.tw", 5, "pub fn f() String { \"\" }").pause()
+  expect("in the importer", c.errors_of("main.tw"), "type mismatch")
+}
+
+fn test_names_keep_their_colors() Result<Void, String> {
+  method := "textDocument/semanticTokens/full"
+  c := client().open("a.tw", "pub fn f() Int { 1 }").pause()
+  c = .change("a.tw", 2, "pub fn f() Int { 1 }\nfn g() Int { f() }")
+  edited := c.ask(method, "a.tw", 0)
+  try expect("after an edit", edited.text, "\"data\":[0")
+
+  // An empty answer would have the editor remove them.
+  c = edited.client.change("a.tw", 3, "pub fn f() Int { 1 }\nfn g() Int { f(")
+  expect("with a syntax error", c.ask(method, "a.tw", 0).text, "-32801")
+}
+
+fn test_members_of_new_code() Result<Void, String> {
+  method := "textDocument/completion"
+  c := client().open("a.tw", "x := 1").pause()
+
+  // Neither the function nor its parameter was there at the last check.
+  c = .change("a.tw", 2, "fn f(s: String) Int { s.\n}")
+  try expect("before a brace", c.ask(method, "a.tw", 24).text, "starts_with")
+  c = .change("a.tw", 3, "fn f() Int { for i in 0..3 { v := [i]; v.\n}\n1 }")
+  try expect("in a loop", c.ask(method, "a.tw", 41).text, "append")
+  c = .change("a.tw", 4, "s := \"é\".trim(); y := s.trim().")
+  try expect("at the end", c.ask(method, "a.tw", 31).text, "starts_with")
+
+  // Nothing of the text that the server made up is left.
+  c = .change("a.tw", 5, "fn f() Int { 1 }").pause()
+  assert.equal(c.errors_of("a.tw"), "")
+}
+
 pub fn suite() runner.Suite {
   edits()
     .fold(
@@ -328,4 +407,8 @@ pub fn suite() runner.Suite {
     .test("files that import each other have symbols", test_cycle_has_symbols)
     .test("a file that is not used any more", test_file_that_is_not_used_any_more)
     .test("references in a file with errors", test_references_in_a_file_with_errors)
+    .test("type errors without a save", test_type_errors_without_a_save)
+    .test("a repair keeps the importers", test_repair_keeps_the_importers)
+    .test("names keep their colors", test_names_keep_their_colors)
+    .test("members of new code", test_members_of_new_code)
 }

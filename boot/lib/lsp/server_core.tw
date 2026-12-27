@@ -53,7 +53,15 @@ use lib.source.diagnostics as source_diagnostics
 use lib.source.identity
 use lib.text.line_index
 
-pub type DiagTier = { Parse, Full }
+/// What the next run of the diagnostics looks at. After an edit that is the syntax of the file
+/// first, then the types, once the user pauses. `Full` checks the types when a file is opened,
+/// saved or closed.
+pub type DiagTier = { Parse, Edited, Full }
+
+// From an edit to the check of the syntax, and from there to the check of the types.
+syntax_pause_ms := 150.0
+
+types_pause_ms := 150.0
 
 pub type State = .{
   initialized: Bool,
@@ -319,16 +327,62 @@ fn workspace_snapshot_cached(state: State, doc: document_store.Document) semanti
   semantic.snapshot_workspace_from_cache(state.query_cache, state.workspace_input(doc))
 }
 
-// Cache-only snapshot without the occurrence index, for cached features that never
-// read `snap.occurrences` (document symbols, folding ranges, inlay hints). Same
-// laziness as `workspace_snapshot_lite` on the cache-only path.
-fn workspace_snapshot_cached_lite(state: State, doc: document_store.Document) semantic.SemanticSnapshot? {
-  semantic.snapshot_workspace_from_cache_opt(state.query_cache, state.workspace_input(doc), false)
-}
-
 fn editor_snapshot(state: State, doc: document_store.Document) semantic.SemanticSnapshot {
   semantic.snapshot_workspace_for_editor(state.query_cache, state.workspace_input(doc))
 }
+
+// What the types are if `doc` has another text.
+fn snapshot_of_text(state: State, doc: document_store.Document, text: String) semantic.SemanticSnapshot {
+  state = .note_changed_document_source(doc.uri, text)
+  doc.text = text
+  state.documents.docs[doc.identity.uri] = doc
+  state.editor_snapshot(doc)
+}
+
+// The snapshot for something that an editor shows all the time, such as the colors of names.
+// There is none while the text cannot be checked. An edit is checked here, and the diagnostics
+// then use what this found. Before the first check of the project that would take too long.
+fn live_snapshot(state: State, doc: document_store.Document, with_occurrences: Bool) semantic.SemanticSnapshot? {
+  input := state.workspace_input(doc)
+  known := semantic.snapshot_workspace_from_cache_opt(state.query_cache, input, with_occurrences)
+
+  if !state.full_dirty or !state.has_checked_project() {
+    return known
+  }
+
+  snap := case known {
+    .Some(found) => found,
+    .None => semantic.snapshot_workspace_opt(state.query_cache, input, with_occurrences),
+  }
+
+  if snap.typed.is_none() {
+    return .None
+  }
+
+  .Some(snap)
+}
+
+fn has_checked_project(state: State) Bool {
+  state.last_published.len() > 0
+}
+
+// The answer for something that `live_snapshot` cannot tell. After an edit, this error has the
+// client keep what it shows, where an empty result would remove it.
+fn no_snapshot_step(state: State, req: protocol.Request, empty: json.Json) Step {
+  if !state.full_dirty {
+    return .{ state, outgoing: [req.id.success_response(empty)] }
+  }
+
+  err := protocol.RpcError.{
+    code: content_modified,
+    message: "the file has changed and is not checked yet",
+    data: .None,
+  }
+  .{ state, outgoing: [req.id.error_response(err)] }
+}
+
+// An error code of the protocol.
+content_modified := -32801
 
 fn workspace_input(state: State, doc: document_store.Document) query_diagnostics.WorkspaceInput {
   open_docs := state.documents.docs.values()
@@ -666,8 +720,15 @@ fn handle_completion(state: State, req: protocol.Request) Step {
     .Some(o) => o,
     .None => return state.empty_array_response_step(req),
   }
-  snap := state.editor_snapshot(doc)
-  state.query_cache = snap.cache
+  snap := case query_completion.with_member_name(doc.text, offset) {
+    // The check is of a text that nobody wrote, so the cache does not take it over.
+    .Some(text) => state.snapshot_of_text(doc, text),
+    .None => {
+      found := state.editor_snapshot(doc)
+      state.query_cache = found.cache
+      found
+    },
+  }
   items := query_completion.complete(snap, offset, doc.text)
   .{ state, outgoing: [req.id.success_response(lsp_completion.completion_response(items))] }
 }
@@ -719,12 +780,9 @@ fn handle_document_symbol(state: State, req: protocol.Request) Step {
     .Some(d) => d,
     .None => return state.empty_array_response_step(req),
   }
-  if state.full_dirty {
-    return state.empty_array_response_step(req)
-  }
-  snap := case state.workspace_snapshot_cached_lite(doc) {
+  snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.empty_array_response_step(req),
+    .None => return state.no_snapshot_step(req, json.array([])),
   }
   state.query_cache = snap.cache
   symbols := query_document_symbols.document_symbols(snap)
@@ -745,12 +803,9 @@ fn handle_folding_range(state: State, req: protocol.Request) Step {
     .Some(d) => d,
     .None => return state.empty_array_response_step(req),
   }
-  if state.full_dirty {
-    return state.empty_array_response_step(req)
-  }
-  snap := case state.workspace_snapshot_cached_lite(doc) {
+  snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.empty_array_response_step(req),
+    .None => return state.no_snapshot_step(req, json.array([])),
   }
   state.query_cache = snap.cache
   ranges := query_folding_range.folding_ranges(snap)
@@ -777,12 +832,9 @@ fn handle_inlay_hint(state: State, req: protocol.Request) Step {
     .Some(o) => o,
     .None => doc.text.len(),
   }
-  if state.full_dirty {
-    return state.empty_array_response_step(req)
-  }
-  snap := case state.workspace_snapshot_cached_lite(doc) {
+  snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.empty_array_response_step(req),
+    .None => return state.no_snapshot_step(req, json.array([])),
   }
   state.query_cache = snap.cache
   hints := query_inlay_hints.inlay_hints(snap, range_start, range_end)
@@ -807,18 +859,9 @@ fn handle_semantic_tokens(state: State, req: protocol.Request) Step {
       outgoing: [req.id.success_response(json.object([json.kv("data", json.array([]))]))],
     },
   }
-  if state.full_dirty {
-    return .{
-      state,
-      outgoing: [req.id.success_response(json.object([json.kv("data", json.array([]))]))],
-    }
-  }
-  snap := case state.workspace_snapshot_cached(doc) {
+  snap := case state.live_snapshot(doc, true) {
     .Some(s) => s,
-    .None => return .{
-      state,
-      outgoing: [req.id.success_response(json.object([json.kv("data", json.array([]))]))],
-    },
+    .None => return state.no_snapshot_step(req, json.object([json.kv("data", json.array([]))])),
   }
   state.query_cache = snap.cache
   tokens := query_semantic_tokens.semantic_tokens(snap)
@@ -984,7 +1027,7 @@ pub fn publish_due_diagnostics_with_progress(state: State, progress: ProgressSin
 
   case state.diagnostics_tier {
     .Parse => state.publish_parse_diagnostics(),
-    .Full => {
+    _ => {
       step := state.publish_workspace_diagnostics(progress)
       done := step.state
       done.full_dirty = false
@@ -996,8 +1039,10 @@ pub fn publish_due_diagnostics_with_progress(state: State, progress: ProgressSin
   }
 }
 
+// Without syntax errors, the errors that are shown stay until the types are checked.
 fn publish_parse_diagnostics(state: State) Step {
   outgoing: Vector<json.Json> = []
+  has_errors := false
 
   for uri in state.parse_dirty_uris.keys() {
     doc := case state.documents.get(uri) {
@@ -1010,6 +1055,12 @@ fn publish_parse_diagnostics(state: State) Step {
     )
     state.query_cache = result.cache
 
+    if !result.diagnostics.any(fn(d) { d.severity == .Error }) {
+      continue
+    }
+
+    has_errors = true
+
     if state.should_publish_diagnostics(doc, result.diagnostics) {
       outgoing = .append(
         lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, result.diagnostics),
@@ -1019,6 +1070,11 @@ fn publish_parse_diagnostics(state: State) Step {
   }
 
   state.parse_dirty_uris = Dict.new()
+
+  if !has_errors {
+    state = .mark_diagnostics_pending(.Edited, .None).state
+  }
+
   .{ state, outgoing }
 }
 
@@ -1028,12 +1084,13 @@ fn mark_diagnostics_pending(state: State, tier: DiagTier, uri: String?) Step {
 
   case tier {
     .Parse => {
-      state.diagnostics_deadline_ms = date.now() + 150.to_float()
+      state.diagnostics_deadline_ms = date.now() + syntax_pause_ms
       case uri {
         .Some(u) => state.parse_dirty_uris[u] = true,
         .None => {},
       }
     },
+    .Edited => state.diagnostics_deadline_ms = date.now() + types_pause_ms,
     .Full => state.diagnostics_deadline_ms = date.now(),
   }
 

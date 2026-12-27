@@ -1401,9 +1401,8 @@ fn resolve_singleton(state: AnalysisState, canonical: String, component: Int?) C
   key := case component {
     .Some(key) => key,
     .None => {
-      // An import has errors. Drop what was found for this module, so that nothing is shown
-      // that depends on what the import was before.
-      state.cache = .clear_resolved_and_later(canonical)
+      // An import has errors. Nothing must be shown that depends on what it was before.
+      state.cache = .hide(canonical)
       return state.failed_component([canonical], [])
     },
   }
@@ -1791,7 +1790,13 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
 
   key := case component {
     .Some(key) => key,
-    .None => return cur.clear_group_artifacts(members).failed_component(members, []),
+    .None => {
+      for m in members {
+        cur.cache = .hide(m)
+      }
+
+      return cur.clear_group_artifacts(members).failed_component(members, [])
+    },
   }
   acts_on_load := cur.acts_on_load(members)
 

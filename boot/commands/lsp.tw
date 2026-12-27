@@ -276,10 +276,10 @@ fn schedule_diagnostics(ctx: LoopCtx) {
   ctx.gen.set(my_gen)
   deadline := ctx.shared.get().diagnostics_deadline_ms
   Task.spawn(fn() {
-    wait := deadline - date.now()
-
-    if wait > 0.0 {
-      time.sleep(wait.to_int())
+    // The sleep takes whole milliseconds and may end early. A job that comes before the deadline
+    // does nothing, and no other would follow.
+    for date.now() < deadline {
+      time.sleep((deadline - date.now()).to_int() + 1)
     }
 
     if ctx.gen.get() == my_gen {
@@ -296,12 +296,11 @@ fn run_diagnostics_job(ctx: LoopCtx, job_gen: Int) {
     return
   }
 
-  is_full := case ctx.shared.get().diagnostics_tier {
-    .Full => true,
-    .Parse => false,
-  }
+  tier := ctx.shared.get().diagnostics_tier
+  is_full := tier != .Parse
 
-  token := if is_full {
+  // The check after a pause in typing is short, and too frequent to announce.
+  token := if tier == .Full {
     ctx.begin_progress("Checking workspace", "Preparing diagnostics", .None)
   } else {
     ""
@@ -351,10 +350,21 @@ fn run_diagnostics_job(ctx: LoopCtx, job_gen: Int) {
 
   if ctx.gen.get() == job_gen {
     ctx.report_progress(token, "Publishing diagnostics", .None)
-    ctx.shared.set(step.state)
+
+    // Requests to close a file or to shut down can have come in between.
+    done := step.state
+    now := ctx.shared.get()
+    done.documents = now.documents
+    done.shutdown_requested = now.shutdown_requested
+    done.should_exit = now.should_exit
+    ctx.shared.set(done)
 
     for out in step.outgoing {
       ctx.write_message(out)
+    }
+
+    if step.state.diagnostics_pending {
+      ctx.schedule_diagnostics()
     }
 
     ctx.end_progress(token, "Diagnostics ready")
