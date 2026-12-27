@@ -1040,6 +1040,16 @@ impl TypeChecker {
                 self.check_anon_record_lit(fields, expected, expr.span)
             }
 
+            // The expected type tells the type arguments of a named one, as of a tuple
+            ExprKind::RecordLit {
+                name: Some(name),
+                fields,
+            } if matches!(expected, MonoType::Named { type_id, .. }
+                if self.type_env.lookup_type(name) == Some(*type_id)) =>
+            {
+                self.check_anon_record_lit(fields, expected, expr.span)
+            }
+
             // Variant literals can be checked against expected sum type
             ExprKind::VariantLit { name, fields } => {
                 self.check_variant_lit(name, fields, expected, expr.span)

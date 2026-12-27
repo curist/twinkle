@@ -386,6 +386,20 @@ println("${ show(.{ name: "", n: 1 }) }|${show(Named.{ name: "}", n: 2 })}|${ { 
     assert_eq!(output_of("braces", source), "1|}2|3!");
 }
 
+/// The place of a tuple or record literal tells the types of its parts.
+#[test]
+fn a_record_literal_takes_its_type_arguments_from_its_place() {
+    let source = r#"
+type Box<T> = .{ value: T }
+
+pair: (Byte, Vector<Byte>) = (65, [66])
+box: Box<Byte?> = Box.{ value: .Some(67) }
+(first, rest) := pair
+println("${first.to_string()} ${rest[0].to_string()} ${box.value == .Some(67)}")
+"#;
+    assert_eq!(output_of("literal-types", source), "65 66 true");
+}
+
 /// Modules run in another order than they are compiled in. A variable inside a top-level
 /// statement of one must not be taken for a module variable of the other.
 #[test]
