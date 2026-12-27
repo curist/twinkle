@@ -1,6 +1,12 @@
+// The functions below look at single bytes. A slice of one byte would trap within a
+// character that takes several, and no such byte equals "/" or ".".
+fn has_byte(s: String, i: Int, byte: Int) Bool {
+  s[i].to_int() == byte
+}
+
 /// Return true if path starts with "/".
 pub fn is_absolute(path: String) Bool {
-  String.len(path) > 0 and String.slice(path, 0, 1) == "/"
+  path.len() > 0 and has_byte(path, 0, '/')
 }
 
 /// Join two path segments with "/".
@@ -15,8 +21,8 @@ pub fn join(base: String, part: String) String {
 
   base_len := String.len(base)
   part_len := String.len(part)
-  base_slash := String.slice(base, base_len - 1, base_len) == "/"
-  part_slash := String.slice(part, 0, 1) == "/"
+  base_slash := has_byte(base, base_len - 1, '/')
+  part_slash := has_byte(part, 0, '/')
 
   if base_slash and part_slash {
     "${base}${String.slice(part, 1, part_len)}"
@@ -56,7 +62,7 @@ pub fn dirname(path: String) String {
   i := n - 1
 
   for i >= 0 {
-    if String.slice(path, i, i + 1) == "/" {
+    if has_byte(path, i, '/') {
       if i == 0 {
         return "/"
       }
@@ -82,7 +88,7 @@ pub fn basename(path: String) String {
   i := n - 1
 
   for i >= 0 {
-    if String.slice(path, i, i + 1) == "/" {
+    if has_byte(path, i, '/') {
       return String.slice(path, i + 1, n)
     }
 
@@ -101,7 +107,7 @@ pub fn stem(path: String) String {
   i := n - 1
 
   for i > 0 {
-    if String.slice(name, i, i + 1) == "." {
+    if has_byte(name, i, '.') {
       return String.slice(name, 0, i)
     }
 
@@ -120,7 +126,7 @@ pub fn extension(path: String) String {
   i := n - 1
 
   for i > 0 {
-    if String.slice(name, i, i + 1) == "." {
+    if has_byte(name, i, '.') {
       return String.slice(name, i, n)
     }
 
@@ -140,13 +146,13 @@ fn is_normal(path: String) Bool {
   }
 
   for i in start..n + 1 {
-    if i < n and path[i].to_int() != 47 {
+    if i < n and !has_byte(path, i, '/') {
       continue
     }
 
     size := i - start
 
-    if size == 0 or size <= 2 and path[start].to_int() == 46 and path[i - 1].to_int() == 46 {
+    if size == 0 or size <= 2 and has_byte(path, start, '.') and has_byte(path, i - 1, '.') {
       return false
     }
 
@@ -175,7 +181,7 @@ pub fn normalize(path: String) String {
     at_sep := false
 
     if !at_end {
-      at_sep = String.slice(path, i, i + 1) == "/"
+      at_sep = has_byte(path, i, '/')
     }
 
     if at_end or at_sep {

@@ -153,4 +153,17 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "names that are not ASCII",
+      fn() {
+        try assert.equal(path.dirname("docs/café.txt"), "docs")
+        try assert.equal(path.basename("日本/é.tw"), "é.tw")
+        try assert.equal(path.stem("日本/é.tw"), "é")
+        try assert.equal(path.extension("日本.é"), ".é")
+        try assert.equal(path.join("café", "日本"), "café/日本")
+        try assert.equal(path.normalize("日本/../é/./x"), "é/x")
+        try assert.is_false(path.is_absolute("é"))
+        .Ok({})
+      },
+    )
 }

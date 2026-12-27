@@ -19,6 +19,25 @@ test("twk CLI runs a Twinkle program", () => {
   assert.match(out, /Fizz/);
 });
 
+test("twk works in folders and on files with names that are not ASCII", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-names-"));
+  try {
+    for (const name of ["café", "日本"]) {
+      const dir = join(root, name);
+      mkdirSync(dir);
+      writeFileSync(join(dir, "é.tw"), 'pub fn hi() String { "hi" }\n');
+      writeFileSync(join(dir, "main.tw"), "println(1)\n");
+      const run = (args, cwd) =>
+        spawnSync("node", [entry, ...args], { cwd, encoding: "utf8" });
+      assert.equal(run(["run", `${name}/main.tw`], root).stdout, "1\n");
+      assert.equal(run(["run", "main.tw"], dir).stdout, "1\n");
+      assert.equal(run(["check", "é.tw"], dir).status, 0);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Build the renderer lib into `dir` so tests do not depend on a stray
 // target/renderer.wasm being present, and return its path for RENDERER_WASM.
 function buildRenderer(dir) {
