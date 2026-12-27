@@ -7013,6 +7013,19 @@ fn emit_int_from_string_helper() -> FuncDef {
                                     ],
                                     else_body: vec![],
                                 },
+                                // Ten times the value and a digit must fit 64 bits: if not, ok = 0
+                                Instr::I64Const(i64::MAX / 10),
+                                Instr::LocalGet(1),
+                                Instr::I64LtU,
+                                Instr::If {
+                                    result: None,
+                                    then_body: vec![
+                                        Instr::I32Const(0),
+                                        Instr::LocalSet(6),
+                                        Instr::Br(done_label.clone()),
+                                    ],
+                                    else_body: vec![],
+                                },
                                 // value = value * 10 + (byte - 48)
                                 Instr::LocalGet(1),
                                 Instr::I64Const(10),
@@ -7036,8 +7049,18 @@ fn emit_int_from_string_helper() -> FuncDef {
                 },
             ],
         },
-        // Check ok flag → build Some or None
+        // Check ok flag and range (one further after a minus sign) → build Some or None
         Instr::LocalGet(6),
+        Instr::I64Const(i64::MAX),
+        Instr::LocalGet(4),
+        Instr::I64Const(0),
+        Instr::I64LtS,
+        Instr::I64ExtendI32U,
+        Instr::I64Add,
+        Instr::LocalGet(1),
+        Instr::I64LtU,
+        Instr::I32Eqz,
+        Instr::I32And,
         Instr::If {
             result: Some(ValType::Anyref),
             then_body: {

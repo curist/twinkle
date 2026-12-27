@@ -13,7 +13,7 @@ use .ast.{
 use .cursor
 use .cursor.{Cursor}
 use .lexer
-use .parser.literals.{parse_float_literal, parse_int_literal}
+use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
 use .tokens.{Token, TokenKind}
 
 type Parse<T> = .{ value: T, cursor: Cursor, diagnostics: Vector<DiagKind> }
@@ -717,6 +717,7 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
       // `1 + 1`) fall through to D5.
       if is_literal and (is_tag_terminator(c) or c.kind() == .Ident) {
         magnitude := parse_int_literal(lit.text())
+        diagnostics_out = .concat(int_literal_errors(lit, negative))
         tag = .Some(
           if negative {
             0 - magnitude
@@ -1776,6 +1777,10 @@ fn parse_pattern(c: Cursor) PatternParse {
   }
 
   if k == .IntLit or k == .FloatLit or k == .StringLit {
+    if k == .IntLit {
+      diagnostics_out = .concat(int_literal_errors(c, false))
+    }
+
     expr_kind: ExprKind = case k {
       .IntLit => .IntLit(parse_int_literal(c.text())),
       .FloatLit => .FloatLit(parse_float_literal(c.text())),
@@ -2085,12 +2090,36 @@ fn parse_unary_op(c: Cursor, op: UnOp) ExprParse {
 
   // Tighter than every infix operator: `~a * b` is `(~a) * b`.
   parsed_rhs := parse_expr_bp(c.advance(), 24)
+
+  // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
+  case parsed_rhs.value.kind {
+    .IntLit(_) => if op == .Neg and c.at(1).kind() == .IntLit {
+      parsed_rhs.diagnostics = int_literal_errors(c.advance(), true)
+    },
+    _ => {},
+  }
+
   expr := Expr.{
     id: c.alloc_expr_id(),
     kind: .Unary(op, parsed_rhs.value),
     span: start_span.merge(parsed_rhs.value.span),
   }
   .{ value: expr, cursor: parsed_rhs.cursor, diagnostics: parsed_rhs.diagnostics }
+}
+
+// Reports the integer literal at the cursor if it is not an `Int`.
+fn int_literal_errors(c: Cursor, negated: Bool) Vector<DiagKind> {
+  if int_literal_fits(c.text(), negated) {
+    return []
+  }
+
+  [
+    diag.error_with_help(
+      c.span(),
+      "integer literal does not fit in `Int`",
+      ["an `Int` is between -9223372036854775808 and 9223372036854775807"],
+    ),
+  ]
 }
 
 // ── Prefix expression parsing ──────────────────────────────────────
@@ -2100,6 +2129,7 @@ fn parse_prefix(c: Cursor) ExprParse {
 
   case k {
     .IntLit => {
+      diagnostics_out = int_literal_errors(c, false)
       expr := Expr.{
         id: c.alloc_expr_id(),
         kind: .IntLit(parse_int_literal(c.text())),

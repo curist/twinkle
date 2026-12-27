@@ -63,6 +63,7 @@ fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
 }
 
 fn int_from_string_helper_fn() FuncDef {
+  largest := 9223372036854775807
   done_label := "done_int_parse"
   loop_label := "digit_loop"
   some_body: Vector<Instr> = [
@@ -168,6 +169,11 @@ fn int_from_string_helper_fn() FuncDef {
                       .I32GtS,
                       .I32Or,
                       .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
+                      // Ten times this and a digit still fit 64 bits without a sign.
+                      .I64Const(largest / 10),
+                      .LocalGet(1),
+                      .I64LtU,
+                      .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
                       .LocalGet(1),
                       .I64Const(10),
                       .I64Mul,
@@ -191,7 +197,18 @@ fn int_from_string_helper_fn() FuncDef {
           ),
         ],
       ),
+      // The digits may go up to `largest`, and one further after a minus sign.
       .LocalGet(6),
+      .I64Const(largest),
+      .LocalGet(4),
+      .I64Const(0),
+      .I64LtS,
+      .I64ExtendI32U,
+      .I64Add,
+      .LocalGet(1),
+      .I64LtU,
+      .I32Eqz,
+      .I32And,
       .If(.Some(.Anyref), some_body, none_body),
     ],
   }
@@ -349,27 +366,27 @@ fn from_code_point_helper_fn() FuncDef {
 
 fn string_utf8_bytes_helper_fn() FuncDef {
   .{
-      name: "string_utf8_bytes_helper",
-      params: [str_null()],
-      results: [.Ref(false, .Named(bytes_array))],
-      locals: [.Ref(true, .Named(bytes_array))],
-      body: [
-        .LocalGet(0),
-        .ArrayLen,
-        .ArrayNewDefault(bytes_array),
-        .LocalSet(1),
-        .LocalGet(1),
-        .RefAsNonNull,
-        .I32Const(0),
-        .LocalGet(0),
-        .I32Const(0),
-        .LocalGet(0),
-        .ArrayLen,
-        .ArrayCopy(bytes_array, "rt_types__String"),
-        .LocalGet(1),
-        .RefAsNonNull,
-      ],
-    }
+    name: "string_utf8_bytes_helper",
+    params: [str_null()],
+    results: [.Ref(false, .Named(bytes_array))],
+    locals: [.Ref(true, .Named(bytes_array))],
+    body: [
+      .LocalGet(0),
+      .ArrayLen,
+      .ArrayNewDefault(bytes_array),
+      .LocalSet(1),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .I32Const(0),
+      .LocalGet(0),
+      .ArrayLen,
+      .ArrayCopy(bytes_array, "rt_types__String"),
+      .LocalGet(1),
+      .RefAsNonNull,
+    ],
+  }
 }
 
 fn utf8_validate_multibyte(n: Int) Vector<Instr> {
