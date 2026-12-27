@@ -2,17 +2,9 @@
 
 use compiler.backend.context.{BackendContext}
 use compiler.codegen.wasm_ir.{Instr}
-use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key}
+use compiler.codegen.wasm_layout.{layout_of_backend}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
-
-pub fn sum_to_variant_helper_sym(sum_mono: MonoType) String {
-  "sum_to_variant_helper_${mono_to_key(sum_mono)}"
-}
-
-pub fn variant_to_sum_helper_sym(sum_mono: MonoType) String {
-  "variant_to_sum_helper_${mono_to_key(sum_mono)}"
-}
 
 fn is_task_mono(mono: MonoType, env: ResolvedEnv) Bool {
   case mono {
@@ -50,16 +42,12 @@ pub fn emit_box_to_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<Instr
     .Scalar(.WI32) => buf.append(.RefI31),
     .Scalar(.WAnyref) => buf,
     .Scalar(.WExternref) => buf.append(.AnyConvertExtern),
-    // A null reference would look like a missing entry inside a dict, so `.None` of an extern
-    // type erases to a value, like that of any other option.
-    .Scalar(.WNullableExternref) => buf.append(.Call(sum_to_variant_helper_sym(mono))),
-    // Records stay identity-based even across erased boundaries.
+    // A null reference would look like a missing entry inside a dict, so it needs a form that
+    // is a value.
+    .Scalar(.WNullableExternref) => buf.append(.Call("extern_option_box")),
+    // A value of a record or an enum is the same struct where its type is erased.
     .Record(_) => buf,
-    .Sum(sum) => if sum.erases_to_variant() {
-      buf.append(.Call(sum_to_variant_helper_sym(mono)))
-    } else {
-      buf
-    },
+    .Sum(_) => buf,
     .Closure(_) => buf,
     .Vector_(_) => buf,
     .TypedVector_(_) => buf,
@@ -113,17 +101,9 @@ pub fn emit_unbox_from_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<I
     },
     .Scalar(.WAnyref) => buf,
     .Scalar(.WExternref) => buf.append(.ExternConvertAny),
-    .Scalar(.WNullableExternref) => buf
-      .append(.RefCast(true, .Named("rt_types__Variant")))
-      .append(.Call(variant_to_sum_helper_sym(mono))),
+    .Scalar(.WNullableExternref) => buf.append(.Call("extern_option_unbox")),
     .Record(r) => buf.append(.RefCast(false, .Named(r.sym))),
-    .Sum(sum) => if sum.erases_to_variant() {
-      buf
-        .append(.RefCast(true, .Named("rt_types__Variant")))
-        .append(.Call(variant_to_sum_helper_sym(mono)))
-    } else {
-      buf.append(.RefCast(false, .Named(sum.sym)))
-    },
+    .Sum(sum) => buf.append(.RefCast(false, .Named(sum.sym))),
     .Closure(_) => buf.append(.RefCast(false, .Named("rt_types__Closure"))),
     .Vector_(_) => buf.append(.RefCast(false, .Named("rt_types__PVec"))),
     .TypedVector_(name) => buf.append(.RefCast(false, .Named(name))),

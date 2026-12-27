@@ -1,150 +1,16 @@
 //! Runtime bridge function emission helpers.
 
 use compiler.backend.context.{BackendContext}
-use compiler.codegen.emit.anyref.{
-  emit_box_to_anyref, emit_erased_container_egress, sum_to_variant_helper_sym,
-  variant_to_sum_helper_sym,
-}
-use compiler.codegen.emit.helpers.{get_sum_layout_backend, variant_field_mono}
+use compiler.codegen.emit.anyref.{emit_unbox_from_anyref}
+use compiler.codegen.emit.helpers.{get_sum_layout_backend}
 use compiler.codegen.emit.runtime_abi.{
-  host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
+  host_read_file_result_helper_sym, host_read_file_string_result_helper_sym, option_of_value_sym,
 }
 use compiler.codegen.emit.variants.{is_nullable_extern_option, new_variant}
-use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
-use compiler.codegen.wasm_layout.{mono_to_key, payload_field}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-
-// The null reference is `.None`, any other reference is the payload of `.Some`.
-fn extern_option_to_variant_helper(mono: MonoType) FuncDef {
-  variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
-  none_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(0),
-    .ArrayNewFixed("rt_types__Array", 0),
-    .StructNew("rt_types__Variant"),
-  ]
-  some_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
-    .LocalGet(0),
-    .AnyConvertExtern,
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
-  ]
-  .{
-    name: sum_to_variant_helper_sym(mono),
-    params: [ValType.Ref(true, .Extern)],
-    results: [variant_ref],
-    locals: [],
-    body: [.LocalGet(0), .RefIsNull, .If(.Some(variant_ref), none_body, some_body)],
-  }
-}
-
-pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncDef {
-  if is_nullable_extern_option(sum_mono) {
-    return extern_option_to_variant_helper(sum_mono)
-  }
-
-  env := ctx.env
-  sum_layout := get_sum_layout_backend(sum_mono, ctx)
-  sum_ref := ValType.Ref(true, .Named(sum_layout.sym))
-  variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
-  else_body: Vector<Instr> = [.Unreachable]
-
-  // The tag, and per variant with a struct of its own the value as that struct.
-  locals: Vector<ValType> = [.I32]
-
-  for variant in sum_layout.variants.reverse() {
-    then_body: Vector<Instr> = [.I32Const(0), .I32Const(variant.variant_id.id)]
-    source: Vector<Instr> = [.LocalGet(0)]
-
-    if sum_layout.has_own_struct(variant) {
-      own := locals.len() + 1
-      subtype := HeapType.Named(variant.struct_sym)
-      locals = .append(.Ref(true, subtype))
-      then_body = [Instr.LocalGet(0), .RefCast(false, subtype), .LocalSet(own)].concat(then_body)
-      source = [.LocalGet(own)]
-    }
-
-    for i in 0..variant.payload_types.len() {
-      field_mono := variant_field_mono(sum_mono, variant.variant_id, i, env)
-      then_body = .concat(source).append(.StructGet(variant.struct_sym, payload_field(i)))
-      then_body = emit_box_to_anyref(field_mono, ctx, then_body)
-    }
-
-    then_body = .append(.ArrayNewFixed("rt_types__Array", variant.payload_types.len()))
-    then_body = .append(.StructNew("rt_types__Variant"))
-    else_body = [
-      .LocalGet(1),
-      .I32Const(variant.variant_id.id),
-      .I32Eq,
-      .If(.Some(variant_ref), then_body, else_body),
-    ]
-  }
-
-  body: Vector<Instr> = [.LocalGet(0), .StructGet(sum_layout.sym, 0), .LocalSet(1)]
-  body = .concat(else_body)
-  .{
-    name: sum_to_variant_helper_sym(sum_mono),
-    params: [sum_ref],
-    results: [variant_ref],
-    locals,
-    body,
-  }
-}
-
-pub fn emit_variant_to_sum_helper(sum_mono: MonoType, ctx: BackendContext) FuncDef {
-  case sum_mono {
-    .Optional(.ExternRef(tid)) => {
-      helper := emit_option_from_variant_helper(.ExternRef(tid), ctx)
-      helper.name = variant_to_sum_helper_sym(sum_mono)
-      return helper
-    },
-    _ => {},
-  }
-
-  env := ctx.env
-  sum_layout := get_sum_layout_backend(sum_mono, ctx)
-  sum_ref := ValType.Ref(true, .Named(sum_layout.sym))
-  else_body: Vector<Instr> = [.Unreachable]
-
-  for variant in sum_layout.variants.reverse() {
-    payload: Vector<Instr> = []
-
-    for i in 0..variant.payload_types.len() {
-      field_mono := variant_field_mono(sum_mono, variant.variant_id, i, env)
-      payload = .concat([.LocalGet(2), .I32Const(i), .ArrayGet("rt_types__Array")])
-      payload = emit_erased_container_egress(field_mono, ctx, payload)
-    }
-
-    then_body := new_variant(sum_layout, variant.variant_id.id, payload)
-    else_body = [
-      .LocalGet(1),
-      .I32Const(variant.variant_id.id),
-      .I32Eq,
-      .If(.Some(sum_ref), then_body, else_body),
-    ]
-  }
-
-  body: Vector<Instr> = [
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 1),
-    .LocalSet(1),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .LocalSet(2),
-  ]
-  body = .concat(else_body)
-  .{
-    name: variant_to_sum_helper_sym(sum_mono),
-    params: [ValType.Ref(true, .Named("rt_types__Variant"))],
-    results: [sum_ref],
-    locals: [.I32, ValType.Ref(true, .Named("rt_types__Array"))],
-    body,
-  }
-}
 
 // The first value of the payload that the host returned.
 fn host_payload(ty: String) Vector<Instr> {
@@ -158,68 +24,52 @@ fn host_payload(ty: String) Vector<Instr> {
   ]
 }
 
-pub fn option_from_variant_helper_sym(inner_mono: MonoType) String {
-  "option_from_variant_helper_${mono_to_key(inner_mono)}"
-}
+/// Makes the option of a value that the runtime gives erased, or as null for `.None`.
+pub fn emit_option_of_value(inner: MonoType, ctx: BackendContext) FuncDef {
+  value := emit_unbox_from_anyref(inner, ctx, [.LocalGet(0)])
+  option := MonoType.Optional(inner)
 
-pub fn emit_option_from_variant_helper(inner_mono: MonoType, ctx: BackendContext) FuncDef {
-  env := ctx.env
-
-  // Option<ExternRef> → nullable externref, no struct wrapper
-  case inner_mono {
-    .ExternRef(_) => {
-      result_vt := ValType.Ref(true, .Extern)
-      none_body: Vector<Instr> = [.RefNull(.Extern)]
-      some_body: Vector<Instr> = [
-        .LocalGet(0),
-        .StructGet("rt_types__Variant", 2),
-        .RefCast(true, .Named("rt_types__Array")),
-        .I32Const(0),
-        .ArrayGet("rt_types__Array"),
-        .ExternConvertAny,
-      ]
-
-      return .{
-        name: option_from_variant_helper_sym(inner_mono),
-        params: [ValType.Ref(true, .Named("rt_types__Variant"))],
-        results: [result_vt],
-        locals: [],
-        body: [
-          .LocalGet(0),
-          .StructGet("rt_types__Variant", 1),
-          .I32Eqz,
-          .If(.Some(result_vt), none_body, some_body),
-        ],
-      }
-    },
-    _ => {},
+  if is_nullable_extern_option(option) {
+    return .{
+      name: option_of_value_sym(inner),
+      params: [.Anyref],
+      results: [.Ref(true, .Extern)],
+      locals: [],
+      body: value,
+    }
   }
 
-  result_mono := MonoType.Optional(inner_mono)
-  result_layout := get_sum_layout_backend(result_mono, ctx)
-  none_body := new_variant(result_layout, 0, [])
-  value := emit_erased_container_egress(
-    inner_mono,
-    ctx,
-    [
-      .LocalGet(0),
-      .StructGet("rt_types__Variant", 2),
-      .RefCast(true, .Named("rt_types__Array")),
-      .I32Const(0),
-      .ArrayGet("rt_types__Array"),
-    ],
-  )
-  some_body := new_variant(result_layout, 1, value)
+  layout := get_sum_layout_backend(option, ctx)
+  result := ValType.Ref(true, .Named(layout.sym))
   .{
-    name: option_from_variant_helper_sym(inner_mono),
-    params: [ValType.Ref(true, .Named("rt_types__Variant"))],
-    results: [ValType.Ref(true, .Named(result_layout.sym))],
+    name: option_of_value_sym(inner),
+    params: [.Anyref],
+    results: [result],
     locals: [],
     body: [
       .LocalGet(0),
-      .StructGet("rt_types__Variant", 1),
-      .I32Eqz,
-      .If(.Some(ValType.Ref(true, .Named(result_layout.sym))), none_body, some_body),
+      .RefIsNull,
+      .If(.Some(result), new_variant(layout, 0, []), new_variant(layout, 1, value)),
+    ],
+  }
+}
+
+pub fn option_of_number_sym(inner: MonoType) String {
+  "option_of_number_${mono_to_key(inner)}"
+}
+
+/// Makes the option of a number. The second argument tells whether there is one.
+pub fn emit_option_of_number(inner: MonoType, ctx: BackendContext) FuncDef {
+  layout := get_sum_layout_backend(.Optional(inner), ctx)
+  result := ValType.Ref(true, .Named(layout.sym))
+  .{
+    name: option_of_number_sym(inner),
+    params: [layout.variants[1].payload_types[0], .I32],
+    results: [result],
+    locals: [],
+    body: [
+      .LocalGet(1),
+      .If(.Some(result), new_variant(layout, 1, [.LocalGet(0)]), new_variant(layout, 0, [])),
     ],
   }
 }

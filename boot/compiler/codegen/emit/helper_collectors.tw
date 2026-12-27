@@ -1,20 +1,26 @@
-//! Discovery helpers for extra runtime bridge functions needed by emission.
+//! Finds the types for which a program needs generated functions.
 
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId}
-use compiler.builtins.{BuiltinRegistry}
-use compiler.codegen.emit.helpers.{get_sum_layout, variant_field_mono}
-use compiler.codegen.emit.variants.{is_nullable_extern_option}
-use compiler.codegen.wasm_layout.{layout_of, mono_to_key}
-use compiler.codegen.wasm_plan_types.{FuncSigEntry}
+use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ResolvedEnv}
 
-/// What `type_of` answers for each call of the builtin `callee`, every type once.
-pub fn collect_call_types(
+/// The arguments, if `op` is a call of the function `callee`.
+pub fn args_of_call(op: PreparedOp, callee: FuncId) Vector<PreparedAtom>? {
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => if fid.id == callee.id {
+      .Some(args)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+/// What `type_of` answers for the operations of all functions, every type once.
+pub fn collect_op_types(
   funcs: Vector<PreparedFunc>,
-  callee: FuncId,
-  type_of: fn(PreparedFunc, SlotId, Vector<PreparedAtom>) MonoType?,
+  type_of: fn(PreparedFunc, SlotId, PreparedOp) MonoType?,
 ) Vector<MonoType> {
   seen: Dict<String, MonoType> = Dict.new()
 
@@ -30,14 +36,9 @@ pub fn collect_call_types(
           .Let(result, op, _, rest) => {
             stack = push_op_children(op, stack)
 
-            case op {
-              .ACall(.AGlobalFunc(fid), args) => if fid.id == callee.id {
-                case type_of(func, result, args) {
-                  .Some(ty) => seen[mono_to_key(ty)] = ty,
-                  .None => {},
-                }
-              },
-              _ => {},
+            case type_of(func, result, op) {
+              .Some(ty) => seen[mono_to_key(ty)] = ty,
+              .None => {},
             }
 
             cur = rest
@@ -75,112 +76,4 @@ fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<Prepared
   }
 
   cur_stack
-}
-
-pub fn collect_dict_get_inner_types(funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry) Vector<
-  MonoType,
-> {
-  collect_call_types(
-    funcs,
-    builtins.id("dict$get"),
-    fn(func: PreparedFunc, result: SlotId, _: Vector<PreparedAtom>) {
-      info := try func.slots[result.id]
-      case info.mono {
-        .Optional(inner) => .Some(inner),
-        _ => .None,
-      }
-    },
-  )
-}
-
-/// Whether a value of this type becomes a `Variant` where its type is erased. An option of an
-/// extern type does too, although it is a plain reference elsewhere.
-pub fn erases_to_variant(mono: MonoType, env: ResolvedEnv) Bool {
-  case mono {
-    .Never => false,
-    _ => case layout_of(mono, env) {
-      .Sum(sum) => sum.erases_to_variant(),
-      .Scalar(.WNullableExternref) => true,
-      _ => false,
-    },
-  }
-}
-
-type SumHelperState = .{
-  seen: Dict<String, MonoType>,
-  is_sum: Dict<String, Bool>,
-  order: Vector<String>,
-}
-
-fn remember_sum_helper(mono: MonoType, env: ResolvedEnv, state: SumHelperState) SumHelperState {
-  key := mono_to_key(mono)
-  cached := case state.is_sum[key] {
-    .Some(b) => b,
-    .None => {
-      b := erases_to_variant(mono, env)
-      state.is_sum[key] = b
-      b
-    },
-  }
-
-  if cached and !state.seen.has(key) {
-    state.seen[key] = mono
-    state.order = .append(key)
-
-    if is_nullable_extern_option(mono) {
-      return state
-    }
-
-    sum_layout := get_sum_layout(mono, env)
-
-    for variant in sum_layout.variants {
-      for i in 0..variant.payload_types.len() {
-        field_mono := variant_field_mono(mono, variant.variant_id, i, env)
-        state = remember_sum_helper(field_mono, env, state)
-      }
-    }
-  }
-
-  state
-}
-
-pub fn collect_sum_variant_helpers(
-  funcs: Vector<PreparedFunc>,
-  func_sigs: Dict<Int, FuncSigEntry>,
-  env: ResolvedEnv,
-) Vector<MonoType> {
-  seen: Dict<String, MonoType> = Dict.new()
-
-  // Cache erases_to_variant results per mono_to_key to avoid repeated layout_of calls.
-  // Most functions share the same MonoTypes across slots, so this reduces
-  // ~N_total_slots calls down to ~N_unique_types calls.
-  is_sum: Dict<String, Bool> = Dict.new()
-  order: Vector<String> = []
-  state := SumHelperState.{ seen, is_sum, order }
-
-  for func in funcs {
-    state = remember_sum_helper(func.return_mono, env, state)
-
-    for sid, info in func.slots {
-      state = remember_sum_helper(info.mono, env, state)
-    }
-  }
-
-  // Universal builtin trampolines are emitted from concrete closure signatures
-  // rather than PreparedFunc slots. Their params/results can still cross erased
-  // anyref boundaries and therefore need typed sum bridge helpers.
-  for fid, sig in func_sigs {
-    state = remember_sum_helper(sig.return_type, env, state)
-
-    for param in sig.param_types {
-      state = remember_sum_helper(param, env, state)
-    }
-  }
-
-  collect key in state.order {
-    case state.seen[key] {
-      .Some(mono) => mono,
-      .None => error("collect_sum_variant_helpers: missing mono for ${key}"),
-    }
-  }
 }

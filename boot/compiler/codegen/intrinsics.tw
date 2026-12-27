@@ -22,6 +22,8 @@ pub fn module() WasmModule {
     string_from_utf8_helper_fn(),
     string_from_mem_fn(),
     float_from_string_helper_fn(),
+    extern_option_box_fn(),
+    extern_option_unbox_fn(),
   ]
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
@@ -107,22 +109,6 @@ fn read_digits(check: Vector<Instr>, done_label: String) Vector<Instr> {
 fn int_from_string_helper_fn() FuncDef {
   largest := 9223372036854775807
   done_label := "done_int_parse"
-  some_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
-    .LocalGet(1),
-    .LocalGet(4),
-    .I64Mul,
-    .StructNew("rt_types__BoxedInt"),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
-  ]
-  none_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(0),
-    .ArrayNewFixed("rt_types__Array", 0),
-    .StructNew("rt_types__Variant"),
-  ]
 
   // Ten times the value and a digit still fit 64 bits without a sign.
   check_step: Vector<Instr> = [
@@ -147,7 +133,7 @@ fn int_from_string_helper_fn() FuncDef {
   .{
     name: "int_from_string_helper",
     params: [str_null()],
-    results: [.Anyref],
+    results: [.I64, .I32],
     locals: [.I64, .I32, .I32, .I64, .I32, .I32],
     body: [
       .I64Const(1),
@@ -220,30 +206,18 @@ fn int_from_string_helper_fn() FuncDef {
           ),
         ],
       ),
+      .LocalGet(1),
+      .LocalGet(4),
+      .I64Mul,
       .LocalGet(6),
-      .If(.Some(.Anyref), some_body, none_body),
     ],
   }
 }
 
 fn from_code_point_helper_fn() FuncDef {
-  none_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(0),
-    .ArrayNewFixed("rt_types__Array", 0),
-    .StructNew("rt_types__Variant"),
-  ]
-  some_1: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
-    .LocalGet(0),
-    .ArrayNewFixed("rt_types__String", 1),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
-  ]
+  none_body: Vector<Instr> = [.RefNull(.Named("rt_types__String"))]
+  some_1: Vector<Instr> = [.LocalGet(0), .ArrayNewFixed("rt_types__String", 1)]
   some_2: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
     .LocalGet(0),
     .I32Const(6),
     .I32ShrU,
@@ -255,12 +229,8 @@ fn from_code_point_helper_fn() FuncDef {
     .I32Const(0x80),
     .I32Or,
     .ArrayNewFixed("rt_types__String", 2),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
   ]
   some_3: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
     .LocalGet(0),
     .I32Const(12),
     .I32ShrU,
@@ -279,12 +249,8 @@ fn from_code_point_helper_fn() FuncDef {
     .I32Const(0x80),
     .I32Or,
     .ArrayNewFixed("rt_types__String", 3),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
   ]
   some_4: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
     .LocalGet(0),
     .I32Const(18),
     .I32ShrU,
@@ -310,34 +276,32 @@ fn from_code_point_helper_fn() FuncDef {
     .I32Const(0x80),
     .I32Or,
     .ArrayNewFixed("rt_types__String", 4),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
   ]
   .{
     name: "from_code_point_helper",
     params: [.I32],
-    results: [.Anyref],
+    results: [str_null()],
     locals: [],
     body: [
       .LocalGet(0),
       .I32Const(0),
       .I32LtS,
       .If(
-        .Some(.Anyref),
+        .Some(str_null()),
         none_body,
         [
           .LocalGet(0),
           .I32Const(0x80),
           .I32LtU,
           .If(
-            .Some(.Anyref),
+            .Some(str_null()),
             some_1,
             [
               .LocalGet(0),
               .I32Const(0x800),
               .I32LtU,
               .If(
-                .Some(.Anyref),
+                .Some(str_null()),
                 some_2,
                 [
                   .LocalGet(0),
@@ -348,20 +312,20 @@ fn from_code_point_helper_fn() FuncDef {
                   .I32LeU,
                   .I32And,
                   .If(
-                    .Some(.Anyref),
+                    .Some(str_null()),
                     none_body,
                     [
                       .LocalGet(0),
                       .I32Const(0xFFFF),
                       .I32LeU,
                       .If(
-                        .Some(.Anyref),
+                        .Some(str_null()),
                         some_3,
                         [
                           .LocalGet(0),
                           .I32Const(0x10FFFF),
                           .I32LeU,
-                          .If(.Some(.Anyref), some_4, none_body),
+                          .If(.Some(str_null()), some_4, none_body),
                         ],
                       ),
                     ],
@@ -519,12 +483,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
 }
 
 fn string_from_utf8_helper_fn() FuncDef {
-  none_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(0),
-    .ArrayNewFixed("rt_types__Array", 0),
-    .StructNew("rt_types__Variant"),
-  ]
+  none_body: Vector<Instr> = [.RefNull(.Named("rt_types__String"))]
   some_body: Vector<Instr> = [
     .LocalGet(1),
     .ArrayNewDefault("rt_types__String"),
@@ -558,16 +517,12 @@ fn string_from_utf8_helper_fn() FuncDef {
         ),
       ],
     ),
-    .I32Const(0),
-    .I32Const(1),
     .LocalGet(3),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
   ]
   .{
     name: "string_from_utf8_helper",
     params: [.Ref(true, .Named(bytes_array))],
-    results: [.Anyref],
+    results: [str_null()],
     locals: [.I32, .I32, str_null(), .I32, .I32, .I32],
     body: [
       .LocalGet(0),
@@ -674,7 +629,7 @@ fn string_from_utf8_helper_fn() FuncDef {
       ),
       .LocalGet(5),
       .I32Eqz,
-      .If(.Some(.Anyref), none_body, some_body),
+      .If(.Some(str_null()), none_body, some_body),
     ],
   }
 }
@@ -730,32 +685,49 @@ fn string_from_mem_fn() FuncDef {
 }
 
 fn float_from_string_helper_fn() FuncDef {
-  some_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(1),
-    .LocalGet(1),
-    .StructNew("rt_types__BoxedFloat"),
-    .ArrayNewFixed("rt_types__Array", 1),
-    .StructNew("rt_types__Variant"),
-  ]
-  none_body: Vector<Instr> = [
-    .I32Const(0),
-    .I32Const(0),
-    .ArrayNewFixed("rt_types__Array", 0),
-    .StructNew("rt_types__Variant"),
-  ]
   .{
     name: "float_from_string_helper",
     params: [str_null()],
+    results: [.F64, .I32],
+    locals: [],
+    body: [.LocalGet(0), .Call("host_parse_float")],
+  }
+}
+
+// An option of an extern type where its type is erased. A reference of the host can be any
+// value, so nothing but a struct around it stands for all of them and for `.None`.
+fn extern_option_box_fn() FuncDef {
+  .{
+    name: "extern_option_box",
+    params: [.Ref(true, .Extern)],
     results: [.Anyref],
-    locals: [.F64, .I32],
+    locals: [],
+    body: [
+      .I32Const(0),
+      .LocalGet(0),
+      .RefIsNull,
+      .I32Eqz,
+      .LocalGet(0),
+      .AnyConvertExtern,
+      .ArrayNewFixed("rt_types__Array", 1),
+      .StructNew("rt_types__Variant"),
+    ],
+  }
+}
+
+fn extern_option_unbox_fn() FuncDef {
+  .{
+    name: "extern_option_unbox",
+    params: [.Anyref],
+    results: [.Ref(true, .Extern)],
+    locals: [],
     body: [
       .LocalGet(0),
-      .Call("host_parse_float"),
-      .LocalSet(2),
-      .LocalSet(1),
-      .LocalGet(2),
-      .If(.Some(.Anyref), some_body, none_body),
+      .RefCast(false, .Named("rt_types__Variant")),
+      .StructGet("rt_types__Variant", 2),
+      .I32Const(0),
+      .ArrayGet("rt_types__Array"),
+      .ExternConvertAny,
     ],
   }
 }

@@ -6,11 +6,11 @@
 //! iterator, which advances an iterator with that type of state.
 
 use compiler.backend.context.{BackendContext}
-use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId}
+use compiler.backend.prepared_ir.{PreparedFunc, PreparedOp, SlotId}
 use compiler.builtin_refs
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
-use compiler.codegen.emit.helper_collectors.{collect_call_types}
+use compiler.codegen.emit.helper_collectors.{args_of_call, collect_op_types}
 use compiler.codegen.emit.helpers.{get_sum_layout_backend}
 use compiler.codegen.emit.variants.{new_variant}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
@@ -49,10 +49,12 @@ pub fn iterator_functions(
   global_types: Dict<Int, MonoType>,
   ctx: BackendContext,
 ) Vector<FuncDef> {
-  steps := collect_call_types(
+  unfold := builtins.id("iterator$unfold")
+  next := builtins.id("iterator$next")
+  steps := collect_op_types(
     funcs,
-    builtins.id("iterator$unfold"),
-    fn(func: PreparedFunc, _: SlotId, args: Vector<PreparedAtom>) {
+    fn(func: PreparedFunc, _: SlotId, op: PreparedOp) {
+      args := try args_of_call(op, unfold)
       case args[1] {
         .ASlot(sid) => func.slots[sid.id].map(fn(info) { info.mono }),
         .AGlobalLocal(gid) => global_types[gid.id],
@@ -60,10 +62,10 @@ pub fn iterator_functions(
       }
     },
   )
-  results := collect_call_types(
+  results := collect_op_types(
     funcs,
-    builtins.id("iterator$next"),
-    fn(func: PreparedFunc, result: SlotId, _: Vector<PreparedAtom>) {
+    fn(func: PreparedFunc, result: SlotId, op: PreparedOp) {
+      _ := try args_of_call(op, next)
       func.slots[result.id].map(fn(info) { info.mono })
     },
   )

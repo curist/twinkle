@@ -1432,34 +1432,6 @@ fn test_rt_dict_get_returns_null_on_miss() Result<Void, String> {
   .Ok({})
 }
 
-fn test_rt_dict_get_option_returns_variant() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "get_option").ok_or("missing get_option func")
-  try assert.equal(f.params.len(), 2)
-
-  // Variant structs are created inside the if-else branches
-  found_variant := false
-
-  for instr in f.body {
-    case instr {
-      .If(_, then_b, _) => {
-        for inner in then_b {
-          case inner {
-            .StructNew(name) => if name == "rt_types__Variant" {
-              found_variant = true
-            },
-            _ => {},
-          }
-        }
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found_variant, "get_option should create Variant structs")
-  .Ok({})
-}
-
 fn test_rt_dict_set_cow() Result<Void, String> {
   m := rt_dict.module()
   f := try find_func(m.funcs, "set").ok_or("missing set func")
@@ -1646,7 +1618,6 @@ pub fn suite() runner.Suite {
     .test("rt.dict: keys returns pdict.order via StructGet", test_rt_dict_keys_loop)
     .test("rt.dict: has calls core_eq in scan", test_rt_dict_has_calls_core_eq)
     .test("rt.dict: get returns null on miss", test_rt_dict_get_returns_null_on_miss)
-    .test("rt.dict: get_option returns Variant", test_rt_dict_get_option_returns_variant)
     .test("rt.dict: set is COW with DictEntry", test_rt_dict_set_cow)
     .test("rt.dict: remove uses two-pass scan+copy", test_rt_dict_remove_two_pass)
     .test("rt.dict: emits valid WAT", test_rt_dict_emits_wat)

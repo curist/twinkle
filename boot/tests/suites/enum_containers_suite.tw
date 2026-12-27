@@ -1,9 +1,10 @@
-//! Enums in vectors, dicts, cells, closures, iterators and channels.
+//! A value of an enum is the same struct in vectors, dicts, cells, closures, iterators and
+//! channels.
 
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use tests.helpers.codegen_harness.{run_exit_code}
+use tests.helpers.codegen_harness.{codegen_src, run_exit_code}
 
 type Shape = { Circle(Int), Rect(Int, Int), Unit }
 
@@ -300,6 +301,27 @@ fn test_tasks_and_channels() Result<Void, String> {
   .Ok({})
 }
 
+fn test_no_copies() Result<Void, String> {
+  wat := try codegen_src(
+    \\type Shape = { Circle(Int), Rect(Int, Int), Unit }
+    \\fn area(s: Shape) Int { case s { .Circle(r) => r, .Rect(a, b) => a * b, .Unit => 1 } }
+    \\xs: Vector<Shape?> = [.Some(.Circle(1)), .None]
+    \\d: Dict<String, Result<Shape, String>> = Dict.new()
+    \\d["a"] = .Ok(.Unit)
+    \\c := Cell.new(xs[0])
+    \\total := 0
+    \\for x in xs { total = total + x.map(area).unwrap_or(0) }
+    \\total = total + case d.get("a") { .Some(.Ok(s)) => s.area(), _ => 0 }
+    \\for ch in "abc".chars() { total = total + ch.len() }
+    \\if c.get().is_some() { total = total + Int.from_string("4").unwrap_or(0) }
+    \\println(total.to_string())
+    \\
+    ,
+  )
+  try assert.is_false(wat.contains("struct.new $rt_types__Variant"))
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("enums in containers")
@@ -313,4 +335,5 @@ pub fn suite() runner.Suite {
     .test("equality of types with the same structs", test_equality_of_types_with_the_same_structs)
     .test("parsed values", test_parsed_values)
     .test("tasks and channels", test_tasks_and_channels)
+    .test("no copies in another form", test_no_copies)
 }

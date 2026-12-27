@@ -181,10 +181,6 @@ fn dict_() ValType {
   ref_nn("rt_types__PDict")
 }
 
-fn variant_() ValType {
-  ref_nn("rt_types__Variant")
-}
-
 fn variant_null() ValType {
   ref_null("rt_types__Variant")
 }
@@ -431,7 +427,7 @@ fn builtin_abi(name: String) AbiContract {
     "dict$new" => abi([], [dict_()]),
     "dict$set" => abi([dict_n(), .Anyref, .Anyref], [dict_()]),
     "dict$keys" => abi([dict_n()], [pvec_()]),
-    "dict$get" => abi([dict_n(), .Anyref], [variant_()]),
+    "dict$get" => abi([dict_n(), .Anyref], [.Anyref]),
     "dict$len" => abi([dict_n()], [.I32]),
     "dict$has" => abi([dict_n(), .Anyref], [.I32]),
     "dict$remove" => abi([dict_n(), .Anyref], [dict_()]),
@@ -441,11 +437,6 @@ fn builtin_abi(name: String) AbiContract {
     "dict$bench_arena_layouts" => abi([.I32, .I32, .I32], [pvec_()]),
     "dict$bench_arena_timings" => abi([], [pvec_()]),
     "dict$build_dense_test" => abi([pvec_i64_n(), pvec_i64_n(), pvec_i64_n()], [dict_()]),
-    // Result declared as .Anyref (not variant_()) so the generic runtime-call
-    // coercion (emit_coerce_stack's Anyref branch -> emit_unbox_from_anyref)
-    // rebuilds the caller's monomorphized Option<Int> from the raw Variant via
-    // the Sum-layout bridge helper, instead of an unsafe raw ref.cast between
-    // the generic Variant and the typed-unboxed Option representation.
     "dict$get_by_hash" => abi([dict_n(), .I64, .I64], [.Anyref]),
     "host_read_file" => abi([str_n()], [variant_null()]),
     "host_read_file_string" => abi([str_n()], [variant_null()]),
@@ -478,7 +469,7 @@ fn builtin_abi(name: String) AbiContract {
     // Intrinsics that still cross the anyref boundary after M4.
     "vector$append" => abi([pvec_n(), .Anyref], [pvec_()]),
     "vector$get" => abi([pvec_n(), .I32], [.Anyref]),
-    "vector$set" => abi([pvec_n(), .I32, .Anyref], [variant_()]),
+    "vector$set" => abi([pvec_n(), .I32, .Anyref], [.Anyref]),
     "vector$make" => abi([.I32, .Anyref], [pvec_()]),
     "dict$get_unsafe" => abi([dict_n(), .Anyref], [.Anyref]),
     "cell$new" => abi([.Anyref], [cell_n()]),

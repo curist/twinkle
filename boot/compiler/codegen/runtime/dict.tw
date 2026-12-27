@@ -24,7 +24,6 @@ i64arr_REF := ValType.Ref(false, .Named("rt_types__ArrayI64"))
 mutdict_ARENA_ENTRY_NULL := ValType.Ref(true, .Named("rt_types__MutDictArenaEntryI64"))
 pvec_REF := ValType.Ref(false, .Named("rt_types__PVec"))
 pvec_NULL := ValType.Ref(true, .Named("rt_types__PVec"))
-variant_REF := ValType.Ref(false, .Named("rt_types__Variant"))
 string_NULL := ValType.Ref(true, .Named("rt_types__String"))
 boxed_INT_NULL := ValType.Ref(true, .Named("rt_types__BoxedInt"))
 vec_INTERNAL_NULL := ValType.Ref(true, .Named("rt_types__VecInternal"))
@@ -35,7 +34,6 @@ t_HAMT_COLLISION := "rt_types__HamtCollision"
 t_MUTDICT_ARENA_ENTRY := "rt_types__MutDictArenaEntryI64"
 t_ARRAY := "rt_types__Array"
 t_PVEC := "rt_types__PVec"
-t_VARIANT := "rt_types__Variant"
 t_STRING := "rt_types__String"
 t_BOXED_INT := "rt_types__BoxedInt"
 t_VEC_INTERNAL := "rt_types__VecInternal"
@@ -105,7 +103,6 @@ pub fn module() WasmModule {
     keys_fn(),
     has_fn(),
     get_fn(),
-    get_option_fn(),
     set_fn(),
     remove_fn(),
   ]
@@ -2716,20 +2713,20 @@ fn build_dense_test_fn() FuncDef {
   }
 }
 
-// ── get_by_hash(dict, hash, key) -> variant Option ─── TEST-ONLY (temporary) ────
+// ── get_by_hash(dict, hash, key) -> anyref ─── TEST-ONLY (temporary) ────
 // Look up using an explicitly supplied hash (not hash_key), so engineered
 // collision/deep-prefix entries — whose stored hash is decoupled from the key —
 // are reachable. key arrives as i64; box it as BoxedInt to match how a plain
 // Int key gets boxed to anyref for generic Vector/Dict storage everywhere else
 // (emit_box_to_anyref: WI64 -> BoxedInt; i31 boxing is only used for Bool/Byte
-// scalar keys, not Int). Option wrapping mirrors get_option.
+// scalar keys, not Int). Null if the key is missing.
 fn get_by_hash_fn() FuncDef {
-  // p0=dict, p1=hash(i64), p2=key(i64); L3=keybox, L4=val
+  // p0=dict, p1=hash(i64), p2=key(i64); L3=keybox
   .{
     name: "get_by_hash",
     params: [pdict_NULL, .I64, .I64],
-    results: [variant_REF],
-    locals: [.Anyref, .Anyref],
+    results: [.Anyref],
+    locals: [.Anyref],
     body: [
       .LocalGet(2),
       .StructNew(t_BOXED_INT),
@@ -2741,20 +2738,6 @@ fn get_by_hash_fn() FuncDef {
       .I32Const(0),
       .LocalGet(3),
       .Call("node_get"),
-      .LocalSet(4),
-      .LocalGet(4),
-      .RefIsNull,
-      .If(
-        .Some(variant_REF),
-        [.I32Const(0), .I32Const(0), .RefNull(.Named(t_ARRAY)), .StructNew(t_VARIANT)],
-        [
-          .I32Const(0),
-          .I32Const(1),
-          .LocalGet(4),
-          .ArrayNewFixed(t_ARRAY, 1),
-          .StructNew(t_VARIANT),
-        ],
-      ),
     ],
   }
 }
@@ -4934,41 +4917,6 @@ fn get_fn() FuncDef {
   }
 }
 
-// ── get_option(dict: PDict?, key: anyref) -> Variant ─────────────────────────
-fn get_option_fn() FuncDef {
-  // L2=val
-  .{
-    name: "get_option",
-    params: [pdict_NULL, .Anyref],
-    results: [variant_REF],
-    locals: [.Anyref],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(t_PDICT, pd_ROOT),
-      .LocalGet(1),
-      .Call("hash_key"),
-      .I32Const(0),
-      .LocalGet(1),
-      .Call("node_get"),
-      .LocalSet(2),
-      .LocalGet(2),
-      .RefIsNull,
-      .If(
-        .Some(variant_REF),
-        [.I32Const(0), .I32Const(0), .RefNull(.Named(t_ARRAY)), .StructNew(t_VARIANT)],
-        [
-          .I32Const(0),
-          .I32Const(1),
-          .LocalGet(2),
-          .ArrayNewFixed(t_ARRAY, 1),
-          .StructNew(t_VARIANT),
-        ],
-      ),
-    ],
-  }
-}
-
 // ── set(dict: PDict?, key, val) -> PDict ─────────────────────────────────────
 fn set_fn() FuncDef {
   // p0=dict, p1=key, p2=val; L3=hash(i64), L4=new_root, L5=was_replace, L6=new_order
@@ -5106,4 +5054,3 @@ fn remove_fn() FuncDef {
     ],
   }
 }
-

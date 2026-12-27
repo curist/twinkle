@@ -695,8 +695,7 @@ fn rewrite_index(
       // Dict indexing semantically produces Option<V>. Keep that egress typed
       // when the destination has a source-level optional mono, even if the next
       // consumer is an erased prelude ABI slot; typed GC refs can flow to anyref
-      // at the call boundary. Only preserve the erased rt_dict__get_option path
-      // when the destination itself is explicitly raw anyref.
+      // at the call boundary.
       out.bind(result_local, .AIndex(base, index, kind, result_mono), sp)
     },
     // String indexing returns Byte (i32) — no anyref boundary

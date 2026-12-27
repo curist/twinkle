@@ -23,9 +23,8 @@ use compiler.codegen.emit.anyref.{
 }
 use compiler.codegen.emit.arrays as array_emit
 use compiler.codegen.emit.bridge_funcs.{
-  emit_host_read_file_result_helper, emit_host_read_file_string_result_helper,
-  emit_option_from_variant_helper, emit_sum_to_variant_helper, emit_variant_to_sum_helper,
-  option_from_variant_helper_sym,
+  emit_host_read_file_result_helper, emit_host_read_file_string_result_helper, emit_option_of_number,
+  emit_option_of_value, option_of_number_sym,
 }
 use compiler.codegen.emit.calls as call_emit
 use compiler.codegen.emit.closures as closure_emit
@@ -38,9 +37,7 @@ use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_table_globals}
 use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
-use compiler.codegen.emit.helper_collectors.{
-  collect_dict_get_inner_types, collect_sum_variant_helpers,
-}
+use compiler.codegen.emit.helper_collectors.{args_of_call, collect_op_types}
 use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
   sanitize_name, variant_field_mono,
@@ -53,6 +50,7 @@ use compiler.codegen.emit.layout_helpers.{
 use compiler.codegen.emit.match as match_emit
 use compiler.codegen.emit.module_globals.{emit_module_globals}
 use compiler.codegen.emit.records as record_emit
+use compiler.codegen.emit.runtime_abi.{option_of_value_sym}
 use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
 }
@@ -187,38 +185,21 @@ pub fn emit_module(
 
   funcs = .concat(iterator_functions(prepared.funcs, builtins, anf.global_monos, backend))
 
-  sum_helpers := collect_sum_variant_helpers(
-    prepared.funcs,
-    base_ctx.registry.concrete_func_sigs,
-    env,
-  )
-
-  for mono in sum_helpers {
-    funcs = .append(emit_sum_to_variant_helper(mono, backend)).append(
-      emit_variant_to_sum_helper(mono, backend),
-    )
-  }
-
   funcs = .append(emit_host_read_file_result_helper(backend)).append(
     emit_host_read_file_string_result_helper(backend),
-  ).append(emit_option_from_variant_helper(MonoType.String, backend)).append(
-    emit_option_from_variant_helper(MonoType.Int, backend),
-  ).append(emit_option_from_variant_helper(MonoType.Float, backend))
+  ).append(emit_option_of_number(.Int, backend)).append(emit_option_of_number(.Float, backend))
 
-  // Generate option_from_variant helpers for dict_get inner types
-  dict_get_inners := collect_dict_get_inner_types(prepared.funcs, builtins)
-  already_generated: Dict<String, Bool> = Dict.new()
-  already_generated["str"] = true
-  already_generated["i64"] = true
-  already_generated["f64"] = true
+  // The runtime gives strings and integers as options, and the values of dicts.
+  given: Vector<MonoType> = [.String, .Int]
 
-  for inner in dict_get_inners {
-    key := mono_to_key(inner)
-
-    if !already_generated.has(key) {
-      funcs = .append(emit_option_from_variant_helper(inner, backend))
-      already_generated[key] = true
+  for ty in dict_reads(prepared.funcs, builtins) {
+    if !given.contains(ty) {
+      given = .append(ty)
     }
+  }
+
+  for ty in given {
+    funcs = .append(emit_option_of_value(ty, backend))
   }
 
   // String pool: globals, getter functions, data segment
@@ -329,14 +310,14 @@ pub fn emit_module(
       name: "int_from_string_helper",
       as_sym: "int_from_string_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
-      results: [.Anyref],
+      results: [.I64, .I32],
     })
     .append(.{
       module: "codegen.intrinsics",
       name: "from_code_point_helper",
       as_sym: "from_code_point_helper",
       params: [.I32],
-      results: [.Anyref],
+      results: [.Ref(true, .Named("rt_types__String"))],
     })
     .append(.{
       module: "codegen.intrinsics",
@@ -350,7 +331,7 @@ pub fn emit_module(
       name: "string_from_utf8_helper",
       as_sym: "string_from_utf8_helper",
       params: [.Ref(true, .Named(bytes_array))],
-      results: [.Anyref],
+      results: [.Ref(true, .Named("rt_types__String"))],
     })
     .append(.{
       module: "codegen.intrinsics",
@@ -364,7 +345,21 @@ pub fn emit_module(
       name: "float_from_string_helper",
       as_sym: "float_from_string_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
+      results: [.F64, .I32],
+    })
+    .append(.{
+      module: "codegen.intrinsics",
+      name: "extern_option_box",
+      as_sym: "extern_option_box",
+      params: [.Ref(true, .Extern)],
       results: [.Anyref],
+    })
+    .append(.{
+      module: "codegen.intrinsics",
+      name: "extern_option_unbox",
+      as_sym: "extern_option_unbox",
+      params: [.Anyref],
+      results: [.Ref(true, .Extern)],
     })
 
   // Abstract suspension intrinsics (current binding: JSPI host imports). Only
@@ -387,6 +382,28 @@ pub fn emit_module(
     data,
     start,
   }
+}
+
+// The types of the values that a program looks up in dicts.
+fn dict_reads(funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry) Vector<MonoType> {
+  get := builtins.id("dict$get")
+  collect_op_types(
+    funcs,
+    fn(func: PreparedFunc, result: SlotId, op: PreparedOp) {
+      option := case op {
+        .AIndex(_, _, .Dict, ty) => ty,
+        _ => {
+          _ := try args_of_call(op, get)
+          try func.slots[result.id].map(fn(info) { info.mono })
+        },
+      }
+
+      case option {
+        .Optional(inner) => .Some(inner),
+        _ => .None,
+      }
+    },
+  )
 }
 
 type LibEmitResult = .{
@@ -2632,16 +2649,14 @@ fn emit_intrinsic_call(
       buf2 := emit_atom(args[0], ctx, buf)
       buf2
         .append(.Call("int_from_string_helper"))
-        .append(.RefCast(true, .Named("rt_types__Variant")))
-        .append(.Call(option_from_variant_helper_sym(MonoType.Int)))
+        .append(.Call(option_of_number_sym(.Int)))
         .append(.LocalSet(result_idx))
     },
     .FloatFromString => {
       buf2 := emit_atom(args[0], ctx, buf)
       buf2
         .append(.Call("float_from_string_helper"))
-        .append(.RefCast(true, .Named("rt_types__Variant")))
-        .append(.Call(option_from_variant_helper_sym(MonoType.Float)))
+        .append(.Call(option_of_number_sym(.Float)))
         .append(.LocalSet(result_idx))
     },
   }
@@ -2854,9 +2869,8 @@ fn emit_intrinsic_dict_get(
   buf = emit_atom(args[0], ctx, buf) // dict
   buf = emit_erased_container_ingress(args[1], ctx, buf) // key (erased)
   buf
-    .append(.Call("rt_dict__get_option"))
-    .append(.RefCast(true, .Named("rt_types__Variant")))
-    .append(.Call(option_from_variant_helper_sym(inner_mono)))
+    .append(.Call("rt_dict__get"))
+    .append(.Call(option_of_value_sym(inner_mono)))
     .append(.LocalSet(result_idx))
 }
 
@@ -3080,8 +3094,7 @@ fn emit_intrinsic_from_code_point(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Helper returns the generic runtime Variant encoding for Option<String>.
-  // Adapt it to the concrete Option<String> layout used by the current module.
+  // The helper returns null for `.None`.
   // Unlike indexing intrinsics, invalid code points are recoverable and must
   // return None instead of trapping during i64→i32 narrowing.
   then_instrs: Vector<Instr> = emit_atom(args[0], ctx, []).concat([.I32WrapI64])
@@ -3096,8 +3109,7 @@ fn emit_intrinsic_from_code_point(
     .append(.I32And)
     .append(.If(.Some(.I32), then_instrs, else_instrs))
     .append(.Call("from_code_point_helper"))
-    .append(.RefCast(true, .Named("rt_types__Variant")))
-    .append(.Call(option_from_variant_helper_sym(MonoType.String)))
+    .append(.Call(option_of_value_sym(.String)))
     .append(.LocalSet(result_idx))
 }
 
@@ -3134,8 +3146,7 @@ fn emit_intrinsic_string_from_utf8(
   buf2
     .append(.Call(unwrap))
     .append(.Call("string_from_utf8_helper"))
-    .append(.RefCast(true, .Named("rt_types__Variant")))
-    .append(.Call(option_from_variant_helper_sym(MonoType.String)))
+    .append(.Call(option_of_value_sym(.String)))
     .append(.LocalSet(result_idx))
 }
 
