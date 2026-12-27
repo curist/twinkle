@@ -30,6 +30,7 @@ python3 tools/program_fuzz/run.py --help
 | `large_vectors` | slices, joins and updates of vectors with up to some ten thousand elements, whose old versions are kept and used again | lists in Python |
 | `index_writes` | generic functions that assign through `IndexRead` and `IndexWrite`, with vectors and with a type that logs each call | a model; a function with concrete types |
 | `captures` | closures that capture vectors, records and closures, and update what they captured | the same statements in Python |
+| `dicts` | dicts from empty to some thousand entries under several names, in records, vectors, enums, cells, closures, tasks and other dicts, updated in turn, also while a loop goes over them | the same operations on dicts in Python that are never changed |
 | `function_values` | functions of every kind as values, sent through each place that a value can take | a model |
 
 ## A failure
@@ -37,6 +38,9 @@ python3 tools/program_fuzz/run.py --help
 The runner prints the generator, the seed and the first difference, and keeps the program in
 `target/program_fuzz/GENERATOR/SEED/N/`, with the whole outcome in `failure.txt`. `N` counts
 the forms of one program. The exit code is 1 if anything failed.
+
+With `TWINKLE_ALWAYS_COPY=1` no vector and no dict takes an update in place. A failure that is gone
+then comes from an alias that the compiler did not mark.
 
 A seed always gives the same programs, until a generator is changed:
 
