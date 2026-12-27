@@ -226,8 +226,7 @@ pub fn collect_sum_variant_helpers(
 ) Vector<MonoType> {
   seen: Dict<String, MonoType> = Dict.new()
 
-  // Cache erases_to_variant results per mono_to_key to avoid repeated layout_of calls
-  // (layout_of → find_type_entry does a linear scan of env.types per call).
+  // Cache erases_to_variant results per mono_to_key to avoid repeated layout_of calls.
   // Most functions share the same MonoTypes across slots, so this reduces
   // ~N_total_slots calls down to ~N_unique_types calls.
   is_sum: Dict<String, Bool> = Dict.new()

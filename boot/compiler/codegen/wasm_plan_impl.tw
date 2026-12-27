@@ -23,7 +23,7 @@ use compiler.codegen.wasm_plan_types.{
 }
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, TypeEntry, plain_resolved_type_params}
+use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
 use compiler.type_util.{subst_type_params}
 
 // ── plan_wasm_types ─────────────────────────────────────────────────
@@ -199,7 +199,7 @@ fn validate_concrete_mono(ty: MonoType, env: ResolvedEnv, context: String) {
   case ty {
     .Var(name) => error("${context}: unbound type variable '${name}' reached Wasm planning"),
     .Named(tid, args) => {
-      entry := find_type_entry(env, tid)
+      entry := env.type_entry(tid)
       name := case entry.def {
         .Some(.Record(n, _, _)) => n,
         .Some(.Sum(n, _, _)) => n,
@@ -355,7 +355,7 @@ fn register_named_dependencies(
   ctx: BackendContext,
 ) WasmTypeRegistry {
   env := ctx.env
-  entry := find_type_entry(env, tid)
+  entry := env.type_entry(tid)
   def := case entry.def {
     .Some(d) => d,
     .None => case env.type_origins[tid.id] {
@@ -429,16 +429,6 @@ fn register_named_dependencies(
 
 fn register_mono_list(reg: WasmTypeRegistry, types: Vector<MonoType>, ctx: BackendContext) WasmTypeRegistry {
   types.fold(reg, fn(cur, ty) { register_mono(cur, ty, ctx) })
-}
-
-fn find_type_entry(env: ResolvedEnv, tid: TypeId) TypeEntry {
-  for entry in env.types {
-    if entry.id.id == tid.id {
-      return entry
-    }
-  }
-
-  error("find_type_entry: TypeId ${tid.id} not found")
 }
 
 fn with_type_defs_and_index(

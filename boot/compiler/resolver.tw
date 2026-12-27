@@ -361,6 +361,14 @@ fn lookup_type_by_id(env: ResolvedEnv, tid: TypeId) TypeEntry? {
   }
 }
 
+/// The entry of a type that is known to be in the environment.
+pub fn type_entry(env: ResolvedEnv, tid: TypeId) TypeEntry {
+  case env.lookup_type_by_id(tid) {
+    .Some(entry) => entry,
+    .None => error("type_entry: TypeId ${tid.id} not found"),
+  }
+}
+
 pub type RecordInfo = .{ name: String, fields: Vector<ResolvedField> }
 
 /// The name and ordered fields of a record type, or `.None` if `tid` is not a
