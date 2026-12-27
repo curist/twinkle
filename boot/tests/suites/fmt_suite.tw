@@ -231,6 +231,17 @@ pub fn suite() runner.Suite {
     )
     .test("preserves interleaved binary comments", assert_fmt_case("interleaved_comments"))
     .test("groups extern declarations by module", assert_fmt_case("extern_decls"))
+    .test(
+      "a comment follows its extern declaration into the block",
+      assert_fmt_case("extern_comments"),
+    )
+    .test(
+      "a module doc comment stays above an extern block",
+      formats_to(
+        "//! doc\nextern a fn f()\nextern a fn g()\n",
+        "//! doc\n\nextern a {\n  fn f()\n  fn g()\n}\n",
+      ),
+    )
     .test("breaks method chains consistently", assert_fmt_case("method_chain"))
     .test("preserves comments between method-chain links", assert_fmt_case("method_chain_comments"))
     .test("preserves comments between field-access links", assert_fmt_case("field_access_comments"))

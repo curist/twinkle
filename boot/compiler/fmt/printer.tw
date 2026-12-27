@@ -605,6 +605,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
     leading_file_trivia = .concat(non_blank_trivia(tm.get_trivia(first_start)))
   }
 
+  leading_file_trivia = tm.split_extern_comments(items, 0, leading_file_trivia).above
   leading_file_trivia = drop_leading_blanks(leading_file_trivia)
 
   if leading_file_trivia.len() > 0 {
@@ -659,31 +660,19 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         result = doc.concat([result, doc.hard_line()])
       }
 
-      own_comments := non_blank_trivia(trivia)
+      own_comments := non_blank_trivia(tm.split_extern_comments(items, i, trivia).above)
 
       if own_comments.len() > 0 {
         result = doc.concat([result, emit_trivia(own_comments)])
       }
     }
 
-    // Group consecutive extern items with the same module into a block
+    // Consecutive extern items with the same module and visibility become a block.
     mod_name := extern_module_name(item)
 
     if mod_name != "" {
-      // Collect consecutive externs with the same module and visibility
       is_pub := extern_is_pub(item)
-      group_end := i + 1
-
-      for group_end < items.len() {
-        next_mod := extern_module_name(items[group_end])
-
-        if next_mod != mod_name or extern_is_pub(items[group_end]) != is_pub {
-          break
-        }
-
-        group_end = .inc()
-      }
-
+      group_end := extern_group_end(items, i)
       group_items := items.slice(i, group_end)
       last_end := item_span(group_items[group_items.len() - 1]).end
       after := tm.token_from(last_end)
@@ -1053,6 +1042,57 @@ fn extern_is_pub(item: Item) Bool {
   }
 }
 
+// The end of the extern items that are printed as one block with the item at `first`.
+fn extern_group_end(items: Vector<Item>, first: Int) Int {
+  end := first + 1
+
+  for end < items.len()
+    and extern_module_name(items[end]) == extern_module_name(items[first])
+    and extern_is_pub(items[end]) == extern_is_pub(items[first]) {
+    end = .inc()
+  }
+
+  end
+}
+
+// The comments before an item: those that stay above it, and those that follow an extern item
+// into the block it becomes part of.
+type ExternComments = .{ above: Vector<Trivia>, inside: Vector<Trivia> }
+
+// Only the comments right above an extern item that was not in a block go into it. Above the
+// block they would seem to describe all of it.
+fn split_extern_comments(tm: TriviaMap, items: Vector<Item>, i: Int, trivia: Vector<Trivia>) ExternComments {
+  start := item_span(items[i]).start
+  is_joined := extern_module_name(items[i]) != ""
+    and extern_group_end(items, i) > i + 1 and extern_item_start(items[i], tm) == start
+
+  if !is_joined {
+    return .{ above: trivia, inside: [] }
+  }
+
+  // Go up line by line until an empty one.
+  from := start
+
+  for k in 0..trivia.len() {
+    t := trivia[trivia.len() - 1 - k]
+
+    if t.span.start >= start or is_blank_trivia(t) {
+      continue
+    }
+
+    if t.kind == .ModuleDocComment or tm.source.slice(t.span.end, from).split("\n").len() > 2 {
+      break
+    }
+
+    from = t.span.start
+  }
+
+  .{
+    above: trivia.filter(fn(t) { t.span.start < from }),
+    inside: trivia.filter(fn(t) { t.span.start >= from }),
+  }
+}
+
 // Where an extern item starts. All items of a block have the span start of the whole block.
 fn extern_item_start(item: Item, tm: TriviaMap) Int {
   name_idx := case item {
@@ -1088,8 +1128,11 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
     start := extern_item_start(item, tm)
     end := item_span(item).end
 
-    // The comments before the block itself are already printed.
-    if start != item_span(items[0]).start {
+    // The comments above the block itself are already printed.
+    if start == item_span(items[0]).start {
+      comments := tm.split_extern_comments(items, 0, tm.get_trivia(start))
+      inner_parts = .append(emit_trivia(non_blank_trivia(comments.inside)))
+    } else {
       inner_parts = .append(emit_trivia(non_blank_trivia(tm.get_trivia(start))))
       body = .accepting(start, prev_end, end)
     }

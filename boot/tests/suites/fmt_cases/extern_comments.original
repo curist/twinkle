@@ -1,0 +1,25 @@
+// Bindings of this module.
+
+// About the type T1.
+/// Doc of T1.
+extern a type T1
+// About f.
+extern a fn f(x:Int) Int // behind f
+extern b fn g() // behind g
+
+// Not about h.
+
+/// Doc of h.
+pub extern a fn h()
+pub extern a fn i()
+// About the block.
+extern c {
+  // About j.
+  fn j()
+}
+// About k.
+extern c fn k()
+// About l.
+extern // name
+  d fn l()
+extern d fn m()
