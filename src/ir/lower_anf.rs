@@ -208,8 +208,8 @@ fn lower_expr(
 
         CoreExprKind::BinOp { op, left, right } => {
             let operand_ty = binop_kind_from(*op, &left.ty);
-            let left_atom = atomize(left, next_temp, accum, op_result_mono);
-            let right_atom = atomize(right, next_temp, accum, op_result_mono);
+            let [left_atom, right_atom] =
+                atomize_operands([left, right], next_temp, accum, op_result_mono);
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -241,11 +241,9 @@ fn lower_expr(
         }
 
         CoreExprKind::Call { callee, args } => {
-            let callee_atom = atomize(callee, next_temp, accum, op_result_mono);
-            let arg_atoms: Vec<Atom> = args
-                .iter()
-                .map(|a| atomize(a, next_temp, accum, op_result_mono))
-                .collect();
+            let operands: Vec<_> = std::iter::once(&**callee).chain(args).collect();
+            let mut arg_atoms = atomize_all(&operands, next_temp, accum, op_result_mono);
+            let callee_atom = arg_atoms.remove(0);
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -268,10 +266,10 @@ fn lower_expr(
 
         CoreExprKind::Record { type_id, fields } => {
             let type_id = *type_id;
-            let anf_fields: Vec<_> = fields
-                .iter()
-                .map(|(fid, e)| (*fid, atomize(e, next_temp, accum, op_result_mono)))
-                .collect();
+            let values: Vec<_> = fields.iter().map(|(_, value)| value).collect();
+            let atoms = atomize_all(&values, next_temp, accum, op_result_mono);
+            let ids = fields.iter().map(|(field, _)| *field);
+            let anf_fields = ids.zip(atoms).collect();
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -302,8 +300,8 @@ fn lower_expr(
 
         CoreExprKind::RecordUpdate { base, field, value } => {
             let tid = type_id_from(&base.ty);
-            let base_atom = atomize(base, next_temp, accum, op_result_mono);
-            let value_atom = atomize(value, next_temp, accum, op_result_mono);
+            let [base_atom, value_atom] =
+                atomize_operands([base, value], next_temp, accum, op_result_mono);
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -326,10 +324,8 @@ fn lower_expr(
         } => {
             let type_id = *type_id;
             let variant = *variant;
-            let arg_atoms: Vec<Atom> = args
-                .iter()
-                .map(|a| atomize(a, next_temp, accum, op_result_mono))
-                .collect();
+            let operands: Vec<_> = args.iter().collect();
+            let arg_atoms = atomize_all(&operands, next_temp, accum, op_result_mono);
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -344,10 +340,8 @@ fn lower_expr(
         }
 
         CoreExprKind::ArrayLit { elements } => {
-            let atoms: Vec<Atom> = elements
-                .iter()
-                .map(|e| atomize(e, next_temp, accum, op_result_mono))
-                .collect();
+            let operands: Vec<_> = elements.iter().collect();
+            let atoms = atomize_all(&operands, next_temp, accum, op_result_mono);
             let tmp = fresh(next_temp);
             accum.push((tmp, AnfOp::AArrayLit(atoms)));
             op_result_mono.insert(tmp, expr.ty.clone());
@@ -356,8 +350,8 @@ fn lower_expr(
 
         CoreExprKind::Index { base, index } => {
             let bty = index_kind_from(&base.ty);
-            let base_atom = atomize(base, next_temp, accum, op_result_mono);
-            let index_atom = atomize(index, next_temp, accum, op_result_mono);
+            let [base_atom, index_atom] =
+                atomize_operands([base, index], next_temp, accum, op_result_mono);
             let tmp = fresh(next_temp);
             accum.push((
                 tmp,
@@ -556,198 +550,51 @@ fn atomize(
             );
         }
 
-        // Non-atomic: push the op to accum, return temp atom.
-        // These mirror lower_expr's non-atomic cases.
-        CoreExprKind::MakeClosure { func_id, free_vars } => {
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::AMakeClosure {
-                    func_id: *func_id,
-                    free_vars: free_vars.clone(),
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::BinOp { op, left, right } => {
-            let operand_ty = binop_kind_from(*op, &left.ty);
-            let left_atom = atomize(left, next_temp, accum, op_result_mono);
-            let right_atom = atomize(right, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::ABinOp {
-                    op: *op,
-                    left: left_atom,
-                    right: right_atom,
-                    operand_ty,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::UnOp { op, expr: inner } => {
-            let operand_ty = op_kind_from(&inner.ty);
-            let inner_atom = atomize(inner, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::AUnOp {
-                    op: *op,
-                    expr: inner_atom,
-                    operand_ty,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::Call { callee, args } => {
-            let callee_atom = atomize(callee, next_temp, accum, op_result_mono);
-            let arg_atoms: Vec<Atom> = args
-                .iter()
-                .map(|a| atomize(a, next_temp, accum, op_result_mono))
-                .collect();
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::ACall {
-                    callee: callee_atom,
-                    args: arg_atoms,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::ContractCall {
-            contract, method, ..
-        } => {
-            panic!(
-                "ANF lowering: unresolved contract call {}.{} survived monomorphization",
-                contract, method
-            );
-        }
-        CoreExprKind::Record { type_id, fields } => {
-            let type_id = *type_id;
-            let anf_fields: Vec<_> = fields
-                .iter()
-                .map(|(fid, e)| (*fid, atomize(e, next_temp, accum, op_result_mono)))
-                .collect();
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::ARecord {
-                    type_id,
-                    fields: anf_fields,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::RecordGet { target, field } => {
-            let tid = type_id_from(&target.ty);
-            let target_atom = atomize(target, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::ARecordGet {
-                    target: target_atom,
-                    field: *field,
-                    type_id: tid,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::RecordUpdate { base, field, value } => {
-            let tid = type_id_from(&base.ty);
-            let base_atom = atomize(base, next_temp, accum, op_result_mono);
-            let value_atom = atomize(value, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::ARecordUpdate {
-                    base: base_atom,
-                    field: *field,
-                    value: value_atom,
-                    can_reuse_in_place: false,
-                    type_id: tid,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::Variant {
-            type_id,
-            variant,
-            args,
-        } => {
-            let type_id = *type_id;
-            let variant = *variant;
-            let arg_atoms: Vec<Atom> = args
-                .iter()
-                .map(|a| atomize(a, next_temp, accum, op_result_mono))
-                .collect();
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::AVariant {
-                    type_id,
-                    variant,
-                    args: arg_atoms,
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::ArrayLit { elements } => {
-            let atoms: Vec<Atom> = elements
-                .iter()
-                .map(|e| atomize(e, next_temp, accum, op_result_mono))
-                .collect();
-            let tmp = fresh(next_temp);
-            accum.push((tmp, AnfOp::AArrayLit(atoms)));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::Index { base, index } => {
-            let bty = index_kind_from(&base.ty);
-            let base_atom = atomize(base, next_temp, accum, op_result_mono);
-            let index_atom = atomize(index, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::AIndex {
-                    base: base_atom,
-                    index: index_atom,
-                    base_ty: bty,
-                    result_ty: expr.ty.clone(),
-                },
-            ));
-            op_result_mono.insert(tmp, expr.ty.clone());
-            Atom::ALocal(tmp)
-        }
-        CoreExprKind::Assign { local, value } => {
-            let val_atom = atomize(value, next_temp, accum, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((
-                tmp,
-                AnfOp::AAssign {
-                    local: *local,
-                    value: val_atom,
-                },
-            ));
-            op_result_mono.insert(tmp, MonoType::Void);
-            Atom::ALitVoid
-        }
-        CoreExprKind::Defer(inner) => {
-            let inner_anf = lower_expr_top(inner, next_temp, op_result_mono);
-            let tmp = fresh(next_temp);
-            accum.push((tmp, AnfOp::ADefer(Box::new(inner_anf))));
-            op_result_mono.insert(tmp, MonoType::Void);
-            Atom::ALitVoid
-        }
+        _ => match lower_expr(expr, next_temp, accum, op_result_mono) {
+            AnfExpr::Atom(atom) => atom,
+            terminal => panic!("ANF lowering: operand ends in {terminal:?}"),
+        },
     }
+}
+
+/// Atomize the operands of one operation, in order.
+///
+/// Each operand keeps the value it has when it is evaluated. A variable that a later operand
+/// assigns, as in `n + { n = 5; n }`, is therefore copied first.
+fn atomize_operands<const N: usize>(
+    operands: [&CoreExpr; N],
+    next_temp: &mut u32,
+    accum: &mut LetAccum,
+    op_result_mono: &mut HashMap<LocalId, MonoType>,
+) -> [Atom; N] {
+    atomize_all(&operands, next_temp, accum, op_result_mono)
+        .try_into()
+        .expect("one atom for each operand")
+}
+
+/// [`atomize_operands`] for any number of them.
+fn atomize_all(
+    operands: &[&CoreExpr],
+    next_temp: &mut u32,
+    accum: &mut LetAccum,
+    op_result_mono: &mut HashMap<LocalId, MonoType>,
+) -> Vec<Atom> {
+    let mut atoms = Vec::with_capacity(operands.len());
+    for (i, operand) in operands.iter().enumerate() {
+        let atom = atomize(operand, next_temp, accum, op_result_mono);
+        atoms.push(match operand.kind {
+            CoreExprKind::Local(id) | CoreExprKind::GlobalLocal(id)
+                if operands[i + 1..].iter().any(|later| later.assigns(id)) =>
+            {
+                let copy = fresh(next_temp);
+                let op = AnfOp::AInit { value: atom };
+                push_accum_op(accum, op_result_mono, copy, op, &operand.ty);
+                Atom::ALocal(copy)
+            }
+            _ => atom,
+        });
+    }
+    atoms
 }
 
 /// Walk an `AnfExpr` produced by `lower_expr_top` and extract all its Let bindings
@@ -824,108 +671,23 @@ fn max_local_id_in_func(func: &FunctionDef) -> u32 {
 /// Walk a `CoreExpr` and update `max` with the highest `LocalId` seen.
 fn max_local_id_in_expr(expr: &CoreExpr, max: &mut u32) {
     match &expr.kind {
-        CoreExprKind::Local(id) | CoreExprKind::GlobalLocal(id) => {
-            if id.0 > *max {
-                *max = id.0;
-            }
-        }
-        CoreExprKind::Let { local, value, body } => {
-            if local.0 > *max {
-                *max = local.0;
-            }
-            max_local_id_in_expr(value, max);
-            max_local_id_in_expr(body, max);
-        }
-        CoreExprKind::Assign { local, value } => {
-            if local.0 > *max {
-                *max = local.0;
-            }
-            max_local_id_in_expr(value, max);
-        }
+        CoreExprKind::Local(id)
+        | CoreExprKind::GlobalLocal(id)
+        | CoreExprKind::Let { local: id, .. }
+        | CoreExprKind::Assign { local: id, .. } => *max = id.0.max(*max),
         CoreExprKind::MakeClosure { free_vars, .. } => {
-            for v in free_vars {
-                if v.0 > *max {
-                    *max = v.0;
-                }
+            for id in free_vars {
+                *max = id.0.max(*max);
             }
         }
-        CoreExprKind::BinOp { left, right, .. } => {
-            max_local_id_in_expr(left, max);
-            max_local_id_in_expr(right, max);
-        }
-        CoreExprKind::UnOp { expr, .. } => max_local_id_in_expr(expr, max),
-        CoreExprKind::Call { callee, args } => {
-            max_local_id_in_expr(callee, max);
-            for arg in args {
-                max_local_id_in_expr(arg, max);
-            }
-        }
-        CoreExprKind::ContractCall { receiver, args, .. } => {
-            max_local_id_in_expr(receiver, max);
-            for arg in args {
-                max_local_id_in_expr(arg, max);
-            }
-        }
-        CoreExprKind::If {
-            cond,
-            then_branch,
-            else_branch,
-        } => {
-            max_local_id_in_expr(cond, max);
-            max_local_id_in_expr(then_branch, max);
-            max_local_id_in_expr(else_branch, max);
-        }
-        CoreExprKind::Match { scrutinee, arms } => {
-            max_local_id_in_expr(scrutinee, max);
+        CoreExprKind::Match { arms, .. } => {
             for arm in arms {
-                max_local_id_in_expr(&arm.body, max);
                 max_local_id_in_pattern(&arm.pattern, max);
             }
         }
-        CoreExprKind::Loop { body } => max_local_id_in_expr(body, max),
-        CoreExprKind::Break { value } => {
-            if let Some(v) = value {
-                max_local_id_in_expr(v, max);
-            }
-        }
-        CoreExprKind::Return { value } => {
-            if let Some(v) = value {
-                max_local_id_in_expr(v, max);
-            }
-        }
-        CoreExprKind::Record { fields, .. } => {
-            for (_, v) in fields {
-                max_local_id_in_expr(v, max);
-            }
-        }
-        CoreExprKind::RecordGet { target, .. } => max_local_id_in_expr(target, max),
-        CoreExprKind::RecordUpdate { base, value, .. } => {
-            max_local_id_in_expr(base, max);
-            max_local_id_in_expr(value, max);
-        }
-        CoreExprKind::Variant { args, .. } => {
-            for arg in args {
-                max_local_id_in_expr(arg, max);
-            }
-        }
-        CoreExprKind::ArrayLit { elements } => {
-            for e in elements {
-                max_local_id_in_expr(e, max);
-            }
-        }
-        CoreExprKind::Index { base, index } => {
-            max_local_id_in_expr(base, max);
-            max_local_id_in_expr(index, max);
-        }
-        CoreExprKind::Defer(inner) => max_local_id_in_expr(inner, max),
-        CoreExprKind::LitInt(_)
-        | CoreExprKind::LitFloat(_)
-        | CoreExprKind::LitBool(_)
-        | CoreExprKind::LitStr(_)
-        | CoreExprKind::LitVoid
-        | CoreExprKind::GlobalFunc(_)
-        | CoreExprKind::Continue => {}
+        _ => {}
     }
+    expr.for_each_child(&mut |child| max_local_id_in_expr(child, max));
 }
 
 fn max_local_id_in_pattern(pattern: &CorePattern, max: &mut u32) {

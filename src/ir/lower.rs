@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::intrinsics::registry;
 use crate::syntax::ast::{
-    BinOp, Block, CaseArm, Expr, ExprKind, ExternFunctionDecl, FunctionDecl, Item, Literal,
+    BinOp, Block, CaseArm, Expr, ExprId, ExprKind, ExternFunctionDecl, FunctionDecl, Item, Literal,
     Pattern, SourceFile, Stmt, StringPart,
 };
 use crate::syntax::span::Span;
@@ -261,6 +261,9 @@ pub struct Lowerer {
     current_type_param_bounds: HashMap<String, Vec<String>>,
     /// Extern function import metadata keyed by FuncId.
     extern_imports: HashMap<FuncId, ExternImport>,
+    /// The parts of an assignment's target that are evaluated already, and the locals that
+    /// have their values.
+    evaluated: HashMap<ExprId, LocalId>,
 }
 
 const EXTERNAL_FUNC_ID_START: u32 = 1_000_000_000;
@@ -305,6 +308,7 @@ impl Lowerer {
             current_fn_return_type: None,
             current_type_param_bounds: HashMap::new(),
             extern_imports: HashMap::new(),
+            evaluated: HashMap::new(),
         }
     }
 
@@ -332,6 +336,7 @@ impl Lowerer {
             current_fn_return_type: None,
             current_type_param_bounds: HashMap::new(),
             extern_imports: HashMap::new(),
+            evaluated: HashMap::new(),
         }
     }
 
@@ -1091,22 +1096,13 @@ impl Lowerer {
                 } = &e.kind
                     && left.tuple_elements().is_none()
                 {
-                    let rhs_core = self.lower_expr(right)?;
-                    if let Some((root_local, update_expr)) = self.lower_lvalue_chain(left, rhs_core)
-                    {
+                    if let Some(assign) = self.lower_target_assign(left, right, span) {
                         let body = self.lower_stmts(rest, span)?;
                         let ty = body.ty.clone();
                         return Some(CoreExpr {
                             kind: CoreExprKind::Let {
                                 local: self.local_allocator.alloc(),
-                                value: Box::new(CoreExpr {
-                                    kind: CoreExprKind::Assign {
-                                        local: root_local,
-                                        value: Box::new(update_expr),
-                                    },
-                                    ty: MonoType::Void,
-                                    span,
-                                }),
+                                value: Box::new(assign),
                                 body: Box::new(body),
                             },
                             ty,
@@ -2530,7 +2526,10 @@ impl Lowerer {
             }
         };
 
-        let kind = self.lower_expr_kind(&expr.kind, &ty, expr.span)?;
+        let kind = match self.evaluated.get(&expr.id) {
+            Some(local) => CoreExprKind::Local(*local),
+            None => self.lower_expr_kind(&expr.kind, &ty, expr.span)?,
+        };
         Some(CoreExpr {
             kind,
             ty,
@@ -2604,15 +2603,7 @@ impl Lowerer {
                         return Some(self.lower_tuple_rebind(left, value, span)?.kind);
                     }
                     // Complex lvalue: r.field = val, arr[i] = val, m[k] = val
-                    let rhs_core = self.lower_expr(right)?;
-                    if let Some((root_local, update_expr)) = self.lower_lvalue_chain(left, rhs_core)
-                    {
-                        return Some(CoreExprKind::Assign {
-                            local: root_local,
-                            value: Box::new(update_expr),
-                        });
-                    }
-                    return None;
+                    return Some(self.lower_target_assign(left, right, span)?.kind);
                 }
 
                 // Preserve short-circuit semantics by lowering logical operators
@@ -5765,6 +5756,79 @@ impl Lowerer {
     // -----------------------------------------------------------------------
     // Lvalue chain desugaring
     // -----------------------------------------------------------------------
+
+    /// Lower `target = value`, where the target has fields or indexes.
+    ///
+    /// The update reads parts of the target more than once. Each index is therefore evaluated
+    /// before it, once and from left to right.
+    fn lower_target_assign(&mut self, target: &Expr, value: &Expr, span: Span) -> Option<CoreExpr> {
+        let mut steps = Vec::new();
+        self.lower_target_operands(target, &mut steps)?;
+
+        let mut bindings = Vec::new();
+        let outer = self.evaluated.clone();
+        while !steps.is_empty() {
+            let (id, operand) = steps.remove(0);
+            let can_repeat = match operand.kind {
+                CoreExprKind::LitInt(_) | CoreExprKind::LitStr(_) => true,
+                CoreExprKind::Local(variable) | CoreExprKind::GlobalLocal(variable) => {
+                    !steps.iter().any(|(_, later)| later.assigns(variable))
+                }
+                _ => false,
+            };
+            if !can_repeat {
+                let local = self.local_allocator.alloc();
+                self.evaluated.insert(id, local);
+                bindings.push((local, operand));
+            }
+        }
+
+        let assign = self.lower_expr(value).and_then(|value| {
+            let (local, update) = self.lower_lvalue_chain(target, value)?;
+            Some(CoreExprKind::Assign {
+                local,
+                value: Box::new(update),
+            })
+        });
+        self.evaluated = outer;
+
+        let assign = CoreExpr {
+            kind: assign?,
+            ty: MonoType::Void,
+            span,
+        };
+        Some(
+            bindings
+                .into_iter()
+                .rfold(assign, |body, (local, value)| CoreExpr {
+                    kind: CoreExprKind::Let {
+                        local,
+                        value: Box::new(value),
+                        body: Box::new(body),
+                    },
+                    ty: MonoType::Void,
+                    span,
+                }),
+        )
+    }
+
+    /// The variable that `target` starts from and its indexes, in the order of evaluation.
+    fn lower_target_operands(
+        &mut self,
+        target: &Expr,
+        operands: &mut Vec<(ExprId, CoreExpr)>,
+    ) -> Option<()> {
+        match &target.kind {
+            ExprKind::FieldAccess { base, .. } => self.lower_target_operands(base, operands)?,
+            ExprKind::Index { base, index } => {
+                self.lower_target_operands(base, operands)?;
+                operands.push((index.id, self.lower_expr(index)?));
+            }
+            ExprKind::Ident(_) => operands.push((target.id, self.lower_expr(target)?)),
+            _ => {}
+        }
+        Some(())
+    }
 
     /// Lower a lvalue assignment chain, returning (root_local, new_value_for_root).
     ///

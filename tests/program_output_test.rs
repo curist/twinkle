@@ -138,3 +138,87 @@ println(stored())
 "#;
     assert_eq!(output_of("byte-literals", source), "66 67 68 69 65");
 }
+
+/// The operands of an operation run from left to right and keep the value they had then.
+#[test]
+fn an_operand_keeps_its_value_when_a_later_one_assigns_the_variable() {
+    let source = r#"
+type Pair = .{ a: Int, b: Int }
+
+fn join(a: Int, b: Int) String { "${a}-${b}" }
+
+fn next(n: Int) Int { n + 1 }
+
+fn run() String {
+  n := 1
+  sum := n + {
+    n = 5
+    n
+  }
+  called := join(n, {
+    n = 6
+    n
+  })
+  listed := [n, {
+    n = 7
+    n
+  }]
+  pair := Pair.{ a: n, b: {
+    n = next(n)
+    n
+  } }
+  "${sum} ${called} ${listed} ${pair.a}-${pair.b}"
+}
+
+println(run())
+"#;
+    assert_eq!(output_of("operands", source), "6 5-6 [6, 7] 7-8");
+}
+
+/// The parts of a target are evaluated once, from left to right, and before the new value.
+#[test]
+fn an_index_in_a_target_is_evaluated_once() {
+    let source = r#"
+type Row = .{ cells: Vector<Int>, name: String }
+
+trace := Cell.new("")
+
+fn at(i: Int) Int {
+  trace.set("${trace.get()}${i}")
+  i
+}
+
+fn run() String {
+  grid := [[1, 2], [3, 4]]
+  grid[at(1)][at(0)] = at(9)
+  rows := [Row.{ cells: [1, 2], name: "a" }]
+  rows[at(0)].cells[at(1)] = at(8)
+  lists := [[1]]
+  lists[at(0)] = .append(at(7))
+  "${grid} ${rows[0].cells} ${lists}"
+}
+
+fn rebound() String {
+  grid := [[1, 2], [3, 4]]
+  i := 0
+  grid[i][{
+    i = 1
+    0
+  }] = 7
+  kept := [1, 2]
+  kept[0] = {
+    kept = [3, 4]
+    5
+  }
+  "${grid} ${i} ${kept}"
+}
+
+println(run())
+println(rebound())
+println(trace.get())
+"#;
+    assert_eq!(
+        output_of("targets", source),
+        "[[1, 2], [9, 4]] [1, 8] [[1, 7]]\n[[7, 2], [3, 4]] 1 [5, 2]\n10901807"
+    );
+}

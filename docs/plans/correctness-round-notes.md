@@ -82,7 +82,7 @@ Most of these were wrong or lost silently in 0.20.0.
 - Errors about a key type can point at the use inside a generic function instead of the call.
 - A recursive function without a result annotation that is used at two types may need one.
 - The formatter can move a comment above merged `extern` items, and mixes line ends in CRLF files.
-- Stage0 still decides `Byte` literals by order and evaluates a nested index twice. Boot source needs neither.
+- Stage0 still decides `Byte` literals by order. Boot source does not need it.
 
 ## Left to look into
 
