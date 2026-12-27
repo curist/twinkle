@@ -95,7 +95,11 @@ not matter, because the secondary stack is not the thread's stack.
   such a stack: `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. `loadLib`, and so a
   `build --node` bundle, does not call it. It overwrites a `--stack-size` that the host process
   set, even a larger one. The main thread keeps its own guard.
-- **Browsers** offer no way to set the size.
+- **Browsers** offer no way to set the size. Safari gives a worker the least. There the
+  compiler gets through typical programs since it follows chains of `and`/`or` and of
+  statements in a loop. Functions of a few hundred statements, and `cond` or operator chains
+  of some tens of parts, still overflow; the playground then compiles on the page instead,
+  which has more stack.
 
 The memory is reserved and only used by programs that recurse that deep.
 
@@ -108,6 +112,8 @@ levels deep with an ordinary error.
 
 Twinkle-generated Wasm already uses `return_call` / `return_call_ref` for true
 tail-position calls (see [archive/wasm-tail-calls.md](archive/wasm-tail-calls.md)).
+Without a `return` only a call to the function itself counts: a call to another function
+keeps its caller, which belongs in the stack trace of an error.
 That helps tail-recursive programs and any compiler helpers that are genuinely
 tail-recursive, but it does not make general tree rewrites stack-safe. Most
 problematic walkers recurse into children and then rebuild or combine IR nodes

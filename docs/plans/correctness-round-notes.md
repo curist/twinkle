@@ -36,6 +36,15 @@ Most of these were wrong or lost silently in 0.20.0.
 - A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
 - Generated modules need the JS runtime of the same version.
 
+## Changed after 0.21.0
+
+- Prefix operators bind tighter than infix ones, as the spec says: `~a * b` is `(~a) * b`, and `try o * 2`
+  is `(try o) * 2`. Both used to take in the `*`, `/` or `%` that follows. `twk fmt` wrote the
+  parentheses of the old reading, so formatted code keeps its meaning.
+- A function whose last step is a call to itself needs no stack for it, with or without `return`.
+- The compiler needs far less stack, so typical programs compile in a browser worker, also in Safari.
+- The tree-sitter grammar ends statements at the same line breaks as the compiler.
+
 ## Tools
 
 - `twk check` finds every error without compiling the program. Warnings no longer stop a command.
@@ -62,5 +71,4 @@ Most of these were wrong or lost silently in 0.20.0.
   is a fixed point. Nothing points to wrong output, and nothing explains it.
 - Exports of a library that call host functions fail in Node 26 with "trying to suspend without
   WebAssembly.promising". 0.20.0 does it too.
-- The tree-sitter grammar does not know that `return` and `break` end at the line break.
 - The held tasks and "Noted for later" in the plan.
