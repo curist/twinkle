@@ -538,3 +538,83 @@ println("${f(3)} ${g(4)(2)}")
 "#;
     assert_eq!(output_of("unused_closure", source), "4 8");
 }
+
+/// Records, vectors and dicts are updated in place when nothing else holds them.
+#[test]
+fn a_value_stored_elsewhere_does_not_change() {
+    let source = r#"
+type Part = .{ items: Vector<Int>, n: Int }
+type Whole = .{ part: Part, n: Int }
+
+fn part() Part {
+  p := Part.{ items: [1, 2], n: 0 }
+  p.items = [3, 4]
+  p
+}
+
+fn by_update() String {
+  p := part()
+  p.items = [3, 4]
+  whole := Whole.{ part: .{ items: [], n: 0 }, n: 1 }
+  whole.part = p
+  p.n = 5
+  p.items[0] = 9
+  "${whole.part.items} ${whole.part.n}"
+}
+
+fn by_literals() String {
+  p := part()
+  p.items = [5, 6]
+  in_vector := [p]
+  p.n = 1
+  in_option := Option.Some(p)
+  p.n = 2
+  read := fn() Int { p.n }
+  p.n = 3
+  "${in_vector[0].n} ${in_option.unwrap_or(p).n} ${read()} ${p.n}"
+}
+
+fn by_branch(first: Bool) String {
+  p := part()
+  p.items = [7]
+  chosen := if first { p } else { part() }
+  p.n = 8
+  "${chosen.n}"
+}
+
+fn by_loop() String {
+  p := part()
+  all: Vector<Part> = []
+  for i in 0..3 {
+    p.n = i
+    p.items = .append(i)
+    all = .append(p)
+  }
+  p.n = 9
+  all.map(fn(e) { "${e.items.len()}:${e.n}" }).join(" ")
+}
+
+println(by_update())
+println(by_literals())
+println("${by_branch(true)} ${by_branch(false)}")
+println(by_loop())
+"#;
+    let expected = "[3, 4] 0\n0 1 2 3\n0 0\n3:0 4:1 5:2";
+    assert_eq!(output_of("stored_elsewhere", source), expected);
+}
+
+/// Several appends in a row share one builder, which the variable does not show.
+#[test]
+fn a_vector_can_be_read_between_two_appends() {
+    let source = r#"
+fn f(v: Vector<Int>) Vector<Int> {
+  v[0] = 9
+  v = .append(v.len())
+  v = .append(v.len())
+  v
+}
+
+println("${f([1, 2, 3])}")
+"#;
+    assert_eq!(output_of("read_between", source), "[9, 2, 3, 3, 4]");
+}

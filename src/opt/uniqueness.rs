@@ -573,6 +573,7 @@ fn op_escapes_local(op: &AnfOp, local: LocalId) -> bool {
         AnfOp::AMakeClosure { free_vars, .. } => free_vars.contains(&local),
         AnfOp::AArrayLit(elems) => elems.iter().any(|a| atom_is_local(a, local)),
         AnfOp::ARecord { fields, .. } => fields.iter().any(|(_, a)| atom_is_local(a, local)),
+        AnfOp::ARecordUpdate { value, .. } => atom_is_local(value, local),
         AnfOp::AVariant { args, .. } => args.iter().any(|a| atom_is_local(a, local)),
         AnfOp::ACall {
             callee: Atom::AGlobalFunc(func_id),
@@ -727,6 +728,11 @@ fn scan_tainted_op(
                 if let Atom::ALocal(x) = a {
                     tainted.insert(*x);
                 }
+            }
+        }
+        AnfOp::ARecordUpdate { value, .. } => {
+            if let Atom::ALocal(x) = value {
+                tainted.insert(*x);
             }
         }
         AnfOp::AVariant { args, .. } => {
@@ -1320,8 +1326,8 @@ fn detect_spine_builder_base(
 }
 
 /// Count mixed append/concat consume-reassign builder sites on the spine.
-/// Returns the number of rewriteable steps until a disqualifying use of `base`
-/// or control-flow boundary is encountered.
+/// Returns the number of rewriteable steps before the first other use of `base`. Even one that
+/// only reads ends the region, since the steps change the builder and not `base`.
 fn count_spine_builder_steps(
     expr: &AnfExpr,
     base: LocalId,
@@ -1346,19 +1352,7 @@ fn count_spine_builder_steps(
             }
             break;
         }
-        if op_uses_local_non_recursive(op, base) {
-            let is_read_only = matches!(
-                op.as_ref(),
-                AnfOp::ACall {
-                    callee: Atom::AGlobalFunc(fid),
-                    ..
-                } if is_no_retain_read_only(*fid)
-            );
-            if !is_read_only {
-                break;
-            }
-        }
-        if op_has_local_in_nested_scope(op, base) {
+        if op_mentions_local(op, base) {
             break;
         }
         cursor = body;
@@ -1392,19 +1386,7 @@ fn spine_builder_region_has_extend(
             }
             return false;
         }
-        if op_uses_local_non_recursive(op, base) {
-            let is_read_only = matches!(
-                op.as_ref(),
-                AnfOp::ACall {
-                    callee: Atom::AGlobalFunc(fid),
-                    ..
-                } if is_no_retain_read_only(*fid)
-            );
-            if !is_read_only {
-                return false;
-            }
-        }
-        if op_has_local_in_nested_scope(op, base) {
+        if op_mentions_local(op, base) {
             return false;
         }
         cursor = body;
@@ -2218,34 +2200,6 @@ fn rewrite_expr(
         if elems.is_empty() {
             known_empty.insert(bind_local);
         }
-        // Locals stored inside the array are escaped into the container.
-        // Clear source_fresh so they are no longer considered unaliased.
-        for a in elems {
-            if let Atom::ALocal(x) = a {
-                source_fresh.remove(x);
-            }
-        }
-    }
-    // Similarly clear source_fresh for locals stored in records, variants,
-    // and closure captures.
-    if let AnfOp::ARecord { fields, .. } = op.as_ref() {
-        for (_, a) in fields {
-            if let Atom::ALocal(x) = a {
-                source_fresh.remove(x);
-            }
-        }
-    }
-    if let AnfOp::AVariant { args, .. } = op.as_ref() {
-        for a in args {
-            if let Atom::ALocal(x) = a {
-                source_fresh.remove(x);
-            }
-        }
-    }
-    if let AnfOp::AMakeClosure { free_vars, .. } = op.as_ref() {
-        for x in free_vars {
-            source_fresh.remove(x);
-        }
     }
 
     // AInit uniqueness transfer: let x = init(y) where y is unique → x is unique
@@ -2521,25 +2475,6 @@ fn rewrite_expr(
             {
                 source_fresh.remove(base);
             }
-        } else if !call_does_not_retain_args(*func_id) {
-            // Opaque call: the function may retain any of its arguments.
-            // Clear source_fresh for all arg locals so subsequent direct
-            // in-place ops don't incorrectly treat them as uniquely owned.
-            for arg in args.iter() {
-                if let Atom::ALocal(local) = arg {
-                    source_fresh.remove(local);
-                }
-            }
-        }
-    }
-    // Indirect call (closure/fn-value call): all args may be retained.
-    if let AnfOp::ACall { callee, args } = op.as_ref()
-        && !matches!(callee, Atom::AGlobalFunc(_))
-    {
-        for arg in args {
-            if let Atom::ALocal(local) = arg {
-                source_fresh.remove(local);
-            }
         }
     }
 
@@ -2555,6 +2490,16 @@ fn rewrite_expr(
         next_local,
         wrappers,
     );
+    // Whoever else holds the value now must not see it change. What a loop body lets escape
+    // counts too, since its facts are not merged into those here.
+    let mut escaped = HashSet::new();
+    collect_escaped_locals(op, &mut escaped);
+    for local in &escaped {
+        unique.remove(local);
+        refreshed.remove(local);
+        builder_safe.remove(local);
+        source_fresh.remove(local);
+    }
     // Continue with body
     rewrite_expr(
         body,
@@ -2567,6 +2512,93 @@ fn rewrite_expr(
         next_local,
         wrappers,
     );
+}
+
+/// Collect the locals whose values something else may hold after `op`: a container, a closure,
+/// a call, or the variable that a branch gives its result to.
+fn collect_escaped_locals(op: &AnfOp, escaped: &mut HashSet<LocalId>) {
+    fn note(atom: &Atom, escaped: &mut HashSet<LocalId>) {
+        if let Atom::ALocal(local) = atom {
+            escaped.insert(*local);
+        }
+    }
+    fn note_result(expr: &AnfExpr, escaped: &mut HashSet<LocalId>) {
+        let mut cursor = expr;
+        while let AnfExpr::Let { body, .. } = cursor {
+            cursor = body;
+        }
+        if let AnfExpr::Atom(atom) = cursor {
+            note(atom, escaped);
+        }
+    }
+    match op {
+        AnfOp::AMakeClosure { free_vars, .. } => escaped.extend(free_vars),
+        AnfOp::AArrayLit(args) | AnfOp::AVariant { args, .. } => {
+            args.iter().for_each(|a| note(a, escaped));
+        }
+        AnfOp::ARecord { fields, .. } => fields.iter().for_each(|(_, a)| note(a, escaped)),
+        AnfOp::ARecordUpdate { value, .. } => note(value, escaped),
+        AnfOp::ACall { callee, args } => {
+            let base_arg = match callee {
+                Atom::AGlobalFunc(id) if call_does_not_retain_args(*id) => return,
+                Atom::AGlobalFunc(id) => op_semantics(*id).and_then(|s| s.base_arg),
+                _ => None,
+            };
+            for (i, arg) in args.iter().enumerate() {
+                if Some(i) != base_arg {
+                    note(arg, escaped);
+                }
+            }
+        }
+        AnfOp::AIf {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            note_result(then_branch, escaped);
+            note_result(else_branch, escaped);
+        }
+        AnfOp::AMatch { arms, .. } => arms.iter().for_each(|a| note_result(&a.body, escaped)),
+        AnfOp::ALoop { body } => collect_escaped_locals_in_expr(body, escaped),
+        _ => {}
+    }
+}
+
+/// The same for a whole expression, in which a copy to another variable counts as well.
+fn collect_escaped_locals_in_expr(expr: &AnfExpr, escaped: &mut HashSet<LocalId>) {
+    let mut cursor = expr;
+    while let AnfExpr::Let { op, body, .. } = cursor {
+        collect_escaped_locals(op, escaped);
+        match op.as_ref() {
+            AnfOp::AInit {
+                value: Atom::ALocal(source),
+            }
+            | AnfOp::AAssign {
+                value: Atom::ALocal(source),
+                ..
+            } => {
+                escaped.insert(*source);
+            }
+            AnfOp::AIf {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_escaped_locals_in_expr(then_branch, escaped);
+                collect_escaped_locals_in_expr(else_branch, escaped);
+            }
+            AnfOp::AMatch { arms, .. } => {
+                for arm in arms {
+                    collect_escaped_locals_in_expr(&arm.body, escaped);
+                }
+            }
+            _ => {}
+        }
+        cursor = body;
+    }
+    if let AnfExpr::Atom(Atom::ALocal(local)) | AnfExpr::Break(Some(Atom::ALocal(local))) = cursor {
+        escaped.insert(*local);
+    }
 }
 
 /// Collect all `AAssign` target locals in an expression tree.
