@@ -316,7 +316,10 @@ mod tests {
             panic!("expected a let statement");
         };
         let ast::ExprKind::RecordLit { name, fields } = &value.kind else {
-            panic!("expected tuple to desugar to a record literal, got {:?}", value.kind);
+            panic!(
+                "expected tuple to desugar to a record literal, got {:?}",
+                value.kind
+            );
         };
         assert_eq!(name.as_deref(), Some("Tuple2"));
         assert_eq!(fields.len(), 2);
@@ -352,8 +355,8 @@ mod tests {
 
     #[test]
     fn tuple_type_desugars_to_tuple_named() {
-        let (ast, _) =
-            parse_source("fn f() (Int, String) { f() }\n", "test.tw").expect("parse should succeed");
+        let (ast, _) = parse_source("fn f() (Int, String) { f() }\n", "test.tw")
+            .expect("parse should succeed");
         let Some(ast::Item::Function(decl)) = ast.items.first() else {
             panic!("expected a function");
         };
@@ -366,8 +369,8 @@ mod tests {
 
     #[test]
     fn optional_tuple_type_wraps_in_option() {
-        let (ast, _) = parse_source("fn f() (Int, Int)? { f() }\n", "test.tw")
-            .expect("parse should succeed");
+        let (ast, _) =
+            parse_source("fn f() (Int, Int)? { f() }\n", "test.tw").expect("parse should succeed");
         let Some(ast::Item::Function(decl)) = ast.items.first() else {
             panic!("expected a function");
         };

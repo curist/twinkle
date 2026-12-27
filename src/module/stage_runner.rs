@@ -109,9 +109,7 @@ impl<'a> ModuleStageRunner<'a> {
                 return Err(anyhow!("{}", msgs.join("\n")));
             }
         };
-        with_global_cache(|cache| {
-            cache.put_resolved(self.canonical, resolve_key, &resolved)
-        });
+        with_global_cache(|cache| cache.put_resolved(self.canonical, resolve_key, &resolved));
         Ok(StageResult {
             value: resolved,
             cache_hit: false,
@@ -139,17 +137,16 @@ impl<'a> ModuleStageRunner<'a> {
         }
 
         let type_env_for_errs = resolved.type_env.clone();
-        let typed =
-            match typecheck_stage(ast, resolved, module_aliases) {
-                Ok(typed) => typed,
-                Err(errors) => {
-                    let msgs: Vec<String> = errors
-                        .iter()
-                        .map(|e| e.format(file_registry, Some(&type_env_for_errs)))
-                        .collect();
-                    return Err(anyhow!("{}", msgs.join("\n")));
-                }
-            };
+        let typed = match typecheck_stage(ast, resolved, module_aliases) {
+            Ok(typed) => typed,
+            Err(errors) => {
+                let msgs: Vec<String> = errors
+                    .iter()
+                    .map(|e| e.format(file_registry, Some(&type_env_for_errs)))
+                    .collect();
+                return Err(anyhow!("{}", msgs.join("\n")));
+            }
+        };
         with_global_cache(|cache| cache.put_typed(self.canonical, typecheck_key, &typed));
         Ok(StageResult {
             value: typed,

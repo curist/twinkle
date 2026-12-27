@@ -113,7 +113,10 @@ impl QueryStageCache {
         }
         self.parse.insert(
             module.to_path_buf(),
-            CacheEntry { key, value: value.clone() },
+            CacheEntry {
+                key,
+                value: value.clone(),
+            },
         );
     }
 
@@ -134,7 +137,10 @@ impl QueryStageCache {
         }
         self.resolve.insert(
             module.to_path_buf(),
-            CacheEntry { key, value: value.clone() },
+            CacheEntry {
+                key,
+                value: value.clone(),
+            },
         );
     }
 
@@ -155,7 +161,10 @@ impl QueryStageCache {
         }
         self.typecheck.insert(
             module.to_path_buf(),
-            CacheEntry { key, value: value.clone() },
+            CacheEntry {
+                key,
+                value: value.clone(),
+            },
         );
     }
 
@@ -176,7 +185,10 @@ impl QueryStageCache {
         }
         self.lower.insert(
             module.to_path_buf(),
-            CacheEntry { key, value: value.clone() },
+            CacheEntry {
+                key,
+                value: value.clone(),
+            },
         );
     }
 }

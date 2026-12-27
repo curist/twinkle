@@ -42,8 +42,9 @@ pub fn compile_backend_anf(file_path: &str) -> Result<BackendAnfPipeline> {
 pub fn compile_backend_opt(file_path: &str) -> Result<BackendOptPipeline> {
     use crate::timing::timed;
     let pipeline = compile_backend_anf(file_path)?;
-    let optimized_anf_module =
-        timed("optimize", || crate::opt::optimize_module(pipeline.anf_module.clone()));
+    let optimized_anf_module = timed("optimize", || {
+        crate::opt::optimize_module(pipeline.anf_module.clone())
+    });
     verify_module_or_panic(&optimized_anf_module, "post-optimization");
 
     Ok(BackendOptPipeline {
