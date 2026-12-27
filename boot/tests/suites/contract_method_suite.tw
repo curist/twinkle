@@ -462,6 +462,128 @@ fn test_eq_own_with_open_bound() Result<Void, String> {
   .Ok({})
 }
 
+// The type of a literal is open until the end of the statement, and `Num` has an `eq` of its own.
+// Proving `Eq` for a type that contains itself has to come to an end all the same.
+fn test_eq_recursive_with_open_literal() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\type Num<T> = .{ v: T, note: String }
+      \\fn eq<T: Eq>(a: Num<T>, b: Num<T>) Bool { a.v == b.v }
+      \\type Rose<T> = { End, Kids(T, Vector<Rose<T>>) }
+      \\type Chain<T> = .{ v: T, next: Chain<T>? }
+      \\type Named<T> = .{ v: T, by_name: Dict<String, Named<T>> }
+      \\type Pairs<T> = { Last, Pair((T, Pairs<T>)) }
+      \\type Tried<T> = .{ v: T, prev: Result<Tried<T>, String> }
+      \\type Even<T> = .{ v: T, odd: Odd<T>? }
+      \\type Odd<T> = .{ v: T, even: Even<T>? }
+      \\agree(Rose.Kids(Num.{ v: 1, note: "a" }, []), .Kids(.{ v: 1, note: "b" }, []), true, 1)
+      \\agree(Rose.Kids(Num.{ v: 1, note: "a" }, []), .Kids(.{ v: 2, note: "a" }, []), false, 2)
+      \\agree(Rose.Kids(Num.{ v: 1, note: "a" }, [.End]), .Kids(.{ v: 1, note: "a" }, []), false, 3)
+      \\agree(
+      \\  Rose.Kids(Num.{ v: 1, note: "a" }, [.Kids(.{ v: 2, note: "a" }, [])]),
+      \\  .Kids(.{ v: 1, note: "b" }, [.Kids(.{ v: 2, note: "b" }, [])]),
+      \\  true,
+      \\  4,
+      \\)
+      \\agree(
+      \\  Rose.Kids(Num.{ v: 1, note: "a" }, [.Kids(.{ v: 2, note: "a" }, [])]),
+      \\  .Kids(.{ v: 1, note: "a" }, [.Kids(.{ v: 3, note: "a" }, [])]),
+      \\  false,
+      \\  5,
+      \\)
+      \\agree(Rose.Kids(Num.{ v: [1], note: "a" }, []), .Kids(.{ v: [1], note: "b" }, []), true, 6)
+      \\agree(Rose.Kids(Num.{ v: [1], note: "a" }, []), .Kids(.{ v: [2], note: "a" }, []), false, 7)
+      \\b: Byte = 7
+      \\agree(Rose.Kids(Num.{ v: 7, note: "a" }, []), .Kids(.{ v: b, note: "b" }, []), true, 8)
+      \\agree(Rose.Kids(Num.{ v: 8, note: "a" }, []), .Kids(.{ v: b, note: "a" }, []), false, 9)
+      \\one := Num.{ v: 1, note: "a" }
+      \\agree(
+      \\  Chain.{ v: Num.{ v: 1, note: "a" }, next: .Some(.{ v: one, next: .None }) },
+      \\  .{ v: Num.{ v: 1, note: "b" }, next: .Some(.{ v: one, next: .None }) },
+      \\  true,
+      \\  10,
+      \\)
+      \\agree(
+      \\  Chain.{ v: Num.{ v: 1, note: "a" }, next: .Some(.{ v: one, next: .None }) },
+      \\  .{ v: Num.{ v: 1, note: "a" }, next: .None },
+      \\  false,
+      \\  11,
+      \\)
+      \\leaf := Named.{ v: Num.{ v: 1, note: "a" }, by_name: Dict.new() }
+      \\agree(leaf, .{ v: Num.{ v: 1, note: "b" }, by_name: Dict.new() }, true, 12)
+      \\agree(leaf, .{ v: Num.{ v: 1, note: "a" }, by_name: Dict.new().set("k", leaf) }, false, 13)
+      \\agree(Pairs.Pair((Num.{ v: 1, note: "a" }, .Last)), .Pair((.{ v: 1, note: "b" }, .Last)), true, 14)
+      \\agree(Pairs.Pair((Num.{ v: 1, note: "a" }, .Last)), .Pair((.{ v: 2, note: "a" }, .Last)), false, 15)
+      \\agree(
+      \\  Tried.{ v: Num.{ v: 1, note: "a" }, prev: .Err("x") },
+      \\  .{ v: Num.{ v: 1, note: "b" }, prev: .Err("x") },
+      \\  true,
+      \\  16,
+      \\)
+      \\agree(
+      \\  Tried.{ v: Num.{ v: 1, note: "a" }, prev: .Err("x") },
+      \\  .{ v: Num.{ v: 1, note: "a" }, prev: .Err("y") },
+      \\  false,
+      \\  17,
+      \\)
+      \\agree(
+      \\  Even.{ v: Num.{ v: 1, note: "a" }, odd: .Some(.{ v: one, even: .None }) },
+      \\  .{ v: Num.{ v: 1, note: "b" }, odd: .Some(.{ v: one, even: .None }) },
+      \\  true,
+      \\  18,
+      \\)
+      \\agree(
+      \\  Even.{ v: Num.{ v: 1, note: "a" }, odd: .Some(.{ v: one, even: .None }) },
+      \\  .{ v: Num.{ v: 1, note: "a" }, odd: .None },
+      \\  false,
+      \\  19,
+      \\)
+      ,
+    ),
+  )
+}
+
+// To compare or show a `Wrap<Item>`, its elements have to be compared or shown, and these are
+// again of the type `Wrap<Item>`. That is one function that calls itself.
+fn test_method_that_needs_itself() Result<Void, String> {
+  assert_checks_pass(
+    header.concat(
+      \\type Item = .{ kids: Vector<Item> }
+      \\type Wrap<C> = .{ c: C }
+      \\fn len(n: Item) Int { n.kids.len() }
+      \\fn at(n: Item, i: Int) Wrap<Item> { Wrap.{ c: n.kids[i] } }
+      \\fn to_string<C: IndexRead<E>, E: Stringify>(w: Wrap<C>) String {
+      \\  text := "("
+      \\  for i in 0..w.c.len() { text = text.concat(w.c.at(i).to_string()) }
+      \\  text.concat(")")
+      \\}
+      \\fn compare<C: IndexRead<E>, E: Ord>(a: Wrap<C>, b: Wrap<C>) Order {
+      \\  if a.c.len() == 0 or b.c.len() == 0 { return a.c.len().compare(b.c.len()) }
+      \\  a.c.at(0).compare(b.c.at(0))
+      \\}
+      \\fn eq<C: IndexRead<E>, E: Eq>(a: Wrap<C>, b: Wrap<C>) Bool {
+      \\  if a.c.len() != b.c.len() { return false }
+      \\  for i in 0..a.c.len() { if a.c.at(i) != b.c.at(i) { return false } }
+      \\  true
+      \\}
+      \\fn show<T: Stringify>(x: T) String { x.to_string() }
+      \\fn same<T: Eq>(x: T, y: T) Bool { x == y }
+      \\fn order<T: Ord>(x: T, y: T) Order { x.compare(y) }
+      \\fn all<T: Stringify + Eq + Ord>(x: T) Bool { x.to_string() == "((())())" and x == x and !(x < x) }
+      \\empty := Item.{ kids: [] }
+      \\deep := Item.{ kids: [.{ kids: [empty] }, empty] }
+      \\expect(show(Wrap.{ c: deep }) == "((())())", 1)
+      \\expect(same(Wrap.{ c: deep }, .{ c: deep }), 2)
+      \\expect(!same(Wrap.{ c: deep }, .{ c: .{ kids: [empty, empty] } }), 3)
+      \\expect(order(Wrap.{ c: deep }, .{ c: .{ kids: [empty] } }) == .Gt, 4)
+      \\expect(order(Wrap.{ c: empty }, .{ c: deep }) == .Lt, 5)
+      \\expect(order(Wrap.{ c: deep }, .{ c: deep }) == .Eq, 6)
+      \\expect(all(Wrap.{ c: deep }), 7)
+      ,
+    ),
+  )
+}
+
 fn test_stringify_and_ord() Result<Void, String> {
   assert_checks_pass(
     header.concat(
@@ -575,6 +697,8 @@ pub fn suite() runner.Suite {
     .test("functions named like builtins", test_eq_with_user_functions_named_like_builtins)
     .test("another method called eq", test_eq_other_method)
     .test("own equality whose bound does not hold", test_eq_own_with_open_bound)
+    .test("equality of a recursive type with a literal", test_eq_recursive_with_open_literal)
+    .test("a method that needs itself for its elements", test_method_that_needs_itself)
     .test("Stringify and Ord", test_stringify_and_ord)
     .test("access contracts", test_access_contracts)
     .test("an interpolated element", test_interpolated_element)

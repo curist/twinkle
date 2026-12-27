@@ -1861,8 +1861,12 @@ fn prove_contract_method(
     return .Err("unsupported contract receiver shape for ${contract_name(contract)}")
   }
 
+  // The method's own type parameters stand for the unknown types in `ty`, as for that of the
+  // literal in `Box.{ v: 1 }`, and not the other way round. Otherwise a recursive type would
+  // name them differently each time it comes up, and `prove_contract` would never see that it
+  // is proving the same thing again.
   recv_ctx := try inst.ctx
-    .silent_unify(ty, inst.params[0])
+    .silent_unify(inst.params[0], ty)
     .ok_or("${req.method_name} does not apply to ${ctx.type_name(ty)}")
 
   // The receiver-determined element type (functional dependency Self -> Elem).
@@ -2119,9 +2123,10 @@ fn prove_contract(
   }
 
   if active.has(base_key) {
-    // Coinductive: for auto-derivable contracts, assume satisfaction holds
-    // for recursive types (structural equality on recursive types is well-defined)
-    if contract_supports_auto_derive(contract) {
+    // Proving it again would lead back here once more. If nothing else fails, the function for
+    // this type calls itself, as any recursive function does. But a contract that names an
+    // element type has to tell it, and going round in a circle does not.
+    if contract.type_arg_count() == 0 {
       return .Ok(ctx)
     }
 

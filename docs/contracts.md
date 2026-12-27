@@ -71,6 +71,7 @@ Other satisfaction:
 - `Result<T, E>` satisfies `Stringify` through its prelude
   `to_string<T: Stringify, E: Stringify>` witness: `Ok(v)` → `Ok(<v>)`,
   `Err(e)` → `Err(<e>)`.
+- A `to_string` whose bounds lead back to the same type satisfies `Stringify`: it calls itself.
 - `Stringify` is not auto-derived.
 
 Example:
@@ -192,6 +193,7 @@ Explicit satisfaction:
 
 - User-defined types satisfy `Ord` by defining an inherent
   `compare(self, other: Self) -> Order`.
+- A `compare` whose bounds lead back to the same type satisfies `Ord`: it calls itself.
 - `Ord` is not auto-derived.
 - `Ord` does not imply `Eq`.
 

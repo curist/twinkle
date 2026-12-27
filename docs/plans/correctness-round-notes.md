@@ -39,6 +39,9 @@ Most of these were wrong or lost silently in 0.20.0.
 ## Changed after 0.21.1
 
 - A very long function no longer turns off the optimizer for the whole program.
+- Passing a value of a recursive type to a function with a bound, as in `same(Tree.Node(Box.{ v: 1 }, []))`,
+  ended in "compiler stack exhausted" if `Box<T>` had its own `eq` and the literal had no other type.
+- A `to_string` or `compare` whose bounds lead back to the same type satisfies its contract, as `eq` did.
 - The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
   hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with
   the error `ContentModified`, so that an editor keeps what it shows.
