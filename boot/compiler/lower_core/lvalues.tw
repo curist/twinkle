@@ -21,8 +21,10 @@
 use compiler.ast.{Expr}
 use compiler.core_fold.{fold_children}
 use compiler.core_ir.{CoreExpr, CoreExprKind, FieldId, FuncId, GlobalId, LocalId}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
-use compiler.lower_core.types.{find_field_index_in_type, type_id_from_mono}
+use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
+use compiler.lower_core.helpers.{local_expr, record_get_expr, void_expr}
+use compiler.lower_core.pattern_bindings.{LetPatternLowerOut, LoweredStmt, wrap_lowered}
+use compiler.lower_core.types.{find_field_index_in_type, tuple_field_types, type_id_from_mono}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
@@ -51,6 +53,11 @@ pub fn lower_update(
   s: Span,
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) ExprOut? {
+  case target.kind {
+    .Tuple(_) => return .Some(lower_tuple_update(ctx, target, value, s, lower_expr_fn)),
+    _ => {},
+  }
+
   enclosing := ctx.evaluated
   out := bind_target(
     .{ bindings: [], variables: [], ctx },
@@ -69,6 +76,58 @@ pub fn lower_update(
   }
 
   .Some(.{ expr: result, ctx: lv.ctx })
+}
+
+// `(a, b) = value`. The value is complete before any variable changes, so `(a, b) = (b, a)`
+// swaps.
+fn lower_tuple_update(
+  ctx: LowerCtx,
+  target: Expr,
+  value: Expr,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  r := lower_expr_fn(ctx, value)
+
+  if ctx.expr_type(value) == .Never {
+    return r
+  }
+
+  writes := lower_tuple_writes(r.ctx, target, r.expr, s)
+  wrap_lowered(writes.stmts, .{ expr: void_expr(s), ctx: writes.ctx })
+}
+
+fn lower_tuple_writes(ctx: LowerCtx, target: Expr, value: CoreExpr, s: Span) LetPatternLowerOut {
+  case target.kind {
+    .Tuple(parts) => {
+      whole := ctx.alloc_anon_local()
+      ctx = whole.ctx
+      stmts: Vector<LoweredStmt> = [.LocalLet(whole.local, value, s)]
+      base := local_expr(whole.local, value.ty, s)
+      tys := tuple_field_types(value.ty, ctx.env)
+
+      for part, i in parts {
+        out := lower_tuple_writes(ctx, part, record_get_expr(base, .{ id: i }, tys[i], s), s)
+        ctx = out.ctx
+        stmts = .concat(out.stmts)
+      }
+
+      .{ stmts, ctx }
+    },
+    .Ident(name) => {
+      if name == "_" or ctx.unreached_rebinds.has(target.id) {
+        return .{ stmts: [], ctx }
+      }
+
+      root := case ctx.lookup_local_or_global(name) {
+        .Some(found) => found,
+        .None => unexpected(target.span, "undefined variable for assign: ${name}"),
+      }
+      write := CoreExpr.{ kind: .Assign(root, value), ty: .Void, span: s }
+      .{ stmts: [.AnonLet(write, s)], ctx }
+    },
+    _ => unexpected(target.span, "invalid target in a tuple"),
+  }
 }
 
 // `target = .method(x)` is parsed as `target = target.method(x)`, where the receiver

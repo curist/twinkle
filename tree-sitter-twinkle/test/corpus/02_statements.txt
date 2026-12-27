@@ -1111,3 +1111,85 @@ return 5
                           (multiplicative_expression
                             (unary_expression
                               (int_literal))))))))))))))))
+
+================================================================================
+Tuple with new values for existing names, and with new names
+================================================================================
+
+(a, (b, _)) = (b, a)
+(c, d) := e
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    left: (tuple_pattern
+      (identifier_pattern
+        (identifier))
+      (tuple_pattern
+        (identifier_pattern
+          (identifier))
+        (wildcard_pattern)))
+    right: (assignment_expression
+      (range_expression
+        (logical_or_expression
+          (logical_and_expression
+            (bitwise_or_expression
+              (bitwise_xor_expression
+                (bitwise_and_expression
+                  (equality_expression
+                    (comparison_expression
+                      (shift_expression
+                        (additive_expression
+                          (multiplicative_expression
+                            (unary_expression
+                              (tuple_literal
+                                (assignment_expression
+                                  (range_expression
+                                    (logical_or_expression
+                                      (logical_and_expression
+                                        (bitwise_or_expression
+                                          (bitwise_xor_expression
+                                            (bitwise_and_expression
+                                              (equality_expression
+                                                (comparison_expression
+                                                  (shift_expression
+                                                    (additive_expression
+                                                      (multiplicative_expression
+                                                        (unary_expression
+                                                          (identifier))))))))))))))
+                                (assignment_expression
+                                  (range_expression
+                                    (logical_or_expression
+                                      (logical_and_expression
+                                        (bitwise_or_expression
+                                          (bitwise_xor_expression
+                                            (bitwise_and_expression
+                                              (equality_expression
+                                                (comparison_expression
+                                                  (shift_expression
+                                                    (additive_expression
+                                                      (multiplicative_expression
+                                                        (unary_expression
+                                                          (identifier)))))))))))))))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (tuple_pattern
+        (identifier_pattern
+          (identifier))
+        (identifier_pattern
+          (identifier)))
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier)))))))))))))))))

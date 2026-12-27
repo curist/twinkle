@@ -9,6 +9,7 @@ use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.diag_render
 use compiler.query.diagnostics
+use lib.source.diagnostics.{has_errors}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -388,6 +389,135 @@ fn test_target_without_variable() Result<Void, String> {
   assert_runs(declarations.concat("p := f()\np.items[0] = 2\nexpect(p.items == [2], 1)\n"))
 }
 
+fn test_tuple_targets() Result<Void, String> {
+  start := "a := 1\nb := \"x\"\n"
+  store := warm_cache()
+
+  for (rest, at, message) in [
+    ("(a, ^missing) = (3, \"y\")", "missing", "undefined variable: missing"),
+    ("(a, ^a) = (3, 4)", "a", "`a` is assigned twice"),
+    ("(a, (b, ^a)) = (3, (\"y\", 4))", "a", "`a` is assigned twice"),
+    ("(a, ^0) = (3, 4)", "0", "only variables can be assigned from a tuple"),
+    ("(a, ^library.p.x) = (3, 4)", "library.p.x", "only variables can be assigned from a tuple"),
+    ("xs := [1]\n(a, ^xs[0]) = (3, 4)", "xs[0]", "only variables can be assigned from a tuple"),
+    (
+      "fn f() Void { (^a, _) = (3, 4) }",
+      "a",
+      "cannot rebind `a`: it is bound outside of this function",
+    ),
+    ("pub c := 1\n(^c, _) = (3, 4)", "c", "cannot rebind public binding 'c'"),
+  ] {
+    try assert_refused(
+      "use library\nprintln(library.n)\n${start}${rest}\nprintln(a)\nprintln(b)",
+      at,
+      message,
+      store,
+    )
+  }
+
+  // The rest is about the value.
+  for rest in [
+    "(a, b) = (3, \"y\", 5)",
+    "(a, b) = (\"y\", \"y\")",
+    "(a, b) = 3",
+    "(a, (b, _)) = (3, \"y\")",
+  ] {
+    source := "use library\nprintln(library.n)\n${start}${rest}\nprintln(a)\nprintln(b)"
+
+    if !analyzed(source, store).diagnostics.any(fn(d) {
+      has_errors([d.kind])
+    }) {
+      return .Err("accepted: ${rest}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_tuple_rebinding() Result<Void, String> {
+  assert_runs(
+    \\a := 1
+    \\b := 2
+    \\(a, b) = (b, a)
+    \\expect(a == 2 and b == 1, 1)
+    \\((a, _), b) = ((3, "x"), 4)
+    \\expect(a == 3 and b == 4, 2)
+    \\fn read() Int { a * 10 + b }
+    \\expect(read() == 34, 3)
+    \\
+    \\calls := Cell.new(0)
+    \\fn next() (Int, Int) {
+    \\  calls.update(fn(n) { n + 1 })
+    \\  (calls.get(), 0)
+    \\}
+    \\(_, _) = next()
+    \\(a, _) = next()
+    \\expect(a == 2 and calls.get() == 2, 4)
+    \\
+    \\// A local variable hides the one of the module.
+    \\fn hidden(a: Int) Int {
+    \\  b := 1
+    \\  (a, b) = (b, a)
+    \\  a * 10 + b
+    \\}
+    \\expect(hidden(7) == 17 and read() == 24, 5)
+    \\
+    \\fn divide(n: Int, by: Int) (Int, Int) { (n / by, n % by) }
+    \\fn digits(n: Int) Vector<Int> {
+    \\  out: Vector<Int> = []
+    \\  d := 0
+    \\  for n > 0 {
+    \\    (n, d) = divide(n, 10)
+    \\    out = .append(d)
+    \\  }
+    \\  out
+    \\}
+    \\expect(digits(123) == [3, 2, 1], 6)
+    \\
+    \\// The type of the elements comes from the assignment.
+    \\fn grow() Int {
+    \\  xs := []
+    \\  n := 0
+    \\  for n < 3 { (xs, n) = (xs.append("a"), n + 1) }
+    \\  old := xs
+    \\  (xs, n) = (xs.append("b"), 0)
+    \\  old.len() * 10 + xs.len()
+    \\}
+    \\expect(grow() == 34, 7)
+    \\
+    \\byte: Byte = 1
+    \\f: fn(Int) Int = fn(x) { x }
+    \\case a {
+    \\  2 => (byte, f) = (200, fn(x) { x + 1 }),
+    \\  _ => {},
+    \\}
+    \\expect(byte.to_int() == 200 and f(1) == 2, 8)
+    \\
+    \\// What is captured before keeps its value.
+    \\before := fn() { a }
+    \\(a, b) = (0, 0)
+    \\expect(before() == 2 and a == 0, 9)
+    \\
+    \\fn early(ok: Bool) Int {
+    \\  x := 1
+    \\  y := 2
+    \\  (x, y) = if ok { (3, 4) } else { return x }
+    \\  x + y
+    \\}
+    \\expect(early(true) == 7 and early(false) == 1, 11)
+    \\
+    \\fn stops() Int {
+    \\  x := 1
+    \\  y := 2
+    \\  if x == 1 { return 5 }
+    \\  (x, y) = error("not reached")
+    \\  x + y
+    \\}
+    \\expect(stops() == 5, 12)
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("rebinding_rules")
@@ -405,4 +535,6 @@ pub fn suite() runner.Suite {
     .test("the help in the editor", test_help_in_the_editor)
     .test("valid rebinding", test_valid_rebinding)
     .test("hidden names", test_hidden_names)
+    .test("tuple targets", test_tuple_targets)
+    .test("tuple rebinding", test_tuple_rebinding)
 }

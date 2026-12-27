@@ -7,6 +7,8 @@ fn dm(a: Int, b: Int) (Int, Int) {
 fn main() Int {
   (a, _): (Int, Int) = (10, 20)
   ((x, y), z) := ((1, 2), 3)
+  (x, y) = (y, x)
+  ((x, _), y) = ((3, 4), 5)
   sum := 0
   for (p, q) in [(1, 2)] {
     sum = sum + p + q

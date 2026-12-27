@@ -69,7 +69,6 @@ throughput.
 | [random-testing-next.md](random-testing-next.md) | **Ideas, not started.** What to add to the random program tests: other layouts, edits that must change neither the outcome nor the speed, automatic shrinking of failures. |
 | [correctness-round-notes.md](correctness-round-notes.md) | What that work changed for users, known limits and leftovers. Raw material for the next release notes. |
 | [review-bench-live-bugs.md](review-bench-live-bugs.md) | **Both fixed**; kept here while [live-bugs-and-awfy-patterns.md](live-bugs-and-awfy-patterns.md) links to it. Two live bugs found by the 2026-11-15 reviewer bench. (A) Miscompile, fixed in `6b92e68c`: a field of an old record was updated in place although a successor block still read that record. (B) `redundant-record-prefix` treated the field of a generic record as having a known type, so its fix turned compiling code into a type error. |
-| [tuple-pattern-rebinding-impl.md](tuple-pattern-rebinding-impl.md) | **Draft.** Add `(a, b) = expression` for simultaneous rebinding of existing tuple-shaped names across boot, stage0, formatter, docs, and tree-sitter. |
 
 ### Archived reference docs
 

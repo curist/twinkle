@@ -262,6 +262,17 @@ fn bind_loop_var(ctx: Ctx, w: Walk, name: String?, name_span: Span?, fallback: S
   }
 }
 
+fn walk_target(ctx: Ctx, b: Builder, env: Env, target: Expr) Builder {
+  case target.kind {
+    .Tuple(parts) => parts.fold(b, fn(acc, part) { ctx.walk_target(acc, env, part) }),
+    .Ident(name) => case env.get(name) {
+      .Some(bind) => ctx.ref_local(b, bind, name, .Write, target.span, .Some(target.id)),
+      .None => ctx.walk_expr(b, env, target),
+    },
+    _ => ctx.walk_expr(b, env, target),
+  }
+}
+
 fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
   case expr.kind {
     .Ident(name) => case env.get(name) {
@@ -284,6 +295,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       b
     },
     .Unary(_, e) => ctx.walk_expr(b, env, e),
+    .Binary(.Assign, target, value) => ctx.walk_expr(ctx.walk_target(b, env, target), env, value),
     .Binary(_, l, r) => ctx.walk_expr(ctx.walk_expr(b, env, l), env, r),
     .Call(callee, args) => {
       b = ctx.walk_expr(b, env, callee)

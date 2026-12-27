@@ -562,16 +562,41 @@ fn in_scope(found: Rebinds, stmts: Vector<Stmt>, tail: Expr?, name: String) Rebi
   fold_optional(tail, found, in_expr)
 }
 
+// What `target = value` gives to `name`: `value`, or a part of it if the target is a tuple.
+fn assigned_values(target: Expr, value: Expr, name: String) Vector<Expr> {
+  case target.kind {
+    .Ident(n) => if n == name {
+      [value]
+    } else {
+      []
+    },
+    .Tuple(targets) => {
+      parts := case value.kind {
+        .Tuple(elems) => elems,
+        _ => [],
+      }
+      found: Vector<Expr> = []
+
+      for t, i in targets {
+        part := parts
+          .get(i)
+          .unwrap_or(.{ id: value.id, kind: .Field(value, "_${i}"), span: value.span })
+        found = .concat(t.assigned_values(part, name))
+      }
+
+      found
+    },
+    _ => [],
+  }
+}
+
 fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
   on_expr := fn(acc: Rebinds, part: Expr) { acc.in_expr(part, name) }
   on_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
 
   case expr.kind {
     .Binary(.Assign, target, value) => {
-      if target.kind == .Ident(name) {
-        found.values = .append(value)
-      }
-
+      found.values = .concat(target.assigned_values(value, name))
       on_expr(on_expr(found, target), value)
     },
     .Closure(params, _, body) => {
