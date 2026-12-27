@@ -2,7 +2,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.lint as lintcmd
-use compiler.base_env
 use compiler.checker
 use compiler.lint
 use compiler.lint_rules
@@ -10,10 +9,11 @@ use compiler.mono_type.{MonoType}
 use compiler.parser
 use compiler.resolver
 use lib.source.report.{FixEdit}
+use tests.helpers.programs
 
 fn findings(src: String) Vector<lint.LintFinding> {
   parsed := parser.parse(src, 0)
-  lint.lint_module(parsed.value, base_env.builtin_env(), Dict.new(), src)
+  lint.lint_module(parsed.value, programs.base_env, Dict.new(), src)
 }
 
 // Findings for a single rule — the suite runs the whole rule set, so other
@@ -56,7 +56,7 @@ fn rc_findings(src: String) Vector<lint.LintFinding> {
 // The fixtures use these types without declaring them.
 fn rp_findings(src: String) Vector<lint.LintFinding> {
   types := "type Config = .{ a: Int }\ntype Inner = .{ a: Int }\ntype Wrap = .{ inner: Inner }\n"
-  env := resolver.resolve(base_env.builtin_env(), parser.parse(types, 0).value).env
+  env := resolver.resolve(programs.base_env, parser.parse(types, 0).value).env
 
   collect f in lint.lint_module(parser.parse(src, 0).value, env, Dict.new(), src) {
     if f.rule == "redundant-record-prefix" {
@@ -110,7 +110,7 @@ fn rr_findings_typed(src: String) Result<Vector<lint.LintFinding>, String> {
     }
   }
 
-  resolved := resolver.resolve(base_env.builtin_env(), parsed.value)
+  resolved := resolver.resolve(programs.base_env, parsed.value)
   for d in resolved.diagnostics {
     case d {
       .Error(_) => return .Err("resolve error: ${d.message()}"),
@@ -155,7 +155,7 @@ fn rr_findings_with_initializer_types(src: String, base_ty: MonoType, temp_ty: M
           type_map: Dict<Int, MonoType> = Dict.new()
           type_map[base_decl.value.id] = base_ty
           type_map[temp_decl.value.id] = temp_ty
-          all := lint.lint_module(module, base_env.builtin_env(), type_map, src)
+          all := lint.lint_module(module, programs.base_env, type_map, src)
           .Ok(
             collect f in all {
               if f.rule == "redundant-rebinding" {
@@ -971,7 +971,7 @@ pub fn suite() runner.Suite {
             .Stmt(public_stmt) => {
               decl.body.stmts[1] = public_stmt
               module.items[0] = .Function(decl)
-              fs := lint.lint_module(module, base_env.builtin_env(), Dict.new(), src)
+              fs := lint.lint_module(module, programs.base_env, Dict.new(), src)
               numbered := collect f in fs {
                 if f.rule == "redundant-rebinding" {
                   f

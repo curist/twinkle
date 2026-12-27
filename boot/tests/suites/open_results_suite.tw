@@ -3,10 +3,10 @@
 // parameters and the kind of use must not matter. Also functions that never return.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 fn assert_exits(source: String, expected: Int) Result<Void, String> {
   got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
@@ -20,7 +20,7 @@ fn assert_exits(source: String, expected: Int) Result<Void, String> {
 
 fn messages(source: String) Vector<String> {
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
@@ -239,7 +239,7 @@ fn test_top_level_values() Result<Void, String> {
 // Other modules see the same signature.
 fn test_signature() Result<Void, String> {
   parsed := parser.parse("fn make<A>(x: A) { ([x], Dict.new()) }", 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   env := checker.check(parsed.value, resolved.env, false).env
   sig := try env.lookup_function("make").ok_or("no function `make`")
   names := sig.type_params.map(fn(p) { p.name })

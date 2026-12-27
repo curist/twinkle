@@ -94,6 +94,9 @@ pub type Store = .{
   // Source records keyed by file_id, retained so the debug backend can build the
   // twinkle.debug file table (path + inline source) without re-reading disk.
   file_records: Dict<Int, DebugFileRecord>,
+  // The environment that every module starts from, see `analyze.with_base_env`. It depends on
+  // the compiler alone.
+  base_env: resolver.ResolvedEnv?,
 }
 
 pub type DebugFileRecord = .{ path: String, source: String }
@@ -169,6 +172,7 @@ pub fn empty() Store {
     file_ids: Dict.new(),
     next_file_id: 0,
     file_records: Dict.new(),
+    base_env: .None,
   }
 }
 

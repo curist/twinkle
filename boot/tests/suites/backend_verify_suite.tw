@@ -9,16 +9,15 @@ use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, ReprKind, SlotInfo}
 use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.verify.{verify_prepared_module, verify_prepared_module_with_level}
-use compiler.base_env
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.pipeline
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
+use tests.helpers.programs
 
 fn lid(n: Int) LocalId {
   .{ id: n }
@@ -209,7 +208,7 @@ fn call_on_vector(
   repr: ReprKind,
   expected: String,
 ) Result<Void, String> {
-  env := base_env.builtin_env()
+  env := programs.base_env
   builtins := empty_builtins()
   args: Vector<Atom> = [.ALocal(lid(0))]
   body: AnfExpr = .Let(
@@ -242,7 +241,7 @@ fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expect
   Void,
   String,
 > {
-  artifacts := try pipeline.compile_source(src)
+  artifacts := try programs.compile_source(src)
   cc := convert_closures(artifacts.opt, artifacts.env)
   prepared := prepare_backend(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
   try verify_ok_with_env(prepared, artifacts.env, artifacts.builtins)
@@ -626,7 +625,7 @@ pub fn suite() runner.Suite {
     .test(
       "AMakeClosure of a builtin is rejected",
       fn() {
-        env := base_env.builtin_env()
+        env := programs.base_env
         builtins := empty_builtins()
         byte_to_string := builtins.id("byte$to_string")
         body: AnfExpr = .Let(
@@ -667,7 +666,7 @@ pub fn suite() runner.Suite {
     .test(
       "an Int literal is rejected in a Byte slot",
       fn() {
-        env := base_env.builtin_env()
+        env := programs.base_env
         builtins := empty_builtins()
         body: AnfExpr = .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10))))
         func := mk_func_def(1, "f", [], .Byte, body, mk_mono_map([10], [MonoType.Byte]))

@@ -3,11 +3,11 @@
 // a `case` that does not cover every variant: they must type check as they are.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use lib.source.diagnostics.{DiagKind}
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 header: String =
   \\use @std.proc
@@ -32,7 +32,7 @@ fn diagnostics(source: String) Vector<DiagKind> {
     return parsed.diagnostics
   }
 
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   resolved.diagnostics.concat(checker.check(parsed.value, resolved.env, false).diagnostics)
 }
 

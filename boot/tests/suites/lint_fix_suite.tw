@@ -6,12 +6,12 @@ use @std.testing as runner
 
 use commands.common
 use commands.lint
-use compiler.base_env.{builtin_env}
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // The name and the source of each module. The first one is the entry.
 type Program = Vector<(String, String)>
@@ -31,7 +31,7 @@ fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
   docs := collect (name, text) in program {
     overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
   }
-  env := builtin_env()
+  env := programs.base_env
   state := analyze.new_state(env, store, overlay.from_documents(docs), root)
   state.lint_mode = true
   (entry, _) := program[0]

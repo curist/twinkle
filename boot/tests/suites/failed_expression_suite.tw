@@ -4,10 +4,10 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use compiler.pipeline
+use tests.helpers.programs
 
 header :=
   \\type P = .{ x: Int }
@@ -20,7 +20,7 @@ header :=
 
 fn errors(source: String) Vector<String> {
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   collect d in parsed.diagnostics
     .concat(resolved.diagnostics)
@@ -162,7 +162,7 @@ pub fn suite() runner.Suite {
       fn() {
         source := "use @std.fs\nprintln(fs.raed_file(1))\n"
         parsed := parser.parse(source, 0)
-        resolved := base_env.builtin_env().resolve(parsed.value)
+        resolved := programs.base_env.resolve(parsed.value)
         found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
           span := d.span()
           source.slice(span.start, span.end)

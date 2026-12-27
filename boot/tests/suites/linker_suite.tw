@@ -1,7 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.linker.{LinkedModule, link}
+use compiler.codegen.linker.{LinkedModule, link, link_reachable}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr,
   TableDef, TypeDef, ValType, WasmModule,
@@ -969,6 +969,41 @@ fn test_link_rewrites_array_new_data() Result<Void, String> {
 }
 
 // ── Suite ───────────────────────────────────────────────────────────
+// Only what an export, a table or a global leads to is linked, in the order of `link`.
+fn test_link_reachable() Result<Void, String> {
+  func := fn(name: String, body: Vector<Instr>) FuncDef {
+    .{ name, params: [], results: [], locals: [], body }
+  }
+  host := fn(name: String) ImportDef {
+    .{ module: "host", name, as_sym: name, params: [], results: [] }
+  }
+  export := fn(name: String) ExportDef { .{ wasm_name: name, func_sym: name } }
+  lib := empty_module("rt.lib")
+  lib.imports = [host("used_host"), host("unused_host")]
+  lib.funcs = [
+    func("last", [.Call("used_host")]),
+    func("unused", [.Call("unused_host")]),
+    func("in_table", []),
+    func("in_global", []),
+    func("called", [.Block("b", .None, [.Loop("l", .None, [.Call("last")])])]),
+  ]
+  lib.exports = ["last", "unused", "in_table", "in_global", "called"].map(export)
+  lib.tables = [.{ name: "t", elem_type: .Funcref, min: 1, max: .Some(1) }]
+  lib.elems = [.{ table: "t", offset: [.I32Const(0)], func_syms: ["in_table"] }]
+  lib.globals = [.{ name: "g", mutable: false, ty: .Funcref, init: [.RefFunc("in_global")] }]
+  main := empty_module("user")
+  main.imports = [.{ module: "rt.lib", name: "called", as_sym: "f", params: [], results: [] }]
+  main.funcs = [func("start", [.If(.None, [], [.Call("f")])]), func("private", [])]
+  main.start = .Some("start")
+
+  all := try link_ok([lib, main], .None)
+  linked := try link_reachable([lib, main], .None).map_err(fn(_) { "link failed" })
+  kept := ["rt_lib__last", "rt_lib__in_table", "rt_lib__in_global", "rt_lib__called", "user__start"]
+  try assert.equal(linked.funcs.map(fn(f) { f.name }), kept)
+  try assert.ok(linked.funcs == all.funcs.filter(fn(f) { kept.contains(f.name) }), "other bodies")
+  assert.equal(linked.imports.map(fn(i) { i.name }), ["used_host"])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("linker (M9)")
@@ -998,4 +1033,5 @@ pub fn suite() runner.Suite {
     )
     .test("single start just qualifies", test_link_single_start_no_synth)
     .test("entry appended to init", test_link_entry_appended_to_init)
+    .test("links only what is reachable", test_link_reachable)
 }

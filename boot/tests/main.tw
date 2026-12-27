@@ -76,6 +76,7 @@ use .suites.host_vectors_suite
 use .suites.imports_suite
 use .suites.index_write_suite
 use .suites.insert_boundaries_suite
+use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lib_export_suite
 use .suites.lib_json_suite
@@ -329,6 +330,7 @@ runner.run_all([
   query_diagnostics_suite.suite(),
   host_vectors_suite.suite(),
   imports_suite.suite(),
+  known_prelude_suite.suite(),
   last_hover_suite.suite(),
   lib_export_suite.suite(),
   lib_json_suite.suite(),

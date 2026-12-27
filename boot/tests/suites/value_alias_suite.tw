@@ -5,14 +5,14 @@ use @std.testing as runner
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedOp}
 use compiler.builtins
 use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
-use compiler.pipeline
 use lib.source.span
 use tests.helpers.codegen_harness
 use tests.helpers.ownership_fixture.{assert_fixture_runs, compile_fixture}
+use tests.helpers.programs
 
 // The first access after the last element, and the one before it, in every way to get there.
 fn test_end_of_grown_vectors() Result<Void, String> {
-  program := pipeline.emit_wasm(try compile_fixture("vector_growth_end"))
+  program := programs.emit_wasm(try compile_fixture("vector_growth_end"))
   for elem in ["Int", "Bool", "Float", "Byte"] {
     for access in ["read", "write", "read loop", "write loop", "slice"] {
       for beyond in [0, 1] {

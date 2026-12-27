@@ -1,13 +1,13 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.mono_type as mono_type
 use compiler.parser
 use compiler.resolver
 use compiler.resolver.{plain_resolved_type_params}
 use lib.source.span
+use tests.helpers.programs
 use tests.suites.resolver_suite as rsuite
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ fn test_env() resolver.ResolvedEnv {
 
 fn check_src_with_builtins(src: String) checker.CheckResult {
   parsed := parser.parse(src, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
 }
 
@@ -756,7 +756,7 @@ pub fn suite() runner.Suite {
       "vector stringify witness comes from bounded prelude method",
       fn() {
         src := "fn main() String { xs: Vector<Int> = [1, 2]\n xs.to_string() }"
-        r := try check_ok_with_env(src, base_env.builtin_env())
+        r := try check_ok_with_env(src, programs.base_env)
         try assert.equal(try type_at(r, src, "xs.to_string()"), "String")
         .Ok({})
       },
@@ -765,7 +765,7 @@ pub fn suite() runner.Suite {
       "vector stringify rejects unsatisfied element type",
       fn() {
         src := "type Foo = .{}\nfn main() String { xs: Vector<Foo> = [Foo.{}]\n xs.to_string() }"
-        msgs := try check_errs_with_env(src, base_env.builtin_env())
+        msgs := try check_errs_with_env(src, programs.base_env)
         try assert.str_contains(msgs[0], "does not satisfy Stringify")
         .Ok({})
       },
@@ -3097,7 +3097,7 @@ pub fn suite() runner.Suite {
     .test(
       "tuple types render with (A, B) sugar, not TupleN",
       fn() {
-        env := base_env.builtin_env()
+        env := programs.base_env
         t2 := case env.lookup_type("Tuple2") {
           .Some(e) => e,
           .None => return .Err("missing Tuple2 builtin"),

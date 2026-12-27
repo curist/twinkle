@@ -3,7 +3,6 @@
 // bound once. Each of these is one error that names the variable.
 use @std.testing as runner
 
-use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
@@ -14,6 +13,7 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 root: String = "/__virtual__/rebinding_rules"
 
@@ -32,7 +32,7 @@ fn analyzed(source: String, store: cache.Store) analyze.ModuleResult {
       version: .Some(1),
     }
   }
-  env := builtin_env()
+  env := programs.base_env
   state := analyze.new_state(env, store, overlay.from_documents(docs), root)
   path := imports.canonical_module_path("${root}/main.tw", imports.make_canonical_roots(root))
   analyze.analyze_module(identity.from_path(path), env, state)

@@ -8,6 +8,7 @@ use lib.json.{Json}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
 use lib.text.line_index
+use tests.helpers.programs
 
 /// A server with files that are not on the disk, and the texts that it was told.
 type Client = .{ server: State, texts: Dict<String, String> }
@@ -15,7 +16,9 @@ type Client = .{ server: State, texts: Dict<String, String> }
 folder := "/tmp/twk_last_hover"
 
 fn client() Client {
-  .{ server: server_core.initial_state(), texts: Dict.new() }
+  server := server_core.initial_state()
+  server.query_cache = programs.prelude
+  .{ server, texts: Dict.new() }
 }
 
 fn uri(name: String) Json {

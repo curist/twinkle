@@ -6,12 +6,12 @@ use @std.testing.assert as assert
 
 use commands.common.{format_compile_error}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.pipeline
 use lib.module.loader
+use tests.helpers.programs
 
 pub fn compile_fixture(name: String) Result<PipelineArtifacts, String> {
   root := loader.find_project_root("boot")
-  case pipeline.compile_entry_path("${root}/tests/fixtures/cfg/sound_uniqueness/${name}.tw") {
+  case programs.compile_entry_path("${root}/tests/fixtures/cfg/sound_uniqueness/${name}.tw") {
     .Ok(a) => .Ok(a),
     .Err(e) => .Err(format_compile_error(e)),
   }
@@ -23,5 +23,5 @@ pub fn assert_fixture_runs(name: String) Result<Void, String> {
 }
 
 pub fn assert_runs_clean(artifacts: PipelineArtifacts) Result<Void, String> {
-  assert.equal(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], ""), 0)
+  assert.equal(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""), 0)
 }

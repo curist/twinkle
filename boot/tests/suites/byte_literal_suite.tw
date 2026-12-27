@@ -3,10 +3,10 @@
 // and `cond`, and what is nested in them. Without a `Byte` a literal is an `Int`.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // The type `Int` of a value picks one method and the type `Byte` another one.
 header: String =
@@ -31,7 +31,7 @@ header: String =
 
 fn messages(source: String) Vector<String> {
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   collect d in parsed.diagnostics
     .concat(resolved.diagnostics)
@@ -325,7 +325,7 @@ pub fn suite() runner.Suite {
       fn() {
         source := "xs := [1, 2, \"s\"]\n"
         parsed := parser.parse(source, 0)
-        resolved := base_env.builtin_env().resolve(parsed.value)
+        resolved := programs.base_env.resolve(parsed.value)
         found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
           span := d.span()
           source.slice(span.start, span.end)

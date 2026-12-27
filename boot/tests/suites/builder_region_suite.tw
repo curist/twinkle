@@ -11,8 +11,8 @@ use compiler.codegen.builder_region_produce
 use compiler.codegen.codegen.{link_program}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.pipeline
 use lib.source.span
+use tests.helpers.programs
 
 // A param-seeded builder-region loop, used by the string-param
 // round-trip test to exercise the non-empty seed rewrite end-to-end through
@@ -36,14 +36,14 @@ fn seeded_append(base: Vector<Int>, xs: Vector<Int>) Vector<Int> {
 }
 
 fn candidates_for(src: String) Vector<detect.RegionCandidate> {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => detect.detect_candidates(a.opt, a.builtins),
     .Err(e) => error("compile failed: ${e}"),
   }
 }
 
 fn links_ok(src: String) Bool {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => {
       link_program(a.opt, a.env, a.builtins, a.debug_files)
       true
@@ -53,14 +53,14 @@ fn links_ok(src: String) Bool {
 }
 
 fn verdicts_for(src: String) Vector<region_fact.RegionVerdict> {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => region_fact.region_verdicts(a.opt, a.builtins),
     .Err(e) => error("compile failed: ${e}"),
   }
 }
 
 fn compile_or_fail(src: String) PipelineArtifacts {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => a,
     .Err(e) => error(e),
   }

@@ -8,10 +8,13 @@
 //!   1. Build export map: (namespace, wasm_name) → qualified func sym
 //!   2. Build per-module rename maps for funcs, types, globals
 //!   3. Resolve inter-module imports against export map
-//!   4. Merge & rewrite all artifacts with qualified names
+//!   4. Merge & rewrite all artifacts but functions with qualified names
 //!   5. Synthesize __linked_init and export as __twinkle_start
+//!   6. Rewrite and keep the functions: all of them (`link`), or those that the exports,
+//!      tables and globals lead to (`link_reachable`)
 
 use compiler.artifacts.{DebugFile}
+use compiler.codegen.linker_dce.{Reached, nothing_reached}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
   ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
@@ -223,8 +226,45 @@ fn rewrite_type_def(type_renames: Dict<String, String>, td: TypeDef) TypeDef {
   }
 }
 
+// ── Functions ──────────────────────────────────────────────────────────
+// A function that is not rewritten yet. `name` is its final name, the module is given by the
+// position in the renames.
+type Pending = .{ name: String, module: Int, func: FuncDef }
+
+fn rewrite_func(
+  p: Pending,
+  prefix: String,
+  import_redirects: Dict<String, String>,
+  type_renames: Dict<String, String>,
+) FuncDef {
+  .{
+    name: p.name,
+    params: rewrite_val_types(type_renames, p.func.params),
+    results: rewrite_val_types(type_renames, p.func.results),
+    locals: rewrite_val_types(type_renames, p.func.locals),
+    body: rewrite_instrs(prefix, import_redirects, type_renames, p.func.body),
+  }
+}
+
 // ── Public API ─────────────────────────────────────────────────────────
+/// Link with all functions of all modules.
 pub fn link(modules: Vector<WasmModule>, entry: String?) Result<LinkedModule, Vector<LinkError>> {
+  link_modules(modules, entry, false)
+}
+
+/// Link with only the functions and imports that the program needs. The others are not even
+/// rewritten, since a small program needs few of the runtime.
+pub fn link_reachable(modules: Vector<WasmModule>, entry: String?) Result<
+  LinkedModule,
+  Vector<LinkError>,
+> {
+  link_modules(modules, entry, true)
+}
+
+fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Bool) Result<
+  LinkedModule,
+  Vector<LinkError>,
+> {
   // Phase 1: Build export map — (namespace, wasm_name) → qualified func sym
   export_map: Dict<String, String> = Dict.new()
 
@@ -284,10 +324,10 @@ pub fn link(modules: Vector<WasmModule>, entry: String?) Result<LinkedModule, Ve
     return .Err(errors)
   }
 
-  // Phase 4: Merge & rewrite all artifacts
+  // Phase 4: Merge & rewrite all artifacts but functions
   out_types: Vector<TypeDef> = []
   out_imports: Vector<ImportDef> = []
-  out_funcs: Vector<FuncDef> = []
+  pending: Vector<Pending> = []
   out_globals: Vector<GlobalDef> = []
   out_tables: Vector<TableDef> = []
   out_elems: Vector<ElemDef> = []
@@ -324,15 +364,7 @@ pub fn link(modules: Vector<WasmModule>, entry: String?) Result<LinkedModule, Ve
     }
 
     for f in m.funcs {
-      out_funcs = .append(
-        FuncDef.{
-          name: qualify(prefix, f.name),
-          params: rewrite_val_types(type_renames, f.params),
-          results: rewrite_val_types(type_renames, f.results),
-          locals: rewrite_val_types(type_renames, f.locals),
-          body: rewrite_instrs(prefix, import_redirects, type_renames, f.body),
-        },
-      )
+      pending = .append(.{ name: qualify(prefix, f.name), module: mi, func: f })
     }
 
     for g in m.globals {
@@ -411,6 +443,7 @@ pub fn link(modules: Vector<WasmModule>, entry: String?) Result<LinkedModule, Ve
   // cannot be wrapped with WebAssembly.promising), we export the entry
   // function so the host can call it explicitly. This is required for JSPI.
   start: String? = .None
+  init_func: FuncDef? = .None
 
   // Collect all call targets: start funcs + entry
   init_calls: Vector<String> = start_funcs
@@ -434,10 +467,82 @@ pub fn link(modules: Vector<WasmModule>, entry: String?) Result<LinkedModule, Ve
     init_body: Vector<Instr> = collect sym in init_calls {
       Instr.Call(sym)
     }
-    out_funcs = .append(
-      FuncDef.{ name: "__linked_init", params: [], results: [], locals: [], body: init_body },
+    init_func = .Some(
+      .{ name: "__linked_init", params: [], results: [], locals: [], body: init_body },
     )
     out_exports = .append(ExportDef.{ wasm_name: "__twinkle_start", func_sym: "__linked_init" })
+  }
+
+  // Phase 6: Functions
+  rewritten := fn(p: Pending) FuncDef { p.rewrite_func(
+    ns_prefix(modules[p.module].namespace),
+    all_import_redirects[p.module],
+    all_type_renames[p.module],
+  ) }
+  out_funcs: Vector<FuncDef> = []
+
+  if only_reachable {
+    by_name: Dict<String, Int> = Dict.new()
+
+    for p, i in pending {
+      by_name[p.name] = i
+    }
+
+    // Element segments hold the targets of indirect calls, and initializers of globals can
+    // refer to functions.
+    reached: Reached = nothing_reached()
+
+    for exp in out_exports {
+      reached = .add(exp.func_sym)
+    }
+
+    for e in out_elems {
+      for sym in e.func_syms {
+        reached = .add(sym)
+      }
+    }
+
+    for g in out_globals {
+      reached = .add_targets(g.init)
+    }
+
+    case init_func {
+      .Some(f) => reached = .add_targets(f.body),
+      .None => {},
+    }
+
+    kept: Dict<Int, FuncDef> = Dict.new()
+    cursor := 0
+
+    for cursor < reached.queue.len() {
+      case by_name[reached.queue[cursor]] {
+        .Some(i) => {
+          f := rewritten(pending[i])
+          kept[i] = f
+          reached = .add_targets(f.body)
+        },
+        .None => {},
+      }
+
+      cursor = .inc()
+    }
+
+    // In the order of the modules, not in that of the search.
+    for i in 0..pending.len() {
+      case kept[i] {
+        .Some(f) => out_funcs = .append(f),
+        .None => {},
+      }
+    }
+
+    out_imports = .filter(fn(imp) { reached.seen.has(imp.as_sym) })
+  } else {
+    out_funcs = pending.map(rewritten)
+  }
+
+  case init_func {
+    .Some(f) => out_funcs = .append(f),
+    .None => {},
   }
 
   .Ok(

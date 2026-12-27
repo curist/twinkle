@@ -1,9 +1,10 @@
 use @std.buffer.{Buffer}
 
 use compiler.artifacts.{CompileError, PipelineArtifacts}
-use compiler.base_env.{builtin_env}
 use compiler.builtins.{make_builtin_registry}
-use compiler.codegen.codegen.{codegen, codegen_wasm, codegen_wasm_buffer}
+use compiler.codegen.codegen.{
+  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with,
+}
 use compiler.imports
 use compiler.module_compiler
 use compiler.query.analyze
@@ -17,36 +18,53 @@ use lib.source.registry
 use lib.source.render
 use lib.source.report
 
+// Where a source string is said to be.
+virtual_path := "/__virtual__/input.tw"
+
 /// Compile a source string through the full pipeline.
 ///
 /// Uses the same analyze_module path as compile_entry, with an overlay-backed
 /// virtual source so the real pipeline is exercised even in tests.
 pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(src, false)
+  compile_source_from(query_cache.empty(), src)
+}
+
+/// Like `compile_source`, with what is `known` from other compilations.
+pub fn compile_source_from(known: query_cache.Store, src: String) Result<PipelineArtifacts, String> {
+  compile_source_impl(known, src, false).map(fn(done) { done.artifacts })
+}
+
+/// What a compilation finds out about the prelude, which every program needs.
+pub fn known_prelude() query_cache.Store {
+  case compile_source_impl(query_cache.empty(), "", false) {
+    .Ok(done) => done.store.clear_module(virtual_path),
+    .Err(msg) => error("the prelude does not compile: ${msg}"),
+  }
 }
 
 /// Like `compile_source`, but treats the virtual entry module as a `--lib`
 /// build: its eligible `pub` surface is selected into `anf.lib_exports` and any
 /// ineligible members are reported through `warnings`.
 pub fn compile_source_lib(src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(src, true)
+  compile_source_impl(query_cache.empty(), src, true).map(fn(done) { done.artifacts })
 }
 
-fn compile_source_impl(src: String, lib_build: Bool) Result<PipelineArtifacts, String> {
-  virtual_path := "/__virtual__/input.tw"
+fn compile_source_impl(known: query_cache.Store, src: String, lib_build: Bool) Result<
+  module_compiler.CompileGraphSuccess,
+  String,
+> {
   virtual_id := identity.from_path(virtual_path)
 
   // Put the source in an overlay so analyze_module finds it without disk access.
   ov := overlay
     .empty()
     .put(overlay.OverlayDocument.{ identity: virtual_id, text: src, version: .None })
-  builtins := make_builtin_registry()
-  base_env := builtin_env()
   project_root := loader.find_project_root(".")
 
   // Phase 1: Frontend analysis (parse → resolve → typecheck)
-  a_state := analyze.new_state(base_env, query_cache.empty(), ov, project_root)
-  a_result := analyze.analyze_module(virtual_id, base_env, a_state)
+  base := analyze.with_base_env(known)
+  a_state := analyze.new_state(base.env, base.store, ov, project_root)
+  a_result := analyze.analyze_module(virtual_id, base.env, a_state)
 
   if !a_result.ok {
     return .Err(format_analysis_diags_inline(a_result.env, src, a_result.diagnostics))
@@ -61,14 +79,14 @@ fn compile_source_impl(src: String, lib_build: Bool) Result<PipelineArtifacts, S
     canonical,
     a_result.env,
     a_result.state,
-    builtins,
+    make_builtin_registry(),
     lib_build,
     a_result.diagnostics,
     .{ enabled: false, modules_start: 0.0 },
   )
 
   case graph {
-    .Ok(result) => .Ok(result.artifacts),
+    .Ok(result) => .Ok(result),
     .Err(msg) => if msg.starts_with("internal:") {
       .Err(msg)
     } else {
@@ -115,6 +133,14 @@ pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> 
   module_compiler.compile_entry(path)
 }
 
+/// Like `compile_entry_path`, with what is `known` from other compilations.
+pub fn compile_entry_path_from(known: query_cache.Store, path: String) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  module_compiler.compile_entry_from(known, path)
+}
+
 /// Check a program without compiling it to the end, and return its warnings.
 pub fn check_entry_path(path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
   module_compiler.check_entry(path)
@@ -134,6 +160,18 @@ pub fn emit_wat(artifacts: PipelineArtifacts) String {
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
   codegen_wasm(
+    artifacts.opt,
+    artifacts.env,
+    artifacts.builtins,
+    artifacts.debug_files,
+    artifacts.strip_debug,
+  )
+}
+
+/// Like `emit_wasm`, with a runtime that programs share.
+pub fn emit_wasm_with(runtime: Runtime, artifacts: PipelineArtifacts) Vector<Byte> {
+  codegen_wasm_with(
+    runtime,
     artifacts.opt,
     artifacts.env,
     artifacts.builtins,

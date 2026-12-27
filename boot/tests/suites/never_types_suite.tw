@@ -3,11 +3,11 @@
 // that never returns. A program must work or get an ordinary compile error.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use lib.module.loader
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 header: String =
   \\use @std.proc
@@ -43,7 +43,7 @@ fn assert_rejected(code: String, message: String) Result<Void, String> {
     return .Err("${parsed.diagnostics[0].message()}: ${code}")
   }
 
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
     d.message()
   }

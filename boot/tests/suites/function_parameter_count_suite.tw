@@ -2,13 +2,13 @@
 // closure or a named function and whether its parameters have types.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
+use tests.helpers.programs
 
 fn messages(source: String) Vector<String> {
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,

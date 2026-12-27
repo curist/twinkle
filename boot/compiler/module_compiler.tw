@@ -13,7 +13,6 @@ use @std.proc
 
 use compiler.artifacts.{CompileError, DebugFile, PipelineArtifacts}
 use compiler.ast.{Module}
-use compiler.base_env.{builtin_env}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.checker.{CheckResult}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
@@ -47,18 +46,26 @@ use lib.source.span.{Span}
 /// Returns PipelineArtifacts for the fully linked, monomorphized,
 /// and optimized program.
 pub fn compile_entry(entry_path: String) Result<PipelineArtifacts, CompileError> {
-  compile_entry_with_lib(entry_path, false)
+  compile_entry_from(query_cache.empty(), entry_path)
 }
 
-pub fn compile_entry_lib(entry_path: String) Result<PipelineArtifacts, CompileError> {
-  compile_entry_with_lib(entry_path, true)
-}
-
-fn compile_entry_with_lib(entry_path: String, lib_build: Bool) Result<
+/// Like `compile_entry`, with what is `known` from other compilations.
+pub fn compile_entry_from(known: query_cache.Store, entry_path: String) Result<
   PipelineArtifacts,
   CompileError,
 > {
-  a := try analyze_entry(entry_path)
+  compile_entry_with_lib(known, entry_path, false)
+}
+
+pub fn compile_entry_lib(entry_path: String) Result<PipelineArtifacts, CompileError> {
+  compile_entry_with_lib(query_cache.empty(), entry_path, true)
+}
+
+fn compile_entry_with_lib(known: query_cache.Store, entry_path: String, lib_build: Bool) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  a := try analyze_entry(known, entry_path)
   graph := compile_analyzed_graph(
     a.canonical_entry,
     a.env,
@@ -78,7 +85,7 @@ fn compile_entry_with_lib(entry_path: String, lib_build: Bool) Result<
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
 pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
-  a := try analyze_entry(entry_path)
+  a := try analyze_entry(query_cache.empty(), entry_path)
 
   .Ok(warnings_in(a.diagnostics))
 }
@@ -102,18 +109,18 @@ type AnalyzedEntry = .{
 
 // Phase 1: Frontend analysis (parse → resolve → typecheck → exports).
 // Uses the shared analyze module (same path as LSP diagnostics).
-fn analyze_entry(entry_path: String) Result<AnalyzedEntry, CompileError> {
+fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEntry, CompileError> {
   project_root := loader.find_project_root(path.dirname(entry_path))
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
-  base_env := builtin_env()
   timing := CompileGraphTiming.{
     enabled: proc.env("TWINKLE_TIMINGS").is_some(),
     modules_start: date.now(),
   }
   entry_id := identity.from_path(canonical_entry)
-  state := analyze.new_state(base_env, query_cache.empty(), overlay.empty(), project_root)
-  result := analyze.analyze_module(entry_id, base_env, state)
+  base := analyze.with_base_env(known)
+  state := analyze.new_state(base.env, base.store, overlay.empty(), project_root)
+  result := analyze.analyze_module(entry_id, base.env, state)
 
   if !result.ok {
     if result.diagnostics.len() > 0 {
@@ -141,7 +148,8 @@ fn analyze_entry(entry_path: String) Result<AnalyzedEntry, CompileError> {
 
 pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 
-pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts }
+/// `store` has what is known of the modules now, for a later compilation.
+pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts, store: query_cache.Store }
 
 /// Compile an already-analyzed dependency graph through the shared post-analysis
 /// tail: lower every module, assemble link inputs, link, monomorphize, lower to
@@ -318,6 +326,11 @@ pub fn compile_analyzed_graph(
   abs_prel := abspath(state.canonical_roots.prelude_root)
 
   debug_files: Vector<DebugFile> = collect r in cur_cache.file_records_list() {
+    // The store can know modules of other programs.
+    if !state.module_runners.has(r.path) {
+      continue
+    }
+
     rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel) {
       .Project(p) => p,
       .Std(p) => "@std/${p}",
@@ -340,6 +353,7 @@ pub fn compile_analyzed_graph(
         debug_files,
         strip_debug: false,
       },
+      store: cur_cache,
     },
   )
 }

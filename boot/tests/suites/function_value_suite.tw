@@ -4,8 +4,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.pipeline
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 header: String =
   \\use @std.proc
@@ -26,7 +26,7 @@ fn runs(body: String) Result<Void, String> {
 }
 
 fn rejects(body: String, message: String) Result<Void, String> {
-  case pipeline.compile_source("${header}${body}") {
+  case programs.compile_source("${header}${body}") {
     .Ok(_) => .Err("the program was accepted"),
     .Err(text) => assert.str_contains(text, message),
   }

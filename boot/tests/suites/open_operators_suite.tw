@@ -3,11 +3,11 @@
 // the one with annotations.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use compiler.resolver.{ResolvedEnv}
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 type Operand = .{ ty: String, value: String }
 
@@ -17,7 +17,7 @@ type Use = .{ text: String, left: Operand, right: Operand }
 type Place = { Statement, Closure, Function }
 
 fn messages(source: String) Vector<String> {
-  messages_in(base_env.builtin_env(), source)
+  messages_in(programs.base_env, source)
 }
 
 fn messages_in(env: ResolvedEnv, source: String) Vector<String> {
@@ -97,7 +97,7 @@ fn program(use_: Use, place: Place, annotated: Bool) String {
 }
 
 fn test_same_as_annotated() Result<Void, String> {
-  env := base_env.builtin_env()
+  env := programs.base_env
 
   for use_ in uses() {
     for place in [Place.Statement, .Closure, .Function] {

@@ -7,8 +7,8 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.pipeline
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // Runs `body` as top-level statements. A failed check exits with its own number.
 fn assert_checks_pass(body: String) Result<Void, String> {
@@ -394,13 +394,13 @@ fn test_captured_types() Result<Void, String> {
 }
 
 fn test_imported_variables() Result<Void, String> {
-  artifacts := case pipeline.compile_entry_path(
+  artifacts := case programs.compile_entry_path(
     "boot/tests/fixtures/multi/top_level_capture_main.tw",
   ) {
     .Ok(a) => a,
     .Err(err) => return .Err(format_compile_error(err)),
   }
-  assert.equal(proc.run_wasm(pipeline.emit_wasm(artifacts), ["test"], ""), 0)
+  assert.equal(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""), 0)
 }
 
 fn test_defer_updates() Result<Void, String> {
