@@ -2,11 +2,11 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -15,7 +15,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -33,7 +33,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -752,6 +752,83 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 20)
         try assert.equal(r.end_char, 21)
+        .Ok({})
+      },
+    )
+    .test(
+      "goto def on names in parentheses",
+      fn() {
+        src := "type P = .{ abc: Int }\ntype S = { Red(Int), Blue }\nfn f(p: P) S {\n  x := (p.abc)\n  y: S = (.Red(x))\n  case (y) {\n    S . Red(_) => (S.Blue),\n    _ => ( . Red(( x ))),\n  }\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        // The place of a name, and the line and start of what it leads to.
+        for (line, character, def_line, def_start) in [
+          (3, 12, 0, 12),
+          (3, 10, 0, 12),
+          (4, 11, 1, 11),
+          (4, 15, 3, 2),
+          (6, 8, 1, 11),
+          (6, 21, 1, 21),
+          (7, 13, 1, 11),
+        ] {
+          step := state.handle_message(def_request(1, "file:///a.tw", line, character))
+          r := try def_result_range(step)
+          try assert.equal((r.start_line, r.start_char), (def_line, def_start))
+        }
+
+        // On the parentheses.
+        for (line, character) in [(3, 7), (3, 13), (6, 18), (7, 9)] {
+          step := state.handle_message(def_request(1, "file:///a.tw", line, character))
+          try assert.is_true(try is_null_result(step))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "goto def on a top-level variable from everywhere",
+      fn() {
+        src := "fn f() Int { v }\nv := 1\nx := v\nv := v + 1\nprintln(v)\ntype P = .{ v: Int }\nfn g() P { .{ v } }\nfn h(v: Int) Int { v }\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        // The place of a name, and the line and start of what it leads to. Functions see the
+        // last binding, statements the last one before them.
+        for (line, character, def_line, def_start) in [
+          (0, 13, 3, 0),
+          (2, 5, 1, 0),
+          (3, 0, 3, 0),
+          (3, 5, 1, 0),
+          (4, 8, 3, 0),
+          (6, 14, 3, 0),
+          (7, 19, 7, 5),
+        ] {
+          step := state.handle_message(def_request(1, "file:///a.tw", line, character))
+          r := try def_result_range(step)
+          try assert.equal((r.start_line, r.start_char), (def_line, def_start))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "goto def on a variable of another module",
+      fn() {
+        state := state_with_two_docs(
+          "file:///tmp/lsp-def-values/a.tw",
+          "fn f() Int { v }\npub v := 1\n",
+          "file:///tmp/lsp-def-values/b.tw",
+          "use .a\nuse .a.{v as w}\nfn g() Int { a.v + w }\nx := w\n",
+        )
+
+        for (line, character) in [(1, 8), (1, 13), (2, 15), (2, 19), (3, 5)] {
+          step := state.handle_message(
+            def_request(1, "file:///tmp/lsp-def-values/b.tw", line, character),
+          )
+          try assert.equal(try def_result_uri(step), "file:///tmp/lsp-def-values/a.tw")
+          r := try def_result_range(step)
+          try assert.equal((r.start_line, r.start_char), (1, 4))
+        }
+
         .Ok({})
       },
     )

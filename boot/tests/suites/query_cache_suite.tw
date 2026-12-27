@@ -7,7 +7,7 @@ use lib.query.keys
 
 fn parsed(text: String) cache.ParsedModule {
   p := parser.parse(text, 0)
-  .{ module: p.value, diagnostics: p.diagnostics }
+  .{ source: text, module: p.value, diagnostics: p.diagnostics }
 }
 
 pub fn suite() runner.Suite {

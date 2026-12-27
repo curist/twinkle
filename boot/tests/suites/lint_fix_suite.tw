@@ -6,12 +6,12 @@ use @std.testing as runner
 
 use commands.common
 use commands.lint
-use compiler.base_env.{builtin_env}
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // The name and the source of each module. The first one is the entry.
 type Program = Vector<(String, String)>
@@ -31,7 +31,7 @@ fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
   docs := collect (name, text) in program {
     overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
   }
-  env := builtin_env()
+  env := programs.base_env
   state := analyze.new_state(env, store, overlay.from_documents(docs), root)
   state.lint_mode = true
   (entry, _) := program[0]
@@ -436,6 +436,47 @@ fn test_own_print_takes_strings() Result<Void, String> {
   .Ok({})
 }
 
+fn test_call_in_parentheses() Result<Void, String> {
+  store := prelude_cache()
+  head := "type P = .{ v: Int }\nfn add(p: P, n: Int) Int { p.v + n }\np := P.{ v: 2 }\n"
+
+  for (call, fixed) in [
+    ("(add(p, 3))", "(p.add(3))"),
+    ("((add)(p, (3)))", "(p.add((3)))"),
+    ("(add((p), 3) + 1) - 1", "((p).add(3) + 1) - 1"),
+  ] {
+    try assert_fixed(
+      [("main", "${head}proc.exit(${call})\n")],
+      "inherent-calls",
+      "${head}proc.exit(${fixed})\n",
+      store,
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_copied_record_in_parentheses() Result<Void, String> {
+  store := prelude_cache()
+  head := "type P = .{ v: Int, xs: Vector<Int> }\n"
+  tail := "proc.exit(grow(P.{ v: 2, xs: [3] }).xs.len() + 1)\n"
+
+  for (value, fixed) in [
+    ("(p.xs.append(1))", ".append(1)"),
+    ("((p.xs).append(1))", ".append(1)"),
+    ("(p.xs.append)(1)", "(p.xs.append)(1)"),
+  ] {
+    try assert_fixed(
+      [("main", "${head}fn grow(p: P) P {\n  P.{ v: p.v, xs: ${value} }\n}\n${tail}")],
+      "record-copy-helper",
+      "${head}fn grow(p: P) P {\n  p.xs = ${fixed}\n  p\n}\n${tail}",
+      store,
+    )
+  }
+
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint fixes")
@@ -448,4 +489,6 @@ pub fn suite() runner.Suite {
     .test("no fix drops an import whose module does something", test_import_for_effect)
     .test("a fix drops an import whose module only declares things", test_import_without_effect)
     .test("an own `println` may need a string", test_own_print_takes_strings)
+    .test("a call in parentheses keeps them", test_call_in_parentheses)
+    .test("a copied record can have values in parentheses", test_copied_record_in_parentheses)
 }

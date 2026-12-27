@@ -24,7 +24,20 @@ use compiler.resolver
 use lib.graph.dependency
 use lib.source.diagnostics.{DiagKind}
 
-pub type ParsedModule = .{ module: ast.Module, diagnostics: Vector<DiagKind> }
+/// `source` is the text that the tree has its positions in.
+pub type ParsedModule = .{ source: String, module: ast.Module, diagnostics: Vector<DiagKind> }
+
+/// A syntax tree and what the check found for it. A tree of the same file from another time has
+/// other ids, so nothing of `typed` can be looked up with it. `docs` has the comments of all modules
+/// by their path, as they were when `typed` was last found to be right.
+pub type Checked = .{
+  parsed: ParsedModule,
+  typed: checker.CheckResult,
+  docs: Dict<String, ModuleDocs>,
+}
+
+/// The comment on a module, and those on its types. Functions have theirs in the signature.
+pub type ModuleDocs = .{ module: String?, types: Dict<String, String> }
 
 pub type StageKind = { Parsed, Resolved, Typed, Lowered }
 
@@ -45,6 +58,7 @@ type Hidden = .{
   resolved: CacheEntry<resolver.ResolveResult>,
   typed: CacheEntry<checker.CheckResult>,
   published: Published,
+  checked: Checked,
 }
 
 pub type Store = .{
@@ -57,6 +71,12 @@ pub type Store = .{
   // What was found for modules before one of their imports had errors. Only `get_published`
   // looks at it, so nothing is shown that may be out of date.
   hidden: Dict<String, Hidden>,
+  // The last check of each module. It stays while a module, or one that it imports, has errors
+  // that prevent a new one. The entry for a module in `typed`, if there is one, has the same
+  // result. Only `last_checked` looks at it.
+  checked: Dict<String, Checked>,
+  // Those of the trees in `parsed`. They stay when an edit removes a tree.
+  docs: Dict<String, ModuleDocs>,
   occurrences: Dict<String, CacheEntry<occurrences.OccurrenceIndex>>,
   module_hashes: Dict<String, Int>,
   source_hashes: Dict<String, Int>,
@@ -74,6 +94,9 @@ pub type Store = .{
   // Source records keyed by file_id, retained so the debug backend can build the
   // twinkle.debug file table (path + inline source) without re-reading disk.
   file_records: Dict<Int, DebugFileRecord>,
+  // The environment that every module starts from, see `analyze.with_base_env`. It depends on
+  // the compiler alone.
+  base_env: resolver.ResolvedEnv?,
 }
 
 pub type DebugFileRecord = .{ path: String, source: String }
@@ -137,6 +160,8 @@ pub fn empty() Store {
     lowered: Dict.new(),
     published: Dict.new(),
     hidden: Dict.new(),
+    checked: Dict.new(),
+    docs: Dict.new(),
     occurrences: Dict.new(),
     module_hashes: Dict.new(),
     source_hashes: Dict.new(),
@@ -147,6 +172,7 @@ pub fn empty() Store {
     file_ids: Dict.new(),
     next_file_id: 0,
     file_records: Dict.new(),
+    base_env: .None,
   }
 }
 
@@ -214,7 +240,8 @@ pub fn keep_modules(store: Store, modules: Vector<String>) Store {
     kept[m] = true
   }
 
-  for m in store.parsed.keys() {
+  // An edit removes the syntax tree of a module, but neither its comments nor its last check.
+  for m in store.docs.keys().concat(store.checked.keys()) {
     if !kept.has(m) {
       store = .clear_module(m)
     }
@@ -227,6 +254,8 @@ pub fn clear_module(store: Store, module: String) Store {
   store.parsed = .remove(module)
   store.occurrences = .remove(module)
   store.hidden = .remove(module)
+  store.checked = .remove(module)
+  store.docs = .remove(module)
   store = .clear_resolved_and_later(module)
   store
 }
@@ -234,11 +263,12 @@ pub fn clear_module(store: Store, module: String) Store {
 /// Hide what was found for a module while an import of it has errors. Once they are repaired it
 /// is often still right, and `get_published` takes it back.
 pub fn hide(store: Store, module: String) Store {
-  case (store.resolved[module], store.typed[module], store.published[module]) {
-    (.Some(resolved), .Some(typed), .Some(published)) => store.hidden[module] = .{
+  case (store.resolved[module], store.typed[module], store.published[module], store.checked[module]) {
+    (.Some(resolved), .Some(typed), .Some(published), .Some(checked)) => store.hidden[module] = .{
       resolved,
       typed,
       published,
+      checked,
     },
     // It can be hidden already.
     _ => {},
@@ -285,6 +315,11 @@ pub fn latest_typed(store: Store, module: String) checker.CheckResult? {
     .Some(entry) => .Some(entry.value),
     .None => .None,
   }
+}
+
+/// The last check of a module, which can be of an older text than `latest_parsed`.
+pub fn last_checked(store: Store, module: String) Checked? {
+  store.checked[module]
 }
 
 /// The result of the check of the syntax tree that `latest_parsed` has. The last result can be of
@@ -357,7 +392,24 @@ pub fn get_parsed(store: Store, module: String, key: Int) Lookup<ParsedModule> {
 
 pub fn put_parsed(store: Store, module: String, key: Int, value: ParsedModule) Store {
   store.parsed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
+  store.docs[module] = docs_of(value.module)
   store
+}
+
+fn docs_of(module: ast.Module) ModuleDocs {
+  types: Dict<String, String> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Type(decl) => case decl.doc {
+        .Some(doc) => types[decl.name] = doc,
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+
+  .{ module: module.doc, types }
 }
 
 pub fn get_resolved(store: Store, module: String, key: Int) Lookup<resolver.ResolveResult> {
@@ -395,6 +447,7 @@ pub fn get_typed(store: Store, module: String, key: Int) Lookup<checker.CheckRes
         verified_at: store.revision,
         changed_at: entry.changed_at,
       }
+      store = .check_is_right(module)
 
       return .{ store, value: .Some(entry.value), cache_hit: true }
     },
@@ -405,8 +458,29 @@ pub fn get_typed(store: Store, module: String, key: Int) Lookup<checker.CheckRes
   .{ store, value: .None, cache_hit: false }
 }
 
-pub fn put_typed(store: Store, module: String, key: Int, value: checker.CheckResult) Store {
+// The last check of a module was found to be right for what the modules are now.
+fn check_is_right(store: Store, module: String) Store {
+  case store.checked[module] {
+    .Some(checked) => {
+      checked.docs = store.docs
+      store.checked[module] = checked
+    },
+    .None => {},
+  }
+
+  store
+}
+
+/// `value` is what the check found for `parsed`.
+pub fn put_typed(
+  store: Store,
+  module: String,
+  key: Int,
+  parsed: ParsedModule,
+  value: checker.CheckResult,
+) Store {
   store.typed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
+  store.checked[module] = .{ parsed, typed: value, docs: store.docs }
   store.published = .remove(module)
   store
 }
@@ -418,6 +492,7 @@ pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
       store.resolved[module] = found.resolved
       store.typed[module] = found.typed
       store.published[module] = found.published
+      store.checked[module] = found.checked
       store.hidden = .remove(module)
     },
     .None => {},
@@ -427,6 +502,7 @@ pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
     (.Some(found), .Some(typed)) => if found.key == key {
       typed.verified_at = store.revision
       store.typed[module] = typed
+      store = .check_is_right(module)
 
       return .{ store, value: .Some(found), cache_hit: true }
     },

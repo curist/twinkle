@@ -3,7 +3,6 @@ use @std.testing as runner
 
 use commands.common
 use commands.lint
-use compiler.base_env
 use compiler.lint_rules
 use compiler.query.analyze
 use compiler.query.cache
@@ -13,6 +12,7 @@ use lib.source.overlay
 use lib.source.report.{FixEdit}
 use lib.source.rewrite
 use lib.source.span
+use tests.helpers.programs
 
 fn analysis_diag(path: String, start: Int, end: Int, message: String) analyze.AnalysisDiag {
   analyze.AnalysisDiag.{
@@ -29,10 +29,10 @@ fn analyze_src(text: String, lint_mode: Bool) analyze.ModuleResult {
   ov := overlay.from_documents([
     .{ identity: identity.from_path("/tmp/lintan/main.tw"), text, version: .Some(1) },
   ])
-  state := analyze.new_state(base_env.builtin_env(), cache.empty(), ov, "/tmp/lintan")
+  state := analyze.new_state(programs.base_env, cache.empty(), ov, "/tmp/lintan")
   state.lint_mode = lint_mode
   id := identity.from_path("/tmp/lintan/main.tw")
-  analyze.analyze_module(id, base_env.builtin_env(), state)
+  analyze.analyze_module(id, programs.base_env, state)
 }
 
 pub fn suite() runner.Suite {

@@ -11,7 +11,8 @@ use compiler.query.semantic
 use compiler.query.semantic.{SemanticSnapshot}
 use lib.source.span.{Span}
 
-pub type ReferenceLocation = .{ uri: String, span: Span }
+/// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
+pub type ReferenceLocation = .{ uri: String, span: Span, name: String, role: occ.OccurrenceRole }
 
 pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declaration: Bool) Vector<
   ReferenceLocation,
@@ -24,7 +25,13 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
     .Some(o) => o,
     .None => return [],
   }
+  references_to(snap, target, include_declaration)
+}
 
+/// All places of the symbol that `target`, an occurrence in the file of `snap`, stands for.
+pub fn references_to(snap: SemanticSnapshot, target: occ.Occurrence, include_declaration: Bool) Vector<
+  ReferenceLocation,
+> {
   indexes := candidate_indexes(snap, target.symbol_key)
   out: Vector<ReferenceLocation> = []
   seen: Dict<String, Bool> = Dict.new()
@@ -35,7 +42,7 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
         continue
       }
 
-      loc := ReferenceLocation.{ uri: idx.uri, span: site.span }
+      loc := location_in(idx.uri, site)
       key := "${loc.uri}:${loc.span.start}:${loc.span.end}"
 
       if !seen.has(key) {
@@ -48,24 +55,19 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
   sort_locations(out)
 }
 
-/// Location of the declaration of the symbol under the cursor, if a declaration
+fn location_in(uri: String, site: occ.Occurrence) ReferenceLocation {
+  .{ uri, span: site.span, name: site.name, role: site.role }
+}
+
+/// Location of the declaration of the symbol that `target` stands for, if a declaration
 /// occurrence exists in the workspace occurrence indexes. Returns `.None` for
 /// symbols whose declaration is not in an analyzed module (e.g. builtins), which
 /// lets rename refuse symbols it cannot safely edit.
-pub fn declaration_location(snap: SemanticSnapshot, byte_offset: Int) ReferenceLocation? {
-  index := case snap.occurrences {
-    .Some(i) => i,
-    .None => return .None,
-  }
-  target := case index.occurrence_at_offset(byte_offset) {
-    .Some(o) => o,
-    .None => return .None,
-  }
-
+pub fn declaration_location(snap: SemanticSnapshot, target: occ.Occurrence) ReferenceLocation? {
   for idx in candidate_indexes(snap, target.symbol_key) {
     for site in idx.occurrences_for_symbol(target.symbol_key) {
       if site.role == .Declaration {
-        return .Some(ReferenceLocation.{ uri: idx.uri, span: site.span })
+        return .Some(location_in(idx.uri, site))
       }
     }
   }

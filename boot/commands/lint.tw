@@ -10,7 +10,6 @@ use @std.proc
 
 use commands.common.{display_path, format_analysis_diags, print_warnings, unique_analysis_diags}
 use commands.progress
-use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.lint_rules
 use compiler.query.analyze
@@ -123,15 +122,15 @@ fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_ca
   project_root := loader.find_project_root(dir)
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(file, canonical_roots)
-  base_env := builtin_env()
+  base := analyze.with_base_env(store)
   entry_id := identity.from_path(canonical_entry)
-  a_state := analyze.new_state(base_env, store, overlay.empty(), project_root)
+  a_state := analyze.new_state(base.env, base.store, overlay.empty(), project_root)
   case sink {
     .Some(s) => a_state = .with_progress(s),
     .None => {},
   }
   a_state.lint_mode = true
-  a_result := analyze.analyze_module(entry_id, base_env, a_state)
+  a_result := analyze.analyze_module(entry_id, base.env, a_state)
   .{ result: collect_findings(a_result), store: a_result.state.cache }
 }
 

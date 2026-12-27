@@ -1466,7 +1466,7 @@ fn format_let(s: LetStmt, tm: TriviaMap) Doc {
   }
 
   value_doc := if s.is_rebind and s.ty.is_none() {
-    target := Expr.{ id: 0, kind: .Ident(s.name), span: s.name_span }
+    target := Expr.{ id: 0, kind: .Ident(s.name), span: s.name_span, name_span: s.name_span }
 
     case format_receiver_shorthand(target, s.value, tm) {
       .Some(d) => d,

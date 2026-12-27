@@ -3,13 +3,13 @@
 use @std.fs
 use @std.testing as runner
 
-use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // A name and the source of each module.
 type Program = Vector<(String, String)>
@@ -44,7 +44,7 @@ fn error_messages(modules: Program, entry: String) Vector<String> {
       version: .Some(1),
     }
   }
-  env := builtin_env()
+  env := programs.base_env
   state := analyze.new_state(env, cache.empty(), overlay.from_documents(docs), root)
   path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
 

@@ -57,8 +57,12 @@ pub type SymbolDef = .{
   detail: SymbolDetail,
 }
 
+/// `Shorthand` is the name in `.{ name }`, which stands for a field and for a value. There is an
+/// occurrence of each, with the same span.
 pub type OccurrenceRole = { Declaration, Reference, Write, Import, Shorthand }
 
+/// `declared` tells which declaration is meant if the file has several of the symbol: a top-level
+/// variable can be bound again with `:=`.
 pub type Occurrence = .{
   symbol_key: SymbolKey,
   name: String,
@@ -66,7 +70,7 @@ pub type Occurrence = .{
   role: OccurrenceRole,
   span: Span,
   expr_id: Int?,
-  type_expr_span: Span?,
+  declared: Span?,
 }
 
 /// Per-file occurrence index. Built after parse/resolve/check and cached as a
@@ -209,6 +213,17 @@ pub fn occurrence_at_offset(index: OccurrenceIndex, offset: Int) Occurrence? {
   best
 }
 
+/// If `occ` is the field in `.{ name }`, the value that is given to it. Otherwise `occ`.
+pub fn value_of_shorthand(index: OccurrenceIndex, occ: Occurrence) Occurrence {
+  if occ.role != .Shorthand {
+    return occ
+  }
+
+  index.occurrences
+    .find(fn(other) { other.role == .Shorthand and other.kind != .Field and other.span == occ.span })
+    .unwrap_or(occ)
+}
+
 /// The occurrence carrying the given expression id, if any.
 pub fn occurrence_for_expr(index: OccurrenceIndex, expr_id: Int) Occurrence? {
   case index.by_expr.get(expr_id) {
@@ -235,7 +250,8 @@ pub fn definition_for_occurrence(index: OccurrenceIndex, occ: Occurrence) Symbol
   target := occ.symbol_key.encode_symbol_key()
 
   for def in index.symbols {
-    if def.key.encode_symbol_key() == target {
+    if def.key.encode_symbol_key() == target
+      and (occ.declared == .None or def.declaration_span == occ.declared) {
       return .Some(def)
     }
   }

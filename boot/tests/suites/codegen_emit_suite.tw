@@ -20,12 +20,12 @@ use compiler.codegen.wasm_plan_types.{ModuleGlobalEntry, WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat, emit_wat_unlinked_for_test}
 use compiler.core_ir.{FuncId, LocalId, Param, VariantId}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.pipeline
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv, ResolvedVariant, TypeEntry}
 use lib.module.loader
 use lib.source.span
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 fn lid(n: Int) LocalId {
   .{ id: n }
@@ -785,7 +785,7 @@ fn sound_uniqueness_fixtures_dir() String {
 // producer + prepared-config wiring included), so these tests observe actual
 // emitted codegen rather than a hand-built prepared module.
 fn compile_fixture_to_linked_wat(path: String) Result<String, String> {
-  artifacts := case pipeline.compile_entry_path(path) {
+  artifacts := case programs.compile_entry_path(path) {
     .Ok(result) => result,
     .Err(err) => return .Err(format_compile_error(err)),
   }

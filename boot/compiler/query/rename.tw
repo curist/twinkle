@@ -5,12 +5,18 @@
 //! is renamable only when it is user-defined (its declaration lives in an
 //! editable workspace module) and the requested new name obeys Twinkle's
 //! parser-enforced naming conventions.
+//!
+//! `.{ name }` stands for a field and for the value that it gets. Only one of them
+//! is renamed, so the edit there writes out both: `.{ field: value }`. With the
+//! cursor on it, the value is renamed, which is also what go-to-definition shows.
 
 use compiler.query.occurrences as occ
 use compiler.query.references
 use compiler.query.references.{ReferenceLocation}
 use compiler.query.semantic.{SemanticSnapshot}
 use lib.source.span.{Span}
+
+pub type RenameEdit = .{ uri: String, span: Span, new_text: String }
 
 pub type RenameTarget = .{ name: String, kind: occ.SymbolKind, span: Span }
 
@@ -39,17 +45,17 @@ pub fn prepare_rename(snap: SemanticSnapshot, byte_offset: Int) RenameTarget? {
     .None => return .None,
   }
 
-  if !is_renamable(snap, target, byte_offset) {
+  if !is_renamable(snap, target) {
     return .None
   }
 
   .Some(.{ name: target.name, kind: target.kind, span: target.span })
 }
 
-/// Validate `new_name` and collect every location to edit (references plus the
-/// declaration). Drives `textDocument/rename`.
+/// Validate `new_name` and collect the edit for every place of the symbol (references
+/// plus the declaration). Drives `textDocument/rename`.
 pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String) Result<
-  Vector<ReferenceLocation>,
+  Vector<RenameEdit>,
   String,
 > {
   target := case occurrence_at(snap, byte_offset) {
@@ -57,29 +63,53 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
     .None => return .Err("there is no renamable symbol at this position"),
   }
 
-  if !is_renamable(snap, target, byte_offset) {
+  if !is_renamable(snap, target) {
     return .Err("this symbol cannot be renamed")
   }
 
   try validate_new_name(target.kind, new_name)
 
-  locations := references.find_references(snap, byte_offset, true)
+  // A name given with `as` belongs to this file. It stays when what it refers to is renamed.
+  is_alias := references
+    .declaration_location(snap, target)
+    .map(fn(loc) { loc.name != target.name })
+    .unwrap_or(false)
+
+  locations := references
+    .references_to(snap, target, true)
+    .filter(fn(loc) { loc.name == target.name and (!is_alias or loc.uri == snap.uri) })
   if locations.len() == 0 {
     return .Err("found no occurrences to rename")
   }
 
-  .Ok(locations)
+  .Ok(
+    locations.map(fn(loc) { .{
+      uri: loc.uri,
+      span: loc.span,
+      new_text: text_at(loc, target.kind, new_name),
+    } }),
+  )
 }
 
+// What to write at a place of the renamed symbol.
+fn text_at(loc: ReferenceLocation, kind: occ.SymbolKind, new_name: String) String {
+  cond {
+    loc.role != .Shorthand => new_name,
+    kind == .Field => "${new_name}: ${loc.name}",
+    _ => "${loc.name}: ${new_name}",
+  }
+}
+
+// The symbol under the cursor. In `.{ name }` that is the value, not the field.
 fn occurrence_at(snap: SemanticSnapshot, byte_offset: Int) occ.Occurrence? {
   index := case snap.occurrences {
     .Some(i) => i,
     .None => return .None,
   }
-  index.occurrence_at_offset(byte_offset)
+  index.occurrence_at_offset(byte_offset).map(fn(found) { index.value_of_shorthand(found) })
 }
 
-fn is_renamable(snap: SemanticSnapshot, target: occ.Occurrence, byte_offset: Int) Bool {
+fn is_renamable(snap: SemanticSnapshot, target: occ.Occurrence) Bool {
   case target.symbol_key {
     // Lexical symbols always live in the file under the cursor.
     .Local(_, _) => true,
@@ -88,7 +118,7 @@ fn is_renamable(snap: SemanticSnapshot, target: occ.Occurrence, byte_offset: Int
     .ExternNamespace(_) => false,
     // Global symbols are renamable only when their declaration is in an
     // editable workspace module (not a bundled stdlib/prelude module).
-    _ => case references.declaration_location(snap, byte_offset) {
+    _ => case references.declaration_location(snap, target) {
       .Some(loc) => {
         in_core := loc.uri.contains("/__twinkle_core/")
         !in_core

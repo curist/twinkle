@@ -6,9 +6,9 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr, ExprKind,
   ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, ImportTypeItem,
-  ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, RecordField,
-  ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UnOp, UseDecl,
-  VariantDecl,
+  ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern, PatternKind, RecordEntry,
+  RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UnOp,
+  UseDecl, VariantDecl,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -174,7 +174,21 @@ fn error_type(span_in: Span) TypeExpr {
 }
 
 fn error_expr(span_in: Span) Expr {
-  .{ id: -1, kind: .ErrorExpr, span: span_in }
+  .{ id: -1, kind: .ErrorExpr, span: span_in, name_span: span_in }
+}
+
+// The caller sets `name_span` if `kind` holds a name that is not all of the expression.
+fn new_expr(c: Cursor, kind: ExprKind, span: Span) Expr {
+  .{ id: c.alloc_expr_id(), kind, span, name_span: span }
+}
+
+fn new_pattern(kind: PatternKind, span: Span) Pattern {
+  .{ kind, span, name_span: span }
+}
+
+// The empty place of a name that is still to be typed, at the end of `span`.
+fn no_name(span: Span) Span {
+  span.last(0)
 }
 
 fn stmt_in_expr_diag(span: Span, kw: String, context: String?) DiagKind {
@@ -250,7 +264,7 @@ fn stmt_span_for_arm(stmt: Stmt) Span {
 fn block_expr_from_arm_stmt(stmt: Stmt, c: Cursor) Expr {
   s := stmt_span_for_arm(stmt)
   block := Block.{ stmts: [stmt], tail: .None, span: s }
-  .{ id: c.alloc_expr_id(), kind: .BlockExpr(block), span: s }
+  new_expr(c, .BlockExpr(block), s)
 }
 
 fn parse_arm_return_expr(c: Cursor) ExprParse {
@@ -1667,11 +1681,11 @@ fn parse_pattern(c: Cursor) PatternParse {
           "tuple patterns support 2–4 elements; use a record for more",
         ),
       )
-      patt := Pattern.{ kind: .ErrorPattern, span: c.span_from(start_pos) }
+      patt := new_pattern(.ErrorPattern, c.span_from(start_pos))
       return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
     }
 
-    patt := Pattern.{ kind: .Tuple(parsed.value), span: c.span_from(start_pos) }
+    patt := new_pattern(.Tuple(parsed.value), c.span_from(start_pos))
     return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
   }
 
@@ -1682,18 +1696,20 @@ fn parse_pattern(c: Cursor) PatternParse {
     // Cursor hole after dot in pattern: produce empty variant pattern
     if c.kind() == .CursorHole {
       c = .advance()
-      patt := Pattern.{ kind: .Variant("", []), span: c.span_from(start_pos) }
+      patt := new_pattern(.Variant("", []), c.span_from(start_pos))
+      patt.name_span = no_name(patt.span)
 
       return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
     }
 
     if c.kind() != .Ident {
       diagnostics_out = .append(diag.error(c.span(), "expected variant name after '.' in pattern"))
-      patt := Pattern.{ kind: .ErrorPattern, span: dot_span }
+      patt := new_pattern(.ErrorPattern, dot_span)
       return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
     }
 
     name := c.text()
+    name_span := c.span()
     c = .advance()
     args: Vector<Pattern> = []
 
@@ -1712,8 +1728,8 @@ fn parse_pattern(c: Cursor) PatternParse {
       }
     }
 
-    patt_span := c.span_from(start_pos)
-    patt := Pattern.{ kind: .Variant(name, args), span: patt_span }
+    patt := new_pattern(.Variant(name, args), c.span_from(start_pos))
+    patt.name_span = name_span
 
     return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
   }
@@ -1722,7 +1738,7 @@ fn parse_pattern(c: Cursor) PatternParse {
     ident := c.text()
 
     if ident == "_" {
-      patt := Pattern.{ kind: .Wildcard, span: c.span() }
+      patt := new_pattern(.Wildcard, c.span())
       return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
     }
 
@@ -1737,6 +1753,7 @@ fn parse_pattern(c: Cursor) PatternParse {
 
     if segments.len() > 1 or segments.len() == 1 and is_upper_ascii_name(segments[0]) {
       variant_name := segments[segments.len() - 1]
+      name_span := c.at(-1).span()
       path: Vector<String> = []
 
       if segments.len() > 1 {
@@ -1762,15 +1779,16 @@ fn parse_pattern(c: Cursor) PatternParse {
 
       patt_span := c.span_from(start_pos)
       patt := if path.len() > 0 {
-        Pattern.{ kind: .QualifiedVariant(path, variant_name, args), span: patt_span }
+        new_pattern(.QualifiedVariant(path, variant_name, args), patt_span)
       } else {
-        Pattern.{ kind: .Variant(variant_name, args), span: patt_span }
+        new_pattern(.Variant(variant_name, args), patt_span)
       }
+      patt.name_span = name_span
 
       return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
     }
 
-    patt := Pattern.{ kind: .Ident(ident), span: c.tokens[start_pos].span }
+    patt := new_pattern(.Ident(ident), c.tokens[start_pos].span)
 
     return .{ value: patt, cursor: c.with_pos(start_pos + 1), diagnostics: diagnostics_out }
   }
@@ -1782,21 +1800,21 @@ fn parse_pattern(c: Cursor) PatternParse {
       _ => .StringLit(c.text()),
     }
     s := c.span()
-    lit := Expr.{ id: c.alloc_expr_id(), kind: expr_kind, span: s }
-    patt := Pattern.{ kind: .Literal(lit), span: s }
+    lit := new_expr(c, expr_kind, s)
+    patt := new_pattern(.Literal(lit), s)
 
     return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
   }
 
   if k == .True or k == .False {
-    lit := Expr.{ id: c.alloc_expr_id(), kind: .BoolLit(k == .True), span: c.span() }
-    patt := Pattern.{ kind: .Literal(lit), span: c.span() }
+    lit := new_expr(c, .BoolLit(k == .True), c.span())
+    patt := new_pattern(.Literal(lit), c.span())
 
     return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
   }
 
   diagnostics_out = .append(diag.error(c.span(), "expected pattern"))
-  patt := Pattern.{ kind: .ErrorPattern, span: c.span() }
+  patt := new_pattern(.ErrorPattern, c.span())
   .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
 }
 
@@ -1858,19 +1876,19 @@ fn parse_record_literal(c: Cursor, start_pos: Int, open_cursor: Cursor) ExprPars
 
   if c.kind() != .RBrace {
     diagnostics_out = .append(diag.error(c.span(), "expected '}' to close record literal"))
-    expr := Expr.{ id: c.alloc_expr_id(), kind: .Record(fields), span: c.span_from(start_pos) }
+    expr := new_expr(c, .Record(fields), c.span_from(start_pos))
 
     return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
   }
 
-  expr := Expr.{ id: c.alloc_expr_id(), kind: .Record(fields), span: c.span_through(start_pos) }
+  expr := new_expr(c, .Record(fields), c.span_through(start_pos))
   .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
 }
 
 fn parse_block_expr(c: Cursor) ExprParse {
   parsed := parse_block(c)
   .{
-    value: .{ id: c.alloc_expr_id(), kind: .BlockExpr(parsed.value), span: parsed.value.span },
+    value: new_expr(c, .BlockExpr(parsed.value), parsed.value.span),
     cursor: parsed.cursor,
     diagnostics: parsed.diagnostics,
   }
@@ -1908,11 +1926,7 @@ fn parse_if_expr(c: Cursor) ExprParse {
     .Some(e) => e.span,
     .None => then_block.span,
   }
-  expr := Expr.{
-    id: c.alloc_expr_id(),
-    kind: .If(cond_e, then_block, else_expr),
-    span: start_span.merge(end_span),
-  }
+  expr := new_expr(c, .If(cond_e, then_block, else_expr), start_span.merge(end_span))
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -1928,11 +1942,11 @@ fn parse_case_expr(c: Cursor) ExprParse {
 
   if c.kind() != .LBrace {
     diagnostics_out = .append(diag.error(c.span(), "expected '{' after case expression"))
-    expr := Expr.{
-      id: c.alloc_expr_id(),
-      kind: .Case(scrutinee, [], .{ brace: c.span().start, comma_at: .None }),
-      span: c.span_through(start_pos),
-    }
+    expr := new_expr(
+      c,
+      .Case(scrutinee, [], .{ brace: c.span().start, comma_at: .None }),
+      c.span_through(start_pos),
+    )
 
     return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
   }
@@ -1980,21 +1994,21 @@ fn parse_case_expr(c: Cursor) ExprParse {
   }
 
   if c.kind() == .RBrace {
-    expr := Expr.{
-      id: c.alloc_expr_id(),
-      kind: .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
-      span: c.span_through(start_pos),
-    }
+    expr := new_expr(
+      c,
+      .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
+      c.span_through(start_pos),
+    )
 
     return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
   }
 
   diagnostics_out = .append(diag.error(c.span(), "expected '}' to close case expression"))
-  expr := Expr.{
-    id: c.alloc_expr_id(),
-    kind: .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
-    span: c.span_from(start_pos),
-  }
+  expr := new_expr(
+    c,
+    .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
+    c.span_from(start_pos),
+  )
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -2006,7 +2020,7 @@ fn parse_cond_expr(c: Cursor) ExprParse {
 
   if c.kind() != .LBrace {
     diagnostics_out = .append(diag.error(c.span(), "expected '{' after cond"))
-    expr := Expr.{ id: c.alloc_expr_id(), kind: .Cond([]), span: c.span_through(start_pos) }
+    expr := new_expr(c, .Cond([]), c.span_through(start_pos))
 
     return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
   }
@@ -2070,13 +2084,13 @@ fn parse_cond_expr(c: Cursor) ExprParse {
   }
 
   if c.kind() == .RBrace {
-    expr := Expr.{ id: c.alloc_expr_id(), kind: .Cond(arms), span: c.span_through(start_pos) }
+    expr := new_expr(c, .Cond(arms), c.span_through(start_pos))
 
     return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
   }
 
   diagnostics_out = .append(diag.error(c.span(), "expected '}' to close cond expression"))
-  expr := Expr.{ id: c.alloc_expr_id(), kind: .Cond(arms), span: c.span_from(start_pos) }
+  expr := new_expr(c, .Cond(arms), c.span_from(start_pos))
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -2085,11 +2099,7 @@ fn parse_unary_op(c: Cursor, op: UnOp) ExprParse {
 
   // Tighter than every infix operator: `~a * b` is `(~a) * b`.
   parsed_rhs := parse_expr_bp(c.advance(), 24)
-  expr := Expr.{
-    id: c.alloc_expr_id(),
-    kind: .Unary(op, parsed_rhs.value),
-    span: start_span.merge(parsed_rhs.value.span),
-  }
+  expr := new_expr(c, .Unary(op, parsed_rhs.value), start_span.merge(parsed_rhs.value.span))
   .{ value: expr, cursor: parsed_rhs.cursor, diagnostics: parsed_rhs.diagnostics }
 }
 
@@ -2100,23 +2110,15 @@ fn parse_prefix(c: Cursor) ExprParse {
 
   case k {
     .IntLit => {
-      expr := Expr.{
-        id: c.alloc_expr_id(),
-        kind: .IntLit(parse_int_literal(c.text())),
-        span: c.span(),
-      }
+      expr := new_expr(c, .IntLit(parse_int_literal(c.text())), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .FloatLit => {
-      expr := Expr.{
-        id: c.alloc_expr_id(),
-        kind: .FloatLit(parse_float_literal(c.text())),
-        span: c.span(),
-      }
+      expr := new_expr(c, .FloatLit(parse_float_literal(c.text())), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .StringLit => {
-      expr := Expr.{ id: c.alloc_expr_id(), kind: .StringLit(c.text()), span: c.span() }
+      expr := new_expr(c, .StringLit(c.text()), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .StringStart => {
@@ -2146,11 +2148,7 @@ fn parse_prefix(c: Cursor) ExprParse {
 
             last_span = c.span()
             c = .advance()
-            expr := Expr.{
-              id: c.alloc_expr_id(),
-              kind: .StringInterp(parts),
-              span: start_span.merge(last_span),
-            }
+            expr := new_expr(c, .StringInterp(parts), start_span.merge(last_span))
 
             return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
           },
@@ -2163,23 +2161,19 @@ fn parse_prefix(c: Cursor) ExprParse {
         }
       }
 
-      expr := Expr.{
-        id: c.alloc_expr_id(),
-        kind: .StringInterp(parts),
-        span: start_span.merge(last_span),
-      }
+      expr := new_expr(c, .StringInterp(parts), start_span.merge(last_span))
       .{ value: expr, cursor: c, diagnostics: diagnostics_out }
     },
     .True => {
-      expr := Expr.{ id: c.alloc_expr_id(), kind: .BoolLit(true), span: c.span() }
+      expr := new_expr(c, .BoolLit(true), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .False => {
-      expr := Expr.{ id: c.alloc_expr_id(), kind: .BoolLit(false), span: c.span() }
+      expr := new_expr(c, .BoolLit(false), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .Ident => {
-      expr := Expr.{ id: c.alloc_expr_id(), kind: .Ident(c.text()), span: c.span() }
+      expr := new_expr(c, .Ident(c.text()), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .Dot => {
@@ -2187,7 +2181,8 @@ fn parse_prefix(c: Cursor) ExprParse {
         // Cursor hole after dot in prefix position: variant completion hole
         start_pos := c.pos
         c = .at(2)
-        expr := Expr.{ id: c.alloc_expr_id(), kind: .Variant("", []), span: c.span_from(start_pos) }
+        expr := new_expr(c, .Variant("", []), c.span_from(start_pos))
+        expr.name_span = no_name(expr.span)
 
         return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
       }
@@ -2198,6 +2193,7 @@ fn parse_prefix(c: Cursor) ExprParse {
 
       if c.at(1).kind() == .Ident {
         name := c.at(1).text()
+        name_span := c.at(1).span()
         start_pos := c.pos
         c = .at(2)
         args: Vector<Expr> = []
@@ -2217,11 +2213,8 @@ fn parse_prefix(c: Cursor) ExprParse {
           }
         }
 
-        expr := Expr.{
-          id: c.alloc_expr_id(),
-          kind: .Variant(name, args),
-          span: c.span_from(start_pos),
-        }
+        expr := new_expr(c, .Variant(name, args), c.span_from(start_pos))
+        expr.name_span = name_span
 
         return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
       }
@@ -2271,17 +2264,13 @@ fn parse_prefix(c: Cursor) ExprParse {
             )
           }
 
-          tuple_expr := Expr.{ id: c.alloc_expr_id(), kind: .Tuple(elems), span: tuple_span }
+          tuple_expr := new_expr(c, .Tuple(elems), tuple_span)
 
           return .{ value: tuple_expr, cursor: c.advance(), diagnostics: diagnostics_out }
         }
 
         diagnostics_out = .append(diag.error(c.span(), "expected ',' or ')' in tuple"))
-        tuple_expr := Expr.{
-          id: c.alloc_expr_id(),
-          kind: .Tuple(elems),
-          span: open_span.merge(c.span()),
-        }
+        tuple_expr := new_expr(c, .Tuple(elems), open_span.merge(c.span()))
         return .{ value: tuple_expr, cursor: c, diagnostics: diagnostics_out }
       }
 
@@ -2314,13 +2303,13 @@ fn parse_prefix(c: Cursor) ExprParse {
       }
 
       if c.kind() == .RBracket {
-        expr := Expr.{ id: c.alloc_expr_id(), kind: .Array(elems), span: c.span_through(start_pos) }
+        expr := new_expr(c, .Array(elems), c.span_through(start_pos))
 
         return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
       }
 
       diagnostics_out = .append(diag.error(c.span(), "expected ']' to close array literal"))
-      expr := Expr.{ id: c.alloc_expr_id(), kind: .Array(elems), span: c.span_from(start_pos) }
+      expr := new_expr(c, .Array(elems), c.span_from(start_pos))
       .{ value: expr, cursor: c, diagnostics: diagnostics_out }
     },
     .LBrace => parse_block_expr(c),
@@ -2391,11 +2380,7 @@ fn parse_closure_expr(c: Cursor) ExprParse {
   diagnostics_out = .concat(parsed_body.diagnostics)
   c = parsed_body.cursor
   closure_span := start_span.merge(parsed_body.value.span)
-  expr := Expr.{
-    id: c.alloc_expr_id(),
-    kind: .Closure(params, return_type, parsed_body.value),
-    span: closure_span,
-  }
+  expr := new_expr(c, .Closure(params, return_type, parsed_body.value), closure_span)
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -2563,9 +2548,9 @@ fn parse_collect_expr(c: Cursor) ExprParse {
   diagnostics_out = .concat(parsed_body.diagnostics)
   c = parsed_body.cursor
   collect_span := c.span_from(start_pos)
-  expr := Expr.{
-    id: c.alloc_expr_id(),
-    kind: .Collect(
+  expr := new_expr(
+    c,
+    .Collect(
       CollectExpr.{
         pattern: head.pattern,
         pattern_span: head.pattern_span,
@@ -2577,8 +2562,8 @@ fn parse_collect_expr(c: Cursor) ExprParse {
         body: parsed_body.value,
       },
     ),
-    span: collect_span,
-  }
+    collect_span,
+  )
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -2627,7 +2612,7 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
 
       if c.kind() == .RParen {
         new_span := expr.span.merge(c.span())
-        expr = Expr.{ id: c.alloc_expr_id(), kind: .Call(expr, args), span: new_span }
+        expr = new_expr(c, .Call(expr, args), new_span)
         c = .advance()
         continue
       }
@@ -2641,7 +2626,8 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
       // This prevents consuming tokens after the cursor as part of this access.
       if c.at(1).kind() == .CursorHole {
         new_span := expr.span.merge(c.at(1).span())
-        expr = Expr.{ id: c.alloc_expr_id(), kind: .Field(expr, ""), span: new_span }
+        expr = new_expr(c, .Field(expr, ""), new_span)
+        expr.name_span = no_name(new_span)
         c = .at(2)
         break
       }
@@ -2657,11 +2643,13 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
 
         case parsed_record.value.kind {
           .Record(entries) => {
-            expr = Expr.{
-              id: c.alloc_expr_id(),
-              kind: .NamedRecord(name, entries),
-              span: expr.span.merge(parsed_record.value.span),
-            }
+            name_span := expr.name_span
+            expr = new_expr(
+              c,
+              .NamedRecord(name, entries),
+              expr.span.merge(parsed_record.value.span),
+            )
+            expr.name_span = name_span
           },
           _ => {
             expr = parsed_record.value
@@ -2674,8 +2662,10 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
 
       if c.at(1).kind() == .Ident {
         field_name := c.at(1).text()
-        new_span := expr.span.merge(c.at(1).span())
-        expr = Expr.{ id: c.alloc_expr_id(), kind: .Field(expr, field_name), span: new_span }
+        name_span := c.at(1).span()
+        new_span := expr.span.merge(name_span)
+        expr = new_expr(c, .Field(expr, field_name), new_span)
+        expr.name_span = name_span
         c = .at(2)
         continue
       }
@@ -2695,7 +2685,7 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
       }
 
       new_span := expr.span.merge(c.span())
-      expr = Expr.{ id: c.alloc_expr_id(), kind: .Index(expr, idx_expr), span: new_span }
+      expr = new_expr(c, .Index(expr, idx_expr), new_span)
       c = .advance()
       continue
     }
@@ -2746,11 +2736,7 @@ fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
           diagnostics_out = .concat(parsed_rhs.diagnostics)
           rhs := parsed_rhs.value
           c = parsed_rhs.cursor
-          lhs = Expr.{
-            id: c.alloc_expr_id(),
-            kind: .Binary(.Shr, lhs, rhs),
-            span: lhs.span.merge(rhs.span),
-          }
+          lhs = new_expr(c, .Binary(.Shr, lhs, rhs), lhs.span.merge(rhs.span))
           parsed_postfix_rhs := parse_postfix(c, lhs)
           diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
           lhs = parsed_postfix_rhs.value
@@ -2794,16 +2780,13 @@ fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
 
         if is_receiver_shorthand {
           // Use LHS as implicit receiver, then parse postfix chain
-          receiver := Expr.{ id: rhs_cursor.alloc_expr_id(), kind: lhs.kind, span: lhs.span }
+          receiver := new_expr(rhs_cursor, lhs.kind, lhs.span)
+          receiver.name_span = lhs.name_span
           parsed_rhs := parse_postfix(rhs_cursor, receiver)
           diagnostics_out = .concat(parsed_rhs.diagnostics)
           rhs := parsed_rhs.value
           c = parsed_rhs.cursor
-          lhs = Expr.{
-            id: c.alloc_expr_id(),
-            kind: .Binary(.Assign, lhs, rhs),
-            span: lhs.span.merge(rhs.span),
-          }
+          lhs = new_expr(c, .Binary(.Assign, lhs, rhs), lhs.span.merge(rhs.span))
           parsed_postfix_rhs := parse_postfix(c, lhs)
           diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
           lhs = parsed_postfix_rhs.value
@@ -2813,11 +2796,7 @@ fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
           diagnostics_out = .concat(parsed_rhs.diagnostics)
           rhs := parsed_rhs.value
           c = parsed_rhs.cursor
-          lhs = Expr.{
-            id: c.alloc_expr_id(),
-            kind: .Binary(info.op, lhs, rhs),
-            span: lhs.span.merge(rhs.span),
-          }
+          lhs = new_expr(c, .Binary(info.op, lhs, rhs), lhs.span.merge(rhs.span))
           parsed_postfix_rhs := parse_postfix(c, lhs)
           diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
           lhs = parsed_postfix_rhs.value
@@ -2883,7 +2862,7 @@ fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
   if is_rebind
     and c.kind() == .Dot and !c.preceded_by_newline() and c.at(1).kind() == .Ident
     and !is_upper_ascii_name(c.at(1).text()) and c.at(2).kind() == .LParen {
-    receiver := Expr.{ id: c.alloc_expr_id(), kind: .Ident(name), span: name_span }
+    receiver := new_expr(c, .Ident(name), name_span)
     parsed_value := parse_postfix(c, receiver)
     diagnostics_out = .concat(parsed_value.diagnostics)
     c = parsed_value.cursor
@@ -3037,9 +3016,9 @@ fn parse_stmt(c: Cursor) StmtParse {
 fn tuple_expr_to_pattern(e: Expr) Pattern? {
   case e.kind {
     .Ident(name) => if name == "_" {
-      .Some(Pattern.{ kind: .Wildcard, span: e.span })
+      .Some(new_pattern(.Wildcard, e.span))
     } else {
-      .Some(Pattern.{ kind: .Ident(name), span: e.span })
+      .Some(.{ kind: .Ident(name), span: e.span, name_span: e.name_span })
     },
     .Tuple(elems) => {
       subs: Vector<Pattern> = []
@@ -3049,7 +3028,7 @@ fn tuple_expr_to_pattern(e: Expr) Pattern? {
         subs = .append(p)
       }
 
-      .Some(Pattern.{ kind: .Tuple(subs), span: e.span })
+      .Some(new_pattern(.Tuple(subs), e.span))
     },
     _ => .None,
   }
@@ -3095,7 +3074,7 @@ fn try_parse_tuple_let(c: Cursor) StmtParse? {
           "tuple binding pattern must contain only names, `_`, or nested tuples",
         ),
       )
-      Pattern.{ kind: .ErrorPattern, span: expr.span }
+      new_pattern(.ErrorPattern, expr.span)
     },
   }
 

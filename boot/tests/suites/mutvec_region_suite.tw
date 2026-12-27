@@ -7,13 +7,13 @@ use compiler.backend.prepared_ir.{PreparedFunc, SlotInfo}
 use compiler.builtins
 use compiler.codegen.codegen.{prepare_codegen}
 use compiler.codegen.mutvec_region
-use compiler.pipeline
+use tests.helpers.programs
 
 // Debug harness: lower a source snippet through the real pipeline and return the
 // proof ids of every claimed MutVec region. Lives here (not in mutvec_region.tw)
 // so the codegen module never imports the pipeline (avoids an import cycle).
 fn region_ids(src: String) Vector<String> {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => collect r in mutvec_region.detect_regions(a.opt, a.builtins) {
       r.proof_id
     },
@@ -28,7 +28,7 @@ fn region_count(src: String) Int {
 // Content inspection: pull the sole detected region so tests can assert on the
 // recorded producer class and op-site kinds, not just the region count.
 fn sole_region(src: String) mutvec_region.MutVecRegion {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => {
       rs := mutvec_region.detect_regions(a.opt, a.builtins)
       if rs.len() != 1 {
@@ -106,7 +106,7 @@ fn count_calls_op(op: AnfOp, fid: Int) Int {
 
 // Count calls to the named builtin across the whole rewritten module.
 fn rewritten_calls(src: String, name: String) Int {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => {
       m := mutvec_region.rewrite_module(a.opt, a.builtins)
       fid := builtins.id(a.builtins, name)
@@ -122,7 +122,7 @@ fn rewritten_calls(src: String, name: String) Int {
 
 // The rows of `twk ir --regions` about vectors in growable storage.
 fn mutvec_census(src: String) String {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => ir.render_mutvec_rows(a),
     .Err(e) => error("compile failed: ${e}"),
   }
@@ -130,7 +130,7 @@ fn mutvec_census(src: String) String {
 
 // The functions of `src` as they reach the emitter.
 fn prepared_funcs(src: String) Vector<PreparedFunc> {
-  case pipeline.compile_source(src) {
+  case programs.compile_source(src) {
     .Ok(a) => prepare_codegen(a.opt, a.env, a.builtins).funcs,
     .Err(e) => error("compile failed: ${e}"),
   }
@@ -648,7 +648,7 @@ pub fn suite() runner.Suite {
       fn() {
         // The full report surfaces the
         // region rows whenever a module claims one.
-        case pipeline.compile_source(
+        case programs.compile_source(
           "fn f(n: Int) Vector<Int> {\n  xs := collect i in range(n) { i }\n  xs[0] = 42\n  xs\n}\nprintln(f(5).len().to_string())\n",
         ) {
           .Ok(a) => {
@@ -663,7 +663,7 @@ pub fn suite() runner.Suite {
     .test(
       "census: a module claiming no regions carries no mutvec section",
       fn() {
-        case pipeline.compile_source(
+        case programs.compile_source(
           "fn f(n: Int) Vector<Int> {\n  acc: Vector<Int> = []\n  for i in range(n) { acc = acc.append(i) }\n  acc\n}\nprintln(f(5).len().to_string())\n",
         ) {
           .Ok(a) => {

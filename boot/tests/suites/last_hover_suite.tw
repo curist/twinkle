@@ -1,0 +1,612 @@
+//! While a file or one of its imports has errors, hover shows the last types that were found.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.json
+use lib.json.{Json}
+use lib.lsp.server_core
+use lib.lsp.server_core.{State}
+use lib.text.line_index
+use tests.helpers.programs
+
+/// A server with files that are not on the disk, and the texts that it was told.
+type Client = .{ server: State, texts: Dict<String, String> }
+
+folder := "/tmp/twk_last_hover"
+
+fn client() Client {
+  server := server_core.initial_state()
+  server.query_cache = programs.prelude
+  .{ server, texts: Dict.new() }
+}
+
+fn uri(name: String) Json {
+  .Str("file://${folder}/${name}")
+}
+
+fn tell(c: Client, method: String, file: Vector<json.Field>, more: Vector<json.Field>) Client {
+  params := json.object([json.kv("textDocument", json.object(file))].concat(more))
+  c.server = .handle_message(.Notification(.{ method, params: .Some(params) })).state
+  c
+}
+
+fn open(c: Client, name: String, text: String) Client {
+  c.texts[name] = text
+  c.tell(
+    "textDocument/didOpen",
+    [
+      json.kv("uri", uri(name)),
+      json.kv("languageId", .Str("twinkle")),
+      json.kv("version", .Int(1)),
+      json.kv("text", .Str(text)),
+    ],
+    [],
+  )
+}
+
+fn close(c: Client, name: String) Client {
+  c.texts = .remove(name)
+  c.tell("textDocument/didClose", [json.kv("uri", uri(name))], [])
+}
+
+fn change(c: Client, name: String, text: String) Client {
+  c.texts[name] = text
+  c.tell(
+    "textDocument/didChange",
+    [json.kv("uri", uri(name)), json.kv("version", .Int(2))],
+    [json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])]))],
+  )
+}
+
+/// Wait until the server has checked all that it wants to.
+fn pause(c: Client) Client {
+  for c.server.diagnostics_pending {
+    c.server.diagnostics_deadline_ms = 0.0
+    c.server = .publish_due_diagnostics().state
+  }
+
+  c
+}
+
+type Answer = .{ client: Client, result: Json }
+
+fn ask(c: Client, method: String, name: String, offset: Int) Answer {
+  at := line_index.new(c.texts[name].unwrap()).byte_offset_to_position(offset, .Utf16)
+  position := json.object([json.kv("line", .Int(at.line)), json.kv("character", .Int(at.character))])
+  params := json.object([
+    json.kv("textDocument", json.object([json.kv("uri", uri(name))])),
+    json.kv("position", position),
+    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
+    json.kv("newName", .Str("renamed")),
+    json.kv(
+      "range",
+      json.object([
+        json.kv("start", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))])),
+        json.kv("end", json.object([json.kv("line", .Int(1000)), json.kv("character", .Int(0))])),
+      ]),
+    ),
+  ])
+  step := c.server.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+  c.server = step.state
+  .{ client: c, result: step.outgoing[0] }
+}
+
+/// What a hover shows, as "code", "code | documentation" or "nothing", and the text that it
+/// highlights.
+type Hover = .{ client: Client, shown: String, highlighted: String }
+
+fn hover(c: Client, name: String, offset: Int) Hover {
+  answer := c.ask("textDocument/hover", name, offset)
+  c = answer.client
+  result := answer.result.decode(json.field("result", json.raw())).ok().unwrap()
+
+  if result == .Null {
+    return .{ client: c, shown: "nothing", highlighted: "" }
+  }
+
+  content := result.decode(json.field("contents", json.field("value", json.string()))).ok().unwrap()
+  text := c.texts[name].unwrap()
+  index := line_index.new(text)
+  offset_of := fn(end: String) {
+    at := json.map2(
+      fn(line: Int, character: Int) { line_index.Position.{ line, character } },
+      json.field("line", json.int()),
+      json.field("character", json.int()),
+    )
+    position := result.decode(json.field("range", json.field(end, at))).ok().unwrap()
+    index.position_to_byte_offset(position, .Utf16).unwrap()
+  }
+  .{
+    client: c,
+    shown: content.replace("```twinkle\n", "").replace("\n```\n\n", " | ").replace("\n```", ""),
+    highlighted: text.slice(offset_of("start"), offset_of("end")),
+  }
+}
+
+/// The parts of `marked` that are between two `§`: where they are and what they are.
+fn marks(marked: String) Vector<(Int, String)> {
+  offset := 0
+  found: Vector<(Int, String)> = []
+
+  for part, i in marked.split("§") {
+    if i % 2 == 1 {
+      found = .append((offset, part))
+    }
+
+    offset = offset + part.len()
+  }
+
+  found
+}
+
+/// Hover on each part of the file that is marked. What it shows has to be as expected, and what it
+/// highlights the part itself.
+fn see(c: Client, name: String, marked: String, expected: Vector<String>) Result<Client, String> {
+  places := marks(marked)
+  try assert.equal(places.len(), expected.len())
+
+  for (offset, part), i in places {
+    found := c.hover(name, offset)
+    c = found.client
+    wanted := if expected[i] == "nothing" {
+      ""
+    } else {
+      part
+    }
+
+    if (found.shown, found.highlighted) != (expected[i], wanted) {
+      return .Err(
+        "`${part}` at ${offset}: expected `${expected[i]}`, got `${found.shown}` for `${found.highlighted}`",
+      )
+    }
+  }
+
+  .Ok(c)
+}
+
+/// Edit a file and `see` it, before the server has checked the edit and after that.
+fn edit(c: Client, name: String, marked: String, expected: Vector<String>) Result<Client, String> {
+  c = .change(name, marked.replace("§", ""))
+  c = try c
+    .see(name, marked, expected)
+    .map_err(fn(e) {
+      "before the check: ${e}"
+    })
+  c
+    .pause()
+    .see(name, marked, expected)
+    .map_err(fn(e) {
+      "after the check: ${e}"
+    })
+}
+
+fn test_ids_of_two_trees() Result<Void, String> {
+  c := client().open("main.tw", "a := 1\nb := \"s\"\nc := [a]\n").pause()
+  c = try c.edit(
+    "main.tw",
+    "§z§ := 2.5\n§a§ := 1\n§b§ := \"s\"\n§c§ := [§a§]\n§y§ := §good§(\n",
+    ["nothing", "Int", "String", "Vector<Int>", "Int", "nothing", "nothing"],
+  )
+  .Ok({})
+}
+
+/// A small program with something to hover on. `more` is a line in front of it.
+fn program(more: String) String {
+  "${more}size := 1\n/// Twice.\nfn twice(n: Int) Int { 2 * n }\nx := twice(size)\n"
+}
+
+fn see_program(c: Client, more: String) Result<Client, String> {
+  c.edit(
+    "main.tw",
+    "${more}§size§ := 1\n/// Twice.\nfn §twice§(§n§: §Int§) Int { 2 §*§ n }\nx := §twice§(§size§)\n",
+    [
+      "Int",
+      "fn twice(n: Int) Int | Twice.",
+      "Int",
+      "Int",
+      "Int",
+      "fn twice(n: Int) Int | Twice.",
+      "Int",
+    ],
+  )
+}
+
+// Each stops the check of the file.
+errors := [
+  "bad := (\n",
+  "fn bad(m) Int { m }\n",
+  "fn bad(m: Missing) Int { 1 }\n",
+  "use missing\n",
+  "use missing.{ thing }\n",
+]
+
+fn test_kinds_of_errors() Result<Void, String> {
+  for more in errors {
+    c := client().open("main.tw", program("")).pause()
+    c = try c
+      .see_program(more)
+      .map_err(fn(e) {
+        "${more}${e}"
+      })
+
+    // And after a second error.
+    _ := try c
+      .see_program("bad := }\n${more}")
+      .map_err(fn(e) {
+        "twice ${more}${e}"
+      })
+  }
+
+  .Ok({})
+}
+
+fn test_two_distant_edits() Result<Void, String> {
+  c := client().open("main.tw", program("")).pause()
+  marked := "use missing\nsize := 1\n/// Twice.\nfn §twice§(n: Int) Int { 2 * n }\nx := §twice§(size, §size§\n"
+  c = try c.edit(
+    "main.tw",
+    marked,
+    ["fn twice(n: Int) Int | Twice.", "fn twice(n: Int) Int | Twice.", "nothing"],
+  )
+  .Ok({})
+}
+
+fn test_changed_tokens() Result<Void, String> {
+  before := "foo := 1\nbars := \"s\"\ngood := [foo]\nlast := bars\n"
+
+  for (marked, expected) in [
+    (
+      "§foob§ := (\nbars := \"s\"\ngood := [§foo§]\nlast := §bars§\n",
+      ["nothing", "Int", "String"],
+    ),
+    ("fo§ob§ := (\nbars := \"s\"\ngood := [foo]\nlast := bars\n", ["nothing"]),
+    ("§fo§ := (\nbars := \"s\"\ngood := [foo]\nlast := §bar§\n", ["nothing", "nothing"]),
+    (
+      "foo := (\n// §bars§ := \"s\"\n§good§ := [foo]\nlast := bars\n",
+      ["nothing", "Vector<Int>"],
+    ),
+    ("foo := 1\nbars := \"s\"\ngood := [foo]\nlast := §bars§(\n", ["String"]),
+    ("foo := 1\nbars := \"s\"\ngood := [foo]\nlast := §bars§.\n", ["String"]),
+    ("foo := 1\nbars := \"s\"\ngood := [§foo§.]\nlast := bars\n", ["Int"]),
+    ("foo := 1\nbars := §\"t\"§\ngood := [foo\nlast := bars\n", ["nothing"]),
+  ] {
+    _ := try client().open("main.tw", before).pause().edit("main.tw", marked, expected)
+  }
+
+  .Ok({})
+}
+
+dep := "/// A place.\npub type Point = .{ x: Int }\npub size := 1\n/// Makes one.\npub fn make() Point { .{ x: size } }\n"
+
+importer := "use dep\nuse dep.{Point}\np: Point = dep.make()\nn := p.x\n"
+
+importer_marked := "use dep\nuse dep.{§Point§}\n§p§: §Point§ = dep.§make§()\n§n§ := p.§x§\n"
+
+fn importer_types(doc: String) Vector<String> {
+  point := "type Point = .{ x: Int }"
+  ["${point}${doc}", "Point", "${point}${doc}", "fn make() Point | Makes one.", "Int", "Int"]
+}
+
+place_doc := " | A place."
+
+fn test_errors_in_an_import() Result<Void, String> {
+  for broken in [
+    "${dep}wrong: Int = \"\"\n",
+    "${dep}wrong := (\n",
+    "wrong := (\n${dep}",
+    "pub type Point = (\n",
+  ] {
+    c := client().open("dep.tw", dep).open("main.tw", importer).pause().change("dep.tw", broken)
+    c = try c.see("main.tw", importer_marked, importer_types(place_doc))
+    c = try c.pause().see("main.tw", importer_marked, importer_types(place_doc))
+
+    // Meanwhile the importer changes too: first an edit without an error, then one with.
+    c = try c.edit(
+      "main.tw",
+      "§new§ := 1.5\n${importer_marked}",
+      ["nothing"].concat(importer_types(place_doc)),
+    )
+    c = try c.edit("main.tw", "new := (\n${importer_marked}", importer_types(place_doc))
+  }
+
+  .Ok({})
+}
+
+fn test_removed_import() Result<Void, String> {
+  c := client().open("dep.tw", dep).open("main.tw", importer).pause().close("dep.tw")
+  c = try c.see("main.tw", importer_marked, importer_types(place_doc))
+  c = try c.pause().see("main.tw", importer_marked, importer_types(place_doc))
+  c = try c.edit("main.tw", "new := 1\n${importer_marked}", importer_types(place_doc))
+  .Ok({})
+}
+
+fn test_import_with_another_type() Result<Void, String> {
+  marked := "use dep\n§x§ := dep.§size§\n"
+
+  for broken in ["pub size := (\n", "pub size := 1\nwrong: Int = \"\"\n"] {
+    c := client()
+      .open("dep.tw", "pub size := 1\n")
+      .open("main.tw", marked.replace("§", ""))
+      .pause()
+      .change("dep.tw", broken)
+      .pause()
+    c = try c.see("main.tw", marked, ["Int", "Int"])
+    c = .change("dep.tw", "pub size := \"s\"\n").pause()
+    c = try c.see("main.tw", marked, ["String", "String"])
+  }
+
+  .Ok({})
+}
+
+fn test_import_changes_behind_an_error() Result<Void, String> {
+  main := "use dep.{Point}\np := Point.{ x: 1 }\n"
+  c := client().open("dep.tw", dep).open("main.tw", main).pause()
+  c = .change("main.tw", "${main}bad := (\n").pause()
+  c = .change("dep.tw", dep.replace("x: Int", "x: Int, y: Int").replace("x: size", "x: 1, y: 2"))
+  marked := "use dep.{§Point§}\n§p§ := §Point§.{ §x§: 1 }\nbad := (\n"
+  old := "type Point = .{ x: Int } | A place."
+  expected := [old, "Point", old, "Int"]
+  c = try c.see("main.tw", marked, expected)
+  c = try c.pause().see("main.tw", marked, expected)
+
+  // And the new one once the file is checked again.
+  new := old.replace("x: Int", "x: Int, y: Int")
+  c = try c.edit("main.tw", "use dep.{§Point§}\np := Point.{ x: 1, y: 2 }\n", [new])
+  .Ok({})
+}
+
+fn test_text_outside_ascii() Result<Void, String> {
+  c := client()
+    .open("main.tw", "s := \"é 😀\"; size := 1\nt := \"é\"; other := [size]\n")
+    .pause()
+  c = try c.edit(
+    "main.tw",
+    "bad := \"😀\" }\n§s§ := \"é 😀\"; §size§ := 1\n§t§ := §\"è\"§; §other§ := [§size§]\n",
+    ["String", "Int", "String", "nothing", "Vector<Int>", "Int"],
+  )
+
+  // Only a part of a character changes here.
+  c = client().open("main.tw", "s := \"é\"; size := 1\nt := 1\nbad := 1\n").pause()
+  c = try c.edit(
+    "main.tw",
+    "s := §\"è\"§; §size§ := 1\nt := 1\nbad := (\n",
+    ["nothing", "Int"],
+  )
+  .Ok({})
+}
+
+fn test_documentation() Result<Void, String> {
+  before := "/// Old.\nfn f() Int { 1 }\n/// Old type.\ntype T = .{ x: Int }\ny := f()\nfn g(t: T) Int { t.x }\n"
+  c := client().open("main.tw", before).pause()
+  c = try c.edit(
+    "main.tw",
+    "/// New.\nfn §f§() Int { 1 }\n/// New type.\ntype §T§ = .{ x: Int }\ny := §f§()\nfn g(t: §T§) Int { t.x }\nbad := (\n",
+    [
+      "fn f() Int | Old.",
+      "type T = .{ x: Int } | Old type.",
+      "fn f() Int | Old.",
+      "type T = .{ x: Int } | Old type.",
+    ],
+  )
+
+  // Also for a module.
+  c = client().open("dep.tw", "//! About it.\npub size := 1\n")
+  c = .open("main.tw", "use dep\nx := dep.size\n").pause()
+  c = try c.edit(
+    "main.tw",
+    "use §dep§\nx := §dep§.size\nbad := (\n",
+    ["module dep | About it.", "module dep | About it."],
+  )
+  c = .change("dep.tw", "//! About it now.\npub size := (\n").pause()
+  c = try c.see("main.tw", "use §dep§", ["module dep | About it."])
+  c = .change("dep.tw", "//! About it now.\npub size := 2\n").pause()
+  c = try c.see("main.tw", "use §dep§", ["module dep | About it."])
+
+  // Also after no program has the module any more.
+  c = client().open("dep.tw", "//! About it.\npub size := 1\n")
+  c = .open("main.tw", "use dep\nx := dep.size\n").pause()
+  c = .change("main.tw", "x := dep.size\nfn bad(m: Missing) Int { 1 }\n").close("dep.tw").pause()
+  try assert.is_none(c.server.query_cache.latest_parsed("${folder}/dep.tw"))
+  c = try c.see("main.tw", "x := §dep§.size\n", ["module dep | About it."])
+
+  // A new comment on a type does not change what is found for the files that use it.
+  c = client().open("dep.tw", dep).open("main.tw", importer).pause()
+  c = .change("dep.tw", dep.replace("A place", "Some place")).pause()
+  some_place := importer_types(" | Some place.")
+  c = try c.edit("main.tw", "bad := (\n${importer_marked}", some_place)
+  c = .change("dep.tw", dep.replace("A place", "No place")).pause()
+  c = try c.see("main.tw", "bad := (\n${importer_marked}", some_place)
+  .Ok({})
+}
+
+fn test_result_that_comes_back() Result<Void, String> {
+  marked := "use dep\n§x§ := dep.§size§\n"
+  text := marked.replace("§", "")
+
+  for broken in ["pub size := 1\nwrong: Int = \"\"\n", "pub size := (\n"] {
+    c := client().open("dep.tw", "pub size := 1\n").open("main.tw", text).pause()
+
+    // What was found for the first text is hidden while the server already knows the next one.
+    c = .change("main.tw", "y := 2.5\n\nuse dep\nx: String = 1\n").change("dep.tw", broken).pause()
+    c = try c.see("main.tw", "§y§ := 2.5\n\nuse dep\n§x§", ["nothing", "Int"])
+    c = .change("dep.tw", "pub size := 1\n").pause()
+    c = try c.see("main.tw", "§y§ := 2.5\n\nuse dep\n§x§", ["Float", "Int"])
+
+    // The first text again, whose result comes back without another check.
+    c = try c.edit("main.tw", marked, ["Int", "Int"])
+    c = try c.edit("main.tw", "bad := (\n${marked}", ["Int", "Int"])
+  }
+
+  .Ok({})
+}
+
+fn test_import_cycle() Result<Void, String> {
+  a := "use b\npub fn even(n: Int) Bool { n == 0 or b.odd(n - 1) }\n"
+  b := "use a\npub fn odd(n: Int) Bool { n != 0 and a.even(n - 1) }\n"
+  c := client().open("a.tw", a).open("b.tw", b).pause()
+  c = .change("b.tw", "${b}fn wrong() Int { \"\" }\n")
+  a_marked := "use b\npub fn §even§(§n§: Int) Bool { n §==§ 0 or b.§odd§(n - 1) }\n"
+  types := ["fn even(n: Int) Bool", "Int", "Bool", "fn odd(n: Int) Bool"]
+  c = try c.see("a.tw", a_marked, types)
+  c = try c.pause().see("a.tw", a_marked, types)
+  c = try c.see(
+    "b.tw",
+    "use a\npub fn §odd§(n: Int) Bool { n != 0 and a.§even§(n - 1) }\nfn §wrong§",
+    ["fn odd(n: Int) Bool", "fn even(n: Int) Bool", "fn wrong() Int"],
+  )
+  c = try c.edit("a.tw", "fn bad(\n${a_marked}", types)
+  .Ok({})
+}
+
+fn test_file_that_starts_broken() Result<Void, String> {
+  marked := "§size§ := 1\nx := §size§\nbad := (\n"
+  c := client().open("main.tw", marked.replace("§", ""))
+  c = try c.see("main.tw", marked, ["nothing", "nothing"])
+  c = try c.pause().see("main.tw", marked, ["nothing", "nothing"])
+
+  // Once it is repaired, there is something to remember.
+  c = try c.edit("main.tw", "§size§ := 1\nx := §size§\n", ["Int", "Int"])
+  c = try c.edit("main.tw", marked, ["Int", "Int"])
+  .Ok({})
+}
+
+fn test_type_errors() Result<Void, String> {
+  c := client().open("main.tw", "size := 1\nx: Int = size\n").pause()
+  c = try c.edit(
+    "main.tw",
+    "§new§ := 2.5\n§size§ := \"\"\n§x§: §Int§ = §size§\n§gone§ := §nowhere§\n",
+    ["Float", "String", "String", "Int", "String", "nothing", "nothing"],
+  )
+
+  // A check with type errors counts as the last one.
+  c = try c.edit("main.tw", "new := 2.5\n§size§ := \"\"\nx: Int = size\ngone := (\n", ["String"])
+  .Ok({})
+}
+
+other_requests := [
+  "textDocument/definition",
+  "textDocument/typeDefinition",
+  "textDocument/references",
+  "textDocument/completion",
+  "textDocument/signatureHelp",
+  "textDocument/prepareRename",
+  "textDocument/rename",
+  "textDocument/documentHighlight",
+  "textDocument/documentSymbol",
+  "textDocument/inlayHint",
+  "textDocument/semanticTokens/full",
+]
+
+/// Ask everything but hover at each mark, before and after the check. A server that does not
+/// remember the last checks has to answer the same.
+fn compare_other_requests(c: Client, name: String, marked: String) Result<Void, String> {
+  for checked in [c, c.pause()] {
+    without := checked
+    without.server.query_cache.checked = Dict.new()
+
+    for method in other_requests {
+      for (offset, part) in marks(marked) {
+        found := checked.ask(method, name, offset).result
+        wanted := without.ask(method, name, offset).result
+
+        if found != wanted {
+          return .Err("${method} at `${part}`: expected ${wanted}, got ${found}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_other_requests() Result<Void, String> {
+  for more in errors {
+    marked := "${more}size := 1\nx := §size§.§max§(§2§)\n"
+    c := client().open("main.tw", "size := 1\nx := size.max(2)\n").pause()
+    try c.change("main.tw", marked.replace("§", "")).compare_other_requests("main.tw", marked)
+  }
+
+  marked := "use dep\nn := §dep§.§make§().§x§\n"
+  c := client().open("dep.tw", dep).open("main.tw", marked.replace("§", "")).pause()
+
+  for broken in ["${dep}wrong: Int = \"\"\n", "${dep}wrong := (\n"] {
+    try c.change("dep.tw", broken).compare_other_requests("main.tw", marked)
+  }
+  c.close("dep.tw").compare_other_requests("main.tw", marked)
+}
+
+// The next edit can end a check at any point. What it had not come to is not lost.
+fn test_check_that_stopped_midway() Result<Void, String> {
+  c := client().open("dep.tw", dep).open("main.tw", importer).open("own.tw", program("")).pause()
+  c = .change("dep.tw", "${dep}wrong := (\n").change("own.tw", program("bad := (\n"))
+  ended_early := 0
+
+  for limit in 0..200 {
+    asked := Cell.new(0)
+    is_outdated := fn() {
+      asked.update(fn(n) { n + 1 })
+      asked.get() > limit
+    }
+    next := c
+    next.server.diagnostics_tier = .Full
+    next.server.diagnostics_deadline_ms = 0.0
+    outdated := next.server.publish_due_diagnostics_with_progress(.None, is_outdated).state
+
+    if asked.get() <= limit {
+      break
+    }
+
+    ended_early = .inc()
+    next.server = .take_over_checks(outdated)
+    next = try next
+      .see("main.tw", importer_marked, importer_types(place_doc))
+      .map_err(fn(e) {
+        "stopped after ${limit}: ${e}"
+      })
+    _ := try next
+      .see("own.tw", "bad := (\n§size§ := 1\n", ["Int"])
+      .map_err(fn(e) {
+        "stopped after ${limit}: ${e}"
+      })
+  }
+
+  assert.is_true(ended_early > 5)
+}
+
+fn test_forgotten_modules() Result<Void, String> {
+  c := client()
+    .open("old.tw", "pub size := 1\n")
+    .open("main.tw", "use old\nx := old.size\n")
+    .pause()
+  path := "${folder}/old.tw"
+  try assert.is_some(c.server.query_cache.last_checked(path))
+
+  // The edit removes the tree of the file, and then nothing uses the file any more.
+  c = .change("old.tw", "pub size := 2\n")
+  try assert.is_none(c.server.query_cache.latest_parsed(path))
+  c = .change("main.tw", "x := 1\n").close("old.tw").pause()
+  assert.is_none(c.server.query_cache.last_checked(path))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("last hover")
+    .test("types and names of the same tree", test_ids_of_two_trees)
+    .test("each kind of error", test_kinds_of_errors)
+    .test("two distant edits", test_two_distant_edits)
+    .test("changed tokens", test_changed_tokens)
+    .test("errors in an import", test_errors_in_an_import)
+    .test("an import that is removed", test_removed_import)
+    .test("an import that is repaired with another type", test_import_with_another_type)
+    .test("an import that changes while the file has an error", test_import_changes_behind_an_error)
+    .test("text outside ASCII", test_text_outside_ascii)
+    .test("documentation of the last check", test_documentation)
+    .test("a result that is hidden and comes back", test_result_that_comes_back)
+    .test("an import cycle", test_import_cycle)
+    .test("a file that is broken from the start", test_file_that_starts_broken)
+    .test("only type errors", test_type_errors)
+    .test("the other requests", test_other_requests)
+    .test("a check that stopped midway", test_check_that_stopped_midway)
+    .test("modules that are not used any more", test_forgotten_modules)
+}

@@ -24,8 +24,8 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
 use compiler.codegen.emit.{emit_module}
 use compiler.codegen.intrinsics as cg_intrinsics
-use compiler.codegen.linker.{LinkedModule, link}
-use compiler.codegen.linker_dce.{eliminate_dead_wasm}
+use compiler.codegen.linker.{LinkedModule, link_reachable}
+use compiler.codegen.linker_dce.{live_extern_meta}
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -129,11 +129,22 @@ pub fn link_program(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
+  runtime().link_program_with(anf, env, builtins, debug_files)
+}
+
+/// Like `link_program`, with a runtime that programs share.
+pub fn link_program_with(
+  runtime: Runtime,
+  anf: AnfModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  debug_files: Vector<DebugFile>,
+) LinkedModule {
   prepared := prepare_codegen(anf, env, builtins)
   backend_ctx := backend_context(env, prepared)
   registry := verify_and_plan(prepared, backend_ctx, builtins)
   user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
-  linked := link_with_runtime(user_module, registry)
+  linked := runtime.link_with_runtime(user_module, registry)
   result := finalize_linked_module(linked, anf)
   result.debug_files = debug_files
   result
@@ -188,16 +199,48 @@ fn emit_user_module(
   user_module
 }
 
-fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
+/// The runtime modules that are the same for all programs, ready for the linker.
+pub type Runtime = .{ modules: Vector<WasmModule>, intrinsics: WasmModule }
+
+/// Programs can share it. It has all functions of the runtime, the linker picks from them.
+pub fn runtime() Runtime {
+  t0 := date.now()
+  made := Runtime.{
+    modules: complete([
+      rt_types.module(),
+      rt_str.module(),
+      rt_arr.module(),
+      rt_dict.module(),
+      rt_buf.module(),
+    ]),
+    intrinsics: complete([cg_intrinsics.module()])[0],
+  }
+
+  if timings_enabled() {
+    log_time("runtime", date.now() - t0)
+  }
+
+  made
+}
+
+// All modules in the order in which `runtime_modules` has them, then the program.
+fn with_program(runtime: Runtime, program: WasmModule, eq_layouts: EqTypeLayouts) Vector<WasmModule> {
+  own := complete([rt_core.module(eq_layouts), program])
+  runtime.modules.append(own[0]).append(runtime.intrinsics).append(own[1])
+}
+
+// Both passes look at one module at a time.
+fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
+  flat_vec.with_flat_storage(owned_vec.with_ownership(modules, always_copies()), always_copies())
+}
+
+fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
   timed := timings_enabled()
   t5 := date.now()
 
   log_phase("begin link")
   eq_layouts := collect_eq_type_layouts(registry.layout_cache)
-  modules := runtime_modules(eq_layouts).append(user_module)
-  modules = owned_vec.with_ownership(modules, always_copies())
-  modules = flat_vec.with_flat_storage(modules, always_copies())
-  linked := case link(modules, .None) {
+  linked := case link_reachable(runtime.with_program(user_module, eq_layouts), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"
@@ -223,22 +266,15 @@ fn link_with_runtime(user_module: WasmModule, registry: WasmTypeRegistry) Linked
 }
 
 fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
-  timed := timings_enabled()
-  t6 := date.now()
   result := linked
 
   // Attach extern FFI metadata for the twinkle.externs custom section,
-  // derived from the source extern_imports (MonoTypes), before Wasm DCE filters
-  // it down to the live imports.
-  result.extern_meta = collect_extern_meta(anf)
+  // derived from the source extern_imports (MonoTypes), for the live imports.
+  result.extern_meta = live_extern_meta(collect_extern_meta(anf), result.imports)
   result.export_meta = collect_export_meta(anf)
 
-  // Wasm-level dead code elimination.
-  log_phase("begin wasm_dce")
-  result = eliminate_dead_wasm(result)
-
-  // Conditional linear-memory emission: rt.buf's memory + globals survive Wasm
-  // DCE (which only prunes funcs), so drop them when no buffer op is live.
+  // Conditional linear-memory emission: rt.buf's memory + globals survive the
+  // linker (which only leaves out funcs), so drop them when no buffer op is live.
   // Names are linker-qualified: rt.buf funcs/globals -> "rt_buf__*"; the memory
   // keeps its unqualified name "heap" (linker concatenates memories without
   // renaming).
@@ -250,12 +286,6 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     result.memory_exports = .filter(fn(me) { me.wasm_name != "memory" })
   } else if result.memory_exports.len() == 0 {
     result.memory_exports = [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }]
-  }
-
-  t7 := date.now()
-
-  if timed {
-    log_time("wasm_dce", t7 - t6)
   }
 
   verify_stack(result)
@@ -373,7 +403,12 @@ fn collect_export_meta(anf: AnfModule) Vector<ExportMeta> {
 }
 
 pub fn codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) String {
-  emit_wat(link_program(anf, env, builtins, []))
+  runtime().codegen_with(anf, env, builtins)
+}
+
+/// Like `codegen`, with a runtime that programs share.
+pub fn codegen_with(runtime: Runtime, anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) String {
+  emit_wat(runtime.link_program_with(anf, env, builtins, []))
 }
 
 pub fn codegen_wasm(
@@ -383,7 +418,19 @@ pub fn codegen_wasm(
   debug_files: Vector<DebugFile>,
   strip_debug: Bool,
 ) Vector<Byte> {
-  linked := link_program(anf, env, builtins, debug_files)
+  runtime().codegen_wasm_with(anf, env, builtins, debug_files, strip_debug)
+}
+
+/// Like `codegen_wasm`, with a runtime that programs share.
+pub fn codegen_wasm_with(
+  runtime: Runtime,
+  anf: AnfModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  debug_files: Vector<DebugFile>,
+  strip_debug: Bool,
+) Vector<Byte> {
+  linked := runtime.link_program_with(anf, env, builtins, debug_files)
   timed := timings_enabled()
   t0 := date.now()
   bytes := emit_linked_wasm(linked, strip_debug)

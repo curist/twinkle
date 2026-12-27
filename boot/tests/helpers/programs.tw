@@ -1,0 +1,36 @@
+//! Compiles the programs of tests.
+//!
+//! The prelude and the runtime are the same for all of them, so they are compiled once for the
+//! whole test run. Nothing that a program adds is kept: each one starts from the same values.
+//! A test about how a compilation starts, or about what it keeps, uses `pipeline` itself.
+
+use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.codegen.codegen
+use compiler.pipeline
+use compiler.query.analyze
+
+/// What a compilation knows of the prelude, for tests that analyze programs.
+pub prelude := pipeline.known_prelude()
+
+/// The environment that every module starts from.
+pub base_env := analyze.with_base_env(prelude).env
+
+runtime := codegen.runtime()
+
+/// The program with the source `src`.
+pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
+  pipeline.compile_source_from(prelude, src)
+}
+
+/// The program in the file `path`, with the modules that it uses.
+pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> {
+  pipeline.compile_entry_path_from(prelude, path)
+}
+
+pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
+  pipeline.emit_wasm_with(runtime, artifacts)
+}
+
+pub fn emit_wat(artifacts: PipelineArtifacts) String {
+  runtime.codegen_with(artifacts.opt, artifacts.env, artifacts.builtins)
+}

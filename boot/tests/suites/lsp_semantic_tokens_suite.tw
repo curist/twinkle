@@ -1,11 +1,11 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -14,7 +14,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: true,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -36,7 +36,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: true,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -671,6 +671,39 @@ pub fn suite() runner.Suite {
         // Circle, Rect in type decl + .Circle, .Rect in pattern = at least 4
         try assert.ok(enum_count >= 4, "expected at least 4 enumMember tokens, got ${enum_count}")
         .Ok({})
+      },
+    )
+    .test(
+      "a token in parentheses covers only the name",
+      fn() {
+        src := "type P = .{ abc: Int }\nfn f(p: P) Int { (p.abc) + ((p)) }\n"
+        state := state_with_doc("file:///a.tw", src)
+        data := try sem_token_data(state.handle_message(sem_tokens_request(1, "file:///a.tw")))
+
+        // After `P`, `abc`, `Int`, `f`, `p`, `P` and `Int`.
+        tokens := collect i in 7..10 {
+          t := try nth_token(data, i)
+          (t.delta_start, t.length, t.token_type)
+        }
+        try assert.equal(data.len(), 50)
+        assert.equal(tokens, [(7, 1, tk_PARAMETER), (2, 3, tk_PROPERTY), (9, 1, tk_PARAMETER)])
+      },
+    )
+    .test(
+      "a top-level variable in a function gets a variable token",
+      fn() {
+        src := "v := [1]\nfn f() Int { v.len() }\n"
+        state := state_with_doc("file:///a.tw", src)
+        data := try sem_token_data(state.handle_message(sem_tokens_request(1, "file:///a.tw")))
+        tokens := collect i in 0..5 {
+          t := try nth_token(data, i)
+          (t.length, t.token_type)
+        }
+        try assert.equal(data.len(), 25)
+        assert.equal(
+          tokens,
+          [(1, tk_VARIABLE), (1, tk_FUNCTION), (3, tk_TYPE), (1, tk_VARIABLE), (3, tk_METHOD)],
+        )
       },
     )
 }

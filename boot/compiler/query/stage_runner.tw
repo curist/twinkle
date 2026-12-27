@@ -38,6 +38,7 @@ pub fn parse(runner: Runner, store: cache.Store, source: String, file_id: Int) S
     .None => {
       parsed_stage := parser.parse(source, file_id)
       parsed := cache.ParsedModule.{
+        source,
         module: parsed_stage.value,
         diagnostics: parsed_stage.diagnostics,
       }
@@ -91,7 +92,7 @@ pub fn typecheck(
         module.module,
         checker.check(module.module, resolved.env, lint_mode),
       )
-      next := lookup.store.put_typed(runner.path, key, typed)
+      next := lookup.store.put_typed(runner.path, key, module, typed)
       .{ store: next, value: typed, cache_hit: false }
     },
   }

@@ -6,8 +6,8 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.pipeline
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 header: String =
   \\use @std.proc
@@ -294,8 +294,8 @@ fn test_task_reads_the_current_value() Result<Void, String> {
 }
 
 fn run_fixture(name: String) Result<Int, String> {
-  case pipeline.compile_entry_path("boot/tests/fixtures/multi/${name}.tw") {
-    .Ok(a) => .Ok(proc.run_wasm(pipeline.emit_wasm(a), ["test"], "")),
+  case programs.compile_entry_path("boot/tests/fixtures/multi/${name}.tw") {
+    .Ok(a) => .Ok(proc.run_wasm(programs.emit_wasm(a), ["test"], "")),
     .Err(err) => .Err(format_compile_error(err)),
   }
 }

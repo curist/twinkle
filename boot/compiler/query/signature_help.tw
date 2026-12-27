@@ -242,7 +242,7 @@ fn resolve_call(info: CallInfo, typed: CheckResult, source: String, byte_offset:
   // concrete type and hides the receiver parameter from the displayed labels.
   display_sig := case ci.base {
     .Some(b) => if ci.has_receiver {
-      call_resolve.instantiate_receiver_sig(ci.sig, b, typed)
+      call_resolve.instantiate_receiver_sig(ci.sig, info.callee.id, b, typed)
     } else {
       ci.sig
     },

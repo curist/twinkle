@@ -1,10 +1,10 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use compiler.resolver
+use tests.helpers.programs
 use tests.suites.resolver_suite as rsuite
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -18,7 +18,7 @@ fn check_src(src: String) checker.CheckResult {
 // types (`Range`, `Iterator`, `Order`) can look them up by name.
 fn check_src_builtins(src: String) checker.CheckResult {
   parsed := parser.parse(src, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
 }
 

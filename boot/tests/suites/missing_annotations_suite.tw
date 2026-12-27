@@ -2,13 +2,13 @@
 // annotate. The program is right once each annotation that it shows is added.
 use @std.testing as runner
 
-use compiler.base_env.{builtin_env}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
+use tests.helpers.programs
 
 shape := "pub type Shape = { Dot, Line(Int) }\npub type Pt<T> = .{ x: T }\npub fn mk() Vector<Shape> { [.Line(2)] }\npub fn mp() Pt<Int> { .{ x: 2 } }"
 
@@ -22,7 +22,7 @@ fn errors(source: String) Vector<DiagKind> {
       version: .Some(1),
     }
   }
-  env := builtin_env()
+  env := programs.base_env
   state := analyze.new_state(env, cache.empty(), overlay.from_documents(docs), root)
   path := imports.canonical_module_path("${root}/main.tw", imports.make_canonical_roots(root))
 

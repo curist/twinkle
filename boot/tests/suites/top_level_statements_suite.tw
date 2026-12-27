@@ -4,10 +4,10 @@
 // it tells them no type. A closure is itself bound by a statement and does.
 use @std.testing as runner
 
-use compiler.base_env
 use compiler.checker
 use compiler.parser
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // `values` come before the functions where the order can matter, that is for closures.
 type Program = .{ values: String, functions: Vector<String>, uses: String }
@@ -45,7 +45,7 @@ fn assert_exits(p: Program, expected: Int) Result<Void, String> {
 
 fn messages(source: String) Vector<String> {
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
@@ -304,7 +304,7 @@ fn test_result_not_known_yet() Result<Void, String> {
 fn test_shown_annotation() Result<Void, String> {
   source := "c := Cell.new([])\nfn log(s: String) Void { c.set([s]) }\nlog(\"ab\")\nprintln(\"\${c.get()[0].len()}\")"
   parsed := parser.parse(source, 0)
-  resolved := base_env.builtin_env().resolve(parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
 
   found := checker.check(parsed.value, resolved.env, false).diagnostics
 

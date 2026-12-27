@@ -3,9 +3,9 @@
 //! This module exposes parsed/resolved/typed artifacts and lightweight source
 //! lookup helpers without lowering or codegen.
 
-use compiler.base_env
 use compiler.checker.{CheckResult}
 use compiler.imports
+use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.diagnostics
 use compiler.query.occurrence_build
@@ -358,7 +358,8 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     }
   }
 
-  resolved_out := runner.resolve(cur_cache, parsed, base_env.builtin_env())
+  base := analyze.with_base_env(cur_cache)
+  resolved_out := runner.resolve(base.store, parsed, base.env)
   cur_cache = resolved_out.store
   resolved := resolved_out.value
 

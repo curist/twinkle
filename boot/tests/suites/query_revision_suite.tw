@@ -143,7 +143,7 @@ pub fn suite() runner.Suite {
         env := base_env.builtin_env()
         resolved := env.resolve(parsed.module)
         typed := checker.check(parsed.module, resolved.env, false)
-        store = .put_typed(main, 42, typed)
+        store = .put_typed(main, 42, parsed, typed)
 
         // Dep changes → invalidation
         store = .invalidate_changed_module(dep)
@@ -185,5 +185,5 @@ pub fn suite() runner.Suite {
 
 fn make_parsed(text: String) cache.ParsedModule {
   p := parser.parse(text, 0)
-  .{ module: p.value, diagnostics: p.diagnostics }
+  .{ source: text, module: p.value, diagnostics: p.diagnostics }
 }

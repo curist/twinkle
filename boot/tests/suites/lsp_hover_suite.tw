@@ -1,11 +1,11 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -14,7 +14,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -32,7 +32,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -79,6 +79,90 @@ fn is_null_result(step: server_core.Step) Bool!String {
   }
 }
 
+/// The one-line source text that a hover highlights, or `.None` for no hover.
+fn highlighted_text(step: server_core.Step, source: String) String?!String {
+  if try is_null_result(step) {
+    return .Ok(.None)
+  }
+
+  range := try step.outgoing[0].decode(json.field("result", json.field("range", json.raw())))
+  start_line := try range.decode(json.field("start", json.field("line", json.int())))
+  start_char := try range.decode(json.field("start", json.field("character", json.int())))
+  end_line := try range.decode(json.field("end", json.field("line", json.int())))
+  end_char := try range.decode(json.field("end", json.field("character", json.int())))
+
+  if start_line != end_line {
+    return .Err("the highlighted range covers lines ${start_line} to ${end_line}")
+  }
+
+  .Ok(.Some(source.split("\n")[start_line].slice(start_char, end_char)))
+}
+
+/// The code of a hover and the documentation after it.
+fn split_doc(content: String) (String, String) {
+  end := content.index_of("\n```").unwrap_or(content.len()) + "\n```".len()
+  (content.slice(0, end), content.slice(end, content.len()))
+}
+
+/// Hover on the start of each part of `marked` that is between two `§`. It has to give the
+/// type expected for that part and highlight exactly the part, or give nothing for `.None`.
+fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
+  parts := marked.split("§")
+  try assert.equal(parts.len(), expected.len() * 2 + 1)
+  source := parts.join("")
+  state := state_with_doc("file:///a.tw", source)
+  before := ""
+
+  for part, i in parts {
+    if i % 2 == 1 {
+      lines := before.split("\n")
+      line := lines.len() - 1
+      step := state.handle_message(hover_request(i, "file:///a.tw", line, lines[line].len()))
+      place := "`${part}` on line ${line}"
+      highlighted := try highlighted_text(step, source).map_err(fn(e) {
+        "${place}: ${e}"
+      })
+
+      case expected[i / 2] {
+        .Some(content) => {
+          if highlighted.is_none() {
+            return .Err("${place}: no hover")
+          }
+
+          (code, _) := split_doc(try hover_content(step))
+          try assert.equal((place, code), (place, "```twinkle\n${content}\n```"))
+          try assert.equal((place, highlighted), (place, .Some(part)))
+        },
+        .None => try assert.equal((place, highlighted), (place, .None)),
+      }
+    }
+
+    before = .concat(part)
+  }
+
+  .Ok({})
+}
+
+/// One binder of each kind, as the statements of a block that has `num: Int`.
+binders := "§name§ := (1, \"x\"); §noted§: §Int§ = 3; (§pa§, (§pb§, _)) := (2, (\"y\", 1.5)); §num§ = 2; (§num§, §name§) = (1, (2, \"z\")); for §el§, §ix§ in [\"a\"] {}; for (§fa§, §fb§), §fi§ in [(1, \"b\")] {}"
+
+/// What hovering on each of them shows.
+binder_types: Vector<String?> = [
+  .Some("(Int, String)"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("String"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("(Int, String)"),
+  .Some("String"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("String"),
+  .Some("Int"),
+]
+
 pub fn suite() runner.Suite {
   runner
     .suite("lsp hover")
@@ -102,8 +186,8 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
 
         for (line, character, expected) in [
-          (0, 4, "fn<A, B, C>(x: A) (A, Vector<B>, C?)"),
-          (4, 32, "fn<A, B, C>(x: A) (A, Vector<B>, C?)"),
+          (0, 4, "fn pair<A, B, C>(x: A) (A, Vector<B>, C?)"),
+          (4, 32, "fn pair<A, B, C>(x: A) (A, Vector<B>, C?)"),
           (1, 3, "Vector<_>"),
         ] {
           step := state.handle_message(hover_request(1, "file:///a.tw", line, character))
@@ -182,7 +266,7 @@ pub fn suite() runner.Suite {
         // "add" on line 1 at char 5
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nfn(a: Int, b: Int) Int\n```")
+        try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
         .Ok({})
       },
     )
@@ -242,7 +326,7 @@ pub fn suite() runner.Suite {
         )
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 8))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nProgram\n```")
+        try assert.equal(content, "```twinkle\ntype Program = .{ source: String }\n```")
         .Ok({})
       },
     )
@@ -252,7 +336,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", "fn make(x: Int) Int { x }\n")
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 4))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nfn(x: Int) Int\n```")
+        try assert.equal(content, "```twinkle\nfn make(x: Int) Int\n```")
         .Ok({})
       },
     )
@@ -262,7 +346,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", "type Program = .{ source: String }\n")
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 6))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nProgram\n```")
+        try assert.equal(content, "```twinkle\ntype Program = .{ source: String }\n```")
         .Ok({})
       },
     )
@@ -313,7 +397,7 @@ pub fn suite() runner.Suite {
         // "inc" starts at char 12
         step := state.handle_message(hover_request(1, "file:///a.tw", 3, 12))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nfn(c: Counter) Counter\n```")
+        try assert.equal(content, "```twinkle\nfn inc(c: Counter) Counter\n```")
         .Ok({})
       },
     )
@@ -326,7 +410,7 @@ pub fn suite() runner.Suite {
         // hover on "add" in the call on line 1 at char 5
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nfn(a: Int, b: Int) Int\n```")
+        try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
         .Ok({})
       },
     )
@@ -364,7 +448,7 @@ pub fn suite() runner.Suite {
           hover_request(1, "file:///tmp/lsp-hover-import/main.tw", 0, 10),
         )
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nfn(a: Int, b: Int) Int\n```")
+        try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
         .Ok({})
       },
     )
@@ -383,7 +467,7 @@ pub fn suite() runner.Suite {
           hover_request(1, "file:///tmp/lsp-hover-import-type/main.tw", 0, 10),
         )
         content := try hover_content(step)
-        try assert.equal(content, "```twinkle\nPoint\n```")
+        try assert.equal(content, "```twinkle\ntype Point = .{ x: Int }\n```")
         .Ok({})
       },
     )
@@ -483,7 +567,7 @@ pub fn suite() runner.Suite {
         //                       012345678
         step := state.handle_message(hover_request(1, "file:///a.tw", 5, 9))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(x: Int) Int")
+        try assert.str_contains(content, "fn add_one(x: Int) Int")
         try assert.str_contains(content, "Add one to x.")
         .Ok({})
       },
@@ -498,7 +582,7 @@ pub fn suite() runner.Suite {
         //                       0123
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 4))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(x: Int) Int")
+        try assert.str_contains(content, "fn add_one(x: Int) Int")
         try assert.str_contains(content, "Add one to x.")
         .Ok({})
       },
@@ -525,7 +609,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 1))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn<T: Stringify>(value: T) Void")
+        try assert.str_contains(content, "fn println<T: Stringify>(value: T) Void")
         try assert.str_contains(content, "Print a Stringify value to stdout followed by a newline.")
         .Ok({})
       },
@@ -537,7 +621,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 6))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(end: Int) Range")
+        try assert.str_contains(content, "fn range(end: Int) Range")
         try assert.str_contains(content, "Create a range from 0 to end (exclusive).")
         .Ok({})
       },
@@ -549,7 +633,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 8))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(xs: Vector<Int>) Int")
+        try assert.str_contains(content, "fn len(xs: Vector<Int>) Int")
         try assert.str_contains(content, "Return the number of elements.")
         .Ok({})
       },
@@ -561,7 +645,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(cell: Cell<Int>, f: fn(Int) Int) Void")
+        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Void")
         try assert.str_contains(content, "Apply f to the current value and store the result.")
         .Ok({})
       },
@@ -573,7 +657,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 2, 6))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(cell: Cell<Int>, f: fn(Int) Int) Void")
+        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Void")
         try assert.str_contains(content, "Apply f to the current value and store the result.")
         .Ok({})
       },
@@ -597,7 +681,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 10))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(s: String) Int?")
+        try assert.str_contains(content, "fn from_string(s: String) Int?")
         try assert.str_contains(content, "Parse a string as an integer")
         .Ok({})
       },
@@ -683,7 +767,7 @@ pub fn suite() runner.Suite {
         //                        01234567
         step := state.handle_message(hover_request(1, "file:///a.tw", 4, 7))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn(t: Text) String")
+        try assert.str_contains(content, "fn greet(t: Text) String")
         .Ok({})
       },
     )
@@ -734,7 +818,7 @@ pub fn suite() runner.Suite {
         // "check" usage on line 1 at char 5
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 7))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn<T: Eq + Stringify>(a: T, b: T) Bool")
+        try assert.str_contains(content, "fn check<T: Eq + Stringify>(a: T, b: T) Bool")
         .Ok({})
       },
     )
@@ -747,7 +831,7 @@ pub fn suite() runner.Suite {
         // "first" usage on line 1 at char 5
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 7))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn<C: IndexRead<E>, E>(c: C) E")
+        try assert.str_contains(content, "fn first<C: IndexRead<E>, E>(c: C) E")
         .Ok({})
       },
     )
@@ -812,6 +896,461 @@ pub fn suite() runner.Suite {
         try assert.str_contains(content, "fn compare(value: Self, other: Self) Order")
         try assert.str_contains(content, "Contract method from")
         try assert.str_contains(content, "Ord")
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a name shows its own type in every kind of block",
+      fn() {
+        for before_and_after in [
+          ("fn run(num: Int) {\n", "\n}\n"),
+          ("fn run(num: Int) {\n  f := fn() {\n", "\n}\n  f()\n}\n"),
+          ("fn run(num: Int) {\n  if num > 0 {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  if num > 0 {} else {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  for num > 0 {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  case num { 1 => {\n", "\n}, _ => {} }\n}\n"),
+          ("fn run(num: Int) {\n  cond { num > 0 => {\n", "\n}, _ => {} }\n}\n"),
+          ("fn run(num: Int) {\n  xs := collect _x in [1] {\n", "\n 1 }\n  xs.len()\n}\n"),
+          ("fn run(num: Int) Int {\n  1 + {\n", "\n 1 }\n}\n"),
+          ("num := 0\nif num > 0 {\n", "\n}\n"),
+        ] {
+          (before, after) := before_and_after
+          try check_marked_hovers("${before}${binders}${after}", binder_types)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on the names of a tuple pattern shows the type of each",
+      fn() {
+        try check_marked_hovers(
+          "xs := [(1, \"a\")]\nys := collect (§n§, §s§), §i§ in xs { (i, s, n) }\n",
+          [.Some("Int"), .Some("String"), .Some("Int")],
+        )
+        try check_marked_hovers(
+          "p := (1, (\"a\", 1.5))\ncase p { (§a§, (§b§, §c§)) => {} }\n",
+          [.Some("Int"), .Some("String"), .Some("Float")],
+        )
+        check_marked_hovers(
+          "p: (Int?, String)? = .None\ncase p { .§Some§((.§Some§(§n§), §s§)) => {}, _ => {} }\n",
+          [
+            .Some("Option.Some((Int?, String))"),
+            .Some("Option.Some(Int)"),
+            .Some("Int"),
+            .Some("String"),
+          ],
+        )
+      },
+    )
+    .test(
+      "hover on the second name of a loop over a dict shows the type of the values",
+      fn() {
+        check_marked_hovers(
+          "d: Dict<String, Float> = Dict.new()\nfor §k§, §v§ in d {}\nxs := collect §ck§, §cv§ in d { 1 }\n",
+          [.Some("String"), .Some("Float"), .Some("String"), .Some("Float")],
+        )
+      },
+    )
+    .test(
+      "hover on a variant pattern highlights the name of the variant",
+      fn() {
+        check_marked_hovers(
+          "type Shape = { Dot, Circle(Float) }\ns := Shape.Dot\ncase s { §Shape§.§Circle§(§r§) => {}, .§Dot§ => {} }\ncase s { §Circle§(_) => {}, _ => {} }\n",
+          [
+            .Some("type Shape = { Dot, Circle(Float) }"),
+            .Some("Shape.Circle(Float)"),
+            .Some("Float"),
+            .Some("Shape.Dot"),
+            .Some("Shape.Circle(Float)"),
+          ],
+        )
+      },
+    )
+    .test(
+      "hover where a block has nothing with a type gives nothing",
+      fn() {
+        try check_marked_hovers(
+          "fn run(num: Int) {\n  f := fn() {\n§  §\n    §// note§\n    a §:=§ 1\n    §for§ x §in§ [1] {§ § }\n    §return§ a\n  }\n  f()\n}\n",
+          [.None, .None, .None, .None, .None, .None, .None],
+        )
+        try check_marked_hovers(
+          "x := 1\ny := case x {\n  §// note§\n  1 §=>§ 2,\n§  §\n  _ => 3,\n  §// end§\n}\n",
+          [.None, .None, .None, .None],
+        )
+        try check_marked_hovers(
+          "x := 1\ny := cond {\n  §// note§\n  x > 1 §=>§ 2,\n§  §\n  _ => 3,\n  §// end§\n}\n",
+          [.None, .None, .None, .None],
+        )
+        check_marked_hovers(
+          "x := 1\ny := if x > 0 {\n  §// note§\n  1\n} else {\n§  §\n  2\n}\nz := collect i in [1] {\n  §// note§\n  i\n}\n",
+          [.None, .None, .None],
+        )
+      },
+    )
+    .test(
+      "hover on the keyword of an expression shows its type",
+      fn() {
+        for value in ["if true { 1 } else { 2 }", "case 1 { _ => 2 }", "cond { _ => 2 }"] {
+          source := "x := ${value}\n"
+          state := state_with_doc("file:///a.tw", source)
+          step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
+          try assert.equal(try hover_content(step), "```twinkle\nInt\n```")
+          try assert.equal(try highlighted_text(step, source), .Some(value.split(" ")[0]))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a variable with the name of a function shows the variable",
+      fn() {
+        try check_marked_hovers(
+          "fn size(x: Int) Int { x }\nfn param(size: String) String { §size§ }\nfn bound() Float {\n  a := §size§(1)\n  size := 1.5\n  for size in [\"a\"] { b := §size§ }\n  f := fn(size: Bool) { §size§ }\n  case (a, true) { (size, _) => { c := §size§ } }\n  f(true)\n  §size§\n}\ng := §size§\n",
+          [
+            .Some("String"),
+            .Some("fn size(x: Int) Int"),
+            .Some("String"),
+            .Some("Bool"),
+            .Some("Int"),
+            .Some("Float"),
+            .Some("fn size(x: Int) Int"),
+          ],
+        )
+        try check_marked_hovers(
+          "use @std.path\nfn path() Int { 1 }\na := §path§.§join§(\"a\", \"b\")\nb := §path§()\n",
+          [
+            .Some("module path"),
+            .Some("fn join(base: String, part: String) String"),
+            .Some("fn path() Int"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a method matches the type parameters with the receiver",
+      fn() {
+        try check_marked_hovers(
+          "type Pair<A, B> = .{ a: A, b: B }\nfn swap<B, A>(p: Pair<A, B>) Pair<B, A> { .{ a: p.b, b: p.a } }\nfn with<C, A, B>(p: Pair<A, B>, f: fn(A) C) C { f(p.a) }\np := Pair.{ a: 1, b: \"x\" }\nq := p.§swap§()\nr := p.§with§(fn(n) { n > 0 })\n",
+          [
+            .Some("fn swap(p: Pair<Int, String>) Pair<String, Int>"),
+            .Some("fn with(p: Pair<Int, String>, f: fn(Int) Bool) Bool"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on the second name of a loop sees through an alias of a dict",
+      fn() {
+        try check_marked_hovers(
+          "type Sizes = Dict<String, Float>\nfn run(d: Sizes) { for §k§, §v§ in d {} }\n",
+          [.Some("String"), .Some("Float")],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a type annotation in nested code shows the type",
+      fn() {
+        try check_marked_hovers(
+          "type P = .{ x: Int }\nf := fn(p: §P§) §P§ {\n  if true { a: §P§? = .Some(p); b: Vector<§P§> = [] }\n  g := fn() §Int§ { 1 }\n  p\n}\n",
+          [
+            .Some("type P = .{ x: Int }"),
+            .Some("type P = .{ x: Int }"),
+            .Some("type P = .{ x: Int }"),
+            .Some("type P = .{ x: Int }"),
+            .Some("Int"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on an undefined name gives nothing",
+      fn() {
+        try check_marked_hovers(
+          "a := §nope§\nb := §nope§(1)\n§nope§ = 2\nc := [1, §nope§]\nd := §nope§.x + 1\n(§nope§, _) = (1, 2)\n",
+          [.None, .None, .None, .None, .None, .None],
+        )
+        check_marked_hovers("fn f(x: §Nope§) §Nope§ { x }\n", [.None, .None])
+      },
+    )
+    .test(
+      "hover on the target of an update shows the type of the part",
+      fn() {
+        try check_marked_hovers(
+          "type Item<T> = .{ name: String, val: T }\ntype Box<T> = .{ items: Vector<Item<T>>, one: Item<T>, by: Dict<String, T> }\nfn run(q: Box<Float>, xs: Vector<Item<Int>>) {\n  q.§one§.§val§ = 1.5\n  q.§items§[0].§name§ = \"a\"\n  §q§.§items§ = .drop_last()\n  q.§by§[\"k\"] = 2.0\n  xs[0].§val§ = 1\n  if true { q.§one§.§name§ = \"b\" }\n}\n",
+          [
+            .Some("Item<Float>"),
+            .Some("Float"),
+            .Some("Vector<Item<Float>>"),
+            .Some("String"),
+            .Some("Box<Float>"),
+            .Some("Vector<Item<Float>>"),
+            .Some("Dict<String, Float>"),
+            .Some("Int"),
+            .Some("Item<Float>"),
+            .Some("String"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on the parts of a record literal shows each part",
+      fn() {
+        try check_marked_hovers(
+          "type Item<T> = .{ name: String, val: T }\nfn make(name: String) Item<Int> { §Item§.{ §name§, §val§: §3§ } }\nb: Item<Float> = .{ §name§: \"x\", §val§: 1.5 }\nc := (§Item§.{ name: \"y\", §val§: true })\n",
+          [
+            .Some("type Item<T> = .{ name: String, val: T }"),
+            .Some("String"),
+            .Some("Int"),
+            .Some("Int"),
+            .Some("String"),
+            .Some("Float"),
+            .Some("type Item<T> = .{ name: String, val: T }"),
+            .Some("Bool"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a type before a function shows the type",
+      fn() {
+        try check_marked_hovers(
+          "type L = { A, B }\na := §Vector§.§len§([1])\nb := §L§.from_tag(1)\nc := §Int§.from_string(\"1\")\n",
+          [
+            .Some("Vector"),
+            .Some("fn len<T>(xs: Vector<T>) Int"),
+            .Some("type L = { A, B }"),
+            .Some("Int"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on the names in a declaration shows what they declare",
+      fn() {
+        try check_marked_hovers(
+          "type §Pair§<§A§, §B§: Eq> = .{ §one§: §A§, §many§: Vector<§B§> }\ntype Shape<T> = { §Dot§, §Circle§(Float, §T§) }\ntype Level = { §Low§ = §1§, §High§ = 5 }\ntype §Num§ = §Int§\nfn §id§<§T§: Eq + Stringify>(§x§: §T§) §T§ { y: §T§ = x; y }\n",
+          [
+            .Some("type Pair<A, B: Eq> = .{ one: A, many: Vector<B> }"),
+            .Some("A"),
+            .Some("B: Eq"),
+            .Some("A"),
+            .Some("A"),
+            .Some("Vector<B>"),
+            .Some("B: Eq"),
+            .Some("Shape.Dot"),
+            .Some("Shape.Circle(Float, T)"),
+            .Some("T"),
+            .Some("Level.Low"),
+            .Some("Int"),
+            .Some("Level.High"),
+            .Some("type Num = Int"),
+            .Some("Int"),
+            .Some("fn id<T: Eq + Stringify>(x: T) T"),
+            .Some("T: Eq + Stringify"),
+            .Some("T"),
+            .Some("T: Eq + Stringify"),
+            .Some("T: Eq + Stringify"),
+            .Some("T: Eq + Stringify"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a field or method highlights only its name",
+      fn() {
+        try check_marked_hovers(
+          "type P = .{ y: Int, ps: Vector<P> }\nfn run(p: P) {\n  a := p.§y§\n  b := p.§ps§[0].§y§\n  c := p\n    .§ps§\n    .§append§(p)\n    .§len§()\n  d := (p.§y§)\n  e := ((p.§ps§)).§len§()\n}\n",
+          [
+            .Some("Int"),
+            .Some("Vector<P>"),
+            .Some("Int"),
+            .Some("Vector<P>"),
+            .Some("fn append(xs: Vector<P>, x: P) Vector<P>"),
+            .Some("fn len(xs: Vector<P>) Int"),
+            .Some("Int"),
+            .Some("Vector<P>"),
+            .Some("fn len(xs: Vector<P>) Int"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a constructor in parentheses highlights only its name",
+      fn() {
+        try check_marked_hovers(
+          "type Shape = { Dot, Circle(Float) }\na: Shape = (.§Dot§)\nb := (Shape.§Circle§(1.5))\nc := (§Shape§.§Dot§)\n",
+          [
+            .Some("Shape.Dot"),
+            .Some("Shape.Circle(Float)"),
+            .Some("type Shape = { Dot, Circle(Float) }"),
+            .Some("Shape.Dot"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover between the parts of an expression gives nothing",
+      fn() {
+        try check_marked_hovers(
+          "type S = { A, B }\ncase S.A { S§.§A => {}, §.§B => {} }\n",
+          [.None, .None],
+        )
+        try check_marked_hovers(
+          "type P = .{ x: Int }\na := [1§,§ § §2, § // note§\n  3]\nb := P§.§§{§ x§:§ 1 §}§\nc := a§.§len§(§§)§\nd := a§[§0§]§\ne := §(§1 +§ §2§)§\nf := if true §{§ 1 §}§ else { 2 }\ng := fn§(§x: Int§,§ y: Vector§<§Int>) Int §{§ x }\n",
+          [
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+            .None,
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a keyword or operator highlights only that",
+      fn() {
+        try check_marked_hovers(
+          "fn run(o: Int?) Int? {\n  a := 1 §+§ 2\n  b := §-§a §<§ 3 §and§ §!§true\n  c := §if§ b { 1.5 } else { 2.5 }\n  d := §case§ a { _ => \"x\" }\n  e := §cond§ { _ => 'x' }\n  f := §collect§ x in [1] { x }\n  g := §fn§(x: Int) { x }\n  h := §try§ o\n  i := 0§..§3\n  .Some(h)\n}\n",
+          [
+            .Some("Int"),
+            .Some("Int"),
+            .Some("Bool"),
+            .Some("Bool"),
+            .Some("Bool"),
+            .Some("Float"),
+            .Some("String"),
+            .Some("Int"),
+            .Some("Vector<Int>"),
+            .Some("fn(Int) Int"),
+            .Some("Int"),
+            .Some("Range"),
+          ],
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on an import highlights the hovered name",
+      fn() {
+        marked := "use §@std.math§\nuse §.dep§ as §d§\nuse .dep.{§size§, §limit§ as §most§, §Shape§}\na := size() + most + d.limit\ns: Shape = .Dot\n"
+        dep := "/// How big.\npub fn size() Int { 1 }\npub limit := 2\n/// What it looks like.\npub type Shape = { Dot, Line }\n"
+        expected := [
+          "module math",
+          "module d",
+          "module d",
+          "fn size() Int",
+          "Int",
+          "Int",
+          "type Shape = { Dot, Line }",
+        ]
+        source := marked.split("§").join("")
+        parts := marked.split("§")
+        state := state_with_two_docs(
+          "file:///tmp/hov/main.tw",
+          source,
+          "file:///tmp/hov/dep.tw",
+          dep,
+        )
+        before := ""
+
+        for part, i in parts {
+          if i % 2 == 1 {
+            lines := before.split("\n")
+            line := lines.len() - 1
+            step := state.handle_message(
+              hover_request(i, "file:///tmp/hov/main.tw", line, lines[line].len()),
+            )
+            content := try hover_content(step).map_err(fn(e) {
+              "`${part}`: ${e}"
+            })
+            try assert.str_contains(content, "```twinkle\n${expected[i / 2]}\n```")
+            try assert.equal(try highlighted_text(step, source), .Some(part))
+
+            case part {
+              "size" => try assert.str_contains(content, "How big."),
+              "Shape" => try assert.str_contains(content, "What it looks like."),
+              _ => {},
+            }
+          }
+
+          before = .concat(part)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a module shows its doc comment",
+      fn() {
+        state := state_with_doc("file:///a.tw", "use @std.math as m\na := m.pi\n")
+
+        for (line, character, highlighted) in [(0, 6, "@std.math"), (0, 17, "m"), (1, 5, "m")] {
+          step := state.handle_message(hover_request(1, "file:///a.tw", line, character))
+          content := try hover_content(step)
+          try assert.str_contains(content, "```twinkle\nmodule m\n```\n\nMath constants")
+          try assert.equal(
+            try highlighted_text(step, "use @std.math as m\na := m.pi\n"),
+            .Some(highlighted),
+          )
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a type shows its definition and doc comment",
+      fn() {
+        source := "/// Where.\n///\n/// On the map.\ntype P<T> = .{ x: Int, y: T }\na := P.{ x: 1, y: 2 }\ntype Big = .{ a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, a8: Int, a9: Int, a10: Int, a11: Int, a12: Int }\ntype Wide = { AnExtremelyLongName(Int, String), AnotherExtremelyLongName(Vector<Int>), Short }\ntype Mode = { Read = 4, Write = 2 }\n"
+        state := state_with_doc("file:///a.tw", source)
+
+        for (line, character, expected) in [
+          (3, 5, "```twinkle\ntype P<T> = .{ x: Int, y: T }\n```\n\nWhere.\n\nOn the map."),
+          (4, 5, "```twinkle\ntype P<T> = .{ x: Int, y: T }\n```\n\nWhere.\n\nOn the map."),
+          (
+            5,
+            5,
+            "```twinkle\ntype Big = .{\n  a1: Int,\n  a2: Int,\n  a3: Int,\n  a4: Int,\n  a5: Int,\n  a6: Int,\n  a7: Int,\n  a8: Int,\n  a9: Int,\n  a10: Int,\n  // 2 more\n}\n```",
+          ),
+          (
+            6,
+            5,
+            "```twinkle\ntype Wide = {\n  AnExtremelyLongName(Int, String),\n  AnotherExtremelyLongName(Vector<Int>),\n  Short,\n}\n```",
+          ),
+          (7, 5, "```twinkle\ntype Mode = { Read = 4, Write = 2 }\n```"),
+        ] {
+          step := state.handle_message(hover_request(1, "file:///a.tw", line, character))
+          try assert.equal(try hover_content(step), expected)
+        }
+
         .Ok({})
       },
     )

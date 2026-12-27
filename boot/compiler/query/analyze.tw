@@ -9,7 +9,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
-use compiler.base_env.{add_internal_buf_builtins, reserved_stdlib_type_origin}
+use compiler.base_env.{add_internal_buf_builtins, builtin_env, reserved_stdlib_type_origin}
 use compiler.checker
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
@@ -261,6 +261,21 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     lint_mode: false,
     progress: .None,
     is_outdated: fn() { false },
+  }
+}
+
+/// The builtin environment, with the store that keeps it. It is made from the sources of the
+/// prelude, which takes longer than the analysis of a small module.
+pub type BaseEnv = .{ store: cache.Store, env: ResolvedEnv }
+
+pub fn with_base_env(store: cache.Store) BaseEnv {
+  case store.base_env {
+    .Some(env) => .{ store, env },
+    .None => {
+      env := builtin_env()
+      store.base_env = .Some(env)
+      .{ store, env }
+    },
   }
 }
 

@@ -11,14 +11,14 @@ use compiler.backend.verify.{verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_layout.{pvec_wasm_type}
 use compiler.mono_type.{MonoType}
-use compiler.pipeline
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
+use tests.helpers.programs
 
 type VerifyInputs = .{ prepared: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry }
 
 fn verify_inputs(src: String) Result<VerifyInputs, String> {
-  artifacts := try pipeline.compile_source(src)
+  artifacts := try programs.compile_source(src)
   cc := convert_closures(artifacts.opt, artifacts.env)
   prepared := prepare_backend(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
   .Ok(.{ prepared, env: artifacts.env, builtins: artifacts.builtins })

@@ -1,11 +1,11 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -14,7 +14,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -32,7 +32,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -406,6 +406,38 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 9)
+        .Ok({})
+      },
+    )
+    .test(
+      "let binding name inside any block jumps to the type of the value",
+      fn() {
+        decl := "type Point = .{ x: Int }\nfn run(num: Int) {\n"
+
+        for block in [
+          "  f := fn() {\n    p := Point.{ x: 1 }\n  }\n  f()\n}\n",
+          "  if num > 0 {\n    p := Point.{ x: 1 }\n  }\n}\n",
+          "  case num { _ => {\n    p := Point.{ x: 1 }\n  } }\n}\n",
+          "  for num > 0 {\n    p := Point.{ x: 1 }\n  }\n}\n",
+        ] {
+          state := state_with_doc("file:///a.tw", "${decl}${block}")
+          step := state.handle_message(typedef_request(1, "file:///a.tw", 3, 4))
+          r := try result_range(step)
+          try assert.equal(r.start_line, 0)
+          try assert.equal(r.start_char, 5)
+          try assert.equal(r.end_char, 10)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "blank space in a block does not jump to the type of the block",
+      fn() {
+        src := "type Point = .{ x: Int }\np := if true {\n\n  Point.{ x: 1 }\n} else {\n  Point.{ x: 2 }\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+        step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 0))
+        try assert.is_true(try is_null_result(step))
         .Ok({})
       },
     )

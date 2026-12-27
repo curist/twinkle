@@ -424,6 +424,23 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "member completion after a closing brace uses the type of the whole expression",
+      fn() {
+        for value in ["collect x in [1] { x }", "case 1 { _ => [1] }", "cond { _ => [1] }"] {
+          valid := "xs := ${value}\n"
+          incomplete := "xs := ${value}.\n"
+          step := open_then_complete(valid, incomplete, 0, valid.len())
+          labels := try completion_labels(step)
+
+          if !has_label(labels, "append") {
+            return .Err("expected 'append' after `${value}`, got: ${labels}")
+          }
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "member completion still works after diagnostics publish",
       fn() {
         valid := "xs := [1, 2, 3]\nxs\n"

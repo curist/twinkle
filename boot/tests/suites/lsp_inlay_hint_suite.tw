@@ -1,11 +1,11 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -14,7 +14,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: true,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -223,6 +223,16 @@ pub fn suite() runner.Suite {
         // Count how many ": Int" hints — should NOT have one for the annotated closure param
         count := labels.filter(fn(l) { l == ": Int" }).len()
         try assert.equal(count, 0)
+        .Ok({})
+      },
+    )
+    .test(
+      "no parameter hint from a function that a variable hides",
+      fn() {
+        src := "fn size(text: String, start: Int) Int { start }\nfn run(size: fn(Float, Float) Bool) { size(1.5, 2.5) }\n"
+        state := state_with_doc("file:///a.tw", src)
+        step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 2))
+        try assert.equal(try hint_labels(step), [])
         .Ok({})
       },
     )

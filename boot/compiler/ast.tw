@@ -161,7 +161,11 @@ pub type DeferStmt = .{ expr: Expr, span: Span }
 
 pub type ExprStmt = .{ expr: Expr, span: Span }
 
-pub type Expr = .{ id: Int, kind: ExprKind, span: Span }
+/// `span` includes parentheses around the expression, with the blanks and comments in them.
+/// `name_span` is the place of the name in an identifier, a field access, a variant or a named
+/// record, for a dotted name of its last part. For any other kind it is the whole expression
+/// without the parentheses.
+pub type Expr = .{ id: Int, kind: ExprKind, span: Span, name_span: Span }
 
 pub type ExprKind = {
   Ident(String),
@@ -216,7 +220,9 @@ pub type CaseEnd = .{
 
 pub type CondArm = .{ condition: Expr?, body: Expr, span: Span }
 
-pub type Pattern = .{ kind: PatternKind, span: Span }
+/// `name_span` is the place of the variable or the variant, without what qualifies it. For any
+/// other kind it is the same as `span`.
+pub type Pattern = .{ kind: PatternKind, span: Span, name_span: Span }
 
 pub type PatternKind = {
   Wildcard,
@@ -254,7 +260,7 @@ pub fn pattern_leaf_idents(pat: Pattern) Vector<String> {
 /// The value of a record entry written as `.{ name }`, which means `.{ name: name }`. Its id
 /// comes from the position, as a negative number to keep clear of the parser's ids.
 pub fn punned_value(entry: RecordEntry) Expr {
-  .{ id: -1 - entry.span.start, kind: .Ident(entry.name), span: entry.span }
+  .{ id: -1 - entry.span.start, kind: .Ident(entry.name), span: entry.span, name_span: entry.span }
 }
 
 /// `a or b or c`, which nests to the left as `(a or b) or c`: its operands in the order of the
@@ -580,7 +586,12 @@ fn assigned_values(target: Expr, value: Expr, name: String) Vector<Expr> {
       for t, i in targets {
         part := parts
           .get(i)
-          .unwrap_or(.{ id: value.id, kind: .Field(value, "_${i}"), span: value.span })
+          .unwrap_or(.{
+            id: value.id,
+            kind: .Field(value, "_${i}"),
+            span: value.span,
+            name_span: value.span,
+          })
         found = .concat(t.assigned_values(part, name))
       }
 

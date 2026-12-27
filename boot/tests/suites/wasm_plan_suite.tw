@@ -4,9 +4,7 @@ use @std.testing as runner
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, FieldAtom}
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
-
 use compiler.backend.prepared_ir.{CaptureParam}
-use compiler.base_env
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_layout.{mono_to_key}
@@ -17,6 +15,7 @@ use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv, ResolvedField, ResolvedTypeDef, TypeEntry}
 use lib.source.span
+use tests.helpers.programs
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn dummy_span() span.Span {
@@ -658,7 +657,7 @@ pub fn test_plan_higher_order_global_function_arg_registers_func_sig() Result<Vo
 
 pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() Result<Void, String> {
   builtins := simple_builtins()
-  env := base_env.builtin_env()
+  env := programs.base_env
   map_mono: Dict<Int, MonoType> = Dict.new()
   map_mono[0] = MonoType.Vector(.Int)
   map := mk_func_def(
@@ -717,7 +716,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
 
 pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Void, String> {
   builtins := simple_builtins()
-  env := base_env.builtin_env()
+  env := programs.base_env
   map_mono: Dict<Int, MonoType> = Dict.new()
   map_mono[0] = MonoType.Vector(.Int)
   map := mk_func_def(

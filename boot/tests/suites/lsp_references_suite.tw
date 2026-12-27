@@ -1,11 +1,11 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
   docs := document_store.empty().open(uri, text, .Some(1))
@@ -14,7 +14,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -32,7 +32,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     shutdown_requested: false,
     should_exit: false,
     documents: docs,
-    query_cache: query_cache.empty(),
+    query_cache: programs.prelude,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -405,6 +405,62 @@ pub fn suite() runner.Suite {
 
         try assert.ok(found_expr, "expected variant expression span without dot")
         try assert.ok(found_pattern, "expected variant pattern span without dot")
+        .Ok({})
+      },
+    )
+    .test(
+      "find refs of a field in parentheses",
+      fn() {
+        src := "type P = .{ abc: Int }\nfn f(p: P) Int {\n  (p.abc) + ((p.abc)) + ( p. abc )\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        for character in [5, 16, 29] {
+          step := state.handle_message(ref_request(1, "file:///a.tw", 2, character, false))
+          places := (try ref_result_locations(step)).map(fn(l) {
+            (l.start_char, l.end_char)
+          })
+          try assert.equal(places, [(5, 8), (16, 19), (29, 32)])
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "find refs of a top-level variable in two files",
+      fn() {
+        uri_a := "file:///tmp/lsp-ref-values/a.tw"
+        uri_b := "file:///tmp/lsp-ref-values/b.tw"
+        state := state_with_two_docs(
+          uri_a,
+          "pub v := 1\nfn f() Int { v }\nfn g(v: Int) Int { v }\n",
+          uri_b,
+          "use .a\nuse .a.{v as w}\nfn g() Int { a.v + w }\n",
+        )
+
+        for (uri, line, character) in [
+          (uri_a, 0, 4),
+          (uri_a, 1, 13),
+          (uri_b, 1, 8),
+          (uri_b, 2, 15),
+          (uri_b, 2, 19),
+        ] {
+          step := state.handle_message(ref_request(1, uri, line, character, true))
+          places := (try ref_result_locations(step)).map(fn(l) {
+            (l.uri, l.start_line, l.start_char)
+          })
+          try assert.equal(
+            places,
+            [
+              (uri_a, 0, 4),
+              (uri_a, 1, 13),
+              (uri_b, 1, 8),
+              (uri_b, 1, 13),
+              (uri_b, 2, 15),
+              (uri_b, 2, 19),
+            ],
+          )
+        }
+
         .Ok({})
       },
     )

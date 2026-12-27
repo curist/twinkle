@@ -1,138 +1,50 @@
-//! Wasm-level dead code elimination.
+//! Which functions and imports a linked program needs.
 //!
-//! Runs after linking to remove functions and imports that are not
-//! reachable from the final export surface. This catches runtime
-//! helpers, codegen intrinsics, and host imports that the Core IR
-//! DCE cannot see because they are introduced by codegen.
+//! The linker asks this while it links, so that it neither renames nor keeps what cannot be
+//! reached from the final export surface. This catches runtime helpers, codegen intrinsics,
+//! and host imports that the Core IR DCE cannot see because they are introduced by codegen.
 
-use compiler.codegen.linker.{LinkedModule}
-use compiler.codegen.wasm_ir.{ExternMeta, FuncDef, ImportDef, Instr}
+use compiler.codegen.wasm_ir.{ExternMeta, ImportDef, Instr}
 
-// ── Reachability analysis ─────────────────────────────────────────────
-type BfsState = .{ queue: Vector<String>, reachable: Dict<String, Bool> }
+/// The symbols found so far. `queue` has them in the order they were found; the caller goes
+/// through it with a cursor, and adds what the body of each function refers to.
+pub type Reached = .{ queue: Vector<String>, seen: Dict<String, Bool> }
 
-fn enqueue(state: BfsState, sym: String) BfsState {
-  if state.reachable.has(sym) {
+pub fn nothing_reached() Reached {
+  .{ queue: [], seen: Dict.new() }
+}
+
+pub fn add(state: Reached, sym: String) Reached {
+  if state.seen.has(sym) {
     state
   } else {
     state.queue = .append(sym)
-    state.reachable[sym] = true
+    state.seen[sym] = true
     state
   }
 }
 
-fn enqueue_instr_targets(instr: Instr, state: BfsState) BfsState {
-  case instr {
-    .Call(sym) => state.enqueue(sym),
-    .ReturnCall(sym) => state.enqueue(sym),
-    .RefFunc(sym) => state.enqueue(sym),
-    .If(_, then_body, else_body) => {
-      state = enqueue_instrs_targets(then_body, state)
-      enqueue_instrs_targets(else_body, state)
-    },
-    .Block(_, _, body) => enqueue_instrs_targets(body, state),
-    .Loop(_, _, body) => enqueue_instrs_targets(body, state),
-    _ => state,
-  }
-}
-
-fn enqueue_instrs_targets(instrs: Vector<Instr>, state: BfsState) BfsState {
+/// Add the functions that `instrs` refer to.
+pub fn add_targets(state: Reached, instrs: Vector<Instr>) Reached {
   for instr in instrs {
-    state = enqueue_instr_targets(instr, state)
+    state = case instr {
+      .Call(sym) => state.add(sym),
+      .ReturnCall(sym) => state.add(sym),
+      .RefFunc(sym) => state.add(sym),
+      .If(_, then_body, else_body) => state.add_targets(then_body).add_targets(else_body),
+      .Block(_, _, body) => state.add_targets(body),
+      .Loop(_, _, body) => state.add_targets(body),
+      _ => state,
+    }
   }
 
   state
 }
 
-fn compute_reachable(linked: LinkedModule) Dict<String, Bool> {
-  // Build a lookup from func name → FuncDef for traversal
-  func_map: Dict<String, FuncDef> = Dict.new()
-
-  for f in linked.funcs {
-    func_map[f.name] = f
-  }
-
-  // Seed: exports, element segments (indirect call targets), and global
-  // initializers (may contain RefFunc). As in the Core linker DCE, mark
-  // functions reachable when they are queued so duplicates never enter the
-  // worklist.
-  state := BfsState.{ queue: [], reachable: Dict.new() }
-
-  for exp in linked.exports {
-    state = .enqueue(exp.func_sym)
-  }
-
-  for elem in linked.elems {
-    for sym in elem.func_syms {
-      state = .enqueue(sym)
-    }
-  }
-
-  for g in linked.globals {
-    state = enqueue_instrs_targets(g.init, state)
-  }
-
-  // Worklist traversal. Use a cursor instead of repeatedly slicing the vector;
-  // slicing copies the remaining tail and turns traversal quadratic.
-  cursor := 0
-
-  for cursor < state.queue.len() {
-    sym := state.queue[cursor]
-    cursor = .inc()
-
-    case func_map[sym] {
-      .Some(f) => {
-        state = enqueue_instrs_targets(f.body, state)
-      },
-      .None => {},
-    }
-  }
-
-  state.reachable
-}
-
-// ── Public API ────────────────────────────────────────────────────────
-pub fn eliminate_dead_wasm(linked: LinkedModule) LinkedModule {
-  reachable := compute_reachable(linked)
-
-  filtered_funcs := collect f in linked.funcs {
-    if reachable.has(f.name) {
-      f
-    } else {
-      continue
-    }
-  }
-
-  filtered_imports := collect imp in linked.imports {
-    if reachable.has(imp.as_sym) {
-      imp
-    } else {
-      continue
-    }
-  }
-
-  // Keep extern metadata only for externs whose import survived DCE, matched by
-  // (module, name) since ExternMeta carries no as_sym.
-  filtered_extern_meta := collect em in linked.extern_meta {
-    if extern_meta_is_live(em, filtered_imports) {
-      em
-    } else {
-      continue
-    }
-  }
-
-  linked.funcs = filtered_funcs
-  linked.imports = filtered_imports
-  linked.extern_meta = filtered_extern_meta
-  linked
-}
-
-fn extern_meta_is_live(em: ExternMeta, imports: Vector<ImportDef>) Bool {
-  for imp in imports {
-    if imp.module == em.module and imp.name == em.name {
-      return true
-    }
-  }
-
-  false
+/// The metadata of the externs that are among `imports`. They are matched by module and name,
+/// since `ExternMeta` has no symbol.
+pub fn live_extern_meta(metas: Vector<ExternMeta>, imports: Vector<ImportDef>) Vector<ExternMeta> {
+  metas.filter(fn(em) {
+    imports.any(fn(imp) { imp.module == em.module and imp.name == em.name })
+  })
 }
