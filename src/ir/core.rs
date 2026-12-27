@@ -318,13 +318,18 @@ impl CoreExpr {
         }
     }
 
-    /// Whether this assigns the variable `id`.
-    pub fn assigns(&self, id: LocalId) -> bool {
-        if matches!(self.kind, CoreExprKind::Assign { local, .. } if local == id) {
-            return true;
+    /// Whether the variable `id` can be assigned while this runs. During any call another task
+    /// can go on with the top level and assign a module variable.
+    pub fn may_assign(&self, id: LocalId) -> bool {
+        match self.kind {
+            CoreExprKind::Assign { local, .. } if local == id => return true,
+            CoreExprKind::Call { .. } | CoreExprKind::ContractCall { .. } if id.is_global() => {
+                return true;
+            }
+            _ => {}
         }
         let mut found = false;
-        self.for_each_child(&mut |child| found = found || child.assigns(id));
+        self.for_each_child(&mut |child| found = found || child.may_assign(id));
         found
     }
 

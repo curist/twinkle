@@ -585,7 +585,7 @@ fn atomize_all(
         let atom = atomize(operand, next_temp, accum, op_result_mono);
         atoms.push(match operand.kind {
             CoreExprKind::Local(id) | CoreExprKind::GlobalLocal(id)
-                if operands[i + 1..].iter().any(|later| later.assigns(id)) =>
+                if operands[i + 1..].iter().any(|later| later.may_assign(id)) =>
             {
                 let copy = fresh(next_temp);
                 let op = AnfOp::AInit { value: atom };

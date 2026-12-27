@@ -5779,7 +5779,7 @@ impl Lowerer {
             let can_repeat = match operand.kind {
                 CoreExprKind::LitInt(_) | CoreExprKind::LitStr(_) => true,
                 CoreExprKind::Local(variable) | CoreExprKind::GlobalLocal(variable) => {
-                    !steps.iter().any(|(_, later)| later.assigns(variable))
+                    !steps.iter().any(|(_, later)| later.may_assign(variable))
                 }
                 _ => false,
             };

@@ -661,3 +661,25 @@ println("${f(1)} ${total([1, 2, 3, 4, 5, 6])}")
 "#;
     assert_eq!(output_of("returning_operand", source), "[] 7");
 }
+
+#[test]
+fn an_operand_keeps_its_value_when_the_top_level_runs_during_a_call() {
+    let source = r#"
+count := 1
+
+fn wait() Int {
+  Task.yield()
+  count
+}
+
+fn pair(a: Int, b: Int) String { "${a} ${b}" }
+
+fn run() Void { println(pair(count, wait())) }
+
+job := Task.spawn(fn() { run() })
+Task.yield()
+count = 2
+job.await()
+"#;
+    assert_eq!(output_of("changed_during_call", source), "1 2");
+}
