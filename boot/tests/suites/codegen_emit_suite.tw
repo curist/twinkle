@@ -210,9 +210,11 @@ fn test_tail_call_emits_return_call() Result<Void, String> {
 }
 
 fn test_non_tail_call_no_return_call() Result<Void, String> {
-  // fn identity(n: Int) Int { identity(n) }
-  // Body: Let(s1, ACall(identity, [s0]), Atom(ASlot(s1)))
-  // Not a Return — should emit regular call, not return_call
+  // fn identity(n: Int) Int {
+  //   identity(n)
+  //   n
+  // }
+  // The call is not the last step — should emit regular call, not return_call
   func_id := fid(0x101)
   slots: Dict<Int, SlotInfo> = Dict.new()
   slots[0] = SlotInfo.{
@@ -235,7 +237,7 @@ fn test_non_tail_call_no_return_call() Result<Void, String> {
     sid(1),
     PreparedOp.ACall(PreparedAtom.AGlobalFunc(func_id), [PreparedAtom.ASlot(sid(0))]),
     span.unknown(),
-    PreparedExpr.Atom(PreparedAtom.ASlot(sid(1))),
+    PreparedExpr.Atom(PreparedAtom.ASlot(sid(0))),
   )
   prepared := make_one_func_module(
     func_id,

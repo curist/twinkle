@@ -1,0 +1,111 @@
+// A function whose last step is a call of itself runs in one stack frame, with or without a
+// `return`. The depth here would fill the stack of any host many times over.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+steps := 20000000
+
+type Work = { Count(Int, Int), Pause(Int, Int), Finished(Int) }
+
+fn by_if(n: Int, acc: Int) Int {
+  if n == 0 {
+    acc
+  } else {
+    by_if(n - 1, acc + 1)
+  }
+}
+
+fn by_cond(n: Int, acc: Int) Int {
+  cond {
+    n == 0 => acc,
+    n % 2 == 0 => by_cond(n - 1, acc + 1),
+    _ => {
+      next := n - 1
+      by_cond(next, acc + 1)
+    },
+  }
+}
+
+fn by_case(work: Work) Int {
+  case work {
+    .Finished(acc) => acc,
+    .Count(0, acc) => by_case(.Finished(acc)),
+    .Count(n, acc) => by_case(.Pause(n, acc)),
+    .Pause(n, acc) => by_case(.Count(n - 1, acc + 1)),
+  }
+}
+
+fn count_into(total: Cell<Int>, n: Int) {
+  if n > 0 {
+    total.set(total.get() + 1)
+    count_into(total, n - 1)
+  }
+}
+
+fn count_into_by_case(total: Cell<Int>, work: Work) {
+  case work {
+    .Count(0, _) => {},
+    .Count(n, _) => {
+      total.set(total.get() + 1)
+      count_into_by_case(total, .Count(n - 1, 0))
+    },
+    _ => {},
+  }
+}
+
+// Only the second call is the last step. The first one needs its frame.
+fn leaves(depth: Int, acc: Int) Int {
+  if depth == 0 {
+    acc + 1
+  } else {
+    leaves(depth - 1, leaves(depth - 1, acc))
+  }
+}
+
+// The arguments are read before any of them changes.
+fn swap(n: Int, a: String, b: String) String {
+  if n == 0 {
+    "${a}${b}"
+  } else {
+    swap(n - 1, b, a)
+  }
+}
+
+fn test_depth() Result<Void, String> {
+  try assert.equal(by_if(steps, 0), steps)
+  try assert.equal(by_cond(steps, 0), steps)
+  assert.equal(by_case(.Count(steps / 4, 0)), steps / 4)
+}
+
+fn test_depth_without_result() Result<Void, String> {
+  total := Cell.new(0)
+  count_into(total, steps)
+  try assert.equal(total.get(), steps)
+  count_into_by_case(total, .Count(steps, 0))
+  assert.equal(total.get(), 2 * steps)
+}
+
+fn test_results() Result<Void, String> {
+  try assert.equal(leaves(10, 0), 1024)
+  try assert.equal(swap(7, "a", "b"), "ba")
+  assert.equal(swap(8, "a", "b"), "ab")
+}
+
+// A caller that gave up its frame would be missing from the stack trace of an error.
+fn test_other_functions_keep_the_caller() Result<Void, String> {
+  even := "fn even(n: Int) Bool { if n == 0 { true } else { odd(n - 1) } }"
+  odd := "fn odd(n: Int) Bool { if n == 0 { false } else { even(n - 1) } }"
+  wat := try codegen_harness.user_func_wat("${even}\n${odd}\nprintln(even(7))\n", "even")
+  assert.is_false(wat.contains("return_call"))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("self_tail_call")
+    .test("depth does not matter", test_depth)
+    .test("depth does not matter without a result", test_depth_without_result)
+    .test("results are the same", test_results)
+    .test("other functions keep the caller", test_other_functions_keep_the_caller)
+}

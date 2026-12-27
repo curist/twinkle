@@ -82,6 +82,7 @@ use .suites.linker_suite
 use .suites.lint_command_suite
 use .suites.lint_fix_suite
 use .suites.lint_pass_suite
+use .suites.logical_chain_suite
 use .suites.long_programs_suite
 use .suites.loop_exit_suite
 use .suites.loop_optimizations_suite
@@ -149,6 +150,7 @@ use .suites.runtime_suite
 use .suites.runtime_trace_renderer_suite
 use .suites.scripting_string_suite
 use .suites.scripting_vector_suite
+use .suites.self_tail_call_suite
 use .suites.semantic_closure_rebinding_suite
 use .suites.semantic_control_flow_suite
 use .suites.semantic_suite
@@ -202,6 +204,7 @@ runner.run_all([
   assert_helpers_suite.suite(),
   argparse_suite.suite(),
   alias_reexport_suite.suite(),
+  self_tail_call_suite.suite(),
   semantic_suite.suite(),
   semantic_tree_stringify_suite.suite(),
   equality_repro_suite.suite(),
@@ -364,6 +367,7 @@ runner.run_all([
   top_level_capture_suite.suite(),
   top_level_function_reads_suite.suite(),
   open_results_suite.suite(),
+  logical_chain_suite.suite(),
   open_operators_suite.suite(),
   missing_annotations_suite.suite(),
   alias_constructors_suite.suite(),

@@ -124,6 +124,10 @@ pub type EmitCtx = .{
   array_locals: Dict<Int, Int>,
   // The vectors whose array is loaded here. Loops inside are not emitted twice again.
   loaded: Dict<Int, LoopVec>,
+  // The code being emitted ends the function without a `return`. A call there gives up the
+  // frame of the function only if it calls the function itself: any other caller would be
+  // missing from the stack trace of an error.
+  self_tail_calls_only: Bool,
 }
 
 pub fn current_prepared_func(ctx: EmitCtx) PreparedFunc? {

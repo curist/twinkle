@@ -136,6 +136,18 @@ test("web command satisfies internal task imports without JSPI when they are unu
   assert.match(result.stdout, /hello/);
 });
 
+test("web run compiles a long condition on the engine's own stack", async () => {
+  // Safari gives a worker so little stack that forty parts were too many.
+  const parts = Array.from({ length: 600 }, (_, i) => `x == ${i}`).join(" or ");
+  const result = await command(["run", "/input/main.tw"], {
+    source: `fn known(x: Int) Bool {\n  ${parts}\n}\nprintln("\${known(599)} \${known(600)}")\n`,
+    env: { NO_COLOR: "1" },
+  });
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "true false");
+});
+
 test("web run compiles a function of many statements on the engine's own stack", async () => {
   // The browser sets the stack size, so here only the compiler's own economy helps.
   const count = 180;

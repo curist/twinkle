@@ -13,8 +13,8 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
   ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, expr_starts, pattern_leaf_idents, pattern_variables,
-  punned_value, rebinds_of, returns_early,
+  Stmt, StringPart, TypeExpr, UnOp, expr_starts, logical_chain, pattern_leaf_idents,
+  pattern_variables, punned_value, rebinds_of, returns_early,
 }
 use .builtin_refs
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
@@ -5801,8 +5801,8 @@ fn is_meta_var(ty: MonoType) Bool {
 fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
   case op {
     .Assign => synth_assign_op(lhs, rhs, s, ctx, diags),
-    .LogicalAnd => synth_bool_op(lhs, rhs, s, ctx, diags),
-    .LogicalOr => synth_bool_op(lhs, rhs, s, ctx, diags),
+    .LogicalAnd => synth_bool_op(op, lhs, rhs, ctx, diags),
+    .LogicalOr => synth_bool_op(op, lhs, rhs, ctx, diags),
     .Eq => synth_eq_op(lhs, rhs, s, ctx, diags),
     .Ne => synth_eq_op(lhs, rhs, s, ctx, diags),
     .Range => synth_range_op(lhs, rhs, s, ctx, diags),
@@ -6642,12 +6642,23 @@ fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags
   rr.ctx.synth_operator(.Arithmetic(op), lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
 }
 
-fn synth_bool_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
-  lr := ctx.synth(lhs, diags)
-  u1 := lr.ctx.unify(lr.ty, MonoType.Bool, lhs.span, lr.diags)
-  rr := u1.ctx.synth(rhs, u1.diags)
-  u2 := rr.ctx.unify(rr.ty, MonoType.Bool, rhs.span, rr.diags)
-  .{ ty: MonoType.Bool, ctx: u2.ctx, diags: u2.diags }
+// A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have
+// little of it.
+fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+  chain := logical_chain(op, lhs, rhs)
+
+  for operand in chain.operands {
+    r := ctx.synth(operand, diags)
+    u := r.ctx.unify(r.ty, MonoType.Bool, operand.span, r.diags)
+    ctx = u.ctx
+    diags = u.diags
+  }
+
+  for inner in chain.inner {
+    ctx = .set_type_map(inner.id, .Bool)
+  }
+
+  .{ ty: MonoType.Bool, ctx, diags }
 }
 
 // The types of the side that was checked first and of the other one.

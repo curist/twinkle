@@ -257,6 +257,33 @@ pub fn punned_value(entry: RecordEntry) Expr {
   .{ id: -1 - entry.span.start, kind: .Ident(entry.name), span: entry.span }
 }
 
+/// `a or b or c`, which nests to the left as `(a or b) or c`: its operands in the order of the
+/// source, and the nodes inside it that are part of the chain themselves.
+pub type LogicalChain = .{ operands: Vector<Expr>, inner: Vector<Expr> }
+
+pub fn logical_chain(op: BinOp, lhs: Expr, rhs: Expr) LogicalChain {
+  backwards := [rhs]
+  inner: Vector<Expr> = []
+  first := lhs
+
+  for true {
+    case first.kind {
+      .Binary(child, left, right) => {
+        if child != op {
+          break
+        }
+
+        inner = .append(first)
+        backwards = .append(right)
+        first = left
+      },
+      _ => break,
+    }
+  }
+
+  .{ operands: backwards.append(first).reverse(), inner }
+}
+
 /// `for true { .. }` without a `break` of its own.
 pub fn is_endless_loop(loop_stmt: ForStmt) Bool {
   case loop_stmt.condition {

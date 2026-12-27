@@ -155,6 +155,7 @@ pub fn emit_module(
     growing_arrays: Dict.new(),
     array_locals: Dict.new(),
     loaded: Dict.new(),
+    self_tail_calls_only: false,
   }
 
   // Emit user functions
@@ -1196,9 +1197,16 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     growing_arrays,
     array_locals,
     loaded: Dict.new(),
+    self_tail_calls_only: false,
   }
 
-  body_instrs := emit_expr(prepared.body, expected(prepared.return_mono, ctx.env), ctx, [])
+  ctx.self_tail_calls_only = ends_in_self_call(prepared.body, ctx)
+  result := expected(prepared.return_mono, ctx.env)
+  body_instrs := if ctx.self_tail_calls_only {
+    emit_tail_expr(prepared.body, result, ctx, [])
+  } else {
+    emit_expr(prepared.body, result, ctx, [])
+  }
 
   sym := lookup_func_sym(base_ctx.func_sym_map, func.func_id)
   fd := FuncDef.{
@@ -1488,6 +1496,15 @@ fn emit_tail_let(
         return buf.append(.Unreachable)
       },
       .Void => {
+        // Other calls without a result keep their caller, with a `return` too.
+        if ctx.self_tail_calls_only
+          and ends_in_self_call(.Let(cur_local, cur_op, cur_sp, cur_body), ctx) {
+          case try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, true, ctx, buf) {
+            .Some(out) => return out,
+            .None => {},
+          }
+        }
+
         buf = emit_op(cur_local, cur_op, .Some(entry.val_type), result_mono, ctx, buf)
 
         case cur_body {
@@ -1528,6 +1545,34 @@ fn emit_tail_let(
 }
 
 // ── Tail-call detection ────────────────────────────────────────────────
+// Whether the last thing that `expr` does, on some path, is to call the current function and
+// hand on its result.
+fn ends_in_self_call(expr: PreparedExpr, ctx: EmitCtx) Bool {
+  cur := expr
+
+  for true {
+    case cur {
+      .Let(local, op, _, body) => case body {
+        .Let(_, _, _, _) => cur = body,
+        .Atom(.ASlot(result)) => return result.id == local.id and op_ends_in_self_call(op, ctx),
+        _ => return false,
+      },
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+fn op_ends_in_self_call(op: PreparedOp, ctx: EmitCtx) Bool {
+  case op {
+    .ACall(callee, _) => calls_current_func(callee, ctx),
+    .AIf(_, then_e, else_e) => ends_in_self_call(then_e, ctx) or ends_in_self_call(else_e, ctx),
+    .AMatch(_, arms) => arms.any(fn(arm) { ends_in_self_call(arm.body, ctx) }),
+    _ => false,
+  }
+}
+
 type IfPrefixBinding = .{ slot: SlotId, op: PreparedOp }
 
 type TailIfSpineFrame = .{
@@ -1681,6 +1726,18 @@ fn try_emit_tail_op(
     return .None
   }
 
+  case body {
+    .Return(_) => ctx.self_tail_calls_only = false,
+    _ => {},
+  }
+
+  case op {
+    .ACall(callee, _) => if ctx.self_tail_calls_only and !calls_current_func(callee, ctx) {
+      return .None
+    },
+    _ => {},
+  }
+
   case op {
     .ACall(.AGlobalFunc(fid), args) => {
       // Direct tail call — only for non-builtin, non-vector-marshaled functions.
@@ -1783,6 +1840,13 @@ fn try_emit_tail_op(
       )
     },
     _ => .None,
+  }
+}
+
+fn calls_current_func(callee: PreparedAtom, ctx: EmitCtx) Bool {
+  case callee {
+    .AGlobalFunc(fid) => ctx.current_func_id.map(fn(own) { own.id == fid.id }).unwrap_or(false),
+    _ => false,
   }
 }
 

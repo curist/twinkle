@@ -96,3 +96,20 @@ pub type AnfModule = .{
   global_monos: Dict<Int, MonoType>,
   lib_exports: Vector<LibExport>,
 }
+
+// ── Chains of bindings ──────────────────────────────────────────────
+/// The part of a `Let` before its body. A function of many statements is one long chain of
+/// them. A pass that follows the chain in a loop, and puts it together again with `bind_all`,
+/// needs no stack for it.
+pub type Binding = .{ local: LocalId, op: AnfOp, sp: Span }
+
+pub fn bind_all(bindings: Vector<Binding>, last: AnfExpr) AnfExpr {
+  expr := last
+
+  for i in 0..bindings.len() {
+    b := bindings[bindings.len() - 1 - i]
+    expr = .Let(b.local, b.op, b.sp, expr)
+  }
+
+  expr
+}

@@ -2,26 +2,32 @@
 //!
 //! A division that traps is left as it is: it traps when it runs, not in the compiler.
 
-use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, Binding, bind_all}
 use compiler.core_ir.{BinOp, UnOp}
 
 pub type FoldResult = .{ expr: AnfExpr, changed: Bool }
 
 pub fn constant_fold(expr: AnfExpr) FoldResult {
-  case expr {
-    .Let(local, op, sp, body) => case try_fold_op(op) {
-      .Some(folded) => {
-        body_r := constant_fold(body)
-        .{ expr: .Let(local, .AInit(folded), sp, body_r.expr), changed: true }
+  bindings: Vector<Binding> = []
+  changed := false
+  rest := expr
+
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        r := case try_fold_op(op) {
+          .Some(folded) => OpFoldResult.{ op: .AInit(folded), changed: true },
+          .None => constant_fold_op(op),
+        }
+        bindings = .append(.{ local, op: r.op, sp })
+        changed = changed or r.changed
+        rest = body
       },
-      .None => {
-        op_r := constant_fold_op(op)
-        body_r := constant_fold(body)
-        .{ expr: .Let(local, op_r.op, sp, body_r.expr), changed: op_r.changed or body_r.changed }
-      },
-    },
-    _ => .{ expr, changed: false },
+      _ => break,
+    }
   }
+
+  .{ expr: bind_all(bindings, rest), changed }
 }
 
 fn try_fold_op(op: AnfOp) Atom? {

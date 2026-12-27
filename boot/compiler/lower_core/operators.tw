@@ -1,6 +1,6 @@
 //! Operator mapping and unit-variant equality helpers for Core lowering.
 
-use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
+use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp, logical_chain}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
@@ -331,6 +331,47 @@ fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExp
   .None
 }
 
+fn lower_logical(
+  ctx: LowerCtx,
+  ast_op: AstBinOp,
+  lhs: Expr,
+  rhs: Expr,
+  ty: MonoType,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  operands: Vector<CoreExpr> = []
+
+  for operand in logical_chain(ast_op, lhs, rhs).operands {
+    r := lower_expr_fn(ctx, operand)
+    ctx = r.ctx
+    operands = .append(r.expr)
+  }
+
+  .{ expr: join_logical(ast_op, operands, 0, operands.len(), ty), ctx }
+}
+
+// Joins the operands from `start` up to `end`. How they are grouped changes neither the result
+// nor which of them run, so halving them keeps a long chain from nesting deeply in later passes.
+fn join_logical(ast_op: AstBinOp, operands: Vector<CoreExpr>, start: Int, end: Int, ty: MonoType) CoreExpr {
+  if end - start == 1 {
+    return operands[start]
+  }
+
+  middle := start + (end - start + 1) / 2
+  left := join_logical(ast_op, operands, start, middle, ty)
+  right := join_logical(ast_op, operands, middle, end, ty)
+  s := left.span.merge(right.span)
+
+  // `a and b` is `if a { b } else { false }`, `a or b` is `if a { true } else { b }`.
+  decided: CoreExpr = .{ kind: .LitBool(ast_op == .LogicalOr), ty: .Bool, span: s }
+  kind: CoreExprKind = if ast_op == .LogicalOr {
+    .If(left, decided, right)
+  } else {
+    .If(left, right, decided)
+  }
+  .{ kind, ty, span: s }
+}
+
 pub fn lower_binary(
   ctx: LowerCtx,
   ast_op: AstBinOp,
@@ -375,30 +416,8 @@ pub fn lower_binary(
         ctx: rr.ctx,
       }
     },
-    .LogicalAnd => {
-      lr := lower_expr_fn(ctx, lhs)
-      rr := lower_expr_fn(lr.ctx, rhs)
-      .{
-        expr: .{
-          kind: .If(lr.expr, rr.expr, .{ kind: .LitBool(false), ty: .Bool, span: s }),
-          ty,
-          span: s,
-        },
-        ctx: rr.ctx,
-      }
-    },
-    .LogicalOr => {
-      lr := lower_expr_fn(ctx, lhs)
-      rr := lower_expr_fn(lr.ctx, rhs)
-      .{
-        expr: .{
-          kind: .If(lr.expr, .{ kind: .LitBool(true), ty: .Bool, span: s }, rr.expr),
-          ty,
-          span: s,
-        },
-        ctx: rr.ctx,
-      }
-    },
+    .LogicalAnd => lower_logical(ctx, ast_op, lhs, rhs, ty, lower_expr_fn),
+    .LogicalOr => lower_logical(ctx, ast_op, lhs, rhs, ty, lower_expr_fn),
     _ => {
       lr := lower_expr_fn(ctx, lhs)
       rr := lower_expr_fn(lr.ctx, rhs)

@@ -3,7 +3,7 @@
 //!
 //! Also provides subst_atom for general atom substitution.
 
-use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, FieldAtom}
+use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, Binding, FieldAtom, bind_all}
 use compiler.anf_analysis.{collect_assigned_locals, op_atoms, set_has}
 use compiler.core_ir.{LocalId}
 use compiler.opt.analysis.{bodies}
@@ -13,18 +13,26 @@ pub type PropResult = .{ expr: AnfExpr, changed: Bool }
 
 // ── subst_atom ──────────────────────────────────────────────────────
 pub fn subst_atom(expr: AnfExpr, target: LocalId, replacement: Atom) AnfExpr {
-  case expr {
-    .Let(local, op, sp, body) => {
-      new_op := subst_op(op, target, replacement)
+  bindings: Vector<Binding> = []
+  rest := expr
 
-      // Shadow-stop guard: if this Let rebinds target, don't substitute in body
-      new_body := if local.id == target.id {
-        body
-      } else {
-        subst_atom(body, target, replacement)
-      }
-      AnfExpr.Let(local, new_op, sp, new_body)
-    },
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        bindings = .append(.{ local, op: subst_op(op, target, replacement), sp })
+        rest = body
+
+        // This binding takes the place of `target` in what follows.
+        if local.id == target.id {
+          return bind_all(bindings, rest)
+        }
+      },
+      _ => break,
+    }
+  }
+
+  last := case rest {
+    .Let(_, _, _, _) => rest,
     .Atom(a) => .Atom(subst_atom_val(a, target, replacement)),
     .Return(.Some(a)) => .Return(.Some(subst_atom_val(a, target, replacement))),
     .Return(.None) => .Return(.None),
@@ -32,6 +40,7 @@ pub fn subst_atom(expr: AnfExpr, target: LocalId, replacement: Atom) AnfExpr {
     .Break(.None) => .Break(.None),
     .Continue => .Continue,
   }
+  bind_all(bindings, last)
 }
 
 fn subst_atom_val(a: Atom, target: LocalId, replacement: Atom) Atom {
@@ -192,37 +201,39 @@ fn copy_prop_inner(
   free_var_uses: Dict<Int, Bool>,
   written: Written,
 ) PropResult {
-  case expr {
-    .Let(local, op, sp, body) => case op {
-      .AInit(lit) => {
-        use_count := uses[local.id].unwrap_or(0)
+  bindings: Vector<Binding> = []
+  changed := false
+  rest := expr
 
-        if !set_has(free_var_uses, local.id)
-          and (can_propagate(lit, use_count, set_has(written.locals, local.id), written)
-            or use_count == 1 and !set_has(written.locals, local.id) and used_at_once(body, local)) {
-          new_body := subst_atom(body, local, lit)
-          return .{ expr: new_body, changed: true }
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        case op {
+          .AInit(lit) => {
+            use_count := uses[local.id].unwrap_or(0)
+
+            if !set_has(free_var_uses, local.id)
+              and (can_propagate(lit, use_count, set_has(written.locals, local.id), written)
+                or use_count == 1 and !set_has(written.locals, local.id)
+                and used_at_once(body, local)) {
+              rest = subst_atom(body, local, lit)
+              changed = true
+              break
+            }
+          },
+          _ => {},
         }
 
-        // Fall through to recursive case
         op_result := copy_prop_op(op, uses, free_var_uses, written)
-        body_result := copy_prop_inner(body, uses, free_var_uses, written)
-        .{
-          expr: .Let(local, op_result.op, sp, body_result.expr),
-          changed: op_result.changed or body_result.changed,
-        }
+        bindings = .append(.{ local, op: op_result.op, sp })
+        changed = changed or op_result.changed
+        rest = body
       },
-      _ => {
-        op_result := copy_prop_op(op, uses, free_var_uses, written)
-        body_result := copy_prop_inner(body, uses, free_var_uses, written)
-        .{
-          expr: .Let(local, op_result.op, sp, body_result.expr),
-          changed: op_result.changed or body_result.changed,
-        }
-      },
-    },
-    _ => .{ expr, changed: false },
+      _ => break,
+    }
   }
+
+  .{ expr: bind_all(bindings, rest), changed }
 }
 
 type OpPropResult = .{ op: AnfOp, changed: Bool }

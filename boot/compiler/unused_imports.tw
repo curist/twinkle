@@ -517,8 +517,9 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
     },
     .Unary(_, e) => collect_used_names_expr(e, used),
     .Binary(_, l, r) => {
-      collect_used_names_expr(l, used)
+      // The left side last: a long chain nests there, and a last call needs no stack.
       collect_used_names_expr(r, used)
+      collect_used_names_expr(l, used)
     },
     .Call(callee, args) => {
       collect_used_names_expr(callee, used)
