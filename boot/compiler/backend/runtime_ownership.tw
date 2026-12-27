@@ -1,12 +1,13 @@
-//! Decides where a vector may be reachable through a second reference, so that updates
-//! can ask at run time whether they may happen in place.
+//! Decides where a vector or a dict may be reachable through a second reference, so that
+//! updates can ask at run time whether they may happen in place.
 //!
-//! A vector header carries ownership bits (see `codegen/runtime/owned_vec.tw`). They may
-//! be set only while a single live reference leads to the header. This pass keeps that
-//! true: it inserts a `retire`, which clears the bits for good, wherever a second
-//! reference may start to matter, and turns persistent updates into `set_owned`.
+//! The header of a vector or a dict carries ownership bits (see `codegen/runtime/owned_vec.tw`
+//! and `flat_dict.tw`). They may be set only while a single live reference leads to the
+//! header. This pass keeps that true: it inserts a `retire`, which clears the bits for good,
+//! wherever a second reference may start to matter, and turns persistent updates into owned
+//! ones. What is said about vectors below holds for dicts, whose updates are `set` and `remove`.
 //!
-//! References are tracked for local slots, for the vector fields of records held in
+//! References are tracked for local slots, for the vector and dict fields of records held in
 //! slots, and for globals. Anything stored elsewhere (containers, enums, cells,
 //! closures, host calls) is retired as it is stored, and stays so.
 //!
@@ -17,7 +18,8 @@
 //!   - A copy that would cause that retires the vector itself, once, instead.
 //!   - `append` and `drop_last` on an unboxed vector count as updates. If the vector is
 //!     still used they stay as they are, and make a new one.
-//! Across functions the only fact is whether a parameter is only ever read.
+//! Across functions the only fact is whether a parameter is only ever read, or retired by
+//! the function itself where it stores it.
 //!
 //! A missed opportunity costs a copy. A missed retire would corrupt a value, so every
 //! operation that is not known here counts as storing its arguments.
@@ -41,32 +43,42 @@ use compiler.type_util.{subst_type_params}
 use lib.source.span
 use lib.source.span.{Span}
 
-// ── Types that can hold an owned vector ─────────────────────────────
-type Storage = { Boxed, Unboxed(ElemFamily) }
+// ── Types that can hold an owned vector or dict ─────────────────────
+type Storage = { Boxed, Unboxed(ElemFamily), Table }
 
 type Shape = {
-  // Holds no vector that is ever updated through `set_owned`, or only retired ones.
+  // Holds nothing that is ever updated by an owned update, or only what is retired.
   Plain,
-  Vec(Storage),
-  // The tracked fields, and the one that each node of the record belongs to (see below).
+  // A vector or a dict.
+  Single(Storage),
+  // The tracked fields, and for each node of the record the way to it (see below).
   Rec(TypeId, Vector<TrackedField>, Vector<TrackedField>),
 }
 
 // `at` is the first node of the field, counted from the first of the record.
 type TrackedField = .{ field: FieldId, mono: MonoType, shape: Shape, at: Int }
 
+// Records in records can lead to very many vectors and dicts. Fields beyond this number are not
+// followed, what is stored in them is retired.
+followed_in_record := 256
+
 type ShapeCtx = .{
   env: ResolvedEnv,
-  // Element types of the vectors that some update may own.
+  // The vector and dict types that some update may own.
   updated: Dict<String, Bool>,
   cache: Cell<Dict<String, Shape>>,
 }
 
 fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
   case ty {
-    .Vector(elem) => cond {
-      !ctx.updated.has(elem.type_key()) => .Plain,
-      _ => .Vec(elem_family_of(ty).map(fn(f) { Storage.Unboxed(f) }).unwrap_or(.Boxed)),
+    .Vector(_) => cond {
+      !ctx.updated.has(ty.type_key()) => .Plain,
+      _ => .Single(elem_family_of(ty).map(fn(f) { Storage.Unboxed(f) }).unwrap_or(.Boxed)),
+    },
+    .Dict(_, _) => if ctx.updated.has(ty.type_key()) {
+      .Single(.Table)
+    } else {
+      .Plain
     },
     .Named(tid, args) => {
       key := ty.type_key()
@@ -82,7 +94,8 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
           for f, i in fields {
             field_ty := subst_type_params(f.ty, params, args)
             field_shape := ctx.shape_of(field_ty)
-            if field_shape.is_tracked() {
+            if field_shape.is_tracked()
+              and nodes.len() + field_shape.node_count() <= followed_in_record {
               tracked_field := TrackedField.{
                 field: .{ id: i },
                 mono: field_ty,
@@ -112,7 +125,7 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
 // The field once for each of its nodes, with only what that node stands for.
 fn parts(f: TrackedField) Vector<TrackedField> {
   case f.shape {
-    .Rec(tid, inner, _) => collect g in inner {
+    .Rec(tid, _, nodes) => collect g in nodes {
       f.shape = .Rec(tid, [g], [g])
       f
     },
@@ -133,10 +146,11 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
   shape := ctx.shape_of(info.mono)
   case shape {
     .Plain => .Plain,
-    .Vec(_) => case info.wasm_type {
-      .Ref(_, .Named("rt_types__PVec")) => .Vec(.Boxed),
+    .Single(_) => case info.wasm_type {
+      .Ref(_, .Named("rt_types__PVec")) => .Single(.Boxed),
+      .Ref(_, .Named("rt_types__PDict")) => .Single(.Table),
       _ => case pvec_family_of(info.wasm_type) {
-        .Some(f) => .Vec(.Unboxed(f)),
+        .Some(f) => .Single(.Unboxed(f)),
         .None => .Plain,
       },
     },
@@ -148,10 +162,9 @@ fn slot_shape(ctx: ShapeCtx, info: SlotInfo) Shape {
 }
 
 // ── References ──────────────────────────────────────────────────────
-// Every tracked slot or global is a run of nodes: one for a vector, and for a record those of
-// its tracked fields. A field that is a record itself has one node per tracked field of its
-// own, which stands for all vectors below that. So two vectors of a record are never taken
-// for one another only because the record is in another one.
+// Every tracked slot or global is a run of nodes: one for a vector or a dict, and for a record
+// those of its tracked fields. A record in a record has its own nodes there too, so two vectors
+// are never taken for one another only because they are in the same record.
 type Place = .{ first: Int, shape: Shape }
 
 type FuncPlaces = .{
@@ -167,39 +180,14 @@ type FuncPlaces = .{
 fn node_count(s: Shape) Int {
   case s {
     .Plain => 0,
-    .Vec(_) => 1,
+    .Single(_) => 1,
     .Rec(_, _, nodes) => nodes.len(),
-  }
-}
-
-fn nodes_as_field(s: Shape) Int {
-  case s {
-    .Rec(_, fields, _) => fields.len(),
-    _ => s.node_count(),
   }
 }
 
 fn nodes_of(p: Place) Vector<Int> {
   collect i in 0..p.shape.node_count() {
     p.first + i
-  }
-}
-
-// The nodes of the tracked field `i` of a record, or the one of a vector.
-fn nodes_of_field(p: Place, i: Int) Vector<Int> {
-  case p.shape {
-    .Rec(_, fields, _) => collect j in 0..fields[i].shape.nodes_as_field() {
-      p.first + fields[i].at + j
-    },
-    _ => p.nodes_of(),
-  }
-}
-
-// Which tracked field of a record its node `node` belongs to.
-fn field_of_node(s: Shape, node: Int) Int {
-  case s {
-    .Rec(_, fields, _) => fields.count_where(fn(f) { f.at <= node }) - 1,
-    _ => 0,
   }
 }
 
@@ -245,6 +233,9 @@ type Use = .{ node: Int, kind: UseKind, target: Target }
 type VecIds = .{ set: Int, owned: FuncId, retire: FuncId, retire_appended: FuncId }
 
 type CallIds = .{
+  // Updates of a dict, and what replaces them.
+  dict_updates: Dict<Int, FuncId>,
+  retire_dict: FuncId,
   boxed: VecIds,
   // By family.
   unboxed: Dict<String, VecIds>,
@@ -279,6 +270,18 @@ fn call_ids(b: BuiltinRegistry) CallIds {
       readers[b.id("vector$${op}${suffix}").id] = true
     }
   }
+  for op in ["len", "get", "get_unsafe", "has"] {
+    readers[b.id("dict$${op}").id] = true
+  }
+
+  // The result does not share anything with the dict.
+  for suffix in suffixes {
+    readers[b.id("dict$keys${suffix}").id] = true
+  }
+  dict_updates: Dict<Int, FuncId> = Dict.new()
+  for op in ["set", "remove"] {
+    dict_updates[b.id("dict$${op}").id] = b.id("dict$${op}_owned")
+  }
   appends: Dict<Int, Bool> = Dict.new()
   appends[b.id("vector$append").id] = true
   resizes: Dict<Int, Resizing> = Dict.new()
@@ -298,6 +301,8 @@ fn call_ids(b: BuiltinRegistry) CallIds {
     )
   }
   .{
+    dict_updates,
+    retire_dict: b.id("dict$retire"),
     boxed: vec_ids(b, "vector$set_unsafe", "vector$set_owned", ""),
     unboxed,
     appends,
@@ -315,20 +320,29 @@ fn vec_ids(b: BuiltinRegistry, set: String, owned: String, suffix: String) VecId
   }
 }
 
-fn ids_for(ids: CallIds, s: Storage) VecIds {
-  case s {
+fn retire_of(ids: CallIds, s: Storage, appended: Bool) FuncId {
+  vec := case s {
     .Boxed => ids.boxed,
     .Unboxed(f) => ids.unboxed.get(f.mono_key).unwrap(),
+    .Table => return ids.retire_dict,
+  }
+  if appended {
+    vec.retire_appended
+  } else {
+    vec.retire
   }
 }
 
-// The storage whose persistent update `fid` is.
-fn updated_storage(ids: CallIds, fid: FuncId) Storage? {
+// What replaces the persistent update `fid`.
+fn owned_update(ids: CallIds, fid: FuncId) FuncId? {
   if fid.id == ids.boxed.set {
-    return .Some(.Boxed)
+    return .Some(ids.boxed.owned)
   }
-  f := try all_families().find(fn(f) { ids.ids_for(.Unboxed(f)).set == fid.id })
-  .Some(.Unboxed(f))
+  if ids.dict_updates.has(fid.id) {
+    return ids.dict_updates.get(fid.id)
+  }
+  v := try ids.unboxed.values().find(fn(v) { v.set == fid.id })
+  .Some(v.owned)
 }
 
 // The uses of a whole value, one per node.
@@ -337,7 +351,7 @@ fn uses_of(places: FuncPlaces, atom: PreparedAtom, kind: fn(Int) UseKind) Vector
     .None => [],
     .Some(p) => case p.shape {
       .Plain => [],
-      .Vec(_) => [
+      .Single(_) => [
         .{
           node: p.first,
           kind: kind(0),
@@ -397,7 +411,7 @@ fn copy_to_field(places: FuncPlaces, atom: PreparedAtom, dst: Place?, field: Fie
             return places.uses_of(
               atom,
               fn(node) {
-                .Copy([d.first + f.at + f.shape.field_of_node(node)])
+                .Copy([d.first + f.at + node])
               },
             )
           }
@@ -427,7 +441,7 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
       for u in places.use_all([base], .Escape) {
         if u.is_field(field) {
           case dst {
-            .Some(d) => u.kind = .Copy(d.nodes_of_field(out.len())),
+            .Some(d) => u.kind = .Copy([d.first + out.len()]),
             .None => {},
           }
           out = .append(u)
@@ -494,7 +508,7 @@ fn builtin_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, args: Vector<Prepared
     ctx.ids.readers.has(fid.id) => .Read,
     ctx.ids.appends.has(fid.id) => .Append,
     ctx.ids.resizes.has(fid.id) => .Resize(ctx.ids.resizes.get(fid.id).unwrap().append),
-    ctx.ids.updated_storage(fid).is_some() => .Consume,
+    ctx.ids.owned_update(fid).is_some() => .Consume,
     _ => .Escape,
   }
   out: Vector<Use> = []
@@ -550,7 +564,7 @@ fn empty_places() FuncPlaces {
 // ── Which updates ask at run time ───────────────────────────────────
 fn is_update(ids: CallIds, op: PreparedOp) Bool {
   case op {
-    .ACall(.AGlobalFunc(fid), _) => ids.updated_storage(fid).is_some() or ids.resizes.has(fid.id),
+    .ACall(.AGlobalFunc(fid), _) => ids.owned_update(fid).is_some() or ids.resizes.has(fid.id),
     _ => false,
   }
 }
@@ -579,15 +593,16 @@ fn all_lets(body: PreparedExpr) Vector<LetOp> {
   out
 }
 
-fn updated_elements(prepared: PreparedModule, ids: CallIds) Dict<String, Bool> {
+fn updated_types(prepared: PreparedModule, ids: CallIds) Dict<String, Bool> {
   out: Dict<String, Bool> = Dict.new()
   for pf in prepared.funcs {
     for l in all_lets(pf.body) {
       if ids.is_update(l.op) {
         case pf.slots.get(l.sid.id) {
           .Some(info) => case info.mono {
-            .Vector(elem) => out[elem.type_key()] = true,
-            _ => error("runtime ownership: a vector update does not have a vector type"),
+            .Vector(_) => out[info.mono.type_key()] = true,
+            .Dict(_, _) => out[info.mono.type_key()] = true,
+            _ => error("runtime ownership: an update has neither a vector nor a dict type"),
           },
           .None => {},
         }
@@ -718,7 +733,7 @@ fn exit_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, exit: Exit, atom: Prepar
 }
 
 // ── Read-only nodes ─────────────────────────────────────────────────
-// A node is read only unless it is consumed, escapes, or is copied to one that is not.
+// A node is read only unless it is consumed or is copied to one that is not.
 // Solved over the whole program at once, because a parameter may be passed on.
 type ReadOnlyEdges = .{ consumed: Vector<Int>, into: Dict<Int, Vector<Int>> }
 
@@ -760,7 +775,9 @@ fn add_use_edges(edges: ReadOnlyEdges, base: Int, uses: Vector<Use>) ReadOnlyEdg
     src := base + u.node
     case u.kind {
       .Read => {},
+      // These retire what is used, so that whoever passed it on need not.
       .Append => {},
+      .Escape => {},
       .Copy(dsts) => {
         for d in dsts {
           edges = .add_edge(src, base + d)
@@ -1066,19 +1083,34 @@ fn add_retire(r: Retires, key: Int, t: Target) Retires {
 // Two parts of the same field of a record, so that the field is read once for both.
 fn together(before: Target?, t: Target) Target? {
   a := try before
-  f := try a.field
-  g := try t.field
+  if a.atom != t.atom or a.appended != t.appended {
+    return .None
+  }
+  a.field = .Some(try both_parts(try a.field, try t.field))
+  .Some(a)
+}
+
+fn both_parts(f: TrackedField, g: TrackedField) TrackedField? {
+  if f.field.id != g.field.id {
+    return .None
+  }
   case (f.shape, g.shape) {
-    (.Rec(tid, xs, nodes), .Rec(_, ys, _)) => if a.atom == t.atom
-      and f.field.id == g.field.id and a.appended == t.appended {
-      f.shape = .Rec(tid, xs.concat(ys), nodes)
-      a.field = .Some(f)
-      .Some(a)
-    } else {
-      .None
+    (.Rec(tid, xs, nodes), .Rec(_, ys, _)) => {
+      f.shape = .Rec(tid, join_parts(xs, ys), nodes)
+      .Some(f)
     },
     _ => .None,
   }
+}
+
+fn join_parts(xs: Vector<TrackedField>, ys: Vector<TrackedField>) Vector<TrackedField> {
+  for y in ys {
+    xs = case xs.last().and_then(fn(x) { x.both_parts(y) }) {
+      .Some(both) => xs.drop_last().append(both),
+      .None => xs.append(y),
+    }
+  }
+  xs
 }
 
 fn used_elsewhere(uses: Vector<Use>, index: Int, node: Int) Bool {
@@ -1247,7 +1279,7 @@ fn fresh_slot(rw: Rewriter, mono: MonoType, shape: Shape) NewSlot {
   env := rw.ctx.shapes.env
   sid := SlotId.{ id: rw.next_slot }
   typed: ElemRepr? = case shape {
-    .Vec(.Unboxed(f)) => elem_repr_of_mono_key(f.mono_key),
+    .Single(.Unboxed(f)) => elem_repr_of_mono_key(f.mono_key),
     _ => .None,
   }
   repr: ReprKind = case typed {
@@ -1295,13 +1327,8 @@ fn retire_value(
 ) RetireLets {
   case shape {
     .Plain => .{ rw, lets: out },
-    .Vec(storage) => {
-      ids := rw.ctx.ids.ids_for(storage)
-      fid := if appended {
-        ids.retire_appended
-      } else {
-        ids.retire
-      }
+    .Single(storage) => {
+      fid := rw.ctx.ids.retire_of(storage, appended)
       s := rw.scratch_slot(.Void, .Plain, 0)
       .{ rw: s.rw, lets: out.append(.{ sid: s.sid, op: .ACall(.AGlobalFunc(fid), [atom]) }) }
     },
@@ -1450,11 +1477,8 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
       r := rw.rewrite_expr(key_of_branch(sid, 0), b)
       .{ op: .ADefer(r.body), rw: r.rw }
     },
-    .ACall(.AGlobalFunc(fid), args) => case rw.ctx.ids.updated_storage(fid) {
-      .Some(storage) => {
-        owned := rw.ctx.ids.ids_for(storage).owned
-        .{ op: .ACall(.AGlobalFunc(owned), args), rw }
-      },
+    .ACall(.AGlobalFunc(fid), args) => case rw.ctx.ids.owned_update(fid) {
+      .Some(owned) => .{ op: .ACall(.AGlobalFunc(owned), args), rw },
       .None => case rw.ctx.ids.resizes.get(fid.id) {
         // Without a retire here nothing else leads to the vector.
         .Some(r) => if rw.retires.has(key_of_let(sid)) {
@@ -1470,13 +1494,14 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
 }
 
 // ── Entry point ─────────────────────────────────────────────────────
-/// Rewrite every function so that its vector updates check ownership at run time.
+/// Rewrite every function so that its updates of vectors and dicts check ownership at run time.
 pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   ids := call_ids(builtins)
-  shapes := ShapeCtx.{ env, updated: updated_elements(prepared, ids), cache: Cell.new(Dict.new()) }
-  if shapes.updated.len() == 0 {
+  updated := updated_types(prepared, ids)
+  if updated.len() == 0 {
     return prepared
   }
+  shapes := ShapeCtx.{ env, updated, cache: Cell.new(Dict.new()) }
 
   funcs: Dict<Int, PreparedFunc> = Dict.new()
   places: Dict<Int, FuncPlaces> = Dict.new()

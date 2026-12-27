@@ -1,4 +1,4 @@
-//! A debugging aid for updates of vectors that happen in place at run time.
+//! A debugging aid for updates of vectors and dicts that happen in place at run time.
 
 use @std.proc
 

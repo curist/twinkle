@@ -1,5 +1,8 @@
 //! rt.dict — persistent HAMT dictionary with insertion-order tracking.
 //!
+//! This is the form that a dict takes once older versions of it are kept. See `flat_dict.tw`
+//! for the one in which it starts, and for which operations here are replaced or wrapped.
+//!
 //! Mirrors stage0 src/runtime/dict.rs.
 //! Key comparison uses rt.core.eq (structural equality).
 //! Key types: Int (BoxedInt or I31/Byte), String.
@@ -100,6 +103,7 @@ pub fn module() WasmModule {
     get_by_hash_fn(),
     make_fn(),
     len_fn(),
+    order_array_fn(),
     keys_fn(),
     has_fn(),
     get_fn(),
@@ -4794,6 +4798,24 @@ fn len_fn() FuncDef {
   }
 }
 
+// ── order_array(dict: PDict?) -> Array ───────────────────────────────────────
+// The keys in order, null for a tombstone. The array belongs to the caller.
+fn order_array_fn() FuncDef {
+  .{
+    name: "order_array",
+    params: [pdict_NULL],
+    results: [arr_REF],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_PDICT, pd_ORDER),
+      .RefAsNonNull,
+      .Call("arr_to_array"),
+    ],
+  }
+}
+
 // ── keys(dict: PDict?) -> PVec ───────────────────────────────────────────────
 fn keys_fn() FuncDef {
   // p0=dict; L1=flat, L2=n, L3=dst, L4=i, L5=j, L6=elem
@@ -4805,10 +4827,7 @@ fn keys_fn() FuncDef {
     // The order may hold tombstones, and it belongs to the dict, so the result is a copy.
     body: [
       .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(t_PDICT, pd_ORDER),
-      .RefAsNonNull,
-      .Call("arr_to_array"),
+      .Call("order_array"),
       .LocalSet(1),
       .LocalGet(1),
       .RefAsNonNull,

@@ -426,6 +426,9 @@ fn builtin_abi(name: String) AbiContract {
     "vector$builder_from" => abi([pvec_n()], [arr_()]),
     "dict$new" => abi([], [dict_()]),
     "dict$set" => abi([dict_n(), .Anyref, .Anyref], [dict_()]),
+    "dict$set_owned" => abi([dict_n(), .Anyref, .Anyref], [dict_()]),
+    "dict$remove_owned" => abi([dict_n(), .Anyref], [dict_()]),
+    "dict$retire" => abi([dict_n()], []),
     "dict$keys" => abi([dict_n()], [pvec_()]),
     "dict$get" => abi([dict_n(), .Anyref], [.Anyref]),
     "dict$len" => abi([dict_n()], [.I32]),
@@ -846,6 +849,10 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .concat(resize_rt_defs("_bool"))
     .concat(resize_rt_defs("_f64"))
     .concat(resize_rt_defs("_byte"))
+    // Runtime ownership of dicts.
+    .append(rt("dict$retire", "rt.dict", "retire", .None))
+    .append(rt("dict$set_owned", "rt.dict", "set_owned", .None))
+    .append(rt("dict$remove_owned", "rt.dict", "remove_owned", .None))
 }
 
 // ── Full registry ──

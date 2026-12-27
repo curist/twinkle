@@ -1182,10 +1182,7 @@ fn keys_fn(f: Family) FuncDef {
     locals: [builder_null(), .I32, .I32, leaf_null(f), .Anyref],
     body: ins([
       .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(t_dict, 2),
-      .RefAsNonNull,
-      .Call("rt_arr__to_array"),
+      .Call("order_array"),
       .LocalSet(1),
       .LocalGet(0),
       .RefAsNonNull,

@@ -1,0 +1,965 @@
+//! Flat storage of dicts.
+//!
+//! A dict starts as a flat table: an array of keys and values in the order in which they
+//! were added, and an index of open addressing into it. A single header leads to the two
+//! arrays, so whoever owns the header updates them in place. `backend/runtime_ownership.tw`
+//! calls `retire` on a header before a second reference to it matters, which gives up the
+//! ownership for good.
+//!
+//! An update of a shared dict makes a new one. A flat dict is copied when it is small, or when
+//! enough updates in place have paid for the copy. Otherwise it becomes a tree (see
+//! `dict.tw`) in its own header, once, and the new dict shares nearly all of it. A tree that
+//! then has a single owner for as many updates as it has entries becomes flat again. So no
+//! sequence of updates copies more than a constant number of entries per update, and no
+//! early copy of a dict makes it slow for good.
+//!
+//! `with_flat_dicts` puts these operations around those for trees.
+
+use compiler.codegen.runtime.owned_vec.{add_functions}
+use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, Instr, TypeDef, ValType, WasmModule}
+
+t_DICT := "rt_types__PDict"
+t_NODE := "rt_types__HamtNode"
+t_ENTRY := "rt_types__HamtEntry"
+t_ORDER := "rt_types__PVec"
+t_SLOTS := "rt_types__ArrayI64"
+t_ENTRIES := "rt_types__Array"
+t_INT := "rt_types__BoxedInt"
+t_STRING := "rt_types__String"
+// Entries of a dict, not counting the removed ones.
+pd_SIZE := 0
+// The tree. Null while the dict is flat, like the order.
+pd_ROOT := 1
+pd_ORDER := 2
+// Entries that were removed but still take a place in the order.
+pd_REMOVED := 3
+// 1 if the reference that an update is given is the only one to this header.
+pd_OWN := 4
+// Flat: updates since the last copy. Tree: updates by a single owner.
+pd_UPDATES := 5
+// The index. 0 is a free slot. Any other holds 32 bits of the hash, and below them one more
+// than the number of the entry. The slot of a removed entry stays until another takes it.
+pd_SLOTS := 6
+// Key and value of each entry in turn, null for a removed one. Null in a tree.
+pd_ENTRIES := 7
+// A shared dict of so many entries is always copied.
+small := 8
+// An update in place pays for copying so many entries later.
+copied_per_update := 16
+first_room := 4
+
+fn dict_null() ValType {
+  .Ref(true, .Named(t_DICT))
+}
+
+fn dict_ref() ValType {
+  .Ref(false, .Named(t_DICT))
+}
+
+fn slots_null() ValType {
+  .Ref(true, .Named(t_SLOTS))
+}
+
+fn entries_null() ValType {
+  .Ref(true, .Named(t_ENTRIES))
+}
+
+/// Give dicts flat storage. With `always_copy` no update takes a dict for its own, although
+/// the marks are kept.
+pub fn with_flat_dicts(modules: Vector<WasmModule>, always_copy: Bool) Vector<WasmModule> {
+  collect m in modules {
+    m.types = .map(add_fields)
+    if m.namespace == "rt.dict" {
+      m = add_operations(m, always_copy)
+    }
+    m
+  }
+}
+
+fn add_fields(t: TypeDef) TypeDef {
+  case t {
+    .Struct("PDict", fields, sup, is_final) => {
+      as_before := collect f, i in fields {
+        if i == pd_ORDER {
+          f.ty = .Ref(true, .Named("PVec"))
+        }
+        f
+      }
+      added: Vector<FieldDef> = [
+        .{ name: .Some("own"), mutable: true, ty: .I32 },
+        .{ name: .Some("updates"), mutable: true, ty: .I32 },
+        .{ name: .Some("slots"), mutable: true, ty: .Ref(true, .Named("ArrayI64")) },
+        .{ name: .Some("entries"), mutable: true, ty: .Ref(true, .Named("Array")) },
+      ]
+      .Struct("PDict", as_before.concat(added), sup, is_final)
+    },
+    _ => t,
+  }
+}
+
+fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
+  replacements := [make_fn(), has_fn(), get_fn()]
+  wrappers := [order_array_fn(), set_fn(), remove_fn()]
+  kept := m.funcs.filter(fn(f) { !replacements.any(fn(r) { r.name == f.name }) })
+  m.funcs = collect f in kept {
+    f.body = init_fields(f.body)
+    if wrappers.any(fn(w) { w.name == f.name }) {
+      f.name = tree_name(f.name)
+    }
+    f
+  }
+
+  // The exports of these names stay valid.
+  m.funcs = .concat(replacements).concat(wrappers)
+  m.globals = .concat(
+    [
+      GlobalDef.{
+        name: "no_slots",
+        mutable: false,
+        ty: .Ref(false, .Named(t_SLOTS)),
+        init: [.I64Const(0), .ArrayNewFixed(t_SLOTS, 1)],
+      },
+      GlobalDef.{
+        name: "no_entries",
+        mutable: false,
+        ty: .Ref(false, .Named(t_ENTRIES)),
+        init: [.ArrayNewFixed(t_ENTRIES, 0)],
+      },
+    ],
+  )
+  add_functions(
+    m,
+    [
+      key_eq_fn(),
+      find_fn(),
+      fill_slot_fn(),
+      refill_slot_fn(),
+      rebuild_fn(),
+      copy_fn(),
+      to_tree_fn(),
+      to_flat_fn(),
+      put_fn(),
+      take_fn(),
+      independent_fn(),
+      retire_fn(),
+      set_owned_fn(always_copy),
+      remove_owned_fn(always_copy),
+    ],
+  )
+}
+
+fn tree_name(name: String) String {
+  "${name}_tree"
+}
+
+// The operations on trees make a header from the first four fields.
+fn init_fields(body: Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    out = case instr {
+      .StructNew("rt_types__PDict") => out.concat([
+        .I32Const(0),
+        .I32Const(0),
+        .RefNull(.Named(t_SLOTS)),
+        .RefNull(.Named(t_ENTRIES)),
+        instr,
+      ]),
+      .If(ty, a, b) => out.append(.If(ty, init_fields(a), init_fields(b))),
+      .Block(label, ty, a) => out.append(.Block(label, ty, init_fields(a))),
+      .Loop(label, ty, a) => out.append(.Loop(label, ty, init_fields(a))),
+      _ => out.append(instr),
+    }
+  }
+  out
+}
+
+// ── Building blocks ─────────────────────────────────────────────────
+// Expressions are lists of instructions that leave one value.
+type Expr = Vector<Instr>
+
+fn seq(parts: Vector<Expr>) Expr {
+  out: Expr = []
+  for p in parts {
+    out = .concat(p)
+  }
+  out
+}
+
+fn local(i: Int) Expr {
+  [.LocalGet(i)]
+}
+
+fn int(n: Int) Expr {
+  [.I32Const(n)]
+}
+
+fn calc(a: Expr, b: Expr, op: Instr) Expr {
+  a.concat(b).append(op)
+}
+
+fn assign(i: Int, value: Expr) Expr {
+  value.append(.LocalSet(i))
+}
+
+fn when(condition: Expr, body: Expr) Expr {
+  condition.append(.If(.None, body, []))
+}
+
+fn choose(condition: Expr, ty: ValType, yes: Expr, no: Expr) Expr {
+  condition.append(.If(.Some(ty), yes, no))
+}
+
+fn call(name: String, args: Vector<Expr>) Expr {
+  seq(args).append(.Call(name))
+}
+
+fn give(value: Expr) Expr {
+  value.append(.Return)
+}
+
+// Field `i` of the dict in the local `d`.
+fn field(d: Int, i: Int) Expr {
+  [.LocalGet(d), .RefAsNonNull, .StructGet(t_DICT, i)]
+}
+
+fn set_field(d: Int, i: Int, value: Expr) Expr {
+  seq([[.LocalGet(d), .RefAsNonNull], value, [.StructSet(t_DICT, i)]])
+}
+
+fn add_to_field(d: Int, i: Int, n: Int) Expr {
+  set_field(d, i, calc(field(d, i), int(n), .I32Add))
+}
+
+fn is_flat(d: Int) Expr {
+  field(d, pd_ENTRIES).concat([.RefIsNull, .I32Eqz])
+}
+
+// The entries of a flat dict, with the removed ones.
+fn entry_count(d: Int) Expr {
+  calc(field(d, pd_SIZE), field(d, pd_REMOVED), .I32Add)
+}
+
+// The entries that a flat dict has room for.
+fn room(d: Int) Expr {
+  calc(field(d, pd_ENTRIES).append(.ArrayLen), int(1), .I32ShrU)
+}
+
+fn twice(n: Expr) Expr {
+  calc(n, int(1), .I32Shl)
+}
+
+fn at(array: Expr, i: Expr) Expr {
+  seq([array, i, [.ArrayGet(t_ENTRIES)]])
+}
+
+fn put_at(array: Expr, i: Expr, value: Expr) Expr {
+  seq([array, i, value, [.ArraySet(t_ENTRIES)]])
+}
+
+fn next(i: Expr) Expr {
+  calc(i, int(1), .I32Add)
+}
+
+fn is_present(key: Expr) Expr {
+  key.concat([.RefIsNull, .I32Eqz])
+}
+
+// The bits of a hash that the index uses. The tree starts with the others.
+fn tag_of(hash: Expr) Expr {
+  hash.concat([.I64Const(32), .I64ShrU, .I32WrapI64])
+}
+
+fn entry_of_slot(slot: Expr) Expr {
+  calc(slot.append(.I32WrapI64), int(1), .I32Sub)
+}
+
+// Runs `body` with the local `i` counting up from 0 by `step` while it is below `end`.
+fn count_up(i: Int, step: Int, end: Expr, body: Expr) Expr {
+  again: Expr = [
+    .Loop(
+      "next",
+      .None,
+      seq([
+        calc(local(i), end, .I32GeS),
+        [.BrIf("done")],
+        body,
+        assign(i, calc(local(i), int(step), .I32Add)),
+        [.Br("next")],
+      ]),
+    ),
+  ]
+  seq([assign(i, int(0)), [.Block("done", .None, again)]])
+}
+
+// ── Finding ─────────────────────────────────────────────────────────
+// key_eq(a, b) -> i32: both are keys of the same dict.
+fn key_eq_fn() FuncDef {
+  int_at := fn(i: Int) Expr {
+    [.LocalGet(i), .RefCast(false, .Named(t_INT)), .StructGet(t_INT, 0)]
+  }
+  string_at := fn(i: Int) Expr {
+    [.LocalGet(i), .RefCast(false, .Named(t_STRING))]
+  }
+  .{
+    name: "key_eq",
+    params: [.Anyref, .Anyref],
+    results: [.I32],
+    locals: [],
+    body: seq([
+      when([.LocalGet(0), .RefTest(false, .Named(t_INT))], give(calc(int_at(0), int_at(1), .I64Eq))),
+      when(
+        [.LocalGet(0), .RefTest(false, .Named(t_STRING))],
+        seq([
+          when(calc(string_at(0), string_at(1), .RefEq), give(int(1))),
+          give(call("rt_str__eq", [string_at(0), string_at(1)])),
+        ]),
+      ),
+      call("core_eq", [local(0), local(1)]),
+    ]),
+  }
+}
+
+// find(dict, hash, key) -> i32: where the key is in the entries of a flat dict, or -1.
+fn find_fn() FuncDef {
+  // L3=slots, L4=entries, L5=mask, L6=tag, L7=position, L8=slot, L9=index, L10=key there
+  here := when(is_present(local(10)), when(call("key_eq", [local(2), local(10)]), give(local(9))))
+  probe := seq([
+    assign(8, [.LocalGet(3), .RefAsNonNull, .LocalGet(7), .ArrayGet(t_SLOTS)]),
+    when([.LocalGet(8), .I64Eqz], give(int(-1))),
+    when(
+      calc(tag_of(local(8)), local(6), .I32Eq),
+      seq([
+        assign(9, twice(entry_of_slot(local(8)))),
+        assign(10, at([.LocalGet(4), .RefAsNonNull], local(9))),
+        here,
+      ]),
+    ),
+    assign(7, calc(next(local(7)), local(5), .I32And)),
+    [.Br("probe")],
+  ])
+  .{
+    name: "find",
+    params: [dict_ref(), .I64, .Anyref],
+    results: [.I32],
+    locals: [slots_null(), entries_null(), .I32, .I32, .I32, .I64, .I32, .Anyref],
+    body: seq([
+      assign(3, field(0, pd_SLOTS)),
+      assign(4, field(0, pd_ENTRIES)),
+      assign(5, calc([.LocalGet(3), .RefAsNonNull, .ArrayLen], int(1), .I32Sub)),
+      assign(6, tag_of(local(1))),
+      assign(7, calc(local(6), local(5), .I32And)),
+      [.Loop("probe", .None, probe), .Unreachable],
+    ]),
+  }
+}
+
+// ── Building ────────────────────────────────────────────────────────
+// Puts an entry with the tag in local 1 and the number in local 2 into the first slot that is
+// `free`, which looks at the position in local 4. There is one.
+fn slot_filler(name: String, first: ValType, more_locals: Vector<ValType>, slots: Expr, free: Expr) FuncDef {
+  // L3=mask, L4=position
+  probe := seq([
+    free,
+    [.BrIf("free")],
+    assign(4, calc(next(local(4)), local(3), .I32And)),
+    [.Br("probe")],
+  ])
+  .{
+    name,
+    params: [first, .I32, .I32],
+    results: [],
+    locals: [ValType.I32, .I32].concat(more_locals),
+    body: seq([
+      assign(3, calc(slots.append(.ArrayLen), int(1), .I32Sub)),
+      assign(4, calc(local(1), local(3), .I32And)),
+      [.Block("free", .None, [.Loop("probe", .None, probe)])],
+      slots,
+      local(4),
+      [.LocalGet(1), .I64ExtendI32U, .I64Const(32), .I64Shl],
+      next(local(2)).append(.I64ExtendI32U),
+      [.I64Or, .ArraySet(t_SLOTS)],
+    ]),
+  }
+}
+
+// fill_slot(slots, tag, entry)
+fn fill_slot_fn() FuncDef {
+  free: Expr = [.LocalGet(0), .LocalGet(4), .ArrayGet(t_SLOTS), .I64Eqz]
+  slot_filler("fill_slot", .Ref(false, .Named(t_SLOTS)), [], local(0), free)
+}
+
+// refill_slot(dict, tag, entry): also takes the slot of a removed entry. Otherwise a key that
+// is added and removed in turn would leave a slot each time, and finding it would take
+// longer and longer.
+fn refill_slot_fn() FuncDef {
+  // L5=slots, L6=entries, L7=slot
+  is_removed := at([.LocalGet(6), .RefAsNonNull], twice(entry_of_slot(local(7)))).append(.RefIsNull)
+  free := seq([
+    assign(7, [.LocalGet(5), .RefAsNonNull, .LocalGet(4), .ArrayGet(t_SLOTS)]),
+    choose([.LocalGet(7), .I64Eqz], .I32, int(1), is_removed),
+  ])
+  f := slot_filler(
+    "refill_slot",
+    dict_ref(),
+    [slots_null(), entries_null(), .I64],
+    [.LocalGet(5), .RefAsNonNull],
+    free,
+  )
+  f.body = seq([assign(5, field(0, pd_SLOTS)), assign(6, field(0, pd_ENTRIES)), f.body])
+  f
+}
+
+// rebuild(dict, room): moves a flat dict to new arrays, without the removed entries. `room`
+// is a power of two and not below the size.
+fn rebuild_fn() FuncDef {
+  // L2=old entries, L3=entries, L4=slots, L5=i, L6=old slots, L7=slot, L8=entries kept, L9=key
+  entries: Expr = [.LocalGet(3), .RefAsNonNull]
+  slots: Expr = [.LocalGet(4), .RefAsNonNull]
+  old: Expr = [.LocalGet(2), .RefAsNonNull]
+
+  // The index has all of the hash that a larger one needs.
+  move_all := seq([
+    entries,
+    int(0),
+    old,
+    int(0),
+    twice(field(0, pd_SIZE)),
+    [.ArrayCopy(t_ENTRIES, t_ENTRIES)],
+    assign(6, field(0, pd_SLOTS)),
+    count_up(
+      5,
+      1,
+      [.LocalGet(6), .RefAsNonNull, .ArrayLen],
+      seq([
+        assign(7, [.LocalGet(6), .RefAsNonNull, .LocalGet(5), .ArrayGet(t_SLOTS)]),
+        when(
+          [.LocalGet(7), .I64Eqz, .I32Eqz],
+          call("fill_slot", [slots, tag_of(local(7)), entry_of_slot(local(7))]),
+        ),
+      ]),
+    ),
+  ])
+  keep := seq([
+    put_at(entries, twice(local(8)), local(9)),
+    put_at(entries, next(twice(local(8))), at(old, next(local(5)))),
+    call("fill_slot", [slots, tag_of(call("hash_key", [local(9)])), local(8)]),
+    assign(8, next(local(8))),
+  ])
+  move_kept := seq([
+    count_up(
+      5,
+      2,
+      twice(entry_count(0)),
+      seq([assign(9, at(old, local(5))), when(is_present(local(9)), keep)]),
+    ),
+    set_field(0, pd_REMOVED, int(0)),
+  ])
+  .{
+    name: "rebuild",
+    params: [dict_ref(), .I32],
+    results: [],
+    locals: [entries_null(), entries_null(), slots_null(), .I32, slots_null(), .I64, .I32, .Anyref],
+    body: seq([
+      assign(2, field(0, pd_ENTRIES)),
+      assign(3, twice(local(1)).append(.ArrayNewDefault(t_ENTRIES))),
+      assign(4, twice(local(1)).append(.ArrayNewDefault(t_SLOTS))),
+      field(0, pd_REMOVED),
+      [.If(.None, move_kept, move_all)],
+      set_field(0, pd_ENTRIES, local(3)),
+      set_field(0, pd_SLOTS, local(4)),
+    ]),
+  }
+}
+
+// make() -> dict. The arrays without any room are shared by all dicts.
+fn make_fn() FuncDef {
+  .{
+    name: "make",
+    params: [],
+    results: [dict_ref()],
+    locals: [],
+    body: new_flat(int(0), int(0), [.GlobalGet("no_slots")], [.GlobalGet("no_entries")]),
+  }
+}
+
+fn new_flat(size: Expr, removed: Expr, slots: Expr, entries: Expr) Expr {
+  seq([
+    size,
+    [.RefNull(.Named(t_NODE)), .RefNull(.Named(t_ORDER))],
+    removed,
+    int(1),
+    int(0),
+    slots,
+    entries,
+    [.StructNew(t_DICT)],
+  ])
+}
+
+// copy(dict) -> dict: of a flat dict.
+fn copy_fn() FuncDef {
+  // L1=entries, L2=slots, L3=length of both arrays
+  length := local(3)
+  .{
+    name: "copy",
+    params: [dict_ref()],
+    results: [dict_ref()],
+    locals: [entries_null(), slots_null(), .I32],
+    body: seq([
+      assign(3, field(0, pd_ENTRIES).append(.ArrayLen)),
+      when([.LocalGet(3), .I32Eqz], give(call("make", []))),
+      assign(1, length.append(.ArrayNewDefault(t_ENTRIES))),
+      assign(2, length.append(.ArrayNewDefault(t_SLOTS))),
+      [.LocalGet(1), .RefAsNonNull, .I32Const(0)],
+      field(0, pd_ENTRIES).append(.RefAsNonNull),
+      int(0),
+      twice(entry_count(0)),
+      [.ArrayCopy(t_ENTRIES, t_ENTRIES)],
+      [.LocalGet(2), .RefAsNonNull, .I32Const(0)],
+      field(0, pd_SLOTS).append(.RefAsNonNull),
+      int(0),
+      length,
+      [.ArrayCopy(t_SLOTS, t_SLOTS)],
+      new_flat(field(0, pd_SIZE), field(0, pd_REMOVED), local(2), local(1)),
+    ]),
+  }
+}
+
+// ── Between the two forms ───────────────────────────────────────────
+// to_tree(dict): turns a flat dict into a tree, in its header.
+fn to_tree_fn() FuncDef {
+  // L1=entries, L2=dense, L3=i, L4=entries kept, L5=key, L6=tree
+  entries: Expr = [.LocalGet(1), .RefAsNonNull]
+  keep := seq([
+    put_at(
+      [.LocalGet(2), .RefAsNonNull],
+      local(4),
+      seq([
+        call("hash_key", [local(5)]),
+        local(5),
+        at(entries, next(local(3))),
+        local(4),
+        [.StructNew(t_ENTRY)],
+      ]),
+    ),
+    assign(4, next(local(4))),
+  ])
+  .{
+    name: "to_tree",
+    params: [dict_ref()],
+    results: [],
+    locals: [entries_null(), entries_null(), .I32, .I32, .Anyref, dict_null()],
+    body: seq([
+      assign(1, field(0, pd_ENTRIES)),
+      assign(2, field(0, pd_SIZE).append(.ArrayNewDefault(t_ENTRIES))),
+      count_up(
+        3,
+        2,
+        twice(entry_count(0)),
+        seq([assign(5, at(entries, local(3))), when(is_present(local(5)), keep)]),
+      ),
+      assign(6, call("freeze_dense", [[.LocalGet(2), .RefAsNonNull], local(4)])),
+      set_field(0, pd_ROOT, field(6, pd_ROOT)),
+      set_field(0, pd_ORDER, field(6, pd_ORDER)),
+      set_field(0, pd_REMOVED, int(0)),
+      set_field(0, pd_UPDATES, int(0)),
+      set_field(0, pd_SLOTS, [.RefNull(.Named(t_SLOTS))]),
+      set_field(0, pd_ENTRIES, [.RefNull(.Named(t_ENTRIES))]),
+    ]),
+  }
+}
+
+// to_flat(dict): turns a tree into a flat dict, in its header. Other dicts may share the tree.
+fn to_flat_fn() FuncDef {
+  // L1=order, L2=entries, L3=slots, L4=i, L5=entries kept, L6=key, L7=hash, L8=room
+  entries: Expr = [.LocalGet(2), .RefAsNonNull]
+  keep := seq([
+    assign(7, call("hash_key", [local(6)])),
+    put_at(entries, twice(local(5)), local(6)),
+    put_at(
+      entries,
+      next(twice(local(5))),
+      call("node_get", [field(0, pd_ROOT), local(7), int(0), local(6)]),
+    ),
+    call("fill_slot", [[.LocalGet(3), .RefAsNonNull], tag_of(local(7)), local(5)]),
+    assign(5, next(local(5))),
+  ])
+  grow: Expr = [
+    .Loop(
+      "grow",
+      .None,
+      when(
+        calc(local(8), field(0, pd_SIZE), .I32LtS),
+        assign(8, twice(local(8))).append(.Br("grow")),
+      ),
+    ),
+  ]
+  .{
+    name: "to_flat",
+    params: [dict_ref()],
+    results: [],
+    locals: [entries_null(), entries_null(), slots_null(), .I32, .I32, .Anyref, .I64, .I32],
+    body: seq([
+      assign(1, call("order_array", [local(0)])),
+      assign(8, int(first_room)),
+      grow,
+      assign(2, twice(local(8)).append(.ArrayNewDefault(t_ENTRIES))),
+      assign(3, twice(local(8)).append(.ArrayNewDefault(t_SLOTS))),
+      count_up(
+        4,
+        1,
+        [.LocalGet(1), .RefAsNonNull, .ArrayLen],
+        seq([
+          assign(6, at([.LocalGet(1), .RefAsNonNull], local(4))),
+          when(is_present(local(6)), keep),
+        ]),
+      ),
+      set_field(0, pd_ROOT, [.RefNull(.Named(t_NODE))]),
+      set_field(0, pd_ORDER, [.RefNull(.Named(t_ORDER))]),
+      set_field(0, pd_REMOVED, int(0)),
+      set_field(0, pd_SLOTS, local(3)),
+      set_field(0, pd_ENTRIES, local(2)),
+    ]),
+  }
+}
+
+// ── Reading ─────────────────────────────────────────────────────────
+// order_array(dict) -> array of the keys in order, null for a removed one. It belongs to the
+// caller.
+fn order_array_fn() FuncDef {
+  // L1=keys, L2=i
+  .{
+    name: "order_array",
+    params: [dict_null()],
+    results: [.Ref(false, .Named(t_ENTRIES))],
+    locals: [entries_null(), .I32],
+    body: choose(
+      is_flat(0),
+      .Ref(false, .Named(t_ENTRIES)),
+      seq([
+        assign(1, entry_count(0).append(.ArrayNewDefault(t_ENTRIES))),
+        count_up(
+          2,
+          1,
+          [.LocalGet(1), .RefAsNonNull, .ArrayLen],
+          put_at(
+            [.LocalGet(1), .RefAsNonNull],
+            local(2),
+            at(field(0, pd_ENTRIES).append(.RefAsNonNull), twice(local(2))),
+          ),
+        ),
+        [.LocalGet(1), .RefAsNonNull],
+      ]),
+      call(tree_name("order_array"), [local(0)]),
+    ),
+  }
+}
+
+// The place of the key in local 1 in the flat dict in local 0.
+fn find_key() Expr {
+  call("find", [[.LocalGet(0), .RefAsNonNull], call("hash_key", [local(1)]), local(1)])
+}
+
+// has(dict, key) -> i32
+fn has_fn() FuncDef {
+  // L2=hash
+  .{
+    name: "has",
+    params: [dict_null(), .Anyref],
+    results: [.I32],
+    locals: [.I64],
+    body: seq([
+      assign(2, call("hash_key", [local(1)])),
+      choose(
+        is_flat(0),
+        .I32,
+        calc(call("find", [[.LocalGet(0), .RefAsNonNull], local(2), local(1)]), int(0), .I32GeS),
+        is_present(call("node_get", [field(0, pd_ROOT), local(2), int(0), local(1)])),
+      ),
+    ]),
+  }
+}
+
+// get(dict, key) -> value, or null
+fn get_fn() FuncDef {
+  // L2=hash, L3=index
+  .{
+    name: "get",
+    params: [dict_null(), .Anyref],
+    results: [.Anyref],
+    locals: [.I64, .I32],
+    body: seq([
+      assign(2, call("hash_key", [local(1)])),
+      choose(
+        is_flat(0),
+        .Anyref,
+        seq([
+          assign(3, call("find", [[.LocalGet(0), .RefAsNonNull], local(2), local(1)])),
+          when(calc(local(3), int(0), .I32LtS), give([.RefNull(.None_)])),
+          at(field(0, pd_ENTRIES).append(.RefAsNonNull), next(local(3))),
+        ]),
+        call("node_get", [field(0, pd_ROOT), local(2), int(0), local(1)]),
+      ),
+    ]),
+  }
+}
+
+// ── Updating in place ───────────────────────────────────────────────
+// put(dict, key, value): into a flat dict that belongs to the caller.
+fn put_fn() FuncDef {
+  // L3=hash, L4=index or number of the entry, L5=room
+  entries := field(0, pd_ENTRIES).append(.RefAsNonNull)
+
+  // A table that is half empty because of removed entries is large enough.
+  larger := seq([
+    local(5),
+    twice(local(5)),
+    calc(field(0, pd_REMOVED), calc(local(5), int(1), .I32ShrU), .I32GtS),
+    [.Select],
+  ])
+  make_room := seq([
+    call("rebuild", [local(0), seq([int(first_room), larger, [.LocalGet(5), .I32Eqz, .Select]])]),
+    assign(4, field(0, pd_SIZE)),
+  ])
+  .{
+    name: "put",
+    params: [dict_ref(), .Anyref, .Anyref],
+    results: [],
+    locals: [.I64, .I32, .I32],
+    body: seq([
+      add_to_field(0, pd_UPDATES, 1),
+      assign(3, call("hash_key", [local(1)])),
+      assign(4, call("find", [local(0), local(3), local(1)])),
+      when(
+        calc(local(4), int(0), .I32GeS),
+        put_at(entries, next(local(4)), local(2)).append(.Return),
+      ),
+      assign(4, entry_count(0)),
+      assign(5, room(0)),
+      when(calc(local(4), local(5), .I32Eq), make_room),
+      put_at(entries, twice(local(4)), local(1)),
+      put_at(entries, next(twice(local(4))), local(2)),
+      field(0, pd_REMOVED),
+      [
+        .If(
+          .None,
+          call("refill_slot", [local(0), tag_of(local(3)), local(4)]),
+          call("fill_slot", [field(0, pd_SLOTS).append(.RefAsNonNull), tag_of(local(3)), local(4)]),
+        ),
+      ],
+      add_to_field(0, pd_SIZE, 1),
+    ]),
+  }
+}
+
+// take(dict, key): out of a flat dict that belongs to the caller.
+fn take_fn() FuncDef {
+  // L2=index, L3=room
+  entries := field(0, pd_ENTRIES).append(.RefAsNonNull)
+  shrink: Expr = [
+    .Loop(
+      "shrink",
+      .None,
+      when(
+        seq([
+          calc(calc(local(3), int(2), .I32ShrU), field(0, pd_SIZE), .I32GeS),
+          calc(local(3), int(first_room), .I32GtS),
+          [.I32And],
+        ]),
+        assign(3, calc(local(3), int(1), .I32ShrU)).append(.Br("shrink")),
+      ),
+    ),
+  ]
+  .{
+    name: "take",
+    params: [dict_ref(), .Anyref],
+    results: [],
+    locals: [.I32, .I32],
+    body: seq([
+      add_to_field(0, pd_UPDATES, 1),
+      assign(2, find_key()),
+      when(calc(local(2), int(0), .I32LtS), [.Return]),
+      put_at(entries, local(2), [.RefNull(.None_)]),
+      put_at(entries, next(local(2)), [.RefNull(.None_)]),
+      add_to_field(0, pd_SIZE, -1),
+      add_to_field(0, pd_REMOVED, 1),
+      // Going through the entries stays as cheap as the size suggests.
+      when(
+        seq([
+          calc(field(0, pd_REMOVED), field(0, pd_SIZE), .I32GeS),
+          calc(field(0, pd_REMOVED), int(small), .I32GtS),
+          [.I32And],
+        ]),
+        seq([assign(3, room(0)), shrink, call("rebuild", [local(0), local(3)])]),
+      ),
+    ]),
+  }
+}
+
+// ── Updating ────────────────────────────────────────────────────────
+// independent(dict) -> dict?: a copy of a flat dict if that is cheap or has been paid for.
+// Otherwise the dict is a tree afterwards.
+fn independent_fn() FuncDef {
+  paid := calc(int(small), calc(field(0, pd_UPDATES), int(copied_per_update), .I32Mul), .I32Add)
+
+  // Close to the largest number the product would overflow.
+  many := calc(field(0, pd_UPDATES), int(1 << 26), .I32GeS)
+  .{
+    name: "independent",
+    params: [dict_ref()],
+    results: [dict_null()],
+    locals: [],
+    body: seq([
+      when(
+        calc(calc(entry_count(0), paid, .I32LeS), many, .I32Or),
+        seq([set_field(0, pd_UPDATES, int(0)), give(call("copy", [local(0)]))]),
+      ),
+      call("to_tree", [local(0)]),
+      [.RefNull(.Named(t_DICT))],
+    ]),
+  }
+}
+
+// `change` on a copy in the local `copy` if there is one, otherwise the operation for trees.
+fn on_independent(copy: Int, change: Expr, tree: Expr) Expr {
+  seq([
+    when(
+      is_flat(0),
+      seq([
+        assign(copy, call("independent", [[.LocalGet(0), .RefAsNonNull]])),
+        // Only later updates pay for another copy.
+        when(
+          is_present(local(copy)),
+          seq([change, set_field(copy, pd_UPDATES, int(0)), give([.LocalGet(copy), .RefAsNonNull])]),
+        ),
+      ]),
+    ),
+    tree,
+  ])
+}
+
+// set(dict, key, value) -> dict: a new one. The caller keeps `dict`.
+fn set_fn() FuncDef {
+  // L3=copy
+  .{
+    name: "set",
+    params: [dict_null(), .Anyref, .Anyref],
+    results: [dict_ref()],
+    locals: [dict_null()],
+    body: on_independent(
+      3,
+      call("put", [[.LocalGet(3), .RefAsNonNull], local(1), local(2)]),
+      call(tree_name("set"), [local(0), local(1), local(2)]),
+    ),
+  }
+}
+
+// remove(dict, key) -> dict: the same one if it does not have the key. The caller keeps `dict`.
+fn remove_fn() FuncDef {
+  // L2=copy
+  missing := when(
+    is_flat(0),
+    when(calc(find_key(), int(0), .I32LtS), give([.LocalGet(0), .RefAsNonNull])),
+  )
+  .{
+    name: "remove",
+    params: [dict_null(), .Anyref],
+    results: [dict_ref()],
+    locals: [dict_null()],
+    body: missing.concat(
+      on_independent(
+        2,
+        call("take", [[.LocalGet(2), .RefAsNonNull], local(1)]),
+        call(tree_name("remove"), [local(0), local(1)]),
+      ),
+    ),
+  }
+}
+
+// retire(dict): it is about to be reachable through a second reference.
+fn retire_fn() FuncDef {
+  .{
+    name: "retire",
+    params: [dict_null()],
+    results: [],
+    locals: [],
+    body: when(is_present(local(0)), set_field(0, pd_OWN, int(0))),
+  }
+}
+
+// The body of an operation whose caller gives up the dict in local 0. In a flat dict that is
+// owned it does `change`. Otherwise it is the operation `name` that keeps the dict, whose
+// result, if it is another one, belongs to the caller.
+fn owning(name: String, result: Int, args: Vector<Expr>, change: Expr, always_copy: Bool) Expr {
+  same: Expr = [.LocalGet(0), .RefAsNonNull]
+  is_new := calc(local(result), local(0), .RefEq).append(.I32Eqz)
+  take_over := seq([
+    when(is_new, set_field(result, pd_OWN, int(1))),
+    give([.LocalGet(result), .RefAsNonNull]),
+  ])
+  shared := seq([
+    assign(result, choose(is_flat(0), dict_ref(), call(name, args), call(tree_name(name), args))),
+    take_over,
+  ])
+  if always_copy {
+    return shared.append(.Unreachable)
+  }
+
+  // The updates of a tree count as long as it has a single owner.
+  owned_tree := seq([
+    assign(result, call(tree_name(name), args)),
+    when(
+      is_new,
+      seq([
+        set_field(result, pd_UPDATES, next(field(0, pd_UPDATES))),
+        when(
+          calc(field(result, pd_UPDATES), field(result, pd_SIZE), .I32GeS),
+          call("to_flat", [[.LocalGet(result), .RefAsNonNull]]),
+        ),
+      ]),
+    ),
+    take_over,
+  ])
+  seq([
+    when(field(0, pd_OWN), when(is_flat(0), change.concat(give(same))).concat(owned_tree)),
+    shared,
+    [.Unreachable],
+  ])
+}
+
+// set_owned(dict, key, value) -> dict: the caller gives up `dict`.
+fn set_owned_fn(always_copy: Bool) FuncDef {
+  args := [local(1), local(2)]
+
+  // L3=result
+  .{
+    name: "set_owned",
+    params: [dict_null(), .Anyref, .Anyref],
+    results: [dict_ref()],
+    locals: [dict_null()],
+    body: owning(
+      "set",
+      3,
+      [local(0)].concat(args),
+      call("put", [[Instr.LocalGet(0), .RefAsNonNull]].concat(args)),
+      always_copy,
+    ),
+  }
+}
+
+// remove_owned(dict, key) -> dict: the caller gives up `dict`.
+fn remove_owned_fn(always_copy: Bool) FuncDef {
+  // L2=result
+  .{
+    name: "remove_owned",
+    params: [dict_null(), .Anyref],
+    results: [dict_ref()],
+    locals: [dict_null()],
+    body: owning(
+      "remove",
+      2,
+      [local(0), local(1)],
+      call("take", [[.LocalGet(0), .RefAsNonNull], local(1)]),
+      always_copy,
+    ),
+  }
+}
