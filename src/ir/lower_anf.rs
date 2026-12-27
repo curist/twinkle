@@ -408,12 +408,19 @@ fn lower_expr(
             let value_result = lower_expr(value, next_temp, &mut value_accum, op_result_mono);
             match value_result {
                 AnfExpr::Atom(atom) => {
-                    accum.extend(value_accum);
-                    // Value reduced to an atom — initialize orig_local with it.
                     // AInit marks this as a new binding (distinct from AAssign mutation).
-                    let init_ty = value.ty.clone();
-                    accum.push((orig_local, AnfOp::AInit { value: atom }));
-                    op_result_mono.insert(orig_local, init_ty);
+                    let op = match value.kind {
+                        // What this scope itself defers is no block of its own.
+                        CoreExprKind::Defer(_) => {
+                            accum.extend(value_accum);
+                            AnfOp::AInit { value: atom }
+                        }
+                        _ => match inline_block(value_accum, AnfExpr::Atom(atom), accum) {
+                            Ok(value) => AnfOp::AInit { value },
+                            Err(block) => block,
+                        },
+                    };
+                    push_accum_op(accum, op_result_mono, orig_local, op, &value.ty);
                 }
                 // Terminals: body is unreachable. Return a self-contained subtree
                 // for value side effects + terminal, without mutating outer accum.
@@ -524,34 +531,24 @@ fn atomize(
         CoreExprKind::GlobalLocal(id) => Atom::ALocal(*id),
         CoreExprKind::GlobalFunc(id) => Atom::AGlobalFunc(*id),
 
-        // For structural forms (If/Match/Loop/Let), we lower independently and
-        // bind the result to a temp.
+        // For structural forms (If/Match/Loop/Let) and those that yield no value, lower
+        // independently and bind the result to a temp.
         CoreExprKind::If { .. }
         | CoreExprKind::Match { .. }
         | CoreExprKind::Loop { .. }
-        | CoreExprKind::Let { .. } => {
-            let anf = lower_expr_top(expr, next_temp, op_result_mono);
-            // Wrap into an If/Match/Loop op bound to a temp.
-            // But lower_expr_top returns a full AnfExpr, not an op.
-            // We need to splat it as an AIf/AMatch/ALoop if possible, or
-            // use a special "inline block" mechanism.
-            //
-            // The cleanest approach: inline the Let-chain from anf into accum.
-            // We do this by extracting the Let bindings from the AnfExpr.
+        | CoreExprKind::Let { .. }
+        | CoreExprKind::Break { .. }
+        | CoreExprKind::Continue
+        | CoreExprKind::Return { .. } => {
+            let mut inner: LetAccum = Vec::new();
+            let result = lower_expr(expr, next_temp, &mut inner, op_result_mono);
             let tmp = fresh(next_temp);
-            let wrapped = splice_atom_bind(anf, tmp);
-            flatten_into_accum(wrapped, accum, tmp, op_result_mono, &expr.ty);
+            let op = match inline_block(inner, result, accum) {
+                Ok(value) => AnfOp::AInit { value },
+                Err(block) => block,
+            };
+            push_accum_op(accum, op_result_mono, tmp, op, &expr.ty);
             Atom::ALocal(tmp)
-        }
-
-        // Break/Continue/Return in operand (atomize) position indicates malformed Core IR.
-        // A terminal expression cannot produce a value that is used as an operand.
-        // The type checker prevents this via Never-typed expressions, but guard anyway.
-        CoreExprKind::Break { .. } | CoreExprKind::Continue | CoreExprKind::Return { .. } => {
-            panic!(
-                "ANF lowering: terminal expression ({:?}) in operand position — Core IR is malformed",
-                &expr.kind
-            );
         }
 
         _ => match lower_expr(expr, next_temp, accum, op_result_mono) {
@@ -601,62 +598,25 @@ fn atomize_all(
     atoms
 }
 
-/// Walk an `AnfExpr` produced by `lower_expr_top` and extract all its Let bindings
-/// into `accum`, binding the final result atom to `result_local`.
-///
-/// This is used when we need to "inline" a structural expression's result into
-/// the current let-accumulator context.
-fn flatten_into_accum(
-    anf: AnfExpr,
-    accum: &mut LetAccum,
-    result_local: LocalId,
-    op_result_mono: &mut HashMap<LocalId, MonoType>,
-    result_ty: &MonoType,
-) {
-    match anf {
-        AnfExpr::Let { local, op, body } => {
-            accum.push((local, *op));
-            flatten_into_accum(*body, accum, result_local, op_result_mono, result_ty);
+/// Move the bindings of a block into `accum` and return the block's value. A block that defers
+/// something has to remain one, because that runs where the block ends. So has a block that
+/// yields no value. Both are returned as a match with one arm.
+fn inline_block(bindings: LetAccum, result: AnfExpr, accum: &mut LetAccum) -> Result<Atom, AnfOp> {
+    let defers = bindings
+        .iter()
+        .any(|(_, op)| matches!(op, AnfOp::ADefer(_)));
+    match result {
+        AnfExpr::Atom(value) if !defers => {
+            accum.extend(bindings);
+            Ok(value)
         }
-        AnfExpr::Atom(atom) => {
-            push_accum_op(
-                accum,
-                op_result_mono,
-                result_local,
-                AnfOp::AInit { value: atom },
-                result_ty,
-            );
-        }
-        // A terminal (Return/Break/Continue) in flattening position means the structural
-        // sub-expression always diverges. This indicates the Core IR has a terminal as the
-        // value of a Let binding or in an otherwise unexpected position. The lowerer does
-        // not generate such trees; if this panics, investigate the Core IR producer.
-        AnfExpr::Return(_) | AnfExpr::Break(_) | AnfExpr::Continue => {
-            panic!(
-                "ANF lowering: terminal expression in flatten_into_accum — \
-                 structural sub-expression diverges (result_local = L{}). \
-                 Core IR should not have terminals in value position.",
-                result_local.0
-            );
-        }
-    }
-}
-
-/// Wrap an `AnfExpr` tree such that its final `Atom(a)` leaf is replaced with
-/// a binding of `a` to `result_local`.
-fn splice_atom_bind(anf: AnfExpr, result_local: LocalId) -> AnfExpr {
-    match anf {
-        AnfExpr::Let { local, op, body } => AnfExpr::Let {
-            local,
-            op,
-            body: Box::new(splice_atom_bind(*body, result_local)),
-        },
-        AnfExpr::Atom(atom) => AnfExpr::Let {
-            local: result_local,
-            op: Box::new(AnfOp::AInit { value: atom }),
-            body: Box::new(AnfExpr::Atom(Atom::ALocal(result_local))),
-        },
-        terminal => terminal,
+        result => Err(AnfOp::AMatch {
+            scrutinee: Atom::ALitVoid,
+            arms: vec![AnfMatchArm {
+                pattern: CorePattern::Wildcard,
+                body: build_lets(bindings, result),
+            }],
+        }),
     }
 }
 

@@ -618,3 +618,46 @@ println("${f([1, 2, 3])}")
 "#;
     assert_eq!(output_of("read_between", source), "[9, 2, 3, 3, 4]");
 }
+
+#[test]
+fn a_block_that_is_a_value_runs_its_defers_at_its_end() {
+    let source = r#"
+fn f(n: Int) Int {
+  defer println("function")
+  x := {
+    defer println("block")
+    if n > 3 { return 0 }
+    n + 1
+  }
+  println("after")
+  x
+}
+
+println("${f(1)}")
+println("${f(5)}")
+"#;
+    let expected = "block\nafter\nfunction\n2\nblock\nfunction\n0";
+    assert_eq!(output_of("block_defers", source), expected);
+}
+
+#[test]
+fn a_block_that_returns_can_be_an_operand() {
+    let source = r#"
+fn f(n: Int) Vector<Int> { [n, { return [] }, 3] }
+
+fn total(xs: Vector<Int>) Int {
+  s := 0
+  for x in xs {
+    s = s + {
+      if x == 3 { continue }
+      if x == 5 { break }
+      x
+    }
+  }
+  s
+}
+
+println("${f(1)} ${total([1, 2, 3, 4, 5, 6])}")
+"#;
+    assert_eq!(output_of("returning_operand", source), "[] 7");
+}
