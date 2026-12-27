@@ -21,9 +21,7 @@ fn to_string(todo: Todo) String {
 
 fn complete_named(todos: Vector<Todo>, name: String) Vector<Todo>!String {
   // `try` early-returns .Err if the result is an error
-  target := try todos
-    .find(fn(todo) { todo.name == name })
-    .ok_or("unknown task: ${name}")
+  target := try todos.find(fn(todo) { todo.name == name }).ok_or("unknown task: ${name}")
 
   updated: Vector<Todo> = []
   for todo in todos {

@@ -37,6 +37,13 @@ const localAlias = process.env.TWINKLE_LOCAL
     ]
   : []
 
+// The package ships the renderer of runtime error traces, but does not export
+// it, so it is found by its path.
+const rendererAlias = {
+  find: /^twinkle-renderer\.wasm/,
+  replacement: at(process.env.TWINKLE_LOCAL ? '../target/renderer.wasm' : 'node_modules/@twinkle-lang/twinkle/renderer.wasm'),
+}
+
 export default defineConfig({
   plugins: [wasm()],
 
@@ -47,7 +54,7 @@ export default defineConfig({
     __TWINKLE_COMPILER_VERSION__: JSON.stringify(compilerVersion()),
   },
 
-  resolve: { alias: localAlias },
+  resolve: { alias: [...localAlias, rendererAlias] },
 
   // @twinkle-lang/twinkle/web self-loads its wasm via `new URL('./boot.wasm',
   // import.meta.url)`. esbuild's dep pre-bundling would rewrite import.meta.url

@@ -1,8 +1,8 @@
 // Canvas drawing with extern types — opaque browser handles via Wasm externref.
 //
 // Extern types let Twinkle code hold and pass host objects (like a Canvas 2D
-// context) without exposing their internals. The playground provides a canvas
-// element with the id "twinkle" and wires these extern calls to it.
+// context) without exposing their internals. The playground puts a canvas in the
+// output pane and wires these extern calls to it.
 //
 // This example uses sleep_ms (JSPI) to animate twinkling stars.
 extern canvas type CanvasContext

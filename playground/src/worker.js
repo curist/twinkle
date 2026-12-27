@@ -9,7 +9,7 @@
 //
 // Receives: { type: 'fmt', id, code }
 //           { type: 'run', code, offscreenCanvas? }  compile, then execute
-//           { type: 'execute', wasm, offscreenCanvas? }  a program the page compiled; without a
+//           { type: 'execute', code, wasm, offscreenCanvas? }  a program the page compiled; without a
 //             canvas it draws on the one of the 'run' that led to 'compile_on_page'
 // Posts:    { type: 'ready' | 'status' | 'stdout' | 'stderr' | 'notice' | 'done' | 'formatted' | 'fmt_failed', ... }
 //           { type: 'compile_on_page' }  the compiler ran out of stack here
@@ -19,6 +19,7 @@
 import { command, load } from '@twinkle-lang/twinkle/web'
 import { createMemoryHost, runWasmBytesAsync } from '@twinkle-lang/twinkle/runtime.mjs'
 import { compile, isStackOverflow } from './compile.js'
+import { describeRuntimeError } from './trace.js'
 
 // ---------------------------------------------------------------------------
 // Externs
@@ -84,7 +85,6 @@ function makeOutput() {
   let chars = 0
   let writes = 0
   let truncated = false
-  let lastStderr = ''
 
   function post(type, text) {
     if (truncated || !text) return
@@ -105,19 +105,13 @@ function makeOutput() {
     return {
       write(chunk) {
         const text = typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true })
-        if (type === 'stderr') lastStderr = text
         post(type, text)
         return true
       },
     }
   }
 
-  return {
-    stdout: stream('stdout'),
-    stderr: stream('stderr'),
-    // The runtime prints the message of `error(...)` before it stops the program.
-    alreadyPrinted: (message) => !truncated && lastStderr === message + '\n',
-  }
+  return { stdout: stream('stdout'), stderr: stream('stderr') }
 }
 
 // ---------------------------------------------------------------------------
@@ -161,13 +155,21 @@ async function compileAndExecute(code, offscreenCanvas) {
     self.postMessage({ type: 'done', exitCode: compiled.exitCode })
     return
   }
-  await execute(compiled.wasm, offscreenCanvas)
+  await execute(code, compiled.wasm, offscreenCanvas)
 }
 
-async function execute(wasm, offscreenCanvas) {
+// Carries what the runtime knows about a stopped program out of its handler.
+class ProgramStopped extends Error {
+  constructor(info) {
+    super(info.message)
+    this.info = info
+  }
+}
+
+async function execute(code, wasm, offscreenCanvas) {
   const imports = { timer, http }
   if (offscreenCanvas) imports.canvas = canvasImports(offscreenCanvas)
-  const { stdout, stderr, alreadyPrinted } = makeOutput()
+  const { stdout, stderr } = makeOutput()
 
   self.postMessage({ type: 'status', text: 'Running…' })
   try {
@@ -180,16 +182,13 @@ async function execute(wasm, offscreenCanvas) {
       stderr,
       host: createMemoryHost(),
       imports,
+      // With a handler the runtime leaves printing the error to it.
+      childTrapHandler: (info) => { throw new ProgramStopped(info) },
     })
     self.postMessage({ type: 'done', exitCode })
   } catch (e) {
-    // Safari adds the JavaScript expression that was running to the message.
-    const message = e?.twinkleMessage ?? (e?.message ?? String(e)).replace(/ \(evaluating '.*'\)$/s, '')
-    if (isStackOverflow(e)) {
-      self.postMessage({ type: 'runtime_error', message: 'the program recursed too deeply for this browser' })
-    } else {
-      self.postMessage({ type: 'runtime_error', message: alreadyPrinted(message) ? '' : message })
-    }
+    const info = e instanceof ProgramStopped ? e.info : { message: e?.message ?? String(e), stack: e?.stack ?? '' }
+    self.postMessage({ type: 'runtime_error', message: await describeRuntimeError(info, code, wasm) })
   }
 }
 
@@ -201,7 +200,7 @@ self.onmessage = async (event) => {
     else if (type === 'execute') {
       const canvas = offscreenCanvas ?? waitingCanvas
       waitingCanvas = undefined
-      await execute(wasm, canvas)
+      await execute(code, wasm, canvas)
     }
   } catch (e) {
     self.postMessage({ type: 'error', message: e?.message ?? String(e) })

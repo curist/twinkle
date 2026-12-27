@@ -407,7 +407,7 @@ function initWorker() {
         break
       case 'runtime_error':
         setRunning(false)
-        if (message) appendOutput('out-error', `\nRuntime error: ${message}`)
+        appendOutput('out-error', `\nRuntime error: ${message}\n`)
         status.textContent = 'Runtime error'
         break
       case 'error':
@@ -488,6 +488,11 @@ async function formatEditor({ apply = true, quiet = false } = {}) {
 // Set for the length of a run, so that a run which was stopped while it waited
 // does not go on when another one has started.
 let runSeq = 0
+
+// A module with one empty struct type.
+const hasWasmGc = globalThis.WebAssembly?.validate(
+  new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 3, 1, 0x5f, 0]),
+) ?? false
 let runningCode = ''
 
 async function run() {
@@ -495,6 +500,11 @@ async function run() {
 
   const seq = ++runSeq
   clearOutput()
+  if (!hasWasmGc) {
+    appendOutput('out-error', 'This browser cannot run Twinkle: it has no WebAssembly garbage collection. A current version of Chrome, Edge, Firefox or Safari does.')
+    status.textContent = 'Not supported'
+    return
+  }
   setRunning(true)
   status.textContent = 'Formatting…'
 
@@ -548,7 +558,7 @@ async function compileOnPageAndExecute(offscreenCanvas) {
     finishRun(compiled.exitCode)
     return
   }
-  worker.postMessage({ type: 'execute', wasm: compiled.wasm, offscreenCanvas }, offscreenCanvas ? [offscreenCanvas] : [])
+  worker.postMessage({ type: 'execute', code: runningCode, wasm: compiled.wasm, offscreenCanvas }, offscreenCanvas ? [offscreenCanvas] : [])
 }
 
 runBtn.addEventListener('click', run)

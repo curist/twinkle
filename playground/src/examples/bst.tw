@@ -6,12 +6,10 @@ type BST = { Empty, Node(Int, BST, BST) }
 fn insert(t: BST, n: Int) BST {
   case t {
     .Empty => .Node(n, .Empty, .Empty),
-    .Node(v, left, right) => if n < v {
-      .Node(v, left.insert(n), right)
-    } else if n > v {
-      .Node(v, left, right.insert(n))
-    } else {
-      t
+    .Node(v, left, right) => cond {
+      n < v => .Node(v, left.insert(n), right),
+      n > v => .Node(v, left, right.insert(n)),
+      _ => t,
     },
   }
 }
@@ -80,12 +78,10 @@ fn inorder(t: BST) Vector<Int> {
 fn contains(t: BST, n: Int) Bool {
   case t {
     .Empty => false,
-    .Node(v, left, right) => if n == v {
-      true
-    } else if n < v {
-      left.contains(n)
-    } else {
-      right.contains(n)
+    .Node(v, left, right) => cond {
+      n == v => true,
+      n < v => left.contains(n),
+      _ => right.contains(n),
     },
   }
 }
