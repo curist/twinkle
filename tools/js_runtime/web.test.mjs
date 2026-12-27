@@ -12,9 +12,25 @@ before(() => {
   globalThis.fetch = async (url) => {
     const buf = await readFile(fileURLToPath(url));
     return {
+      ok: true,
       arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
     };
   };
+});
+
+// First, while the compiler is not loaded yet.
+test("web command loads the compiler again after a failed download", async () => {
+  const working = globalThis.fetch;
+  const format = () => command(["fmt", "/input/main.tw"], { source: "x:=1\n" });
+  try {
+    globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+    await assert.rejects(format(), /Failed to fetch/);
+    globalThis.fetch = async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(4) });
+    await assert.rejects(format(), /could not load the compiler: HTTP 404/);
+  } finally {
+    globalThis.fetch = working;
+  }
+  assert.equal((await format()).exitCode, 0);
 });
 
 test("web command formats source in the memory host", async () => {
@@ -98,7 +114,7 @@ test("web command satisfies internal task imports without JSPI when they are unu
     import { fileURLToPath } from "node:url";
     globalThis.fetch = async (url) => {
       const buf = await readFile(fileURLToPath(url));
-      return { arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+      return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
     };
     WebAssembly.Module.imports = () => { throw new Error("import introspection unavailable"); };
     WebAssembly.Module.exports = () => { throw new Error("export introspection unavailable"); };

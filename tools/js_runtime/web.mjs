@@ -23,8 +23,13 @@ let assetsPromise;
 function loadAssets() {
   if (!assetsPromise) {
     assetsPromise = fetch(new URL("./boot.wasm", import.meta.url))
-      .then((r) => r.arrayBuffer())
+      .then((r) => {
+        if (!r.ok) throw new Error(`could not load the compiler: HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
       .then((boot) => ({ bootBytes: new Uint8Array(boot) }));
+    // Do not keep a failure: the next call may have more luck.
+    assetsPromise.catch(() => { assetsPromise = undefined; });
   }
   return assetsPromise;
 }
