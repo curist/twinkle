@@ -9,6 +9,7 @@ use compiler.backend.context.{BackendContext}
 use compiler.backend.facts as facts
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{PreparedFunc}
+use compiler.builtin_refs
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinEntry, BuiltinRegistry, RuntimeInfo}
 use compiler.codegen.type_order.{type_def_deps, type_def_name}
@@ -381,6 +382,11 @@ fn register_named_dependencies(
       },
       .None => error("register_named_dependencies: TypeId ${tid.id} has no definition"),
     },
+  }
+
+  // The function that advances an iterator makes its items.
+  if builtin_refs.is_iterator_type(env, tid) {
+    return register_mono(reg, builtin_refs.iter_item_type(env, args[0]), ctx)
   }
 
   case def {

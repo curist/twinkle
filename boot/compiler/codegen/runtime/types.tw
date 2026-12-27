@@ -219,11 +219,14 @@ pub fn module() WasmModule {
       ),
       .Struct("BoxedInt", [.{ name: .Some("v"), mutable: false, ty: .I64 }], .None, true),
       .Struct("BoxedFloat", [.{ name: .Some("v"), mutable: false, ty: .F64 }], .None, true),
+      // From an IterState to the next item, or null at the end.
+      .FuncType("IterAdvance", [.Anyref], [.Anyref]),
       .Struct(
         "IterState",
         [
           .{ name: .Some("seed"), mutable: false, ty: .Anyref },
-          .{ name: .Some("step"), mutable: false, ty: .Anyref },
+          .{ name: .Some("step"), mutable: false, ty: .Ref(true, .Named("Closure")) },
+          .{ name: .Some("advance"), mutable: false, ty: .Ref(true, .Named("IterAdvance")) },
         ],
         .None,
         false,

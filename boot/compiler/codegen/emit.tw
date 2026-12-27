@@ -24,8 +24,8 @@ use compiler.codegen.emit.anyref.{
 use compiler.codegen.emit.arrays as array_emit
 use compiler.codegen.emit.bridge_funcs.{
   emit_host_read_file_result_helper, emit_host_read_file_string_result_helper,
-  emit_iterator_next_helper, emit_option_from_variant_helper, emit_sum_to_variant_helper,
-  emit_variant_to_sum_helper, iterator_next_helper_sym, option_from_variant_helper_sym,
+  emit_option_from_variant_helper, emit_sum_to_variant_helper, emit_variant_to_sum_helper,
+  option_from_variant_helper_sym,
 }
 use compiler.codegen.emit.calls as call_emit
 use compiler.codegen.emit.closures as closure_emit
@@ -39,12 +39,13 @@ use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_table_globals}
 use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
 use compiler.codegen.emit.helper_collectors.{
-  collect_dict_get_inner_types, collect_iterator_next_helpers, collect_sum_variant_helpers,
+  collect_dict_get_inner_types, collect_sum_variant_helpers,
 }
 use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
   sanitize_name, variant_field_mono,
 }
+use compiler.codegen.emit.iterators.{advance_sym, iterator_functions, next_sym}
 use compiler.codegen.emit.layout_helpers.{
   cached_layout_of, cell_inner_mono, cell_struct_sym, get_sum_layout_ctx, is_record_scrutinee,
   record_layout_of_ctx, tuple_field_mono,
@@ -184,11 +185,7 @@ pub fn emit_module(
     funcs = .append(t)
   }
 
-  iterator_helpers := collect_iterator_next_helpers(prepared.funcs, builtins)
-
-  for mono in iterator_helpers {
-    funcs = .append(emit_iterator_next_helper(mono, backend))
-  }
+  funcs = .concat(iterator_functions(prepared.funcs, builtins, anf.global_monos, backend))
 
   sum_helpers := collect_sum_variant_helpers(
     prepared.funcs,
@@ -3640,7 +3637,7 @@ fn emit_intrinsic_iterator_unfold(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // iterator_unfold(seed, step_fn) → IteratorState struct
+  // iterator_unfold(seed, step_fn) → IterState struct, see emit/iterators.tw
   layout := cached_layout_of(result_mono, ctx)
   sym := case layout {
     .Record(r) => r.sym,
@@ -3649,7 +3646,10 @@ fn emit_intrinsic_iterator_unfold(
   }
   buf2 := emit_erased_container_ingress(args[0], ctx, buf) // seed (erased anyref state field)
   buf3 := emit_atom(args[1], ctx, buf2)
-  buf3.append(.StructNew(sym)).append(.LocalSet(result_idx))
+  step_ty := atom_mono(args[1], ctx)
+  closure: ValType = .Ref(true, .Named("rt_types__Closure"))
+  buf4 := emit_coerce_stack(atom_val_type(args[1], ctx), closure, step_ty, ctx, buf3)
+  buf4.append(.RefFunc(advance_sym(step_ty))).append(.StructNew(sym)).append(.LocalSet(result_idx))
 }
 
 fn emit_intrinsic_iterator_next(
@@ -3660,7 +3660,7 @@ fn emit_intrinsic_iterator_next(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   buf2 := emit_atom(args[0], ctx, buf)
-  buf2.append(.Call(iterator_next_helper_sym(result_mono))).append(.LocalSet(result_idx))
+  buf2.append(.Call(next_sym(result_mono))).append(.LocalSet(result_idx))
 }
 
 // ── Record operations ──────────────────────────────────────────────────

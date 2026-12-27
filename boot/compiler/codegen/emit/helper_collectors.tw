@@ -1,6 +1,6 @@
 //! Discovery helpers for extra runtime bridge functions needed by emission.
 
-use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp}
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.helpers.{get_sum_layout, variant_field_mono}
 use compiler.codegen.emit.variants.{is_nullable_extern_option}
@@ -10,68 +10,47 @@ use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
-pub fn collect_iterator_next_helpers(funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry) Vector<
-  MonoType,
-> {
-  want_fid := builtins.id("iterator$next")
+/// What `type_of` answers for each call of the builtin `callee`, every type once.
+pub fn collect_call_types(
+  funcs: Vector<PreparedFunc>,
+  callee: FuncId,
+  type_of: fn(PreparedFunc, SlotId, Vector<PreparedAtom>) MonoType?,
+) Vector<MonoType> {
   seen: Dict<String, MonoType> = Dict.new()
-  order: Vector<String> = []
 
   for func in funcs {
-    result := collect_iterator_next_helpers_expr(func.body, func, want_fid)
+    stack: Vector<PreparedExpr> = [func.body]
 
-    for mono in result {
-      key := mono_to_key(mono)
+    for stack.len() > 0 {
+      cur := stack[stack.len() - 1]
+      stack = .drop_last()
 
-      if !seen.has(key) {
-        seen[key] = mono
-        order = .append(key)
-      }
-    }
-  }
+      for true {
+        case cur {
+          .Let(result, op, _, rest) => {
+            stack = push_op_children(op, stack)
 
-  collect key in order {
-    case seen[key] {
-      .Some(mono) => mono,
-      .None => error("collect_iterator_next_helpers: missing mono for ${key}"),
-    }
-  }
-}
-
-fn collect_iterator_next_helpers_expr(expr: PreparedExpr, func: PreparedFunc, want_fid: FuncId) Vector<
-  MonoType,
-> {
-  out: Vector<MonoType> = []
-  stack: Vector<PreparedExpr> = [expr]
-
-  for stack.len() > 0 {
-    cur_expr := stack[stack.len() - 1]
-    stack = .drop_last()
-    done := false
-
-    for !done {
-      case cur_expr {
-        .Let(sid, op, _, body) => {
-          stack = push_op_children(op, stack)
-
-          case func.slots[sid.id] {
-            .Some(info) => case op {
-              .ACall(.AGlobalFunc(fid), _) => if fid.id == want_fid.id {
-                out = .append(info.mono)
+            case op {
+              .ACall(.AGlobalFunc(fid), args) => if fid.id == callee.id {
+                case type_of(func, result, args) {
+                  .Some(ty) => seen[mono_to_key(ty)] = ty,
+                  .None => {},
+                }
               },
               _ => {},
-            },
-            .None => {},
-          }
+            }
 
-          cur_expr = body
-        },
-        _ => done = true,
+            cur = rest
+          },
+          _ => break,
+        }
       }
     }
   }
 
-  out
+  collect _, ty in seen {
+    ty
+  }
 }
 
 fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<PreparedExpr> {
@@ -101,71 +80,17 @@ fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<Prepared
 pub fn collect_dict_get_inner_types(funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry) Vector<
   MonoType,
 > {
-  want_fid := builtins.id("dict$get")
-  seen: Dict<String, MonoType> = Dict.new()
-  order: Vector<String> = []
-
-  for func in funcs {
-    result := collect_dict_get_inner_types_expr(func.body, func, want_fid)
-
-    for mono in result {
-      key := mono_to_key(mono)
-
-      if !seen.has(key) {
-        seen[key] = mono
-        order = .append(key)
+  collect_call_types(
+    funcs,
+    builtins.id("dict$get"),
+    fn(func: PreparedFunc, result: SlotId, _: Vector<PreparedAtom>) {
+      info := try func.slots[result.id]
+      case info.mono {
+        .Optional(inner) => .Some(inner),
+        _ => .None,
       }
-    }
-  }
-
-  collect key in order {
-    case seen[key] {
-      .Some(mono) => mono,
-      .None => error("collect_dict_get_inner_types: missing mono for ${key}"),
-    }
-  }
-}
-
-fn collect_dict_get_inner_types_expr(expr: PreparedExpr, func: PreparedFunc, want_fid: FuncId) Vector<
-  MonoType,
-> {
-  out: Vector<MonoType> = []
-  stack: Vector<PreparedExpr> = [expr]
-
-  for stack.len() > 0 {
-    cur_expr := stack[stack.len() - 1]
-    stack = .drop_last()
-    done := false
-
-    for !done {
-      case cur_expr {
-        .Let(sid, op, _, body) => {
-          stack = push_op_children(op, stack)
-
-          case func.slots[sid.id] {
-            .Some(info) => case op {
-              .ACall(.AGlobalFunc(fid), _) => if fid.id == want_fid.id {
-                // The slot type is Optional(inner); extract inner
-                case info.mono {
-                  .Optional(inner) => {
-                    out = .append(inner)
-                  },
-                  _ => {},
-                }
-              },
-              _ => {},
-            },
-            .None => {},
-          }
-
-          cur_expr = body
-        },
-        _ => done = true,
-      }
-    }
-  }
-
-  out
+    },
+  )
 }
 
 /// Whether a value of this type becomes a `Variant` where its type is erased. An option of an

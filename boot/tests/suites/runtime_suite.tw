@@ -270,7 +270,7 @@ fn test_rt_types_iter_state_non_final() Result<Void, String> {
   case find_type(m.types, "IterState") {
     .Some(.Struct(_, fields, _, is_final)) => {
       try assert.ok(!is_final, "IterState should be non-final (sub)")
-      try assert.equal(fields.len(), 2)
+      try assert.equal(fields.len(), 3)
     },
     _ => return assert.fail("missing IterState type"),
   }

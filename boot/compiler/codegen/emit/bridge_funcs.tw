@@ -11,13 +11,9 @@ use compiler.codegen.emit.runtime_abi.{
 }
 use compiler.codegen.emit.variants.{is_nullable_extern_option, new_variant}
 use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
-use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, payload_field}
+use compiler.codegen.wasm_layout.{mono_to_key, payload_field}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-
-pub fn iterator_next_helper_sym(result_mono: MonoType) String {
-  "iterator_next_helper_${mono_to_key(result_mono)}"
-}
 
 // The null reference is `.None`, any other reference is the payload of `.Some`.
 fn extern_option_to_variant_helper(mono: MonoType) FuncDef {
@@ -271,92 +267,6 @@ pub fn emit_host_read_file_string_result_helper(ctx: BackendContext) FuncDef {
       .StructGet("rt_types__Variant", 1),
       .I32Eqz,
       .If(.Some(ValType.Ref(true, .Named(result_layout.sym))), ok_body, err_body),
-    ],
-  }
-}
-
-pub fn emit_iterator_next_helper(result_mono: MonoType, ctx: BackendContext) FuncDef {
-  env := ctx.env
-  iter_item_mono := case result_mono {
-    .Optional(inner) => inner,
-    _ => error(
-      "emit_iterator_next_helper: expected Option<IterItem>, got ${mono_to_key(result_mono)}",
-    ),
-  }
-  option_layout := case layout_of_backend(result_mono, ctx) {
-    .Sum(s) => s,
-    _ => error("emit_iterator_next_helper: expected Option sum layout"),
-  }
-  option_sym := option_layout.sym
-  iter_item_layout := case layout_of_backend(iter_item_mono, ctx) {
-    .Record(r) => r,
-    _ => error("emit_iterator_next_helper: expected IterItem record layout"),
-  }
-  value_mono := case iter_item_mono {
-    .Named(_, args) => if args.len() > 0 {
-      args[0]
-    } else {
-      .Void
-    },
-    _ => .Void,
-  }
-  none_body := new_variant(option_layout, 0, [])
-  item: Vector<Instr> = [
-    .LocalGet(1),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .LocalSet(3),
-    .LocalGet(3),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-  ]
-  item = emit_erased_container_egress(value_mono, ctx, item)
-  item = .concat(
-    [
-      .LocalGet(3),
-      .I32Const(1),
-      .ArrayGet("rt_types__Array"),
-      .LocalGet(4),
-      .StructGet("rt_types__IterState", 1),
-      .StructNew("rt_types__IterState"),
-      .StructNew(iter_item_layout.sym),
-    ],
-  )
-  some_body := new_variant(option_layout, 1, item)
-  .{
-    name: iterator_next_helper_sym(result_mono),
-    params: [.Ref(true, .Named("rt_types__IterState"))],
-    results: [.Ref(true, .Named(option_sym))],
-    locals: [
-      .Ref(true, .Named("rt_types__Variant")),
-      .I32,
-      .Ref(true, .Named("rt_types__Array")),
-      .Ref(true, .Named("rt_types__IterState")),
-    ],
-    body: [
-      .LocalGet(0),
-      .RefCast(true, .Named("rt_types__IterState")),
-      .LocalSet(4),
-      .LocalGet(4),
-      .StructGet("rt_types__IterState", 1),
-      .RefCast(false, .Named("rt_types__Closure")),
-      .StructGet("rt_types__Closure", 1),
-      .LocalGet(4),
-      .StructGet("rt_types__IterState", 0),
-      .ArrayNewFixed("rt_types__Array", 1),
-      .LocalGet(4),
-      .StructGet("rt_types__IterState", 1),
-      .RefCast(false, .Named("rt_types__Closure")),
-      .StructGet("rt_types__Closure", 0),
-      .CallRef("rt_types__ClosureFunc"),
-      .RefCast(false, .Named("rt_types__Variant")),
-      .LocalSet(1),
-      .LocalGet(1),
-      .StructGet("rt_types__Variant", 1),
-      .LocalSet(2),
-      .LocalGet(2),
-      .I32Eqz,
-      .If(.Some(.Ref(true, .Named(option_sym))), none_body, some_body),
     ],
   }
 }
