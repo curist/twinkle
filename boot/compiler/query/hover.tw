@@ -3,6 +3,9 @@
 //! The lexer tells which token is under the cursor, and so also what to highlight. Nothing is
 //! shown for blank space, comments and punctuation. The syntax tree around the start of the
 //! token tells what it means.
+//!
+//! While a file, or one that it imports, has errors that prevent a check, the last check answers
+//! for the text that has not changed since.
 
 use compiler.ast.{
   Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
@@ -14,6 +17,7 @@ use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
+use compiler.query.cache.{ModuleDocs}
 use compiler.query.call_resolve
 use compiler.query.declaration_text.{
   function_text, last_segment, type_param_text, type_text, variant_text,
@@ -26,6 +30,7 @@ use compiler.resolver.{
 use compiler.tokens.{Token}
 use compiler.type_util
 use lib.source.span.{Span}
+use lib.text.text_diff.{same_text_around}
 
 /// `code` is Twinkle source, `doc` is Markdown.
 pub type HoverResult = .{ code: String, doc: String?, span: Span }
@@ -45,10 +50,41 @@ type HoverContext = .{
 }
 
 pub fn hover(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResult? {
+  if snap.typed.is_some() {
+    hover_in(snap, byte_offset, source)
+  } else {
+    hover_last_check(snap, byte_offset, source)
+  }
+}
+
+fn hover_last_check(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResult? {
+  checked := try snap.cache.last_checked(snap.canonical_path)
+  tokens := lexer.lex(source, 0).value
+  token := tokens[try token_at(tokens, byte_offset)]
+  same := try same_text_around(checked.parsed.source, source, token.span.start, token.span.end)
+
+  // Expressions have other ids in each tree, so the text, the tree and the types change together.
+  snap.parsed = .Some(checked.parsed)
+  snap.typed = .Some(checked.typed)
+  shift := same.start - same.old_start
+  result := try hover_in(snap, token.span.start - shift, checked.parsed.source)
+  result.span.start = result.span.start + shift
+  result.span.end = result.span.end + shift
+
+  // The old token can go on where the new one ends.
+  if result.span.start < same.start or result.span.end > same.end {
+    return .None
+  }
+
+  .Some(result)
+}
+
+// Hover with the check of `source` that `snap` has.
+fn hover_in(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResult? {
   parsed := try snap.parsed
   typed := try snap.typed
   tokens := lexer.lex(source, 0).value
-  at := try tokens.position(fn(t) { t.span.contains(byte_offset) })
+  at := try token_at(tokens, byte_offset)
   token := tokens[at]
   ctx := HoverContext.{
     snap,
@@ -61,6 +97,29 @@ pub fn hover(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResu
     type_params: [],
   }
   find_map(ctx.items, fn(item) { ctx.hover_item(item) })
+}
+
+// Which of `tokens` has the byte at `offset`.
+fn token_at(tokens: Vector<Token>, offset: Int) Int? {
+  first := 0
+  end := tokens.len()
+
+  // The first token that ends after it is between `first` and `end`.
+  for first < end {
+    middle := (first + end) / 2
+
+    if tokens[middle].span.end <= offset {
+      first = middle + 1
+    } else {
+      end = middle
+    }
+  }
+
+  if first < tokens.len() and tokens[first].span.contains(offset) {
+    .Some(first)
+  } else {
+    .None
+  }
 }
 
 // ── Results ────────────────────────────────────────────────────────
@@ -192,10 +251,12 @@ fn hover_module(ctx: HoverContext, decl: UseDecl) HoverResult? {
 
 fn imported_module_doc(ctx: HoverContext, decl: UseDecl) String? {
   parsed := try ctx.snap.parsed
-  plan := case imports.plan_dependencies(
+  plan := case imports.plan_dependencies_with_exists(
     parsed.module,
     ctx.snap.canonical_path,
     ctx.snap.project_root,
+    // The path is enough here: a module that did not exist has no comments either.
+    fn(_) { true },
   ) {
     .Ok(value) => value,
     .Err(_) => return .None,
@@ -203,12 +264,17 @@ fn imported_module_doc(ctx: HoverContext, decl: UseDecl) String? {
 
   for dep in plan.dependencies {
     if dep.kind == .Import and dep.span == decl.span {
-      dep_parsed := try ctx.snap.cache.latest_parsed(dep.canonical_path)
-      return dep_parsed.module.doc
+      return (try ctx.docs_of(dep.canonical_path)).module
     }
   }
 
   .None
+}
+
+// The comments in the module at `path`, as they were at the check.
+fn docs_of(ctx: HoverContext, path: String) ModuleDocs? {
+  checked := try ctx.snap.cache.last_checked(ctx.snap.canonical_path)
+  checked.docs[path]
 }
 
 fn hover_import_item(ctx: HoverContext, item: ImportItem) HoverResult? {
@@ -813,7 +879,7 @@ fn hover_type_name(ctx: HoverContext, name: String) HoverResult? {
 
 // The comment at the declaration of a type, which can be in another module.
 fn type_doc(ctx: HoverContext, entry: TypeEntry, name: String) String? {
-  (items, declared) := case ctx.typed.env.type_origins[entry.id.id] {
+  case ctx.typed.env.type_origins[entry.id.id] {
     .Some(origin) => {
       parts := origin.split("::")
 
@@ -821,14 +887,15 @@ fn type_doc(ctx: HoverContext, entry: TypeEntry, name: String) String? {
         return .None
       }
 
-      parsed := try ctx.snap.cache.latest_parsed(parts[0])
-      (parsed.module.items, parts[1])
+      docs := try ctx.docs_of(parts[0])
+      return docs.types[parts[1]]
     },
-    .None => (ctx.items, ctx.typed.env.find_type_name(entry.id).unwrap_or(name)),
+    .None => {},
   }
 
+  declared := ctx.typed.env.find_type_name(entry.id).unwrap_or(name)
   find_map(
-    items,
+    ctx.items,
     fn(item) {
       case item {
         .Type(decl) => if decl.name == declared {

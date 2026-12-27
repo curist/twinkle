@@ -1,6 +1,19 @@
 # Hover answers from the last check while a file has errors
 
-**Status: planned.** Design read against 8cdb527b; starts after the current round of hover fixes.
+**Status: done.** Built as planned, except:
+
+- `Checked` also has the comments on all modules and their types from the time when the check was last
+  found to be right (`docs`). Without them, a removed `use` lost the comment on its module as soon as no
+  program had that module any more, and a type could show an old definition with a new comment.
+- A diagnostics run that a new edit ended early does not drop last checks: it may not have come to all
+  programs, and the last check of a file with errors would not come back.
+- `keep_modules` goes over `docs.keys()` and `checked.keys()`.
+- The token under the cursor is found by binary search, since the fallback needs two of them.
+- The other requests are compared in the suite with a server that has no last checks.
+
+Known limits: in a block of changed lines without an unchanged line between them, only the start of the
+first and the end of the last line can answer. Right after an edit that breaks the syntax of an import,
+an importer that was not edited still has a current check, so that check answers.
 
 Hover gives nothing in a whole file while that file has a parse or resolve error, and in the importers
 of a module with a type error. It should show the last known types instead. This is for hover only:

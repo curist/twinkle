@@ -76,6 +76,7 @@ use .suites.host_vectors_suite
 use .suites.imports_suite
 use .suites.index_write_suite
 use .suites.insert_boundaries_suite
+use .suites.last_hover_suite
 use .suites.lib_export_suite
 use .suites.lib_json_suite
 use .suites.line_index_suite
@@ -180,6 +181,7 @@ use .suites.strip_debug_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
 use .suites.task_suite
+use .suites.text_diff_suite
 use .suites.top_level_capture_suite
 use .suites.top_level_function_reads_suite
 use .suites.top_level_statements_suite
@@ -313,6 +315,7 @@ runner.run_all([
   debug_section_suite.suite(),
   stack_parse_suite.suite(),
   symbolicate_suite.suite(),
+  text_diff_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),
   strip_debug_suite.suite(),
@@ -326,6 +329,7 @@ runner.run_all([
   query_diagnostics_suite.suite(),
   host_vectors_suite.suite(),
   imports_suite.suite(),
+  last_hover_suite.suite(),
   lib_export_suite.suite(),
   lib_json_suite.suite(),
   utf16_suite.suite(),

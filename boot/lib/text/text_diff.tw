@@ -1,0 +1,242 @@
+//! Which parts of a text an edit has left as they were.
+
+/// A part of the new text that the old one has as well, at `old_start`.
+pub type SameText = .{ start: Int, end: Int, old_start: Int }
+
+// Parts of the two texts, or runs of their lines, that stand for each other.
+type Pair = .{ old_start: Int, old_end: Int, new_start: Int, new_end: Int }
+
+/// The most lines that may be added and removed between the first change and the last one. Finding
+/// more takes too long.
+pub max_changed_lines := 200
+
+/// The unchanged part of `new` around the bytes from `start` to `end`, if none of them is new.
+pub fn same_text_around(old: String, new: String, start: Int, end: Int) SameText? {
+  texts := Texts.{ old, new }
+  whole := Pair.{ old_start: 0, old_end: old.len(), new_start: 0, new_end: new.len() }
+  ends := texts.same_ends(whole)
+  ends
+    .around(whole, start, end)
+    .or_else(fn() { texts.same_lines_around(texts.changed_lines(whole, ends), start, end) })
+}
+
+type Texts = .{ old: String, new: String }
+
+// How many bytes two parts share at the start, and how many after that at the end.
+type SameEnds = .{ prefix: Int, suffix: Int }
+
+fn same_ends(texts: Texts, pair: Pair) SameEnds {
+  shorter := (pair.old_end - pair.old_start).min(pair.new_end - pair.new_start)
+  prefix := 0
+
+  for prefix < shorter and texts.old[pair.old_start + prefix] == texts.new[pair.new_start + prefix] {
+    prefix = .inc()
+  }
+
+  suffix := 0
+
+  for suffix < shorter - prefix
+    and texts.old[pair.old_end - suffix - 1] == texts.new[pair.new_end - suffix - 1] {
+    suffix = .inc()
+  }
+
+  .{ prefix, suffix }
+}
+
+fn around(ends: SameEnds, pair: Pair, start: Int, end: Int) SameText? {
+  after := pair.new_end - ends.suffix
+
+  cond {
+    pair.new_start <= start and end <= pair.new_start + ends.prefix => .Some(
+      .{ start: pair.new_start, end: pair.new_start + ends.prefix, old_start: pair.old_start },
+    ),
+    after <= start and end <= pair.new_end => .Some(
+      .{ start: after, end: pair.new_end, old_start: pair.old_end - ends.suffix },
+    ),
+    _ => .None,
+  }
+}
+
+// What is between the ends that are the same, as whole lines.
+fn changed_lines(texts: Texts, whole: Pair, ends: SameEnds) Pair {
+  start := ends.prefix
+
+  for start > 0 and texts.new[start - 1] != '\n' {
+    start = .dec()
+  }
+
+  rest := ends.suffix
+
+  for rest > 0 and texts.new[whole.new_end - rest] != '\n' {
+    rest = .dec()
+  }
+
+  // The line break belongs to the line.
+  rest = 0.max(rest - 1)
+  .{
+    old_start: start,
+    old_end: whole.old_end - rest,
+    new_start: start,
+    new_end: whole.new_end - rest,
+  }
+}
+
+fn same_lines_around(texts: Texts, changed: Pair, start: Int, end: Int) SameText? {
+  old_lines := line_starts(texts.old, changed.old_start, changed.old_end)
+  new_lines := line_starts(texts.new, changed.new_start, changed.new_end)
+  runs := try texts.same_lines(old_lines, new_lines)
+  old_done := 0
+  new_done := 0
+
+  // The last one stands for the end of the lines.
+  last := Pair.{
+    old_start: old_lines.len() - 1,
+    old_end: old_lines.len() - 1,
+    new_start: new_lines.len() - 1,
+    new_end: new_lines.len() - 1,
+  }
+
+  for run in runs.append(last) {
+    if start < new_lines[run.new_start] {
+      before := Pair.{
+        old_start: old_lines[old_done],
+        old_end: old_lines[run.old_start],
+        new_start: new_lines[new_done],
+        new_end: new_lines[run.new_start],
+      }
+      return texts.same_ends(before).around(before, start, end)
+    }
+
+    if start < new_lines[run.new_end] {
+      if end > new_lines[run.new_end] {
+        return .None
+      }
+
+      return .Some(
+        .{
+          start: new_lines[run.new_start],
+          end: new_lines[run.new_end],
+          old_start: old_lines[run.old_start],
+        },
+      )
+    }
+
+    old_done = run.old_end
+    new_done = run.new_end
+  }
+
+  .None
+}
+
+// Where the lines between `from` and `to` start, and `to`.
+fn line_starts(text: String, from: Int, to: Int) Vector<Int> {
+  if from == to {
+    return [to]
+  }
+
+  starts := [from]
+
+  for i in from..to - 1 {
+    if text[i] == '\n' {
+      starts = .append(i + 1)
+    }
+  }
+
+  starts.append(to)
+}
+
+// The runs of lines that a shortest list of changes keeps, found as in "An O(ND) Difference
+// Algorithm and Its Variations" by E. Myers. A diagonal `k` has the pairs of the lines `x` and
+// `x - k`.
+fn same_lines(texts: Texts, old_lines: Vector<Int>, new_lines: Vector<Int>) Vector<Pair>? {
+  old_count := old_lines.len() - 1
+  new_count := new_lines.len() - 1
+  most := max_changed_lines.min(old_count + new_count)
+
+  // How far each diagonal gets. The diagonal 0 is in the middle.
+  reached := Vector.make(2 * most + 2, 0)
+
+  // The same before each step. A step adds or removes one line more.
+  steps: Vector<Vector<Int>> = []
+
+  for changes in 0..most + 1 {
+    steps = .append(reached)
+
+    for i in 0..changes + 1 {
+      k := 2 * i - changes
+      x := next_line(reached, most, k, changes)
+
+      for x < old_count and x - k < new_count and texts.is_same_line(old_lines, new_lines, x, x - k) {
+        x = .inc()
+      }
+
+      reached[most + k] = x
+
+      if x >= old_count and x - k >= new_count {
+        return .Some(kept_runs(steps, most, old_count, new_count))
+      }
+    }
+  }
+
+  .None
+}
+
+// The old line where the diagonal `k` goes on after one more change.
+fn next_line(reached: Vector<Int>, middle: Int, k: Int, changes: Int) Int {
+  if adds_line(reached, middle, k, changes) {
+    reached[middle + k + 1]
+  } else {
+    reached[middle + k - 1] + 1
+  }
+}
+
+fn adds_line(reached: Vector<Int>, middle: Int, k: Int, changes: Int) Bool {
+  k == -changes or k != changes and reached[middle + k - 1] < reached[middle + k + 1]
+}
+
+// Go back from the ends of both texts.
+fn kept_runs(steps: Vector<Vector<Int>>, middle: Int, old_count: Int, new_count: Int) Vector<Pair> {
+  runs: Vector<Pair> = []
+  x := old_count
+  y := new_count
+
+  for i in 0..steps.len() {
+    changes := steps.len() - 1 - i
+    reached := steps[changes]
+    k := x - y
+    from := next_line(reached, middle, k, changes)
+
+    if from < x {
+      runs = .append(.{ old_start: from, old_end: x, new_start: from - k, new_end: y })
+    }
+
+    if adds_line(reached, middle, k, changes) {
+      x = from
+      y = from - k - 1
+    } else {
+      x = from - 1
+      y = from - k
+    }
+  }
+
+  runs.reverse()
+}
+
+fn is_same_line(texts: Texts, old_lines: Vector<Int>, new_lines: Vector<Int>, x: Int, y: Int) Bool {
+  start := old_lines[x]
+  len := old_lines[x + 1] - start
+
+  if new_lines[y + 1] - new_lines[y] != len {
+    return false
+  }
+
+  shift := new_lines[y] - start
+
+  for i in start..start + len {
+    if texts.old[i] != texts.new[i + shift] {
+      return false
+    }
+  }
+
+  true
+}

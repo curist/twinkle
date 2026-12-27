@@ -112,7 +112,7 @@ def main():
                        stdout=subprocess.DEVNULL)
     end = time.monotonic() + args.seconds if args.seconds else float('inf')
     seeds = range(args.seed, args.seed + args.count) if args.count else itertools.count(args.seed)
-    done = failed = answers = skipped = 0
+    done = failed = answers = skipped = last = 0
     with ThreadPoolExecutor(args.jobs) as pool:
         def work():
             for seed in own:
@@ -129,12 +129,12 @@ def main():
             problem, summary = future.result()
             done += 1
             words = summary.split()
-            if len(words) > 5 and words[0].isdigit():
-                answers, skipped = answers + int(words[0]), skipped + int(words[3])
+            if len(words) > 8 and words[0].isdigit():
+                answers, skipped, last = answers + int(words[0]), skipped + int(words[3]), last + int(words[8])
             if problem:
                 failed += 1
                 print(f'seed {seed}: {problem}\n', flush=True)
-    print(f'{done} projects from seed {args.seed}, {answers} answers compared, {skipped} files without a result, {failed} failed')
+    print(f'{done} projects from seed {args.seed}, {answers} answers compared, {skipped} files without a result, {last} answers from the last check, {failed} failed')
     return 1 if failed else 0
 
 
