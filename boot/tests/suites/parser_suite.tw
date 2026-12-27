@@ -2701,18 +2701,16 @@ pub fn suite() runner.Suite {
             .Tuple(elems) => {
               try assert.is_true(elems.len() == 2)
 
+              try assert_wildcard_pattern(elems[1])
+
               case elems[0].kind {
                 .Tuple(inner) => {
                   try assert.is_true(inner.len() == 2)
                   try assert_ident_pattern(inner[0], "a")
-                  try assert_ident_pattern(inner[1], "b")
-                  .Ok({})
+                  assert_ident_pattern(inner[1], "b")
                 },
                 _ => assert.fail("expected nested tuple pattern"),
               }
-
-              try assert_wildcard_pattern(elems[1])
-              .Ok({})
             },
             _ => assert.fail("expected tuple pattern"),
           },

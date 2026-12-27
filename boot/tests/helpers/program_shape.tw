@@ -226,7 +226,7 @@ fn expr_shape(expr: Expr) String {
     .Variant(n, _) => ".${n}",
     .Closure(ps, ret, _) => "closure ${params(ps)} ${optional(ret, type_shape)}",
     .Collect(ce) => "collect ${ce.pattern} ${optional(ce.element_pattern, pattern_shape)} ${ce.index}",
-    kind => ast.name(kind),
+    kind => kind.name(),
   }
   list(name, expr.fold_parts([], expr_part, block_part))
 }

@@ -3,7 +3,6 @@
 //! several names, or passes them through functions that update them.
 
 use @std.fs
-
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -34,20 +33,21 @@ fn parse_expected(text: String) Vector<Expected> {
 
 // The program gathers what it would print, and exits with 1 if that is not its argument.
 fn gathering(src: String) String {
-  \\use @std.proc
-  \\said := Cell.new("")
-  \\fn say<T: Stringify>(x: T) Void { said.set(said.get().concat(x.to_string()).concat("\n")) }
-  \\
-    .concat(src.replace("println(", "say("))
-    .concat(
-      \\
-      \\if proc.args()[0] != said.get() {
-      \\  println("printed:\n".concat(said.get()))
-      \\  proc.exit(1)
-      \\}
-      \\
-      ,
-    )
+  start :=
+    \\use @std.proc
+    \\said := Cell.new("")
+    \\fn say<T: Stringify>(x: T) Void { said.set(said.get().concat(x.to_string()).concat("\n")) }
+    \\
+
+  end :=
+    \\
+    \\if proc.args()[0] != said.get() {
+    \\  println("printed:\n".concat(said.get()))
+    \\  proc.exit(1)
+    \\}
+    \\
+
+  "${start}${src.replace("println(", "say(")}${end}"
 }
 
 fn check(e: Expected) Result<Void, String> {
@@ -64,10 +64,15 @@ pub fn suite() runner.Suite {
   case fs.read_text("${fixtures_dir()}/expected_output.txt") {
     .Ok(text) => {
       for e in parse_expected(text) {
-        s = .test(e.path, fn() { check(e) })
+        s = .test(e.path, fn() { e.check() })
       }
     },
-    .Err(_) => s = .test("expected output", fn() { .Err("cannot read the file") }),
+    .Err(_) => s = .test(
+      "expected output",
+      fn() {
+        .Err("cannot read the file")
+      },
+    ),
   }
 
   // Its elements come from the host, which the tests do not provide.
