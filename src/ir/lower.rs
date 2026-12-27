@@ -1097,20 +1097,19 @@ impl Lowerer {
                     right,
                 } = &e.kind
                     && left.tuple_elements().is_none()
+                    && let Some(assign) = self.lower_target_assign(left, right, span)
                 {
-                    if let Some(assign) = self.lower_target_assign(left, right, span) {
-                        let body = self.lower_stmts(rest, span)?;
-                        let ty = body.ty.clone();
-                        return Some(CoreExpr {
-                            kind: CoreExprKind::Let {
-                                local: self.local_allocator.alloc(),
-                                value: Box::new(assign),
-                                body: Box::new(body),
-                            },
-                            ty,
-                            span,
-                        });
-                    }
+                    let body = self.lower_stmts(rest, span)?;
+                    let ty = body.ty.clone();
+                    return Some(CoreExpr {
+                        kind: CoreExprKind::Let {
+                            local: self.local_allocator.alloc(),
+                            value: Box::new(assign),
+                            body: Box::new(body),
+                        },
+                        ty,
+                        span,
+                    });
                 }
 
                 if rest.is_empty() {

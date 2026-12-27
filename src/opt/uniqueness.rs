@@ -730,10 +730,11 @@ fn scan_tainted_op(
                 }
             }
         }
-        AnfOp::ARecordUpdate { value, .. } => {
-            if let Atom::ALocal(x) = value {
-                tainted.insert(*x);
-            }
+        AnfOp::ARecordUpdate {
+            value: Atom::ALocal(x),
+            ..
+        } => {
+            tainted.insert(*x);
         }
         AnfOp::AVariant { args, .. } => {
             for a in args {
@@ -2196,10 +2197,10 @@ fn rewrite_expr(
         // alias / opaque-call arg / loop-assign.
         source_fresh.insert(bind_local);
     }
-    if let AnfOp::AArrayLit(elems) = op.as_ref() {
-        if elems.is_empty() {
-            known_empty.insert(bind_local);
-        }
+    if let AnfOp::AArrayLit(elems) = op.as_ref()
+        && elems.is_empty()
+    {
+        known_empty.insert(bind_local);
     }
 
     // AInit uniqueness transfer: let x = init(y) where y is unique → x is unique
