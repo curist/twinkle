@@ -435,13 +435,13 @@ fn test_rt_types_emits_wat() Result<Void, String> {
 
 // ── rt.core tests ───────────────────────────────────────────────────
 fn test_rt_core_namespace() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   try assert.equal(m.namespace, "rt.core")
   .Ok({})
 }
 
 fn test_rt_core_exports_all_funcs() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   try assert.equal(m.exports.len(), m.funcs.len())
 
   for f in m.funcs {
@@ -460,7 +460,7 @@ fn test_rt_core_exports_all_funcs() Result<Void, String> {
 }
 
 fn test_rt_core_host_imports() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   host_count := 0
   found_print := false
   found_println := false
@@ -504,7 +504,7 @@ fn test_rt_core_host_imports() Result<Void, String> {
 }
 
 fn test_rt_core_eq_imports() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   found_str := false
   found_arr_len := false
   found_arr_get := false
@@ -561,7 +561,7 @@ fn find_func(funcs: Vector<FuncDef>, name: String) FuncDef? {
 }
 
 fn test_rt_core_print_delegates() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   f := try find_func(m.funcs, "print").ok_or("missing print func")
   try assert.equal(f.params.len(), 1)
 
@@ -582,7 +582,7 @@ fn test_rt_core_print_delegates() Result<Void, String> {
 }
 
 fn test_rt_core_trap_unreachable() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   f := try find_func(m.funcs, "trap").ok_or("missing trap func")
   found_call := false
   found_unreachable := false
@@ -605,14 +605,13 @@ fn test_rt_core_trap_unreachable() Result<Void, String> {
 }
 
 fn test_rt_core_eq_uses_ref_test() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   f := try find_func(m.funcs, "eq").ok_or("missing eq func")
   try assert.equal(f.params.len(), 2)
   try assert.equal(f.results.len(), 1)
   found_boxed_int := false
   found_pvec := false
   found_pdict := false
-  found_variant := false
   found_ref_eq := false
 
   for instr in f.body {
@@ -629,10 +628,6 @@ fn test_rt_core_eq_uses_ref_test() Result<Void, String> {
         if n == "rt_types__PDict" {
           found_pdict = true
         }
-
-        if n == "rt_types__Variant" {
-          found_variant = true
-        }
       },
       .RefEq => {
         found_ref_eq = true
@@ -644,13 +639,12 @@ fn test_rt_core_eq_uses_ref_test() Result<Void, String> {
   try assert.ok(found_boxed_int, "eq should use ref.test for BoxedInt")
   try assert.ok(found_pvec, "eq should use ref.test for PVec")
   try assert.ok(found_pdict, "eq should use ref.test for PDict")
-  try assert.ok(found_variant, "eq should use ref.test for Variant")
   try assert.ok(found_ref_eq, "eq should use ref.eq for identity check")
   .Ok({})
 }
 
 fn test_rt_core_emits_wat() Result<Void, String> {
-  m := rt_core.module(.{ records: [], sums: [] })
+  m := rt_core.module([])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(func $print"), "WAT should contain print func")
   try assert.ok(contains(wat, "(func $eq"), "WAT should contain eq func")

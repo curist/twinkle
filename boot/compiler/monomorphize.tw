@@ -14,7 +14,7 @@ use .core_ir.{
 }
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
-  types_with_own_eq,
+  types_with_generated_eq,
 }
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
@@ -259,8 +259,8 @@ type MonoCtx = .{
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
   method_table: Dict<String, FuncId>,
-  // Nominal types that the runtime cannot compare. See `types_with_own_eq`.
-  own_eq: Dict<Int, Bool>,
+  // Nominal types that the runtime does not compare. See `types_with_generated_eq`.
+  generated_eq: Dict<Int, Bool>,
   identity_types: Vector<TypeId>,
 }
 
@@ -808,7 +808,7 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
 
       return cond {
         own.is_some() => .Function(own.unwrap()),
-        needs_generated_eq(ctx.env, ty, ctx.own_eq) => .CompareParts,
+        needs_generated_eq(ty, ctx.generated_eq) => .CompareParts,
         // The runtime compares the parts of any other type.
         _ => .Function(ctx.builtins.id("core_eq")),
       }
@@ -1675,7 +1675,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
     env: module.type_env,
     builtins,
     method_table: module.method_table,
-    own_eq: types_with_own_eq(module.type_env, module.method_table),
+    generated_eq: types_with_generated_eq(module.type_env, module.method_table),
     identity_types: builtin_refs.identity_type_ids(module.type_env),
   }
 

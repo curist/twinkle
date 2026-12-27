@@ -38,7 +38,7 @@ use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
-use compiler.codegen.wasm_layout.{EqTypeLayouts, collect_eq_type_layouts, lib_record_id}
+use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layouts}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
@@ -71,14 +71,14 @@ fn verify_level_from_env() VerifyLevel {
   }
 }
 
-pub fn runtime_modules(eq_layouts: EqTypeLayouts) Vector<WasmModule> {
+pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
   [
     rt_types.module(),
     rt_str.module(),
     rt_arr.module(),
     rt_dict.module(),
     rt_buf.module(),
-    rt_core.module(eq_layouts),
+    rt_core.module(records),
     cg_intrinsics.module(),
   ]
 }
@@ -224,8 +224,10 @@ pub fn runtime() Runtime {
 }
 
 // All modules in the order in which `runtime_modules` has them, then the program.
-fn with_program(runtime: Runtime, program: WasmModule, eq_layouts: EqTypeLayouts) Vector<WasmModule> {
-  own := complete([rt_core.module(eq_layouts), program])
+fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecordLayout>) Vector<
+  WasmModule,
+> {
+  own := complete([rt_core.module(records), program])
   runtime.modules.append(own[0]).append(runtime.intrinsics).append(own[1])
 }
 
@@ -239,8 +241,8 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
   t5 := date.now()
 
   log_phase("begin link")
-  eq_layouts := collect_eq_type_layouts(registry.layout_cache)
-  linked := case link_reachable(runtime.with_program(user_module, eq_layouts), .None) {
+  records := record_layouts(registry.layout_cache)
+  linked := case link_reachable(runtime.with_program(user_module, records), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"

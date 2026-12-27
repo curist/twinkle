@@ -8,7 +8,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.codegen.{runtime_modules}
 use compiler.codegen.emit.{emit_module}
 use compiler.codegen.linker.{LinkedModule, link}
-use compiler.codegen.wasm_layout.{collect_eq_type_layouts}
+use compiler.codegen.wasm_layout.{record_layouts}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.resolver.{ResolvedEnv}
 use tests.helpers.programs
@@ -69,8 +69,8 @@ pub fn codegen_linked(src: String) Result<LinkedModule, String> {
   backend_ctx := backend_context(inputs.env, prepared)
   registry := plan_wasm_types(prepared, backend_ctx, inputs.builtins)
   user_module := emit_module(prepared, registry, inputs.builtins, backend_ctx)
-  eq_layouts := collect_eq_type_layouts(registry.layout_cache)
-  modules := runtime_modules(eq_layouts).append(user_module)
+  records := record_layouts(registry.layout_cache)
+  modules := runtime_modules(records).append(user_module)
 
   case link(modules, .None) {
     .Ok(linked) => .Ok(linked),

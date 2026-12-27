@@ -7,13 +7,8 @@ use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.wasm_ir.{Instr}
-use compiler.codegen.wasm_layout.{EqTypeLayouts}
 use compiler.codegen.wat.{emit_wat}
 use tests.helpers.codegen_harness
-
-fn empty_eq_layouts() EqTypeLayouts {
-  .{ records: [], sums: [] }
-}
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn codegen_src(src: String) Result<String, String> {
@@ -198,13 +193,13 @@ fn test_rt_buf_module_shape() Result<Void, String> {
 
 // ── runtime_modules tests ───────────────────────────────────────────
 fn test_runtime_modules_count() Result<Void, String> {
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
   try assert.equal(mods.len(), 7)
   .Ok({})
 }
 
 fn test_runtime_modules_namespaces() Result<Void, String> {
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
   names := collect m in mods {
     m.namespace
   }
@@ -221,7 +216,7 @@ fn test_runtime_modules_namespaces() Result<Void, String> {
 // ── Link runtime modules together ───────────────────────────────────
 fn test_link_runtime_resolves_imports() Result<Void, String> {
   // rt.core imports rt.str.eq — linking all runtime modules should resolve it
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
 
   case link(mods, .None) {
     .Ok(linked) => {
@@ -243,7 +238,7 @@ fn test_link_runtime_resolves_imports() Result<Void, String> {
 }
 
 fn test_link_runtime_emits_valid_wat() Result<Void, String> {
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
 
   case link(mods, .None) {
     .Ok(linked) => {
@@ -299,7 +294,7 @@ fn reachable_funcs(wat: String, name: String) Set<String> {
 // A slice must cost what its window costs. These two helpers copy every element of
 // the vector they are given, so `slice` may not reach them for any window size.
 fn test_slice_never_copies_the_whole_source() Result<Void, String> {
-  linked := try link(runtime_modules(empty_eq_layouts()), .None).map_err(fn(_) { "link should succeed" })
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
   reached := reachable_funcs(emit_wat(linked), "rt_arr__slice")
   try assert.is_true(reached.contains("$rt_arr__slice_trim_left"))
   try assert.ok(!reached.contains("$rt_arr__to_array"), "slice copies the source into an array")
@@ -310,7 +305,7 @@ fn test_slice_never_copies_the_whole_source() Result<Void, String> {
 // The height rules keep every shift at 35 or below. Descending from a higher one traps,
 // so losing them fails a test instead of only making reads slower.
 fn test_vector_descent_rejects_an_impossible_height() Result<Void, String> {
-  linked := try link(runtime_modules(empty_eq_layouts()), .None).map_err(fn(_) { "link should succeed" })
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
   after := emit_wat(linked).split("(func $rt_arr__vi_nav ")
   try assert.equal(after.len(), 2)
   words := after[1].split("(func ")[0].split("\n").map(fn(line) { line.trim() }).join(" ")
@@ -318,7 +313,7 @@ fn test_vector_descent_rejects_an_impossible_height() Result<Void, String> {
 }
 
 fn test_link_runtime_host_imports_preserved() Result<Void, String> {
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
 
   case link(mods, .None) {
     .Ok(linked) => {
@@ -359,7 +354,7 @@ fn test_link_runtime_host_imports_preserved() Result<Void, String> {
 
 fn test_link_runtime_no_start_function() Result<Void, String> {
   // Runtime modules alone have no start function
-  mods := runtime_modules(empty_eq_layouts())
+  mods := runtime_modules([])
 
   case link(mods, .None) {
     .Ok(linked) => try assert.ok(

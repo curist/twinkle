@@ -3,7 +3,7 @@
 //! Mirrors stage0 src/runtime/core.rs.
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
-use compiler.codegen.wasm_layout.{EqTypeLayouts, WasmRecordLayout, WasmSumLayout, payload_field}
+use compiler.codegen.wasm_layout.{WasmRecordLayout}
 use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
 
 fn str_null() ValType {
@@ -30,10 +30,6 @@ fn pdict_ref() ValType {
   ValType.Ref(false, HeapType.Named("rt_types__PDict"))
 }
 
-fn variant_ref() ValType {
-  ValType.Ref(false, HeapType.Named("rt_types__Variant"))
-}
-
 t_array := "rt_types__Array"
 
 t_string := "rt_types__String"
@@ -41,8 +37,6 @@ t_string := "rt_types__String"
 t_pvec := "rt_types__PVec"
 
 t_pdict := "rt_types__PDict"
-
-t_variant := "rt_types__Variant"
 
 t_boxed_int := "rt_types__BoxedInt"
 
@@ -52,18 +46,9 @@ pv_len := 0
 
 pd_size := 0
 
-v_type_id := 0
-
-v_variant_id := 1
-
-v_payload := 2
-
-pub fn module(eq_layouts: EqTypeLayouts) WasmModule {
-  rec_eq_funcs := collect rec in eq_layouts.records {
+pub fn module(records: Vector<WasmRecordLayout>) WasmModule {
+  rec_eq_funcs := collect rec in records {
     gen_record_eq_fn(rec)
-  }
-  sum_eq_funcs := collect sum in eq_layouts.sums {
-    gen_sum_eq_fn(sum)
   }
   funcs := [
     print_fn(),
@@ -75,12 +60,10 @@ pub fn module(eq_layouts: EqTypeLayouts) WasmModule {
     eq_array_fn(),
     eq_vec_fn(),
     eq_dict_fn(),
-    eq_variant_fn(),
   ]
     .concat(all_families().map(eq_typed_vec_fn))
     .concat(rec_eq_funcs)
-    .concat(sum_eq_funcs)
-    .append(eq_fn(eq_layouts))
+    .append(eq_fn(records))
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
   }
@@ -157,13 +140,6 @@ pub fn module(eq_layouts: EqTypeLayouts) WasmModule {
         as_sym: "rt_dict__get",
         params: [ValType.Ref(true, HeapType.Named("rt_types__PDict")), .Anyref],
         results: [.Anyref],
-      },
-      ImportDef.{
-        module: "rt.dict",
-        name: "get_option",
-        as_sym: "rt_dict__get_option",
-        params: [ValType.Ref(true, HeapType.Named("rt_types__PDict")), .Anyref],
-        results: [variant_ref()],
       },
       ImportDef.{
         module: "rt.dict",
@@ -589,39 +565,6 @@ fn eq_dict_fn() FuncDef {
   }
 }
 
-// eq_variant(a: ref Variant, b: ref Variant) -> i32
-fn eq_variant_fn() FuncDef {
-  .{
-    name: "eq_variant",
-    params: [variant_ref(), variant_ref()],
-    results: [.I32],
-    locals: [arr_null(), arr_null()],
-    body: [
-      Instr.LocalGet(0),
-      Instr.StructGet(t_variant, v_type_id),
-      Instr.LocalGet(1),
-      Instr.StructGet(t_variant, v_type_id),
-      Instr.I32Ne,
-      Instr.If(.None, [Instr.I32Const(0), Instr.Return], []),
-      Instr.LocalGet(0),
-      Instr.StructGet(t_variant, v_variant_id),
-      Instr.LocalGet(1),
-      Instr.StructGet(t_variant, v_variant_id),
-      Instr.I32Ne,
-      Instr.If(.None, [Instr.I32Const(0), Instr.Return], []),
-      Instr.LocalGet(0),
-      Instr.StructGet(t_variant, v_payload),
-      Instr.LocalSet(2),
-      Instr.LocalGet(1),
-      Instr.StructGet(t_variant, v_payload),
-      Instr.LocalSet(3),
-      Instr.LocalGet(2),
-      Instr.LocalGet(3),
-      Instr.Call("eq_array"),
-    ],
-  }
-}
-
 // ── Record structural equality ─────────────────────────────────────
 fn qualified_rec_sym(rec: WasmRecordLayout) String {
   "user__${rec.sym}"
@@ -686,99 +629,6 @@ fn gen_record_eq_fn(rec: WasmRecordLayout) FuncDef {
   .{ name: rec_eq_func_name(rec), params: [ref_ty, ref_ty], results: [.I32], locals: [], body }
 }
 
-// ── Sum (enum) structural equality ─────────────────────────────────
-fn qualified_sum_sym(sum: WasmSumLayout) String {
-  "user__${sum.sym}"
-}
-
-fn sum_eq_func_name(sum: WasmSumLayout) String {
-  "eq_sum_${sum.sym}"
-}
-
-// The runtime tells enums apart by their structs, and two enums whose variants have the same
-// payloads in another order share theirs: `{ A(Int), B }` and `{ A, B(Int) }`. The function
-// of one of them then compares the values of both. So which payload to compare is decided by
-// the struct of a value, never by its tag. With equal tags, both sides have the same struct.
-fn gen_sum_eq_fn(sum: WasmSumLayout) FuncDef {
-  qsym := qualified_sum_sym(sum)
-  ref_ty := ValType.Ref(false, HeapType.Named(qsym))
-
-  // Compare tags (field 0)
-  body: Vector<Instr> = [
-    Instr.LocalGet(0),
-    Instr.StructGet(qsym, 0),
-    Instr.LocalGet(1),
-    Instr.StructGet(qsym, 0),
-    Instr.I32Ne,
-    Instr.If(.None, [Instr.I32Const(0), Instr.Return], []),
-  ]
-
-  // Without a payload, these fields have the same defaults on both sides.
-  for ty, i in sum.shared_payload_types() {
-    body = .concat(field_eq_instrs(qsym, payload_field(i), ty, 0, 1))
-  }
-
-  // Per variant with a struct of its own, both sides as that struct.
-  locals: Vector<ValType> = []
-
-  for v in sum.own_struct_variants() {
-    subtype := HeapType.Named("user__${v.struct_sym}")
-    a := 2 + locals.len()
-    b := a + 1
-    locals = .append(.Ref(true, subtype)).append(.Ref(true, subtype))
-    compare: Vector<Instr> = [
-      .LocalGet(0),
-      .RefCast(false, subtype),
-      .LocalSet(a),
-      .LocalGet(1),
-      .RefCast(false, subtype),
-      .LocalSet(b),
-    ]
-
-    for ty, i in v.payload_types {
-      compare = .concat(field_eq_instrs("user__${v.struct_sym}", payload_field(i), ty, a, b))
-    }
-
-    compare = .append(.I32Const(1)).append(.Return)
-    body = .concat([.LocalGet(0), .RefTest(false, subtype), .If(.None, compare, [])])
-  }
-
-  body = .append(Instr.I32Const(1))
-  .{ name: sum_eq_func_name(sum), params: [ref_ty, ref_ty], results: [.I32], locals, body }
-}
-
-fn sum_eq_dispatch(sum_layouts: Vector<WasmSumLayout>) Vector<Instr> {
-  instrs: Vector<Instr> = []
-
-  for sum in sum_layouts {
-    qsym := qualified_sum_sym(sum)
-    ht := HeapType.Named(qsym)
-    instrs = .concat(
-      [
-        Instr.LocalGet(0),
-        Instr.RefTest(false, ht),
-        Instr.LocalGet(1),
-        Instr.RefTest(false, ht),
-        Instr.I32And,
-        Instr.If(
-          .None,
-          [
-            Instr.LocalGet(0),
-            Instr.RefCast(false, ht),
-            Instr.LocalGet(1),
-            Instr.RefCast(false, ht),
-            Instr.Call(sum_eq_func_name(sum)),
-            Instr.Return,
-          ],
-          [],
-        ),
-      ],
-    )
-  }
-
-  instrs
-}
-
 fn record_eq_dispatch(record_layouts: Vector<WasmRecordLayout>) Vector<Instr> {
   instrs: Vector<Instr> = []
 
@@ -840,7 +690,9 @@ fn typed_vec_eq_dispatch() Vector<Instr> {
   instrs
 }
 
-fn eq_fn(eq_layouts: EqTypeLayouts) FuncDef {
+// The two sides have the same static type, which has no enum as a part: those types are
+// compared by functions of their own (see compiler/equality.tw).
+fn eq_fn(records: Vector<WasmRecordLayout>) FuncDef {
   .{
     name: "eq",
     params: [.Anyref, .Anyref],
@@ -961,27 +813,9 @@ fn eq_fn(eq_layouts: EqTypeLayouts) FuncDef {
         ],
         [],
       ),
-      Instr.LocalGet(0),
-      Instr.RefTest(false, HeapType.Named(t_variant)),
-      Instr.LocalGet(1),
-      Instr.RefTest(false, HeapType.Named(t_variant)),
-      Instr.I32And,
-      Instr.If(
-        .None,
-        [
-          Instr.LocalGet(0),
-          Instr.RefCast(false, HeapType.Named(t_variant)),
-          Instr.LocalGet(1),
-          Instr.RefCast(false, HeapType.Named(t_variant)),
-          Instr.Call("eq_variant"),
-          Instr.Return,
-        ],
-        [],
-      ),
     ]
       .concat(typed_vec_eq_dispatch())
-      .concat(record_eq_dispatch(eq_layouts.records))
-      .concat(sum_eq_dispatch(eq_layouts.sums))
+      .concat(record_eq_dispatch(records))
       .concat([
         Instr.LocalGet(0),
         Instr.RefCast(true, HeapType.Eq),

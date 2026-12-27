@@ -209,7 +209,7 @@ fn test_equality() Result<Void, String> {
   .Ok({})
 }
 
-// Records leave the comparison to the runtime, which knows only the structs.
+// Wasm cannot tell the types of each pair apart.
 fn test_equality_of_enums_with_the_same_structs() Result<Void, String> {
   a1 := BoxA.{ split: .Two(1.0), single: .Full(1) }
   a2 := BoxA.{ split: .Two(2.0), single: .Full(1) }

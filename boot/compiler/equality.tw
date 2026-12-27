@@ -6,9 +6,8 @@
 //! own is part of a larger one, the larger type gets a generated function that compares
 //! its parts, each by its own rule.
 //!
-//! Enums get such a function in any case. To pass one to the runtime, it is copied with
-//! everything that it holds directly, and a copy no longer shows that both sides are the
-//! same value.
+//! So does a type with an enum as a part. The runtime finds out what a value is by asking for
+//! one struct after the other. A program has many enums, and each has several structs.
 //!
 //! Every generated function first asks whether both sides are the same reference. Without
 //! that, comparing a value with shared parts takes as long as there are paths through it.
@@ -94,9 +93,9 @@ pub fn is_eq_signature(sig: FunctionSig, ty: MonoType) Bool {
   sig.params.all(fn(p) { subst_type_params(p, sig.type_params, type_args) == ty })
 }
 
-/// The nominal types that the runtime cannot compare: those with an `eq` method, those
-/// whose values have an identity, and those with such a type as a part.
-pub fn types_with_own_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) Dict<Int, Bool> {
+/// The nominal types that the runtime does not compare: enums, types with an `eq` method,
+/// those whose values have an identity, and those with such a type as a part.
+pub fn types_with_generated_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) Dict<Int, Bool> {
   found: Dict<Int, Bool> = Dict.new()
 
   for tid in builtin_refs.identity_type_ids(env) {
@@ -104,6 +103,11 @@ pub fn types_with_own_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) D
   }
 
   for entry in env.types {
+    case entry.def {
+      .Some(.Sum(_, _, _)) => found[entry.id.id] = true,
+      _ => {},
+    }
+
     case MonoType.Named(entry.id, []).method_table_key("eq") {
       .Some(key) => if method_table.has(key) {
         found[entry.id.id] = true
@@ -123,7 +127,7 @@ pub fn types_with_own_eq(env: ResolvedEnv, method_table: Dict<String, FuncId>) D
       }
 
       case entry.def {
-        .Some(def) => if part_types(def).any(fn(ty) { mentions(ty, found) }) {
+        .Some(def) => if part_types(def).any(fn(ty) { needs_generated_eq(ty, found) }) {
           found[entry.id.id] = true
           changed = true
         },
@@ -143,31 +147,17 @@ fn part_types(def: ResolvedTypeDef) Vector<MonoType> {
   }
 }
 
-/// Whether one of the nominal types in `found` occurs in `ty`.
-pub fn mentions(ty: MonoType, found: Dict<Int, Bool>) Bool {
-  case ty {
-    .Named(tid, args) => found.has(tid.id) or args.any(fn(a) { mentions(a, found) }),
-    .Vector(elem) => mentions(elem, found),
-    .Dict(k, v) => mentions(k, found) or mentions(v, found),
-    .Optional(inner) => mentions(inner, found),
-    .Result(ok, err) => mentions(ok, found) or mentions(err, found),
-    _ => false,
-  }
-}
-
 /// Whether values of type `ty` are compared by a generated function. `own_rule` holds the
-/// types that the runtime cannot compare.
-pub fn needs_generated_eq(env: ResolvedEnv, ty: MonoType, own_rule: Dict<Int, Bool>) Bool {
-  is_enum := case ty {
+/// nominal types that are.
+pub fn needs_generated_eq(ty: MonoType, own_rule: Dict<Int, Bool>) Bool {
+  case ty {
+    .Named(tid, args) => own_rule.has(tid.id) or args.any(fn(a) { needs_generated_eq(a, own_rule) }),
+    .Vector(elem) => needs_generated_eq(elem, own_rule),
+    .Dict(k, v) => needs_generated_eq(k, own_rule) or needs_generated_eq(v, own_rule),
     .Optional(_) => true,
     .Result(_, _) => true,
-    .Named(tid, _) => case env.lookup_type_def(tid) {
-      .Some(.Sum(_, _, _)) => true,
-      _ => false,
-    },
     _ => false,
   }
-  is_enum or mentions(ty, own_rule)
 }
 
 /// Compare `left` and `right`, by the rule of their type.
