@@ -51,6 +51,8 @@ pub enum Atom {
     AGlobalFunc(FuncId),
     /// Integer literal
     ALitInt(i64),
+    /// Integer literal of type `Byte`, which is boxed in another way than an `Int`
+    ALitByte(u8),
     /// Float literal
     ALitFloat(f64),
     /// Bool literal
@@ -225,6 +227,7 @@ impl fmt::Display for Atom {
             Atom::ALocal(id) => write!(f, "L{}", id.0),
             Atom::AGlobalFunc(id) => write!(f, "GlobalFunc({})", id.0),
             Atom::ALitInt(n) => write!(f, "{}", n),
+            Atom::ALitByte(n) => write!(f, "{}", n),
             Atom::ALitFloat(v) => write!(f, "{}", v),
             Atom::ALitBool(b) => write!(f, "{}", b),
             Atom::ALitStr(s) => write!(f, "{:?}", s),

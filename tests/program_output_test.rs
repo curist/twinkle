@@ -13,8 +13,12 @@ fn output_of(name: &str, source: &str) -> String {
     let program = dir.join("program.tw");
     let wasm = dir.join("program.wasm");
     std::fs::write(&program, source).unwrap();
-    twinkle::cli::build::build_file(program.to_str().unwrap(), Some(wasm.to_str().unwrap()), false)
-        .unwrap_or_else(|e| panic!("{name} does not compile:\n{e}"));
+    twinkle::cli::build::build_file(
+        program.to_str().unwrap(),
+        Some(wasm.to_str().unwrap()),
+        false,
+    )
+    .unwrap_or_else(|e| panic!("{name} does not compile:\n{e}"));
 
     let runner =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs");
@@ -100,4 +104,37 @@ fn set_both(i: Int) Vector<Vector<Int>> {
 println("${set_both(1)}")
 "#;
     assert_eq!(output_of("captured-index", source), "[[1, 2], [3, 9]]");
+}
+
+/// A `Byte` is boxed as a small integer and an `Int` as a struct, also when it is a literal.
+#[test]
+fn a_byte_literal_is_a_byte_wherever_it_is_stored() {
+    let source = r#"
+type Box<T> = .{ value: T }
+
+letter: Byte = 65
+
+fn same<T>(x: T) T { x }
+
+fn show(b: Byte) String { "${b.to_int()}" }
+
+fn stored() String {
+  b: Byte = 66
+  c := Cell.new(b)
+  c.update(fn(x) { same(x) })
+  box: Box<Byte> = .{ value: 67 }
+  bytes: Vector<Byte> = []
+  bytes = bytes.append(68)
+  d: Dict<Int, Byte> = Dict.new()
+  d[1] = 69
+  last := case d[1] {
+    .Some(x) => x,
+    .None => letter,
+  }
+  "${show(c.get())} ${show(box.value)} ${show(bytes[0])} ${show(last)} ${show(letter)}"
+}
+
+println(stored())
+"#;
+    assert_eq!(output_of("byte-literals", source), "66 67 68 69 65");
 }

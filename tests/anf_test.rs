@@ -154,6 +154,7 @@ fn assert_is_atom(atom: &Atom, _context: &str, _prog: &str, _func: &str) {
         Atom::ALocal(_)
         | Atom::AGlobalFunc(_)
         | Atom::ALitInt(_)
+        | Atom::ALitByte(_)
         | Atom::ALitFloat(_)
         | Atom::ALitBool(_)
         | Atom::ALitStr(_)

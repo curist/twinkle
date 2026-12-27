@@ -52,6 +52,14 @@ fn binop_kind_from(op: crate::syntax::ast::BinOp, ty: &MonoType) -> OpKind {
     }
 }
 
+/// The atom of an integer literal, which can have the type `Byte`.
+fn int_literal(n: i64, ty: &MonoType) -> Atom {
+    match (ty, u8::try_from(n)) {
+        (MonoType::Byte, Ok(byte)) => Atom::ALitByte(byte),
+        _ => Atom::ALitInt(n),
+    }
+}
+
 /// Derive `IndexKind` from the base expression's `MonoType`.
 fn index_kind_from(ty: &MonoType) -> IndexKind {
     match ty {
@@ -175,7 +183,7 @@ fn lower_expr(
 ) -> AnfExpr {
     match &expr.kind {
         // ── Atoms: return directly ─────────────────────────────────────────────
-        CoreExprKind::LitInt(n) => AnfExpr::Atom(Atom::ALitInt(*n)),
+        CoreExprKind::LitInt(n) => AnfExpr::Atom(int_literal(*n, &expr.ty)),
         CoreExprKind::LitFloat(v) => AnfExpr::Atom(Atom::ALitFloat(*v)),
         CoreExprKind::LitBool(b) => AnfExpr::Atom(Atom::ALitBool(*b)),
         CoreExprKind::LitStr(s) => AnfExpr::Atom(Atom::ALitStr(s.clone())),
@@ -509,7 +517,7 @@ fn atomize(
 ) -> Atom {
     match &expr.kind {
         // Already atoms
-        CoreExprKind::LitInt(n) => Atom::ALitInt(*n),
+        CoreExprKind::LitInt(n) => int_literal(*n, &expr.ty),
         CoreExprKind::LitFloat(v) => Atom::ALitFloat(*v),
         CoreExprKind::LitBool(b) => Atom::ALitBool(*b),
         CoreExprKind::LitStr(s) => Atom::ALitStr(s.clone()),

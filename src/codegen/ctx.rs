@@ -1687,6 +1687,7 @@ impl<'a> EmitCtx<'a> {
                     })
             }
             Atom::ALitInt(_) => Some(MonoType::Int),
+            Atom::ALitByte(_) => Some(MonoType::Byte),
             Atom::ALitFloat(_) => Some(MonoType::Float),
             Atom::ALitBool(_) => Some(MonoType::Bool),
             Atom::ALitStr(_) => Some(MonoType::String),

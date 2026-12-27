@@ -420,33 +420,20 @@ fn try_fold_op(op: &AnfOp) -> Option<Atom> {
     }
 }
 
+/// The value of an integer literal. Arithmetic on `Byte`s is done on `Int`s.
+fn int_value(atom: &Atom) -> Option<i64> {
+    match atom {
+        Atom::ALitInt(n) => Some(*n),
+        Atom::ALitByte(n) => Some((*n).into()),
+        _ => None,
+    }
+}
+
 fn fold_binop(op: BinOp, left: &Atom, right: &Atom) -> Option<Atom> {
+    if let (Some(a), Some(b)) = (int_value(left), int_value(right)) {
+        return fold_int_binop(op, a, b);
+    }
     match (left, right) {
-        (Atom::ALitInt(a), Atom::ALitInt(b)) => {
-            let result = match op {
-                BinOp::Add => a.wrapping_add(*b),
-                BinOp::Sub => a.wrapping_sub(*b),
-                BinOp::Mul => a.wrapping_mul(*b),
-                // A division that traps does so at runtime. `checked_div` has no result for
-                // a zero divisor and for `i64::MIN / -1`.
-                BinOp::Div => a.checked_div(*b)?,
-                BinOp::Mod if *b == 0 => return None,
-                BinOp::Mod => a.wrapping_rem(*b),
-                BinOp::BitAnd => *a & *b,
-                BinOp::BitOr => *a | *b,
-                BinOp::BitXor => *a ^ *b,
-                BinOp::Shl => *a << ((*b & 63) as u32),
-                BinOp::Shr => *a >> ((*b & 63) as u32),
-                BinOp::Eq => return Some(Atom::ALitBool(*a == *b)),
-                BinOp::Ne => return Some(Atom::ALitBool(*a != *b)),
-                BinOp::Lt => return Some(Atom::ALitBool(*a < *b)),
-                BinOp::Le => return Some(Atom::ALitBool(*a <= *b)),
-                BinOp::Gt => return Some(Atom::ALitBool(*a > *b)),
-                BinOp::Ge => return Some(Atom::ALitBool(*a >= *b)),
-                _ => return None,
-            };
-            Some(Atom::ALitInt(result))
-        }
         (Atom::ALitFloat(a), Atom::ALitFloat(b)) => {
             let result = match op {
                 BinOp::Add => *a + *b,
@@ -474,21 +461,43 @@ fn fold_binop(op: BinOp, left: &Atom, right: &Atom) -> Option<Atom> {
     }
 }
 
+fn fold_int_binop(op: BinOp, a: i64, b: i64) -> Option<Atom> {
+    let result = match op {
+        BinOp::Add => a.wrapping_add(b),
+        BinOp::Sub => a.wrapping_sub(b),
+        BinOp::Mul => a.wrapping_mul(b),
+        // A division that traps does so at runtime. `checked_div` has no result for
+        // a zero divisor and for `i64::MIN / -1`.
+        BinOp::Div => a.checked_div(b)?,
+        BinOp::Mod if b == 0 => return None,
+        BinOp::Mod => a.wrapping_rem(b),
+        BinOp::BitAnd => a & b,
+        BinOp::BitOr => a | b,
+        BinOp::BitXor => a ^ b,
+        BinOp::Shl => a << ((b & 63) as u32),
+        BinOp::Shr => a >> ((b & 63) as u32),
+        BinOp::Eq => return Some(Atom::ALitBool(a == b)),
+        BinOp::Ne => return Some(Atom::ALitBool(a != b)),
+        BinOp::Lt => return Some(Atom::ALitBool(a < b)),
+        BinOp::Le => return Some(Atom::ALitBool(a <= b)),
+        BinOp::Gt => return Some(Atom::ALitBool(a > b)),
+        BinOp::Ge => return Some(Atom::ALitBool(a >= b)),
+        _ => return None,
+    };
+    Some(Atom::ALitInt(result))
+}
+
 fn fold_unop(op: UnOp, expr: &Atom) -> Option<Atom> {
     match op {
         UnOp::Neg => match expr {
-            Atom::ALitInt(n) => Some(Atom::ALitInt(n.wrapping_neg())),
             Atom::ALitFloat(f) => Some(Atom::ALitFloat(-*f)),
-            _ => None,
+            _ => int_value(expr).map(|n| Atom::ALitInt(n.wrapping_neg())),
         },
         UnOp::Not => match expr {
             Atom::ALitBool(b) => Some(Atom::ALitBool(!*b)),
             _ => None,
         },
-        UnOp::BitNot => match expr {
-            Atom::ALitInt(n) => Some(Atom::ALitInt(!*n)),
-            _ => None,
-        },
+        UnOp::BitNot => int_value(expr).map(|n| Atom::ALitInt(!n)),
     }
 }
 
