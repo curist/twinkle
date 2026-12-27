@@ -987,7 +987,12 @@ class Code:
         test = f'if {q} == {n} {{ break }} else {grow}' if self.r.random() < .5 else f'if {q} != {n} {grow} else {{ break }}'
         rest = [self.statements(inner, self.r.randrange(0, 3))]
         if hidden or self.r.random() < .7:
-            rest.insert(self.r.randrange(2), self.look(t, name))
+            at = self.r.randrange(2)
+            # The statements can bind the name again with another type. Then only the code before
+            # them sees the value that grows.
+            if inner.visible().get(name, (t,))[0] != t:
+                at = 0
+            rest.insert(at, self.look(t, name))
 
         def turn(e, deferred):
             if e[q] == n:
