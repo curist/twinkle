@@ -373,6 +373,25 @@ println("${both()} ${nested(true)} ${nested(false)}")
     assert_eq!(output_of("captured-constant", source), "am m bn off");
 }
 
+/// Later uses tell the type of a parameter without an annotation.
+#[test]
+fn a_function_bound_to_a_name_needs_no_parameter_types() {
+    let source = r#"
+type Rec = .{ n: Int }
+
+fn is(r: Rec, n: Int) Bool { r.n == n }
+
+fn count(rows: Vector<Rec>, n: Int) Int {
+  matches := fn(r) { is(r, n) }
+  rows.filter(matches).len()
+}
+
+twice := fn(x) { [x, x] }
+println("${count([.{ n: 1 }, .{ n: 2 }, .{ n: 1 }], 1)} ${twice("a").len()}")
+"#;
+    assert_eq!(output_of("open-parameters", source), "2 2");
+}
+
 /// Braces inside `${...}` are counted also after a space.
 #[test]
 fn an_interpolation_can_have_braces_and_spaces() {

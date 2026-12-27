@@ -80,12 +80,9 @@ pub struct TypeChecker {
     /// return type *before* checking arguments, solving MetaVars earlier.
     call_expected_ret: Option<MonoType>,
 
-    // Deferred ambiguity checks for collection literals (Dict.new(), []) whose
-    // type args are MetaVars at binding time but may be resolved by downstream
-    // usage before scope exit.  Each entry: (variable_name, span).
-    // Managed with a "generation" index: callers save the current length,
-    // then drain from that index at scope exit.
-    pending_meta_let_bindings: Vec<(String, Span)>,
+    /// Bindings without an annotation whose type has open parts. A later use can still tell
+    /// what these are, so they are only checked when no more uses can follow.
+    open_bindings: Vec<(String, Span, MonoType)>,
 }
 
 impl TypeChecker {
@@ -115,7 +112,7 @@ impl TypeChecker {
             next_meta: 0,
             meta_subst: HashMap::new(),
             call_expected_ret: None,
-            pending_meta_let_bindings: Vec::new(),
+            open_bindings: Vec::new(),
         };
 
         // Pass 0: give every unannotated function a fresh MetaVar return type.
@@ -211,23 +208,8 @@ impl TypeChecker {
                                 };
                                 let t = checker.zonk(&t);
                                 if contains_meta(&t) {
-                                    if matches!(&t, MonoType::Dict(_, _) | MonoType::Vector(_)) {
-                                        // Defer: type args may be resolved by subsequent items
-                                        checker
-                                            .pending_meta_let_bindings
-                                            .push((name.clone(), value.span));
-                                        checker.value_env.add_value(name.clone(), t);
-                                        continue;
-                                    }
-                                    checker.errors.push(TypeError::AmbiguousType {
-                                        name: name.clone(),
-                                        span: value.span,
-                                        note: "type cannot be inferred; add a type annotation"
-                                            .to_string(),
-                                    });
-                                    let recovery_ty = checker.fresh_meta();
-                                    checker.value_env.add_value(name.clone(), recovery_ty);
-                                    continue;
+                                    let binding = (name.clone(), value.span, t.clone());
+                                    checker.open_bindings.push(binding);
                                 }
                                 t
                             };
@@ -276,27 +258,7 @@ impl TypeChecker {
             }
         }
 
-        // Drain top-level deferred collection meta-bindings.
-        // Any Dict/Vector whose element types are still unsolved MetaVars
-        // after all items have been checked is genuinely ambiguous.
-        {
-            let entries: Vec<_> = checker.pending_meta_let_bindings.drain(..).collect();
-            for (name, span) in entries {
-                let ty = checker.value_env.lookup(&name);
-                if let Some(ty) = ty {
-                    let ty = checker.zonk(&ty);
-                    if contains_meta(&ty) {
-                        checker.errors.push(TypeError::AmbiguousType {
-                            name: name.clone(),
-                            span,
-                            note: "type cannot be inferred; add a type annotation".to_string(),
-                        });
-                        let recovery = checker.fresh_meta();
-                        checker.value_env.add_value(name, recovery);
-                    }
-                }
-            }
-        }
+        checker.report_open_bindings(0);
 
         // Final zonk: resolve any MetaVars from top-level stmt checking
         let meta_subst = std::mem::take(&mut checker.meta_subst);
@@ -364,6 +326,7 @@ impl TypeChecker {
 
         // Push a new scope for the function body
         self.local_env.push_scope();
+        let outer_open_bindings = self.open_bindings.len();
 
         // Get the function signature from ValueEnv (clone to avoid borrowing issues)
         let sig = match self.value_env.get_function(&decl.name) {
@@ -426,10 +389,14 @@ impl TypeChecker {
 
         // Zonk TypeMap entries and propagate resolved metas to value_env so
         // that cross-item metas survive when meta_subst is cleared.
+        self.report_open_bindings(outer_open_bindings);
         let meta_subst = std::mem::take(&mut self.meta_subst);
         self.type_map.zonk(&meta_subst);
         self.value_env.zonk_values(&meta_subst);
         self.value_env.zonk_functions(&meta_subst);
+        for (_, _, ty) in &mut self.open_bindings {
+            *ty = zonk_ty(ty, &meta_subst);
+        }
 
         // Clean up
         self.current_function_ret = None;
@@ -500,12 +467,6 @@ impl TypeChecker {
     }
 
     /// Solve `MetaVar(id) = ty`, with occurs check to prevent infinite types.
-    ///
-    /// Note: In the current type system this check is unreachable at the source
-    /// level because all lambda parameters require explicit type annotations,
-    /// preventing self-application (`fn(f) { f(f) }`) from creating circular
-    /// MetaVar constraints. The guard is kept as a safety net for when
-    /// unannotated parameters are introduced in a future stage.
     fn solve_meta(&mut self, id: u32, ty: MonoType, span: Span) -> Result<(), ()> {
         let zonked = self.zonk(&ty);
         if let MonoType::MetaVar(other) = &zonked
@@ -526,36 +487,15 @@ impl TypeChecker {
         zonk_ty(ty, &self.meta_subst)
     }
 
-    /// Drain deferred meta-binding ambiguity checks added since `from`.
-    ///
-    /// Called at scope exit (just before `pop_scope`) so that all statements
-    /// in the scope have had a chance to resolve the MetaVars via unification.
-    /// Any binding whose type still contains a MetaVar after zonking is reported
-    /// as ambiguous.
-    ///
-    /// Limitation: if the same name is re-bound in the same scope after the
-    /// deferred binding (e.g. `xs := []; xs := [1]`), the second binding
-    /// overwrites the name in local_env and the lookup here finds the concrete
-    /// type, silently suppressing the ambiguity error for the original binding.
-    /// This is a known edge case; duplicate lets in the same scope are already
-    /// poor style and the net result (the name has a good type) is not harmful.
-    fn drain_pending_meta_bindings(&mut self, from: usize) {
-        let entries: Vec<_> = self.pending_meta_let_bindings.drain(from..).collect();
-        for (name, span) in entries {
-            let ty = self
-                .local_env
-                .lookup(&name)
-                .cloned()
-                .or_else(|| self.value_env.lookup(&name));
-            if let Some(ty) = ty {
-                let ty = self.zonk(&ty);
-                if contains_meta(&ty) {
-                    self.errors.push(TypeError::AmbiguousType {
-                        name,
-                        span,
-                        note: "type cannot be inferred; add a type annotation".to_string(),
-                    });
-                }
+    /// Report the bindings since `from` whose types still have open parts.
+    fn report_open_bindings(&mut self, from: usize) {
+        for (name, span, ty) in self.open_bindings.split_off(from) {
+            if contains_meta(&self.zonk(&ty)) {
+                self.errors.push(TypeError::AmbiguousType {
+                    name,
+                    span,
+                    note: "type cannot be inferred; add a type annotation".to_string(),
+                });
             }
         }
     }
@@ -616,26 +556,14 @@ impl TypeChecker {
     fn synth_function_expr(
         &mut self,
         fe: &crate::syntax::ast::FunctionExpr,
-        span: Span,
     ) -> Result<MonoType, ()> {
-        // Resolve param types — annotations required for lambdas in Stage 5
+        // The uses of the function can tell the type of a parameter without an annotation.
         let mut param_types = Vec::new();
         for p in &fe.params {
-            match &p.ty {
-                Some(ann) => {
-                    let t = self.resolve_type(ann)?;
-                    param_types.push(t);
-                }
-                None => {
-                    self.errors.push(TypeError::UnsupportedFeature {
-                        feature: "lambda with unannotated parameters",
-                        span,
-                        note: "Lambda parameters can be inferred only when a contextual function type is available; add parameter annotations here"
-                            .to_string(),
-                    });
-                    return Err(());
-                }
-            }
+            param_types.push(match &p.ty {
+                Some(ann) => self.resolve_type(ann)?,
+                None => self.fresh_meta(),
+            });
         }
 
         let expected_ret = match &fe.return_type {
@@ -921,7 +849,7 @@ impl TypeChecker {
                 Ok(MonoType::String)
             }
 
-            ExprKind::Function(fe) => self.synth_function_expr(fe, expr.span),
+            ExprKind::Function(fe) => self.synth_function_expr(fe),
 
             ExprKind::Collect {
                 pattern,
@@ -2514,7 +2442,6 @@ impl TypeChecker {
 
     fn synth_block(&mut self, block: &Block) -> Result<MonoType, ()> {
         self.local_env.push_scope();
-        let pending_base = self.pending_meta_let_bindings.len();
 
         let mut result_ty = MonoType::Void;
         let mut had_error = false;
@@ -2604,7 +2531,6 @@ impl TypeChecker {
             }
         }
 
-        self.drain_pending_meta_bindings(pending_base);
         self.local_env.pop_scope();
         if had_error { Err(()) } else { Ok(result_ty) }
     }
@@ -2615,7 +2541,6 @@ impl TypeChecker {
     /// if-expressions, etc.
     fn check_block(&mut self, block: &Block, expected_ty: &MonoType) -> Result<(), ()> {
         self.local_env.push_scope();
-        let pending_base = self.pending_meta_let_bindings.len();
 
         // Index of the last Expr statement (if any)
         let last_expr_idx = block.stmts.iter().rposition(|s| matches!(s, Stmt::Expr(_)));
@@ -2715,7 +2640,6 @@ impl TypeChecker {
             let _ = self.unify(&block_ty, expected_ty, block.span);
         }
 
-        self.drain_pending_meta_bindings(pending_base);
         self.local_env.pop_scope();
         if had_error { Err(()) } else { Ok(()) }
     }
@@ -2888,21 +2812,8 @@ impl TypeChecker {
                     };
                     let t = self.zonk(&t);
                     if contains_meta(&t) {
-                        if matches!(&t, MonoType::Dict(_, _) | MonoType::Vector(_)) {
-                            // Defer: downstream usage in this scope may resolve the MetaVars.
-                            self.pending_meta_let_bindings
-                                .push((name.clone(), value.span));
-                            self.local_env.bind(name.clone(), t);
-                            return;
-                        }
-                        self.errors.push(TypeError::AmbiguousType {
-                            name: name.clone(),
-                            span: value.span,
-                            note: "type cannot be inferred; add a type annotation".to_string(),
-                        });
-                        let recovery_ty = self.fresh_meta();
-                        self.local_env.bind(name.clone(), recovery_ty);
-                        return;
+                        self.open_bindings
+                            .push((name.clone(), value.span, t.clone()));
                     }
                     self.local_env.bind(name.clone(), t);
                 }

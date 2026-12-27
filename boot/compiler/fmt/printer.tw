@@ -1521,7 +1521,7 @@ fn format_receiver_shorthand(target: Expr, value: Expr, tm: TriviaMap) Doc? {
     return .Some(format_after_receiver(value, fn(e) { e.span == target.span }, tm))
   }
 
-  is_target := fn(e: Expr) { place_expr_eq(e, target) }
+  is_target := fn(e) { place_expr_eq(e, target) }
 
   if is_method_chain_on(value, is_target) {
     .Some(format_after_receiver(value, is_target, tm))
