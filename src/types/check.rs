@@ -4834,6 +4834,19 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
     }
 }
 
+/// The names that a `let` with this pattern binds.
+fn collect_let_names<'a>(pattern: &'a Pattern, names: &mut Vec<&'a str>) {
+    match pattern {
+        Pattern::Ident(name, _) => names.push(name),
+        Pattern::Tuple(parts, _) => {
+            for part in parts {
+                collect_let_names(part, names);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Topologically sort top-level items by their value-level dependencies.
 ///
 /// Returns indices into `ast.items` in an order where each item is checked
@@ -4849,24 +4862,25 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
 /// waiting for their bodies to be checked.
 fn topo_sort_top_level(ast: &SourceFile, _value_env: &ValueEnv) -> Vec<usize> {
     // Collect the set of top-level names and which items define them.
-    let mut name_to_idx: HashMap<&str, usize> = HashMap::new();
+    let mut definitions: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut needs_inference: HashSet<&str> = HashSet::new();
 
     for (idx, item) in ast.items.iter().enumerate() {
         match item {
             Item::Function(decl) => {
-                name_to_idx.insert(&decl.name, idx);
+                definitions.entry(&decl.name).or_default().push(idx);
                 if decl.return_type.is_none() {
                     needs_inference.insert(&decl.name);
                 }
             }
-            Item::Stmt(Stmt::Let {
-                pattern: Pattern::Ident(name, _),
-                ..
-            }) => {
-                name_to_idx.insert(name.as_str(), idx);
-                // All lets need checking before their types are known
-                needs_inference.insert(name.as_str());
+            Item::Stmt(Stmt::Let { pattern, .. }) => {
+                let mut names = Vec::new();
+                collect_let_names(pattern, &mut names);
+                for name in names {
+                    definitions.entry(name).or_default().push(idx);
+                    // All lets need checking before their types are known
+                    needs_inference.insert(name);
+                }
             }
             _ => {}
         }
@@ -4898,13 +4912,29 @@ fn topo_sort_top_level(ast: &SourceFile, _value_env: &ValueEnv) -> Vec<usize> {
 
         // Convert name references to item indices, filtering to only
         // real dependencies (items that need inference before use).
+        // A statement sees the last definition before it, a function the last one of all.
         for name in &refs {
-            if let Some(&dep_idx) = name_to_idx.get(name.as_str())
-                && dep_idx != idx
-                && needs_inference.contains(name.as_str())
-            {
-                deps[idx].insert(dep_idx);
+            let Some(all) = definitions.get(name.as_str()) else {
+                continue;
+            };
+            let is_function = matches!(item, Item::Function(_));
+            let before = all.iter().rposition(|&def| def < idx && !is_function);
+            let seen = before.unwrap_or(all.len() - 1);
+            if all[seen] == idx || !needs_inference.contains(name.as_str()) {
+                continue;
             }
+            deps[idx].insert(all[seen]);
+            // The next definition replaces the one that is seen here.
+            if let Some(&next) = all.get(seen + 1)
+                && next != idx
+            {
+                deps[next].insert(idx);
+            }
+        }
+    }
+    for all in definitions.values() {
+        for pair in all.windows(2) {
+            deps[pair[1]].insert(pair[0]);
         }
     }
 

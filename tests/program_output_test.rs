@@ -494,3 +494,20 @@ println("${v} ${r} ${first()}")
 "#;
     assert_eq!(output_of("top_level_blocks", source), "0\n10\n[1, 2] 5 1");
 }
+
+#[test]
+fn a_module_variable_can_be_bound_by_a_tuple_and_bound_again() {
+    let source = r#"
+fn with_length(v: Vector<Int>) (Vector<Int>, Int) { (v, v.len()) }
+
+v := [1, 2]
+(same, length) := with_length(v)
+println("${same} ${length}")
+v := v.append(3)
+w := v.len()
+v := v.map(fn(x) { x * w })
+println("${v} ${w}")
+"#;
+    let expected = "[1, 2] 2\n[3, 6, 9] 3";
+    assert_eq!(output_of("bound_again", source), expected);
+}
