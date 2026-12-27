@@ -11,6 +11,7 @@ use .ast.{BinOp, Block, Expr, Module, Stmt, first_operand, punned_value}
 use .checker.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
+use .growing_types.{growing_type_errors}
 use .lower_core.helpers.{extract_type_name_expr}
 use .lower_core.types.{find_variant_index, resolve_type_id}
 use .mono_type.{MonoType}
@@ -36,7 +37,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
   }
 
   top := nothing_found("")
-  errors: Vector<diag.DiagKind> = []
+  errors := growing_type_errors(module, checked.env)
 
   for item in module.items {
     case item {

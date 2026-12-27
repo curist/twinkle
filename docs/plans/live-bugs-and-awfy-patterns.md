@@ -1350,9 +1350,6 @@ file, even with type errors in it.
 Found by the same reviews, and none gives a wrong value in a valid program that does
 not already break a rule:
 
-- A generic function that calls itself at an ever-growing type makes the compiler hang
-  instead of reporting an error. A generic type that contains itself at an ever-growing
-  type does the same. `twk check` accepts both, since it no longer specializes the program.
 - `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
 - Storing an enum in a vector copies the whole enum value, once per path to a shared part.
   With many shared parts that runs out of memory.

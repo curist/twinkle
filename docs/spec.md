@@ -1597,6 +1597,10 @@ Capabilities are ordinary values and participate in normal inference with no
 special rules. String interpolation is checked by proving the interpolated
 expression satisfies `Stringify`.
 
+A generic function or type must not lead back to itself with an ever larger type argument. With
+`fn f<T>(x: T) { f([x]) }` there would be no end of types to compile it for. A type like that is an
+error where it is declared, a function if the program uses it.
+
 ### Numeric operators and promotion
 
 Arithmetic (`+`, `-`, `*`, `/`, `%`):

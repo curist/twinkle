@@ -51,6 +51,8 @@ pub type InferCtx = .{
   open_operators: Vector<OpenOperator>,
   // How many types were known when all of them were last checked.
   operators_checked: Int,
+  // Whether `check_known_operators` goes through them right now.
+  checking_operators: Bool,
   // Bounds of generic functions used as values, by expression. Such a function takes its
   // type arguments from the type it is used at, so they are proved once all are known.
   value_bounds: Dict<Int, ValueBounds>,
@@ -266,6 +268,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     open_interpolations: Dict.new(),
     open_operators: [],
     operators_checked: 0,
+    checking_operators: false,
     value_bounds: Dict.new(),
     short_forms: [],
     literal_types: Dict.new(),
@@ -6302,6 +6305,7 @@ fn apply_contract(
 fn check_known_operators(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   outer_scope := ctx.type_var_scope
   progress := true
+  ctx.checking_operators = true
 
   for progress and ctx.open_operators.len() > 0 {
     progress = false
@@ -6336,6 +6340,7 @@ fn check_known_operators(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   }
 
   ctx.type_var_scope = outer_scope
+  ctx.checking_operators = false
   ctx.operators_checked = ctx.subst.len()
   .{ ctx, diags }
 }
@@ -6386,7 +6391,17 @@ type DecidedOperand = .{ ctx: InferCtx, seen: Vector<Int> }
 // The open type `ty` is needed now, so let the operators that use it decide it.
 fn decide_operand(ctx: InferCtx, ty: MonoType, diags: Vector<DiagKind>) CheckOut {
   case ctx.open_meta(ty) {
-    .Some(id) => ctx.decide_meta(id, []).ctx.check_known_operators(diags),
+    .Some(id) => {
+      decided := ctx.decide_meta(id, []).ctx
+
+      // Inside `check_known_operators`, that goes through the others anyway. If each of them
+      // did it as well, every open operator would double the time.
+      if ctx.checking_operators {
+        .{ ctx: decided, diags }
+      } else {
+        decided.check_known_operators(diags)
+      }
+    },
     .None => .{ ctx, diags },
   }
 }

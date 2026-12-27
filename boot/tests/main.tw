@@ -70,6 +70,7 @@ use .suites.function_parameter_count_suite
 use .suites.function_value_suite
 use .suites.graph_scc_suite
 use .suites.group_resolution_suite
+use .suites.growing_types_suite
 use .suites.helper_alias_suite
 use .suites.host_vectors_suite
 use .suites.imports_suite
@@ -225,6 +226,7 @@ runner.run_all([
   dict_hash_suite.suite(),
   check_command_suite.suite(),
   dict_keys_suite.suite(),
+  growing_types_suite.suite(),
   dict_builder_shapes_suite.suite(),
   api_range_iterator_suite.suite(),
   stdlib_heap_suite.suite(),

@@ -1,0 +1,196 @@
+//! Finds type parameters that would grow without end.
+//!
+//! Every type that a generic function or type is used with gets a compiled copy of its own. If
+//! `f<T>` leads to `f<Vector<T>>`, that never ends. It does so exactly if a type parameter
+//! reaches itself again, and became a part of a larger type on the way.
+
+use lib.source.diagnostics as diag
+use lib.source.span.{Span}
+
+use .ast.{Module, TypeDecl}
+use .lower_core.types.{resolve_type_id}
+use .mono_type.{MonoType, TypeId}
+use .resolver.{ResolvedEnv}
+use .type_util.{contains_var, type_parts}
+
+/// The type argument for the type parameter `to` holds the type parameter `from`. It `grows` if
+/// it is a larger type than that. The keys name a parameter together with what it belongs to.
+pub type Flow = .{ from: String, to: String, grows: Bool }
+
+/// The flows into the type parameter `to`, which gets the type argument `arg`. `key_of` gives
+/// the key of a type parameter that occurs in `arg`.
+pub fn flows_into(to: String, arg: MonoType, key_of: fn(String) String) Vector<Flow> {
+  case arg {
+    .Var(name) => [.{ from: key_of(name), to, grows: false }],
+    _ => if contains_var(arg) {
+      collect name in vars_in(arg, []) {
+        .{ from: key_of(name), to, grows: true }
+      }
+    } else {
+      []
+    },
+  }
+}
+
+fn vars_in(ty: MonoType, found: Vector<String>) Vector<String> {
+  case ty {
+    .Var(name) => if found.contains(name) {
+      found
+    } else {
+      found.append(name)
+    },
+    _ => type_parts(ty).fold(found, fn(all, part) { vars_in(part, all) }),
+  }
+}
+
+/// Whether `flow` is on a circle, and makes the type larger each time.
+pub fn never_ends(flow: Flow, flows: Vector<Flow>) Bool {
+  if !flow.grows {
+    return false
+  }
+
+  reached: Dict<String, Bool> = Dict.new()
+  reached[flow.to] = true
+  pending := [flow.to]
+
+  for pending.len() > 0 {
+    at := pending[pending.len() - 1]
+    pending = .drop_last()
+
+    if at == flow.from {
+      return true
+    }
+
+    for next in flows {
+      if next.from == at and !reached.has(next.to) {
+        reached[next.to] = true
+        pending = .append(next.to)
+      }
+    }
+  }
+
+  false
+}
+
+pub fn growing_call_error(at: Span, function: String) diag.DiagKind {
+  diag.error_with_help(
+    at,
+    "`${function}` leads back to itself with an ever larger type",
+    [
+      "a generic function is compiled once for each type, and here there is no end of types",
+      "use a type that can hold any depth, such as `type Tree<T> = { Leaf(T), Node(Vector<Tree<T>>) }`",
+    ],
+  )
+}
+
+/// An error for each generic type of `module` that contains itself with an ever larger type.
+pub fn growing_type_errors(module: Module, env: ResolvedEnv) Vector<diag.DiagKind> {
+  own: Vector<(TypeDecl, TypeId)> = []
+
+  for item in module.items {
+    case item {
+      .Type(decl) => if decl.type_params.len() > 0 {
+        case resolve_type_id(env, decl.name) {
+          .Some(tid) => own = .append((decl, tid)),
+          .None => {},
+        }
+      },
+      _ => {},
+    }
+  }
+
+  if own.len() == 0 {
+    return []
+  }
+
+  flows := flows_of_types(env, own.map(fn(o) { o._1 }))
+
+  if !flows.any(fn(flow) { flow.grows }) {
+    return []
+  }
+
+  collect o in own {
+    (decl, tid) := o
+    prefix := "${tid.id}."
+
+    if flows.any(fn(flow) { flow.from.starts_with(prefix) and flow.never_ends(flows) }) {
+      diag.error_with_help(
+        decl.name_span,
+        "`${decl.name}` contains itself with an ever larger type",
+        [
+          "a generic type is compiled once for each type argument, and here there is no end of them",
+          "use the same type arguments inside, as in `type List<T> = { Nil, Cons(T, List<T>) }`",
+        ],
+      )
+    } else {
+      continue
+    }
+  }
+}
+
+// The flows in the types `start` and in all that they use.
+fn flows_of_types(env: ResolvedEnv, start: Vector<TypeId>) Vector<Flow> {
+  flows: Vector<Flow> = []
+  seen: Dict<Int, Bool> = Dict.new()
+  pending := start
+
+  for pending.len() > 0 {
+    tid := pending[pending.len() - 1]
+    pending = .drop_last()
+
+    if seen.has(tid.id) {
+      continue
+    }
+
+    seen[tid.id] = true
+    parts := case env.lookup_type_def(tid) {
+      .Some(.Record(_, _, fields)) => fields.map(fn(f) { f.ty }),
+      .Some(.Sum(_, _, variants)) => variants.fold(
+        [],
+        fn(all: Vector<MonoType>, v) { all.concat(v.fields) },
+      ),
+      _ => continue,
+    }
+    parts = .map(fn(part) { env.expand_aliases(part) })
+
+    for parts.len() > 0 {
+      part := parts[parts.len() - 1]
+      parts = .drop_last().concat(type_parts(part))
+
+      case part {
+        .Named(used, args) => if contains_var(part) {
+          pending = .append(used)
+
+          for arg, i in args {
+            flows = .concat(
+              flows_into(
+                param_key(env, used, i),
+                arg,
+                fn(name) {
+                  "${tid.id}.${name}"
+                },
+              ),
+            )
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+
+  flows
+}
+
+fn param_key(env: ResolvedEnv, tid: TypeId, index: Int) String {
+  params := case env.lookup_type_def(tid) {
+    .Some(.Record(_, params, _)) => params,
+    .Some(.Sum(_, params, _)) => params,
+    _ => [],
+  }
+
+  if index < params.len() {
+    "${tid.id}.${params[index].name}"
+  } else {
+    "${tid.id}.#${index}"
+  }
+}

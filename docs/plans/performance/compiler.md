@@ -453,13 +453,6 @@ only after that. Measure on a quiet machine; include garbage collection.
 - **`verify`.** A check of the compiler's own output. Could it be cheaper, or run only in tests and development builds?
 - The other large parts: `emit_module`, `link`, `prepare_backend`, `core_link`, `insert_ownership`.
 
-### Queued: checking that takes exponential time
-
-**Not started.** A file with many functions whose types stay open, such as `fn t() Bool { (fn(o) { o })([]) == [] }`, takes about
-twice as long with each one more: 16 take a second, 20 do not end in 8 seconds. This can hang the language server while a file
-is being edited. Start with a test that shows it, for `twk check` and for the server. A fix of this case only, not the checker
-rewrite that was decided against in [typecheck-speed.md](../typecheck-speed.md).
-
 ## Working rules for future updates
 
 - Keep only the current baseline plus durable lessons in this file.

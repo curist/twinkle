@@ -13,11 +13,14 @@ use .checker.{CheckResult}
 use .contracts.{BuiltinContract}
 use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
+use .growing_types.{Flow, flows_into, growing_call_error, never_ends}
 use .lower_core.calls.{builtin_type_name}
 use .mono_type.{MonoType, type_key}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
 use .resolver.{FunctionSig, ResolvedEnv}
-use .type_util.{builtin_container_elem, match_type_against, subst_type_params, type_parts}
+use .type_util.{
+  builtin_container_elem, contains_var, match_type_against, subst_type_params, type_parts,
+}
 
 /// A module, and what `settle` found out about it.
 pub type Member = .{
@@ -42,12 +45,24 @@ type Settling = .{
   failures: Dict<String, Vector<diag.DiagKind>>,
   // Types without type arguments whose `==` needs nothing. Emptied when `found` changes.
   plain: Dict<Int, Bool>,
+  // How the type parameters of the functions get into those of the functions that they use, by
+  // a text for each.
+  flows: Dict<String, UseFlow>,
 }
+
+// A flow in the body of the function `caller` of the member at `path`.
+type UseFlow = .{ flow: Flow, path: String, caller: String, span: Span }
 
 /// Write the `needs` of all functions of `members` into the signatures in their environments.
 /// They are the modules of an import cycle, or one module.
 pub fn settle(members: Vector<Member>) Vector<Member> {
-  st := Settling.{ members, found: Dict.new(), failures: Dict.new(), plain: Dict.new() }
+  st := Settling.{
+    members,
+    found: Dict.new(),
+    failures: Dict.new(),
+    plain: Dict.new(),
+    flows: Dict.new(),
+  }
 
   for m in members {
     st.found[m.path] = m.bodies.fold(
@@ -62,13 +77,40 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
     )
   }
 
+  // What a function needs can lead to more functions that it uses, so look for those that never
+  // end once all is known. Then the functions that use them fail as well.
+  st = .spread_needs().fail_growing().spread_needs()
+
+  collect m in members {
+    m.failures = st.failures[m.path].unwrap_or([])
+    m.top_level = failures_in(st.found[m.path].and_then(fn(all) { all[""] }).unwrap_or([]))
+
+    if st.found.values().any(fn(all) { all.len() > 0 }) {
+      m.env = .with_changed_signatures(
+        collect sig in m.env.functions {
+          case st.of_member(m, sig.name) {
+            .Some(needs) => sig.needs = needs,
+            .None => {},
+          }
+
+          sig
+        },
+      )
+    }
+
+    m
+  }
+}
+
+// Give each function the needs of those that it uses.
+fn spread_needs(st: Settling) Settling {
   // Each round only adds needs. There are finitely many: type parameters, methods and places.
   changed := true
 
   for changed {
     changed = false
 
-    for m in members {
+    for m in st.members {
       for body in m.bodies {
         own := st.found[m.path].and_then(fn(all) { all[body.name] }).unwrap_or([])
         at := UseSite.{
@@ -99,6 +141,7 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
 
         st.plain = at.st.plain
         st.failures = at.st.failures
+        st.flows = at.st.flows
 
         if at.needs.len() > own.len() {
           all := st.found[m.path].unwrap_or(Dict.new())
@@ -111,25 +154,30 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
     }
   }
 
-  collect m in members {
-    m.failures = st.failures[m.path].unwrap_or([])
-    m.top_level = failures_in(st.found[m.path].and_then(fn(all) { all[""] }).unwrap_or([]))
+  st
+}
 
-    if st.found.values().any(fn(all) { all.len() > 0 }) {
-      m.env = .with_changed_signatures(
-        collect sig in m.env.functions {
-          case st.of_member(m, sig.name) {
-            .Some(needs) => sig.needs = needs,
-            .None => {},
-          }
+// Add an error to each function that leads back to itself with an ever larger type.
+fn fail_growing(st: Settling) Settling {
+  flows := st.flows.values().map(fn(u) { u.flow })
 
-          sig
-        },
-      )
+  for used in st.flows.values() {
+    if !never_ends(used.flow, flows) {
+      continue
     }
 
-    m
+    known := st.failures[used.path].unwrap_or([])
+    all := st.found[used.path].unwrap_or(Dict.new())
+    all[used.caller] = add_need(
+      all[used.caller].unwrap_or([]),
+      .Fails(.{ module: used.path, index: known.len() }, .GenericFunction),
+    )
+    st.found[used.path] = all
+    st.failures[used.path] = known.append(growing_call_error(used.span, used.caller))
   }
+
+  st.plain = Dict.new()
+  st
 }
 
 /// The errors that a function has with any type arguments.
@@ -158,12 +206,17 @@ pub fn failures_without_use(sig: FunctionSig) Vector<Failure> {
 
 // The needs of the function that `m` calls `name`, if a member defines it.
 fn of_member(st: Settling, m: Member, name: String) Vector<Need>? {
-  (path, own_name) := case m.env.lookup_function_origin(name) {
+  (path, own_name) := m.own_name(name)
+  needs := try st.found[path]
+  needs[own_name]
+}
+
+// The module that defines the function that `m` calls `name`, and its name there.
+fn own_name(m: Member, name: String) (String, String) {
+  case m.env.lookup_function_origin(name) {
     .Some(origin) => (origin.module_path, origin.func_name),
     .None => (m.path, name),
   }
-  needs := try st.found[path]
-  needs[own_name]
 }
 
 fn mark_plain(plain: Dict<Int, Bool>, looked_at: (MonoType, String)) Dict<Int, Bool> {
@@ -229,6 +282,7 @@ fn function(at: UseSite, f: FunctionUse) UseSite {
     .Some(found) => found,
     .None => return at,
   }
+  at = .note_flows(sig, f)
   needs := at.st.of_member(at.m, f.name).unwrap_or(sig.needs)
 
   if needs.len() == 0 {
@@ -252,6 +306,44 @@ fn function(at: UseSite, f: FunctionUse) UseSite {
   }
 
   at.reason = reason
+  at
+}
+
+// Note the type parameters of the caller that the use of `f` gives to those of `f`.
+fn note_flows(at: UseSite, sig: FunctionSig, f: FunctionUse) UseSite {
+  if !f.type_args.any(contains_var) {
+    return at
+  }
+
+  (path, name) := at.m.own_name(f.name)
+
+  // Only members can lead back here.
+  if !at.st.found.has(path) {
+    return at
+  }
+
+  caller := "${at.m.path}::${at.caller}"
+
+  for param, i in sig.type_params {
+    if i >= f.type_args.len() {
+      break
+    }
+
+    for flow in flows_into(
+      "${path}::${name}.${param.name}",
+      at.m.env.expand_aliases(f.type_args[i]),
+      fn(own) {
+        "${caller}.${own}"
+      },
+    ) {
+      key := "${flow.from} ${flow.grows} ${flow.to}"
+
+      if !at.st.flows.has(key) {
+        at.st.flows[key] = .{ flow, path: at.m.path, caller: at.caller, span: at.span }
+      }
+    }
+  }
+
   at
 }
 

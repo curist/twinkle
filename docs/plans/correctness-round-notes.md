@@ -43,6 +43,11 @@ Most of these were wrong or lost silently in 0.20.0.
   parentheses of the old reading, so formatted code keeps its meaning.
 - A function whose last step is a call to itself needs no stack for it, with or without `return`.
 - The compiler needs far less stack, so typical programs compile in a browser worker, also in Safari.
+- A generic function or type that leads back to itself with an ever larger type, as `f<T>` that calls
+  `f<Vector<T>>`, is an error. The compiler never ended on it. A type is rejected where it is declared, a
+  function only if the program uses it.
+- Checking a file with many operators on types that are not known no longer takes twice as long with each
+  one more, which could hang the editor.
 - The tree-sitter grammar ends statements at the same line breaks as the compiler.
 
 ## Tools
