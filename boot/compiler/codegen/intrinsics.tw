@@ -82,6 +82,67 @@ fn int_from_string_helper_fn() FuncDef {
     .ArrayNewFixed("rt_types__Array", 0),
     .StructNew("rt_types__Variant"),
   ]
+
+  // Reads the digits from local 2 on into local 1. `check` runs before each one is added.
+  digits := fn(check: Vector<Instr>) Vector<Instr> {
+    read: Vector<Instr> = [
+      .LocalGet(2),
+      .LocalGet(3),
+      .I32GeS,
+      .BrIf(done_label),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .LocalGet(2),
+      .ArrayGetU("rt_types__String"),
+      .LocalSet(5),
+      .LocalGet(5),
+      .I32Const(48),
+      .I32LtS,
+      .LocalGet(5),
+      .I32Const(57),
+      .I32GtS,
+      .I32Or,
+      .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
+    ]
+    add: Vector<Instr> = [
+      .LocalGet(1),
+      .I64Const(10),
+      .I64Mul,
+      .LocalGet(5),
+      .I32Const(48),
+      .I32Sub,
+      .I64ExtendI32U,
+      .I64Add,
+      .LocalSet(1),
+      .LocalGet(2),
+      .I32Const(1),
+      .I32Add,
+      .LocalSet(2),
+      .Br(loop_label),
+    ]
+    [.Block(done_label, .None, [.Loop(loop_label, .None, read.concat(check).concat(add))])]
+  }
+
+  // Ten times the value and a digit still fit 64 bits without a sign.
+  check_step: Vector<Instr> = [
+    .I64Const(largest / 10),
+    .LocalGet(1),
+    .I64LtU,
+    .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
+  ]
+
+  // The digits may go up to `largest`, and one further after a minus sign.
+  check_sum: Vector<Instr> = [
+    .I64Const(largest),
+    .LocalGet(4),
+    .I64Const(0),
+    .I64LtS,
+    .I64ExtendI32U,
+    .I64Add,
+    .LocalGet(1),
+    .I64LtU,
+    .If(.None, [.I32Const(0), .LocalSet(6)], []),
+  ]
   .{
     name: "int_from_string_helper",
     params: [str_null()],
@@ -144,71 +205,17 @@ fn int_from_string_helper_fn() FuncDef {
           .If(
             .None,
             [
-              .Block(
-                done_label,
-                .None,
-                [
-                  .Loop(
-                    loop_label,
-                    .None,
-                    [
-                      .LocalGet(2),
-                      .LocalGet(3),
-                      .I32GeS,
-                      .BrIf(done_label),
-                      .LocalGet(0),
-                      .RefAsNonNull,
-                      .LocalGet(2),
-                      .ArrayGetU("rt_types__String"),
-                      .LocalSet(5),
-                      .LocalGet(5),
-                      .I32Const(48),
-                      .I32LtS,
-                      .LocalGet(5),
-                      .I32Const(57),
-                      .I32GtS,
-                      .I32Or,
-                      .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
-                      // Ten times this and a digit still fit 64 bits without a sign.
-                      .I64Const(largest / 10),
-                      .LocalGet(1),
-                      .I64LtU,
-                      .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
-                      .LocalGet(1),
-                      .I64Const(10),
-                      .I64Mul,
-                      .LocalGet(5),
-                      .I32Const(48),
-                      .I32Sub,
-                      .I64ExtendI32U,
-                      .I64Add,
-                      .LocalSet(1),
-                      .LocalGet(2),
-                      .I32Const(1),
-                      .I32Add,
-                      .LocalSet(2),
-                      .Br(loop_label),
-                    ],
-                  ),
-                ],
-              ),
+              // Up to 18 bytes always fit. Most numbers are that short.
+              .LocalGet(3),
+              .I32Const(18),
+              .I32LeS,
+              .If(.None, digits([]), digits(check_step).concat(check_sum)),
             ],
             [],
           ),
         ],
       ),
-      // The digits may go up to `largest`, and one further after a minus sign.
       .LocalGet(6),
-      .I64Const(largest),
-      .LocalGet(4),
-      .I64Const(0),
-      .I64LtS,
-      .I64ExtendI32U,
-      .I64Add,
-      .LocalGet(1),
-      .I64LtU,
-      .I32Eqz,
-      .I32And,
       .If(.Some(.Anyref), some_body, none_body),
     ],
   }
