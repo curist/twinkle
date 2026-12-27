@@ -206,7 +206,7 @@ n.to_float().sqrt()    // exact float root (native f64.sqrt)
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `print` | `fn<T: Stringify>(value: T) Void` | Print a Stringify value to stdout (no newline) |
-| `println` | `fn<T: Stringify>(value: T) Void` | Print a Stringify value to stdout with newline |
+| `println` | `fn<T: Stringify>(value: T) Void` | Print a Stringify value to stdout with newline. A byte order mark (U+FEFF) at the very start of the text is left out, here and in the functions beside this one; `@std.io.stdout.write_text` keeps it |
 | `eprint` | `fn<T: Stringify>(value: T) Void` | Print a Stringify value to stderr (no newline) |
 | `eprintln` | `fn<T: Stringify>(value: T) Void` | Print a Stringify value to stderr with newline |
 | `error` | `fn<T: Stringify>(value: T) Never` | Trap with an unrecoverable error message rendered from a Stringify value |

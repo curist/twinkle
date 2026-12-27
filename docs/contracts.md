@@ -30,9 +30,9 @@ other modules too. Only a call by name, as in `x.to_string()`, needs a public on
 
 Multiple bounds use `+`:
 
-```tw fragment
+```tw
 fn assert_equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
-  if actual == expected { .Ok(()) } else { .Err(actual.to_string()) }
+  if actual == expected { .Ok({}) } else { .Err(actual.to_string()) }
 }
 ```
 

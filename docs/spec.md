@@ -414,13 +414,15 @@ if x > 0 {
 
 Pattern-bound names follow the same rules:
 
-```tw fragment
+```tw
 x := 1
+opt: Int? = .Some(5)
 case opt {
   .Some(x) => {      // new binding shadows outer x
     x = x + 1        // rebinds pattern-bound x
-    println(x)
-  }
+    println(x)       // 6
+  },
+  .None => {},
 }
 // outer x is unchanged (1)
 ```
@@ -450,6 +452,8 @@ r.field = expr    // r = RecordUpdate(r, field, expr)
 arr[i]  = value   // arr = Vector.set_unsafe(arr, i, value)   (traps OOB)
 m[k]    = v       // m = Dict.set(m, k, v)
 ```
+
+`RecordUpdate` and `set_unsafe` name operations of the compiler here; a program cannot call them.
 
 The old value is the first operand, so it is read before the new one is computed: if
 `value` itself rebinds `arr`, that rebinding is overwritten.
@@ -694,15 +698,15 @@ A method call needs the type of its receiver at once, also in a closure or a fun
 statement further down cannot make it a `Byte`.
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
-no special `main`. When compiling to WebAssembly, this sequence lowers into a
-synthetic `__init__` function designated as the Wasm
-[start function](https://webassembly.github.io/spec/core/syntax/modules.html#start-function),
-so it runs automatically on instantiation. To let a host call code by name, export
-it explicitly:
+no special `main`. When compiling to WebAssembly, this sequence becomes a function
+that the module exports as `__twinkle_start`. The host calls it once after
+instantiation, as `twk run` and the JavaScript runtime do. It is not the Wasm start
+function, so instantiation alone runs nothing. To let a host call code by name, make
+it `pub` in the library entry of the project and build with `twk build --lib`:
 
-```tw fragment
-pub fn run() Void { ... }
-run()   // also runs at startup via __init__
+```tw
+pub fn run() { println("running") }
+run()   // also runs at startup
 ```
 
 A module with no top-level expression statements is a library module; its value
@@ -1291,7 +1295,7 @@ is a statement and produces no value; the deferred result is discarded.
 fn write_file(path: String, data: String) !IoError {
   f := try open(path)
   defer { close(f) }      // runs however write_file exits (except trap)
-  try write(f, data)
+  write(f, data)
 }
 ```
 
