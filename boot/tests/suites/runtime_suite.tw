@@ -40,6 +40,9 @@ fn find_type(types: Vector<TypeDef>, name: String) TypeDef? {
       .FuncType(n, _, _) => if n == name {
         return .Some(td)
       },
+      .EnumBase(n, _) => if n == name {
+        return .Some(td)
+      },
     }
   }
 

@@ -52,6 +52,7 @@ pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Ve
         params: params.len(),
         results: results.len(),
       },
+      .EnumBase(name, _) => ctx.struct_sizes[name] = 1,
       .Array(_, _) => {},
     }
   }

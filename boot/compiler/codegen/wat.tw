@@ -7,7 +7,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{compute_type_order, find_type_def, type_def_has_self_edge}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr,
-  MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
+  MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule, enum_tag_field,
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -241,7 +241,12 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
       case super_type {
         .Some(parent) => {
           ps := sym(parent)
-          "${pad}(type ${ns} (sub ${ps} ${body}))"
+          finality := if is_final {
+            "final "
+          } else {
+            ""
+          }
+          "${pad}(type ${ns} (sub ${finality}${ps} ${body}))"
         },
         .None => if is_final {
           "${pad}(type ${ns} ${body})"
@@ -259,6 +264,10 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
       }
       ns := sym(name)
       "${pad}(type ${ns} (array ${inner}))"
+    },
+    .EnumBase(name, _) => {
+      ns := sym(name)
+      "${pad}(type ${ns} (sub (struct ${emit_field_def(enum_tag_field())})))"
     },
     .FuncType(name, params, results) => {
       sig := emit_func_sig(params, results)

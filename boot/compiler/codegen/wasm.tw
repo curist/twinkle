@@ -15,6 +15,7 @@ use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, typ
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
   ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
+  enum_tag_field,
 }
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use lib.debug.section
@@ -505,6 +506,10 @@ fn encode_comptype_into(buf: WasmBuf, td: TypeDef, ctx: WasmCtx) WasmBuf {
     },
     .Array(_, field) => buf.emit_u8(0x5E).encode_field_type_into(field, ctx),
     .FuncType(_, params, results) => buf.encode_func_comptype_into(params, results, ctx),
+    .EnumBase(_, _) => buf
+      .emit_u8(0x5F)
+      .emit_u32_leb(1)
+      .encode_field_type_into(enum_tag_field(), ctx),
   }
 }
 
@@ -535,6 +540,7 @@ fn encode_subtype_into(buf: WasmBuf, td: TypeDef, ctx: WasmCtx) WasmBuf {
     // Arrays and FuncTypes have no supertype flag in the IR — treat as final.
     .Array(_, _) => buf.encode_comptype_into(td, ctx),
     .FuncType(_, _, _) => buf.encode_comptype_into(td, ctx),
+    .EnumBase(_, _) => buf.emit_u8(0x50).emit_u32_leb(0).encode_comptype_into(td, ctx),
   }
 }
 

@@ -223,6 +223,10 @@ fn rewrite_type_def(type_renames: Dict<String, String>, td: TypeDef) TypeDef {
       rewrite_val_types(type_renames, params),
       rewrite_val_types(type_renames, results),
     ),
+    .EnumBase(name, subtypes) => .EnumBase(
+      rename(type_renames, name),
+      subtypes.map(fn(s) { rename(type_renames, s) }),
+    ),
   }
 }
 
@@ -290,6 +294,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
         .Struct(name, _, _, _) => type_renames[name] = qualify(prefix, name),
         .Array(name, _) => type_renames[name] = qualify(prefix, name),
         .FuncType(name, _, _) => type_renames[name] = qualify(prefix, name),
+        .EnumBase(name, _) => type_renames[name] = qualify(prefix, name),
       }
     }
 

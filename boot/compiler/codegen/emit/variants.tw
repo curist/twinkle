@@ -57,50 +57,50 @@ pub fn emit_variant_literal(
     .None => {},
   }
 
-  // Emit tag
+  payload_types := sum.variants[vid.id].payload_types
   out := buf.append(.I32Const(vid.id))
 
-  // Emit all payload fields for ALL variants (typed struct has slots for all)
-  for v in sum.variants {
-    if v.variant_id.id == vid.id {
-      // This variant — emit actual args, coerced to expected payload slot types
-      for a, i in args {
-        out = fns.emit_atom(a, ctx, out)
-        out = emit_coerce_stack(
-          fns.atom_val_type(a, ctx),
-          v.payload_types[i],
-          fns.atom_mono(a, ctx),
-          ctx,
-          out,
-        )
-      }
-    } else {
-      // Other variant — emit default values for its payload slots
-      for pt in v.payload_types {
-        out = emit_default_value(pt, out)
-      }
-    }
+  for a, i in args {
+    out = fns.emit_atom(a, ctx, out)
+    out = emit_coerce_stack(
+      fns.atom_val_type(a, ctx),
+      payload_types[i],
+      fns.atom_mono(a, ctx),
+      ctx,
+      out,
+    )
   }
 
-  out.append(.StructNew(sum.sym))
+  close_variant(sum, vid.id, out)
 }
 
-// Build the immutable module global holding one shared instance of a
-// payload-free variant. The initializer is the same tag + all-default-slots +
-// struct.new the inline path would emit, run once at instantiation. Eligibility
-// (all sibling payload defaults are constant) is enforced by the planner, so
-// this is a valid Wasm constant expression.
-pub fn build_variant_singleton_global(sum: WasmSumLayout, vid: Int, global_sym: String) GlobalDef {
-  init := [Instr.I32Const(vid)]
+// Ends a new value of the variant. Its tag and payload are on the stack.
+fn close_variant(sum: WasmSumLayout, vid: Int, buf: Vector<Instr>) Vector<Instr> {
+  variant := sum.variants[vid]
+  out := buf
 
-  // The target variant is nullary (no payloads); every variant's slots get
-  // their default constant value.
-  for v in sum.variants {
-    for pt in v.payload_types {
-      init = emit_default_value(pt, init)
+  if variant.payload_types.len() == 0 {
+    for pt in sum.shared_payload_types() {
+      out = emit_default_value(pt, out)
     }
   }
 
-  init = .append(.StructNew(sum.sym))
-  .{ name: global_sym, mutable: false, ty: .Ref(false, .Named(sum.sym)), init }
+  out.append(.StructNew(variant.struct_sym))
+}
+
+/// A new value of the variant whose payload is what `payload` leaves on the stack.
+pub fn new_variant(sum: WasmSumLayout, vid: Int, payload: Vector<Instr>) Vector<Instr> {
+  close_variant(sum, vid, [Instr.I32Const(vid)].concat(payload))
+}
+
+// Build the immutable module global holding one shared instance of a payload-free variant.
+// The initializer runs once at instantiation. Eligibility (all defaults are constant) is
+// enforced by the planner, so this is a valid Wasm constant expression.
+pub fn build_variant_singleton_global(sum: WasmSumLayout, vid: Int, global_sym: String) GlobalDef {
+  .{
+    name: global_sym,
+    mutable: false,
+    ty: .Ref(false, .Named(sum.sym)),
+    init: new_variant(sum, vid, []),
+  }
 }

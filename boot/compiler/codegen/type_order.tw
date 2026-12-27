@@ -12,6 +12,7 @@ pub fn type_def_name(td: TypeDef) String {
     .Struct(name, _, _, _) => name,
     .Array(name, _) => name,
     .FuncType(name, _, _) => name,
+    .EnumBase(name, _) => name,
   }
 }
 
@@ -39,6 +40,7 @@ pub fn type_def_deps(td: TypeDef) Vector<String> {
         deps = append_unique(deps, val_type_deps(vt))
       }
     },
+    .EnumBase(_, subtypes) => deps = subtypes,
   }
 
   deps
@@ -91,6 +93,22 @@ pub fn find_type_def(types: Vector<TypeDef>, name: String) TypeDef {
   }
 
   error("type_order: missing type ${name}")
+}
+
+// Wasm wants a supertype before its subtypes, in a recursive group too. Nothing is more than
+// one step below the top.
+fn supertypes_first(group: Vector<String>, types_by_name: Dict<String, TypeDef>) Vector<String> {
+  tops: Vector<String> = []
+  subtypes: Vector<String> = []
+
+  for name in group {
+    case types_by_name[name] {
+      .Some(.Struct(_, _, .Some(_), _)) => subtypes = .append(name),
+      _ => tops = .append(name),
+    }
+  }
+
+  tops.concat(subtypes)
 }
 
 // Returns SCC groups in topological order (dependencies before dependents).
@@ -225,7 +243,7 @@ pub fn compute_type_order(types: Vector<TypeDef>) Vector<Vector<String>> {
       .Some(c) => c,
       .None => error("type_order: compute_type_order: missing component '${cid}'"),
     }
-    result = .append(comp)
+    result = .append(supertypes_first(comp, types_by_name))
   }
 
   result

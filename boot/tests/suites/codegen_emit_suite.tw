@@ -540,19 +540,19 @@ fn test_tail_call_in_br_table_match() Result<Void, String> {
         variant_id: .{ id: 0 },
         name: "A",
         payload_types: [],
-        struct_field_offset: 1,
+        struct_sym: "$Action",
       },
       WasmVariantLayout.{
         variant_id: .{ id: 1 },
         name: "B",
         payload_types: [],
-        struct_field_offset: 1,
+        struct_sym: "$Action",
       },
       WasmVariantLayout.{
         variant_id: .{ id: 2 },
         name: "C",
         payload_types: [],
-        struct_field_offset: 1,
+        struct_sym: "$Action",
       },
     ],
   }

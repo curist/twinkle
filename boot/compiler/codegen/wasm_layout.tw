@@ -42,12 +42,21 @@ pub type WasmSumLayout = .{
   variants: Vector<WasmVariantLayout>,
 }
 
+/// A variant and the struct that holds its values. The tag is field 0, the payload follows.
+///
+/// If two or more variants have a payload, each of them has a struct of its own, a subtype of
+/// the struct of the enum. The others are values of the struct of the enum itself. A single
+/// payload is part of the struct of the enum: reading it then needs no cast, and only the
+/// variants without a payload carry its unused fields. Those are shared constants.
 pub type WasmVariantLayout = .{
   variant_id: VariantId,
   name: String,
   payload_types: Vector<ValType>,
-  struct_field_offset: Int,
+  struct_sym: String,
 }
+
+/// The payload of one variant, before it is known which structs the enum has.
+type VariantPayload = .{ name: String, types: Vector<ValType> }
 
 pub type WasmClosureLayout = .{
   closure_sym: String,
@@ -299,25 +308,55 @@ fn layout_of_sum_def(
   variants: Vector<ResolvedVariant>,
   env: ResolvedEnv,
 ) WasmLayout {
-  sym := nominal_struct_sym(name, .Named(tid, args))
-
-  // Build variant layouts
-  offset := 1 // field 0 is the tag
-  var_layouts := collect v, i in variants {
-    payload_types := collect f, j in v.fields {
-      field_ty := subst_type_params(f, type_params, args)
-      val_type_of_mono(field_ty, env)
+  payloads := collect v in variants {
+    types := collect f in v.fields {
+      val_type_of_mono(subst_type_params(f, type_params, args), env)
     }
-    vl := WasmVariantLayout.{
-      variant_id: .{ id: i },
-      name: v.name,
-      payload_types,
-      struct_field_offset: offset,
-    }
-    offset = offset + payload_types.len()
-    vl
+    VariantPayload.{ name: v.name, types }
   }
-  .Sum(WasmSumLayout.{ type_id: tid, sym, tag_type: .I32, variants: var_layouts })
+  .Sum(sum_layout(tid, nominal_struct_sym(name, .Named(tid, args)), payloads))
+}
+
+fn sum_layout(type_id: TypeId, sym: String, payloads: Vector<VariantPayload>) WasmSumLayout {
+  with_payload := payloads.filter(fn(p) { p.types.len() > 0 }).len()
+  variants := collect p, i in payloads {
+    WasmVariantLayout.{
+      variant_id: .{ id: i },
+      name: p.name,
+      payload_types: p.types,
+      struct_sym: if with_payload > 1 and p.types.len() > 0 {
+        "${sym}.${p.name}"
+      } else {
+        sym
+      },
+    }
+  }
+  .{ type_id, sym, tag_type: .I32, variants }
+}
+
+/// The field that holds the `i`th value of a variant's payload.
+pub fn payload_field(i: Int) Int {
+  i + 1
+}
+
+/// The variants whose struct is a subtype of the struct of the enum.
+pub fn own_struct_variants(sum: WasmSumLayout) Vector<WasmVariantLayout> {
+  sum.variants.filter(fn(v) { sum.has_own_struct(v) })
+}
+
+pub fn has_own_struct(sum: WasmSumLayout, variant: WasmVariantLayout) Bool {
+  variant.struct_sym != sum.sym
+}
+
+/// The payload fields of the struct of the enum itself.
+pub fn shared_payload_types(sum: WasmSumLayout) Vector<ValType> {
+  for v in sum.variants {
+    if v.payload_types.len() > 0 and !sum.has_own_struct(v) {
+      return v.payload_types
+    }
+  }
+
+  []
 }
 
 fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
@@ -327,55 +366,25 @@ fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
     _ => {},
   }
 
-  inner_vt := val_type_of_mono(inner, env)
-  sym := "$Option_${mono_to_key(.Optional(inner))}"
   .Sum(
-    WasmSumLayout.{
-      type_id: .{ id: -1 },
-      sym,
-      tag_type: .I32,
-      variants: [
-        WasmVariantLayout.{
-          variant_id: .{ id: 0 },
-          name: "None",
-          payload_types: [],
-          struct_field_offset: 1,
-        },
-        WasmVariantLayout.{
-          variant_id: .{ id: 1 },
-          name: "Some",
-          payload_types: [inner_vt],
-          struct_field_offset: 1,
-        },
-      ],
-    },
+    sum_layout(
+      .{ id: -1 },
+      "$Option_${mono_to_key(.Optional(inner))}",
+      [.{ name: "None", types: [] }, .{ name: "Some", types: [val_type_of_mono(inner, env)] }],
+    ),
   )
 }
 
 fn layout_of_result(ok: MonoType, err: MonoType, env: ResolvedEnv) WasmLayout {
-  ok_vt := val_type_of_mono(ok, env)
-  err_vt := val_type_of_mono(err, env)
-  sym := "$Result_${mono_to_key(.Result(ok, err))}"
   .Sum(
-    WasmSumLayout.{
-      type_id: .{ id: -1 },
-      sym,
-      tag_type: .I32,
-      variants: [
-        WasmVariantLayout.{
-          variant_id: .{ id: 0 },
-          name: "Ok",
-          payload_types: [ok_vt],
-          struct_field_offset: 1,
-        },
-        WasmVariantLayout.{
-          variant_id: .{ id: 1 },
-          name: "Err",
-          payload_types: [err_vt],
-          struct_field_offset: 2,
-        },
+    sum_layout(
+      .{ id: -1 },
+      "$Result_${mono_to_key(.Result(ok, err))}",
+      [
+        .{ name: "Ok", types: [val_type_of_mono(ok, env)] },
+        .{ name: "Err", types: [val_type_of_mono(err, env)] },
       ],
-    },
+    ),
   )
 }
 
@@ -579,19 +588,10 @@ pub fn variant_payload_default_is_const(vt: ValType) Bool {
   }
 }
 
-// A payload-free variant of `sum` can be hoisted to a shared immutable global
-// only if every sibling payload slot (filled with a default in the struct) has
-// a constant default.
+// A payload-free variant of `sum` can be hoisted to a shared immutable global only if every
+// payload field in its struct, filled with a default, has a constant default.
 pub fn variant_singleton_eligible(sum: WasmSumLayout) Bool {
-  for v in sum.variants {
-    for pt in v.payload_types {
-      if !variant_payload_default_is_const(pt) {
-        return false
-      }
-    }
-  }
-
-  true
+  sum.shared_payload_types().all(variant_payload_default_is_const)
 }
 
 pub type EqTypeLayouts = .{ records: Vector<WasmRecordLayout>, sums: Vector<WasmSumLayout> }

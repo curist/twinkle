@@ -1,0 +1,174 @@
+//! Reading the payload of a variant that has a struct of its own.
+//!
+//! The value is cast to that struct once the tag is known. If a pattern reads several payload
+//! fields, the result of the cast is kept in a local. The locals must be known before the
+//! function is emitted, so they are found first.
+//!
+//! While a pattern inside a payload is emitted, the local of the pattern around it is still
+//! in use. So there is one local per struct and depth of the pattern.
+
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedPattern}
+use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.emit.helpers.{
+  can_match_variant_pattern, pattern_is_trivial, variant_field_mono,
+}
+use compiler.codegen.emit.layout_helpers.{cached_layout_of, is_record_scrutinee, tuple_field_mono}
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.codegen.wasm_layout.{WasmSumLayout, WasmVariantLayout}
+use compiler.mono_type.{MonoType}
+
+/// `setup` runs once, then `value` can be emitted for every read.
+pub type PayloadSource = .{ setup: Vector<Instr>, value: Vector<Instr> }
+
+/// How often checking the pattern reads the value that it matches.
+pub fn condition_reads(p: PreparedPattern) Int {
+  case p {
+    .Wildcard => 0,
+    .Var(_) => 0,
+    .Variant(_, _, fields) => if fields.all(pattern_is_trivial) {
+      1
+    } else {
+      2
+    },
+    _ => 1,
+  }
+}
+
+/// How often binding the variables of the pattern reads the value that it matches, or more.
+pub fn binding_reads(p: PreparedPattern) Int {
+  case p {
+    .Var(_) => 1,
+    .Variant(_, _, fields) => reads_of(fields, binding_reads),
+    _ => 0,
+  }
+}
+
+pub fn reads_of(fields: Vector<PreparedPattern>, reads: fn(PreparedPattern) Int) Int {
+  fields.fold(0, fn(sum, p) { sum + reads(p) })
+}
+
+pub fn payload_source(
+  ctx: EmitCtx,
+  scrutinee: Vector<Instr>,
+  sum: WasmSumLayout,
+  variant: WasmVariantLayout,
+  reads: Int,
+  depth: Int,
+) PayloadSource {
+  if !sum.has_own_struct(variant) {
+    return .{ setup: [], value: scrutinee }
+  }
+
+  cast := scrutinee.append(.RefCast(false, .Named(variant.struct_sym)))
+
+  if reads < 2 {
+    return .{ setup: [], value: cast }
+  }
+
+  case ctx.variant_locals[local_key(variant, depth)] {
+    .Some(index) => .{ setup: cast.append(.LocalSet(index)), value: [.LocalGet(index)] },
+    .None => .{ setup: [], value: cast },
+  }
+}
+
+fn local_key(variant: WasmVariantLayout, depth: Int) String {
+  "${variant.struct_sym} ${depth}"
+}
+
+/// Gives `ctx` the locals that the matches in `body` need.
+pub fn with_variant_locals(
+  ctx: EmitCtx,
+  body: PreparedExpr,
+  scrutinee_mono: fn(PreparedAtom, EmitCtx) MonoType,
+) EmitCtx {
+  cur := body
+
+  for true {
+    case cur {
+      .Let(_, op, _, rest) => {
+        case op {
+          .AMatch(scrutinee, arms) => {
+            for arm in arms {
+              if keeps_payload(arm.pattern) {
+                ctx = with_pattern_locals(ctx, arm.pattern, scrutinee_mono(scrutinee, ctx), 0)
+              }
+            }
+          },
+          _ => {},
+        }
+
+        for inner in op.sub_bodies() {
+          ctx = with_variant_locals(ctx, inner, scrutinee_mono)
+        }
+
+        cur = rest
+      },
+      _ => return ctx,
+    }
+  }
+
+  ctx
+}
+
+// Whether this pattern or one inside it reads several payload fields.
+fn keeps_payload(p: PreparedPattern) Bool {
+  case p {
+    .Variant(_, _, fields) => reads_several(fields) or fields.any(keeps_payload),
+    _ => false,
+  }
+}
+
+fn reads_several(fields: Vector<PreparedPattern>) Bool {
+  reads_of(fields, binding_reads) > 1 or reads_of(fields, condition_reads) > 1
+}
+
+fn with_pattern_locals(ctx: EmitCtx, p: PreparedPattern, mono: MonoType, depth: Int) EmitCtx {
+  (vid, fields) := case p {
+    .Variant(_, vid, fields) => (vid, fields),
+    _ => return ctx,
+  }
+
+  if is_record_scrutinee(mono, ctx.env) {
+    for field, i in fields {
+      ctx = with_pattern_locals(ctx, field, tuple_field_mono(mono, i, ctx.env), depth)
+    }
+
+    return ctx
+  }
+
+  if !can_match_variant_pattern(mono, ctx.env) {
+    return ctx
+  }
+
+  case cached_layout_of(mono, ctx) {
+    .Sum(sum) => {
+      variant := sum.variants[vid.id]
+
+      if sum.has_own_struct(variant) and reads_several(fields) {
+        ctx = with_local_for(ctx, variant, depth)
+      }
+    },
+    _ => {},
+  }
+
+  for field, i in fields {
+    if keeps_payload(field) {
+      field_mono := variant_field_mono(mono, vid, i, ctx.env)
+      ctx = with_pattern_locals(ctx, field, field_mono, depth + 1)
+    }
+  }
+
+  ctx
+}
+
+fn with_local_for(ctx: EmitCtx, variant: WasmVariantLayout, depth: Int) EmitCtx {
+  key := local_key(variant, depth)
+
+  if !ctx.variant_locals.has(key) {
+    ctx.variant_locals[key] = ctx.next_local
+    ctx.wasm_locals = .append(.Ref(true, .Named(variant.struct_sym)))
+    ctx.next_local = .inc()
+  }
+
+  ctx
+}

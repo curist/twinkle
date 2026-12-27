@@ -89,6 +89,22 @@ fn sum_layout_from(layout: WasmLayout, mono: MonoType) WasmSumLayout {
   }
 }
 
+pub fn can_match_variant_pattern(scrutinee_mono: MonoType, env: ResolvedEnv) Bool {
+  case scrutinee_mono {
+    .Optional(_) => true,
+    .Result(_, _) => true,
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Sum(_, _, _)) => true,
+      .Some(.Alias(_, type_params, target)) => can_match_variant_pattern(
+        subst_type_params(target, type_params, args),
+        env,
+      ),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 pub fn find_variant_layout(sum: WasmSumLayout, vid: VariantId) WasmVariantLayout {
   for v in sum.variants {
     if v.variant_id.id == vid.id {

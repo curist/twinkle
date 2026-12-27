@@ -5,14 +5,13 @@ use compiler.codegen.emit.anyref.{
   emit_box_to_anyref, emit_erased_container_egress, sum_to_variant_helper_sym,
   variant_to_sum_helper_sym,
 }
-use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.helpers.{get_sum_layout_backend, variant_field_mono}
 use compiler.codegen.emit.runtime_abi.{
   host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
 }
-use compiler.codegen.emit.variants.{is_nullable_extern_option}
-use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, val_type_of_mono}
+use compiler.codegen.emit.variants.{is_nullable_extern_option, new_variant}
+use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
+use compiler.codegen.wasm_layout.{layout_of_backend, mono_to_key, payload_field}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 
@@ -57,14 +56,24 @@ pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
   variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
   else_body: Vector<Instr> = [.Unreachable]
 
+  // The tag, and per variant with a struct of its own the value as that struct.
+  locals: Vector<ValType> = [.I32]
+
   for variant in sum_layout.variants.reverse() {
     then_body: Vector<Instr> = [.I32Const(0), .I32Const(variant.variant_id.id)]
+    source: Vector<Instr> = [.LocalGet(0)]
+
+    if sum_layout.has_own_struct(variant) {
+      own := locals.len() + 1
+      subtype := HeapType.Named(variant.struct_sym)
+      locals = .append(.Ref(true, subtype))
+      then_body = [Instr.LocalGet(0), .RefCast(false, subtype), .LocalSet(own)].concat(then_body)
+      source = [.LocalGet(own)]
+    }
 
     for i in 0..variant.payload_types.len() {
       field_mono := variant_field_mono(sum_mono, variant.variant_id, i, env)
-      then_body = .concat(
-        [.LocalGet(0), .StructGet(sum_layout.sym, variant.struct_field_offset + i)],
-      )
+      then_body = .concat(source).append(.StructGet(variant.struct_sym, payload_field(i)))
       then_body = emit_box_to_anyref(field_mono, ctx, then_body)
     }
 
@@ -84,7 +93,7 @@ pub fn emit_sum_to_variant_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
     name: sum_to_variant_helper_sym(sum_mono),
     params: [sum_ref],
     results: [variant_ref],
-    locals: [.I32],
+    locals,
     body,
   }
 }
@@ -105,23 +114,15 @@ pub fn emit_variant_to_sum_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
   else_body: Vector<Instr> = [.Unreachable]
 
   for variant in sum_layout.variants.reverse() {
-    then_body: Vector<Instr> = [.I32Const(variant.variant_id.id)]
+    payload: Vector<Instr> = []
 
-    for sum_variant in sum_layout.variants {
-      if sum_variant.variant_id.id == variant.variant_id.id {
-        for i in 0..sum_variant.payload_types.len() {
-          field_mono := variant_field_mono(sum_mono, sum_variant.variant_id, i, env)
-          then_body = .concat([.LocalGet(2), .I32Const(i), .ArrayGet("rt_types__Array")])
-          then_body = emit_erased_container_egress(field_mono, ctx, then_body)
-        }
-      } else {
-        for pt in sum_variant.payload_types {
-          then_body = emit_default_value(pt, then_body)
-        }
-      }
+    for i in 0..variant.payload_types.len() {
+      field_mono := variant_field_mono(sum_mono, variant.variant_id, i, env)
+      payload = .concat([.LocalGet(2), .I32Const(i), .ArrayGet("rt_types__Array")])
+      payload = emit_erased_container_egress(field_mono, ctx, payload)
     }
 
-    then_body = .append(.StructNew(sum_layout.sym))
+    then_body := new_variant(sum_layout, variant.variant_id.id, payload)
     else_body = [
       .LocalGet(1),
       .I32Const(variant.variant_id.id),
@@ -147,6 +148,18 @@ pub fn emit_variant_to_sum_helper(sum_mono: MonoType, ctx: BackendContext) FuncD
     locals: [.I32, ValType.Ref(true, .Named("rt_types__Array"))],
     body,
   }
+}
+
+// The first value of the payload that the host returned.
+fn host_payload(ty: String) Vector<Instr> {
+  [
+    .LocalGet(0),
+    .StructGet("rt_types__Variant", 2),
+    .RefCast(true, .Named("rt_types__Array")),
+    .I32Const(0),
+    .ArrayGet("rt_types__Array"),
+    .RefCast(true, .Named(ty)),
+  ]
 }
 
 pub fn option_from_variant_helper_sym(inner_mono: MonoType) String {
@@ -188,25 +201,19 @@ pub fn emit_option_from_variant_helper(inner_mono: MonoType, ctx: BackendContext
 
   result_mono := MonoType.Optional(inner_mono)
   result_layout := get_sum_layout_backend(result_mono, ctx)
-  payload_vt := val_type_of_mono(inner_mono, env)
-  none_body: Vector<Instr> = [.I32Const(0)]
-  some_variant := result_layout.variants[1]
-
-  if some_variant.payload_types.len() > 0 {
-    none_body = emit_default_value(some_variant.payload_types[0], none_body)
-  }
-
-  none_body = .append(.StructNew(result_layout.sym))
-  some_body: Vector<Instr> = [
-    .I32Const(1),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-  ]
-  some_body = emit_erased_container_egress(inner_mono, ctx, some_body)
-  some_body = .append(.StructNew(result_layout.sym))
+  none_body := new_variant(result_layout, 0, [])
+  value := emit_erased_container_egress(
+    inner_mono,
+    ctx,
+    [
+      .LocalGet(0),
+      .StructGet("rt_types__Variant", 2),
+      .RefCast(true, .Named("rt_types__Array")),
+      .I32Const(0),
+      .ArrayGet("rt_types__Array"),
+    ],
+  )
+  some_body := new_variant(result_layout, 1, value)
   .{
     name: option_from_variant_helper_sym(inner_mono),
     params: [ValType.Ref(true, .Named("rt_types__Variant"))],
@@ -225,30 +232,9 @@ pub fn emit_host_read_file_result_helper(ctx: BackendContext) FuncDef {
   result_mono := MonoType.Result(MonoType.Vector(MonoType.Byte), MonoType.String)
   result_layout := get_sum_layout_backend(result_mono, ctx)
   vec := elem_family_of(.Vector(.Byte)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec")
-  str_ref := ValType.Ref(true, .Named("rt_types__String"))
   variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
-  ok_body: Vector<Instr> = [
-    .I32Const(0),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-    .RefCast(true, .Named(vec)),
-    .RefNull(.Named("rt_types__String")),
-    .StructNew(result_layout.sym),
-  ]
-  err_body: Vector<Instr> = [
-    .I32Const(1),
-    .RefNull(.Named(vec)),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-    .RefCast(true, .Named("rt_types__String")),
-    .StructNew(result_layout.sym),
-  ]
+  ok_body := new_variant(result_layout, 0, host_payload(vec))
+  err_body := new_variant(result_layout, 1, host_payload("rt_types__String"))
   .{
     name: host_read_file_result_helper_sym,
     params: [variant_ref],
@@ -272,29 +258,8 @@ pub fn emit_host_read_file_string_result_helper(ctx: BackendContext) FuncDef {
   result_layout := get_sum_layout_backend(result_mono, ctx)
   variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
 
-  // payload[0] of the erased Variant, cast to String (shared by both arms).
-  ok_body: Vector<Instr> = [
-    .I32Const(0),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-    .RefCast(true, .Named("rt_types__String")),
-    .RefNull(.Named("rt_types__String")),
-    .StructNew(result_layout.sym),
-  ]
-  err_body: Vector<Instr> = [
-    .I32Const(1),
-    .RefNull(.Named("rt_types__String")),
-    .LocalGet(0),
-    .StructGet("rt_types__Variant", 2),
-    .RefCast(true, .Named("rt_types__Array")),
-    .I32Const(0),
-    .ArrayGet("rt_types__Array"),
-    .RefCast(true, .Named("rt_types__String")),
-    .StructNew(result_layout.sym),
-  ]
+  ok_body := new_variant(result_layout, 0, host_payload("rt_types__String"))
+  err_body := new_variant(result_layout, 1, host_payload("rt_types__String"))
   .{
     name: host_read_file_string_result_helper_sym,
     params: [variant_ref],
@@ -335,27 +300,18 @@ pub fn emit_iterator_next_helper(result_mono: MonoType, ctx: BackendContext) Fun
     },
     _ => .Void,
   }
-  some_payload_vt := if option_layout.variants.len() > 1
-    and option_layout.variants[1].payload_types.len() > 0 {
-    option_layout.variants[1].payload_types[0]
-  } else {
-    .Anyref
-  }
-  none_body: Vector<Instr> = [.I32Const(0)]
-  none_body = emit_default_value(some_payload_vt, none_body)
-  none_body = .append(.StructNew(option_sym))
-  some_body: Vector<Instr> = [
+  none_body := new_variant(option_layout, 0, [])
+  item: Vector<Instr> = [
     .LocalGet(1),
     .StructGet("rt_types__Variant", 2),
     .RefCast(true, .Named("rt_types__Array")),
     .LocalSet(3),
-    .I32Const(1),
     .LocalGet(3),
     .I32Const(0),
     .ArrayGet("rt_types__Array"),
   ]
-  some_body = emit_erased_container_egress(value_mono, ctx, some_body)
-  some_body = .concat(
+  item = emit_erased_container_egress(value_mono, ctx, item)
+  item = .concat(
     [
       .LocalGet(3),
       .I32Const(1),
@@ -364,9 +320,9 @@ pub fn emit_iterator_next_helper(result_mono: MonoType, ctx: BackendContext) Fun
       .StructGet("rt_types__IterState", 1),
       .StructNew("rt_types__IterState"),
       .StructNew(iter_item_layout.sym),
-      .StructNew(option_sym),
     ],
   )
+  some_body := new_variant(option_layout, 1, item)
   .{
     name: iterator_next_helper_sym(result_mono),
     params: [.Ref(true, .Named("rt_types__IterState"))],

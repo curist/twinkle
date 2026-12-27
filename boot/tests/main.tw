@@ -54,6 +54,7 @@ use .suites.dict_builder_shapes_suite
 use .suites.dict_hash_suite
 use .suites.dict_keys_suite
 use .suites.discovery_suite
+use .suites.enum_layout_suite
 use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
 use .suites.extern_option_suite
@@ -214,6 +215,7 @@ runner.run_all([
   semantic_suite.suite(),
   semantic_tree_stringify_suite.suite(),
   equality_repro_suite.suite(),
+  enum_layout_suite.suite(),
   equality_matrix_suite.suite(),
   semantic_closure_rebinding_suite.suite(),
   nested_closure_capture_suite.suite(),

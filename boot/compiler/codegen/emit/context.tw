@@ -122,6 +122,8 @@ pub type EmitCtx = .{
   // The local that holds the array of a vector or of a builder in `growing_arrays`, by its
   // slot. The number of elements is in the next local.
   array_locals: Dict<Int, Int>,
+  // The locals that hold a value as the struct of its variant, see `variant_locals.tw`.
+  variant_locals: Dict<String, Int>,
   // The vectors whose array is loaded here. Loops inside are not emitted twice again.
   loaded: Dict<Int, LoopVec>,
   // The code being emitted ends the function without a `return`. A call there gives up the

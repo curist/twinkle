@@ -15,8 +15,17 @@ pub type FieldDef = .{ name: String?, mutable: Bool, ty: ValType }
 // ── Type definitions ────────────────────────────────────────────────
 pub type TypeDef = {
   Struct(String, Vector<FieldDef>, String?, Bool),
+  // The struct that all values of an enum have in common, holding only the tag, and the
+  // names of its subtypes, one per variant with a payload. They are always defined in one
+  // recursive group. Wasm compares types by the structure of their groups, so alone the
+  // structs of all enums would be the same type, and a test for one would accept another.
+  EnumBase(String, Vector<String>),
   Array(String, FieldDef),
   FuncType(String, Vector<ValType>, Vector<ValType>),
+}
+
+pub fn enum_tag_field() FieldDef {
+  .{ name: .Some("tag"), mutable: false, ty: .I32 }
 }
 
 // ── Instructions ────────────────────────────────────────────────────

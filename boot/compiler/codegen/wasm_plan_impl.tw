@@ -11,7 +11,8 @@ use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinEntry, BuiltinRegistry, RuntimeInfo}
-use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType}
+use compiler.codegen.type_order.{type_def_deps, type_def_name}
+use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType, enum_tag_field}
 use compiler.codegen.wasm_layout.{
   WasmClosureLayout, WasmLayout, layout_of_backend, mono_to_key, val_type_of,
   variant_singleton_eligible,
@@ -483,17 +484,26 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
     .Sum(sum) => case reg.type_index[sum.sym] {
       .Some(_) => reg,
       .None => {
-        // Sum struct: tag (i32) + all payload fields
-        fields: Vector<FieldDef> = [.{ name: .Some("tag"), mutable: false, ty: .I32 }]
+        own := sum.own_struct_variants()
 
-        for v in sum.variants {
-          for pt, i in v.payload_types {
-            fields = .append(.{ name: .Some("${v.name}_${i}"), mutable: false, ty: pt })
-          }
+        if own.len() == 0 {
+          fields := struct_fields_of_payload(sum.shared_payload_types())
+
+          return append_type_def(reg, sum.sym, .Struct(sum.sym, fields, .None, false))
         }
 
-        td := TypeDef.Struct(sum.sym, fields, .None, false)
-        append_type_def(reg, sum.sym, td)
+        subtypes := collect v in own {
+          v.struct_sym
+        }
+        reg = append_type_def(reg, sum.sym, .EnumBase(sum.sym, subtypes))
+
+        for v in own {
+          fields := struct_fields_of_payload(v.payload_types)
+          td := TypeDef.Struct(v.struct_sym, fields, .Some(sum.sym), true)
+          reg = append_type_def(reg, v.struct_sym, td)
+        }
+
+        reg
       },
     },
     .Closure(c) => {
@@ -541,6 +551,16 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
     },
     _ => reg,
   }
+}
+
+fn struct_fields_of_payload(payload: Vector<ValType>) Vector<FieldDef> {
+  fields := [enum_tag_field()]
+
+  for ty, i in payload {
+    fields = .append(.{ name: .Some("payload_${i}"), mutable: false, ty })
+  }
+
+  fields
 }
 
 fn register_closure_func_type(reg: WasmTypeRegistry, layout: WasmClosureLayout) WasmTypeRegistry {
@@ -738,70 +758,4 @@ fn topo_sort_type_defs(reg: WasmTypeRegistry) WasmTypeRegistry {
   reg.type_defs = new_defs
   reg.type_index = new_index
   reg
-}
-
-fn type_def_name(td: TypeDef) String {
-  case td {
-    .Struct(name, _, _, _) => name,
-    .Array(name, _) => name,
-    .FuncType(name, _, _) => name,
-  }
-}
-
-fn type_def_deps(td: TypeDef) Vector<String> {
-  deps: Vector<String> = []
-
-  case td {
-    .Struct(_, fields, supertype, _) => {
-      case supertype {
-        .Some(name) => deps = .append(name),
-        .None => {},
-      }
-
-      for field in fields {
-        deps = append_unique(deps, val_type_deps(field.ty))
-      }
-    },
-    .Array(_, elem) => {
-      deps = append_unique(deps, val_type_deps(elem.ty))
-    },
-    .FuncType(_, params, results) => {
-      for vt in params {
-        deps = append_unique(deps, val_type_deps(vt))
-      }
-
-      for vt in results {
-        deps = append_unique(deps, val_type_deps(vt))
-      }
-    },
-  }
-
-  deps
-}
-
-fn val_type_deps(vt: ValType) Vector<String> {
-  case vt {
-    .Ref(_, .Named(name)) => [name],
-    _ => [],
-  }
-}
-
-fn append_unique(base: Vector<String>, extra: Vector<String>) Vector<String> {
-  out := base
-
-  for name in extra {
-    seen := false
-
-    for existing in out {
-      if existing == name {
-        seen = true
-      }
-    }
-
-    if !seen {
-      out = .append(name)
-    }
-  }
-
-  out
 }

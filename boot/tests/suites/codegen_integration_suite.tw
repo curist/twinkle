@@ -450,7 +450,7 @@ fn test_closure_struct_is_subtype_of_base() Result<Void, String> {
     "fn inc(n: Int) Int { n + 1 }\nfn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nprintln(Int.to_string(apply(inc, 5)))\n",
     "closure subtype",
   )
-  try assert.str_contains(wat, "sub $rt_types__Closure")
+  try assert.str_contains(wat, "sub final $rt_types__Closure")
   .Ok({})
 }
 
@@ -1102,6 +1102,9 @@ fn has_type_named(linked: LinkedModule, name: String) Bool {
         return true
       },
       .FuncType(n, _, _) => if n == name {
+        return true
+      },
+      .EnumBase(n, _) => if n == name {
         return true
       },
     }

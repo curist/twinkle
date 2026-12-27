@@ -3,7 +3,7 @@
 //! Mirrors stage0 src/runtime/core.rs.
 
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
-use compiler.codegen.wasm_layout.{EqTypeLayouts, WasmRecordLayout, WasmSumLayout}
+use compiler.codegen.wasm_layout.{EqTypeLayouts, WasmRecordLayout, WasmSumLayout, payload_field}
 use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
 
 fn str_null() ValType {
@@ -631,7 +631,8 @@ fn rec_eq_func_name(rec: WasmRecordLayout) String {
   "eq_rec_${rec.sym}"
 }
 
-fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<Instr> {
+// Leaves the function with 0 unless the field is equal in the locals `a` and `b`.
+fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType, a: Int, b: Int) Vector<Instr> {
   // Extern ref fields need any.convert_extern before calling eq (anyref params)
   is_extern := case vt {
     .Ref(_, .Extern) => true,
@@ -645,18 +646,18 @@ fn field_eq_instrs(qualified_sym: String, field_idx: Int, vt: ValType) Vector<In
   })
   get_both: Vector<Instr> = if is_extern {
     [
-      Instr.LocalGet(0),
+      Instr.LocalGet(a),
       Instr.StructGet(qualified_sym, field_idx),
       Instr.AnyConvertExtern,
-      Instr.LocalGet(1),
+      Instr.LocalGet(b),
       Instr.StructGet(qualified_sym, field_idx),
       Instr.AnyConvertExtern,
     ]
   } else {
     [
-      Instr.LocalGet(0),
+      Instr.LocalGet(a),
       Instr.StructGet(qualified_sym, field_idx),
-      Instr.LocalGet(1),
+      Instr.LocalGet(b),
       Instr.StructGet(qualified_sym, field_idx),
     ]
   }
@@ -678,7 +679,7 @@ fn gen_record_eq_fn(rec: WasmRecordLayout) FuncDef {
   body: Vector<Instr> = []
 
   for f, i in rec.fields {
-    body = .concat(field_eq_instrs(qsym, i, f.val_type))
+    body = .concat(field_eq_instrs(qsym, i, f.val_type, 0, 1))
   }
 
   body = .append(Instr.I32Const(1))
@@ -694,6 +695,10 @@ fn sum_eq_func_name(sum: WasmSumLayout) String {
   "eq_sum_${sum.sym}"
 }
 
+// The runtime tells enums apart by their structs, and two enums whose variants have the same
+// payloads in another order share theirs: `{ A(Int), B }` and `{ A, B(Int) }`. The function
+// of one of them then compares the values of both. So which payload to compare is decided by
+// the struct of a value, never by its tag. With equal tags, both sides have the same struct.
 fn gen_sum_eq_fn(sum: WasmSumLayout) FuncDef {
   qsym := qualified_sum_sym(sum)
   ref_ty := ValType.Ref(false, HeapType.Named(qsym))
@@ -708,42 +713,38 @@ fn gen_sum_eq_fn(sum: WasmSumLayout) FuncDef {
     Instr.If(.None, [Instr.I32Const(0), Instr.Return], []),
   ]
 
-  // For each variant with payloads, compare fields when tag matches
-  has_payload_variants := false
-
-  for v in sum.variants {
-    if v.payload_types.len() > 0 {
-      has_payload_variants = true
-    }
+  // Without a payload, these fields have the same defaults on both sides.
+  for ty, i in sum.shared_payload_types() {
+    body = .concat(field_eq_instrs(qsym, payload_field(i), ty, 0, 1))
   }
 
-  if has_payload_variants {
-    // Build a tag-switch: check tag for each variant with payload
-    for v in sum.variants {
-      if v.payload_types.len() > 0 {
-        // if tag == variant_id, compare payload fields
-        payload_cmp: Vector<Instr> = []
+  // Per variant with a struct of its own, both sides as that struct.
+  locals: Vector<ValType> = []
 
-        for pt, pi in v.payload_types {
-          field_idx := v.struct_field_offset + pi
-          payload_cmp = .concat(field_eq_instrs(qsym, field_idx, pt))
-        }
+  for v in sum.own_struct_variants() {
+    subtype := HeapType.Named("user__${v.struct_sym}")
+    a := 2 + locals.len()
+    b := a + 1
+    locals = .append(.Ref(true, subtype)).append(.Ref(true, subtype))
+    compare: Vector<Instr> = [
+      .LocalGet(0),
+      .RefCast(false, subtype),
+      .LocalSet(a),
+      .LocalGet(1),
+      .RefCast(false, subtype),
+      .LocalSet(b),
+    ]
 
-        body = .concat(
-          [
-            Instr.LocalGet(0),
-            Instr.StructGet(qsym, 0),
-            Instr.I32Const(v.variant_id.id),
-            Instr.I32Eq,
-            Instr.If(.None, payload_cmp, []),
-          ],
-        )
-      }
+    for ty, i in v.payload_types {
+      compare = .concat(field_eq_instrs("user__${v.struct_sym}", payload_field(i), ty, a, b))
     }
+
+    compare = .append(.I32Const(1)).append(.Return)
+    body = .concat([.LocalGet(0), .RefTest(false, subtype), .If(.None, compare, [])])
   }
 
   body = .append(Instr.I32Const(1))
-  .{ name: sum_eq_func_name(sum), params: [ref_ty, ref_ty], results: [.I32], locals: [], body }
+  .{ name: sum_eq_func_name(sum), params: [ref_ty, ref_ty], results: [.I32], locals, body }
 }
 
 fn sum_eq_dispatch(sum_layouts: Vector<WasmSumLayout>) Vector<Instr> {

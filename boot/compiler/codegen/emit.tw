@@ -42,8 +42,8 @@ use compiler.codegen.emit.helper_collectors.{
   collect_dict_get_inner_types, collect_iterator_next_helpers, collect_sum_variant_helpers,
 }
 use compiler.codegen.emit.helpers.{
-  combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name, sanitize_name,
-  variant_field_mono,
+  can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
+  sanitize_name, variant_field_mono,
 }
 use compiler.codegen.emit.layout_helpers.{
   cached_layout_of, cell_inner_mono, cell_struct_sym, get_sum_layout_ctx, is_record_scrutinee,
@@ -55,6 +55,9 @@ use compiler.codegen.emit.records as record_emit
 use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
 }
+use compiler.codegen.emit.variant_locals.{
+  binding_reads, condition_reads, payload_source, reads_of, with_variant_locals,
+}
 use compiler.codegen.emit.variants as variant_emit
 use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
 use compiler.codegen.intrinsics.{bytes_array}
@@ -64,14 +67,15 @@ use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
   WasmModule,
 }
-use compiler.codegen.wasm_layout.{layout_of_backend, lib_record_id, mono_to_key, val_type_of_mono}
+use compiler.codegen.wasm_layout.{
+  layout_of_backend, lib_record_id, mono_to_key, payload_field, val_type_of_mono,
+}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
-use compiler.type_util.{subst_type_params}
 use lib.source.span.{Span}
 
 // ── Extern boundary helpers ────────────────────────────────────────────
@@ -154,6 +158,7 @@ pub fn emit_module(
     builder_steps: builder_steps(builtins),
     growing_arrays: Dict.new(),
     array_locals: Dict.new(),
+    variant_locals: Dict.new(),
     loaded: Dict.new(),
     self_tail_calls_only: false,
   }
@@ -1196,10 +1201,12 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     builder_steps: base_ctx.builder_steps,
     growing_arrays,
     array_locals,
+    variant_locals: Dict.new(),
     loaded: Dict.new(),
     self_tail_calls_only: false,
   }
 
+  ctx = with_variant_locals(ctx, prepared.body, match_scrutinee_mono)
   ctx.self_tail_calls_only = ends_in_self_call(prepared.body, ctx)
   result := expected(prepared.return_mono, ctx.env)
   body_instrs := if ctx.self_tail_calls_only {
@@ -2713,12 +2720,6 @@ fn emit_intrinsic_vector_get(
 
   // Result is Option<T> → typed sum struct
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_variant := sum_layout.variants[1]
-  default_payload := if some_variant.payload_types.len() > 0 {
-    emit_default_value(some_variant.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
   // A typed vector yields the bare element, which is also how the payload is stored.
@@ -2733,14 +2734,11 @@ fn emit_intrinsic_vector_get(
   }
 
   // Nested sub-bodies must use fresh []
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
+  element := emit_atom(args[0], ctx, [])
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
     .concat(read)
-    .concat([.StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+  then_instrs := variant_emit.new_variant(sum_layout, 1, element)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
 
   // Bounds check: 0 <= index < len (index is i64, len is i32)
   buf2 := emit_atom(args[1], ctx, buf)
@@ -2766,12 +2764,6 @@ fn emit_intrinsic_vector_set(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_v := sum_layout.variants[1]
-  default_payload := if some_v.payload_types.len() > 0 {
-    emit_default_value(some_v.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
   (vec_type, suffix) := case pvec_family_of(atom_val_type(args[0], ctx)) {
@@ -2780,14 +2772,12 @@ fn emit_intrinsic_vector_set(
   }
 
   // Nested sub-bodies must use fresh []
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
+  updated := emit_atom(args[0], ctx, [])
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
     .concat(emit_erased_container_ingress(args[2], ctx, []))
-    .concat([.Call("rt_arr__set${suffix}"), .StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+    .append(.Call("rt_arr__set${suffix}"))
+  then_instrs := variant_emit.new_variant(sum_layout, 1, updated)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
   buf2 := emit_atom(args[1], ctx, buf) // index (i64)
   buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
   buf4 := emit_atom(args[1], ctx, buf3)
@@ -2897,22 +2887,14 @@ fn emit_intrinsic_string_get(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_v := sum_layout.variants[1]
-  default_payload := if some_v.payload_types.len() > 0 {
-    emit_default_value(some_v.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
   // Nested sub-bodies must use fresh []
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
+  found := emit_atom(args[0], ctx, [])
     .concat(emit_checked_i32_narrow(args[1], ctx, []))
-    .concat([.ArrayGetU("rt_types__String"), .StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+    .append(.ArrayGetU("rt_types__String"))
+  then_instrs := variant_emit.new_variant(sum_layout, 1, found)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
 
   // Bounds check in i64 domain
   buf2 := emit_atom(args[1], ctx, buf) // index (i64)
@@ -3048,21 +3030,15 @@ fn emit_intrinsic_from_char_code(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_v := sum_layout.variants[1]
-  default_payload := if some_v.payload_types.len() > 0 {
-    emit_default_value(some_v.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
   // Nested sub-bodies must use fresh []
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
-    .concat([.I32WrapI64, .ArrayNewFixed("rt_types__String", 1), .StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+  converted := emit_atom(args[0], ctx, []).concat([
+    .I32WrapI64,
+    .ArrayNewFixed("rt_types__String", 1),
+  ])
+  then_instrs := variant_emit.new_variant(sum_layout, 1, converted)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
 
   // Check 0 <= code < 128
   buf2 := emit_atom(args[0], ctx, buf)
@@ -3085,19 +3061,10 @@ fn emit_intrinsic_from_byte(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_v := sum_layout.variants[1]
-  default_payload := if some_v.payload_types.len() > 0 {
-    emit_default_value(some_v.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
-    .concat([.ArrayNewFixed("rt_types__String", 1), .StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+  converted := emit_atom(args[0], ctx, []).concat([.ArrayNewFixed("rt_types__String", 1)])
+  then_instrs := variant_emit.new_variant(sum_layout, 1, converted)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
 
   // Only ASCII bytes are valid one-byte UTF-8 scalars.
   buf2 := emit_atom(args[0], ctx, buf)
@@ -3196,21 +3163,12 @@ fn emit_intrinsic_byte_from_int(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_v := sum_layout.variants[1]
-  default_payload := if some_v.payload_types.len() > 0 {
-    emit_default_value(some_v.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
 
   // Nested sub-bodies must use fresh []
-  then_instrs: Vector<Instr> = [Instr.I32Const(1)]
-    .concat(emit_atom(args[0], ctx, []))
-    .concat([.I32WrapI64, .StructNew(sum_layout.sym)])
-  else_instrs: Vector<Instr> = [Instr.I32Const(0)]
-    .concat(default_payload)
-    .concat([.StructNew(sum_layout.sym)])
+  converted := emit_atom(args[0], ctx, []).concat([.I32WrapI64])
+  then_instrs := variant_emit.new_variant(sum_layout, 1, converted)
+  else_instrs := variant_emit.new_variant(sum_layout, 0, [])
 
   // Check 0 <= n <= 255
   buf2 := emit_atom(args[0], ctx, buf)
@@ -3404,30 +3362,21 @@ fn emit_intrinsic_task_try_await(
     _ => error("Task.try_await: expected Result<T, String> result"),
   }
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  ok_variant := sum_layout.variants[0]
-  err_variant := sum_layout.variants[1]
-  ok_slot_type := ok_variant.payload_types[0]
-  err_slot_type := err_variant.payload_types[0]
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
   raw_local := ctx.scratch_anyref_local
 
-  // The sum struct flattens every variant's slots: [tag, ok_slot, err_slot].
-  // Each arm fills its own slot with the host-sourced value and defaults the
-  // sibling slot, mirroring emit_variant_literal.
-  ok_body: Vector<Instr> = [
-    .I32Const(0),
-    .LocalGet(raw_local),
-    .Call(task_abi.sym_try_await_ok_value),
-  ]
-  ok_body = emit_erased_container_egress(ok_mono, ctx.backend, ok_body)
-  ok_body = emit_default_value(err_slot_type, ok_body)
-  ok_body = .append(.StructNew(sum_layout.sym))
-
-  err_body: Vector<Instr> = [.I32Const(1)]
-  err_body = emit_default_value(ok_slot_type, err_body)
-  err_body = .append(.LocalGet(raw_local)).append(.Call(task_abi.sym_try_await_err_message))
-  err_body = emit_erased_container_egress(err_mono, ctx.backend, err_body)
-  err_body = .append(.StructNew(sum_layout.sym))
+  ok_value := emit_erased_container_egress(
+    ok_mono,
+    ctx.backend,
+    [.LocalGet(raw_local), .Call(task_abi.sym_try_await_ok_value)],
+  )
+  ok_body := variant_emit.new_variant(sum_layout, 0, ok_value)
+  err_value := emit_erased_container_egress(
+    err_mono,
+    ctx.backend,
+    [.LocalGet(raw_local), .Call(task_abi.sym_try_await_err_message)],
+  )
+  err_body := variant_emit.new_variant(sum_layout, 1, err_value)
 
   buf2 := emit_atom(args[0], ctx, buf)
   buf2 = .append(.RefCast(false, .Named("rt_types__Task")))
@@ -3487,20 +3436,15 @@ fn emit_intrinsic_channel_send(
   }
   result_layout := get_sum_layout_ctx(result_mono, ctx)
   send_error_layout := get_sum_layout_ctx(err_mono, ctx)
-  ok_slot_type := result_layout.variants[0].payload_types[0]
-  err_slot_type := result_layout.variants[1].payload_types[0]
   result_ref := ValType.Ref(false, .Named(result_layout.sym))
 
   // The host ABI keeps returning i32 so the scheduler does not depend on the
   // language-level Result layout. Wrap true as Ok(Void) and false as
   // Err(SendError.Closed) at the compiler boundary.
-  ok_body := [Instr.I32Const(0)]
-    .concat(emit_default_value(ok_slot_type, []))
-    .concat(emit_default_value(err_slot_type, []))
-    .concat([.StructNew(result_layout.sym)])
-  err_body := [Instr.I32Const(1)]
-    .concat(emit_default_value(ok_slot_type, []))
-    .concat([.I32Const(0), .StructNew(send_error_layout.sym), .StructNew(result_layout.sym)])
+  void_value := emit_default_value(result_layout.variants[0].payload_types[0], [])
+  ok_body := variant_emit.new_variant(result_layout, 0, void_value)
+  closed := variant_emit.new_variant(send_error_layout, 0, [])
+  err_body := variant_emit.new_variant(result_layout, 1, closed)
 
   buf2 := emit_channel_id(args[0], ctx, buf)
   buf3 := emit_erased_container_ingress(args[1], ctx, buf2)
@@ -3522,24 +3466,16 @@ fn emit_intrinsic_channel_recv(
     _ => error("Channel.recv: expected Option<T> result"),
   }
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  some_variant := sum_layout.variants[1]
-  default_payload := if some_variant.payload_types.len() > 0 {
-    emit_default_value(some_variant.payload_types[0], [])
-  } else {
-    []
-  }
   result_ref := ValType.Ref(false, .Named(sum_layout.sym))
   raw_local := ctx.scratch_anyref_local
 
-  some_body: Vector<Instr> = [
-    .I32Const(1),
-    .LocalGet(raw_local),
-    .Call(task_abi.sym_channel_recv_value),
-  ]
-  some_body = emit_erased_container_egress(elem_mono, ctx.backend, some_body)
-  some_body = .append(.StructNew(sum_layout.sym))
-  none_body: Vector<Instr> = [.I32Const(0)]
-  none_body = .concat(default_payload).append(.StructNew(sum_layout.sym))
+  received := emit_erased_container_egress(
+    elem_mono,
+    ctx.backend,
+    [.LocalGet(raw_local), .Call(task_abi.sym_channel_recv_value)],
+  )
+  some_body := variant_emit.new_variant(sum_layout, 1, received)
+  none_body := variant_emit.new_variant(sum_layout, 0, [])
 
   buf2 := emit_channel_id(args[0], ctx, buf)
   buf2
@@ -3949,23 +3885,19 @@ fn emit_match_op(
   )
 }
 
-fn can_match_variant_pattern(scrutinee_mono: MonoType, env: ResolvedEnv) Bool {
-  case scrutinee_mono {
-    .Optional(_) => true,
-    .Result(_, _) => true,
-    .Named(tid, args) => case env.lookup_type_def(tid) {
-      .Some(.Sum(_, _, _)) => true,
-      .Some(.Alias(_, type_params, target)) => can_match_variant_pattern(
-        subst_type_params(target, type_params, args),
-        env,
-      ),
-      _ => false,
-    },
-    _ => false,
-  }
+fn emit_pattern_condition(
+  pattern: PreparedPattern,
+  scrutinee_instrs: Vector<Instr>,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  emit_pattern_condition_at(0, pattern, scrutinee_instrs, scrutinee_mono, ctx, buf)
 }
 
-fn emit_pattern_condition(
+// `depth` counts the variants around the pattern.
+fn emit_pattern_condition_at(
+  depth: Int,
   pattern: PreparedPattern,
   scrutinee_instrs: Vector<Instr>,
   scrutinee_mono: MonoType,
@@ -4009,7 +3941,9 @@ fn emit_pattern_condition(
         if !pattern_is_trivial(fp) {
           field_instrs := scrutinee_instrs.append(.StructGet(rec.sym, i))
           field_mono := tuple_field_mono(scrutinee_mono, i, ctx.env)
-          inner_checks = .append(emit_pattern_condition(fp, field_instrs, field_mono, ctx, []))
+          inner_checks = .append(
+            emit_pattern_condition_at(depth, fp, field_instrs, field_mono, ctx, []),
+          )
         }
       }
 
@@ -4021,12 +3955,22 @@ fn emit_pattern_condition(
     } else if !can_match_variant_pattern(scrutinee_mono, ctx.env) {
       buf.append(.I32Const(0))
     } else {
-      emit_variant_pattern_condition(tid, vid, fields, scrutinee_instrs, scrutinee_mono, ctx, buf)
+      emit_variant_pattern_condition(
+        depth,
+        tid,
+        vid,
+        fields,
+        scrutinee_instrs,
+        scrutinee_mono,
+        ctx,
+        buf,
+      )
     },
   }
 }
 
 fn emit_variant_pattern_condition(
+  depth: Int,
   tid: TypeId,
   vid: VariantId,
   fields: Vector<PreparedPattern>,
@@ -4064,7 +4008,9 @@ fn emit_variant_pattern_condition(
         if !pattern_is_trivial(fp) {
           field_instrs := scrutinee_instrs.append(.RefAsNonNull)
           field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
-          inner_checks = .append(emit_pattern_condition(fp, field_instrs, field_mono, ctx, []))
+          inner_checks = .append(
+            emit_pattern_condition_at(depth + 1, fp, field_instrs, field_mono, ctx, []),
+          )
         }
       }
 
@@ -4097,13 +4043,19 @@ fn emit_variant_pattern_condition(
 
   // Short-circuit inner checks
   variant_layout := find_variant_layout(sum_layout, vid)
+  payload := payload_source(
+    ctx,
+    scrutinee_instrs,
+    sum_layout,
+    variant_layout,
+    reads_of(fields, condition_reads),
+    depth,
+  )
   inner_checks: Vector<Vector<Instr>> = []
 
   for fp, i in fields {
     if !pattern_is_trivial(fp) {
-      offset := variant_layout.struct_field_offset + i
-      field_instrs := scrutinee_instrs
-      field_instrs = .append(.StructGet(sum_layout.sym, offset))
+      field_instrs := payload.value.append(.StructGet(variant_layout.struct_sym, payload_field(i)))
       field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
 
       case field_mono {
@@ -4124,15 +4076,27 @@ fn emit_variant_pattern_condition(
         _ => {},
       }
 
-      inner_checks = .append(emit_pattern_condition(fp, field_instrs, field_mono, ctx, []))
+      inner_checks = .append(
+        emit_pattern_condition_at(depth + 1, fp, field_instrs, field_mono, ctx, []),
+      )
     }
   }
 
-  inner_cond := combine_and_checks(inner_checks)
+  inner_cond := payload.setup.concat(combine_and_checks(inner_checks))
   buf.concat(tag_check).append(.If(.Some(.I32), inner_cond, [.I32Const(0)]))
 }
 
 fn emit_pattern_bindings(
+  pattern: PreparedPattern,
+  scrutinee_instrs: Vector<Instr>,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  emit_pattern_bindings_at(0, pattern, scrutinee_instrs, scrutinee_mono, ctx)
+}
+
+fn emit_pattern_bindings_at(
+  depth: Int,
   pattern: PreparedPattern,
   scrutinee_instrs: Vector<Instr>,
   scrutinee_mono: MonoType,
@@ -4155,7 +4119,7 @@ fn emit_pattern_bindings(
       for fp, i in fields {
         field_instrs := scrutinee_instrs.append(.StructGet(rec.sym, i))
         field_mono := tuple_field_mono(scrutinee_mono, i, ctx.env)
-        out = .concat(emit_pattern_bindings(fp, field_instrs, field_mono, ctx))
+        out = .concat(emit_pattern_bindings_at(depth, fp, field_instrs, field_mono, ctx))
       }
 
       out
@@ -4173,7 +4137,7 @@ fn emit_pattern_bindings(
           // The Some payload is the scrutinee cast to non-null
           field_instrs := scrutinee_instrs.append(.RefAsNonNull)
           field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
-          out = .concat(emit_pattern_bindings(fp, field_instrs, field_mono, ctx))
+          out = .concat(emit_pattern_bindings_at(depth + 1, fp, field_instrs, field_mono, ctx))
         }
 
         out
@@ -4181,12 +4145,20 @@ fn emit_pattern_bindings(
     } else {
       sum_layout := get_sum_layout_ctx(scrutinee_mono, ctx)
       variant_layout := find_variant_layout(sum_layout, vid)
-      out: Vector<Instr> = []
+      payload := payload_source(
+        ctx,
+        scrutinee_instrs,
+        sum_layout,
+        variant_layout,
+        reads_of(fields, binding_reads),
+        depth,
+      )
+      out := payload.setup
 
       for fp, i in fields {
-        offset := variant_layout.struct_field_offset + i
-        field_instrs := scrutinee_instrs
-        field_instrs = .append(.StructGet(sum_layout.sym, offset))
+        field_instrs := payload.value.append(
+          .StructGet(variant_layout.struct_sym, payload_field(i)),
+        )
         field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
 
         // When the field binds the whole payload into a slot, coerce from the
@@ -4204,7 +4176,7 @@ fn emit_pattern_bindings(
           },
           _ => {},
         }
-        out = .concat(emit_pattern_bindings(fp, field_instrs, field_mono, ctx))
+        out = .concat(emit_pattern_bindings_at(depth + 1, fp, field_instrs, field_mono, ctx))
       }
 
       out
