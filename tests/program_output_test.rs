@@ -771,3 +771,26 @@ println(last(Either.Two("a", ["b", "c"])))
         "2 5\n7 3\nc"
     );
 }
+
+/// A value can be on the line after the `=`, also one that starts with its receiver left out.
+#[test]
+fn a_receiver_shorthand_can_be_on_the_next_line() {
+    let source = r#"
+type R = .{ xs: Vector<Int> }
+
+xs := [1]
+xs =
+  .append(3)
+r := R.{ xs }
+r.xs =
+  .append(4)
+some: Int? = .None
+some =
+  .Some(5)
+println("${xs} ${r.xs} ${some.unwrap_or(0)}")
+"#;
+    assert_eq!(
+        output_of("receiver-next-line", source),
+        "[1, 3] [1, 3, 4] 5"
+    );
+}

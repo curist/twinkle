@@ -1214,12 +1214,6 @@ impl Parser {
         if self.peek_kind() != Some(TokenKind::Dot) {
             return false;
         }
-        // Dot must not be preceded by newline
-        if let Some(dot_tok) = self.tokens.get(self.pos)
-            && dot_tok.preceded_by_newline
-        {
-            return false;
-        }
         if let Some(ident_tok) = self.tokens.get(self.pos + 1) {
             if ident_tok.kind != TokenKind::Ident {
                 return false;
