@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ir::anf::{AnfExpr, AnfMatchArm, AnfOp, Atom};
 use crate::ir::core::LocalId;
-use crate::opt::use_count::{collect_assigned_locals, count_uses_excluding_free_vars, is_pure};
+use crate::opt::use_count::{
+    collect_assigned_locals, collect_captured_locals, count_uses, is_pure,
+};
 use crate::syntax::ast::{BinOp, UnOp};
 
 // ── Substitution helper ───────────────────────────────────────────────────────
@@ -100,14 +102,7 @@ fn subst_op(op: AnfOp, target: LocalId, replacement: &Atom) -> AnfOp {
             operand_ty,
         },
         AnfOp::AMakeClosure { func_id, free_vars } => {
-            // free_vars are Vec<LocalId>, not Vec<Atom>. We cannot substitute
-            // a literal atom into a free_var slot (Wasm closure capture requires
-            // a local, not an immediate). We leave free_vars unchanged.
-            //
-            // copy_propagate guards against this: it calls `uses_excluding_free_vars`
-            // and only propagates when there is exactly one non-free-var use.
-            // A local whose sole use is as a free_var then has count 0 and is
-            // never propagated (which would orphan the closure capture).
+            // They name locals. `copy_propagate` does not replace a captured one.
             AnfOp::AMakeClosure { func_id, free_vars }
         }
         AnfOp::ARecord { type_id, fields } => AnfOp::ARecord {
@@ -257,15 +252,8 @@ fn dead_let_elim_op(
 
 // ── Literal copy propagation ──────────────────────────────────────────────────
 
-/// Inline `Let(t, AInit(lit), body)` where `lit` is a non-local atom and
-/// `t` is used exactly once *excluding closure free_var positions*.
-///
-/// The free_var exclusion is critical: `AMakeClosure.free_vars` holds
-/// `LocalId`s (not `Atom`s) and cannot receive literal substitution.
-/// If a local's only use is as a free_var, propagating it would drop
-/// the defining `Let` while leaving the free_var referencing an unbound
-/// local — producing invalid ANF. By using `count_uses_excluding_free_vars`,
-/// such locals are conservatively kept alive.
+/// Inline `Let(t, AInit(lit), body)` where `lit` is a non-local atom, `t` is used
+/// exactly once, and `t` is neither assigned nor captured by a closure.
 ///
 /// Returns `(new_expr, changed)`.
 pub fn copy_propagate(body: AnfExpr) -> (AnfExpr, bool) {
@@ -273,17 +261,17 @@ pub fn copy_propagate(body: AnfExpr) -> (AnfExpr, bool) {
 }
 
 pub fn copy_propagate_with_pinned(body: AnfExpr, pinned: &HashSet<LocalId>) -> (AnfExpr, bool) {
-    // Recompute use counts excluding free_var positions for safety.
-    let uses = count_uses_excluding_free_vars(&body);
-    let mut assigned = collect_assigned_locals(&body);
-    assigned.extend(pinned.iter().copied());
-    copy_propagate_inner(body, &uses, &assigned)
+    let uses = count_uses(&body);
+    let mut kept = collect_assigned_locals(&body);
+    kept.extend(collect_captured_locals(&body));
+    kept.extend(pinned);
+    copy_propagate_inner(body, &uses, &kept)
 }
 
 fn copy_propagate_inner(
     body: AnfExpr,
     uses: &HashMap<LocalId, usize>,
-    assigned: &HashSet<LocalId>,
+    kept: &HashSet<LocalId>,
 ) -> (AnfExpr, bool) {
     match body {
         AnfExpr::Let { local, op, body } => {
@@ -291,14 +279,14 @@ fn copy_propagate_inner(
                 && is_non_local_atom(lit)
             {
                 let use_count = uses.get(&local).copied().unwrap_or(0);
-                if use_count == 1 && !assigned.contains(&local) {
+                if use_count == 1 && !kept.contains(&local) {
                     let new_body = subst_atom(*body, local, lit);
                     return (new_body, true);
                 }
             }
             // Recurse into sub-expressions.
-            let (new_op, op_changed) = copy_propagate_op(*op, uses, assigned);
-            let (new_body, body_changed) = copy_propagate_inner(*body, uses, assigned);
+            let (new_op, op_changed) = copy_propagate_op(*op, uses, kept);
+            let (new_body, body_changed) = copy_propagate_inner(*body, uses, kept);
             (
                 AnfExpr::Let {
                     local,
@@ -321,7 +309,7 @@ fn is_non_local_atom(a: &Atom) -> bool {
 fn copy_propagate_op(
     op: AnfOp,
     uses: &HashMap<LocalId, usize>,
-    assigned: &HashSet<LocalId>,
+    kept: &HashSet<LocalId>,
 ) -> (AnfOp, bool) {
     match op {
         AnfOp::AIf {
@@ -329,8 +317,8 @@ fn copy_propagate_op(
             then_branch,
             else_branch,
         } => {
-            let (new_then, c1) = copy_propagate_inner(*then_branch, uses, assigned);
-            let (new_else, c2) = copy_propagate_inner(*else_branch, uses, assigned);
+            let (new_then, c1) = copy_propagate_inner(*then_branch, uses, kept);
+            let (new_else, c2) = copy_propagate_inner(*else_branch, uses, kept);
             (
                 AnfOp::AIf {
                     cond,
@@ -345,7 +333,7 @@ fn copy_propagate_op(
             let arms = arms
                 .into_iter()
                 .map(|AnfMatchArm { pattern, body }| {
-                    let (new_body, c) = copy_propagate_inner(body, uses, assigned);
+                    let (new_body, c) = copy_propagate_inner(body, uses, kept);
                     changed |= c;
                     AnfMatchArm {
                         pattern,
@@ -356,7 +344,7 @@ fn copy_propagate_op(
             (AnfOp::AMatch { scrutinee, arms }, changed)
         }
         AnfOp::ALoop { body } => {
-            let (new_body, changed) = copy_propagate_inner(*body, uses, assigned);
+            let (new_body, changed) = copy_propagate_inner(*body, uses, kept);
             (
                 AnfOp::ALoop {
                     body: Box::new(new_body),
@@ -365,7 +353,7 @@ fn copy_propagate_op(
             )
         }
         AnfOp::ADefer(inner) => {
-            let (new_inner, changed) = copy_propagate_inner(*inner, uses, assigned);
+            let (new_inner, changed) = copy_propagate_inner(*inner, uses, kept);
             (AnfOp::ADefer(Box::new(new_inner)), changed)
         }
         other => (other, false),

@@ -348,6 +348,31 @@ println("${cell == cell} ${cell == Cell.new(1)} ${[cell] == [cell]}")
     assert_eq!(output_of("own-equality", source), expected);
 }
 
+/// A literal captured by a closure keeps its variable, however often it is used elsewhere.
+#[test]
+fn a_captured_constant_can_also_be_used_outside_the_closure() {
+    let source = r#"
+fn both() String {
+  mark := "m"
+  add := fn(s: String) { "${s}${mark}" }
+  "${add("a")} ${mark}"
+}
+
+fn nested(on: Bool) String {
+  mark := "n"
+  if on {
+    add := fn(s: String) { "${s}${mark}" }
+    add("b")
+  } else {
+    "off"
+  }
+}
+
+println("${both()} ${nested(true)} ${nested(false)}")
+"#;
+    assert_eq!(output_of("captured-constant", source), "am m bn off");
+}
+
 /// Modules run in another order than they are compiled in. A variable inside a top-level
 /// statement of one must not be taken for a module variable of the other.
 #[test]
