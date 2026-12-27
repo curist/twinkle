@@ -34,7 +34,7 @@
     .version {
       margin-left: -6px;
       font-size: 0.68rem;
-      color: #6e7681;
+      color: #8b949e;
       font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', 'Menlo', monospace;
       white-space: nowrap;
       cursor: help;
@@ -99,7 +99,7 @@
       font-size: 0.72rem;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      color: #6e7681;
+      color: #8b949e;
       background: #161b22;
       border-bottom: 1px solid #21262d;
       flex-shrink: 0;
@@ -111,13 +111,15 @@
       flex: 1;
       overflow: hidden;
     }
+    #editor-area:focus-within { box-shadow: inset 0 0 0 1px #388bfd; }
     #line-numbers {
       padding: 14px 10px 14px 14px;
       font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', 'Menlo', monospace;
       font-size: 13.5px;
       line-height: 1.6;
-      color: #484f58;
+      color: #7d8590;
       text-align: right;
+      padding-bottom: 40px; /* the editor may have a scrollbar below its text */
       background: #0d1117;
       border-right: 1px solid #21262d;
       user-select: none;
@@ -187,7 +189,7 @@
     }
     #output:empty::before {
       content: "Output will appear here…";
-      color: #484f58;
+      color: #7d8590;
     }
     #output canvas {
       background: #0d1117;
@@ -249,7 +251,7 @@
       }
       #line-numbers {
         font-size: 16px;
-        padding: 10px 6px 10px 8px;
+        padding: 14px 6px 40px 8px;
       }
       #output {
         font-size: 12px;
@@ -264,17 +266,17 @@
   <span id="compiler-version" class="version" title="@twinkle-lang/twinkle package version"></span>
   <span class="mobile-break" aria-hidden="true"></span>
   <!-- Options are generated in src/main.js from the EXAMPLES list. -->
-  <select id="examples"></select>
-  <button id="run-btn">▶ Run</button>
-  <span id="status">Ready</span>
+  <select id="examples" aria-label="Example"></select>
+  <button id="run-btn" title="Run (Ctrl/Cmd+Enter)">▶ Run</button>
+  <span id="status" role="status">Ready</span>
 </header>
 
 <div class="workspace">
   <div class="pane" id="editor-pane">
     <div class="pane-label">Source  ·  main.tw</div>
     <div id="editor-area">
-      <div id="line-numbers"></div>
-      <div id="editor" spellcheck="false" autocorrect="off" autocapitalize="off"></div>
+      <div id="line-numbers" aria-hidden="true"></div>
+      <div id="editor" role="textbox" aria-multiline="true" aria-label="Source code. Press Escape, then Tab, to leave." spellcheck="false" autocorrect="off" autocapitalize="off"></div>
     </div>
   </div>
 
@@ -282,7 +284,7 @@
 
   <div class="pane" id="output-pane">
     <div class="pane-label">Output</div>
-    <div id="output"></div>
+    <div id="output" role="log" aria-label="Output" tabindex="0"></div>
   </div>
 </div>
 

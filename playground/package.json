@@ -8,7 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@twinkle-lang/twinkle": "^0.18.0",
+    "@twinkle-lang/twinkle": "^0.21.0",
     "codejar": "^4.2.0",
     "tree-sitter-twinkle": "^0.1.2",
     "web-tree-sitter": "^0.25.3"

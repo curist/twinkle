@@ -3,6 +3,7 @@ import { Parser, Language, Query } from 'web-tree-sitter'
 import highlightsScm from 'tree-sitter-twinkle/queries/highlights.scm?raw'
 import treeSitterWasmUrl from 'web-tree-sitter/tree-sitter.wasm?url'
 import grammarWasmUrl from 'tree-sitter-twinkle/tree-sitter-twinkle.wasm?url'
+import { mapOffset } from './caret.js'
 
 // __TWINKLE_COMPILER_VERSION__ is injected by vite.config (define); logging it on
 // load lets you confirm which @twinkle-lang/twinkle the deployed site is running.
@@ -140,7 +141,11 @@ function highlight(el) {
   if (!tsParser || !tsQuery) return
   const src = el.textContent ?? ''
   const tree = tsParser.parse(src)
-  el.innerHTML = buildHighlightedHTML(src, tsQuery.captures(tree.rootNode))
+  try {
+    el.innerHTML = buildHighlightedHTML(src, tsQuery.captures(tree.rootNode))
+  } finally {
+    tree.delete() // wasm memory, which the garbage collector does not free
+  }
 }
 
 async function initTreeSitter() {
@@ -167,6 +172,28 @@ const divider = document.getElementById('divider')
 // CodeJar replaces the div with a contenteditable code editor.
 // It calls highlight() after every change; Tab inserts two spaces.
 const jar = CodeJar(editorEl, highlight, { tab: '  ' })
+
+// CodeJar sets inline styles that wrap long lines. The line numbers count lines
+// of source, so they only match an editor that scrolls sideways instead.
+editorEl.style.whiteSpace = 'pre'
+editorEl.style.overflowWrap = 'normal'
+
+// Replace the source with its formatted version and keep the caret at the same
+// piece of code.
+function applyFormatted(code) {
+  const old = jar.toString()
+  if (code === old) return
+  // Setting a selection would pull the focus back into the editor.
+  const caret = document.activeElement === editorEl ? jar.save() : null
+  jar.updateCode(code)
+  if (caret) {
+    jar.restore({
+      ...caret,
+      start: mapOffset(old, code, caret.start),
+      end: mapOffset(old, code, caret.end),
+    })
+  }
+}
 
 function selectedExampleFromUrl() {
   const params = new URLSearchParams(window.location.search)
@@ -214,27 +241,60 @@ initTreeSitter().catch(e => console.warn('tree-sitter unavailable:', e.message))
 
 examples.addEventListener('change', async () => {
   if (running) stop()
-  output.innerHTML = ''
+  clearOutput()
+  status.textContent = 'Ready'
   updateExampleUrl(examples.value)
   const code = loadExample(examples.value)
   if (code) jar.updateCode(code)
 })
 
+// Text waits here until the next frame, so that a program which prints a lot
+// causes one layout per frame and not one per line.
+let pendingOutput = []
+let outputFrame = 0
+
 function appendOutput(cls, text) {
-  const span = document.createElement('span')
-  span.className = cls
-  span.textContent = text
-  output.appendChild(span)
+  const last = pendingOutput.at(-1)
+  if (last?.cls === cls) last.texts.push(text)
+  else pendingOutput.push({ cls, texts: [text] })
+  if (!outputFrame) outputFrame = requestAnimationFrame(flushOutput)
+}
+
+function flushOutput() {
+  outputFrame = 0
+  const fragment = document.createDocumentFragment()
+  for (const { cls, texts } of pendingOutput) {
+    const span = document.createElement('span')
+    span.className = cls
+    span.textContent = texts.join('')
+    fragment.appendChild(span)
+  }
+  pendingOutput = []
+  output.appendChild(fragment)
   output.scrollTop = output.scrollHeight
 }
 
-// Ctrl/Cmd+Enter → run
+function clearOutput() {
+  cancelAnimationFrame(outputFrame)
+  outputFrame = 0
+  pendingOutput = []
+  output.replaceChildren()
+}
+
+// These run before CodeJar's own key handling, which skips an event whose
+// default is prevented. Otherwise it inserts a line break first.
+let tabLeavesEditor = false
 editorEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault()
     run()
+    return
   }
-})
+  // Tab indents, so after Escape it moves the focus on, for use by keyboard.
+  if (e.key === 'Tab' && tabLeavesEditor) e.stopImmediatePropagation()
+  else if (e.key !== 'Shift') tabLeavesEditor = e.key === 'Escape'
+}, { capture: true })
+editorEl.addEventListener('focus', () => { tabLeavesEditor = false })
 
 // ---------------------------------------------------------------------------
 // Divider drag
@@ -290,25 +350,25 @@ document.addEventListener('touchend', onDragEnd)
 // ---------------------------------------------------------------------------
 let worker = null
 let workerReady = null
+let workerFailed = false
 let running = false
 let formatSeq = 0
 let pendingFormat = null
+let compileOnPage = false
 
 function initWorker() {
+  workerFailed = false
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
-  workerReady = new Promise((resolve) => {
-    function onReady(e) {
-      if (e.data?.type === 'ready') {
-        worker.removeEventListener('message', onReady)
-        resolve()
-      }
-    }
-    worker.addEventListener('message', onReady)
-  })
+  let ready, failed
+  workerReady = new Promise((resolve, reject) => { ready = resolve; failed = reject })
+  workerReady.catch(() => {}) // whoever awaits it reports it
 
   worker.onmessage = (e) => {
     const { type, text, exitCode, message, id, code, stderr, stdout } = e.data
     switch (type) {
+      case 'ready':
+        ready()
+        break
       case 'status':
         status.textContent = text
         break
@@ -318,20 +378,21 @@ function initWorker() {
       case 'stderr':
         appendOutput('out-stderr', text)
         break
+      case 'notice':
+        appendOutput('out-meta', text)
+        break
       case 'done':
-        setRunning(false)
-        if (exitCode === 0) {
-          status.textContent = 'Done (exit 0)'
-        } else {
-          appendOutput('out-meta', `\n[exit code ${exitCode}]`)
-          status.textContent = `Done (exit ${exitCode})`
-        }
+        finishRun(exitCode)
+        break
+      case 'compile_on_page':
+        compileOnPage = true // it would run out of stack again next time
+        compileOnPageAndExecute()
         break
       case 'formatted':
         if (pendingFormat?.id === id) {
           const pending = pendingFormat
           pendingFormat = null
-          if (pending.apply && jar.toString() === pending.code && code !== pending.code) jar.updateCode(code)
+          if (pending.apply && jar.toString() === pending.code) applyFormatted(code)
           status.textContent = pending.quiet ? status.textContent : 'Formatted'
           pending.resolve({ ok: true, code: code ?? pending.code })
         }
@@ -344,22 +405,21 @@ function initWorker() {
           pending.resolve({ ok: false, code: pending.code, stderr, stdout })
         }
         break
-      case 'error':
-        if (pendingFormat) {
-          pendingFormat.resolve({ ok: false, code: pendingFormat.code, error: message })
-          pendingFormat = null
-        }
+      case 'runtime_error':
         setRunning(false)
-        appendOutput('out-error', `\nInternal error: ${message}`)
-        status.textContent = 'Error'
+        if (message) appendOutput('out-error', `\nRuntime error: ${message}`)
+        status.textContent = 'Runtime error'
+        break
+      case 'error':
+        failRun(message)
         break
     }
   }
 
   worker.onerror = (e) => {
-    setRunning(false)
-    appendOutput('out-error', `\nWorker error: ${e.message ?? e.type ?? 'Unknown error'}`)
-    status.textContent = 'Error'
+    const message = e.message || 'the playground could not be loaded'
+    failed(new Error(message))
+    failRun(message)
   }
 }
 
@@ -370,9 +430,38 @@ function setRunning(r) {
   runBtn.textContent = running ? '⏹ Stop' : '▶ Run'
 }
 
-function stop() {
+function finishRun(exitCode) {
+  setRunning(false)
+  if (exitCode !== 0) appendOutput('out-meta', `\n[exit code ${exitCode}]`)
+  status.textContent = `Done (exit ${exitCode})`
+}
+
+// The playground itself failed, for example because a download did. The worker
+// keeps a failed download, so the next run starts a new one.
+function failRun(message) {
+  workerFailed = true
+  const wasRunning = running
+  setRunning(false)
+  if (pendingFormat) pendingFormat.resolve({ ok: false, code: pendingFormat.code })
+  pendingFormat = null
+  // Without a run there is nobody to tell; the next one starts afresh.
+  if (!wasRunning) {
+    status.textContent = 'Ready'
+    return
+  }
+  appendOutput('out-error', `\nThe playground failed: ${message}\nRun again to retry. If that does not help, reload the page.`)
+  status.textContent = 'Error'
+}
+
+function restartWorker() {
+  worker.onmessage = null // a message may still be on its way
+  worker.onerror = null
   worker.terminate()
   initWorker()
+}
+
+function stop() {
+  restartWorker()
   setRunning(false)
   if (pendingFormat) pendingFormat.resolve({ ok: false, code: pendingFormat.code })
   pendingFormat = null
@@ -380,7 +469,12 @@ function stop() {
 }
 
 async function formatEditor({ apply = true, quiet = false } = {}) {
-  await workerReady
+  if (workerFailed) restartWorker()
+  try {
+    await workerReady
+  } catch {
+    return { ok: false, code: jar.toString() }
+  }
   const code = jar.toString()
   const id = ++formatSeq
   if (pendingFormat) pendingFormat.resolve({ ok: false, code: pendingFormat.code })
@@ -391,36 +485,70 @@ async function formatEditor({ apply = true, quiet = false } = {}) {
   return result
 }
 
+// Set for the length of a run, so that a run which was stopped while it waited
+// does not go on when another one has started.
+let runSeq = 0
+let runningCode = ''
+
 async function run() {
   if (running) { stop(); return }
 
-  output.innerHTML = ''
+  const seq = ++runSeq
+  clearOutput()
   setRunning(true)
   status.textContent = 'Formatting…'
 
   const formatted = await formatEditor({ apply: true, quiet: true })
-  if (!running) return
-  const code = formatted.ok ? formatted.code : jar.toString()
+  if (!running || seq !== runSeq) return
+  runningCode = formatted.ok ? formatted.code : jar.toString()
   status.textContent = 'Starting…'
 
-  const needsCanvas = /extern\s+\w+\s+type\s+\w*Canvas\w*|extern\s+canvas\b/.test(code)
+  const needsCanvas = /extern\s+\w+\s+type\s+\w*Canvas\w*|extern\s+canvas\b/.test(runningCode)
+  const offscreenCanvas = needsCanvas ? addCanvas() : undefined
 
-  if (needsCanvas) {
-    const canvas = document.createElement('canvas')
-    const dpr = window.devicePixelRatio || 1
-    // Measure the content area of #output (excludes its own padding)
-    const style = getComputedStyle(output)
-    const w = output.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    const h = output.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-    canvas.width = Math.round(w * dpr)
-    canvas.height = Math.round(h * dpr)
-    canvas.style.cssText = `display:block; width:${w}px; height:${h}px;`
-    output.appendChild(canvas)
-    const offscreen = canvas.transferControlToOffscreen()
-    worker.postMessage({ type: 'run', code, offscreenCanvas: offscreen }, [offscreen])
-  } else {
-    worker.postMessage({ type: 'run', code })
+  if (compileOnPage) await compileOnPageAndExecute(offscreenCanvas)
+  else worker.postMessage({ type: 'run', code: runningCode, offscreenCanvas }, offscreenCanvas ? [offscreenCanvas] : [])
+}
+
+function addCanvas() {
+  const canvas = document.createElement('canvas')
+  const dpr = window.devicePixelRatio || 1
+  // Measure the content area of #output (excludes its own padding)
+  const style = getComputedStyle(output)
+  const w = output.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  const h = output.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+  canvas.width = Math.round(w * dpr)
+  canvas.height = Math.round(h * dpr)
+  canvas.style.cssText = `display:block; width:${w}px; height:${h}px;`
+  output.appendChild(canvas)
+  return canvas.transferControlToOffscreen()
+}
+
+// The page has more stack than a worker in Safari, too little of which stops
+// the compiler there. The page does not respond while it compiles, and the
+// program itself still runs in the worker, where Stop can end it.
+async function compileOnPageAndExecute(offscreenCanvas) {
+  const seq = runSeq
+  const stopped = () => !running || seq !== runSeq
+  status.textContent = 'Compiling…'
+  await new Promise((resolve) => setTimeout(resolve, 30)) // let the status appear
+  if (stopped()) return
+
+  let compiled
+  try {
+    const { compile } = await import('./compile.js')
+    compiled = await compile(runningCode)
+  } catch (e) {
+    if (!stopped()) failRun(e?.message ?? String(e))
+    return
   }
+  if (stopped()) return
+  if (compiled.stderr) appendOutput('out-stderr', compiled.stderr)
+  if (compiled.exitCode !== 0) {
+    finishRun(compiled.exitCode)
+    return
+  }
+  worker.postMessage({ type: 'execute', wasm: compiled.wasm, offscreenCanvas }, offscreenCanvas ? [offscreenCanvas] : [])
 }
 
 runBtn.addEventListener('click', run)
