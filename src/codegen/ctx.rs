@@ -717,7 +717,8 @@ impl<'a> EmitCtx<'a> {
                 } else if sym.starts_with("closure_") {
                     // Closure locals may get a typed ref via infer_op_valtype
                     // (AMakeClosure with concrete sig). Verify that at least one
-                    // of: value_repr, local_mono, or closure_locals confirms it.
+                    // of: value_repr, local_mono, the type of the module variable,
+                    // or closure_locals confirms it.
                     let has_repr = self
                         .repr_flow
                         .local_value_repr(*local_id)
@@ -725,6 +726,7 @@ impl<'a> EmitCtx<'a> {
                     let has_func_mono = self
                         .local_mono
                         .get(local_id)
+                        .or_else(|| self.module_global_mono(*local_id))
                         .is_some_and(|m| matches!(m, MonoType::Function { .. }));
                     let has_closure_local = self.repr_flow.closure_locals.contains_key(local_id);
                     debug_assert!(
