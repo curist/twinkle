@@ -352,6 +352,27 @@ builtin type satisfy that contract outside the type's defining module.
 This is a deliberate tradeoff. It preserves canonical, local, predictable
 conformance and avoids coherence problems.
 
+### Open questions
+
+User-defined contracts are deferred until real programs need them. These
+questions should be answered before they are built:
+
+* **Builtin types cannot join.** Under the limitation above, a user-declared
+  `ToJson` could be satisfied by the user's own records, but not by `Int`,
+  `String` or `Vector<T>`, so most containers of plain data would be excluded
+  too. One option is to let the module that declares a contract also supply it
+  for builtin types. That relaxes "no retroactive conformance", so it needs rules
+  that keep conformance unique and independent of imports.
+* **Requirements without a receiver.** The `Parseable` sketch takes a `self`, so
+  a value is needed before one can be parsed. The useful form is a function
+  selected by the type alone, such as `T.parse(input)`. Contracts are currently
+  described only in terms of methods on a receiver.
+* **Accidental conformance.** A type satisfies a contract by having methods with
+  the right names and shapes, whether or not its author meant it to. This is
+  tolerable for a few well-known builtin contracts, but riskier once any module
+  can declare one. The design should either accept this explicitly or say how a
+  type states its intent without an `impl` block.
+
 ---
 
 ## Relationship to Records of Functions
