@@ -14,6 +14,7 @@ use crate::runtime::types::{
     T_ARRAY, T_CHANNEL, T_CLOSURE, T_ITER_STATE, T_PDICT, T_PVEC, T_STRING, T_TASK, T_VARIANT,
 };
 use crate::syntax::ast::{BinOp, UnOp};
+use crate::types::check::{apply_subst, build_type_subst};
 use crate::types::env::TypeEnv;
 use crate::types::ty::{
     CELL_TYPE_ID, CHANNEL_TYPE_ID, ITER_ITEM_TYPE_ID, ITERATOR_TYPE_ID, MonoType, OPTION_TYPE_ID,
@@ -2977,7 +2978,7 @@ fn collect_pattern_locals_typed(
             variant,
             fields,
         } => {
-            let field_tys = sum_variant_field_monos(type_env, *type_id, variant.0, expected_mono);
+            let field_tys = pattern_field_monos(type_env, *type_id, variant.0, expected_mono);
             for (idx, field_pat) in fields.iter().enumerate() {
                 let field_iter_item_state = (*type_id == OPTION_TYPE_ID && variant.0 == 1)
                     .then_some(option_iter_item_state)
@@ -3005,69 +3006,53 @@ fn collect_pattern_locals_typed(
     }
 }
 
-fn sum_variant_field_monos(
+fn pattern_field_monos(
     type_env: &TypeEnv,
     type_id: TypeId,
     variant_idx: usize,
     expected_mono: Option<&MonoType>,
 ) -> Vec<MonoType> {
-    let (fields, source_type_id, has_type_params): (Vec<MonoType>, TypeId, bool) =
-        match type_env.get_def(type_id) {
-            Some(TypeDef::Sum {
-                variants,
-                type_params,
-                ..
-            }) => (
-                variants
-                    .get(variant_idx)
-                    .map(|v| v.fields.clone())
-                    .unwrap_or_default(),
-                type_id,
-                !type_params.is_empty(),
-            ),
-            Some(TypeDef::Alias {
-                target: MonoType::Named { type_id, .. },
-                ..
-            }) => match type_env.get_def(*type_id) {
-                Some(TypeDef::Sum {
-                    variants,
-                    type_params,
-                    ..
-                }) => (
-                    variants
-                        .get(variant_idx)
-                        .map(|v| v.fields.clone())
-                        .unwrap_or_default(),
-                    *type_id,
-                    !type_params.is_empty(),
-                ),
-                _ => (Vec::new(), *type_id, false),
-            },
-            _ => (Vec::new(), type_id, false),
-        };
-    let builtin_placeholder_sum = source_type_id == OPTION_TYPE_ID
-        || source_type_id == RESULT_TYPE_ID
-        || source_type_id == UNFOLD_STEP_TYPE_ID;
-
+    let source_type_id = match type_env.get_def(type_id) {
+        Some(TypeDef::Alias {
+            target: MonoType::Named { type_id, .. },
+            ..
+        }) => *type_id,
+        _ => type_id,
+    };
     if let Some(concrete) =
         concrete_builtin_sum_field_monos(source_type_id, variant_idx, expected_mono)
     {
         return concrete;
     }
 
-    fields
-        .into_iter()
-        .map(|mono| {
-            // Generic sum placeholders (e.g. built-in Option/Result definitions) store
-            // `Void` in the field list; concrete call-site instantiations are erased to
-            // `anyref` at codegen time.
-            if (has_type_params || builtin_placeholder_sum) && matches!(mono, MonoType::Void) {
-                MonoType::Void
-            } else {
-                mono
-            }
-        })
-        .collect()
+    // A tuple pattern is a pattern of the one form that its record type has.
+    let (type_params, fields): (&[String], Vec<&MonoType>) = match type_env.get_def(source_type_id)
+    {
+        Some(TypeDef::Sum {
+            variants,
+            type_params,
+            ..
+        }) => (
+            type_params,
+            variants
+                .get(variant_idx)
+                .map(|v| v.fields.iter().collect())
+                .unwrap_or_default(),
+        ),
+        Some(TypeDef::Record {
+            fields,
+            type_params,
+            ..
+        }) => (type_params, fields.iter().map(|field| &field.ty).collect()),
+        _ => return Vec::new(),
+    };
+    let subst = match expected_mono {
+        Some(MonoType::Named { type_id, args }) if *type_id == source_type_id => {
+            build_type_subst(type_params, args)
+        }
+        _ => HashMap::new(),
+    };
+    fields.iter().map(|ty| apply_subst(ty, &subst)).collect()
 }
 
 fn concrete_builtin_sum_field_monos(

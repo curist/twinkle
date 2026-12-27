@@ -1621,14 +1621,6 @@ fn emit_match_arm_chain(
         scrutinee_typed_option,
         ctx,
     );
-    let mut mono_restores = Vec::new();
-    push_pattern_mono_bindings(
-        &head.pattern,
-        scrutinee_mono,
-        scrutinee_iter_option,
-        ctx,
-        &mut mono_restores,
-    );
     let expected_ty = if preserve_typed_sum {
         None
     } else {
@@ -1640,9 +1632,6 @@ fn emit_match_arm_chain(
         fn_return_ty,
         ctx,
     ));
-    while let Some((local_id, prev)) = mono_restores.pop() {
-        ctx.restore_flow_mono_binding(local_id, prev);
-    }
     let tail_diverges = match_chain_always_diverges(&arms[1..]);
     let mut else_body = emit_match_arm_chain(
         scrutinee_anyref,
@@ -1670,53 +1659,6 @@ fn emit_match_arm_chain(
         else_body,
     });
     instrs
-}
-
-fn push_pattern_mono_bindings(
-    pattern: &CorePattern,
-    expected_mono: Option<&MonoType>,
-    option_iter_item_state: Option<&IteratorStateInfo>,
-    ctx: &mut EmitCtx<'_>,
-    restores: &mut Vec<(crate::ir::LocalId, Option<MonoType>)>,
-) {
-    match pattern {
-        CorePattern::Wildcard
-        | CorePattern::LitInt(_)
-        | CorePattern::LitBool(_)
-        | CorePattern::LitStr(_) => {}
-        CorePattern::Var(local_id) => {
-            ctx.push_flow_mono_binding(*local_id, expected_mono.cloned(), restores);
-        }
-        CorePattern::Variant {
-            type_id,
-            variant,
-            fields,
-        } => {
-            let typed_iter_option_fields = typed_iter_option_pattern_info(
-                *type_id,
-                expected_mono,
-                option_iter_item_state,
-                ctx,
-            )
-            .map(|(_, field_monos)| field_monos);
-            for (idx, field_pat) in fields.iter().enumerate() {
-                let field_expected = typed_iter_option_fields
-                    .as_ref()
-                    .and_then(|field_monos| field_monos.get(idx))
-                    .or_else(|| {
-                        expected_mono
-                            .and_then(|mono| pattern_variant_field_mono(mono, *variant, idx))
-                    });
-                push_pattern_mono_bindings(
-                    field_pat,
-                    field_expected,
-                    option_iter_item_state,
-                    ctx,
-                    restores,
-                );
-            }
-        }
-    }
 }
 
 fn match_chain_always_diverges(arms: &[AnfMatchArm]) -> bool {

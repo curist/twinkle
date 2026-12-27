@@ -724,3 +724,50 @@ println("${f(3, 4)}")
         "inner [9]\nouter 10\n110"
     );
 }
+
+#[test]
+fn a_cell_holds_what_a_pattern_binds() {
+    let source = r#"
+type Item = { Many(Vector<Int>, Int), Step(fn(Int) Int), Maybe(Int?, Cell<Int>) }
+type Either<T> = { One(T), Two(T, Vector<T>) }
+
+fn size(item: Item) Int {
+  case item {
+    .Many(values, _) => {
+      cell := Cell.new(values)
+      cell.get().len()
+    },
+    .Step(step) => {
+      cell := Cell.new(step)
+      held := cell.get()
+      held(4)
+    },
+    .Maybe(value, count) => {
+      cell := Cell.new(value)
+      cell.get().unwrap_or(0) + count.get()
+    },
+  }
+}
+
+fn last<T>(either: Either<T>) T {
+  case either {
+    .One(value) => {
+      cell := Cell.new(value)
+      cell.get()
+    },
+    .Two(_, values) => {
+      cell := Cell.new(values)
+      cell.get()[values.len() - 1]
+    },
+  }
+}
+
+println("${size(.Many([1, 2], 1))} ${size(.Step(fn(n) { n + 1 }))}")
+println("${size(.Maybe(.Some(3), Cell.new(4)))} ${last(Either.One(3))}")
+println(last(Either.Two("a", ["b", "c"])))
+"#;
+    assert_eq!(
+        output_of("cell_of_a_pattern_variable", source),
+        "2 5\n7 3\nc"
+    );
+}
