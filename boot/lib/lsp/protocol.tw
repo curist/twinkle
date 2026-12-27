@@ -77,6 +77,13 @@ pub fn decode_message(value: json.Json) Result<Message, String> {
   }
 }
 
+/// The request that a `$/cancelRequest` is about.
+pub fn cancelled_request(note: Notification) RequestId? {
+  params := try note.params
+  id := try params.decode(json.field("id", json.raw())).ok()
+  decode_request_id(id).ok()
+}
+
 pub fn decode_request_id(value: json.Json) Result<RequestId, String> {
   case value {
     .Int(n) => .Ok(.IntId(n)),

@@ -46,6 +46,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - Repairing an error in a module no longer checks the modules that import it again, unless it now looks
   different to them.
 - Diagnostics could get lost until the next edit, because the timer for them ended a little early.
+- An edit ends a check that is running, and the next check goes on with what that one has found. A request
+  that the client cancels while it waits is not worked on.
 
 ## Changed after 0.21.0
 

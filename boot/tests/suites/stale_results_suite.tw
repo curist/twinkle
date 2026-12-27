@@ -364,6 +364,50 @@ fn test_repair_keeps_the_importers() Result<Void, String> {
   expect("in the importer", c.errors_of("main.tw"), "type mismatch")
 }
 
+// An edit ends the check that is running, wherever it is. The next one goes on from there.
+fn test_outdated_checks() Result<Void, String> {
+  dep := "pub fn f() Int { 1 }"
+  main := "use dep\nuse other\ny := other.x\nfn h() String { dep.f() }"
+  opened := client().open("dep.tw", dep).open("other.tw", "pub x := 1").open("main.tw", main)
+  whole := opened.pause()
+  misses := whole.server.query_cache.get_stats().typecheck_misses
+  try expect("without a break", whole.errors_of("main.tw"), "type mismatch")
+  ended_early := 0
+
+  for limit in 0..200 {
+    asked := Cell.new(0)
+    is_outdated := fn() {
+      asked.update(fn(n) { n + 1 })
+      asked.get() > limit
+    }
+    c := opened
+    c.server.diagnostics_deadline_ms = 0.0
+    outdated := c.server.publish_due_diagnostics_with_progress(.None, is_outdated).state
+
+    if asked.get() <= limit {
+      break
+    }
+
+    ended_early = .inc()
+    c.server = .take_over_checks(outdated)
+    c = .pause()
+
+    for name in ["dep.tw", "other.tw", "main.tw"] {
+      try assert.equal(c.errors_of(name), whole.errors_of(name))
+    }
+    try assert.is_true(c.server.query_cache.get_stats().typecheck_misses <= misses + 1)
+
+    // The edit that made it outdated counts, and not what the check has read.
+    edited := opened.change("dep.tw", 2, "pub fn f() String { \"\" }")
+    edited.server = .take_over_checks(outdated)
+    edited = .pause()
+    try assert.equal(edited.errors_of("dep.tw"), "")
+    try assert.equal(edited.errors_of("main.tw"), "")
+  }
+
+  assert.is_true(ended_early > 5)
+}
+
 fn test_names_keep_their_colors() Result<Void, String> {
   method := "textDocument/semanticTokens/full"
   c := client().open("a.tw", "pub fn f() Int { 1 }").pause()
@@ -409,6 +453,7 @@ pub fn suite() runner.Suite {
     .test("references in a file with errors", test_references_in_a_file_with_errors)
     .test("type errors without a save", test_type_errors_without_a_save)
     .test("a repair keeps the importers", test_repair_keeps_the_importers)
+    .test("outdated checks", test_outdated_checks)
     .test("names keep their colors", test_names_keep_their_colors)
     .test("members of new code", test_members_of_new_code)
 }

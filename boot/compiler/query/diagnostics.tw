@@ -104,16 +104,20 @@ pub fn analyze_parse(store: cache.Store, input: DocumentInput) AnalysisResult {
 }
 
 pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
-  analyze_workspace_with_progress(store, input, .None)
+  analyze_workspace_with_progress(store, input, .None, fn() { false })
 }
 
 /// Progress-aware variant of `analyze_workspace`. When `progress` is `.Some`,
 /// each analyzed module emits coarse stage events through the sink. The plain
 /// `analyze_workspace` delegates here with `.None`.
+///
+/// When `is_outdated` turns true, the analysis ends early. Its diagnostics are then incomplete, but
+/// its cache lets the next analysis go on from there.
 pub fn analyze_workspace_with_progress(
   store: cache.Store,
   input: WorkspaceInput,
   progress: ProgressSink?,
+  is_outdated: fn() Bool,
 ) WorkspaceAnalysisResult {
   entry_id := case identity.from_file_uri(input.entry_uri) {
     .Ok(id) => id,
@@ -140,7 +144,7 @@ pub fn analyze_workspace_with_progress(
 
   base := base_env.builtin_env()
   ov := overlay.from_documents(docs)
-  state_base := analyze.new_state(base, store, ov, input.project_root)
+  state_base := analyze.new_state(base, store, ov, input.project_root).with_end(is_outdated)
   state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,

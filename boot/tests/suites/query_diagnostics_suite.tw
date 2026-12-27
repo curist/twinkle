@@ -481,6 +481,7 @@ pub fn suite() runner.Suite {
               events.set(events.get().append("${stage_tag(ev.stage)}:${ev.module}"))
             },
           ),
+          fn() { false },
         )
         try assert.equal(result.diagnostics.len(), 0)
         seen := events.get()
