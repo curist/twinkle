@@ -29,7 +29,7 @@ use compiler.backend.node_set.{NodeSet}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, ReprKind, SlotId, SlotInfo,
-  atoms, pattern_slots, sub_bodies,
+  SlotRole, atoms, pattern_slots, sub_bodies,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
@@ -37,7 +37,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.{collect_vector_builder_slots}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
-use compiler.core_ir.{FieldId, FuncId}
+use compiler.core_ir.{FieldId, FuncId, Param}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId, type_key}
 use compiler.resolver.{ResolvedEnv}
@@ -262,6 +262,7 @@ type Ctx = .{
   bases: Dict<Int, Int>,
   // Functions the runtime may call, keeping the result.
   result_kept: Dict<Int, Bool>,
+  retire_funcs: Cell<RetireFuncs>,
 }
 
 fn call_ids(b: BuiltinRegistry) CallIds {
@@ -1363,13 +1364,146 @@ fn retire_field(
 
 fn retires_at(rw: Rewriter, key: Int) RetireLets {
   acc := RetireLets.{ rw, lets: [] }
-  for t in rw.retires.get(key).unwrap_or([]) {
+  targets := rw.retires.get(key).unwrap_or([])
+  first := 0
+  for first < targets.len() {
+    end := first + 1
+    for end < targets.len() and targets[end].atom == targets[first].atom {
+      end = .inc()
+    }
+    acc = acc.rw.retire_parts(targets.slice(first, end), acc.lets)
+    first = end
+  }
+  acc
+}
+
+// A call takes about as long as retiring a few fields in place.
+retired_in_place := 4
+
+// Retires what the targets, all for the same atom, lead to. For many fields that is a call,
+// which keeps functions that pass on large records small.
+fn retire_parts(rw: Rewriter, targets: Vector<Target>, out: Vector<LetOp>) RetireLets {
+  count := 0
+  for t in targets {
+    count = count + t.field.map(fn(f) { f.shape }).unwrap_or(t.shape).leaf_count()
+  }
+  atom := targets[0].atom
+  record := case atom {
+    .ASlot(sid) => rw.pf.slots.get(sid.id).map(fn(info) { info.mono }),
+    _ => .None,
+  }
+  case record {
+    .Some(mono) => if count > retired_in_place {
+      fid := rw.ctx.retire_function(mono, targets)
+      s := rw.scratch_slot(.Void, .Plain, 0)
+      return .{ rw: s.rw, lets: out.append(.{ sid: s.sid, op: .ACall(.AGlobalFunc(fid), [atom]) }) }
+    },
+    .None => {},
+  }
+  rw.retire_targets(targets, out)
+}
+
+fn retire_targets(rw: Rewriter, targets: Vector<Target>, out: Vector<LetOp>) RetireLets {
+  acc := RetireLets.{ rw, lets: out }
+  for t in targets {
     acc = case t.field {
       .Some(f) => acc.rw.retire_field(t.atom, t.owner, f, 0, t.appended, acc.lets),
       .None => acc.rw.retire_value(t.atom, t.shape, 0, t.appended, acc.lets),
     }
   }
   acc
+}
+
+// The vectors and dicts that a shape leads to by its fields.
+fn leaf_count(s: Shape) Int {
+  case s {
+    .Plain => 0,
+    .Single(_) => 1,
+    .Rec(_, fields, _) => {
+      count := 0
+      for f in fields {
+        count = count + f.shape.leaf_count()
+      }
+      count
+    },
+  }
+}
+
+fn field_path(f: TrackedField) String {
+  case f.shape {
+    .Rec(_, fields, _) => "${f.field.id}(${fields.map(field_path).join(" ")})",
+    _ => "${f.field.id}",
+  }
+}
+
+// The functions that retire some of the fields of a record, made when first needed.
+type RetireFuncs = .{ by_key: Dict<String, FuncId>, funcs: Vector<PreparedFunc>, next_id: Int }
+
+fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
+  paths := collect t in targets {
+    path := t.field.map(field_path).unwrap_or("")
+    if t.appended {
+      "+${path}"
+    } else {
+      path
+    }
+  }
+  key := "${record.type_key()} ${paths.join(" ")}"
+  made := ctx.retire_funcs.get()
+  case made.by_key.get(key) {
+    .Some(fid) => return fid,
+    .None => {},
+  }
+
+  fid := FuncId.{ id: made.next_id }
+  rw := Rewriter.{
+    ctx,
+    pf: .{
+      func_id: fid,
+      name: "retire_fields",
+      is_init: false,
+      captures: [],
+      params: [],
+      locals: [],
+      slots: Dict.new(),
+      body: .Atom(.ALitVoid),
+      return_mono: .Void,
+    },
+    retires: Dict.new(),
+    next_slot: 0,
+    next_local: 0,
+    scratch: Dict.new(),
+  }
+  param := rw.fresh_slot(record, .Plain)
+  rw = param.rw
+  rw.pf.params = [param.sid]
+  rw.pf.locals = []
+  case rw.pf.slots.get(param.sid.id) {
+    .Some(info) => {
+      info.role = .Param
+      rw.pf.slots[param.sid.id] = info
+    },
+    .None => {},
+  }
+  r := rw.retire_targets(
+    collect t in targets {
+      t.atom = .ASlot(param.sid)
+      t
+    },
+    [],
+  )
+  pf := r.rw.pf
+  i := r.lets.len() - 1
+  for i >= 0 {
+    l := r.lets[i]
+    pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
+    i = .dec()
+  }
+  made.by_key[key] = fid
+  made.funcs = .append(pf)
+  made.next_id = .inc()
+  ctx.retire_funcs.set(made)
+  fid
 }
 
 type PlacedLet = .{ sid: SlotId, op: PreparedOp, at: Span }
@@ -1533,13 +1667,48 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
     }
   }
 
-  ctx := Ctx.{ builtins, shapes, ids, funcs, places, read_only: [], bases, result_kept }
+  next_id := 0
+  for pf in prepared.funcs {
+    next_id = .max(pf.func_id.id + 1)
+  }
+  for fid in prepared.anf.extern_imports.keys() {
+    next_id = .max(fid + 1)
+  }
+  retire_funcs := Cell.new(RetireFuncs.{ by_key: Dict.new(), funcs: [], next_id })
+  ctx := Ctx.{
+    builtins,
+    shapes,
+    ids,
+    funcs,
+    places,
+    read_only: [],
+    bases,
+    result_kept,
+    retire_funcs,
+  }
 
   // Direct calls are looked up only once this is known.
   ctx.read_only = ctx.solve_read_only(prepared.funcs, total)
 
   prepared.funcs = collect pf in prepared.funcs {
     ctx.rewrite_func(pf)
+  }
+  for pf in retire_funcs.get().funcs {
+    prepared.funcs = .append(pf)
+    prepared.anf.functions = .append(
+      .{
+        func_id: pf.func_id,
+        name: pf.name,
+        is_init: false,
+        params: pf.slots
+          .values()
+          .filter(fn(info) { info.role == SlotRole.Param })
+          .map(fn(info) { Param.{ local: info.source_local, ty: info.mono } }),
+        op_result_mono: Dict.new(),
+        body: .Atom(.ALitVoid),
+        return_ty: pf.return_mono,
+      },
+    )
   }
   prepared
 }

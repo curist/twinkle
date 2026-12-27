@@ -453,6 +453,25 @@ fn test_only_a_dict_in_use_is_given_up() Result<Void, String> {
   assert.is_true(try calls(two_names, "retire"))
 }
 
+fn test_many_fields_are_given_up_by_one_call() Result<Void, String> {
+  src :=
+    \\type R = .{ a: Dict<Int, Int>, b: Dict<Int, Int>, c: Vector<Int>, d: Dict<Int, Int>, e: Vector<Int> }
+    \\fn change(r: R) R {
+    \\  r.a[1] = 1
+    \\  r.b[1] = 1
+    \\  r.c[0] = 1
+    \\  r.d[1] = 1
+    \\  r.e[0] = 1
+    \\  r
+    \\}
+    \\fn f(r: R) Int { change(r).a.len() + change(r).b.len() + r.a.len() + r.b.len() + r.c[0] + r.d.len() + r.e[0] }
+    \\println(f(.{ a: Dict.new(), b: Dict.new(), c: [0], d: Dict.new(), e: [0] }))
+    \\
+  try assert.is_false(try calls(src, "retire"))
+  wat := try codegen_harness.user_func_wat(src, "f")
+  assert.is_true(wat.contains("_retire_fields"))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("dict ownership")
@@ -472,4 +491,8 @@ pub fn suite() runner.Suite {
     .test("growing and shrinking", test_growing_and_shrinking)
     .test("sets", test_sets)
     .test("only a dict that is still in use is given up", test_only_a_dict_in_use_is_given_up)
+    .test(
+      "the fields of a record are given up by one call",
+      test_many_fields_are_given_up_by_one_call,
+    )
 }
