@@ -183,7 +183,7 @@ names.sort_by(String.compare)
 | `Int.is_positive` | `fn(n: Int) Bool` | True when `n > 0` |
 | `Int.is_negative` | `fn(n: Int) Bool` | True when `n < 0` |
 | `Int.sign` | `fn(n: Int) Int` | `-1`, `0`, or `1` by sign |
-| `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`) |
+| `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`). Only 2^63, the divisor of the smallest `Int` and itself or 0, does not fit and wraps |
 | `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`) |
 | `Int.pow` | `fn(base: Int, exp: Int) Int` | Integer exponentiation; traps on negative `exp`; `pow(0,0)=1` |
 | `Int.isqrt` | `fn(n: Int) Int` | Floor of the integer square root; traps when `n < 0` |
@@ -226,13 +226,13 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 |----------|-----------|-------------|
 | `Int.to_string` | `fn(n: Int) String` | Convert `Int` to `String` |
 | `Float.to_string` | `fn(f: Float) String` | Convert `Float` to `String` |
-| `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest (halves toward +∞, matching `Float.round`); negative `digits` clamp to 0 |
+| `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest, with halves toward +∞. What is rounded is the number that `to_string` prints, so `1.45.to_fixed(1)` is `1.5`. Negative `digits` clamp to 0; NaN and the infinities give `NaN`, `Infinity` and `-Infinity` |
 | `Bool.to_string` | `fn(b: Bool) String` | Convert `Bool` to `String` |
 | `String.to_string` | `fn(s: String) String` | Identity (returns input) |
-| `Int.from_string` | `fn(s: String) Option<Int>` | Parse string to `Int` |
+| `Int.from_string` | `fn(s: String) Option<Int>` | Parse decimal digits with an optional `+` or `-`; `None` for anything else, also for spaces and for a number that does not fit in `Int` |
 | `Float.from_string` | `fn(s: String) Option<Float>` | Parse string to `Float` |
 | `Int.to_float` | `fn(n: Int) Float` | Convert `Int` to `Float` |
-| `Float.to_int` | `fn(f: Float) Int` | Convert integral `Float` to `Int` (traps if not integral) |
+| `Float.to_int` | `fn(f: Float) Int` | Convert to `Int`, dropping the fraction (`2.9` gives `2`, `-2.9` gives `-2`). Traps on NaN and on numbers outside the range of `Int` |
 | `Float.bits` | `fn(f: Float) Int` | Return the IEEE 754 bit pattern of the float as an `Int` |
 | `Float.from_bits` | `fn(n: Int) Float` | Reinterpret an IEEE 754 bit pattern as a `Float` |
 | `Float.sqrt` | `fn(f: Float) Float` | Square root, lowered to native `f64.sqrt` |

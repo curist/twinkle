@@ -896,7 +896,7 @@ are inherent methods on `Float` bridging to the host `Math` object. The native
 
 **Parsing** — type-qualified constructors returning `Option<T>`:
 
-* `Int.from_string(s: String) Option<Int>` — decimal integer (optional `+`/`-`)
+* `Int.from_string(s: String) Option<Int>` — decimal integer (optional `+`/`-`); `None` if it does not fit in `Int`
 * `Float.from_string(s: String) Option<Float>`
 
 ```tw
@@ -1429,8 +1429,8 @@ access:
 describe := fn(p: (Int, Int)) String {
   case p {
     (0, 0) => "origin",
-    (x, 0) => "on the x-axis at " + x.to_string(),
-    (x, y) => "(" + x.to_string() + ", " + y.to_string() + ")",
+    (x, 0) => "on the x-axis at ${x}",
+    (x, y) => "(${x}, ${y})",
   }
 }
 ```
