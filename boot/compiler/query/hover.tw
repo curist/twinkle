@@ -1,326 +1,338 @@
-//! Hover query: find the type of the expression at a given byte offset.
+//! Hover query: what the token at a byte offset stands for.
+//!
+//! The lexer tells which token is under the cursor, and so also what to highlight. Nothing is
+//! shown for blank space, comments and punctuation. The syntax tree around the start of the
+//! token tells what it means.
 
 use compiler.ast.{
-  Block, Expr, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Param, Pattern, RecordField,
-  Stmt, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
+  Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
+  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl, punned_value,
 }
 use compiler.checker.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name, spec}
 use compiler.imports
+use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.parser
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
 use compiler.query.call_resolve
+use compiler.query.declaration_text.{
+  function_text, last_segment, type_param_text, type_text, variant_text,
+}
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map, find_map_indexed}
 use compiler.resolver.{
-  FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
-  ty_to_string_env,
+  FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry, ty_to_string_env,
 }
+use compiler.tokens.{Token}
 use compiler.type_util
 use lib.source.span.{Span}
 
-pub type HoverResult = .{ content: String, span: Span }
+/// `code` is Twinkle source, `doc` is Markdown.
+pub type HoverResult = .{ code: String, doc: String?, span: Span }
 
 type HoverContext = .{
   snap: SemanticSnapshot,
   typed: CheckResult,
   items: Vector<Item>,
-  source: String,
+  tokens: Vector<Token>,
+  // Which of `tokens` is under the cursor.
+  at: Int,
+  token: Token,
+  // Where that token starts. All of it means the same.
   offset: Int,
+  // The type parameters of the declaration around it.
+  type_params: Vector<ResolvedTypeParam>,
 }
 
 pub fn hover(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResult? {
   parsed := try snap.parsed
   typed := try snap.typed
-  ctx := HoverContext.{ snap, typed, items: parsed.module.items, source, offset: byte_offset }
-  find_map(parsed.module.items, fn(item) { ctx.hover_item(item) })
+  tokens := lexer.lex(source, 0).value
+  at := try tokens.position(fn(t) { t.span.contains(byte_offset) })
+  token := tokens[at]
+  ctx := HoverContext.{
+    snap,
+    typed,
+    items: parsed.module.items,
+    tokens,
+    at,
+    token,
+    offset: token.span.start,
+    type_params: [],
+  }
+  find_map(ctx.items, fn(item) { ctx.hover_item(item) })
 }
 
+// ── Results ────────────────────────────────────────────────────────
+fn shown(ctx: HoverContext, code: String, doc: String?) HoverResult? {
+  .Some(.{ code, doc, span: ctx.token.span })
+}
+
+fn shown_type(ctx: HoverContext, ty: MonoType) HoverResult? {
+  if has_error(ty) {
+    return .None
+  }
+
+  ctx.shown(ty_to_string_env(ctx.typed.env, ty), .None)
+}
+
+// The type of a part of the code with an error in it.
+fn has_error(ty: MonoType) Bool {
+  ty == .ErrorType or type_util.type_parts(ty).any(has_error)
+}
+
+fn shown_function(ctx: HoverContext, sig: FunctionSig) HoverResult? {
+  ctx.shown(
+    function_text(ctx.typed.env, sig),
+    sig.doc.or_else(fn() { ctx.own_function_doc(sig.name) }),
+  )
+}
+
+fn shown_expr_type(ctx: HoverContext, expr: Expr) HoverResult? {
+  ty := try ctx.typed.type_map[expr.id]
+  ctx.shown_type(ty)
+}
+
+fn on(ctx: HoverContext, span: Span) Bool {
+  span.contains(ctx.offset)
+}
+
+fn is_name(ctx: HoverContext) Bool {
+  ctx.token.kind == .Ident
+}
+
+// How many dots there are between `start` and the token: which part of a dotted name it is.
+fn dots_since(ctx: HoverContext, start: Int) Int {
+  dots := 0
+
+  for i in 0..ctx.at {
+    if ctx.tokens[i].kind == .Dot and ctx.tokens[i].span.start >= start {
+      dots = .inc()
+    }
+  }
+
+  dots
+}
+
+// ── Items ──────────────────────────────────────────────────────────
 fn hover_item(ctx: HoverContext, item: Item) HoverResult? {
   case item {
-    .Use(decl) => if decl.span.contains(ctx.offset) {
+    .Use(decl) => if ctx.on(decl.span) {
       ctx.hover_import(decl)
     } else {
       .None
     },
-    .Type(decl) => if decl.span.contains(ctx.offset) {
+    .Type(decl) => if ctx.on(decl.span) {
       ctx.hover_type_decl(decl)
     } else {
       .None
     },
-    .Function(decl) => if decl.span.contains(ctx.offset) {
+    .Function(decl) => if ctx.on(decl.span) {
       ctx.hover_function_decl(decl)
     } else {
       .None
     },
-    .Stmt(stmt) => ctx.hover_stmt(stmt),
+    .Stmt(stmt) => {
+      node := try find_node_in_stmt(stmt, ctx.offset)
+      ctx.hover_node(node)
+    },
     _ => .None,
   }
 }
 
 fn hover_import(ctx: HoverContext, decl: UseDecl) HoverResult? {
-  case decl.items {
-    .Some(items) => {
-      result := find_map(items, fn(it) { ctx.hover_import_item(it) })
+  for item in decl.items.unwrap_or([]) {
+    (_, _, item_span) := item.parts()
 
-      case result {
-        .Some(_) => result,
-        .None => hover_import_module(decl, ctx.snap),
-      }
-    },
-    .None => hover_import_module(decl, ctx.snap),
+    if ctx.on(item_span) {
+      return ctx.hover_import_item(item)
+    }
+  }
+
+  path := try ctx.import_path_span(decl)
+
+  cond {
+    ctx.on(path) => ctx
+      .hover_module(decl)
+      .map(fn(result) {
+        result.span = path
+        result
+      }),
+    ctx.is_name() => ctx.hover_module(decl),
+    _ => .None,
   }
 }
 
-fn imported_module_doc(decl: UseDecl, snap: SemanticSnapshot) String? {
-  parsed := try snap.parsed
-  plan := case imports.plan_dependencies(parsed.module, snap.canonical_path, snap.project_root) {
+// The place of the module path in `use path as name` or `use path.{ .. }`.
+fn import_path_span(ctx: HoverContext, decl: UseDecl) Span? {
+  path: Span? = .None
+
+  for token, i in ctx.tokens {
+    if !decl.span.contains(token.span.start) or token.kind == .Use {
+      continue
+    }
+
+    if token.kind == .As or token.kind == .Dot and ctx.tokens[i + 1].kind == .LBrace {
+      break
+    }
+
+    path = .Some(path.map(fn(before) { before.merge(token.span) }).unwrap_or(token.span))
+  }
+
+  path
+}
+
+fn module_name(decl: UseDecl) String {
+  decl.alias.unwrap_or(decl.path[decl.path.len() - 1])
+}
+
+fn hover_module(ctx: HoverContext, decl: UseDecl) HoverResult? {
+  ctx.shown("module ${module_name(decl)}", ctx.imported_module_doc(decl))
+}
+
+fn imported_module_doc(ctx: HoverContext, decl: UseDecl) String? {
+  parsed := try ctx.snap.parsed
+  plan := case imports.plan_dependencies(
+    parsed.module,
+    ctx.snap.canonical_path,
+    ctx.snap.project_root,
+  ) {
     .Ok(value) => value,
     .Err(_) => return .None,
   }
 
   for dep in plan.dependencies {
-    if dep.kind != .Import or dep.span.start != decl.span.start or dep.span.end != decl.span.end {
-      continue
+    if dep.kind == .Import and dep.span == decl.span {
+      dep_parsed := try ctx.snap.cache.latest_parsed(dep.canonical_path)
+      return dep_parsed.module.doc
     }
-
-    dep_parsed := try snap.cache.latest_parsed(dep.canonical_path)
-    return dep_parsed.module.doc
   }
 
   .None
 }
 
-fn hover_import_module(decl: UseDecl, snap: SemanticSnapshot) HoverResult? {
-  if decl.path.len() == 0 {
-    error("UseDecl path should not be empty")
+fn hover_import_item(ctx: HoverContext, item: ImportItem) HoverResult? {
+  if !ctx.is_name() {
+    return .None
   }
 
-  alias := decl.alias.unwrap_or(decl.path[decl.path.len() - 1])
-  .Some(
-    .{ content: append_doc("module ${alias}", imported_module_doc(decl, snap)), span: decl.span },
-  )
-}
+  env := ctx.typed.env
 
-fn hover_import_item(ctx: HoverContext, it: ImportItem) HoverResult? {
-  case it {
+  case item {
     .Value(v) => {
-      if !v.span.contains(ctx.offset) {
-        return .None
-      }
-
       binding := v.alias.unwrap_or(v.name)
 
-      case ctx.typed.env.lookup_function(binding) {
-        .Some(sig) => .Some(.{ content: sig_to_string(ctx.typed.env, sig), span: v.span }),
-        .None => .None,
+      case env.lookup_function(binding) {
+        .Some(sig) => ctx.shown_function(sig),
+        .None => {
+          ty := try env.value_bindings[binding]
+          ctx.shown_type(ty)
+        },
       }
     },
-    .Type(t) => {
-      if !t.span.contains(ctx.offset) {
-        return .None
-      }
-
-      binding := t.alias.unwrap_or(t.name)
-      entry := try ctx.typed.env.lookup_type(binding)
-
-      case entry.def {
-        .Some(def) => type_def_hover(def, t.span),
-        .None => .Some(.{ content: binding, span: t.span }),
-      }
-    },
+    .Type(t) => ctx.hover_type_name(t.alias.unwrap_or(t.name)),
   }
 }
 
 fn hover_type_decl(ctx: HoverContext, decl: TypeDecl) HoverResult? {
-  name_span := type_name_span(decl)
-
-  if name_span.contains(ctx.offset) {
-    content := append_doc(decl.name, parser.extract_doc_comment(ctx.source, decl.span.start))
-
-    return .Some(.{ content, span: name_span })
+  if ctx.on(decl.name_span) {
+    return ctx.hover_type_name(decl.name)
   }
 
-  ctx.hover_type_params(decl.type_params).or_else(fn() { ctx.hover_type_def(decl.def) })
+  entry := try ctx.typed.env.lookup_type(decl.name)
+  def := try entry.def
+  ctx.type_params = case def {
+    .Record(_, params, _) => params,
+    .Sum(_, params, _) => params,
+    .Alias(_, params, _) => params,
+  }
+  ctx
+    .hover_type_params(decl.type_params)
+    .or_else(fn() {
+      case decl.def {
+        .Record(fields) => ctx.hover_record_fields(fields, .Named(entry.id, ctx.own_type_args())),
+        .Sum(variants) => ctx.hover_variants(variants, .Named(entry.id, ctx.own_type_args())),
+        .Alias(t) => ctx.hover_type_expr(t),
+        _ => .None,
+      }
+    })
+}
+
+// The type parameters of the declaration, as the arguments of the declared type.
+fn own_type_args(ctx: HoverContext) Vector<MonoType> {
+  collect param in ctx.type_params {
+    .Var(param.name)
+  }
+}
+
+fn hover_record_fields(ctx: HoverContext, fields: Vector<RecordField>, record: MonoType) HoverResult? {
+  find_map(
+    fields,
+    fn(f) {
+      if ctx.on(f.name_span) {
+        ty := try ctx.field_type(record, f.name)
+        ctx.shown_type(ty)
+      } else {
+        ctx.hover_type_expr(f.ty)
+      }
+    },
+  )
+}
+
+fn hover_variants(ctx: HoverContext, variants: Vector<VariantDecl>, sum: MonoType) HoverResult? {
+  find_map(
+    variants,
+    fn(v) {
+      cond {
+        !ctx.on(v.span) => .None,
+        ctx.offset == v.span.start => ctx.hover_variant_name(sum, v.name),
+        // The number in `Red = 1`.
+        ctx.token.kind == .IntLit => ctx.shown_type(.Int),
+        _ => ctx.hover_type_exprs(v.fields),
+      }
+    },
+  )
 }
 
 fn hover_function_decl(ctx: HoverContext, decl: FunctionDecl) HoverResult? {
-  typed := ctx.typed
-  sig := typed.env.lookup_function(decl.name)
-  name_span := function_name_span(decl)
+  sig := ctx.typed.env.lookup_function(decl.name)
 
-  if name_span.contains(ctx.offset) {
-    case sig {
-      .Some(s) => {
-        content := append_doc(
-          sig_to_string(typed.env, s),
-          first_doc(s.doc, parser.extract_doc_comment(ctx.source, decl.span.start)),
-        )
-
-        return .Some(.{ content, span: name_span })
-      },
-      .None => {},
-    }
-  }
-
-  ctx
-    .hover_type_params(decl.type_params)
-    .or_else(fn() { ctx.hover_function_params(decl.params, sig) })
-    .or_else(fn() { ctx.hover_optional_type_expr(decl.return_type) })
-    .or_else(fn() { ctx.hover_block(decl.body) })
-}
-
-fn hover_function_params(ctx: HoverContext, params: Vector<Param>, sig: FunctionSig?) HoverResult? {
-  find_map_indexed(params, fn(p, i) { ctx.hover_function_param(p, i, sig) })
-}
-
-fn hover_function_param(ctx: HoverContext, p: Param, i: Int, sig: FunctionSig?) HoverResult? {
   case sig {
-    .Some(s) => if p.name_span.contains(ctx.offset) and i < s.params.len() {
-      return .Some(.{ content: ty_to_string_env(ctx.typed.env, s.params[i]), span: p.name_span })
+    .Some(s) => {
+      if ctx.on(decl.name_span) {
+        return ctx.shown_function(s)
+      }
+
+      ctx.type_params = s.type_params
     },
     .None => {},
   }
 
-  ctx.hover_optional_type_expr(p.ty)
-}
-
-fn function_name_span(decl: FunctionDecl) Span {
-  decl.name_span
-}
-
-fn type_name_span(decl: TypeDecl) Span {
-  decl.name_span
-}
-
-fn sig_to_string(env: ResolvedEnv, sig: FunctionSig) String {
-  sig = env.as_shown(sig)
-  parts: Vector<String> = []
-
-  for i in 0..sig.params.len() {
-    ty_text := ty_to_string_env(env, sig.params[i])
-
-    if i < sig.param_names.len() and sig.param_names[i] != "" {
-      parts = .append("${sig.param_names[i]}: ${ty_text}")
-    } else {
-      parts = .append(ty_text)
-    }
-  }
-
-  ret := case sig.ret {
-    .Some(t) => ty_to_string_env(env, t),
-    .None => "Void",
-  }
-  "fn${type_params_to_string(env, sig.type_params)}(${parts.join(", ")}) ${ret}"
-}
-
-/// Render a function's type parameters with their contract bounds, e.g.
-/// `<C: IndexRead<E>, E: Eq>`. Returns "" when there are no type parameters.
-fn type_params_to_string(env: ResolvedEnv, params: Vector<ResolvedTypeParam>) String {
-  if params.len() == 0 {
-    return ""
-  }
-
-  parts := collect p in params {
-    type_param_to_string(env, p)
-  }
-  "<${parts.join(", ")}>"
-}
-
-fn type_param_to_string(env: ResolvedEnv, param: ResolvedTypeParam) String {
-  if param.bounds.len() == 0 {
-    return param.name
-  }
-
-  bound_parts := collect b in param.bounds {
-    contract_ref_to_string(env, b)
-  }
-  "${param.name}: ${bound_parts.join(" + ")}"
-}
-
-fn contract_ref_to_string(env: ResolvedEnv, ref: ResolvedContractRef) String {
-  case ref {
-    .Builtin(contract, type_args) => {
-      name := spec(contract).name
-
-      if type_args.len() == 0 {
-        name
-      } else {
-        arg_parts := collect a in type_args {
-          ty_to_string_env(env, a)
-        }
-        "${name}<${arg_parts.join(", ")}>"
-      }
-    },
-  }
-}
-
-// ── Contract hover ────────────────────────────────────────────────
-fn contract_hover(contract: BuiltinContract) String {
-  case contract {
-    .Stringify => "contract Stringify\n\nRequired method: `fn to_string(value: Self) String`\n\nUsed by string interpolation and generic stringification.",
-    .Eq => "contract Eq\n\nRequired method: `fn eq(value: Self, other: Self) Bool`\n\nUsed by `==`, `!=`, and generic equality.",
-    .Ord => "contract Ord\n\nRequired method: `fn compare(value: Self, other: Self) Order`\n\nUsed by `<`, `<=`, `>`, `>=`, and generic ordering.",
-    .IndexRead => "contract IndexRead<E>\n\nRequired methods: `fn len(self: Self) Int`, `fn at(self: Self, index: Int) E`\n\nGeneral positional read access; backs `self[i]` and write-once generic algorithms.",
-    .IndexWrite => "contract IndexWrite<E>\n\nRequired methods: `fn set_at(self: Self, index: Int, value: E) Self`, `fn append(self: Self, value: E) Self`\n\nGeneral positional write access (unchecked, traps OOB); returns an updated `Self`.",
-    .IntoIterator => "contract IntoIterator<E>\n\nRequired method: `fn iter(self: Self) Iterator<E>`\n\nProduces an iterator over elements; backs `for x in self` for non-indexable iterables.",
-    .Sliceable => "contract Sliceable\n\nRequired method: `fn slice(self: Self, start: Int, end: Int) Self`\n\nContiguous half-open `[start, end)` sub-sequence; backs `self[a..b]`.",
-  }
-}
-
-fn contract_method_hover(contract: BuiltinContract, method_name: String) String? {
-  case contract {
-    .Stringify => if method_name == "to_string" {
-      .Some("fn to_string(value: Self) String\n\nContract method from `Stringify`.")
-    } else {
-      .None
-    },
-    .Eq => if method_name == "eq" {
-      .Some("fn eq(value: Self, other: Self) Bool\n\nContract method from `Eq`.")
-    } else {
-      .None
-    },
-    .Ord => if method_name == "compare" {
-      .Some("fn compare(value: Self, other: Self) Order\n\nContract method from `Ord`.")
-    } else {
-      .None
-    },
-    .IndexRead => case method_name {
-      "len" => .Some("fn len(self: Self) Int\n\nContract method from `IndexRead`."),
-      "at" => .Some("fn at(self: Self, index: Int) E\n\nContract method from `IndexRead`."),
-      _ => .None,
-    },
-    .IndexWrite => case method_name {
-      "set_at" => .Some(
-        "fn set_at(self: Self, index: Int, value: E) Self\n\nContract method from `IndexWrite`.",
-      ),
-      "append" => .Some(
-        "fn append(self: Self, value: E) Self\n\nContract method from `IndexWrite`.",
-      ),
-      _ => .None,
-    },
-    .IntoIterator => if method_name == "iter" {
-      .Some("fn iter(self: Self) Iterator<E>\n\nContract method from `IntoIterator`.")
-    } else {
-      .None
-    },
-    .Sliceable => if method_name == "slice" {
-      .Some("fn slice(self: Self, start: Int, end: Int) Self\n\nContract method from `Sliceable`.")
-    } else {
-      .None
-    },
-  }
+  ctx
+    .hover_type_params(decl.type_params)
+    .or_else(fn() {
+      ctx.hover_params(decl.params, sig.map(fn(s) { s.params }).unwrap_or([]))
+    })
+    .or_else(fn() { ctx.hover_optional_type_expr(decl.return_type) })
+    .or_else(fn() { ctx.hover_block(decl.body) })
 }
 
 fn hover_type_params(ctx: HoverContext, params: Vector<TypeParam>) HoverResult? {
-  for tp in params {
-    for bound in tp.bounds {
-      if bound.span.contains(ctx.offset) {
-        name := bound.segments[bound.segments.len() - 1]
-        contract := try resolve_builtin_contract_name(name)
+  for param in params {
+    if ctx.on(param.span) {
+      return ctx.hover_type_param(param.name)
+    }
 
-        return .Some(.{ content: contract_hover(contract), span: bound.span })
+    for bound in param.bounds {
+      if ctx.on(bound.span) {
+        contract := try resolve_builtin_contract_name(bound.segments[bound.segments.len() - 1])
+        (code, doc) := contract_text(contract)
+        return ctx.shown(code, .Some(doc))
+      }
+
+      case ctx.hover_type_exprs(bound.type_args) {
+        .Some(found) => return .Some(found),
+        .None => {},
       }
     }
   }
@@ -328,38 +340,122 @@ fn hover_type_params(ctx: HoverContext, params: Vector<TypeParam>) HoverResult? 
   .None
 }
 
-// ── Shared walker integration ──────────────────────────────────────
-fn hover_block(ctx: HoverContext, block: Block) HoverResult? {
-  node := try find_node_in_block(block, ctx.offset)
-  ctx.hover_for_node(node)
+fn hover_type_param(ctx: HoverContext, name: String) HoverResult? {
+  param := try ctx.type_params.find(fn(p) { p.name == name })
+  ctx.shown(type_param_text(ctx.typed.env, param), .None)
 }
 
-fn hover_stmt(ctx: HoverContext, stmt: Stmt) HoverResult? {
-  node := try find_node_in_stmt(stmt, ctx.offset)
-  ctx.hover_for_node(node)
+// Hover on the parameters of a function or closure that takes `types`.
+fn hover_params(ctx: HoverContext, params: Vector<Param>, types: Vector<MonoType>) HoverResult? {
+  find_map_indexed(
+    params,
+    fn(p, i) {
+      if ctx.on(p.name_span) {
+        ty := try types.get(i)
+        ctx.shown_type(ty)
+      } else {
+        ctx.hover_optional_type_expr(p.ty)
+      }
+    },
+  )
+}
+
+// ── Contracts ──────────────────────────────────────────────────────
+fn contract_text(contract: BuiltinContract) (String, String) {
+  case contract {
+    .Stringify => (
+      "contract Stringify",
+      "Required method: `fn to_string(value: Self) String`\n\nUsed by string interpolation and generic stringification.",
+    ),
+    .Eq => (
+      "contract Eq",
+      "Required method: `fn eq(value: Self, other: Self) Bool`\n\nUsed by `==`, `!=`, and generic equality.",
+    ),
+    .Ord => (
+      "contract Ord",
+      "Required method: `fn compare(value: Self, other: Self) Order`\n\nUsed by `<`, `<=`, `>`, `>=`, and generic ordering.",
+    ),
+    .IndexRead => (
+      "contract IndexRead<E>",
+      "Required methods: `fn len(self: Self) Int`, `fn at(self: Self, index: Int) E`\n\nGeneral positional read access; backs `self[i]` and write-once generic algorithms.",
+    ),
+    .IndexWrite => (
+      "contract IndexWrite<E>",
+      "Required methods: `fn set_at(self: Self, index: Int, value: E) Self`, `fn append(self: Self, value: E) Self`\n\nGeneral positional write access (unchecked, traps OOB); returns an updated `Self`.",
+    ),
+    .IntoIterator => (
+      "contract IntoIterator<E>",
+      "Required method: `fn iter(self: Self) Iterator<E>`\n\nProduces an iterator over elements; backs `for x in self` for non-indexable iterables.",
+    ),
+    .Sliceable => (
+      "contract Sliceable",
+      "Required method: `fn slice(self: Self, start: Int, end: Int) Self`\n\nContiguous half-open `[start, end)` sub-sequence; backs `self[a..b]`.",
+    ),
+  }
+}
+
+// The declaration of the method that `contract` requires, with the type itself as `Self`.
+fn contract_method_text(contract: BuiltinContract, method: String) String? {
+  case (contract, method) {
+    (.Stringify, "to_string") => .Some("fn to_string(value: Self) String"),
+    (.Eq, "eq") => .Some("fn eq(value: Self, other: Self) Bool"),
+    (.Ord, "compare") => .Some("fn compare(value: Self, other: Self) Order"),
+    (.IndexRead, "len") => .Some("fn len(self: Self) Int"),
+    (.IndexRead, "at") => .Some("fn at(self: Self, index: Int) E"),
+    (.IndexWrite, "set_at") => .Some("fn set_at(self: Self, index: Int, value: E) Self"),
+    (.IndexWrite, "append") => .Some("fn append(self: Self, value: E) Self"),
+    (.IntoIterator, "iter") => .Some("fn iter(self: Self) Iterator<E>"),
+    (.Sliceable, "slice") => .Some("fn slice(self: Self, start: Int, end: Int) Self"),
+    _ => .None,
+  }
+}
+
+// ── Statements ─────────────────────────────────────────────────────
+fn hover_block(ctx: HoverContext, block: Block) HoverResult? {
+  node := try find_node_in_block(block, ctx.offset)
+  ctx.hover_node(node)
+}
+
+fn hover_node(ctx: HoverContext, node: NodeContext) HoverResult? {
+  case node {
+    .ExprNode(expr) => ctx.hover_expr(expr),
+    .FieldAccess(expr, _, _) => ctx.hover_expr(expr),
+    .PatternNode(pat, scrutinee) => {
+      matched := try scrutinee
+      ty := try ctx.typed.type_map[matched.id]
+      ctx.hover_pattern(pat, ty)
+    },
+    .StmtNode(stmt) => ctx.hover_binding(stmt),
+    .Gap => .None,
+  }
 }
 
 // Hover on the part of a statement that is in none of its expressions: a name that it binds
 // or gives another value, or a type annotation.
 fn hover_binding(ctx: HoverContext, stmt: Stmt) HoverResult? {
   case stmt {
-    .Let(ls) => ctx.hover_let_name(ls).or_else(fn() { ctx.hover_optional_type_expr(ls.ty) }),
-    .LetPattern(lp) => ctx
-      .hover_let_pattern(lp)
-      .or_else(fn() { ctx.hover_optional_type_expr(lp.ty) }),
+    .Let(ls) => if ctx.on(ls.name_span) {
+      ctx.hover_let_name(ls)
+    } else {
+      ctx.hover_optional_type_expr(ls.ty)
+    },
+    .LetPattern(lp) => if ctx.on(lp.pattern.span) {
+      ty := try ctx.typed.type_map[lp.value.id]
+      ctx.hover_pattern(lp.pattern, ty)
+    } else {
+      ctx.hover_optional_type_expr(lp.ty)
+    },
     .For(fs) => ctx.hover_loop_names(fs.iter, fs.pattern_span, fs.element_pattern, fs.index_span),
     _ => .None,
   }
 }
 
 fn hover_let_name(ctx: HoverContext, ls: LetStmt) HoverResult? {
-  ty := try ctx.typed.type_map[ls.value.id]
-  ctx.hover_name(ls.name_span, ty)
-}
+  if ctx.is_undefined() {
+    return .None
+  }
 
-fn hover_let_pattern(ctx: HoverContext, lp: LetPatternStmt) HoverResult? {
-  ty := try ctx.typed.type_map[lp.value.id]
-  ctx.hover_pattern(lp.pattern, ty)
+  ctx.shown_expr_type(ls.value)
 }
 
 /// Hover on what a `for` or `collect` over `iter` binds: the element, as a name or a tuple
@@ -372,229 +468,233 @@ fn hover_loop_names(
   index_span: Span?,
 ) HoverResult? {
   iterated := try iter
-  elem_ty := try ctx.hover_iter_element_type(iterated)
+  loop_types := try ctx.typed.iterable_lowering[iterated.id]
 
-  element := case element_pattern {
-    .Some(pat) => ctx.hover_pattern(pat, elem_ty),
-    .None => ctx.hover_optional_name(name_span, elem_ty),
+  case element_pattern {
+    .Some(pat) => if ctx.on(pat.span) {
+      return ctx.hover_pattern(pat, loop_types.elem_ty)
+    },
+    .None => {},
   }
-  element.or_else(fn() { ctx.hover_optional_name(index_span, ctx.loop_index_type(iterated)) })
+
+  cond {
+    name_span.map(fn(s) { ctx.on(s) }).unwrap_or(false) => ctx.shown_type(loop_types.elem_ty),
+    index_span.map(fn(s) { ctx.on(s) }).unwrap_or(false) => ctx.shown_type(loop_types.index_ty),
+    _ => .None,
+  }
 }
 
-fn loop_index_type(ctx: HoverContext, iter: Expr) MonoType {
-  case ctx.typed.type_map[iter.id] {
-    .Some(.Dict(_, value)) => value,
-    _ => .Int,
+// ── Expressions ────────────────────────────────────────────────────
+// Hover on a token of `expr` that is in none of the expressions inside of it.
+fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
+  if !ctx.is_name() {
+    return ctx.hover_literal_or_operator(expr)
+  }
+
+  case expr.kind {
+    .Ident(name) => ctx.hover_ident(expr, name),
+    .Field(base, name) => ctx.hover_field(expr, base, name),
+    .Closure(params, ret, _) => {
+      types := case ctx.typed.type_map[expr.id] {
+        .Some(.Function(param_types, _)) => param_types,
+        _ => [],
+      }
+      ctx.hover_params(params, types).or_else(fn() { ctx.hover_optional_type_expr(ret) })
+    },
+    .Collect(ce) => ctx.hover_loop_names(
+      ce.iter,
+      ce.pattern_span,
+      ce.element_pattern,
+      ce.index_span,
+    ),
+    .Variant(name, _) => {
+      ty := try ctx.typed.type_map[expr.id]
+      ctx.hover_variant_name(ty, name)
+    },
+    .Record(entries) => ctx.hover_entry_name(expr, entries),
+    .NamedRecord(name, entries) => ctx
+      .hover_entry_name(expr, entries)
+      .or_else(fn() { ctx.hover_dotted_type(name.split("."), expr.span.start) }),
+    _ => .None,
   }
 }
 
-fn hover_name(ctx: HoverContext, name_span: Span, ty: MonoType) HoverResult? {
-  if name_span.contains(ctx.offset) {
-    .Some(.{ content: ty_to_string_env(ctx.typed.env, ty), span: name_span })
+fn hover_literal_or_operator(ctx: HoverContext, expr: Expr) HoverResult? {
+  // A token that stands for the value of its expression.
+  answers := case expr.kind {
+    .Closure(_, _, _) => ctx.token.kind == .Fn,
+    .If(_, _, _) => ctx.token.kind == .If,
+    .Case(_, _, _) => ctx.token.kind == .Case,
+    .Cond(_) => ctx.token.kind == .Cond,
+    .Collect(_) => ctx.token.kind == .Collect,
+    .Binary(op, _, _) => op != .Assign and !ctx.is_bracket(),
+    kind => is_literal_or_unary(kind) and !ctx.is_bracket(),
+  }
+
+  if answers {
+    ctx.shown_expr_type(expr)
   } else {
     .None
   }
 }
 
-fn hover_optional_name(ctx: HoverContext, name_span: Span?, ty: MonoType) HoverResult? {
-  span := try name_span
-  ctx.hover_name(span, ty)
+fn is_literal_or_unary(kind: ExprKind) Bool {
+  case kind {
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .BoolLit(_) => true,
+    .StringLit(_) => true,
+    .StringInterp(_) => true,
+    .Unary(_, _) => true,
+    _ => false,
+  }
 }
 
-fn hover_for_node(ctx: HoverContext, node: NodeContext) HoverResult? {
-  typed := ctx.typed
+// Whether the token is a parenthesis. Those around an expression count as a part of it.
+fn is_bracket(ctx: HoverContext) Bool {
+  ctx.token.kind == .LParen or ctx.token.kind == .RParen
+}
 
-  case node {
-    .ExprNode(expr) => case expr.kind {
-      .Ident(name) => ctx.hover_ident_expr(expr, name),
-      .Closure(params, _, _) => ctx.hover_closure_expr(expr, params),
-      .Collect(ce) => ctx
-        .hover_loop_names(ce.iter, ce.pattern_span, ce.element_pattern, ce.index_span)
-        .or_else(fn() { expr_type(expr, typed) }),
-      .Variant(name, _) => ctx.hover_variant_expr(expr, name),
-      _ => expr_type(expr, typed),
-    },
-    .FieldAccess(expr, field, base) => {
-      field_span := Span.{
-        file_id: expr.span.file_id,
-        start: expr.span.end - field.len(),
-        end: expr.span.end,
+fn hover_ident(ctx: HoverContext, expr: Expr, name: String) HoverResult? {
+  if ctx.is_undefined() {
+    return .None
+  }
+
+  // What the checker found comes first: a variable can have the name of a function or module.
+  ctx
+    .hover_used_function(expr)
+    .or_else(fn() {
+      if name[0].is_upper() {
+        ctx.hover_type_name(name)
+      } else {
+        ctx.shown_expr_type(expr)
       }
-      hover_recorded_method(expr.id, base, field_span, typed)
-        .or_else(fn() { hover_method(base, field, field_span, typed) })
-        .or_else(fn() { expr_type(expr, typed) })
+    })
+    .or_else(fn() { ctx.hover_module_alias(name) })
+    .or_else(fn() {
+      sig := try ctx.typed.env.lookup_function(name)
+      ctx.shown_function(sig)
+    })
+}
+
+fn is_undefined(ctx: HoverContext) Bool {
+  call_resolve.is_undefined(ctx.typed, ctx.token.text, ctx.offset)
+}
+
+fn hover_used_function(ctx: HoverContext, expr: Expr) HoverResult? {
+  sig := try call_resolve.used_function(expr.id, ctx.typed)
+  ctx.shown_function(sig)
+}
+
+fn hover_module_alias(ctx: HoverContext, name: String) HoverResult? {
+  find_map(
+    ctx.items,
+    fn(item) {
+      case item {
+        .Use(decl) => if decl.items.is_none() and module_name(decl) == name {
+          ctx.hover_module(decl)
+        } else {
+          .None
+        },
+        _ => .None,
+      }
     },
-    .PatternNode(pat, scrutinee) => {
-      s := try scrutinee
-      scrutinee_ty := try typed.type_map[s.id]
-      ctx.hover_pattern(pat, scrutinee_ty)
+  )
+}
+
+// Hover on `name` in `base.name`.
+fn hover_field(ctx: HoverContext, expr: Expr, base: Expr, name: String) HoverResult? {
+  ctx
+    .hover_recorded_method(expr, base)
+    .or_else(fn() { ctx.hover_used_function(expr) })
+    .or_else(fn() {
+      if name[0].is_upper() {
+        ctx.hover_member_of_type(base, name)
+      } else {
+        ctx.shown_expr_type(expr)
+      }
+    })
+    .or_else(fn() {
+      // The target of an assignment has no type of its own.
+      base_ty := try ctx.typed.type_map[base.id]
+      ty := try ctx.field_type(base_ty, name)
+      ctx.shown_type(ty)
+    })
+    .or_else(fn() { ctx.hover_method_by_name(expr, base, name) })
+}
+
+// Hover on a variant of the type `base`, or on a type of the module `base`.
+fn hover_member_of_type(ctx: HoverContext, base: Expr, name: String) HoverResult? {
+  type_of_module := case base.kind {
+    .Ident(alias) => ctx.hover_type_name("${alias}.${name}"),
+    _ => .None,
+  }
+  type_of_module.or_else(fn() {
+    ty := try ctx.typed.type_map[base.id]
+    ctx.hover_variant_name(ty, name)
+  })
+}
+
+fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
+  case ctx.typed.env.expand_aliases(record) {
+    .Named(tid, args) => {
+      def := try ctx.typed.env.lookup_type_def(tid)
+
+      case def {
+        .Record(_, params, fields) => {
+          field := try fields.find(fn(f) { f.name == name })
+          .Some(type_util.subst_type_params_lenient(field.ty, params, args))
+        },
+        _ => .None,
+      }
     },
-    .StmtNode(stmt) => ctx.hover_binding(stmt),
-    .Gap => .None,
-  }
-}
-
-// ── Hover helpers ──────────────────────────────────────────────────
-fn hover_iter_element_type(ctx: HoverContext, iter: Expr) MonoType? {
-  case ctx.typed.iterable_lowering[iter.id] {
-    .Some(info) => .Some(info.elem_ty),
-    .None => case ctx.typed.type_map[iter.id] {
-      .Some(ty) => .Some(iter_element_type(ty)),
-      .None => .None,
-    },
-  }
-}
-
-fn hover_ident_expr(ctx: HoverContext, expr: Expr, name: String) HoverResult? {
-  typed := ctx.typed
-
-  case typed.env.lookup_function(name) {
-    .Some(sig) => {
-      content := append_doc(
-        sig_to_string(typed.env, sig),
-        first_doc(sig.doc, find_func_doc(name, ctx.items, ctx.source)),
-      )
-      .Some(.{ content, span: expr.span })
-    },
-    .None => case expr_type(expr, typed) {
-      .Some(result) => .Some(result),
-      .None => ctx.hover_module_alias(name, expr.span),
-    },
-  }
-}
-
-fn hover_module_alias(ctx: HoverContext, name: String, span: Span) HoverResult? {
-  for item in ctx.items {
-    case item {
-      .Use(decl) => {
-        if decl.path.len() == 0 {
-          continue
-        }
-
-        case decl.items {
-          .Some(_) => continue,
-          .None => {},
-        }
-
-        alias := decl.alias.unwrap_or(decl.path[decl.path.len() - 1])
-
-        if alias == name {
-          return .Some(
-            .{ content: append_doc("module ${alias}", imported_module_doc(decl, ctx.snap)), span },
-          )
-        }
-      },
-      _ => {},
-    }
-  }
-
-  .None
-}
-
-fn hover_closure_expr(ctx: HoverContext, expr: Expr, params: Vector<Param>) HoverResult? {
-  case ctx.hover_closure_param_names(expr, params) {
-    .Some(r) => return .Some(r),
-    .None => {},
-  }
-
-  case ctx.hover_closure_param_types(params) {
-    .Some(r) => return .Some(r),
-    .None => {},
-  }
-
-  expr_type(expr, ctx.typed)
-}
-
-fn hover_closure_param_types(ctx: HoverContext, params: Vector<Param>) HoverResult? {
-  find_map(params, fn(p) { ctx.hover_optional_type_expr(p.ty) })
-}
-
-fn hover_closure_param_names(ctx: HoverContext, expr: Expr, params: Vector<Param>) HoverResult? {
-  case ctx.typed.type_map[expr.id] {
-    .Some(.Function(param_types, _)) => find_map_indexed(
-      params,
-      fn(p, i) { ctx.hover_closure_param_name(p, i, param_types) },
-    ),
     _ => .None,
   }
 }
 
-fn hover_closure_param_name(ctx: HoverContext, p: Param, i: Int, param_types: Vector<MonoType>) HoverResult? {
-  if p.name_span.contains(ctx.offset) and i < param_types.len() {
-    return .Some(.{ content: ty_to_string_env(ctx.typed.env, param_types[i]), span: p.name_span })
+// Hover on the name of a field in the record literal `expr`.
+fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>) HoverResult? {
+  entry := try entries.find(fn(e) { e.span.start == ctx.offset })
+
+  if entry.value.is_none() {
+    return ctx.hover_ident(punned_value(entry), entry.name)
   }
 
-  .None
+  record := try ctx.typed.type_map[expr.id]
+  ty := try ctx.field_type(record, entry.name)
+  ctx.shown_type(ty)
 }
 
-fn hover_variant_expr(ctx: HoverContext, expr: Expr, name: String) HoverResult? {
-  name_span := name_span_from(expr.span, expr.span.start + 1, name)
-
-  if name_span.contains(ctx.offset) {
-    ty := try ctx.typed.type_map[expr.id]
-
-    case variant_hover_for_type(ctx.typed.env, ty, name, name_span) {
-      .Some(r) => return .Some(r),
-      .None => {},
-    }
-  }
-
-  expr_type(expr, ctx.typed)
-}
-
-fn expr_type(expr: Expr, typed: CheckResult) HoverResult? {
-  ty := try typed.type_map[expr.id]
-  content := ty_to_string_env(typed.env, ty)
-  .Some(.{ content, span: expr.span })
-}
-
-fn hover_recorded_method(callee_id: Int, base: Expr, method_span: Span, typed: CheckResult) HoverResult? {
-  meta := try typed.method_calls[callee_id]
+// ── Methods ────────────────────────────────────────────────────────
+fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResult? {
+  meta := try ctx.typed.method_calls[callee.id]
 
   if meta.func_name == "" {
-    case meta.contract {
-      .Some(contract) => {
-        content := try contract_method_hover(contract, meta.method_name)
-
-        return .Some(.{ content, span: method_span })
-      },
-      .None => return .None,
-    }
+    contract := try meta.contract
+    code := try contract_method_text(contract, meta.method_name)
+    name := spec(contract).name
+    return ctx.shown(code, .Some("Contract method from `${name}`."))
   }
 
-  sig := try typed.env.lookup_registered_function(meta.func_name)
-  display_sig := if meta.has_receiver {
-    call_resolve.instantiate_receiver_sig(sig, base, typed)
-  } else {
-    sig
+  sig := try ctx.typed.env.lookup_registered_function(meta.func_name)
+
+  if meta.has_receiver {
+    sig = call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed)
   }
-  .Some(.{ content: append_doc(sig_to_string(typed.env, display_sig), sig.doc), span: method_span })
+
+  ctx.shown_function(sig)
 }
 
-fn hover_method(base: Expr, method: String, method_span: Span, typed: CheckResult) HoverResult? {
-  hover_variant_method(base, method, method_span, typed).or_else(fn() { hover_named_method(
-    base,
-    method,
-    method_span,
-    typed,
-  ) })
-}
+// For a method that the checker did not record, as in a call with an error.
+fn hover_method_by_name(ctx: HoverContext, callee: Expr, base: Expr, method: String) HoverResult? {
+  func_name := try method_function_name(base, method, ctx.typed)
+  sig := try ctx.typed.env.lookup_registered_function(func_name)
 
-fn hover_variant_method(base: Expr, method: String, method_span: Span, typed: CheckResult) HoverResult? {
-  base_ty := try typed.type_map[base.id]
-  variant_hover_for_type(typed.env, base_ty, method, method_span)
-}
-
-fn hover_named_method(base: Expr, method: String, method_span: Span, typed: CheckResult) HoverResult? {
-  func_name := try method_function_name(base, method, typed)
-  sig := try typed.env.lookup_registered_function(func_name)
-
-  if typed.env.private_elsewhere(sig).is_some() {
+  if ctx.typed.env.private_elsewhere(sig).is_some() {
     return .None
   }
 
-  display_sig := call_resolve.instantiate_receiver_sig(sig, base, typed)
-  .Some(.{ content: append_doc(sig_to_string(typed.env, display_sig), sig.doc), span: method_span })
+  ctx.shown_function(call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed))
 }
 
 fn method_function_name(base: Expr, method: String, typed: CheckResult) String? {
@@ -637,44 +737,26 @@ fn builtin_method_owner(ty: MonoType) String? {
   }
 }
 
-// ── Type expression hover ──────────────────────────────────────────
+// ── Types ──────────────────────────────────────────────────────────
 fn hover_optional_type_expr(ctx: HoverContext, t: TypeExpr?) HoverResult? {
   ty := try t
   ctx.hover_type_expr(ty)
 }
 
-fn hover_type_def(ctx: HoverContext, def: TypeDef) HoverResult? {
-  case def {
-    .Record(fields) => ctx.hover_record_field_types(fields),
-    .Sum(vars) => ctx.hover_variant_decl_types(vars),
-    .Alias(t) => ctx.hover_type_expr(t),
-    _ => .None,
-  }
-}
-
 fn hover_type_expr(ctx: HoverContext, t: TypeExpr) HoverResult? {
-  if !t.span.contains(ctx.offset) {
+  if !ctx.on(t.span) or !ctx.is_name() {
     return .None
   }
 
   case t.kind {
     .Path(path) => ctx.hover_type_path(path),
-    .Applied(path, args) => case ctx.hover_type_path(path) {
-      .Some(r) => .Some(r),
-      .None => ctx.hover_type_exprs(args),
-    },
-    .Function(params, ret) => case ctx.hover_type_exprs(params) {
-      .Some(r) => .Some(r),
-      .None => ctx.hover_type_expr(ret),
-    },
+    .Applied(path, args) => ctx.hover_type_path(path).or_else(fn() { ctx.hover_type_exprs(args) }),
+    .Function(params, ret) => ctx.hover_type_exprs(params.append(ret)),
     .Optional(inner) => ctx.hover_type_expr(inner),
-    .Result(ok, err) => case ctx.hover_type_expr(ok) {
-      .Some(r) => .Some(r),
-      .None => ctx.hover_type_expr(err),
-    },
+    .Result(ok, err) => ctx.hover_type_exprs([ok, err]),
     .Tuple(elems) => ctx.hover_type_exprs(elems),
-    .Record(fields) => ctx.hover_record_field_types(fields),
-    .Sum(vars) => ctx.hover_variant_decl_types(vars),
+    .Record(fields) => ctx.hover_type_exprs(fields.map(fn(f) { f.ty })),
+    .Sum(variants) => ctx.hover_type_exprs(variants.flat_map(fn(v) { v.fields })),
     _ => .None,
   }
 }
@@ -683,92 +765,115 @@ fn hover_type_exprs(ctx: HoverContext, types: Vector<TypeExpr>) HoverResult? {
   find_map(types, fn(t) { ctx.hover_type_expr(t) })
 }
 
-fn hover_record_field_types(ctx: HoverContext, fields: Vector<RecordField>) HoverResult? {
-  find_map(fields, fn(f) { ctx.hover_type_expr(f.ty) })
-}
-
-fn hover_variant_decl_types(ctx: HoverContext, vars: Vector<VariantDecl>) HoverResult? {
-  find_map(vars, fn(v) { ctx.hover_type_exprs(v.fields) })
-}
-
 fn hover_type_path(ctx: HoverContext, path: TypePath) HoverResult? {
-  if !path.span.contains(ctx.offset) or path.segments.len() == 0 {
+  if !ctx.on(path.span) or path.segments.len() == 0 {
     return .None
   }
 
-  name := path.segments.join(".")
+  ctx.hover_dotted_type(path.segments, path.span.start)
+}
 
-  case ctx.typed.env.lookup_type(name) {
-    .Some(entry) => case entry.def {
-      .Some(def) => return type_def_hover(def, path.span),
-      .None => {},
+// Hover on a part of `Type` or `module.Type`, which starts at `start`.
+fn hover_dotted_type(ctx: HoverContext, segments: Vector<String>, start: Int) HoverResult? {
+  if !ctx.is_name() {
+    return .None
+  }
+
+  if ctx.dots_since(start) < segments.len() - 1 {
+    return ctx.hover_module_alias(segments[0])
+  }
+
+  name := segments.join(".")
+  ctx.hover_type_param(name).or_else(fn() { ctx.hover_type_name(name) })
+}
+
+fn hover_type_name(ctx: HoverContext, name: String) HoverResult? {
+  env := ctx.typed.env
+
+  if ["Int", "Float", "Bool", "Byte", "String", "Void", "Never", "Vector", "Dict"].contains(name) {
+    return ctx.shown(name, .None)
+  }
+
+  entry := try env.lookup_type(name)
+  code := case entry.def {
+    .Some(def) => type_text(env, def),
+    .None => if entry.is_extern {
+      "extern type ${last_segment(name)}"
+    } else {
+      last_segment(name)
     },
-    .None => {},
   }
-
-  .Some(.{ content: name, span: path.span })
+  ctx.shown(
+    code,
+    ctx
+      .type_doc(entry, name)
+      .or_else(fn() { builtin_type_doc(env.find_type_name(entry.id).unwrap_or(name)) }),
+  )
 }
 
-fn type_def_hover(def: ResolvedTypeDef, span: Span) HoverResult? {
-  type_name := case def {
-    .Record(n, _, _) => n,
-    .Sum(n, _, _) => n,
-    .Alias(n, _, _) => n,
+// The comment at the declaration of a type, which can be in another module.
+fn type_doc(ctx: HoverContext, entry: TypeEntry, name: String) String? {
+  (items, declared) := case ctx.typed.env.type_origins[entry.id.id] {
+    .Some(origin) => {
+      parts := origin.split("::")
+
+      if parts.len() < 2 {
+        return .None
+      }
+
+      parsed := try ctx.snap.cache.latest_parsed(parts[0])
+      (parsed.module.items, parts[1])
+    },
+    .None => (ctx.items, ctx.typed.env.find_type_name(entry.id).unwrap_or(name)),
   }
-  .Some(.{ content: append_doc(type_name, builtin_type_doc(type_name)), span })
+
+  find_map(
+    items,
+    fn(item) {
+      case item {
+        .Type(decl) => if decl.name == declared {
+          decl.doc
+        } else {
+          .None
+        },
+        _ => .None,
+      }
+    },
+  )
 }
 
-// ── Pattern hover ──────────────────────────────────────────────────
+// ── Patterns ───────────────────────────────────────────────────────
 // Hover on a part of a pattern for values of type `expected`.
 fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResult? {
-  if !pat.span.contains(ctx.offset) {
+  if !ctx.on(pat.span) {
     return .None
   }
 
   case pat.kind {
-    .Ident(_) => ctx.hover_name(pat.span, expected),
-    .Variant(name, subs) => {
-      // The dot of `.Some(x)` can be left out.
-      start := pat.span.start
-      name_start := if ctx.source.slice(start, start + 1) == "." {
-        start + 1
-      } else {
-        start
-      }
-      ctx.hover_variant_pattern(name_span_from(pat.span, name_start, name), name, subs, expected)
+    .Ident(_) => ctx.shown_type(expected),
+    .Literal(_) => ctx.shown_type(expected),
+    .Variant(name, subs) => ctx.hover_variant_pattern(name, subs, expected),
+    .QualifiedVariant(segments, name, subs) => if !subs.any(fn(p) { ctx.on(p.span) })
+      and ctx.dots_since(pat.span.start) < segments.len() {
+      ctx.hover_dotted_type(segments, pat.span.start)
+    } else {
+      ctx.hover_variant_pattern(name, subs, expected)
     },
-    .QualifiedVariant(segments, name, subs) => {
-      qualifier := name_span_from(pat.span, pat.span.start, segments.join("."))
-      name_span := name_span_from(pat.span, qualifier.end + 1, name)
-      ctx
-        .hover_type_path(.{ segments, type_args: [], span: qualifier })
-        .or_else(fn() { ctx.hover_variant_pattern(name_span, name, subs, expected) })
+    .Tuple(subs) => case ctx.typed.env.expand_aliases(expected) {
+      .Named(_, elem_types) => ctx.hover_subpatterns(subs, elem_types),
+      _ => .None,
     },
-    .Tuple(subs) => ctx.hover_subpatterns(
-      subs,
-      case expected {
-        .Named(_, elem_types) => elem_types,
-        _ => [],
-      },
-    ),
     _ => .None,
   }
 }
 
-fn hover_variant_pattern(
-  ctx: HoverContext,
-  name_span: Span,
-  name: String,
-  subs: Vector<Pattern>,
-  expected: MonoType,
-) HoverResult? {
-  info := try variant_info_for_type(ctx.typed.env, expected, name)
-
-  if name_span.contains(ctx.offset) {
-    return .Some(.{ content: info.content, span: name_span })
+fn hover_variant_pattern(ctx: HoverContext, name: String, subs: Vector<Pattern>, expected: MonoType) HoverResult? {
+  if subs.any(fn(p) { ctx.on(p.span) }) {
+    info := try variant_info_for_type(ctx.typed.env, expected, name)
+    ctx.hover_subpatterns(subs, info.fields)
+  } else {
+    ctx.hover_variant_name(expected, name)
   }
-
-  ctx.hover_subpatterns(subs, info.fields)
 }
 
 fn hover_subpatterns(ctx: HoverContext, subs: Vector<Pattern>, field_types: Vector<MonoType>) HoverResult? {
@@ -781,20 +886,17 @@ fn hover_subpatterns(ctx: HoverContext, subs: Vector<Pattern>, field_types: Vect
   )
 }
 
-// The place of `name`, which starts at `start` in the file of `around`.
-fn name_span_from(around: Span, start: Int, name: String) Span {
-  .{ file_id: around.file_id, start, end: start + name.len() }
+fn hover_variant_name(ctx: HoverContext, ty: MonoType, name: String) HoverResult? {
+  if !ctx.is_name() {
+    return .None
+  }
+
+  info := try variant_info_for_type(ctx.typed.env, ty, name)
+  ctx.shown(info.content, .None)
 }
 
 // ── Variant info ───────────────────────────────────────────────────
 type VariantInfo = .{ content: String, fields: Vector<MonoType> }
-
-fn variant_hover_for_type(env: ResolvedEnv, ty: MonoType, variant_name: String, hover_span: Span) HoverResult? {
-  case variant_info_for_type(env, ty, variant_name) {
-    .Some(info) => .Some(.{ content: info.content, span: hover_span }),
-    .None => .None,
-  }
-}
 
 fn variant_info_for_type(env: ResolvedEnv, ty: MonoType, variant_name: String) VariantInfo? {
   case ty {
@@ -846,40 +948,28 @@ fn variant_info_from_variants(
   variants: Vector<ResolvedVariant>,
   variant_name: String,
 ) VariantInfo? {
-  for v in variants {
-    if v.name == variant_name {
-      field_types := collect f in v.fields {
-        type_util.subst_type_params_lenient(f, params, args)
-      }
-      fields := collect f in field_types {
-        ty_to_string_env(env, f)
-      }
-      suffix := if fields.len() == 0 {
-        ""
-      } else {
-        "(${fields.join(", ")})"
-      }
-
-      return .Some(.{ content: "${type_name}.${v.name}${suffix}", fields: field_types })
-    }
-  }
-
-  .None
+  variant := try variants.find(fn(v) { v.name == variant_name })
+  variant.fields = .map(fn(f) { type_util.subst_type_params_lenient(f, params, args) })
+  .Some(
+    .{ content: "${last_segment(type_name)}.${variant_text(env, variant)}", fields: variant.fields },
+  )
 }
 
-// ── Doc comment helpers ────────────────────────────────────────────
-fn append_doc(content: String, doc: String?) String {
-  case doc {
-    .Some(d) => "${content}\n\n${d}",
-    .None => content,
-  }
-}
-
-fn first_doc(a: String?, b: String?) String? {
-  case a {
-    .Some(_) => a,
-    .None => b,
-  }
+// ── Doc comments ───────────────────────────────────────────────────
+fn own_function_doc(ctx: HoverContext, name: String) String? {
+  find_map(
+    ctx.items,
+    fn(item) {
+      case item {
+        .Function(decl) => if decl.name == name {
+          decl.doc
+        } else {
+          .None
+        },
+        _ => .None,
+      }
+    },
+  )
 }
 
 fn builtin_type_doc(name: String) String? {
@@ -893,35 +983,5 @@ fn builtin_type_doc(name: String) String? {
     "UnfoldStep" => .Some("Step result for Iterator.unfold: Done or Yield(value, next_state)."),
     "Order" => .Some("Comparison result: Lt, Eq, or Gt. Used by sort_by and comparators."),
     _ => .None,
-  }
-}
-
-fn find_func_doc(name: String, items: Vector<Item>, source: String) String? {
-  for item in items {
-    case item {
-      .Function(decl) => if decl.name == name {
-        return parser.extract_doc_comment(source, decl.span.start)
-      },
-      _ => {},
-    }
-  }
-
-  .None
-}
-
-fn iter_element_type(ty: MonoType) MonoType {
-  case ty {
-    .Vector(inner) => inner,
-    .String => .Byte,
-    .Dict(k, _) => k,
-    .Named(_, args) => {
-      // Range → Int, Iterator<T> → T
-      if args.len() > 0 {
-        args[0]
-      } else {
-        .Int
-      }
-    },
-    _ => ty,
   }
 }

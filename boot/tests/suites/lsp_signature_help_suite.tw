@@ -212,6 +212,33 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "method call matches the type parameters with the receiver",
+      fn() {
+        src := "type Pair<A, B> = .{ a: A, b: B }\nfn put<B, A>(p: Pair<A, B>, a: A, b: B) Pair<A, B> { .{ a, b } }\np := Pair.{ a: 1, b: \"x\" }\np.put(2, \"y\")\n"
+        state := state_with_doc("file:///a.tw", src)
+        info := try extract_sig_help(
+          state.handle_message(sig_help_request(1, "file:///a.tw", 3, 6)),
+        )
+        try assert.equal(info.map(fn(h) { h.param_labels }), .Some(["a: Int", "b: String"]))
+        .Ok({})
+      },
+    )
+    .test(
+      "a variable with the name of a function shows its own signature",
+      fn() {
+        src := "type R = .{ size: fn(Int) Bool }\nfn size(text: String) Int { text.len() }\nfn run(size: fn(Float) Bool, r: R) {\n  size(1.5)\n  r.size(1)\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        for (line, character, expected) in [(3, 7, "Float"), (4, 9, "Int")] {
+          step := state.handle_message(sig_help_request(1, "file:///a.tw", line, character))
+          info := try extract_sig_help(step)
+          try assert.equal(info.map(fn(h) { h.param_labels }), .Some([expected]))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "unknown callee returns null",
       fn() {
         src := "unknown_fn()\n"

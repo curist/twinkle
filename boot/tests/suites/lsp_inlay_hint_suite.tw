@@ -227,6 +227,16 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "no parameter hint from a function that a variable hides",
+      fn() {
+        src := "fn size(text: String, start: Int) Int { start }\nfn run(size: fn(Float, Float) Bool) { size(1.5, 2.5) }\n"
+        state := state_with_doc("file:///a.tw", src)
+        step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 2))
+        try assert.equal(try hint_labels(step), [])
+        .Ok({})
+      },
+    )
+    .test(
       "inlayHintProvider advertised in capabilities",
       fn() {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })

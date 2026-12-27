@@ -125,7 +125,7 @@ fn see(store: cache.Store, dep: String, main: String) Seen {
     "${d.message} ${d.data.is_some()}"
   })
   snap := semantic.snapshot_workspace(result.cache, input)
-  shown := hover.hover(snap, at, text).map(fn(h) { h.content })
+  shown := hover.hover(snap, at, text).map(fn(h) { h.code })
   help := signature_help.signature_help(snap, at, text).map(fn(h) { h.label })
   names := completion
     .complete(snap, at, text)

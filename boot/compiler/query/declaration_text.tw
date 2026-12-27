@@ -1,0 +1,142 @@
+//! Functions and types as text for editor queries, written the way a program declares them.
+
+use compiler.contracts.{spec}
+use compiler.resolver.{
+  FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
+  ty_to_string_env,
+}
+
+/// The longest declaration of a type that stays on one line.
+line_width := 80
+
+/// How many fields or variants of a type are shown.
+max_members := 10
+
+/// `fn name<T: Eq>(x: T) Bool`
+pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
+  sig = env.as_shown(sig)
+  params := collect ty, i in sig.params {
+    ty_text := ty_to_string_env(env, ty)
+
+    if i < sig.param_names.len() and sig.param_names[i] != "" {
+      "${sig.param_names[i]}: ${ty_text}"
+    } else {
+      ty_text
+    }
+  }
+  ret := ty_to_string_env(env, sig.ret.unwrap_or(.Void))
+  "fn ${last_segment(sig.name)}${type_params_text(env, sig.type_params)}(${params.join(", ")}) ${ret}"
+}
+
+/// `type Point = .{ x: Int, y: Int }`, over several lines if it is long.
+pub fn type_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
+  case def {
+    .Record(name, params, fields) => {
+      members := collect f in fields {
+        "${f.name}: ${ty_to_string_env(env, f.ty)}"
+      }
+      "${type_head(env, name, params)} = .${braced(members)}"
+    },
+    .Sum(name, params, variants) => {
+      written_tags := false
+
+      for v, i in variants {
+        if v.tag != i {
+          written_tags = true
+        }
+      }
+
+      members := collect v in variants {
+        if written_tags {
+          "${v.name} = ${v.tag}"
+        } else {
+          variant_text(env, v)
+        }
+      }
+      "${type_head(env, name, params)} = ${braced(members)}"
+    },
+    .Alias(name, params, target) => "${type_head(env, name, params)} = ${ty_to_string_env(
+      env,
+      target,
+    )}",
+  }
+}
+
+fn type_head(env: ResolvedEnv, name: String, params: Vector<ResolvedTypeParam>) String {
+  "type ${last_segment(name)}${type_params_text(env, params)}"
+}
+
+fn braced(members: Vector<String>) String {
+  if members.len() == 0 {
+    return "{}"
+  }
+
+  line := "{ ${members.join(", ")} }"
+
+  if members.len() <= max_members and line.len() <= line_width {
+    return line
+  }
+
+  shown := members
+    .slice(0, members.len().min(max_members))
+    .map(fn(m) {
+      "  ${m},\n"
+    })
+    .join("")
+  rest := if members.len() > max_members {
+    "  // ${members.len() - max_members} more\n"
+  } else {
+    ""
+  }
+  "{\n${shown}${rest}}"
+}
+
+/// `Circle(Float)`
+pub fn variant_text(env: ResolvedEnv, variant: ResolvedVariant) String {
+  if variant.fields.len() == 0 {
+    return variant.name
+  }
+
+  fields := collect f in variant.fields {
+    ty_to_string_env(env, f)
+  }
+  "${variant.name}(${fields.join(", ")})"
+}
+
+fn type_params_text(env: ResolvedEnv, params: Vector<ResolvedTypeParam>) String {
+  if params.len() == 0 {
+    return ""
+  }
+
+  "<${params.map(fn(p) { type_param_text(env, p) }).join(", ")}>"
+}
+
+/// A type parameter with its contracts, as `C: IndexRead<E> + Eq`.
+pub fn type_param_text(env: ResolvedEnv, param: ResolvedTypeParam) String {
+  if param.bounds.len() == 0 {
+    return param.name
+  }
+
+  "${param.name}: ${param.bounds.map(fn(b) { contract_text(env, b) }).join(" + ")}"
+}
+
+fn contract_text(env: ResolvedEnv, ref: ResolvedContractRef) String {
+  case ref {
+    .Builtin(contract, type_args) => {
+      name := spec(contract).name
+
+      if type_args.len() == 0 {
+        name
+      } else {
+        "${name}<${type_args.map(fn(a) { ty_to_string_env(env, a) }).join(", ")}>"
+      }
+    },
+  }
+}
+
+/// The name without the module or type in front of it, as in `dep.size` or `vector$len`.
+pub fn last_segment(name: String) String {
+  dotted := name.split(".")
+  parts := dotted[dotted.len() - 1].split("$")
+  parts[parts.len() - 1]
+}

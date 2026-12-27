@@ -200,7 +200,12 @@ pub type IterableLoweringKind = {
   IntoIteratorContract,
 }
 
-pub type IterableLoweringInfo = .{ elem_ty: MonoType, kind: IterableLoweringKind }
+/// `index_ty` is the type of the second variable of a loop, if it has one.
+pub type IterableLoweringInfo = .{
+  elem_ty: MonoType,
+  index_ty: MonoType,
+  kind: IterableLoweringKind,
+}
 
 type SynthOut = .{ ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind> }
 
@@ -5504,7 +5509,8 @@ fn bind_iterable_vars(
   // Record the single iteration decision (element type + lowering mode) for this
   // iterable. Lowering consumes it directly instead of re-deriving the mode from
   // the receiver's `Var(_)` shape or a separate `method_calls` entry.
-  cur_ctx.iterable_lowering[iter_expr.id] = .{ elem_ty: info.elem_ty, kind: info.kind }
+  index_ty := info.secondary_ty.unwrap_or(.Int)
+  cur_ctx.iterable_lowering[iter_expr.id] = .{ elem_ty: info.elem_ty, index_ty, kind: info.kind }
 
   case element_pattern {
     .Some(pat) => if pattern_is_irrefutable(pat) {
@@ -5531,14 +5537,7 @@ fn bind_iterable_vars(
 
   case index {
     .Some(idx_name) => if info.secondary_allowed {
-      case info.secondary_ty {
-        .Some(ty) => {
-          cur_ctx = .bind_local(idx_name, ty)
-        },
-        .None => {
-          cur_ctx = .bind_local(idx_name, MonoType.Int)
-        },
-      }
+      cur_ctx = .bind_local(idx_name, index_ty)
     } else {
       cur_diags = .append(.Error(.IteratorNoIndex(.{ span: iter_expr.span })))
     },
@@ -10061,6 +10060,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   for id, info in ctx.iterable_lowering {
     info.elem_ty = zonk(info.elem_ty, ctx.subst)
+    info.index_ty = zonk(info.index_ty, ctx.subst)
     iterable_lowering[id] = info
   }
 
