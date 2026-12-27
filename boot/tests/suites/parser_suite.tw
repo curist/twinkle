@@ -926,6 +926,23 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "expr: prefix operators bind tighter than infix ones",
+      fn() {
+        for prefix in ["-", "~", "!", "try "] {
+          for infix in ["*", "/", "%", "+", "<<", "==", "and"] {
+            expr := try parse_body_tail("fn f() Int { ${prefix}a.b(1) ${infix} c }")
+
+            case expr.kind {
+              .Binary(_, lhs, _) => try assert_expr_kind(lhs, "Unary"),
+              _ => return .Err("`${prefix}a ${infix} c` should be a Binary"),
+            }
+          }
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "expr: unary negation",
       fn() {
         expr := try parse_body_tail("fn f() Int { -x }")

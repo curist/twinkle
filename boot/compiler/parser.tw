@@ -2082,7 +2082,9 @@ fn parse_cond_expr(c: Cursor) ExprParse {
 
 fn parse_unary_op(c: Cursor, op: UnOp) ExprParse {
   start_span := c.span()
-  parsed_rhs := parse_expr_bp(c.advance(), 22)
+
+  // Tighter than every infix operator: `~a * b` is `(~a) * b`.
+  parsed_rhs := parse_expr_bp(c.advance(), 24)
   expr := Expr.{
     id: c.alloc_expr_id(),
     kind: .Unary(op, parsed_rhs.value),

@@ -1742,18 +1742,17 @@ fn format_unary(op: UnOp, inner: Expr, tm: TriviaMap) Doc {
   }
   operand := format_expr(inner, tm)
 
-  if unary_operand_needs_parens(op, inner) {
+  if unary_operand_needs_parens(inner) {
     operand = parenthesized(operand)
   }
 
   doc.concat([doc.text(sym), operand])
 }
 
-// A prefix operator takes the operand of `*`, `/` and `%` with it, but no weaker operator:
-// `!a and b` is `(!a) and b`. After the symbols the parentheses are always written.
-fn unary_operand_needs_parens(op: UnOp, inner: Expr) Bool {
+// A prefix operator binds tighter than every infix one: `~a * b` is `(~a) * b`.
+fn unary_operand_needs_parens(inner: Expr) Bool {
   case inner.kind {
-    .Binary(child, _, _) => op != .Try or binop_prec(child) < unary_prec,
+    .Binary(_, _, _) => true,
     _ => false,
   }
 }
@@ -1931,12 +1930,10 @@ fn format_binary_child(
 }
 
 // Whether an operator of the precedence `prec`, written right behind `expr`, would become a part
-// of its last operand: `-a * b` is `-(a * b)`, and everything belongs to an `else` without
-// braces.
+// of its last operand: everything belongs to an `else` without braces.
 fn takes_operator(expr: Expr, prec: Int) Bool {
   case expr.kind {
-    .Unary(op, inner) => prec >= unary_prec
-      or !unary_operand_needs_parens(op, inner) and takes_operator(inner, prec),
+    .Unary(_, inner) => !unary_operand_needs_parens(inner) and takes_operator(inner, prec),
     .Binary(op, _, rhs) => {
       in_parens := case rhs.kind {
         .Binary(child, _, _) => needs_binary_parens(op, child, true)
@@ -1970,9 +1967,6 @@ fn needs_binary_parens(parent: BinOp, child: BinOp, is_right: Bool) Bool {
   // This is required for non-associative ops and harmlessly explicit for others.
   is_right
 }
-
-// The precedence of the prefix operators.
-unary_prec := 22
 
 fn binop_prec(op: BinOp) Int {
   case op {
