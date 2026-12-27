@@ -689,4 +689,21 @@ pub fn suite() runner.Suite {
         assert.equal(tokens, [(7, 1, tk_PARAMETER), (2, 3, tk_PROPERTY), (9, 1, tk_PARAMETER)])
       },
     )
+    .test(
+      "a top-level variable in a function gets a variable token",
+      fn() {
+        src := "v := [1]\nfn f() Int { v.len() }\n"
+        state := state_with_doc("file:///a.tw", src)
+        data := try sem_token_data(state.handle_message(sem_tokens_request(1, "file:///a.tw")))
+        tokens := collect i in 0..5 {
+          t := try nth_token(data, i)
+          (t.length, t.token_type)
+        }
+        try assert.equal(data.len(), 25)
+        assert.equal(
+          tokens,
+          [(1, tk_VARIABLE), (1, tk_FUNCTION), (3, tk_TYPE), (1, tk_VARIABLE), (3, tk_METHOD)],
+        )
+      },
+    )
 }

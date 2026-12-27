@@ -126,7 +126,7 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     .Some(o) => o,
     .None => return .None,
   }
-  occurrence := prefer_shorthand_value(index, first)
+  occurrence := index.value_of_shorthand(first)
 
   // Preserve existing behavior: type parameters do not produce a go-to-def
   // target even though they are represented in the occurrence map for other
@@ -148,17 +148,6 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
   }
 
   .None
-}
-
-fn prefer_shorthand_value(index: occ.OccurrenceIndex, first: occ.Occurrence) occ.Occurrence {
-  for candidate in index.occurrences {
-    if candidate.role == .Shorthand
-      and candidate.span.start == first.span.start and candidate.span.end == first.span.end {
-      return candidate
-    }
-  }
-
-  first
 }
 
 fn definition_result_from_symbol(def: occ.SymbolDef) DefinitionResult? {

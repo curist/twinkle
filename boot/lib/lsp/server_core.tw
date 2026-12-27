@@ -633,7 +633,7 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   local_snap := local_warm.snap
   if query_rename.is_document_local_rename(local_snap, offset) {
     case query_rename.compute_rename(local_snap, offset, rename_params.new_name) {
-      .Ok(locations) => return state.rename_success_step(req, locations, rename_params.new_name),
+      .Ok(edits) => return state.rename_success_step(req, edits),
       .Err(msg) => return state.rename_error_step(req, msg),
     }
   }
@@ -655,20 +655,14 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   state.query_cache = snap.cache
 
   case query_rename.compute_rename(snap, offset, rename_params.new_name) {
-    .Ok(locations) => state.rename_success_step(req, locations, rename_params.new_name),
+    .Ok(edits) => state.rename_success_step(req, edits),
     .Err(msg) => state.rename_error_step(req, msg),
   }
 }
 
-fn rename_success_step(
-  state: State,
-  req: protocol.Request,
-  locations: Vector<query_references.ReferenceLocation>,
-  new_name: String,
-) Step {
+fn rename_success_step(state: State, req: protocol.Request, edits: Vector<query_rename.RenameEdit>) Step {
   response := lsp_rename.workspace_edit_response(
-    locations,
-    new_name,
+    edits,
     fn(uri: String) line_index.LineIndex? {
       case document_by_identity_uri(state.documents, uri) {
         .Some(d) => return .Some(d.index),

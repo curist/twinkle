@@ -425,4 +425,43 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "find refs of a top-level variable in two files",
+      fn() {
+        uri_a := "file:///tmp/lsp-ref-values/a.tw"
+        uri_b := "file:///tmp/lsp-ref-values/b.tw"
+        state := state_with_two_docs(
+          uri_a,
+          "pub v := 1\nfn f() Int { v }\nfn g(v: Int) Int { v }\n",
+          uri_b,
+          "use .a\nuse .a.{v as w}\nfn g() Int { a.v + w }\n",
+        )
+
+        for (uri, line, character) in [
+          (uri_a, 0, 4),
+          (uri_a, 1, 13),
+          (uri_b, 1, 8),
+          (uri_b, 2, 15),
+          (uri_b, 2, 19),
+        ] {
+          step := state.handle_message(ref_request(1, uri, line, character, true))
+          places := (try ref_result_locations(step)).map(fn(l) {
+            (l.uri, l.start_line, l.start_char)
+          })
+          try assert.equal(
+            places,
+            [
+              (uri_a, 0, 4),
+              (uri_a, 1, 13),
+              (uri_b, 1, 8),
+              (uri_b, 1, 13),
+              (uri_b, 2, 15),
+              (uri_b, 2, 19),
+            ],
+          )
+        }
+
+        .Ok({})
+      },
+    )
 }

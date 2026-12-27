@@ -98,6 +98,9 @@ fn rename_edit_texts(step: server_core.Step, uri: String) Vector<String>!String 
   .Ok(texts)
 }
 
+// `\\` strings have interpolation, and no way to write `${` as it is.
+dollar := "$"
+
 // The name and the text of each module. «» stand around every place of the name to change.
 type Marked = Vector<(String, String)>
 
@@ -168,6 +171,18 @@ fn renamed_text(step: server_core.Step, uri: String, text: String) String!String
 
 // A rename from any of the marked places changes all of them and nothing else.
 fn assert_renames(files: Marked, new_name: String) Void!String {
+  assert_renames_to(
+    files,
+    new_name,
+    files.map(fn(file) {
+      (_, marked) := file
+      with_name(marked, new_name)
+    }),
+  )
+}
+
+// A rename from any of the marked places makes `files` into `wanted`.
+fn assert_renames_to(files: Marked, new_name: String, wanted: Vector<String>) Void!String {
   docs := files.fold(
     document_store.empty(),
     fn(docs, file) {
@@ -181,9 +196,9 @@ fn assert_renames(files: Marked, new_name: String) Void!String {
       state := state_with_docs(docs)
       step := state.handle_message(rename_request(1, uri_of(from), line, character, new_name))
 
-      for (name, marked) in files {
+      for (name, marked), i in files {
         got := try renamed_text(step, uri_of(name), without_marks(marked))
-        want := with_name(marked, new_name)
+        want := wanted[i]
 
         if got != want {
           return .Err("${from}:${line}:${character}, ${name} is\n${got}\nnot\n${want}")
@@ -808,6 +823,485 @@ pub fn suite() runner.Suite {
           ],
           "Pt",
         )
+      },
+    )
+    .test(
+      "a field in a record shorthand keeps the name of its value",
+      fn() {
+        assert_renames_to(
+          [
+            (
+              "a",
+              \\type P = .{ «abc»: Int, n: Int }
+              \\abc := 1
+              \\fn f(abc: Int, n: Int) P { .{ abc, n } }
+              \\fn g() P { P.{ n: 1, abc } }
+              \\p := P.{ abc, n: 2 }
+              \\q: P = .{ «abc»: 1, n: p.«abc» }
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            \\type P = .{ xyz: Int, n: Int }
+            \\abc := 1
+            \\fn f(abc: Int, n: Int) P { .{ xyz: abc, n } }
+            \\fn g() P { P.{ n: 1, xyz: abc } }
+            \\p := P.{ xyz: abc, n: 2 }
+            \\q: P = .{ xyz: 1, n: p.xyz }
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "a variable in a record shorthand keeps the name of the field",
+      fn() {
+        assert_renames_to(
+          [
+            (
+              "a",
+              \\type P = .{ abc: Int, n: Int }
+              \\fn f(«abc»: Int, n: Int) P {
+              \\  q := P.{ «abc», n }
+              \\  .{ «abc», n: q.abc + «abc» }
+              \\}
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            \\type P = .{ abc: Int, n: Int }
+            \\fn f(xyz: Int, n: Int) P {
+            \\  q := P.{ abc: xyz, n }
+            \\  .{ abc: xyz, n: q.abc + xyz }
+            \\}
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "a shorthand for a top-level variable, a closure parameter and a loop variable",
+      fn() {
+        assert_renames_to(
+          [
+            (
+              "a",
+              \\type P = .{ abc: Int }
+              \\«abc» := 1
+              \\fn f() P { .{ «abc» } }
+              \\fn g() Vector<P> { [1].map(fn(abc) P { .{ abc } }) }
+              \\fn h() Vector<P> { collect abc in 0..3 { P.{ abc } } }
+              \\p := P.{ «abc» }
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            \\type P = .{ abc: Int }
+            \\xyz := 1
+            \\fn f() P { .{ abc: xyz } }
+            \\fn g() Vector<P> { [1].map(fn(abc) P { .{ abc } }) }
+            \\fn h() Vector<P> { collect abc in 0..3 { P.{ abc } } }
+            \\p := P.{ abc: xyz }
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "a shorthand for a function",
+      fn() {
+        assert_renames_to(
+          [
+            (
+              "a",
+              \\type P = .{ abc: fn() Int }
+              \\fn «abc»() Int { 1 }
+              \\p := P.{ «abc» }
+              \\fn f() Int { (p.abc)() + «abc»() }
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            \\type P = .{ abc: fn() Int }
+            \\fn xyz() Int { 1 }
+            \\p := P.{ abc: xyz }
+            \\fn f() Int { (p.abc)() + xyz() }
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "a field in a shorthand in another file",
+      fn() {
+        assert_renames_to(
+          [
+            ("a", "pub type P = .{ «abc»: Int }"),
+            (
+              "b",
+              \\use .a
+              \\use .a.{P}
+              \\fn f(abc: Int) P { .{ abc } }
+              \\fn g(abc: Int) Int { a.P.{ abc }.«abc» }
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            "pub type P = .{ xyz: Int }",
+            \\use .a
+            \\use .a.{P}
+            \\fn f(abc: Int) P { .{ xyz: abc } }
+            \\fn g(abc: Int) Int { a.P.{ xyz: abc }.xyz }
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "an imported value in a shorthand",
+      fn() {
+        assert_renames_to(
+          [
+            ("a", "pub «abc» := 1"),
+            (
+              "b",
+              \\use .a.{«abc»}
+              \\type P = .{ abc: Int }
+              \\fn f() P { .{ «abc» } }
+              \\p := P.{ «abc» }
+              ,
+            ),
+            (
+              "c",
+              \\use .a.{«abc» as other}
+              \\type P = .{ other: Int }
+              \\p := P.{ other }
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            "pub xyz := 1",
+            \\use .a.{xyz}
+            \\type P = .{ abc: Int }
+            \\fn f() P { .{ abc: xyz } }
+            \\p := P.{ abc: xyz }
+            ,
+            \\use .a.{xyz as other}
+            \\type P = .{ other: Int }
+            \\p := P.{ other }
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "the name that an import gives a value, in a shorthand",
+      fn() {
+        assert_renames_to(
+          [
+            ("a", "pub abc := 1"),
+            (
+              "b",
+              \\use .a.{abc as «other»}
+              \\type P = .{ other: Int }
+              \\fn f() Int { «other» }
+              \\p := P.{ «other» }
+              ,
+            ),
+            (
+              "c",
+              \\use .a.{abc as other}
+              \\x := other
+              ,
+            ),
+          ],
+          "xyz",
+          [
+            "pub abc := 1",
+            \\use .a.{abc as xyz}
+            \\type P = .{ other: Int }
+            \\fn f() Int { xyz }
+            \\p := P.{ other: xyz }
+            ,
+            \\use .a.{abc as other}
+            \\x := other
+            ,
+          ],
+        )
+      },
+    )
+    .test(
+      "renames a top-level variable in functions, closures and statements",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn before() Int { «v» + 1 }
+              \\«v»: Int = 1
+              \\fn f(n: Int) Int {
+              \\  g := fn(m: Int) Int { m + «v» }
+              \\  if n > «v» { g(«v») } else { («v») }
+              \\}
+              \\fn s() String { "v ${dollar}{«v»} v" }
+              \\h := fn() Int { «v» }
+              \\«v» = «v» + 1
+              \\for i in 0..«v» { «v» = «v» + i }
+              \\if «v» > 1 { println(«v») }
+              \\println("${dollar}{«v»} ${dollar}{before() + f(1) + h()} ${dollar}{s()}")
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "a parameter or local that hides a top-level variable stays",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f(v: Int) Int { v }
+              \\fn g() Int {
+              \\  a := «v»
+              \\  v := a + «v»
+              \\  v = v + 1
+              \\  v
+              \\}
+              \\fn h(o: Int?) Int {
+              \\  a := case o {
+              \\    .Some(v) => v,
+              \\    .None => «v»,
+              \\  }
+              \\  for v in 0..3 { println(v) }
+              \\  b := collect v, i in [1] { v + i }
+              \\  (fn(v: Int) Int { v })(a) + b[0] + «v»
+              \\}
+              \\if true {
+              \\  v := «v»
+              \\  println(v)
+              \\}
+              \\println(«v»)
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "a local that hides a top-level variable is renamed alone",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\v := 1
+              \\fn f() Int {
+              \\  «v» := v
+              \\  «v» = «v» + 1
+              \\  «v»
+              \\}
+              \\fn g() Int { v }
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames all top-level bindings of a name",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f() Int { «v» }
+              \\«v» := «v» + 1
+              \\println(«v»)
+              \\(«v», z) := (3, «v»)
+              \\println(«v» + z + f())
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a top-level variable from a tuple",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\(«v», (_, u)) := (1, (2, 3))
+              \\fn f() Int { «v» + u }
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a top-level variable whose fields and methods are used in functions",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ v: Vector<Int> }
+              \\«v» := P.{ v: [1] }
+              \\fn f() Int { «v».v[0] + «v».v.len() + «v».size() }
+              \\fn size(p: P) Int { p.v.len() }
+              \\«v».v[0] = 2
+              \\«v».v = .append(3)
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a top-level variable of another file",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\pub «v» := 1
+              \\pub fn f() Int { «v» }
+              ,
+            ),
+            (
+              "b",
+              \\use .a
+              \\fn g() Int { a.«v» + (a.«v») + a . «v» }
+              \\x := a.«v» + a.f()
+              \\println("${dollar}{a.«v»}")
+              ,
+            ),
+            (
+              "c",
+              \\use .a.{«v»}
+              \\fn g() Int { «v» }
+              \\fn h(v: Int) Int { v }
+              \\x := «v»
+              ,
+            ),
+            (
+              "d",
+              \\use .a.{«v» as w}
+              \\fn g() Int { w }
+              \\v := w
+              ,
+            ),
+            (
+              "e",
+              \\use .a
+              \\type R = .{ v: Int }
+              \\fn g(a: R) Int { a.v }
+              \\v := 3
+              \\fn h() Int { v }
+              ,
+            ),
+          ],
+          "u",
+        )
+      },
+    )
+    .test(
+      "a top-level variable hides an imported one",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub v := 1"),
+            (
+              "b",
+              \\use .a.{v}
+              \\x := v
+              \\«v» := x
+              \\y := «v»
+              \\fn f() Int { «v» }
+              ,
+            ),
+          ],
+          "u",
+        )
+      },
+    )
+    .test(
+      "renames a variable of a module with the name of a function",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub v := 1"),
+            (
+              "date",
+              \\pub «v» := 1
+              \\pub fn date() Int { «v» }
+              ,
+            ),
+            (
+              "b",
+              \\use .date
+              \\use .date.{date}
+              \\fn f() Int { date() + date.«v» }
+              ,
+            ),
+          ],
+          "u",
+        )
+      },
+    )
+    .test(
+      "renames a function that a top-level variable holds",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«run» := fn(n: Int) Int { n }
+              \\fn f() Int { «run»(1) }
+              \\x := «run»(2)
+              \\y := [1].map(«run»)
+              ,
+            ),
+          ],
+          "go",
+        )
+      },
+    )
+    .test(
+      "prepareRename on a shorthand gives the name",
+      fn() {
+        src := "type P = .{ abc: Int }\nabc := 1\nfn f() P { .{ abc } }\n"
+        step := state_with_doc("file:///a.tw", src).handle_message(
+          prepare_request(1, "file:///a.tw", 2, 14),
+        )
+        range := try step.outgoing[0].decode(json.field("result", json.raw()))
+        try assert.equal(
+          try offset_at(src, try range.decode(json.field("start", json.raw()))),
+          src.len() - 8,
+        )
+        try assert.equal(
+          try offset_at(src, try range.decode(json.field("end", json.raw()))),
+          src.len() - 5,
+        )
+        .Ok({})
       },
     )
 }

@@ -36,7 +36,7 @@ fn sample_index() occ.OccurrenceIndex {
       role: .Declaration,
       span: sp(30, 36),
       expr_id: .None,
-      type_expr_span: .None,
+      declared: .None,
     },
   )
 
@@ -49,7 +49,7 @@ fn sample_index() occ.OccurrenceIndex {
       role: .Reference,
       span: sp(0, 15),
       expr_id: .Some(42),
-      type_expr_span: .None,
+      declared: .None,
     },
   )
 
@@ -62,7 +62,7 @@ fn sample_index() occ.OccurrenceIndex {
       role: .Reference,
       span: sp(0, 6),
       expr_id: .Some(7),
-      type_expr_span: .None,
+      declared: .None,
     },
   )
 

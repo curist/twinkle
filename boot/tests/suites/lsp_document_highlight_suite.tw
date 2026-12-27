@@ -167,4 +167,23 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "highlight a top-level variable in functions",
+      fn() {
+        src := "v := 1\nfn f() Int { v }\nv = 2\nfn g(v: Int) Int { v }\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        for (line, character) in [(0, 0), (1, 13), (2, 0)] {
+          step := state.handle_message(highlight_request(1, "file:///a.tw", line, character))
+          places := (try parse_highlights(step)).map(fn(h) {
+            (h.start_line, h.start_char, h.kind)
+          })
+
+          // In the order of the walk: functions and statements as they are written.
+          try assert.equal(places, [(0, 0, 2), (1, 13, 2), (2, 0, 3)])
+        }
+
+        .Ok({})
+      },
+    )
 }

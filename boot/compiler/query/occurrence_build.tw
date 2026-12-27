@@ -2,7 +2,8 @@
 //!
 //! `build_lexical` produces only the lexical layer (Phase 2): a local symbol for
 //! every binder (params, lets, closure params, for/collect binders, case pattern
-//! idents) with shadowing modeled by a threaded per-scope environment.
+//! idents) with shadowing modeled by a threaded per-scope environment. A top-level
+//! variable is a symbol of the module instead, which its functions see too.
 //!
 //! `build` additionally enriches the index with global resolution (Phase 3):
 //! declarations for functions/types/type-params/fields/variants and selective
@@ -24,8 +25,9 @@ use compiler.resolver.{ResolvedEnv}
 use compiler.type_util
 use lib.source.span.{Span}
 
-/// A binder in scope: its per-file local id and how tooling describes it.
-type Binding = .{ id: Int, kind: occ.SymbolKind }
+/// A binder in scope: its symbol and how tooling describes it. `declared` is its place if the
+/// symbol can have several, as a top-level variable can.
+type Binding = .{ key: occ.SymbolKey, kind: occ.SymbolKind, declared: Span? }
 
 /// Lexical environment: identifier name -> the binder currently in scope.
 /// Shadowing is just overwriting a name; scopes are discarded by not threading
@@ -67,10 +69,11 @@ pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: 
 fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
   b := Builder.{ index: occ.empty(ctx.mod, ctx.uri), next_local: 0 }
   top_env: Env = Dict.new()
+  function_env := ctx.module_values(module)
 
   for item in module.items {
     case item {
-      .Function(fd) => b = ctx.walk_function_item(b, fd),
+      .Function(fd) => b = ctx.walk_function_item(b, function_env, fd),
       .Type(td) => b = ctx.walk_type_item(b, td),
       .Use(ud) => b = ctx.walk_use_item(b, ud),
       .ExternFunction(ed) => b = ctx.emit_decl(
@@ -81,7 +84,7 @@ fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
         .Function(ctx.mod, ed.name),
       ),
       .Stmt(s) => {
-        w := ctx.walk_stmt(b, top_env, s)
+        w := ctx.walk_top_level_stmt(b, top_env, s)
         b = w.b
         top_env = w.env
       },
@@ -92,6 +95,78 @@ fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
   b.index.finalize()
 }
 
+// The top-level variables as a function sees them, wherever it is declared: of a name that is bound
+// more than once, the last.
+fn module_values(ctx: Ctx, module: Module) Env {
+  env: Env = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Stmt(s) => {
+        for (name, span) in top_level_names(s) {
+          env[name] = ctx.module_value(name, span)
+        }
+      },
+      _ => {},
+    }
+  }
+
+  env
+}
+
+// All bindings of a name at top level are the same variable: functions read what it holds when
+// they run, whichever statement gave it that.
+fn module_value(ctx: Ctx, name: String, span: Span) Binding {
+  .{ key: .ModuleValue(ctx.mod, name), kind: .ModuleValue, declared: .Some(span) }
+}
+
+// The names that a top-level statement binds with `:=` or a type, with their places.
+fn top_level_names(stmt: Stmt) Vector<(String, Span)> {
+  case stmt {
+    .Let(ls) => if ls.is_rebind {
+      []
+    } else {
+      [(ls.name, ls.name_span)]
+    },
+    .LetPattern(lp) => names_in_pattern(lp.pattern),
+    _ => [],
+  }
+}
+
+fn names_in_pattern(pat: Pattern) Vector<(String, Span)> {
+  case pat.kind {
+    .Ident(name) => [(name, pat.name_span)],
+    .Tuple(subs) => names_in_patterns(subs),
+    .Variant(_, subs) => names_in_patterns(subs),
+    .QualifiedVariant(_, _, subs) => names_in_patterns(subs),
+    _ => [],
+  }
+}
+
+fn names_in_patterns(pats: Vector<Pattern>) Vector<(String, Span)> {
+  pats.fold([], fn(found: Vector<(String, Span)>, pat) { found.concat(names_in_pattern(pat)) })
+}
+
+// A statement sees the variables that the statements before it bind.
+fn walk_top_level_stmt(ctx: Ctx, b: Builder, env: Env, stmt: Stmt) Walk {
+  (ty, value) := case stmt {
+    .Let(ls) => if ls.is_rebind {
+      return ctx.walk_stmt(b, env, stmt)
+    } else {
+      (ls.ty, ls.value)
+    },
+    .LetPattern(lp) => (lp.ty, lp.value),
+    _ => return ctx.walk_stmt(b, env, stmt),
+  }
+  w := Walk.{ b: ctx.walk_expr(ctx.walk_type_expr_opt(b, ty), env, value), env }
+
+  for (name, span) in top_level_names(stmt) {
+    w = ctx.bind(w.b, w.env, name, span, ctx.module_value(name, span))
+  }
+
+  w
+}
+
 fn meta(ctx: Ctx) Bool {
   case ctx.env {
     .Some(_) => true,
@@ -99,12 +174,12 @@ fn meta(ctx: Ctx) Bool {
   }
 }
 
-fn walk_function_item(ctx: Ctx, b: Builder, fd: FunctionDecl) Builder {
+fn walk_function_item(ctx: Ctx, b: Builder, env: Env, fd: FunctionDecl) Builder {
   b = ctx.emit_decl(b, fd.name, fd.name_span, .Function, ctx.fn_decl_key(fd.name))
 
   alloc := ctx.alloc_tparams(b, fd.type_params)
   inner := ctx.with_tparams(alloc.map)
-  w := Walk.{ b: alloc.b, env: Dict.new() }
+  w := Walk.{ b: alloc.b, env }
 
   for p in fd.params {
     w.b = inner.walk_type_expr_opt(w.b, p.ty)
@@ -173,7 +248,12 @@ fn emit_import(ctx: Ctx, b: Builder, it: ImportItem) Builder {
   (name, alias, span) := it.parts()
   binding := alias.unwrap_or(name)
   (key, kind) := case it {
-    .Value(_) => (ctx.fn_decl_key(binding), occ.SymbolKind.Function),
+    .Value(_) => ctx
+      .imported_value_key(binding)
+      .map(fn(value) {
+        (value, occ.SymbolKind.ModuleValue)
+      })
+      .unwrap_or((ctx.fn_decl_key(binding), occ.SymbolKind.Function)),
     .Type(_) => (ctx.type_decl_key(binding), occ.SymbolKind.Type),
   }
   b = ctx.add_occ(b, key, name, kind, .Import, span.first(name.len()), .None)
@@ -204,9 +284,12 @@ fn walk_stmt(ctx: Ctx, b: Builder, env: Env, stmt: Stmt) Walk {
       b2 = ctx.walk_expr(b2, env, ls.value)
 
       if ls.is_rebind {
-        // Write to an existing local; a non-local target is resolved in Phase 3.
+        // Write to an existing binder. Nothing else can be rebound.
         case env.get(ls.name) {
-          .Some(bind) => .{ b: ctx.ref_local(b2, bind, ls.name, .Write, ls.name_span, .None), env },
+          .Some(bind) => .{
+            b: ctx.ref_binding(b2, bind, ls.name, .Write, ls.name_span, .None),
+            env,
+          },
           .None => .{ b: b2, env },
         }
       } else {
@@ -278,7 +361,7 @@ fn walk_target(ctx: Ctx, b: Builder, env: Env, target: Expr) Builder {
   case target.kind {
     .Tuple(parts) => parts.fold(b, fn(acc, part) { ctx.walk_target(acc, env, part) }),
     .Ident(name) => case env.get(name) {
-      .Some(bind) => ctx.ref_local(b, bind, name, .Write, target.name_span, .Some(target.id)),
+      .Some(bind) => ctx.ref_binding(b, bind, name, .Write, target.name_span, .Some(target.id)),
       .None => ctx.walk_expr(b, env, target),
     },
     _ => ctx.walk_expr(b, env, target),
@@ -287,10 +370,7 @@ fn walk_target(ctx: Ctx, b: Builder, env: Env, target: Expr) Builder {
 
 fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
   case expr.kind {
-    .Ident(name) => case env.get(name) {
-      .Some(bind) => ctx.ref_local(b, bind, name, .Reference, expr.name_span, .Some(expr.id)),
-      .None => ctx.classify_global_ident(b, name, expr),
-    },
+    .Ident(name) => ctx.ref_value(b, env, name, .Reference, expr.name_span, .Some(expr.id)),
     .IntLit(_) => b,
     .FloatLit(_) => b,
     .StringLit(_) => b,
@@ -410,42 +490,55 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
   }
 }
 
-/// Classify an identifier that is not a lexical binder: a function or type
-/// reference when the resolver knows it, otherwise left for a syntactic
-/// fallback in the consumer.
-fn classify_global_ident(ctx: Ctx, b: Builder, name: String, expr: Expr) Builder {
-  case ctx.env {
-    .Some(env) => case env.lookup_function(name) {
-      .Some(_) => ctx.add_occ(
-        b,
-        ctx.function_key(env, name),
-        name,
-        .Function,
-        .Reference,
-        expr.name_span,
-        .Some(expr.id),
-      ),
-      .None => if env.has_type(name) {
-        ctx.add_occ(
-          b,
-          ctx.type_key(env, name),
-          name,
-          .Type,
-          .Reference,
-          expr.name_span,
-          .Some(expr.id),
-        )
-      } else {
-        b
-      },
+/// Record a use of the value `name`: the binder in scope, or what the resolver knows.
+fn ref_value(
+  ctx: Ctx,
+  b: Builder,
+  env: Env,
+  name: String,
+  role: occ.OccurrenceRole,
+  span: Span,
+  expr_id: Int?,
+) Builder {
+  case env.get(name) {
+    .Some(bind) => ctx.ref_binding(b, bind, name, role, span, expr_id),
+    .None => case ctx.global_symbol(name) {
+      .Some((key, kind)) => ctx.add_occ(b, key, name, kind, role, span, expr_id),
+      .None => b,
     },
-    .None => b,
   }
+}
+
+/// Classify an identifier that is not a lexical binder: a function, an imported
+/// value or a type when the resolver knows it, otherwise left for a syntactic
+/// fallback in the consumer.
+fn global_symbol(ctx: Ctx, name: String) (occ.SymbolKey, occ.SymbolKind)? {
+  env := try ctx.env
+
+  if env.lookup_function(name).is_some() {
+    return .Some((ctx.function_key(env, name), occ.SymbolKind.Function))
+  }
+
+  case ctx.imported_value_key(name) {
+    .Some(key) => .Some((key, occ.SymbolKind.ModuleValue)),
+    .None => if env.has_type(name) {
+      .Some((ctx.type_key(env, name), occ.SymbolKind.Type))
+    } else {
+      .None
+    },
+  }
+}
+
+// The top-level variable of another module that `name` stands for, as `size` or `config.size`.
+fn imported_value_key(ctx: Ctx, name: String) occ.SymbolKey? {
+  env := try ctx.env
+  origin := try env.value_origins[name]
+  .Some(.ModuleValue(origin.module_path, origin.func_name))
 }
 
 fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name: String) Builder {
   // Classify the receiver: a module/namespace qualifier vs an ordinary expr.
-  is_module := ctx.receiver_is_namespace(env, recv)
+  is_module := ctx.receiver_is_namespace(env, recv, field_name)
   b = if is_module {
     case recv.kind {
       .Ident(base_name) => ctx.add_occ(
@@ -489,8 +582,9 @@ fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name
   }
 }
 
-// What `name` stands for in `recv.name` where the checker recorded no method call: a type or
-// function of a module, a variant or function of a type, a field, or a method that is not called.
+// What `name` stands for in `recv.name` where the checker recorded no method call: a type,
+// function or variable of a module, a variant or function of a type, a field, or a method
+// that is not called.
 fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
   occ.SymbolKey,
   occ.SymbolKind,
@@ -505,6 +599,13 @@ fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
     } else {
       ty := owner_type.or_else(fn() { ctx.expr_type(expr.id) })
       (ctx.variant_key_for_type(ty, name), occ.SymbolKind.Variant)
+    }
+  }
+
+  if is_module {
+    case ctx.imported_value_key(full_name) {
+      .Some(key) => return (key, occ.SymbolKind.ModuleValue),
+      .None => {},
     }
   }
 
@@ -528,7 +629,8 @@ fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
 
 /// Mirror the receiver heuristic used by semantic tokens: an identifier base is
 /// a namespace when it is not a known function, type, value, or in-scope binder.
-fn receiver_is_namespace(ctx: Ctx, env: Env, recv: Expr) Bool {
+/// A module can have the name of a function, which has no members.
+fn receiver_is_namespace(ctx: Ctx, env: Env, recv: Expr, member: String) Bool {
   if !ctx.meta() {
     return false
   }
@@ -541,7 +643,10 @@ fn receiver_is_namespace(ctx: Ctx, env: Env, recv: Expr) Bool {
           .None => true,
         }
         no_func := case renv.lookup_function(base_name) {
-          .Some(_) => false,
+          .Some(_) => {
+            full_name := "${base_name}.${member}"
+            renv.function_bindings.has(full_name) or renv.value_origins.has(full_name)
+          },
           .None => true,
         }
         no_type := !renv.has_type(base_name)
@@ -648,13 +753,19 @@ fn walk_record_entries(
   record_ty: MonoType?,
 ) Builder {
   for entry in entries {
+    role := if entry.value.is_none() {
+      occ.OccurrenceRole.Shorthand
+    } else {
+      occ.OccurrenceRole.Reference
+    }
+
     if ctx.meta() {
       b = ctx.add_occ(
         b,
         ctx.field_key_for_type(record_ty, entry.name),
         entry.name,
         .Field,
-        .Reference,
+        role,
         entry.span.first(entry.name.len()),
         .None,
       )
@@ -664,10 +775,9 @@ fn walk_record_entries(
       .Some(e) => {
         b = ctx.walk_expr(b, env, e)
       },
-      // Shorthand `.{ x }` is a use of the local `x` (and the field).
-      .None => case env.get(entry.name) {
-        .Some(bind) => b = ctx.ref_local(b, bind, entry.name, .Shorthand, entry.span, .None),
-        .None => {},
+      // Shorthand `.{ x }` is a use of the value `x` (and the field).
+      .None => {
+        b = ctx.ref_value(b, env, entry.name, role, entry.span, .None)
       },
     }
   }
@@ -830,7 +940,7 @@ fn alloc_tparams(ctx: Ctx, b: Builder, tps: Vector<TypeParam>) TParamAlloc {
         role: .Declaration,
         span: tp.span,
         expr_id: .None,
-        type_expr_span: .None,
+        declared: .None,
       },
     )
     b.next_local = id + 1
@@ -1040,27 +1150,28 @@ fn emit_decl(
 /// outer binder of the same name).
 fn declare(ctx: Ctx, b: Builder, env: Env, name: String, name_span: Span, kind: occ.SymbolKind) Walk {
   id := b.next_local
-  key := occ.SymbolKey.Local(ctx.mod, id)
+  b.next_local = id + 1
+  ctx.bind(b, env, name, name_span, .{ key: .Local(ctx.mod, id), kind, declared: .None })
+}
 
+/// Record the declaration of `bind` and put it in scope as `name`.
+fn bind(ctx: Ctx, b: Builder, env: Env, name: String, name_span: Span, bind: Binding) Walk {
   b.index = .add_symbol(
     .{
-      key,
+      key: bind.key,
       name,
-      kind,
+      kind: bind.kind,
       declaration_span: .Some(name_span),
       declaration_uri: .Some(ctx.uri),
       detail: .NoDetail,
     },
   )
-  b = ctx.add_occ(b, key, name, kind, .Declaration, name_span, .None)
-  b.next_local = id + 1
-
-  env[name] = Binding.{ id, kind }
-  .{ b, env }
+  env[name] = bind
+  .{ b: ctx.ref_binding(b, bind, name, .Declaration, name_span, .None), env }
 }
 
-/// Record a use of an in-scope local binder.
-fn ref_local(
+/// Record a use of an in-scope binder.
+fn ref_binding(
   ctx: Ctx,
   b: Builder,
   bind: Binding,
@@ -1069,7 +1180,10 @@ fn ref_local(
   span: Span,
   expr_id: Int?,
 ) Builder {
-  ctx.add_occ(b, .Local(ctx.mod, bind.id), name, bind.kind, role, span, expr_id)
+  b.index = .add_occurrence(
+    .{ symbol_key: bind.key, name, kind: bind.kind, role, span, expr_id, declared: bind.declared },
+  )
+  b
 }
 
 fn add_occ(
@@ -1082,8 +1196,6 @@ fn add_occ(
   span: Span,
   expr_id: Int?,
 ) Builder {
-  b.index = .add_occurrence(
-    .{ symbol_key: key, name, kind, role, span, expr_id, type_expr_span: .None },
-  )
+  b.index = .add_occurrence(.{ symbol_key: key, name, kind, role, span, expr_id, declared: .None })
   b
 }
