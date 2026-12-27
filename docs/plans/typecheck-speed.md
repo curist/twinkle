@@ -361,40 +361,23 @@ vector of ids flat everywhere, so only then do ids pay.
 
 ## One form for enums
 
-An enum value has two forms: a typed struct, and a general `Variant` with an array of values, used
-wherever the static type is lost: elements of vectors, values of dicts, arguments of closures and of
-generic runtime functions. Crossing over allocates a copy, including the enums directly inside.
+Done. An enum value used to have two forms: a typed struct, and a general `Variant` with an array of
+values wherever the static type is lost: elements of vectors, values of dicts, arguments of closures.
+Crossing over allocated a copy, including the enums directly inside. Now a value stays the same
+struct, as records always did, and reading it is a cast.
 
-Counted during one check, after the fixes:
+The estimate made here, 1 to 2.5% of CPU, came from `twk check` and was too low for builds: a
+self-build takes a fifth less time. Two things came with it. Every type that contains an enum is
+compared by a generated function, since the runtime can only ask for one struct after the other. And
+functions of the runtime give a value or null, from which the program makes the option.
 
-| Type | Copied out of the general form | Into it |
-|---|---|---|
-| `MonoType` | 2,301,000 | 1,344,000 |
-| ANF `Atom` | 123,000 | 166,000 |
-| `ast.Item` | 235,000 | 17,000 |
-| `ast.Stmt` | 95,000 | 26,000 |
-| Others | 146,000 | 91,000 |
-
-That is 4.6 M nodes. It is estimated at 1 to 2.5% of CPU, from the profile and the counts. The largest
-sources are types in the type map and in environments. Enums in typed record fields and direct
-`Option` payloads are not copied until their container is.
-
-**Would this alone give most of what interned types give? No.** At most a tenth of the 2.5 G, by
-estimate. It is worth doing for user programs, where a `Vector` of enums is common, but does not
-change the case above.
-
-What it takes: a value keeps its typed struct when its type is lost, as records already do. After
-specialization both sides know the type. What stands in the way are functions of the runtime and
-the host bridge that build or read `Variant` without knowing the type, mostly for `Option` and
-`Result`: about 20 files mention it. Unlike the one-field record this is not one pass. It changes the
-same places as the runtime ownership work, so it should come after it.
+`Variant` remains where the host returns the result of reading a file, and around an option of an
+extern type, whose null would look like a missing key in a dict.
 
 - **Enums without payload** could be plain integers, and `Vector<Color>` a flat vector of bytes. That
   part is separate and can be decided by type in the layout. Not tried.
-- **Size:** the struct of an enum has the fields of all variants. A `MonoType` takes 128 bytes, also
-  for `Int`; a struct per variant would take 16 to 40. Five wide enum and expression types make up
-  about 1.1 of the 8.2 GB. One subtype per variant would remove most of that, for a cast on each
-  match. The gain is a guess: a few percent of CPU, from less garbage.
+- **Size:** each variant with a payload now has a struct of its own, so a small variant no longer
+  takes the space of the largest.
 
 ## Where Twinkle makes this style awkward
 
