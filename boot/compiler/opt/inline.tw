@@ -7,7 +7,7 @@
 //! `x = f(x, ...)` works on `x` itself: the helper's parameter does not become a variable of
 //! its own, because the value it starts with is not used again.
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, Binding}
 use compiler.anf_analysis.{collect_free_locals}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
@@ -132,36 +132,63 @@ fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool
   false
 }
 
+// A statement of a body: one that stays, or a call that the helper takes the place of.
+type Step = { Keep(Binding), Place(AnfFunctionDef, Binding) }
+
 fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
-  case expr {
-    .Let(local, op, sp, rest) => {
-      helper: AnfFunctionDef? = if in_loop and nesting < max_NESTING {
-        helper_of(inl.helpers, op)
-      } else {
-        .None
+  steps: Vector<Step> = []
+  rest := expr
+
+  for true {
+    case rest {
+      .Let(local, op, sp, body) => {
+        steps = .append(inl.step(.{ local, op, sp }, in_loop, nesting))
+        rest = body
+      },
+      _ => break,
+    }
+  }
+
+  // From the last one to the first, since a helper is put in front of what follows the call.
+  for i in 0..steps.len() {
+    rest = case steps[steps.len() - 1 - i] {
+      .Keep(b) => .Let(b.local, b.op, b.sp, rest),
+      .Place(f, b) => inl.put_in_place(f, call_args(b.op), b.local, b.sp, rest, nesting),
+    }
+  }
+
+  rest
+}
+
+fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
+  helper: AnfFunctionDef? = if in_loop and nesting < max_NESTING {
+    helper_of(inl.helpers, b.op)
+  } else {
+    .None
+  }
+
+  case helper {
+    .Some(f) => {
+      left := room_after(f.body, inl.room.get(), true)
+
+      if left >= 0 {
+        inl.room.set(left)
+        return .Place(f, b)
       }
-      case helper {
-        .Some(f) => {
-          left := room_after(f.body, inl.room.get(), true)
-          if left >= 0 {
-            inl.room.set(left)
-            return inl.put_in_place(
-              f,
-              call_args(op),
-              local,
-              sp,
-              inl.walk(rest, in_loop, nesting),
-              nesting,
-            )
-          }
-        },
-        .None => {},
-      }
-      within := in_loop or is_loop(op)
-      op = map_bodies(op, fn(b) { inl.walk(b, within, nesting) })
-      .Let(local, op, sp, inl.walk(rest, in_loop, nesting))
     },
-    _ => expr,
+    .None => {},
+  }
+
+  within := in_loop or is_loop(b.op)
+  b.op = map_bodies(b.op, fn(body) { inl.walk(body, within, nesting) })
+  .Keep(b)
+}
+
+// Compares ids, since the stage0 compiler compares atoms by identity.
+fn is_local(a: Atom, local: LocalId) Bool {
+  case a {
+    .ALocal(l) => l.id == local.id,
+    _ => false,
   }
 }
 
@@ -187,7 +214,7 @@ fn put_in_place(
     names[id] = inl.fresh(f.op_result_mono[id])
   }
   for p, i in f.params {
-    is_target := target.map(fn(x) { args[i] == .ALocal(x) }).unwrap_or(false)
+    is_target := target.map(fn(x) { is_local(args[i], x) }).unwrap_or(false)
     names[p.local.id] = if is_target {
       target.unwrap().id
     } else {
@@ -196,7 +223,10 @@ fn put_in_place(
   }
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
-  updated := target.is_some() and value_of(body) == target.map(fn(x) { Atom.ALocal(x) })
+  updated := case (target, value_of(body)) {
+    (.Some(x), .Some(a)) => is_local(a, x),
+    _ => false,
+  }
   body = inl.walk(body, true, nesting + 1)
   body = if updated {
     followed_by(body, without_assign(rest))
@@ -204,7 +234,7 @@ fn put_in_place(
     splice_branch(without_return(body), result, rest, inl.types.get())
   }
   for p, i in f.params {
-    if args[i] != .ALocal(LocalId.{ id: names[p.local.id].unwrap_or(-1) }) {
+    if !is_local(args[i], .{ id: names[p.local.id].unwrap_or(-1) }) {
       body = .Let(LocalId.{ id: names[p.local.id].unwrap_or(-1) }, .AInit(args[i]), sp, body)
     }
   }
@@ -215,9 +245,9 @@ fn put_in_place(
 fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) LocalId? {
   case rest {
     .Let(_, .AAssign(x, .ALocal(from)), _, _) => {
-      once := args.filter(fn(a) { a == .ALocal(x) }).len() == 1
+      once := args.filter(fn(a) { is_local(a, x) }).len() == 1
       same_type := inl.types.get()[x.id] == inl.types.get()[result.id]
-      if from == result and once and same_type and inl.uses[result.id] == .Some(1) {
+      if from.id == result.id and once and same_type and inl.uses[result.id] == .Some(1) {
         .Some(x)
       } else {
         .None

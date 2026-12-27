@@ -272,7 +272,7 @@ type WrittenBack = .{
 fn written_back(op: AnfOp, rest: AnfExpr, uses: Dict<Int, Int>) WrittenBack? {
   case op {
     .ARecordUpdate(.ALocal(record), field, value, _) => case rest {
-      .Let(done, .AAssign(target, .ALocal(result)), _, after) => if target == record
+      .Let(done, .AAssign(target, .ALocal(result)), _, after) => if target.id == record.id
         and uses[result.id] == .Some(1) {
         .Some(.{ record, field, value, done, rest: after })
       } else {

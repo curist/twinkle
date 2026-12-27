@@ -2,7 +2,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.opt.pipeline.{optimize_module}
 use lib.source.span
@@ -323,6 +322,56 @@ fn test_nested_multi_round() Result<Void, String> {
   }
 }
 
+// One very long function once kept the optimizer away from all others in the program.
+fn test_long_function() Result<Void, String> {
+  long: AnfExpr = .Atom(.ALocal(lid(2999)))
+
+  // Each statement uses the one before, and a branch in the middle never runs.
+  for i in 1..3000 {
+    id := 3000 - i
+    long = .Let(
+      lid(id),
+      if id == 1500 {
+        .AIf(.ALitBool(true), .Atom(.ALocal(lid(id - 1))), .Atom(.ALitInt(0)))
+      } else {
+        .ABinOp(.Add, .ALocal(lid(id - 1)), .ALitInt(1), .Int)
+      },
+      span.unknown(),
+      long,
+    )
+  }
+
+  short: AnfExpr = .Let(
+    lid(1),
+    .ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  start := Param.{ local: lid(0), ty: .Int }
+  module: AnfModule = .{
+    functions: [make_func_with_params(1, "long", [start], long), make_func(2, "short", short)],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    lib_exports: [],
+  }
+  result := optimize_module(module)
+  rest := result.functions[0].body
+
+  for true {
+    case rest {
+      .Let(_, .AIf(_, _, _), _, _) => return .Err("the branch in the long function is still there"),
+      .Let(_, _, _, body) => rest = body,
+      _ => break,
+    }
+  }
+
+  case result.functions[1].body {
+    .Atom(.ALitInt(n)) => assert.equal(n, 3),
+    _ => .Err("expected Atom(3)"),
+  }
+}
+
 // ── Suite ───────────────────────────────────────────────────────────
 pub fn suite() runner.Suite {
   s := runner.suite("Opt: Pipeline")
@@ -334,5 +383,6 @@ pub fn suite() runner.Suite {
   s = .test("already optimal unchanged", test_already_optimal)
   s = .test("copy prop respects pinned", test_copy_prop_respects_pinned)
   s = .test("nested multi-round fold", test_nested_multi_round)
+  s = .test("long function", test_long_function)
   s
 }

@@ -36,6 +36,10 @@ Most of these were wrong or lost silently in 0.20.0.
 - A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
 - Generated modules need the JS runtime of the same version.
 
+## Changed after 0.21.1
+
+- A very long function no longer turns off the optimizer for the whole program.
+
 ## Changed after 0.21.0
 
 - Prefix operators bind tighter than infix ones, as the spec says: `~a * b` is `(~a) * b`, and `try o * 2`

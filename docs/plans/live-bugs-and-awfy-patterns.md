@@ -581,8 +581,8 @@ statements in a function or at top level compile in seconds. Nesting ends in an 
 branches or loops. Remaining: about a hundred loops in one function take seconds and a few hundred
 take a minute (in the ownership analysis, since removed; not measured again), and browsers keep the engine's stack.
 
-A limit that long programs now reach: one function with more than 512 bindings turns off the
-optimizer and typed vectors for the whole program (Task 38).
+One function with more than 512 bindings used to turn off the optimizer for the whole program.
+Task 38 removed that limit.
 
 ## Task 20: A slice of 32 or fewer elements copies the whole source
 
@@ -1278,11 +1278,16 @@ result depends on, and shows an annotation only if it compiles when pasted.
 
 ## Task 38: One long function slows down the whole program
 
-**Open**, and independent of how updates are done. A function with more than 512
-bindings makes `optimize_module_with_semantics` return the module as it is, and typed vectors are
-off for the module as well. A sieve next to a function that is called once took 4.3 s with 100
-lines in that function and 15.9 s with 300. The output is right. Give up on the one function only,
-or raise the limit where the stack is large.
+**Done.** A function with more than 512 bindings made the optimizer give up on the whole program.
+No pass of it uses the stack for each statement any more, so the limit is gone. Only nesting still
+uses the stack, and that has its own limit.
+
+By then the limit cost little: arrays update in place without the optimizer, and typed vectors no
+longer depend on it. Measuring it showed something else. A program that spends its time in one
+long-running loop can be slower with the optimizer: calling two small helpers on a record 200
+million times took 2.8 s with it and 2.1 s without, but about the same when the loop was split over
+many calls. The likely reason is that V8 does not switch a loop that is already running to its
+optimized code, while a helper that is called often gets that. Not confirmed, and open.
 
 ## Task 39: `.None` of an optional extern type is rejected
 
