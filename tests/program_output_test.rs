@@ -8,11 +8,18 @@ use std::process::Command;
 
 /// Compile `source` and return what it prints. `name` has to be unique among the tests.
 fn output_of(name: &str, source: &str) -> String {
+    output_of_modules(name, &[("program", source)])
+}
+
+/// The same for a program of several modules, of which the first is the entry.
+fn output_of_modules(name: &str, modules: &[(&str, &str)]) -> String {
     let dir = std::env::temp_dir().join(format!("twinkle-output-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let program = dir.join("program.tw");
+    for (module, source) in modules {
+        std::fs::write(dir.join(module).with_extension("tw"), source).unwrap();
+    }
+    let program = dir.join(modules[0].0).with_extension("tw");
     let wasm = dir.join("program.wasm");
-    std::fs::write(&program, source).unwrap();
     twinkle::cli::build::build_file(
         program.to_str().unwrap(),
         Some(wasm.to_str().unwrap()),
@@ -266,5 +273,40 @@ println("${total(3)} ${total(9)}")
     assert_eq!(
         output_of("assigned-option", source),
         "b2 changed0 none\n3 over 6"
+    );
+}
+
+/// Modules run in another order than they are compiled in. A variable inside a top-level
+/// statement of one must not be taken for a module variable of the other.
+#[test]
+fn a_module_variable_keeps_its_value_when_another_module_runs() {
+    let entry = r#"
+use zeta
+use alpha
+
+println("${alpha.all()} ${zeta.limit}")
+"#;
+    let zeta = r#"
+pub limit := 7
+
+for i in 0..3 {
+  half := i / 2
+  if half == 1 {
+    println("half ${half}")
+  }
+}
+"#;
+    let alpha = r#"
+one := 1
+two := 2
+three := 3
+four := 4
+
+pub fn all() Vector<Int> { [one, two, three, four] }
+"#;
+    let modules = [("entry", entry), ("zeta", zeta), ("alpha", alpha)];
+    assert_eq!(
+        output_of_modules("modules", &modules),
+        "half 1\n[1, 2, 3, 4] 7"
     );
 }

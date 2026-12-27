@@ -18,9 +18,20 @@ pub struct ExternImport {
     pub return_ty: Option<MonoType>,
 }
 
-/// Unique identifier for a local variable within a function
+/// Unique identifier for a local variable within a function, or for a module variable
+/// within the program
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LocalId(pub u32);
+
+impl LocalId {
+    /// Module variables have the ids from here on, so that no local of a function, and no
+    /// temporary that the compiler adds, is taken for one.
+    pub const FIRST_GLOBAL: u32 = 1 << 30;
+
+    pub fn is_global(self) -> bool {
+        self.0 >= Self::FIRST_GLOBAL
+    }
+}
 
 /// Unique identifier for a function in the module
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

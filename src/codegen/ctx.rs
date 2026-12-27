@@ -815,12 +815,7 @@ impl<'a> EmitCtx<'a> {
         self.module_global_monos = monos;
     }
 
-    /// The type of the module global that `local_id` names here. A local of the current
-    /// function with the same id is another variable.
     pub fn module_global_mono(&self, local_id: LocalId) -> Option<&MonoType> {
-        if self.local_map.contains_key(&local_id) && !self.in_init_func {
-            return None;
-        }
         self.module_global_monos.get(&local_id)
     }
 

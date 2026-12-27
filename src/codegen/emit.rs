@@ -839,7 +839,7 @@ fn collect_module_global_locals(anf: &AnfModule) -> Vec<crate::ir::LocalId> {
 
     let mut globals = referenced_outside_init
         .into_iter()
-        .filter(|id| bound_in_init.contains(id))
+        .filter(|id| id.is_global() && bound_in_init.contains(id))
         .collect::<Vec<_>>();
     globals.sort_by_key(|id| id.0);
     globals
@@ -9810,6 +9810,7 @@ mod tests {
 
     #[test]
     fn module_global_collection_ignores_init_temporaries_with_colliding_local_ids() {
+        let global = LocalId(LocalId::FIRST_GLOBAL + 1);
         let init = AnfFunctionDef {
             func_id: FuncId(1),
             name: "__init__".to_string(),
@@ -9822,13 +9823,13 @@ mod tests {
                     fields: vec![],
                 }),
                 body: Box::new(AnfExpr::Let {
-                    local: LocalId(1),
+                    local: global,
                     op: Box::new(AnfOp::AInit {
                         value: Atom::ALocal(LocalId(12)),
                     }),
                     body: Box::new(AnfExpr::Let {
                         local: LocalId(28),
-                        op: Box::new(AnfOp::AArrayLit(vec![Atom::ALocal(LocalId(1))])),
+                        op: Box::new(AnfOp::AArrayLit(vec![Atom::ALocal(global)])),
                         body: Box::new(AnfExpr::Atom(Atom::ALocal(LocalId(28)))),
                     }),
                 }),
@@ -9844,7 +9845,7 @@ mod tests {
             body: AnfExpr::Let {
                 local: LocalId(3),
                 op: Box::new(AnfOp::AInit {
-                    value: Atom::ALocal(LocalId(1)),
+                    value: Atom::ALocal(global),
                 }),
                 body: Box::new(AnfExpr::Atom(Atom::ALocal(LocalId(28)))),
             },
@@ -9859,7 +9860,7 @@ mod tests {
             module_global_locals: None,
         };
 
-        assert_eq!(collect_module_global_locals(&anf), vec![LocalId(1)]);
+        assert_eq!(collect_module_global_locals(&anf), vec![global]);
     }
 
     #[test]

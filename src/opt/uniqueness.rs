@@ -1715,7 +1715,7 @@ fn next_local_id(func: &AnfFunctionDef) -> u32 {
 }
 
 fn note_max(local: LocalId, max: &mut u32) {
-    if local.0 > *max {
+    if !local.is_global() && local.0 > *max {
         *max = local.0;
     }
 }

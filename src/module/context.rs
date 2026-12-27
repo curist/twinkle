@@ -136,7 +136,7 @@ impl CompileState {
             qualified_func_targets: HashMap::new(),
             method_func_targets: HashMap::new(),
             module_registry: HashMap::new(),
-            next_global_local_id: 0,
+            next_global_local_id: LocalId::FIRST_GLOBAL,
             lowered_modules: Vec::new(),
             entry_module_path: None,
             module_hashes: HashMap::new(),

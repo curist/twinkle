@@ -238,10 +238,9 @@ pub struct Lowerer {
     /// Functions reference these via GlobalLocal(id); __init__ owns the actual Let nodes.
     module_globals: HashMap<String, LocalId>,
     /// Absolute next GlobalLocal id to allocate; starts at global_local_start and advances
-    /// as module globals are collected.  Function allocators start here to avoid overlap.
+    /// as module globals are collected.
     next_global_id: u32,
     /// The starting offset for this module's global LocalIds.
-    /// For single-module compilation this is always 0.
     global_local_start: u32,
     /// "alias.name" → globally-unique LocalId for cross-module pub value references.
     qualified_value_globals: HashMap<String, LocalId>,
@@ -297,8 +296,8 @@ impl Lowerer {
             next_hoisted_id: prelude::USER_FUNC_START, // updated after user-func pass
             hoisted_functions: Vec::new(),
             module_globals: HashMap::new(),
-            next_global_id: 0,
-            global_local_start: 0,
+            next_global_id: LocalId::FIRST_GLOBAL,
+            global_local_start: LocalId::FIRST_GLOBAL,
             qualified_value_globals: HashMap::new(),
             qualified_func_targets: HashMap::new(),
             external_func_refs: HashMap::new(),
@@ -325,7 +324,7 @@ impl Lowerer {
             next_hoisted_id: input.next_func_id,
             hoisted_functions: Vec::new(),
             module_globals: HashMap::new(),
-            next_global_id: 0,
+            next_global_id: input.next_global_local_id,
             global_local_start: input.next_global_local_id,
             qualified_value_globals: input.qualified_value_globals,
             qualified_func_targets: input.qualified_func_targets,
@@ -634,9 +633,8 @@ impl Lowerer {
             return None;
         }
 
-        // Allocator for __init__: new locals start after the globals range,
-        // but all module globals are pre-bound to their stable LocalIds.
-        self.local_allocator = LocalAllocator::new_at(self.next_global_id);
+        // In __init__ the module globals are bound to their stable LocalIds.
+        self.local_allocator = LocalAllocator::new();
         for (name, &local_id) in &self.module_globals {
             self.local_allocator.bind(name.clone(), local_id);
         }
@@ -669,8 +667,7 @@ impl Lowerer {
     // -----------------------------------------------------------------------
 
     fn lower_function(&mut self, decl: &FunctionDecl) -> Option<FunctionDef> {
-        // Fresh LocalAllocator starting after the module globals range
-        self.local_allocator = LocalAllocator::new_at(self.next_global_id);
+        self.local_allocator = LocalAllocator::new();
 
         // Bind parameters
         let mut params = Vec::new();

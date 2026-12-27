@@ -152,15 +152,12 @@ fn collect_module_globals(module: &AnfModule) -> HashSet<LocalId> {
     let mut bound_in_init = HashSet::new();
     for func in &module.functions {
         if init_funcs.contains(&func.func_id) {
-            // Pin only source-level init bindings. ANF temporaries may collide
-            // numerically with locals from other functions because LocalId is
-            // function-scoped outside the module-global range.
             bound_in_init.extend(collect_init_binding_locals(&func.body));
         }
     }
 
     referenced_outside_init
         .into_iter()
-        .filter(|id| bound_in_init.contains(id))
+        .filter(|id| id.is_global() && bound_in_init.contains(id))
         .collect()
 }

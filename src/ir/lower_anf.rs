@@ -656,16 +656,21 @@ fn splice_atom_bind(anf: AnfExpr, result_local: LocalId) -> AnfExpr {
     }
 }
 
-/// Find the maximum LocalId used in a function (params + body).
+/// Find the maximum LocalId used in a function (params + body), without the module
+/// variables.
 fn max_local_id_in_func(func: &FunctionDef) -> u32 {
     let mut max = 0u32;
     for param in &func.params {
-        if param.0 > max {
-            max = param.0;
-        }
+        note_max(*param, &mut max);
     }
     max_local_id_in_expr(&func.body, &mut max);
     max
+}
+
+fn note_max(local: LocalId, max: &mut u32) {
+    if !local.is_global() && local.0 > *max {
+        *max = local.0;
+    }
 }
 
 /// Walk a `CoreExpr` and update `max` with the highest `LocalId` seen.
@@ -674,10 +679,10 @@ fn max_local_id_in_expr(expr: &CoreExpr, max: &mut u32) {
         CoreExprKind::Local(id)
         | CoreExprKind::GlobalLocal(id)
         | CoreExprKind::Let { local: id, .. }
-        | CoreExprKind::Assign { local: id, .. } => *max = id.0.max(*max),
+        | CoreExprKind::Assign { local: id, .. } => note_max(*id, max),
         CoreExprKind::MakeClosure { free_vars, .. } => {
             for id in free_vars {
-                *max = id.0.max(*max);
+                note_max(*id, max);
             }
         }
         CoreExprKind::Match { arms, .. } => {
@@ -692,11 +697,7 @@ fn max_local_id_in_expr(expr: &CoreExpr, max: &mut u32) {
 
 fn max_local_id_in_pattern(pattern: &CorePattern, max: &mut u32) {
     match pattern {
-        CorePattern::Var(id) => {
-            if id.0 > *max {
-                *max = id.0;
-            }
-        }
+        CorePattern::Var(id) => note_max(*id, max),
         CorePattern::Variant { fields, .. } => {
             for f in fields {
                 max_local_id_in_pattern(f, max);

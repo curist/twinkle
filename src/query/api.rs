@@ -62,7 +62,7 @@ pub fn default_query_context() -> QueryContext {
         module_aliases: default_module_aliases(),
         qualified_value_globals: HashMap::new(),
         qualified_func_targets: HashMap::new(),
-        next_global_local_id: 0,
+        next_global_local_id: LocalId::FIRST_GLOBAL,
     }
 }
 
