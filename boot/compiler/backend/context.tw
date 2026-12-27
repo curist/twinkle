@@ -2,6 +2,4 @@
 
 use compiler.resolver.{ResolvedEnv}
 
-pub type BackendContext = .{
-  env: ResolvedEnv,
-}
+pub type BackendContext = .{ env: ResolvedEnv }

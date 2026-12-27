@@ -261,13 +261,22 @@ pub fn suite() runner.Suite {
     .test("a vector built by collect", fn() { check_form(positive_source, .Int) })
     .test("a field copied through another local", fn() { check_form(field_read_copy_source, .Int) })
     .test("a parameter stored into a field", fn() { check_form(boxed_source, .Int) })
-    .test("a field given to an operation that makes a new vector", fn() { check_form(bad_consumer_source, .Int) })
+    .test(
+      "a field given to an operation that makes a new vector",
+      fn() { check_form(bad_consumer_source, .Int) },
+    )
     .test("one vector in two fields", fn() { check_form(multi_field_source, .Int) })
     .test("a vector as the payload of a variant", fn() { check_form(variant_payload_source, .Int) })
     .test("a field replaced by an update", fn() { check_form(record_update_source, .Int) })
     .test("two fields with a vector each", fn() { check_form(two_typed_fields_source, .Int) })
-    .test("the result of a call stored into a field", fn() { check_form(bool_call_result_field_source, .Bool) })
-    .test("a field picked from by index and stored back", fn() { check_form(bool_field_gather_result_source, .Bool) })
+    .test(
+      "the result of a call stored into a field",
+      fn() { check_form(bool_call_result_field_source, .Bool) },
+    )
+    .test(
+      "a field picked from by index and stored back",
+      fn() { check_form(bool_field_gather_result_source, .Bool) },
+    )
     .test("verify rejects a copy between vectors of two forms", fn() { verify_copy_probe(false) })
     .test("verify accepts a copy between vectors of one form", fn() { verify_copy_probe(true) })
 }

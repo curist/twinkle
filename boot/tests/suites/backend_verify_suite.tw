@@ -116,11 +116,7 @@ fn first_func(prepared: PreparedModule) PreparedFunc {
 }
 
 fn replace_func(prepared: PreparedModule, pf: PreparedFunc) PreparedModule {
-  .{
-    anf: prepared.anf,
-    closure_captures: prepared.closure_captures,
-    funcs: [pf],
-  }
+  .{ anf: prepared.anf, closure_captures: prepared.closure_captures, funcs: [pf] }
 }
 
 fn rewrite_func(pf: PreparedFunc, slots: Dict<Int, SlotInfo>) PreparedFunc {

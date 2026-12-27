@@ -26,22 +26,14 @@ pub fn dead_let_elim_with_pinned(expr: AnfExpr, pinned: Dict<Int, Bool>) ElimRes
   dead_let_inner(expr, uses, assigned)
 }
 
-fn dead_let_inner(
-  expr: AnfExpr,
-  uses: Dict<Int, Int>,
-  assigned: Dict<Int, Bool>,
-) ElimResult {
+fn dead_let_inner(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) ElimResult {
   case expr {
     .Let(_, _, _, _) => dead_let_spine(expr, uses, assigned),
     _ => .{ expr, changed: false },
   }
 }
 
-fn dead_let_spine(
-  expr: AnfExpr,
-  uses: Dict<Int, Int>,
-  assigned: Dict<Int, Bool>,
-) ElimResult {
+fn dead_let_spine(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) ElimResult {
   frames: Vector<DeadLetFrame> = []
   cur_expr := expr
   changed := false
@@ -52,8 +44,7 @@ fn dead_let_spine(
       .Let(local, op, sp, body) => {
         use_count := uses[local.id].unwrap_or(0)
 
-        if use_count == 0
-          and !set_has(assigned, local.id) and is_pure(op) and expr_is_pure(body) {
+        if use_count == 0 and !set_has(assigned, local.id) and is_pure(op) and expr_is_pure(body) {
           changed = true
         } else {
           op_result := dead_let_op(op, uses, assigned)
@@ -81,11 +72,7 @@ fn dead_let_spine(
 
 type OpElimResult = .{ op: AnfOp, changed: Bool }
 
-fn dead_let_op(
-  op: AnfOp,
-  uses: Dict<Int, Int>,
-  assigned: Dict<Int, Bool>,
-) OpElimResult {
+fn dead_let_op(op: AnfOp, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) OpElimResult {
   case op {
     .AIf(cond_e, then_e, else_e) => {
       then_r := dead_let_inner(then_e, uses, assigned)

@@ -23,11 +23,7 @@ type Forms = .{
   by_result: Dict<Int, Dict<String, FuncId>>,
 }
 
-type Ctx = .{
-  forms: Forms,
-  locals: Dict<Int, MonoType>,
-  globals: Dict<Int, MonoType>,
-}
+type Ctx = .{ forms: Forms, locals: Dict<Int, MonoType>, globals: Dict<Int, MonoType> }
 
 type LetOp = .{ local: LocalId, op: AnfOp, at: Span }
 
