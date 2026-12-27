@@ -4,6 +4,7 @@
 //! that both hover and definition can pattern-match on to do their specific work.
 
 use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart}
+use compiler.query.ast_path.{stmt_span}
 use compiler.query.util.{find_map}
 
 /// A node found at a byte offset, with context about where it sits.
@@ -11,61 +12,52 @@ pub type NodeContext = {
   ExprNode(Expr),
   FieldAccess(Expr, String, Expr),
   PatternNode(Pattern, Expr?),
+  /// In a statement, but in none of its expressions: on a name that it binds, on a type
+  /// annotation or on a keyword.
+  StmtNode(Stmt),
+  /// Between the statements of a block or the arms of a `case` or `cond`: on blank space or a
+  /// comment. The expression around it is not what is at the offset.
+  Gap,
 }
 
 /// Find the deepest AST node in a block containing `byte_offset`.
 pub fn find_node_in_block(block: Block, offset: Int) NodeContext? {
-  find_map(block.stmts, fn(stmt) { find_node_in_stmt(stmt, offset) }).or_else(fn() {
-    case block.tail {
-      .Some(expr) => find_node_in_expr(expr, offset),
-      .None => .None,
-    }
-  })
+  find_map(block.stmts, fn(stmt) { find_node_in_stmt(stmt, offset) })
+    .or_else(fn() { find_in_opt_expr(block.tail, offset) })
+    .or_else(fn() { gap_between(block.span.start + 1, block.span.end - 1, offset) })
+}
+
+// The braces are not part of a gap: they belong to the expression that has the block, whose
+// type is wanted after `{ .. }.`, for example.
+fn gap_between(start: Int, end: Int, offset: Int) NodeContext? {
+  if start <= offset and offset < end {
+    .Some(.Gap)
+  } else {
+    .None
+  }
 }
 
 pub fn find_node_in_stmt(stmt: Stmt, offset: Int) NodeContext? {
-  case stmt {
-    .Let(ls) => if ls.span.contains(offset) {
-      find_node_in_expr(ls.value, offset)
-    } else {
-      .None
-    },
-    .LetPattern(lp) => if lp.span.contains(offset) {
-      find_node_in_expr(lp.value, offset)
-    } else {
-      .None
-    },
-    .For(fs) => {
-      if !fs.span.contains(offset) {
-        return .None
-      }
-
-      find_in_opt_expr(fs.iter, offset)
-        .or_else(fn() { find_in_opt_expr(fs.condition, offset) })
-        .or_else(fn() { find_node_in_block(fs.body, offset) })
-    },
-    .Return(rs) => if rs.span.contains(offset) {
-      find_in_opt_expr(rs.value, offset)
-    } else {
-      .None
-    },
-    .Break(bs) => if bs.span.contains(offset) {
-      find_in_opt_expr(bs.value, offset)
-    } else {
-      .None
-    },
-    .Defer(ds) => if ds.span.contains(offset) {
-      find_node_in_expr(ds.expr, offset)
-    } else {
-      .None
-    },
-    .Expr(es) => if es.span.contains(offset) {
-      find_node_in_expr(es.expr, offset)
-    } else {
-      .None
-    },
-    _ => .None,
+  if !stmt_span(stmt).contains(offset) {
+    return .None
   }
+
+  in_expr: NodeContext? = case stmt {
+    .Let(ls) => find_node_in_expr(ls.value, offset),
+    .LetPattern(lp) => find_node_in_expr(lp.value, offset),
+    .For(fs) => find_in_opt_expr(fs.iter, offset)
+      .or_else(fn() { find_in_opt_expr(fs.condition, offset) })
+      .or_else(fn() { find_node_in_block(fs.body, offset) }),
+    .Return(rs) => find_in_opt_expr(rs.value, offset),
+    .Break(bs) => find_in_opt_expr(bs.value, offset),
+    .Defer(ds) => find_node_in_expr(ds.expr, offset),
+    .Expr(es) => find_node_in_expr(es.expr, offset),
+    .Continue(_) => .None,
+    .ErrorStmt(_) => .None,
+  }
+  in_expr.or_else(fn() {
+    .Some(.StmtNode(stmt))
+  })
 }
 
 fn find_in_opt_expr(opt: Expr?, offset: Int) NodeContext? {
@@ -115,12 +107,14 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
     .If(cond_e, then_block, else_expr) => find_node_in_expr(cond_e, offset)
       .or_else(fn() { find_node_in_block(then_block, offset) })
       .or_else(fn() { find_in_opt_expr(else_expr, offset) }),
-    .Case(scrutinee, arms, _) => find_node_in_expr(scrutinee, offset).or_else(fn() { find_node_in_case_arms(
-      arms,
-      scrutinee,
+    .Case(scrutinee, arms, case_end) => find_node_in_expr(scrutinee, offset)
+      .or_else(fn() { find_node_in_case_arms(arms, scrutinee, offset) })
+      .or_else(fn() { gap_between(scrutinee.span.end, case_end.brace, offset) }),
+    .Cond(arms) => find_node_in_cond_arms(arms, offset).or_else(fn() { gap_between(
+      expr.span.start + "cond".len(),
+      expr.span.end - 1,
       offset,
     ) }),
-    .Cond(arms) => find_node_in_cond_arms(arms, offset),
     .Array(elems) => find_node_in_exprs(elems, offset),
     .Tuple(elems) => find_node_in_exprs(elems, offset),
     .Record(entries) => find_node_in_entries(entries, offset),

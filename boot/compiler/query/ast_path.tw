@@ -215,7 +215,7 @@ fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef> {
   prefix
 }
 
-fn stmt_span(stmt: Stmt) Span {
+pub fn stmt_span(stmt: Stmt) Span {
   case stmt {
     .Let(s) => s.span,
     .LetPattern(s) => s.span,

@@ -79,6 +79,83 @@ fn is_null_result(step: server_core.Step) Bool!String {
   }
 }
 
+/// The one-line source text that a hover highlights, or `.None` for no hover.
+fn highlighted_text(step: server_core.Step, source: String) String?!String {
+  if try is_null_result(step) {
+    return .Ok(.None)
+  }
+
+  range := try step.outgoing[0].decode(json.field("result", json.field("range", json.raw())))
+  start_line := try range.decode(json.field("start", json.field("line", json.int())))
+  start_char := try range.decode(json.field("start", json.field("character", json.int())))
+  end_line := try range.decode(json.field("end", json.field("line", json.int())))
+  end_char := try range.decode(json.field("end", json.field("character", json.int())))
+
+  if start_line != end_line {
+    return .Err("the highlighted range covers lines ${start_line} to ${end_line}")
+  }
+
+  .Ok(.Some(source.split("\n")[start_line].slice(start_char, end_char)))
+}
+
+/// Hover on the start of each part of `marked` that is between two `§`. It has to give the
+/// type expected for that part and highlight exactly the part, or give nothing for `.None`.
+fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
+  parts := marked.split("§")
+  try assert.equal(parts.len(), expected.len() * 2 + 1)
+  source := parts.join("")
+  state := state_with_doc("file:///a.tw", source)
+  before := ""
+
+  for part, i in parts {
+    if i % 2 == 1 {
+      lines := before.split("\n")
+      line := lines.len() - 1
+      step := state.handle_message(hover_request(i, "file:///a.tw", line, lines[line].len()))
+      place := "`${part}` on line ${line}"
+      highlighted := try highlighted_text(step, source).map_err(fn(e) {
+        "${place}: ${e}"
+      })
+
+      case expected[i / 2] {
+        .Some(content) => {
+          if highlighted.is_none() {
+            return .Err("${place}: no hover")
+          }
+
+          try assert.equal((place, try hover_content(step)), (place, "```twinkle\n${content}\n```"))
+          try assert.equal((place, highlighted), (place, .Some(part)))
+        },
+        .None => try assert.equal((place, highlighted), (place, .None)),
+      }
+    }
+
+    before = .concat(part)
+  }
+
+  .Ok({})
+}
+
+/// One binder of each kind, as the statements of a block that has `num: Int`.
+binders := "§name§ := (1, \"x\"); §noted§: §Int§ = 3; (§pa§, (§pb§, _)) := (2, (\"y\", 1.5)); §num§ = 2; (§num§, §name§) = (1, (2, \"z\")); for §el§, §ix§ in [\"a\"] {}; for (§fa§, §fb§), §fi§ in [(1, \"b\")] {}"
+
+/// What hovering on each of them shows.
+binder_types: Vector<String?> = [
+  .Some("(Int, String)"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("String"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("(Int, String)"),
+  .Some("String"),
+  .Some("Int"),
+  .Some("Int"),
+  .Some("String"),
+  .Some("Int"),
+]
+
 pub fn suite() runner.Suite {
   runner
     .suite("lsp hover")
@@ -812,6 +889,109 @@ pub fn suite() runner.Suite {
         try assert.str_contains(content, "fn compare(value: Self, other: Self) Order")
         try assert.str_contains(content, "Contract method from")
         try assert.str_contains(content, "Ord")
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on a name shows its own type in every kind of block",
+      fn() {
+        for before_and_after in [
+          ("fn run(num: Int) {\n", "\n}\n"),
+          ("fn run(num: Int) {\n  f := fn() {\n", "\n}\n  f()\n}\n"),
+          ("fn run(num: Int) {\n  if num > 0 {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  if num > 0 {} else {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  for num > 0 {\n", "\n}\n}\n"),
+          ("fn run(num: Int) {\n  case num { 1 => {\n", "\n}, _ => {} }\n}\n"),
+          ("fn run(num: Int) {\n  cond { num > 0 => {\n", "\n}, _ => {} }\n}\n"),
+          ("fn run(num: Int) {\n  xs := collect _x in [1] {\n", "\n 1 }\n  xs.len()\n}\n"),
+          ("fn run(num: Int) Int {\n  1 + {\n", "\n 1 }\n}\n"),
+          ("num := 0\nif num > 0 {\n", "\n}\n"),
+        ] {
+          (before, after) := before_and_after
+          try check_marked_hovers("${before}${binders}${after}", binder_types)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "hover on the names of a tuple pattern shows the type of each",
+      fn() {
+        try check_marked_hovers(
+          "xs := [(1, \"a\")]\nys := collect (§n§, §s§), §i§ in xs { (i, s, n) }\n",
+          [.Some("Int"), .Some("String"), .Some("Int")],
+        )
+        try check_marked_hovers(
+          "p := (1, (\"a\", 1.5))\ncase p { (§a§, (§b§, §c§)) => {} }\n",
+          [.Some("Int"), .Some("String"), .Some("Float")],
+        )
+        check_marked_hovers(
+          "p: (Int?, String)? = .None\ncase p { .§Some§((.§Some§(§n§), §s§)) => {}, _ => {} }\n",
+          [
+            .Some("Option.Some((Int?, String))"),
+            .Some("Option.Some(Int)"),
+            .Some("Int"),
+            .Some("String"),
+          ],
+        )
+      },
+    )
+    .test(
+      "hover on the second name of a loop over a dict shows the type of the values",
+      fn() {
+        check_marked_hovers(
+          "d: Dict<String, Float> = Dict.new()\nfor §k§, §v§ in d {}\nxs := collect §ck§, §cv§ in d { 1 }\n",
+          [.Some("String"), .Some("Float"), .Some("String"), .Some("Float")],
+        )
+      },
+    )
+    .test(
+      "hover on a variant pattern highlights the name of the variant",
+      fn() {
+        check_marked_hovers(
+          "type Shape = { Dot, Circle(Float) }\ns := Shape.Dot\ncase s { §Shape§.§Circle§(§r§) => {}, .§Dot§ => {} }\ncase s { §Circle§(_) => {}, _ => {} }\n",
+          [
+            .Some("Shape"),
+            .Some("Shape.Circle(Float)"),
+            .Some("Float"),
+            .Some("Shape.Dot"),
+            .Some("Shape.Circle(Float)"),
+          ],
+        )
+      },
+    )
+    .test(
+      "hover where a block has nothing with a type gives nothing",
+      fn() {
+        try check_marked_hovers(
+          "fn run(num: Int) {\n  f := fn() {\n§  §\n    §// note§\n    a §:=§ 1\n    §for§ x §in§ [1] {§ § }\n    §return§ a\n  }\n  f()\n}\n",
+          [.None, .None, .None, .None, .None, .None, .None],
+        )
+        try check_marked_hovers(
+          "x := 1\ny := case x {\n  §// note§\n  1 §=>§ 2,\n§  §\n  _ => 3,\n  §// end§\n}\n",
+          [.None, .None, .None, .None],
+        )
+        try check_marked_hovers(
+          "x := 1\ny := cond {\n  §// note§\n  x > 1 §=>§ 2,\n§  §\n  _ => 3,\n  §// end§\n}\n",
+          [.None, .None, .None, .None],
+        )
+        check_marked_hovers(
+          "x := 1\ny := if x > 0 {\n  §// note§\n  1\n} else {\n§  §\n  2\n}\nz := collect i in [1] {\n  §// note§\n  i\n}\n",
+          [.None, .None, .None],
+        )
+      },
+    )
+    .test(
+      "hover on the keyword of an expression shows its type",
+      fn() {
+        for value in ["if true { 1 } else { 2 }", "case 1 { _ => 2 }", "cond { _ => 2 }"] {
+          source := "x := ${value}\n"
+          state := state_with_doc("file:///a.tw", source)
+          step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
+          try assert.equal(try hover_content(step), "```twinkle\nInt\n```")
+          try assert.equal(try highlighted_text(step, source), .Some(value))
+        }
+
         .Ok({})
       },
     )

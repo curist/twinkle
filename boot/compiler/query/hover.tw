@@ -1,15 +1,15 @@
 //! Hover query: find the type of the expression at a given byte offset.
 
 use compiler.ast.{
-  Block, CollectExpr, Expr, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Param,
-  Pattern, RecordField, Stmt, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
+  Block, Expr, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Param, Pattern, RecordField,
+  Stmt, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
 use compiler.checker.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name, spec}
 use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.parser
-use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
+use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
 use compiler.query.call_resolve
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map, find_map_indexed}
@@ -330,124 +330,75 @@ fn hover_type_params(ctx: HoverContext, params: Vector<TypeParam>) HoverResult? 
 
 // ── Shared walker integration ──────────────────────────────────────
 fn hover_block(ctx: HoverContext, block: Block) HoverResult? {
-  // Check stmt-level specials first (let names, for patterns/indices)
-  find_map(block.stmts, fn(stmt) { ctx.hover_stmt_special(stmt) }).or_else(fn() {
-    // Shared walker for expr-level
-    node := try find_node_in_block(block, ctx.offset)
-    ctx.hover_for_node(node)
-  })
+  node := try find_node_in_block(block, ctx.offset)
+  ctx.hover_for_node(node)
 }
 
 fn hover_stmt(ctx: HoverContext, stmt: Stmt) HoverResult? {
-  ctx
-    .hover_stmt_special(stmt)
-    .or_else(fn() {
-      node := try find_node_in_stmt(stmt, ctx.offset)
-      ctx.hover_for_node(node)
-    })
-}
-
-fn hover_stmt_special(ctx: HoverContext, stmt: Stmt) HoverResult? {
-  case stmt {
-    .Let(ls) => ctx.hover_let_stmt(ls),
-    .LetPattern(lp) => ctx.hover_let_pattern_stmt(lp),
-    .For(fs) => ctx.hover_for_stmt(fs),
-    _ => .None,
-  }
-}
-
-// Hover over a destructured leaf name: descend the binder pattern to the leaf
-// whose span covers the offset, projecting the RHS type positionally (tuple
-// field types are the Named type's args) to report that leaf's type.
-fn hover_let_pattern_stmt(ctx: HoverContext, lp: LetPatternStmt) HoverResult? {
-  if !lp.span.contains(ctx.offset) {
-    return .None
-  }
-
-  val_ty := try ctx.typed.type_map[lp.value.id]
-  ctx.hover_pattern_leaf(lp.pattern, val_ty).or_else(fn() { ctx.hover_optional_type_expr(lp.ty) })
-}
-
-fn hover_pattern_leaf(ctx: HoverContext, pat: Pattern, ty: MonoType) HoverResult? {
-  case pat.kind {
-    .Ident(_) => if pat.span.contains(ctx.offset) {
-      .Some(.{ content: ty_to_string_env(ctx.typed.env, ty), span: pat.span })
-    } else {
-      .None
-    },
-    .Tuple(subs) => {
-      field_tys := case ty {
-        .Named(_, args) => args,
-        _ => [],
-      }
-
-      for i in 0..subs.len() {
-        if subs[i].span.contains(ctx.offset) {
-          sub_ty := if i < field_tys.len() {
-            field_tys[i]
-          } else {
-            MonoType.Void
-          }
-          return ctx.hover_pattern_leaf(subs[i], sub_ty)
-        }
-      }
-
-      .None
-    },
-    _ => .None,
-  }
-}
-
-fn hover_let_stmt(ctx: HoverContext, ls: LetStmt) HoverResult? {
-  if !ls.span.contains(ctx.offset) {
-    return .None
-  }
-
-  if ls.name_span.contains(ctx.offset) {
-    case ctx.typed.type_map[ls.value.id] {
-      .Some(ty) => return .Some(
-        .{ content: ty_to_string_env(ctx.typed.env, ty), span: ls.name_span },
-      ),
-      .None => {},
-    }
-  }
-
-  ctx.hover_optional_type_expr(ls.ty)
-}
-
-fn hover_for_stmt(ctx: HoverContext, fs: ForStmt) HoverResult? {
-  if !fs.span.contains(ctx.offset) {
-    return .None
-  }
-
-  ctx.hover_for_pattern(fs).or_else(fn() { ctx.hover_for_index(fs) })
-}
-
-fn hover_for_pattern(ctx: HoverContext, fs: ForStmt) HoverResult? {
-  ps := try fs.pattern_span
-
-  if !ps.contains(ctx.offset) {
-    return .None
-  }
-
-  iter := try fs.iter
-  ty := try ctx.hover_iter_element_type(iter)
-  .Some(.{ content: ty_to_string_env(ctx.typed.env, ty), span: ps })
-}
-
-fn hover_for_index(ctx: HoverContext, fs: ForStmt) HoverResult? {
-  is := try fs.index_span
-
-  if !is.contains(ctx.offset) {
-    return .None
-  }
-
-  .Some(.{ content: ty_to_string_env(ctx.typed.env, .Int), span: is })
-}
-
-fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
-  node := try find_node_in_expr(expr, ctx.offset)
+  node := try find_node_in_stmt(stmt, ctx.offset)
   ctx.hover_for_node(node)
+}
+
+// Hover on the part of a statement that is in none of its expressions: a name that it binds
+// or gives another value, or a type annotation.
+fn hover_binding(ctx: HoverContext, stmt: Stmt) HoverResult? {
+  case stmt {
+    .Let(ls) => ctx.hover_let_name(ls).or_else(fn() { ctx.hover_optional_type_expr(ls.ty) }),
+    .LetPattern(lp) => ctx
+      .hover_let_pattern(lp)
+      .or_else(fn() { ctx.hover_optional_type_expr(lp.ty) }),
+    .For(fs) => ctx.hover_loop_names(fs.iter, fs.pattern_span, fs.element_pattern, fs.index_span),
+    _ => .None,
+  }
+}
+
+fn hover_let_name(ctx: HoverContext, ls: LetStmt) HoverResult? {
+  ty := try ctx.typed.type_map[ls.value.id]
+  ctx.hover_name(ls.name_span, ty)
+}
+
+fn hover_let_pattern(ctx: HoverContext, lp: LetPatternStmt) HoverResult? {
+  ty := try ctx.typed.type_map[lp.value.id]
+  ctx.hover_pattern(lp.pattern, ty)
+}
+
+/// Hover on what a `for` or `collect` over `iter` binds: the element, as a name or a tuple
+/// pattern, and the index, which over a dict is the value of the key.
+fn hover_loop_names(
+  ctx: HoverContext,
+  iter: Expr?,
+  name_span: Span?,
+  element_pattern: Pattern?,
+  index_span: Span?,
+) HoverResult? {
+  iterated := try iter
+  elem_ty := try ctx.hover_iter_element_type(iterated)
+
+  element := case element_pattern {
+    .Some(pat) => ctx.hover_pattern(pat, elem_ty),
+    .None => ctx.hover_optional_name(name_span, elem_ty),
+  }
+  element.or_else(fn() { ctx.hover_optional_name(index_span, ctx.loop_index_type(iterated)) })
+}
+
+fn loop_index_type(ctx: HoverContext, iter: Expr) MonoType {
+  case ctx.typed.type_map[iter.id] {
+    .Some(.Dict(_, value)) => value,
+    _ => .Int,
+  }
+}
+
+fn hover_name(ctx: HoverContext, name_span: Span, ty: MonoType) HoverResult? {
+  if name_span.contains(ctx.offset) {
+    .Some(.{ content: ty_to_string_env(ctx.typed.env, ty), span: name_span })
+  } else {
+    .None
+  }
+}
+
+fn hover_optional_name(ctx: HoverContext, name_span: Span?, ty: MonoType) HoverResult? {
+  span := try name_span
+  ctx.hover_name(span, ty)
 }
 
 fn hover_for_node(ctx: HoverContext, node: NodeContext) HoverResult? {
@@ -457,7 +408,9 @@ fn hover_for_node(ctx: HoverContext, node: NodeContext) HoverResult? {
     .ExprNode(expr) => case expr.kind {
       .Ident(name) => ctx.hover_ident_expr(expr, name),
       .Closure(params, _, _) => ctx.hover_closure_expr(expr, params),
-      .Collect(ce) => ctx.hover_collect_expr(ce).or_else(fn() { expr_type(expr, typed) }),
+      .Collect(ce) => ctx
+        .hover_loop_names(ce.iter, ce.pattern_span, ce.element_pattern, ce.index_span)
+        .or_else(fn() { expr_type(expr, typed) }),
       .Variant(name, _) => ctx.hover_variant_expr(expr, name),
       _ => expr_type(expr, typed),
     },
@@ -476,14 +429,12 @@ fn hover_for_node(ctx: HoverContext, node: NodeContext) HoverResult? {
       scrutinee_ty := try typed.type_map[s.id]
       ctx.hover_pattern(pat, scrutinee_ty)
     },
+    .StmtNode(stmt) => ctx.hover_binding(stmt),
+    .Gap => .None,
   }
 }
 
 // ── Hover helpers ──────────────────────────────────────────────────
-fn hover_collect_expr(ctx: HoverContext, ce: CollectExpr) HoverResult? {
-  ctx.hover_collect_pattern(ce).or_else(fn() { ctx.hover_collect_index(ce) })
-}
-
 fn hover_iter_element_type(ctx: HoverContext, iter: Expr) MonoType? {
   case ctx.typed.iterable_lowering[iter.id] {
     .Some(info) => .Some(info.elem_ty),
@@ -492,28 +443,6 @@ fn hover_iter_element_type(ctx: HoverContext, iter: Expr) MonoType? {
       .None => .None,
     },
   }
-}
-
-fn hover_collect_pattern(ctx: HoverContext, ce: CollectExpr) HoverResult? {
-  ps := try ce.pattern_span
-
-  if !ps.contains(ctx.offset) {
-    return .None
-  }
-
-  iter := try ce.iter
-  ty := try ctx.hover_iter_element_type(iter)
-  .Some(.{ content: ty_to_string_env(ctx.typed.env, ty), span: ps })
-}
-
-fn hover_collect_index(ctx: HoverContext, ce: CollectExpr) HoverResult? {
-  is := try ce.index_span
-
-  if !is.contains(ctx.offset) {
-    return .None
-  }
-
-  .Some(.{ content: ty_to_string_env(ctx.typed.env, .Int), span: is })
 }
 
 fn hover_ident_expr(ctx: HoverContext, expr: Expr, name: String) HoverResult? {
@@ -599,7 +528,7 @@ fn hover_closure_param_name(ctx: HoverContext, p: Param, i: Int, param_types: Ve
 }
 
 fn hover_variant_expr(ctx: HoverContext, expr: Expr, name: String) HoverResult? {
-  name_span := variant_pattern_name_span(expr.span, name)
+  name_span := name_span_from(expr.span, expr.span.start + 1, name)
 
   if name_span.contains(ctx.offset) {
     ty := try ctx.typed.type_map[expr.id]
@@ -790,28 +719,49 @@ fn type_def_hover(def: ResolvedTypeDef, span: Span) HoverResult? {
 }
 
 // ── Pattern hover ──────────────────────────────────────────────────
+// Hover on a part of a pattern for values of type `expected`.
 fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResult? {
   if !pat.span.contains(ctx.offset) {
     return .None
   }
 
   case pat.kind {
-    .Ident(_) => .Some(.{ content: ty_to_string_env(ctx.typed.env, expected), span: pat.span }),
-    .Variant(name, subs) => ctx.hover_variant_pattern_parts(pat, name, subs, expected),
-    .QualifiedVariant(_, name, subs) => ctx.hover_variant_pattern_parts(pat, name, subs, expected),
-    .Tuple(subs) => ctx.hover_subpatterns(subs, []),
+    .Ident(_) => ctx.hover_name(pat.span, expected),
+    .Variant(name, subs) => {
+      // The dot of `.Some(x)` can be left out.
+      start := pat.span.start
+      name_start := if ctx.source.slice(start, start + 1) == "." {
+        start + 1
+      } else {
+        start
+      }
+      ctx.hover_variant_pattern(name_span_from(pat.span, name_start, name), name, subs, expected)
+    },
+    .QualifiedVariant(segments, name, subs) => {
+      qualifier := name_span_from(pat.span, pat.span.start, segments.join("."))
+      name_span := name_span_from(pat.span, qualifier.end + 1, name)
+      ctx
+        .hover_type_path(.{ segments, type_args: [], span: qualifier })
+        .or_else(fn() { ctx.hover_variant_pattern(name_span, name, subs, expected) })
+    },
+    .Tuple(subs) => ctx.hover_subpatterns(
+      subs,
+      case expected {
+        .Named(_, elem_types) => elem_types,
+        _ => [],
+      },
+    ),
     _ => .None,
   }
 }
 
-fn hover_variant_pattern_parts(
+fn hover_variant_pattern(
   ctx: HoverContext,
-  pat: Pattern,
+  name_span: Span,
   name: String,
   subs: Vector<Pattern>,
   expected: MonoType,
 ) HoverResult? {
-  name_span := variant_pattern_name_span(pat.span, name)
   info := try variant_info_for_type(ctx.typed.env, expected, name)
 
   if name_span.contains(ctx.offset) {
@@ -825,18 +775,15 @@ fn hover_subpatterns(ctx: HoverContext, subs: Vector<Pattern>, field_types: Vect
   find_map_indexed(
     subs,
     fn(p, i) {
-      if i < field_types.len() {
-        ctx.hover_pattern(p, field_types[i])
-      } else {
-        .None
-      }
+      ty := try field_types.get(i)
+      ctx.hover_pattern(p, ty)
     },
   )
 }
 
-fn variant_pattern_name_span(pat_span: Span, name: String) Span {
-  start := pat_span.start + 1
-  .{ file_id: pat_span.file_id, start, end: start + name.len() }
+// The place of `name`, which starts at `start` in the file of `around`.
+fn name_span_from(around: Span, start: Int, name: String) Span {
+  .{ file_id: around.file_id, start, end: start + name.len() }
 }
 
 // ── Variant info ───────────────────────────────────────────────────
