@@ -303,6 +303,22 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "slice clamps bounds that need more than 32 bits",
+      fn() {
+        s := "abc"
+        far := [4294967297, 9223372036854775807]
+
+        for end in far {
+          try assert.equal(s.slice(0, end), "abc")
+          try assert.equal(s.slice(end, end), "")
+          try assert.equal(s.slice(0 - end, 2), "ab")
+        }
+
+        try assert.equal(s.slice(1, 4294967297), "bc")
+        .Ok({})
+      },
+    )
 }
 
 /// Assert that s.code_point_at(idx) == Some(expected)

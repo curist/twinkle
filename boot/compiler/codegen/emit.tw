@@ -2929,12 +2929,18 @@ fn emit_intrinsic_string_get(
 }
 
 // ── string_slice: s.slice(start, end) ──────────────────────────────────
-// Emit max(arg, 0) as i32: select(val, 0, val >= 0) then i32.wrap
+// The i32 nearest to arg that is not negative. No string is longer than the largest i32.
 fn emit_clamped_i32(arg: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
-  buf2 := emit_atom(arg, ctx, buf) // val (i64)
-  buf3 := buf2.append(.I64Const(0)) // 0 (i64)
-  buf4 := emit_atom(arg, ctx, buf3) // val again
-  buf4.append(.I64Const(0)).append(.I64GeS).append(.Select).append(.I32WrapI64)
+  largest := 2147483647
+  case arg {
+    .ALitInt(n) => return buf.append(.I32Const(n.clamp(0, largest))),
+    _ => {},
+  }
+
+  buf = emit_atom(arg, ctx, buf).append(.I64Const(largest))
+  buf = emit_atom(arg, ctx, buf).concat([.I64Const(largest), .I64LtS, .Select])
+  buf = emit_atom(arg, ctx, buf.append(.I64Const(0)))
+  buf.concat([.I64Const(0), .I64GeS, .Select, .I32WrapI64])
 }
 
 fn emit_intrinsic_string_slice(

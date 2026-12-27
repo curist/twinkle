@@ -2847,12 +2847,12 @@ fn pvec_promote_full_tail_fn(f: PVecFamily) FuncDef {
 // boxed Vector<Int> (read via get + BoxedInt decode); only vec and the result
 // are family-typed.
 fn pvec_gather_fn(f: PVecFamily) FuncDef {
-  // p0=vec, p1=idx (PVec); L2=n, L3=builder, L4=i, L5=k
+  // p0=vec, p1=idx (PVec); L2=n, L3=builder, L4=i, L5=k, L6=k as in the source
   .{
     name: f.gather_name,
     params: [f.pvec_null, pvec_null()],
     results: [f.pvec_ref],
-    locals: [.I32, arr_null(), .I32, .I32],
+    locals: [.I32, arr_null(), .I32, .I32, .I64],
     body: [
       .LocalGet(1),
       .Call("len"),
@@ -2878,6 +2878,15 @@ fn pvec_gather_fn(f: PVecFamily) FuncDef {
               .Call("get"),
               .RefCast(false, .Named(t_BOXED_INT)),
               .StructGet(t_BOXED_INT, 0),
+              .LocalTee(6),
+              .I64Const(2147483648),
+              .I64LtU,
+              .If(
+                .None,
+                [],
+                [.LocalGet(6), .LocalGet(0), .Call(f.len_name), .Call("__panic_oob"), .Unreachable],
+              ),
+              .LocalGet(6),
               .I32WrapI64,
               .LocalSet(5),
               .LocalGet(3),
@@ -4932,14 +4941,14 @@ fn pop_tail_fn() FuncDef {
 
 // gather(vec: PVec?, idx: PVec?) -> PVec
 // Build a vector where result[i] = vec[idx[i]]. The index vector stores Int
-// elements as BoxedInt anyrefs; truncate to i32 before calling get.
+// elements as BoxedInt anyrefs; an index that does not fit i32 is out of bounds.
 fn gather_fn() FuncDef {
-  // p0=vec, p1=idx; L2=n, L3=builder, L4=i, L5=k
+  // p0=vec, p1=idx; L2=n, L3=builder, L4=i, L5=k, L6=k as in the source
   .{
     name: "gather",
     params: [pvec_null(), pvec_null()],
     results: [pvec_ref()],
-    locals: [.I32, arr_null(), .I32, .I32],
+    locals: [.I32, arr_null(), .I32, .I32, .I64],
     body: [
       .LocalGet(1),
       .Call("len"),
@@ -4965,6 +4974,15 @@ fn gather_fn() FuncDef {
               .Call("get"),
               .RefCast(false, .Named(t_BOXED_INT)),
               .StructGet(t_BOXED_INT, 0),
+              .LocalTee(6),
+              .I64Const(2147483648),
+              .I64LtU,
+              .If(
+                .None,
+                [],
+                [.LocalGet(6), .LocalGet(0), .Call("len"), .Call("__panic_oob"), .Unreachable],
+              ),
+              .LocalGet(6),
               .I32WrapI64,
               .LocalSet(5),
               .LocalGet(3),
@@ -5027,9 +5045,8 @@ fn elem_f64() VecElem {
 //
 // The merge ping-pongs between `src` and `aux`, doubling the run width each
 // pass; the final `src` handle holds the sorted data. The merge is stable:
-// on a tie the element from the left run is taken first. Float NaN behavior is
-// preserved from the old f64 path because the descriptor uses the same f64.le
-// instruction.
+// on a tie the element from the left run is taken first. NaN comes last, like with
+// `sort_by(Float.compare)`.
 fn sort_typed_fn(e: VecElem) FuncDef {
   p_vec := 0
   l_n := 1
@@ -5154,6 +5171,15 @@ fn sort_between(
   l_j := 10
   l_k := 11
   l_tmp := 12
+
+  left: Vector<Instr> = [.LocalGet(l_src), .RefAsNonNull, .LocalGet(l_i), .ArrayGet(e.arr_ty)]
+  right: Vector<Instr> = [.LocalGet(l_src), .RefAsNonNull, .LocalGet(l_j), .ArrayGet(e.arr_ty)]
+  take_left := left.concat(right).append(e.le_op)
+
+  // NaN is neither below nor above a number, but `Float.compare` puts it after all of them.
+  if e.elem_ty == ValType.F64 {
+    take_left = .concat(right).concat(right).concat([.F64Ne, .I32Or])
+  }
 
   // p0=vec; L1=n, L2=src(typed[]), L3=aux(typed[]), L4=i/loop, L5=builder,
   // L6=width, L7=lo, L8=mid, L9=hi, L10=j, L11=k, L12=tmp(typed[])
@@ -5293,16 +5319,7 @@ fn sort_between(
                                             .I32Add,
                                             .LocalSet(l_i),
                                           ],
-                                          [
-                                            .LocalGet(l_src),
-                                            .RefAsNonNull,
-                                            .LocalGet(l_i),
-                                            .ArrayGet(e.arr_ty),
-                                            .LocalGet(l_src),
-                                            .RefAsNonNull,
-                                            .LocalGet(l_j),
-                                            .ArrayGet(e.arr_ty),
-                                            e.le_op,
+                                          take_left.append(
                                             .If(
                                               .Some(e.elem_ty),
                                               [
@@ -5326,7 +5343,7 @@ fn sort_between(
                                                 .LocalSet(l_j),
                                               ],
                                             ),
-                                          ],
+                                          ),
                                         ),
                                       ],
                                     ),

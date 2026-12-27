@@ -710,4 +710,42 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "range_step stops at the largest and smallest Int",
+      fn() {
+        max := 9223372036854775807
+        min := -9223372036854775808
+        up := collect x in range_step(max - 7, max, 5) {
+          x
+        }
+        down := collect x in range_step(min + 7, min, -5) {
+          x
+        }
+        across := collect x in range_step(min, max, max) {
+          x
+        }
+        try assert.equal(up, [max - 7, max - 2])
+        try assert.equal(down, [min + 7, min + 2])
+        try assert.equal(across, [min, -1, max - 1])
+        try assert.equal(
+          collect x in range_step(0, 7, 3) {
+            x
+          },
+          [0, 3, 6],
+        )
+        try assert.equal(
+          collect x in range_step(7, 0, -3) {
+            x
+          },
+          [7, 4, 1],
+        )
+        try assert.equal(
+          (collect x in range_step(max, max, 5) {
+            x
+          }).len(),
+          0,
+        )
+        .Ok({})
+      },
+    )
 }

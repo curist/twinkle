@@ -5,7 +5,7 @@ use compiler.builder_family.{BuilderConfig, vector_builder_config}
 use compiler.builtin_refs
 use compiler.checker.{IterableLoweringKind}
 use compiler.core_fold.{fold_children, map_children}
-use compiler.core_ir.{CoreExpr, CoreExprKind, CorePattern, FieldId, LocalId, MatchArm}
+use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, CorePattern, FieldId, LocalId, MatchArm}
 use compiler.lower_core.collect_helpers.{collect_builder_push, global_func_call}
 use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{rewrite_index_loop_continue}
@@ -246,16 +246,37 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
     ty: bool_ty,
     span: s,
   }
-  done_if_positive := CoreExpr.{
-    kind: .BinOp(.Ge, current_value, record_get_expr(range_local, end_fid, int_ty, s)),
-    ty: bool_ty,
-    span: s,
+  int_lit := fn(n: Int) CoreExpr {
+    .{ kind: .LitInt(n), ty: int_ty, span: s }
   }
-  done_if_negative := CoreExpr.{
-    kind: .BinOp(.Le, current_value, record_get_expr(range_local, end_fid, int_ty, s)),
-    ty: bool_ty,
-    span: s,
+  bool_op := fn(op: BinOp, left: CoreExpr, right: CoreExpr) CoreExpr {
+    .{ kind: .BinOp(op, left, right), ty: bool_ty, span: s }
   }
+  choose := fn(test: CoreExpr, then: CoreExpr, otherwise: CoreExpr) CoreExpr {
+    .{ kind: .If(test, then, otherwise), ty: bool_ty, span: s }
+  }
+  step_value := record_get_expr(range_local, step_fid, int_ty, s)
+  end_value := record_get_expr(range_local, end_fid, int_ty, s)
+
+  // A step of more than one may go past the largest or smallest Int, and wrap, without
+  // meeting `end`. The value is then on the wrong side of the one before it. With a step of
+  // one, as in `a..b`, only the first comparison is left after constant folding.
+  previous_value := CoreExpr.{ kind: .BinOp(.Sub, current_value, step_value), ty: int_ty, span: s }
+  is_done := fn(reached: BinOp, long_step: BinOp, unit: Int, wrapped: BinOp) CoreExpr {
+    at_end := bool_op(reached, current_value, end_value)
+    has_wrapped := choose(
+      bool_op(.Gt, local_expr(setup.idx_local, int_ty, s), int_lit(0)),
+      bool_op(wrapped, current_value, previous_value),
+      .{ kind: .LitBool(false), ty: bool_ty, span: s },
+    )
+    choose(
+      bool_op(long_step, step_value, int_lit(unit)),
+      choose(at_end, .{ kind: .LitBool(true), ty: bool_ty, span: s }, has_wrapped),
+      at_end,
+    )
+  }
+  done_if_positive := is_done(.Ge, .Gt, 1, .Lt)
+  done_if_negative := is_done(.Le, .Lt, -1, .Gt)
   directional_done := CoreExpr.{
     kind: .If(step_positive, done_if_positive, done_if_negative),
     ty: bool_ty,
