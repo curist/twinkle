@@ -1,1 +1,6 @@
+[project]
 name = "twinkle-boot"
+entries = ["main.tw"]
+
+[test]
+entries = ["tests/main.tw"]
