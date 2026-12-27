@@ -51,6 +51,6 @@
     "prestart": "tree-sitter build --wasm",
     "start": "tree-sitter playground",
     "test": "node --test bindings/node/*_test.js",
-    "test:grammar": "timeout 30 tree-sitter test; e=$?; [ $e -eq 0 ] || [ $e -eq 124 ]"
+    "test:grammar": "timeout -k 2 10 tree-sitter test"
   }
 }
