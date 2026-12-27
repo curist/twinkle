@@ -43,9 +43,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use crate::ir::anf::analysis::collect_closure_captures;
 use crate::ir::anf::analysis::{collect_free_locals, collect_pattern_bindings};
 use crate::ir::anf::{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom};
-use crate::ir::core::{FuncId, LocalId};
+use crate::ir::core::LocalId;
 use crate::types::ty::{MonoType, UNFOLD_STEP_TYPE_ID};
 
 // ── Error types ─────────────────────────────────────────────────────────────
@@ -692,47 +693,6 @@ fn verify_strict_locals_op(
     }
 }
 
-fn collect_module_capture_seeds(module: &AnfModule) -> HashMap<FuncId, HashSet<LocalId>> {
-    let mut seeds: HashMap<FuncId, HashSet<LocalId>> = HashMap::new();
-    for func in &module.functions {
-        collect_capture_seeds_expr(&func.body, &mut seeds);
-    }
-    seeds
-}
-
-fn collect_capture_seeds_expr(expr: &AnfExpr, seeds: &mut HashMap<FuncId, HashSet<LocalId>>) {
-    if let AnfExpr::Let { op, body, .. } = expr {
-        collect_capture_seeds_op(op, seeds);
-        collect_capture_seeds_expr(body, seeds);
-    }
-}
-
-fn collect_capture_seeds_op(op: &AnfOp, seeds: &mut HashMap<FuncId, HashSet<LocalId>>) {
-    match op {
-        AnfOp::AMakeClosure { func_id, free_vars } => {
-            let entry = seeds.entry(*func_id).or_default();
-            entry.extend(free_vars.iter().copied());
-        }
-        AnfOp::AIf {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_capture_seeds_expr(then_branch, seeds);
-            collect_capture_seeds_expr(else_branch, seeds);
-        }
-        AnfOp::AMatch { arms, .. } => {
-            for arm in arms {
-                collect_capture_seeds_expr(&arm.body, seeds);
-            }
-        }
-        AnfOp::ALoop { body } | AnfOp::ADefer(body) => {
-            collect_capture_seeds_expr(body, seeds);
-        }
-        _ => {}
-    }
-}
-
 // ── Public API ──────────────────────────────────────────────────────────────
 
 /// Verify a single ANF function definition. Returns errors found.
@@ -760,7 +720,7 @@ fn verify_function_with_capture_seed(
 /// Verify all functions in an ANF module. Returns errors found.
 pub fn verify_module(module: &AnfModule, options: &VerifyOptions) -> Vec<VerifyError> {
     let mut errors = Vec::new();
-    let capture_seeds = collect_module_capture_seeds(module);
+    let capture_seeds = collect_closure_captures(&module.functions);
     let empty_capture_seed = HashSet::new();
     for func in &module.functions {
         let capture_seed = capture_seeds

@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::{AnfExpr, AnfOp, Atom};
-use crate::ir::core::{CorePattern, LocalId};
+use super::{AnfExpr, AnfFunctionDef, AnfOp, Atom};
+use crate::ir::core::{CorePattern, FuncId, LocalId};
 
 #[derive(Debug, Clone, Copy)]
 pub struct DivergenceOptions {
@@ -304,6 +304,48 @@ fn collect_assigned_locals_op(op: &AnfOp, out: &mut HashSet<LocalId>) {
         }
         AnfOp::ALoop { body } | AnfOp::ADefer(body) => {
             collect_assigned_locals_expr(body, out);
+        }
+        _ => {}
+    }
+}
+
+/// What the closures of each function capture, for all functions that some closure is made of.
+pub fn collect_closure_captures(functions: &[AnfFunctionDef]) -> HashMap<FuncId, HashSet<LocalId>> {
+    let mut captures: HashMap<FuncId, HashSet<LocalId>> = HashMap::new();
+    for func in functions {
+        collect_closure_captures_expr(&func.body, &mut captures);
+    }
+    captures
+}
+
+fn collect_closure_captures_expr(expr: &AnfExpr, captures: &mut HashMap<FuncId, HashSet<LocalId>>) {
+    if let AnfExpr::Let { op, body, .. } = expr {
+        collect_closure_captures_op(op, captures);
+        collect_closure_captures_expr(body, captures);
+    }
+}
+
+fn collect_closure_captures_op(op: &AnfOp, captures: &mut HashMap<FuncId, HashSet<LocalId>>) {
+    match op {
+        AnfOp::AMakeClosure { func_id, free_vars } => {
+            let entry = captures.entry(*func_id).or_default();
+            entry.extend(free_vars.iter().copied());
+        }
+        AnfOp::AIf {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_closure_captures_expr(then_branch, captures);
+            collect_closure_captures_expr(else_branch, captures);
+        }
+        AnfOp::AMatch { arms, .. } => {
+            for arm in arms {
+                collect_closure_captures_expr(&arm.body, captures);
+            }
+        }
+        AnfOp::ALoop { body } | AnfOp::ADefer(body) => {
+            collect_closure_captures_expr(body, captures);
         }
         _ => {}
     }

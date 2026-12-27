@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ir::anf::analysis::{collect_free_locals, collect_init_binding_locals};
+use crate::ir::anf::analysis::{
+    collect_closure_captures, collect_free_locals, collect_init_binding_locals,
+};
 use crate::ir::anf::{AnfFunctionDef, AnfModule};
 use crate::ir::core::{FuncId, LocalId};
 use crate::opt::defer_elim::eliminate_defers;
@@ -102,6 +104,7 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
             }
         })
         .collect::<Vec<_>>();
+    let peepholed = drop_unmade_closures(peepholed);
 
     let summaries = collect_tiny_wrapper_summaries(&AnfModule {
         functions: peepholed.clone(),
@@ -131,6 +134,25 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
         functions,
         module_global_locals: Some(module_globals),
         ..module
+    }
+}
+
+/// Drop the functions of closures that nothing makes any more. They use locals of the function
+/// around them, and only the place that makes a closure says which these are.
+fn drop_unmade_closures(mut functions: Vec<AnfFunctionDef>) -> Vec<AnfFunctionDef> {
+    loop {
+        let made = collect_closure_captures(&functions);
+        let before = functions.len();
+        functions.retain(|f| {
+            let params = f.params.iter().copied().collect();
+            made.contains_key(&f.func_id)
+                || collect_free_locals(&f.body, params)
+                    .iter()
+                    .all(|local| local.is_global())
+        });
+        if functions.len() == before {
+            return functions;
+        }
     }
 }
 

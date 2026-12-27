@@ -511,3 +511,30 @@ println("${v} ${w}")
     let expected = "[1, 2] 2\n[3, 6, 9] 3";
     assert_eq!(output_of("bound_again", source), expected);
 }
+
+#[test]
+fn a_closure_that_nothing_uses_can_hold_another_one() {
+    let source = r#"
+fn f(n: Int) Int {
+  unused := fn(p: Int) Int {
+    inner := fn(q: Int) Int { n + q }
+    println("${inner(2)}")
+    p
+  }
+  n + 1
+}
+
+fn g(n: Int) fn(Int) Int {
+  none: Option<Int> = {
+    return fn(x) { x * n }
+  }
+  case none {
+    .Some(x) => fn(y) { x },
+    .None => fn(y) { n },
+  }
+}
+
+println("${f(3)} ${g(4)(2)}")
+"#;
+    assert_eq!(output_of("unused_closure", source), "4 8");
+}
