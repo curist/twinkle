@@ -14,8 +14,8 @@
 //! checker type map are a later refinement (Phase 3b).
 
 use compiler.ast.{
-  Block, CollectExpr, Expr, ForStmt, FunctionDecl, ImportItem, Module, Pattern, RecordEntry, Stmt,
-  TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
+  Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module, Pattern,
+  RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
 use compiler.checker.{CheckResult, MethodCallInfo}
 use compiler.lower_core.helpers.{extract_type_name_expr}
@@ -50,25 +50,43 @@ type Ctx = .{
   env: ResolvedEnv?,
   typed: CheckResult?,
   tparams: Dict<String, Int>,
+  // The functions that the module declares, as the resolver calls them.
+  functions: Dict<String, Bool>,
 }
 
 type TParamAlloc = .{ b: Builder, map: Dict<String, Int> }
 
 /// Build only the lexical occurrence layer for a parsed module.
 pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceIndex {
-  ctx := Ctx.{ mod, uri, env: .None, typed: .None, tparams: Dict.new() }
+  ctx := Ctx.{ mod, uri, env: .None, typed: .None, tparams: Dict.new(), functions: Dict.new() }
   ctx.build_with(module)
 }
 
 /// Build a fully enriched occurrence index using resolver/checker metadata.
 pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: CheckResult) occ.OccurrenceIndex {
-  ctx := Ctx.{ mod, uri, env: .Some(env), typed: .Some(typed), tparams: Dict.new() }
+  ctx := Ctx.{
+    mod,
+    uri,
+    env: .Some(env),
+    typed: .Some(typed),
+    tparams: Dict.new(),
+    functions: Dict.new(),
+  }
   ctx.build_with(module)
 }
 
 fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
   b := Builder.{ index: occ.empty(ctx.mod, ctx.uri), next_local: 0 }
   top_env: Env = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Function(fd) => ctx.functions[fd.name] = true,
+      .ExternFunction(ed) => ctx.functions[extern_name(ed)] = true,
+      _ => {},
+    }
+  }
+
   function_env := ctx.module_values(module)
 
   for item in module.items {
@@ -81,7 +99,7 @@ fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
         ed.name,
         ed.name_span,
         .Function,
-        .Function(ctx.mod, ed.name),
+        .Function(ctx.mod, extern_name(ed)),
       ),
       .Stmt(s) => {
         w := ctx.walk_top_level_stmt(b, top_env, s)
@@ -93,6 +111,11 @@ fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
   }
 
   b.index.finalize()
+}
+
+// A function of this module can have the same name as an extern one.
+fn extern_name(decl: ExternFunctionDecl) String {
+  "${decl.module}.${decl.name}"
 }
 
 // The top-level variables as a function sees them, wherever it is declared: of a name that is bound
@@ -568,7 +591,7 @@ fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name
   case method_meta {
     .Some(meta) => ctx.add_occ(
       b,
-      ctx.method_key(meta, field_name),
+      ctx.method_key(meta),
       field_name,
       .Method,
       .Reference,
@@ -622,7 +645,7 @@ fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
   }
 
   case function {
-    .Some(registered) => (ctx.registered_function_key(registered, name), occ.SymbolKind.Method),
+    .Some(registered) => (ctx.registered_function_key(registered), occ.SymbolKind.Method),
     .None => (field, occ.SymbolKind.Field),
   }
 }
@@ -971,10 +994,7 @@ fn type_decl_key(ctx: Ctx, name: String) occ.SymbolKey {
 
 fn function_key(ctx: Ctx, env: ResolvedEnv, name: String) occ.SymbolKey {
   case env.function_bindings.get(name) {
-    .Some(reg) => case env.lookup_function_origin(reg) {
-      .Some(o) => .Function(o.module_path, o.func_name),
-      .None => .Function(ctx.mod, name),
-    },
+    .Some(registered) => ctx.registered_function_key(registered),
     .None => .Function(ctx.mod, name),
   }
 }
@@ -1094,23 +1114,24 @@ fn variant_key_for_type(ctx: Ctx, ty: MonoType?, variant_name: String) occ.Symbo
   }
 }
 
-fn method_key(ctx: Ctx, meta: MethodCallInfo, fallback_name: String) occ.SymbolKey {
+// The method of a contract has no function of its own.
+fn method_key(ctx: Ctx, meta: MethodCallInfo) occ.SymbolKey {
   if meta.func_name == "" {
-    return .Function(ctx.mod, fallback_name)
+    .Function("", meta.method_name)
+  } else {
+    ctx.registered_function_key(meta.func_name)
   }
-
-  ctx.registered_function_key(meta.func_name, fallback_name)
 }
 
-fn registered_function_key(ctx: Ctx, registered: String, fallback_name: String) occ.SymbolKey {
-  origin := case ctx.env {
-    .Some(env) => env.lookup_function_origin(registered),
-    .None => .None,
-  }
-
-  case origin {
+// The compiler has functions without a module, such as `vector$get`. The path of those is empty.
+fn registered_function_key(ctx: Ctx, registered: String) occ.SymbolKey {
+  case ctx.env.and_then(fn(env) { env.lookup_function_origin(registered) }) {
     .Some(o) => .Function(o.module_path, o.func_name),
-    .None => .Function(ctx.mod, fallback_name),
+    .None => if ctx.functions.has(registered) {
+      .Function(ctx.mod, registered)
+    } else {
+      .Function("", registered)
+    },
   }
 }
 

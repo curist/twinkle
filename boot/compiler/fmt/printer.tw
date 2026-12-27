@@ -2,7 +2,7 @@ use compiler.ast.{
   BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
   ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module, Param,
   Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeExpr, TypeParam,
-  TypePath, UnOp, UseDecl, VariantDecl,
+  TypePath, UnOp, UseDecl, VariantDecl, item_span, stmt_span,
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
@@ -475,32 +475,6 @@ fn non_blank_trivia(trivia: Vector<Trivia>) Vector<Trivia> {
   }
 
   out
-}
-
-fn item_span(item: Item) Span {
-  case item {
-    .Use(decl) => decl.span,
-    .Type(decl) => decl.span,
-    .Function(decl) => decl.span,
-    .ExternFunction(decl) => decl.span,
-    .ExternType(decl) => decl.span,
-    .Stmt(stmt) => stmt_span(stmt),
-    .ErrorItem(sp) => sp,
-  }
-}
-
-fn stmt_span(stmt: Stmt) Span {
-  case stmt {
-    .Let(s) => s.span,
-    .LetPattern(s) => s.span,
-    .For(s) => s.span,
-    .Return(s) => s.span,
-    .Break(s) => s.span,
-    .Continue(s) => s.span,
-    .Defer(s) => s.span,
-    .Expr(s) => s.span,
-    .ErrorStmt(sp) => sp,
-  }
 }
 
 // --- Import sorting ---

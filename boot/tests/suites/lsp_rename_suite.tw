@@ -13,7 +13,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
   state_with_docs(document_store.empty().open(uri, text, .Some(1)))
 }
 
-fn state_with_docs(docs: document_store.Store) server_core.State {
+pub fn state_with_docs(docs: document_store.Store) server_core.State {
   server_core.State.{
     initialized: true,
     shutdown_requested: false,
@@ -44,7 +44,7 @@ fn prepare_request(id: Int, uri: String, line: Int, character: Int) protocol.Mes
   })
 }
 
-fn rename_request(id: Int, uri: String, line: Int, character: Int, new_name: String) protocol.Message {
+pub fn rename_request(id: Int, uri: String, line: Int, character: Int, new_name: String) protocol.Message {
   params := json.object([
     json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
     json.kv(
@@ -102,13 +102,13 @@ fn rename_edit_texts(step: server_core.Step, uri: String) Vector<String>!String 
 dollar := "$"
 
 // The name and the text of each module. «» stand around every place of the name to change.
-type Marked = Vector<(String, String)>
+pub type Marked = Vector<(String, String)>
 
-fn uri_of(name: String) String {
+pub fn uri_of(name: String) String {
   "file:///tmp/lsp-rename-marks/${name}.tw"
 }
 
-fn without_marks(marked: String) String {
+pub fn without_marks(marked: String) String {
   marked.split("«").join("").split("»").join("")
 }
 
@@ -123,7 +123,7 @@ fn with_name(marked: String, name: String) String {
 }
 
 // The line and the column of each marked name.
-fn marked_positions(marked: String) Vector<(Int, Int)> {
+pub fn marked_positions(marked: String) Vector<(Int, Int)> {
   before := ""
   positions: Vector<(Int, Int)> = []
 
@@ -170,7 +170,7 @@ fn renamed_text(step: server_core.Step, uri: String, text: String) String!String
 }
 
 // A rename from any of the marked places changes all of them and nothing else.
-fn assert_renames(files: Marked, new_name: String) Void!String {
+pub fn assert_renames(files: Marked, new_name: String) Void!String {
   assert_renames_to(
     files,
     new_name,

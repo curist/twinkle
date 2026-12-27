@@ -9,7 +9,7 @@
 
 use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
-  TypeExpr, pattern_leaf_idents,
+  TypeExpr, pattern_leaf_idents, stmt_span,
 }
 use compiler.mono_type.{MonoType, contains_meta, mono_eq}
 use compiler.resolver.{ResolvedEnv}
@@ -431,20 +431,6 @@ fn lint_constant_fn(decl: FunctionDecl, module: Module, source: String) Vector<L
 }
 
 // ── L4: unreachable-code ─────────────────────────────────────────────
-fn stmt_span(stmt: Stmt) Span {
-  case stmt {
-    .Let(s) => s.span,
-    .LetPattern(s) => s.span,
-    .For(s) => s.span,
-    .Return(s) => s.span,
-    .Break(s) => s.span,
-    .Continue(s) => s.span,
-    .Defer(s) => s.span,
-    .Expr(s) => s.span,
-    .ErrorStmt(sp) => sp,
-  }
-}
-
 /// Does this statement unconditionally leave the enclosing block?
 fn is_diverging(stmt: Stmt, type_map: Dict<Int, MonoType>) Bool {
   case stmt {

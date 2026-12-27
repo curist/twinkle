@@ -10,13 +10,15 @@
 //! is renamed, so the edit there writes out both: `.{ field: value }`. With the
 //! cursor on it, the value is renamed, which is also what go-to-definition shows.
 
+use compiler.query.cache
+use compiler.query.diagnostics.{WorkspaceInput}
 use compiler.query.occurrences as occ
 use compiler.query.references
 use compiler.query.references.{ReferenceLocation}
+use compiler.query.rename_check.{Rename, RenameEdit}
 use compiler.query.semantic.{SemanticSnapshot}
+use lib.source.diagnostics.{has_errors}
 use lib.source.span.{Span}
-
-pub type RenameEdit = .{ uri: String, span: Span, new_text: String }
 
 pub type RenameTarget = .{ name: String, kind: occ.SymbolKind, span: Span }
 
@@ -60,7 +62,7 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
 > {
   target := case occurrence_at(snap, byte_offset) {
     .Some(o) => o,
-    .None => return .Err("there is no renamable symbol at this position"),
+    .None => return .Err(no_symbol(snap)),
   }
 
   if !is_renamable(snap, target) {
@@ -69,12 +71,7 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
 
   try validate_new_name(target.kind, new_name)
 
-  // A name given with `as` belongs to this file. It stays when what it refers to is renamed.
-  is_alias := references
-    .declaration_location(snap, target)
-    .map(fn(loc) { loc.name != target.name })
-    .unwrap_or(false)
-
+  is_alias := is_import_alias(snap, target)
   locations := references
     .references_to(snap, target, true)
     .filter(fn(loc) { loc.name == target.name and (!is_alias or loc.uri == snap.uri) })
@@ -89,6 +86,80 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
       new_text: text_at(loc, target.kind, new_name),
     } }),
   )
+}
+
+// A name given with `as` belongs to its file. It stays when what it refers to is renamed.
+fn is_import_alias(snap: SemanticSnapshot, target: occ.Occurrence) Bool {
+  references
+    .declaration_location(snap, target)
+    .map(fn(loc) { loc.name != target.name })
+    .unwrap_or(false)
+}
+
+pub type RenameResult = .{ cache: cache.Store, edits: Result<Vector<RenameEdit>, String> }
+
+/// The edits of a rename, if it leaves the meaning of every name as it is. `input` is the
+/// workspace of `snap`, and `entries` are the files that its analysis starts from.
+pub fn rename(
+  snap: SemanticSnapshot,
+  input: WorkspaceInput,
+  entries: Vector<String>,
+  byte_offset: Int,
+  new_name: String,
+) RenameResult {
+  target := case occurrence_at(snap, byte_offset) {
+    .Some(o) => o,
+    .None => return .{ cache: snap.cache, edits: .Err(no_symbol(snap)) },
+  }
+
+  if target.name == new_name {
+    return .{ cache: snap.cache, edits: .Ok([]) }
+  }
+
+  plan := Rename.{
+    target,
+    new_name,
+    is_alias: is_import_alias(snap, target),
+    file: snap.canonical_path,
+    entries,
+    project_root: input.project_root,
+    documents: input.open_documents,
+  }
+
+  // This can find results for more files, so it comes before the edits.
+  uses := if is_renamable(snap, target) {
+    plan.check_uses(snap.cache)
+  } else {
+    .{ cache: snap.cache, reason: .None }
+  }
+  snap.cache = uses.cache
+
+  if uses.reason.is_some() {
+    return .{ cache: snap.cache, edits: .Err(uses.reason.unwrap_or("")) }
+  }
+
+  edits := case compute_rename(snap, byte_offset, new_name) {
+    .Ok(found) => found,
+    .Err(reason) => return .{ cache: snap.cache, edits: .Err(reason) },
+  }
+  names := plan.check_names(snap.cache, edits)
+  .{
+    cache: names.cache,
+    edits: case names.reason {
+      .Some(reason) => .Err(reason),
+      .None => .Ok(edits),
+    },
+  }
+}
+
+fn no_symbol(snap: SemanticSnapshot) String {
+  has_syntax_error := snap.parsed.map(fn(p) { has_errors(p.diagnostics) }).unwrap_or(false)
+
+  cond {
+    snap.typed.is_some() => "there is no renamable symbol at this position",
+    has_syntax_error => "Can't rename: this file has a syntax error",
+    _ => "Can't rename: this file or one that it imports has an error",
+  }
 }
 
 // What to write at a place of the renamed symbol.
@@ -138,6 +209,10 @@ fn validate_new_name(kind: occ.SymbolKind, new_name: String) Result<Void, String
     .Variant => true,
     .TypeParameter => true,
     _ => false,
+  }
+
+  if new_name == "_" {
+    return .Err("`_` is not a name")
   }
 
   if !valid_identifier(new_name, expect_upper) {

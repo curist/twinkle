@@ -1,0 +1,1415 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.json
+use lib.lsp.document_store
+
+use .lsp_rename_suite.{
+  Marked, assert_renames, marked_positions, rename_request, state_with_docs, uri_of, without_marks,
+}
+
+// Each `\\` string has interpolation, so this writes `${`.
+dollar := "$"
+
+// A rename from any of the marked places fails with `message`.
+fn assert_refused(files: Marked, new_name: String, message: String) Void!String {
+  docs := files.fold(
+    document_store.empty(),
+    fn(docs, file) {
+      (name, marked) := file
+      docs.open(uri_of(name), without_marks(marked), .Some(1))
+    },
+  )
+
+  for (from, from_text) in files {
+    for (line, character) in marked_positions(from_text) {
+      state := state_with_docs(docs)
+      step := state.handle_message(rename_request(1, uri_of(from), line, character, new_name))
+      out := step.outgoing[0]
+      problem := try out
+        .decode(json.field("error", json.field("message", json.string())))
+        .map_err(fn(_) {
+          "${from}:${line}:${character} is not refused: ${out.stringify()}"
+        })
+      try assert.equal(problem, message)
+    }
+  }
+
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp rename refusals")
+    .test(
+      "refuses a keyword",
+      fn() {
+        assert_refused([("a", "«v» := 1")], "for", "'for' is a reserved keyword")
+      },
+    )
+    .test(
+      "refuses `_`",
+      fn() {
+        assert_refused([("a", "«v» := 1")], "_", "`_` is not a name")
+      },
+    )
+    .test(
+      "refuses an uppercase letter for a variable",
+      fn() {
+        assert_refused(
+          [("a", "«v» := 1")],
+          "W",
+          "this name must start with a lowercase letter or underscore",
+        )
+      },
+    )
+    .test(
+      "refuses a lowercase letter for a type",
+      fn() {
+        assert_refused(
+          [("a", "type «P» = .{ n: Int }")],
+          "p",
+          "types and variants must start with an uppercase letter",
+        )
+      },
+    )
+    .test(
+      "refuses while a file that imports it has a syntax error",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .a
+              \\x := a.v
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` imports it and has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses while a file that imports it imports one that does not exist",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .a
+              \\use .nowhere
+              \\x := a.v
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` imports it and has an error: Cannot resolve module '.nowhere': expected file '/tmp/lsp-rename-marks/nowhere.tw'",
+        )
+      },
+    )
+    .test(
+      "renames in a file that has an unknown type",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type «P» = .{ n: Int }"),
+            (
+              "main",
+              \\use .a.{«P»}
+              \\x: «P» = «P».{ n: 1 }
+              \\y: Nothing = 1
+              ,
+            ),
+          ],
+          "Q",
+        )
+      },
+    )
+    .test(
+      "refuses while a file with a method use has a syntax error, without a direct import",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub type P = .{ n: Int }
+              \\pub fn «size»(p: P) Int { p.n }
+              ,
+            ),
+            (
+              "b",
+              \\use .a.{P}
+              \\pub fn make() P { .{ n: 1 } }
+              ,
+            ),
+            (
+              "main",
+              \\use .b
+              \\x := b.make().size()
+              \\fn ( {
+              ,
+            ),
+          ],
+          "count",
+          "Can't rename `size`: `main.tw` can use it and has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses a field of a private type while a file that can use it has a syntax error",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ «n»: Int }
+              \\pub fn make() P { .{ n: 1 } }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\x := a.make().n
+              \\fn ( {
+              ,
+            ),
+          ],
+          "m",
+          "Can't rename `n`: `main.tw` imports it and has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses while an error elsewhere keeps a use from being checked",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            ("c", "fn ( {"),
+            (
+              "main",
+              \\use .a
+              \\use .c
+              \\x := a.v
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` imports it and cannot be checked, because `c.tw` has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses while a type error hides what a member is",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub type P = .{ «n»: Int }"),
+            (
+              "main",
+              \\use .a
+              \\fn f(p: a.P) Int { p.n }
+              \\x := missing().n
+              ,
+            ),
+          ],
+          "m",
+          "Can't rename `n`: `main.tw` imports it and has an error: undefined variable: missing",
+        )
+      },
+    )
+    .test(
+      "refuses a function while its own file has a syntax error",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn «f»() Int { 1 }
+              \\x := f()
+              \\fn ( {
+              ,
+            ),
+          ],
+          "g",
+          "Can't rename: this file has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses a variable whose use an own syntax error hides",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\x := (v
+              \\fn ( { v }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `a.tw` has a syntax error",
+        )
+      },
+    )
+    .test(
+      "renames next to a file with a syntax error that does not have the name",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\pub «v» := 1
+              \\pub u := 2
+              \\fn f() Int { «v» }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\x := a.u
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames next to a file with a syntax error that has a name of its own",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\fn f(v: Int) Int { v }
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames next to a file with a syntax error that does not import it",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\x := z.v
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames what is private next to an importer with a syntax error",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\pub fn f(n: Int) Int { «v» + n }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\x := a.v
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a parameter next to an importer with a syntax error",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn f(«v»: Int) Int { «v» }"),
+            (
+              "main",
+              \\use .a
+              \\x := a.v
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a variable in a file with a syntax error elsewhere",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f() Int { «v» }
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a local in a file with a syntax error elsewhere",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «v» := 1
+              \\  «v» + 1
+              \\}
+              \\fn g(v: Int) Int { v }
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames next to files with type errors",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\pub type P = .{ «n»: Int }
+              \\fn f(p: P) Int { p.«n» }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\fn f(p: a.P) Int { p.«n» }
+              \\x: String = 1
+              \\y := missing(2)
+              ,
+            ),
+          ],
+          "m",
+        )
+      },
+    )
+    .test(
+      "renames a method that has the name of one of a builtin type",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type Q = .{ items: Vector<Int> }
+              \\fn «get»(q: Q, i: Int) Int? { q.items.get(i) }
+              \\fn f(q: Q) Int? { q.«get»(0) }
+              ,
+            ),
+          ],
+          "at",
+        )
+      },
+    )
+    .test(
+      "renames a method that has the name of one of a contract",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn «to_string»(p: P) String { "p" }
+              \\fn f<T: Stringify>(x: T) String { x.to_string() }
+              \\fn g(p: P) String { p.«to_string»() }
+              ,
+            ),
+          ],
+          "show",
+        )
+      },
+    )
+    .test(
+      "refuses a function with the name of a builtin one in use",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn «f»(n: Int) Int { n }
+              \\x := «f»(1)
+              \\y := range(2)
+              ,
+            ),
+          ],
+          "range",
+          "Can't rename `f` to `range`: `range` is already a function of the standard library",
+        )
+      },
+    )
+    .test(
+      "refuses what syntax can use in a file with a syntax error",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub type P = .{ n: Int }
+              \\pub fn «to_string»(p: P) String { "p" }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\s := "${dollar}{a.P.{ n: 1 }}"
+              \\fn ( {
+              ,
+            ),
+          ],
+          "show",
+          "Can't rename `to_string`: `main.tw` imports it and has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses what syntax can use in another file although it is private",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub type P = .{ n: Int }
+              \\fn «compare»(a: P, b: P) Order { a.n.compare(b.n) }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\x := a.P.{ n: 1 } < a.P.{ n: 2 }
+              \\fn ( {
+              ,
+            ),
+          ],
+          "order",
+          "Can't rename `compare`: `main.tw` imports it and has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses while an import is only half written",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .a.
+              \\x := a.v
+              \\y := a.v
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` may use it, as `main.tw` has an import that cannot be resolved",
+        )
+      },
+    )
+    .test(
+      "refuses while an import has no name yet",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use
+              \\fn f() Int { a.v }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` may use it, as `main.tw` has an import that cannot be resolved",
+        )
+      },
+    )
+    .test(
+      "refuses while an import is misspelled",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .aa
+              \\x := a.v
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `main.tw` may use it, as `main.tw` has an import that cannot be resolved",
+        )
+      },
+    )
+    .test(
+      "refuses while an import in between is misspelled",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub type P = .{ n: Int }
+              \\pub fn «size»(p: P) Int { p.n }
+              ,
+            ),
+            (
+              "b",
+              \\use .aa.{P}
+              \\pub fn make() P { .{ n: 1 } }
+              ,
+            ),
+            (
+              "main",
+              \\use .b
+              \\x := b.make().size()
+              ,
+            ),
+          ],
+          "count",
+          "Can't rename `size`: `main.tw` may use it, as `b.tw` has an import that cannot be resolved",
+        )
+      },
+    )
+    .test(
+      "refuses a local whose uses a stray brace puts outside",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «v» := 1
+              \\  }
+              \\  b := 2
+              \\  v + b
+              \\}
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v`: `a.tw` has a syntax error",
+        )
+      },
+    )
+    .test(
+      "refuses to change the comparison of an alias",
+      fn() {
+        assert_refused(
+          [
+            ("base", "pub type P = .{ n: Int }"),
+            (
+              "a",
+              \\use .base
+              \\type P = base.P
+              \\fn «same»(a: base.P, b: base.P) Bool { true }
+              \\x := P.{ n: 1 } == P.{ n: 2 }
+              ,
+            ),
+          ],
+          "eq",
+          "Can't rename `same` to `eq`: `==` compares two `P` with the method `eq`",
+        )
+      },
+    )
+    .test(
+      "renames next to a broken file that has the name only in a string",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .a
+              \\x := "v"
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames in a file that already has an error",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f(w: Int) Int { w }
+              \\x: String = 1
+              \\y := «v»
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames in files that already have errors",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn «v»() Int { 1 }"),
+            (
+              "b",
+              \\use .a
+              \\x: String = a.«v»()
+              \\fn f(w: Int) Int { w }
+              ,
+            ),
+            (
+              "c",
+              \\use .a
+              \\y: String = a.«v»()
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a function that shares its name with one of the host",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\extern console fn log(msg: String)
+              \\fn «log»(n: Int) { console.log("${dollar}{n}") }
+              \\«log»(1)
+              ,
+            ),
+          ],
+          "show",
+        )
+      },
+    )
+    .test(
+      "refuses a name that a parameter hides",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f(w: Int) Int { «v» + w }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a parameter of `f`",
+        )
+      },
+    )
+    .test(
+      "refuses a name that a local hides",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f() Int {
+              \\  w := 2
+              \\  «v» + w
+              \\}
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a local variable of `f`",
+        )
+      },
+    )
+    .test(
+      "refuses a local that takes over uses of another",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «a» := 1
+              \\  b := 2
+              \\  «a» + b
+              \\}
+              ,
+            ),
+          ],
+          "b",
+          "Can't rename `a` to `b`: `b` is already a local variable of `f`",
+        )
+      },
+    )
+    .test(
+      "refuses a later local that takes over uses of another",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  b := 2
+              \\  «a» := 1
+              \\  «a» + b
+              \\}
+              ,
+            ),
+          ],
+          "b",
+          "Can't rename `a` to `b`: `b` is already a local variable of `f`",
+        )
+      },
+    )
+    .test(
+      "refuses a parameter that hides a top-level variable in use",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\w := 1
+              \\fn f(«v»: Int) Int { «v» + w }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a top-level variable of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses a parameter that hides a function in use",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn w() Int { 2 }
+              \\fn f(«v»: Int) Int { «v» + w() }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a function of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses a local that hides a prelude function in use",
+      fn() {
+        assert_refused(
+          [("a", "fn f(«v»: Int) { println(«v») }")],
+          "println",
+          "Can't rename `v` to `println`: `println` is already a function of the standard library",
+        )
+      },
+    )
+    .test(
+      "refuses a local that hides a module in use",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub fn v() Int { 1 }"),
+            (
+              "main",
+              \\use .a
+              \\fn f(«n»: Int) Int { «n» + a.v() }
+              ,
+            ),
+          ],
+          "a",
+          "Can't rename `n` to `a`: `a` is already a module that `main.tw` uses",
+        )
+      },
+    )
+    .test(
+      "refuses a name that a closure parameter hides",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn f(xs: Vector<Int>) Vector<Int> {
+              \\  «v» := 1
+              \\  xs.map(fn(w) { w + «v» })
+              \\}
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a parameter of `f`",
+        )
+      },
+    )
+    .test(
+      "refuses one variable for two",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\w := 5
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a top-level variable of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses a variable with the name of a function",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn w() Int { 2 }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a function of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses a function with the name of a variable",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\w := 1
+              \\fn «v»() Int { 2 }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a top-level variable of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses two types of a name",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type «P» = .{ n: Int }
+              \\type Q = { A, B }
+              ,
+            ),
+          ],
+          "Q",
+          "Can't rename `P` to `Q`: `a.tw`, line 2 would have an error: duplicate type definition: Q",
+        )
+      },
+    )
+    .test(
+      "refuses two fields of a name",
+      fn() {
+        assert_refused(
+          [("a", "type P = .{ «v»: Int, w: Int }")],
+          "w",
+          "Can't rename `v` to `w`: `a.tw`, line 1 would have an error: duplicate field: w",
+        )
+      },
+    )
+    .test(
+      "refuses two variants of a name",
+      fn() {
+        assert_refused(
+          [("a", "type S = { «Red», Blue }")],
+          "Blue",
+          "Can't rename `Red` to `Blue`: `a.tw`, line 1 would have an error: duplicate variant: Blue",
+        )
+      },
+    )
+    .test(
+      "refuses a field with the name of a method",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ «v»: Int }
+              \\fn w(p: P) Int { p.«v» }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on P",
+        )
+      },
+    )
+    .test(
+      "refuses a method with the name of a field",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ w: Int }
+              \\fn «v»(p: P) Int { p.w }
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on P",
+        )
+      },
+    )
+    .test(
+      "refuses to take the comparison of a type away",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn «eq»(a: P, b: P) Bool { true }
+              \\x := P.{ n: 1 } == P.{ n: 2 }
+              ,
+            ),
+          ],
+          "same",
+          "Can't rename `eq` to `same`: `==` compares two `P` with the method `eq`",
+        )
+      },
+    )
+    .test(
+      "refuses to change the comparison of a type",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn «same»(a: P, b: P) Bool { true }
+              \\x := P.{ n: 1 } == P.{ n: 2 }
+              ,
+            ),
+          ],
+          "eq",
+          "Can't rename `same` to `eq`: `==` compares two `P` with the method `eq`",
+        )
+      },
+    )
+    .test(
+      "refuses to take away what interpolation uses in another file",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub type P = .{ n: Int }
+              \\pub fn «to_string»(p: P) String { "p" }
+              ,
+            ),
+            (
+              "main",
+              \\use .a
+              \\s := "${dollar}{a.P.{ n: 1 }}"
+              ,
+            ),
+          ],
+          "show",
+          "Can't rename `to_string` to `show`: `main.tw` would have an error: cannot interpolate: to_string type P does not satisfy Stringify",
+        )
+      },
+    )
+    .test(
+      "refuses a name that a local hides in another file",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub fn «v»() Int { 1 }"),
+            (
+              "main",
+              \\use .a.{v}
+              \\fn f() Int {
+              \\  w := 1
+              \\  w + v()
+              \\}
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a local variable of `f` in `main.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses a name that another file imports from elsewhere",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub fn «v»() Int { 1 }"),
+            ("c", "pub fn w() Int { 2 }"),
+            (
+              "main",
+              \\use .a.{«v»}
+              \\use .c.{w}
+              \\x := «v»() + w()
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `main.tw`, line 2 would have an error: duplicate import: w: also imported from `.a`",
+        )
+      },
+    )
+    .test(
+      "refuses a name that another file declares itself",
+      fn() {
+        assert_refused(
+          [
+            ("a", "pub «v» := 1"),
+            (
+              "main",
+              \\use .a.{«v»}
+              \\fn w() Int { 2 }
+              \\x := «v» + w()
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` is already a function of `main.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses an import name that another import has",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\pub fn f() Int { 1 }
+              \\pub fn g() Int { 2 }
+              ,
+            ),
+            (
+              "main",
+              \\use .a.{f as «v», g as w}
+              \\x := «v»() + w()
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `main.tw`, line 1 would have an error: duplicate import: w: also imported from `.a`",
+        )
+      },
+    )
+    .test(
+      "refuses a type parameter with the name of a type in use",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn f<«T»>(x: «T», p: P) Int { p.n }
+              ,
+            ),
+          ],
+          "P",
+          "Can't rename `T` to `P`: `P` is already a type of `a.tw`",
+        )
+      },
+    )
+    .test(
+      "refuses to rename a function of the host",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\extern console fn «log»(msg: String)
+              \\console.log("a")
+              ,
+            ),
+          ],
+          "print",
+          "Can't rename `log` to `print`: `log` is the name that the host gives this function",
+        )
+      },
+    )
+    .test(
+      "refuses while it cannot tell what the new name is",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\fn f(«v»: Int) Int { «v» + w }
+              \\fn ( {
+              ,
+            ),
+          ],
+          "w",
+          "Can't rename `v` to `w`: `w` in `a.tw`, line 1, would mean something else",
+        )
+      },
+    )
+    .test(
+      "renames to the name of a parameter elsewhere",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\fn f(w: Int) Int { w }
+              \\fn g() Int { «v» }
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames to the name of a local of another function",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «a» := 1
+              \\  «a»
+              \\}
+              \\fn g() Int {
+              \\  b := 2
+              \\  b
+              \\}
+              ,
+            ),
+          ],
+          "b",
+        )
+      },
+    )
+    .test(
+      "renames to a name whose last use is before",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  b := 2
+              \\  c := b
+              \\  «a» := 1
+              \\  «a» + c
+              \\}
+              ,
+            ),
+          ],
+          "b",
+        )
+      },
+    )
+    .test(
+      "renames a parameter to the name of a function that it does not use",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn w() Int { 2 }
+              \\fn f(«v»: Int) Int { «v» }
+              \\x := w()
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a field to a name that other things have",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ «v»: Int }
+              \\type Q = .{ w: Int }
+              \\w := 1
+              \\fn f(p: P, q: Q) Int { p.«v» + q.w + w }
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a function to the name of a field of another type",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\type Q = .{ w: Int }
+              \\fn «v»(p: P) Int { p.n }
+              \\fn f(p: P, q: Q) Int { p.«v»() + q.w }
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "renames a variant to the name of one of another type",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type S = { «Red», Blue }
+              \\type T = { Green }
+              \\fn f(s: S) T {
+              \\  case s {
+              \\    .«Red» => .Green,
+              \\    .Blue => .Green,
+              \\  }
+              \\}
+              ,
+            ),
+          ],
+          "Green",
+        )
+      },
+    )
+    .test(
+      "renames a function to the name of a prelude function that it does not use",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn «v»(n: Int) Int { n }
+              \\x := «v»(1)
+              ,
+            ),
+          ],
+          "print",
+        )
+      },
+    )
+    .test(
+      "renames a method to one that a contract asks for",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn «show»(p: P) String { "p" }
+              \\x := P.{ n: 1 }.«show»()
+              ,
+            ),
+          ],
+          "to_string",
+        )
+      },
+    )
+    .test(
+      "renames a type parameter to the name of one of another function",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f<«T»>(x: «T») «T» { x }
+              \\fn g<U>(x: U) U { x }
+              ,
+            ),
+          ],
+          "U",
+        )
+      },
+    )
+    .test(
+      "a name in a comment or string is not in the way",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\// w
+              \\«v» := 1
+              \\x := "w"
+              \\y := «v»
+              ,
+            ),
+          ],
+          "w",
+        )
+      },
+    )
+    .test(
+      "only a part of another name is not in the way",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\«v» := 1
+              \\wide := 2
+              \\x := «v» + wide
+              ,
+            ),
+          ],
+          "wi",
+        )
+      },
+    )
+}

@@ -407,6 +407,32 @@ pub fn pattern_variables(pat: Pattern) Vector<String> {
   subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
 }
 
+pub fn item_span(item: Item) Span {
+  case item {
+    .Use(decl) => decl.span,
+    .Type(decl) => decl.span,
+    .Function(decl) => decl.span,
+    .ExternFunction(decl) => decl.span,
+    .ExternType(decl) => decl.span,
+    .Stmt(stmt) => stmt.stmt_span(),
+    .ErrorItem(sp) => sp,
+  }
+}
+
+pub fn stmt_span(stmt: Stmt) Span {
+  case stmt {
+    .Let(s) => s.span,
+    .LetPattern(s) => s.span,
+    .For(s) => s.span,
+    .Return(s) => s.span,
+    .Break(s) => s.span,
+    .Continue(s) => s.span,
+    .Defer(s) => s.span,
+    .Expr(s) => s.span,
+    .ErrorStmt(sp) => sp,
+  }
+}
+
 /// How the top level of a module declares a name.
 pub type Declared = { Exported, Private, InExtern(String), Nowhere }
 

@@ -23,6 +23,7 @@ use compiler.query.inlay_hints as query_inlay_hints
 use compiler.query.progress.{ProgressSink}
 use compiler.query.references as query_references
 use compiler.query.rename as query_rename
+use compiler.query.rename_check.{RenameEdit}
 use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
@@ -625,42 +626,51 @@ fn handle_rename(state: State, req: protocol.Request) Step {
     .None => return state.rename_error_step(req, "invalid position"),
   }
 
+  input := state.workspace_input(doc)
+  entries := analysis_entry_uris(input.project_root, state.documents.docs.values())
+
   // Most renames are locals/type parameters/module aliases. Those are confined
   // to this document, so answer them from the same lightweight snapshot as
-  // prepareRename and avoid warming the whole workspace.
+  // prepareRename and avoid warming the whole workspace. If the document has the
+  // new name already, it takes the types of the imports to tell what it means.
   local_warm := state.prepare_rename_snapshot(doc)
   state = local_warm.state
-  local_snap := local_warm.snap
-  if query_rename.is_document_local_rename(local_snap, offset) {
-    case query_rename.compute_rename(local_snap, offset, rename_params.new_name) {
-      .Ok(edits) => return state.rename_success_step(req, edits),
-      .Err(msg) => return state.rename_error_step(req, msg),
-    }
+  is_local := query_rename.is_document_local_rename(local_warm.snap, offset)
+
+  if is_local and !doc.text.contains(rename_params.new_name) {
+    renamed := query_rename.rename(local_warm.snap, input, entries, offset, rename_params.new_name)
+    return state.renamed_step(req, renamed.edits)
   }
 
-  snap := if !state.full_dirty {
-    case state.workspace_snapshot_cached(doc) {
-      .Some(s) => s,
-      .None => {
-        warm := state.warm_rename_workspace(doc)
-        state = warm.state
-        warm.snap
-      },
-    }
+  known: semantic.SemanticSnapshot? = if state.full_dirty {
+    .None
   } else {
-    warm := state.warm_rename_workspace(doc)
-    state = warm.state
-    warm.snap
+    state.workspace_snapshot_cached(doc)
   }
-  state.query_cache = snap.cache
+  snap := case known {
+    .Some(found) => found,
+    .None => if is_local {
+      state.workspace_snapshot(doc)
+    } else {
+      warm := state.warm_rename_workspace(doc)
+      state = warm.state
+      warm.snap
+    },
+  }
 
-  case query_rename.compute_rename(snap, offset, rename_params.new_name) {
-    .Ok(edits) => state.rename_success_step(req, edits),
+  renamed := query_rename.rename(snap, input, entries, offset, rename_params.new_name)
+  state.query_cache = renamed.cache
+  state.renamed_step(req, renamed.edits)
+}
+
+fn renamed_step(state: State, req: protocol.Request, edits: Result<Vector<RenameEdit>, String>) Step {
+  case edits {
+    .Ok(found) => state.rename_success_step(req, found),
     .Err(msg) => state.rename_error_step(req, msg),
   }
 }
 
-fn rename_success_step(state: State, req: protocol.Request, edits: Vector<query_rename.RenameEdit>) Step {
+fn rename_success_step(state: State, req: protocol.Request, edits: Vector<RenameEdit>) Step {
   response := lsp_rename.workspace_edit_response(
     edits,
     fn(uri: String) line_index.LineIndex? {

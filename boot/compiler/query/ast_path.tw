@@ -10,9 +10,8 @@
 
 use compiler.ast.{
   Block, CaseArm, CollectExpr, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, TypeDecl,
-  UseDecl,
+  UseDecl, stmt_span,
 }
-use lib.source.span.{Span}
 
 // ── Node types ───────────────────────────────────────────────────────
 pub type NodeRef = {
@@ -213,20 +212,6 @@ fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef> {
   }
 
   prefix
-}
-
-pub fn stmt_span(stmt: Stmt) Span {
-  case stmt {
-    .Let(s) => s.span,
-    .LetPattern(s) => s.span,
-    .For(s) => s.span,
-    .Return(s) => s.span,
-    .Break(s) => s.span,
-    .Continue(s) => s.span,
-    .Defer(s) => s.span,
-    .Expr(s) => s.span,
-    .ErrorStmt(sp) => sp,
-  }
 }
 
 fn path_in_expr(expr: Expr, offset: Int) Vector<NodeRef> {
