@@ -97,4 +97,37 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "to_fixed gives every decimal of large and small numbers",
+      fn() {
+        try assert.equal(0.5.to_fixed(19), "0.5000000000000000000")
+        try assert.equal(250000000000.0.to_fixed(8), "250000000000.00000000")
+        try assert.equal(1000000000000000000000.0.to_fixed(2), "1000000000000000000000.00")
+        try assert.equal((-1230000000000000000000.0).to_fixed(1), "-1230000000000000000000.0")
+        try assert.equal(0.00000015.to_fixed(7), "0.0000002")
+        try assert.equal((-0.00000015).to_fixed(7), "-0.0000001")
+        try assert.equal(0.00000015.to_fixed(3), "0.000")
+        try assert.equal(0.96.to_fixed(1), "1.0")
+        try assert.equal(99.5.to_fixed(0), "100")
+        try assert.equal(0.5.to_fixed(0), "1")
+        .Ok({})
+      },
+    )
+    .test(
+      "to_fixed does not show NaN and the infinities as numbers",
+      fn() {
+        try assert.equal((0.0 / 0.0).to_fixed(2), "NaN")
+        try assert.equal((1.0 / 0.0).to_fixed(2), "Infinity")
+        try assert.equal((-1.0 / 0.0).to_fixed(2), "-Infinity")
+        .Ok({})
+      },
+    )
+    .test(
+      "to_int drops the fraction",
+      fn() {
+        try assert.equal(2.9.to_int(), 2)
+        try assert.equal((-2.9).to_int(), -2)
+        .Ok({})
+      },
+    )
 }
