@@ -54,6 +54,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "set_byte writes the low 8 bits of any Int",
+      fn() {
+        b := buffer.new(4)
+        b.set_byte(0, 0x1FF)
+        b.set_byte(1, -2)
+        b.set_byte(2, 0x7FFFFFFFFFFFFF41)
+        b.set_byte(3, 7)
+        got := b.to_bytes().map(fn(x) { x.to_int() })
+        b.free()
+        assert.equal(got, [255, 254, 65, 7])
+      },
+    )
+    .test(
       "from_bytes / to_bytes round-trip",
       fn() {
         src: Vector<Byte> = "hi".utf8_bytes()

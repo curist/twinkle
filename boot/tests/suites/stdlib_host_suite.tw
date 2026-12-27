@@ -1,3 +1,4 @@
+use @std.buffer
 use @std.fs
 use @std.proc
 use @std.testing.assert as assert
@@ -120,4 +121,50 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "fs functions return an error for a path that cannot be used",
+      fn() {
+        missing := "__nonexistent_dir_xyz__/file"
+        try assert.is_true(is_not_found(fs.read_text(missing)))
+        try assert.is_true(is_not_found(fs.read_bytes(missing)))
+        try assert.is_true(is_not_found(fs.read_buffer(missing)))
+        try assert.is_true(is_not_found(fs.list_dir(missing)))
+        try assert.is_true(is_not_found(fs.write_text(missing, "x")))
+        try assert.is_true(is_not_found(fs.write_bytes(missing, "x".utf8_bytes())))
+        b := buffer.new(1)
+        written := fs.write_buffer(missing, b)
+        b.free()
+        try assert.is_true(is_not_found(written))
+
+        // A file is in the way of the directory.
+        try assert.is_err(fs.mkdirp("boot/main.tw/dir"))
+        try assert.is_err(fs.list_dir("boot/main.tw"))
+        .Ok({})
+      },
+    )
+    .test(
+      "fs.list_dir tells files from directories",
+      fn() {
+        entries := try fs.list_dir("boot").map_err(fn(_) { "cannot list boot" })
+        kind_of := fn(name: String) {
+          case entries.find(fn(e) { e.name == name }) {
+            .Some(e) => case e.kind {
+              .File => "file",
+              .Dir => "dir",
+              .Other => "other",
+            },
+            .None => "missing",
+          }
+        }
+        try assert.equal(kind_of("main.tw"), "file")
+        assert.equal(kind_of("stdlib"), "dir")
+      },
+    )
+}
+
+fn is_not_found<T>(result: Result<T, fs.FsError>) Bool {
+  case result {
+    .Err(.NotFound) => true,
+    _ => false,
+  }
 }

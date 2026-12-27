@@ -109,6 +109,10 @@ pub fn suite() runner.Suite {
         try assert.equal(13.gcd(0), 13)
         try assert.equal(4.lcm(6), 12)
         try assert.equal(0.lcm(5), 0)
+        try assert.equal((-4).lcm(6), 12)
+
+        // Twice the largest Int wraps to -2.
+        try assert.equal(9223372036854775807.lcm(2), -2)
         .Ok({})
       },
     )

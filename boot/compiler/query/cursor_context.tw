@@ -206,9 +206,9 @@ pub fn extract_ident_before(source: String, offset: Int) String {
   start := end
 
   for start > 0 {
-    ch := source.slice(start - 1, start)
+    ch := source[start - 1]
 
-    if ch >= "a" and ch <= "z" or ch >= "A" and ch <= "Z" or ch == "_" or ch >= "0" and ch <= "9" {
+    if ch >= 'a' and ch <= 'z' or ch >= 'A' and ch <= 'Z' or ch == '_' or ch >= '0' and ch <= '9' {
       start = .dec()
     } else {
       break

@@ -7,12 +7,11 @@
 // process.argv into the shared runtime.
 
 import { readFileSync, writeSync } from "node:fs";
-import { resolve } from "node:path";
-import { runWasmBytesAsync } from "./runtime.mjs";
-import { enlargeWasmStacks, nodeHost } from "./node_host.mjs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const textEncoder = new TextEncoder();
-const here = import.meta.dirname;
+const here = dirname(fileURLToPath(import.meta.url));
 
 function writeAllFd(fd, bytes) {
   let offset = 0;
@@ -93,7 +92,17 @@ function loadPackageVersion() {
   return undefined;
 }
 
+// A module with one empty struct type, which only engines with Wasm GC accept.
+const WASM_GC_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 3, 1, 95, 0]);
+
 async function main() {
+  if (!WebAssembly.validate(WASM_GC_PROBE)) {
+    console.error(`error: twk needs Node.js 22 or newer; this is Node.js ${process.versions.node}`);
+    process.exit(1);
+  }
+  // Loaded only now, so that an older Node.js gets the message above and not a stack trace.
+  const { runWasmBytesAsync } = await import("./runtime.mjs");
+  const { enlargeWasmStacks, nodeHost } = await import("./node_host.mjs");
   enlargeWasmStacks();
   const bootOverride = process.env.BOOT_WASM;
   const env = { ...process.env };
@@ -119,6 +128,13 @@ function isWasmStackOverflow(e) {
 
 main().catch((e) => {
   if (e.message?.startsWith("host.error:")) process.exit(1);
+  if (e.code === "TWINKLE_NO_JSPI") {
+    console.error(
+      `error: tasks, channels and \`twk lsp\` need WebAssembly JSPI, which Node.js ${process.versions.node}`
+        + " does not have; Node.js 26 has it",
+    );
+    process.exit(1);
+  }
   if (isWasmStackOverflow(e)) {
     console.error(
       "error: compiler stack exhausted while walking deeply nested IR. "

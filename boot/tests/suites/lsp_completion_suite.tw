@@ -800,4 +800,15 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "completion after characters that are not ASCII",
+      fn() {
+        valid := "fn foo(xs: Vector<Int>) Int {\n  s := \"é\"\n  xs.len()\n}\n"
+        incomplete := "fn foo(xs: Vector<Int>) Int {\n  s := \"é\"\n  /* é*/xs.\n}\n"
+        _ := try completion_labels(open_then_complete(valid, incomplete, 2, 11))
+        _ = try completion_labels(open_then_complete(valid, "x := é.\n", 0, 7))
+        _ = try completion_labels(open_then_complete(valid, "x := é\n", 0, 6))
+        .Ok({})
+      },
+    )
 }

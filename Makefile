@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -22,6 +22,7 @@ help:
 	@printf '  make rust-test         Run Rust test suite\n'
 	@printf '  make npm-test          Run JS runtime/lib/CLI test suite\n'
 	@printf '  make fuzz              Run random programs against models for a minute\n'
+	@printf '  make library-check     Compare the library with models in Python (tools/library_check)\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
@@ -42,13 +43,23 @@ boot-test: target/twk
 rust-test:
 	cargo test --release
 
-test: rust-test boot-test npm-test
+test: rust-test boot-test npm-test doc-examples
+
+# The examples of the documentation compile, with the target/twk that exists.
+doc-examples:
+	python3 tools/check_doc_examples.py
 
 # Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
 # exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"
 FUZZ_FLAGS ?= --seconds 60
 fuzz:
 	python3 tools/program_fuzz/run.py $(FUZZ_FLAGS)
+
+# Every function of docs/API.md against a model (tools/library_check/README.md), for the
+# target/twk that exists.
+LIBRARY_CHECK_FLAGS ?= --cases 15
+library-check:
+	python3 tools/library_check/run.py $(LIBRARY_CHECK_FLAGS)
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.

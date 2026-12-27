@@ -64,10 +64,10 @@ Compiler failures are returned as non-zero exit codes; host/runtime failures thr
 The existing browser `run(source, opts)` helper is still available and returns an
 exit code.
 
-Requires Node.js ≥ 26 for the Node APIs — the `twk` binary imports the task ABI
-(the `lsp` command uses Channel/Task), so it needs a runtime with WebAssembly
-JSPI (`WebAssembly.Suspending`/`promising`) enabled by default. Browser APIs
-require WebAssembly GC and JSPI.
+Requires Node.js ≥ 22. Programs that use tasks or channels, and `twk lsp`, also need
+WebAssembly JSPI (`WebAssembly.Suspending`/`promising`), which Node.js 26 has. Without it they
+stop with a message that says so. Browser APIs require WebAssembly GC, and JSPI for the same
+programs.
 
 `compile` and `run` (also through `runFile` and `runSource`) and the `twk` CLI set V8's stack
 size for suspendable Wasm to 128 MB for the whole process (`--stack-size` and

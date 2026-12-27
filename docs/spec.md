@@ -81,7 +81,7 @@ allocated and freed; see [docs/design/buffer.md](design/buffer.md)).
 
 Parametric polymorphism (rank-1, no higher-kinded types):
 
-```tw
+```tw fragment
 fn map<A, B>(xs: Vector<A>, f: fn(A) B) Vector<B> { ... }
 ```
 
@@ -111,7 +111,7 @@ type Point = .{ x: Int, y: Int }
 
 Record literal (two forms):
 
-```tw
+```tw fragment
 // Anonymous — requires a record type from context (§14)
 p: Point = .{ x: 10, y: 20 }
 
@@ -168,7 +168,7 @@ type CompletionKind = { Text = 1, Method = 2, Function = 3, Field = 5, Constant 
 - **`T.from_tag(n: Int) : T?`** — recover a variant from its integer, `.None` for
   any unmapped value.
 
-```tw
+```tw fragment
 CompletionKind.Method.tag        // 2
 CompletionKind.from_tag(5)       // .Some(.Field)
 CompletionKind.from_tag(4)       // .None  (a hole)
@@ -188,14 +188,14 @@ recoverable failure with `Result<T, E>`; both integrate with the `try` operator.
 
 ### Option
 
-```tw
+```tw fragment
 type Option<T> = { None, Some(T) }
 ```
 
 Sugar: `T?` == `Option<T>`. The compiler optimizes reference-type options into
 nullable refs.
 
-```tw
+```tw fragment
 case x {
   .None => ...,
   .Some(v) => ...,
@@ -204,14 +204,14 @@ case x {
 
 Option → Result bridge:
 
-```tw
+```tw fragment
 opt.ok_or("missing")         // Some(v) → Ok(v), None → Err("missing")
 opt.ok_or_else(fn() { ... }) // lazy — closure called only on None
 ```
 
 ### Result
 
-```tw
+```tw fragment
 type Result<T, E> = { Ok(T), Err(E) }
 ```
 
@@ -225,7 +225,7 @@ T?!E  ==  Result<Option<T>, E>   // composes with T?
 
 `T!` and bare `!` are **not** valid.
 
-```tw
+```tw fragment
 fn validate(n: Int) !ParseError { ... }               // Result<Void, ParseError>
 fn parse(s: String) Int!ParseError { ... }            // Result<Int, ParseError>
 fn find(xs: Vector<Int>, k: Int) Int?!String { ... }  // Result<Option<Int>, String>
@@ -233,7 +233,7 @@ fn find(xs: Vector<Int>, k: Int) Int?!String { ... }  // Result<Option<Int>, Str
 
 ### `try`
 
-```tw
+```tw fragment
 try expr
 ```
 
@@ -336,7 +336,7 @@ becomes `.None`.
 
 ### 7.3 Bindings
 
-```tw
+```tw fragment
 x := expr      // inferred, monomorphic
 x: T = expr    // annotated
 ```
@@ -351,7 +351,7 @@ names in `case` arms, loop variables in `for`, and top-level module scope.
 The left-hand side may also be a tuple pattern, destructuring the right-hand
 side into several names in one step:
 
-```tw
+```tw fragment
 (q, r) := divmod(17, 5)             // inferred
 (q, r): (Int, Int) = divmod(17, 5)  // annotated
 ```
@@ -362,7 +362,7 @@ rule.
 
 ### 7.4 Rebinding
 
-```tw
+```tw fragment
 x = expr
 ```
 
@@ -393,7 +393,7 @@ rebinding scopes, except for the names they explicitly define (loop variables,
 pattern-bound names). Inside a `for` loop, rebinding targets the same lexical
 binding as outside it:
 
-```tw
+```tw fragment
 acc := 0
 for x in xs {
   acc = acc + x      // rebinds the acc defined above
@@ -403,7 +403,7 @@ acc                   // sees the final value
 
 Inner initial bindings shadow, and rebinding then targets the innermost:
 
-```tw
+```tw fragment
 acc := 0
 if x > 0 {
   acc := 10          // new inner binding
@@ -416,11 +416,13 @@ Pattern-bound names follow the same rules:
 
 ```tw
 x := 1
+opt: Int? = .Some(5)
 case opt {
   .Some(x) => {      // new binding shadows outer x
     x = x + 1        // rebinds pattern-bound x
-    println(x)
-  }
+    println(x)       // 6
+  },
+  .None => {},
 }
 // outer x is unchanged (1)
 ```
@@ -445,11 +447,13 @@ Update-like syntax is ergonomic sugar; every update is **rebinding to a newly
 constructed value**. The grammar allows identifiers, field accesses, and indexed
 expressions on the left of `=`.
 
-```tw
+```tw fragment
 r.field = expr    // r = RecordUpdate(r, field, expr)
 arr[i]  = value   // arr = Vector.set_unsafe(arr, i, value)   (traps OOB)
 m[k]    = v       // m = Dict.set(m, k, v)
 ```
+
+`RecordUpdate` and `set_unsafe` name operations of the compiler here; a program cannot call them.
 
 The old value is the first operand, so it is read before the new one is computed: if
 `value` itself rebinds `arr`, that rebinding is overwritten.
@@ -457,7 +461,7 @@ The old value is the first operand, so it is read before the new one is computed
 Nested field chains desugar recursively from the inside out; the root must be a
 local identifier (`foo().x = 1` is not allowed):
 
-```tw
+```tw fragment
 a.b.c = x
 // a = RecordUpdate(a, b, RecordUpdate(a.b, c, x))
 ```
@@ -465,7 +469,7 @@ a.b.c = x
 The desugared form mentions parts of the target more than once, but each index and key
 in the target is evaluated once, from left to right, before the new value:
 
-```tw
+```tw fragment
 rows[f()][g()] = x
 // i := f(); row := rows[i]; j := g()
 // rows = Vector.set_unsafe(rows, i, Vector.set_unsafe(row, j, x))
@@ -498,7 +502,7 @@ fn bump<C: IndexRead<D> + IndexWrite<D>, D: IndexRead<Int> + IndexWrite<Int>>(c:
 When the right-hand side of a rebinding begins with `.lowercase(`, the assignment
 target is used as the implicit receiver:
 
-```tw
+```tw fragment
 xs = .append(item)              // xs = xs.append(item)
 state.items = .append(entry)    // state.items = state.items.append(entry)
 items = .filter(f).map(g)       // items = items.filter(f).map(g)  (chain is part of RHS)
@@ -694,15 +698,15 @@ A method call needs the type of its receiver at once, also in a closure or a fun
 statement further down cannot make it a `Byte`.
 
 **Entry point:** the program *is* its top-level initialization sequence; there is
-no special `main`. When compiling to WebAssembly, this sequence lowers into a
-synthetic `__init__` function designated as the Wasm
-[start function](https://webassembly.github.io/spec/core/syntax/modules.html#start-function),
-so it runs automatically on instantiation. To let a host call code by name, export
-it explicitly:
+no special `main`. When compiling to WebAssembly, this sequence becomes a function
+that the module exports as `__twinkle_start`. The host calls it once after
+instantiation, as `twk run` and the JavaScript runtime do. It is not the Wasm start
+function, so instantiation alone runs nothing. To let a host call code by name, make
+it `pub` in the library entry of the project and build with `twk build --lib`:
 
 ```tw
-pub fn run() Void { ... }
-run()   // also runs at startup via __init__
+pub fn run() { println("running") }
+run()   // also runs at startup
 ```
 
 A module with no top-level expression statements is a library module; its value
@@ -710,7 +714,7 @@ and function exports are available to importers.
 
 ### 8.2 Imports
 
-```tw
+```tw fragment
 use foo.bar           // import foo/bar.tw, bound as "bar"
 use foo.bar as baz    // aliased
 use utils             // utils.tw at project root
@@ -734,7 +738,7 @@ in scope — no `use` needed. Richer stdlib modules require an explicit `use @..
 **Aliasing** is required when two imports share the same last-segment name;
 importing two same-identifier modules without `as` is a compile-time error:
 
-```tw
+```tw fragment
 use math.vector as mvec
 use graphics.vector as gvec
 ```
@@ -753,7 +757,7 @@ provides a contract (§10.1) backs its operator or syntax in all modules without
 
 **Re-exports** have no special syntax — use explicit `pub` rebinding:
 
-```tw
+```tw fragment
 use math.vector
 pub translate := vector.translate
 ```
@@ -766,7 +770,7 @@ is a compile-time error.
 snake_case as values, no `type` keyword needed. It does **not** import the parent
 module name:
 
-```tw
+```tw fragment
 use math.vector.{translate, scale, Vec2}
 use math.vector.{Vec2 as V2}
 
@@ -783,7 +787,7 @@ function `abs` of `pub extern Math` in `e` is called `Math.abs`. It cannot be de
 To use the type's inherent methods *and* the module as a qualified namespace,
 import both:
 
-```tw
+```tw fragment
 use math.vector
 use math.vector.{Vec2}
 ```
@@ -896,7 +900,7 @@ are inherent methods on `Float` bridging to the host `Math` object. The native
 
 **Parsing** — type-qualified constructors returning `Option<T>`:
 
-* `Int.from_string(s: String) Option<Int>` — decimal integer (optional `+`/`-`)
+* `Int.from_string(s: String) Option<Int>` — decimal integer (optional `+`/`-`); `None` if it does not fit in `Int`
 * `Float.from_string(s: String) Option<Float>`
 
 ```tw
@@ -988,7 +992,7 @@ type User = .{ name: String, age: Int }
 fn encode_user(u: User) String { "${u.name}(${u.age})" }
 
 user_encoder: Encoder<User> = .{ encode: encode_user }
-write_all(users, user_encoder)
+write_all([.{ name: "Ada", age: 36 }], user_encoder)
 ```
 
 Use a capability record when equality, ordering, rendering, or matching should be
@@ -1003,7 +1007,7 @@ Twinkle performs **no** implicit conversions to satisfy capability records, and
 ordinary calls never apply silent argument coercions. A missing capability
 argument is rejected:
 
-```tw
+```tw fragment
 fn debug_value<T>(x: T, enc: Encoder<T>) { ... }
 debug_value(user)              // ❌ missing Encoder<User>
 debug_value(user, user_encoder) // ✅
@@ -1077,7 +1081,7 @@ It is an *integer-literal form*: it defaults to `Int`, narrows to `Byte` where a
 pattern. Supported escapes mirror string escapes plus `\'`:
 `\n \t \r \\ \' \" \0 \e \xNN \u{...}`.
 
-```tw
+```tw fragment
 op: Byte = '+'
 if code >= '0' and code <= '9' { ... }
 case b { '\n' => ..., _ => ... }
@@ -1121,7 +1125,7 @@ Conceptually, `"n=${n}"` lowers to `"n=".concat(n.to_string())`.
 
 ### `if`
 
-```tw
+```tw fragment
 if x > 0 { a } else { b }     // expression
 ```
 
@@ -1131,7 +1135,7 @@ On enums: exhaustive or `_ =>`. On primitives (`Int`, `Bool`, `String`, `Byte`):
 must include `_`. Arm bodies are normally expressions; terminal control flow may
 be written without an extra block:
 
-```tw
+```tw fragment
 case opt {
   .Some(v) => v,
   .None => return 0,
@@ -1148,7 +1152,7 @@ statement position it may be omitted (the `cond` evaluates to `Void` if nothing
 matches). `return`/`break`/`continue` are allowed as terminal arm bodies; use a
 block for multi-statement bodies. `cond` nests.
 
-```tw
+```tw fragment
 result := cond {
   x < 0 => "negative",
   x == 0 => "zero",
@@ -1160,7 +1164,7 @@ result := cond {
 
 All `for` loops are statements returning `Void`:
 
-```tw
+```tw fragment
 for condition { body }
 for x in coll { body }
 for x, i in coll { body }
@@ -1201,7 +1205,7 @@ collection (`Vector<T>`, `Range`) from a helper, or return `Iterator<T>` via
 
 ### `collect` comprehension
 
-```tw
+```tw fragment
 xs := collect x in range(10) { x * x }
 ys := collect x, i in range(10) { x + i }
 zs := collect n < 10 { n }              // conditional (while) form
@@ -1234,7 +1238,7 @@ elsewhere use a block when a statement is needed in expression position. When
 type-checking a multi-branch expression, branches that do not complete normally do
 not contribute to its type:
 
-```tw
+```tw fragment
 x := case opt {
   .Some(v) => v,
   .None => return {},   // never completes; type comes from .Some
@@ -1244,7 +1248,7 @@ x := case opt {
 The same holds outside branches. An expression that never completes may stand wherever
 an expression may, and fits any type:
 
-```tw
+```tw fragment
 total := add(first(), { return 0 }, last())   // first() runs, add and last() do not
 ```
 
@@ -1277,7 +1281,7 @@ total := add(first(), { return 0 }, last())   // first() runs, add and last() do
 * The condition of a `for` or `collect` is not part of its body: a `break` or `continue`
   in the condition belongs to the loop around it.
 
-```tw
+```tw fragment
 handler := fn(n: Int) { error("no handler") }
 if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
 ```
@@ -1287,11 +1291,11 @@ if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
 `defer expr` schedules an expression to run when the **enclosing block** exits. It
 is a statement and produces no value; the deferred result is discarded.
 
-```tw
+```tw fragment
 fn write_file(path: String, data: String) !IoError {
   f := try open(path)
   defer { close(f) }      // runs however write_file exits (except trap)
-  try write(f, data)
+  write(f, data)
 }
 ```
 
@@ -1429,8 +1433,8 @@ access:
 describe := fn(p: (Int, Int)) String {
   case p {
     (0, 0) => "origin",
-    (x, 0) => "on the x-axis at " + x.to_string(),
-    (x, y) => "(" + x.to_string() + ", " + y.to_string() + ")",
+    (x, 0) => "on the x-axis at ${x}",
+    (x, y) => "(${x}, ${y})",
   }
 }
 ```
@@ -1440,7 +1444,7 @@ describe := fn(p: (Int, Int)) String {
 Beyond `case`, tuple patterns can also appear as the binder in a `let`
 declaration, and as the element binder of `for`/`collect`:
 
-```tw
+```tw fragment
 (q, r) := divmod(17, 5)                 // inferred
 (q, r): (Int, Int) = divmod(17, 5)      // annotated (must match divmod's return type)
 
@@ -1454,7 +1458,7 @@ collect (x, y), i in pairs { x + y + i }
 
 Patterns nest and allow `_` wildcards, the same as inside a tuple:
 
-```tw
+```tw fragment
 ((a, b), c) := ((1, 2), 3)   // a = 1, b = 2, c = 3
 (_, total) := stats          // binds only the second element
 (_, _) := call_for_effect()  // evaluates the RHS, binds nothing
@@ -1479,7 +1483,7 @@ parse error — export the individual names with separate `pub` bindings instead
 
 `(a, b) = expr` rebinds several existing variables at once:
 
-```tw
+```tw fragment
 (a, b) = (b, a)              // swap
 (rest, digit) = divmod(rest, 10)
 ((a, _), b) = ((3, 0), 4)
@@ -1528,7 +1532,7 @@ or field type, a declared result type. Where nothing is expected, the parts of a
 expression that must have the same type give it to each other. One part that names the
 type is enough, in any position and at any depth:
 
-```tw
+```tw fragment
 xs := [.Rect(2.0, 3.0), Shape.Circle(1.0)]          // Vector<Shape>
 ps := [Point.{ x: 1, y: 2 }, .{ x: 3, y: 4 }]       // Vector<Point>
 s := if big { .Circle(9.0) } else { Shape.Dot }     // Shape
@@ -1545,7 +1549,7 @@ completes (§12) gives no type.
 The body of a function with type parameters has to tell the type of a short form in its
 result; a use does not:
 
-```tw
+```tw fragment
 fn some<A>(x: A) { if big { Option.Some(x) } else { .None } }  // gives A?
 fn none<A>(x: A) { .None }                                     // error: name the type
 ```
@@ -1553,7 +1557,7 @@ fn none<A>(x: A) { .None }                                     // error: name th
 An integer or character literal follows the same rule. It is a `Byte` if one of the other
 parts is, wherever that part stands, and an `Int` otherwise:
 
-```tw
+```tw fragment
 b := "a"[0]
 xs := [1, b, 2]                       // Vector<Byte>
 c := if big { 0 } else { b }          // Byte
@@ -1578,7 +1582,7 @@ method call on the parameter and a `case` on it need its type at once, and so do
 pattern for a part of it, as in `(0, y)`. If nothing before them made the literal a `Byte`, it
 is an `Int`:
 
-```tw
+```tw fragment
 fn both<T>(x: T, f: fn(T) T, y: T) Vector<T> { [f(x), y] }
 both(1, fn(a) { a }, b)               // Vector<Byte>
 both(1, fn(a) { a.abs() }, b)         // error: `a` is an `Int`
@@ -1786,7 +1790,7 @@ keeps statement boundaries unambiguous:
 
 ```tw
 fn double(s: String) Result<Int, String> {
-  n := try parse_int(s)
+  n := try Int.from_string(s).ok_or("not a number")
   .Ok(n * 2)          // new statement, not postfix of the line above
 }
 ```

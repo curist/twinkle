@@ -148,6 +148,7 @@ pub enum Instr {
     I64Eq,
     I64Ne,
     I64LtS,
+    I64LtU,
     I64GtS,
     I64LeS,
     I64GeS,

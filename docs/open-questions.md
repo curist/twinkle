@@ -10,7 +10,7 @@ concerns.
 
 Twinkle intentionally uses assignment-like syntax for rebinding and value updates:
 
-```tw
+```tw fragment
 state.items = .append(item)
 ```
 

@@ -227,6 +227,7 @@ fn encode_instr(instr: &Instr, ctx: &Ctx, labels: &mut Vec<String>, bytes: &mut 
         I64Eq => we::Instruction::I64Eq,
         I64Ne => we::Instruction::I64Ne,
         I64LtS => we::Instruction::I64LtS,
+        I64LtU => we::Instruction::I64LtU,
         I64GtS => we::Instruction::I64GtS,
         I64LeS => we::Instruction::I64LeS,
         I64GeS => we::Instruction::I64GeS,

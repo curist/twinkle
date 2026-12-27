@@ -30,158 +30,94 @@ pub fn compare(a: Float, b: Float) Order {
   }
 }
 
-fn pow10(d: Int) Int {
-  r := 1
-  for i in 0..d {
-    r = r * 10
+// Whether what follows the first `cut` digits rounds the number away from zero. A half goes
+// toward +∞, so for a negative number it does not.
+fn rounds_away(digits: String, cut: Int, negative: Bool) Bool {
+  if cut < 0 or cut >= digits.len() {
+    return false
   }
-  r
-}
 
-// First decimal digit of a digit string, or 0 when empty.
-fn first_digit(frac: String) Int {
-  if frac.len() == 0 {
-    0
-  } else {
-    case Int.from_string(frac.slice(0, 1)) {
-      .Some(v) => v,
-      .None => 0,
-    }
+  first := digits[cut].to_int()
+
+  if first != '5' or !negative {
+    return first >= '5'
   }
-}
 
-// Whether the fractional digit string is >= 0.5 (positive half-up boundary).
-fn frac_ge_half(frac: String) Bool {
-  first_digit(frac) >= 5
-}
-
-// Whether the fractional digit string is strictly > 0.5. For negatives, halves
-// round toward +∞ (i.e. toward zero), so only a strict excess bumps magnitude.
-fn frac_gt_half(frac: String) Bool {
-  d := first_digit(frac)
-
-  if d > 5 {
-    true
-  } else if d < 5 {
-    false
-  } else {
-    has_more := false
-
-    for i in 1..frac.len() {
-      if frac.slice(i, i + 1) != "0" {
-        has_more = true
-      }
-    }
-
-    has_more
-  }
-}
-
-fn index_of_dot(s: String) Int {
-  result := -1
-
-  for i in 0..s.len() {
-    if result < 0 and s.slice(i, i + 1) == "." {
-      result = i
+  for i in cut + 1..digits.len() {
+    if digits[i].to_int() != '0' {
+      return true
     }
   }
 
-  result
+  false
 }
 
-// Round a plain decimal string (no exponent) to the nearest Int, halves toward
-// +∞ — the string analogue of `Float.round`, usable from the prelude where the
-// native f64 rounding intrinsics are unavailable to stage0.
-fn round_decimal_to_int(s: String) Int {
-  neg := s.slice(0, 1) == "-"
-  body := if neg {
-    s.slice(1, s.len())
-  } else {
-    s
-  }
-  dot := index_of_dot(body)
-  int_str := if dot < 0 {
-    body
-  } else {
-    body.slice(0, dot)
-  }
-  frac_str := if dot < 0 {
-    ""
-  } else {
-    body.slice(dot + 1, body.len())
-  }
-  ip := case Int.from_string(int_str) {
-    .Some(v) => v,
-    .None => 0,
-  }
-  bump := if neg {
-    frac_gt_half(frac_str)
-  } else {
-    frac_ge_half(frac_str)
-  }
-  mag := if bump {
-    ip + 1
-  } else {
-    ip
+// The number after `digits`, which are decimal digits.
+fn next_decimal(digits: String) String {
+  last := digits.len() - 1
+
+  for last >= 0 and digits[last].to_int() == '9' {
+    last = last - 1
   }
 
-  if neg {
-    0 - mag
-  } else {
-    mag
+  zeros := "0".repeat(digits.len() - 1 - last)
+
+  if last < 0 {
+    return "1".concat(zeros)
   }
+
+  bumped := digits[last].to_int() - '0' + 1
+  "${digits.slice(0, last)}${bumped}${zeros}"
 }
 
-/// Format `f` with exactly `digits` decimal places, rounded to nearest with
-/// halves toward +∞ (matching `Float.round`). Negative `digits` clamp to 0.
-/// Very large magnitudes (where the scaled value reaches exponential notation)
-/// fall back to `to_string`.
+/// Format `f` with exactly `digits` decimal places. The number that `to_string` prints is
+/// rounded to the nearest, with halves toward +∞. Negative `digits` clamp to 0. NaN and the
+/// infinities have no decimal places and give what `to_string` gives.
 pub fn to_fixed(f: Float, digits: Int) String {
-  d := digits.max(0)
-  scale := pow10(d)
-  scaled_str := (f * scale.to_float()).to_string()
+  text := f.to_string()
 
-  if index_of_e(scaled_str) >= 0 {
-    return f.to_string()
+  if !is_finite(f) {
+    return text
   }
 
-  n := round_decimal_to_int(scaled_str)
-  neg := n < 0
-  mag := if neg {
-    0 - n
+  // Work on the digits: a scaled number would soon be too large for an Int. The number is
+  // 0.DIGITS times ten to the power of `point`.
+  negative := text.starts_with("-")
+  mantissa_end := text.index_of("e").unwrap_or(text.len())
+  mantissa := text.slice(
+    if negative {
+      1
+    } else {
+      0
+    },
+    mantissa_end,
+  )
+  dot := mantissa.index_of(".").unwrap_or(mantissa.len())
+  number := mantissa.slice(0, dot).concat(mantissa.slice(dot + 1, mantissa.len()))
+  point := dot + Int.from_string(text.slice(mantissa_end + 1, text.len())).unwrap_or(0)
+
+  places := digits.max(0)
+  cut := point + places
+  kept := number.slice(0, cut).concat("0".repeat(cut - number.len()))
+
+  if rounds_away(number, cut, negative) {
+    kept = next_decimal(kept)
+  }
+
+  is_zero := !kept.utf8_bytes().any(fn(b) { b.to_int() != '0' })
+  kept = .pad_start(places + 1, "0")
+  dot = kept.len() - places
+  result := if places == 0 {
+    kept
   } else {
-    n
+    "${kept.slice(0, dot)}.${kept.slice(dot, kept.len())}"
   }
-  int_part := mag / scale
-  frac_part := mag % scale
-  sign := if neg {
-    "-"
+
+  if negative and !is_zero {
+    "-".concat(result)
   } else {
-    ""
+    result
   }
-
-  if d == 0 {
-    sign.concat(int_part.to_string())
-  } else {
-    frac := frac_part.to_string().pad_start(d, "0")
-    sign.concat(int_part.to_string()).concat(".").concat(frac)
-  }
-}
-
-fn index_of_e(s: String) Int {
-  result := -1
-
-  for i in 0..s.len() {
-    if result < 0 {
-      c := s.slice(i, i + 1)
-
-      if c == "e" or c == "E" {
-        result = i
-      }
-    }
-  }
-
-  result
 }
 
 // Trigonometric, exponential, and logarithmic helpers bridge to the host's

@@ -42,6 +42,36 @@ fn parse_char_literal(raw: String) Int {
   }
 }
 
+// The digits from `start` on, without zeros at the front.
+fn significant_digits(raw: String, start: Int) String {
+  for start < raw.len() and raw[start] == '0' {
+    start = .inc()
+  }
+
+  raw.slice(start, raw.len())
+}
+
+/// Whether the literal is an `Int`. After a minus sign it may be one larger. A hexadecimal
+/// literal stands for the bits of the number, so all 64 may be used.
+pub fn int_literal_fits(raw: String, negated: Bool) Bool {
+  if raw.starts_with("'") {
+    return true
+  }
+
+  if raw.starts_with("0x") or raw.starts_with("0X") {
+    return significant_digits(raw, 2).len() <= 16
+  }
+
+  largest := if negated {
+    "9223372036854775808"
+  } else {
+    "9223372036854775807"
+  }
+  digits := significant_digits(raw, 0)
+  digits.len() < largest.len() or digits.len() == largest.len() and digits <= largest
+}
+
+/// The value of a literal. One that does not fit wraps around, see `int_literal_fits`.
 pub fn parse_int_literal(raw: String) Int {
   if raw.starts_with("'") {
     return parse_char_literal(raw)

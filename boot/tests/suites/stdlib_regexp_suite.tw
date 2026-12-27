@@ -222,6 +222,18 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "repetition bounds that make no sense are parse errors",
+      fn() {
+        try assert.is_err(regexp.compile("a{2,1}"))
+        try assert.is_err(regexp.compile("a{18446744073709551617}"))
+        try assert.is_true(regexp.must("^a{2,2}$").test("aa"))
+        try assert.is_err(regexp.compile("[z-a]"))
+        try assert.is_err(regexp.compile("[a-\\n]"))
+        try assert.is_true(regexp.must("^[a-a]$").test("a"))
+        .Ok({})
+      },
+    )
+    .test(
       "lazy quantifiers",
       fn() {
         try assert.equal(text_or(regexp.must("a+?").find("aaa"), "?"), "a")

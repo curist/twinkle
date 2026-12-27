@@ -1392,4 +1392,15 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "sort puts NaN after all numbers, like sort_by(Float.compare)",
+      fn() {
+        nan := 0.0 / 0.0
+        xs := [5.0, 3.0, nan, 1.0, 4.0, nan, 2.0, 0.5]
+        shown := fn(ys: Vector<Float>) String { ys.map(fn(y) { y.to_string() }).join(" ") }
+        try assert.equal(shown(xs.sort()), "0.5 1 2 3 4 5 NaN NaN")
+        try assert.equal(shown(xs.sort()), shown(xs.sort_by(Float.compare)))
+        .Ok({})
+      },
+    )
 }

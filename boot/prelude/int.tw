@@ -87,10 +87,12 @@ pub fn sign(n: Int) Int {
 }
 
 /// Greatest common divisor of `a` and `b` (Euclid's algorithm). Result is
-/// non-negative; `gcd(0, 0)` is 0.
+/// non-negative; `gcd(0, 0)` is 0. Only 2^63, the divisor of the smallest Int and itself or 0,
+/// does not fit and wraps to the smallest Int.
 pub fn gcd(a: Int, b: Int) Int {
-  x := a.abs()
-  y := b.abs()
+  // The sign is dropped at the end: the smallest Int has no absolute value.
+  x := a
+  y := b
 
   for y != 0 {
     t := y
@@ -98,16 +100,17 @@ pub fn gcd(a: Int, b: Int) Int {
     x = t
   }
 
-  x
+  x.abs()
 }
 
-/// Least common multiple of `a` and `b`. Returns 0 when either is 0.
+/// Least common multiple of `a` and `b`. Returns 0 when either is 0. One that does
+/// not fit wraps, so no sign may be dropped after the multiplication.
 pub fn lcm(a: Int, b: Int) Int {
   if a == 0 or b == 0 {
     return 0
   }
 
-  (a / gcd(a, b) * b).abs()
+  (a / gcd(a, b)).abs() * b.abs()
 }
 
 /// Integer exponentiation by squaring. Traps on a negative exponent (the result

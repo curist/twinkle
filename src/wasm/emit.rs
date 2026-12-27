@@ -420,6 +420,7 @@ pub fn emit_instr(instr: &Instr, indent: usize) -> String {
         Instr::I64Eq => format!("{pad}i64.eq"),
         Instr::I64Ne => format!("{pad}i64.ne"),
         Instr::I64LtS => format!("{pad}i64.lt_s"),
+        Instr::I64LtU => format!("{pad}i64.lt_u"),
         Instr::I64GtS => format!("{pad}i64.gt_s"),
         Instr::I64LeS => format!("{pad}i64.le_s"),
         Instr::I64GeS => format!("{pad}i64.ge_s"),

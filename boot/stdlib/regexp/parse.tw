@@ -186,7 +186,7 @@ fn parse_brace(c: Cursor) Result<(RepeatSpec, Cursor), RegexError> {
     n := np.value
     d = np.cursor
 
-    if d.pos < d.chars.len() and d.chars[d.pos] == '}' {
+    if d.pos < d.chars.len() and d.chars[d.pos] == '}' and m <= n {
       return .Ok((RepeatSpec.{ lo: m, hi: n }, advance(d, 1)))
     }
 
@@ -196,23 +196,19 @@ fn parse_brace(c: Cursor) Result<(RepeatSpec, Cursor), RegexError> {
   .Err(err(open, "bad repetition"))
 }
 
-// Parse one or more decimal digits; `.None` if none present.
+// Parse one or more decimal digits; `.None` if none present or if the number does
+// not fit in an Int.
 fn try_int(cur: Cursor) IntParse? {
   c := cur
-  v := 0
-  any := false
+  digits := ""
 
   for c.pos < c.chars.len() and c.chars[c.pos] >= '0' and c.chars[c.pos] <= '9' {
-    v = v * 10 + (c.chars[c.pos] - '0')
+    digits = "${digits}${c.chars[c.pos] - '0'}"
     c = advance(c, 1)
-    any = true
   }
 
-  if any {
-    .Some(IntParse.{ value: v, cursor: c })
-  } else {
-    .None
-  }
+  value := try Int.from_string(digits)
+  .Some(IntParse.{ value, cursor: c })
 }
 
 // Parse a single atom: `.`, a `[...]` class, a `\d`-style class escape, an
@@ -562,12 +558,23 @@ fn class_after_scalar(lo: Int, c: Cursor) Result<(Vector<ClassItem>, Cursor), Re
       }
 
       hi := decode_escape(after.chars[after.pos + 1])
-      .Ok(([ClassItem.{ lo, hi }], advance(after, 2)))
+      class_range(lo, hi, c.pos, advance(after, 2))
     } else {
-      .Ok(([ClassItem.{ lo, hi: hch }], advance(after, 1)))
+      class_range(lo, hch, c.pos, advance(after, 1))
     }
   } else {
     .Ok(([ClassItem.{ lo, hi: lo }], c))
+  }
+}
+
+fn class_range(lo: Int, hi: Int, pos: Int, rest: Cursor) Result<
+  (Vector<ClassItem>, Cursor),
+  RegexError,
+> {
+  if lo > hi {
+    .Err(err(pos, "range out of order in []"))
+  } else {
+    .Ok(([ClassItem.{ lo, hi }], rest))
   }
 }
 

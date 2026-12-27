@@ -89,6 +89,24 @@ function makeResultErr(b, value) {
   return b.variant_new(RESULT_TYPE_ID, RESULT_ERR, payload);
 }
 
+// What @std.fs gets for a failed file operation: a fixed word for the errors that
+// it has a case for (FsError), otherwise the message.
+function fsFailure(e) {
+  if (e?.code === "ENOENT") return "not-found";
+  if (e?.code === "EACCES" || e?.code === "EPERM") return "permission-denied";
+  return e?.message || String(e);
+}
+
+// Runs a file operation that has no result. "" means that it went well.
+function fsStatus(b, operation) {
+  try {
+    operation();
+    return encodeString(b, "");
+  } catch (e) {
+    return encodeString(b, fsFailure(e));
+  }
+}
+
 function makeStringArray(b, strings) {
   const arr = b.array_new(strings.length);
   for (let i = 0; i < strings.length; i++) {
@@ -532,8 +550,7 @@ function makeHostImports(b, runtime) {
         const bytes = runtime.host.readFile(filePath);
         return makeResultOk(b, makeByteArray(b, bytes));
       } catch (e) {
-        const msg = `twinkle_runtime.read_file failed for '${filePath}': ${e.message}`;
-        return makeResultErr(b, encodeString(b, msg));
+        return makeResultErr(b, encodeString(b, fsFailure(e)));
       }
     },
     // Read a file straight to a GC String (Result<String, String>), skipping the
@@ -546,8 +563,7 @@ function makeHostImports(b, runtime) {
       try {
         bytes = runtime.host.readFile(filePath);
       } catch (e) {
-        const msg = `twinkle_runtime.read_file_string failed for '${filePath}': ${e.message}`;
-        return makeResultErr(b, encodeString(b, msg));
+        return makeResultErr(b, encodeString(b, fsFailure(e)));
       }
       try {
         strictUtf8Decoder.decode(bytes); // validation only; result discarded
@@ -565,16 +581,33 @@ function makeHostImports(b, runtime) {
     },
     write_file: (pathRef, contentRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      runtime.host.writeFile(filePath, decodeString(b, contentRef));
+      const content = decodeString(b, contentRef);
+      return fsStatus(b, () => runtime.host.writeFile(filePath, content));
     },
     write_bytes: (pathRef, bytesRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      runtime.host.writeBytes(filePath, decodeByteArray(b, bytesRef));
+      const bytes = decodeByteArray(b, bytesRef);
+      return fsStatus(b, () => runtime.host.writeBytes(filePath, bytes));
     },
     mkdirp: (pathRef) => {
       const dirPath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      runtime.host.mkdirp(dirPath);
+      return fsStatus(b, () => runtime.host.mkdirp(dirPath));
     },
+    // The status of the operation, then each entry as its kind and its name: "f" for
+    // a file, "d" for a directory, "o" for anything else.
+    read_dir: (pathRef) => {
+      const host = runtime.host;
+      const dirPath = host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      try {
+        const entries = host.listDir(dirPath).map(
+          (name) => (host.entryKind?.(host.resolvePath(dirPath, name)) ?? "o") + name,
+        );
+        return makeStringArray(b, ["", ...entries]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e)]);
+      }
+    },
+    // Modules built before read_dir existed import this one.
     list_dir: (pathRef) => {
       const dirPath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return makeStringArray(b, runtime.host.listDir(dirPath));
@@ -589,8 +622,9 @@ function makeHostImports(b, runtime) {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       try {
         return BigInt(runtime.host.readFile(filePath).length);
-      } catch {
-        return -1n;
+      } catch (e) {
+        const failure = fsFailure(e);
+        return failure === "not-found" ? -1n : failure === "permission-denied" ? -2n : -3n;
       }
     },
     read_buffer_raw: (pathRef, ptr, len) => {
@@ -616,12 +650,10 @@ function makeHostImports(b, runtime) {
       const start = Number(ptr);
       const size = Number(len);
       const memory = runtime.instance?.exports?.memory;
-      if (memory) {
-        runtime.host.writeBytes(filePath, new Uint8Array(memory.buffer, start, size).slice());
-      } else {
-        const state = ensureHostBuffer(start + size);
-        runtime.host.writeBytes(filePath, state.bytes.slice(start, start + size));
-      }
+      const bytes = memory
+        ? new Uint8Array(memory.buffer, start, size).slice()
+        : ensureHostBuffer(start + size).bytes.slice(start, start + size);
+      return fsStatus(b, () => runtime.host.writeBytes(filePath, bytes));
     },
 
     // --- Stdin / stdout (byte streams) ---
@@ -665,7 +697,9 @@ export function createMemoryHost(initialFiles) {
     },
     readFile(path) {
       const data = files.get(norm(path));
-      if (data === undefined) throw new Error(`file not found: ${path}`);
+      if (data === undefined) {
+        throw Object.assign(new Error(`file not found: ${path}`), { code: "ENOENT" });
+      }
       return data;
     },
     writeFile(path, text) { files.set(norm(path), textEncoder.encode(text)); },
@@ -686,8 +720,12 @@ export function createMemoryHost(initialFiles) {
           if (name) names.add(name);
         }
       }
+      if (names.size === 0 && prefix !== "/") {
+        throw Object.assign(new Error(`directory not found: ${path}`), { code: "ENOENT" });
+      }
       return [...names].sort();
     },
+    entryKind(path) { return files.has(norm(path)) ? "f" : "d"; },
     mkdirp() { /* virtual dirs are implicit */ },
     readStdin(_maxBytes, _timeoutMs, runtime) {
       runtime.stdinEof = true;
@@ -723,10 +761,12 @@ export const hasJspi =
 
 function makeTaskUnavailableImports() {
   const unavailable = () => {
-    throw new Error(
+    const e = new Error(
       "Task concurrency requires a JSPI-capable runtime " +
       "(WebAssembly.Suspending/promising). This engine does not provide it.",
     );
+    e.code = "TWINKLE_NO_JSPI";
+    throw e;
   };
   return {
     task_create: unavailable,

@@ -173,8 +173,49 @@ fn constant_float_remainder() Void {
   }
 }
 
+// `Int.from_string` takes what an `Int` can hold, and nothing else.
+fn integers_from_text() Void {
+  for (text, expected) in [
+    ("9223372036854775807", largest()),
+    ("+9223372036854775807", largest()),
+    ("-9223372036854775808", smallest()),
+    ("0000000000000000000000000000042", 42),
+    ("-0", 0),
+  ] {
+    case Int.from_string(text) {
+      .Some(n) => expect(text, n, expected),
+      .None => error("${text} is an Int"),
+    }
+  }
+
+  for text in [
+    "9223372036854775808",
+    "-9223372036854775809",
+    "18446744073709551615",
+    "18446744073709551616",
+    "18446744073709551617",
+    "-18446744073709551616",
+    "99999999999999999999999999",
+  ] {
+    case Int.from_string(text) {
+      .Some(n) => error("${text} gives ${n}"),
+      .None => {},
+    }
+  }
+}
+
+fn greatest_common_divisors() Void {
+  expect("gcd(max, min)", int(largest()).gcd(int(smallest())), 1)
+  expect("gcd(min, max)", int(smallest()).gcd(int(largest())), 1)
+  expect("gcd(min, 6)", int(smallest()).gcd(6), 2)
+  expect("gcd(-12, 18)", int(-12).gcd(18), 6)
+  expect("gcd(0, -5)", int(0).gcd(-5), 5)
+}
+
 overflow_wraps()
 constant_overflow_wraps()
+integers_from_text()
+greatest_common_divisors()
 division_truncates()
 constant_division_truncates()
 float_literals()

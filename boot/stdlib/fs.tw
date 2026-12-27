@@ -4,14 +4,14 @@ use @std.buffer.{Buffer}
 extern twinkle_runtime {
   fn read_file(path: String) Vector<Byte>!String
   fn read_file_string(path: String) String!String
-  fn write_file(path: String, text: String) Void
-  fn write_bytes(path: String, bytes: Vector<Byte>) Void
-  fn mkdirp(path: String) Void
+  fn write_file(path: String, text: String) String
+  fn write_bytes(path: String, bytes: Vector<Byte>) String
+  fn mkdirp(path: String) String
   fn exists(path: String) Bool
-  fn list_dir(path: String) Vector<String>
+  fn read_dir(path: String) Vector<String>
   fn read_buffer_len_raw(path: String) Int
   fn read_buffer_raw(path: String, ptr: Int, len: Int) Int
-  fn write_buffer_raw(path: String, ptr: Int, len: Int) Void
+  fn write_buffer_raw(path: String, ptr: Int, len: Int) String
 }
 
 /// File system error type.
@@ -23,29 +23,37 @@ pub type EntryKind = { File, Dir, Other }
 /// A directory entry with name and kind.
 pub type DirEntry = .{ name: String, kind: EntryKind }
 
+// The host describes a failure with a fixed word for each case of `FsError`, or
+// with its own message.
+fn error_of(failure: String) FsError {
+  case failure {
+    "not-found" => .NotFound,
+    "permission-denied" => .PermissionDenied,
+    "invalid-utf8" => .InvalidUtf8,
+    _ => .Other(failure),
+  }
+}
+
+// An operation without a result gives "" when it went well.
+fn done(status: String) Void!FsError {
+  if status == "" {
+    .Ok({})
+  } else {
+    .Err(error_of(status))
+  }
+}
+
 /// Read raw file bytes from path.
 pub fn read_bytes(path: String) Vector<Byte>!FsError {
-  case twinkle_runtime.read_file(path) {
-    .Ok(bytes) => .Ok(bytes),
-    .Err(msg) => .Err(FsError.Other(msg)),
-  }
+  twinkle_runtime.read_file(path).map_err(error_of)
 }
 
 /// Read a file as UTF-8 text.
 ///
 /// Reads straight to a `String` via the host, skipping the `Vector<Byte>` +
-/// `String.from_utf8` round-trip. The host validates UTF-8 and signals invalid
-/// bytes with a fixed `"invalid-utf8"` error token (an internal host protocol
-/// this wrapper is the sole consumer of); any other host error is an I/O error.
+/// `String.from_utf8` round-trip. The host validates UTF-8.
 pub fn read_text(path: String) String!FsError {
-  case twinkle_runtime.read_file_string(path) {
-    .Ok(text) => .Ok(text),
-    .Err(msg) => if msg == "invalid-utf8" {
-      .Err(FsError.InvalidUtf8)
-    } else {
-      .Err(FsError.Other(msg))
-    },
-  }
+  twinkle_runtime.read_file_string(path).map_err(error_of)
 }
 
 /// Read raw file bytes directly into a linear-memory Buffer.
@@ -59,7 +67,13 @@ pub fn read_buffer(path: String) Buffer!FsError {
   size := twinkle_runtime.read_buffer_len_raw(path)
 
   if size < 0 {
-    return .Err(FsError.NotFound)
+    return .Err(
+      cond {
+        size == -1 => .NotFound,
+        size == -2 => .PermissionDenied,
+        _ => .Other("cannot read '${path}'"),
+      },
+    )
   }
 
   buf := buffer.new(size)
@@ -75,39 +89,42 @@ pub fn read_buffer(path: String) Buffer!FsError {
 
 /// Write a string to a file.
 pub fn write_text(path: String, content: String) Void!FsError {
-  twinkle_runtime.write_file(path, content)
-  .Ok({})
+  done(twinkle_runtime.write_file(path, content))
 }
 
 /// Write raw bytes to a file.
 pub fn write_bytes(path: String, bytes: Vector<Byte>) Void!FsError {
-  twinkle_runtime.write_bytes(path, bytes)
-  .Ok({})
+  done(twinkle_runtime.write_bytes(path, bytes))
 }
 
 /// Write bytes directly from a linear-memory Buffer.
 pub fn write_buffer(path: String, buf: Buffer) Void!FsError {
-  twinkle_runtime.write_buffer_raw(path, buf.ptr, buf.size)
-  .Ok({})
+  done(twinkle_runtime.write_buffer_raw(path, buf.ptr, buf.size))
 }
 
 /// Create a directory and any missing parents.
 pub fn mkdirp(path: String) Void!FsError {
-  twinkle_runtime.mkdirp(path)
-  .Ok({})
+  done(twinkle_runtime.mkdirp(path))
 }
 
 /// List entries in a directory.
 pub fn list_dir(path: String) Vector<DirEntry>!FsError {
-  if !twinkle_runtime.exists(path) {
-    return .Err(FsError.NotFound)
+  found := twinkle_runtime.read_dir(path)
+
+  if found[0] != "" {
+    return .Err(error_of(found[0]))
   }
 
-  names := twinkle_runtime.list_dir(path)
-  entries := collect name in names {
-    DirEntry.{ name, kind: EntryKind.Other }
-  }
-  .Ok(entries)
+  .Ok(
+    collect entry in found.drop_first() {
+      kind: EntryKind = cond {
+        entry.starts_with("f") => .File,
+        entry.starts_with("d") => .Dir,
+        _ => .Other,
+      }
+      DirEntry.{ name: entry.slice(1, entry.len()), kind }
+    },
+  )
 }
 
 /// Return true if path exists on the filesystem.
