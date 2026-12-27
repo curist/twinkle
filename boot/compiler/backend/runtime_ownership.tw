@@ -24,6 +24,8 @@
 //! A missed opportunity costs a copy. A missed retire would corrupt a value, so every
 //! operation that is not known here counts as storing its arguments.
 
+use compiler.backend.node_set
+use compiler.backend.node_set.{NodeSet}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, ReprKind, SlotId, SlotInfo,
@@ -712,15 +714,15 @@ fn add_global(a: PreparedAtom, out: Vector<Int>) Vector<Int> {
 
 // ── Exits ───────────────────────────────────────────────────────────
 // Where the value of an expression goes, and what is live once it is there.
-type Exit = .{ returns: Bool, dst: Place?, live: Dict<Int, Bool> }
+type Exit = .{ returns: Bool, dst: Place?, live: NodeSet }
 
-type Exits = .{ tail: Exit, break_: Exit, continue_live: Dict<Int, Bool> }
+type Exits = .{ tail: Exit, break_: Exit, continue_live: NodeSet }
 
 fn return_exit() Exit {
-  .{ returns: true, dst: .None, live: Dict.new() }
+  .{ returns: true, dst: .None, live: node_set.empty() }
 }
 
-fn let_exit(places: FuncPlaces, sid: SlotId, live: Dict<Int, Bool>) Exit {
+fn let_exit(places: FuncPlaces, sid: SlotId, live: NodeSet) Exit {
   .{ returns: false, dst: places.slots.get(sid.id), live }
 }
 
@@ -811,13 +813,13 @@ fn edges_expr(
           },
           _ => edges.add_use_edges(base, ctx.op_uses(places, sid, op)),
         }
-        inner := places.let_exit(sid, Dict.new())
+        inner := places.let_exit(sid, node_set.empty())
         inner_break := case op {
           .ALoop(_) => inner,
           _ => break_,
         }
         inner_tail := case op {
-          .ALoop(_) => Exit.{ returns: false, dst: .None, live: Dict.new() },
+          .ALoop(_) => Exit.{ returns: false, dst: .None, live: node_set.empty() },
           _ => inner,
         }
         for b in sub_bodies(op) {
@@ -889,45 +891,28 @@ fn key_of_branch(sid: SlotId, i: Int) Int {
   sid.id * keys_per_let + 2 + i
 }
 
-type Event = .{ key: Int, uses: Vector<Use>, live: Dict<Int, Bool> }
+type Event = .{ key: Int, uses: Vector<Use>, live: NodeSet }
 
-type Walk = .{ live: Dict<Int, Bool>, events: Vector<Event> }
+type Walk = .{ live: NodeSet, events: Vector<Event> }
 
 type FuncCtx = .{ ctx: Ctx, places: FuncPlaces, fid: FuncId, base: Int, all_live: Bool }
 
-fn is_live(fc: FuncCtx, live: Dict<Int, Bool>, node: Int) Bool {
+fn is_live(fc: FuncCtx, live: NodeSet, node: Int) Bool {
   fc.all_live or node >= fc.places.pinned_from or live.has(node)
 }
 
-fn add_uses(live: Dict<Int, Bool>, uses: Vector<Use>) Dict<Int, Bool> {
+fn add_uses(live: NodeSet, uses: Vector<Use>) NodeSet {
   for u in uses {
-    live[u.node] = true
+    live = .add(u.node)
   }
   live
 }
 
-fn without(live: Dict<Int, Bool>, place: Place?) Dict<Int, Bool> {
+fn without(live: NodeSet, place: Place?) NodeSet {
   case place {
-    .Some(p) => {
-      for n in p.nodes_of() {
-        if live.has(n) {
-          live = .remove(n)
-        }
-      }
-    },
-    .None => {},
+    .Some(p) => live.without_run(p.first, p.first + p.shape.node_count()),
+    .None => live,
   }
-  live
-}
-
-fn union(a: Dict<Int, Bool>, b: Dict<Int, Bool>) Dict<Int, Bool> {
-  if a.len() < b.len() {
-    return union(b, a)
-  }
-  for k in b.keys() {
-    a[k] = true
-  }
-  a
 }
 
 fn walk_exit(
@@ -977,7 +962,7 @@ fn walk_expr(
     .Break(.Some(a)) => fc.walk_exit(key, exits.break_, a, record, events),
     .Break(.None) => .{ live: exits.break_.live, events },
     .Continue => .{ live: exits.continue_live, events },
-    _ => .{ live: Dict.new(), events },
+    _ => .{ live: node_set.empty(), events },
   }
 
   i := chain.len() - 1
@@ -991,7 +976,7 @@ fn walk_expr(
 fn walk_let(
   fc: FuncCtx,
   l: LetOp,
-  live_after: Dict<Int, Bool>,
+  live_after: NodeSet,
   exits: Exits,
   record: Bool,
   events: Vector<Event>,
@@ -1013,29 +998,29 @@ fn walk_let(
     .AIf(_, a, b) => {
       wa := fc.walk_expr(key_of_branch(l.sid, 0), a, inner, record, events)
       wb := fc.walk_expr(key_of_branch(l.sid, 1), b, inner, record, wa.events)
-      .{ live: union(wa.live, wb.live), events: wb.events }
+      .{ live: wa.live.union(wb.live), events: wb.events }
     },
     .AMatch(_, arms) => {
-      acc := Walk.{ live: Dict.new(), events }
+      acc := Walk.{ live: node_set.empty(), events }
       for arm, i in arms {
         wa := fc.walk_expr(key_of_branch(l.sid, i), arm.body, inner, record, acc.events)
         arm_live := wa.live
         for s in pattern_slots(arm.pattern) {
           arm_live = without(arm_live, places.slots.get(s.id))
         }
-        acc = .{ live: union(acc.live, arm_live), events: wa.events }
+        acc = .{ live: acc.live.union(arm_live), events: wa.events }
       }
       beside = acc.live
       acc
     },
     .ALoop(body) => {
       key := key_of_branch(l.sid, 0)
-      entry: Dict<Int, Bool> = Dict.new()
+      entry := node_set.empty()
       stable := false
       for !stable {
         next := fc.walk_expr(key, body, places.loop_exits(l.sid, entry, live_after), false, [])
-        merged := union(entry, next.live)
-        stable = merged.len() == entry.len()
+        merged := entry.union(next.live)
+        stable = merged == entry
         entry = merged
       }
       if record {
@@ -1046,7 +1031,7 @@ fn walk_let(
     },
     .ADefer(body) => {
       wd := fc.walk_expr(key_of_branch(l.sid, 0), body, inner, record, events)
-      .{ live: union(wd.live, before), events: wd.events }
+      .{ live: wd.live.union(before), events: wd.events }
     },
     .AAssign(_, _) => .{ live: beside, events },
     _ => .{ live: before, events },
@@ -1059,7 +1044,7 @@ fn walk_let(
   w
 }
 
-fn loop_exits(places: FuncPlaces, sid: SlotId, entry: Dict<Int, Bool>, after: Dict<Int, Bool>) Exits {
+fn loop_exits(places: FuncPlaces, sid: SlotId, entry: NodeSet, after: NodeSet) Exits {
   .{
     // The value of a loop body is dropped and the loop goes round again.
     tail: .{ returns: false, dst: .None, live: entry },
@@ -1134,7 +1119,10 @@ fn find_root(parent: Vector<Int>, n: Int) Int {
 // class, or retires the vector and leaves the two names independent.
 type LiveCopy = .{ key: Int, use_: Use, dsts: Vector<Int> }
 
-type Classes = .{ parent: Vector<Int>, members: Dict<Int, Vector<Int>> }
+// `is_shared` if the operand itself is still used otherwise.
+type Consumption = .{ key: Int, use_: Use, in_use: NodeSet, is_shared: Bool }
+
+type Classes = .{ parent: Vector<Int>, members: Dict<Int, NodeSet> }
 
 fn join(parent: Vector<Int>, node: Int, dsts: Vector<Int>) Vector<Int> {
   for d in dsts {
@@ -1143,22 +1131,34 @@ fn join(parent: Vector<Int>, node: Int, dsts: Vector<Int>) Vector<Int> {
   parent
 }
 
+// Only the classes with several names.
 fn classes_of(parent: Vector<Int>) Classes {
-  members: Dict<Int, Vector<Int>> = Dict.new()
+  members: Dict<Int, NodeSet> = Dict.new()
   for n in 0..parent.len() {
     r := find_root(parent, n)
-    members[r] = members.get(r).unwrap_or([]).append(n)
+    if r != n {
+      members[r] = members.get(r).unwrap_or(node_set.empty().add(r)).add(n)
+    }
   }
   .{ parent, members }
 }
 
-// The other names of a consumed vector that are still in use next to it.
-fn other_live_names(fc: FuncCtx, classes: Classes, e: Event, index: Int) Vector<Int> {
-  node := e.uses[index].node
-  classes.members
-    .get(find_root(classes.parent, node))
-    .unwrap_or([])
-    .filter(fn(m) { m != node and (fc.is_live(e.live, m) or used_elsewhere(e.uses, index, m)) })
+// What is still in use next to one of the operands of an operation, or is an operand.
+fn in_use(fc: FuncCtx, e: Event) NodeSet {
+  live := if fc.all_live {
+    node_set.run(0, fc.places.count)
+  } else {
+    e.live.union(node_set.run(fc.places.pinned_from, fc.places.count))
+  }
+  add_uses(live, e.uses)
+}
+
+// The other names of the consumed vector `node` that are still in use next to it.
+fn other_names(classes: Classes, in_use: NodeSet, node: Int) NodeSet {
+  case classes.members.get(find_root(classes.parent, node)) {
+    .Some(names) => names.common(in_use).without_run(node, node + 1),
+    .None => node_set.empty(),
+  }
 }
 
 fn is_consume(u: Use) Bool {
@@ -1176,7 +1176,7 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
     i
   }
   live_copies: Vector<LiveCopy> = []
-  consumes := false
+  consumed: Vector<Consumption> = []
 
   for e in events {
     for u, i in e.uses {
@@ -1192,15 +1192,22 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
           t.appended = true
           retires = add_retire(retires, e.key, t)
         },
-        .Consume => consumes = true,
-        .Take => consumes = true,
-        .Resize(_) => consumes = true,
-        .Read => {},
+        _ => {},
+      }
+    }
+    if e.uses.any(is_consume) {
+      in_use := fc.in_use(e)
+      for u, i in e.uses {
+        if u.is_consume() {
+          is_shared := u.kind != UseKind.Take and fc.is_live(e.live, u.node)
+            or used_elsewhere(e.uses, i, u.node)
+          consumed = .append(.{ key: e.key, use_: u, in_use, is_shared })
+        }
       }
     }
   }
 
-  if !consumes {
+  if consumed.len() == 0 {
     return retires
   }
 
@@ -1218,16 +1225,14 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
     }
     classes = classes_of(parent)
     settled = true
-    for e in events {
-      for u, i in e.uses {
-        if u.is_consume() {
-          for m in fc.other_live_names(classes, e, i) {
-            for c, ci in live_copies {
-              if !retired_copies.has(ci) and (c.use_.node == m or c.dsts.any(fn(d) { d == m })) {
-                retired_copies[ci] = true
-                settled = false
-              }
-            }
+    for c in consumed {
+      names := classes.other_names(c.in_use, c.use_.node)
+      if !names.is_empty() {
+        for copy, i in live_copies {
+          if !retired_copies.has(i)
+            and (names.has(copy.use_.node) or copy.dsts.any(fn(d) { names.has(d) })) {
+            retired_copies[i] = true
+            settled = false
           }
         }
       }
@@ -1239,16 +1244,11 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
       retires = add_retire(retires, c.key, c.use_.target)
     }
   }
-  for e in events {
-    for u, i in e.uses {
-      if u.is_consume()
-        and (u.kind != UseKind.Take and fc.is_live(e.live, u.node)
-          or used_elsewhere(e.uses, i, u.node)
-          or fc.other_live_names(classes, e, i).len() > 0) {
-        t := u.target
-        t.appended = u.kind == UseKind.Resize(true)
-        retires = add_retire(retires, e.key, t)
-      }
+  for c in consumed {
+    if c.is_shared or !classes.other_names(c.in_use, c.use_.node).is_empty() {
+      t := c.use_.target
+      t.appended = c.use_.kind == UseKind.Resize(true)
+      retires = add_retire(retires, c.key, t)
     }
   }
 
@@ -1587,7 +1587,7 @@ fn rewrite_func(ctx: Ctx, pf: PreparedFunc) PreparedFunc {
       }
     }),
   }
-  exits := Exits.{ tail: return_exit(), break_: return_exit(), continue_live: Dict.new() }
+  exits := Exits.{ tail: return_exit(), break_: return_exit(), continue_live: node_set.empty() }
   root_key := -1
   w := fc.walk_expr(root_key, pf.body, exits, true, [])
   next_slot := 0

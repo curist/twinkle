@@ -1,0 +1,79 @@
+//! Sets of small numbers, as the bits of a vector of `Int`.
+
+bits := 64
+
+// Words that are missing at the end have no members.
+pub type NodeSet = .{ words: Vector<Int> }
+
+pub fn empty() NodeSet {
+  .{ words: [] }
+}
+
+/// The numbers from `first` on, below `end`.
+pub fn run(first: Int, end: Int) NodeSet {
+  words := collect w in 0..(end + bits - 1) / bits {
+    mask(first, end, w)
+  }
+  .{ words }
+}
+
+// The bits of the word `w` that stand for numbers from `first` on, below `end`.
+fn mask(first: Int, end: Int, w: Int) Int {
+  low := first.max(w * bits) - w * bits
+  high := end.min(w * bits + bits) - w * bits
+  cond {
+    low >= high => 0,
+    high - low == bits => -1,
+    _ => (1 << high - low) - 1 << low,
+  }
+}
+
+pub fn has(s: NodeSet, n: Int) Bool {
+  w := n / bits
+  w < s.words.len() and (s.words[w] >> n % bits & 1) == 1
+}
+
+pub fn add(s: NodeSet, n: Int) NodeSet {
+  w := n / bits
+  for s.words.len() <= w {
+    s.words = .append(0)
+  }
+  s.words[w] = s.words[w] | 1 << n % bits
+  s
+}
+
+/// The set without the numbers from `first` on, below `end`.
+pub fn without_run(s: NodeSet, first: Int, end: Int) NodeSet {
+  for w in first / bits..((end + bits - 1) / bits).min(s.words.len()) {
+    kept := s.words[w] & ~mask(first, end, w)
+    if kept != s.words[w] {
+      s.words[w] = kept
+    }
+  }
+  s
+}
+
+pub fn union(a: NodeSet, b: NodeSet) NodeSet {
+  if a.words.len() < b.words.len() {
+    return b.union(a)
+  }
+  for word, w in b.words {
+    both := a.words[w] | word
+    if both != a.words[w] {
+      a.words[w] = both
+    }
+  }
+  a
+}
+
+/// What is in both sets.
+pub fn common(a: NodeSet, b: NodeSet) NodeSet {
+  words := collect w in 0..a.words.len().min(b.words.len()) {
+    a.words[w] & b.words[w]
+  }
+  .{ words }
+}
+
+pub fn is_empty(s: NodeSet) Bool {
+  !s.words.any(fn(word) { word != 0 })
+}
