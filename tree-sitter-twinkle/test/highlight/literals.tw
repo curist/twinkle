@@ -34,8 +34,8 @@ name := "Alice"
 greeting := "Hello, ${name}!"
 //          ^^^^^^^^ string
 //                  ^^ punctuation.special
-//                        ^^^ string
-//                           ^ punctuation.special
+//                        ^ punctuation.special
+//                         ^^ string
 
 // Complex interpolation
 count := 5

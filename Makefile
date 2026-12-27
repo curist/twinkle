@@ -171,8 +171,8 @@ playground:
 playground-test:
 	cd playground && node --test test/*.test.mjs
 
-# Tree-sitter grammar wasm (rebuild when grammar.js changes; needs Docker)
-tree-sitter-twinkle/tree-sitter-twinkle.wasm: tree-sitter-twinkle/grammar.js
+# Tree-sitter grammar wasm (rebuild when the grammar changes; needs Docker)
+tree-sitter-twinkle/tree-sitter-twinkle.wasm: tree-sitter-twinkle/grammar.js tree-sitter-twinkle/src/scanner.c
 	cd tree-sitter-twinkle && npx tree-sitter generate && npx tree-sitter build --wasm
 
 # Dev server against the in-repo compiler (TWINKLE_LOCAL aliases to in-repo

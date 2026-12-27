@@ -1,0 +1,25 @@
+// Calls, constructors and names
+println("a")
+// <- function.call
+//      ^ string
+
+x := Result.Ok(1)
+//   ^ type
+//          ^ constructor
+
+y := names.Color.Red
+//         ^ type
+//               ^ constructor
+
+fn show<T: Stringify>(_: Int, value: T) String {
+//      ^ type.parameter
+//         ^ type
+//                    ^ punctuation.special
+  value.to_string()
+//      ^ function.method.call
+}
+
+z := case x {
+  Ok(n) => n,
+//^ constructor
+}

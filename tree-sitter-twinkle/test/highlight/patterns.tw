@@ -6,12 +6,12 @@ type Result<T, E> = { Ok(T), Err(E) }
 fn handle(r: Result<Int, String>) Void {
   case r {
     .Ok(value) => {
-//  ^^^ constructor
+//   ^^ constructor
 //      ^^^^^ variable
       println(value)
     },
     .Err(msg) => {
-//  ^^^^ constructor
+//   ^^^ constructor
 //       ^^^ variable
       println(msg)
     },
@@ -30,10 +30,10 @@ case result {
 
 // Variant expressions
 success := .Ok(42)
-//         ^^^ constructor
+//          ^^ constructor
 
 failure := .Err("error")
-//         ^^^^ constructor
+//          ^^^ constructor
 
 // Wildcard pattern
 case x {

@@ -10,9 +10,22 @@
 module.exports = grammar({
   name: "twinkle",
 
-  externals: $ => [],
-
-  conflicts: $ => [],
+  // See src/scanner.c.
+  externals: $ => [
+    // The line break that ends a statement. A line that starts with an infix operator or
+    // with `.lower` goes on with the statement before it.
+    $._line_break,
+    // The next line starts with `\\`. After a line of a multiline string it belongs to that
+    // string, and after `return` it is the value.
+    $._multiline_follows,
+    // The `.` of `Name.{ … }`, which is on the same line as the name.
+    $._record_dot,
+    // Never found. It is expected where no operator can follow, which tells the scanner that
+    // every line break ends the statement there, also one before `-`.
+    $._no_operator,
+    // Never found. It is expected only while the parser recovers from a syntax error.
+    $._error_sentinel,
+  ],
 
   extras: $ => [
     /[ \t\r\n]/,
@@ -24,15 +37,15 @@ module.exports = grammar({
   rules: {
     // ===== Program Structure =====
 
-    source_file: $ => repeat(seq(
-      $._top_level,
-      optional($._terminator),
-    )),
+    source_file: $ => seq(
+      repeat(';'),
+      optional(statements($._top_level, $._terminator)),
+    ),
 
     _top_level: $ => choice(
       $.use_declaration,
       $.type_declaration,
-      $.function_declaration,
+      seq($.function_declaration, optional($._no_operator)),
       $.extern_declaration,
       $.extern_type_declaration,
       $.extern_block,
@@ -69,8 +82,9 @@ module.exports = grammar({
 
     _top_level_statement: $ => choice(
       $.top_level_let_binding,
-      $.for_statement,
+      seq($.for_statement, optional($._no_operator)),
       $.defer_statement,
+      $.return_statement,
       $._expression,
     ),
 
@@ -79,10 +93,8 @@ module.exports = grammar({
       $.let_binding,
     ),
 
-    // Optional explicit semicolon separator. Newlines are whitespace (in extras)
-    // and statement boundaries are determined by grammar structure — this allows
-    // method-chain continuation across newlines (e.g. foo\n  .bar()).
-    _terminator: $ => ';',
+    // Statements on the same line need a `;` between them.
+    _terminator: $ => choice($._line_break, repeat1(';')),
 
     // ===== Type Declarations =====
 
@@ -134,9 +146,9 @@ module.exports = grammar({
 
     variant_definition: $ => seq(
       field('name', $.identifier),
-      optional(seq('(', $.type_list, ')')),
-      // Optional explicit integer tag: `= N` or `= -N` (literal only).
-      optional(seq('=', optional('-'), field('tag', $.int_literal))),
+      optional(seq('(', optional($.type_list), ')')),
+      // Optional explicit integer tag: `= N`, `= -N` or `= 'a'` (literal only).
+      optional(seq('=', optional('-'), field('tag', choice($.int_literal, $.char_literal)))),
     ),
 
     // ===== Functions =====
@@ -181,7 +193,10 @@ module.exports = grammar({
       'extern',
       field('module', $.identifier),
       '{',
-      repeat(choice($.extern_signature, $.extern_type_signature)),
+      repeat(seq(
+        choice($.extern_signature, $.extern_type_signature),
+        optional($._terminator),
+      )),
       '}',
     ),
 
@@ -212,7 +227,16 @@ module.exports = grammar({
       '>',
     ),
 
-    type_parameter: $ => $.identifier,
+    type_parameter: $ => seq(
+      field('name', $.identifier),
+      optional(seq(
+        ':',
+        field('bound', $._type_bound),
+        repeat(seq('+', field('bound', $._type_bound))),
+      )),
+    ),
+
+    _type_bound: $ => choice($.type_name, $.generic_type),
 
     parameter_list: $ => seq(
       '(',
@@ -227,7 +251,7 @@ module.exports = grammar({
     ),
 
     parameter: $ => seq(
-      field('name', $.identifier),
+      field('name', choice($.identifier, $.wildcard_pattern)),
       optional(seq(':', field('type', $.type))),
     ),
 
@@ -254,17 +278,20 @@ module.exports = grammar({
       field('arguments', $.argument_list),
     ),
 
+    // At each level the lone operand is right-associative, so that the expression after `else`
+    // reads on: `else a + b` is `else (a + b)`.
     range_expression: $ => choice(
       prec.left('range', seq(
         field('start', $.logical_or_expression),
         field('operator', '..'),
         field('end', $.logical_or_expression),
       )),
-      $.logical_or_expression,
+      prec.right('range', $.logical_or_expression),
     ),
 
     _lvalue: $ => choice(
       $.identifier,
+      $.wildcard_pattern,
       $.field_access,
       $.index_access,
     ),
@@ -275,7 +302,7 @@ module.exports = grammar({
         'or',
         field('right', $.logical_and_expression),
       )),
-      $.logical_and_expression,
+      prec.right('or', $.logical_and_expression),
     ),
 
     logical_and_expression: $ => choice(
@@ -284,7 +311,7 @@ module.exports = grammar({
         'and',
         field('right', $.bitwise_or_expression),
       )),
-      $.bitwise_or_expression,
+      prec.right('and', $.bitwise_or_expression),
     ),
 
     bitwise_or_expression: $ => choice(
@@ -293,7 +320,7 @@ module.exports = grammar({
         field('operator', '|'),
         field('right', $.bitwise_xor_expression),
       )),
-      $.bitwise_xor_expression,
+      prec.right('bitwise_or', $.bitwise_xor_expression),
     ),
 
     bitwise_xor_expression: $ => choice(
@@ -302,7 +329,7 @@ module.exports = grammar({
         field('operator', '^'),
         field('right', $.bitwise_and_expression),
       )),
-      $.bitwise_and_expression,
+      prec.right('bitwise_xor', $.bitwise_and_expression),
     ),
 
     bitwise_and_expression: $ => choice(
@@ -311,7 +338,7 @@ module.exports = grammar({
         field('operator', '&'),
         field('right', $.equality_expression),
       )),
-      $.equality_expression,
+      prec.right('bitwise_and', $.equality_expression),
     ),
 
     equality_expression: $ => choice(
@@ -320,7 +347,7 @@ module.exports = grammar({
         field('operator', choice('==', '!=')),
         field('right', $.comparison_expression),
       )),
-      $.comparison_expression,
+      prec.right('equality', $.comparison_expression),
     ),
 
     comparison_expression: $ => choice(
@@ -329,7 +356,7 @@ module.exports = grammar({
         field('operator', choice('<', '<=', '>', '>=')),
         field('right', $.shift_expression),
       )),
-      $.shift_expression,
+      prec.right('comparison', $.shift_expression),
     ),
 
     shift_expression: $ => choice(
@@ -338,7 +365,7 @@ module.exports = grammar({
         field('operator', choice('<<', '>>')),
         field('right', $.additive_expression),
       )),
-      $.additive_expression,
+      prec.right('shift', $.additive_expression),
     ),
 
     additive_expression: $ => choice(
@@ -347,7 +374,7 @@ module.exports = grammar({
         field('operator', choice('+', '-')),
         field('right', $.multiplicative_expression),
       )),
-      $.multiplicative_expression,
+      prec.right('additive', $.multiplicative_expression),
     ),
 
     multiplicative_expression: $ => choice(
@@ -356,7 +383,7 @@ module.exports = grammar({
         field('operator', choice('*', '/', '%')),
         field('right', $.unary_expression),
       )),
-      $.unary_expression,
+      prec.right('multiplicative', $.unary_expression),
     ),
 
     unary_expression: $ => choice(
@@ -364,7 +391,7 @@ module.exports = grammar({
         field('operator', choice('-', '!', '~', 'try')),
         field('operand', $.unary_expression),
       )),
-      $._postfix_expression,
+      prec.right('postfix', $._postfix_expression),
     ),
 
     _postfix_expression: $ => choice(
@@ -518,19 +545,28 @@ module.exports = grammar({
     enum_pattern: $ => choice(
       $.shorthand_enum_pattern,
       $.qualified_enum_pattern,
+      $.bare_enum_pattern,
+    ),
+
+    // `Foo(p)`. Without a payload it is an identifier_pattern.
+    bare_enum_pattern: $ => seq(
+      field('variant', $.identifier),
+      '(',
+      optional($.pattern_list),
+      ')',
     ),
 
     shorthand_enum_pattern: $ => seq(
       '.',
       field('variant', $.identifier),
-      optional(seq('(', $.pattern_list, ')')),
+      optional(seq('(', optional($.pattern_list), ')')),
     ),
 
     qualified_enum_pattern: $ => seq(
       field('type', $.type_name),
       '.',
       field('variant', $.identifier),
-      optional(seq('(', $.pattern_list, ')')),
+      optional(seq('(', optional($.pattern_list), ')')),
     ),
 
     pattern_list: $ => seq(
@@ -555,12 +591,20 @@ module.exports = grammar({
 
     // ===== Control Flow =====
 
-    if_expression: $ => seq(
-      'if',
-      field('condition', $._expression),
-      field('consequence', $.block),
-      optional(seq('else', field('alternative', choice($.if_expression, $.block)))),
-    ),
+    // A block after `else` ends the `if`: `if c { 1 } else { 2 } + 3` adds to either value.
+    // Any other expression reads on: `if c { 1 } else a + b` is `if c { 1 } else (a + b)`.
+    if_expression: $ => {
+      const start = seq(
+        'if',
+        field('condition', $._expression),
+        field('consequence', $.block),
+      );
+      return choice(
+        prec.right(start),
+        prec(1, seq(start, 'else', field('alternative', choice($.if_expression, $.block)))),
+        prec.right(seq(start, 'else', field('alternative', $._expression))),
+      );
+    },
 
     // ===== Loops =====
 
@@ -575,9 +619,11 @@ module.exports = grammar({
       $.for_while_condition,
     ),
 
-    for_in_condition: $ => seq(
+    for_in_condition: $ => $._iteration,
+
+    _iteration: $ => seq(
       field('binding', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
-      optional(seq(',', field('index', $.identifier))),
+      optional(seq(',', field('index', choice($.identifier, $.wildcard_pattern)))),
       'in',
       field('iterable', $._expression),
     ),
@@ -586,19 +632,16 @@ module.exports = grammar({
 
     collect_expression: $ => seq(
       'collect',
-      field('binding', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
-      optional(seq(',', field('index', $.identifier))),
-      'in',
-      field('iterable', $._expression),
+      choice($._iteration, field('condition', $._expression)),
       field('body', $.block),
     ),
 
     // ===== Literals =====
 
     _literal: $ => choice(
-      prec.dynamic(5, $.string_literal), // prefer strings so the lexer chooses them early
-      prec.dynamic(5, $.raw_string_literal),
-      prec.dynamic(5, $.multiline_string),
+      $.string_literal,
+      $.raw_string_literal,
+      $.multiline_string,
       $.int_literal,
       $.char_literal,
       $.float_literal,
@@ -619,13 +662,13 @@ module.exports = grammar({
       '}',
     ),
 
-    named_record_literal: $ => prec.dynamic(1, seq(
+    named_record_literal: $ => seq(
       field('type', $.type_name),
-      '.',
+      alias($._record_dot, '.'),
       '{',
       optional($.record_fields),
       '}',
-    )),
+    ),
 
     record_fields: $ => seq(
       $.record_field,
@@ -659,6 +702,8 @@ module.exports = grammar({
       repeat(choice(
         $.string_content,
         $.escape_sequence,
+        // Any other escape stands for its own characters.
+        alias(token.immediate(prec(-1, /\\[^\n]/)), $.string_content),
         $.interpolation,
         token.immediate('$'),
       )),
@@ -671,8 +716,10 @@ module.exports = grammar({
       '\\',
       choice(
         '"',
+        "'",
         '\\',
         '$',
+        '0',
         'n',
         't',
         'r',
@@ -685,7 +732,7 @@ module.exports = grammar({
     interpolation: $ => seq(
       token.immediate('${'),
       $._expression,
-      token.immediate('}'),
+      '}',
     ),
 
     // Raw single-line string: `r"…"`. No escape processing (backslashes are
@@ -704,8 +751,12 @@ module.exports = grammar({
 
     // Raw multiline string: one or more consecutive `\\`-prefixed lines. Newlines
     // between lines are whitespace (in extras), so the lines group into one node.
+    // A line that is not directly below starts another string.
     // No escape processing; `\` is a literal character, but `${…}` interpolates.
-    multiline_string: $ => prec.right(repeat1($.multiline_line)),
+    multiline_string: $ => seq(
+      $.multiline_line,
+      repeat(seq($._multiline_follows, $.multiline_line)),
+    ),
 
     multiline_line: $ => seq(
       '\\\\',
@@ -725,7 +776,7 @@ module.exports = grammar({
 
     // A character literal denotes an integer code point (e.g. `'A'` = 65).
     // Single ASCII character or an escape sequence; lexed as one token.
-    char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e])|[^'\\\n])'/),
+    char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[^'\\\n])'/),
 
     float_literal: $ => /\d+\.\d+/,
 
@@ -735,13 +786,13 @@ module.exports = grammar({
 
     block: $ => seq(
       '{',
-      // Statements separated by grammar structure; optional ';' allowed anywhere.
-      repeat(seq($._statement, optional($._terminator))),
+      repeat(';'),
+      optional(statements($._statement, $._terminator)),
       '}',
     ),
 
     _statement: $ => choice(
-      $.for_statement,
+      seq($.for_statement, optional($._no_operator)),
       $.let_binding,
       $.defer_statement,
       $.break_statement,
@@ -752,12 +803,12 @@ module.exports = grammar({
 
     let_binding: $ => choice(
       seq(
-        field('name', choice($.identifier, $.tuple_pattern)),
+        field('name', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
         ':=',
         field('value', $._expression),
       ),
       seq(
-        field('name', choice($.identifier, $.tuple_pattern)),
+        field('name', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
         ':',
         field('type', $.type),
         '=',
@@ -770,13 +821,16 @@ module.exports = grammar({
       field('expression', $._expression),
     ),
 
-    break_statement: $ => 'break',
+    break_statement: $ => seq('break', optional($._no_operator)),
 
     continue_statement: $ => 'continue',
 
     return_statement: $ => prec.right(seq(
       'return',
-      optional(field('value', $._expression)),
+      optional(choice(
+        $._no_operator,
+        seq(optional($._multiline_follows), field('value', $._expression)),
+      )),
     )),
 
     // ===== Types =====
@@ -865,27 +919,28 @@ module.exports = grammar({
 
     // ===== Lexical Rules =====
 
-    identifier: $ => /[a-zA-Z][a-zA-Z0-9_]*/,
+    identifier: $ => /[a-zA-Z_][a-zA-Z0-9_]*/,
 
     comment: $ => token(seq('//', /.*/)),
   },
 
+  // From the highest to the lowest.
   precedences: $ => [
     [
-      'assign',
-      'range',
-      'or',
-      'and',
-      'bitwise_or',
-      'bitwise_xor',
-      'bitwise_and',
-      'equality',
-      'comparison',
-      'shift',
-      'additive',
-      'multiplicative',
-      'unary',
       'postfix',
+      'unary',
+      'multiplicative',
+      'additive',
+      'shift',
+      'comparison',
+      'equality',
+      'bitwise_and',
+      'bitwise_xor',
+      'bitwise_or',
+      'and',
+      'or',
+      'range',
+      'assign',
     ],
   ],
 
@@ -899,22 +954,18 @@ module.exports = grammar({
     // record_type_def is valid both as a type definition and as a base type
     // (anonymous record variant payload)
     [$._type_definition, $._base_type],
-    // Binary precedence edge cases
-    [$.shift_expression, $.additive_expression],
-    // Postfix vs unary (e.g. -x.y, -f(), -a[0])
-    [$.unary_expression, $.field_access],
-    [$.unary_expression, $.call_expression],
-    [$.unary_expression, $.index_access],
     // Statement-leading '(' is ambiguous between a tuple/parenthesized
     // expression and a tuple_pattern let-binding LHS (e.g. `(1, x) := e`
     // vs. `(1, x)` as a tuple-literal expression statement) until the
     // parser sees whether `:=`/`: type =` follows the closing ')'.
     [$.literal_pattern, $._literal],
+    [$.argument_list, $.shorthand_enum_pattern],
     [$.identifier_pattern, $._primary_expression],
+    [$.bare_enum_pattern, $._primary_expression],
   ],
 });
 
-// Helper function for separated lists
-function sep1(rule, separator) {
-  return seq(rule, repeat(seq(separator, rule)));
+/** One or more of `statement`, with `terminator` between them and allowed at the end. */
+function statements(statement, terminator) {
+  return seq(statement, repeat(seq(terminator, statement)), optional(terminator));
 }

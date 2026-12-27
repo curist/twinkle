@@ -154,7 +154,8 @@
 
 (call_expression
   function: (field_access
-    field: (identifier) @function.method.call))
+    field: (identifier) @function.method.call
+    (#match? @function.method.call "^[a-z_]")))
 
 ; Receiver shorthand: .method(args) in rebinding assignment
 (receiver_shorthand
@@ -176,6 +177,18 @@
 
 (qualified_enum_pattern
   variant: (identifier) @constructor)
+
+(bare_enum_pattern
+  variant: (identifier) @constructor)
+
+; Qualified constructors: `Result.Ok(1)`, `Color.Red`. Before another `.` it is a type.
+(field_access
+  field: (identifier) @constructor
+  (#match? @constructor "^[A-Z]"))
+(field_access
+  object: (field_access
+    field: (identifier) @type
+    (#match? @type "^[A-Z]")))
 
 ; Wildcard pattern
 (wildcard_pattern) @punctuation.special

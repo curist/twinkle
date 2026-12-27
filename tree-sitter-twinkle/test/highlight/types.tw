@@ -2,7 +2,7 @@
 type Point = .{ x: Int, y: Int }
 //   ^^^^^ type.definition
 //                 ^^^ type.builtin
-//                        ^^^ type.builtin
+//                         ^^^ type.builtin
 
 type Option<T> = { Some(T), None }
 //   ^^^^^^ type.definition

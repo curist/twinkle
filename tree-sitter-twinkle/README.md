@@ -5,7 +5,7 @@ Tree-sitter grammar for the Twinkle programming language.
 ## Features
 
 - ✅ Complete syntax support for Twinkle language
-- ✅ Automatic Semicolon Insertion (ASI) for Go-style semicolon elision
+- ✅ Line breaks end statements by the compiler's rules (`src/scanner.c`)
 - ✅ String interpolation with `${expr}` syntax
 - ✅ Pattern matching and variants
 - ✅ Type declarations and generic types
@@ -23,10 +23,10 @@ npm install tree-sitter-twinkle
 ### From source
 
 ```bash
-git clone https://github.com/yourusername/tree-sitter-twinkle
-cd tree-sitter-twinkle
+git clone https://github.com/curist/twinkle
+cd twinkle/tree-sitter-twinkle
 npm install
-npm run build
+npx tree-sitter build --wasm
 ```
 
 ## Testing

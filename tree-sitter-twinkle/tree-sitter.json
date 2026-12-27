@@ -26,7 +26,7 @@
       }
     ],
     "links": {
-      "repository": "https://github.com/tree-sitter/tree-sitter-twinkle"
+      "repository": "https://github.com/curist/twinkle"
     }
   },
   "bindings": {
