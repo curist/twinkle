@@ -78,14 +78,6 @@ impl Lexer {
     }
 
     fn next_token(&mut self) -> LexResult<Token> {
-        // Handle string interpolation state
-        if !self.interpolation_stack.is_empty() {
-            return self.lex_string_continuation();
-        }
-        self.lex_regular_token()
-    }
-
-    fn lex_regular_token(&mut self) -> LexResult<Token> {
         let saw_newline = self.skip_whitespace_and_comments();
 
         let start = self.byte_pos;
@@ -171,8 +163,7 @@ impl Lexer {
 
             '(' => self.lex_single(TokenKind::LParen),
             ')' => self.lex_single(TokenKind::RParen),
-            '{' => self.lex_single(TokenKind::LBrace),
-            '}' => self.lex_single(TokenKind::RBrace),
+            '{' | '}' => self.lex_brace(ch)?,
             '[' => self.lex_single(TokenKind::LBracket),
             ']' => self.lex_single(TokenKind::RBracket),
             ',' => self.lex_single(TokenKind::Comma),
@@ -589,97 +580,79 @@ impl Lexer {
         (parts.join("\n"), false)
     }
 
-    fn lex_string_continuation(&mut self) -> LexResult<Token> {
-        // We're inside a string interpolation, lexing tokens until we hit a closing }
-        let (brace_depth, host) = *self
-            .interpolation_stack
-            .last()
-            .expect("interpolation stack must be non-empty");
-
-        // First, check if we're at a brace
-        if self.peek() == '{' {
-            let top = self
-                .interpolation_stack
-                .last_mut()
-                .expect("interpolation stack must be non-empty");
-            top.0 += 1;
-            return Ok(self.lex_single(TokenKind::LBrace));
-        }
-
-        if self.peek() == '}' {
-            // Guard against underflow
-            if brace_depth == 0 {
-                let start = self.byte_pos;
-                self.advance();
-                let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
-                return Err(LexError::new(LexErrorKind::UnexpectedChar('}'), span));
-            }
-
-            let new_depth = brace_depth - 1;
-
-            if new_depth == 0 {
-                // End of interpolation, resume string
-                self.interpolation_stack.pop();
-                let start = self.byte_pos;
-                self.advance(); // consume }
-
-                let (value, terminated, has_more_interpolation) = match host {
-                    StringKind::Cooked => {
-                        let mut value = String::new();
-                        let mut found_interp = false;
-                        while !self.is_eof() && self.peek() != '"' {
-                            if self.peek() == '\\' {
-                                let escaped = self.parse_escape_sequence()?;
-                                value.push(escaped);
-                            } else if self.peek() == '$' && self.peek_ahead(1) == '{' {
-                                found_interp = true;
-                                break;
-                            } else {
-                                value.push(self.advance());
-                            }
-                        }
-                        (value, !self.is_eof() && !found_interp, found_interp)
-                    }
-                    StringKind::Raw => self.scan_raw_segment(),
-                    StringKind::Multiline => {
-                        let (value, found_interp) = self.scan_multiline_segment();
-                        (value, !found_interp, found_interp)
-                    }
-                };
-
-                if has_more_interpolation {
-                    self.advance(); // consume $
-                    self.advance(); // consume {
-                    self.interpolation_stack.push((1, host));
-
-                    let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
-                    Ok(Token::new(TokenKind::StringContinue, span, value))
-                } else {
-                    if !terminated {
-                        let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
-                        return Err(LexError::new(LexErrorKind::UnterminatedString, span));
-                    }
-
-                    // Cooked/raw end on `"`; a multiline block ends at a newline or
-                    // eof and has no closing delimiter to consume.
-                    if self.peek() == '"' {
-                        self.advance();
-                    }
-
-                    let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
-                    Ok(Token::new(TokenKind::StringEnd, span, value))
-                }
-            } else {
-                let top = self
-                    .interpolation_stack
-                    .last_mut()
-                    .expect("interpolation stack must be non-empty");
-                top.0 = new_depth;
-                Ok(self.lex_single(TokenKind::RBrace))
-            }
+    /// Lex a brace. Inside `${...}` the braces are counted, since the last one resumes the string.
+    fn lex_brace(&mut self, brace: char) -> LexResult<Token> {
+        let kind = if brace == '{' {
+            TokenKind::LBrace
         } else {
-            // Regular token inside interpolation.
-            self.lex_regular_token()
+            TokenKind::RBrace
+        };
+        let Some((depth, host)) = self.interpolation_stack.last_mut() else {
+            return Ok(self.lex_single(kind));
+        };
+        if brace == '{' {
+            *depth += 1;
+            return Ok(self.lex_single(kind));
+        }
+        *depth -= 1;
+        if *depth > 0 {
+            return Ok(self.lex_single(kind));
+        }
+        let host = *host;
+        self.interpolation_stack.pop();
+        self.resume_string(host)
+    }
+
+    /// Lex the rest of a string from the `}` that ends an interpolation in it.
+    fn resume_string(&mut self, host: StringKind) -> LexResult<Token> {
+        let start = self.byte_pos;
+        self.advance(); // consume }
+
+        let (value, terminated, has_more_interpolation) = match host {
+            StringKind::Cooked => {
+                let mut value = String::new();
+                let mut found_interp = false;
+                while !self.is_eof() && self.peek() != '"' {
+                    if self.peek() == '\\' {
+                        let escaped = self.parse_escape_sequence()?;
+                        value.push(escaped);
+                    } else if self.peek() == '$' && self.peek_ahead(1) == '{' {
+                        found_interp = true;
+                        break;
+                    } else {
+                        value.push(self.advance());
+                    }
+                }
+                (value, !self.is_eof() && !found_interp, found_interp)
+            }
+            StringKind::Raw => self.scan_raw_segment(),
+            StringKind::Multiline => {
+                let (value, found_interp) = self.scan_multiline_segment();
+                (value, !found_interp, found_interp)
+            }
+        };
+
+        if has_more_interpolation {
+            self.advance(); // consume $
+            self.advance(); // consume {
+            self.interpolation_stack.push((1, host));
+
+            let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
+            Ok(Token::new(TokenKind::StringContinue, span, value))
+        } else {
+            if !terminated {
+                let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
+                return Err(LexError::new(LexErrorKind::UnterminatedString, span));
+            }
+
+            // Cooked/raw end on `"`; a multiline block ends at a newline or
+            // eof and has no closing delimiter to consume.
+            if self.peek() == '"' {
+                self.advance();
+            }
+
+            let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
+            Ok(Token::new(TokenKind::StringEnd, span, value))
         }
     }
 

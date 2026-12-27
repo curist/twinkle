@@ -373,6 +373,19 @@ println("${both()} ${nested(true)} ${nested(false)}")
     assert_eq!(output_of("captured-constant", source), "am m bn off");
 }
 
+/// Braces inside `${...}` are counted also after a space.
+#[test]
+fn an_interpolation_can_have_braces_and_spaces() {
+    let source = r#"
+type Named = .{ name: String, n: Int }
+
+fn show(x: Named) String { "${x.name}${x.n}" }
+
+println("${ show(.{ name: "", n: 1 }) }|${show(Named.{ name: "}", n: 2 })}|${ { 3 } }!")
+"#;
+    assert_eq!(output_of("braces", source), "1|}2|3!");
+}
+
 /// Modules run in another order than they are compiled in. A variable inside a top-level
 /// statement of one must not be taken for a module variable of the other.
 #[test]
