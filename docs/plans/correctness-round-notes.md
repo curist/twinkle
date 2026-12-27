@@ -82,12 +82,13 @@ Most of these were wrong or lost silently in 0.20.0.
 - Errors about a key type can point at the use inside a generic function instead of the call.
 - A recursive function without a result annotation that is used at two types may need one.
 - The formatter can move a comment above merged `extern` items, and mixes line ends in CRLF files.
-- Stage0 still decides `Byte` literals by order. Boot source does not need it.
+- Stage0 still decides `Byte` literals by order: `if b == 65 { 66 } else { b }` is a type error in it, never
+  a wrong value. Boot source does not need it, and the rule would need most of the boot checker's inference
+  of open types in stage0.
+- Stage0 does not accept a top-level name that is bound again with another type.
 
 ## Left to look into
 
-- The compiler built by stage0 emits a few functions less than the one it builds, although the next step
-  is a fixed point. Nothing points to wrong output, and nothing explains it.
 - Exports of a library that call host functions fail in Node 26 with "trying to suspend without
   WebAssembly.promising". 0.20.0 does it too.
 - The held tasks and "Noted for later" in the plan.
