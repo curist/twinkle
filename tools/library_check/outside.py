@@ -1,0 +1,117 @@
+"""Functions that reach outside the program: files, standard streams, arguments, time. Python prepares the
+surroundings, and afterwards looks at what the program left there."""
+import os
+import subprocess
+import tempfile
+
+KEYS = ('', 'outside')            # what --only has to be for these to run
+DATA = bytes(range(256)) * 5
+TEXT = 'é 日本\n👍 \0end'
+
+PROGRAM = r'''
+use @std.buffer
+use @std.date
+use @std.fs
+use @std.io
+use @std.io.stdin
+use @std.io.stdout
+use @std.io.stderr
+use @std.proc
+use @std.time
+
+fn check(key: String, ok: Bool) { println("${key} ${ok}") }
+fn failed<T>(r: Result<T, fs.FsError>) String {
+  case r {
+    .Ok(_) => "ok",
+    .Err(.NotFound) => "not found",
+    .Err(.InvalidUtf8) => "utf8",
+    .Err(_) => "other",
+  }
+}
+text := "\u{e9} \u{65e5}\u{672c}\n\u{1f44d} \u{0}end"
+data := collect i in 0..1280 { Byte.from_int(i % 256).unwrap() }
+check("@std.fs.read_bytes", fs.read_bytes("data").unwrap_or([]) == data)
+check("@std.fs.read_bytes", failed(fs.read_bytes("missing")) == "not found")
+check("@std.fs.read_buffer", fs.read_buffer("data").map(fn(b) { b.to_bytes() }).unwrap_or([]) == data)
+check("@std.fs.read_text", fs.read_text("caf\u{e9}/text").unwrap_or("") == text)
+check("@std.fs.read_text", failed(fs.read_text("data")) == "utf8")
+check("@std.fs.write_text", fs.write_text("out_text", text).is_ok())
+check("@std.fs.write_text", failed(fs.write_text("missing/x", text)) == "not found")
+check("@std.fs.write_bytes", fs.write_bytes("out_bytes", data).is_ok())
+check("@std.fs.write_buffer", fs.write_buffer("out_buffer", buffer.from_bytes(data)).is_ok())
+check("@std.fs.mkdirp", fs.mkdirp("d/e/\u{e9}").is_ok() and fs.mkdirp("d/e").is_ok())
+check("@std.fs.exists", fs.exists("data") and fs.exists("caf\u{e9}") and !fs.exists("missing"))
+names := fs.list_dir("caf\u{e9}").unwrap_or([]).map(fn(e) {
+  case e.kind { .File => "${e.name}:f", .Dir => "${e.name}:d", .Other => e.name }
+}).sort()
+check("@std.fs.list_dir", names == ["sub:d", "text:f"])
+check("@std.proc.args", proc.args().drop_first() == ["one", "", "--two", "\u{e9} 3"])
+check("@std.proc.env", proc.env("LIBRARY_CHECK") == Option.Some("a=\u{e9}") and proc.env("LIBRARY_CHECK_NOT").is_none())
+check("@std.proc.cwd", proc.cwd().ends_with("work"))
+t0 := time.now()
+d0 := date.now()
+time.sleep(30)
+passed := time.now() - t0
+check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
+check("@std.time.now", time.now() >= t0)
+check("@std.date.now", date.now() - d0 >= 29.0)
+check("@std.io.is_terminal", !io.is_terminal(.Stdin) and !io.is_terminal(.Stdout))
+check("@std.io.stdin.is_terminal", !stdin.is_terminal())
+check("@std.io.stdout.is_terminal", !stdout.is_terminal())
+check("@std.io.stderr.is_terminal", !stderr.is_terminal())
+got: Vector<Byte> = stdin.read_timeout(5, 5000)
+check("@std.io.stdin.read_timeout", got.len() > 0 and got.len() <= 5)
+small := true
+for true {
+  chunk := stdin.read_chunk(100)
+  if chunk.len() == 0 { break }
+  small = small and chunk.len() <= 100
+  got = .concat(chunk)
+}
+check("@std.io.stdin.read_chunk", small and got == data)
+check("@std.io.stdin.eof", stdin.eof())
+print("Io.print ${1}")
+println("")
+stdout.write_text("[${text}]")
+stdout.write_bytes([104, 105].map(fn(n) { Byte.from_int(n).unwrap() }))
+io.write_text(.Stdout, "[${text}]")
+io.write_bytes(.Stdout, "ho".utf8_bytes())
+println("|")
+eprint(1.5)
+eprintln([1, 2])
+stderr.write_text("\u{e9}")
+stderr.write_bytes("a".utf8_bytes())
+io.write_text(.Stderr, "b")
+proc.exit(7)
+'''
+
+
+def check(compiler):
+    """Yields (function, whether it did what it should)."""
+    with tempfile.TemporaryDirectory() as root:
+        work = f'{root}/work'
+        os.makedirs(f'{work}/café/sub')
+        for name, data in [('data', DATA), ('café/text', TEXT.encode()), ('p.tw', PROGRAM.encode()), ('e.tw', b'error("why: ${1 + 1}")')]:
+            with open(f'{work}/{name}', 'wb') as f:
+                f.write(data)
+        env = {**os.environ, 'LIBRARY_CHECK': 'a=é', 'NO_COLOR': '1'}
+        p = subprocess.run([compiler, 'run', 'p.tw', '--', 'one', '', '--two', 'é 3'], cwd=work, env=env, input=DATA, capture_output=True, timeout=60)
+        out = p.stdout.decode(errors='replace')
+        seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
+        yield from ((key, value == 'true') for key, value in seen)
+        if '@std.io.stdin.eof' not in [key for key, _ in seen]:
+            raise SystemExit('the program for files and streams stopped early:\n' + out + p.stderr.decode(errors='replace'))
+        yield 'I/O.print', 'Io.print 1\n' in out
+        yield 'I/O.println', 'Io.print 1\n' in out
+        rest = out.split('Io.print 1\n')[-1]
+        for name in ('stdout.write_text', 'stdout.write_bytes', 'write_text', 'write_bytes'):
+            yield f'@std.io.{name}', rest == f'[{TEXT}]hi[{TEXT}]ho|\n'
+        for name in ('I/O.eprint', 'I/O.eprintln', '@std.io.stderr.write_text', '@std.io.stderr.write_bytes'):
+            yield name, p.stderr.decode() == '1.5[1, 2]\néab'
+        yield '@std.proc.exit', p.returncode == 7
+        for name, want in [('out_text', TEXT.encode()), ('out_bytes', DATA), ('out_buffer', DATA)]:
+            with open(f'{work}/{name}', 'rb') as f:
+                yield {'out_text': '@std.fs.write_text', 'out_bytes': '@std.fs.write_bytes', 'out_buffer': '@std.fs.write_buffer'}[name], f.read() == want
+        yield '@std.fs.mkdirp', os.path.isdir(f'{work}/d/e/é')
+        p = subprocess.run([compiler, 'run', 'e.tw'], cwd=work, env=env, capture_output=True, timeout=60)
+        yield 'I/O.error', p.returncode == 1 and b'why: 2' in p.stderr
