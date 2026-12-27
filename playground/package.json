@@ -10,11 +10,12 @@
   "dependencies": {
     "@twinkle-lang/twinkle": "^0.21.0",
     "codejar": "^4.2.0",
-    "tree-sitter-twinkle": "^0.1.2",
+    "tree-sitter-twinkle": "^0.1.5",
     "web-tree-sitter": "^0.25.3"
   },
   "devDependencies": {
-    "vite": "^6.3.2",
+    "playwright": "^1.66.1",
+    "vite": "^6.4.6",
     "vite-plugin-wasm": "^3.3.0"
   }
 }

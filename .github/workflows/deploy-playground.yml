@@ -24,7 +24,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: playground/package-lock.json
 
@@ -33,6 +33,11 @@ jobs:
       # published compiler.
       - name: Build playground
         run: make playground
+
+      - name: Test in Chromium, Firefox and WebKit
+        run: |
+          (cd playground && npx playwright install --with-deps chromium firefox webkit)
+          make playground-test
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

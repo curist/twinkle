@@ -164,6 +164,13 @@ playground/node_modules: playground/package.json playground/package-lock.json
 playground:
 	cd playground && npm install --no-save @twinkle-lang/twinkle@latest tree-sitter-twinkle@latest && npx vite build
 
+# Test the built playground (playground/dist) in real browsers. They are installed
+# once with `cd playground && npx playwright install chromium firefox webkit`.
+# Example: BROWSERS=webkit make playground-test
+.PHONY: playground-test
+playground-test:
+	cd playground && node --test test/*.test.mjs
+
 # Tree-sitter grammar wasm (rebuild when grammar.js changes; needs Docker)
 tree-sitter-twinkle/tree-sitter-twinkle.wasm: tree-sitter-twinkle/grammar.js
 	cd tree-sitter-twinkle && npx tree-sitter generate && npx tree-sitter build --wasm
