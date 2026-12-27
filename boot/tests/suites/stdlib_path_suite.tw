@@ -104,6 +104,9 @@ pub fn suite() runner.Suite {
         try assert.equal(path.extension("file.txt"), ".txt")
         try assert.equal(path.extension("archive.tar.gz"), ".gz")
         try assert.equal(path.extension("noext"), "")
+        try assert.equal(path.extension("a/.."), "")
+        try assert.equal(path.stem("a/.."), "..")
+        try assert.equal(path.extension(".profile"), "")
         .Ok({})
       },
     )

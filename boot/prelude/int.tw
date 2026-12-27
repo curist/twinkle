@@ -103,13 +103,14 @@ pub fn gcd(a: Int, b: Int) Int {
   x.abs()
 }
 
-/// Least common multiple of `a` and `b`. Returns 0 when either is 0.
+/// Least common multiple of `a` and `b`. Returns 0 when either is 0. One that does
+/// not fit wraps, so no sign may be dropped after the multiplication.
 pub fn lcm(a: Int, b: Int) Int {
   if a == 0 or b == 0 {
     return 0
   }
 
-  (a / gcd(a, b) * b).abs()
+  (a / gcd(a, b)).abs() * b.abs()
 }
 
 /// Integer exponentiation by squaring. Traps on a negative exponent (the result

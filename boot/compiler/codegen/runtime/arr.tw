@@ -4643,6 +4643,31 @@ fn slice_fn() FuncDef {
     results: [pvec_ref()],
     locals: [.I32, ref_eq_null(), .I32, ref_eq_null(), vec_internal_null(), .I32],
     body: [
+      // 0 <= start <= end <= len. Without this, an empty slice outside of the
+      // vector would pass, because no element is read. The compares are unsigned,
+      // so they catch negative bounds too.
+      .LocalGet(2),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_PVEC, pv_LEN),
+      .I32GtU,
+      .If(
+        .None,
+        [
+          .LocalGet(2),
+          .I64ExtendI32S,
+          .LocalGet(0),
+          .RefAsNonNull,
+          .StructGet(t_PVEC, pv_LEN),
+          .Call("__panic_oob"),
+          .Unreachable,
+        ],
+        [],
+      ),
+      .LocalGet(1),
+      .LocalGet(2),
+      .I32GtU,
+      .If(.None, [.Unreachable], []),
       .LocalGet(2),
       .LocalGet(1),
       .I32Sub,

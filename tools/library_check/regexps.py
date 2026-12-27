@@ -106,7 +106,7 @@ def rules(F):
     lit = text_literal(DATE)
     F(p + 'regexp.must', f'regexp.must({lit}).test(a)', [dates], Bool, lambda s: bool(PY.search(s)), uses=uses)
     F(p + 'regexp.compile', f'regexp.compile({lit}).is_ok()', [], Bool, lambda: True, uses=uses)
-    bad = Type('String', lambda r, e: r.choice(['(', ')', '[a', '*', 'a**', '(?<A>x)', '(?<a>x)(?<a>y)', r'\1', '(?=a)', '(?<!a)', 'a{2,1}', 'a{99999999999999999999}', '\\']),
+    bad = Type('String', lambda r, e: r.choice(['(', ')', '[a', '*', 'a**', '(?<A>x)', '(?<a>x)(?<a>y)', r'\1', '(?=a)', '(?<!a)', 'a{2,1}', '[z-a]', r'[a-\n]', 'a{99999999999999999999}', '\\']),
                text_literal, None, None)
     F(p + 'regexp.compile', 'regexp.compile(a).is_ok()', [bad], Bool, lambda s: False, uses=uses)
     F(p + 'regexp.compile_with', RE.replace('must_with', 'compile_with') + '.is_ok()', [Pattern], Bool, lambda c: True, uses=uses)

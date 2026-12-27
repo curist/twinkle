@@ -392,10 +392,10 @@ fn load_u8_fn() FuncDef {
 fn store_u8_fn() FuncDef {
   .{
     name: "buf_store_u8",
-    params: [.I32, .I32, .I32],
+    params: [.I32, .I32, .I64],
     results: [],
     locals: [],
-    body: [.LocalGet(0), .LocalGet(1), .I32Add, .LocalGet(2), .I32Store8(0, 0)],
+    body: [.LocalGet(0), .LocalGet(1), .I32Add, .LocalGet(2), .I32WrapI64, .I32Store8(0, 0)],
   }
 }
 

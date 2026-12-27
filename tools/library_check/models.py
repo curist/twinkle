@@ -223,7 +223,8 @@ for name, code, args, result, model in [
     ('sign', 'a.sign()', [Int], Int, lambda a: cmp(a, 0)),
     ('gcd', 'a.gcd(b)', [Int, Int], Int, lambda a, b: wrap(math.gcd(a, b))),
     ('gcd', 'a.gcd(b)', [Small, Small], Int, math.gcd),
-    ('lcm', 'a.lcm(b)', [Small, Small], Int, lambda a, b: abs(a * b) // math.gcd(a, b) if a and b else 0),
+    ('lcm', 'a.lcm(b)', [Int, Int], Int, lambda a, b: wrap(math.lcm(a, b))),
+    ('lcm', 'a.lcm(b)', [Small, Small], Int, math.lcm),
     ('pow', 'a.pow(b)', [Int, variant(Int, lambda r, e: r.choice([-1, 0, 1, 2, 3, 5, 10, 62, 63, 64]))], Int, power),
     ('isqrt', 'a.isqrt()', [Int], Int, lambda a: need(a >= 0) or math.isqrt(a)),
     ('to_hex', 'a.to_hex()', [Int], Text, lambda a: f'{a:x}'),
@@ -809,6 +810,11 @@ def join(a, b):
     return b if a == '' else a if b == '' else (a[:-1] if a.endswith('/') else a) + '/' + (b[1:] if b.startswith('/') else b)
 
 
+def split_name(p):
+    name = posixpath.basename(p)
+    return (name, '') if name == '..' else posixpath.splitext(name)
+
+
 def normal(p):
     n = posixpath.normpath(p) if p else '.'
     return n[1:] if n.startswith('//') else n
@@ -820,8 +826,8 @@ for name, code, args, result, model in [
     ('join_all', 'path.join_all(a)', [Vec(Clean, [0, 1, 2, 5], long=False)], Text, lambda a: functools.reduce(join, a) if a else ''),
     ('dirname', 'path.dirname(a)', [Clean], Text, lambda p: posixpath.dirname(p) or '.'),
     ('basename', 'path.basename(a)', [PathText], Text, posixpath.basename),
-    ('stem', 'path.stem(a)', [Clean], Text, lambda p: posixpath.splitext(posixpath.basename(p))[0]),
-    ('extension', 'path.extension(a)', [Clean], Text, lambda p: posixpath.splitext(p)[1]),
+    ('stem', 'path.stem(a)', [PathText], Text, lambda p: split_name(p)[0]),
+    ('extension', 'path.extension(a)', [PathText], Text, lambda p: split_name(p)[1]),
     ('normalize', 'path.normalize(a)', [PathText], Text, normal),
 ]:
     F(f'@std.path.{name}', code, args, result, model, uses=['path'])

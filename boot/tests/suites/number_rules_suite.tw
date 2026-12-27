@@ -54,6 +54,29 @@ fn test_gather_traps_out_of_range() Result<Void, String> {
   .Ok({})
 }
 
+// An empty slice reads no element, and is out of range all the same.
+fn test_slice_traps_out_of_range() Result<Void, String> {
+  for bounds in ["1, 1", "4, 4", "-1, -1", "2, 1", "0, 4"] {
+    for vector in ["Vector.make(0, 7)", "[1, 2, 3].slice(1, 1)", "[1, 2, 3]", "[1.5, 2.5, 3.5]"] {
+      inside := bounds == "1, 1" and !vector.contains("(")
+      body := "use @std.proc\nproc.exit(${vector}.slice(${bounds}).len() + 8)"
+      case codegen_harness.run_exit_code(body) {
+        .Ok(code) => if code
+          != if inside {
+            8
+          } else {
+            1
+          } {
+          return .Err("exit code ${code}: ${body}")
+        },
+        .Err(message) => return .Err("${message}: ${body}"),
+      }
+    }
+  }
+
+  .Ok({})
+}
+
 fn test_literals_out_of_range() Result<Void, String> {
   too_large := "integer literal does not fit in `Int`"
 
@@ -91,5 +114,6 @@ pub fn suite() runner.Suite {
     .test("overflow, division and remainders", test_values)
     .test("divisions that trap", test_divisions_that_trap)
     .test("gather traps on an index out of range", test_gather_traps_out_of_range)
+    .test("slice traps on bounds out of range", test_slice_traps_out_of_range)
     .test("literals and tags out of range", test_literals_out_of_range)
 }

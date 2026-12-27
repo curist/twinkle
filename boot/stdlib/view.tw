@@ -35,6 +35,11 @@ pub fn is_empty<C>(v: View<C>) Bool {
 /// Element at the window-relative index, trapping on out-of-bounds. Reads
 /// directly through the backing's `IndexRead`. Backs the `IndexRead` contract.
 pub fn at<C: IndexRead<E>, E>(v: View<C>, i: Int) E {
+  // The backing goes on outside of the window, so it cannot be left to check this.
+  if i < 0 or i >= v.count {
+    error("index ${i} out of bounds for length ${v.count}")
+  }
+
   v.source.at(v.start + i)
 }
 

@@ -22,8 +22,6 @@ use lib.project.context
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
-extern twinkle_runtime fn write_buffer_raw(path: String, ptr: Int, len: Int) Void
-
 fn default_build_output(file: String) String {
   dir := path.dirname(file)
   stem := path.stem(file)
@@ -412,7 +410,14 @@ fn write_wasm_copies(artifacts: PipelineArtifacts, targets: Vector<String>) Bool
       buf := pipeline.emit_wasm_buffer(artifacts)
 
       for t in targets {
-        twinkle_runtime.write_buffer_raw(t, buf.ptr, buf.size)
+        case fs.write_buffer(t, buf) {
+          .Ok(_) => {},
+          .Err(err) => {
+            eprintln("error: failed to write '${t}': ${fs_error_message(err)}")
+            buf.free()
+            return false
+          },
+        }
       }
 
       buf.free()
@@ -485,10 +490,19 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
     .None => {
       bytes := pipeline.emit_wasm_buffer(artifacts)
 
-      twinkle_runtime.write_buffer_raw(out, bytes.ptr, bytes.size)
+      written := fs.write_buffer(out, bytes)
       bytes.free()
-      println("WASM output: ${out}")
-      true
+
+      case written {
+        .Ok(_) => {
+          println("WASM output: ${out}")
+          true
+        },
+        .Err(err) => {
+          eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
+          false
+        },
+      }
     },
   }
 }

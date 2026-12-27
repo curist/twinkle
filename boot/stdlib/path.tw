@@ -102,38 +102,36 @@ pub fn basename(path: String) String {
 /// "a/b/c.txt" → "c".
 pub fn stem(path: String) String {
   name := basename(path)
-  n := String.len(name)
-
-  i := n - 1
-
-  for i > 0 {
-    if has_byte(name, i, '.') {
-      return String.slice(name, 0, i)
-    }
-
-    i = i - 1
-  }
-
-  name
+  name.slice(0, extension_start(name))
 }
 
 /// Return the file extension including the dot.
 /// "a/b/c.txt" → ".txt", "noext" → "".
 pub fn extension(path: String) String {
   name := basename(path)
-  n := String.len(name)
+  name.slice(extension_start(name), name.len())
+}
+
+// Where the extension of a filename begins, or its length if it has none. A dot at the
+// start belongs to the name, as in ".profile", and ".." is no name with an extension.
+fn extension_start(name: String) Int {
+  n := name.len()
+
+  if name == ".." {
+    return n
+  }
 
   i := n - 1
 
   for i > 0 {
     if has_byte(name, i, '.') {
-      return String.slice(name, i, n)
+      return i
     }
 
     i = i - 1
   }
 
-  ""
+  n
 }
 
 // Whether each segment is a name, so there is nothing to resolve.

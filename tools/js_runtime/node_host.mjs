@@ -11,7 +11,8 @@
 //   writeFile(path, text)
 //   writeBytes(path, bytes: Uint8Array)
 //   exists(path)        -> boolean
-//   listDir(path)       -> string[]
+//   listDir(path)       -> string[]     (throws on missing)
+//   entryKind(path)     -> "f" | "d" | "o"   (file, directory, anything else)
 //   mkdirp(path)
 //   readStdin(maxBytes, timeoutMs, runtime)      -> Uint8Array   (sync)
 //   readStdinAsync(maxBytes, timeoutMs, runtime) -> Promise<Uint8Array>
@@ -20,7 +21,7 @@
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
 import { setFlagsFromString } from "node:v8";
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 // ---------------------------------------------------------------------------
@@ -148,6 +149,10 @@ export const nodeHost = {
   writeBytes(path, bytes) { writeFileSync(path, bytes); },
   exists(path) { return existsSync(path); },
   listDir(path) { return readdirSync(path); },
+  entryKind(path) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
+  },
   mkdirp(path) { mkdirSync(path, { recursive: true }); },
   readStdin: readStdinTimeout,
   readStdinAsync: readStdinTimeoutAsync,
