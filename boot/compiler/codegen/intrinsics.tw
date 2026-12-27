@@ -62,10 +62,51 @@ fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
   base
 }
 
+// Reads the digits from local 2 on into local 1. `check` runs before each one is added, and
+// `done_label` ends the loop.
+fn read_digits(check: Vector<Instr>, done_label: String) Vector<Instr> {
+  loop_label := "digit_loop"
+  read: Vector<Instr> = [
+    .LocalGet(2),
+    .LocalGet(3),
+    .I32GeS,
+    .BrIf(done_label),
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(2),
+    .ArrayGetU("rt_types__String"),
+    .LocalSet(5),
+    .LocalGet(5),
+    .I32Const(48),
+    .I32LtS,
+    .LocalGet(5),
+    .I32Const(57),
+    .I32GtS,
+    .I32Or,
+    .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
+  ]
+  add: Vector<Instr> = [
+    .LocalGet(1),
+    .I64Const(10),
+    .I64Mul,
+    .LocalGet(5),
+    .I32Const(48),
+    .I32Sub,
+    .I64ExtendI32U,
+    .I64Add,
+    .LocalSet(1),
+    .LocalGet(2),
+    .I32Const(1),
+    .I32Add,
+    .LocalSet(2),
+    .Br(loop_label),
+  ]
+  [.Block(done_label, .None, [.Loop(loop_label, .None, read.concat(check).concat(add))])]
+}
+
 fn int_from_string_helper_fn() FuncDef {
   largest := 9223372036854775807
   done_label := "done_int_parse"
-  loop_label := "digit_loop"
   some_body: Vector<Instr> = [
     .I32Const(0),
     .I32Const(1),
@@ -82,46 +123,6 @@ fn int_from_string_helper_fn() FuncDef {
     .ArrayNewFixed("rt_types__Array", 0),
     .StructNew("rt_types__Variant"),
   ]
-
-  // Reads the digits from local 2 on into local 1. `check` runs before each one is added.
-  digits := fn(check: Vector<Instr>) Vector<Instr> {
-    read: Vector<Instr> = [
-      .LocalGet(2),
-      .LocalGet(3),
-      .I32GeS,
-      .BrIf(done_label),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .LocalGet(2),
-      .ArrayGetU("rt_types__String"),
-      .LocalSet(5),
-      .LocalGet(5),
-      .I32Const(48),
-      .I32LtS,
-      .LocalGet(5),
-      .I32Const(57),
-      .I32GtS,
-      .I32Or,
-      .If(.None, [.I32Const(0), .LocalSet(6), .Br(done_label)], []),
-    ]
-    add: Vector<Instr> = [
-      .LocalGet(1),
-      .I64Const(10),
-      .I64Mul,
-      .LocalGet(5),
-      .I32Const(48),
-      .I32Sub,
-      .I64ExtendI32U,
-      .I64Add,
-      .LocalSet(1),
-      .LocalGet(2),
-      .I32Const(1),
-      .I32Add,
-      .LocalSet(2),
-      .Br(loop_label),
-    ]
-    [.Block(done_label, .None, [.Loop(loop_label, .None, read.concat(check).concat(add))])]
-  }
 
   // Ten times the value and a digit still fit 64 bits without a sign.
   check_step: Vector<Instr> = [
@@ -209,7 +210,11 @@ fn int_from_string_helper_fn() FuncDef {
               .LocalGet(3),
               .I32Const(18),
               .I32LeS,
-              .If(.None, digits([]), digits(check_step).concat(check_sum)),
+              .If(
+                .None,
+                read_digits([], done_label),
+                read_digits(check_step, done_label).concat(check_sum),
+              ),
             ],
             [],
           ),
