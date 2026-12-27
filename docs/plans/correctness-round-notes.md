@@ -47,6 +47,7 @@ Most of these were wrong or lost silently in 0.20.0.
 - `twk fmt` writes LF everywhere, also for a file with CRLF, where comments kept their `\r`. `twk lint --fix`
   keeps the line ends of the file.
 - `twk fmt` takes the comment above an `extern` declaration along into the block that it merges it into.
+- `twk fmt` needed two runs for an empty line before the only value of a closure or `case` arm.
 - A `"..."` string cannot go on in the next line. After a `\` at the end of the line it silently did.
 - The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
   hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with

@@ -293,6 +293,13 @@ pub fn suite() runner.Suite {
       "drops every carriage return at the end of a comment",
       formats_to("// c\r\r\nx := 1 // d\r\r\n// e\r", "// c\nx := 1 // d\n// e\n"),
     )
+    .test(
+      "an empty line does not keep a short closure body on its own line",
+      formats_to(
+        "x := f(0, fn(a: Int) {\n\n  a + 1\n})\ny := f(0, fn() {\n\n  g()\n\n})\nz := case x {\n  1 => {\n\n    2\n  },\n  _ => {\n\n    return 3\n  },\n}\n",
+        "x := f(0, fn(a: Int) { a + 1 })\ny := f(0, fn() { g() })\nz := case x {\n  1 => 2,\n  _ => return 3,\n}\n",
+      ),
+    )
     .test("breaks method chains consistently", assert_fmt_case("method_chain"))
     .test("preserves comments between method-chain links", assert_fmt_case("method_chain_comments"))
     .test("preserves comments between field-access links", assert_fmt_case("field_access_comments"))

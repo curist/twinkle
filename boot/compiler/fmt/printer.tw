@@ -1366,7 +1366,7 @@ fn can_unwrap_arm_stmt(block: Block, tm: TriviaMap) Bool {
   }
 
   stmt_s := stmt_span(block.stmts[0])
-  tm.get_trivia(stmt_s.start).len() == 0
+  !has_comment_in_trivia(tm.get_trivia(stmt_s.start))
     and tm.stmt_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
 }
 
@@ -2389,7 +2389,7 @@ fn only_value(block: Block, tm: TriviaMap) Expr? {
   expr := try block.tail
 
   if block.stmts.len() == 0
-    and tm.get_trivia(expr.span.start).len() == 0
+    and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
     and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
     .Some(expr)
   } else {
@@ -2752,7 +2752,7 @@ fn format_inline_closure_body(body: Block, tm: TriviaMap) Doc? {
   }
 
   if is_simple_expr(expr)
-    and tm.get_trivia(expr.span.start).len() == 0
+    and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
     and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
     close := if body.tail.is_some() {
       " }"
