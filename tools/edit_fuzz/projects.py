@@ -18,6 +18,28 @@ class Type:
         self.pub, self.doc, self.generic = True, '', False
         self.fields, self.variants, self.target = [], [], None
 
+    def ways(self):
+        """The ways to make a value, each with the declared types it needs. A container can be empty,
+        so it needs nothing."""
+        if self.kind == 'enum':
+            ways = [[payload] for _, payload in self.variants]
+        else:
+            ways = [[t for _, t in self.fields] if self.kind == 'record' else [self.target]]
+        return [[t[0] for t in way if isinstance(t, tuple) and isinstance(t[0], Type)] for way in ways]
+
+
+def heights(t):
+    """How deep the smallest value is, for `t` and the types it uses. Those without a finite value
+    are left out."""
+    used = [t]
+    for u in used:
+        used += {d: None for way in u.ways() for d in way if d not in used}
+    found, height = {}, 0
+    while ready := [u for u in used if u not in found and any(all(d in found for d in way) for way in u.ways())]:
+        found.update(dict.fromkeys(ready, height))
+        height += 1
+    return found
+
 
 class Fn:
     def __init__(self, module, name):
@@ -94,8 +116,14 @@ class Project:
         return t
 
     def fill_type(self, m, t):
+        # Modules that import each other can have types that need each other. That is fine as long
+        # as a value can end somewhere, which an alias of itself or a record inside itself cannot.
+        self.draw_type(m, t)
+        while t not in heights(t):
+            self.draw_type(m, t)
+
+    def draw_type(self, m, t):
         r = self.r
-        # A type only uses types that are there before it, so every one has a finite value.
         if t.kind == 'record':
             t.fields = [(self.fresh('f'), self.some_type(m, 1, t.generic)) for _ in range(r.randint(1, 3))]
         elif t.kind == 'enum':
@@ -189,8 +217,6 @@ class Writer:
             call = self.call(r, t, depth)
             if call:
                 return call
-        if depth < -6:
-            return 'error("a type without a finite value")'
         if t == 'Int':
             return str(r.randint(0, 99))
         if t == 'String':
@@ -204,6 +230,10 @@ class Writer:
         if t == 'T':
             return self.of_t
         kind, arg = t
+        # From here on only the smallest values, so that the value of a recursive type ends.
+        ends = depth < -6
+        if ends and isinstance(kind, str):
+            return {'Vector': '[]', 'Option': 'Option.None', 'Dict': 'Dict.new()'}[kind]
         if kind == 'Vector':
             return f'[{self.value(r, arg, depth - 1)}]'
         if kind == 'Option':
@@ -216,8 +246,14 @@ class Writer:
         if kind.kind == 'record':
             fields = ', '.join(f'{n}: {self.part(r, kind, t, arg, inner)}' for n, t in kind.fields)
             return f'{self.name(kind)}.{{ {fields} }}'
-        v, payload = r.choice(kind.variants)
+        v, payload = self.smallest(kind) if ends else r.choice(kind.variants)
         return f'{self.name(kind)}.{v}' + (f'({self.part(r, kind, payload, arg, inner)})' if payload else '')
+
+    def smallest(self, enum):
+        """The variant that needs the least depth."""
+        found = heights(enum)
+        return min(zip(enum.variants, enum.ways()),
+                   key=lambda x: max((found.get(d, len(found)) for d in x[1]), default=-1))[0]
 
     def part(self, r, owner, t, arg, depth):
         t = self.fill(t, arg)
