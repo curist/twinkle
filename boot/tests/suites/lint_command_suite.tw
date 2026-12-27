@@ -72,6 +72,15 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "apply_edits: new lines end like those of the source",
+      fn() {
+        edits := [FixEdit.{ start: 3, end: 4, replacement: "x\ny" }]
+        try assert.equal(lint.apply_edits("a\r\nb\r\n", edits), "a\r\nx\r\ny\r\n")
+        try assert.equal(lint.apply_edits("a \nb\n", edits), "a \nx\ny\n")
+        .Ok({})
+      },
+    )
+    .test(
       "apply_edits: insertion (start == end)",
       fn() {
         out := lint.apply_edits("ac", [FixEdit.{ start: 1, end: 1, replacement: "b" }])

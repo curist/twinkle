@@ -54,7 +54,7 @@ type GatherOut = .{ result: LintResult, store: query_cache.Store }
 
 /// Apply a set of non-overlapping edits to source text. Edits are sorted by
 /// start offset descending and spliced end-to-start, so earlier offsets stay
-/// valid as later edits are applied. Pure.
+/// valid as later edits are applied. New lines end like the first line of the source.
 pub fn apply_edits(source: String, edits: Vector<FixEdit>) String {
   sorted := edits.sort_by(fn(a: FixEdit, b: FixEdit) Order {
     cond {
@@ -64,11 +64,18 @@ pub fn apply_edits(source: String, edits: Vector<FixEdit>) String {
     }
   })
   result := source
+  first_line := source.split("\n")[0]
+  has_crlf := first_line.len() < source.len() and first_line.ends_with("\r")
 
   for e in sorted {
     before := result.slice(0, e.start)
     after := result.slice(e.end, result.len())
-    result = before.concat(e.replacement).concat(after)
+    replacement := if has_crlf {
+      e.replacement.replace("\r\n", "\n").replace("\n", "\r\n")
+    } else {
+      e.replacement
+    }
+    result = before.concat(replacement).concat(after)
   }
 
   result

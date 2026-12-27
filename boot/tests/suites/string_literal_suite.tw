@@ -129,6 +129,16 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "the text of a comment ends before CRLF",
+      fn() {
+        toks := lex_tokens("/// a\r\nx // b\r\n// c\r\n")
+        try assert.equal(toks[0].leading_trivia.map(fn(t) { t.text }), ["/// a"])
+        try assert.equal(toks[0].trailing_trivia.map(fn(t) { t.text }), ["// b"])
+        try assert.equal(toks[1].leading_trivia.map(fn(t) { t.text }), ["// c"])
+        .Ok({})
+      },
+    )
+    .test(
       "a non-marker line ends the block",
       fn() {
         toks := lex_tokens("\\\\a\nfoo")

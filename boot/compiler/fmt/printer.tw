@@ -2830,18 +2830,37 @@ fn multiline_block_doc_for(value: Expr, tm: TriviaMap) Doc? {
     == .Some(StringForm.Multiline) }
 
   case value.kind {
-    .StringLit(text) => if is_multi() {
+    .StringLit(text) => if is_multi() and !has_return_at_line_end(text, true) {
       .Some(multiline_block_doc(text))
     } else {
       .None
     },
-    .StringInterp(parts) => if is_multi() {
+    .StringInterp(parts) => if is_multi() and !has_part_with_return_at_line_end(parts) {
       .Some(multiline_interp_block_doc(parts, tm))
     } else {
       .None
     },
     _ => .None,
   }
+}
+
+// Whether a line of the value ends with `\r`. In a `\\` block that would be part of the line
+// end and not of the value, so only a `"…"` string can hold it.
+fn has_return_at_line_end(text: String, ends_line: Bool) Bool {
+  text.contains("\r\n") or ends_line and text.ends_with("\r")
+}
+
+fn has_part_with_return_at_line_end(parts: Vector<StringPart>) Bool {
+  for part, i in parts {
+    case part {
+      .Literal(text) => if has_return_at_line_end(text, i == parts.len() - 1) {
+        return true
+      },
+      .Interpolation(_) => {},
+    }
+  }
+
+  false
 }
 
 // Render a decoded multiline value as a run of `\\`-prefixed lines joined by hard
@@ -2911,8 +2930,9 @@ fn format_one_line_interpolation(expr: Expr, tm: TriviaMap) Doc {
 }
 
 // The source text at `span`. It can have comments, inside a `"…"` string with an interpolation of
-// several lines, and they count as printed.
+// several lines, and they count as printed. Line ends are written like all others.
 fn format_source_text(span: Span, tm: TriviaMap) Doc {
+  text := fn(from: Int, to: Int) { doc.text(tm.source.slice(from, to).replace("\r\n", "\n")) }
   docs: Vector<Doc> = []
   from := span.start
   idx := tm.token_index(span.start)
@@ -2922,7 +2942,7 @@ fn format_source_text(span: Span, tm: TriviaMap) Doc {
 
     for t in tok.leading_trivia.concat(tok.trailing_trivia) {
       if is_comment_trivia(t) and from <= t.span.start and t.span.end <= span.end {
-        docs = .append(doc.text(tm.source.slice(from, t.span.start))).append(emit_comment(t))
+        docs = .append(text(from, t.span.start)).append(emit_comment(t))
         from = t.span.end
       }
     }
@@ -2930,7 +2950,7 @@ fn format_source_text(span: Span, tm: TriviaMap) Doc {
     idx = .inc()
   }
 
-  doc.concat(docs.append(doc.text(tm.source.slice(from, span.end))))
+  doc.concat(docs.append(text(from, span.end)))
 }
 
 fn rstrip_spaces(s: String) String {

@@ -45,6 +45,41 @@ fn assert_fmt_case(name: String) fn() Result<Void, String> {
   }
 }
 
+// A file with CRLF gets the same text as the one with LF, so it has only one kind of line end.
+fn test_crlf_cases() Result<Void, String> {
+  for name in [
+    "block_comments",
+    "comment_positions/statements",
+    "doc_on_first_decl",
+    "extern_comments",
+    "interleaved_comments",
+    "item_comments",
+    "module_doc",
+    "multiline_block",
+    "multiline_interpolation",
+    "only_comments",
+    "raw_string",
+    "top_level_blank_lines",
+  ] {
+    path := if name.contains("/") {
+      "boot/tests/suites/fmt_cases/${name}.tw"
+    } else {
+      "boot/tests/suites/fmt_cases/${name}.original"
+    }
+    source := try fs
+      .read_text(path)
+      .map_err(fn(_) {
+        "failed to read ${path}"
+      })
+    expected := try format_ok(source)
+    formatted := try format_ok(source.replace("\n", "\r\n"))
+    try assert.equal(formatted, expected)
+    try assert.is_false(formatted.contains("\r"))
+  }
+
+  .Ok({})
+}
+
 fn formats_to(src: String, expected: String) fn() Result<Void, String> {
   fn() {
     try assert.equal(try format_ok(src), expected)
@@ -241,6 +276,22 @@ pub fn suite() runner.Suite {
         "//! doc\nextern a fn f()\nextern a fn g()\n",
         "//! doc\n\nextern a {\n  fn f()\n  fn g()\n}\n",
       ),
+    )
+    .test("writes LF for CRLF", test_crlf_cases)
+    .test(
+      "writes LF for CRLF inside an interpolation",
+      formats_to(
+        "x :=\r\n  \\\\a \${if b { \"\${\r\n// c\r\n1\r\n}\" } else { \"\" }}\r\n",
+        "x :=\n  \\\\a \${if b { \"\${\n// c\n1\n}\" } else { \"\" }}\n",
+      ),
+    )
+    .test(
+      "keeps a carriage return at the end of a line of a string",
+      formats_to("x :=\n  \\\\a\r\r\n  \\\\b\n", "x := \"a\\r\\nb\"\n"),
+    )
+    .test(
+      "drops every carriage return at the end of a comment",
+      formats_to("// c\r\r\nx := 1 // d\r\r\n// e\r", "// c\nx := 1 // d\n// e\n"),
     )
     .test("breaks method chains consistently", assert_fmt_case("method_chain"))
     .test("preserves comments between method-chain links", assert_fmt_case("method_chain_comments"))

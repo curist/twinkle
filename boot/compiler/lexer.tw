@@ -685,6 +685,11 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
         i = .inc()
       }
 
+      // A `\r` before the line break, or before the end of the file, is part of the line end.
+      for source[i - 1] == '\r' {
+        i = .dec()
+      }
+
       trivia_entry := Trivia.{
         kind,
         text: source.slice(comment_start, i),

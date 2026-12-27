@@ -42,6 +42,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - Passing a value of a recursive type to a function with a bound, as in `same(Tree.Node(Box.{ v: 1 }, []))`,
   ended in "compiler stack exhausted" if `Box<T>` had its own `eq` and the literal had no other type.
 - A `to_string` or `compare` whose bounds lead back to the same type satisfies its contract, as `eq` did.
+- `twk fmt` writes LF everywhere, also for a file with CRLF, where comments kept their `\r`. `twk lint --fix`
+  keeps the line ends of the file.
 - `twk fmt` takes the comment above an `extern` declaration along into the block that it merges it into.
 - The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
   hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with
@@ -85,7 +87,6 @@ Most of these were wrong or lost silently in 0.20.0.
 - Types from other modules appear as `Named(25)` or `ExternRef(25)` in some messages.
 - Errors about a key type can point at the use inside a generic function instead of the call.
 - A recursive function without a result annotation that is used at two types may need one.
-- The formatter mixes line ends in CRLF files.
 - Stage0 still decides `Byte` literals by order: `if b == 65 { 66 } else { b }` is a type error in it, never
   a wrong value. Boot source does not need it, and the rule would need most of the boot checker's inference
   of open types in stage0.
