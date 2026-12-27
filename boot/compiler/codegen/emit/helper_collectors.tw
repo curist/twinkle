@@ -99,7 +99,7 @@ pub fn erases_to_variant(mono: MonoType, env: ResolvedEnv) Bool {
   case mono {
     .Never => false,
     _ => case layout_of(mono, env) {
-      .Sum(_) => true,
+      .Sum(sum) => sum.erases_to_variant(),
       .Scalar(.WNullableExternref) => true,
       _ => false,
     },

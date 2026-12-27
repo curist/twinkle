@@ -129,6 +129,9 @@ pub fn lib_record_id(struct_sym: String) String {
   struct_sym.slice(1, struct_sym.len())
 }
 
+// The type id in the layout of an option or a result.
+builtin_sum: TypeId = .{ id: -1 }
+
 // ── layout_of ───────────────────────────────────────────────────────
 pub fn layout_of_backend(ty: MonoType, ctx: BackendContext) WasmLayout {
   layout_of(ty, ctx.env)
@@ -348,6 +351,13 @@ pub fn has_own_struct(sum: WasmSumLayout, variant: WasmVariantLayout) Bool {
   variant.struct_sym != sum.sym
 }
 
+/// Whether values of the enum become a `Variant` where their type is erased. Functions of the
+/// runtime make and read options and results without knowing the type of what they hold. A
+/// value of any other enum stays the struct that it is.
+pub fn erases_to_variant(sum: WasmSumLayout) Bool {
+  sum.type_id == builtin_sum
+}
+
 /// The payload fields of the struct of the enum itself.
 pub fn shared_payload_types(sum: WasmSumLayout) Vector<ValType> {
   for v in sum.variants {
@@ -368,7 +378,7 @@ fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
 
   .Sum(
     sum_layout(
-      .{ id: -1 },
+      builtin_sum,
       "$Option_${mono_to_key(.Optional(inner))}",
       [.{ name: "None", types: [] }, .{ name: "Some", types: [val_type_of_mono(inner, env)] }],
     ),
@@ -378,7 +388,7 @@ fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
 fn layout_of_result(ok: MonoType, err: MonoType, env: ResolvedEnv) WasmLayout {
   .Sum(
     sum_layout(
-      .{ id: -1 },
+      builtin_sum,
       "$Result_${mono_to_key(.Result(ok, err))}",
       [
         .{ name: "Ok", types: [val_type_of_mono(ok, env)] },
