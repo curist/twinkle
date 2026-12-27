@@ -2454,8 +2454,37 @@ record has its own fields told apart too. 200,000 writes to a vector of 2,000 `I
 | `h.g.a[i] = v`, `g` with several | 17 to 20 | 14 to 19 | 0.4 |
 | `o.h.g.a[i] = v`, `g` with several | 16 to 20 | 14 to 18 | **14 to 18** |
 
-**The last form stays slow**: from the third level on, all vectors of a field count as one. Going deeper would be the same code with a
-path of any length, at the cost of more nodes for each record variable.
+The last form was slow because all vectors of a field counted as one from the third level on. Since dicts take part (next section), the
+vectors and dicts of a record are told apart at any depth, up to 256 for one record. Those beyond that are marked as shared when they are stored.
+
+## Dicts
+
+A dict is updated in place under the same rules as a vector: a mark in its header says that nothing else leads to it, and the same pass
+clears the mark. That is the case for a dict in a variable or in a field of a record, also through functions. A dict that is stored in a
+vector, an enum, a cell, a closure or another dict is marked as shared, and its next update makes a new one.
+
+A tree gains little from updates in place, because its nodes hold the hash and are found through several arrays. So a dict that nobody shares is
+a flat table (`codegen/runtime/flat_dict.tw`): keys and values in one array, in the order in which they were added, and an index of
+hashes. The tree is what older versions share.
+
+| A shared dict is updated | What happens |
+| --- | --- |
+| up to 8 entries, or 16 for each update in place since the last copy | the flat table is copied |
+| otherwise | it becomes a tree, once, in its own header, and the new version shares its nodes |
+| a tree with a single owner has had as many updates as it has entries | it becomes a flat table again |
+
+So a copy or a change of form is always paid for by earlier updates, and sharing a dict once does not make it slow for good.
+
+This is not the `MutDict` that [mutdict-dense-freeze-input.md](mutdict-dense-freeze-input.md) stopped. That one was for regions found at compile
+time and had to become a tree at the end of each region. Here nothing is converted unless a version is kept.
+
+Decided against, with the self-build as the measure:
+
+- **Following only the fields of records that some update in the program may reach.** 3% faster, but one line can then change the speed of code elsewhere.
+- **Leaving out marks that an earlier one in the same function makes unnecessary.** No difference.
+- **Tables of up to 8 entries without an index.** Twice as fast for many tiny dicts, 5 to 25% slower lookups in all others, no difference for the compiler.
+- **Copying shared dicts of up to 16, 24 or 32 entries.** Slower than the tree in a loop that makes many versions of one dict.
+
 
 ## Not built: small records travel as their fields
 
