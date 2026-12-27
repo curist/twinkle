@@ -472,3 +472,25 @@ pub fn all() Vector<Int> { [one, two, three, four] }
         "half 1\n[1, 2, 3, 4] 7"
     );
 }
+
+#[test]
+fn a_name_in_a_block_at_the_top_level_is_not_the_module_variable() {
+    let source = r#"
+v := [1, 2]
+
+for i in 0..2 {
+  v := i * 10
+  println("${v}")
+}
+
+r := {
+  v := 4
+  v + 1
+}
+
+fn first() Int { v[0] }
+
+println("${v} ${r} ${first()}")
+"#;
+    assert_eq!(output_of("top_level_blocks", source), "0\n10\n[1, 2] 5 1");
+}

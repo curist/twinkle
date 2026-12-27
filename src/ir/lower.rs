@@ -778,27 +778,21 @@ impl Lowerer {
     /// so that name resolution during that lowering finds the same LocalIds
     /// that `lower_tuple_pattern_bindings` will later wrap the body with.
     ///
-    /// `bind_as_module_global`: when true (module-level `Stmt::Let` inside
-    /// `__init__`), leaf idents reuse their pre-assigned GlobalLocal id from
-    /// `self.module_globals` (registered by `collect_module_globals`),
-    /// mirroring the `Pattern::Ident` module-global handling at the
-    /// `Stmt::Let` site. For-loop / collect element bindings are always
-    /// fresh locals, so those callers pass `false`.
-    fn predeclare_tuple_pattern(&mut self, pat: &Pattern, bind_as_module_global: bool) {
+    /// `is_let` says that the pattern is that of a `let`, whose names are module variables at
+    /// the top level. Those of a loop never are.
+    fn predeclare_tuple_pattern(&mut self, pat: &Pattern, is_let: bool) {
         match pat {
             Pattern::Wildcard(_) => {}
             Pattern::Ident(name, _) => {
-                if bind_as_module_global
-                    && let Some(&pre_id) = self.module_globals.get(name.as_str())
-                {
-                    self.local_allocator.bind(name.clone(), pre_id);
+                if is_let {
+                    self.bind_let_name(name);
                 } else {
                     self.local_allocator.alloc_and_bind(name.clone());
                 }
             }
             Pattern::Tuple(sub_pats, _) => {
                 for sub in sub_pats {
-                    self.predeclare_tuple_pattern(sub, bind_as_module_global);
+                    self.predeclare_tuple_pattern(sub, is_let);
                 }
             }
             _ => {}
@@ -982,6 +976,19 @@ impl Lowerer {
         }))
     }
 
+    /// The variable that a `let` of `name` binds here: the module variable at the top level,
+    /// a new local in a function and in any block of a top-level statement.
+    fn bind_let_name(&mut self, name: &str) -> LocalId {
+        if self.in_init_context
+            && self.local_allocator.is_root_scope()
+            && let Some(&global) = self.module_globals.get(name)
+        {
+            self.local_allocator.bind(name.to_string(), global);
+            return global;
+        }
+        self.local_allocator.alloc_and_bind(name.to_string())
+    }
+
     fn lower_stmt_head(&mut self, stmt: &Stmt, rest: &[Stmt], span: Span) -> Option<CoreExpr> {
         match stmt {
             Stmt::Let { pattern, value, .. } => {
@@ -991,17 +998,7 @@ impl Lowerer {
                 match pattern {
                     Pattern::Ident(name, _) => {
                         let value_expr = self.lower_expr(value)?;
-                        // In __init__ context, module globals already have stable LocalIds.
-                        // Reuse the pre-assigned id so functions' GlobalLocal(id) references match.
-                        let local = if self.in_init_context {
-                            if let Some(&pre_id) = self.module_globals.get(name.as_str()) {
-                                pre_id
-                            } else {
-                                self.local_allocator.alloc_and_bind(name.clone())
-                            }
-                        } else {
-                            self.local_allocator.alloc_and_bind(name.clone())
-                        };
+                        let local = self.bind_let_name(name);
                         let body = self.lower_stmts(rest, span)?;
                         let ty = body.ty.clone();
                         Some(CoreExpr {
@@ -1040,7 +1037,7 @@ impl Lowerer {
                         // references to them resolve to the LocalIds (or
                         // pre-assigned GlobalLocal ids, at module level) that
                         // `lower_tuple_pattern_bindings` wraps around below.
-                        self.predeclare_tuple_pattern(pattern, self.in_init_context);
+                        self.predeclare_tuple_pattern(pattern, true);
                         let rest_body = self.lower_stmts(rest, span)?;
                         let ty = rest_body.ty.clone();
                         let wrapped =

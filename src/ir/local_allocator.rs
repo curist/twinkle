@@ -48,6 +48,11 @@ impl LocalAllocator {
         self.scopes.push(HashMap::new());
     }
 
+    /// Whether no scope is pushed
+    pub fn is_root_scope(&self) -> bool {
+        self.scopes.len() == 1
+    }
+
     /// Pop the current scope
     /// Panics if attempting to pop the root scope
     pub fn pop_scope(&mut self) {
