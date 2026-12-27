@@ -2796,4 +2796,51 @@ pub fn suite() runner.Suite {
         assert.equal(code, 12)
       },
     )
+    .test(
+      "the name of an expression stands without its parentheses and qualifiers",
+      fn() {
+        for (src, name) in [
+          ("abc", "abc"),
+          ("( abc )", "abc"),
+          ("((p.abc))", "abc"),
+          ("(p. // p\n abc // abc\n)", "abc"),
+          ("(. Some(1))", "Some"),
+          ("(( m . P ).{ x: 1 })", "P"),
+          ("(p.abc())", "p.abc()"),
+          ("( a + (b) )", "a + (b)"),
+        ] {
+          body := try parse_first_fn_body("fn f() { ${src} }")
+          expr := try body.tail.ok_or("no expression in ${src}")
+          text := "fn f() { ${src} }"
+          try assert.equal(text.slice(expr.name_span.start, expr.name_span.end), name)
+          try assert.equal(text.slice(expr.span.start, expr.span.end), src)
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
+      "the name of a pattern stands without its dot and qualifiers",
+      fn() {
+        for (pattern, name) in [
+          ("x", "x"),
+          (". Some(n)", "Some"),
+          ("Some(n)", "Some"),
+          ("m . S . Some(n)", "Some"),
+        ] {
+          text := "fn f() { case v { ${pattern} => 1 } }"
+          body := try parse_first_fn_body(text)
+
+          case body.tail.map(fn(e) { e.kind }) {
+            .Some(.Case(_, arms, _)) => {
+              place := arms[0].pattern.name_span
+              try assert.equal(text.slice(place.start, place.end), name)
+            },
+            _ => return .Err("no case in ${text}"),
+          }
+        }
+
+        .Ok({})
+      },
+    )
 }

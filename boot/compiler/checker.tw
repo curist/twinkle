@@ -2829,13 +2829,21 @@ fn synth_inner(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     .BoolLit(_) => .{ ty: .Bool, ctx, diags },
     .StringLit(_) => .{ ty: .String, ctx, diags },
     .Ident(name) => synth_ident(name, expr.id, expr.span, ctx, diags),
-    .Call(callee, args) => synth_call(callee, args, expr.id, expr.span, ctx, diags),
+    .Call(callee, args) => synth_call(callee, args, expr.id, expr.span, expr.name_span, ctx, diags),
     .BlockExpr(block) => synth_block(block, ctx, diags),
     .Binary(op, lhs, rhs) => synth_binary(op, lhs, rhs, expr.span, ctx, diags),
     .Unary(op, operand) => synth_unary(op, operand, expr.span, ctx, diags),
     .Index(base, idx) => synth_index(base, idx, expr.id, expr.span, ctx, diags),
     .StringInterp(parts) => synth_string_interp(parts, ctx, diags),
-    .Field(base, field_name) => synth_field(base, field_name, expr.id, expr.span, ctx, diags),
+    .Field(base, field_name) => synth_field(
+      base,
+      field_name,
+      expr.id,
+      expr.span,
+      expr.name_span,
+      ctx,
+      diags,
+    ),
     .Array(elems) => synth_array(elems, expr.span, ctx, diags),
     .Tuple(elems) => synth_tuple(elems, expr.id, expr.span, ctx, diags),
     .If(cond_e, then_block, else_expr) => synth_if(
@@ -2905,6 +2913,7 @@ fn synth_call(
   args: Vector<Expr>,
   call_id: Int,
   s: Span,
+  call_span: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut {
@@ -2927,7 +2936,7 @@ fn synth_call(
             args,
             callee.id,
             callee.span,
-            s,
+            call_span,
             clean_ctx,
             diags,
             call_expected,
@@ -3032,7 +3041,7 @@ fn synth_call(
           bounds_r := check_instantiated_bounds(sig, inst.type_args, s, call_r.ctx, call_r.diags)
           out_ctx := bounds_r.ctx
             .note_use(callee.id, sig, inst.type_args)
-            .maybe_inherent_rewrite(s, name, name, inst.params, args)
+            .maybe_inherent_rewrite(call_span, name, name, inst.params, args)
           .{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags }
         },
         .None => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
@@ -3120,9 +3129,9 @@ fn synth_call_general(
   .{ ty: ret_m.ty, ctx: u.ctx, diags: u.diags }
 }
 
-// The error if `base` names a module, an extern namespace or a type, which has no `member`. `s`
-// ends with the member. The caller has looked for the member before.
-fn missing_member(ctx: InferCtx, base: Expr, member: String, s: Span) DiagKind? {
+// The error if `base` names a module, an extern namespace or a type, which has no `member`. `span`
+// is the place of the member. The caller has looked for the member before.
+fn missing_member(ctx: InferCtx, base: Expr, member: String, span: Span) DiagKind? {
   name := try extract_type_name_expr(base)
 
   // A variable or a function of the name is a value.
@@ -3133,8 +3142,6 @@ fn missing_member(ctx: InferCtx, base: Expr, member: String, s: Span) DiagKind? 
   if is_value {
     return .None
   }
-
-  span := Span.{ file_id: s.file_id, start: s.end - member.len(), end: s.end }
 
   found := ctx.type_by_name(name)
 
@@ -3199,8 +3206,9 @@ fn method_owner_name(base_ty: MonoType, env: ResolvedEnv) String? {
 /// Rewrite R1: if `ctx.lint_mode` and the free-function call could be written in
 /// receiver-method form resolving to the *same* function, record a rewrite.
 /// `params`/`args` are the resolved call's parameters and argument expressions;
-/// `call_span` covers the whole call. Fails closed — no rewrite unless the
-/// inherent form provably maps to `fn_name` and the receiver is postfix-atomic.
+/// `call_span` covers the whole call, without parentheses around it. Fails
+/// closed — no rewrite unless the inherent form provably maps to `fn_name` and
+/// the receiver is postfix-atomic.
 fn maybe_inherent_rewrite(
   ctx: InferCtx,
   call_span: Span,
@@ -3991,6 +3999,7 @@ fn synth_field(
   field_name: String,
   expr_id: Int,
   s: Span,
+  name_span: Span,
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut {
@@ -4039,7 +4048,7 @@ fn synth_field(
     _ => {},
   }
 
-  case ctx.missing_member(base, field_name, s) {
+  case ctx.missing_member(base, field_name, name_span) {
     .Some(err) => return ctx.failed(s, err, diags),
     .None => {},
   }

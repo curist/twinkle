@@ -1,14 +1,19 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use commands.lint
 use compiler.query.cache as query_cache
 use lib.json
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use lib.source.report.{FixEdit}
 
 fn state_with_doc(uri: String, text: String) server_core.State {
-  docs := document_store.empty().open(uri, text, .Some(1))
+  state_with_docs(document_store.empty().open(uri, text, .Some(1)))
+}
+
+fn state_with_docs(docs: document_store.Store) server_core.State {
   server_core.State.{
     initialized: true,
     shutdown_requested: false,
@@ -91,6 +96,103 @@ fn rename_edit_texts(step: server_core.Step, uri: String) Vector<String>!String 
   }
 
   .Ok(texts)
+}
+
+// The name and the text of each module. «» stand around every place of the name to change.
+type Marked = Vector<(String, String)>
+
+fn uri_of(name: String) String {
+  "file:///tmp/lsp-rename-marks/${name}.tw"
+}
+
+fn without_marks(marked: String) String {
+  marked.split("«").join("").split("»").join("")
+}
+
+fn with_name(marked: String, name: String) String {
+  (collect part, i in marked.split("«") {
+    if i == 0 {
+      part
+    } else {
+      "${name}${part.split("»")[1]}"
+    }
+  }).join("")
+}
+
+// The line and the column of each marked name.
+fn marked_positions(marked: String) Vector<(Int, Int)> {
+  before := ""
+  positions: Vector<(Int, Int)> = []
+
+  for part, i in marked.split("«") {
+    if i > 0 {
+      lines := before.split("\n")
+      positions = .append((lines.len() - 1, lines[lines.len() - 1].len()))
+    }
+
+    before = .concat(without_marks(part))
+  }
+
+  positions
+}
+
+fn offset_at(text: String, position: json.Json) Int!String {
+  line := try position.decode(json.field("line", json.int()))
+  character := try position.decode(json.field("character", json.int()))
+  .Ok(text.split("\n").slice(0, line).fold(character, fn(sum, l) { sum + l.len() + 1 }))
+}
+
+// The text of a module after the edits that a rename makes in it.
+fn renamed_text(step: server_core.Step, uri: String, text: String) String!String {
+  result := try step.outgoing[0]
+    .decode(json.field("result", json.raw()))
+    .map_err(fn(_) {
+      "no edits: ${json.stringify(step.outgoing[0])}"
+    })
+  changes := try result.decode(json.field("changes", json.raw()))
+  edits: Vector<FixEdit> = []
+
+  for edit in changes.decode(json.field(uri, json.raw().list())).unwrap_or([]) {
+    range := try edit.decode(json.field("range", json.raw()))
+    edits = .append(
+      .{
+        start: try offset_at(text, try range.decode(json.field("start", json.raw()))),
+        end: try offset_at(text, try range.decode(json.field("end", json.raw()))),
+        replacement: try edit.decode(json.field("newText", json.string())),
+      },
+    )
+  }
+
+  .Ok(lint.apply_edits(text, edits))
+}
+
+// A rename from any of the marked places changes all of them and nothing else.
+fn assert_renames(files: Marked, new_name: String) Void!String {
+  docs := files.fold(
+    document_store.empty(),
+    fn(docs, file) {
+      (name, marked) := file
+      docs.open(uri_of(name), without_marks(marked), .Some(1))
+    },
+  )
+
+  for (from, from_text) in files {
+    for (line, character) in marked_positions(from_text) {
+      state := state_with_docs(docs)
+      step := state.handle_message(rename_request(1, uri_of(from), line, character, new_name))
+
+      for (name, marked) in files {
+        got := try renamed_text(step, uri_of(name), without_marks(marked))
+        want := with_name(marked, new_name)
+
+        if got != want {
+          return .Err("${from}:${line}:${character}, ${name} is\n${got}\nnot\n${want}")
+        }
+      }
+    }
+  }
+
+  .Ok({})
 }
 
 pub fn suite() runner.Suite {
@@ -217,6 +319,495 @@ pub fn suite() runner.Suite {
         step := state.handle_message(rename_request(1, "file:///a.tw", 1, 4, "shout"))
         try assert.is_true(try response_has_error(step))
         .Ok({})
+      },
+    )
+    .test(
+      "renames a field in parentheses",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ «abc»: Int }
+              \\p := P.{ «abc»: 1 }
+              \\a := (p.«abc»)
+              \\b := p.«abc»
+              \\c := ((p.«abc»))
+              \\d := ( p.«abc» )
+              ,
+            ),
+          ],
+          "xyz",
+        )
+      },
+    )
+    .test(
+      "renames a field next to comments, blanks and line breaks",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ «abc»: Int }
+              \\p := P.{ «abc»: 1 }
+              \\a := (
+              \\  // abc
+              \\  p.«abc» // abc
+              \\)
+              \\b := p
+              \\  .«abc»
+              \\c := p. «abc»
+              \\d := p.
+              \\  // abc
+              \\  «abc»
+              ,
+            ),
+          ],
+          "xyz",
+        )
+      },
+    )
+    .test(
+      "renames a field of a value in parentheses",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type Q = .{ v: Int }
+              \\type P = .{ «abc»: Q }
+              \\p := P.{ «abc»: Q.{ v: 1 } }
+              \\a := (p.«abc»).v
+              \\b := ((p).«abc»).v
+              \\c := (p).«abc».v
+              ,
+            ),
+          ],
+          "xyz",
+        )
+      },
+    )
+    .test(
+      "renames a method and a function in parentheses",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ v: Int }
+              \\fn «foo»(p: P) Int { p.v }
+              \\p := P.{ v: 1 }
+              \\a := (p.«foo»())
+              \\b := (p.«foo»)()
+              \\c := (p).«foo»()
+              \\d := p.
+              \\  «foo»()
+              \\e := («foo»)(p)
+              \\f := «foo»(p)
+              \\g := ((«foo»))(p)
+              \\h := (P.«foo»)(p)
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a variable in parentheses",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «x» := 1
+              \\  y := («x») + ((«x»)) + ( «x» )
+              \\  «x» = («x»)
+              \\  xs := [1]
+              \\  xs = .append(«x»)
+              \\  y + xs[(«x»)]
+              \\}
+              ,
+            ),
+          ],
+          "zed",
+        )
+      },
+    )
+    .test(
+      "renames a variant, also qualified and in patterns",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type S = { «Circle»(Int), Unit }
+              \\a: S = (.«Circle»(1))
+              \\b := (S.«Circle»(2))
+              \\c := (S.«Circle»)(3)
+              \\d := S.«Circle»(3)
+              \\e: S = . «Circle»(1)
+              \\fn f(s: S) Int {
+              \\  case s {
+              \\    .«Circle»(n) => n,
+              \\    _ => 0,
+              \\  }
+              \\}
+              \\fn g(s: S) Int {
+              \\  case (s) {
+              \\    S.«Circle»(n) => n,
+              \\    S.Unit => 0,
+              \\  }
+              \\}
+              \\fn h(s: S) Int {
+              \\  case s {
+              \\    «Circle»(n) => n,
+              \\    . Unit => 0,
+              \\  }
+              \\}
+              \\fn i(s: S) Int {
+              \\  case s {
+              \\    . «Circle»(n) => n,
+              \\    S . Unit => 0,
+              \\  }
+              \\}
+              \\fn j(s: S?) Int {
+              \\  case s {
+              \\    .Some(S . «Circle»(n)) => n,
+              \\    _ => 0,
+              \\  }
+              \\}
+              ,
+            ),
+          ],
+          "Round",
+        )
+      },
+    )
+    .test(
+      "renames the type of a record in parentheses",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type «P» = .{ v: Int }
+              \\p := («P».{ v: 1 })
+              \\q: Vector<«P»> = [(«P».{ v: 1 })]
+              \\fn f(p: «P»?) «P»!String { .Ok(p.unwrap_or((«P».{ v: 1 }))) }
+              ,
+            ),
+          ],
+          "Pt",
+        )
+      },
+    )
+    .test(
+      "renames a type parameter with a bound",
+      fn() {
+        assert_renames([("a", "fn f<«T»: Stringify>(x: «T») String { \"\${x}\" }")], "U")
+      },
+    )
+    .test(
+      "renames a function used as `module.name` in another file",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn «foo»() Int { 1 }"),
+            (
+              "b",
+              \\use .a
+              \\x := a.«foo»()
+              \\y := (a.«foo»())
+              \\z := (a.«foo»)()
+              \\w := a . «foo»()
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a function that another file imports",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn «foo»() Int { 1 }"),
+            (
+              "b",
+              \\use .a.{«foo»}
+              \\x := («foo»)()
+              \\y := «foo»()
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a function that another file imports with `as`",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn «foo»() Int { 1 }"),
+            (
+              "b",
+              \\use .a.{«foo» as fob}
+              \\x := (fob)()
+              \\y := fob()
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a type of another file",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type «P» = .{ v: Int }"),
+            (
+              "b",
+              \\use .a
+              \\use .a.{«P»}
+              \\x := (a.«P».{ v: 1 })
+              \\y: a.«P» = («P».{ v: 1 })
+              \\z: a . «P» = a . «P».{ v: 2 }
+              \\v: Vector<a.«P»> = []
+              ,
+            ),
+          ],
+          "Pt",
+        )
+      },
+    )
+    .test(
+      "renames a type that another file imports with `as`",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type «P» = .{ v: Int }"),
+            (
+              "b",
+              \\use .a.{«P» as Q}
+              \\x := Q.{ v: 1 }
+              \\y: Q = x
+              ,
+            ),
+          ],
+          "Pt",
+        )
+      },
+    )
+    .test(
+      "renames a field of a type of another file",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type P = .{ «abc»: Int }"),
+            (
+              "b",
+              \\use .a.{P}
+              \\x := P.{ «abc»: 1 }
+              \\y := (x.«abc»)
+              \\x.«abc» = ((x).«abc»)
+              ,
+            ),
+          ],
+          "xyz",
+        )
+      },
+    )
+    .test(
+      "renames a variant of a type of another file",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type S = { «Circle»(Int), Unit }"),
+            (
+              "b",
+              \\use .a
+              \\x := (a.S.«Circle»(1))
+              \\y := (a.S.«Circle»)(1)
+              \\z := case x {
+              \\  a.S.«Circle»(n) => n,
+              \\  a.S.Unit => 0,
+              \\}
+              \\w: a.S = (.«Circle»(2))
+              ,
+            ),
+          ],
+          "Round",
+        )
+      },
+    )
+    .test(
+      "renames a method of a type of another file",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\pub type P = .{ v: Int }
+              \\pub fn «foo»(p: P) Int { p.v }
+              ,
+            ),
+            (
+              "b",
+              \\use .a
+              \\x := a.P.{ v: 1 }
+              \\y := (x.«foo»())
+              \\z := (x).«foo»()
+              \\w := (a.«foo»)(x)
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a function of a module that is not called",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\pub fn «foo»(n: Int) Int { n }
+              \\pub x := 1
+              ,
+            ),
+            (
+              "b",
+              \\use .a
+              \\x := [1].map(a.«foo»)
+              \\f := a.«foo»
+              \\type R = .{ foo: Int }
+              \\fn g(a: R) Int { a.foo }
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames a method that is not called",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type P = .{ v: Int }
+              \\fn «add»(p: P, n: Int) Int { p.v + n }
+              \\fn f(p: P) Vector<Int> { [1].map(p.«add») }
+              \\fn g(p: P) Vector<Int> { [1].map((p.«add»)) }
+              ,
+            ),
+          ],
+          "plus",
+        )
+      },
+    )
+    .test(
+      "renames a variable next to others of the same name",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\fn f() Int {
+              \\  «x» := 1
+              \\  y := «x»
+              \\  (x, z) := (2, 3)
+              \\  for (x, w) in [(1, 2)] {
+              \\    println(x + w)
+              \\  }
+              \\  x + y + z
+              \\}
+              ,
+            ),
+          ],
+          "q",
+        )
+      },
+    )
+    .test(
+      "renames a variant in nested patterns",
+      fn() {
+        assert_renames(
+          [
+            (
+              "a",
+              \\type S = { «Circle»(Int), Unit }
+              \\type B<T> = { Full(T), Empty }
+              \\fn f(s: Vector<S>!S, b: B<S>, t: (S, S?)) Int {
+              \\  n := case s {
+              \\    .Ok(_) => 0,
+              \\    .Err(.«Circle»(n)) => n,
+              \\    _ => 1,
+              \\  }
+              \\  m := case b {
+              \\    .Full(.«Circle»(n)) => n,
+              \\    _ => 1,
+              \\  }
+              \\  case t {
+              \\    (.«Circle»(a), .Some(.«Circle»(b))) => a + b + n + m,
+              \\    _ => 1,
+              \\  }
+              \\}
+              ,
+            ),
+          ],
+          "Round",
+        )
+      },
+    )
+    .test(
+      "renames the name that an import gives a function",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub fn foo() Int { 1 }"),
+            (
+              "b",
+              \\use .a.{foo as «fob»}
+              \\x := («fob»)()
+              \\y := «fob»()
+              ,
+            ),
+            (
+              "c",
+              \\use .a.{foo as fob}
+              \\x := fob()
+              ,
+            ),
+          ],
+          "bar",
+        )
+      },
+    )
+    .test(
+      "renames the name that an import gives a type",
+      fn() {
+        assert_renames(
+          [
+            ("a", "pub type P = .{ v: Int }"),
+            (
+              "b",
+              \\use .a.{P as «Q»}
+              \\x := («Q».{ v: 1 })
+              \\y: «Q» = x
+              ,
+            ),
+          ],
+          "Pt",
+        )
       },
     )
 }

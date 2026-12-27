@@ -408,4 +408,21 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "find refs of a field in parentheses",
+      fn() {
+        src := "type P = .{ abc: Int }\nfn f(p: P) Int {\n  (p.abc) + ((p.abc)) + ( p. abc )\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        for character in [5, 16, 29] {
+          step := state.handle_message(ref_request(1, "file:///a.tw", 2, character, false))
+          places := (try ref_result_locations(step)).map(fn(l) {
+            (l.start_char, l.end_char)
+          })
+          try assert.equal(places, [(5, 8), (16, 19), (29, 32)])
+        }
+
+        .Ok({})
+      },
+    )
 }

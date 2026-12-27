@@ -63,7 +63,15 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
 
   try validate_new_name(target.kind, new_name)
 
-  locations := references.find_references(snap, byte_offset, true)
+  // A name given with `as` belongs to this file. It stays when what it refers to is renamed.
+  is_alias := references
+    .declaration_location(snap, byte_offset)
+    .map(fn(loc) { loc.name != target.name })
+    .unwrap_or(false)
+
+  locations := references
+    .find_references(snap, byte_offset, true)
+    .filter(fn(loc) { loc.name == target.name and (!is_alias or loc.uri == snap.uri) })
   if locations.len() == 0 {
     return .Err("found no occurrences to rename")
   }

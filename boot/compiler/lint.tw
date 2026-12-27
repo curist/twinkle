@@ -251,7 +251,7 @@ fn refs_in_expr(expr: Expr, name: String) NameRefs {
       // `name(x)`, `name` as a value — reaches the callee Ident below and marks
       // has_bare, refusing the fix.
       out: NameRefs = if is_target_call {
-        .{ call_spans: [expr.span], has_bare: false }
+        .{ call_spans: [expr.name_span], has_bare: false }
       } else {
         refs_in_expr(callee, name)
       }
@@ -1642,7 +1642,7 @@ fn record_ident_spans(entries: Vector<RecordEntry>, name: String) IdentSpans {
 fn expr_ident_spans(e: Expr, name: String) IdentSpans {
   case e.kind {
     .Ident(n) => if n == name {
-      .Complete([e.span])
+      .Complete([e.name_span])
     } else {
       .Complete([])
     },
@@ -2507,14 +2507,11 @@ fn is_plain_annotation(env: ResolvedEnv, annotation: TypeExpr?) Bool {
 /// leaving `.{ … }`. Qualified paths (`pt.Point.{ … }`) are refused up front
 /// by the `name.contains(".")` guard, since `dotted_name_expr` folds the
 /// whole qualifier into `name`. Beyond that, declines (empty) unless the
-/// literal is spelled exactly `name.{` at the expr's start — the byte-slice
-/// equality check guards against trivia between `name` and `.{` and against
-/// a span that does not start at `name`. Type names are ASCII, so
-/// `name.len()` matches the byte span; the equality check declines on any
-/// mismatch, so a wrong size can never produce a bad edit.
+/// literal is spelled exactly `name.{`: the byte-slice equality check guards
+/// against trivia between `name` and `.{`.
 fn prefix_strip_edits(source: String, expr: Expr, name: String) Vector<FixEdit> {
-  start := expr.span.start
-  stop := start + name.len()
+  start := expr.name_span.start
+  stop := expr.name_span.end
 
   // A qualified path (`mod.Config`) is folded into `name` verbatim by
   // `dotted_name_expr`, so the slice-equality check below would otherwise
@@ -2522,9 +2519,6 @@ fn prefix_strip_edits(source: String, expr: Expr, name: String) Vector<FixEdit> 
   // PascalCase type names never contain `.`, so this only ever fires on a
   // dotted path.
   if name.contains(".") {
-    return []
-  }
-  if source.slice(start, stop) != name {
     return []
   }
   if source.slice(stop, stop + 2) != ".{" {
@@ -2895,8 +2889,10 @@ fn is_field_of(pname: String, fname: String, e: Expr) Bool {
 fn updated_rhs_text(pname: String, fname: String, rhs: Expr, source: String) String {
   case rhs.kind {
     .Call(callee, _) => case callee.kind {
-      .Field(recv, _) => if is_field_of(pname, fname, recv) {
-        source.slice(recv.span.end, rhs.span.end)
+      // Not for `(p.f.set)(k, v)`: the shorthand can not have parentheses around the method.
+      .Field(recv, _) => if is_field_of(pname, fname, recv)
+        and callee.span.end == callee.name_span.end {
+        source.slice(recv.span.end, rhs.name_span.end)
       } else {
         source.slice(rhs.span.start, rhs.span.end)
       },

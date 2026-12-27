@@ -14,12 +14,14 @@
 
 use compiler.ast.{
   Block, CollectExpr, Expr, ForStmt, FunctionDecl, ImportItem, Module, Pattern, RecordEntry, Stmt,
-  TypeDecl, TypeExpr, TypeParam, UseDecl,
+  TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
 use compiler.checker.{CheckResult, MethodCallInfo}
+use compiler.lower_core.helpers.{extract_type_name_expr}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.occurrences as occ
 use compiler.resolver.{ResolvedEnv}
+use compiler.type_util
 use lib.source.span.{Span}
 
 /// A binder in scope: its per-file local id and how tooling describes it.
@@ -129,12 +131,13 @@ fn walk_type_item(ctx: Ctx, b: Builder, td: TypeDecl) Builder {
     },
     .Sum(variants) => {
       for v in variants {
-        vspan := Span.{
-          file_id: v.span.file_id,
-          start: v.span.start,
-          end: v.span.start + v.name.len(),
-        }
-        b = inner.emit_decl(b, v.name, vspan, .Variant, .Variant(ctx.mod, td.name, v.name))
+        b = inner.emit_decl(
+          b,
+          v.name,
+          v.span.first(v.name.len()),
+          .Variant,
+          .Variant(ctx.mod, td.name, v.name),
+        )
 
         for field_ty in v.fields {
           b = inner.walk_type_expr(b, field_ty)
@@ -165,18 +168,19 @@ fn walk_use_item(ctx: Ctx, b: Builder, ud: UseDecl) Builder {
   b
 }
 
+// An import item is a use of what it imports. With `as`, so is the other name.
 fn emit_import(ctx: Ctx, b: Builder, it: ImportItem) Builder {
-  case it {
-    .Value(v) => ctx.add_occ(
-      b,
-      .Function(ctx.mod, v.name),
-      v.name,
-      .Function,
-      .Import,
-      v.span,
-      .None,
-    ),
-    .Type(t) => ctx.add_occ(b, .TypeDef(ctx.mod, t.name), t.name, .Type, .Import, t.span, .None),
+  (name, alias, span) := it.parts()
+  binding := alias.unwrap_or(name)
+  (key, kind) := case it {
+    .Value(_) => (ctx.fn_decl_key(binding), occ.SymbolKind.Function),
+    .Type(_) => (ctx.type_decl_key(binding), occ.SymbolKind.Type),
+  }
+  b = ctx.add_occ(b, key, name, kind, .Import, span.first(name.len()), .None)
+
+  case alias {
+    .Some(other) => ctx.add_occ(b, key, other, kind, .Import, span.last(other.len()), .None),
+    .None => b,
   }
 }
 
@@ -209,10 +213,9 @@ fn walk_stmt(ctx: Ctx, b: Builder, env: Env, stmt: Stmt) Walk {
         ctx.declare(b2, env, ls.name, ls.name_span, .Local)
       }
     },
-    // TODO: walk pattern binders once destructuring lands (Task 7+).
     .LetPattern(ls) => {
       b2 := ctx.walk_type_expr_opt(b, ls.ty)
-      .{ b: ctx.walk_expr(b2, env, ls.value), env }
+      ctx.bind_pattern(ctx.walk_expr(b2, env, ls.value), env, ls.pattern)
     },
     .For(fs) => .{ b: ctx.walk_for(b, env, fs), env },
     .Return(rs) => .{ b: ctx.walk_opt_expr(b, env, rs.value), env },
@@ -230,6 +233,7 @@ fn walk_for(ctx: Ctx, b: Builder, env: Env, fs: ForStmt) Builder {
   w := Walk.{ b: b2, env }
 
   w = ctx.bind_loop_var(w, fs.pattern, fs.pattern_span, fs.span)
+  w = ctx.bind_element_pattern(w, fs.element_pattern)
   w = ctx.bind_loop_var(w, fs.index, fs.index_span, fs.span)
 
   // The condition (loop-guard form) is evaluated with binders in scope.
@@ -242,6 +246,7 @@ fn walk_collect(ctx: Ctx, b: Builder, env: Env, ce: CollectExpr) Builder {
   w := Walk.{ b: b2, env }
 
   w = ctx.bind_loop_var(w, ce.pattern, ce.pattern_span, ce.body.span)
+  w = ctx.bind_element_pattern(w, ce.element_pattern)
   w = ctx.bind_loop_var(w, ce.index, ce.index_span, ce.body.span)
 
   b3 := ctx.walk_opt_expr(w.b, w.env, ce.condition)
@@ -262,11 +267,18 @@ fn bind_loop_var(ctx: Ctx, w: Walk, name: String?, name_span: Span?, fallback: S
   }
 }
 
+fn bind_element_pattern(ctx: Ctx, w: Walk, pattern: Pattern?) Walk {
+  case pattern {
+    .Some(pat) => ctx.bind_pattern(w.b, w.env, pat),
+    .None => w,
+  }
+}
+
 fn walk_target(ctx: Ctx, b: Builder, env: Env, target: Expr) Builder {
   case target.kind {
     .Tuple(parts) => parts.fold(b, fn(acc, part) { ctx.walk_target(acc, env, part) }),
     .Ident(name) => case env.get(name) {
-      .Some(bind) => ctx.ref_local(b, bind, name, .Write, target.span, .Some(target.id)),
+      .Some(bind) => ctx.ref_local(b, bind, name, .Write, target.name_span, .Some(target.id)),
       .None => ctx.walk_expr(b, env, target),
     },
     _ => ctx.walk_expr(b, env, target),
@@ -276,7 +288,7 @@ fn walk_target(ctx: Ctx, b: Builder, env: Env, target: Expr) Builder {
 fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
   case expr.kind {
     .Ident(name) => case env.get(name) {
-      .Some(bind) => ctx.ref_local(b, bind, name, .Reference, expr.span, .Some(expr.id)),
+      .Some(bind) => ctx.ref_local(b, bind, name, .Reference, expr.name_span, .Some(expr.id)),
       .None => ctx.classify_global_ident(b, name, expr),
     },
     .IntLit(_) => b,
@@ -354,14 +366,10 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
         b = ctx.add_occ(
           b,
           ctx.type_decl_key(name),
-          name,
+          local_part(name),
           .Type,
           .Reference,
-          Span.{
-            file_id: expr.span.file_id,
-            start: expr.span.start,
-            end: expr.span.start + name.len(),
-          },
+          expr.name_span,
           .None,
         )
       }
@@ -376,11 +384,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
           name,
           .Variant,
           .Reference,
-          Span.{
-            file_id: expr.span.file_id,
-            start: expr.span.start + 1,
-            end: expr.span.start + 1 + name.len(),
-          },
+          expr.name_span,
           .None,
         )
       }
@@ -418,11 +422,19 @@ fn classify_global_ident(ctx: Ctx, b: Builder, name: String, expr: Expr) Builder
         name,
         .Function,
         .Reference,
-        expr.span,
+        expr.name_span,
         .Some(expr.id),
       ),
       .None => if env.has_type(name) {
-        ctx.add_occ(b, ctx.type_key(env, name), name, .Type, .Reference, expr.span, .Some(expr.id))
+        ctx.add_occ(
+          b,
+          ctx.type_key(env, name),
+          name,
+          .Type,
+          .Reference,
+          expr.name_span,
+          .Some(expr.id),
+        )
       } else {
         b
       },
@@ -432,12 +444,9 @@ fn classify_global_ident(ctx: Ctx, b: Builder, name: String, expr: Expr) Builder
 }
 
 fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name: String) Builder {
-  field_len := field_name.len()
-  field_start := expr.span.end - field_len
-  field_span := Span.{ file_id: expr.span.file_id, start: field_start, end: expr.span.end }
-
   // Classify the receiver: a module/namespace qualifier vs an ordinary expr.
-  b = if ctx.receiver_is_namespace(env, recv) {
+  is_module := ctx.receiver_is_namespace(env, recv)
+  b = if is_module {
     case recv.kind {
       .Ident(base_name) => ctx.add_occ(
         b,
@@ -445,7 +454,7 @@ fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name
         base_name,
         .Module,
         .Reference,
-        recv.span,
+        recv.name_span,
         .None,
       ),
       _ => ctx.walk_expr(b, env, recv),
@@ -470,34 +479,50 @@ fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name
       field_name,
       .Method,
       .Reference,
-      field_span,
+      expr.name_span,
       .None,
     ),
     .None => {
-      is_upper := field_len > 0 and field_name[0].is_upper()
-
-      if is_upper {
-        ctx.add_occ(
-          b,
-          ctx.variant_key_for_type(ctx.expr_type(expr.id), field_name),
-          field_name,
-          .Variant,
-          .Reference,
-          field_span,
-          .None,
-        )
-      } else {
-        ctx.add_occ(
-          b,
-          ctx.field_key_for_type(ctx.expr_type(recv.id), field_name),
-          field_name,
-          .Field,
-          .Reference,
-          field_span,
-          .None,
-        )
-      }
+      (key, kind) := ctx.member_key(expr, recv, is_module, field_name)
+      ctx.add_occ(b, key, field_name, kind, .Reference, expr.name_span, .None)
     },
+  }
+}
+
+// What `name` stands for in `recv.name` where the checker recorded no method call: a type or
+// function of a module, a variant or function of a type, a field, or a method that is not called.
+fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
+  occ.SymbolKey,
+  occ.SymbolKind,
+) {
+  owner := extract_type_name_expr(recv).unwrap_or("")
+  owner_type := ctx.type_by_name(owner)
+  full_name := "${owner}.${name}"
+
+  if name != "" and name[0].is_upper() {
+    return if ctx.type_by_name(full_name).is_some() {
+      (ctx.qualified_type_key(full_name, name), occ.SymbolKind.Type)
+    } else {
+      ty := owner_type.or_else(fn() { ctx.expr_type(expr.id) })
+      (ctx.variant_key_for_type(ty, name), occ.SymbolKind.Variant)
+    }
+  }
+
+  recv_ty := owner_type.or_else(fn() { ctx.expr_type(recv.id) })
+  field := ctx.field_key_for_type(recv_ty, name)
+  function := case (ctx.env, recv_ty, field) {
+    (.Some(env), .Some(.Named(tid, _)), .Field(_, "", _)) => env.lookup_type_method(tid, name),
+    (.Some(env), _, _) => if is_module {
+      env.function_bindings.get(full_name).or_else(fn() { env.lookup_method(owner, name) })
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+
+  case function {
+    .Some(registered) => (ctx.registered_function_key(registered, name), occ.SymbolKind.Method),
+    .None => (field, occ.SymbolKind.Field),
   }
 }
 
@@ -536,53 +561,83 @@ fn walk_pattern_refs(ctx: Ctx, b: Builder, pat: Pattern, expected: MonoType?) Bu
   }
 
   case pat.kind {
-    .Variant(name, subs) => {
-      b = ctx.add_occ(
-        b,
-        ctx.variant_key_for_type(expected, name),
-        name,
-        .Variant,
-        .Reference,
-        Span.{
-          file_id: pat.span.file_id,
-          start: pat.span.start + 1,
-          end: pat.span.start + 1 + name.len(),
-        },
-        .None,
-      )
-
-      for sub in subs {
-        b = ctx.walk_pattern_refs(b, sub, .None)
-      }
-
-      b
-    },
-    .QualifiedVariant(_, name, subs) => {
-      b = ctx.add_occ(
-        b,
-        ctx.variant_key_for_type(expected, name),
-        name,
-        .Variant,
-        .Reference,
-        Span.{ file_id: pat.span.file_id, start: pat.span.start, end: pat.span.start + name.len() },
-        .None,
-      )
-
-      for sub in subs {
-        b = ctx.walk_pattern_refs(b, sub, .None)
-      }
-
-      b
-    },
+    .Variant(name, subs) => ctx.walk_variant_pattern(b, pat, name, subs, expected),
+    .QualifiedVariant(path, name, subs) => ctx.walk_variant_pattern(
+      b,
+      pat,
+      name,
+      subs,
+      expected.or_else(fn() { ctx.type_by_name(path.join(".")) }),
+    ),
     .Tuple(subs) => {
-      for sub in subs {
-        b = ctx.walk_pattern_refs(b, sub, .None)
+      elems := case ctx.expand_aliases(expected) {
+        .Some(.Named(_, args)) => args,
+        _ => [],
       }
-
-      b
+      ctx.walk_subpattern_refs(b, subs, elems)
     },
     _ => b,
   }
+}
+
+fn walk_variant_pattern(
+  ctx: Ctx,
+  b: Builder,
+  pat: Pattern,
+  name: String,
+  subs: Vector<Pattern>,
+  expected: MonoType?,
+) Builder {
+  b = ctx.add_occ(
+    b,
+    ctx.variant_key_for_type(expected, name),
+    name,
+    .Variant,
+    .Reference,
+    pat.name_span,
+    .None,
+  )
+  ctx.walk_subpattern_refs(b, subs, ctx.payload_types(expected, name))
+}
+
+fn walk_subpattern_refs(ctx: Ctx, b: Builder, subs: Vector<Pattern>, types: Vector<MonoType>) Builder {
+  for sub, i in subs {
+    b = ctx.walk_pattern_refs(b, sub, types.get(i))
+  }
+
+  b
+}
+
+// The types of what the variant `name` of the type `ty` holds, none if they are not known.
+fn payload_types(ctx: Ctx, ty: MonoType?, name: String) Vector<MonoType> {
+  case ctx.expand_aliases(ty) {
+    .Some(.Optional(inner)) => [inner],
+    .Some(.Result(ok, err)) => if name == "Ok" {
+      [ok]
+    } else {
+      [err]
+    },
+    .Some(.Named(tid, args)) => {
+      def := ctx.env.and_then(fn(env) { env.lookup_type_def(tid) })
+
+      case def {
+        .Some(.Sum(_, params, variants)) => variants
+          .find(fn(v) { v.name == name })
+          .map(fn(v) {
+            v.fields.map(fn(f) { type_util.subst_type_params_lenient(f, params, args) })
+          })
+          .unwrap_or([]),
+        _ => [],
+      }
+    },
+    _ => [],
+  }
+}
+
+fn expand_aliases(ctx: Ctx, ty: MonoType?) MonoType? {
+  env := try ctx.env
+  known := try ty
+  .Some(env.expand_aliases(known))
 }
 
 fn walk_record_entries(
@@ -600,11 +655,7 @@ fn walk_record_entries(
         entry.name,
         .Field,
         .Reference,
-        Span.{
-          file_id: entry.span.file_id,
-          start: entry.span.start,
-          end: entry.span.start + entry.name.len(),
-        },
+        entry.span.first(entry.name.len()),
         .None,
       )
     }
@@ -626,7 +677,7 @@ fn walk_record_entries(
 
 fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern) Walk {
   case pat.kind {
-    .Ident(name) => ctx.declare(b, env, name, pat.span, .Local),
+    .Ident(name) => ctx.declare(b, env, name, pat.name_span, .Local),
     .Variant(_, subs) => ctx.bind_patterns(b, env, subs),
     .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs),
     .Tuple(subs) => ctx.bind_patterns(b, env, subs),
@@ -668,54 +719,9 @@ fn walk_type_expr(ctx: Ctx, b: Builder, te: TypeExpr) Builder {
   }
 
   case te.kind {
-    .Path(path) => if path.segments.len() == 1 {
-      ctx.classify_type_name(b, path.segments[0], path.span)
-    } else {
-      full_name := path.segments.join(".")
-      type_name := path.segments[path.segments.len() - 1]
-      ctx.add_occ(
-        b,
-        ctx.qualified_type_key(full_name, type_name),
-        type_name,
-        .Type,
-        .Reference,
-        Span.{
-          file_id: path.span.file_id,
-          start: path.span.end - type_name.len(),
-          end: path.span.end,
-        },
-        .None,
-      )
-    },
+    .Path(path) => ctx.walk_type_path(b, path),
     .Applied(path, args) => {
-      head := if path.segments.len() == 1 {
-        ctx.classify_type_name(
-          b,
-          path.segments[0],
-          Span.{
-            file_id: path.span.file_id,
-            start: path.span.start,
-            end: path.span.start + path.segments[0].len(),
-          },
-        )
-      } else {
-        full_name := path.segments.join(".")
-        type_name := path.segments[path.segments.len() - 1]
-        ctx.add_occ(
-          b,
-          ctx.qualified_type_key(full_name, type_name),
-          type_name,
-          .Type,
-          .Reference,
-          Span.{
-            file_id: path.span.file_id,
-            start: path.span.end - type_name.len(),
-            end: path.span.end,
-          },
-          .None,
-        )
-      }
-      b = head
+      b = ctx.walk_type_path(b, path)
 
       for arg in args {
         b = ctx.walk_type_expr(b, arg)
@@ -757,6 +763,23 @@ fn walk_type_expr(ctx: Ctx, b: Builder, te: TypeExpr) Builder {
     },
     .ErrorType => b,
   }
+}
+
+fn walk_type_path(ctx: Ctx, b: Builder, path: TypePath) Builder {
+  if path.segments.len() == 1 {
+    return ctx.classify_type_name(b, path.segments[0], path.span)
+  }
+
+  type_name := path.segments[path.segments.len() - 1]
+  ctx.add_occ(
+    b,
+    ctx.qualified_type_key(path.segments.join("."), type_name),
+    type_name,
+    .Type,
+    .Reference,
+    path.span.last(type_name.len()),
+    .None,
+  )
 }
 
 fn classify_type_name(ctx: Ctx, b: Builder, name: String, span: Span) Builder {
@@ -962,19 +985,23 @@ fn variant_key_for_type(ctx: Ctx, ty: MonoType?, variant_name: String) occ.Symbo
 }
 
 fn method_key(ctx: Ctx, meta: MethodCallInfo, fallback_name: String) occ.SymbolKey {
-  env := case ctx.env {
-    .Some(e) => e,
-    .None => return .Function(ctx.mod, fallback_name),
+  if meta.func_name == "" {
+    return .Function(ctx.mod, fallback_name)
   }
 
-  if meta.func_name != "" {
-    case env.lookup_function_origin(meta.func_name) {
-      .Some(origin) => return .Function(origin.module_path, origin.func_name),
-      .None => {},
-    }
+  ctx.registered_function_key(meta.func_name, fallback_name)
+}
+
+fn registered_function_key(ctx: Ctx, registered: String, fallback_name: String) occ.SymbolKey {
+  origin := case ctx.env {
+    .Some(env) => env.lookup_function_origin(registered),
+    .None => .None,
   }
 
-  .Function(ctx.mod, fallback_name)
+  case origin {
+    .Some(o) => .Function(o.module_path, o.func_name),
+    .None => .Function(ctx.mod, fallback_name),
+  }
 }
 
 fn local_part(name: String) String {

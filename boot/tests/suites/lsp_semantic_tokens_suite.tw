@@ -673,4 +673,20 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a token in parentheses covers only the name",
+      fn() {
+        src := "type P = .{ abc: Int }\nfn f(p: P) Int { (p.abc) + ((p)) }\n"
+        state := state_with_doc("file:///a.tw", src)
+        data := try sem_token_data(state.handle_message(sem_tokens_request(1, "file:///a.tw")))
+
+        // After `P`, `abc`, `Int`, `f`, `p`, `P` and `Int`.
+        tokens := collect i in 7..10 {
+          t := try nth_token(data, i)
+          (t.delta_start, t.length, t.token_type)
+        }
+        try assert.equal(data.len(), 50)
+        assert.equal(tokens, [(7, 1, tk_PARAMETER), (2, 3, tk_PROPERTY), (9, 1, tk_PARAMETER)])
+      },
+    )
 }

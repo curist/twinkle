@@ -430,14 +430,7 @@ fn find_variant_in_module(
             for v in variants {
               if v.name == variant_name {
                 return .Some(
-                  .{
-                    uri: identity.from_path(module_path).uri,
-                    span: .{
-                      file_id: v.span.file_id,
-                      start: v.span.start,
-                      end: v.span.start + v.name.len(),
-                    },
-                  },
+                  .{ uri: identity.from_path(module_path).uri, span: v.span.first(v.name.len()) },
                 )
               }
             }
@@ -984,7 +977,7 @@ fn find_pattern_variant_in_pattern(pat: Pattern, offset: Int, scrutinee: Expr?) 
 
   case pat.kind {
     .Variant(name, subs) => {
-      if variant_pattern_name_contains(pat.span, [], name, offset) {
+      if pat.name_span.contains(offset) {
         return .Some(.Variant(name, scrutinee))
       }
 
@@ -997,8 +990,8 @@ fn find_pattern_variant_in_pattern(pat: Pattern, offset: Int, scrutinee: Expr?) 
 
       .None
     },
-    .QualifiedVariant(prefix, name, subs) => {
-      if variant_pattern_name_contains(pat.span, prefix, name, offset) {
+    .QualifiedVariant(_, name, subs) => {
+      if pat.name_span.contains(offset) {
         return .Some(.Variant(name, scrutinee))
       }
 
@@ -1054,21 +1047,19 @@ fn find_expr_ref_in_items(items: Vector<Item>, offset: Int) Ref? {
 fn expr_ref_from_node(ctx: NodeContext, offset: Int) Ref? {
   case ctx {
     .ExprNode(expr) => case expr.kind {
-      .Ident(name) => .Some(.Ident(name)),
-      .Variant(name, _) => if on_suffix(expr.span, name, offset) {
+      .Ident(name) => if expr.name_span.contains(offset) {
+        .Some(.Ident(name))
+      } else {
+        .None
+      },
+      .Variant(name, _) => if expr.name_span.contains(offset) {
         .Some(.Variant(name, .None))
       } else {
         .None
       },
       .Record(entries) => find_shorthand_entry(entries, offset),
       .NamedRecord(name, entries) => {
-        name_span := Span.{
-          file_id: expr.span.file_id,
-          start: expr.span.start,
-          end: expr.span.start + name.len(),
-        }
-
-        if name_span.contains(offset) {
+        if expr.name_span.contains(offset) {
           return .Some(.TypeName(name))
         }
 
@@ -1139,26 +1130,6 @@ fn find_expr_ref_in_pattern(pat: Pattern, offset: Int) Ref? {
     },
     _ => .None,
   }
-}
-
-fn variant_pattern_name_contains(s: Span, prefix: Vector<String>, name: String, offset: Int) Bool {
-  if prefix.len() == 0 {
-    // Unqualified variants can be parsed either as `.Foo(...)`, where the
-    // pattern span starts at the dot, or as bare `Foo(...)`, where it starts at
-    // the name.  Without source text in the definition query, accept both
-    // possible name starts so bare uppercase patterns include their first char.
-    bare := Span.{ file_id: s.file_id, start: s.start, end: s.start + name.len() }
-    dotted := Span.{ file_id: s.file_id, start: s.start + 1, end: s.start + 1 + name.len() }
-    return bare.contains(offset) or dotted.contains(offset)
-  }
-
-  start := s.start + prefix.join(".").len() + 1
-  Span.{ file_id: s.file_id, start, end: start + name.len() }.contains(offset)
-}
-
-fn on_suffix(s: Span, name: String, offset: Int) Bool {
-  start := s.end - name.len()
-  start <= offset and offset < s.end
 }
 
 // ── Type definition helpers ────────────────────────────────────────

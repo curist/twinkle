@@ -11,7 +11,7 @@ fn s(start: Int, end: Int) span.Span {
 }
 
 fn expr(kind: ExprKind) Expr {
-  .{ id: 0, kind, span: s(0, 0) }
+  .{ id: 0, kind, span: s(0, 0), name_span: s(0, 0) }
 }
 
 pub fn suite() runner.Suite {

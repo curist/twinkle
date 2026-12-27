@@ -91,9 +91,7 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
       offset,
     ) }),
     .Field(base, field) => {
-      field_start := expr.span.end - field.len()
-
-      if offset >= field_start and offset < expr.span.end {
+      if expr.name_span.contains(offset) {
         return .Some(.FieldAccess(expr, field, base))
       }
 
@@ -111,8 +109,8 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
       .or_else(fn() { find_node_in_case_arms(arms, scrutinee, offset) })
       .or_else(fn() { gap_between(scrutinee.span.end, case_end.brace, offset) }),
     .Cond(arms) => find_node_in_cond_arms(arms, offset).or_else(fn() { gap_between(
-      expr.span.start + "cond".len(),
-      expr.span.end - 1,
+      expr.name_span.start + "cond".len(),
+      expr.name_span.end - 1,
       offset,
     ) }),
     .Array(elems) => find_node_in_exprs(elems, offset),

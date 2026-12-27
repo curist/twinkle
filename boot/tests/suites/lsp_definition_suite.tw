@@ -755,4 +755,34 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "goto def on names in parentheses",
+      fn() {
+        src := "type P = .{ abc: Int }\ntype S = { Red(Int), Blue }\nfn f(p: P) S {\n  x := (p.abc)\n  y: S = (.Red(x))\n  case (y) {\n    S . Red(_) => (S.Blue),\n    _ => ( . Red(( x ))),\n  }\n}\n"
+        state := state_with_doc("file:///a.tw", src)
+
+        // The place of a name, and the line and start of what it leads to.
+        for (line, character, def_line, def_start) in [
+          (3, 12, 0, 12),
+          (3, 10, 0, 12),
+          (4, 11, 1, 11),
+          (4, 15, 3, 2),
+          (6, 8, 1, 11),
+          (6, 21, 1, 21),
+          (7, 13, 1, 11),
+        ] {
+          step := state.handle_message(def_request(1, "file:///a.tw", line, character))
+          r := try def_result_range(step)
+          try assert.equal((r.start_line, r.start_char), (def_line, def_start))
+        }
+
+        // On the parentheses.
+        for (line, character) in [(3, 7), (3, 13), (6, 18), (7, 9)] {
+          step := state.handle_message(def_request(1, "file:///a.tw", line, character))
+          try assert.is_true(try is_null_result(step))
+        }
+
+        .Ok({})
+      },
+    )
 }

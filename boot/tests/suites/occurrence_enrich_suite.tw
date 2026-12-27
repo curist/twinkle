@@ -299,4 +299,38 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "the span of every occurrence covers exactly its name",
+      fn() {
+        src :=
+          \\use m.{helper as other, Widget as Gadget}
+          \\type S<T: Stringify> = { Full(T), Empty }
+          \\type P = .{ x: Int, s: S<Int> }
+          \\fn twice(p: P) Int { (p.x) * 2 }
+          \\fn run(p: P) Int {
+          \\  q: P = (P.{ x: (p . x), s: (. Full(1)) })
+          \\  ((a), b) := ((q.twice()), ((twice))((q)))
+          \\  for (k, v) in [(a, b)] {
+          \\    a = (k) + ((v))
+          \\  }
+          \\  xs := [1].map((q.
+          \\    // twice
+          \\    add))
+          \\  case (q.s) {
+          \\    S . Full(n) => (n) + (a) + xs[(0)],
+          \\    . Empty => (S.Empty).size(),
+          \\  }
+          \\}
+          \\fn add(p: P, n: Int) Int { p.x + n }
+          \\fn size(s: S<Int>) Int { 0 }
+        idx := build(src)
+        try assert.is_true(idx.occurrences.len() > 50)
+
+        for o in idx.occurrences {
+          try assert.equal(src.slice(o.span.start, o.span.end), o.name)
+        }
+
+        .Ok({})
+      },
+    )
 }

@@ -11,7 +11,8 @@ use compiler.query.semantic
 use compiler.query.semantic.{SemanticSnapshot}
 use lib.source.span.{Span}
 
-pub type ReferenceLocation = .{ uri: String, span: Span }
+/// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
+pub type ReferenceLocation = .{ uri: String, span: Span, name: String }
 
 pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declaration: Bool) Vector<
   ReferenceLocation,
@@ -35,7 +36,7 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
         continue
       }
 
-      loc := ReferenceLocation.{ uri: idx.uri, span: site.span }
+      loc := ReferenceLocation.{ uri: idx.uri, span: site.span, name: site.name }
       key := "${loc.uri}:${loc.span.start}:${loc.span.end}"
 
       if !seen.has(key) {
@@ -65,7 +66,7 @@ pub fn declaration_location(snap: SemanticSnapshot, byte_offset: Int) ReferenceL
   for idx in candidate_indexes(snap, target.symbol_key) {
     for site in idx.occurrences_for_symbol(target.symbol_key) {
       if site.role == .Declaration {
-        return .Some(ReferenceLocation.{ uri: idx.uri, span: site.span })
+        return .Some(ReferenceLocation.{ uri: idx.uri, span: site.span, name: site.name })
       }
     }
   }

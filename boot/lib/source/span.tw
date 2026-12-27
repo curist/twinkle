@@ -41,6 +41,18 @@ pub fn len(s: Span) Int {
   s.end - s.start
 }
 
+/// The first `len` bytes, such as the name that a declaration starts with.
+pub fn first(s: Span, len: Int) Span {
+  s.end = s.start + len
+  s
+}
+
+/// The last `len` bytes, such as the name that a path ends with.
+pub fn last(s: Span, len: Int) Span {
+  s.start = s.end - len
+  s
+}
+
 pub fn is_empty(s: Span) Bool {
   s.start >= s.end
 }
