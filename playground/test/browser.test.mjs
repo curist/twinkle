@@ -75,6 +75,10 @@ for (const name of browsers) {
       }))
     }
 
+    test('code is highlighted', () => withPage('', async (page) => {
+      await page.waitForFunction(() => document.querySelector('.hl-keyword') && document.querySelector('.hl-string'))
+    }))
+
     test('an animation runs until it is stopped', () => withPage('?example=twinkle', async (page) => {
       await page.click('#run-btn')
       await page.waitForFunction(() => document.getElementById('status').textContent === 'Running…')

@@ -77,6 +77,7 @@ const CAPTURE_CLASSES = {
   'operator': 'hl-operator',
   'string': 'hl-string',
   'string.escape': 'hl-str-esc',
+  'character': 'hl-string',
   'comment': 'hl-comment',
   'number': 'hl-number',
   'number.float': 'hl-number',
