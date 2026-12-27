@@ -436,6 +436,28 @@ fn test_own_print_takes_strings() Result<Void, String> {
   .Ok({})
 }
 
+// The start of a line is looked for in text that is not ASCII.
+fn test_fix_after_other_characters() Result<Void, String> {
+  store := prelude_cache()
+  try assert_fixed(
+    [
+      (
+        "main",
+        "fn f(n: Int) Int {\n  g(\"é\", if n == 1 { 4 } else if n > 2 { 5 } else { 6 })\n}\nfn g(s: String, n: Int) Int { s.len() + n }\nproc.exit(f(3))\n",
+      ),
+    ],
+    "prefer-cond",
+    "fn f(n: Int) Int {\n  g(\"é\", cond {\n    n == 1 => 4,\n    n > 2 => 5,\n    _ => 6,\n  })\n}\nfn g(s: String, n: Int) Int { s.len() + n }\nproc.exit(f(3))\n",
+    store,
+  )
+  assert_fixed(
+    [("main", "proc.exit(\"日本\".concat(\"a\\n\").concat(\"b\\n\").concat(\"c\\n\").len())\n")],
+    "prefer-multiline-string",
+    "proc.exit(\\\\日本a\n          \\\\b\n          \\\\c\n          \\\\\n          .len())\n",
+    store,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint fixes")
@@ -448,4 +470,5 @@ pub fn suite() runner.Suite {
     .test("no fix drops an import whose module does something", test_import_for_effect)
     .test("a fix drops an import whose module only declares things", test_import_without_effect)
     .test("an own `println` may need a string", test_own_print_takes_strings)
+    .test("a fix after characters that are not ASCII", test_fix_after_other_characters)
 }
