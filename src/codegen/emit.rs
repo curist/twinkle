@@ -126,6 +126,8 @@ pub(crate) fn build_module_emit_plan_impl(
         .map(|id| (id, module_global_sym(id)))
         .collect::<HashMap<_, _>>();
     ctx.set_module_globals(module_global_map.clone());
+    let module_global_monos = collect_module_global_monos(anf, &module_global_ids);
+    ctx.set_module_global_monos(module_global_monos.clone());
     let capture_mono_by_func =
         collect_capture_mono_by_func(anf, &closure_capture_layouts, &mut ctx);
     ctx.set_capture_mono_by_func(capture_mono_by_func.clone());
@@ -140,6 +142,7 @@ pub(crate) fn build_module_emit_plan_impl(
         user_sigs,
         module_global_ids,
         module_global_map,
+        module_global_monos,
         capture_mono_by_func,
         user_func_iterator_states,
         typed_cell_payloads,
@@ -169,6 +172,7 @@ pub(crate) fn emit_named_module_from_plan(
     ctx.set_concrete_func_sigs(plan.concrete_func_sigs.clone());
     ctx.set_extern_imports(anf.extern_imports.clone());
     ctx.set_module_globals(plan.module_global_map.clone());
+    ctx.set_module_global_monos(plan.module_global_monos.clone());
     ctx.set_capture_mono_by_func(plan.capture_mono_by_func.clone());
     ctx.set_user_func_iterator_states(plan.user_func_iterator_states.clone());
 
@@ -789,6 +793,20 @@ fn module_global_sym(local_id: crate::ir::LocalId) -> String {
     format!("global_local_{}", local_id.0)
 }
 
+fn collect_module_global_monos(
+    anf: &AnfModule,
+    globals: &[crate::ir::LocalId],
+) -> HashMap<crate::ir::LocalId, MonoType> {
+    let inits = anf.functions.iter().filter(|f| f.name == "__init__");
+    inits
+        .flat_map(|init| {
+            globals
+                .iter()
+                .filter_map(|id| Some((*id, init.op_result_mono.get(id)?.clone())))
+        })
+        .collect()
+}
+
 fn collect_module_global_locals(anf: &AnfModule) -> Vec<crate::ir::LocalId> {
     // Prefer the pre-computed set from optimize_module (derived before
     // optimization passes can introduce synthetic AInit nodes).
@@ -1336,7 +1354,7 @@ fn emit_let_binding(
             let mut instrs = emit_atom(value, expected, ctx);
             instrs.push(Instr::LocalSet(bind_idx));
             if let Some(global_sym) = global_sym {
-                instrs.extend(emit_coerce_local(bind_idx, &bind_ty, &ValType::Anyref, ctx));
+                instrs.extend(emit_local_atom(local, Some(&ValType::Anyref), ctx));
                 instrs.push(Instr::GlobalSet(global_sym));
             }
             instrs
@@ -1358,12 +1376,7 @@ fn emit_let_binding(
                 instrs.extend(emit_atom(value, expected, ctx));
                 instrs.push(Instr::LocalSet(target_idx));
                 if let Some(global_sym) = target_global_sym.clone() {
-                    instrs.extend(emit_coerce_local(
-                        target_idx,
-                        &target_ty,
-                        &ValType::Anyref,
-                        ctx,
-                    ));
+                    instrs.extend(emit_local_atom(*target, Some(&ValType::Anyref), ctx));
                     instrs.push(Instr::GlobalSet(global_sym));
                 }
             } else if let Some(global_sym) = target_global_sym {
@@ -2899,6 +2912,11 @@ fn emit_local_atom(
         return match expected_ty {
             None => vec![Instr::LocalGet(idx)],
             Some(expected) if expected == &local_ty => vec![Instr::LocalGet(idx)],
+            Some(expected) if local_ty == ValType::Anyref => {
+                let mut instrs = vec![Instr::LocalGet(idx)];
+                instrs.extend(emit_unbox_atom(local_id, expected, ctx));
+                instrs
+            }
             Some(expected) => emit_coerce_local(idx, &local_ty, expected, ctx),
         };
     }
@@ -2906,12 +2924,34 @@ fn emit_local_atom(
     if let Some(global_sym) = ctx.module_global_sym(local_id).cloned() {
         let mut instrs = vec![Instr::GlobalGet(global_sym)];
         if let Some(expected) = expected_ty {
-            instrs.extend(emit_coerce_stack(&ValType::Anyref, expected));
+            instrs.extend(emit_unbox_atom(local_id, expected, ctx));
         }
         return instrs;
     }
 
     panic!("missing local mapping for L{}", local_id.0);
+}
+
+/// Unbox the `anyref` on the stack, the value of `local_id`, to `expected`.
+///
+/// How a number is boxed depends on its own type, and not on the type that the consumer
+/// wants: the `i32` for an index comes from an `Int`, which is a boxed `i64`.
+fn emit_unbox_atom(
+    local_id: crate::ir::LocalId,
+    expected: &ValType,
+    ctx: &EmitCtx<'_>,
+) -> Vec<Instr> {
+    if !matches!(expected, ValType::I32 | ValType::I64) {
+        return emit_coerce_stack(&ValType::Anyref, expected);
+    }
+    let boxed_as = match ctx.infer_atom_mono(&Atom::ALocal(local_id)) {
+        Some(MonoType::Int) => ValType::I64,
+        Some(MonoType::Bool | MonoType::Byte) => ValType::I32,
+        _ => expected.clone(),
+    };
+    let mut instrs = emit_unbox_on_stack(&boxed_as);
+    instrs.extend(emit_coerce_stack(&boxed_as, expected));
+    instrs
 }
 
 /// Centralized sum→erased conversion dispatcher for locals.

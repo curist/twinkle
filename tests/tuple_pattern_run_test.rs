@@ -336,13 +336,7 @@ if r != 12 { error("mismatch") }
 /// `(_, _) := expr` — an all-wildcard binder. Legal: it evaluates the RHS
 /// (for its side effect) but binds no names. A regression that treats an
 /// all-wildcard pattern as a dead no-op and skips evaluating the RHS
-/// entirely would leave the side-effecting counter at 0 instead of 1. The
-/// counter is a *local* Cell passed by parameter (not a module-global Cell
-/// captured by a closure) — a module-global-Cell-plus-closure combination
-/// traps stage0 with an unrelated pre-existing "illegal cast" bug (verified
-/// independent of tuple syntax entirely), so this test is deliberately
-/// written to avoid that unrelated gap and stay isolated to the
-/// all-wildcard binder question.
+/// entirely would leave the side-effecting counter at 0 instead of 1.
 #[test]
 fn tuple_let_all_wildcard_binds_nothing() {
     assert_program_matches_expected(

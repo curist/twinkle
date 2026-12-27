@@ -89,14 +89,11 @@ pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) 
   if !calls_helper(func.body, helpers, false) {
     return .None
   }
-
-  // Stage0 gives a cell made from a constant directly the wrong type.
-  room: Int = added_SIZE
   inl := Inliner.{
     helpers,
     uses: count_uses(func.body),
     next: Cell.new(next_local_id(func)),
-    room: Cell.new(room),
+    room: Cell.new(added_SIZE),
     types: Cell.new(func.op_result_mono),
   }
   func.body = inl.walk(func.body, false, 0)

@@ -1785,7 +1785,8 @@ new one expected too much, and the other is described under "Tests changed". The
 **A fault of the sixth step, found here.** `make bundle-cli` failed on this branch since `b353bea4`: the compiler built by stage0
 stopped with an illegal cast as soon as it put a helper in place. A constant passed directly to `Cell.new` gets a
 wrong type from stage0. The sixth step only had that compiler build the next one, never run a program, and so missed it.
-`d52ac39d` works around it. The fault in stage0 itself is open.
+`d52ac39d` worked around it. Stage0 did not know the types of module variables outside of the code that sets them. It does now, and
+the workaround is gone.
 
 **Tests changed.** The code test for vectors that lend their nodes no longer covers `drop_last`: a source that is not
 used afterwards now gives up its storage. A new test covers the case where it is still used.

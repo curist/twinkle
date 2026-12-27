@@ -1,0 +1,103 @@
+//! Programs that stage0 compiled wrongly once, with what they print.
+//!
+//! The programs run in the JavaScript runtime of the project (`run_wasm_file.mjs` under `deno`),
+//! since the faults only showed there: the module was valid, and trapped or gave a wrong value.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+/// Compile `source` and return what it prints. `name` has to be unique among the tests.
+fn output_of(name: &str, source: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("twinkle-output-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("program.tw");
+    let wasm = dir.join("program.wasm");
+    std::fs::write(&program, source).unwrap();
+    twinkle::cli::build::build_file(program.to_str().unwrap(), Some(wasm.to_str().unwrap()), false)
+        .unwrap_or_else(|e| panic!("{name} does not compile:\n{e}"));
+
+    let runner =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs");
+    let output = Command::new("deno")
+        .args(["run", "--allow-read", "--allow-env", "--allow-write"])
+        .arg(runner)
+        .arg(&wasm)
+        .output()
+        .expect("deno has to be on PATH to run this test");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        output.status.success(),
+        "{name} stopped:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim_end().into()
+}
+
+/// A module variable is boxed, and a function that reads it has to know as what.
+#[test]
+fn functions_know_the_types_of_module_variables() {
+    let source = r#"
+type Field = .{ name: String, size: Int }
+
+at := 1
+limit := 7
+some: Int? = .Some(4)
+double := fn(n: Int) { n * 2 }
+count := Cell.new(0)
+
+fn resize(fields: Vector<Field>) Vector<Field> {
+  fields[at].size = limit
+  fields
+}
+
+fn next_limit() Int {
+  c := Cell.new(limit)
+  c.update(fn(n) { n + 1 })
+  c.get()
+}
+
+fn show_some() String {
+  case some {
+    .Some(n) => "some ${n}",
+    .None => "none",
+  }
+}
+
+fn doubled() Int {
+  f := Cell.new(double)
+  g := f.get()
+  g(limit)
+}
+
+fn bump() Void {
+  add := fn() { count.set(count.get() + limit) }
+  add()
+  add()
+}
+
+fields := resize([.{ name: "a", size: 0 }, .{ name: "b", size: 0 }])
+bump()
+count.update(fn(n) { n + 1 })
+println("${fields[0].size} ${fields[1].size}")
+println("${next_limit()} ${show_some()} ${doubled()} ${count.get()}")
+"#;
+    assert_eq!(output_of("module-variables", source), "0 7\n8 some 4 14 15");
+}
+
+/// The index of an element is an `i32` in Wasm, but boxed as an `Int`.
+#[test]
+fn a_captured_int_can_be_an_index() {
+    let source = r#"
+fn set_both(i: Int) Vector<Vector<Int>> {
+  set := fn() {
+    rows := [[1, 2], [3, 4]]
+    rows[i][i] = 9
+    rows
+  }
+  set()
+}
+
+println("${set_both(1)}")
+"#;
+    assert_eq!(output_of("captured-index", source), "[[1, 2], [3, 9]]");
+}

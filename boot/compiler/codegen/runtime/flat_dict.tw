@@ -79,19 +79,14 @@ pub fn with_flat_dicts(modules: Vector<WasmModule>, always_copy: Bool) Vector<Wa
 fn add_fields(t: TypeDef) TypeDef {
   case t {
     .Struct("PDict", fields, sup, is_final) => {
-      as_before := collect f, i in fields {
-        if i == pd_ORDER {
-          f.ty = .Ref(true, .Named("PVec"))
-        }
-        f
-      }
+      fields[pd_ORDER].ty = .Ref(true, .Named("PVec"))
       added: Vector<FieldDef> = [
         .{ name: .Some("own"), mutable: true, ty: .I32 },
         .{ name: .Some("updates"), mutable: true, ty: .I32 },
         .{ name: .Some("slots"), mutable: true, ty: .Ref(true, .Named("ArrayI64")) },
         .{ name: .Some("entries"), mutable: true, ty: .Ref(true, .Named("Array")) },
       ]
-      .Struct("PDict", as_before.concat(added), sup, is_final)
+      .Struct("PDict", fields.concat(added), sup, is_final)
     },
     _ => t,
   }

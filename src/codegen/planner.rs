@@ -30,6 +30,9 @@ pub struct ModuleEmitPlan {
     pub module_global_ids: Vec<LocalId>,
     /// Mapping from global local ID to its Wasm symbol name.
     pub module_global_map: HashMap<LocalId, String>,
+    /// The types of the module globals. `__init__` binds them, so no other function has
+    /// metadata of its own for them.
+    pub module_global_monos: HashMap<LocalId, MonoType>,
     /// Per-function capture monotype maps (func_id → local_id → MonoType).
     pub capture_mono_by_func: HashMap<FuncId, HashMap<LocalId, MonoType>>,
     /// Iterator state info for user functions returning concrete iterators.

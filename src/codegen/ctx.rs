@@ -264,6 +264,7 @@ pub struct EmitCtx<'a> {
     pub current_func_id: Option<FuncId>,
     pub current_func_name: Option<String>,
     module_globals: HashMap<LocalId, String>,
+    module_global_monos: HashMap<LocalId, MonoType>,
     pub label_stack: Vec<(Label, Label)>,
     pub loop_result_stack: Vec<Option<ValType>>,
     next_label_id: u32,
@@ -303,6 +304,7 @@ impl<'a> EmitCtx<'a> {
             current_func_id: None,
             current_func_name: None,
             module_globals: HashMap::new(),
+            module_global_monos: HashMap::new(),
             label_stack: Vec::new(),
             loop_result_stack: Vec::new(),
             next_label_id: 0,
@@ -525,17 +527,16 @@ impl<'a> EmitCtx<'a> {
             // Even if a param is reassigned in ANF, its wasm local type is
             // fixed by `FuncDef.params` and cannot be widened here.
             let erased_assignment = false;
-            let erase_init_cell = self.in_init_func && is_cell_mono(&mono_ty);
-            let local_repr = if erased_assignment || erase_init_cell {
+            let local_repr = if erased_assignment {
                 None
             } else {
                 value_repr_from_mono(&mono_ty, &self.concrete_func_sigs)
             };
-            if !erased_assignment && !erase_init_cell {
+            if !erased_assignment {
                 self.local_mono.insert(*local_id, mono_ty.clone());
             }
             self.set_local_value_repr(*local_id, local_repr);
-            let ty = if erased_assignment || erase_init_cell {
+            let ty = if erased_assignment {
                 ValType::Anyref
             } else {
                 mono_to_valtype_specialized(&mono_ty, self.type_env, &self.concrete_func_sigs)
@@ -805,6 +806,19 @@ impl<'a> EmitCtx<'a> {
         self.module_globals = module_globals;
     }
 
+    pub fn set_module_global_monos(&mut self, monos: HashMap<LocalId, MonoType>) {
+        self.module_global_monos = monos;
+    }
+
+    /// The type of the module global that `local_id` names here. A local of the current
+    /// function with the same id is another variable.
+    pub fn module_global_mono(&self, local_id: LocalId) -> Option<&MonoType> {
+        if self.local_map.contains_key(&local_id) && !self.in_init_func {
+            return None;
+        }
+        self.module_global_monos.get(&local_id)
+    }
+
     pub fn set_capture_mono_by_func(
         &mut self,
         capture_mono_by_func: HashMap<FuncId, HashMap<LocalId, MonoType>>,
@@ -828,15 +842,23 @@ impl<'a> EmitCtx<'a> {
         self.repr_flow.local_value_repr(local_id)
     }
 
+    /// The representation of a local, or of the module global that the id names.
+    fn atom_value_repr(&self, local_id: LocalId) -> Option<ValueRepr> {
+        self.local_value_repr(local_id).or_else(|| {
+            let mono = self.module_global_mono(local_id)?;
+            value_repr_from_mono(mono, &self.concrete_func_sigs)
+        })
+    }
+
     pub fn local_typed_closure_sig(&self, local_id: LocalId) -> Option<(Vec<MonoType>, MonoType)> {
-        match self.local_value_repr(local_id)? {
+        match self.atom_value_repr(local_id)? {
             ValueRepr::TypedClosure { params, ret } => Some((params, ret)),
             _ => None,
         }
     }
 
     pub fn local_typed_cell_elem(&self, local_id: LocalId) -> Option<MonoType> {
-        match self.local_value_repr(local_id)? {
+        match self.atom_value_repr(local_id)? {
             ValueRepr::TypedCell { elem_ty } => Some(elem_ty),
             _ => None,
         }
@@ -1106,9 +1128,7 @@ impl<'a> EmitCtx<'a> {
                         && inferred_mono
                             .as_ref()
                             .is_some_and(should_erase_assigned_local);
-                    let erase_init_cell =
-                        self.in_init_func && inferred_mono.as_ref().is_some_and(is_cell_mono);
-                    let local_ty = if erase_assignment || erase_init_cell {
+                    let local_ty = if erase_assignment {
                         ValType::Anyref
                     } else if let Some(info) = iterator_state.as_ref() {
                         ref_named(true, &typed_iterator_state_sym(info))
@@ -1157,7 +1177,7 @@ impl<'a> EmitCtx<'a> {
                     };
                     let preserved_mono = inferred_mono
                         .as_ref()
-                        .filter(|_| !(erase_assignment || erase_init_cell))
+                        .filter(|_| !erase_assignment)
                         .cloned();
                     if let Some(mono) = preserved_mono.clone() {
                         self.local_mono.insert(*local, mono);
@@ -1656,6 +1676,7 @@ impl<'a> EmitCtx<'a> {
                             .and_then(|func_id| self.capture_mono_by_func.get(&func_id))
                             .and_then(|m| m.get(local_id).cloned())
                     })
+                    .or_else(|| self.module_global_mono(*local_id).cloned())
             }),
             Atom::AGlobalFunc(func_id) => {
                 self.concrete_func_sigs
@@ -2146,10 +2167,6 @@ fn is_concrete_unfold_step_mono(mono: &MonoType) -> bool {
                 && is_concrete_mono_type(&args[0])
                 && is_concrete_mono_type(&args[1])
     )
-}
-
-fn is_cell_mono(mono: &MonoType) -> bool {
-    matches!(mono, MonoType::Named { type_id, .. } if *type_id == CELL_TYPE_ID)
 }
 
 fn local_backend_entry_empty(info: &LocalBackendInfo) -> bool {
