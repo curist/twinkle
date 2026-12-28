@@ -40,6 +40,9 @@ const exampleCode = new Map(
 // Curated order + display labels for the dropdown. Only names listed here are
 // shown; any listed name must have a matching src/examples/<name>.tw file.
 const EXAMPLES = [
+  ['twinkle', 'Twinkle'],
+  ['galaxy', 'Galaxy'],
+  ['aurora', 'Aurora'],
   ['fizzbuzz', 'FizzBuzz'],
   ['primes', 'Primes'],
   ['closures', 'Closures'],
@@ -48,7 +51,6 @@ const EXAMPLES = [
   ['bst', 'Binary Search Tree'],
   ['caesar', 'Caesar Cipher'],
   ['extern_ffi', 'Extern FFI'],
-  ['twinkle', 'Twinkle'],
   ['benchmark', 'Benchmark'],
   ['concurrency', 'Concurrency'],
   ['async_timer', 'Async Timer'],

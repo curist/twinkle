@@ -1,8 +1,8 @@
 // Records, inherent methods, Result/try, and rebinding
 type Todo = .{ name: String, done: Bool }
 
-// All values are immutable, `todo.done = true` rebinds todo to a new
-// record with done=true, so we return the updated copy explicitly.
+// Values are immutable: `todo.done = true` makes a new record and rebinds `todo`
+// to it. The caller's todo does not change, so the new one is returned.
 fn complete(todo: Todo) Todo {
   todo.done = true
   todo
@@ -26,8 +26,7 @@ fn complete_named(todos: Vector<Todo>, name: String) Vector<Todo>!String {
   updated: Vector<Todo> = []
   for todo in todos {
     if todo.name == target.name {
-      // .complete() is shorthand for todo.complete(), the leading dot
-      // calls an inherent method on the variable being rebound
+      // `todo = .complete()` is short for `todo = todo.complete()`.
       todo = .complete()
     }
     updated = .append(todo)

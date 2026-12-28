@@ -1,0 +1,112 @@
+// A spiral galaxy, seen from a slowly changing angle.
+use @std.math
+
+extern canvas {
+  type CanvasContext
+  fn get_context(id: String) CanvasContext?
+  fn get_width() Float
+  fn get_height() Float
+  // Waits for the browser to draw the next frame. Gives the time in milliseconds.
+  fn next_frame() Float
+  fn set_global_alpha(ctx: CanvasContext, alpha: Float)
+  fn set_fill_style(ctx: CanvasContext, color: String)
+  fn fill_rect(ctx: CanvasContext, x: Float, y: Float, w: Float, h: Float)
+  fn begin_path(ctx: CanvasContext)
+  fn arc(ctx: CanvasContext, x: Float, y: Float, r: Float, start: Float, end: Float)
+  fn fill(ctx: CanvasContext)
+}
+
+// `distance` from the middle and `height` above the disc, where 1 is the radius
+// of the galaxy.
+type Star = .{ distance: Float, angle: Float, height: Float, size: Float, phase: Float }
+
+// Stars at about the same distance share a color.
+type Ring = .{ color: String, stars: Vector<Star> }
+
+// A random number from -1 to 1, more often near 0.
+fn scatter() Float {
+  math.random() + math.random() - 1.0
+}
+
+fn new_star(distance: Float) Star {
+  // Two arms start on opposite sides and wind up with the distance.
+  arm := if math.random() < 0.5 {
+    0.0
+  } else {
+    math.pi
+  }
+  .{
+    distance,
+    angle: arm + 6.2 * distance + scatter() * (1.5 - 0.6 * distance),
+    height: 0.12 * scatter() * (1.0 - distance),
+    size: 0.8 + 1.8 * math.random().pow(4.0),
+    phase: 2.0 * math.pi * math.random(),
+  }
+}
+
+colors := ["#ffe2b0", "#ffb87a", "#e8a8d8", "#a5b8ff", "#58a6ff"]
+rings := collect color, i in colors {
+  stars := collect _ in 0..600 {
+    new_star((i.to_float() + math.random()) / colors.len().to_float())
+  }
+  Ring.{ color, stars }
+}
+
+fn circle(ctx: CanvasContext, x: Float, y: Float, radius: Float, alpha: Float) {
+  ctx.set_global_alpha(alpha)
+  ctx.begin_path()
+  ctx.arc(x, y, radius, 0.0, 2.0 * math.pi)
+  ctx.fill()
+}
+
+fn draw(ctx: CanvasContext, rings: Vector<Ring>, t: Float) {
+  w := canvas.get_width()
+  h := canvas.get_height()
+  radius := 0.52 * w.min(h)
+  unit := w.min(h) / 400.0
+
+  ctx.set_global_alpha(1.0)
+  ctx.set_fill_style("#0b0e17")
+  ctx.fill_rect(0.0, 0.0, w, h)
+
+  // Many faint circles, close together in the middle, make a soft glow.
+  ctx.set_fill_style("#ffcf99")
+  for i in 1..33 {
+    ctx.circle(w / 2.0, h / 2.0, 0.42 * radius * (i.to_float() / 32.0).pow(2.0), 0.022)
+  }
+
+  // The disc is a circle seen from the side: flattened, then turned a little.
+  flat := 0.5 + 0.2 * (0.25 * t).sin()
+  cos := (-0.42).cos()
+  sin := (-0.42).sin()
+
+  for ring in rings {
+    ctx.set_fill_style(ring.color)
+    for star in ring.stars {
+      angle := star.angle - 0.16 * t
+      x := radius * star.distance * angle.cos()
+      y := radius * (star.distance * angle.sin() * flat + star.height)
+      screen_x := w / 2.0 + x * cos - y * sin
+      screen_y := h / 2.0 + x * sin + y * cos
+      light := 0.6 + 0.4 * (2.5 * t + star.phase).sin()
+      size := star.size * unit
+
+      // The big stars have a halo.
+      if star.size > 1.5 {
+        ctx.circle(screen_x, screen_y, 2.6 * size, 0.06 * light)
+        ctx.circle(screen_x, screen_y, 1.4 * size, 0.18 * light)
+      }
+      ctx.set_global_alpha(light)
+      ctx.fill_rect(screen_x - size / 2.0, screen_y - size / 2.0, size, size)
+    }
+  }
+}
+
+case canvas.get_context("2d") {
+  .Some(ctx) => {
+    for true {
+      ctx.draw(rings, canvas.next_frame() / 1000.0)
+    }
+  },
+  .None => println("no canvas available"),
+}

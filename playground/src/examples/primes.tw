@@ -1,4 +1,4 @@
-// Primes via trial division + collect/continue
+// Primes by trial division, with collect and continue
 fn is_prime(n: Int) Bool {
   cond {
     n < 2 => false,

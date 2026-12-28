@@ -12,10 +12,11 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const browsers = (process.env.BROWSERS ?? 'chromium,firefox,webkit').split(',')
 const TIMEOUT = 30_000
 
-// These do not end on their own or need the network.
+// The animations do not end on their own.
+const animations = ['twinkle', 'galaxy', 'aurora']
 const examples = readdirSync(`${root}/src/examples`)
   .map((file) => file.replace(/\.tw$/, ''))
-  .filter((name) => !['hello', 'twinkle', 'http_fetch'].includes(name))
+  .filter((name) => ![...animations, 'http_fetch'].includes(name)) // needs the network
 
 let server, url
 before(async () => {
@@ -79,13 +80,25 @@ for (const name of browsers) {
       await page.waitForFunction(() => document.querySelector('.hl-keyword') && document.querySelector('.hl-string'))
     }))
 
-    test('an animation runs until it is stopped', () => withPage('?example=twinkle', async (page) => {
-      await page.click('#run-btn')
-      await page.waitForFunction(() => document.getElementById('status').textContent === 'Running…')
-      await page.waitForTimeout(500)
-      assert.equal(await text(page, 'status'), 'Running…')
-      await page.click('#run-btn')
-      assert.equal(await text(page, 'status'), 'Stopped')
+    for (const animation of animations) {
+      test(`${animation} moves until it is stopped`, () => withPage(`?example=${animation}`, async (page) => {
+        const picture = async () => (await page.locator('#output canvas').screenshot()).toString('base64')
+        await page.click('#run-btn')
+        await page.waitForFunction(() => document.getElementById('status').textContent === 'Running…')
+        await page.waitForTimeout(500)
+        const before = await picture()
+        await page.waitForTimeout(500)
+        assert.notEqual(await picture(), before)
+        assert.equal(await text(page, 'status'), 'Running…')
+        await page.click('#run-btn')
+        assert.equal(await text(page, 'status'), 'Stopped')
+      }))
+    }
+
+    test('the page opens on the first example without running it', () => withPage('', async (page) => {
+      assert.equal(await page.inputValue('#examples'), 'twinkle')
+      assert.match(await text(page, 'editor'), /swirl together into a word/)
+      assert.equal(await page.locator('#output canvas').count(), 0)
     }))
 
     test('endless output is cut off and can be stopped', () => withPage('', async (page) => {

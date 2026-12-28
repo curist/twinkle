@@ -1,5 +1,5 @@
-// HTTP fetch, JSPI suspends Wasm while fetch() runs.
-// Twinkle code is synchronous; the browser handles the async I/O.
+// The code reads as if fetch were an ordinary function. JSPI suspends Wasm
+// until the browser has the response.
 extern http fn fetch(url: String) String
 
 println("Fetching GitHub user info...")

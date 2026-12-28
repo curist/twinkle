@@ -1,0 +1,168 @@
+// Northern lights over a lake, with shooting stars.
+//
+// Nothing here is stored from frame to frame. Every shape is a sum of sine waves
+// that depends on the time alone.
+use @std.math
+
+extern canvas {
+  type CanvasContext
+  fn get_context(id: String) CanvasContext?
+  fn get_width() Float
+  fn get_height() Float
+  // Waits for the browser to draw the next frame. Gives the time in milliseconds.
+  fn next_frame() Float
+  fn set_global_alpha(ctx: CanvasContext, alpha: Float)
+  fn set_fill_style(ctx: CanvasContext, color: String)
+  fn fill_rect(ctx: CanvasContext, x: Float, y: Float, w: Float, h: Float)
+  fn begin_path(ctx: CanvasContext)
+  fn move_to(ctx: CanvasContext, x: Float, y: Float)
+  fn line_to(ctx: CanvasContext, x: Float, y: Float)
+  fn arc(ctx: CanvasContext, x: Float, y: Float, r: Float, start: Float, end: Float)
+  fn fill(ctx: CanvasContext)
+}
+
+type Scene = .{ ctx: CanvasContext, w: Float, h: Float, shore: Float, unit: Float, t: Float }
+
+// `base` and `height` are parts of the height of the canvas.
+type Curtain = .{ color: String, base: Float, height: Float, speed: Float, phase: Float }
+
+curtains: Vector<Curtain> = [
+  .{ color: "#a583f0", base: 0.29, height: 0.22, speed: 0.5, phase: 4.0 },
+  .{ color: "#4fb8e8", base: 0.35, height: 0.26, speed: -0.6, phase: 2.0 },
+  .{ color: "#3fe0a0", base: 0.42, height: 0.30, speed: 0.8, phase: 0.0 },
+]
+
+type Star = .{ x: Float, y: Float, radius: Float, phase: Float }
+
+stars := collect _ in 0..130 {
+  Star.{
+    x: math.random(),
+    y: math.random(),
+    radius: 0.3 + 0.7 * math.random(),
+    phase: 2.0 * math.pi * math.random(),
+  }
+}
+
+fn dot(s: Scene, x: Float, y: Float, radius: Float, alpha: Float) {
+  s.ctx.set_global_alpha(alpha)
+  s.ctx.begin_path()
+  s.ctx.arc(x, y, radius * s.unit, 0.0, 2.0 * math.pi)
+  s.ctx.fill()
+}
+
+fn draw_sky(s: Scene, stars: Vector<Star>) {
+  s.ctx.set_global_alpha(1.0)
+  s.ctx.set_fill_style("#0a0f1c")
+  s.ctx.fill_rect(0.0, 0.0, s.w, s.h)
+  s.ctx.set_fill_style("#dfe7f0")
+  for star in stars {
+    s.dot(star.x * s.w, star.y * s.shore, star.radius, 0.45 + 0.3 * (2.0 * s.t + star.phase).sin())
+  }
+}
+
+// A curtain is a row of narrow strips. The lake shows each strip upside down,
+// shorter and fainter.
+fn draw_curtain(s: Scene, c: Curtain) {
+  strips := 140
+  layers := 14
+  t := s.t * c.speed
+  s.ctx.set_fill_style(c.color)
+
+  for i in 0..strips {
+    u := i.to_float() / strips.to_float()
+    left := (u * s.w).floor()
+    width := ((i + 1).to_float() * s.w / strips.to_float()).floor() - left
+
+    folds := 0.05 * (5.0 * u + t + c.phase).sin() + 0.025 * (13.0 * u - 1.7 * t).sin()
+    bottom := s.h * (c.base + folds)
+    height := s.h * c.height * (0.6 + 0.4 * (7.0 * u - t + c.phase).sin())
+    rays := 0.5 + 0.3 * (9.0 * u + 2.0 * t + c.phase).sin() + 0.2 * (41.0 * u + 2.0 * s.t).sin()
+
+    // Now and then a burst of light runs along the curtain.
+    burst := (3.0 * u - 1.1 * s.t + c.phase).sin().max(0.0).pow(6.0)
+    light := rays.max(0.0) * (0.8 + 1.4 * burst)
+
+    // Layers of different height on top of each other fade out toward the top.
+    s.ctx.set_global_alpha(0.032 * light)
+    for layer in 1..layers + 1 {
+      part := height * layer.to_float() / layers.to_float()
+      s.ctx.fill_rect(left, bottom - part, width, part)
+    }
+
+    ripple := 1.5 * s.unit * (60.0 * u + 3.0 * s.t).sin()
+    s.ctx.set_global_alpha(0.11 * light)
+    s.ctx.fill_rect(left, s.shore + 0.42 * (s.shore - bottom) + ripple, width, 0.42 * height)
+  }
+}
+
+// One star falls every few seconds, each time somewhere else.
+fn draw_shooting_star(s: Scene) {
+  every := 3.5
+  count := (s.t / every).floor()
+  progress := (s.t - count * every) / 0.9
+  if progress > 1.0 {
+    return
+  }
+
+  start := 0.1 + 0.6 * (count * 0.618 % 1.0)
+  s.ctx.set_fill_style("#ffffff")
+  for i in 0..24 {
+    tail := i.to_float() / 24.0
+    way := progress - 0.25 * tail
+    if way < 0.0 {
+      break
+    }
+    x := s.w * (start + 0.3 * way)
+    y := s.h * (0.06 + 0.17 * way)
+    fade := (1.0 - tail) * (progress * math.pi).sin()
+    s.dot(x, y, 1.6 * (1.0 - tail), fade)
+    s.dot(x, s.shore + 0.42 * (s.shore - y), 1.2 * (1.0 - tail), 0.3 * fade)
+  }
+}
+
+fn draw_hills(s: Scene, color: String, height: Float, rough: Float, bumps: Float) {
+  s.ctx.set_global_alpha(1.0)
+  s.ctx.set_fill_style(color)
+  s.ctx.begin_path()
+  s.ctx.move_to(0.0, s.shore)
+  for i in 0..81 {
+    u := i.to_float() / 80.0
+    shape := 0.6 * (bumps * u + 1.2).sin()
+      + 0.3 * (2.7 * bumps * u + 2.4).sin() + 0.1 * (7.1 * bumps * u).sin()
+    s.ctx.line_to(u * s.w, s.shore - s.h * (height + rough * shape))
+  }
+  s.ctx.line_to(s.w, s.shore)
+  s.ctx.fill()
+}
+
+fn draw_waves(s: Scene) {
+  s.ctx.set_fill_style("#b8d8ea")
+  for i in 0..46 {
+    n := i.to_float()
+    x := s.w * (n * 0.381 % 1.0) + 8.0 * s.unit * (0.9 * s.t + n).sin()
+    y := s.shore + (s.h - s.shore) * (0.04 + 0.94 * n / 46.0)
+    s.ctx.set_global_alpha(0.08 + 0.07 * (2.0 * s.t + 2.3 * n).sin())
+    s.ctx.fill_rect(x, y, s.w * (0.05 + 0.1 * (n * 0.618 % 1.0)), s.unit)
+  }
+}
+
+case canvas.get_context("2d") {
+  .Some(ctx) => {
+    for true {
+      t := canvas.next_frame() / 1000.0
+      w := canvas.get_width()
+      h := canvas.get_height()
+      s := Scene.{ ctx, w, h, shore: 0.68 * h, unit: w.min(h) / 400.0, t }
+
+      s.draw_sky(stars)
+      for curtain in curtains {
+        s.draw_curtain(curtain)
+      }
+      s.draw_shooting_star()
+      s.draw_hills("#101a2c", 0.12, 0.08, 6.0)
+      s.draw_hills("#070b14", 0.055, 0.05, 9.0)
+      s.draw_waves()
+    }
+  },
+  .None => println("no canvas available"),
+}

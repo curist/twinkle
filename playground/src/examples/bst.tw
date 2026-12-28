@@ -14,15 +14,17 @@ fn insert(t: BST, n: Int) BST {
   }
 }
 
-fn values(t: BST) Vector<Int> {
+// Left before right gives the numbers in ascending order.
+fn inorder(t: BST) Vector<Int> {
   case t {
     .Empty => [],
-    .Node(v, left, right) => [v].concat(left.values()).concat(right.values()),
+    .Node(v, left, right) => left.inorder().append(v).concat(right.inorder()),
   }
 }
 
+// A to_string(BST) is what `${tree}` uses.
 fn to_string(t: BST) String {
-  items := collect n in t.values() {
+  items := collect n in t.inorder() {
     n.to_string()
   }
   "[${items.join(", ")}]"
@@ -68,13 +70,6 @@ fn pretty(t: BST) String {
   }
 }
 
-fn inorder(t: BST) Vector<Int> {
-  case t {
-    .Empty => [],
-    .Node(v, left, right) => left.inorder().append(v).concat(right.inorder()),
-  }
-}
-
 fn contains(t: BST, n: Int) Bool {
   case t {
     .Empty => false,
@@ -90,9 +85,7 @@ tree: BST = .Empty
 for v in [5, 3, 8, 1, 4, 7, 9, 2, 6] {
   tree = .insert(v)
 }
-sorted := tree.inorder()
-println("Tree:   ${tree}")
 println(tree.pretty())
-println("Sorted: ${sorted}")
+println("Sorted: ${tree}")
 println("Has 4?  ${tree.contains(4)}")
 println("Has 10? ${tree.contains(10)}")

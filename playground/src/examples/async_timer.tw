@@ -1,5 +1,5 @@
-// Async timer, JSPI suspends Wasm while setTimeout runs.
-// The browser event loop stays free during each sleep.
+// The program waits in sleep_ms, but the browser does not: its event loop
+// stays free, because JSPI suspends Wasm until the timer fires.
 extern timer fn sleep_ms(ms: Int)
 
 extern performance fn now() Float

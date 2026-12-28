@@ -5,7 +5,7 @@
 // stdout/stderr back to the UI.
 //
 // Externs are passed through the runtime's `imports` option (module → fn, or
-// `{ fn, args }` when an arg needs an explicit marshal hint). No globalThis.
+// `{ fn, args?, sync? }`). No globalThis.
 //
 // Receives: { type: 'fmt', id, code }
 //           { type: 'run', code, offscreenCanvas? }  compile, then execute
@@ -43,12 +43,13 @@ const http = {
   },
 }
 
-// Plain functions — the compiler-emitted twinkle.externs section tells the
-// runtime which args are the 2D-context externref (passed through raw) vs
-// strings vs numbers, so no per-arg marshal spec is needed here.
+// The compiler-emitted twinkle.externs section tells the runtime which args are
+// the 2D-context externref (passed through raw) vs strings vs numbers, so no
+// per-arg marshal spec is needed here. A frame makes thousands of these calls;
+// `sync` spares them the cost of being able to suspend the program.
 function canvasImports(offscreen) {
   const ctx = offscreen.getContext('2d')
-  return {
+  const drawing = {
     get_context: () => ctx ?? null,
     get_width: () => offscreen.width,
     get_height: () => offscreen.height,
@@ -68,6 +69,10 @@ function canvasImports(offscreen) {
     set_global_alpha: (c, a) => { c.globalAlpha = a },
     set_font: (c, font) => { c.font = font },
     fill_text: (c, text, x, y) => c.fillText(text, x, y),
+  }
+  return {
+    ...Object.fromEntries(Object.entries(drawing).map(([name, fn]) => [name, { fn, sync: true }])),
+    next_frame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
   }
 }
 
