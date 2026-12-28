@@ -83,8 +83,9 @@ elimination landed; generic local peepholes, broad record-allocation elimination
 and naive field caching did not justify themselves under V8.
 
 `Option` and `Result` are passed and returned as their parts, without an object, see
-[../../design/values-in-parts.md](../../design/values-in-parts.md). Loops over iterators still make
-an object for the step and for the state.
+[../../design/values-in-parts.md](../../design/values-in-parts.md). Loops over iterators
+keep the state in a variable, and chains make no iterator for each step, see
+[../../design/iterator.md](../../design/iterator.md).
 
 ### 5. Bytes, strings, Buffer, and IO
 

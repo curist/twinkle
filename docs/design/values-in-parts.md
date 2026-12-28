@@ -3,9 +3,10 @@
 A function that returns an `Option` or a `Result` is nearly always called by code that looks at
 the value at once: with `case`, `try`, `unwrap_or` or `is_some`. An object made for the way from
 one to the other is garbage a moment later. When the compiler built itself, 97% of the 61 million
-objects for `.Some` were of this kind.
+objects for `.Some` were of this kind. The same holds for the `UnfoldStep` that the step function of
+an iterator returns.
 
-So a value of these two types is held as its **parts** in variables, and it is passed to functions
+So a value of these types is held as its **parts** in variables, and it is passed to functions
 and returned from them in that form. A function with an `Int?` parameter that returns a
 `Result<Float, String>` is this in Wasm:
 
@@ -33,9 +34,9 @@ new object: there is one for each type.
 
 ## The type alone decides
 
-Whether a value is in parts depends on its type and on nothing else: `travels_in_parts` in
-`codegen/wasm_layout.tw`. No function decides for itself, and what a function does with its value
-does not matter. So these always agree on the form, without looking at each other:
+Whether a value is in parts depends on its type and on nothing else: values of `Option`, `Result`
+and `UnfoldStep` are (`travels_in_parts` in `codegen/wasm_layout.tw`). No function decides for
+itself, and what a function does with its value does not matter. So these always agree on the form, without looking at each other:
 
 - a function and its callers
 - functions that end in a call of one another, where both must have the same results

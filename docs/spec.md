@@ -1188,7 +1188,7 @@ lowering:
 * `Range` — integer loop over the bounds.
 * `Dict<K,V>` — iteration over key–value pairs.
 * `Set<K>` — iteration via `iter()` (insertion order).
-* `Iterator<T>` — repeated `Iterator.next` calls (see [docs/design/iterator.md](design/iterator.md)).
+* `Iterator<T>` — the values that repeated `Iterator.next` calls give (see [docs/design/iterator.md](design/iterator.md)).
 * `Channel<T>` — drains received values until the channel is closed (§15).
 * A generic type parameter bounded by an **access contract** — `IndexRead<E>` (by
   index) or `IntoIterator<E>` (by `iter()`).

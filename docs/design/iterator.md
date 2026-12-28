@@ -99,22 +99,42 @@ When `coll` has type `Iterator<T>`:
 for x in coll { body }
 ```
 
-is conceptually lowered as:
+gives the values that repeated calls of `Iterator.next` would give, and calls the step function as
+often:
 
 ```tw
 loop_it := coll
 for true {
-  step := Iterator.next(loop_it)
-  case step {
+  case Iterator.next(loop_it) {
     .None => break,
-    .Some(r) => {
-      x := r.value
-      loop_it = r.rest
+    .Some(item) => {
+      loop_it = item.rest
+      x := item.value
       body
     },
   }
 }
 ```
+
+The program cannot see `item` and `item.rest` in a loop, so the compiler does not make them. The
+iterator stays the same, and only its state changes:
+
+```tw
+state := __iterator_state(coll)
+for true {
+  case __iterator_advance(coll, state) {
+    .Done => break,
+    .Yield(x, next) => {
+      state = next
+      body
+    },
+  }
+}
+```
+
+The type of an iterator does not tell the type of its state. Here the state has a type of its own
+without a name, and it is an object: the record or vector of the program, or a box around an `Int`
+or `Float`.
 
 `coll` is evaluated once. Advancing the iterator is local rebinding, preserving
 value semantics.
@@ -129,6 +149,38 @@ elements.
 
 If `continue` is used in the body, it skips emission but the iterator still
 advances — matching the spec's semantics.
+
+---
+
+## What a step makes
+
+An iterator is an object with its state, its step function, and a function that the compiler
+generates for the type of the step function (`codegen/emit/iterators.tw`). That one takes a state
+whose type is erased, calls the step function, and gives whether there is a value, the value and the
+next state, all without an object. An `UnfoldStep` is one of the types that
+[travel as their parts](values-in-parts.md), so step functions do not make one either.
+
+| | Objects for each value |
+| --- | --- |
+| loop or `collect` over an iterator | the next state, if it is not one already |
+| `map`, `filter`, `take_while` in a chain | none |
+| `take`, `drop`, `drop_while` in a chain | a record with the next state and what they count |
+| `Iterator.next` | the `IterItem` and the iterator in `rest` |
+
+The function gives the value as a number or as a reference to anything, so there is one Wasm type
+for iterators of `Int`, one for `Float`, one for all records, and so on. With a type for each type of
+value, a record that holds an iterator of such records would be in a cycle with the type of that
+function. Wasm tells types in a cycle apart from the same types outside of it.
+
+It does not matter where the iterator of a loop comes from: a variable, a field, a call or a chain
+take the same path.
+
+The functions of the prelude step through their inner iterator by its state, with the same two
+builtins as the loops. They are not available outside of the library, because a state is only good
+for the iterator that it came from.
+
+`Int` states are boxed at each step. Small ones could do without an object, as `i31` references. That
+was tried and gave no clear gain: the test for a small value costs about what the object does.
 
 ---
 
