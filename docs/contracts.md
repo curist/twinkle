@@ -145,8 +145,8 @@ The same reference on both sides:
   and its parts are not compared. This also holds if a part has its own `eq`, which is then
   not called. So `v == v` takes no time for a large `v`, and parts that two values share are
   not walked.
-- An `Option` or `Result` is always compared by what it holds, also with itself. If that is a
-  record or a vector, for example, the rule above applies to it.
+- An `Option`, `Result` or `UnfoldStep` is always compared by what it holds, also with itself.
+  If that is a record or a vector, for example, the rule above applies to it.
 - A type's own `eq` is always called when two values of that type are compared, also when
   both sides are the same reference: if it returns false for `a` and `a`, `a == a` is false.
 - The difference shows only if some part is not equal to itself: a NaN, or a value whose own

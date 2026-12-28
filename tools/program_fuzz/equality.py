@@ -77,7 +77,7 @@ class Type(NamedTuple):
     text: Callable             # value -> its text
     equal: Callable            # (value, value) -> Bool
     # Whether a value equals itself. Only a type that calls an own `eq` first can say no, and an
-    # option or result, which is compared by what it holds.
+    # option, result or step of an iterator, which are compared by what they hold.
     itself: Callable = lambda v: True
 
 
@@ -107,7 +107,7 @@ class Values:
         kinds = plain + ['odd', 'nan'] * 3 if odd else plain
         if depth:
             kinds = kinds + ['vector', 'vector', 'option', 'result', 'dict', 'box', 'first', 'tree', 'big', 'wide',
-                             'pair', 'phantom', 'identity', 'identity', 'set']
+                             'pair', 'step', 'phantom', 'identity', 'identity', 'set']
         t = getattr(self, self.r.choice(kinds))(*([lambda: self.inner(depth - 1, odd)] if depth else [None]))
         return t
 
@@ -178,6 +178,14 @@ class Values:
         return Type(f'Result<{ts[0].name}, {ts[1].name}>', make,
                     lambda v: f'.{["Ok", "Err"][v[0]]}({ts[v[0]].text(v[1])})',
                     lambda a, b: a[0] == b[0] and ts[a[0]].equal(a[1], b[1]), lambda v: ts[v[0]].itself(v[1]))
+
+    def step(self, part):
+        ts = part(), part()
+        return Type(f'UnfoldStep<{ts[0].name}, {ts[1].name}>',
+                    lambda: [t.make() for t in ts] if self.r.random() < .8 else [],
+                    lambda v: f'UnfoldStep.Yield({ts[0].text(v[0])}, {ts[1].text(v[1])})' if v else 'UnfoldStep.Done',
+                    lambda a, b: len(a) == len(b) and pairwise(ts[:len(a)], a, b),
+                    lambda v: all(t.itself(x) for t, x in zip(ts, v)))
 
     def dict(self, part):
         t, strings = part(), self.r.random() < .5

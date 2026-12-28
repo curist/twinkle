@@ -11,8 +11,8 @@
 //!
 //! Every generated function first asks whether both sides are the same reference. Without
 //! that, comparing a value with shared parts takes as long as there are paths through it. Only
-//! options and results are always compared by what they hold. They have one part, which asks
-//! again if it can be shared.
+//! options, results and the steps of an iterator are always compared by what they hold. Each of
+//! their parts asks again if it can be shared.
 //!
 //! Comparing a recursive value recurses, and every local of a function takes space in each of
 //! its frames. So a function that recurses compares only a few parts and leaves the rest to
@@ -250,8 +250,8 @@ pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Spa
 }
 
 /// Whether two values of the type are compared by what they hold even if they are the same one.
-/// An `Option` or `Result` has no reference of its own: whether there is an object for it
-/// depends on where the value is, so that must not decide.
+/// An `Option`, `Result` or `UnfoldStep` has no reference of its own: whether there is an object
+/// for it depends on where the value is, so that must not decide.
 pub fn is_always_compared(ty: MonoType, env: ResolvedEnv) Bool {
   case ty {
     .Optional(_) => true,
@@ -261,7 +261,7 @@ pub fn is_always_compared(ty: MonoType, env: ResolvedEnv) Bool {
         subst_type_params(target, type_params, args),
         env,
       ),
-      _ => false,
+      _ => builtin_refs.is_unfold_step(env, tid),
     },
     _ => false,
   }

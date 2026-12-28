@@ -5,6 +5,7 @@
 
 use compiler.backend.context.{BackendContext}
 use compiler.backend.repr_policy.{ElemRepr}
+use compiler.builtin_refs.{is_unfold_step}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.core_ir.{FieldId, VariantId}
 use compiler.elem_family.{elem_family_of}
@@ -201,13 +202,6 @@ fn is_cell_type(env: ResolvedEnv, tid: TypeId) Bool {
 
 fn is_iterator_type(env: ResolvedEnv, tid: TypeId) Bool {
   case env.type_index["Iterator"] {
-    .Some(idx) => env.types[idx].id.id == tid.id,
-    .None => false,
-  }
-}
-
-fn is_unfold_step_type(env: ResolvedEnv, tid: TypeId) Bool {
-  case env.type_index["UnfoldStep"] {
     .Some(idx) => env.types[idx].id.id == tid.id,
     .None => false,
   }
@@ -445,7 +439,7 @@ pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
         subst_type_params(target, type_params, args),
         env,
       ),
-      .Some(.Sum(_, _, _)) => is_unfold_step_type(env, tid),
+      .Some(.Sum(_, _, _)) => is_unfold_step(env, tid),
       _ => false,
     },
     _ => false,

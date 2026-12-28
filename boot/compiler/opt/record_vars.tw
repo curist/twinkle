@@ -9,11 +9,12 @@
 //! The record that is built is a new one each time. Two references to one record are equal
 //! whatever is in it, while two records are compared by their fields. The difference shows if
 //! a field is not equal to itself, which can be said of a NaN, of a type with its own `eq`, and
-//! of an option or result that holds one of these.
+//! of an option, result or step of an iterator that holds one of these.
 //! A record with such a field is taken apart only if nothing needs it whole.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{op_atoms}
+use compiler.builtin_refs.{is_unfold_step}
 use compiler.core_ir.{FieldId, FuncId, LocalId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.opt.analysis.{Step, bodies, followed_by, map_bodies, next_local_id}
@@ -180,7 +181,7 @@ fn is_unlike_itself(s: Scan, ty: MonoType) Bool {
         .Some(.Alias(_, params, target)) => s.is_unlike_itself(
           subst_type_params(target, params, args),
         ),
-        _ => false,
+        _ => is_unfold_step(s.env, tid) and args.any(fn(a) { s.is_unlike_itself(a) }),
       }
     },
     _ => false,

@@ -1,6 +1,7 @@
 // Values that hold something that is not equal to itself, compared with themselves in every place
-// where a value can be. Options and results are compared by what they hold, so the answer is
-// always false. Records, tuples, enums, vectors and dicts are equal to the same one.
+// where a value can be. Options, results and steps of an iterator are compared by what they
+// hold, so the answer is always false. Records, tuples, other enums, vectors and dicts are equal
+// to the same one.
 use @std.proc
 
 type Odd = .{ n: Int }
@@ -98,9 +99,16 @@ fn one_record(n: Int) Bool {
     c.n = c.n + i
   }
   other_a := a
+  d := Holder.{ held: step(nan), n: 0 }
+  for i in 0..n {
+    d.n = d.n + i
+  }
+  other_d := d
   other_b := b
   other_c := c
-  a == other_a and b == other_b and c == other_c and a.held != a.held and b.held != b.held
+  a == other_a
+    and b == other_b and c == other_c and d == other_d and d.held != d.held and a.held != a.held
+    and b.held != b.held
 }
 
 fn option(x: Float) Float? {
@@ -111,7 +119,13 @@ fn result(x: Float) Result<Int, Float> {
   .Err(x)
 }
 
+fn step(x: Float) UnfoldStep<Float, Int> {
+  .Yield(x, 1)
+}
+
 at_module_level := option(nan)
+step_at_module_level := step(nan)
+expect(step_at_module_level != step_at_module_level, "module", "step")
 result_at_module_level := result(nan)
 expect(at_module_level != at_module_level, "module", "option")
 expect(result_at_module_level != result_at_module_level, "module", "result")
@@ -119,7 +133,9 @@ expect(result_at_module_level != result_at_module_level, "module", "result")
 fn in_a_function() Void {
   o := option(nan)
   r := result(nan)
-  expect(o != o and r != r, "function", "a call gave the value")
+  s := step(nan)
+  expect(o != o and r != r and s != s, "function", "a call gave the value")
+  expect(step(nan) != step(nan) and step(1.0) == step(1.0), "function", "two steps")
   expect(option(nan) != option(nan), "function", "two calls")
   expect(option(1.0) == option(1.0) and result(1.0) == result(1.0), "function", "equal values")
 }
@@ -148,12 +164,40 @@ check(
     rate
   },
 )
+
+type Step = UnfoldStep<Int, Odd>
+
+check("UnfoldStep<Float, Int>", false, fn() { step(nan) })
+check(
+  "Step",
+  false,
+  fn() {
+    s: Step = .Yield(1, odd)
+    s
+  },
+)
+check(
+  "UnfoldStep.Done",
+  true,
+  fn() {
+    s: Step = .Done
+    s
+  },
+)
 // What they hold is one reference in all copies.
 sample := Sample.{ rate: .Some(nan), own: .Ok(odd), n: 0 }
 check("Option<Sample>", true, fn() { Option.Some(sample) })
 rates := [nan]
 check("Option<Vector<Float>>", true, fn() { Option.Some(rates) })
 check("Sample", true, fn() { sample })
+check(
+  "UnfoldStep<Vector<Float>, Sample>",
+  true,
+  fn() {
+    s: UnfoldStep<Vector<Float>, Sample> = .Yield(rates, sample)
+    s
+  },
+)
 check(
   "(Float?, Int)",
   true,

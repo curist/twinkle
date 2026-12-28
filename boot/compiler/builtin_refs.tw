@@ -131,6 +131,11 @@ pub fn advanced_type(env: ResolvedEnv, value: MonoType) MonoType {
   .Named(require_type_id(env, "UnfoldStep"), [value, .Anyref_])
 }
 
+/// Whether `tid` is the type of what the step function of an iterator gives.
+pub fn is_unfold_step(env: ResolvedEnv, tid: TypeId) Bool {
+  type_id_of(env, "UnfoldStep") == .Some(tid)
+}
+
 pub fn unfold_done(env: ResolvedEnv) VariantRef {
   require_variant_ref(env, "UnfoldStep", "Done")
 }
