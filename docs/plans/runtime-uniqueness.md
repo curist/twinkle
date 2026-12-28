@@ -3,7 +3,7 @@
 **Status: adopted on 2026-12-26 by the owner's decision.** Whether a vector is updated in place is decided at run time, and
 the analysis that proved it at compile time is deleted. The type alone decides how a vector is stored. AWFY runs at the
 speed it had with the analysis, and the compiler builds itself in about a quarter of the time. Accepted with it: `permute` takes about 3x
-of what it took, records in recursion 2.2x, and the limit of 1,500 lines for local optimizations is exceeded.
+of what it took, records in recursion 2.2x, and more code for local optimizations than was planned.
 
 The document keeps the order in which the steps were done, on the branch `spike/runtime-uniqueness`. "Today" and `main` in
 its tables mean the compiler with the analysis. Two spikes tried the check and flat storage as a run-time state. The third and fourth steps let
@@ -1063,10 +1063,16 @@ under these rules:
   or deleted alone.
 - **Cheap to miss.** Where it does not apply, the program is slower by a small constant factor and
   prints the same.
-- **Bounded.** All such optimizations together stay within 1,500 lines, tests not counted. One that
-  needs an exception to these rules is left out, and its cost is accepted. The builder regions do not
-  count: they prevent quadratic time rather than add speed. (The last sentence is a reading of the
-  rule added after the sixth step, which the user has seen and not objected to.)
+- **General.** It helps a kind of code and not one program, and equivalent forms gain alike: inline or in a helper,
+  in a variable or in a record. If an ordinary small edit loses the gain, it is fragile and needs a much better reason.
+- **Measured.** The gain is above the noise, and nothing else gets clearly slower, compile time included. One whose gain
+  is lost in the noise is removed.
+
+One that breaks these rules is left out, and its cost is accepted.
+
+*Changed on 2026-12-28 by the owner.* "General" and "Measured" replace a limit of 1,500 lines for all such optimizations together
+and a gain of at least 1.3x on what each is aimed at. More lines are no reason against a general gain. The steps
+below were judged by the old limits and keep their wording.
 
 ## Fifth step: delete the old analysis
 
@@ -1277,6 +1283,8 @@ is due to; the causes given here are assumptions.
 
 No ownership state is added to records. Updates through recursion (2.2x) are accepted. This had no measurement behind
 it at first. It was reopened on 2026-12-28, tried and confirmed, see "Reuse of records in place" at the end.
+
+(The limits of 1.3x and 1,500 lines used here no longer hold, see the principle above.)
 
 Keep an optimization only if it follows the principle above, gives at least 1.3x on what it is aimed
 at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
@@ -2394,8 +2402,8 @@ What it would take, none of it was built:
 ### The limit of 1,500 lines
 
 **It is exceeded, by about 1,160 lines**: 2,660 of what counts, namely the three optimizations of the sixth step, the vector regions and `collect` without a builder.
-What makes strings linear is not counted, and neither are the builder regions, because without them time is quadratic. Without the vector regions it would be about 1,500, but they were kept for `sieve`. New
-optimizations have to replace something or be worth an exception.
+What makes strings linear is not counted, and neither are the builder regions, because without them time is quadratic. Without the vector regions it would be about 1,500, but they were kept for `sieve`. The limit
+no longer holds, see "Principle".
 
 ### Correctness
 
