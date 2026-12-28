@@ -8,13 +8,17 @@ import random
 
 from case import Program, Ran
 
-# type of the keys -> (the key for an Int, the Int for a key, the model of the first)
-KEYS = {
-    'Int': ('n * 1000003 - 500', '(k + 500) / 1000003', lambda n: n),
-    'String': ('"k${n + 1000}"', 'k.utf8_bytes().fold(0, fn(h, b) { if b == 107 { h } else { h * 10 + b.to_int() - 48 } }) - 1000',
+# (type of the keys, the key for an Int, the Int for a key, the model of the first)
+KEYS = [
+    ('Int', 'n * 1000003 - 500', '(k + 500) / 1000003', lambda n: n),
+    ('Int', '20 - n', '20 - k', lambda n: n),
+    # From where on a number does not fit in 31 bits, and keys that only differ in their high half.
+    ('Int', '1073741800 + n', 'k - 1073741800', lambda n: n),
+    ('Int', '(n << 32) + 7', '(k - 7) >> 32', lambda n: n),
+    ('String', '"k${n + 1000}"', 'k.utf8_bytes().fold(0, fn(h, b) { if b == 107 { h } else { h * 10 + b.to_int() - 48 } }) - 1000',
                lambda n: n),
-    'Byte': ('Byte.from_int((n % 256 + 256) % 256).unwrap_or(0)', 'k.to_int()', lambda n: n % 256),
-}
+    ('Byte', 'Byte.from_int((n % 256 + 256) % 256).unwrap_or(0)', 'k.to_int()', lambda n: n % 256),
+]
 HEAD = '''type D = Dict<KEY, Int>
 type R = .{ a: D, b: D, n: Int }
 type N = .{ r: R, d: D }
@@ -63,6 +67,15 @@ fn both(d: D, k: Int, v: Int) (D, D) {
 e := d.set(key(k), v)
 d[key(k + 1)] = v
 (d, e)
+}
+fn by_value(d: D, k: Int, v: Int) D {
+f: fn(D, KEY, Int) D = Dict.set
+g: fn(D, KEY) D = Dict.remove
+if v % 2 == 0 { f(d, key(k), v) } else { g(d, key(k)) }
+}
+fn add<K>(d: Dict<K, Int>, k: K, v: Int) Dict<K, Int> {
+if d.has(k) { d[k] = d.get(k).unwrap_or(0) + v } else { d[k] = v }
+d
 }
 fn mixed(a: D, b: D, k: Int) D {
 a[key(k)] = 77
@@ -141,8 +154,7 @@ def total_n(n):
 class Case:
     def __init__(self, seed):
         self.r = random.Random(seed)
-        self.type = self.r.choice(list(KEYS))
-        self.key = KEYS[self.type][2]
+        self.type, self.make, self.read, self.key = self.r.choice(KEYS)
         self.most = self.r.choice([10, 20, 60, 400, 3000])
         self.names = 0
 
@@ -205,7 +217,7 @@ class Case:
         forms = ['var'] * 6 + ['ra', 'rb', 'nd', 'nra', 'cell', 'vec', 'enum', 'nest', 'fn', 'top']
         if depth:
             forms += ['put', 'set', 'remove', 'fill', 'cut', 'queue', 'same', 'either', 'both', 'mixed', 'through',
-                      'if', 'pick', 'call', 'closure', 'task', 'sent', 'tuple', 'enumnew', 'mk']
+                      'value', 'add', 'if', 'pick', 'call', 'closure', 'task', 'sent', 'tuple', 'enumnew', 'mk']
         f = r.choice(forms)
         if f == 'var':
             x = r.choice('abc')
@@ -256,6 +268,14 @@ class Case:
             if v % 2:
                 return f'both({t}, {kt}, {v})._0', lambda s: put(d(s), key(kf(s) + 1), v)
             return f'both({t}, {kt}, {v})._1', lambda s: put(d(s), key(kf(s)), v)
+        if f == 'value':
+            return (f'by_value({t}, {kt}, {v})',
+                    lambda s: put(d(s), key(kf(s)), v) if v % 2 == 0 else cut(d(s), key(kf(s))))
+        if f == 'add':
+            def add(s):
+                e, k = d(s), key(kf(s))
+                return put(e, k, e.get(k, 0) + v)
+            return f'add({t}, key({kt}), {v})', add
         if f == 'through':
             return f'through({t}, {v})', lambda s: self.through(d(s), v)
         if f == 'call':
@@ -493,8 +513,7 @@ q := 0'''
             text, do = self.show(x)
             lines.append(text)
             do(s, out)
-        make, read, _ = KEYS[self.type]
-        head = HEAD.replace('KEY', self.type).replace('MAKE', make).replace('READ', read)
+        head = HEAD.replace('KEY', self.type).replace('MAKE', self.make).replace('READ', self.read)
         body = start + '\n' + '\n'.join(lines)
         # In a function or at the top level.
         text = f'fn run() Void {{\n{body}\n}}\nrun()' if self.r.random() < .7 else body

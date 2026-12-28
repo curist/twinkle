@@ -79,6 +79,10 @@ partly as runtime calls:
   - `dict_keys`
   - `dict_set`
   - `dict_remove`
+  - All that take a key exist once more for keys of type `Int` and of type `Byte`, which they
+    take as a number. The type of the key alone selects them, after monomorphization. The dict
+    itself always holds objects, and every form of an operation works on every dict, so a lookup
+    or an overwrite makes no object and a new entry makes one.
 - **Optional internal helper**:
   - `dict_get_unsafe` if lowering/codegen still wants raw lookup without `Option`
 

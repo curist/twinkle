@@ -49,6 +49,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "keys with one hash that differ in the high half only",
+      fn() {
+        other := 7 + (1 << 32)
+        d := Dict.build_dense_test([42, 42], [7, other], [1, 2])
+        try assert.equal(d.get_by_hash(42, 7), .Some(1))
+        try assert.equal(d.get_by_hash(42, other), .Some(2))
+        try assert.equal(d.get_by_hash(42, 7 - (1 << 32)), .None)
+        .Ok({})
+      },
+    )
+    .test(
       "deep shared hash prefix builds a nested node chain",
       fn() {
         // low 50 bits equal (fragments 0..9 shared); differ at bit 50 (fragment 10)

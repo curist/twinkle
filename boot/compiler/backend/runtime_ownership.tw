@@ -40,6 +40,7 @@ use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId, Param}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId, type_key}
+use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
@@ -277,8 +278,12 @@ fn call_ids(b: BuiltinRegistry) CallIds {
       readers[b.id("vector$${op}${suffix}").id] = true
     }
   }
-  for op in ["len", "get", "get_unsafe", "has"] {
-    readers[b.id("dict$${op}").id] = true
+  readers[b.id("dict$len").id] = true
+  key_suffixes := [""].concat(raw_keys().map(fn(k) { k.suffix }))
+  for op in ["get", "get_unsafe", "has"] {
+    for suffix in key_suffixes {
+      readers[b.id("dict$${op}${suffix}").id] = true
+    }
   }
 
   // The result does not share anything with the dict.
@@ -287,7 +292,9 @@ fn call_ids(b: BuiltinRegistry) CallIds {
   }
   dict_updates: Dict<Int, FuncId> = Dict.new()
   for op in ["set", "remove"] {
-    dict_updates[b.id("dict$${op}").id] = b.id("dict$${op}_owned")
+    for suffix in key_suffixes {
+      dict_updates[b.id("dict$${op}${suffix}").id] = b.id("dict$${op}_owned${suffix}")
+    }
   }
   appends: Dict<Int, Bool> = Dict.new()
   appends[b.id("vector$append").id] = true

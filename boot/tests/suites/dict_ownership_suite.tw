@@ -425,7 +425,7 @@ fn test_only_a_dict_in_use_is_given_up() Result<Void, String> {
     \\}
     \\println(f(3).len())
     \\
-  try assert.is_true(try calls(alone, "set_owned"))
+  try assert.is_true(try calls(alone, "set_owned_i64"))
   try assert.is_false(try calls(alone, "retire"))
 
   in_record :=

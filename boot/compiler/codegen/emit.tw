@@ -78,6 +78,7 @@ use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
@@ -2509,6 +2510,10 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   t[b.method_id("Vector", "make").id] = .VectorMake
   t[b.method_id("Dict", "get").id] = .DictGet
   t[b.id("dict$get_unsafe").id] = .DictGetUnsafe
+  for k in raw_keys() {
+    t[b.id("dict$get${k.suffix}").id] = .DictGet
+    t[b.id("dict$get_unsafe${k.suffix}").id] = .DictGetUnsafe
+  }
   t[b.method_id("String", "get").id] = .StringGet
   t[b.method_id("String", "slice").id] = .StringSlice
   t[b.method_id("String", "char_code_at").id] = .StringCharCodeAt
@@ -2917,9 +2922,8 @@ fn emit_intrinsic_dict_get(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  buf = emit_atom(args[0], ctx, buf) // dict
-  buf = emit_erased_container_ingress(args[1], ctx, buf) // key (erased)
-  store_option_of_value(ctx, result_idx, result_mono, buf.append(.Call("rt_dict__get")))
+  value := array_emit.emit_dict_get(args[0], args[1], ctx, buf, array_fns())
+  store_option_of_value(ctx, result_idx, result_mono, value)
 }
 
 // Stores the option of a number. The number and whether there is one, 0 or 1, are on the stack.
@@ -2968,12 +2972,10 @@ fn emit_intrinsic_dict_get_unsafe(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  buf2 := emit_atom(args[0], ctx, buf) // dict
-  buf3 := emit_erased_container_ingress(args[1], ctx, buf2) // key (erased)
   value := emit_erased_container_egress(
     result_mono,
     ctx.backend,
-    buf3.append(.Call("rt_dict__get")),
+    array_emit.emit_dict_get(args[0], args[1], ctx, buf, array_fns()),
   )
   store_whole(ctx, result_idx, value)
 }

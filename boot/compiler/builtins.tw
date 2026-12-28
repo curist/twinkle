@@ -3,6 +3,7 @@
 
 use compiler.codegen.wasm_ir.{AbiContract, ValType}
 use compiler.core_ir.{FuncId}
+use compiler.raw_key.{raw_keys}
 
 pub type BuiltinKind = { Runtime(RuntimeInfo), Intrinsic }
 
@@ -384,7 +385,43 @@ fn resize_rt_defs(suffix: String) Vector<BuiltinSpec> {
   ]
 }
 
+// The operations of a dict on keys that are plain numbers, and their updates in place.
+fn raw_key_abi(name: String) AbiContract? {
+  for k in raw_keys() {
+    cond {
+      name == "dict$get${k.suffix}" => return .Some(abi([dict_n(), k.wasm], [.Anyref])),
+      name == "dict$get_unsafe${k.suffix}" => return .Some(abi([dict_n(), k.wasm], [.Anyref])),
+      name == "dict$has${k.suffix}" => return .Some(abi([dict_n(), k.wasm], [.I32])),
+      name == "dict$set${k.suffix}" => return .Some(abi([dict_n(), k.wasm, .Anyref], [dict_()])),
+      name == "dict$set_owned${k.suffix}" => return .Some(
+        abi([dict_n(), k.wasm, .Anyref], [dict_()]),
+      ),
+      name == "dict$remove${k.suffix}" => return .Some(abi([dict_n(), k.wasm], [dict_()])),
+      name == "dict$remove_owned${k.suffix}" => return .Some(abi([dict_n(), k.wasm], [dict_()])),
+      _ => {},
+    }
+  }
+  .None
+}
+
+fn raw_key_defs() Vector<BuiltinSpec> {
+  out: Vector<BuiltinSpec> = []
+  for k in raw_keys() {
+    out = .append(intr("dict$get${k.suffix}", .None)).append(
+      intr("dict$get_unsafe${k.suffix}", .None),
+    )
+    for op in ["has", "set", "set_owned", "remove", "remove_owned"] {
+      out = .append(rt("dict$${op}${k.suffix}", "rt.dict", "${op}${k.suffix}", .None))
+    }
+  }
+  out
+}
+
 fn builtin_abi(name: String) AbiContract {
+  case raw_key_abi(name) {
+    .Some(found) => return found,
+    .None => {},
+  }
   case by_type_abi(name) {
     .Some(found) => return found,
     .None => {},
@@ -861,6 +898,7 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     // Iterators without their object, see `emit/iterators.tw`.
     .append(intr("__iterator_state", .None))
     .append(intr("__iterator_advance", .None))
+    .concat(raw_key_defs())
 }
 
 // ── Full registry ──

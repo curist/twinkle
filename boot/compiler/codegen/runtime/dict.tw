@@ -7,6 +7,7 @@
 //! Key comparison uses rt.core.eq (structural equality).
 //! Key types: Int (BoxedInt or I31/Byte), String.
 
+use compiler.codegen.runtime.key_form.{KeyForm, object_keys, raw_key_forms}
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, GlobalDef, Instr, ValType, WasmModule}
 
 // ── ValType helpers ──────────────────────────────────────────────────────────
@@ -68,9 +69,9 @@ pub fn module() WasmModule {
     hash_i64_fn(),
     hash_string_fn(),
     hash_key_fn(),
-    collision_get_fn(),
+    collision_get_fn(object_keys("core_eq")),
     collision_set_fn(),
-    node_get_fn(),
+    node_get_fn(object_keys("core_eq")),
     node_set_fn(),
     owned_replace_slot_fn(),
     owned_insert_slot_fn(),
@@ -110,6 +111,9 @@ pub fn module() WasmModule {
     set_fn(),
     remove_fn(),
   ]
+  for key in raw_key_forms() {
+    funcs = .append(collision_get_fn(key)).append(node_get_fn(key))
+  }
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
   }
@@ -857,11 +861,32 @@ fn hash_key_fn() FuncDef {
 }
 
 // ── collision_get(c, key) -> anyref ──────────────────────────────────────────
-fn collision_get_fn() FuncDef {
+fn collision_get_fn(key: KeyForm) FuncDef {
   // p0=c, p1=key; L2=entries, L3=n, L4=i, L5=entry
+  is_key := key.equal([.LocalGet(1)], [.LocalGet(5), .StructGet(t_HAMT_ENTRY, he_KEY)])
+  next: Vector<Instr> = [
+    .If(.None, [.LocalGet(5), .StructGet(t_HAMT_ENTRY, he_VAL), .Return], []),
+    .LocalGet(4),
+    .I32Const(1),
+    .I32Add,
+    .LocalSet(4),
+    .Br("scan"),
+  ]
+  entry: Vector<Instr> = [
+    .LocalGet(4),
+    .LocalGet(3),
+    .I32GeS,
+    .BrIf("exit"),
+    .LocalGet(2),
+    .RefAsNonNull,
+    .LocalGet(4),
+    .ArrayGet(t_ARRAY),
+    .RefCast(false, .Named(t_HAMT_ENTRY)),
+    .LocalSet(5),
+  ]
   .{
-    name: "collision_get",
-    params: [hamt_COLLISION_NULL, .Anyref],
+    name: "collision_get${key.suffix}",
+    params: [hamt_COLLISION_NULL, key.ty],
     results: [.Anyref],
     locals: [arr_NULL, .I32, .I32, hamt_ENTRY_NULL],
     body: [
@@ -875,38 +900,7 @@ fn collision_get_fn() FuncDef {
       .LocalSet(3),
       .I32Const(0),
       .LocalSet(4),
-      .Block(
-        "exit",
-        .None,
-        [
-          .Loop(
-            "scan",
-            .None,
-            [
-              .LocalGet(4),
-              .LocalGet(3),
-              .I32GeS,
-              .BrIf("exit"),
-              .LocalGet(2),
-              .RefAsNonNull,
-              .LocalGet(4),
-              .ArrayGet(t_ARRAY),
-              .RefCast(false, .Named(t_HAMT_ENTRY)),
-              .LocalSet(5),
-              .LocalGet(5),
-              .StructGet(t_HAMT_ENTRY, he_KEY),
-              .LocalGet(1),
-              .Call("core_eq"),
-              .If(.None, [.LocalGet(5), .StructGet(t_HAMT_ENTRY, he_VAL), .Return], []),
-              .LocalGet(4),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(4),
-              .Br("scan"),
-            ],
-          ),
-        ],
-      ),
+      .Block("exit", .None, [.Loop("scan", .None, entry.concat(is_key).concat(next))]),
       .RefNull(.Any),
     ],
   }
@@ -1015,12 +1009,12 @@ fn collision_set_fn() FuncDef {
 }
 
 // ── node_get(node, hash, depth, key) -> anyref ───────────────────────────────
-fn node_get_fn() FuncDef {
+fn node_get_fn(key: KeyForm) FuncDef {
   // p0=node, p1=hash(i64), p2=depth, p3=key
   // L4=fragment, L5=bit, L6=bitmap, L7=idx, L8=slot, L9=entries
   .{
-    name: "node_get",
-    params: [hamt_NODE_NULL, .I64, .I32, .Anyref],
+    name: "node_get${key.suffix}",
+    params: [hamt_NODE_NULL, .I64, .I32, key.ty],
     results: [.Anyref],
     locals: [.I32, .I32, .I32, .I32, .Anyref, arr_NULL],
     body: [
@@ -1088,23 +1082,27 @@ fn node_get_fn() FuncDef {
           .I64Eq,
           .If(
             .None,
-            [
-              .LocalGet(8),
-              .RefCast(false, .Named(t_HAMT_ENTRY)),
-              .StructGet(t_HAMT_ENTRY, he_KEY),
-              .LocalGet(3),
-              .Call("core_eq"),
-              .If(
-                .None,
+            key
+              .equal(
+                [.LocalGet(3)],
                 [
                   .LocalGet(8),
                   .RefCast(false, .Named(t_HAMT_ENTRY)),
-                  .StructGet(t_HAMT_ENTRY, he_VAL),
-                  .Return,
+                  .StructGet(t_HAMT_ENTRY, he_KEY),
                 ],
-                [],
+              )
+              .append(
+                .If(
+                  .None,
+                  [
+                    .LocalGet(8),
+                    .RefCast(false, .Named(t_HAMT_ENTRY)),
+                    .StructGet(t_HAMT_ENTRY, he_VAL),
+                    .Return,
+                  ],
+                  [],
+                ),
               ),
-            ],
             [],
           ),
           .RefNull(.Any),
@@ -1124,7 +1122,7 @@ fn node_get_fn() FuncDef {
           .I32Const(1),
           .I32Add,
           .LocalGet(3),
-          .Call("node_get"),
+          .Call("node_get${key.suffix}"),
           .Return,
         ],
         [],
@@ -1132,7 +1130,7 @@ fn node_get_fn() FuncDef {
       .LocalGet(8),
       .RefCast(true, .Named(t_HAMT_COLLISION)),
       .LocalGet(3),
-      .Call("collision_get"),
+      .Call("collision_get${key.suffix}"),
     ],
   }
 }
@@ -2725,23 +2723,36 @@ fn build_dense_test_fn() FuncDef {
 // (emit_box_to_anyref: WI64 -> BoxedInt; i31 boxing is only used for Bool/Byte
 // scalar keys, not Int). Null if the key is missing.
 fn get_by_hash_fn() FuncDef {
-  // p0=dict, p1=hash(i64), p2=key(i64); L3=keybox
+  // p0=dict, p1=hash(i64), p2=key(i64); L3=value
+  // Finds the key as a number and as an object, which have to agree.
   .{
     name: "get_by_hash",
     params: [pdict_NULL, .I64, .I64],
     results: [.Anyref],
     locals: [.Anyref],
     body: [
-      .LocalGet(2),
-      .StructNew(t_BOXED_INT),
-      .LocalSet(3),
       .LocalGet(0),
       .RefAsNonNull,
       .StructGet(t_PDICT, pd_ROOT),
       .LocalGet(1),
       .I32Const(0),
+      .LocalGet(2),
+      .Call("node_get_i64"),
+      .LocalSet(3),
       .LocalGet(3),
+      .RefIsNull,
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_PDICT, pd_ROOT),
+      .LocalGet(1),
+      .I32Const(0),
+      .LocalGet(2),
+      .StructNew(t_BOXED_INT),
       .Call("node_get"),
+      .RefIsNull,
+      .I32Ne,
+      .If(.None, [.Unreachable], []),
+      .LocalGet(3),
     ],
   }
 }

@@ -53,6 +53,7 @@ use .suites.diag_suite
 use .suites.dict_builder_shapes_suite
 use .suites.dict_hash_suite
 use .suites.dict_keys_suite
+use .suites.dict_number_keys_suite
 use .suites.dict_ownership_suite
 use .suites.discovery_suite
 use .suites.enum_containers_suite
@@ -241,6 +242,7 @@ runner.run_all([
   dict_hash_suite.suite(),
   check_command_suite.suite(),
   dict_keys_suite.suite(),
+  dict_number_keys_suite.suite(),
   dict_ownership_suite.suite(),
   growing_types_suite.suite(),
   dict_builder_shapes_suite.suite(),

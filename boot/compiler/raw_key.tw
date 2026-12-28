@@ -1,0 +1,40 @@
+//! Keys that the operations of a dict take as plain numbers.
+//!
+//! A dict holds its keys as objects. An `Int` that is only looked up or already has an entry
+//! needs none, so these types have operations of their own, which make the object when they
+//! add an entry. The dict is the same either way, so both kinds of operations work on it.
+
+use compiler.codegen.wasm_ir.{ValType}
+use compiler.mono_type.{MonoType}
+
+pub type RawKey = .{
+  // Of the names of the operations.
+  suffix: String,
+  wasm: ValType,
+}
+
+pub fn int_key() RawKey {
+  .{ suffix: "_i64", wasm: .I64 }
+}
+
+pub fn byte_key() RawKey {
+  .{ suffix: "_byte", wasm: .I32 }
+}
+
+pub fn raw_keys() Vector<RawKey> {
+  [int_key(), byte_key()]
+}
+
+/// Decided by the type of the key alone. `.None` for keys that are objects anyway.
+pub fn raw_key_of(key: MonoType) RawKey? {
+  case key {
+    .Int => .Some(int_key()),
+    .Byte => .Some(byte_key()),
+    _ => .None,
+  }
+}
+
+/// The operations for a key that is held as `held`.
+pub fn raw_key_held_as(held: ValType) RawKey? {
+  raw_keys().find(fn(k) { k.wasm == held })
+}

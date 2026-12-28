@@ -249,6 +249,29 @@ test("loadLib round-trips a Dict", async () => {
   assert.deepEqual(lib.inc_all({ a: 1n, b: 2n }), { a: 2n, b: 3n });
 });
 
+// The host gives and takes keys as objects, compiled code uses numbers.
+for (const [ty, num, js] of [["Int", "k", (n) => BigInt(n)], ["Byte", "k.to_int()", (n) => n]]) {
+  test(`a Dict with ${ty} keys is the same for the host and the guest`, async () => {
+    const src = `
+pub fn change(d: Dict<${ty}, Int>, gone: ${ty}, again: ${ty}) Dict<${ty}, Int> {
+  d = .remove(gone)
+  d[again] = d.get(again).unwrap_or(0) + 1
+  for k, v in d { d[k] = v * 1000 + ${num} }
+  d
+}`;
+    const lib = await loadLib(await compile({ source: src }, { lib: true }));
+    for (const n of [2, 9, 100]) {
+      const given = new Map();
+      for (let i = 0; i < n; i++) given.set(js(i), BigInt(i));
+      const want = new Map();
+      for (let i = 0; i < n; i++) if (i !== 1) want.set(js(i), BigInt((i === 0 ? 1 : i) * 1000 + i));
+      const got = lib.change(given, js(1), js(0));
+      assert.deepEqual([...got], [...want]);
+      assert.deepEqual([...lib.change(got, js(200), js(0))].length, n - 1);
+    }
+  });
+}
+
 test("loadLib round-trips nested compounds", async () => {
   const src = [
     "pub type Row = .{ id: Int, tags: Vector<String> }",

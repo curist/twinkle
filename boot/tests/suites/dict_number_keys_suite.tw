@@ -1,0 +1,335 @@
+// The operations of a dict take a key of type `Int` or `Byte` as a number, and make the object
+// that the dict holds only for a new entry. The same dict with `String` keys, which are objects
+// already, has to behave the same.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+
+// A dict and the one it is compared with.
+type Pair<K> = .{ d: Dict<K, Int>, strings: Dict<String, Int> }
+
+// How a number becomes a key.
+type Keys<K> = .{ name: String, of: fn(Int) K, text: fn(K) String }
+
+fn no_entries<K>() Pair<K> {
+  .{ d: Dict.new(), strings: Dict.new() }
+}
+
+fn put<K>(p: Pair<K>, keys: Keys<K>, i: Int, v: Int) Pair<K> {
+  k := keys.of(i)
+  p.d[k] = v
+  p.strings[keys.text(k)] = v
+  p
+}
+
+fn cut<K>(p: Pair<K>, keys: Keys<K>, i: Int) Pair<K> {
+  k := keys.of(i)
+  p.d = .remove(k)
+  p.strings = .remove(keys.text(k))
+  p
+}
+
+fn filled<K>(keys: Keys<K>, n: Int) Pair<K> {
+  p: Pair<K> = no_entries()
+  for i in 0..n {
+    p = .put(keys, i, i)
+  }
+  p
+}
+
+// All ways to read, for the first `n` keys and some that are missing.
+fn same<K>(p: Pair<K>, keys: Keys<K>, n: Int) Result<Void, String> {
+  at := "${keys.name}, ${n} keys"
+  try assert.ok(p.d.len() == p.strings.len(), "${at}: length")
+  order := collect k in p.d.keys() {
+    keys.text(k)
+  }
+  try assert.equal(order, p.strings.keys())
+  for k, v in p.d {
+    try assert.ok(p.strings[keys.text(k)] == .Some(v), "${at}: entry of ${keys.text(k)}")
+  }
+  for i in 0..n + 20 {
+    k := keys.of(i)
+    wanted := p.strings[keys.text(k)]
+    try assert.ok(p.d[k] == wanted, "${at}: index ${keys.text(k)}")
+    try assert.ok(p.d.get(k) == wanted, "${at}: get ${keys.text(k)}")
+    try assert.ok(p.d.has(k) == wanted.is_some(), "${at}: has ${keys.text(k)}")
+  }
+  .Ok({})
+}
+
+fn int_keys() Vector<Keys<Int>> {
+  largest := 9223372036854775807
+  spread := fn(name: String, of: fn(Int) Int) Keys<Int> {
+    .{
+      name,
+      of,
+      text: fn(k) {
+        "${k}"
+      },
+    }
+  }
+  [
+    spread("0, 1, ..", fn(i) { i }),
+    spread("negative", fn(i) { -i * 3 }),
+    spread("both signs", fn(i) { i - 25 }),
+    // Where a number no longer fits an i31, an i32 and an unsigned i32.
+    spread("around 2^30", fn(i) { (1 << 30) - 10 + i }),
+    spread("around -2^30", fn(i) { -(1 << 30) - 10 + i }),
+    spread("around 2^31", fn(i) { (1 << 31) - 10 + i }),
+    spread("around -2^31", fn(i) { -(1 << 31) - 10 + i }),
+    spread("around 2^32", fn(i) { (1 << 32) - 10 + i }),
+    // The low half is the same for all.
+    spread("high half", fn(i) { i << 32 }),
+    spread("largest", fn(i) { largest - i }),
+    spread("smallest", fn(i) { -largest - 1 + i }),
+  ]
+}
+
+fn byte_keys() Keys<Byte> {
+  .{
+    name: "bytes",
+    of: fn(i) { Byte.from_int(255 - i * 7 % 256).unwrap() },
+    text: fn(k) {
+      "${k.to_int()}"
+    },
+  }
+}
+
+// Small, large enough to become a tree when it is shared, and in between.
+sizes: Vector<Int> = [0, 1, 8, 9, 40, 300]
+
+fn for_all_keys(
+  check: fn(Keys<Int>, Int) Result<Void, String>,
+  bytes: fn(Keys<Byte>, Int) Result<Void, String>,
+) Result<Void, String> {
+  for n in sizes {
+    for keys in int_keys() {
+      try check(keys, n)
+    }
+    try bytes(byte_keys(), n)
+  }
+  .Ok({})
+}
+
+fn alone<K>(keys: Keys<K>, n: Int) Result<Void, String> {
+  p := keys.filled(n)
+  try p.same(keys, n)
+  for i in 0..n {
+    if i % 3 == 0 {
+      p = .cut(keys, i)
+    } else if i % 3 == 1 {
+      p = .put(keys, i, -i)
+    }
+  }
+  try p.same(keys, n)
+
+  // Removed entries come back at the end.
+  for i in 0..n + 5 {
+    p = .put(keys, i, i * 2)
+  }
+  try p.same(keys, n)
+  for i in 0..n + 9 {
+    p = .cut(keys, i)
+  }
+  try p.same(keys, n)
+  p.put(keys, 1, 1).same(keys, n)
+}
+
+// Every step has a copy of the dict from before, which has to stay as it was.
+fn kept<K>(keys: Keys<K>, n: Int) Result<Void, String> {
+  p := keys.filled(n)
+  first := p
+  entries := collect k, v in p.d {
+    (keys.text(k), v)
+  }
+  older: Vector<Pair<K>> = []
+  for i in 0..12 {
+    older = .append(p)
+    p = .put(keys, i, 1000 + i)
+    older = .append(p)
+    p = .put(keys, n + i, i)
+    older = .append(p)
+    p = .cut(keys, i * 2)
+
+    // Missing already or never there.
+    p = .cut(keys, i * 2)
+  }
+  for o in older {
+    try o.same(keys, n)
+  }
+  try p.same(keys, n)
+  now := collect k, v in first.d {
+    (keys.text(k), v)
+  }
+  try assert.equal(now, entries)
+
+  // Updates by a single owner, until a tree is flat again.
+  for i in 0..n * 3 + 20 {
+    p = .put(keys, i % (n + 10), i)
+    if i % 7 == 0 {
+      p = .cut(keys, i)
+    }
+  }
+  try p.same(keys, n)
+  first.same(keys, n)
+}
+
+// Two owners of one dict update it in turn.
+fn two_owners<K>(keys: Keys<K>, n: Int) Result<Void, String> {
+  a := keys.filled(n)
+  b := a
+  for i in 0..30 {
+    a = .put(keys, i, i)
+    b = .cut(keys, i)
+    b = .put(keys, 40 + i, -i)
+  }
+  try a.same(keys, n + 80)
+  try b.same(keys, n + 80)
+  c := a
+  c = .put(keys, 3, 77)
+  try assert.equal(a.d[keys.of(3)], a.strings[keys.text(keys.of(3))])
+  c.same(keys, n + 80)
+}
+
+fn test_alone() Result<Void, String> {
+  for_all_keys(alone, alone)
+}
+
+fn test_kept() Result<Void, String> {
+  for_all_keys(kept, kept)
+}
+
+fn test_two_owners() Result<Void, String> {
+  for_all_keys(two_owners, two_owners)
+}
+
+type Holder = .{ d: Dict<Int, Int>, list: Vector<Dict<Int, Int>>, read: fn(Int) Int }
+
+fn test_places() Result<Void, String> {
+  for n in sizes {
+    d := int_keys()[2].filled(n).d
+    wanted := d.keys()
+    h := Holder.{ d, list: [d, d], read: fn(k) { d.get(k).unwrap_or(-1) } }
+    h.d[5000] = 1
+    h.list[0][6000] = 2
+    h.list[1] = .remove(-25)
+    d[7000] = 3
+    changed := fn() Dict<Int, Int> {
+      mine := h.d
+      mine[8000] = 4
+      mine.remove(5000)
+    }
+    try assert.equal(changed().keys(), wanted.append(8000))
+    try assert.equal(changed().keys(), wanted.append(8000))
+    try assert.equal(h.d.keys(), wanted.append(5000))
+    try assert.equal(h.list[0].keys(), wanted.append(6000))
+    try assert.equal(
+      h.list[1].len(),
+      if n > 0 {
+        n - 1
+      } else {
+        0
+      },
+    )
+    try assert.equal(d.keys(), wanted.append(7000))
+    try assert.equal(h.read(5000) + h.read(6000) + h.read(7000), -3)
+    try assert.equal(
+      h.read(-25),
+      if n > 0 {
+        0
+      } else {
+        -1
+      },
+    )
+  }
+  .Ok({})
+}
+
+fn test_function_values() Result<Void, String> {
+  update: fn(Dict<Int, Int>, Int, Int) Dict<Int, Int> = Dict.set
+  drop: fn(Dict<Int, Int>, Int) Dict<Int, Int> = Dict.remove
+  look: fn(Dict<Int, Int>, Int) Int? = Dict.get
+  holds: fn(Dict<Int, Int>, Int) Bool = Dict.has
+  for n in sizes {
+    d := int_keys()[1].filled(n).d
+    e := update(update(d, -900000, 1), 0, 2)
+    try assert.equal(look(e, -900000), .Some(1))
+    try assert.equal(look(e, 0), .Some(2))
+    try assert.equal(
+      look(d, 0),
+      if n > 0 {
+        .Some(0)
+      } else {
+        .None
+      },
+    )
+    try assert.is_false(holds(d, -900000))
+    try assert.is_true(holds(e, -900000))
+    try assert.equal(
+      drop(e, -900000).keys(),
+      if n > 0 {
+        d.keys()
+      } else {
+        [0]
+      },
+    )
+    try assert.is_true(holds(e, -900000))
+  }
+  .Ok({})
+}
+
+fn test_sets() Result<Void, String> {
+  for n in sizes {
+    s := Set.from_vector(collect i in 0..n {
+      i - 5
+    })
+    t := s.insert(-100).remove(-5)
+    try assert.is_true(t.contains(-100))
+    try assert.is_false(t.contains(-5))
+    try assert.is_false(s.contains(-100))
+    try assert.equal(s.contains(-5), n > 0)
+    b := Set.from_vector("abcab".utf8_bytes())
+    try assert.equal(b.remove('b').insert('z').to_vector(), ['a', 'c', 'z'])
+    try assert.is_true(b.contains('b'))
+  }
+  .Ok({})
+}
+
+// ── What the compiler makes of it ───────────────────────────────────
+fn makes_key_objects(params: String, body: String) Result<Bool, String> {
+  src := "fn f(${params}) ${body}\nd: Dict<Int, String> = Dict.new()\nprintln(\"\${f(d, 3)}\")\n"
+  wat := try codegen_harness.user_func_wat(src, "f")
+  .Ok(wat.contains("BoxedInt"))
+}
+
+fn test_no_object_for_a_key() Result<Void, String> {
+  for body in [
+    "Int { d[k].unwrap_or(\"\").len() }",
+    "Int { d.get(k).unwrap_or(\"\").len() }",
+    "Bool { d.has(k) }",
+    "Int { d[k] = \"x\"\nd.len() }",
+    "Int { d.remove(k).len() }",
+    "Int { n := 0\nfor _, v in d { n = n + v.len() }\nn }",
+  ] {
+    try assert.ok(!try makes_key_objects("d: Dict<Int, String>, k: Int", body), body)
+  }
+  generic := "Int { d[k] = \"x\"\nif d.has(k) { d.remove(k).len() } else { 1 } }"
+  src := "fn f<K>(d: Dict<K, String>, k: K) ${generic}\nd: Dict<Int, String> = Dict.new()\nprintln(\"\${f(d, 3)}\")\n"
+  wat := try codegen_harness.codegen_src(src)
+  try assert.str_contains(wat, "call $rt_dict__set_owned_i64")
+  assert.is_false(wat.contains("call $rt_dict__set_owned\n"))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("dicts with numbers as keys")
+    .test("one owner", test_alone)
+    .test("older versions are kept", test_kept)
+    .test("two owners", test_two_owners)
+    .test("records, vectors and closures", test_places)
+    .test("operations as function values", test_function_values)
+    .test("sets", test_sets)
+    .test("a key that is not added becomes no object", test_no_object_for_a_key)
+}

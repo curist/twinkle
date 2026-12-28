@@ -18,6 +18,7 @@ use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
+use compiler.raw_key.{raw_key_of}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
 use lib.source.span.{Span}
@@ -349,11 +350,15 @@ fn index_needs_boundary_rewrite(index: Atom, kind: IndexKind, result_mono: MonoT
   case kind {
     .Array => !reads_bare(result_mono) and needs_unwrap(result_mono, .Anyref, ctx.env),
     .Dict => case atom_mono(index, ctx) {
-      .Some(mono) => !is_anyref_subtype(mono_val_type(mono, ctx.env)),
+      .Some(mono) => key_needs_wrap(mono, ctx.env),
       .None => false,
     },
     .Str => false,
   }
+}
+
+fn key_needs_wrap(key: MonoType, env: ResolvedEnv) Bool {
+  raw_key_of(key).is_none() and !is_anyref_subtype(mono_val_type(key, env))
 }
 
 fn call_needs_boundary_rewrite(result_local: LocalId, callee: Atom, args: Vector<Atom>, ctx: BCtx) Bool {
@@ -680,9 +685,9 @@ fn rewrite_index(
       }
     },
     .Dict => {
-      // The key position is anyref: wrap the key if needed.
+      // Without an operation of its own the key position is anyref: wrap the key if needed.
       case atom_mono(index, out.ctx) {
-        .Some(mono) => if !is_anyref_subtype(mono_val_type(mono, out.ctx.env)) {
+        .Some(mono) => if key_needs_wrap(mono, out.ctx.env) {
           key := out.ctx.alloc_local()
           out.ctx = key.ctx
           out.ctx.local_types[key.local.id] = .Anyref_

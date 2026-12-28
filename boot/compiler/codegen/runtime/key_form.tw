@@ -1,0 +1,67 @@
+//! The forms in which the runtime takes the key of a dict.
+//!
+//! The operations of `dict.tw` and `flat_dict.tw` are written once and made for each form. All
+//! forms of a key have the same hash, and all make the same object for an entry.
+
+use compiler.codegen.wasm_ir.{Instr, ValType}
+use compiler.raw_key.{byte_key, int_key}
+
+pub type KeyForm = .{
+  // Of the names of the operations.
+  suffix: String,
+  ty: ValType,
+  hash: fn(Vector<Instr>) Vector<Instr>,
+  // Whether a key, the first, is the one in an entry, the second.
+  equal: fn(Vector<Instr>, Vector<Instr>) Vector<Instr>,
+  // The object that an entry holds.
+  object: fn(Vector<Instr>) Vector<Instr>,
+}
+
+t_INT := "rt_types__BoxedInt"
+
+/// Keys of any type as objects, compared by the function `eq`.
+pub fn object_keys(eq: String) KeyForm {
+  .{
+    suffix: "",
+    ty: .Anyref,
+    hash: fn(key) {
+      key.append(.Call("hash_key"))
+    },
+    equal: fn(key, held) {
+      key.concat(held).append(.Call(eq))
+    },
+    object: fn(key) { key },
+  }
+}
+
+/// The keys that are plain numbers.
+pub fn raw_key_forms() Vector<KeyForm> {
+  [
+    .{
+      suffix: int_key().suffix,
+      ty: int_key().wasm,
+      hash: fn(key) {
+        key.append(.Call("hash_i64"))
+      },
+      equal: fn(key, held) { held
+        .concat([.RefCast(false, .Named(t_INT)), .StructGet(t_INT, 0)])
+        .concat(key)
+        .append(.I64Eq) },
+      object: fn(key) {
+        key.append(.StructNew(t_INT))
+      },
+    },
+    .{
+      suffix: byte_key().suffix,
+      ty: byte_key().wasm,
+      hash: fn(key) {
+        key.concat([.I64ExtendI32U, .Call("hash_i64")])
+      },
+      equal: fn(key, held) { held
+        .concat([.RefCast(false, .I31), .I31GetU])
+        .concat(key)
+        .append(.I32Eq) },
+      object: fn(key) { key.append(.RefI31) },
+    },
+  ]
+}

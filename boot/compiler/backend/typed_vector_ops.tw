@@ -4,6 +4,8 @@
 //! The source knows one operation for all element types. Which form an operand has follows
 //! from its type, so every call is decided by itself. Runs before boundary insertion,
 //! which then boxes an element only where the chosen operation asks for it.
+//!
+//! The same for the operations of a dict whose keys are plain numbers (`raw_key.raw_key_of`).
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.backend.local_monos.{collect_pattern_monos}
@@ -12,6 +14,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of}
 use compiler.mono_type.{MonoType}
+use compiler.raw_key.{raw_key_of, raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
@@ -21,6 +24,8 @@ type Forms = .{
   by_operand: Dict<Int, Dict<String, FuncId>>,
   // Decided by the type of the result.
   by_result: Dict<Int, Dict<String, FuncId>>,
+  // Operations on a dict, by the suffix that the type of its keys has.
+  by_key: Dict<Int, Dict<String, FuncId>>,
 }
 
 type Ctx = .{ forms: Forms, locals: Dict<Int, MonoType>, globals: Dict<Int, MonoType> }
@@ -72,7 +77,15 @@ fn forms_of(families: Vector<ElemFamily>, b: BuiltinRegistry) Forms {
   by_result: Dict<Int, Dict<String, FuncId>> = Dict.new()
   by_result[b.id("vector$builder_new").id] = typed("vector$builder_new")
   by_result[b.id("dict$keys").id] = typed("dict$keys")
-  .{ by_operand, by_result }
+  by_key: Dict<Int, Dict<String, FuncId>> = Dict.new()
+  for op in ["get", "get_unsafe", "has", "set", "remove"] {
+    forms: Dict<String, FuncId> = Dict.new()
+    for k in raw_keys() {
+      forms[k.suffix] = b.id("dict$${op}${k.suffix}")
+    }
+    by_key[b.id("dict$${op}").id] = forms
+  }
+  .{ by_operand, by_result, by_key }
 }
 
 fn local_types(
@@ -105,6 +118,13 @@ fn type_of(ctx: Ctx, atom: Atom) MonoType? {
 
 fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId? {
   operand := fn() MonoType? { ctx.type_of(try args.first()) }
+  case ctx.forms.by_key.get(fid.id) {
+    .Some(forms) => return case try operand() {
+      .Dict(key, _) => forms.get((try raw_key_of(key)).suffix),
+      _ => .None,
+    },
+    .None => {},
+  }
   (forms, ty) := case ctx.forms.by_operand.get(fid.id) {
     .Some(forms) => (forms, operand()),
     .None => (try ctx.forms.by_result.get(fid.id), ctx.locals.get(result.id)),
