@@ -63,7 +63,9 @@ class Case:
         self.type = self.r.choice(list(ELEMENTS))
         self.make = ELEMENTS[self.type][2]
         # Most sizes are near those at which the tree gets another level.
-        self.most = self.r.choice([90, 1500, 5000, 40000])
+        self.most = self.r.choice([70, 90, 1500, 5000, 40000])
+        # Such a program mostly appends to old versions.
+        self.branches = self.r.random() < .4
         self.lines, self.printed, self.versions = [], [], []
 
     def number(self):
@@ -80,6 +82,15 @@ class Case:
     def result(self, name, v):
         """An operation on the version `name`: its text and the new value."""
         r, n = self.r, len(v)
+        if self.branches and r.random() < .7:
+            m, a = r.choice([1, 1, 1, 2, 5]), self.number()
+            if n + m <= self.most:
+                texts = ''.join(f'.append(make({a + i}))' for i in range(m))
+                return name + texts, v + [self.make(a + i) for i in range(m)]
+        if self.branches and n > 34 and r.random() < .4:
+            # Cuts the tree and keeps the last elements where they are.
+            i = r.randint(1, n - 33)
+            return f'{name}.slice({i}, {n})', v[i:]
         k = r.choice(['slice', 'slice', 'concat', 'concat', 'grow', 'shrink', 'fill', 'set', 'swap', 'same'])
         a = self.number()
         if k == 'concat':
@@ -110,7 +121,7 @@ class Case:
         return f'{name}.slice({i}, {max(i, j)})', v[i:max(i, j)]
 
     def step(self):
-        old, v = self.r.choice(self.versions[-3:] if self.r.random() < .6 else self.versions)
+        old, v = self.r.choice(self.versions[-3:] if self.r.random() < (.2 if self.branches else .6) else self.versions)
         text, new = self.result(old, v)
         name = f'v{len(self.versions)}'
         self.lines.append(f'{name} := {text}')
@@ -128,11 +139,11 @@ class Case:
 
     def program(self):
         for _ in range(2):
-            text, v = self.fresh(self.most // 2)
+            text, v = self.fresh(self.most if self.branches else self.most // 2)
             name = f'v{len(self.versions)}'
             self.lines.append(f'{name} := {text}')
             self.versions.append((name, v))
-        for _ in range(self.r.randint(8, 24)):
+        for _ in range(self.r.randint(8, 60 if self.branches else 24)):
             self.step()
         for name, v in self.versions:
             self.show(f'sum({name}) + sum_by_index({name})', 2 * checksum(v))

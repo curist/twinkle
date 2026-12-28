@@ -1624,7 +1624,8 @@ it never changes its argument.
 largest array. A vector that is finished and stored keeps its room. Builders cut to
 the exact length, as before (since the eighth step, only builders of strings and boxed elements do). Sharing a vector does not cut its room: the measured memory did not ask for it.
 
-**Boxed vectors.** Not built. They are always trees. Appending to an owned one could write into a
+**Boxed vectors.** Not built in this step. Later they got room in another way, without an owner, see
+[vector-tails.md](../design/vector-tails.md). They are always trees. Appending to an owned one could write into a
 tail with room for 32 elements instead of copying the tail each time, which is the same idea on a
 smaller scale. `drop_last` would have to clear the slot, since the elements are references.
 

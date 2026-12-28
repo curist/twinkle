@@ -16,6 +16,7 @@ Language design notes, rationale, and open questions.
 - [records.md](design/records.md) — Nominal record types
 - [dict-hash.md](design/dict-hash.md) — How dicts hash their keys, and why nobody can choose keys that make them slow
 - [values-in-parts.md](design/values-in-parts.md) — How `Option` and `Result` are passed without an object
+- [vector-tails.md](design/vector-tails.md) — How versions of a vector share the room behind their last element
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics

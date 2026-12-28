@@ -1,31 +1,36 @@
-"""Vectors of Int, Float, Bool and Byte that move between places, in one module.
+"""Vectors of Int, Float, Bool, Byte and a record that move between places, in one module.
 
-The compiler can store such a vector in several ways and has to convert it wherever two places
+The compiler can store a vector of the first four in several ways and has to convert it wherever two places
 differ: variables, records, enums, tuples, closures, helpers and variables of the top level.
+Vectors of
+the record share the array of their last elements with the versions made from them by appending.
 Statements are generated together with functions that do the same to a model."""
 import random
 
 from case import Program, Ran
 
-TYS = ["Int", "Float", "Bool", "Byte"]
+TYS = ["Int", "Float", "Bool", "Byte", "Item"]
 # element = f(int expr): Twinkle text, and the model's integer image of it
 MK = {
     "Int": lambda e: f"({e})",
     "Float": lambda e: f"Int.to_float({e})",
     "Bool": lambda e: f"(({e}) % 2 == 1)",
     "Byte": lambda e: f"mb({e})",
+    "Item": lambda e: f"Item.{{ n: {e} }}",
 }
-IMG = {"Int": lambda n: n, "Float": lambda n: n, "Bool": lambda n: n % 2, "Byte": lambda n: n % 256}
+IMG = {"Int": lambda n: n, "Float": lambda n: n, "Bool": lambda n: n % 2, "Byte": lambda n: n % 256, "Item": lambda n: n}
 TOI = {
     "Int": lambda e: f"({e})",
     "Float": lambda e: f"Float.to_int({e})",
     "Bool": lambda e: f"(if {e} {{ 1 }} else {{ 0 }})",
     "Byte": lambda e: f"({e}).to_int()",
+    "Item": lambda e: f"({e}).n",
 }
 
 
 def prelude():
     out = ["fn mb(n: Int) Byte {\n  case Byte.from_int(n % 256) {\n    .Some(b) => b,\n    .None => error(\"byte\"),\n  }\n}"]
+    out.append("type Item = .{ n: Int }")
     out.append("fn idv<T>(x: T) T { x }")
     for t in TYS:
         V = f"Vector<{t}>"
@@ -57,7 +62,7 @@ class Gen:
     def __init__(s, seed):
         s.r = random.Random(seed)
         s.n = 0
-        s.t = s.r.choice(TYS)
+        s.t = s.r.choice(TYS + ["Item"])
         s.other = s.r.choice(TYS)
         # Quiet programs keep to operations that leave a vector unboxed, so that the
         # typed and the in-place forms are actually chosen; the rest mix everything.
@@ -201,7 +206,7 @@ class Gen:
 
     def stmt(s, sc, d):
         r = s.r
-        k = r.randrange(20)
+        k = r.randrange(23)
         t = s.t if r.random() < 0.8 else s.other
         img = IMG[t]
         vs = [n for n, (q, m) in sc.items() if q == "V" + t and m]
@@ -212,6 +217,23 @@ class Gen:
                 e[n] = f(e)
             return go
 
+        if k > 19 and vs:  # several versions made from the same one, and one made from those
+            old, a, b, c = r.choice(vs), s.fresh("v"), s.fresh("v"), s.fresh("v")
+            (x, fx), (y, fy), (z, fz) = s.iex(sc), s.iex(sc), s.iex(sc)
+            i = r.randrange(3)
+            write = r.random() < 0.5
+            for n in (a, b, c):
+                sc[n] = ("V" + t, True)
+
+            def fork(e, o):
+                va, vb, vz = [s.cap(e[old] + [img(f(e))]) for f in (fx, fy, fz)]
+                if write:
+                    e[old] = vz[:i] + [vz[-1]] + vz[i + 1:-1]
+                e[a], e[b], e[c] = va, vb, va + [vz[-1]]
+            text = f"{a} := {old}.append({MK[t](x)})\n{b} := {old}.append({MK[t](y)})\n{c}z := {MK[t](z)}\n"
+            if write:
+                text += f"{old}[{i}] = {c}z\n"
+            return text + f"{c} := {a}.append({c}z)", fork
         if k < 4 or (k < 9 and not vs):
             e, f = s.vex(t, sc)
             n = s.fresh("v")

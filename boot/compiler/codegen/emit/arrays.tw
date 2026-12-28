@@ -64,7 +64,11 @@ pub fn emit_array_literal(
       out = emit_box_to_anyref(elem_mono, ctx.backend, out)
     }
 
-    return out.append(.ArrayNewFixed("rt_types__Array", n)).append(.StructNew("rt_types__PVec"))
+    return out.concat([
+      .ArrayNewFixed("rt_types__Array", n),
+      .I32Const(n),
+      .StructNew("rt_types__PVec"),
+    ])
   }
 
   // Larger literals must populate the trie prefix as elements spill past the
@@ -75,6 +79,7 @@ pub fn emit_array_literal(
     .append(.I32Const(0))
     .append(.RefNull(.Named("rt_types__VecInternal")))
     .append(.ArrayNewFixed("rt_types__Array", 0))
+    .append(.I32Const(0))
     .append(.StructNew("rt_types__PVec"))
 
   for item in items {

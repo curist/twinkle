@@ -9,8 +9,11 @@
 //! ownership returns a vector whose first update copies. Bits are only ever set on a
 //! struct that was allocated by the same call. Clearing the header of a vector
 //! (`retire`) is therefore final, and is enough to protect everything below it.
+//!
+//! Versions of a boxed vector can share an array of the tail with room, see `push` in `rt.arr`.
+//! None of them owns it.
 
-use compiler.codegen.runtime.arr.{typed_update_fns}
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN, size_of_copy, typed_update_fns}
 use compiler.codegen.wasm_ir.{ExportDef, FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
 
 pub own_TAIL := 1
@@ -23,6 +26,8 @@ pub pv_LEN := 0
 pub pv_SHIFT := 1
 pub pv_ROOT := 2
 pub pv_TAIL := 3
+
+// Of the unboxed vectors. The boxed one has the length of its tail in this place.
 pub pv_OWN := 4
 pub vi_CHILDREN := 0
 pub vi_SIZES := 1
@@ -33,6 +38,8 @@ pub type Family = .{
   suffix: String,
   vec: String,
   leaf: String,
+  // Where its `own` word is.
+  own: Int,
   // Reads an element of a leaf.
   get: Instr,
   // The growable array that a region of updates may use instead of the vector.
@@ -71,6 +78,7 @@ fn family_boxed() Family {
     suffix: "",
     vec: "rt_types__PVec",
     leaf: "rt_types__Array",
+    own: pv_TAIL_LEN + 1,
     get: .ArrayGet("rt_types__Array"),
     mutvec: "rt_types__MutVecBoxed",
     elem: .Anyref,
@@ -86,6 +94,7 @@ fn family_i64() Family {
     suffix: "_i64",
     vec: "rt_types__PVecI64",
     leaf: "rt_types__ArrayI64",
+    own: pv_OWN,
     get: .ArrayGet("rt_types__ArrayI64"),
     mutvec: "rt_types__MutVecI64",
     elem: .I64,
@@ -101,6 +110,7 @@ fn family_bool() Family {
     suffix: "_bool",
     vec: "rt_types__PVecBool",
     leaf: "rt_types__ArrayBool",
+    own: pv_OWN,
     get: .ArrayGet("rt_types__ArrayBool"),
     mutvec: "rt_types__MutVecBool",
     elem: .I32,
@@ -116,6 +126,7 @@ fn family_f64() Family {
     suffix: "_f64",
     vec: "rt_types__PVecF64",
     leaf: "rt_types__ArrayF64",
+    own: pv_OWN,
     get: .ArrayGet("rt_types__ArrayF64"),
     mutvec: "rt_types__MutVecF64",
     elem: .F64,
@@ -132,6 +143,7 @@ fn family_byte() Family {
     suffix: "_byte",
     vec: "rt_types__PVecByte",
     leaf: "rt_types__ArrayByte",
+    own: pv_OWN,
     get: .ArrayGetU("rt_types__ArrayByte"),
     mutvec: "rt_types__MutVecByte",
     elem: .I32,
@@ -248,6 +260,10 @@ pub fn init_own(body: Vector<Instr>) Vector<Instr> {
   out
 }
 
+fn is_boxed(f: Family) Bool {
+  f.suffix == ""
+}
+
 pub fn vec_null(f: Family) ValType {
   .Ref(true, .Named(f.vec))
 }
@@ -271,7 +287,7 @@ fn retire_fn(f: Family) FuncDef {
       .LocalGet(0),
       .RefIsNull,
       .I32Eqz,
-      .If(.None, [.LocalGet(0), .RefAsNonNull, .I32Const(0), .StructSet(f.vec, pv_OWN)], []),
+      .If(.None, [.LocalGet(0), .RefAsNonNull, .I32Const(0), .StructSet(f.vec, f.own)], []),
     ],
   }
 }
@@ -279,7 +295,13 @@ fn retire_fn(f: Family) FuncDef {
 // retire_appended(vec) — an append is about to share the tree of `vec` with its result.
 // A tail with room is copied by the append, so `vec` keeps that one to itself. A full tail
 // becomes a leaf of the result. An append to a flat vector does not share anything with it.
+// Boxed vectors always share the tail.
 fn retire_appended_fn(f: Family) FuncDef {
+  if f.is_boxed() {
+    gives_up := f.retire_fn()
+    gives_up.name = "retire_appended"
+    return gives_up
+  }
   has_flat_form := f.val != ValType.Anyref
   .{
     name: "retire_appended${f.suffix}",
@@ -301,7 +323,7 @@ fn retire_appended_fn(f: Family) FuncDef {
       .RefAsNonNull,
       .LocalGet(0),
       .RefAsNonNull,
-      .StructGet(f.vec, pv_OWN),
+      .StructGet(f.vec, f.own),
       .I32Const(own_TAIL + own_FLAT),
       .I32And,
       .I32Const(0),
@@ -312,7 +334,7 @@ fn retire_appended_fn(f: Family) FuncDef {
       .I32Const(32),
       .I32LtS,
       .Select,
-      .StructSet(f.vec, pv_OWN),
+      .StructSet(f.vec, f.own),
     ]),
   }
 }
@@ -348,23 +370,18 @@ fn copy_node_fn() FuncDef {
   }
 }
 
-// Copies the array that `load` puts on the stack into the local `dst`.
-pub fn copy_leaf(f: Family, load: Vector<Instr>, dst: Int) Vector<Instr> {
-  head: Vector<Instr> = [f.zero]
-  head
-    .concat(load)
-    .concat([
-      .ArrayLen,
-      .ArrayNew(f.leaf),
-      .LocalSet(dst),
-      .LocalGet(dst),
-      .RefAsNonNull,
-      .I32Const(0),
-    ])
-    .concat(load)
+// Copies the first `count` elements of the array that `load` puts on the stack into a new one of
+// `size` slots, which goes into the local `dst`.
+type LeafCopy = .{ load: Vector<Instr>, size: Vector<Instr>, count: Vector<Instr>, dst: Int }
+
+fn copy_leaf(f: Family, c: LeafCopy) Vector<Instr> {
+  ins([f.zero])
+    .concat(c.size)
+    .concat([.ArrayNew(f.leaf), .LocalSet(c.dst), .LocalGet(c.dst), .RefAsNonNull, .I32Const(0)])
+    .concat(c.load)
     .append(.I32Const(0))
-    .concat(load)
-    .concat([.ArrayLen, .ArrayCopy(f.leaf, f.leaf)])
+    .concat(c.count)
+    .append(.ArrayCopy(f.leaf, f.leaf))
 }
 
 // node_set(node, level, idx, val) — write below an owned node, copying the parts of the
@@ -411,6 +428,7 @@ fn node_set_fn(f: Family) FuncDef {
     ]
   }
   old_leaf: Vector<Instr> = [.LocalGet(6), .RefAsNonNull]
+  leaf_len := old_leaf.append(.ArrayLen)
   store: Vector<Instr> = [
     .LocalGet(5),
     .RefAsNonNull,
@@ -427,7 +445,7 @@ fn node_set_fn(f: Family) FuncDef {
         .None,
         [],
         ins([.LocalGet(5), .LocalSet(6)])
-          .concat(f.copy_leaf(old_leaf, 5))
+          .concat(f.copy_leaf(.{ load: old_leaf, size: leaf_len, count: leaf_len, dst: 5 }))
           .concat(link(5))
           .concat(mark),
       ),
@@ -522,6 +540,16 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
       ),
     )
   old_tail: Vector<Instr> = [.LocalGet(5), .RefAsNonNull]
+  tail_len := if f.is_boxed() {
+    field(pv_TAIL_LEN)
+  } else {
+    old_tail.append(.ArrayLen)
+  }
+  copy_size := if f.is_boxed() {
+    size_of_copy(old_tail.append(.ArrayLen), tail_len)
+  } else {
+    tail_len
+  }
   store_tail := fn(local: Int) Vector<Instr> {
     at: Vector<Instr> = [
       .LocalGet(local),
@@ -538,13 +566,18 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
       .concat(field(pv_SHIFT))
       .concat(root)
       .concat(tail)
+      .concat(if f.is_boxed() {
+        tail_len
+      } else {
+        []
+      })
       .concat(own)
       .concat([.StructNew(f.vec), .Return])
   }
   same: Vector<Instr> = [.LocalGet(0), .RefAsNonNull, .Return]
   in_tail := ins([.LocalGet(4), .I32Const(own_TAIL), .I32And])
     .append(.If(.None, store_tail(5).concat(same), []))
-    .concat(f.copy_leaf(old_tail, 6))
+    .concat(f.copy_leaf(.{ load: old_tail, size: copy_size, count: tail_len, dst: 6 }))
     .concat(store_tail(6))
     .concat(
       new_vec(
@@ -569,22 +602,13 @@ fn set_owned_fn(f: Family, always_copy: Bool) FuncDef {
     results: [.Ref(false, .Named(f.vec))],
     locals: [.I32, .I32, leaf_ty, leaf_ty, node_null()],
     body: oob
-      .concat(field(pv_OWN))
+      .concat(field(f.own))
       .append(.LocalSet(4))
       .concat(field(pv_TAIL))
       .append(.LocalSet(5))
       .concat(field(pv_LEN))
-      .concat([
-        .LocalGet(5),
-        .RefAsNonNull,
-        .ArrayLen,
-        .I32Sub,
-        .LocalSet(3),
-        .LocalGet(1),
-        .LocalGet(3),
-        .I32GeS,
-        .If(.None, in_tail, []),
-      ])
+      .concat(tail_len)
+      .concat([.I32Sub, .LocalSet(3), .LocalGet(1), .LocalGet(3), .I32GeS, .If(.None, in_tail, [])])
       .concat(in_tree),
   }
 }

@@ -25,9 +25,9 @@ python3 tools/program_fuzz/run.py --help
 | `equality` | `==`, `!=` and `eq` on nested types with an own `eq`, NaN, cells and shared parts | a model of the types |
 | `keys` | generic functions that use their type parameters as keys, directly, through each other and through `eq` and `to_string` | a model that follows every function with every type it is used at |
 | `tasks` | tasks, channels, failures and deadlocks | a model of the scheduler |
-| `vectors` | vectors of `Int`, `Float`, `Bool` and `Byte` that move between variables, records, enums, tuples, closures and helpers of one module | a model with values that cannot change |
+| `vectors` | vectors of `Int`, `Float`, `Bool`, `Byte` and a record that move between variables, records, enums, tuples, closures and helpers of one module, and several versions made from one by appending | a model with values that cannot change |
 | `vector_flows` | the same vectors passed through another module: generic functions, cells, dicts, tasks, old versions beside updated ones | the same statements in Python |
-| `large_vectors` | slices, joins and updates of vectors with up to some ten thousand elements, whose old versions are kept and used again | lists in Python |
+| `large_vectors` | slices, joins and updates of vectors with up to some ten thousand elements, whose old versions are kept and used again, in many programs mostly by appending to them | lists in Python |
 | `index_writes` | generic functions that assign through `IndexRead` and `IndexWrite`, with vectors and with a type that logs each call | a model; a function with concrete types |
 | `captures` | closures that capture vectors, records and closures, and update what they captured | the same statements in Python |
 | `dicts` | dicts from empty to some thousand entries under several names, in records, vectors, enums, cells, closures, tasks and other dicts, updated in turn, also while a loop goes over them | the same operations on dicts in Python that are never changed |

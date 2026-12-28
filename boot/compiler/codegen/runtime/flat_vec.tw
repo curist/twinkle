@@ -22,7 +22,7 @@
 //! vectors. The originals stay as `*_tree` for vectors that have a root; they also work on
 //! vectors of up to one leaf without room, which look the same in both forms.
 
-use compiler.codegen.runtime.arr.{concat_with, sort_numbers_between}
+use compiler.codegen.runtime.arr.{concat_with, exact_push_fn, sort_numbers_between}
 use compiler.codegen.runtime.owned_vec.{
   Family, add_functions, doubled, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT,
   pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN, vi_SIZES,
@@ -151,6 +151,10 @@ fn add_flat(m: WasmModule, f: Family, always_copy: Bool) WasmModule {
 // The operations that change the shape of a vector, for flat vectors and for trees.
 fn reshaping_fns(funcs: Vector<FuncDef>, f: Family, always_copy: Bool) Vector<FuncDef> {
   sources := collect g in funcs {
+    if g.name == "push" {
+      g = exact_push_fn()
+      g.body = init_own(g.body)
+    }
     if g.name == "concat" {
       // Reached for a second vector with a tree only; see concat_fn.
       g = concat_with([.Unreachable])

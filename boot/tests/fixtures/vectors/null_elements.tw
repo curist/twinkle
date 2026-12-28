@@ -1,0 +1,65 @@
+// `nothing` and `is_null` get another body from the test: a null reference, and the check for
+// one. The language cannot express either. The exit code is 0 if every version is right.
+use @std.proc
+
+fn nothing(n: Int) String {
+  if n > 0 {
+    nothing(n - 1)
+  } else {
+    "nothing"
+  }
+}
+
+fn is_null(s: String) Bool {
+  if s.len() > 100 {
+    is_null(s.slice(0, 1))
+  } else {
+    false
+  }
+}
+
+fn show(xs: Vector<String>) String {
+  xs
+    .map(fn(s) {
+      if is_null(s) {
+        "-"
+      } else {
+        s
+      }
+    })
+    .join("")
+}
+
+fn check(n: Int) Bool {
+  start: Vector<String> = []
+  text := ""
+  for i in 0..n {
+    start = .concat(["x"])
+    text = .concat("x")
+  }
+  a := start.append("a")
+  b := a.append(nothing(0))
+  c := a.append("c")
+  d := b.append("d")
+  e := b.append(nothing(0))
+  f := b.append("f")
+  g := start.append(nothing(0))
+  h := start.append("h")
+  i := a
+  i[n] = nothing(0)
+  j := i.append("j")
+  k := i.append("k")
+  found := [start, a, b, c, d, e, f, g, h, i, j, k].map(show)
+  wanted := ["", "a", "a-", "ac", "a-d", "a--", "a-f", "-", "h", "-", "-j", "-k"]
+  found
+    == wanted.map(fn(w) {
+      "${text}${w}"
+    })
+}
+
+for n in 0..70 {
+  if !check(n) {
+    proc.exit(n + 1)
+  }
+}
+proc.exit(0)

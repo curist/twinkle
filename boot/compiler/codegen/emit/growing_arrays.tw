@@ -7,7 +7,7 @@ use compiler.codegen.emit.arrays.{ArrayEmitFns}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
-use compiler.codegen.runtime.arr.{first_ROOM}
+use compiler.codegen.runtime.arr.{first_ROOM, pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{own_FLAT, pv_LEN, pv_OWN, pv_TAIL}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.elem_family.{ElemFamily, elem_mono, family_boxed}
@@ -172,8 +172,8 @@ fn push_element(v: Vars, fam: ElemFamily, elem: PreparedAtom, ctx: EmitCtx, fns:
     // Not if the first element fills the last leaf, or that is full. The two would have to go
     // to different leaves.
     second = v
-      .part_of(fam, pv_TAIL)
-      .concat([.ArrayLen, .I32Const(leaf_LEN - 1), .I32LtU, .If(.None, second, [])])
+      .part_of(fam, pv_TAIL_LEN)
+      .concat([.I32Const(leaf_LEN - 1), .I32LtU, .If(.None, second, [])])
       .concat(v.with_first(fam))
       .append(.LocalSet(v.before))
   }

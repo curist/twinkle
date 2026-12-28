@@ -1,0 +1,94 @@
+// Looks at the array of a tail. `same_array`, `slots` and `is_null_at` get their body from the
+// test, since the language cannot express it. The exit code is 0 if every array is right.
+use @std.proc
+
+// Whether the tails of both vectors are in one array.
+fn same_array(a: Vector<String>, b: Vector<String>) Bool {
+  if a.len() > 1000 {
+    same_array(b, a)
+  } else {
+    false
+  }
+}
+
+fn slots(a: Vector<String>) Int {
+  if a.len() > 1000 {
+    slots(a.slice(0, 1))
+  } else {
+    0
+  }
+}
+
+// Whether the slot at `index` of the array is null.
+fn is_null_at(a: Vector<String>, index: Int) Bool {
+  if a.len() > 1000 {
+    is_null_at(a, index - 1)
+  } else {
+    false
+  }
+}
+
+fn expect(holds: Bool, code: Int) Void {
+  if !holds {
+    proc.exit(code)
+  }
+}
+
+// What removed elements would be kept alive by.
+fn is_exact(a: Vector<String>, tail: Int) Bool {
+  slots(a) == tail
+}
+
+// Room for the next elements, and nothing in it.
+fn has_little_room(a: Vector<String>, tail: Int) Bool {
+  slots(a) > tail and slots(a) <= tail + 4 and is_null_at(a, tail)
+}
+
+long := collect _ in 0..40 {
+  "y"
+}
+
+fn check(n: Int) Void {
+  start: Vector<String> = []
+  for i in 0..n {
+    start = .concat(["x"])
+  }
+
+  // The array that the first append makes room in is that of both vectors.
+  a := start.append("a")
+  expect(same_array(start, a), 1)
+  expect(a.len() == slots(a) or is_null_at(a, n + 1), 2)
+
+  // The slot after the last element belongs to `a`, so the second has an array of its own.
+  b := start.append("b")
+  expect(!same_array(b, a), 3)
+  expect(is_exact(b, n + 1), 4)
+
+  // A new version of the same length does not hold on to longer ones.
+  if n < 31 {
+    c := a.append("c")
+    expect(same_array(a, c), 5)
+    expect(!is_null_at(a, n + 1), 6)
+    d := a.set_at(0, "d")
+    expect(has_little_room(d, n + 1), 7)
+    e := a
+    e[0] = "e"
+    expect(has_little_room(e, n + 1), 8)
+    f := a.set(0, "f").unwrap()
+    expect(has_little_room(f, n + 1), 9)
+  }
+
+  // Neither does a shorter one.
+  expect(is_exact(a.drop_last(), n), 10)
+  expect(is_exact(a.slice(0, n), n), 11)
+  expect(is_exact(a.slice(1, n + 1), n), 12)
+
+  // What becomes a leaf of a tree is copied once, and then the source has it as well.
+  expect(a.concat(long).len() == n + 41, 13)
+  expect(is_exact(a, n + 1) and a[n] == "a", 14)
+}
+
+for n in 1..32 {
+  check(n)
+}
+proc.exit(0)

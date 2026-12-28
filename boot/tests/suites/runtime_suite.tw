@@ -340,7 +340,7 @@ fn test_rt_types_pvec() Result<Void, String> {
 
   case td {
     .Struct(_, fields, _, _) => {
-      try assert.equal(fields.len(), 4)
+      try assert.equal(fields.len(), 5)
       try assert.ok(
         case fields[0].name {
           .Some(n) => n == "len",
@@ -402,6 +402,7 @@ fn test_rt_types_pvec() Result<Void, String> {
         },
         _ => return assert.fail("tail should be ref Array"),
       }
+      try assert.equal(fields[4].name, .Some("tail_len"))
     },
     _ => return assert.fail("PVec should be a Struct type"),
   }
@@ -1551,7 +1552,7 @@ pub fn suite() runner.Suite {
     .test("rt.types: BoxedFloat has f64 field", test_rt_types_boxed_float)
     .test("rt.types: VecChildren is mutable eqref array", test_rt_types_vec_children)
     .test("rt.types: VecInternal has children and sizes fields", test_rt_types_vec_internal)
-    .test("rt.types: PVec has len/shift/root/tail", test_rt_types_pvec)
+    .test("rt.types: PVec has len/shift/root/tail/tail_len", test_rt_types_pvec)
     .test("rt.types: emits valid WAT", test_rt_types_emits_wat)
     .test("rt.core: namespace", test_rt_core_namespace)
     .test("rt.core: exports all funcs", test_rt_core_exports_all_funcs)

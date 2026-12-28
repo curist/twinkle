@@ -21,7 +21,9 @@ Clojure's pioneering work on immutable collections:
 
 - **Vector (PVec)**: a 32-branch persistent trie with a tail buffer, modeled
   after Clojure's `PersistentVector` (designed by Rich Hickey, based on Phil
-  Bagwell's ideal hash trees). O(log₃₂ n) access, O(1) amortized append.
+  Bagwell's ideal hash trees). O(log₃₂ n) access, O(1) amortized append. The
+  tail can have room that its versions share, see
+  [../design/vector-tails.md](../design/vector-tails.md).
 - **Dict (HAMT)**: a Hash Array Mapped Trie with insertion-order tracking,
   modeled after Clojure's `PersistentHashMap` (also based on Bagwell's HAMT
   paper).

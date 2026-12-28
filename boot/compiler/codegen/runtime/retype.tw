@@ -3,9 +3,11 @@
 //! Cutting and joining trees is written once, for boxed vectors. The children of a tree
 //! node have no element type, so such an operation depends on the type only where it names
 //! the vector struct or an array of elements. Replacing those names gives the operation for
-//! another element type. Calls lead to the copy of the callee, where one is needed.
+//! another element type. Only boxed vectors have a field for the length of the tail. For others
+//! that is the length of the array. Calls lead to the copy of the callee, where one is needed.
 
-use compiler.codegen.runtime.owned_vec.{Family}
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.owned_vec.{Family, pv_TAIL}
 use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
 
 t_VEC := "rt_types__PVec"
@@ -154,14 +156,26 @@ fn elem_type(r: Renaming, t: ValType) ValType {
 }
 
 fn body(r: Renaming, instrs: Vector<Instr>) Vector<Instr> {
-  collect instr in instrs {
+  out: Vector<Instr> = []
+  for instr in instrs {
     copy: Instr = case instr {
+      .StructNew(n) => if n == t_VEC {
+        // Without the length of the tail, and like every new vector it owns nothing.
+        out = .concat([.Drop, .Drop, .I32Const(0)])
+        .StructNew(r.family.vec)
+      } else {
+        instr
+      },
+      .StructGet(n, i) => if n == t_VEC and i == pv_TAIL_LEN {
+        out = .append(.StructGet(r.family.vec, pv_TAIL))
+        .ArrayLen
+      } else {
+        .StructGet(r.name(n), i)
+      },
       .RefNull(.None_) => r.family.zero,
       .RefNull(h) => .RefNull(r.heap(h)),
       .RefCast(nullable, h) => .RefCast(nullable, r.heap(h)),
       .RefTest(nullable, h) => .RefTest(nullable, r.heap(h)),
-      .StructNew(n) => .StructNew(r.name(n)),
-      .StructGet(n, i) => .StructGet(r.name(n), i),
       .StructSet(n, i) => .StructSet(r.name(n), i),
       .ArrayNew(n) => .ArrayNew(r.name(n)),
       .ArrayNewFixed(n, count) => .ArrayNewFixed(r.name(n), count),
@@ -179,6 +193,7 @@ fn body(r: Renaming, instrs: Vector<Instr>) Vector<Instr> {
       .Loop(label, t, a) => .Loop(label, t.map(fn(v) { r.elem_type(v) }), r.body(a)),
       _ => instr,
     }
-    copy
+    out = .append(copy)
   }
+  out
 }

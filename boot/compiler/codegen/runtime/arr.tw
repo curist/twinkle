@@ -15,8 +15,12 @@
 //! O(log N); typed vectors are radix-only and rebuild instead of relaxing.
 //!
 //! Every operation may assume the following, and must leave it true:
-//!   - `len` counts trie elements plus the tail, so `len - tail.len` is where the
+//!   - `len` counts trie elements plus the tail, so `len - tail_len` is where the
 //!     tail starts. A trie position never follows from `len` alone.
+//!   - The array of the tail can have more slots than `tail_len` in a boxed vector,
+//!     and other versions can use them (docs/design/vector-tails.md). Nothing reads
+//!     there, and only `push` looks at the first of these slots. The array of a leaf
+//!     in the trie has exactly its elements.
 //!   - `root` is null exactly when `len <= rt_BF`. The tail then holds every
 //!     element, and `get` reads it without looking at the root.
 //!   - Leaves hold 1 to rt_BF elements and all sit at the same depth, `shift`.
@@ -269,6 +273,10 @@ pv_ROOT := 2
 
 pv_TAIL := 3
 
+// The number of elements in the tail. Only boxed vectors have this field. For the others it is
+// the length of the array, see `PVecFamily.tail_len` and `runtime.retype`.
+pub pv_TAIL_LEN := 4
+
 // VecInternal field indices
 vi_CHILDREN := 0
 
@@ -310,6 +318,9 @@ pub fn module() WasmModule {
     family_boxed().pvec_do_set_fn(),
     push_fn(),
     push_new_leaf_fn(),
+    longer_leaf_fn(),
+    more_tail_room_fn(),
+    exact_tail_fn(),
     promote_full_tail_fn(),
     make_fn(),
     family_boxed().pvec_get_fn(),
@@ -423,6 +434,7 @@ pub fn module() WasmModule {
           .I32Const(0),
           .RefNull(.Named(t_VEC_INTERNAL)),
           .GlobalGet("empty_leaf"),
+          .I32Const(0),
           .StructNew(t_PVEC),
         ],
       },
@@ -1241,36 +1253,177 @@ fn push_tail_fn() FuncDef {
 // do_set(level: i32, node: eqref, idx: i32, val: anyref) -> eqref
 // push(vec: PVec, val: anyref) -> PVec
 //
+// The array of a tail can have room after the last element. The versions of a vector that were
+// made by appending share one array, and each has its own `tail_len`. Slots after the longest of
+// them are null. So a slot that is not null belongs to another version, and this append makes an
+// array of its own. The same goes for a null element, which would look like a free slot. Every
+// element is stored at most once in an array that is shared, so no version sees a change.
+//
+// When the array is full, `vec` gets the longer one too. Without that, appending to the same
+// vector again and again would copy and leave room each time.
+//
 // A new last leaf is made by a function of its own, so that V8 can put this one into its
 // callers without making them much larger.
 fn push_fn() FuncDef {
-  // L2=tail_len, L3=new_tail
+  // L2=tail_len, L3=array
   field := fn(i: Int) Vector<Instr> {
     [Instr.LocalGet(0), .StructGet(t_PVEC, i)]
   }
-  copy: Vector<Instr> = [Instr.LocalGet(3), .RefAsNonNull, .I32Const(0)]
-    .concat(field(pv_TAIL))
-    .concat([.I32Const(0), .LocalGet(2), .ArrayCopy(t_ARRAY, t_ARRAY)])
-  longer := ins([.RefNull(.None_), .LocalGet(2), .I32Const(1), .I32Add, .ArrayNew(t_ARRAY)])
-    .concat([.LocalSet(3), .LocalGet(2), .If(.None, copy, [])])
-    .concat([.LocalGet(3), .RefAsNonNull, .LocalGet(2), .LocalGet(1), .ArraySet(t_ARRAY)])
+  array: Vector<Instr> = [.LocalGet(3), .RefAsNonNull]
+  own_array: Vector<Instr> = field(pv_TAIL).concat([
+    .LocalGet(2),
+    .LocalGet(2),
+    .I32Const(1),
+    .I32Add,
+    .Call("longer_leaf"),
+    .LocalSet(3),
+  ])
+  if_free := array.concat([.LocalGet(2), .ArrayGet(t_ARRAY), .RefIsNull, .If(.None, [], own_array)])
+  more := field(pv_TAIL)
+    .concat([.LocalGet(2), .Call("more_tail_room"), .LocalSet(3), .LocalGet(2)])
+    .append(.If(.None, ins([.LocalGet(0)]).concat(array).append(.StructSet(t_PVEC, pv_TAIL)), []))
+  room := ins([.LocalGet(2)]).concat(array).concat([.ArrayLen, .I32LtS, .If(.None, if_free, more)])
+  longer := field(pv_TAIL)
+    .concat([.LocalSet(3), .LocalGet(1), .RefIsNull, .If(.None, own_array, room)])
+    .concat(array)
+    .concat([.LocalGet(2), .LocalGet(1), .ArraySet(t_ARRAY)])
     .concat(field(pv_LEN))
     .concat([.I32Const(1), .I32Add])
     .concat(field(pv_SHIFT))
     .concat(field(pv_ROOT))
-    .concat([.LocalGet(3), .RefAsNonNull, .StructNew(t_PVEC)])
+    .concat(array)
+    .concat([.LocalGet(2), .I32Const(1), .I32Add, .StructNew(t_PVEC)])
   .{
     name: "push",
     params: [pvec_ref(), .Anyref],
     results: [pvec_ref()],
     locals: [.I32, arr_null()],
-    body: field(pv_TAIL).concat([
-      .ArrayLen,
+    body: field(pv_TAIL_LEN).concat([
       .LocalTee(2),
       .I32Const(rt_BF),
       .I32LtS,
       .If(.Some(pvec_ref()), longer, [.LocalGet(0), .LocalGet(1), .Call("push_new_leaf")]),
     ]),
+  }
+}
+
+/// `push` for vectors whose tail has exactly the length of its array.
+pub fn exact_push_fn() FuncDef {
+  // L2=tail_len
+  field := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(0), .StructGet(t_PVEC, i)]
+  }
+  tail_len := field(pv_TAIL_LEN)
+  longer := field(pv_TAIL)
+    .concat([.LocalGet(2), .LocalGet(2), .I32Const(1), .I32Add, .Call("longer_leaf")])
+    .concat([.LocalTee(3), .RefAsNonNull, .LocalGet(2), .LocalGet(1), .ArraySet(t_ARRAY)])
+    .concat(field(pv_LEN))
+    .concat([.I32Const(1), .I32Add])
+    .concat(field(pv_SHIFT))
+    .concat(field(pv_ROOT))
+    .concat([.LocalGet(3), .RefAsNonNull, .LocalGet(2), .I32Const(1), .I32Add, .StructNew(t_PVEC)])
+  .{
+    name: "push",
+    params: [pvec_ref(), .Anyref],
+    results: [pvec_ref()],
+    locals: [.I32, arr_null()],
+    body: tail_len.concat([
+      .LocalTee(2),
+      .I32Const(rt_BF),
+      .I32LtS,
+      .If(.Some(pvec_ref()), longer, [.LocalGet(0), .LocalGet(1), .Call("push_new_leaf")]),
+    ]),
+  }
+}
+
+// longer_leaf(leaf: Array, count: i32, size: i32) -> Array
+//
+// An array of `size` slots with the first `count` elements of `leaf`.
+fn longer_leaf_fn() FuncDef {
+  .{
+    name: "longer_leaf",
+    params: [arr_ref(), .I32, .I32],
+    results: [arr_ref()],
+    locals: [arr_null()],
+    body: [
+      .RefNull(.None_),
+      .LocalGet(2),
+      .ArrayNew(t_ARRAY),
+      .LocalSet(3),
+      .LocalGet(1),
+      .If(
+        .None,
+        [
+          .LocalGet(3),
+          .RefAsNonNull,
+          .I32Const(0),
+          .LocalGet(0),
+          .I32Const(0),
+          .LocalGet(1),
+          .ArrayCopy(t_ARRAY, t_ARRAY),
+        ],
+        [],
+      ),
+      .LocalGet(3),
+      .RefAsNonNull,
+    ],
+  }
+}
+
+// more_tail_room(tail: Array, count: i32) -> Array
+//
+// The `count` elements of a tail that is full, but no full leaf, in an array of twice the size.
+// The first element gets one slot, since many vectors never have a second.
+fn more_tail_room_fn() FuncDef {
+  double: Vector<Instr> = [.LocalGet(1), .I32Const(2), .I32Mul]
+  at_most := ins([.I32Const(rt_BF)])
+    .concat(double)
+    .concat([.LocalGet(1), .I32Const(rt_BF / 2), .I32GtU, .Select])
+  size: Vector<Instr> = [
+    .LocalGet(1),
+    .I32Const(1),
+    .I32GtU,
+    .If(.Some(.I32), at_most, [.I32Const(first_ROOM)]),
+  ]
+  .{
+    name: "more_tail_room",
+    params: [arr_ref(), .I32],
+    results: [arr_ref()],
+    locals: [],
+    body: ins([.LocalGet(0), .LocalGet(1), .LocalGet(1)]).concat([
+      .If(.Some(.I32), size, [.I32Const(1)]),
+      .Call("longer_leaf"),
+    ]),
+  }
+}
+
+// exact_tail(vec: PVec) -> Array
+//
+// The elements of the tail in an array without room, to be used as a leaf of a tree. `vec` gets
+// that array too, so that they are copied only once however often it is used.
+fn exact_tail_fn() FuncDef {
+  tail_len: Vector<Instr> = [.LocalGet(0), .StructGet(t_PVEC, pv_TAIL_LEN)]
+  tail: Vector<Instr> = [.LocalGet(0), .StructGet(t_PVEC, pv_TAIL)]
+  .{
+    name: "exact_tail",
+    params: [pvec_ref()],
+    results: [arr_ref()],
+    locals: [],
+    body: tail_len
+      .concat(tail)
+      .concat([.ArrayLen, .I32LtS])
+      .append(
+        .If(
+          .None,
+          ins([.LocalGet(0)])
+            .concat(tail)
+            .concat(tail_len)
+            .concat(tail_len)
+            .concat([.Call("longer_leaf"), .StructSet(t_PVEC, pv_TAIL)]),
+          [],
+        ),
+      )
+      .concat(tail),
   }
 }
 
@@ -1333,6 +1486,7 @@ fn push_new_leaf_fn() FuncDef {
       .RefCast(true, .Named(t_VEC_INTERNAL)),
       .LocalGet(p_val),
       .ArrayNewFixed(t_ARRAY, 1),
+      .I32Const(1),
       .StructNew(t_PVEC),
     ],
   }
@@ -1724,6 +1878,9 @@ fn pvec_len_fn(f: PVecFamily) FuncDef {
 // get/get_i64(vec: PVec?, idx: i32) -> elem
 fn pvec_get_fn(f: PVecFamily) FuncDef {
   // p0=vec, p1=idx, L2=len, L3=tailoff, L4=node, L5=level, L6=slot, L7=sizes
+  tail_start := ins([.LocalGet(2)])
+    .concat(f.tail_len([.LocalGet(0), .RefAsNonNull]))
+    .concat([.I32Sub, .LocalSet(3)])
   .{
     name: f.get_name,
     params: [f.pvec_null, .I32],
@@ -1748,14 +1905,7 @@ fn pvec_get_fn(f: PVecFamily) FuncDef {
           .I32And,
           f.leaf_get,
         ],
-        [
-          .LocalGet(2),
-          .LocalGet(0),
-          .RefAsNonNull,
-          .StructGet(f.pvec_ty, pv_TAIL),
-          .ArrayLen,
-          .I32Sub,
-          .LocalSet(3),
+        tail_start.concat([
           .LocalGet(1),
           .LocalGet(3),
           .I32GeS,
@@ -1864,7 +2014,7 @@ fn pvec_get_fn(f: PVecFamily) FuncDef {
               f.leaf_get,
             ],
           ),
-        ],
+        ]),
       ),
     ],
   }
@@ -1884,87 +2034,84 @@ fn pvec_get_leaf_fn(f: PVecFamily) FuncDef {
     params: [f.pvec_ref, .I32],
     results: [f.arr_ref, .I32],
     locals: [.I32, vec_internal_null(), .I32, .I32],
-    body: [
-      .LocalGet(p_vec),
-      .StructGet(f.pvec_ty, pv_LEN),
-      .LocalGet(p_vec),
-      .StructGet(f.pvec_ty, pv_TAIL),
-      .ArrayLen,
-      .I32Sub,
-      .LocalSet(l_trie_count),
-      .LocalGet(p_idx),
-      .LocalGet(l_trie_count),
-      .I32GeS,
-      .If(
-        .None,
-        [
-          .LocalGet(p_vec),
-          .StructGet(f.pvec_ty, pv_TAIL),
-          .LocalGet(p_idx),
-          .LocalGet(l_trie_count),
-          .I32Sub,
-          .Return,
-        ],
-        [],
-      ),
-      .LocalGet(p_vec),
-      .StructGet(f.pvec_ty, pv_ROOT),
-      .LocalSet(l_node),
-      .LocalGet(p_vec),
-      .StructGet(f.pvec_ty, pv_SHIFT),
-      .LocalSet(l_level),
-      .Block(
-        "brk",
-        .None,
-        [
-          .Loop(
-            "lp",
-            .None,
-            [
-              .LocalGet(l_level),
-              .I32Const(rt_BITS),
-              .I32LeS,
-              .BrIf("brk"),
-              .LocalGet(l_node),
-              .RefAsNonNull,
-              .LocalGet(p_idx),
-              .LocalGet(l_level),
-              .Call("vi_nav"),
-              .LocalSet(p_idx),
-              .LocalSet(l_slot),
-              .LocalGet(l_node),
-              .RefAsNonNull,
-              .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
-              .LocalGet(l_slot),
-              .ArrayGet(t_VEC_CHILDREN),
-              .RefCast(true, .Named(t_VEC_INTERNAL)),
-              .LocalSet(l_node),
-              .LocalGet(l_level),
-              .I32Const(rt_BITS),
-              .I32Sub,
-              .LocalSet(l_level),
-              .Br("lp"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(l_node),
-      .RefAsNonNull,
-      .LocalGet(p_idx),
-      .LocalGet(l_level),
-      .Call("vi_nav"),
-      .LocalSet(p_idx),
-      .LocalSet(l_slot),
-      .LocalGet(l_node),
-      .RefAsNonNull,
-      .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
-      .LocalGet(l_slot),
-      .ArrayGet(t_VEC_CHILDREN),
-      .RefCast(false, .Named(f.arr_ty)),
-      .LocalGet(p_idx),
-      .I32Const(rt_MASK),
-      .I32And,
-    ],
+    body: ins([.LocalGet(p_vec), .StructGet(f.pvec_ty, pv_LEN)])
+      .concat(f.tail_len([.LocalGet(p_vec)]))
+      .concat([
+        .I32Sub,
+        .LocalSet(l_trie_count),
+        .LocalGet(p_idx),
+        .LocalGet(l_trie_count),
+        .I32GeS,
+        .If(
+          .None,
+          [
+            .LocalGet(p_vec),
+            .StructGet(f.pvec_ty, pv_TAIL),
+            .LocalGet(p_idx),
+            .LocalGet(l_trie_count),
+            .I32Sub,
+            .Return,
+          ],
+          [],
+        ),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_ROOT),
+        .LocalSet(l_node),
+        .LocalGet(p_vec),
+        .StructGet(f.pvec_ty, pv_SHIFT),
+        .LocalSet(l_level),
+        .Block(
+          "brk",
+          .None,
+          [
+            .Loop(
+              "lp",
+              .None,
+              [
+                .LocalGet(l_level),
+                .I32Const(rt_BITS),
+                .I32LeS,
+                .BrIf("brk"),
+                .LocalGet(l_node),
+                .RefAsNonNull,
+                .LocalGet(p_idx),
+                .LocalGet(l_level),
+                .Call("vi_nav"),
+                .LocalSet(p_idx),
+                .LocalSet(l_slot),
+                .LocalGet(l_node),
+                .RefAsNonNull,
+                .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
+                .LocalGet(l_slot),
+                .ArrayGet(t_VEC_CHILDREN),
+                .RefCast(true, .Named(t_VEC_INTERNAL)),
+                .LocalSet(l_node),
+                .LocalGet(l_level),
+                .I32Const(rt_BITS),
+                .I32Sub,
+                .LocalSet(l_level),
+                .Br("lp"),
+              ],
+            ),
+          ],
+        ),
+        .LocalGet(l_node),
+        .RefAsNonNull,
+        .LocalGet(p_idx),
+        .LocalGet(l_level),
+        .Call("vi_nav"),
+        .LocalSet(p_idx),
+        .LocalSet(l_slot),
+        .LocalGet(l_node),
+        .RefAsNonNull,
+        .StructGet(t_VEC_INTERNAL, vi_CHILDREN),
+        .LocalGet(l_slot),
+        .ArrayGet(t_VEC_CHILDREN),
+        .RefCast(false, .Named(f.arr_ty)),
+        .LocalGet(p_idx),
+        .I32Const(rt_MASK),
+        .I32And,
+      ]),
   }
 }
 
@@ -2068,36 +2215,47 @@ fn pvec_do_set_fn(f: PVecFamily) FuncDef {
   }
 }
 
+/// How long a copy of a tail is that is made for a write. It keeps a little of the room, so that
+/// appends between writes find some, but a program that only writes hardly pays for it.
+pub fn size_of_copy(size: Vector<Instr>, tail_len: Vector<Instr>) Vector<Instr> {
+  enough := tail_len.concat([.I32Const(first_ROOM), .I32Add])
+  size.concat(enough).concat(size).concat(enough).concat([.I32LtU, .Select])
+}
+
 // set/set_i64(vec, idx, val) -> PVec (functional; rebuilds the tail or trie path)
 fn pvec_set_fn(f: PVecFamily) FuncDef {
   // p0=vec, p1=idx, p2=val, L3=tailoff, L4=new_tail
-  tail_pre: Vector<Instr> = [
-    f.zero_value,
-    .LocalGet(0),
-    .RefAsNonNull,
-    .StructGet(f.pvec_ty, pv_TAIL),
-    .ArrayLen,
-    .ArrayNew(f.arr_ty),
-    .LocalSet(4),
-    .LocalGet(4),
-    .RefAsNonNull,
-    .I32Const(0),
-    .LocalGet(0),
-    .RefAsNonNull,
-    .StructGet(f.pvec_ty, pv_TAIL),
-    .I32Const(0),
-    .LocalGet(0),
-    .RefAsNonNull,
-    .StructGet(f.pvec_ty, pv_TAIL),
-    .ArrayLen,
-    .ArrayCopy(f.arr_ty, f.arr_ty),
-    .LocalGet(4),
-    .RefAsNonNull,
-    .LocalGet(1),
-    .LocalGet(3),
-    .I32Sub,
-    .LocalGet(2),
-  ]
+  tail_len := f.tail_len([.LocalGet(0), .RefAsNonNull])
+
+  old_size: Vector<Instr> = [.LocalGet(0), .RefAsNonNull, .StructGet(f.pvec_ty, pv_TAIL), .ArrayLen]
+  size := if f.suffix == "" {
+    size_of_copy(old_size, tail_len)
+  } else {
+    old_size
+  }
+  tail_pre := ins([f.zero_value])
+    .concat(size)
+    .concat([
+      .ArrayNew(f.arr_ty),
+      .LocalSet(4),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(f.pvec_ty, pv_TAIL),
+      .I32Const(0),
+    ])
+    .concat(tail_len)
+    .concat([
+      .ArrayCopy(f.arr_ty, f.arr_ty),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .LocalGet(1),
+      .LocalGet(3),
+      .I32Sub,
+      .LocalGet(2),
+    ])
   tail_then := tail_pre
     .concat(f.leaf_store)
     .concat([
@@ -2113,8 +2271,8 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
       .StructGet(f.pvec_ty, pv_ROOT),
       .LocalGet(4),
       .RefAsNonNull,
-      .StructNew(f.pvec_ty),
     ])
+    .concat(f.new_pvec(tail_len))
 
   .{
     name: "set${f.suffix}",
@@ -2123,14 +2281,9 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
     locals: [.I32, f.arr_null],
     body: f
       .pvec_write_oob_guard()
+      .concat([.LocalGet(0), .RefAsNonNull, .StructGet(f.pvec_ty, pv_LEN)])
+      .concat(tail_len)
       .concat([
-        .LocalGet(0),
-        .RefAsNonNull,
-        .StructGet(f.pvec_ty, pv_LEN),
-        .LocalGet(0),
-        .RefAsNonNull,
-        .StructGet(f.pvec_ty, pv_TAIL),
-        .ArrayLen,
         .I32Sub,
         .LocalSet(3),
         .LocalGet(1),
@@ -2139,7 +2292,7 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
         .If(
           .Some(f.pvec_ref),
           tail_then,
-          [
+          ins([
             .LocalGet(0),
             .RefAsNonNull,
             .StructGet(f.pvec_ty, pv_LEN),
@@ -2161,8 +2314,7 @@ fn pvec_set_fn(f: PVecFamily) FuncDef {
             .LocalGet(0),
             .RefAsNonNull,
             .StructGet(f.pvec_ty, pv_TAIL),
-            .StructNew(f.pvec_ty),
-          ],
+          ]).concat(f.new_pvec(tail_len)),
         ),
       ]),
   }
@@ -2220,7 +2372,7 @@ fn pvec_builder_freeze_fn(f: PVecFamily) FuncDef {
       .If(
         .Some(f.pvec_ref),
         [.LocalGet(1), .RefAsNonNull],
-        [
+        ins([
           f.zero_value,
           .LocalGet(2),
           .ArrayNew(f.arr_ty),
@@ -2246,8 +2398,7 @@ fn pvec_builder_freeze_fn(f: PVecFamily) FuncDef {
           .StructGet(f.pvec_ty, pv_ROOT),
           .LocalGet(4),
           .RefAsNonNull,
-          .StructNew(f.pvec_ty),
-        ],
+        ]).concat(f.new_pvec([.LocalGet(2)])),
       ),
     ],
   }
@@ -2413,6 +2564,24 @@ fn pvec_push_fn(f: PVecFamily) FuncDef {
 // Gives a list literal its element type, so that it can start a chain of `concat`s.
 fn ins(body: Vector<Instr>) Vector<Instr> {
   body
+}
+
+// The length of the tail of the vector that `vec` puts on the stack.
+fn tail_len(f: PVecFamily, vec: Vector<Instr>) Vector<Instr> {
+  if f.suffix == "" {
+    vec.append(.StructGet(f.pvec_ty, pv_TAIL_LEN))
+  } else {
+    vec.concat([.StructGet(f.pvec_ty, pv_TAIL), .ArrayLen])
+  }
+}
+
+// Makes a vector of the values on the stack and a tail of the length that `count` gives.
+fn new_pvec(f: PVecFamily, count: Vector<Instr>) Vector<Instr> {
+  if f.suffix == "" {
+    count.append(.StructNew(f.pvec_ty))
+  } else {
+    [.StructNew(f.pvec_ty)]
+  }
 }
 
 /// Updates of the unboxed vectors that are never updated without runtime ownership.
@@ -2675,7 +2844,7 @@ fn pvec_mutvec_freeze_fn(f: PVecFamily) FuncDef {
       .I32LeS,
       .If(
         .Some(f.pvec_ref),
-        [
+        ins([
           // tail = Array<elem>(len) filled zero, then ArrayCopy data[0..len] -> tail[0..len]
           f.zero_value,
           .LocalGet(2),
@@ -2695,8 +2864,7 @@ fn pvec_mutvec_freeze_fn(f: PVecFamily) FuncDef {
           .RefNull(.Named(t_VEC_INTERNAL)),
           .LocalGet(5),
           .RefAsNonNull,
-          .StructNew(f.pvec_ty),
-        ],
+        ]).concat(f.new_pvec([.LocalGet(2)])),
         [
           // Slow path: len > rt_BF — bulk-copy the entire flat backing into a
           // typed builder in one call (n/32 ArrayCopy + promotes, not n pushes),
@@ -3715,7 +3883,7 @@ pub fn concat_with(short_b: Vector<Instr>) FuncDef {
                     [
                       .LocalGet(p_a),
                       .RefAsNonNull,
-                      .StructGet(t_PVEC, pv_TAIL),
+                      .Call("exact_tail"),
                       .Call("wrap_leaf"),
                       .LocalSet(l_a_node),
                       .I32Const(rt_BITS),
@@ -3731,7 +3899,7 @@ pub fn concat_with(short_b: Vector<Instr>) FuncDef {
                       .StructGet(t_PVEC, pv_SHIFT),
                       .LocalGet(p_a),
                       .RefAsNonNull,
-                      .StructGet(t_PVEC, pv_TAIL),
+                      .Call("exact_tail"),
                       .Call("wrap_leaf"),
                       .I32Const(rt_BITS),
                       .Call("concat_trees"),
@@ -3771,6 +3939,9 @@ pub fn concat_with(short_b: Vector<Instr>) FuncDef {
                   .LocalGet(p_b),
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_TAIL),
+                  .LocalGet(p_b),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_TAIL_LEN),
                   .StructNew(t_PVEC),
                 ],
               ),
@@ -4364,6 +4535,10 @@ fn slice_from_full_tree_fn() FuncDef {
           .LocalGet(0),
           .LocalGet(1),
           .Call("slice_last_leaf"),
+          .LocalTee(3),
+          .RefAsNonNull,
+          .LocalGet(3),
+          .ArrayLen,
           .StructNew(t_PVEC),
         ],
         [
@@ -4390,6 +4565,8 @@ fn slice_from_full_tree_fn() FuncDef {
           .LocalGet(4),
           .LocalGet(3),
           .RefAsNonNull,
+          .LocalGet(3),
+          .ArrayLen,
           .StructNew(t_PVEC),
         ],
       ),
@@ -4423,8 +4600,7 @@ fn slice_take_fast_fn() FuncDef {
       .StructGet(t_PVEC, pv_LEN),
       .LocalGet(p_v),
       .RefAsNonNull,
-      .StructGet(t_PVEC, pv_TAIL),
-      .ArrayLen,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .I32Sub,
       .LocalSet(l_trie),
       .LocalGet(p_end),
@@ -4462,6 +4638,9 @@ fn slice_take_fast_fn() FuncDef {
           .StructGet(t_PVEC, pv_ROOT),
           .LocalGet(l_newtail),
           .RefAsNonNull,
+          .LocalGet(p_end),
+          .LocalGet(l_trie),
+          .I32Sub,
           .StructNew(t_PVEC),
         ],
         [
@@ -4524,8 +4703,7 @@ fn slice_small_fn() FuncDef {
       .LocalGet(p_vec),
       .StructGet(t_PVEC, pv_LEN),
       .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_TAIL),
-      .ArrayLen,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .I32Sub,
       .LocalSet(l_trie_count),
       .Block(
@@ -4611,6 +4789,7 @@ fn slice_small_fn() FuncDef {
       .RefNull(.Named(t_VEC_INTERNAL)),
       .LocalGet(l_out),
       .RefAsNonNull,
+      .LocalGet(p_count),
       .StructNew(t_PVEC),
     ],
   }
@@ -4720,7 +4899,9 @@ fn slice_fn() FuncDef {
                   .LocalGet(0),
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_TAIL),
+                  .LocalGet(0),
                   .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_TAIL_LEN),
                   .StructNew(t_PVEC),
                 ],
                 [
@@ -4759,18 +4940,23 @@ fn slice_fn() FuncDef {
                             [
                               .LocalGet(0),
                               .RefAsNonNull,
-                              .StructGet(t_PVEC, pv_TAIL),
+                              .Call("exact_tail"),
                               .RefCast(false, .Eq),
                               .LocalSet(4),
                               .I32Const(0),
                               .LocalSet(5),
                             ],
                             [
+                              // The tail is needed only if the slice reaches it.
+                              .LocalGet(2),
                               .LocalGet(0),
                               .RefAsNonNull,
-                              .StructGet(t_PVEC, pv_TAIL),
-                              .ArrayLen,
-                              .I32Eqz,
+                              .StructGet(t_PVEC, pv_LEN),
+                              .LocalGet(0),
+                              .RefAsNonNull,
+                              .StructGet(t_PVEC, pv_TAIL_LEN),
+                              .I32Sub,
+                              .I32LeS,
                               .If(
                                 .None,
                                 [
@@ -4795,7 +4981,7 @@ fn slice_fn() FuncDef {
                                   .StructGet(t_PVEC, pv_SHIFT),
                                   .LocalGet(0),
                                   .RefAsNonNull,
-                                  .StructGet(t_PVEC, pv_TAIL),
+                                  .Call("exact_tail"),
                                   .Call("wrap_leaf"),
                                   .I32Const(rt_BITS),
                                   .Call("concat_trees"),
@@ -5437,6 +5623,7 @@ fn flatten_to_tail_fn() FuncDef {
       .RefNull(.Named(t_VEC_INTERNAL)),
       .LocalGet(4),
       .RefAsNonNull,
+      .LocalGet(0),
       .StructNew(t_PVEC),
     ],
   }
@@ -5486,8 +5673,7 @@ fn drop_last_fn() FuncDef {
         [
           .LocalGet(p_vec),
           .RefAsNonNull,
-          .StructGet(t_PVEC, pv_TAIL),
-          .ArrayLen,
+          .StructGet(t_PVEC, pv_TAIL_LEN),
           .LocalSet(l_tail_len),
           .LocalGet(l_len),
           .LocalGet(l_tail_len),
@@ -5554,6 +5740,9 @@ fn drop_last_fn() FuncDef {
               .StructGet(t_PVEC, pv_ROOT),
               .LocalGet(l_new_tail),
               .RefAsNonNull,
+              .LocalGet(l_tail_len),
+              .I32Const(1),
+              .I32Sub,
               .StructNew(t_PVEC),
             ],
             [
@@ -5638,6 +5827,7 @@ fn drop_last_fn() FuncDef {
               .RefCast(true, .Named(t_VEC_INTERNAL)),
               .LocalGet(l_new_tail),
               .RefAsNonNull,
+              .LocalGet(l_copy_len),
               .StructNew(t_PVEC),
             ],
           ),
@@ -5716,6 +5906,7 @@ fn promote_full_tail_fn() FuncDef {
       .LocalGet(l_new_root),
       .RefCast(true, .Named(t_VEC_INTERNAL)),
       .GlobalGet("empty_leaf"),
+      .I32Const(0),
       .StructNew(t_PVEC),
     ],
   }
@@ -5736,9 +5927,9 @@ fn builder_from_fn() FuncDef {
       .RefAsNonNull,
       .StructGet(t_PVEC, pv_TAIL),
       .LocalSet(1),
-      .LocalGet(1),
+      .LocalGet(0),
       .RefAsNonNull,
-      .ArrayLen,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .LocalSet(2),
       .RefNull(.None_),
       .I32Const(rt_BF),
@@ -5772,6 +5963,7 @@ fn builder_from_fn() FuncDef {
       .RefAsNonNull,
       .StructGet(t_PVEC, pv_ROOT),
       .GlobalGet("empty_leaf"),
+      .I32Const(0),
       .StructNew(t_PVEC),
       .LocalSet(4),
       .LocalGet(4),
@@ -5971,12 +6163,14 @@ fn after_tail_fn() FuncDef {
     results: [arr_ref(), .I32, pvec_ref()],
     locals: [arr_null(), .I32, arr_null(), .I32],
     body: before(pv_TAIL)
-      .concat([.LocalTee(4), .RefAsNonNull, .ArrayLen, .LocalSet(5)])
+      .append(.LocalSet(4))
+      .concat(before(pv_TAIL_LEN))
+      .append(.LocalSet(5))
       .concat(before(pv_LEN))
       .concat([.LocalGet(5), .I32Sub])
       .concat(before(pv_SHIFT))
       .concat(before(pv_ROOT))
-      .concat([.GlobalGet("empty_leaf"), .StructNew(t_PVEC), .LocalSet(2)])
+      .concat([.GlobalGet("empty_leaf"), .I32Const(0), .StructNew(t_PVEC), .LocalSet(2)])
       .concat([.LocalGet(5), .I32Const(rt_BF), .I32Eq])
       .append(.If(.None, promote([.LocalGet(4)]).concat(next_leaf), joined))
       .concat(leaf)
@@ -6029,8 +6223,7 @@ fn more_leaf_room_fn() FuncDef {
       ),
       .LocalGet(1),
       .RefAsNonNull,
-      .StructGet(t_PVEC, pv_TAIL),
-      .ArrayLen,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .If(
         .None,
         [.LocalGet(0), .LocalGet(2), .LocalGet(1), .I32Const(1), .Call("after_tail"), .Return],
@@ -6115,8 +6308,7 @@ fn with_last_leaf_fn() FuncDef {
     params: [arr_null(), .I32, pvec_null()],
     results: [pvec_ref()],
     locals: [arr_null()],
-    body: field(pv_TAIL)
-      .append(.ArrayLen)
+    body: field(pv_TAIL_LEN)
       .append(
         .If(
           .None,
@@ -6144,6 +6336,7 @@ fn with_last_leaf_fn() FuncDef {
         .ArrayLen,
         .I32LtU,
         .If(.Some(arr_ref()), exact, [.LocalGet(0), .RefAsNonNull]),
+        .LocalGet(1),
         .StructNew(t_PVEC),
       ]),
   }
@@ -6419,8 +6612,7 @@ fn builder_extend_fn() FuncDef {
       .If(.None, [.Return], []),
       .LocalGet(1),
       .RefAsNonNull,
-      .StructGet(t_PVEC, pv_TAIL),
-      .ArrayLen,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .LocalSet(3),
       .LocalGet(2),
       .LocalGet(3),
@@ -6495,6 +6687,7 @@ fn from_array_fn() FuncDef {
               .I32Const(0),
               .RefNull(.Named(t_VEC_INTERNAL)),
               .LocalGet(0),
+              .LocalGet(1),
               .StructNew(t_PVEC),
             ],
             [
@@ -6578,6 +6771,7 @@ fn from_array_fn() FuncDef {
               .StructGet(t_PVEC, pv_ROOT),
               .LocalGet(6),
               .RefAsNonNull,
+              .LocalGet(5),
               .StructNew(t_PVEC),
             ],
           ),
@@ -6610,8 +6804,9 @@ fn to_array_fn() FuncDef {
       .RefAsNonNull,
       .StructGet(t_PVEC, pv_TAIL),
       .LocalSet(4),
-      .LocalGet(4),
-      .ArrayLen,
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_PVEC, pv_TAIL_LEN),
       .LocalSet(5),
       .LocalGet(1),
       .LocalGet(5),
