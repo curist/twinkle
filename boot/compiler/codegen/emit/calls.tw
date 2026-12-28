@@ -135,6 +135,15 @@ fn extern_result_conv(return_ty: MonoType?) ExternResultConv {
   }
 }
 
+/// Whether something has to happen with the result after the call returns, which rules out a
+/// tail call.
+pub fn converts_extern_result(return_ty: MonoType?) Bool {
+  case extern_result_conv(return_ty) {
+    .ConvNone => false,
+    _ => true,
+  }
+}
+
 fn emit_direct_call(
   fid: FuncId,
   args: Vector<PreparedAtom>,

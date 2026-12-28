@@ -1269,6 +1269,19 @@ fn test_dict_index_materializes_typed_option() Result<Void, String> {
 
 // ── Suite ───────────────────────────────────────────────────────────
 // ── Extern Vector<Byte> marshaling tests ───────────────────────────
+// The host gives an object without a type, which has to be converted after the call.
+fn test_converted_extern_results_are_not_tail_calls() Result<Void, String> {
+  for ty in ["Vector<Byte>", "Vector<String>", "Vector<Byte>!String", "String!String"] {
+    wat := try codegen_harness.user_func_wat(
+      "extern host { fn read(p: String) ${ty} }\nfn load(p: String) ${ty} {\n  if p.len() > 9 { return load(\"\") }\n  return host.read(p)\n}\nload(\"a\")\n",
+      "load",
+    )
+    try assert.ok(wat.contains("return_call $user__$f"), "a call of `load` should be a tail call")
+    try assert.ok(!wat.contains("return_call $user__$extern"), "the result of type ${ty} is lost")
+  }
+  .Ok({})
+}
+
 fn test_extern_vector_byte_import_uses_array_type() Result<Void, String> {
   // extern twinkle_runtime { fn echo_bytes(xs: Vector<Byte>) Vector<Byte> }
   // The host boundary must declare the import as $Array (not $PVec) for both
@@ -1567,6 +1580,10 @@ pub fn suite() runner.Suite {
       test_structural_option_produces_typed_sum_struct,
     )
     .test("dict index materializes typed Option", test_dict_index_materializes_typed_option)
+    .test(
+      "results of externs that are converted are no tail calls",
+      test_converted_extern_results_are_not_tail_calls,
+    )
     .test("types named like struct symbols", test_types_named_like_symbols)
     .test(
       "anon record variant compiles to WAT",
