@@ -216,7 +216,7 @@ fn int_from_string_helper_fn() FuncDef {
 
 fn from_code_point_helper_fn() FuncDef {
   none_body: Vector<Instr> = [.RefNull(.Named("rt_types__String"))]
-  some_1: Vector<Instr> = [.LocalGet(0), .ArrayNewFixed("rt_types__String", 1)]
+  some_1: Vector<Instr> = [.LocalGet(0), .Call("rt_str__one_byte")]
   some_2: Vector<Instr> = [
     .LocalGet(0),
     .I32Const(6),

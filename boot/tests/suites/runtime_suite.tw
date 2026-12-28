@@ -788,8 +788,8 @@ fn test_rt_str_from_i64_special_cases() Result<Void, String> {
   m := rt_str.module()
   f := try find_func(m.funcs, "from_i64").ok_or("missing from_i64 func")
 
-  // Should have I64Eqz check for zero and a digit loop
-  found_eqz := false
+  // One digit takes the string that is kept for it, more are written in a loop
+  found_digit := false
   found_loop := false
 
   for instr in f.body {
@@ -797,8 +797,8 @@ fn test_rt_str_from_i64_special_cases() Result<Void, String> {
       .If(_, then_body, _) => {
         for t in then_body {
           case t {
-            .ArrayNewFixed(_, 1) => {
-              found_eqz = true
+            .ReturnCall("one_byte") => {
+              found_digit = true
             },
             _ => {},
           }
@@ -811,7 +811,7 @@ fn test_rt_str_from_i64_special_cases() Result<Void, String> {
     }
   }
 
-  try assert.ok(found_eqz, "from_i64 should handle zero case with ArrayNewFixed 1")
+  try assert.ok(found_digit, "from_i64 should take the string of a single digit")
   try assert.ok(found_loop, "from_i64 should have digit extraction loop")
   .Ok({})
 }
@@ -1570,7 +1570,7 @@ pub fn suite() runner.Suite {
     .test("rt.str: substring clamps bounds", test_rt_str_substring_clamps)
     .test("rt.str: eq has comparison loop", test_rt_str_eq_loop)
     .test("rt.str: cmp returns ordering", test_rt_str_cmp_returns_ordering)
-    .test("rt.str: from_i64 handles zero and digit loop", test_rt_str_from_i64_special_cases)
+    .test("rt.str: from_i64 handles one digit and digit loop", test_rt_str_from_i64_special_cases)
     .test("rt.str: from_f64 delegates to host", test_rt_str_from_f64_delegates)
     .test("rt.str: from_bool emits true/false literals", test_rt_str_from_bool_literals)
     .test("rt.str: emits valid WAT", test_rt_str_emits_wat)

@@ -3291,10 +3291,7 @@ fn emit_intrinsic_from_char_code(
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
 
   // Nested sub-bodies must use fresh []
-  converted := emit_atom(args[0], ctx, []).concat([
-    .I32WrapI64,
-    .ArrayNewFixed("rt_types__String", 1),
-  ])
+  converted := emit_atom(args[0], ctx, []).concat([.I32WrapI64, .Call("rt_str__one_byte")])
 
   // Check 0 <= code < 128
   buf2 := emit_atom(args[0], ctx, buf)
@@ -3318,7 +3315,7 @@ fn emit_intrinsic_from_byte(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  converted := emit_atom(args[0], ctx, []).concat([.ArrayNewFixed("rt_types__String", 1)])
+  converted := emit_atom(args[0], ctx, []).append(.Call("rt_str__one_byte"))
 
   // Only ASCII bytes are valid one-byte UTF-8 scalars.
   buf2 := emit_atom(args[0], ctx, buf)

@@ -16,11 +16,17 @@ fn str_ref() ValType {
 
 t_STRING := "rt_types__String"
 
+t_STRINGS := "rt_types__Strings"
+
+// The bytes that are a character on their own.
+ascii_COUNT := 128
+
 pub fn module() WasmModule {
   funcs := [
     len_fn(),
     concat_fn(),
     substring_fn(),
+    one_byte_fn(),
     eq_fn(),
     cmp_fn(),
     from_i64_fn(),
@@ -46,6 +52,12 @@ pub fn module() WasmModule {
     funcs,
     globals: [
       .{ name: "empty", ty: str_ref(), mutable: false, init: [.ArrayNewFixed(t_STRING, 0)] },
+      .{
+        name: "one_byte_strings",
+        ty: .Ref(false, .Named(t_STRINGS)),
+        mutable: false,
+        init: [.I32Const(ascii_COUNT), .ArrayNewDefault(t_STRINGS)],
+      },
     ],
     tables: [],
     elems: [],
@@ -156,6 +168,23 @@ fn substring_fn() FuncDef {
       .LocalGet(1),
       .I32Sub,
       .LocalSet(3),
+      .LocalGet(3),
+      .I32Const(1),
+      .I32Eq,
+      .If(
+        .None,
+        [
+          .LocalGet(0),
+          .RefAsNonNull,
+          .LocalGet(1),
+          .ArrayGetU(ts),
+          .LocalTee(2),
+          .I32Const(ascii_COUNT),
+          .I32LtU,
+          .If(.None, [.LocalGet(2), .ReturnCall("one_byte")], []),
+        ],
+        [],
+      ),
       .I32Const(0),
       .LocalGet(3),
       .ArrayNew(ts),
@@ -169,6 +198,40 @@ fn substring_fn() FuncDef {
       .LocalGet(3),
       .ArrayCopy(ts, ts),
       .LocalGet(4),
+      .RefAsNonNull,
+    ],
+  }
+}
+
+// one_byte(b: i32) -> String, for an ASCII byte
+//
+// Programs that go through a text make many strings of one byte, so each is made once and kept.
+fn one_byte_fn() FuncDef {
+  .{
+    name: "one_byte",
+    params: [.I32],
+    results: [str_ref()],
+    locals: [str_null()],
+    body: [
+      .GlobalGet("one_byte_strings"),
+      .LocalGet(0),
+      .ArrayGet(t_STRINGS),
+      .LocalTee(1),
+      .RefIsNull,
+      .If(
+        .None,
+        [
+          .LocalGet(0),
+          .ArrayNewFixed(t_STRING, 1),
+          .LocalSet(1),
+          .GlobalGet("one_byte_strings"),
+          .LocalGet(0),
+          .LocalGet(1),
+          .ArraySet(t_STRINGS),
+        ],
+        [],
+      ),
+      .LocalGet(1),
       .RefAsNonNull,
     ],
   }
@@ -329,8 +392,9 @@ fn from_i64_fn() FuncDef {
     locals: [.I32, .I64, .I32, .I32, str_null(), str_null()],
     body: [
       .LocalGet(0),
-      .I64Eqz,
-      .If(.None, [.I32Const(48), .ArrayNewFixed(ts, 1), .Return], []),
+      .I64Const(10),
+      .I64LtU,
+      .If(.None, [.LocalGet(0), .I32WrapI64, .I32Const(48), .I32Add, .ReturnCall("one_byte")], []),
       .LocalGet(0),
       .I64Const(-9223372036854775807 - 1),
       .I64Eq,
