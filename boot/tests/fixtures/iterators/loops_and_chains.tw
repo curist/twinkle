@@ -1,0 +1,575 @@
+// Loops over iterators: which steps run and when, what an iterator is after a loop, and
+// every kind of value and state.
+type Point = .{ x: Int, name: String }
+
+type Shape = { Dot, Circle(Float), Box(Int, Int) }
+
+type Source = .{ it: Iterator<Int>, step: fn(Int) UnfoldStep<Int, Int> }
+
+type Seen = .{ step: UnfoldStep<Int, String>, more: Vector<UnfoldStep<Int, String>> }
+
+row := Cell.new("")
+
+fn put(text: String) {
+  row.set(row.get().concat(text))
+}
+
+fn end_row() {
+  println(row.get())
+  row.set("")
+}
+
+fn count_to(n: Int) Iterator<Int> {
+  Iterator.unfold(
+    0,
+    fn(i) {
+      if i < n {
+        UnfoldStep.Yield(i, i + 1)
+      } else {
+        UnfoldStep.Done
+      }
+    },
+  )
+}
+
+// Prints each of its steps.
+fn loud(name: String, n: Int) Iterator<Int> {
+  Iterator.unfold(
+    0,
+    fn(i) {
+      println("  ${name} step ${i}")
+      if i < n {
+        UnfoldStep.Yield(i, i + 1)
+      } else {
+        UnfoldStep.Done
+      }
+    },
+  )
+}
+
+fn forever(from: Int) Iterator<Int> {
+  Iterator.unfold(from, fn(i) { UnfoldStep.Yield(i, i + 1) })
+}
+
+fn show<T>(name: String, it: Iterator<T>, f: fn(T) String) {
+  parts := collect x in it {
+    f(x)
+  }
+  println("${name}: ${parts.join(" ")}")
+}
+
+fn ints(name: String, it: Iterator<Int>) {
+  show(name, it, fn(x) { x.to_string() })
+}
+
+// When steps run
+println("loop to the end")
+for x in loud("a", 2) {
+  println("  body ${x}")
+}
+println("break")
+for x in loud("a", 5) {
+  println("  body ${x}")
+  if x == 1 {
+    break
+  }
+}
+println("continue and index")
+for x, i in loud("a", 3) {
+  if x == 1 {
+    continue
+  }
+  println("  body ${x} at ${i}")
+}
+println("no value")
+for x in loud("a", 0) {
+  println("  body ${x}")
+}
+println("made but not used")
+unused := loud("a", 3).map(fn(x) { x + 1 }).filter(fn(x) { x > 1 })
+println("chain")
+for x in loud("a", 9)
+  .map(fn(x) {
+    println("  map ${x}")
+    x * 10
+  })
+  .filter(fn(x) {
+    println("  filter ${x}")
+    x % 20 == 0
+  })
+  .drop(1)
+  .take(2) {
+  println("  body ${x}")
+}
+println("the same iterator twice")
+twice := loud("b", 1)
+for x in twice {
+  println("  first ${x}")
+}
+for x in twice {
+  println("  second ${x}")
+}
+
+fn first_over(it: Iterator<Int>, limit: Int) Int? {
+  for x in it {
+    if x > limit {
+      return .Some(x)
+    }
+  }
+  .None
+}
+
+println(
+  "return: ${first_over(loud("c", 9), 1).unwrap_or(-1)} ${first_over(count_to(3), 7).unwrap_or(-1)}",
+)
+
+fn sum_all(items: Iterator<Result<Int, String>>) Result<Int, String> {
+  sum := 0
+  for item in items {
+    sum = sum + try item
+  }
+  .Ok(sum)
+}
+
+fn checked(n: Int, bad: Int) Iterator<Result<Int, String>> {
+  count_to(n).map(fn(x) Result<Int, String> {
+    if x == bad {
+      .Err("bad ${x}")
+    } else {
+      .Ok(x)
+    }
+  })
+}
+
+for bad in [2, 9] {
+  case sum_all(checked(5, bad)) {
+    .Ok(sum) => println("sum ${sum}"),
+    .Err(e) => println("stopped by ${e}"),
+  }
+}
+
+// What is left of an iterator
+self := count_to(3)
+for x in self {
+  for y in self {
+    put("${x}${y} ")
+  }
+}
+end_row()
+other := count_to(4)
+for x in other {
+  other = count_to(1)
+  put("${x} ")
+}
+put("then ${other.to_vector().len()}")
+end_row()
+case count_to(6).drop(1).next() {
+  .Some(item) => {
+    ints("rest", item.rest)
+    ints("rest of a map", item.rest.map(fn(x) { x * 2 }))
+    for x in item.rest {
+      case item.rest.next() {
+        .Some(again) => put("${item.value}${x}${again.value} "),
+        .None => put("none "),
+      }
+    }
+    end_row()
+  },
+  .None => println("nothing"),
+}
+walk := count_to(5)
+for true {
+  case walk.next() {
+    .Some(item) => {
+      walk = item.rest
+      if item.value == 2 {
+        break
+      }
+    },
+    .None => break,
+  }
+}
+ints("on from a hand-made loop", walk)
+ended := count_to(0)
+println("${ended.next().is_none()} ${ended.next().is_none()}")
+
+// Where the iterator comes from
+adders: Vector<fn(Int) Int> = []
+for x in count_to(3) {
+  x = x * 100
+  adders = .append(fn(y) { x + y })
+}
+println(
+  "${collect add in adders {
+    add(1)
+  }}",
+)
+
+fn step_of_three(i: Int) UnfoldStep<Int, Int> {
+  if i > 6 {
+    .Done
+  } else {
+    .Yield(i, i + 3)
+  }
+}
+
+shared_step := fn(i: Int) {
+  if i > 2 {
+    UnfoldStep.Done
+  } else {
+    UnfoldStep.Yield(i * i, i + 1)
+  }
+}
+source := Source.{ it: Iterator.unfold(0, step_of_three), step: shared_step }
+for x in source.it {
+  put("${x} ")
+}
+for x in Iterator.unfold(1, source.step) {
+  put("${x} ")
+}
+for x in Iterator.unfold(0, shared_step) {
+  put("${x} ")
+}
+make: fn(Int, fn(Int) UnfoldStep<Int, Int>) Iterator<Int> = Iterator.unfold
+advance: fn(Iterator<Int>) IterItem<Int>? = Iterator.next
+for x in make(4, step_of_three) {
+  put("${x} ")
+}
+put("${advance(make(4, step_of_three)).map(fn(item) { item.value }).unwrap_or(-1)}")
+end_row()
+all := [count_to(2), source.it, forever(7).take(2)]
+for it, i in all {
+  for x, j in it {
+    put("${i}${j}:${x} ")
+  }
+}
+end_row()
+
+// Kinds of values
+show("float", count_to(3).map(fn(x) { x.to_float() / 2.0 }), fn(x) { x.to_string() })
+show("bool", count_to(3).map(fn(x) { x == 1 }), fn(x) { x.to_string() })
+show("byte", count_to(3).map(fn(x) { "abc"[x] }), fn(x) { x.to_int().to_string() })
+show("string", "hé!".chars(), fn(x) { x })
+show(
+  "void",
+  count_to(3).map(fn(x) {
+    put("${x}, ")
+  }),
+  fn(_) { "void" },
+)
+show(
+  "option",
+  count_to(4).map(fn(x) {
+    if x % 2 == 0 {
+      Option.Some(x)
+    } else {
+      .None
+    }
+  }),
+  fn(o) { o.unwrap_or(-1).to_string() },
+)
+show(
+  "nested option",
+  count_to(3).map(fn(x) Option<Int?> {
+    cond {
+      x == 0 => .None,
+      x == 1 => .Some(.None),
+      _ => .Some(.Some(x)),
+    }
+  }),
+  fn(o) {
+    case o {
+      .None => "none",
+      .Some(.None) => "some none",
+      .Some(.Some(x)) => "some ${x}",
+    }
+  },
+)
+show(
+  "record",
+  count_to(2).map(fn(x) {
+    Point.{ x, name: "p${x}" }
+  }),
+  fn(p) {
+    "${p.name}=${p.x}"
+  },
+)
+show(
+  "tuple",
+  count_to(2).map(fn(x) {
+    (x, "t")
+  }),
+  fn(t) {
+    "${t._0}${t._1}"
+  },
+)
+show(
+  "enum",
+  count_to(3).map(fn(x) {
+    cond {
+      x == 0 => Shape.Dot,
+      x == 1 => Shape.Circle(1.5),
+      _ => Shape.Box(x, 7),
+    }
+  }),
+  fn(s) {
+    case s {
+      .Dot => "dot",
+      .Circle(r) => "circle ${r}",
+      .Box(a, b) => "box ${a} ${b}",
+    }
+  },
+)
+show(
+  "vector",
+  count_to(3).map(fn(n) {
+    collect i in 0..n {
+      i
+    }
+  }),
+  fn(v) { v.to_string() },
+)
+show(
+  "function",
+  count_to(3).map(fn(n) {
+    fn(x: Int) { x + n }
+  }),
+  fn(f) { f(10).to_string() },
+)
+show("iterator", count_to(3).map(count_to), fn(it) { it.to_vector().to_string() })
+for (a, b), i in count_to(2).map(fn(x) {
+  (x, x * x + 1)
+}) {
+  put("${a}/${b} at ${i} ")
+}
+end_row()
+
+// Kinds of states
+fn count_down(o: Int?) UnfoldStep<Int, Int?> {
+  case o {
+    .None => .Done,
+    .Some(0) => .Yield(0, .None),
+    .Some(n) => .Yield(n, .Some(n - 1)),
+  }
+}
+
+ints("option state", Iterator.unfold(Option.Some(3), count_down))
+last: Int? = .None
+ints("option state, none", Iterator.unfold(last, count_down))
+start: Result<Int, String> = .Ok(2)
+show(
+  "result state",
+  Iterator.unfold(
+    start,
+    fn(r) {
+      case r {
+        .Ok(0) => UnfoldStep.Yield("zero", .Err("end")),
+        .Ok(n) => UnfoldStep.Yield("${n}", .Ok(n - 1)),
+        .Err(_) => UnfoldStep.Done,
+      }
+    },
+  ),
+  fn(s) { s },
+)
+ints(
+  "bool state",
+  Iterator.unfold(
+    true,
+    fn(on) {
+      if on {
+        UnfoldStep.Yield(1, false)
+      } else {
+        UnfoldStep.Done
+      }
+    },
+  ),
+)
+ints(
+  "float state",
+  Iterator.unfold(
+    0.5,
+    fn(f) {
+      if f < 9.0 {
+        UnfoldStep.Yield((f * 2.0).to_int(), f * 3.0)
+      } else {
+        UnfoldStep.Done
+      }
+    },
+  ),
+)
+ints(
+  "string state",
+  Iterator.unfold(
+    "abc",
+    fn(s) {
+      if s == "" {
+        UnfoldStep.Done
+      } else {
+        UnfoldStep.Yield(s.len(), s.slice(1, s.len()))
+      }
+    },
+  ),
+)
+ints(
+  "tuple state",
+  Iterator.unfold(
+    (0, 1),
+    fn(t) {
+      (a, b) := t
+      if a > 20 {
+        UnfoldStep.Done
+      } else {
+        UnfoldStep.Yield(a, (b, a + b))
+      }
+    },
+  ),
+)
+ints(
+  "vector state",
+  Iterator.unfold(
+    [3, 1, 2],
+    fn(v) {
+      if v.len() == 0 {
+        UnfoldStep.Done
+      } else {
+        v[0] = v[0] - 1
+        if v[0] < 0 {
+          v = .slice(1, v.len())
+        }
+        UnfoldStep.Yield(v.len(), v)
+      }
+    },
+  ),
+)
+queue := [5, 6]
+queued := Iterator.unfold(
+  queue,
+  fn(v) {
+    case v.get(0) {
+      .Some(x) => UnfoldStep.Yield(x, v.slice(1, v.len())),
+      .None => UnfoldStep.Done,
+    }
+  },
+)
+ints("vector state, once", queued)
+ints("vector state, again", queued)
+println(queue)
+ints(
+  "iterator state",
+  Iterator.unfold(
+    count_to(3),
+    fn(it) {
+      case it.next() {
+        .Some(item) => UnfoldStep.Yield(item.value * 5, item.rest),
+        .None => UnfoldStep.Done,
+      }
+    },
+  ),
+)
+ints(
+  "step as a state",
+  Iterator.unfold(
+    step_of_three(0),
+    fn(s) {
+      case s {
+        .Yield(x, next) => UnfoldStep.Yield(x, step_of_three(next)),
+        .Done => UnfoldStep.Done,
+      }
+    },
+  ),
+)
+ints(
+  "large state",
+  Iterator
+    .unfold(
+      1,
+      fn(i) {
+        if i < 0 {
+          UnfoldStep.Done
+        } else {
+          UnfoldStep.Yield(i % 1000, i * 4096)
+        }
+      },
+    )
+    .take(8),
+)
+
+// Each function of the library, with none, some and all of the values
+ends_at := fn(limit: Int) {
+  fn(x: Int) { x < limit }
+}
+for n in [-1, 0, 2, 9] {
+  ints("take ${n}", count_to(4).take(n))
+  ints("drop ${n}", count_to(4).drop(n))
+  ints("take_while ${n}", count_to(4).take_while(ends_at(n)))
+  ints("drop_while ${n}", count_to(4).drop_while(ends_at(n)))
+  ints("filter ${n}", count_to(4).filter(ends_at(n)))
+}
+ints("drop_while stops asking", count_to(6).map(fn(x) { x * 2 % 7 }).drop_while(ends_at(4)))
+ints("of an endless one", forever(3).filter(fn(x) { x % 5 == 0 }).map(fn(x) { -x }).take(3))
+println("take asks for no value after the last")
+for x in loud("d", 9).take(2) {
+  println("  body ${x}")
+}
+println("no step after the end")
+for x in loud("e", 2).drop(5) {
+  println("  body ${x}")
+}
+for x in loud("f", 1).drop_while(fn(x) { x < 5 }) {
+  println("  body ${x}")
+}
+evens := count_to(9).filter(fn(x) { x % 2 == 0 }).take(3)
+println("${evens.to_vector()} ${evens.map(fn(x) { x + 1 }).to_vector()} ${evens.to_vector()}")
+
+// What a step function returns, as an ordinary value
+fn describe<T: Stringify, S: Stringify>(step: UnfoldStep<T, S>) String {
+  case step {
+    .Done => "done",
+    .Yield(x, next) => "yield ${x}, then ${next}",
+  }
+}
+
+fn pick(n: Int) UnfoldStep<Int, String> {
+  if n > 2 {
+    return pick(n - 3)
+  }
+  if n == 0 {
+    .Done
+  } else {
+    .Yield(n, "s${n}")
+  }
+}
+
+seen := Seen.{
+  step: pick(4),
+  more: collect i in 0..3 {
+    pick(i)
+  },
+}
+println(describe(seen.step))
+seen.step = seen.more[0]
+seen.more[0] = pick(5)
+println(
+  "${describe(seen.step)}; ${(collect s in seen.more {
+    describe(s)
+  }).join("; ")}",
+)
+maybe: UnfoldStep<Int, String>? = .Some(pick(2))
+println(maybe.map(fn(s) { describe(s) }).unwrap_or("none"))
+picks: Vector<fn(Int) UnfoldStep<Int, String>> = [
+  pick,
+  fn(n) {
+    .Yield(n, "own")
+  },
+]
+println(
+  (collect f in picks {
+    describe(f(1))
+  }).join("; "),
+)
+
+total := 0
+for x, i in count_to(100000).map(fn(x) { x % 7 }).filter(fn(x) { x != 3 }) {
+  total = total + x * (i % 3)
+}
+println("total ${total}")

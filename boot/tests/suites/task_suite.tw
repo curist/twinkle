@@ -513,6 +513,60 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "steps of iterators wait for other tasks",
+      fn() {
+        log := Cell.new("")
+        walk := fn(name: String) {
+          steps := Iterator.unfold(
+            0,
+            fn(i) {
+              Task.yield()
+              if i < 3 {
+                UnfoldStep.Yield(i, i + 1)
+              } else {
+                UnfoldStep.Done
+              }
+            },
+          )
+          sum := 0
+          for x, i in steps.map(fn(x) { x * 10 }).filter(fn(x) { x != 10 }) {
+            log.set(log.get().concat("${name}${x} "))
+            sum = sum + x + i
+          }
+          sum
+        }
+        a := Task.spawn(fn() { walk("a") })
+        b := Task.spawn(fn() { walk("b") })
+        try assert.equal([a.await(), b.await()], [21, 21])
+        assert.equal(log.get(), "a0 b0 a20 b20 ")
+      },
+    )
+    .test(
+      "a step that fails ends the loop",
+      fn() {
+        seen := Cell.new(0)
+        failing := Iterator.unfold(
+          0,
+          fn(i: Int) {
+            if i == 2 {
+              error("no step ${i}")
+            }
+            UnfoldStep.Yield(i, i + 1)
+          },
+        )
+        count := fn(it: Iterator<Int>) {
+          for x in it {
+            seen.set(seen.get() + 1)
+          }
+        }
+        try assert.err_contains(Task.spawn(fn() { count(failing) }).try_await(), "no step 2")
+        try assert.equal(seen.get(), 2)
+        chained := failing.map(fn(x) { [7][x] })
+        try assert.err_contains(Task.spawn(fn() { count(chained) }).try_await(), "out of bounds")
+        assert.equal(seen.get(), 3)
+      },
+    )
 }
 
 fn set_task_log(log: Cell<Int>) {

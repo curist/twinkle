@@ -1,0 +1,91 @@
+// Types that hold iterators of themselves.
+type R = .{ n: Int, more: Iterator<R> }
+
+type Tree = { Leaf(Int), Node(Iterator<Tree>) }
+
+type Lazy<T> = .{ get: fn() Iterator<Lazy<T>>, value: T }
+
+fn children(n: Int, depth: Int) Iterator<R> {
+  Iterator.unfold(
+    0,
+    fn(i) {
+      if i >= n or depth == 0 {
+        UnfoldStep.Done
+      } else {
+        UnfoldStep.Yield(R.{ n: i, more: children(n, depth - 1) }, i + 1)
+      }
+    },
+  )
+}
+
+fn sum(it: Iterator<R>) Int {
+  s := 0
+  for r in it {
+    s = s + r.n + sum(r.more.take(9))
+  }
+  s
+}
+
+fn tree(d: Int) Tree {
+  if d == 0 {
+    .Leaf(1)
+  } else {
+    .Node(
+      Iterator.unfold(
+        d,
+        fn(k) {
+          if k == 0 {
+            UnfoldStep.Done
+          } else {
+            UnfoldStep.Yield(tree(k - 1), k - 1)
+          }
+        },
+      ),
+    )
+  }
+}
+
+fn leaves(t: Tree) Int {
+  case t {
+    .Leaf(n) => n,
+    .Node(it) => {
+      s := 0
+      for c in it {
+        s = s + leaves(c)
+      }
+      s
+    },
+  }
+}
+
+fn lazy<T>(value: T, n: Int) Lazy<T> {
+  .{
+    value,
+    get: fn() {
+      Iterator.unfold(
+        n,
+        fn(k) {
+          if k == 0 {
+            UnfoldStep.Done
+          } else {
+            UnfoldStep.Yield(lazy(value, k - 1), k - 1)
+          }
+        },
+      )
+    },
+  }
+}
+
+fn size<T>(l: Lazy<T>) Int {
+  s := 1
+  for c in l.get() {
+    s = s + size(c)
+  }
+  s
+}
+
+println("${sum(children(3, 3))} ${leaves(tree(5))} ${size(lazy("a", 5))}")
+case children(2, 2).next() {
+  .Some(item) => println("${item.value.n} ${sum(item.rest)}"),
+  .None => println("none"),
+}

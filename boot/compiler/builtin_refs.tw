@@ -125,6 +125,20 @@ pub fn iter_item_type(env: ResolvedEnv, value: MonoType) MonoType {
   .Named(require_type_id(env, "IterItem"), [value])
 }
 
+/// What advancing an iterator over values of type `value` gives. Its state has a type that only
+/// the iterator knows.
+pub fn advanced_type(env: ResolvedEnv, value: MonoType) MonoType {
+  .Named(require_type_id(env, "UnfoldStep"), [value, .Anyref_])
+}
+
+pub fn unfold_done(env: ResolvedEnv) VariantRef {
+  require_variant_ref(env, "UnfoldStep", "Done")
+}
+
+pub fn unfold_yield(env: ResolvedEnv) VariantRef {
+  require_variant_ref(env, "UnfoldStep", "Yield")
+}
+
 pub fn range_type_id(env: ResolvedEnv) TypeId {
   require_type_id(env, "Range")
 }

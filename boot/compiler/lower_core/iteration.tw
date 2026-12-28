@@ -9,11 +9,9 @@ use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, CorePattern, FieldId, Local
 use compiler.lower_core.collect_helpers.{collect_builder_push, global_func_call}
 use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{rewrite_index_loop_continue}
-use compiler.lower_core.helpers.{
-  global_func_expr, local_expr, record_get_expr, variant_pattern, void_expr,
-}
+use compiler.lower_core.helpers.{local_expr, record_get_expr, variant_pattern, void_expr}
 use compiler.lower_core.pattern_bindings.{lower_pattern_bindings, wrap_lowered}
-use compiler.lower_core.types.{find_field_index, iter_elem_type, resolve_type_id, type_id_from_mono}
+use compiler.lower_core.types.{find_field_index, iter_elem_type, type_id_from_mono}
 use compiler.mono_type.{MonoType, stored_type}
 use lib.source.span.{Span}
 
@@ -323,21 +321,24 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   .{ expr: result, ctx }
 }
 
+// The loop holds the state of the iterator in a variable. Nothing in the program can see the
+// iterator that is left after a step, so no step has to make one:
+//
+//   Let(it, coll,
+//     Let(state, __iterator_state(it),
+//       Loop(Match(__iterator_advance(it, state),
+//         Yield(elem, next) => { state = next; body },
+//         Done => break))))
 fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   void_ty := MonoType.Void
   int_ty := MonoType.Int
   ctx := setup.ctx
-  iter_item_tid := case resolve_type_id(ctx.env, "IterItem") {
-    .Some(tid) => tid,
-    .None => unexpected(s, "missing IterItem type"),
-  }
-  item_ty := MonoType.Named(iter_item_tid, [setup.elem_ty])
-  next_ty := MonoType.Optional(item_ty)
-  value_fid := FieldId.{ id: find_field_index(ctx.env, iter_item_tid, "value") }
-  rest_fid := FieldId.{ id: find_field_index(ctx.env, iter_item_tid, "rest") }
-  item_lo := ctx.alloc_anon_local()
-  ctx = item_lo.ctx
-  item_local := item_lo.local
+  state_ty := MonoType.Anyref_
+  state_lo := ctx.alloc_anon_local()
+  next_lo := state_lo.ctx.alloc_anon_local()
+  ctx = next_lo.ctx
+  iterator := local_expr(setup.arr_local, setup.iter_core.ty, s)
+  state := local_expr(state_lo.local, state_ty, s)
 
   // Allocate index counter local if index variable is requested
   idx_counter_local: LocalId? = .None
@@ -351,19 +352,15 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
     .None => {},
   }
 
-  next_call := CoreExpr.{
-    kind: .Call(
-      global_func_expr(ctx.builtins.method_id("Iterator", "next"), s),
-      [local_expr(setup.arr_local, setup.iter_core.ty, s)],
-    ),
-    ty: next_ty,
-    span: s,
-  }
+  first_state := global_func_call(ctx.builtins.id("__iterator_state"), [iterator], state_ty, s)
+  advance := global_func_call(
+    ctx.builtins.id("__iterator_advance"),
+    [iterator, state],
+    builtin_refs.advanced_type(ctx.env, setup.elem_ty),
+    s,
+  )
   assign_next := CoreExpr.{
-    kind: .Assign(
-      setup.arr_local,
-      record_get_expr(local_expr(item_local, item_ty, s), rest_fid, setup.iter_core.ty, s),
-    ),
+    kind: .Assign(state_lo.local, local_expr(next_lo.local, state_ty, s)),
     ty: void_ty,
     span: s,
   }
@@ -410,26 +407,21 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
     },
     .None => body_then_cont,
   }
-  elem_bind := CoreExpr.{
-    kind: .Let(
-      setup.elem_local,
-      record_get_expr(local_expr(item_local, item_ty, s), value_fid, setup.elem_ty, s),
-      after_elem,
-    ),
-    ty: void_ty,
-    span: s,
-  }
   ao2 := ctx.alloc_anon_local()
   ctx = ao2.ctx
-  some_body := CoreExpr.{ kind: .Let(ao2.local, assign_next, elem_bind), ty: void_ty, span: s }
-  none_body := CoreExpr.{ kind: .Break(.None), ty: void_ty, span: s }
-  some_ref := builtin_refs.option_some(ctx.env)
-  none_ref := builtin_refs.option_none(ctx.env)
-  some_pattern := variant_pattern(some_ref.tid, some_ref.vid, [CorePattern.Var(item_local)])
-  none_pattern := variant_pattern(none_ref.tid, none_ref.vid, [])
-  some_arm := MatchArm.{ pattern: some_pattern, body: some_body }
-  none_arm := MatchArm.{ pattern: none_pattern, body: none_body }
-  loop_body := CoreExpr.{ kind: .Match(next_call, [some_arm, none_arm]), ty: void_ty, span: s }
+  yield_body := CoreExpr.{ kind: .Let(ao2.local, assign_next, after_elem), ty: void_ty, span: s }
+  done_body := CoreExpr.{ kind: .Break(.None), ty: void_ty, span: s }
+  yield_ref := builtin_refs.unfold_yield(ctx.env)
+  done_ref := builtin_refs.unfold_done(ctx.env)
+  yield_pattern := variant_pattern(
+    yield_ref.tid,
+    yield_ref.vid,
+    [CorePattern.Var(setup.elem_local), CorePattern.Var(next_lo.local)],
+  )
+  done_pattern := variant_pattern(done_ref.tid, done_ref.vid, [])
+  yield_arm := MatchArm.{ pattern: yield_pattern, body: yield_body }
+  done_arm := MatchArm.{ pattern: done_pattern, body: done_body }
+  loop_body := CoreExpr.{ kind: .Match(advance, [yield_arm, done_arm]), ty: void_ty, span: s }
   loop_expr := CoreExpr.{ kind: .Loop(loop_body), ty: void_ty, span: s }
 
   // Optionally wrap with Let(counter, 0, loop)
@@ -441,8 +433,13 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
     },
     .None => loop_expr,
   }
+  with_state := CoreExpr.{
+    kind: .Let(state_lo.local, first_state, with_loop),
+    ty: void_ty,
+    span: s,
+  }
   result := CoreExpr.{
-    kind: .Let(setup.arr_local, setup.iter_core, with_loop),
+    kind: .Let(setup.arr_local, setup.iter_core, with_state),
     ty: void_ty,
     span: s,
   }

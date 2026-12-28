@@ -1322,25 +1322,6 @@ pub fn suite() runner.Suite {
         s0 := span.Span.{ file_id: 0, start: 0, end: 0 }
         t := mono_type.MonoType.Var("T")
 
-        // Option (TypeId 0) — required by iterator loop pattern matching
-        option_tid := mono_type.TypeId.{ id: 0 }
-        option_entry := resolver.TypeEntry.{
-          id: option_tid,
-          arity: 1,
-          def: .Some(
-            resolver.ResolvedTypeDef.Sum(
-              "Option",
-              plain_resolved_type_params(["T"]),
-              [
-                resolver.ResolvedVariant.{ name: "None", fields: [], tag: 0 },
-                resolver.ResolvedVariant.{ name: "Some", fields: [t], tag: 1 },
-              ],
-            ),
-          ),
-          span: s0,
-          is_extern: false,
-        }
-
         // Iterator (TypeId 62) — the type under test, intentionally a Sum
         iter_tid := mono_type.TypeId.{ id: 62 }
         iter_entry := resolver.TypeEntry.{
@@ -1357,18 +1338,22 @@ pub fn suite() runner.Suite {
           is_extern: false,
         }
 
-        // IterItem — required by build_iterator_loop
-        iter_item_tid := mono_type.TypeId.{ id: 63 }
-        iter_item_entry := resolver.TypeEntry.{
-          id: iter_item_tid,
-          arity: 1,
+        // UnfoldStep — what advancing the iterator gives
+        step_tid := mono_type.TypeId.{ id: 63 }
+        step_entry := resolver.TypeEntry.{
+          id: step_tid,
+          arity: 2,
           def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "IterItem",
-              plain_resolved_type_params(["T"]),
+            resolver.ResolvedTypeDef.Sum(
+              "UnfoldStep",
+              plain_resolved_type_params(["T", "S"]),
               [
-                resolver.ResolvedField.{ name: "value", ty: t },
-                resolver.ResolvedField.{ name: "rest", ty: mono_type.MonoType.Named(iter_tid, [t]) },
+                resolver.ResolvedVariant.{ name: "Done", fields: [], tag: 0 },
+                resolver.ResolvedVariant.{
+                  name: "Yield",
+                  fields: [t, mono_type.MonoType.Var("S")],
+                  tag: 1,
+                },
               ],
             ),
           ),
@@ -1377,16 +1362,19 @@ pub fn suite() runner.Suite {
         }
         env := resolver
           .empty_env()
-          .register_type_entry(option_entry, "Option")
-          .bind_type("Option", option_tid)
           .register_type_entry(iter_entry, "dep.Iterator")
           .bind_type("Iterator", iter_tid)
-          .register_type_entry(iter_item_entry, "IterItem")
-          .bind_type("IterItem", iter_item_tid)
+          .register_type_entry(step_entry, "UnfoldStep")
+          .bind_type("UnfoldStep", step_tid)
         src := "fn f(it: Iterator<Int>) Void { for x in it { x } }"
         lr := try lower_src_with_env(src, env)
         body := lr.module.functions[0].body
         try assert.ok(has_loop(body), "expected Loop in iterator for-in")
+        reg := make_builtin_registry()
+        advance := reg.id("__iterator_advance")
+        next := reg.id("iterator$next")
+        try assert.ok(has_func_id(body, advance.id), "expected the loop to advance a state")
+        try assert.ok(!has_func_id(body, next.id), "expected no item in the loop")
         .Ok({})
       },
     )

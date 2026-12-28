@@ -4,6 +4,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.base_env
+use compiler.builtin_refs
 use compiler.codegen.wasm_layout.{result_types, travels_in_parts}
 use compiler.resolver
 use tests.helpers.codegen_harness.{user_func_wat}
@@ -63,6 +65,12 @@ fn test_form_of_types() Result<Void, String> {
   // The tag, a payload for each variant that has one, and the object.
   try assert.equal(result_types(.Optional(.Float), env).len(), 3)
   try assert.equal(result_types(.Result(.Int, .String), env).len(), 4)
+
+  // Of the other enums, only what a step function returns.
+  builtin := base_env.builtin_type_env()
+  try assert.is_true(travels_in_parts(builtin_refs.advanced_type(builtin, .Int), builtin))
+  try assert.is_false(travels_in_parts(builtin_refs.iter_item_type(builtin, .Int), builtin))
+  try assert.is_false(travels_in_parts(builtin_refs.order_type(builtin), builtin))
   .Ok({})
 }
 

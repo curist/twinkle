@@ -193,4 +193,40 @@ fn read_top() String {
 check("top level", read_top(), "none")
 top = present()
 check("top level after an update", read_top(), "some")
+
+fn objects(n: Int) Iterator<Obj> {
+  Iterator.unfold(
+    Object.create(.None),
+    fn(o: Obj) {
+      if n == 0 {
+        UnfoldStep.Done
+      } else {
+        UnfoldStep.Yield(o, Object.create(.Some(o)))
+      }
+    },
+  )
+}
+
+seen := ""
+for o, i in objects(1) {
+  if i == 3 {
+    break
+  }
+  seen = .concat("${show(Object.getPrototypeOf(o))} ")
+}
+check("iterator", seen, "none some some ")
+
+fn parents(start: Obj?) Iterator<Obj?> {
+  Iterator.unfold(
+    start,
+    fn(o) {
+      case o {
+        .None => UnfoldStep.Done,
+        .Some(x) => UnfoldStep.Yield(Object.getPrototypeOf(x), Object.getPrototypeOf(x)),
+      }
+    },
+  )
+}
+
+check("iterator over options", "${parents(by_case(1)).map(show).to_vector()}", "[some, none]")
 proc.exit(7)

@@ -264,20 +264,6 @@ fn test_rt_types_boxed_float() Result<Void, String> {
   .Ok({})
 }
 
-fn test_rt_types_iter_state_non_final() Result<Void, String> {
-  m := rt_types.module()
-
-  case find_type(m.types, "IterState") {
-    .Some(.Struct(_, fields, _, is_final)) => {
-      try assert.ok(!is_final, "IterState should be non-final (sub)")
-      try assert.equal(fields.len(), 3)
-    },
-    _ => return assert.fail("missing IterState type"),
-  }
-
-  .Ok({})
-}
-
 fn test_rt_types_vec_children() Result<Void, String> {
   m := rt_types.module()
 
@@ -1563,7 +1549,6 @@ pub fn suite() runner.Suite {
     .test("rt.types: Variant has 3 fields", test_rt_types_variant)
     .test("rt.types: BoxedInt has i64 field", test_rt_types_boxed_int)
     .test("rt.types: BoxedFloat has f64 field", test_rt_types_boxed_float)
-    .test("rt.types: IterState is non-final", test_rt_types_iter_state_non_final)
     .test("rt.types: VecChildren is mutable eqref array", test_rt_types_vec_children)
     .test("rt.types: VecInternal has children and sizes fields", test_rt_types_vec_internal)
     .test("rt.types: PVec has len/shift/root/tail", test_rt_types_pvec)

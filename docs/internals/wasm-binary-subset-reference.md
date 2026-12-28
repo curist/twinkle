@@ -319,7 +319,7 @@ Useful encodings:
 Current Twinkle needs all of these:
 
 - final structs with no supertype can use the shorthand
-- non-final structs like runtime `Closure` and `IterState` need `0x50`
+- non-final structs like runtime `Closure` need `0x50`
 - subtype chains need explicit supertypes via `0x4F` / `0x50`
 - recursive groups are needed when named types in the same strongly connected
   component refer to each other

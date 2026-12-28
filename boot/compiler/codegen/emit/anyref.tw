@@ -108,7 +108,7 @@ pub fn emit_unbox_from_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<I
     .Vector_(_) => buf.append(.RefCast(false, .Named("rt_types__PVec"))),
     .TypedVector_(name) => buf.append(.RefCast(false, .Named(name))),
     .Dict_(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
-    .Iterator_(it) => buf.append(.RefCast(false, .Named(it.state_sym))),
+    .Iterator_(it) => buf.append(.RefCast(false, .Named(it.sym))),
     .Cell_(inner) => {
       key := case inner {
         .Scalar(.WI32) => "i32",

@@ -40,7 +40,9 @@ use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
   sanitize_name, variant_field_mono,
 }
-use compiler.codegen.emit.iterators.{advance_sym, iterator_functions, next_sym}
+use compiler.codegen.emit.iterators.{
+  advance_into, advance_sym, iterator_functions, iterator_layout, next_sym, s_seed,
+}
 use compiler.codegen.emit.layout_helpers.{
   cached_layout_of, cell_inner_mono, cell_struct_sym, get_sum_layout_ctx, is_record_scrutinee,
   record_layout_of_ctx, tuple_field_mono,
@@ -2549,6 +2551,8 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   t[b.id("range_step").id] = .RangeStep
   t[b.method_id("Iterator", "next").id] = .IteratorNext
   t[b.method_id("Iterator", "unfold").id] = .IteratorUnfold
+  t[b.id("__iterator_state").id] = .IteratorState
+  t[b.id("__iterator_advance").id] = .IteratorAdvance
   t[b.method_id("Int", "from_string").id] = .IntFromString
   t[b.method_id("Float", "from_string").id] = .FloatFromString
   t
@@ -2688,6 +2692,8 @@ fn emit_intrinsic_call(
     .RangeStep => emit_intrinsic_range_step(args, result_idx, result_mono, ctx, buf),
     .IteratorNext => emit_intrinsic_iterator_next(args, result_idx, result_mono, ctx, buf),
     .IteratorUnfold => emit_intrinsic_iterator_unfold(args, result_idx, result_mono, ctx, buf),
+    .IteratorState => emit_intrinsic_iterator_state(args, result_idx, ctx, buf),
+    .IteratorAdvance => emit_intrinsic_iterator_advance(args, result_idx, ctx, buf),
     .IntFromString => {
       buf2 := emit_atom(args[0], ctx, buf)
       store_number_option(
@@ -3709,19 +3715,43 @@ fn emit_intrinsic_iterator_unfold(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // iterator_unfold(seed, step_fn) → IterState struct, see emit/iterators.tw
-  layout := cached_layout_of(result_mono, ctx)
-  sym := case layout {
-    .Record(r) => r.sym,
-    .Iterator_(it) => it.state_sym,
-    _ => error("iterator_unfold: unexpected layout"),
-  }
+  // iterator_unfold(seed, step_fn) → the object of the iterator, see emit/iterators.tw
+  sym := iterator_layout(result_mono, ctx.backend).sym
   buf2 := emit_erased_container_ingress(args[0], ctx, buf) // seed (erased anyref state field)
   buf3 := emit_atom(args[1], ctx, buf2)
   step_ty := atom_mono(args[1], ctx)
   closure: ValType = .Ref(true, .Named("rt_types__Closure"))
   buf4 := emit_coerce_stack(atom_val_type(args[1], ctx), closure, step_ty, ctx, buf3)
   buf4.append(.RefFunc(advance_sym(step_ty))).append(.StructNew(sym)).append(.LocalSet(result_idx))
+}
+
+fn emit_intrinsic_iterator_state(
+  args: Vector<PreparedAtom>,
+  result_idx: Int,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  layout := iterator_layout(atom_mono(args[0], ctx), ctx.backend)
+  buf2 := emit_atom(args[0], ctx, buf)
+  buf2.append(.StructGet(layout.sym, s_seed)).append(.LocalSet(result_idx))
+}
+
+fn emit_intrinsic_iterator_advance(
+  args: Vector<PreparedAtom>,
+  result_idx: Int,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  layout := iterator_layout(atom_mono(args[0], ctx), ctx.backend)
+  iterator := emit_atom(args[0], ctx, [])
+  state := emit_atom(args[1], ctx, [])
+  case ctx.split_locals[result_idx] {
+    .Some(split) => buf
+      .concat(advance_into(split.tag, layout, iterator, state))
+      .append(no_object(split.sum))
+      .append(.LocalSet(split.whole)),
+    .None => error("iterator_advance: the result is not held in parts"),
+  }
 }
 
 fn emit_intrinsic_iterator_next(

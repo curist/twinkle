@@ -517,7 +517,7 @@ fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> 
     "iterator unfold builtin first-class function arg",
   )
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
-  try assert.str_contains(wat, "struct.new $rt_types__IterState")
+  try assert.str_contains(wat, "struct.new $user__$Iterator_i64")
   .Ok({})
 }
 

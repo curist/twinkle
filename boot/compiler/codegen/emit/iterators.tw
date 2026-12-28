@@ -12,26 +12,77 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
 use compiler.codegen.emit.helper_collectors.{args_of_call, collect_op_types}
 use compiler.codegen.emit.helpers.{get_sum_layout_backend}
-use compiler.codegen.emit.split_values.{no_object, parts_of_object}
-use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use compiler.codegen.emit.split_values.{no_object, parts_of_object, split_locals, store_parts}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef, ValType}
 use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmRecordLayout, layout_of_backend, mono_to_key, part_types, payload_field,
+  WasmClosureLayout, WasmIteratorLayout, layout_of_backend, mono_to_key, part_types,
   travels_in_parts,
 }
 use compiler.mono_type.{MonoType}
 
-t_state := "rt_types__IterState"
-
 t_closure := "rt_types__Closure"
 
-s_seed := 0
+pub s_seed := 0
 
 s_step := 1
 
 s_advance := 2
 
-fn state_ref() ValType {
-  .Ref(true, .Named(t_state))
+pub fn iterator_layout(iterator: MonoType, ctx: BackendContext) WasmIteratorLayout {
+  case layout_of_backend(iterator, ctx) {
+    .Iterator_(layout) => layout,
+    _ => error("iterators: ${mono_to_key(iterator)} is not an iterator"),
+  }
+}
+
+/// The object of an iterator.
+pub fn struct_type(layout: WasmIteratorLayout) TypeDef {
+  .Struct(
+    layout.sym,
+    [
+      .{ name: .Some("seed"), mutable: false, ty: .Anyref },
+      .{ name: .Some("step"), mutable: false, ty: .Ref(true, .Named(t_closure)) },
+      .{ name: .Some("advance"), mutable: false, ty: .Ref(true, .Named(layout.advance_sym)) },
+    ],
+    .None,
+    true,
+  )
+}
+
+/// The function that advances an iterator takes the state and the step function. It tells
+/// whether there is a value, and gives that and the next state.
+pub fn advance_type(layout: WasmIteratorLayout) TypeDef {
+  .FuncType(layout.advance_sym, advance_params(), advance_results(layout))
+}
+
+fn advance_params() Vector<ValType> {
+  [.Anyref, .Ref(true, .Named(t_closure))]
+}
+
+fn advance_results(layout: WasmIteratorLayout) Vector<ValType> {
+  [.I32, layout.given_type, .Anyref]
+}
+
+/// Advances an iterator from the given state. Whether there is a value, the value and the next
+/// state go to three locals, of which `first` is the first one.
+pub fn advance_into(
+  first: Int,
+  layout: WasmIteratorLayout,
+  iterator: Vector<Instr>,
+  state: Vector<Instr>,
+) Vector<Instr> {
+  called := state
+    .concat(iterator)
+    .append(.StructGet(layout.sym, s_step))
+    .concat(iterator)
+    .append(.StructGet(layout.sym, s_advance))
+    .append(.CallRef(layout.advance_sym))
+    .append(.LocalSet(first + 2))
+  case layout.value_type {
+    .Ref(_, .Named(name)) => called = .append(.RefCast(true, .Named(name))),
+    _ => {},
+  }
+  called.append(.LocalSet(first + 1)).append(.LocalSet(first))
 }
 
 /// The function that advances the iterators whose step function has the type `step`.
@@ -75,77 +126,50 @@ pub fn iterator_functions(
     .concat(results.map(fn(ty) { next_function(ty, ctx) }))
 }
 
-fn item_layout(value: MonoType, ctx: BackendContext) WasmRecordLayout {
-  case layout_of_backend(builtin_refs.iter_item_type(ctx.env, value), ctx) {
-    .Record(layout) => layout,
-    _ => error("iterators: IterItem is not a record"),
-  }
-}
-
-// From the state of an iterator to its next item, or null at the end.
+// From the state of an iterator to its next value and state.
 fn advance_function(step: MonoType, ctx: BackendContext) FuncDef {
   (seed, stepped) := case step {
     .Function(params, ret) => (params[0], ret),
     _ => error("iterators: ${mono_to_key(step)} is not a step function"),
   }
-  value := case stepped {
-    .Named(_, args) => args[0],
-    _ => error("iterators: ${mono_to_key(step)} does not return an UnfoldStep"),
-  }
   closure := case layout_of_backend(step, ctx) {
     .Closure(layout) => layout,
     _ => error("iterators: ${mono_to_key(step)} has no closure"),
   }
-  layout := get_sum_layout_backend(stepped, ctx)
-  done := 0
-  yielded := layout.variants[1]
-  stepped_vt := ValType.Ref(true, .Named(layout.sym))
+  value_mono := case stepped {
+    .Named(_, args) => args[0],
+    _ => error("iterators: ${mono_to_key(step)} does not return an UnfoldStep"),
+  }
+  iterator := iterator_layout(builtin_refs.iterator_type(ctx.env, value_mono), ctx)
+  sum := get_sum_layout_backend(stepped, ctx)
 
-  // p0=state, L1=state, L2=the result of the step function
-  next_state := emit_box_to_anyref(
-    seed,
-    ctx,
-    [.LocalGet(2), .StructGet(yielded.struct_sym, payload_field(1))],
-  )
-  item: Vector<Instr> = [.LocalGet(2), .StructGet(yielded.struct_sym, payload_field(0))]
-  item = .concat(next_state).concat(
-    [
-      .LocalGet(1),
-      .StructGet(t_state, s_step),
-      .LocalGet(1),
-      .StructGet(t_state, s_advance),
-      .StructNew(t_state),
-      .StructNew(item_layout(value, ctx).sym),
-    ],
-  )
+  // p0=state, p1=step function, then what the step function gives
+  parts := split_locals(sum, 2)
+  value := parts.tag + 1
+  next_state := parts.tag + 2
+  typed := store_parts(parts, call_typed_step(closure, seed, ctx))
+  erased := call_erased_step(stepped, ctx).append(.LocalSet(parts.whole))
+  erased = store_parts(parts, parts_of_object(sum, [.LocalGet(parts.whole)], erased))
   .{
     name: advance_sym(step),
-    params: [.Anyref],
-    results: [.Anyref],
-    locals: [state_ref(), stepped_vt],
+    params: advance_params(),
+    results: advance_results(iterator),
+    locals: part_types(sum),
     body: [
-      .LocalGet(0),
-      .RefCast(true, .Named(t_state)),
-      .LocalTee(1),
-      .StructGet(t_state, s_step),
+      .LocalGet(1),
       .RefTest(false, .Named(closure.closure_sym)),
-      .If(.Some(stepped_vt), call_typed_step(closure, seed, ctx), call_erased_step(stepped, ctx)),
-      .LocalTee(2),
-      .StructGet(layout.sym, 0),
-      .I32Const(done),
-      .I32Eq,
-      .If(.Some(.Anyref), [.RefNull(.Any)], item),
+      .If(.None, typed, erased),
+      .LocalGet(parts.tag),
+      .LocalGet(value),
+      .LocalGet(parts.tag),
+      .If(.Some(.Anyref), emit_box_to_anyref(seed, ctx, [.LocalGet(next_state)]), [.RefNull(.Any)]),
     ],
   }
 }
 
 fn call_typed_step(closure: WasmClosureLayout, seed: MonoType, ctx: BackendContext) Vector<Instr> {
-  function: Vector<Instr> = [
-    .LocalGet(1),
-    .StructGet(t_state, s_step),
-    .RefCast(false, .Named(closure.closure_sym)),
-  ]
-  state := emit_unbox_from_anyref(seed, ctx, [.LocalGet(1), .StructGet(t_state, s_seed)])
+  function: Vector<Instr> = [.LocalGet(1), .RefCast(false, .Named(closure.closure_sym))]
+  state := emit_unbox_from_anyref(seed, ctx, [.LocalGet(0)])
   if travels_in_parts(seed, ctx.env) {
     state = parts_of_object(get_sum_layout_backend(seed, ctx), state, [])
   }
@@ -161,13 +185,10 @@ fn call_typed_step(closure: WasmClosureLayout, seed: MonoType, ctx: BackendConte
 fn call_erased_step(stepped: MonoType, ctx: BackendContext) Vector<Instr> {
   called: Vector<Instr> = [
     .LocalGet(1),
-    .StructGet(t_state, s_step),
     .StructGet(t_closure, 1),
-    .LocalGet(1),
-    .StructGet(t_state, s_seed),
+    .LocalGet(0),
     .ArrayNewFixed("rt_types__Array", 1),
     .LocalGet(1),
-    .StructGet(t_state, s_step),
     .StructGet(t_closure, 0),
     .CallRef("rt_types__ClosureFunc"),
   ]
@@ -177,29 +198,40 @@ fn call_erased_step(stepped: MonoType, ctx: BackendContext) Vector<Instr> {
 // From an iterator to the option of its next item, in parts.
 fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
   option := get_sum_layout_backend(result, ctx)
-  item_sym := case result {
-    .Optional(item) => case layout_of_backend(item, ctx) {
-      .Record(layout) => layout.sym,
-      _ => error("iterators: ${mono_to_key(result)} is not an option of an item"),
-    },
+  value_mono := case result {
+    .Optional(.Named(_, args)) => args[0],
     _ => error("iterators: ${mono_to_key(result)} is not an option of an item"),
   }
+  item := case layout_of_backend(builtin_refs.iter_item_type(ctx.env, value_mono), ctx) {
+    .Record(layout) => layout.sym,
+    _ => error("iterators: IterItem is not a record"),
+  }
+  layout := iterator_layout(builtin_refs.iterator_type(ctx.env, value_mono), ctx)
+
+  // p0=iterator, L1=whether there is a value, L2=value, L3=next state
   .{
     name: next_sym(result),
-    params: [state_ref()],
+    params: [.Ref(true, .Named(layout.sym))],
     results: part_types(option),
-    locals: [.Anyref],
-    body: [
-      .LocalGet(0),
-      .LocalGet(0),
-      .StructGet(t_state, s_advance),
-      .CallRef("rt_types__IterAdvance"),
-      .LocalTee(1),
-      .RefIsNull,
-      .I32Eqz,
+    locals: [.I32, layout.value_type, .Anyref],
+    body: advance_into(1, layout, [.LocalGet(0)], [.LocalGet(0), .StructGet(layout.sym, s_seed)]).concat([
       .LocalGet(1),
-      .RefCast(true, .Named(item_sym)),
+      .LocalGet(1),
+      .If(
+        .Some(.Ref(true, .Named(item))),
+        [
+          .LocalGet(2),
+          .LocalGet(3),
+          .LocalGet(0),
+          .StructGet(layout.sym, s_step),
+          .LocalGet(0),
+          .StructGet(layout.sym, s_advance),
+          .StructNew(layout.sym),
+          .StructNew(item),
+        ],
+        [.RefNull(.Named(item))],
+      ),
       no_object(option),
-    ],
+    ]),
   }
 }

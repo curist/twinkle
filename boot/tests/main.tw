@@ -79,6 +79,7 @@ use .suites.host_vectors_suite
 use .suites.imports_suite
 use .suites.index_write_suite
 use .suites.insert_boundaries_suite
+use .suites.iterator_loops_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lib_export_suite
@@ -263,6 +264,7 @@ runner.run_all([
   never_completes_suite.suite(),
   never_types_suite.suite(),
   share_locals_suite.suite(),
+  iterator_loops_suite.suite(),
   short_forms_suite.suite(),
   contract_method_suite.suite(),
   index_write_suite.suite(),

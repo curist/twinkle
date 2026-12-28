@@ -12,6 +12,7 @@ use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtin_refs
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinEntry, BuiltinRegistry, RuntimeInfo}
+use compiler.codegen.emit.iterators
 use compiler.codegen.type_order.{type_def_deps, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType, enum_tag_field}
 use compiler.codegen.wasm_layout.{
@@ -383,9 +384,8 @@ fn register_named_dependencies(
     },
   }
 
-  // The function that advances an iterator makes its items.
   if builtin_refs.is_iterator_type(env, tid) {
-    return register_mono(reg, builtin_refs.iter_item_type(env, args[0]), ctx)
+    return register_mono(reg, args[0], ctx)
   }
 
   case def {
@@ -550,6 +550,13 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
           append_type_def(reg, c.closure_sym, td)
         },
       }
+    },
+    .Iterator_(it) => case reg.type_index[it.sym] {
+      .Some(_) => reg,
+      .None => {
+        reg = append_type_def(reg, it.advance_sym, iterators.advance_type(it))
+        append_type_def(reg, it.sym, iterators.struct_type(it))
+      },
     },
     .Cell_(inner) => {
       sym := case val_type_of(layout) {

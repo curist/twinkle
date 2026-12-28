@@ -19,7 +19,8 @@ pub type BuiltinEntry = .{
 /// Whether calling the builtin can run a function that it was given, now or before.
 pub fn calls_function(entry: BuiltinEntry) Bool {
   // An iterator has its function inside.
-  entry.name == "iterator$next" or entry.abi.param_types.contains(closure_n())
+  ["iterator$next", "__iterator_advance"].contains(entry.name)
+    or entry.abi.param_types.contains(closure_n())
 }
 
 // Builtins of these types, or with these names, go on without letting another task run.
@@ -37,6 +38,8 @@ quiet_groups := [
   "range_from",
   "range_step",
   "core_eq",
+  "__iterator_state",
+  "__iterator_advance",
   // The host has printed, or ended the program, when these return.
   "__print_string",
   "__println_string",
@@ -505,6 +508,8 @@ fn builtin_abi(name: String) AbiContract {
     // Iterator intrinsics
     "iterator$next" => abi([.Anyref], [.Anyref]),
     "iterator$unfold" => abi([.Anyref, closure_n()], [.Anyref]),
+    "__iterator_state" => abi([.Anyref], [.Anyref]),
+    "__iterator_advance" => abi([.Anyref, .Anyref], [.Anyref]),
     // Task intrinsics
     "task$spawn" => abi([closure_n()], [.Anyref]),
     "task$await" => abi([.Anyref], [.Anyref]),
@@ -853,6 +858,9 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .append(rt("dict$retire", "rt.dict", "retire", .None))
     .append(rt("dict$set_owned", "rt.dict", "set_owned", .None))
     .append(rt("dict$remove_owned", "rt.dict", "remove_owned", .None))
+    // Iterators without their object, see `emit/iterators.tw`.
+    .append(intr("__iterator_state", .None))
+    .append(intr("__iterator_advance", .None))
 }
 
 // ── Full registry ──

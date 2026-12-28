@@ -67,7 +67,16 @@ pub type WasmClosureLayout = .{
   result_types: Vector<ValType>,
 }
 
-pub type WasmIteratorLayout = .{ state_sym: String, step_sym: String, yield_layout: WasmLayout }
+/// An iterator. There are only a few types of them, by what the function in it that advances
+/// iterators gives for a value (see `emit/iterators.tw`): a number, or any reference. If it were
+/// the type of the value, a record with an iterator of such records would form a cycle with the
+/// type of that function, and a type in a cycle is not the one that the function is declared with.
+pub type WasmIteratorLayout = .{
+  sym: String,
+  advance_sym: String,
+  given_type: ValType,
+  value_type: ValType,
+}
 
 // ── mono_to_key ─────────────────────────────────────────────────────
 // Names the Wasm types and helpers that belong to a type, so no two types share a key.
@@ -197,19 +206,23 @@ fn is_iterator_type(env: ResolvedEnv, tid: TypeId) Bool {
   }
 }
 
-fn layout_of_iterator(args: Vector<MonoType>, env: ResolvedEnv) WasmLayout {
-  yield_ty := if args.len() > 0 {
-    args[0]
-  } else {
-    MonoType.Void
+fn is_unfold_step_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_index["UnfoldStep"] {
+    .Some(idx) => env.types[idx].id.id == tid.id,
+    .None => false,
   }
-  .Iterator_(
-    WasmIteratorLayout.{
-      state_sym: "rt_types__IterState",
-      step_sym: "rt_types__Closure",
-      yield_layout: layout_hint_of(yield_ty, env),
-    },
-  )
+}
+
+fn layout_of_iterator(args: Vector<MonoType>, env: ResolvedEnv) WasmIteratorLayout {
+  value_type := val_type_of_mono(args[0], env)
+  (given_type, key) := case value_type {
+    .I32 => (value_type, "i32"),
+    .I64 => (value_type, "i64"),
+    .F64 => (value_type, "f64"),
+    .Ref(_, .Extern) => (value_type, "extern"),
+    _ => (ValType.Anyref, "ref"),
+  }
+  .{ sym: "$Iterator_${key}", advance_sym: "$advance_${key}", given_type, value_type }
 }
 
 fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLayout {
@@ -224,7 +237,7 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
   }
 
   if is_iterator_type(env, tid) {
-    return layout_of_iterator(args, env)
+    return .Iterator_(layout_of_iterator(args, env))
   }
 
   // Task<T> and Channel<T> are opaque GC references to runtime handle structs.
@@ -408,11 +421,12 @@ fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv)
 
 // ── Values in parts ─────────────────────────────────────────────────
 //
-// Most types are one Wasm value everywhere. An option or result is one, an object, only where it
-// is stored or its type is erased. In a variable, as a parameter and as the result of a
-// function it is its parts: the tag, and the payload of each variant that has one. The last
-// part is the object, if the program has one already, or null. With it, a value that comes
-// out of a record and goes into another needs no new object.
+// Most types are one Wasm value everywhere. An option or result, or what the step function of an
+// iterator returns, is one, an object, only where it is stored or its type is erased. In a
+// variable, as a parameter and as the result of a function it is its parts: the tag, and the
+// payload of each variant that has one. The last part is the object, if the program has one
+// already, or null. With it, a value that comes out of a record and goes into another needs no
+// new object.
 //
 // The type alone decides this, so whoever calls a function, directly or through a function
 // value, knows its parameters and results.
@@ -431,6 +445,7 @@ pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
         subst_type_params(target, type_params, args),
         env,
       ),
+      .Some(.Sum(_, _, _)) => is_unfold_step_type(env, tid),
       _ => false,
     },
     _ => false,
@@ -501,7 +516,7 @@ pub fn val_type_of(layout: WasmLayout) ValType {
     .Vector_(_) => .Ref(true, .Named("rt_types__PVec")),
     .TypedVector_(name) => .Ref(true, .Named(name)),
     .Dict_(_, _) => .Ref(true, .Named("rt_types__PDict")),
-    .Iterator_(it) => .Ref(true, .Named(it.state_sym)),
+    .Iterator_(it) => .Ref(true, .Named(it.sym)),
     .Cell_(inner) => .Ref(true, .Named("$Cell_${inner.cell_layout_key()}")),
   }
 }
@@ -520,7 +535,7 @@ fn val_type_key(layout: WasmLayout) String {
     .Vector_(_) => "arr",
     .TypedVector_(name) => name,
     .Dict_(_, _) => "dict",
-    .Iterator_(it) => it.state_sym,
+    .Iterator_(it) => it.sym,
     .Cell_(inner) => "cell_${inner.cell_layout_key()}",
   }
 }
@@ -579,7 +594,7 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
       }
 
       if is_iterator_type(env, tid) {
-        return layout_of_iterator(args, env).val_type_of()
+        return .Ref(true, .Named(layout_of_iterator(args, env).sym))
       }
 
       if is_task_type(env, tid) {
