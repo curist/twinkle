@@ -32,6 +32,12 @@ new object: there is one for each type.
 
 `Option<ExternType>` is one reference that can be null, and stays that.
 
+So there may be no object, one, or several for the same value, depending on where it has been. No
+program may see that. `==` on other values begins with the question whether both sides are the same
+reference, but on options and results it always compares what they hold
+(`is_always_compared` in `compiler/equality.tw`). The difference would show for a NaN and for types
+whose own `eq` says that a value is not equal to itself.
+
 ## The type alone decides
 
 Whether a value is in parts depends on its type and on nothing else: values of `Option`, `Result`

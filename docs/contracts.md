@@ -141,21 +141,22 @@ Values with an identity:
 
 The same reference on both sides:
 
-- A record, enum, tuple, `Vector`, `Option`, `Result` or `Dict` value compared with the same
-  reference is equal, and its parts are not compared. This also holds if a part has its own
-  `eq`, which is then not called. So `v == v` takes no time for a large `v`, and parts that
-  two values share are not walked.
+- A record, enum, tuple, `Vector` or `Dict` value compared with the same reference is equal,
+  and its parts are not compared. This also holds if a part has its own `eq`, which is then
+  not called. So `v == v` takes no time for a large `v`, and parts that two values share are
+  not walked.
+- An `Option` or `Result` is always compared by what it holds, also with itself. If that is a
+  record or a vector, for example, the rule above applies to it.
 - A type's own `eq` is always called when two values of that type are compared, also when
   both sides are the same reference: if it returns false for `a` and `a`, `a == a` is false.
 - The difference shows only if some part is not equal to itself: a NaN, or a value whose own
   `eq` says so. `nan == nan` is false. With `v := [nan]`, `v == v` and `[v] == [v]` are true,
-  but `[nan] == [nan]` is false, because these are two vectors.
+  but `[nan] == [nan]` is false, because these are two vectors. With `o: Float? = .Some(nan)`,
+  `o == o` is false, but `[o]` is one vector: with `w := [o]`, `w == w` is true. To find a NaN,
+  use `Float.is_nan`.
 - The order in which parts are compared is not specified, and comparing stops at the first
   difference. An own `eq` should have no side effects, since it may not be called.
-- Do not rely on two values being the same reference. An enum, `Option` or `Result` value,
-  for example, is copied when it is stored in a `Vector` or read from one: with
-  `o: Float? = .Some(nan)`, `o == o` is true and `[o] == [o]` is false. To find a NaN, use
-  `Float.is_nan`.
+- Do not rely on two values being the same reference where the language does not say so.
 
 `x.eq(y)` is available on a type parameter with an `Eq` bound, as a call and as the
 function value `x.eq`, and means `x == y`. On a concrete type, `eq` is a method only if the

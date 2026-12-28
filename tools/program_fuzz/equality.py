@@ -76,7 +76,8 @@ class Type(NamedTuple):
     make: Callable             # () -> a value of the model
     text: Callable             # value -> its text
     equal: Callable            # (value, value) -> Bool
-    # Whether a value equals itself. Only a type that calls an own `eq` first can say no.
+    # Whether a value equals itself. Only a type that calls an own `eq` first can say no, and an
+    # option or result, which is compared by what it holds.
     itself: Callable = lambda v: True
 
 
@@ -169,14 +170,14 @@ class Values:
     def option(self, part):
         t = part()
         return Type(f'Option<{t.name}>', lambda: self.many(t, 1), lambda v: f'.Some({t.text(v[0])})' if v else '.None',
-                    lambda a, b: pairwise([t], a, b))
+                    lambda a, b: pairwise([t], a, b), lambda v: all(map(t.itself, v)))
 
     def result(self, part):
         ts = part(), part()
         make = lambda: (lambda k: (k, ts[k].make()))(self.r.randrange(2))
         return Type(f'Result<{ts[0].name}, {ts[1].name}>', make,
                     lambda v: f'.{["Ok", "Err"][v[0]]}({ts[v[0]].text(v[1])})',
-                    lambda a, b: a[0] == b[0] and ts[a[0]].equal(a[1], b[1]))
+                    lambda a, b: a[0] == b[0] and ts[a[0]].equal(a[1], b[1]), lambda v: ts[v[0]].itself(v[1]))
 
     def dict(self, part):
         t, strings = part(), self.r.random() < .5
@@ -299,8 +300,7 @@ def generate(seed):
     t = values.type(r.randrange(4), odd=True)
     a, b = compared(t, 4, r.random() < .3)
     row('apart', direct('a4', 'b4'), [t.equal(a, b)] * 6)
-    # `f := x.eq` may keep a copy of an enum, so that it is not asked here (docs/contracts.md).
-    row('itself', direct('a4', 'a4')[:5], [t.itself(a)] * 5)
+    row('itself', direct('a4', 'a4'), [t.itself(a)] * 6)
     row('shared', ['g_grow(a4, b4)', 'g_twice(a4, b4)'], [t.equal(b, a), t.equal(a, b)])
     body = '\n'.join(lines)
     if r.random() < .5:

@@ -174,7 +174,7 @@ fn substring_fn() FuncDef {
   }
 }
 
-// eq(a: String?, b: String?) -> i32 — byte-by-byte equality
+// eq(a: String?, b: String?) -> i32 — the same reference, or the same bytes
 fn eq_fn() FuncDef {
   ts := t_STRING
 
@@ -195,6 +195,11 @@ fn eq_fn() FuncDef {
       .ArrayLen,
       .I32Ne,
       .If(.None, [.I32Const(0), .Return], []),
+      // Options and results leave it to what they hold to notice that both sides are the same.
+      .LocalGet(0),
+      .LocalGet(1),
+      .RefEq,
+      .If(.None, [.I32Const(1), .Return], []),
       .I32Const(0),
       .LocalSet(3),
       .Block(

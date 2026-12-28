@@ -8,7 +8,8 @@
 //!
 //! The record that is built is a new one each time. Two references to one record are equal
 //! whatever is in it, while two records are compared by their fields. The difference shows if
-//! a field is not equal to itself, which can be said of a NaN and of a type with its own `eq`.
+//! a field is not equal to itself, which can be said of a NaN, of a type with its own `eq`, and
+//! of an option or result that holds one of these.
 //! A record with such a field is taken apart only if nothing needs it whole.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
@@ -148,7 +149,7 @@ fn start(s: Scan, local: LocalId, ty: MonoType?, depth: Int) Scan {
           tid,
           ty: .Named(tid, args),
           fields: types,
-          unlike_itself: types.any(fn(t) { t == .Float or has_own_eq(t, s.methods) }),
+          unlike_itself: types.any(fn(t) { s.is_unlike_itself(t) }),
           depth,
           updated_in: Dict.new(),
           whole_in: Dict.new(),
@@ -163,9 +164,25 @@ fn start(s: Scan, local: LocalId, ty: MonoType?, depth: Int) Scan {
   s
 }
 
-fn has_own_eq(ty: MonoType, methods: Dict<String, FuncId>) Bool {
+// Whether a value of the type may be unequal to itself. A record, vector or other enum in a
+// field stays the same reference, whatever is in it.
+fn is_unlike_itself(s: Scan, ty: MonoType) Bool {
   case ty {
-    .Named(_, _) => methods.has(ty.method_table_key("eq").unwrap()),
+    .Float => true,
+    .Optional(held) => s.is_unlike_itself(held),
+    .Result(ok, err) => s.is_unlike_itself(ok) or s.is_unlike_itself(err),
+    .Named(tid, args) => {
+      if s.methods.has(ty.method_table_key("eq").unwrap()) {
+        return true
+      }
+
+      case s.env.lookup_type_def(tid) {
+        .Some(.Alias(_, params, target)) => s.is_unlike_itself(
+          subst_type_params(target, params, args),
+        ),
+        _ => false,
+      }
+    },
     _ => false,
   }
 }

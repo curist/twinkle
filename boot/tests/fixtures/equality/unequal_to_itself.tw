@@ -1,0 +1,195 @@
+// Values that hold something that is not equal to itself, compared with themselves in every place
+// where a value can be. Options and results are compared by what they hold, so the answer is
+// always false. Records, tuples, enums, vectors and dicts are equal to the same one.
+use @std.proc
+
+type Odd = .{ n: Int }
+
+fn eq(a: Odd, b: Odd) Bool {
+  a.n == b.n and a.n != 1
+}
+
+type Rate = Float?
+
+type Sample = .{ rate: Float?, own: Result<Odd, Int>, n: Int }
+
+type Shape = { Point, Sized(Float?), Named(Result<Int, Float>, Int) }
+
+type Holder<T> = .{ held: T, n: Int }
+
+nan := 0.0 / 0.0
+odd := Odd.{ n: 1 }
+
+fn expect(ok: Bool, name: String, place: String) {
+  if !ok {
+    println("${name}: ${place}")
+    proc.exit(1)
+  }
+}
+
+fn by_operator<T: Eq>(a: T, b: T) Bool {
+  a == b
+}
+
+fn by_other_operator<T: Eq>(a: T, b: T) Bool {
+  !(a != b)
+}
+
+fn by_method<T: Eq>(a: T, b: T) Bool {
+  a.eq(b)
+}
+
+fn by_function<T: Eq>(a: T, b: T) Bool {
+  f := a.eq
+  f(b)
+}
+
+fn with_self<T: Eq>(a: T) Bool {
+  a == a
+}
+
+// `same` is whether a value of the type is equal to itself.
+fn check<T: Eq>(name: String, same: Bool, make: fn() T) Void {
+  x := make()
+  expect(x == x == same, name, "variable")
+  y := x
+  expect(x == y == same, name, "two variables")
+  expect(by_operator(x, x) == same, name, "parameters")
+  expect(by_other_operator(x, x) == same, name, "parameters with !=")
+  expect(by_method(x, x) == same, name, "method")
+  expect(by_function(x, x) == same, name, "method as a value")
+  expect(with_self(x) == same, name, "one parameter")
+  expect(with_self(make()) == same, name, "one parameter that is new")
+  expect((fn() { x == x })() == same, name, "captured")
+  for z in [x, make()] {
+    expect(z == z == same, name, "loop variable")
+  }
+  r := Holder.{ held: x, n: 0 }
+  expect(r.held == r.held == same, name, "field")
+  expect(r.held == x == same, name, "field and variable")
+  v := [x, x]
+  expect(v[0] == v[0] == same, name, "element")
+  expect(v[0] == v[1] == same, name, "two elements")
+  d: Dict<Int, T> = Dict.new()
+  d[1] = x
+  expect(d[1] == d[1] == same, name, "value of a dict")
+  c := Cell.new(x)
+  expect(c.get() == c.get() == same, name, "content of a cell")
+  o: T? = .Some(x)
+  expect(o == o == same, name, "in an option")
+  e: Result<Int, T> = .Err(x)
+  expect(e == e == same, name, "in a result")
+
+  // Parts of two larger values, and of the same one.
+  expect([x] == [x] == same, name, "in two vectors")
+  expect(Holder.{ held: x, n: 0 } == Holder.{ held: x, n: 0 } == same, name, "in two records")
+  expect((x, 1) == (x, 1) == same, name, "in two tuples")
+  expect(d == d and v == v and r == r and [r] == [r], name, "in one value")
+}
+
+// The loop could keep the fields in variables, but it is still one record.
+fn one_record(n: Int) Bool {
+  a := Holder.{ held: option(nan), n: 0 }
+  b := Holder.{ held: result(nan), n: 0 }
+  c := Holder.{ held: Rate.Some(nan), n: 0 }
+  for i in 0..n {
+    a.n = a.n + i
+    b.n = b.n + i
+    c.n = c.n + i
+  }
+  other_a := a
+  other_b := b
+  other_c := c
+  a == other_a and b == other_b and c == other_c and a.held != a.held and b.held != b.held
+}
+
+fn option(x: Float) Float? {
+  .Some(x)
+}
+
+fn result(x: Float) Result<Int, Float> {
+  .Err(x)
+}
+
+at_module_level := option(nan)
+result_at_module_level := result(nan)
+expect(at_module_level != at_module_level, "module", "option")
+expect(result_at_module_level != result_at_module_level, "module", "result")
+
+fn in_a_function() Void {
+  o := option(nan)
+  r := result(nan)
+  expect(o != o and r != r, "function", "a call gave the value")
+  expect(option(nan) != option(nan), "function", "two calls")
+  expect(option(1.0) == option(1.0) and result(1.0) == result(1.0), "function", "equal values")
+}
+
+in_a_function()
+expect(one_record(3), "record", "changed in a loop")
+
+check("Float?", false, fn() { option(nan) })
+check("Odd?", false, fn() { Option.Some(odd) })
+check("Result<Int, Float>", false, fn() { result(nan) })
+check(
+  "Result<Odd, Int>",
+  false,
+  fn() {
+    ok: Result<Odd, Int> = .Ok(odd)
+    ok
+  },
+)
+check("Option<Float?>", false, fn() { Option.Some(option(nan)) })
+check("Option<Result<Int, Float>>", false, fn() { Option.Some(result(nan)) })
+check(
+  "Rate",
+  false,
+  fn() {
+    rate: Rate = .Some(nan)
+    rate
+  },
+)
+// What they hold is one reference in all copies.
+sample := Sample.{ rate: .Some(nan), own: .Ok(odd), n: 0 }
+check("Option<Sample>", true, fn() { Option.Some(sample) })
+rates := [nan]
+check("Option<Vector<Float>>", true, fn() { Option.Some(rates) })
+check("Sample", true, fn() { sample })
+check(
+  "(Float?, Int)",
+  true,
+  fn() {
+    t := (option(nan), 1)
+    t
+  },
+)
+check(
+  "Shape.Sized",
+  true,
+  fn() {
+    s: Shape = .Sized(.Some(nan))
+    s
+  },
+)
+check(
+  "Shape.Named",
+  true,
+  fn() {
+    s: Shape = .Named(.Err(nan), 1)
+    s
+  },
+)
+check(
+  "Vector<Float?>",
+  true,
+  fn() {
+    [option(nan)]
+  },
+)
+check(
+  "None",
+  true,
+  fn() {
+    none: Float? = .None
+    none
+  },
+)

@@ -289,7 +289,7 @@ fn test_eq_shared_parts() Result<Void, String> {
 }
 
 // A type's own `eq` decides also for the same reference on both sides. A container is
-// equal to itself without a look at its parts.
+// equal to itself without a look at its parts. An option or result is compared by what it holds.
 fn test_eq_same_reference() Result<Void, String> {
   assert_checks_pass(
     eq_header.concat(
@@ -307,8 +307,8 @@ fn test_eq_same_reference() Result<Void, String> {
       \\self(Row.{ of: a }, 4)
       \\self((a, 1), 5)
       \\self(Both_.One(a), 6)
-      \\self(some, 7)
-      \\self(bad, 8)
+      \\expect(some != some and !op(some, some) and !call(some, some) and !value(some, some), 7)
+      \\expect(bad != bad and !op(bad, bad) and !call(bad, bad) and !value(bad, bad), 8)
       \\d: Dict<Int, Never_> = Dict.new()
       \\d[1] = a
       \\self(d, 9)
@@ -316,8 +316,32 @@ fn test_eq_same_reference() Result<Void, String> {
       \\nan := 0.0 / 0.0
       \\f: Float? = .Some(nan)
       \\self([nan], 11)
-      \\self(f, 12)
+      \\expect(f != f and !op(f, f), 12)
       \\expect(nan != nan and [nan] != [nan] and f != .Some(nan), 13)
+      \\
+      ,
+    ),
+  )
+}
+
+fn test_eq_unequal_to_itself() Result<Void, String> {
+  code := try codegen_harness.run_path_exit_code(
+    "boot/tests/fixtures/equality/unequal_to_itself.tw",
+  )
+  assert.equal(code, 0)
+}
+
+// An option leaves it to a long string to notice that both sides are the same. This would not
+// end soon if the bytes were compared.
+fn test_eq_same_long_string() Result<Void, String> {
+  assert_checks_pass(
+    eq_header.concat(
+      \\text := "0123456789".repeat(1000000)
+      \\o: String? = .Some(text)
+      \\p: Result<String, Int> = .Ok(text)
+      \\for _ in 0..1000000 {
+      \\  if o != o or p != p or text != text { proc.exit(1) }
+      \\}
       \\
       ,
     ),
@@ -691,6 +715,8 @@ pub fn suite() runner.Suite {
     .test("channels, tasks and iterators", test_eq_channel_task_iterator)
     .test("values with shared parts", test_eq_shared_parts)
     .test("the same reference", test_eq_same_reference)
+    .test("values unequal to themselves in every place", test_eq_unequal_to_itself)
+    .test("the same long string", test_eq_same_long_string)
     .test("deep values of large types", test_eq_deep_values_of_large_types)
     .test("an enum with very many variants", test_eq_very_wide_enum)
     .test("every part of a large value", test_eq_every_part)

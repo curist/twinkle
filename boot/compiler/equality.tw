@@ -10,7 +10,9 @@
 //! one struct after the other. A program has many enums, and each has several structs.
 //!
 //! Every generated function first asks whether both sides are the same reference. Without
-//! that, comparing a value with shared parts takes as long as there are paths through it.
+//! that, comparing a value with shared parts takes as long as there are paths through it. Only
+//! options and results are always compared by what they hold. They have one part, which asks
+//! again if it can be shared.
 //!
 //! Comparing a recursive value recurses, and every local of a function takes space in each of
 //! its frames. So a function that recurses compares only a few parts and leaves the rest to
@@ -239,12 +241,30 @@ pub fn compare_parts(env: ResolvedEnv, ops: EqualityOps, ty: MonoType, span: Spa
     _ => return .None,
   }
 
-  same := b.expr(.BinOp(.Eq, left, right), .Bool)
-  .Some(
-    [b.function("eq", left, right, b.expr(.If(same, b.bool_lit(true), body), .Bool))].concat(
-      helpers,
-    ),
-  )
+  if !is_always_compared(ty, env) {
+    same := b.expr(.BinOp(.Eq, left, right), .Bool)
+    body = b.expr(.If(same, b.bool_lit(true), body), .Bool)
+  }
+
+  .Some([b.function("eq", left, right, body)].concat(helpers))
+}
+
+/// Whether two values of the type are compared by what they hold even if they are the same one.
+/// An `Option` or `Result` has no reference of its own: whether there is an object for it
+/// depends on where the value is, so that must not decide.
+pub fn is_always_compared(ty: MonoType, env: ResolvedEnv) Bool {
+  case ty {
+    .Optional(_) => true,
+    .Result(_, _) => true,
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Alias(_, type_params, target)) => is_always_compared(
+        subst_type_params(target, type_params, args),
+        env,
+      ),
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 fn function(b: EqualityBuilder, method: String, left: CoreExpr, right: CoreExpr, body: CoreExpr) EqualityFunction {
