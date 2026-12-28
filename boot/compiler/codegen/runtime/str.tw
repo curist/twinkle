@@ -2,7 +2,7 @@
 //!
 //! Mirrors stage0 src/runtime/str.rs.
 
-use compiler.codegen.runtime.owned_vec.{doubled}
+use compiler.codegen.runtime.owned_vec.{doubled, most_BYTES}
 use compiler.codegen.runtime.string_layout.{
   LoadedBytes, byte_of, bytes_NULL, copy_from, get_BYTES, get_LENGTH, string_NULL, string_REF,
   string_from, string_of_stack, string_of_text, t_BYTES, t_STRING,
@@ -18,6 +18,7 @@ pub fn module() WasmModule {
   funcs := [
     len_fn(),
     concat_fn(),
+    concat_long_fn(),
     substring_fn(),
     one_byte_fn(),
     eq_fn(),
@@ -74,10 +75,31 @@ fn len_fn() FuncDef {
 }
 
 // concat(a: String?, b: String?) -> String
+//
+// A text that grows at its end must not be copied whole for each part. So a longer string that
+// something is appended to gets an array with room, and the next append writes there: the bytes
+// of the first string do not change, and the new string goes on in the same array.
+//
+// Only one string may go on from there. In an array with room, the byte behind the longest
+// string is `unclaimed`, which no text contains. Whoever finds it behind his end is that longest
+// string. By writing something else to it he takes the room, and the byte moves to the new end.
+// A second append to the same string finds a byte of the first one, and makes a copy.
+//
+// Strings that are read from a buffer can contain any byte. One that begins with `unclaimed`
+// would not take the room, so it is never written behind another. Room is never used up: that
+// byte has to stay, and an array which is as long as its string has none.
+//
+// All tasks of a program run on one thread, and switch only where they wait, so nothing comes
+// between finding the byte and writing.
+unclaimed := 255
+
+// An append to a shorter string only copies both. Most of these are the only one to their string,
+// and such an append would take a fifth longer if it made room. From about this length on, a text
+// that grows wins more by it.
+least_ROOMY := 64
+
 fn concat_fn() FuncDef {
-  // Locals: p2=len_a, p3=len_b, p4=total, p5=bytes
-  target: Vector<Instr> = [.LocalGet(5), .RefAsNonNull]
-  start: Vector<Instr> = [.I32Const(0)]
+  // Locals: p2=len_b, p3=len_a, p4=total, p5=bytes
   .{
     name: "concat",
     params: [string_NULL, string_NULL],
@@ -86,22 +108,113 @@ fn concat_fn() FuncDef {
     body: [
       Instr.LocalGet(0),
       get_LENGTH,
-      .LocalSet(2),
+      .LocalTee(3),
+      .I32Const(least_ROOMY),
+      .I32GeU,
+      .If(.None, [.LocalGet(0), .LocalGet(1), .ReturnCall("concat_long")], []),
       .LocalGet(1),
       get_LENGTH,
-      .LocalSet(3),
-      .LocalGet(2),
+      .LocalSet(2),
       .LocalGet(3),
+      .LocalGet(2),
       .I32Add,
       .LocalSet(4),
       .I32Const(0),
       .LocalGet(4),
       .ArrayNew(t_BYTES),
       .LocalSet(5),
-    ]
-      .concat(copy_from([.LocalGet(0)], start, [.LocalGet(2)], target, start))
-      .concat(copy_from([.LocalGet(1)], start, [.LocalGet(3)], target, [.LocalGet(2)]))
-      .concat(string_from(target, [.LocalGet(4)])),
+    ].concat(join_into(5)),
+  }
+}
+
+// Fills the new array in local `bytes` and makes the string of it. The rest is where `concat`
+// has it.
+fn join_into(bytes: Int) Vector<Instr> {
+  target: Vector<Instr> = [.LocalGet(bytes), .RefAsNonNull]
+  start: Vector<Instr> = [.I32Const(0)]
+  copy_from([.LocalGet(0)], start, [.LocalGet(3)], target, start)
+    .concat(copy_from([.LocalGet(1)], start, [.LocalGet(2)], target, [.LocalGet(3)]))
+    .concat(string_from(target, [.LocalGet(4)]))
+}
+
+fn concat_long_fn() FuncDef {
+  // Locals: p2=len_b, p3=len_a, p4=total, p5=bytes, p6=length of the array
+  bytes: Vector<Instr> = [.LocalGet(5), .RefAsNonNull]
+  total: Vector<Instr> = [.LocalGet(4)]
+  mark := bytes.concat(total).concat([.I32Const(unclaimed), .ArraySet(t_BYTES)])
+  go_on := copy_from([.LocalGet(1)], [.I32Const(0)], [.LocalGet(2)], bytes, [.LocalGet(3)])
+    .concat(mark)
+    .concat(string_from(bytes, total))
+    .append(.Return)
+
+  // The first time something is appended, it is not known whether more follows, so there is room
+  // for a quarter only. With as much room as text, a single append to a long string would take
+  // two thirds longer instead of a quarter, and a text that grows would hardly be faster.
+  first: Vector<Instr> = [.LocalGet(4), .LocalGet(4), .I32Const(2), .I32ShrU, .I32Add, .LocalSet(6)]
+
+  // The room is this string's. If it is too small, the text is one that grows, and gets twice its
+  // length, so that all copies together stay in proportion to it.
+  grows: Vector<Instr> = [Instr.LocalGet(4), .LocalGet(6), .I32LtU]
+    .concat(byte_of([.LocalGet(1)], [.I32Const(0)]))
+    .concat([.I32Const(unclaimed), .I32Ne, .I32And, .If(.None, go_on, [])])
+    .concat(total)
+    .concat([.I32Const(1), .I32Shl, .LocalSet(6)])
+  .{
+    name: "concat_long",
+    params: [string_NULL, string_NULL],
+    results: [string_REF],
+    locals: [.I32, .I32, .I32, bytes_NULL, .I32],
+    body: [
+      Instr.LocalGet(1),
+      get_LENGTH,
+      .LocalTee(2),
+      .I32Eqz,
+      .If(.None, [.LocalGet(0), .RefAsNonNull, .Return], []),
+      .LocalGet(0),
+      get_LENGTH,
+      .LocalTee(3),
+      .LocalGet(2),
+      .I32Add,
+      .LocalSet(4),
+      .LocalGet(0),
+      get_BYTES,
+      .LocalTee(5),
+      .ArrayLen,
+      .LocalTee(6),
+      .LocalGet(3),
+      .I32GtU,
+      .If(
+        .Some(.I32),
+        [.LocalGet(5), .LocalGet(3), .ArrayGetU(t_BYTES), .I32Const(unclaimed), .I32Eq],
+        [.I32Const(0)],
+      ),
+      .If(.None, grows, first),
+      // No array can be longer than `most_BYTES`. For a longer string `array.new` fails.
+      .LocalGet(6),
+      .I32Const(most_BYTES),
+      .I32GtU,
+      .If(
+        .None,
+        [
+          .LocalGet(4),
+          .I32Const(most_BYTES),
+          .LocalGet(4),
+          .I32Const(most_BYTES),
+          .I32GtU,
+          .Select,
+          .LocalSet(6),
+        ],
+        [],
+      ),
+      .I32Const(0),
+      .LocalGet(6),
+      .ArrayNew(t_BYTES),
+      .LocalSet(5),
+      .LocalGet(4),
+      .LocalGet(6),
+      .I32LtU,
+      .If(.None, mark, []),
+    ].concat(join_into(5)),
   }
 }
 

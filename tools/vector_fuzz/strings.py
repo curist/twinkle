@@ -7,7 +7,8 @@ A program is a tree of statements that is printed as Twinkle and run here. Strin
 in every kind of body, start empty or from another string, and get other strings appended in
 one or more places of a loop: with `concat`, several at once, by interpolation or by a helper.
 Rounds are skipped and loops left at any place, also inside an append, and strings returned from
-there. Conditions and parts ask for the length of a string. Now and then a loop also captures,
+there. Often several strings go on from one, which then share its bytes, and more is appended to
+each. Conditions and parts ask for the length of a string. Now and then a loop also captures,
 keeps or resets what it builds. Some of the code is at the top level of the file, where functions
 read the strings, in the loops or later. All strings are kept and printed at the end,
 so that a change to one that is in use elsewhere shows.
@@ -147,6 +148,32 @@ class Function:
             v[acc] = new
         return [f'{acc} = {text}'], step
 
+    def share(self, strs, ints, depth):
+        """Strings that all go on from the same one, as new variables, and maybe instead of it."""
+        r, s = self.r, self.r.choice(strs)
+        lines, steps, made = [], [], []
+        for _ in range(r.choice([2, 2, 3])):
+            t, (text, value) = self.name('s'), self.chunk(s, strs, ints)
+            source = r.choice([s, s, s] + made)
+            made.append(t)
+            lines.append(f'{t} := {source}.concat({text})')
+            steps.append((t, source, value))
+            if self.top and depth == 0:
+                self.seen[t] = r.random() < .3
+        goes_on = r.choice([None, r.choice(made)])
+        if goes_on:
+            lines.append(f'{s} = {goes_on}')
+        strs += made
+
+        def step(v):
+            for t, source, value in steps:
+                v[t] = v[source] + value(v)
+                if len(v[t]) > 30000:
+                    raise OverflowError
+            if goes_on:
+                v[s] = v[goes_on]
+        return lines, step
+
     def body(self, strs, ints, depth, looping):
         """Statements in a body of their own: lines and steps."""
         lines, steps, strs = [], [], list(strs)
@@ -179,6 +206,8 @@ class Function:
             def declare(v):
                 v[s] = v[source] if source else CHUNKS[n]
             return [f'{s} := {source or f"chunks[{n}]" if n or source else chr(34) * 2}'], declare
+        if r.random() < .12:
+            return self.share(strs, ints, depth)
         if c < 11 and looping or c < 5:
             return self.append(strs, ints, looping)
         if c < 14 and depth < 5 and ints:

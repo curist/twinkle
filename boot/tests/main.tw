@@ -190,6 +190,7 @@ use .suites.stdlib_regexp_suite
 use .suites.stdlib_testing_suite
 use .suites.string_edge_cases_suite
 use .suites.string_literal_suite
+use .suites.string_room_suite
 use .suites.strip_debug_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
@@ -427,6 +428,7 @@ runner.run_all([
   char_literal_suite.suite(),
   string_literal_suite.suite(),
   string_edge_cases_suite.suite(),
+  string_room_suite.suite(),
   scripting_string_suite.suite(),
   scripting_vector_suite.suite(),
   node_set_suite.suite(),

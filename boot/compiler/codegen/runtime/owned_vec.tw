@@ -53,8 +53,8 @@ pub type Family = .{
   val: ValType,
 }
 
-// V8 makes no array longer than this many bytes, other engines may stop earlier.
-most_BYTES := 1073741760
+/// V8 makes no array longer than this many bytes, other engines may stop earlier.
+pub most_BYTES := 1073741760
 
 /// Twice `length`, for an array that has become too short. From more than half of what an array
 /// can have it is all of that.
