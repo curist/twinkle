@@ -50,10 +50,17 @@ for (const name of browsers) {
     const text = (page, id) => page.evaluate((id) => document.getElementById(id).textContent, id)
     const setSource = (page, code) =>
       page.evaluate((code) => { document.getElementById('editor').textContent = code }, code)
+    // The source is one text node or, once it is highlighted, several.
     const placeCaret = (page, offset) => page.evaluate((offset) => {
       const editor = document.getElementById('editor')
       editor.focus()
-      getSelection().setBaseAndExtent(editor.firstChild, offset, editor.firstChild, offset)
+      const texts = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+      let text = texts.nextNode()
+      while (offset > text.length) {
+        offset -= text.length
+        text = texts.nextNode()
+      }
+      getSelection().setBaseAndExtent(text, offset, text, offset)
     }, offset)
 
     async function finished(page) {
@@ -149,6 +156,20 @@ for (const name of browsers) {
       await page.keyboard.type('9')
       assert.equal(await text(page, 'editor'), 'a := 192\nprintln(a)\n')
     }))
+
+    test('the caret stays where it is when the highlighter arrives', () => {
+      let arrives
+      const wait = new Promise((resolve) => { arrives = resolve })
+      return withPage('', async (page) => {
+        const program = 'a := "xy"\nprintln(a)\n'
+        await setSource(page, program)
+        await placeCaret(page, program.indexOf('y'))
+        arrives()
+        await page.waitForFunction(() => document.querySelector('#editor span'))
+        await page.keyboard.type('9')
+        assert.equal(await text(page, 'editor'), 'a := "x9y"\nprintln(a)\n')
+      }, (page) => page.route('**/tree-sitter-twinkle-*.wasm', (route) => wait.then(() => route.continue())))
+    })
 
     test('every line of source is as high as its number', () => withPage('?example=twinkle', async (page) => {
       const { source, numbers } = await page.evaluate(() => {

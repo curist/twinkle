@@ -158,7 +158,7 @@ async function initTreeSitter() {
   tsParser.setLanguage(lang)
   tsQuery = new Query(lang, highlightsScm)
   // Re-highlight the content that's already in the editor
-  jar.updateCode(jar.toString())
+  replaceSource(jar.toString())
 }
 
 // ---------------------------------------------------------------------------
@@ -181,11 +181,10 @@ const jar = CodeJar(editorEl, highlight, { tab: '  ' })
 editorEl.style.whiteSpace = 'pre'
 editorEl.style.overflowWrap = 'normal'
 
-// Replace the source with its formatted version and keep the caret at the same
-// piece of code.
-function applyFormatted(code) {
+// Replace the source with another version of it, a formatted or a highlighted one, and keep
+// the caret at the same piece of code.
+function replaceSource(code) {
   const old = jar.toString()
-  if (code === old) return
   // Setting a selection would pull the focus back into the editor.
   const caret = document.activeElement === editorEl ? jar.save() : null
   jar.updateCode(code)
@@ -395,7 +394,7 @@ function initWorker() {
         if (pendingFormat?.id === id) {
           const pending = pendingFormat
           pendingFormat = null
-          if (pending.apply && jar.toString() === pending.code) applyFormatted(code)
+          if (pending.apply && code !== pending.code && jar.toString() === pending.code) replaceSource(code)
           status.textContent = pending.quiet ? status.textContent : 'Formatted'
           pending.resolve({ ok: true, code: code ?? pending.code })
         }
