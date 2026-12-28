@@ -91,10 +91,11 @@ fn len_fn() FuncDef {
 // between finding the byte and writing.
 unclaimed := 255
 
-// An append to a shorter string only copies both. Most of these are the only one to their string,
-// and such an append would take a fifth longer if it made room. From about this length on, a text
-// that grows wins more by it.
-least_ROOMY := 64
+// An append to a shorter string only copies both. Making room for a string of 30 or 60 bytes
+// takes a single append about a fifth longer than copying. But a loop that builds a text of that
+// length then takes about half the time, as it seldom makes a new array. Below this length there
+// is too little to copy for that.
+least_ROOMY := 12
 
 fn concat_fn() FuncDef {
   // Locals: p2=len_b, p3=len_a, p4=total, p5=bytes
@@ -113,6 +114,9 @@ fn concat_fn() FuncDef {
       .LocalGet(1),
       get_LENGTH,
       .LocalSet(2),
+      .LocalGet(3),
+      .I32Eqz,
+      .If(.None, [.LocalGet(1), .RefAsNonNull, .Return], []),
       .LocalGet(3),
       .LocalGet(2),
       .I32Add,

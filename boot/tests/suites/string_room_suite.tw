@@ -74,7 +74,7 @@ fn all_match(ts: Vector<Text>) Result<Void, String> {
 
 // Several strings go on from each string, and from what was made of it.
 fn test_all_that_goes_on_from_a_string() Result<Void, String> {
-  for size in [0, 1, 62, 63, 64, 65, 100, 1000] {
+  for size in [0, 1, 10, 11, 12, 13, 16, 63, 64, 100, 1000] {
     first := letters(size, 0)
     made := [first]
     for a in parts() {
