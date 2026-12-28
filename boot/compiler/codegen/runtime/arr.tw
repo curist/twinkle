@@ -83,8 +83,8 @@ rt_MASK := 31 // rt_BF - 1
 
 // The sizes of the first two arrays that a new vector is filled in. The third is a full leaf.
 // Doubling from 4 takes one array more, which made vectors of 17 to 30 elements slower than
-// starting with a full leaf.
-first_ROOM := 4
+// starting with a full leaf. With a first array for 1 element, those of 3 to 11 are slower.
+pub first_ROOM := 4
 
 second_ROOM := 12
 
@@ -5900,9 +5900,17 @@ fn builder_push_fn() FuncDef {
 // For compiled code that fills a new vector without a builder. `leaf` is full, and `before`
 // holds what comes before it. Gives an array with room and the number of elements in it. The
 // first leaf grows step by step, since most vectors are short. Later ones start at full size.
+// The very first array has `first_ROOM` and is made by the compiled code itself.
+//
+// `array.copy` is a call out of the compiled code in V8, also if there is nothing to copy. For
+// a few elements it takes longer than all the rest, so those are copied one by one.
 fn more_leaf_room_fn() FuncDef {
   // L2=count, L3=new leaf
   ta := t_ARRAY
+  second := first_elements(first_ROOM)
+  for _ in first_ROOM..second_ROOM {
+    second = .append(.RefNull(.None_))
+  }
   .{
     name: "more_leaf_room",
     params: [arr_null(), pvec_null()],
@@ -5931,32 +5939,42 @@ fn more_leaf_room_fn() FuncDef {
         ],
         [],
       ),
-      .I32Const(second_ROOM),
-      .I32Const(rt_BF),
       .LocalGet(2),
       .I32Const(first_ROOM),
       .I32Eq,
-      .Select,
-      .I32Const(first_ROOM),
-      .LocalGet(2),
-      .Select,
-      .ArrayNewDefault(ta),
-      .LocalSet(3),
-      .LocalGet(3),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(2),
-      .ArrayCopy(ta, ta),
-      .LocalGet(3),
-      .RefAsNonNull,
+      .If(
+        .Some(arr_ref()),
+        second.append(.ArrayNewFixed(ta, second_ROOM)),
+        [
+          .I32Const(rt_BF),
+          .ArrayNewDefault(ta),
+          .LocalSet(3),
+          .LocalGet(3),
+          .RefAsNonNull,
+          .I32Const(0),
+          .LocalGet(0),
+          .RefAsNonNull,
+          .I32Const(0),
+          .LocalGet(2),
+          .ArrayCopy(ta, ta),
+          .LocalGet(3),
+          .RefAsNonNull,
+        ],
+      ),
       .LocalGet(2),
       .LocalGet(1),
       .RefAsNonNull,
     ],
   }
+}
+
+// The first `count` elements of the array in local 0.
+fn first_elements(count: Int) Vector<Instr> {
+  out: Vector<Instr> = []
+  for i in 0..count {
+    out = .concat([.LocalGet(0), .RefAsNonNull, .I32Const(i), .ArrayGet(t_ARRAY)])
+  }
+  out
 }
 
 // with_last_leaf(leaf: Array?, count: i32, before: PVec?) -> PVec
@@ -5970,42 +5988,49 @@ fn with_last_leaf_fn() FuncDef {
   }
 
   // L3=exact leaf
+  exact: Vector<Instr> = [
+    .LocalGet(1),
+    .ArrayNewDefault(ta),
+    .LocalSet(3),
+    .LocalGet(3),
+    .RefAsNonNull,
+    .I32Const(0),
+    .LocalGet(0),
+    .RefAsNonNull,
+    .I32Const(0),
+    .LocalGet(1),
+    .ArrayCopy(ta, ta),
+    .LocalGet(3),
+    .RefAsNonNull,
+  ]
+
+  // The elements of a first array one by one, for each length below `first_ROOM`. See `more_leaf_room`.
+  for few in [3, 2, 1] {
+    exact = [
+      .LocalGet(1),
+      .I32Const(few),
+      .I32Eq,
+      .If(.Some(arr_ref()), first_elements(few).append(.ArrayNewFixed(ta, few)), exact),
+    ]
+  }
   .{
     name: "with_last_leaf",
     params: [arr_null(), .I32, pvec_null()],
     results: [pvec_ref()],
     locals: [arr_null()],
-    body: [
-      Instr.LocalGet(1),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .I32LtU,
-      .If(
-        .None,
-        [
-          .LocalGet(1),
-          .ArrayNewDefault(ta),
-          .LocalSet(3),
-          .LocalGet(3),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(0),
-          .RefAsNonNull,
-          .I32Const(0),
-          .LocalGet(1),
-          .ArrayCopy(ta, ta),
-          .LocalGet(3),
-          .LocalSet(0),
-        ],
-        [],
-      ),
-    ]
-      .concat(field(pv_LEN))
+    body: field(pv_LEN)
       .concat([.LocalGet(1), .I32Add])
       .concat(field(pv_SHIFT))
       .concat(field(pv_ROOT))
-      .concat([.LocalGet(0), .RefAsNonNull, .StructNew(t_PVEC)]),
+      .concat([
+        .LocalGet(1),
+        .LocalGet(0),
+        .RefAsNonNull,
+        .ArrayLen,
+        .I32LtU,
+        .If(.Some(arr_ref()), exact, [.LocalGet(0), .RefAsNonNull]),
+        .StructNew(t_PVEC),
+      ]),
   }
 }
 

@@ -6,6 +6,7 @@ use compiler.codegen.emit.arrays.{ArrayEmitFns}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
+use compiler.codegen.runtime.arr.{first_ROOM}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.elem_family.{ElemFamily, elem_mono, family_boxed}
 use compiler.mono_type.{MonoType}
@@ -103,12 +104,20 @@ fn boxed_step(
     .New(_) => no_elements(leaf, fam).concat([.GlobalGet("rt_arr__empty_pvec"), .LocalSet(before)]),
     .Push => {
       grow: Vector<Instr> = [
-        .LocalGet(leaf),
-        .LocalGet(before),
-        .Call("rt_arr__more_leaf_room"),
-        .LocalSet(before),
-        .LocalSet(count),
-        .LocalSet(leaf),
+        .LocalGet(count),
+        .If(
+          .None,
+          [
+            .LocalGet(leaf),
+            .LocalGet(before),
+            .Call("rt_arr__more_leaf_room"),
+            .LocalSet(before),
+            .LocalSet(count),
+            .LocalSet(leaf),
+          ],
+          // Most vectors never need another array, so this one is made without a call.
+          [.I32Const(first_ROOM), .ArrayNewDefault(fam.leaf_type), .LocalSet(leaf)],
+        ),
       ]
       push_element(leaf, fam, grow, args[1], fns.atom_mono(args[1], ctx), ctx, fns)
     },
