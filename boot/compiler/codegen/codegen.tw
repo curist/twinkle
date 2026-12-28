@@ -36,6 +36,7 @@ use compiler.codegen.runtime.flat_vec
 use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
+use compiler.codegen.share_locals.{share_locals}
 use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
@@ -229,7 +230,14 @@ fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecor
   WasmModule,
 > {
   own := complete([rt_core.module(records), program])
-  runtime.modules.append(own[0]).append(runtime.intrinsics).append(own[1])
+  t0 := date.now()
+  shared := share_locals(own[1])
+
+  if timings_enabled() {
+    log_time("share_locals", date.now() - t0)
+  }
+
+  runtime.modules.append(own[0]).append(runtime.intrinsics).append(shared)
 }
 
 // These passes look at one module at a time.

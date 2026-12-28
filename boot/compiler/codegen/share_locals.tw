@@ -1,0 +1,344 @@
+//! Lets variables that are never needed at the same time use the same Wasm local.
+//!
+//! The emitter gives every slot locals of its own, one for each part of its value. The code
+//! that V8 makes first keeps each local on the stack, so a function with many of them allows
+//! less recursion and starts more slowly. A local that is not used again also keeps the
+//! object in it alive.
+//!
+//! The pass walks a body once. The time in which a local is needed is the code from its first
+//! use to its last one, which holds because all jumps but those of loops go forward. A read in
+//! a loop that may see the value of an earlier round, or one from before the loop, extends the
+//! time to the whole loop. A local that may be read before it is set, for its default value,
+//! is left alone.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType, WasmModule}
+use compiler.codegen.wasm_type_util.{val_type_eq}
+
+// A block or an `if` whose end is reached from several places.
+type Join = .{
+  label: String,
+  // The length of the trail at its start.
+  start: Int,
+  // The locals that were set on every way to its end so far, or `.None` without one.
+  set_on_all: Vector<Int>?,
+}
+
+type LoopStart = .{
+  label: String,
+  // The length of the trail, and the time.
+  start: Int,
+  first: Int,
+  // The locals that are needed in all of it.
+  carried: Vector<Int>,
+}
+
+type Scan = .{
+  // Counts the uses of locals.
+  time: Int,
+  // Per local: when it is needed, `first` being -1 for one without a use.
+  first: Vector<Int>,
+  last: Vector<Int>,
+  // Per local: whether it may be read before it is set.
+  read_unset: Vector<Bool>,
+  // Per local: the place of the entry of the trail that last set it on the way to this point,
+  // or -1.
+  set_at: Vector<Int>,
+  // The locals that were set on the way to this point, with their `set_at` from before.
+  trail: Vector<(Int, Int)>,
+  reachable: Bool,
+  loops: Vector<LoopStart>,
+  joins: Vector<Join>,
+  // Per local: the last question for which it was marked.
+  mark: Vector<Int>,
+  marks: Int,
+}
+
+pub fn share_locals(m: WasmModule) WasmModule {
+  m.funcs = collect f in m.funcs {
+    if f.locals.len() > 1 {
+      share_in_func(f)
+    } else {
+      f
+    }
+  }
+  m
+}
+
+fn share_in_func(f: FuncDef) FuncDef {
+  params := f.params.len()
+  count := params + f.locals.len()
+  none := Vector.make(count, -1)
+  scan := Scan.{
+    time: 0,
+    first: none,
+    last: none,
+    read_unset: Vector.make(count, false),
+    set_at: none,
+    trail: [],
+    reachable: true,
+    loops: [],
+    joins: [],
+    mark: none,
+    marks: 0,
+  }
+
+  // Parameters are set from the start.
+  for p in 0..params {
+    scan = .set_local(p)
+  }
+  scan = .scan_body(f.body)
+  assign_locals(f, scan)
+}
+
+// ── When a local is needed ──────────────────────────────────────────
+fn scan_body(s: Scan, body: Vector<Instr>) Scan {
+  for instr in body {
+    s = case instr {
+      .LocalGet(l) => s.read_local(l),
+      .LocalSet(l) => s.set_local(l),
+      .LocalTee(l) => s.set_local(l),
+      .If(_, then_body, else_body) => s.scan_if(then_body, else_body),
+      .Block(label, _, inner) => {
+        s.joins = .append(.{ label, start: s.trail.len(), set_on_all: .None })
+        s.scan_body(inner).reach_end().end_join()
+      },
+      .Loop(label, _, inner) => s.scan_loop(label, inner),
+      .Br(label) => s.jump(label).leave(),
+      .BrIf(label) => s.jump(label),
+      .BrTable(labels, default) => {
+        for label in labels {
+          s = .jump(label)
+        }
+        s.jump(default).leave()
+      },
+      .Return => s.leave(),
+      .ReturnCall(_) => s.leave(),
+      .ReturnCallRef(_) => s.leave(),
+      .Unreachable => s.leave(),
+      _ => s,
+    }
+  }
+  s
+}
+
+fn leave(s: Scan) Scan {
+  s.reachable = false
+  s
+}
+
+fn scan_if(s: Scan, then_body: Vector<Instr>, else_body: Vector<Instr>) Scan {
+  start := s.trail.len()
+  reachable := s.reachable
+
+  // No jump names the end of an `if`.
+  s.joins = .append(.{ label: "", start, set_on_all: .None })
+  s = .scan_body(then_body).reach_end().undo_to(start)
+  s.reachable = reachable
+  s.scan_body(else_body).reach_end().end_join()
+}
+
+fn scan_loop(s: Scan, label: String, body: Vector<Instr>) Scan {
+  s.loops = .append(.{ label, start: s.trail.len(), first: s.time, carried: [] })
+  s = .scan_body(body)
+  end := s.loops.len() - 1
+  for l in s.loops[end].carried {
+    s.last[l] = s.time
+  }
+  s.time = .inc()
+  s.loops = .drop_last()
+  s
+}
+
+fn read_local(s: Scan, l: Int) Scan {
+  s = .use_local(l)
+  if !s.reachable {
+    return s
+  }
+  at := s.set_at[l]
+  if at < 0 {
+    s.read_unset[l] = true
+    return s
+  }
+
+  // The outermost loop that the value comes into from outside or from an earlier round.
+  for loop, i in s.loops {
+    if loop.start > at {
+      if s.first[l] > loop.first {
+        s.first[l] = loop.first
+      }
+      s.loops[i].carried = .append(l)
+      return s
+    }
+  }
+  s
+}
+
+fn use_local(s: Scan, l: Int) Scan {
+  if s.first[l] < 0 {
+    s.first[l] = s.time
+  }
+  s.last[l] = s.time
+  s.time = .inc()
+  s
+}
+
+fn set_local(s: Scan, l: Int) Scan {
+  s = .use_local(l)
+  round := if s.loops.len() == 0 {
+    0
+  } else {
+    s.loops[s.loops.len() - 1].start
+  }
+  if s.set_at[l] >= round {
+    return s
+  }
+  s.note_set(l)
+}
+
+fn note_set(s: Scan, l: Int) Scan {
+  before := s.set_at[l]
+  s.set_at[l] = s.trail.len()
+  s.trail = .append((l, before))
+  s
+}
+
+fn undo_to(s: Scan, start: Int) Scan {
+  for s.trail.len() > start {
+    (l, before) := s.trail[s.trail.len() - 1]
+    s.set_at[l] = before
+    s.trail = .drop_last()
+  }
+  s
+}
+
+// ── Where ways meet ─────────────────────────────────────────────────
+fn jump(s: Scan, label: String) Scan {
+  if !s.reachable {
+    return s
+  }
+  for i in 0..s.joins.len() {
+    at := s.joins.len() - 1 - i
+    if s.joins[at].label == label {
+      return s.meet(at)
+    }
+  }
+
+  // The start of a loop.
+  s
+}
+
+// The end of the body of the innermost join.
+fn reach_end(s: Scan) Scan {
+  if s.reachable {
+    s.meet(s.joins.len() - 1)
+  } else {
+    s
+  }
+}
+
+fn meet(s: Scan, at: Int) Scan {
+  s.marks = .inc()
+  start := s.joins[at].start
+  case s.joins[at].set_on_all {
+    .None => {
+      set: Vector<Int> = []
+      for i in start..s.trail.len() {
+        l := s.trail[i]._0
+        if s.mark[l] != s.marks {
+          s.mark[l] = s.marks
+          set = .append(l)
+        }
+      }
+      s.joins[at].set_on_all = .Some(set)
+    },
+    .Some(before) => if before.len() > 0 {
+      for i in start..s.trail.len() {
+        s.mark[s.trail[i]._0] = s.marks
+      }
+      s.joins[at].set_on_all = .Some(before.filter(fn(l) { s.mark[l] == s.marks }))
+    },
+  }
+  s
+}
+
+fn end_join(s: Scan) Scan {
+  join := s.joins[s.joins.len() - 1]
+  s.joins = .drop_last()
+  s = .undo_to(join.start)
+  case join.set_on_all {
+    .Some(locals) => {
+      s.reachable = true
+      for l in locals {
+        s = .note_set(l)
+      }
+    },
+    .None => s.reachable = false,
+  }
+  s
+}
+
+// ── Which locals become one ─────────────────────────────────────────
+// A local of the new function, and when the last variable that has it is needed last.
+type Shared = .{ index: Int, ty: ValType, until: Int }
+
+fn assign_locals(f: FuncDef, scan: Scan) FuncDef {
+  params := f.params.len()
+  new_index := collect i in 0..scan.first.len() {
+    i
+  }
+  locals: Vector<ValType> = []
+  shared: Vector<Shared> = []
+  used := collect i in params..scan.first.len() {
+    if scan.first[i] < 0 {
+      continue
+    }
+    i
+  }
+
+  for i in used.sort_by(fn(a, b) { scan.first[a].compare(scan.first[b]) }) {
+    ty := f.locals[i - params]
+    index := params + locals.len()
+    found := if scan.read_unset[i] {
+      -1
+    } else {
+      free_local(shared, ty, scan.first[i])
+    }
+    if found >= 0 {
+      new_index[i] = shared[found].index
+      shared[found].until = scan.last[i]
+    } else {
+      new_index[i] = index
+      locals = .append(ty)
+      if !scan.read_unset[i] {
+        shared = .append(.{ index, ty, until: scan.last[i] })
+      }
+    }
+  }
+
+  f.locals = locals
+  f.body = rename(f.body, new_index)
+  f
+}
+
+fn free_local(shared: Vector<Shared>, ty: ValType, from: Int) Int {
+  for s, i in shared {
+    if s.until < from and val_type_eq(s.ty, ty) {
+      return i
+    }
+  }
+  -1
+}
+
+fn rename(body: Vector<Instr>, new_index: Vector<Int>) Vector<Instr> {
+  collect instr in body {
+    case instr {
+      .LocalGet(l) => .LocalGet(new_index[l]),
+      .LocalSet(l) => .LocalSet(new_index[l]),
+      .LocalTee(l) => .LocalTee(new_index[l]),
+      .If(ty, a, b) => .If(ty, rename(a, new_index), rename(b, new_index)),
+      .Block(label, ty, inner) => .Block(label, ty, rename(inner, new_index)),
+      .Loop(label, ty, inner) => .Loop(label, ty, rename(inner, new_index)),
+      _ => instr,
+    }
+  }
+}

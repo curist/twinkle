@@ -164,6 +164,7 @@ use .suites.semantic_closure_rebinding_suite
 use .suites.semantic_control_flow_suite
 use .suites.semantic_suite
 use .suites.semantic_tree_stringify_suite
+use .suites.share_locals_suite
 use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
@@ -261,6 +262,7 @@ runner.run_all([
   resolver_suite.suite(),
   never_completes_suite.suite(),
   never_types_suite.suite(),
+  share_locals_suite.suite(),
   short_forms_suite.suite(),
   contract_method_suite.suite(),
   index_write_suite.suite(),
