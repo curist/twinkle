@@ -81,6 +81,13 @@ rt_BF := 32 // branching factor = 1 << 5
 
 rt_MASK := 31 // rt_BF - 1
 
+// The sizes of the first two arrays that a new vector is filled in. The third is a full leaf.
+// Doubling from 4 takes one array more, which made vectors of 17 to 30 elements slower than
+// starting with a full leaf.
+first_ROOM := 4
+
+second_ROOM := 12
+
 // A root with at most this many grandchildren is replaced by one node holding them
 // all. Half of rt_BF leaves room to grow, so a vector whose length moves back and
 // forth across the limit does not gain and lose a level each time.
@@ -380,6 +387,8 @@ pub fn module() WasmModule {
     family_boxed().pvec_builder_new_fn(),
     builder_from_fn(),
     builder_push_fn(),
+    more_leaf_room_fn(),
+    with_last_leaf_fn(),
     family_boxed().pvec_builder_append_leaf_range_fn(),
     builder_extend_node_fn(),
     builder_extend_fn(),
@@ -5883,6 +5892,120 @@ fn builder_push_fn() FuncDef {
         ],
       ),
     ],
+  }
+}
+
+// more_leaf_room(leaf: Array?, before: PVec?) -> (leaf: Array, count: i32, before: PVec)
+//
+// For compiled code that fills a new vector without a builder. `leaf` is full, and `before`
+// holds what comes before it. Gives an array with room and the number of elements in it. The
+// first leaf grows step by step, since most vectors are short. Later ones start at full size.
+fn more_leaf_room_fn() FuncDef {
+  // L2=count, L3=new leaf
+  ta := t_ARRAY
+  .{
+    name: "more_leaf_room",
+    params: [arr_null(), pvec_null()],
+    results: [arr_ref(), .I32, pvec_ref()],
+    locals: [.I32, arr_null()],
+    body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .LocalSet(2),
+      .LocalGet(2),
+      .I32Const(rt_BF),
+      .I32Eq,
+      .If(
+        .None,
+        [
+          .I32Const(rt_BF),
+          .ArrayNewDefault(ta),
+          .I32Const(0),
+          .LocalGet(1),
+          .RefAsNonNull,
+          .LocalGet(0),
+          .RefAsNonNull,
+          .Call("promote_full_tail"),
+          .Return,
+        ],
+        [],
+      ),
+      .I32Const(second_ROOM),
+      .I32Const(rt_BF),
+      .LocalGet(2),
+      .I32Const(first_ROOM),
+      .I32Eq,
+      .Select,
+      .I32Const(first_ROOM),
+      .LocalGet(2),
+      .Select,
+      .ArrayNewDefault(ta),
+      .LocalSet(3),
+      .LocalGet(3),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(2),
+      .ArrayCopy(ta, ta),
+      .LocalGet(3),
+      .RefAsNonNull,
+      .LocalGet(2),
+      .LocalGet(1),
+      .RefAsNonNull,
+    ],
+  }
+}
+
+// with_last_leaf(leaf: Array?, count: i32, before: PVec?) -> PVec
+//
+// The vector of `before` and the first `count` elements of `leaf`, at least one. The length of
+// a last leaf is the number of its elements, so it takes over a full one and copies any other.
+fn with_last_leaf_fn() FuncDef {
+  ta := t_ARRAY
+  field := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(2), .RefAsNonNull, .StructGet(t_PVEC, i)]
+  }
+
+  // L3=exact leaf
+  .{
+    name: "with_last_leaf",
+    params: [arr_null(), .I32, pvec_null()],
+    results: [pvec_ref()],
+    locals: [arr_null()],
+    body: [
+      Instr.LocalGet(1),
+      .LocalGet(0),
+      .RefAsNonNull,
+      .ArrayLen,
+      .I32LtU,
+      .If(
+        .None,
+        [
+          .LocalGet(1),
+          .ArrayNewDefault(ta),
+          .LocalSet(3),
+          .LocalGet(3),
+          .RefAsNonNull,
+          .I32Const(0),
+          .LocalGet(0),
+          .RefAsNonNull,
+          .I32Const(0),
+          .LocalGet(1),
+          .ArrayCopy(ta, ta),
+          .LocalGet(3),
+          .LocalSet(0),
+        ],
+        [],
+      ),
+    ]
+      .concat(field(pv_LEN))
+      .concat([.LocalGet(1), .I32Add])
+      .concat(field(pv_SHIFT))
+      .concat(field(pv_ROOT))
+      .concat([.LocalGet(0), .RefAsNonNull, .StructNew(t_PVEC)]),
   }
 }
 

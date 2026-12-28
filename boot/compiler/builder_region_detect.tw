@@ -53,8 +53,9 @@ pub type RegionCandidate = .{
 
 // `any_fold`: folds may also be conditional, in inner loops, or several. That is for strings
 // and new vectors of unboxed elements, whose builder costs nothing until something is added.
-// Any other builder is too expensive for a loop that seldom folds, and for a short loop
-// that runs often.
+// A builder that goes on from a vector is too expensive for a loop that seldom folds, and for a
+// short loop that runs often. New vectors of boxed elements cost nothing in advance either, but
+// a few elements are still slower to collect than to append when several vectors share a loop.
 type SeedFamily = .{ push_id: FuncId, family: String, from_base: Bool, any_fold: Bool }
 
 type ScanResult = .{ ok: Bool, fold_sites: Vector<LocalId>, reason: String }

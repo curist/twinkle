@@ -1,5 +1,4 @@
-//! Finds the new vectors of unboxed elements, and the strings, that are filled without a
-//! builder object.
+//! Finds the new vectors, and the strings, that are filled without a builder object.
 //!
 //! `collect`, and a loop that only appends to a new vector, use `builder_new`, `builder_push`
 //! and `builder_freeze`. If that is all a function does with a builder, its array and the
@@ -12,6 +11,9 @@
 //! loop around it follows from how builders are made: it is in the same body as `builder_new`.
 //! A string is copied, so it may be finished in several places.
 //!
+//! A vector of boxed elements is a tree with leaves of 32 elements. The array is its last leaf
+//! here, and what comes before that is a third variable.
+//!
 //! The builder of a string is always held like that, as a string and an array with what
 //! follows it. The first arrays are the strings that were appended, which others may know. An
 //! array that may be written to is always longer than what is in it, and only the function
@@ -23,8 +25,8 @@ use compiler.backend.prepared_ir.{
 use compiler.builtins.{BuiltinRegistry}
 use compiler.elem_family.{ElemFamily, all_families}
 
-// Elements of a vector, or the bytes of a string.
-pub type Filling = { Elements(ElemFamily), Text }
+// Unboxed elements of a vector, boxed ones, or the bytes of a string.
+pub type Filling = { Elements(ElemFamily), Boxed, Text }
 
 // `Length` is for strings only.
 pub type BuilderStep = { New(Filling), Push, Length, Freeze }
@@ -47,6 +49,9 @@ pub fn builder_steps(builtins: BuiltinRegistry) Dict<Int, BuilderStep> {
     out[builtins.id("vector$builder_push_raw${f.suffix}").id] = .Push
     out[builtins.id("vector$builder_freeze${f.suffix}").id] = .Freeze
   }
+  out[builtins.id("vector$builder_new").id] = .New(.Boxed)
+  out[builtins.id("vector$builder_push").id] = .Push
+  out[builtins.id("vector$builder_freeze").id] = .Freeze
   out[builtins.id("string$builder_from").id] = .New(.Text)
   out[builtins.id("string$builder_extend").id] = .Push
   out[builtins.id("string$builder_len").id] = .Length

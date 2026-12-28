@@ -1,0 +1,387 @@
+// Vectors of every type of element made by `collect`, with as many elements as fit in the
+// arrays that they are collected in, one less and one more. Each is compared with a vector that
+// is put together from parts, then changed, cut and joined next to a version that is kept.
+type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
+
+type Point = .{ x: Int, name: String }
+
+type Shape = { Empty, Circle(Int), Label(String, Int) }
+
+type Color = { Red, Green, Blue }
+
+failed: Cell<Int> = Cell.new(0)
+
+fn check<T>(e: Elems<T>, what: String, got: Vector<T>, len: Int, want: fn(Int) Int) Void {
+  text := e.text
+  make := e.make
+  wrong := cond {
+    got.len() != len => .Some("length ${got.len()}, want ${len}"),
+    got.get(len).is_some() => .Some("there is an element after the last"),
+    _ => {
+      i := 0
+      found: String? = .None
+      for x in got {
+        w := text(make(want(i)))
+        if text(x) != w or text(got[i]) != w {
+          found = .Some("${text(x)} and ${text(got[i])} at ${i} of ${len}, want ${w}")
+          break
+        }
+        i = i + 1
+      }
+      found
+    },
+  }
+  case wrong {
+    .Some(w) => {
+      println("${e.name} ${what}: ${w}")
+      failed.set(failed.get() + 1)
+    },
+    .None => {},
+  }
+}
+
+// Every way to change `xs`, which stays as it is.
+fn check_all<T>(e: Elems<T>, what: String, xs: Vector<T>, n: Int) Void {
+  make := e.make
+  same := fn(i: Int) Int { i }
+  check(e, what, xs, n, same)
+  longer := xs
+  for i in 0..70 {
+    longer = .append(make(n + i))
+  }
+  check(e, "${what}, appended", longer, n + 70, same)
+  shorter := longer
+  for _ in 0..70 {
+    shorter = .drop_last()
+  }
+  check(e, "${what}, and dropped", shorter, n, same)
+  if n > 0 {
+    changed := xs
+    for i in [0, n / 2, n - 1] {
+      changed[i] = make(i + 5000)
+    }
+    check(
+      e,
+      "${what}, changed",
+      changed,
+      n,
+      fn(i) {
+        if i == 0 or i == n / 2 or i == n - 1 {
+          i + 5000
+        } else {
+          i
+        }
+      },
+    )
+    less := xs.drop_last()
+    check(e, "${what}, one less", less, n - 1, same)
+    check(
+      e,
+      "${what}, another last",
+      less.append(make(7)),
+      n,
+      fn(i) {
+        if i == n - 1 {
+          7
+        } else {
+          i
+        }
+      },
+    )
+  }
+  check(e, "${what}, twice", xs.concat(xs), 2 * n, fn(i) { i % n })
+  check(e, "${what}, before one", xs.concat([make(n)]), n + 1, same)
+  check(
+    e,
+    "${what}, after one",
+    [make(0)].concat(xs),
+    n + 1,
+    fn(i) {
+      if i == 0 {
+        0
+      } else {
+        i - 1
+      }
+    },
+  )
+  for from in [0, 1, n / 2, n - 32] {
+    for to in [n, n - 1, n / 2 + 1] {
+      if from >= 0 and from <= to and to <= n {
+        check(e, "${what}, ${from}..${to}", xs.slice(from, to), to - from, fn(i) { i + from })
+      }
+    }
+  }
+  check(e, "${what}, afterwards", xs, n, same)
+}
+
+fn collected<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  collect i in 0..n {
+    make(i)
+  }
+}
+
+fn every_other<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  collect i in 0..2 * n {
+    if i % 2 == 1 {
+      continue
+    }
+    make(i / 2)
+  }
+}
+
+fn appended<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    out = .append(make(i))
+  }
+  out
+}
+
+fn main_for<T>(e: Elems<T>) Void {
+  make := e.make
+  for n in [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    15,
+    16,
+    17,
+    31,
+    32,
+    33,
+    63,
+    64,
+    65,
+    1023,
+    1024,
+    1025,
+    1055,
+    1056,
+    1057,
+    1088,
+    1089,
+  ] {
+    check_all(e, "collected ${n}", collected(e, n), n)
+    check_all(e, "every other ${n}", every_other(e, n), n)
+    check_all(e, "appended ${n}", appended(e, n), n)
+  }
+
+  // One after the other from the same loop: none may share its array with the next.
+  rows := collect n in 0..70 {
+    collect i in 0..n {
+      make(i)
+    }
+  }
+  for row, n in rows {
+    if n > 0 {
+      row[n - 1] = make(9)
+    }
+  }
+  for row, n in rows {
+    check(e, "row ${n}", row, n, fn(i) { i })
+  }
+}
+
+main_for(Elems.{
+  name: "Int",
+  make: fn(i: Int) Int { i },
+  text: fn(x: Int) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Float",
+  make: fn(i: Int) Float { i.to_float() / 4.0 },
+  text: fn(x: Float) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Bool",
+  make: fn(i: Int) Bool { i % 3 == 0 },
+  text: fn(x: Bool) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Byte",
+  make: fn(i: Int) Byte { Byte.from_int(i % 256).unwrap() },
+  text: fn(x: Byte) String {
+    "${x.to_int()}"
+  },
+})
+main_for(Elems.{
+  name: "String",
+  make: fn(i: Int) String {
+    "${i}"
+  },
+  text: fn(x: String) String { x },
+})
+main_for(Elems.{
+  name: "Point",
+  make: fn(i: Int) Point {
+    .{ x: i, name: "p${i}" }
+  },
+  text: fn(x: Point) String {
+    "${x.x} ${x.name}"
+  },
+})
+main_for(Elems.{
+  name: "Shape",
+  make: fn(i: Int) Shape {
+    cond {
+      i % 3 == 0 => .Empty,
+      i % 3 == 1 => .Circle(i),
+      _ => .Label("l", i),
+    }
+  },
+  text: fn(x: Shape) String {
+    case x {
+      .Empty => "empty",
+      .Circle(r) => "circle ${r}",
+      .Label(s, k) => "${s} ${k}",
+    }
+  },
+})
+main_for(Elems.{
+  name: "Color",
+  make: fn(i: Int) Color {
+    cond {
+      i % 3 == 0 => .Red,
+      i % 3 == 1 => .Green,
+      _ => .Blue,
+    }
+  },
+  text: fn(x: Color) String {
+    case x {
+      .Red => "red",
+      .Green => "green",
+      .Blue => "blue",
+    }
+  },
+})
+main_for(Elems.{
+  name: "Int?",
+  make: fn(i: Int) Int? {
+    if i % 4 == 0 {
+      .None
+    } else {
+      .Some(i)
+    }
+  },
+  text: fn(x: Int?) String {
+    case x {
+      .Some(k) => "some ${k}",
+      .None => "none",
+    }
+  },
+})
+main_for(Elems.{
+  name: "String?",
+  make: fn(i: Int) String? {
+    if i % 4 == 0 {
+      .None
+    } else {
+      .Some("${i}")
+    }
+  },
+  text: fn(x: String?) String {
+    case x {
+      .Some(k) => "some ${k}",
+      .None => "none",
+    }
+  },
+})
+main_for(Elems.{
+  name: "Result",
+  make: fn(i: Int) Result<Int, String> {
+    if i % 4 == 0 {
+      .Err("${i}")
+    } else {
+      .Ok(i)
+    }
+  },
+  text: fn(x: Result<Int, String>) String {
+    case x {
+      .Ok(k) => "ok ${k}",
+      .Err(k) => "err ${k}",
+    }
+  },
+})
+main_for(Elems.{
+  name: "(Int, String)",
+  make: fn(i: Int) (Int, String) {
+    (i, "t${i}")
+  },
+  text: fn(x: (Int, String)) String {
+    (a, b) := x
+    "${a} ${b}"
+  },
+})
+main_for(Elems.{
+  name: "Vector<Int>",
+  make: fn(i: Int) Vector<Int> {
+    [i, i + 1]
+  },
+  text: fn(x: Vector<Int>) String {
+    "${x[0]} ${x[1]}"
+  },
+})
+main_for(Elems.{
+  name: "Vector<String>",
+  make: fn(i: Int) Vector<String> {
+    if i % 5 == 0 {
+      []
+    } else {
+      ["${i}"]
+    }
+  },
+  text: fn(x: Vector<String>) String { x.join(",") },
+})
+main_for(Elems.{
+  name: "Dict<Int, Int>",
+  make: fn(i: Int) Dict<Int, Int> {
+    d: Dict<Int, Int> = Dict.new()
+    d[i] = i * 2
+    d
+  },
+  text: fn(x: Dict<Int, Int>) String {
+    "${x.get(x.keys()[0]).unwrap()}"
+  },
+})
+main_for(Elems.{
+  name: "fn() Int",
+  make: fn(i: Int) fn() Int {
+    fn() { i * 3 }
+  },
+  text: fn(x: fn() Int) String {
+    "${x()}"
+  },
+})
+main_for(Elems.{
+  name: "Void",
+  make: fn(i: Int) Void {
+    {}
+  },
+  text: fn(x: Void) String { "void" },
+})
+main_for(Elems.{
+  name: "Cell<Int>",
+  make: fn(i: Int) Cell<Int> { Cell.new(i) },
+  text: fn(x: Cell<Int>) String {
+    "${x.get()}"
+  },
+})
+
+if failed.get() > 0 {
+  error("${failed.get()} mismatches")
+}

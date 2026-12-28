@@ -100,6 +100,29 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
   assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
 }
 
+// The same for boxed elements, where the vector is a tree. A loop that may append seldom still
+// appends one by one.
+fn test_new_vectors_of_boxed_elements_need_no_builder() Result<Void, String> {
+  for elem in [("String", "\"\${i}\""), ("Int?", ".Some(i)"), ("Vector<Int>", "[i]")] {
+    (ty, x) := elem
+    for body in [
+      "ys: Vector<${ty}> = collect i in 0..n { ${x} }",
+      "ys: Vector<${ty}> = collect i in 0..n { if i == 3 { break }  if i == 2 { continue }\n  ${x} }",
+      "ys := collect i in 0..n { zs: Vector<${ty}> = collect i in 0..i { ${x} }  zs[i / 2] }",
+      "ys: Vector<${ty}> = []  for i in 0..n { ys = .append(${x}) }",
+    ] {
+      code := try codegen_harness.user_func_wat(
+        "fn f(n: Int) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3))\n",
+        "f",
+      )
+      try assert.is_true(code.contains("call $rt_arr__with_last_leaf"))
+      try assert.is_false(code.contains("call $rt_arr__builder"))
+      try assert.is_false(code.contains("call $rt_arr__push"))
+    }
+  }
+  .Ok({})
+}
+
 // Loops that append to `s`. The variables `xs`, `b` and `n` are there already.
 loops_that_grow := [
   "for x in xs { s = .concat(x) }",
@@ -274,27 +297,30 @@ fn test_many_module_variables() Result<Void, String> {
 fn test_nothing_uses_a_finished_array() Result<Void, String> {
   b := builtins.make_builtin_registry()
   call := fn(name: String, args: Vector<PreparedAtom>) PreparedOp {
-    .ACall(.AGlobalFunc(b.id("vector$${name}_i64")), args)
+    .ACall(.AGlobalFunc(b.id("vector$builder_${name}")), args)
   }
   builder := PreparedAtom.ASlot(.{ id: 0 })
-  push := call("builder_push_raw", [builder, .ALitInt(1)])
-  finish := call("builder_freeze", [builder])
-  found := fn(ops: Vector<PreparedOp>) Int {
-    body := PreparedExpr.Return(.None)
-    for op, i in [call("builder_new", [])].concat(ops).reverse() {
-      body = .Let(.{ id: ops.len() - i }, op, span.unknown(), body)
+  for names in [("new_i64", "push_raw_i64", "freeze_i64"), ("new", "push", "freeze")] {
+    (new_name, push_name, freeze_name) := names
+    push := call(push_name, [builder, .ALitInt(1)])
+    finish := call(freeze_name, [builder])
+    found := fn(ops: Vector<PreparedOp>) Int {
+      body := PreparedExpr.Return(.None)
+      for op, i in [call(new_name, [])].concat(ops).reverse() {
+        body = .Let(.{ id: ops.len() - i }, op, span.unknown(), body)
+      }
+      find_growing_arrays(body, builder_steps(b)).len()
     }
-    find_growing_arrays(body, builder_steps(b)).len()
+    try assert.equal(found([push, push, finish]), 1)
+    try assert.equal(found([push, finish, finish]), 0)
+    try assert.equal(found([push, finish, push]), 0)
   }
-  try assert.equal(found([push, push, finish]), 1)
-  try assert.equal(found([push, finish, finish]), 0)
-  try assert.equal(found([push, finish, push]), 0)
 
   // A string is a copy, and may be finished wherever it is returned.
   text := fn(name: String, args: Vector<PreparedAtom>) PreparedOp {
     .ACall(.AGlobalFunc(b.id("string$builder_${name}")), args)
   }
-  finish = text("freeze", [builder])
+  finish := text("freeze", [builder])
   body := PreparedExpr.Return(.None)
   for op, i in [finish, text("len", [builder]), finish, text("from", [.ALitStr("")])] {
     body = .Let(.{ id: 3 - i }, op, span.unknown(), body)
@@ -341,7 +367,15 @@ pub fn suite() runner.Suite {
       "a collected vector has the elements of its loop, however the loop ends",
       fn() Result<Void, String> { assert_fixture_runs("vector_collect") },
     )
+    .test(
+      "a collected vector of any type of element can be changed, cut and joined",
+      fn() Result<Void, String> { assert_fixture_runs("collected_elements") },
+    )
     .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
+    .test(
+      "a new vector of boxed elements is filled without a builder",
+      test_new_vectors_of_boxed_elements_need_no_builder,
+    )
     .test(
       "a string that grows in a loop has its parts in order, and no other string changes",
       fn() Result<Void, String> { assert_fixture_runs("string_loops") },
