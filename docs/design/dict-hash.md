@@ -13,7 +13,7 @@ them nobody can say which keys meet.
 
 Nobody who writes, builds or runs a program does anything for this. A program that has dicts
 imports `twinkle_runtime.random_i64`, which every runtime of Twinkle provides, backed by
-`crypto.getRandomValues`. A function in the start section of the module draws the secrets, so they
+`crypto.getRandomValues` or, in Node, by `node:crypto`. A function in the start section of the module draws the secrets, so they
 are there before any code of the program runs, and no host can forget it. They are kept in
 globals that are not exported.
 

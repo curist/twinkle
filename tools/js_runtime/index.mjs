@@ -10,7 +10,8 @@ import { readFileSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { resolve, dirname, join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { loadLibBytes, runWasmBytesAsync } from "./runtime.mjs";
-import { enlargeWasmStacks, nodeHost } from "./node_host.mjs";
+import { enlargeWasmStacks } from "./node_host.mjs";
+import { nodeOnlyHost } from "./node_only_host.mjs";
 
 const here = import.meta.dirname;
 
@@ -92,7 +93,7 @@ export async function compile(input, opts = {}) {
       env: process.env,
       stdout: out,
       stderr: err,
-      host: nodeHost,
+      host: nodeOnlyHost,
     });
     if (code !== 0) {
       throw new Error(`Twinkle compilation failed (exit ${code}):\n${err.text() || out.text()}`);
@@ -125,7 +126,7 @@ export async function loadLib(wasm, opts = {}) {
     env: opts.env ?? process.env,
     stdout: opts.stdout ?? process.stdout,
     stderr: opts.stderr ?? process.stderr,
-    host: nodeHost,
+    host: nodeOnlyHost,
     imports: opts.imports ?? {},
   });
 }
@@ -145,7 +146,7 @@ export async function run(wasmBytes, opts = {}) {
     env: opts.env ?? process.env,
     stdout: opts.stdout ?? process.stdout,
     stderr: opts.stderr ?? process.stderr,
-    host: nodeHost,
+    host: nodeOnlyHost,
     imports: opts.imports ?? {},
   });
 }

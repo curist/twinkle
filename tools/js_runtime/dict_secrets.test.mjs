@@ -4,20 +4,28 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compile, loadLib, run } from "./index.mjs";
+import { nodeOnlyHost } from "./node_only_host.mjs";
 
 const fixture = (name) =>
   readFileSync(fileURLToPath(new URL(`../../boot/tests/fixtures/dict_secrets/${name}.tw`, import.meta.url)), "utf8");
 
-// Runs `body` while `value` is the `crypto` of this process.
-async function withCrypto(value, body) {
+// Runs `body` while the host has `randomI64`, if that is given, and `crypto` is the getter of
+// `globalThis.crypto`.
+async function withSources(randomI64, crypto, body) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
-  Object.defineProperty(globalThis, "crypto", { value, configurable: true });
+  const ofHost = nodeOnlyHost.randomI64;
+  Object.defineProperty(globalThis, "crypto", { get: crypto, configurable: true });
+  nodeOnlyHost.randomI64 = randomI64;
   try {
     return await body();
   } finally {
+    nodeOnlyHost.randomI64 = ofHost;
     Object.defineProperty(globalThis, "crypto", original);
   }
 }
+
+// Runs `body` while `value` is the `crypto` of this process and the host has no source.
+const withCrypto = (value, body) => withSources(undefined, () => value, body);
 
 function numbers(next) {
   const source = {
@@ -72,6 +80,22 @@ test("each start of a program has secrets of its own", async () => {
     assert.ok(once > 0);
     assert.equal(crypto.drawn, 2 * once);
   });
+});
+
+test("the source of the host comes first, and then nothing else is touched", async () => {
+  const program = await compile({ source: fixture("behaviour") });
+  let drawn = 0;
+  const untouched = () => { throw new Error("globalThis.crypto is slow to set up"); };
+  await withSources(() => BigInt(++drawn) * 0x9e3779b97f4a7c15n & 0x7fffffffffffffffn, untouched, async () => {
+    assert.equal(await run(program), 0);
+  });
+  assert.ok(drawn > 0);
+});
+
+test("Node has a source of its own, with new numbers on each call", () => {
+  const seen = new Set(Array.from({ length: 100 }, () => nodeOnlyHost.randomI64()));
+  assert.equal(seen.size, 100);
+  assert.ok([...seen].some((x) => x < 0n) && [...seen].some((x) => x > 0xffffffffn));
 });
 
 test("a program without dicts needs no source of random numbers", async () => {

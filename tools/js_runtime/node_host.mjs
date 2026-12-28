@@ -17,6 +17,8 @@
 //   readStdin(maxBytes, timeoutMs, runtime)      -> Uint8Array   (sync)
 //   readStdinAsync(maxBytes, timeoutMs, runtime) -> Promise<Uint8Array>
 //   isTerminal(fd, runtime) -> boolean            (fd 0/1/2)
+//   randomI64() -> bigint   (optional: 64 random bits, fit for secrets; without it the
+//                            runtime takes them from globalThis.crypto)
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 

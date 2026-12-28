@@ -127,8 +127,11 @@ so before `__twinkle_start` and while the module is being instantiated, and keep
 the secrets of the hash of dict keys: whoever chooses the keys of a dict must not be able to
 choose many with the same hash. See [../design/dict-hash.md](../design/dict-hash.md).
 
-The JS runtime takes the numbers from `crypto.getRandomValues`. If the engine does not have
-that, there is no `random_i64`, and a program with dicts does not load.
+The JS runtime takes the numbers from `randomI64()` of the host adapter if it has that. The
+adapter for Node does, with `randomFillSync` of `node:crypto`, because Node takes longer to set up
+`globalThis.crypto`. Otherwise they come from `crypto.getRandomValues`, as in Deno and browsers. If
+the engine does not have that either, there is no `random_i64`, and a program with dicts does not
+load.
 
 Source: `boot/compiler/codegen/runtime/dict_hash.tw`. The stage0 compiler, which only builds the
 boot compiler, has a hash without secrets and does not import the function.

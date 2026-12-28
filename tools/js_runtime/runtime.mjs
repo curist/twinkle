@@ -539,10 +539,13 @@ function makeHostImports(b, runtime) {
 
     // --- Random numbers ---
     // The secrets of the hash of dict keys. Without a source of good random numbers there is
-    // no such function, and a module that needs it does not load.
-    ...(globalThis.crypto?.getRandomValues && {
-      random_i64: () => crypto.getRandomValues(new BigInt64Array(1))[0],
-    }),
+    // no such function, and a module that needs it does not load. `globalThis.crypto` is not
+    // even looked at if the host has a source, since that can take a while in Node.
+    ...(runtime.host.randomI64
+      ? { random_i64: () => runtime.host.randomI64() }
+      : globalThis.crypto?.getRandomValues && {
+        random_i64: () => crypto.getRandomValues(new BigInt64Array(1))[0],
+      }),
     // sleep / stdin reads / run_wasm get re-pointed at suspending versions in
     // the JSPI block (runWasmBytesAsync); these are the synchronous fallbacks.
     sleep: (_ms) => {
