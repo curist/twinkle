@@ -33,8 +33,13 @@ pub fn emit_array_literal(
     .Vector(inner) => inner,
     _ => error("emit_array_literal: expected Vector result, got ${mono_to_key(result_mono)}"),
   }
+  fam := elem_family_of(result_mono)
+  if n == 0 {
+    // All empty vectors may be the same one, as an append makes a new vector.
+    return buf.append(.GlobalGet("rt_arr__empty_pvec${fam.map(fn(f) { f.suffix }).unwrap_or("")}"))
+  }
   elem_vt := val_type_of_mono(elem_mono, ctx.env)
-  case elem_family_of(result_mono) {
+  case fam {
     .Some(fam) => return emit_typed_literal(items, fam, elem_mono, ctx, buf, fns),
     .None => {},
   }
