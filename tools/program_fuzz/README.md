@@ -33,6 +33,7 @@ python3 tools/program_fuzz/run.py --help
 | `dicts` | dicts from empty to some thousand entries under several names, in records, vectors, enums, cells, closures, tasks and other dicts, updated in turn, also while a loop goes over them | the same operations on dicts in Python that are never changed |
 | `function_values` | functions of every kind as values, sent through each place that a value can take | a model |
 | `options` | options and results of random types that functions take, return, leave early with and keep in records, vectors, cells and closures, called directly, last, as values and through variables of the program | the same functions in Python |
+| `iterators` | loops and `collect` over iterators and chains of them, with states and values of several types, left early, used again, and with step functions that print or fail | an iterator in Python whose state cannot change |
 
 ## A failure
 
