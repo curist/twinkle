@@ -401,8 +401,10 @@ pub fn substring(s: String, start: Int, end: Int) String {
 /// Return the number of Unicode scalars.
 pub fn char_len(s: String) Int {
   count := 0
+  pos := 0
 
-  for ch in s.chars() {
+  for pos < s.len() {
+    pos = pos + cp_len(s, pos)
     count = count + 1
   }
 
