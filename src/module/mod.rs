@@ -52,6 +52,30 @@ trait ModuleSourceAdapter {
     fn prelude_root(&self) -> PathBuf;
 }
 
+/// The boot compiler has these two builtins for the iterators of the prelude, with which a step
+/// makes no iterator. Here the state of an iterator is the iterator itself.
+const ITERATOR_BUILTINS: &str = r#"
+fn __iterator_state<T>(it: Iterator<T>) Iterator<T> {
+  it
+}
+
+fn __iterator_advance<T>(it: Iterator<T>, state: Iterator<T>) UnfoldStep<T, Iterator<T>> {
+  case Iterator.next(state) {
+    .Some(item) => UnfoldStep.Yield(item.value, item.rest),
+    .None => UnfoldStep.Done,
+  }
+}
+"#;
+
+fn read_module(adapter: &dyn ModuleSourceAdapter, canonical: &Path) -> Result<String> {
+    let source = adapter.read_source(canonical)?;
+    let iterators = adapter.canonicalize(&adapter.prelude_root().join("iterator.tw"));
+    if canonical == iterators {
+        return Ok(source + ITERATOR_BUILTINS);
+    }
+    Ok(source)
+}
+
 struct FsModuleSourceAdapter;
 
 impl ModuleSourceAdapter for FsModuleSourceAdapter {
@@ -557,7 +581,7 @@ fn compute_prelude_method_exports<A: ModuleSourceAdapter>(
                 .and_then(|s| s.to_str())
                 .unwrap_or("unknown")
         );
-        let source = adapter.read_source(&canonical)?;
+        let source = read_module(adapter, &canonical)?;
         let parsed = crate::query::api::parse_source_module(&source, &canonical)?;
         let resolved = match resolve_stage_internal(
             &parsed.ast,
@@ -636,7 +660,7 @@ fn compile_module_with_adapter<A: ModuleSourceAdapter>(
     }
 
     // Parse
-    let source = adapter.read_source(&canonical)?;
+    let source = read_module(adapter, &canonical)?;
     let source_hash = query_keys::hash_text(&source);
     let parsed_stage_runner = ModuleStageRunner::new(&canonical, source_hash, 0, 0, false);
     let parsed_result =

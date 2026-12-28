@@ -946,6 +946,33 @@ println("${collect x in count(4) {
     );
 }
 
+/// The functions of the prelude on iterators use builtins of the boot compiler, for which stage0 has
+/// functions of its own.
+#[test]
+fn chains_of_iterators() {
+    let source = r#"
+fn count_to(n: Int) Iterator<Int> {
+  Iterator.unfold(0, fn(i: Int) {
+    if i < n { UnfoldStep.Yield(i, i + 1) } else { UnfoldStep.Done }
+  })
+}
+
+println("${count_to(4).map(fn(x: Int) { x * 2 }).to_vector()}")
+println("${count_to(7).filter(fn(x: Int) { x % 2 == 1 }).to_vector()}")
+println("${count_to(5).take(3).to_vector()} ${count_to(5).take(-2).to_vector()}")
+println("${count_to(5).drop(3).to_vector()} ${count_to(2).drop(5).to_vector()}")
+println("${count_to(9).take_while(fn(x: Int) { x < 4 }).to_vector()}")
+println("${count_to(9).map(fn(x: Int) { x * 5 % 9 }).drop_while(fn(x: Int) { x < 6 }).to_vector()}")
+names := count_to(6).drop(1).map(fn(x: Int) { "n${x}" }).filter(fn(s: String) { s != "n3" }).take(3)
+println("${names.to_vector().join(",")} ${names.to_vector().join(",")}")
+"#;
+
+    assert_eq!(
+        output_of("iterator-chains", source),
+        "[0, 2, 4, 6]\n[1, 3, 5]\n[0, 1, 2] []\n[3, 4] []\n[0, 1, 2, 3]\n[6, 2, 7, 3, 8, 4]\nn1,n2,n4 n1,n2,n4"
+    );
+}
+
 /// `count` functions, `f0` to the last one, of which each gives its number.
 fn numbered_functions(count: usize) -> String {
     (0..count)

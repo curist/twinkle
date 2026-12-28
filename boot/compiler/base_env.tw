@@ -1,5 +1,6 @@
 use @std.path
 
+use compiler.builtin_refs
 use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
@@ -429,10 +430,23 @@ pub fn builtin_env() ResolvedEnv {
   env
 }
 
-/// Register the internal linear-memory Buffer intrinsics (`__buf_*`). These are
-/// reached only through `@std.buffer`; they have no user-facing surface.
-pub fn add_internal_buf_builtins(env: ResolvedEnv) ResolvedEnv {
+/// Register the builtins that only the library may call: those of `@std.buffer` (`__buf_*`),
+/// and those that advance an iterator without making the one that is left (`__iterator_*`).
+pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
+  t := MonoType.Var("T")
+  iterator := builtin_refs.iterator_type(env, t)
+  advanced := builtin_refs.advanced_type(env, t)
   env
+    .add_function(builtin_sig("__iterator_state", ["T"], ["it"], [iterator], .Some(.Anyref_)))
+    .add_function(
+      builtin_sig(
+        "__iterator_advance",
+        ["T"],
+        ["it", "state"],
+        [iterator, .Anyref_],
+        .Some(advanced),
+      ),
+    )
     .add_function(builtin_sig("__buf_alloc", [], ["nbytes"], [.Int], .Some(.Int)))
     .add_function(builtin_sig("__buf_free", [], ["ptr"], [.Int], .Some(.Void)))
     .add_function(builtin_sig("__buf_load_u8", [], ["base", "i"], [.Int, .Int], .Some(.Int)))

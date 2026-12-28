@@ -40,6 +40,45 @@ fn test_loops_make_nothing() Result<Void, String> {
   .Ok({})
 }
 
+// The functions of a program and their code, without those for calls that erase types.
+fn typed_functions(wat: String) Vector<String> {
+  parts := wat.split("\n  (func ")
+  parts.slice(1, parts.len()).filter(fn(f) { !f.starts_with("$user__$tramp_") })
+}
+
+fn test_steps_of_chains() Result<Void, String> {
+  wat := try codegen_harness.codegen_src(
+    "${start}for x in count_to(9).map(fn(x) { x + 1 }).filter(fn(x) { x > 2 }).take_while(fn(x) { x < 8 }) {\n  println(x)\n}\n",
+  )
+  functions := typed_functions(wat)
+
+  // Each of the four functions that make an iterator does so once.
+  try assert.equal(
+    functions.map(fn(f) { count(f, "struct.new $user__$Iterator_") }).filter(fn(n) { n > 0 }),
+    [1, 1, 1, 1],
+  )
+  for f in functions {
+    try assert.equal(count(f, "struct.new $user__$IterItem$"), 0)
+    try assert.equal(count(f, "struct.new $user__$UnfoldStep$"), 0)
+  }
+  .Ok({})
+}
+
+fn test_the_state_of_an_iterator_has_no_name() Result<Void, String> {
+  source := "for x in [1] {\n  println(__iterator_state(x))\n}\n"
+  case codegen_harness.codegen_src(source) {
+    .Ok(_) => .Err("a program can call a builtin of the library"),
+    .Err(message) => assert.str_contains(message, "__iterator_state"),
+  }
+}
+
 pub fn suite() runner.Suite {
-  runner.suite("iterator loops").test("no objects in loops over iterators", test_loops_make_nothing)
+  runner
+    .suite("iterator loops")
+    .test("no objects in loops over iterators", test_loops_make_nothing)
+    .test("no iterators, items or steps in chains", test_steps_of_chains)
+    .test(
+      "only the library sees the state of an iterator",
+      test_the_state_of_an_iterator_has_no_name,
+    )
 }
