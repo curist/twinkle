@@ -1,0 +1,9 @@
+// Texts of eight bytes with one place in a table of 2048.
+use .chosen_keys.{hash_eight, letters, meeting, report, word}
+
+report(
+  meeting(600, fn(i) { hash_eight(word(letters(i))) }).map(letters),
+  collect i in 0..600 {
+    letters(i)
+  },
+)

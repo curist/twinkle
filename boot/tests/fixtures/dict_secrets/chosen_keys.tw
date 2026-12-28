@@ -1,11 +1,25 @@
 // For programs that choose their keys as somebody does who believes the secrets of the hash to
 // be the constants of wyhash, which everybody knows.
-use @std.date
 use @std.proc
 
+use .hooks
+
 low := 4294967295
-pub s0 := -1800455987208640293
-pub s1 := -6884282663029611473
+pub secrets := [
+  -1800455987208640293,
+  -6884282663029611473,
+  -8167223561372836125,
+  6380440055042464963,
+]
+
+// Of the three parts of the hash. See `with_secrets`.
+fn number_secret(i: Int) Int {
+  secrets[(4 + i) % 4]
+}
+
+fn short_secret(i: Int) Int {
+  secrets[(7 + i) % 4]
+}
 
 pub fn mix(a: Int, b: Int) Int {
   t1 := (a & low) * (b >> 32 & low)
@@ -15,12 +29,61 @@ pub fn mix(a: Int, b: Int) Int {
   a * b ^ high + (t1 >> 32 & low) + (t2 >> 32 & low) + (cross >> 32 & low)
 }
 
-pub fn hash_int(v: Int) Int {
-  mix(s0 ^ 8, mix((v << 32 | v >> 32 & low) ^ s0, v ^ s1))
+fn from_upper_half(product: Int) Int {
+  t := product >> 32 & low
+  t = (t ^ t >> 16) * 73244475 & low
+  t = t ^ t >> 16
+  t << 32 | t
 }
 
-fn work<K>(keys: Vector<K>) Float {
-  from := date.now()
+pub fn hash_int(v: Int) Int {
+  from_upper_half(
+    (number_secret(0) + (v >> 32 & low)) * (number_secret(1) + (v & low)) + number_secret(2),
+  )
+}
+
+/// Of a text of eight bytes, with four in each half of `v`.
+pub fn hash_eight(v: Int) Int {
+  x := v & low
+  y := v >> 32 & low
+  from_upper_half(
+    (short_secret(0) + x) * (short_secret(1) + y)
+      + (short_secret(2) + y) * (short_secret(3) + x) + 8 * short_secret(4) + short_secret(5),
+  )
+}
+
+/// Eight letters for each number below 2^32.
+pub fn letters(n: Int) String {
+  bytes := collect i in 0..8 {
+    Byte.from_int(97 + (n >> i * 4 & 15)).unwrap_or('a')
+  }
+  String.from_utf8(bytes).unwrap_or("")
+}
+
+/// The first eight bytes.
+pub fn word(s: String) Int {
+  w := 0
+  for i in 0..8 {
+    w = w | s[i].to_int() << i * 8
+  }
+  w
+}
+
+/// The first `n` for which `hash` leads to one place in a table of 2048.
+pub fn meeting(n: Int, hash: fn(Int) Int) Vector<Int> {
+  found: Vector<Int> = []
+  i := 0
+  for found.len() < n {
+    if (hash(i) >> 32 & 2047) == 77 {
+      found = .append(i)
+    }
+    i = .inc()
+  }
+  found
+}
+
+fn work<K>(keys: Vector<K>) Int {
+  from := hooks.steps()
   d: Dict<K, Int> = Dict.new()
   for k in keys {
     d[k] = 1
@@ -30,7 +93,7 @@ fn work<K>(keys: Vector<K>) Float {
       proc.exit(1)
     }
   }
-  date.now() - from
+  hooks.steps() - from
 }
 
 /// Exits with the tenfold of the work of adding and reading the chosen keys, compared with the
@@ -39,5 +102,5 @@ pub fn report<K>(chosen: Vector<K>, others: Vector<K>) Void {
   if Set.from_vector(chosen).len() != others.len() {
     proc.exit(2)
   }
-  proc.exit(250.min((work(chosen) * 10.0 / work(others)).to_int()))
+  proc.exit((work(chosen) * 10 / work(others)).min(250))
 }

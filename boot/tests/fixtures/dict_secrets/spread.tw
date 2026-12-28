@@ -1,0 +1,130 @@
+// Families of keys that look like those of programs spread over a table and a tree as if each
+// had a random place, whatever the secrets are.
+use @std.proc
+
+use .hooks
+
+type Family<K> = .{ name: String, key: fn(Int) K }
+
+count := 600
+draws := 200
+
+// Pairs of keys with one value of `part`.
+fn meetings(hashes: Vector<Int>, places: Int, part: fn(Int) Int) Int {
+  found: Dict<Int, Int> = Dict.new()
+  pairs := 0
+  for h in hashes {
+    place := part(h) & places - 1
+    before := found[place].unwrap_or(0)
+    pairs = pairs + before
+    found[place] = before + 1
+  }
+  pairs
+}
+
+fn check_part(name: String, all: Vector<Vector<Int>>, places: Int, part: fn(Int) Int) Void {
+  total := 0
+  most := 0
+  for hashes in all {
+    n := meetings(hashes, places, part)
+    total = total + n
+    most = .max(n)
+  }
+
+  // In tenths of what random places give.
+  expected := count * (count - 1) / 2 / places
+  mean := total * 100 / draws / expected
+  if mean < 85 or mean > 115 or most > 3 * expected {
+    println("${name}: ${mean}% of the expected meetings, at most ${most}")
+    proc.exit(1)
+  }
+}
+
+fn check<K>(f: Family<K>, hash: fn(K) Int) Void {
+  keys := collect i in 0..count {
+    f.key(i)
+  }
+  all := collect _ in 0..draws {
+    hooks.draw()
+    keys.map(hash)
+  }
+  for hashes in all {
+    if Set.from_vector(hashes).len() != count {
+      println("${f.name}: two keys with one hash")
+      proc.exit(2)
+    }
+  }
+
+  // The slots of a flat dict, and the first two levels of a tree.
+  check_part("${f.name}, table", all, 2048, fn(h) { h >> 32 })
+  check_part("${f.name}, tree", all, 1024, fn(h) { h })
+  check_part("${f.name}, deep in a tree", all, 1024, fn(h) { h >> 20 })
+}
+
+fn with_byte(length: Int, at: Int, value: Int) String {
+  bytes := collect i in 0..length {
+    Byte
+      .from_int(
+        cond {
+          i == at => 32 + value % 90,
+          i == at + 1 => 32 + value / 90,
+          _ => 0,
+        },
+      )
+      .unwrap_or('a')
+  }
+  String.from_utf8(bytes).unwrap_or("")
+}
+
+for f in [
+  Family.{ name: "in a row", key: fn(i) { i } },
+  .{ name: "negative", key: fn(i) { -i } },
+  .{ name: "multiples of 1024", key: fn(i) { i * 1024 } },
+  .{ name: "multiples of a million", key: fn(i) { i * 1000000 } },
+  .{ name: "upper half", key: fn(i) { i << 32 } },
+  .{ name: "highest bits", key: fn(i) { i << 54 } },
+  .{ name: "both halves", key: fn(i) { i << 32 | i } },
+  .{ name: "squares", key: fn(i) { i * i } },
+  .{ name: "grid", key: fn(i) { i / 25 << 32 | i % 25 } },
+  .{ name: "one bit", key: fn(i) { 1 << i % 60 | i / 60 << 60 } },
+] {
+  f.check(hooks.hash_int)
+}
+for f in [
+  Family.{
+    name: "decimal",
+    key: fn(i) {
+      "${i}"
+    },
+  },
+  .{
+    name: "names",
+    key: fn(i) {
+      "item_${i}"
+    },
+  },
+  .{
+    name: "names of 16 bytes",
+    key: fn(i) {
+      "customer-id-${1000 + i}"
+    },
+  },
+  .{
+    name: "names of 17 bytes",
+    key: fn(i) {
+      "customer-id--${1000 + i}"
+    },
+  },
+  .{
+    name: "long names",
+    key: fn(i) {
+      "a longer name, with a number at the end of it: ${i}"
+    },
+  },
+  .{ name: "2 bytes", key: fn(i) { with_byte(2, 0, i) } },
+  .{ name: "start of 9", key: fn(i) { with_byte(9, 0, i) } },
+  .{ name: "middle of 13", key: fn(i) { with_byte(13, 6, i) } },
+  .{ name: "end of 16", key: fn(i) { with_byte(16, 14, i) } },
+] {
+  f.check(hooks.hash_text)
+}

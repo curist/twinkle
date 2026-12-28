@@ -1,0 +1,46 @@
+// Texts of each length around the ones at which the hash changes its way to read them. Those
+// that differ in one byte, or only in the length, have different hashes and are different keys.
+use @std.proc
+
+use .hooks
+
+fn text(length: Int, byte: Int, at: Int) String {
+  bytes := collect i in 0..length {
+    Byte
+      .from_int(if i == at {
+        byte + 1
+      } else {
+        byte
+      })
+      .unwrap_or('a')
+  }
+  String.from_utf8(bytes).unwrap_or("")
+}
+
+keys := [""]
+for byte in [0, 97] {
+  for length in 1..53 {
+    for at in 0..length + 1 {
+      keys = .append(text(length, byte, at))
+    }
+  }
+}
+for _ in 0..20 {
+  hooks.draw()
+  if Set.from_vector(keys.map(hooks.hash_text)).len() != keys.len() {
+    proc.exit(1)
+  }
+  if Set.from_vector(keys).len() != keys.len() {
+    proc.exit(2)
+  }
+  d: Dict<String, Int> = Dict.new()
+  for key, i in keys {
+    d[key] = i
+  }
+  for key, i in keys {
+    // Not the string that is in the dict.
+    if d["${key}"] != .Some(i) or d[key.concat("\t")].is_some() {
+      proc.exit(3)
+    }
+  }
+}

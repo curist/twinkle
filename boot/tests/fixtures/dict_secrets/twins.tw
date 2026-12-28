@@ -1,0 +1,97 @@
+// Keys in pairs with one hash, next to many others. The secrets are such that the halves of a key
+// can change places: the hash multiplies them, and adds nothing to them before.
+use @std.proc
+
+use .hooks
+
+fn check(ok: Bool, at: Int) {
+  if !ok {
+    proc.exit(at)
+  }
+}
+
+fn upper(i: Int) Int {
+  1 << 31 | i * 40503
+}
+
+fn number(i: Int) Int {
+  if i % 2 == 0 {
+    upper(i) << 32 | upper(i + 1) + 7
+  } else {
+    upper(i) + 7 << 32 | upper(i - 1)
+  }
+}
+
+fn text(i: Int) String {
+  digits := fn(n: Int) String {
+    "${1000 + n}"
+  }
+  if i % 2 == 0 {
+    "${digits(i / 26)}x${"${100 + i % 26}"}"
+  } else {
+    "x${"${100 + i % 26 - 1}"}${digits(i / 26)}"
+  }
+}
+
+fn test<K>(n: Int, key: fn(Int) K, hash: fn(K) Int, at: Int) Void {
+  for i in 0..n {
+    if i % 2 == 0 {
+      check(hash(key(i)) == hash(key(i + 1)), at)
+      check(i == 0 or hash(key(i)) != hash(key(i - 1)), at + 1)
+    }
+  }
+  d: Dict<K, Int> = Dict.new()
+  for i in 0..n {
+    d[key(i)] = i
+  }
+  full := d
+
+  // Without the second one of each pair.
+  for i in 0..n {
+    if i % 2 == 1 {
+      d = .remove(key(i))
+    } else {
+      d[key(i)] = -i
+    }
+  }
+  half := d
+  for i in 0..n {
+    check(full[key(i)] == .Some(i), at + 2)
+    check(
+      half[key(i)]
+        == if i % 2 == 1 {
+          .None
+        } else {
+          .Some(-i)
+        },
+      at + 3,
+    )
+    check(half.has(key(i)) == (i % 2 == 0), at + 4)
+  }
+  for i in 0..n {
+    if i % 2 == 1 {
+      d[key(i)] = i
+    }
+  }
+  check(full.len() == n and half.len() == n / 2 and d.len() == n, at + 5)
+  order := collect i in 0..n {
+    if i % 2 == 0 {
+      key(i)
+    } else {
+      continue
+    }
+  }
+  check(half.keys() == order, at + 6)
+  seen := 0
+  for k, v in full {
+    check(v == seen and k == key(seen), at + 7)
+    seen = .inc()
+  }
+}
+
+for n in [2, 8, 200, 20000] {
+  test(n, number, hooks.hash_int, 10)
+}
+for n in [2, 8, 200, 20000] {
+  test(n, text, hooks.hash_text, 20)
+}

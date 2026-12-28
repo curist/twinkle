@@ -31,10 +31,9 @@ function numbers(next) {
 }
 
 const forced = [
-  () => 0n,
-  () => -1n,
   (i) => (i + 1n) * 0x9e3779b97f4a7c15n,
   (i) => (i + 7n) * 0xd6e8feb86659fd93n,
+  (i) => (i + 1n) ** 5n * 0xa24baed4963ee407n,
 ];
 
 test("the compiler makes the same bytes with all secrets", async () => {

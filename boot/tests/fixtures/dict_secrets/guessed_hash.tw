@@ -1,9 +1,12 @@
-// Exits with 1 if an entry is found with the hash that its key has under the published secrets.
+// Exits with 1 if an entry is found with the hash that its key really has.
 use @std.proc
 
-use .chosen_keys.{hash_int}
+use .hooks
 
-d := Dict.build_dense_test([hash_int(5)], [5], [1])
-if d.get_by_hash(hash_int(5), 5) == .Some(1) {
+d := Dict.build_dense_test([hooks.hash_int(5), 1], [5, 6], [1, 2])
+if d.get_by_hash(hooks.hash_int(5), 5) == .Some(1) {
   proc.exit(1)
+}
+if d.get_by_hash(1, 6) != .Some(2) {
+  proc.exit(2)
 }

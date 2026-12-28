@@ -1,16 +1,8 @@
 // Numbers with one place in a table of 2048.
-use .chosen_keys.{hash_int, report}
+use .chosen_keys.{hash_int, meeting, report}
 
-chosen: Vector<Int> = []
-v := 0
-for chosen.len() < 600 {
-  if (hash_int(v) >> 32 & 2047) == 77 {
-    chosen = .append(v)
-  }
-  v = .inc()
-}
 report(
-  chosen,
+  meeting(600, hash_int),
   collect i in 0..600 {
     i
   },

@@ -1,0 +1,23 @@
+// What `tests/helpers/dict_secrets.tw` puts in for the program of a test.
+extern dict_hooks {
+  fn draw() Void
+  fn hash_int(v: Int) Int
+  fn hash_text(s: String) Int
+  fn steps() Int
+}
+
+pub fn draw() Void {
+  dict_hooks.draw()
+}
+
+pub fn hash_int(v: Int) Int {
+  dict_hooks.hash_int(v)
+}
+
+pub fn hash_text(s: String) Int {
+  dict_hooks.hash_text(s)
+}
+
+pub fn steps() Int {
+  dict_hooks.steps()
+}

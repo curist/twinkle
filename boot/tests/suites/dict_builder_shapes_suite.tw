@@ -3,8 +3,9 @@ use @std.testing as runner
 
 // Temporary suite: drives node_build_bottom_up via the engineered-hash seam
 // (Dict.build_dense_test / d.get_by_hash). Removed with the seam once real
-// MutDict tests exist. hash_i64 is a non-invertible wyhash mix, so engineered
-// hashes are the only way to reach the collision / deep-prefix builder paths.
+// MutDict tests exist. What a key really hashes to depends on the secrets of the
+// running program, so engineered hashes are the way to choose the shape of a tree:
+// its collision / deep-prefix builder paths.
 pub fn suite() runner.Suite {
   runner
     .suite("dict_builder_shapes")
