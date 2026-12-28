@@ -82,6 +82,10 @@ are already resolved or rejected: native float intrinsics and dead `Void`
 elimination landed; generic local peepholes, broad record-allocation elimination,
 and naive field caching did not justify themselves under V8.
 
+`Option` and `Result` are passed and returned as their parts, without an object, see
+[../../design/values-in-parts.md](../../design/values-in-parts.md). Loops over iterators still make
+an object for the step and for the state.
+
 ### 5. Bytes, strings, Buffer, and IO
 
 Reference docs:

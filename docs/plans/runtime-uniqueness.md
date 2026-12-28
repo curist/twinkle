@@ -13,7 +13,8 @@ strings in the same way.
 
 What comes next:
 
-- Small records as fields, see the last section. Not built; a new design study is under way.
+- Small records as fields, see the last section. Not built. `Option` and `Result` do travel as their parts, see
+  [values-in-parts.md](../design/values-in-parts.md).
 
 ## Goal
 
@@ -2608,8 +2609,9 @@ touches everything that takes the length of a last leaf for the number of its el
 
 ## Not built: small records travel as their fields
 
-**Status:** Not built. It was measured by hand, and the recommendation was not to build it in this form, see "By hand first". A new
-design study is under way.
+**Status:** Not built. It was measured by hand, and the recommendation was not to build it in this form, see "By hand first".
+The study that followed led to parts for `Option` and `Result` only, decided by the type alone, see
+[values-in-parts.md](../design/values-in-parts.md).
 
 `permute` (3.25x of today) and records in recursion (2.2x) allocate a record per call only to hand
 its fields on. Let a function take and return such a record as separate values.
