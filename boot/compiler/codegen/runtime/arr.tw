@@ -309,6 +309,7 @@ pub fn module() WasmModule {
     push_tail_fn(),
     family_boxed().pvec_do_set_fn(),
     push_fn(),
+    push_new_leaf_fn(),
     promote_full_tail_fn(),
     make_fn(),
     family_boxed().pvec_get_fn(),
@@ -1238,126 +1239,100 @@ fn push_tail_fn() FuncDef {
 
 // do_set(level: i32, node: eqref, idx: i32, val: anyref) -> eqref
 // push(vec: PVec, val: anyref) -> PVec
+//
+// A new last leaf is made by a function of its own, so that V8 can put this one into its
+// callers without making them much larger.
 fn push_fn() FuncDef {
-  p_vec := 0
-  p_val := 1
-  l_len := 2
-  l_tail_len := 3
-  l_new_tail := 4
-  l_new_root := 5
-  l_new_shift := 6
-  l_new_children := 7
-
-  // p0=vec, p1=val
-  // L2=len, L3=tail_len, L4=new_tail, L5=new_root, L6=new_shift, L7=new_children
+  // L2=tail_len, L3=new_tail
+  field := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(0), .StructGet(t_PVEC, i)]
+  }
+  copy: Vector<Instr> = [Instr.LocalGet(3), .RefAsNonNull, .I32Const(0)]
+    .concat(field(pv_TAIL))
+    .concat([.I32Const(0), .LocalGet(2), .ArrayCopy(t_ARRAY, t_ARRAY)])
+  longer := ins([.RefNull(.None_), .LocalGet(2), .I32Const(1), .I32Add, .ArrayNew(t_ARRAY)])
+    .concat([.LocalSet(3), .LocalGet(2), .If(.None, copy, [])])
+    .concat([.LocalGet(3), .RefAsNonNull, .LocalGet(2), .LocalGet(1), .ArraySet(t_ARRAY)])
+    .concat(field(pv_LEN))
+    .concat([.I32Const(1), .I32Add])
+    .concat(field(pv_SHIFT))
+    .concat(field(pv_ROOT))
+    .concat([.LocalGet(3), .RefAsNonNull, .StructNew(t_PVEC)])
   .{
     name: "push",
     params: [pvec_ref(), .Anyref],
     results: [pvec_ref()],
-    locals: [.I32, .I32, arr_null(), ref_eq_null(), .I32, vec_children_null()],
-    body: [
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_LEN),
-      .LocalSet(l_len),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_TAIL),
+    locals: [.I32, arr_null()],
+    body: field(pv_TAIL).concat([
       .ArrayLen,
-      .LocalSet(l_tail_len),
-      .LocalGet(l_tail_len),
+      .LocalTee(2),
       .I32Const(rt_BF),
       .I32LtS,
+      .If(.Some(pvec_ref()), longer, [.LocalGet(0), .LocalGet(1), .Call("push_new_leaf")]),
+    ]),
+  }
+}
+
+// push_new_leaf(vec: PVec, val: anyref) -> PVec
+//
+// `push` for a vector with a full last leaf. That goes into the tree.
+fn push_new_leaf_fn() FuncDef {
+  p_vec := 0
+  p_val := 1
+  l_new_root := 2
+  l_new_shift := 3
+  .{
+    name: "push_new_leaf",
+    params: [pvec_ref(), .Anyref],
+    results: [pvec_ref()],
+    locals: [ref_eq_null(), .I32],
+    body: [
+      .LocalGet(p_vec),
+      .StructGet(t_PVEC, pv_SHIFT),
+      .LocalSet(l_new_shift),
+      .LocalGet(p_vec),
+      .StructGet(t_PVEC, pv_ROOT),
+      .RefIsNull,
       .If(
-        .Some(pvec_ref()),
+        .None,
         [
-          .RefNull(.None_),
-          .LocalGet(l_tail_len),
-          .I32Const(1),
-          .I32Add,
-          .ArrayNew(t_ARRAY),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_tail_len),
-          .I32Eqz,
-          .If(
-            .None,
-            [],
-            [
-              .LocalGet(l_new_tail),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(p_vec),
-              .StructGet(t_PVEC, pv_TAIL),
-              .I32Const(0),
-              .LocalGet(l_tail_len),
-              .ArrayCopy(t_ARRAY, t_ARRAY),
-            ],
-          ),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .LocalGet(l_tail_len),
-          .LocalGet(p_val),
-          .ArraySet(t_ARRAY),
-          .LocalGet(l_len),
-          .I32Const(1),
-          .I32Add,
+          .I32Const(rt_BITS),
+          .LocalSet(l_new_shift),
+          .I32Const(rt_BITS),
           .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_SHIFT),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_ROOT),
-          .LocalGet(l_new_tail),
-          .RefAsNonNull,
-          .StructNew(t_PVEC),
+          .StructGet(t_PVEC, pv_TAIL),
+          .RefCast(false, .Eq),
+          .Call("new_path"),
+          .LocalSet(l_new_root),
         ],
         [
           .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_SHIFT),
-          .LocalSet(l_new_shift),
-          .LocalGet(p_vec),
           .StructGet(t_PVEC, pv_ROOT),
-          .RefIsNull,
-          .If(
-            .None,
-            [
-              .I32Const(rt_BITS),
-              .LocalSet(l_new_shift),
-              .I32Const(rt_BITS),
-              .LocalGet(p_vec),
-              .StructGet(t_PVEC, pv_TAIL),
-              .RefCast(false, .Eq),
-              .Call("new_path"),
-              .LocalSet(l_new_root),
-            ],
-            [
-              .LocalGet(p_vec),
-              .StructGet(t_PVEC, pv_ROOT),
-              .RefAsNonNull,
-              .LocalGet(l_new_shift),
-              .LocalGet(p_vec),
-              .StructGet(t_PVEC, pv_TAIL),
-              .Call("wrap_leaf"),
-              .I32Const(rt_BITS),
-              .Call("concat_trees"),
-              .LocalSet(l_new_shift),
-              .RefCast(true, .Named(t_VEC_INTERNAL)),
-              .LocalGet(l_new_shift),
-              .Call("collapse_root"),
-              .LocalSet(l_new_shift),
-              .LocalSet(l_new_root),
-            ],
-          ),
-          .LocalGet(p_val),
-          .ArrayNewFixed(t_ARRAY, 1),
-          .LocalSet(l_new_tail),
-          .LocalGet(l_len),
-          .I32Const(1),
-          .I32Add,
-          .LocalGet(l_new_shift),
-          .LocalGet(l_new_root),
-          .RefCast(true, .Named(t_VEC_INTERNAL)),
-          .LocalGet(l_new_tail),
           .RefAsNonNull,
-          .StructNew(t_PVEC),
+          .LocalGet(l_new_shift),
+          .LocalGet(p_vec),
+          .StructGet(t_PVEC, pv_TAIL),
+          .Call("wrap_leaf"),
+          .I32Const(rt_BITS),
+          .Call("concat_trees"),
+          .LocalSet(l_new_shift),
+          .RefCast(true, .Named(t_VEC_INTERNAL)),
+          .LocalGet(l_new_shift),
+          .Call("collapse_root"),
+          .LocalSet(l_new_shift),
+          .LocalSet(l_new_root),
         ],
       ),
+      .LocalGet(p_vec),
+      .StructGet(t_PVEC, pv_LEN),
+      .I32Const(1),
+      .I32Add,
+      .LocalGet(l_new_shift),
+      .LocalGet(l_new_root),
+      .RefCast(true, .Named(t_VEC_INTERNAL)),
+      .LocalGet(p_val),
+      .ArrayNewFixed(t_ARRAY, 1),
+      .StructNew(t_PVEC),
     ],
   }
 }
