@@ -1,3 +1,458 @@
+== access_runs/values.tw
+── 3 true
+2,1,0,0/3
+0,1,2,2/3
+201101 202202
+0,2,2,2/3 2
+52 52
+52 1141 10131 0,1,2,2/3
+181 181 [0,1,2,2/3, 0,1,2,2/3]
+808102 808102
+11,12,13,13/3 [11,1,2,2/3]
+11,12,2,2/3 11,12,2,2/3
+21,22,23,23/3 0,1,2,2/3
+21,1,2,2/3
+31013332 410185 52105
+636338 70808 70809
+30634 1518 306
+3003 3006 2004
+[0,1,5,5/3, 1,5,2,2/3] 703 103
+1,0,2,2/3 1 changed 0,1,2,2/3 0
+6768 6768 0,1,2,2/3
+first -1 a | stopped: index -1 out of bounds for length 3 | []
+second -1 a1 | stopped: index -1 out of bounds for length 3 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 3 | []
+last_kept -1 | stopped: index -1 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch -1 | stopped: index -1 out of bounds for length 3 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 1 c5 | 10 | []
+first 2 a b | 2 | []
+second 2 a1 b | 2 | []
+write_third 2 a0 b0 | 3 | []
+last_kept 2 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 2 c5 | 6 | []
+first 3 a | stopped: index 3 out of bounds for length 3 | []
+second 3 a1 | stopped: index 3 out of bounds for length 3 | []
+write_third 3 a0 | stopped: index 3 out of bounds for length 3 | []
+last_kept 3 | stopped: index 3 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 3 c0 | stopped: index 3 out of bounds for length 3 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 3 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 3 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 3 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 3 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 3 | []
+fails | stopped: on purpose | [5,1,2,2/3]
+0,1,2,2/3
+── 3 false
+2,1,0,0/3
+0,1,2,2/3
+201101 202202
+0,2,2,2/3 2
+52 52
+52 1141 10131 0,1,2,2/3
+181 181 [0,1,2,2/3, 0,1,2,2/3]
+808102 808102
+11,12,13,13/3 [11,1,2,2/3]
+11,12,2,2/3 11,12,2,2/3
+21,22,23,23/3 0,1,2,2/3
+21,1,2,2/3
+31013332 410185 52105
+636338 70808 70809
+30634 1518 306
+3003 3006 2004
+[0,1,5,5/3, 1,5,2,2/3] 703 103
+1,0,2,2/3 1 changed 0,1,2,2/3 0
+6768 6768 0,1,2,2/3
+first -1 a | stopped: index -1 out of bounds for length 3 | []
+second -1 a1 | stopped: index -1 out of bounds for length 3 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 3 | []
+last_kept -1 | stopped: index -1 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch -1 | stopped: index -1 out of bounds for length 3 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 1 c5 | 10 | []
+first 2 a b | 2 | []
+second 2 a1 b | 2 | []
+write_third 2 a0 b0 | 3 | []
+last_kept 2 | 79 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 2 c5 | 6 | []
+first 3 a | stopped: index 3 out of bounds for length 3 | []
+second 3 a1 | stopped: index 3 out of bounds for length 3 | []
+write_third 3 a0 | stopped: index 3 out of bounds for length 3 | []
+last_kept 3 | stopped: index 3 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 3 c0 | stopped: index 3 out of bounds for length 3 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 3 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 3 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 3 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 3 | [77,1,2,2/3, 77,78,2,2/3]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 3 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 3 | []
+fails | stopped: on purpose | [5,1,2,2/3]
+0,1,2,2/3
+── 40 true
+2,1,0,0/40
+0,1,2,0/40
+201101 202202
+0,2,2,0/40 0
+52 52
+52 1141 10131 0,1,2,0/40
+181 181 [0,1,2,0/40, 0,1,2,0/40]
+808102 808102
+11,12,13,0/40 [11,1,2,0/40]
+11,12,2,0/40 11,12,2,0/40
+21,22,23,0/40 0,1,2,0/40
+21,1,2,0/40
+31013332 410185 52105
+636338 70808 70809
+400634 1518 343
+3003 3006 2004
+[0,1,5,0/40, 1,5,2,0/40] 703 103
+1,0,2,0/40 1 changed 0,1,2,0/40 0
+6768 6768 0,1,2,0/40
+first -1 a | stopped: index -1 out of bounds for length 40 | []
+second -1 a1 | stopped: index -1 out of bounds for length 40 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 40 | []
+last_kept -1 | stopped: index -1 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch -1 | stopped: index -1 out of bounds for length 40 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 1 c5 | 10 | []
+first 39 a b | 0 | []
+second 39 a1 b | 0 | []
+write_third 39 a0 b0 | 3 | []
+last_kept 39 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 39 c5 | 6 | []
+first 40 a | stopped: index 40 out of bounds for length 40 | []
+second 40 a1 | stopped: index 40 out of bounds for length 40 | []
+write_third 40 a0 | stopped: index 40 out of bounds for length 40 | []
+last_kept 40 | stopped: index 40 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 40 c0 | stopped: index 40 out of bounds for length 40 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 40 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 40 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 40 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 40 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 40 | []
+fails | stopped: on purpose | [5,1,2,0/40]
+0,1,2,0/40
+── 40 false
+2,1,0,0/40
+0,1,2,0/40
+201101 202202
+0,2,2,0/40 0
+52 52
+52 1141 10131 0,1,2,0/40
+181 181 [0,1,2,0/40, 0,1,2,0/40]
+808102 808102
+11,12,13,0/40 [11,1,2,0/40]
+11,12,2,0/40 11,12,2,0/40
+21,22,23,0/40 0,1,2,0/40
+21,1,2,0/40
+31013332 410185 52105
+636338 70808 70809
+400634 1518 343
+3003 3006 2004
+[0,1,5,0/40, 1,5,2,0/40] 703 103
+1,0,2,0/40 1 changed 0,1,2,0/40 0
+6768 6768 0,1,2,0/40
+first -1 a | stopped: index -1 out of bounds for length 40 | []
+second -1 a1 | stopped: index -1 out of bounds for length 40 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 40 | []
+last_kept -1 | stopped: index -1 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch -1 | stopped: index -1 out of bounds for length 40 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 1 c5 | 10 | []
+first 39 a b | 0 | []
+second 39 a1 b | 0 | []
+write_third 39 a0 b0 | 3 | []
+last_kept 39 | 79 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 39 c5 | 6 | []
+first 40 a | stopped: index 40 out of bounds for length 40 | []
+second 40 a1 | stopped: index 40 out of bounds for length 40 | []
+write_third 40 a0 | stopped: index 40 out of bounds for length 40 | []
+last_kept 40 | stopped: index 40 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 40 c0 | stopped: index 40 out of bounds for length 40 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 40 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 40 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 40 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 40 | [77,1,2,0/40, 77,78,2,0/40]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 40 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 40 | []
+fails | stopped: on purpose | [5,1,2,0/40]
+0,1,2,0/40
+── 100 true
+2,1,0,0/100
+0,1,2,0/100
+201101 202202
+0,2,2,0/100 0
+52 52
+52 1141 10131 0,1,2,0/100
+181 181 [0,1,2,0/100, 0,1,2,0/100]
+808102 808102
+11,12,13,0/100 [11,1,2,0/100]
+11,12,2,0/100 11,12,2,0/100
+21,22,23,0/100 0,1,2,0/100
+21,1,2,0/100
+31013332 410185 52105
+636338 70808 70809
+1000634 1518 403
+3003 3006 2004
+[0,1,5,0/100, 1,5,2,0/100] 703 103
+1,0,2,0/100 1 changed 0,1,2,0/100 0
+6768 6768 0,1,2,0/100
+first -1 a | stopped: index -1 out of bounds for length 100 | []
+second -1 a1 | stopped: index -1 out of bounds for length 100 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 100 | []
+last_kept -1 | stopped: index -1 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch -1 | stopped: index -1 out of bounds for length 100 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 1 c5 | 10 | []
+first 99 a b | 0 | []
+second 99 a1 b | 0 | []
+write_third 99 a0 b0 | 3 | []
+last_kept 99 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 99 c5 | 6 | []
+first 100 a | stopped: index 100 out of bounds for length 100 | []
+second 100 a1 | stopped: index 100 out of bounds for length 100 | []
+write_third 100 a0 | stopped: index 100 out of bounds for length 100 | []
+last_kept 100 | stopped: index 100 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 100 c0 | stopped: index 100 out of bounds for length 100 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 100 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 100 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 100 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 100 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 100 | []
+fails | stopped: on purpose | [5,1,2,0/100]
+0,1,2,0/100
+── 100 false
+2,1,0,0/100
+0,1,2,0/100
+201101 202202
+0,2,2,0/100 0
+52 52
+52 1141 10131 0,1,2,0/100
+181 181 [0,1,2,0/100, 0,1,2,0/100]
+808102 808102
+11,12,13,0/100 [11,1,2,0/100]
+11,12,2,0/100 11,12,2,0/100
+21,22,23,0/100 0,1,2,0/100
+21,1,2,0/100
+31013332 410185 52105
+636338 70808 70809
+1000634 1518 403
+3003 3006 2004
+[0,1,5,0/100, 1,5,2,0/100] 703 103
+1,0,2,0/100 1 changed 0,1,2,0/100 0
+6768 6768 0,1,2,0/100
+first -1 a | stopped: index -1 out of bounds for length 100 | []
+second -1 a1 | stopped: index -1 out of bounds for length 100 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 100 | []
+last_kept -1 | stopped: index -1 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch -1 | stopped: index -1 out of bounds for length 100 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 1 c5 | 10 | []
+first 99 a b | 0 | []
+second 99 a1 b | 0 | []
+write_third 99 a0 b0 | 3 | []
+last_kept 99 | 79 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 99 c5 | 6 | []
+first 100 a | stopped: index 100 out of bounds for length 100 | []
+second 100 a1 | stopped: index 100 out of bounds for length 100 | []
+write_third 100 a0 | stopped: index 100 out of bounds for length 100 | []
+last_kept 100 | stopped: index 100 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 100 c0 | stopped: index 100 out of bounds for length 100 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 100 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 100 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 100 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 100 | [77,1,2,0/100, 77,78,2,0/100]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 100 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 100 | []
+fails | stopped: on purpose | [5,1,2,0/100]
+0,1,2,0/100
+── 2000 true
+2,1,0,1/2000
+0,1,2,1/2000
+201101 202202
+0,2,2,1/2000 1
+52 52
+52 1141 10131 0,1,2,1/2000
+181 181 [0,1,2,1/2000, 0,1,2,1/2000]
+808102 808102
+11,12,13,1/2000 [11,1,2,1/2000]
+11,12,2,1/2000 11,12,2,1/2000
+21,22,23,1/2000 0,1,2,1/2000
+21,1,2,1/2000
+31013332 410185 52105
+636338 70808 70809
+20000634 1518 2303
+3003 3006 2004
+[0,1,5,1/2000, 1,5,2,1/2000] 703 103
+1,0,2,1/2000 1 changed 0,1,2,1/2000 0
+6768 6768 0,1,2,1/2000
+first -1 a | stopped: index -1 out of bounds for length 2000 | []
+second -1 a1 | stopped: index -1 out of bounds for length 2000 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 2000 | []
+last_kept -1 | stopped: index -1 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch -1 | stopped: index -1 out of bounds for length 2000 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 1 c5 | 10 | []
+first 1999 a b | 1 | []
+second 1999 a1 b | 1 | []
+write_third 1999 a0 b0 | 3 | []
+last_kept 1999 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 1999 c5 | 6 | []
+first 2000 a | stopped: index 2000 out of bounds for length 2000 | []
+second 2000 a1 | stopped: index 2000 out of bounds for length 2000 | []
+write_third 2000 a0 | stopped: index 2000 out of bounds for length 2000 | []
+last_kept 2000 | stopped: index 2000 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 2000 c0 | stopped: index 2000 out of bounds for length 2000 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 2000 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 2000 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 2000 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 2000 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 2000 | []
+fails | stopped: on purpose | [5,1,2,1/2000]
+0,1,2,1/2000
+── 2000 false
+2,1,0,1/2000
+0,1,2,1/2000
+201101 202202
+0,2,2,1/2000 1
+52 52
+52 1141 10131 0,1,2,1/2000
+181 181 [0,1,2,1/2000, 0,1,2,1/2000]
+808102 808102
+11,12,13,1/2000 [11,1,2,1/2000]
+11,12,2,1/2000 11,12,2,1/2000
+21,22,23,1/2000 0,1,2,1/2000
+21,1,2,1/2000
+31013332 410185 52105
+636338 70808 70809
+20000634 1518 2303
+3003 3006 2004
+[0,1,5,1/2000, 1,5,2,1/2000] 703 103
+1,0,2,1/2000 1 changed 0,1,2,1/2000 0
+6768 6768 0,1,2,1/2000
+first -1 a | stopped: index -1 out of bounds for length 2000 | []
+second -1 a1 | stopped: index -1 out of bounds for length 2000 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 2000 | []
+last_kept -1 | stopped: index -1 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch -1 | stopped: index -1 out of bounds for length 2000 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 1 c5 | 10 | []
+first 1999 a b | 1 | []
+second 1999 a1 b | 1 | []
+write_third 1999 a0 b0 | 3 | []
+last_kept 1999 | 79 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 1999 c5 | 6 | []
+first 2000 a | stopped: index 2000 out of bounds for length 2000 | []
+second 2000 a1 | stopped: index 2000 out of bounds for length 2000 | []
+write_third 2000 a0 | stopped: index 2000 out of bounds for length 2000 | []
+last_kept 2000 | stopped: index 2000 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 2000 c0 | stopped: index 2000 out of bounds for length 2000 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 2000 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 2000 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 2000 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 2000 | [77,1,2,1/2000, 77,78,2,1/2000]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 2000 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 2000 | []
+fails | stopped: on purpose | [5,1,2,1/2000]
+0,1,2,1/2000
+numbered 0 | stopped: index 0 out of bounds for length 0 | []
+numbered 1 a | stopped: index 2 out of bounds for length 1 | []
+numbered 2 a | stopped: index 2 out of bounds for length 2 | []
+numbered 3 a b | 3 | []
+1 NaN true NaN
+NaN 2.5 false 0.4
+1 0 true -Infinity
+NaN 1.5 false 0.6666666666666666
+128 255 255
+false false
+true true
+[12, 11, 13] [10, 2, 3]
+[0, 12, 13] [12, 11, 13]
+[0, 0, 15] [0, 14, 13]
 == cfg/mutvec_call/arraylit_seed.tw
 4
 == cfg/mutvec_call/caller_alias.tw

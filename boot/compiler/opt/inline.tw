@@ -1,4 +1,5 @@
-//! Puts the body of a small helper in place of a call to it inside a loop, so that what is
+//! Puts the body of a small helper in place of a call to it inside a loop, and that of a tiny
+//! one everywhere, so that what is
 //! known about the loop's own variables also holds for what the helper does with them.
 //!
 //! A helper is a function whose body is short and runs straight through: no loop, match,
@@ -10,6 +11,7 @@
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, Binding}
 use compiler.anf_analysis.{collect_free_locals}
 use compiler.core_ir.{LocalId}
+use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{is_loop, map_bodies, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
@@ -19,6 +21,10 @@ use lib.source.span.{Span}
 
 // The most operations in a helper, and the most that one function may gain.
 helper_SIZE := 16
+
+// The most operations in a helper on an unboxed vector that is put in place outside of loops too,
+// like `set_at`. Then accesses in a row can share a check, see `codegen/access_runs.tw`.
+tiny_SIZE := 3
 
 added_SIZE := 256
 
@@ -84,7 +90,7 @@ fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
   room
 }
 
-/// `func` with the helpers it calls in loops put in place, or `.None` if there are none.
+/// `func` with the helpers that its loops call and the tiny ones put in place, or `.None` if there are none.
 pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) AnfFunctionDef? {
   if !calls_helper(func.body, helpers, false) {
     return .None
@@ -101,9 +107,17 @@ pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) 
   .Some(func)
 }
 
-fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp) AnfFunctionDef? {
+fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp, in_loop: Bool) AnfFunctionDef? {
   case op {
-    .ACall(.AGlobalFunc(fid), _) => helpers[fid.id],
+    .ACall(.AGlobalFunc(fid), _) => {
+      f := try helpers[fid.id]
+      on_flat_vector := f.params.any(fn(p) { elem_family_of(p.ty).is_some() })
+      if in_loop or on_flat_vector and room_after(f.body, tiny_SIZE, true) >= 0 {
+        .Some(f)
+      } else {
+        .None
+      }
+    },
     _ => .None,
   }
 }
@@ -116,7 +130,7 @@ fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool
           .AIf(_, a, b) => calls_helper(a, helpers, in_loop) or calls_helper(b, helpers, in_loop),
           .AMatch(_, arms) => arms.any(fn(arm) { calls_helper(arm.body, helpers, in_loop) }),
           .ALoop(body) => calls_helper(body, helpers, true),
-          _ => in_loop and helper_of(helpers, op).is_some(),
+          _ => helper_of(helpers, op, in_loop).is_some(),
         }
         if found {
           return true
@@ -150,7 +164,7 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
   for i in 0..steps.len() {
     rest = case steps[steps.len() - 1 - i] {
       .Keep(b) => .Let(b.local, b.op, b.sp, rest),
-      .Place(f, b) => inl.put_in_place(f, call_args(b.op), b.local, b.sp, rest, nesting),
+      .Place(f, b) => inl.put_in_place(f, call_args(b.op), b.local, b.sp, rest, in_loop, nesting),
     }
   }
 
@@ -158,8 +172,8 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
 }
 
 fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
-  helper: AnfFunctionDef? = if in_loop and nesting < max_NESTING {
-    helper_of(inl.helpers, b.op)
+  helper: AnfFunctionDef? = if nesting < max_NESTING {
+    helper_of(inl.helpers, b.op, in_loop)
   } else {
     .None
   }
@@ -195,6 +209,7 @@ fn put_in_place(
   result: LocalId,
   sp: Span,
   rest: AnfExpr,
+  in_loop: Bool,
   nesting: Int,
 ) AnfExpr {
   target := inl.updated_by(args, result, rest)
@@ -216,7 +231,7 @@ fn put_in_place(
     (.Some(x), .Some(a)) => a == .ALocal(x),
     _ => false,
   }
-  body = inl.walk(body, true, nesting + 1)
+  body = inl.walk(body, in_loop, nesting + 1)
   body = if updated {
     followed_by(body, without_assign(rest))
   } else {

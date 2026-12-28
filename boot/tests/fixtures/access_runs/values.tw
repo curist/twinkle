@@ -1,0 +1,474 @@
+// Several accesses to a vector in a row, whose vectors are shared, replaced, resized, given away
+// or out of range at some point between them. Every function is called with short vectors, which
+// a change copies, and with long ones, which become a tree when a shared one is changed.
+type State = .{ v: Vector<Int>, n: Int }
+
+type Outer = .{ inner: State, name: String }
+
+type Kept = { Nothing, One(Vector<Int>), Two(Vector<Int>, Vector<Int>) }
+
+kept: Cell<Vector<Vector<Int>>> = Cell.new([])
+held: Cell<Kept> = Cell.new(.Nothing)
+log: Cell<String> = Cell.new("")
+
+fn note(s: String) Void {
+  log.update(fn(old) { old.concat(s).concat(" ") })
+}
+
+fn keep(v: Vector<Int>) Void {
+  kept.update(fn(old) { old.append(v) })
+}
+
+fn keep_state(s: State) Void {
+  held.set(.One(s.v))
+}
+
+fn ends(v: Vector<Int>) String {
+  "${v[0]},${v[1]},${v[2]},${v[v.len() - 1]}/${v.len()}"
+}
+
+fn same(v: Vector<Int>) Vector<Int> {
+  v
+}
+
+// ── Order of reads and writes ─────────────────────────────────────
+fn swap(v: Vector<Int>, i: Int, j: Int) Vector<Int> {
+  a := v[i]
+  b := v[j]
+  v[i] = b
+  v[j] = a
+  v
+}
+
+fn read_back(v: Vector<Int>, i: Int, j: Int) Int {
+  v[i] = 100
+  v[j] = v[i] + 1
+  v[i] = v[j] + v[i]
+  v[i] * 1000 + v[j]
+}
+
+fn from_element(v: Vector<Int>, i: Int) Vector<Int> {
+  a := v[i]
+  v[i] = 1
+  b := v[a]
+  v[b] = v[i] + a
+  v
+}
+
+fn moving(v: Vector<Int>, i: Int) Int {
+  a := v[i]
+  i = i + 1
+  v[i] = v[i] + a
+  i = i * 2 - 1
+  v[i] = v[i - 1] * 10
+  a + v[i] + v[v.len() - 1]
+}
+
+// ── Two names ─────────────────────────────────────────────────────
+fn both(v: Vector<Int>, w: Vector<Int>) Int {
+  a := v[0] + w[1]
+  v[0] = a + 50
+  v[1] = 60
+  w[0] + w[1] + v[0]
+}
+
+fn old_name(v: Vector<Int>) Int {
+  old := v
+  v[0] = 70
+  v[1] = v[0] + 1
+  old[0] * 10000 + old[1] * 1000 + v[0] + v[1]
+}
+
+fn old_after_reads(v: Vector<Int>) Int {
+  a := v[0] + v[1]
+  w := v
+  w[1] = 5
+  w[2] = 6
+  a * 10000 + v[1] * 100 + v[2] * 10 + w[1] + w[2]
+}
+
+fn one_of(v: Vector<Int>, w: Vector<Int>, c: Bool) Int {
+  x := if c {
+    v
+  } else {
+    w
+  }
+  a := v[0]
+  keep(x)
+  v[0] = 90 + a
+  v[1] = 91
+  v[0] + v[1]
+}
+
+fn one_of_written(v: Vector<Int>, w: Vector<Int>, c: Bool) Int {
+  x := if c {
+    v
+  } else {
+    w
+  }
+  a := v[0] + v[1]
+  x[0] = 80
+  v[1] = 81
+  a + v[0] + v[1] * 100 + x[0] * 10000 + x[1]
+}
+
+// ── Given away between accesses ───────────────────────────────────
+fn given(v: Vector<Int>) Vector<Int> {
+  v[0] = 11
+  keep(v)
+  v[1] = 12
+  held.set(.Two(v, v))
+  v[2] = 13
+  v
+}
+
+fn given_in_record(s: State) State {
+  s.v[0] = 21
+  keep_state(s)
+  s.v[1] = 22
+  s.v[2] = s.v[1] + 1
+  s
+}
+
+fn given_in_closure(v: Vector<Int>) Int {
+  v[0] = 31
+  f := fn() { v[0] * 100 + v[1] }
+  v[1] = 32
+  v[0] = 33
+  f() * 10000 + v[0] * 100 + v[1]
+}
+
+fn given_in_list(v: Vector<Int>) Int {
+  v[0] = 41
+  list := [v, v]
+  v[0] = 42
+  v[1] = 43
+  list[0][0] * 10000 + list[1][1] * 100 + v[0] + v[1]
+}
+
+fn waits(v: Vector<Int>) Int {
+  v[0] = 51
+  t := Task.spawn(fn() { v[0] + v[1] })
+  Task.yield()
+  v[0] = 52
+  v[1] = 53
+  t.await() * 1000 + v[0] + v[1]
+}
+
+// ── Resized or joined between accesses ────────────────────────────
+fn joined(v: Vector<Int>) Int {
+  v = .append(61)
+  a := v[0]
+  w := v.concat([a])
+  v[0] = 62
+  v[1] = 63
+  x := v.concat(w)
+  v[2] = 64
+  w[0] + w[1] * 10 + v[0] * 100 + v[1] * 10000 + x[0] + x[2] + v[2]
+}
+
+fn compared(v: Vector<Int>, w: Vector<Int>) Int {
+  v = .append(1)
+  a := v[0]
+  is_same := v == w or "${v}" == "${w}"
+  v[0] = a + 7
+  v[1] = 8
+  b := if is_same {
+    1
+  } else {
+    0
+  }
+  s := v.slice(0, 2)
+  v[0] = v[0] + 1
+  v[0] * 100 + v[1] + b + s[0] * 10000
+}
+
+fn resized(v: Vector<Int>) Int {
+  v[0] = 1
+  v[1] = 2
+  v = .append(9)
+  v[v.len() - 1] = v[0] + 5
+  v[0] = 3
+  longer := v
+  v = .drop_last()
+  v[0] = 4
+  v[1] = longer[0]
+  v[0] + v[1] * 10 + longer[longer.len() - 1] * 100 + v.len() * 10000
+}
+
+fn replaced(v: Vector<Int>, c: Bool) Int {
+  v[0] = 1
+  v[1] = 2
+  if c {
+    v = [7, 8, 9]
+  }
+  v[0] = v[0] + v[1]
+  v[2] = v[0]
+  v[0] * 100 + v[2] + v.len()
+}
+
+// ── Branches between accesses ─────────────────────────────────────
+fn branches(v: Vector<Int>, i: Int, c: Bool) Int {
+  v[i] = 1
+  a := v[i + 1]
+  if c {
+    v[i + 1] = 5
+    keep(v)
+  } else {
+    v[0] = v[i + 1] + 1
+  }
+  v[i] = v[i] + a
+  if v[i] > 100 {
+    return v[i + 1]
+  }
+  v[i + 1] = v[i] + v[0]
+  v[i] * 1000 + v[i + 1]
+}
+
+fn matched(v: Vector<Int>, o: Int?) Int {
+  a := v[0]
+  v[1] = a + 1
+  b := case o {
+    .Some(i) => {
+      v[i] = 7
+      v[i]
+    },
+    .None => v[1],
+  }
+  v[0] = b
+  v[0] * 100 + v[1] + v[2]
+}
+
+// ── Fields ────────────────────────────────────────────────────────
+fn fields(o: Outer, i: Int) Outer {
+  a := o.inner.v[i]
+  o.inner.n = o.inner.n + 1
+  o.inner.v[i] = o.inner.v[o.inner.n]
+  o.name = "changed"
+  o.inner.v[o.inner.n] = a
+  o
+}
+
+fn two_records(s: State, t: State) Int {
+  s.v[0] = 5
+  t.v[0] = s.v[0] + 1
+  s.v = t.v
+  s.v[1] = 7
+  t.v[1] = 8
+  s.v[0] * 1000 + s.v[1] * 100 + t.v[0] * 10 + t.v[1]
+}
+
+// ── Other elements ────────────────────────────────────────────────
+fn floats(v: Vector<Float>, i: Int, j: Int) String {
+  a := v[i]
+  v[i] = v[j]
+  v[j] = a
+  z := v[i] / v[i]
+  v[i] = z
+  "${v[i]} ${v[j]} ${v[i] == v[i]} ${1.0 / v[j]}"
+}
+
+fn bytes(v: Vector<Byte>, i: Int) String {
+  a := v[i]
+  v[i] = v[i + 1]
+  v[i + 1] = a
+  "${v[i].to_int()} ${v[i + 1].to_int()} ${v[v[i + 2].to_int()].to_int()}"
+}
+
+fn bools(v: Vector<Bool>, i: Int) String {
+  v[i] = !v[i]
+  v[i + 1] = v[i] and v[i + 1]
+  "${v[i]} ${v[i + 1]}"
+}
+
+// ── Out of range ──────────────────────────────────────────────────
+fn first(v: Vector<Int>, i: Int) Int {
+  note("a")
+  a := v[i]
+  note("b")
+  a + v[0]
+}
+
+fn second(v: Vector<Int>, i: Int) Int {
+  v[0] = 1
+  note("a${v[0]}")
+  a := v[i]
+  note("b")
+  v[1] = a
+  a
+}
+
+fn write_third(v: Vector<Int>, i: Int) Int {
+  a := v[0]
+  v[1] = a
+  note("a${v[1]}")
+  v[i] = 3
+  note("b${v[0]}")
+  v[i]
+}
+
+fn last_kept(v: Vector<Int>, i: Int) Int {
+  v[0] = 77
+  keep(v)
+  v[1] = 78
+  keep(v)
+  v[i] = 79
+  v[i]
+}
+
+fn numbered(v: Vector<Int>) Int {
+  v[0] = 1
+  note("a")
+  b := v[2]
+  note("b")
+  v[1] = b
+  v[0] + v[1]
+}
+
+fn divided(v: Vector<Int>, d: Int) Int {
+  v[0] = 1
+  note("a")
+  v[4 / d] = 2
+  note("b")
+  v[0] + v[1]
+}
+
+fn in_branch(v: Vector<Int>, i: Int) Int {
+  a := v[0]
+  if i < v.len() {
+    v[i] = 5
+  }
+  b := v[1]
+  c := if i >= 0 and i < v.len() {
+    v[i]
+  } else {
+    0
+  }
+  note("c${c}")
+  a + b + v[i + 1 - 1]
+}
+
+fn fails(v: Vector<Int>) Int {
+  v[0] = 5
+  if v[0] == 5 {
+    keep(v)
+    error("on purpose")
+  }
+  v[1] = 6
+  v[0]
+}
+
+fn attempt(name: String, f: fn() Int) Void {
+  log.set("")
+  kept.set([])
+  r := case Task.spawn(f).try_await() {
+    .Ok(n) => "${n}",
+    .Err(message) => "stopped: ${message}",
+  }
+  println("${name} ${log.get()}| ${r} | ${kept.get().map(ends)}")
+}
+
+fn filled(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i % 3
+  }
+}
+
+for n in [3, 40, 100, 2000] {
+  shared := filled(n)
+  for own in [true, false] {
+    make := fn() {
+      if own {
+        filled(n)
+      } else {
+        shared
+      }
+    }
+    println("── ${n} ${own}")
+    kept.set([])
+    println(ends(swap(make(), 0, 2)))
+    println(ends(swap(make(), 1, 1)))
+    println("${read_back(make(), 0, 1)} ${read_back(make(), 2, 2)}")
+    println("${ends(from_element(make(), 1))} ${moving(make(), 0)}")
+    println("${both(make(), make())} ${both(shared, shared)}")
+    u := make()
+    println("${both(u, u)} ${old_name(u)} ${old_after_reads(u)} ${ends(u)}")
+    println(
+      "${one_of(make(), make(), true)} ${one_of(make(), make(), false)} ${kept.get().map(ends)}",
+    )
+    println("${one_of_written(make(), make(), true)} ${one_of_written(make(), make(), false)}")
+    kept.set([])
+    println("${ends(given(make()))} ${kept.get().map(ends)}")
+    case held.get() {
+      .Two(a, b) => println("${ends(a)} ${ends(b)}"),
+      _ => {},
+    }
+    s := State.{ v: make(), n: 0 }
+    println("${ends(given_in_record(s).v)} ${ends(s.v)}")
+    case held.get() {
+      .One(a) => println(ends(a)),
+      _ => {},
+    }
+    println("${given_in_closure(make())} ${given_in_list(make())} ${waits(make())}")
+    println("${joined(make())} ${compared(make(), make())} ${compared(make(), make().append(1))}")
+    println("${resized(make())} ${replaced(make(), true)} ${replaced(make(), false)}")
+    kept.set([])
+    println(
+      "${branches(make(), 1, true)} ${branches(make(), 1, false)} ${branches(make(), 0, true)}",
+    )
+    println("${kept.get().map(ends)} ${matched(make(), .Some(0))} ${matched(make(), .None)}")
+    o := Outer.{ inner: s, name: "first" }
+    p := fields(o, 0)
+    println("${ends(p.inner.v)} ${p.inner.n} ${p.name} ${ends(o.inner.v)} ${o.inner.n}")
+    println("${two_records(s, .{ v: make(), n: 1 })} ${two_records(s, s)} ${ends(s.v)}")
+    for i in [-1, 0, 1, n - 1, n, 4294967297] {
+      attempt("first ${i}", fn() { first(make(), i) })
+      attempt("second ${i}", fn() { second(make(), i) })
+      attempt("write_third ${i}", fn() { write_third(make(), i) })
+      attempt("last_kept ${i}", fn() { last_kept(make(), i) })
+      attempt("in_branch ${i}", fn() { in_branch(make(), i) })
+    }
+    attempt("divided", fn() { divided(make(), 0) })
+    attempt("divided", fn() { divided(make(), 2) })
+    attempt("divided", fn() { divided(make(), -1) })
+    attempt("fails", fn() { fails(make()) })
+    println(ends(shared))
+  }
+}
+
+for n in 0..4 {
+  attempt("numbered ${n}", fn() { numbered(filled(n)) })
+}
+println(floats([0.0 / 0.0, 2.5, -0.0], 0, 1))
+println(floats([0.0 / 0.0, 2.5, -0.0], 1, 0))
+println(floats([1.5, 2.5, -0.0], 2, 0))
+println(floats([1.5, 2.5, -0.0], 0, 2))
+println(
+  bytes([Byte.from_int(255).unwrap(), Byte.from_int(128).unwrap(), Byte.from_int(1).unwrap()], 0),
+)
+println(bools([true, false, true], 0))
+println(bools([false, true, true], 0))
+
+// ── Variables of the program ──────────────────────────────────────
+top := same([1, 2, 3])
+other: Cell<Vector<Int>> = Cell.new([])
+at := 0
+
+fn keep_top() Void {
+  other.set(top)
+}
+
+top[at] = 10
+keep_top()
+top[at + 1] = top[at] + 1
+top[at] = 12
+at = at + 2
+top[at] = top[at - 2] + 1
+println("${top} ${other.get()}")
+for i in 0..2 {
+  top[i] = top[i + 1] + 1
+  keep_top()
+  top[i + 1] = top[i] + i
+  top[i] = 0
+  println("${top} ${other.get()}")
+}

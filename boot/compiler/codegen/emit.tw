@@ -18,6 +18,7 @@ use compiler.backend.prepared_ir.{
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.access_runs.{AccessRun, Ahead, find_access_runs, no_access_runs, rest_of}
 use compiler.codegen.emit.anyref.{
   emit_box_to_anyref, emit_erased_container_egress, emit_unbox_from_anyref,
 }
@@ -160,6 +161,8 @@ pub fn emit_module(
     scratch_anyref_local: -1,
     intrinsic_table,
     loop_arrays: no_loop_arrays(),
+    access_runs: no_access_runs(),
+    direct: Dict.new(),
     builder_steps: builder_steps(builtins),
     growing_arrays: Dict.new(),
     array_locals: Dict.new(),
@@ -1197,6 +1200,35 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type))).append(.I32)
     idx = idx + 2
   }
+  access_runs := find_access_runs(
+    prepared,
+    base_ctx.builtins,
+    base_ctx.registry,
+    base_ctx.env,
+    loop_arrays,
+  )
+  for info in access_runs.slots {
+    prepared.slots[info.slot.id] = info
+    local_map[info.slot.id] = .{
+      index: idx,
+      val_type: info.wasm_type,
+      mono: info.mono,
+      repr: info.repr,
+      source_local: info.source_local,
+      split: .None,
+    }
+    extra_locals = .append(info.wasm_type)
+    idx = .inc()
+  }
+  for _, run in access_runs.by_start {
+    for vec in run.vecs {
+      if !array_locals.has(vec.slot.id) {
+        array_locals[vec.slot.id] = idx
+        extra_locals = .append(.Ref(true, .Named(vec.fam.leaf_type))).append(.I32)
+        idx = idx + 2
+      }
+    }
+  }
   growing_arrays := find_growing_arrays(prepared.body, base_ctx.builder_steps)
   for sid, array in growing_arrays {
     if array.made_in.id == sid {
@@ -1231,6 +1263,8 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     array_locals,
     variant_locals: Dict.new(),
     loaded: Dict.new(),
+    access_runs,
+    direct: Dict.new(),
     self_tail_calls_only: false,
   }
 
@@ -1561,6 +1595,22 @@ fn emit_tail_let(
   cur_body := body
 
   for true {
+    case emit_run_at(cur_local, cur_op, cur_sp, cur_body, ctx, buf) {
+      .Some(run) => {
+        buf = run.buf
+        case run.rest {
+          .Let(next_local, next_op, next_sp, next_body) => {
+            cur_local = next_local
+            cur_op = next_op
+            cur_sp = next_sp
+            cur_body = next_body
+            continue
+          },
+          _ => return emit_tail_expr(run.rest, exp, ctx, buf),
+        }
+      },
+      .None => {},
+    }
     entry := lookup_slot(ctx, cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
@@ -1950,6 +2000,22 @@ fn emit_let(
   cur_body := body
 
   for true {
+    case emit_run_at(cur_local, cur_op, cur_sp, cur_body, ctx, buf) {
+      .Some(run) => {
+        buf = run.buf
+        case run.rest {
+          .Let(next_local, next_op, next_sp, next_body) => {
+            cur_local = next_local
+            cur_op = next_op
+            cur_sp = next_sp
+            cur_body = next_body
+            continue
+          },
+          _ => return emit_expr(run.rest, exp, ctx, buf),
+        }
+      },
+      .None => {},
+    }
     entry := lookup_slot(ctx, cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
@@ -1999,6 +2065,71 @@ fn emit_let(
   buf
 }
 
+// ── One check per run of accesses ──────────────────────────────────────
+type EmittedRun = .{ buf: Vector<Instr>, rest: PreparedExpr }
+
+// The run of accesses that begins with this operation, if there is one.
+fn emit_run_at(
+  slot: SlotId,
+  op: PreparedOp,
+  sp: Span,
+  body: PreparedExpr,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) EmittedRun? {
+  run := try ctx.access_runs.by_start.get(slot.id)
+  expr: PreparedExpr = .Let(slot, op, sp, body)
+  buf = emit_access_run(run, expr, ctx, buf)
+  for _ in 0..run.size {
+    expr = rest_of(expr)
+  }
+  .Some(.{ buf, rest: expr })
+}
+
+// The first `count` operations of `expr`.
+fn emit_ops(expr: PreparedExpr, count: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+  for _ in 0..count {
+    case expr {
+      .Let(slot, op, sp, rest) => {
+        entry := lookup_slot(ctx, slot)
+        buf = emit_op(slot, op, .Some(entry.val_type), entry.mono, ctx, span_mark(buf, sp))
+        expr = rest
+      },
+      _ => error("emit: a run of accesses is longer than its body"),
+    }
+  }
+  buf
+}
+
+fn emit_ahead(ahead: Vector<Ahead>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+  for a in ahead {
+    entry := lookup_slot(ctx, a.slot)
+    buf = emit_op(a.slot, a.op, .Some(entry.val_type), entry.mono, ctx, buf)
+  }
+  buf
+}
+
+fn emit_access_run(run: AccessRun, expr: PreparedExpr, ctx: EmitCtx, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  if run.vecs.all(fn(v) { ctx.loaded.has(v.slot.id) }) {
+    return emit_ops(expr, run.size, ctx, buf)
+  }
+
+  // Vectors that cannot be used directly cost only the first test.
+  buf = emit_ahead(run.for_vecs, ctx, buf)
+  first := array_emit.emit_are_usable(run.vecs, ctx, []).concat([.I32Eqz, .BrIf("run_checked")])
+  first = emit_ahead(run.for_indices, ctx, first)
+  first = array_emit
+    .emit_are_in_range(run.tested, ctx, first, array_fns())
+    .concat([.I32Eqz, .BrIf("run_checked")])
+  first = array_emit.emit_load_arrays(run.vecs, ctx, first)
+  checked := emit_ops(expr, run.size, ctx, [])
+  ctx.direct = run.direct
+  first = emit_ops(expr, run.size, ctx, first).append(.Br("run_done"))
+  buf.append(.Block("run_done", .None, [Instr.Block("run_checked", .None, first)].concat(checked)))
+}
+
 // ── Op emission ────────────────────────────────────────────────────────
 fn emit_op(
   result_slot: SlotId,
@@ -2044,9 +2175,14 @@ fn emit_op(
       buf2 := emit_unop(uop, operand, kind, ctx, buf)
       buf2.append(.LocalSet(result_idx))
     },
-    .ACall(callee, args) => case emit_builder_step(callee, args, result_slot, ctx, buf, array_fns()) {
-      .Some(done) => done,
-      .None => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
+    .ACall(callee, args) => case ctx.direct.get(result_slot.id) {
+      .Some(d) => array_emit
+        .emit_direct_write(d, args, ctx, buf, array_fns())
+        .append(.LocalSet(result_idx)),
+      .None => case emit_builder_step(callee, args, result_slot, ctx, buf, array_fns()) {
+        .Some(done) => done,
+        .None => emit_call(callee, args, result_idx, result_vt, result_mono, ctx, buf),
+      },
     },
     .AIf(cond_e, then_e, else_e) => emit_if_op(
       cond_e,
@@ -2115,7 +2251,13 @@ fn emit_op(
       buf2.append(.LocalSet(result_idx))
     },
     .AIndex(base, index, kind, mono) => {
-      buf2 := emit_index_op(base, index, kind, mono, result_vt, ctx, buf)
+      buf2 := case ctx.direct.get(result_slot.id) {
+        .Some(d) => {
+          out := array_emit.emit_direct_read(d, index, ctx, buf, array_fns())
+          emit_coerce_stack(d.vec.fam.elem_wasm, entry.val_type, mono, ctx, out)
+        },
+        .None => emit_index_op(base, index, kind, mono, result_vt, ctx, buf),
+      }
       case kind {
         .Dict => store_option_of_value(ctx, result_idx, result_mono, buf2),
         _ => store_whole(ctx, result_idx, buf2),

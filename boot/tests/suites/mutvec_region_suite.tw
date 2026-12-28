@@ -223,7 +223,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(
           region_count(
-            "fn sink(v: Vector<Int>) Int { v.len() }\nfn f(n: Int) Int {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  sink(xs)\n}\nprintln(f(5).to_string())\n",
+            "fn sink(v: Vector<Int>) Int { for x in v { println(x) } 0 }\nfn f(n: Int) Int {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  sink(xs)\n}\nprintln(f(5).to_string())\n",
           ),
           0,
         )
@@ -307,7 +307,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(
           region_count(
-            "fn f(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 1\n  xs\n}\nprintln(f([1, 2]).len().to_string())\n",
+            "fn f(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 1\n  xs[1] = 2\n  xs\n}\nprintln(f([1, 2]).len().to_string())\n",
           ),
           0,
         )

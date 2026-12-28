@@ -3,6 +3,7 @@
 use compiler.backend.context.{BackendContext}
 use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotId}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.access_runs.{AccessRuns, DirectAccess}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
@@ -153,6 +154,10 @@ pub type EmitCtx = .{
   variant_locals: Dict<String, Int>,
   // The vectors whose array is loaded here. Loops inside are not emitted twice again.
   loaded: Dict<Int, LoopVec>,
+  access_runs: AccessRuns,
+  // In the first copy of a run of accesses, those that need no check of the vector, by the
+  // slot of their result.
+  direct: Dict<Int, DirectAccess>,
   // The code being emitted ends the function without a `return`. A call there gives up the
   // frame of the function only if it calls the function itself: any other caller would be
   // missing from the stack trace of an error.

@@ -1,0 +1,134 @@
+//! Which accesses to vectors in straight code share one check. What such code prints, and where it
+//! stops, is tested by the program in `fixtures/access_runs`.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.always_copy.{always_copies}
+use tests.helpers.codegen_harness
+
+helpers :=
+  \\type S = .{ v: Vector<Int>, n: Int }
+  \\type R = .{ s: S, name: String }
+  \\fn at(v: Vector<Int>, i: Int) Int { v[i] }
+  \\fn keep(kept: Cell<Vector<Vector<Int>>>, v: Vector<Int>) Void { kept.set([v]) }
+  \\
+
+// The function `f`, and a call that keeps it in the program.
+fn program(params: String, body: String, args: String) String {
+  "${helpers}fn f(${params}) Vector<Int> { ${body} }\nprintln(f(${args}))\n"
+}
+
+fn of_vector(body: String) String {
+  program("v: Vector<Int>, i: Int, j: Int", "${body}  v", "[1, 2, 3], 0, 2")
+}
+
+fn of_record(body: String) String {
+  program("s: S, i: Int, j: Int", "${body}  s.v", ".{ v: [1, 2, 3], n: 0 }, 0, 2")
+}
+
+fn of_nested_record(body: String) String {
+  program(
+    "r: R, i: Int, j: Int",
+    "${body}  r.s.v",
+    ".{ s: .{ v: [1, 2, 3], n: 0 }, name: \"\" }, 0, 2",
+  )
+}
+
+fn count(text: String, part: String) Int {
+  text.split(part).len() - 1
+}
+
+// Every access to a flat vector appears once with a check, next to a call for vectors that
+// are not flat. Those that a run covers appear a second time without it.
+fn assert_covered(src: String, covered: Int, all: Int) Result<Void, String> {
+  wat := try codegen_harness.user_func_wat(src, "f")
+  checked := count(wat, "call $rt_arr__read_tree_i64")
+    + count(wat, "call $rt_arr__write_shared_i64")
+  if always_copies() {
+    return .Ok({})
+  }
+  try assert.equal(checked, all)
+  direct := count(wat, "array.get $rt_types__ArrayI64")
+    + count(wat, "array.set $rt_types__ArrayI64")
+  assert.equal(direct - checked, covered)
+}
+
+type Case = .{ name: String, src: String, accesses: Int }
+
+fn covered_cases() Vector<Case> {
+  swap := "a := v[i]  b := v[j]  v[i] = b  v[j] = a"
+  [
+    .{ name: "reading and writing one element", src: of_vector("v[i] = v[i] + 1"), accesses: 2 },
+    .{ name: "a swap", src: of_vector(swap), accesses: 4 },
+    .{
+      name: "a swap with one variable",
+      src: of_vector("a := v[i]  v[i] = v[j]  v[j] = a"),
+      accesses: 4,
+    },
+    .{
+      name: "a swap with small helpers",
+      src: of_vector("a := at(v, i)  v = v.set_at(i, at(v, j)).set_at(j, a)"),
+      accesses: 4,
+    },
+    .{
+      name: "a swap under another name",
+      src: of_vector("w := v  ${swap.replace("v[", "w[")}  v = w"),
+      accesses: 4,
+    },
+    .{
+      name: "a swap in a record",
+      src: of_record("a := s.v[i]  s.n = s.n + 1  s.v[i] = s.v[j]  s.v[j] = a"),
+      accesses: 4,
+    },
+    .{
+      name: "a swap in a record in a record",
+      src: of_nested_record("a := r.s.v[i]  r.s.v[i] = r.s.v[j]  r.s.v[j] = a"),
+      accesses: 4,
+    },
+    .{ name: "indices from fields", src: of_record("s.v[s.n] = s.v[s.n + 1] + 1"), accesses: 2 },
+    .{
+      name: "indices that are computed between the accesses",
+      src: of_vector("a := v[i]  i = i + 1  b := v[i * 2]  v[v.len() - 1] = a + b"),
+      accesses: 3,
+    },
+    .{ name: "indices from the vector itself", src: of_vector("v[v[i]] = v[v[j]]"), accesses: 4 },
+    .{
+      name: "output between the accesses",
+      src: of_vector("a := v[i]  println(\"\${a}\")  v[i] = v[j]  println(\"b\")  v[j] = a"),
+      accesses: 4,
+    },
+    .{
+      name: "a branch between the accesses",
+      src: of_vector("v[i] = 1  if v[j] > 1 { v[j] = v[i] }  v[i] = v[j]"),
+      accesses: 6,
+    },
+  ]
+}
+
+pub fn suite() runner.Suite {
+  s := runner.suite("access runs")
+  for c in covered_cases() {
+    s = .test(c.name, fn() { assert_covered(c.src, c.accesses, c.accesses) })
+  }
+  s
+    .test(
+      "a vector that is kept elsewhere is written with a check",
+      fn() {
+        kept := "kept: Cell<Vector<Vector<Int>>> = Cell.new([])"
+        assert_covered(
+          of_vector("${kept}  a := v[i]  b := v[j]  keep(kept, v)  v[i] = a + b"),
+          2,
+          3,
+        )
+      },
+    )
+    .test(
+      "a new vector has no part in the run of the old one",
+      fn() { assert_covered(of_vector("v[i] = 1  v = .append(2)  v[j] = 3"), 0, 2) },
+    )
+    .test(
+      "single accesses to several vectors stay as they are",
+      fn() { assert_covered(of_vector("w := [i, j, 1, 2]  v[i] = w[j]"), 0, 2) },
+    )
+}

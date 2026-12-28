@@ -2,6 +2,7 @@
 
 use compiler.anf.{IndexKind}
 use compiler.backend.prepared_ir.{PreparedAtom}
+use compiler.codegen.access_runs.{DirectAccess, TestedIndex}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, lookup_slot}
@@ -187,7 +188,7 @@ fn emit_flat_read(
     .append(.If(.Some(fam.elem_wasm), element, otherwise))
 }
 
-// ── One check per loop ──────────────────────────────────────────────
+// ── One check per loop or run ──────────────────────────────────────────────
 fn vec_field(vec: LoopVec, i: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   buf.concat([
     .LocalGet(lookup_slot(ctx, vec.slot).index),
@@ -196,7 +197,7 @@ fn vec_field(vec: LoopVec, i: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<Inst
   ])
 }
 
-/// Whether all of `vecs` are flat, and owned if the loop writes them.
+/// Whether all of `vecs` are flat, and owned if the loop or run writes them.
 pub fn emit_are_usable(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   for vec, i in vecs {
     buf = if vec.written {
@@ -254,6 +255,74 @@ fn emit_in_array(
     .concat([.I64ExtendI32U, .I64LtU, .If(.None, [], panic)])
 }
 
+/// Whether the indices that a run of accesses knows at its start are in range.
+pub fn emit_are_in_range(
+  tested: Vector<TestedIndex>,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  if tested.len() == 0 {
+    return buf.append(.I32Const(1))
+  }
+  for t, i in tested {
+    buf = emit_in_range(t.vec.fam, .ASlot(t.vec.slot), t.index, ctx, buf, fns)
+    if i > 0 {
+      buf = .append(.I32And)
+    }
+  }
+  buf
+}
+
+// The array and the index of an access to a vector whose array is loaded.
+fn emit_place(
+  d: DirectAccess,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  if !d.in_range {
+    buf = emit_in_array(d.vec, index, ctx, buf, fns)
+  }
+  buf = .concat([.LocalGet(array_local(d.vec, ctx)), .RefAsNonNull])
+  fns.emit_atom(index, ctx, buf).append(.I32WrapI64)
+}
+
+pub fn emit_direct_read(
+  d: DirectAccess,
+  index: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  emit_place(d, index, ctx, buf, fns).append(leaf_get(d.vec.fam))
+}
+
+/// Takes what `emit_flat_write` takes, and leaves the same.
+pub fn emit_direct_write(
+  d: DirectAccess,
+  args: Vector<PreparedAtom>,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  fam := d.vec.fam
+  out := emit_element(fam, args[2], ctx, emit_place(d, args[1], ctx, buf, fns), fns)
+  fns.emit_atom(args[0], ctx, out.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
+}
+
+fn emit_element(
+  fam: ElemFamily,
+  value: PreparedAtom,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: ArrayEmitFns,
+) Vector<Instr> {
+  out := fns.emit_atom(value, ctx, buf)
+  emit_coerce_stack(fns.atom_val_type(value, ctx), fam.elem_wasm, elem_mono(fam), ctx, out)
+}
+
 /// `set_owned` on a vector that may be flat: stores in place when it is flat and owned.
 /// Leaves the vector on the stack.
 pub fn emit_flat_write(
@@ -263,23 +332,17 @@ pub fn emit_flat_write(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  store := fns.emit_atom(args[0], ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
-  store = fns.emit_atom(args[1], ctx, store).append(.I32WrapI64)
-  emit_elem := fn(at: Vector<Instr>) Vector<Instr> {
-    at = fns.emit_atom(args[2], ctx, at)
-    emit_coerce_stack(fns.atom_val_type(args[2], ctx), fam.elem_wasm, elem_mono(fam), ctx, at)
-  }
   case loaded_vec(args[0], ctx) {
     .Some(vec) => if vec.written {
-      at := emit_in_array(vec, args[1], ctx, buf, fns)
-      at = .concat([.LocalGet(array_local(vec, ctx)), .RefAsNonNull])
-      at = emit_elem(fns.emit_atom(args[1], ctx, at).append(.I32WrapI64))
-      return fns.emit_atom(args[0], ctx, at.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
+      return emit_direct_write(.{ vec, in_range: false }, args, ctx, buf, fns)
     },
     .None => {},
   }
-  store = emit_elem(store)
-  otherwise := emit_elem(fns.emit_atom(args[1], ctx, fns.emit_atom(args[0], ctx, []))).append(
+  store := fns.emit_atom(args[0], ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
+  store = fns.emit_atom(args[1], ctx, store).append(.I32WrapI64)
+  store = emit_element(fam, args[2], ctx, store, fns)
+  otherwise := fns.emit_atom(args[1], ctx, fns.emit_atom(args[0], ctx, []))
+  otherwise = emit_element(fam, args[2], ctx, otherwise, fns).append(
     .Call("rt_arr__write_shared${fam.suffix}"),
   )
   store = fns.emit_atom(args[0], ctx, store.append(.ArraySet(fam.leaf_type))).append(.RefAsNonNull)
@@ -324,11 +387,7 @@ pub fn emit_index_op(
       case pvec_family_of(base_vt) {
         .Some(fam) => {
           out := case loaded_vec(base, ctx) {
-            .Some(vec) => {
-              at := emit_in_array(vec, index, ctx, buf, fns)
-              at = .concat([.LocalGet(array_local(vec, ctx)), .RefAsNonNull])
-              fns.emit_atom(index, ctx, at).concat([.I32WrapI64, leaf_get(fam)])
-            },
+            .Some(vec) => emit_direct_read(.{ vec, in_range: false }, index, ctx, buf, fns),
             .None => emit_flat_read(fam, base, index, ctx, buf, fns),
           }
 

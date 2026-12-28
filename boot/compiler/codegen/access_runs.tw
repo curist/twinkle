@@ -1,0 +1,877 @@
+//! Finds runs of accesses to flat vectors in straight code that need only one check.
+//!
+//! A run is a piece of straight code with at least two accesses to one vector. It is emitted
+//! twice. Before the first access one test asks whether the vectors are flat, owned if the run
+//! writes them, and whether the indices known by then are in range. If so, the first copy
+//! reads and writes the arrays directly, otherwise the second copy checks every access as
+//! usual, so an access out of range stops the program where it always did.
+//!
+//! An access belongs to the run by what its operands are worth, not by how they are written: a
+//! copy of the vector, a field of a record that holds it and the result of a write to it are
+//! all the same vector. An index counts as known before the run if operations that cannot stop the
+//! program and have no effect lead to it. Any other index is checked at the access.
+//!
+//! What the test finds stays true in the first copy:
+//!   - The length of a vector that is still used does not change.
+//!   - A vector loses its owner only when it is retired, and gets another array only from an
+//!     operation of the runtime that it is given to. After what may do either, the run writes
+//!     no vector of the kind without a check. Reads may go on, as the old array keeps its
+//!     content. A called function may do both to what it is given, and an argument is not told
+//!     apart from the vectors of the run, because two variables may have the same vector on
+//!     some paths only. What module variables hold is in use everywhere, so it is retired
+//!     before any write.
+//!   - Whoever writes a vector through a reference that this function does not know writes a
+//!     copy, since an owned vector has only one reference in use.
+//!
+//! A branch may lie between two accesses, and accesses in it use what is already tested. A loop
+//! ends a run. `loop_arrays.tw` does the same for whole loops, and its vectors are left out here.
+
+use @std.proc
+
+use compiler.always_copy.{always_copies}
+use compiler.backend.prepared_ir.{
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, SlotInfo, atoms, pattern_slots,
+  sub_bodies,
+}
+use compiler.backend.repr_policy.{elem_repr_of_mono_key}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
+use compiler.codegen.wasm_ir.{ValType}
+use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
+use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+
+pub type AccessRuns = .{
+  // By the slot of the first access.
+  by_start: Dict<Int, AccessRun>,
+  // Slots for what is computed ahead of a run, besides those of the function.
+  slots: Vector<SlotInfo>,
+}
+
+/// A run is `size` operations in a row.
+pub type AccessRun = .{
+  size: Int,
+  vecs: Vector<LoopVec>,
+  // What the test needs and no variable has yet.
+  // Computed ahead for the test of the vectors, and then for that of the indices.
+  for_vecs: Vector<Ahead>,
+  for_indices: Vector<Ahead>,
+  tested: Vector<TestedIndex>,
+  // The accesses that use the arrays, by the slot of their result.
+  direct: Dict<Int, DirectAccess>,
+}
+
+pub type Ahead = .{ slot: SlotId, op: PreparedOp }
+
+pub type TestedIndex = .{ vec: LoopVec, index: PreparedAtom }
+
+pub type DirectAccess = .{ vec: LoopVec, in_range: Bool }
+
+// The most operations in a run, and the most without an access.
+max_SIZE := 100
+
+max_GAP := 30
+
+// ── What values are the same ────────────────────────────────────────
+// Module variables have negative keys, slots their id.
+fn key_of_global(id: Int) Int {
+  -1 - id
+}
+
+fn atom_of_key(key: Int) PreparedAtom {
+  if key < 0 {
+    .AGlobalLocal(.{ id: -1 - key })
+  } else {
+    .ASlot(.{ id: key })
+  }
+}
+
+// A value and how to have it again.
+type Value = {
+  Literal(PreparedAtom),
+  // What a variable had when the code at hand began.
+  Initial(Int),
+  // Operands by number, the operation, and the slot it was computed for.
+  Computed(Vector<Int>, PreparedOp, SlotId),
+  Unknown,
+}
+
+// The values of the variables at a point of a body, by number. A variable without an entry has
+// not changed since the body began.
+type Vars = Dict<Int, Int>
+
+type Flow = .{
+  vars: Vars,
+  values: Vector<Value>,
+  // The variables that were given each value.
+  holders: Dict<Int, Vector<Int>>,
+  ints: Dict<Int, Int>,
+  // Fields that are known, by the number of the record. An updated record has the others from
+  // the old one.
+  fields: Dict<Int, Int>,
+  updated_from: Dict<Int, Int>,
+}
+
+fn new_flow() Flow {
+  .{
+    vars: Dict.new(),
+    values: [],
+    holders: Dict.new(),
+    ints: Dict.new(),
+    fields: Dict.new(),
+    updated_from: Dict.new(),
+  }
+}
+
+type Numbered = .{ n: Int, flow: Flow }
+
+fn add(flow: Flow, v: Value) Numbered {
+  n := flow.values.len()
+  flow.values = .append(v)
+  .{ n, flow }
+}
+
+fn set(flow: Flow, key: Int, n: Int) Flow {
+  flow.vars[key] = n
+  flow.holders[n] = flow.holders.get(n).unwrap_or([]).append(key)
+  flow
+}
+
+fn set_unknown(flow: Flow, key: Int) Flow {
+  r := flow.add(.Unknown)
+  r.flow.set(key, r.n)
+}
+
+fn number(flow: Flow, a: PreparedAtom) Numbered {
+  case a {
+    .ASlot(sid) => flow.number_of_var(sid.id),
+    .AGlobalLocal(gid) => flow.number_of_var(key_of_global(gid.id)),
+    .ALitInt(i) => case flow.ints.get(i) {
+      .Some(n) => .{ n, flow },
+      .None => {
+        r := flow.add(.Literal(a))
+        r.flow.ints[i] = r.n
+        r
+      },
+    },
+    _ => flow.add(.Literal(a)),
+  }
+}
+
+fn number_of_var(flow: Flow, key: Int) Numbered {
+  case flow.vars.get(key) {
+    .Some(n) => .{ n, flow },
+    .None => {
+      r := flow.add(.Initial(key))
+      r.flow = .set(key, r.n)
+      r
+    },
+  }
+}
+
+fn numbers(flow: Flow, list: Vector<PreparedAtom>) (Vector<Int>, Flow) {
+  out: Vector<Int> = []
+  for a in list {
+    r := flow.number(a)
+    out = .append(r.n)
+    flow = r.flow
+  }
+  (out, flow)
+}
+
+fn copy(flow: Flow, a: PreparedAtom, key: Int) Flow {
+  r := flow.number(a)
+  r.flow.set(key, r.n)
+}
+
+// One key for two numbers.
+fn pair(a: Int, b: Int) Int {
+  (a << 32) + b
+}
+
+// The effect of an operation without bodies on what is known.
+fn step(flow: Flow, sid: SlotId, op: PreparedOp, f: Finder) Flow {
+  case op {
+    .AInit(a) => return flow.copy(a, sid.id),
+    .AAssign(target, a) => return flow.copy(a, target.id),
+    .AGlobalSet(gid, a) => return flow.copy(a, key_of_global(gid.id)),
+    .ARecord(_, fields) => {
+      (ns, next) := flow.numbers(atoms(op))
+      r := next.add(.Unknown)
+      for x, i in fields {
+        r.flow.fields[pair(r.n, x.field.id)] = ns[i]
+      }
+      return r.flow.set(sid.id, r.n)
+    },
+    .ARecordUpdate(_, field, _, _) => {
+      (ns, next) := flow.numbers(atoms(op))
+      r := next.add(.Unknown)
+      r.flow.fields[pair(r.n, field.id)] = ns[1]
+      r.flow.updated_from[r.n] = ns[0]
+      return r.flow.set(sid.id, r.n)
+    },
+    .ARecordGet(base, field, _) => {
+      r := flow.number(base)
+      record := r.n
+      for true {
+        case r.flow.fields.get(pair(record, field.id)) {
+          .Some(n) => return r.flow.set(sid.id, n),
+          .None => {},
+        }
+        case r.flow.updated_from.get(record) {
+          .Some(old) => record = old,
+          .None => break,
+        }
+      }
+      got := r.flow.add(.Computed([record], op, sid))
+      got.flow.fields[pair(record, field.id)] = got.n
+      return got.flow.set(sid.id, got.n)
+    },
+    _ => {},
+  }
+  if !f.is_pure(op) {
+    return flow.set_unknown(sid.id)
+  }
+  operands := operands_of(op)
+  (ns, next) := flow.numbers(operands)
+  r := next.add(.Computed(ns, op, sid))
+  r.flow.set(sid.id, r.n)
+}
+
+fn operands_of(op: PreparedOp) Vector<PreparedAtom> {
+  case op {
+    .ACall(_, args) => args,
+    _ => atoms(op),
+  }
+}
+
+fn with_operands(op: PreparedOp, list: Vector<PreparedAtom>) PreparedOp {
+  case op {
+    .ABinOp(b, _, _, kind) => .ABinOp(b, list[0], list[1], kind),
+    .AUnOp(u, _, kind) => .AUnOp(u, list[0], kind),
+    .ARecordGet(_, field, tid) => .ARecordGet(list[0], field, tid),
+    .ACall(callee, _) => .ACall(callee, list),
+    _ => error("access runs: an operation that is not computed ahead"),
+  }
+}
+
+// Forgets what the bodies of `op` give a value, and its result.
+fn forget_set(flow: Flow, sid: SlotId, op: PreparedOp) Flow {
+  for key in set_in_bodies(op, []) {
+    flow = .set_unknown(key)
+  }
+  flow.set_unknown(sid.id)
+}
+
+// The variables from outside that the bodies of `op` may change. Those made inside have no use
+// after it.
+fn set_in_bodies(op: PreparedOp, out: Vector<Int>) Vector<Int> {
+  for body in sub_bodies(op) {
+    for true {
+      case body {
+        .Let(_, inner, _, rest) => {
+          case inner {
+            .AAssign(target, _) => out = .append(target.id),
+            .AGlobalSet(gid, _) => out = .append(key_of_global(gid.id)),
+            _ => {},
+          }
+          out = set_in_bodies(inner, out)
+          body = rest
+        },
+        _ => break,
+      }
+    }
+  }
+  out
+}
+
+// ── Finding runs ────────────────────────────────────────────────────
+type Finder = .{
+  pf: PreparedFunc,
+  registry: WasmTypeRegistry,
+  env: ResolvedEnv,
+  // Functions of the runtime that cannot stop the program and have no effect, by id.
+  pure: Dict<Int, Bool>,
+  // Those that leave alone every vector that is used afterwards.
+  harmless: Dict<Int, Bool>,
+  writes: Dict<Int, Bool>,
+  retires: Dict<Int, ElemFamily>,
+  loops: LoopArrays,
+}
+
+type Access = .{ vec: PreparedAtom, index: PreparedAtom, fam: ElemFamily, is_write: Bool }
+
+pub fn no_access_runs() AccessRuns {
+  .{ by_start: Dict.new(), slots: [] }
+}
+
+is_off := proc.env("TWINKLE_NO_ACCESS_RUNS") == .Some("1")
+
+pub fn find_access_runs(
+  pf: PreparedFunc,
+  builtins: BuiltinRegistry,
+  registry: WasmTypeRegistry,
+  env: ResolvedEnv,
+  loops: LoopArrays,
+) AccessRuns {
+  out := no_access_runs()
+  if is_off or always_copies() {
+    return out
+  }
+  f := Finder.{
+    pf,
+    registry,
+    env,
+    pure: Dict.new(),
+    harmless: Dict.new(),
+    writes: Dict.new(),
+    retires: Dict.new(),
+    loops,
+  }
+  for fam in all_families() {
+    s := fam.suffix
+    f.pure[builtins.id("vector$len${s}").id] = true
+    f.writes[builtins.id("vector$set_owned${s}").id] = true
+    f.retires[builtins.id("vector$retire${s}").id] = fam
+    f.retires[builtins.id("vector$retire_appended${s}").id] = fam
+    for name in ["get", "set_owned", "append_owned", "drop_last_owned"] {
+      f.harmless[builtins.id("vector$${name}${s}").id] = true
+    }
+  }
+  f.pure[builtins.method_id("Byte", "to_int").id] = true
+  if f.count_accesses(pf.body, 0) < 2 {
+    return out
+  }
+  f.visit(pf.body, true, out)
+}
+
+fn count_accesses(f: Finder, expr: PreparedExpr, count: Int) Int {
+  for count < 2 {
+    case expr {
+      .Let(_, op, _, rest) => {
+        if f.access_of(op).is_some() {
+          count = .inc()
+        }
+        count = sub_bodies(op).fold(count, fn(acc, b) { f.count_accesses(b, acc) })
+        expr = rest
+      },
+      _ => return count,
+    }
+  }
+  count
+}
+
+fn type_of(f: Finder, a: PreparedAtom) ValType {
+  case a {
+    .ASlot(sid) => f.pf.slots.get(sid.id).map(fn(i) { i.wasm_type }).unwrap_or(.Anyref),
+    .AGlobalLocal(gid) => f.registry.module_globals
+      .get(gid.id)
+      .map(fn(g) { val_type_of_mono(g.mono, f.env) })
+      .unwrap_or(.Anyref),
+    .ALitInt(_) => .I64,
+    .ALitFloat(_) => .F64,
+    .ALitBool(_) => .I32,
+    .ALitByte(_) => .I32,
+    .ALitStr(_) => .Ref(false, .Named("rt_types__String")),
+    .ALitVoid => .I32,
+    .AGlobalFunc(_) => .Anyref,
+  }
+}
+
+fn is_scalar(t: ValType) Bool {
+  case t {
+    .I32 => true,
+    .I64 => true,
+    .F64 => true,
+    .Ref(_, .Named("rt_types__String")) => true,
+    _ => false,
+  }
+}
+
+fn is_pure(f: Finder, op: PreparedOp) Bool {
+  case op {
+    .ABinOp(b, _, r, kind) => {
+      divides := b == .Div or b == .Mod
+      stops := divides
+        and case r {
+          .ALitInt(n) => n == 0 or n == -1,
+          _ => true,
+        }
+      kind != .Str and kind != .Ref and !stops
+    },
+    .AUnOp(_, _, _) => true,
+    .ACall(.AGlobalFunc(fid), _) => f.pure.has(fid.id),
+    _ => false,
+  }
+}
+
+fn access_of(f: Finder, op: PreparedOp) Access? {
+  case op {
+    .AIndex(vec, index, .Array, _) => {
+      fam := try pvec_family_of(f.type_of(vec))
+      .Some(.{ vec, index, fam, is_write: false })
+    },
+    .ACall(.AGlobalFunc(fid), args) => if f.writes.has(fid.id) {
+      fam := try pvec_family_of(f.type_of(args[0]))
+      .Some(.{ vec: args[0], index: args[1], fam, is_write: true })
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+// Looks for runs in one body after the other. `f.loops.vecs` has the vectors that the loop around
+// it already keeps at hand.
+fn visit(f: Finder, expr: PreparedExpr, outside: Bool, out: AccessRuns) AccessRuns {
+  flow := new_flow()
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        case f.access_of(op) {
+          .Some(a) => if !f.is_loaded(a.vec, outside) {
+            case f.run_from(expr, flow, outside, out) {
+              .Some(found) => {
+                out = found
+                for _ in 0..out.by_start.get(sid.id).unwrap().size {
+                  expr = rest_of(expr)
+                }
+                flow = new_flow()
+                continue
+              },
+              .None => {},
+            }
+          },
+          .None => {},
+        }
+        inner := f
+        still_outside := outside
+        case op {
+          .ALoop(_) => case f.loops.by_loop.get(sid.id) {
+            .Some(vecs) => if outside {
+              still_outside = false
+              inner.loops.vecs = Dict.new()
+              for v in vecs {
+                inner.loops.vecs[v.slot.id] = v
+              }
+            },
+            .None => {},
+          },
+          _ => {},
+        }
+        bodies := sub_bodies(op)
+        for body in bodies {
+          out = inner.visit(body, still_outside, out)
+        }
+        flow = if bodies.len() > 0 {
+          flow.forget_set(sid, op)
+        } else {
+          flow.step(sid, op, f)
+        }
+        expr = rest
+      },
+      _ => return out,
+    }
+  }
+  out
+}
+
+/// What follows the first operation of `expr`.
+pub fn rest_of(expr: PreparedExpr) PreparedExpr {
+  case expr {
+    .Let(_, _, _, rest) => rest,
+    _ => error("access runs: a run is longer than its body"),
+  }
+}
+
+fn is_loaded(f: Finder, vec: PreparedAtom, outside: Bool) Bool {
+  case vec {
+    .ASlot(sid) => !outside and f.loops.vecs.has(sid.id),
+    _ => false,
+  }
+}
+
+// ── One run ─────────────────────────────────────────────────────────
+// How a vector is used in the straight part of a run.
+type VecUse = .{ fam: ElemFamily, times: Int, written: Bool, last: Int }
+
+type Found = .{ sid: SlotId, vec: Int, index: Int, straight: Bool, at: Int }
+
+type Scan = .{
+  flow: Flow,
+  // The variables before the run.
+  start: Vars,
+  outside: Bool,
+  uses: Dict<Int, VecUse>,
+  found: Vector<Found>,
+  // Kinds of vectors that a run may no longer write without a check.
+  changed: Dict<String, Bool>,
+  size: Int,
+  // The position in the straight part, and that of its last access.
+  at: Int,
+  last: Int,
+}
+
+type Ending = .{ s: Scan, goes_on: Bool }
+
+fn run_from(f: Finder, expr: PreparedExpr, flow: Flow, outside: Bool, out: AccessRuns) AccessRuns? {
+  s := Scan.{
+    flow,
+    start: flow.vars,
+    outside,
+    uses: Dict.new(),
+    found: [],
+    changed: Dict.new(),
+    size: 0,
+    at: 0,
+    last: 0,
+  }
+  first := expr
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        if f.is_never(sid) or has_loop(op) or s.size - s.last > max_GAP {
+          break
+        }
+        s = f.scan_op(s, sid, op, true)
+        if s.size > max_SIZE {
+          break
+        }
+        s.at = .inc()
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  f.chosen(s, first, out)
+}
+
+fn is_never(f: Finder, sid: SlotId) Bool {
+  f.pf.slots.get(sid.id).map(fn(i) { i.mono == .Never }).unwrap_or(true)
+}
+
+fn has_loop(op: PreparedOp) Bool {
+  case op {
+    .ALoop(_) => return true,
+    .ADefer(_) => return true,
+    _ => {},
+  }
+  for body in sub_bodies(op) {
+    for true {
+      case body {
+        .Let(_, inner, _, rest) => {
+          if has_loop(inner) {
+            return true
+          }
+          body = rest
+        },
+        _ => break,
+      }
+    }
+  }
+  false
+}
+
+fn scan_op(f: Finder, s: Scan, sid: SlotId, op: PreparedOp, straight: Bool) Scan {
+  s.size = .inc()
+  case f.access_of(op) {
+    .Some(a) => if !f.is_loaded(a.vec, s.outside) {
+      return s.access(sid, a, straight)
+    },
+    .None => {},
+  }
+  case op {
+    .AIf(_, _, _) => return f.scan_branches(s, sid, op),
+    .AMatch(_, _) => return f.scan_branches(s, sid, op),
+    .ACall(callee, args) => s = .note_changed(f.may_change(callee, args)),
+    // It may call the `eq` of a type.
+    .ABinOp(_, a, b, .Ref) => s = .note_changed(f.may_change(a, [a, b])),
+    _ => {},
+  }
+  s.flow = .step(sid, op, f)
+  s
+}
+
+fn note_changed(s: Scan, families: Vector<ElemFamily>) Scan {
+  for fam in families {
+    s.changed[fam.mono_key] = true
+  }
+  s
+}
+
+fn may_change(f: Finder, callee: PreparedAtom, args: Vector<PreparedAtom>) Vector<ElemFamily> {
+  case callee {
+    .AGlobalFunc(fid) => {
+      if f.pure.has(fid.id) or f.harmless.has(fid.id) {
+        return []
+      }
+      case f.retires.get(fid.id) {
+        .Some(fam) => return [fam],
+        .None => {},
+      }
+    },
+    _ => {},
+  }
+  out: Vector<ElemFamily> = []
+  for a in args {
+    t := f.type_of(a)
+    case pvec_family_of(t) {
+      .Some(fam) => out = .append(fam),
+      .None => if !is_scalar(t) {
+        return all_families()
+      },
+    }
+  }
+  out
+}
+
+fn access(s: Scan, sid: SlotId, a: Access, straight: Bool) Scan {
+  v := s.flow.number(a.vec)
+  i := v.flow.number(a.index)
+  s.flow = i.flow
+  use_ := s.uses.get(v.n).unwrap_or(.{ fam: a.fam, times: 0, written: false, last: 0 })
+
+  // Whether a write on some paths is worth asking for the owner is not known.
+  joins := (!a.is_write or !s.changed.has(a.fam.mono_key) and (straight or use_.written))
+    and s.flow.is_had_at(v.n, s.start)
+  if joins {
+    s.found = .append(.{ sid, vec: v.n, index: i.n, straight, at: s.at })
+    if straight {
+      use_.times = .inc()
+      use_.written = use_.written or a.is_write
+      use_.last = s.at
+      s.last = s.size
+    }
+    s.uses[v.n] = use_
+  }
+  s.flow = if joins and a.is_write {
+    s.flow.set(sid.id, v.n)
+  } else {
+    s.flow.set_unknown(sid.id)
+  }
+  s
+}
+
+fn scan_body(f: Finder, s: Scan, expr: PreparedExpr) Ending {
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        s = f.scan_op(s, sid, op, false)
+        if f.is_never(sid) {
+          return .{ s, goes_on: false }
+        }
+        expr = rest
+      },
+      .Atom(_) => return .{ s, goes_on: true },
+      _ => return .{ s, goes_on: false },
+    }
+  }
+  .{ s, goes_on: false }
+}
+
+// After a branch a variable has a known value if it has the same on all paths that get there.
+fn scan_branches(f: Finder, s: Scan, sid: SlotId, op: PreparedOp) Scan {
+  before := s.flow.vars
+  ends: Vector<Vars> = []
+  for body, i in sub_bodies(op) {
+    s.flow.vars = before
+    case op {
+      .AMatch(_, arms) => {
+        for p in pattern_slots(arms[i].pattern) {
+          s.flow = .set_unknown(p.id)
+        }
+      },
+      _ => {},
+    }
+    e := f.scan_body(s, body)
+    s = e.s
+    if e.goes_on {
+      ends = .append(s.flow.vars)
+    }
+  }
+  s.flow.vars = before
+  for key in set_in_bodies(op, []) {
+    first := ends.get(0).and_then(fn(vars) { vars.get(key) })
+    s.flow = case first {
+      .Some(n) => if ends.all(fn(vars) { vars.get(key) == first }) {
+        s.flow.set(key, n)
+      } else {
+        s.flow.set_unknown(key)
+      },
+      .None => s.flow.set_unknown(key),
+    }
+  }
+  s.flow = .set_unknown(sid.id)
+  s
+}
+
+// ── What is there before the run ────────────────────────────────────
+fn held_at(flow: Flow, n: Int, start: Vars) PreparedAtom? {
+  case flow.values[n] {
+    .Literal(a) => return .Some(a),
+    .Initial(key) => if !start.has(key) {
+      return .Some(atom_of_key(key))
+    },
+    _ => {},
+  }
+  flow.holders.get(n).unwrap_or([]).find(fn(key) { start.get(key) == .Some(n) }).map(atom_of_key)
+}
+
+fn is_had_at(flow: Flow, n: Int, start: Vars) Bool {
+  flow.held_at(n, start).is_some()
+    or case flow.values[n] {
+      .Computed(operands, _, _) => operands.all(fn(o) { flow.is_had_at(o, start) }),
+      _ => false,
+    }
+}
+
+type Maker = .{
+  flow: Flow,
+  start: Vars,
+  made: Dict<Int, PreparedAtom>,
+  ahead: Vector<Ahead>,
+  slots: Vector<SlotInfo>,
+  first_slot: Int,
+}
+
+type Made = .{ atom: PreparedAtom, m: Maker }
+
+fn new_slot(m: Maker, info: SlotInfo, op: PreparedOp) Made {
+  slot := SlotId.{ id: m.first_slot + m.slots.len() }
+  info.slot = slot
+  info.role = .Local
+  m.slots = .append(info)
+  m.ahead = .append(.{ slot, op })
+  .{ atom: .ASlot(slot), m }
+}
+
+fn have(m: Maker, n: Int, f: Finder) Made {
+  case m.made.get(n) {
+    .Some(atom) => return .{ atom, m },
+    .None => {},
+  }
+  case m.flow.held_at(n, m.start) {
+    .Some(atom) => return .{ atom, m },
+    .None => {},
+  }
+  case m.flow.values[n] {
+    .Computed(operands, op, sid) => {
+      list: Vector<PreparedAtom> = []
+      for o in operands {
+        r := m.have(o, f)
+        list = .append(r.atom)
+        m = r.m
+      }
+      r := m.new_slot(f.pf.slots.get(sid.id).unwrap(), with_operands(op, list))
+      r.m.made[n] = r.atom
+      r
+    },
+    _ => error("access runs: a value is not known before the run"),
+  }
+}
+
+// The vector in a slot, where a module variable has it.
+fn have_in_slot(m: Maker, n: Int, fam: ElemFamily, f: Finder) (SlotId, Maker) {
+  r := m.have(n, f)
+  case r.atom {
+    .ASlot(sid) => (sid, r.m),
+    _ => {
+      mono: MonoType = .Vector(fam.elem_mono())
+      info := SlotInfo.{
+        slot: .{ id: 0 },
+        source_local: .{ id: -1 },
+        role: .Local,
+        mono,
+        repr: .TypedVec(elem_repr_of_mono_key(fam.mono_key).unwrap()),
+        wasm_type: val_type_of_mono(mono, f.env),
+      }
+      c := r.m.new_slot(info, .AInit(r.atom))
+      case c.atom {
+        .ASlot(sid) => (sid, c.m),
+        _ => error("access runs: no slot"),
+      }
+    },
+  }
+}
+
+// ── The result ──────────────────────────────────────────────────────
+fn chosen(f: Finder, s: Scan, first: PreparedExpr, out: AccessRuns) AccessRuns? {
+  start := s.found.get(0)
+  if !start.is_some() or start.unwrap().at != 0 {
+    return .None
+  }
+  opening := try s.uses.get(start.unwrap().vec)
+  if opening.times < 2 {
+    return .None
+  }
+  m := Maker.{
+    flow: s.flow,
+    start: s.start,
+    made: Dict.new(),
+    ahead: [],
+    slots: out.slots,
+    first_slot: f.pf.slots.keys().fold(-1, fn(a, b) { a.max(b) }) + 1,
+  }
+  run := AccessRun.{
+    size: 0,
+    vecs: [],
+    for_vecs: [],
+    for_indices: [],
+    tested: [],
+    direct: Dict.new(),
+  }
+  vecs: Dict<Int, LoopVec> = Dict.new()
+  for n, u in s.uses {
+    if u.times >= 2 {
+      (slot, next) := m.have_in_slot(n, u.fam, f)
+      m = next
+      vecs[n] = .{ slot, fam: u.fam, written: u.written }
+      run.size = .max(u.last + 1)
+    }
+  }
+  run.vecs = vecs.values()
+  run.for_vecs = m.ahead
+  m.ahead = []
+  known: Dict<Int, Bool> = Dict.new()
+  largest: Dict<Int, Int> = Dict.new()
+  for a in s.found {
+    vec := vecs.get(a.vec)
+    key := pair(a.vec, a.index)
+    if !a.straight or !vec.is_some() or known.has(key) or !s.flow.is_had_at(a.index, s.start) {
+      continue
+    }
+    case s.flow.values[a.index] {
+      // The largest one stands for all.
+      .Literal(.ALitInt(i)) => if i >= 0 {
+        known[key] = true
+        largest[a.vec] = largest.get(a.vec).unwrap_or(0).max(i)
+      },
+      _ => {
+        known[key] = true
+        r := m.have(a.index, f)
+        m = r.m
+        run.tested = .append(.{ vec: vec.unwrap(), index: r.atom })
+      },
+    }
+  }
+  for n, i in largest {
+    run.tested = .append(.{ vec: vecs.get(n).unwrap(), index: .ALitInt(i) })
+  }
+  for a in s.found {
+    case vecs.get(a.vec) {
+      .Some(vec) => if a.at < run.size {
+        run.direct[a.sid.id] = .{ vec, in_range: known.has(pair(a.vec, a.index)) }
+      },
+      .None => {},
+    }
+  }
+  run.for_indices = m.ahead
+  out.slots = m.slots
+  case first {
+    .Let(sid, _, _, _) => out.by_start[sid.id] = run,
+    _ => {},
+  }
+  .Some(out)
+}
