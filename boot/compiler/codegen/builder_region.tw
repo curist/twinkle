@@ -3,7 +3,7 @@
 //! Turns a certified accumulator-fold loop (produced by the pure-ANF detector in
 //! `builder_region_detect.tw`) into transient-builder calls: the persistent
 //! `acc = acc.concat(chunk)` / `acc = acc.append(x)` fold becomes
-//!   builder := builder_from(acc)   // string: from(""); vector: builder_new()
+//!   builder := builder_from(acc)
 //!   loop { ... builder_push(builder, chunk) ... }
 //!   acc := freeze(builder)
 //! This module is a pure transform over `AnfModule`, run at the top of
@@ -27,30 +27,20 @@ use compiler.opt.copy_prop.{subst_atom}
 use lib.source.span
 
 // ── Region representation (ported from the deleted opt/builder_region.tw) ──
-type BuilderInit = { New, FromBase(LocalId) }
-
 type BuilderRegion = .{
   bind_local: LocalId,
   base_local: LocalId,
   builder_local: LocalId,
   freeze_local: LocalId,
   assign_local: LocalId,
-  init: BuilderInit,
   loop_body: AnfExpr,
   cont: AnfExpr,
-}
-
-fn builder_init_call(init: BuilderInit, builder: BuilderConfig) AnfOp {
-  case init {
-    .New => .ACall(.AGlobalFunc(builder.builder_new_id), []),
-    .FromBase(base) => .ACall(.AGlobalFunc(builder.builder_from_id), [.ALocal(base)]),
-  }
 }
 
 fn lower_builder_region(region: BuilderRegion, builder: BuilderConfig) AnfExpr {
   AnfExpr.Let(
     region.builder_local,
-    region.init.builder_init_call(builder),
+    .ACall(.AGlobalFunc(builder.builder_from_id), [.ALocal(region.base_local)]),
     span.unknown(),
     AnfExpr.Let(
       region.bind_local,
@@ -163,7 +153,7 @@ fn config_for(family: String, b: BuiltinRegistry) BuilderConfig {
 }
 
 // One region to rewrite. The decision carries PRE-ALLOCATED fresh locals and where the loop is.
-type Splice = .{ region: BuilderRegionDecision, builder: BuilderConfig, init: BuilderInit }
+type Splice = .{ region: BuilderRegionDecision, builder: BuilderConfig }
 
 // Find the loop, also in the bodies of loops and branches, and put the lowered builder region
 // in its place. So the builder is made anew each time the loop is reached. For an accumulator
@@ -194,7 +184,6 @@ fn splice_loop(splice: Splice, expr: AnfExpr) AnfExpr? {
             builder_local: r.builder_local,
             freeze_local: r.freeze_local,
             assign_local: r.assign_local,
-            init: splice.init,
             loop_body: rewritten,
             cont: body,
           }
@@ -249,14 +238,8 @@ fn rewrite_one_decision(f: AnfFunctionDef, d: BuilderRegionDecision, b: BuiltinR
   }
   case base_type {
     .Some(base_mono) => {
-      init: BuilderInit = if d.from_base {
-        .FromBase(d.accumulator)
-      } else {
-        .New
-      }
-
       // The detector took `push_id` from the same config.
-      splice := Splice.{ region: d, builder: config_for(d.family, b), init }
+      splice := Splice.{ region: d, builder: config_for(d.family, b) }
       case splice.splice_loop(f.body) {
         .Some(new_body) => {
           f.op_result_mono[d.builder_local.id] = base_mono

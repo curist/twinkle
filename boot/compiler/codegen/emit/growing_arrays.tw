@@ -1,29 +1,35 @@
 //! Fills an array, or a string, that is held in variables of the function (see
 //! `codegen.growing_arrays`).
 
+use compiler.always_copy.{always_copies}
 use compiler.backend.prepared_ir.{PreparedAtom, SlotId}
 use compiler.codegen.emit.arrays.{ArrayEmitFns}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.runtime.arr.{first_ROOM}
+use compiler.codegen.runtime.owned_vec.{own_FLAT, pv_LEN, pv_OWN, pv_TAIL}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.elem_family.{ElemFamily, elem_mono, family_boxed}
-use compiler.mono_type.{MonoType}
 
 /// The variables that hold the array, besides the slot of the builder.
 pub fn locals_of(array: GrowingArray) Vector<ValType> {
   case array.filling {
-    // The array and the number of elements in it.
-    .Elements(fam) => [.Ref(true, .Named(fam.leaf_type)), .I32],
-    // The last leaf, the number of elements in it, and the vector of the full leaves before it.
-    .Boxed => [.Ref(true, .Named("rt_types__Array")), .I32, .Ref(true, .Named("rt_types__PVec"))],
+    .Elements(fam) => vector_vars(fam),
+    .Boxed => vector_vars(family_boxed()),
     // See `text_step`.
     .Text => [string_ref, string_ref, .I32, .I32],
   }
 }
 
+// See `Vars`.
+fn vector_vars(fam: ElemFamily) Vector<ValType> {
+  [.Ref(true, .Named(fam.leaf_type)), .I32, .Ref(true, .Named(fam.pvec_type)), fam.elem_wasm]
+}
+
 t_STRING := "rt_types__String"
+
+leaf_LEN := 32
 
 string_ref: ValType = .Ref(true, .Named(t_STRING))
 
@@ -50,147 +56,217 @@ pub fn emit_builder_step(
   array := try ctx.growing_arrays.get(builder.id)
   data := try ctx.array_locals.get(array.made_in.id)
   case array.filling {
-    .Elements(fam) => .Some(buf.concat(array_step(step, fam, data, args, result, ctx, fns))),
-    .Boxed => .Some(buf.concat(boxed_step(step, data, args, result, ctx, fns))),
+    .Elements(fam) => .Some(
+      buf.concat(vector_step(step, fam, vars_of(array, data), args, result, ctx, fns)),
+    ),
+    .Boxed => .Some(
+      buf.concat(vector_step(step, family_boxed(), vars_of(array, data), args, result, ctx, fns)),
+    ),
     .Text => .Some(
       text_step(step, ctx.lookup_slot(array.made_in).index, data, args, result, ctx, buf, fns),
     ),
   }
 }
 
-fn array_step(
+// The variables of a vector. The elements from `before` are not copied when the builder is made,
+// and stay out of `array` until there are two more, or for good if they are unboxed. So a loop
+// that appends nothing costs nothing, and one element costs what a plain append does.
+//
+// `array` is only written to if nothing else knows it. An owned vector of unboxed elements is
+// the exception. The first append takes its array, with all of its elements.
+type Vars = .{
+  array: Int,
+  // The elements in `array`. While that has no slots, this is 1 if there is a `first`.
+  count: Int,
+  // The vector that the others follow.
+  before: Int,
+  first: Int,
+  goes_on: Bool,
+}
+
+fn vars_of(array: GrowingArray, data: Int) Vars {
+  .{ array: data, count: data + 1, before: data + 2, first: data + 3, goes_on: array.goes_on }
+}
+
+fn vector_step(
   step: BuilderStep,
   fam: ElemFamily,
-  data: Int,
+  v: Vars,
   args: Vector<PreparedAtom>,
   result: SlotId,
   ctx: EmitCtx,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  count := data + 1
   case step {
-    .New(_) => no_elements(data, fam),
-    .Push => {
-      grow: Vector<Instr> = [
-        .LocalGet(data),
-        .Call("rt_arr__more_room${fam.suffix}"),
-        .LocalSet(data),
-      ]
-      push_element(data, fam, grow, args[1], elem_mono(fam), ctx, fns)
+    .New(_) => {
+      before: Vector<Instr> = if args.len() == 0 {
+        [.GlobalGet("rt_arr__empty_pvec${fam.suffix}")]
+      } else {
+        fns.emit_atom(args[0], ctx, [])
+      }
+      before.concat([
+        .LocalSet(v.before),
+        .GlobalGet("rt_arr__empty_leaf${fam.suffix}"),
+        .LocalSet(v.array),
+        .I32Const(0),
+        .LocalSet(v.count),
+      ])
     },
+    .Push => v.push_element(fam, args[1], ctx, fns),
     .Length => error("only strings have a length while they grow"),
-    .Freeze => finish(
-      data,
-      fam,
-      [.LocalGet(data), .LocalGet(count), .Call("rt_arr__of_first${fam.suffix}")],
-      result,
-      ctx,
-    ),
+    .Freeze => v.finish(fam, result, ctx),
   }
 }
 
-fn boxed_step(
-  step: BuilderStep,
-  leaf: Int,
-  args: Vector<PreparedAtom>,
-  result: SlotId,
-  ctx: EmitCtx,
-  fns: ArrayEmitFns,
-) Vector<Instr> {
-  fam := family_boxed()
-  count := leaf + 1
-  before := leaf + 2
-  case step {
-    .New(_) => no_elements(leaf, fam).concat([.GlobalGet("rt_arr__empty_pvec"), .LocalSet(before)]),
-    .Push => {
-      grow: Vector<Instr> = [
-        .LocalGet(count),
-        .If(
-          .None,
-          [
-            .LocalGet(leaf),
-            .LocalGet(before),
-            .Call("rt_arr__more_leaf_room"),
-            .LocalSet(before),
-            .LocalSet(count),
-            .LocalSet(leaf),
-          ],
-          // Most vectors never need another array, so this one is made without a call.
-          [.I32Const(first_ROOM), .ArrayNewDefault(fam.leaf_type), .LocalSet(leaf)],
-        ),
-      ]
-      push_element(leaf, fam, grow, args[1], fns.atom_mono(args[1], ctx), ctx, fns)
-    },
-    .Length => error("only strings have a length while they grow"),
-    .Freeze => finish(
-      leaf,
-      fam,
-      [.LocalGet(leaf), .LocalGet(count), .LocalGet(before), .Call("rt_arr__with_last_leaf")],
-      result,
-      ctx,
-    ),
-  }
+fn part_of(v: Vars, fam: ElemFamily, i: Int) Vector<Instr> {
+  [.LocalGet(v.before), .RefAsNonNull, .StructGet(fam.pvec_type, i)]
 }
 
-// In all of these, `data` is an array and `data + 1` the number of elements in it.
-fn no_elements(data: Int, fam: ElemFamily) Vector<Instr> {
-  [
-    .GlobalGet("rt_arr__empty_leaf${fam.suffix}"),
-    .LocalSet(data),
-    .I32Const(0),
-    .LocalSet(data + 1),
-  ]
-}
-
-// `grow` makes room for an element when the array is full.
-fn push_element(
-  data: Int,
-  fam: ElemFamily,
-  grow: Vector<Instr>,
-  elem: PreparedAtom,
-  mono: MonoType,
-  ctx: EmitCtx,
-  fns: ArrayEmitFns,
-) Vector<Instr> {
-  count := data + 1
-  at: Vector<Instr> = [
-    .LocalGet(count),
-    .LocalGet(data),
-    .RefAsNonNull,
-    .ArrayLen,
-    .I32GeS,
-    .Unlikely,
-    .If(.None, grow, []),
-    .LocalGet(data),
-    .RefAsNonNull,
-    .LocalGet(count),
-  ]
-  at = fns.emit_atom(elem, ctx, at)
-  emit_coerce_stack(fns.atom_val_type(elem, ctx), fam.elem_wasm, mono, ctx, at).concat([
-    .ArraySet(fam.leaf_type),
-    .LocalGet(count),
-    .I32Const(1),
-    .I32Add,
-    .LocalSet(count),
-  ])
-}
-
-// `some` makes the vector if it has elements.
-fn finish(data: Int, fam: ElemFamily, some: Vector<Instr>, result: SlotId, ctx: EmitCtx) Vector<
+// Runs `yes` if the elements may be added to `before` in place.
+fn if_owned(v: Vars, fam: ElemFamily, ty: ValType?, yes: Vector<Instr>, no: Vector<Instr>) Vector<
   Instr,
 > {
+  if fam.suffix == "" or !v.goes_on or always_copies() {
+    no
+  } else {
+    v.part_of(fam, pv_OWN).concat([.I32Const(own_FLAT), .I32Eq, .If(ty, yes, no)])
+  }
+}
+
+fn push_element(v: Vars, fam: ElemFamily, elem: PreparedAtom, ctx: EmitCtx, fns: ArrayEmitFns) Vector<
+  Instr,
+> {
+  boxed := fam.suffix == ""
+  mono := if boxed {
+    fns.atom_mono(elem, ctx)
+  } else {
+    elem_mono(fam)
+  }
+  with_elem := fn(at: Vector<Instr>) Vector<Instr> { emit_coerce_stack(
+    fns.atom_val_type(elem, ctx),
+    fam.elem_wasm,
+    mono,
+    ctx,
+    fns.emit_atom(elem, ctx, at),
+  ) }
+  slots: Vector<Instr> = [.LocalGet(v.array), .RefAsNonNull, .ArrayLen]
+
+  more: Vector<Instr> = if boxed {
+    [Instr.LocalGet(v.array), .LocalGet(v.before), .Call("rt_arr__more_leaf_room")].concat([
+      .LocalSet(v.before),
+      .LocalSet(v.count),
+      .LocalSet(v.array),
+    ])
+  } else {
+    [.LocalGet(v.array), .Call("rt_arr__more_room${fam.suffix}"), .LocalSet(v.array)]
+  }
+  if_full: Vector<Instr> = [Instr.LocalGet(v.count)].concat(slots).append(.I32GeS)
+
+  // Most vectors never need another array, so this one is made without a call.
+  second: Vector<Instr> = [.LocalGet(v.first)]
+  for _ in 1..first_ROOM {
+    second = .append(zero_of(fam))
+  }
+  second = .concat([.ArrayNewFixed(fam.leaf_type, first_ROOM), .LocalSet(v.array), .Br("room")])
+  if boxed and v.goes_on {
+    // Not if the first element fills the last leaf, or that is full. The two would have to go
+    // to different leaves.
+    second = v
+      .part_of(fam, pv_TAIL)
+      .concat([.ArrayLen, .I32Const(leaf_LEN - 1), .I32LtU, .If(.None, second, [])])
+      .concat(v.with_first(fam))
+      .append(.LocalSet(v.before))
+  }
+  own_array := v
+    .part_of(fam, pv_LEN)
+    .append(.LocalSet(v.count))
+    .concat(v.part_of(fam, pv_TAIL))
+    .append(.LocalSet(v.array))
+    .concat(if_full)
+    .concat([.If(.None, more, []), .Br("room")])
+
+  // Falls through where the element is the only one that is not in a vector.
+  more_or_second := slots.append(.If(.None, more.append(.Br("room")), second))
+  grow := [Instr.LocalGet(v.count)]
+    .append(.If(.None, more_or_second, v.if_owned(fam, .None, own_array, [])))
+    .concat(with_elem([]))
+    .concat([.LocalSet(v.first), .I32Const(1), .LocalSet(v.count), .Br("pushed")])
+  body := if_full.concat([
+    .Unlikely,
+    .If(.None, [.Block("room", .None, grow)], []),
+    .LocalGet(v.array),
+    .RefAsNonNull,
+    .LocalGet(v.count),
+  ])
+  [
+    .Block(
+      "pushed",
+      .None,
+      with_elem(body).concat([
+        .ArraySet(fam.leaf_type),
+        .LocalGet(v.count),
+        .I32Const(1),
+        .I32Add,
+        .LocalSet(v.count),
+      ]),
+    ),
+  ]
+}
+
+// `before` with the first element after it.
+fn with_first(v: Vars, fam: ElemFamily) Vector<Instr> {
+  [.LocalGet(v.before), .RefAsNonNull, .LocalGet(v.first), .Call("rt_arr__push${fam.suffix}")]
+}
+
+fn zero_of(fam: ElemFamily) Instr {
+  case fam.elem_wasm {
+    .I64 => .I64Const(0),
+    .F64 => .F64Const(0.0),
+    .I32 => .I32Const(0),
+    _ => .RefNull(.None_),
+  }
+}
+
+fn finish(v: Vars, fam: ElemFamily, result: SlotId, ctx: EmitCtx) Vector<Instr> {
   vec := ctx.lookup_slot(result)
   pvec := ValType.Ref(false, .Named(fam.pvec_type))
+  whole: Vector<Instr> = [
+    .LocalGet(v.array),
+    .LocalGet(v.count),
+    .LocalGet(v.before),
+    .Call(
+      if fam.suffix == "" {
+        "rt_arr__with_last_leaf"
+      } else {
+        "rt_arr__with_elements${fam.suffix}"
+      },
+    ),
+  ]
+  in_place: Vector<Instr> = [
+    .LocalGet(v.before),
+    .RefAsNonNull,
+    .LocalGet(v.count),
+    .StructSet(fam.pvec_type, pv_LEN),
+    .LocalGet(v.before),
+    .RefAsNonNull,
+    .LocalGet(v.array),
+    .RefAsNonNull,
+    .StructSet(fam.pvec_type, pv_TAIL),
+    .LocalGet(v.before),
+    .RefAsNonNull,
+  ]
+  some: Vector<Instr> = [
+    .LocalGet(v.array),
+    .RefAsNonNull,
+    .ArrayLen,
+    .If(.Some(pvec), v.if_owned(fam, .Some(pvec), in_place, whole), v.with_first(fam)),
+  ]
   emit_coerce_stack(
     pvec,
     vec.val_type,
     vec.mono,
     ctx,
-    [
-      .LocalGet(data + 1),
-      .I32Eqz,
-      .If(.Some(pvec), [.GlobalGet("rt_arr__empty_pvec${fam.suffix}")], some),
-    ],
+    [.LocalGet(v.count), .If(.Some(pvec), some, [.LocalGet(v.before), .RefAsNonNull])],
   ).append(.LocalSet(vec.index))
 }
 

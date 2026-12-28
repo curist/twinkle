@@ -2,6 +2,9 @@
 // only, in branches or in inner loops. They have as many elements as fit in the
 // arrays that they are collected in, one less and one more. Each is compared with a vector that
 // is put together from parts, then changed, cut and joined next to a version that is kept.
+//
+// The same loops also go on from a vector that is there already, which may be shared, owned, a
+// part of another one or joined from two. It has to stay as it is.
 type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
 
 type Point = .{ x: Int, name: String }
@@ -302,6 +305,225 @@ fn check_rows<T>(e: Elems<T>, what: String, rows: Vector<Vector<T>>) Void {
   }
 }
 
+// Elements `from` to `to`, so that vectors put together from these have `make(i)` at `i`.
+fn between<T>(e: Elems<T>, from: Int, to: Int) Vector<T> {
+  make := e.make
+  collect i in from..to {
+    make(i)
+  }
+}
+
+// Vectors of the first `n` elements that were made in different ways.
+fn bases<T>(e: Elems<T>, n: Int) Vector<(String, Vector<T>)> {
+  one_by_one: Vector<T> = []
+  for i in 0..n {
+    one_by_one = .append(e.make(i))
+    if one_by_one.len() > n {
+      break
+    }
+  }
+  longer := between(e, 0, n + 45)
+  dropped := between(e, 0, n + 2).drop_last().drop_last()
+  written := between(e, 0, n)
+  if n > 0 {
+    written[n / 2] = e.make(n / 2)
+    written[n - 1] = e.make(n - 1)
+  }
+  [
+    ("collected", between(e, 0, n)),
+    ("one by one", one_by_one),
+    ("start of a longer one", longer.slice(0, n)),
+    ("end of a longer one", between(e, 0, 5).concat(longer).slice(5, n + 5)),
+    ("joined", between(e, 0, n / 3).concat(between(e, n / 3, n))),
+    (
+      "joined in the middle",
+      between(e, 0, n / 3).concat(between(e, n / 3, n - n / 4)).concat(between(e, n - n / 4, n)),
+    ),
+    ("dropped", dropped),
+    ("written", written),
+  ]
+}
+
+// These append the elements from `a.len()` on, up to `end`.
+fn on_every_round<T>(e: Elems<T>, a: Vector<T>, end: Int) Vector<T> {
+  for i in a.len()..end {
+    a = .append(e.make(i))
+  }
+  a
+}
+
+fn on_some_rounds<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := base
+  for i in 0..end + 3 {
+    if i >= base.len() and i < end {
+      a = .append(e.make(i))
+    }
+  }
+  a
+}
+
+fn on_in_branches<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := base
+  i := base.len()
+  for true {
+    if i + 2 < end {
+      a = .append(e.make(i)).append(e.make(i + 1))
+      i = i + 2
+      continue
+    }
+    for k in i..end {
+      a = .append(e.make(k))
+    }
+    break
+  }
+  a
+}
+
+fn on_in_two_loops<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := base
+  half := (base.len() + end) / 2
+  for i in base.len()..half {
+    a = .append(e.make(i))
+  }
+  first := a
+  for i in half..end {
+    a = .append(e.make(i))
+  }
+  check(e, "after the first of two loops", first, half, fn(i) { i })
+  a
+}
+
+// The vector grows by a few elements in each round of the outer loop, which reads it.
+fn on_by_inner_loops<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := base
+  for r in 0..end {
+    from := a.len()
+    for i in from..end {
+      if i < from + r % 4 {
+        a = .append(e.make(i))
+      }
+    }
+    if a.len() == end {
+      break
+    }
+  }
+  on_every_round(e, a, end)
+}
+
+fn on_or_none<T>(e: Elems<T>, base: Vector<T>, end: Int, stop: Int) Vector<T>? {
+  a := base
+  for i in base.len()..end {
+    a = .append(e.make(try below(i, stop)))
+  }
+  .Some(a)
+}
+
+// `base` is written to and grows itself while the other one goes on from it.
+fn on_while_base_changes<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := base
+  len := base.len()
+  for i in 0..end - len {
+    if len > 0 {
+      base[i * 7 % len] = e.make(i + 5000)
+      base[len - 1] = e.make(i + 6000)
+    }
+    a = .append(e.make(len + i))
+    base = .append(e.make(i + 7000))
+  }
+  check(e, "base that grew", base.slice(len, end), end - len, fn(i) { i + 7000 })
+  a
+}
+
+// From a vector that nothing else has.
+fn on_from_own<T>(e: Elems<T>, base: Vector<T>, end: Int) Vector<T> {
+  a := between(e, 0, base.len())
+  for i in base.len()..end {
+    if i >= 0 {
+      a = .append(e.make(i))
+    }
+  }
+  a
+}
+
+fn check_going_on<T>(e: Elems<T>, how: String, base: Vector<T>, len: Int, end: Int) Void {
+  same := fn(i: Int) Int { i }
+  grown := [
+    ("every round", on_every_round(e, base, end)),
+    ("some rounds", on_some_rounds(e, base, end)),
+    ("in branches", on_in_branches(e, base, end)),
+    ("two loops", on_in_two_loops(e, base, end)),
+    ("inner loops", on_by_inner_loops(e, base, end)),
+    ("tried", on_or_none(e, base, end, end).unwrap()),
+    ("while the base changes", on_while_base_changes(e, base, end)),
+    ("its own", on_from_own(e, base, end)),
+  ]
+  what := "from ${len} to ${end}, ${how}"
+  if on_or_none(e, base, end, end - 1).is_some() and end > len {
+    println("${e.name} ${what}: went on")
+    failed.set(failed.get() + 1)
+  }
+  check(e, "base, ${what}", base, len, same)
+  for g, k in grown {
+    (loop, xs) := g
+    check(e, "${loop}, ${what}", xs, end, same)
+
+    // None of these may be seen in the others or in the base.
+    if end > 0 {
+      xs[end - 1] = e.make(k + 3000)
+      xs[end / 2] = e.make(k + 3000)
+      xs[0] = e.make(k + 3000)
+    }
+    xs = .append(e.make(k)).append(e.make(k))
+    check(e, "${loop}, ${what}, end", xs.slice(end, end + 2), 2, fn(_) { k })
+  }
+  for g in grown {
+    (loop, xs) := g
+    check(e, "${loop}, ${what}, afterwards", xs, end, same)
+  }
+  check(e, "base, ${what}, afterwards", base, len, same)
+}
+
+// Several go on from the same base, one per round.
+fn check_same_base<T>(e: Elems<T>, base: Vector<T>, len: Int) Void {
+  rows: Vector<Vector<T>> = []
+  for r in 0..36 {
+    row := base
+    for i in 0..r {
+      if i >= 0 {
+        row = .append(e.make(len + i))
+      }
+    }
+    rows = .append(row)
+  }
+  for row, r in rows {
+    row[0] = e.make(8)
+    check(e, "row ${r} from ${len}", rows[r], len + r, fn(i) { i })
+  }
+  check(e, "base of rows ${len}", base, len, fn(i) { i })
+}
+
+fn check_existing<T>(e: Elems<T>) Void {
+  for len in [0, 1, 2, 3, 4, 28, 29, 30, 31, 32, 33, 60, 63, 64, 65, 1023, 1024, 1025, 1056, 1057] {
+    few := if len > 100 {
+      [0, 1, 2, 5, 33]
+    } else {
+      [0, 1, 2, 3, 4, 5, 8, 12, 13, 31, 32, 33, 34, 70]
+    }
+    for b, k in bases(e, len) {
+      (how, base) := b
+      for more, i in few {
+        // All pairs of the long ones would take too long.
+        if len < 100 or (i + k) % 4 == len % 4 {
+          check_going_on(e, how, base, len, len + more)
+        }
+      }
+      if len > 0 and len < 100 {
+        check_same_base(e, base, len)
+      }
+    }
+  }
+}
+
 fn main_for<T>(e: Elems<T>) Void {
   make := e.make
   for n in [
@@ -368,6 +590,7 @@ fn main_for<T>(e: Elems<T>) Void {
     rows = .append(row)
   }
   check_rows(e, "appended", rows)
+  check_existing(e)
 }
 
 main_for(Elems.{
@@ -560,6 +783,32 @@ main_for(Elems.{
     "${x.get()}"
   },
 })
+
+// Vectors that live as long as the program.
+some_ints := [0, 1, 2, 3, 4]
+some_names := ["0", "1", "2"]
+
+fn from_constants(n: Int) Int {
+  ints := some_ints
+  names := some_names
+  for i in 0..n {
+    if i % 2 == 0 {
+      ints = .append(i)
+    } else {
+      names = .append("${i}")
+    }
+  }
+  ints[0] = 9
+  names[0] = "9"
+  ints.len() + names.len()
+}
+
+for n in 0..80 {
+  if from_constants(n) != n + 8 or some_ints != [0, 1, 2, 3, 4] or some_names != ["0", "1", "2"] {
+    println("constants ${n}")
+    failed.set(failed.get() + 1)
+  }
+}
 
 if failed.get() > 0 {
   error("${failed.get()} mismatches")

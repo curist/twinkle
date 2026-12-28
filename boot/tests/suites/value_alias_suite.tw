@@ -52,14 +52,13 @@ fn test_where_length_changes_in_place() Result<Void, String> {
   .Ok({})
 }
 
-// A new vector is filled by the function itself, however the loop is written. A vector that
-// was there before is continued by a builder.
-fn test_new_vectors_need_no_builder() Result<Void, String> {
+// The function itself fills a new vector, or goes on from one, however the loop is written.
+fn test_vectors_need_no_builder() Result<Void, String> {
   elems := [
-    ("Int", "of_first_i64", "i"),
-    ("Bool", "of_first_bool", "i > 1"),
-    ("Float", "of_first_f64", "1.5"),
-    ("Byte", "of_first_byte", "b"),
+    ("Int", "with_elements_i64", "i"),
+    ("Bool", "with_elements_bool", "i > 1"),
+    ("Float", "with_elements_f64", "1.5"),
+    ("Byte", "with_elements_byte", "b"),
     // A vector of these is a tree.
     ("String", "with_last_leaf", "\"\${i}\""),
     ("Int?", "with_last_leaf", ".Some(i)"),
@@ -68,6 +67,7 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
   for elem in elems {
     (ty, finish, x) := elem
     new := "ys: Vector<${ty}> = []"
+    old := "ys := from"
     inner := "zs: Vector<${ty}> = []  for i in 0..n { if i % 3 == 0 { zs = .append(${x}) } }  ys = zs"
     for body in [
       "ys: Vector<${ty}> = collect i in 0..n { ${x} }",
@@ -87,21 +87,29 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
       "${new}  i := 0  for true { ys = .append(${x})  if i == n { break }  ys = .append(${x})  i = i + 1 }",
       "${new}  i := 0  for true { if i == n { break } else { ys = .append(${x}) }  i = i + 1 }",
       "${new}  i := 0  for true { if i == n { return 0 }  ys = .append(${x})  if i == 9 { break }  i = i + 1 }",
+      "${old}  for i in 0..n { ys = .append(${x}) }",
+      "${old}  for i in 0..n { if i % 3 == 0 { ys = .append(${x}) } }",
+      "${old}  for i in 0..n { ys = .append(${x}) }  for i in 0..n { if i > 1 { ys = .append(${x}) } }",
+      "for i in 0..n { if i % 3 == 0 { from = .append(${x}) } }  ys := from",
+      "ys := r.xs  for i in 0..n { if i % 3 == 0 { ys = .append(${x}) } }",
+      "ys := g(n)  for i in 0..n { for k in 0..i { ys = .append(${x}) } }",
+      "${old}  for r in 0..3 { zs := from  for i in 0..n { zs = .append(${x}) }  ys = zs }",
+      "${old}  for r in 0..3 { for i in 0..n { ys = .append(${x}) }  if ys.len() > 9 { break } }",
+      "${new}  for r in 0..3 { ys = []  for i in 0..n { ys = .append(${x}) } }",
       "${new}  for r in 0..3 { ${inner} }",
       "${new}  if n > 2 { ${inner} } else { ${inner} }",
       "${new}  case n { 1 => { ${inner} }, _ => { ${inner} } }",
       "${new}  for r in 0..3 { for q in 0..r { ${inner} } }",
       "${new}  for r in 0..3 { if r > 1 { ${inner} } else { case r { 1 => { ${inner} }, _ => {} } } }",
     ] {
-      src := "fn f(n: Int, b: Byte) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65))\n"
+      head := "type R = .{ xs: Vector<${ty}> }\nfn g(n: Int) Vector<${ty}> { [] }\n"
+      src := "${head}fn f(n: Int, b: Byte, from: Vector<${ty}>, r: R) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65, [], .{ xs: [] }))\n"
       code := try codegen_harness.user_func_wat(src, "f")
       try assert.is_true(code.contains("call $rt_arr__${finish}"))
       try assert.is_false(code.contains("call $rt_arr__builder"))
-      try assert.is_false(code.contains("call $rt_arr__push"))
     }
   }
-  code := try code_of("ys := xs  for x in xs { ys = .append(x) }  ys.len() + xs.len()")
-  assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
+  .Ok({})
 }
 
 // Loops that append to `s`. The variables `xs`, `b` and `n` are there already.
@@ -352,7 +360,11 @@ pub fn suite() runner.Suite {
       "a collected vector of any type of element can be changed, cut and joined",
       fn() Result<Void, String> { assert_fixture_runs("collected_elements") },
     )
-    .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
+    .test(
+      "a vector that only loops append to is still not changed for its other names",
+      fn() Result<Void, String> { assert_fixture_runs("only_loops_append") },
+    )
+    .test("a vector grows in a loop without a builder", test_vectors_need_no_builder)
     .test(
       "a string that grows in a loop has its parts in order, and no other string changes",
       fn() Result<Void, String> { assert_fixture_runs("string_loops") },

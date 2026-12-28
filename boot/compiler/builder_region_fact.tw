@@ -23,11 +23,12 @@ pub type RegionVerdict = .{
 }
 
 fn helper_sequence(family: String) String {
-  if family == "string" {
-    "string$builder_from(\"\") -> builder_extend* -> builder_freeze"
+  push := if family == "string" {
+    "builder_extend"
   } else {
-    "vector$builder_new -> builder_push* -> builder_freeze"
+    "builder_push"
   }
+  "${family}$builder_from -> ${push}* -> builder_freeze"
 }
 
 pub fn region_verdicts(opt: AnfModule, b: BuiltinRegistry) Vector<RegionVerdict> {

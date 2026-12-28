@@ -243,6 +243,10 @@ type CallIds = .{
   unboxed: Dict<String, VecIds>,
   appends: Dict<Int, Bool>,
   resizes: Dict<Int, Resizing>,
+  // Starts of a loop that appends. What it gives is the same vector if nothing is added, and
+  // `resizing_starts` may grow it in place.
+  starts: Dict<Int, Bool>,
+  resizing_starts: Dict<Int, Bool>,
   readers: Dict<Int, Bool>,
 }
 
@@ -288,7 +292,9 @@ fn call_ids(b: BuiltinRegistry) CallIds {
   appends: Dict<Int, Bool> = Dict.new()
   appends[b.id("vector$append").id] = true
   resizes: Dict<Int, Resizing> = Dict.new()
+  resizing_starts: Dict<Int, Bool> = Dict.new()
   for f in all_families() {
+    resizing_starts[b.id("vector$builder_from${f.suffix}").id] = true
     for op in ["append", "drop_last"] {
       owned := b.id("vector$${op}_owned${f.suffix}")
       resizes[b.id("vector$${op}${f.suffix}").id] = .{ owned, append: op == "append" }
@@ -310,6 +316,8 @@ fn call_ids(b: BuiltinRegistry) CallIds {
     unboxed,
     appends,
     resizes,
+    starts: resizing_starts.set(b.id("vector$builder_from").id, true),
+    resizing_starts,
     readers,
   }
 }
@@ -511,6 +519,7 @@ fn builtin_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, args: Vector<Prepared
     ctx.ids.readers.has(fid.id) => .Read,
     ctx.ids.appends.has(fid.id) => .Append,
     ctx.ids.resizes.has(fid.id) => .Resize(ctx.ids.resizes.get(fid.id).unwrap().append),
+    ctx.ids.starts.has(fid.id) => .Consume,
     ctx.ids.owned_update(fid).is_some() => .Consume,
     _ => .Escape,
   }
@@ -567,7 +576,9 @@ fn empty_places() FuncPlaces {
 // ── Which updates ask at run time ───────────────────────────────────
 fn is_update(ids: CallIds, op: PreparedOp) Bool {
   case op {
-    .ACall(.AGlobalFunc(fid), _) => ids.owned_update(fid).is_some() or ids.resizes.has(fid.id),
+    .ACall(.AGlobalFunc(fid), _) => ids.owned_update(fid).is_some()
+      or ids.resizes.has(fid.id)
+      or ids.resizing_starts.has(fid.id),
     _ => false,
   }
 }

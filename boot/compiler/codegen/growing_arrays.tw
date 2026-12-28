@@ -1,18 +1,19 @@
-//! Finds the new vectors, and the strings, that are filled without a builder object.
+//! Finds the vectors and strings that are filled without a builder object.
 //!
-//! `collect`, and a loop that only appends to a new vector, use `builder_new`, `builder_push`
-//! and `builder_freeze`. If that is all a function does with a builder, its array and the
+//! `collect` uses `builder_new`, `builder_push` and `builder_freeze`, and a loop that only
+//! appends to a vector the same with `builder_from`. If that is all a function does with a builder, its array and the
 //! number of elements in it can be two variables of the function. No other code sees them
 //! before `builder_freeze` makes a vector of them, so nothing has to be given up when a loop
 //! is left early or a task waits.
 //!
 //! The finished vector may take over the array itself, so the builder must have no use after
 //! that. A second one in the code is found here. That `builder_freeze` does not run again in a
-//! loop around it follows from how builders are made: it is in the same body as `builder_new`.
+//! loop around it follows from how builders are made: it is in the same body as the start.
 //! A string is copied, so it may be finished in several places.
 //!
-//! A vector of boxed elements is a tree with leaves of 32 elements. The array is its last leaf
-//! here, and what comes before that is a third variable.
+//! What a vector had before is a third variable, and the first element after that a fourth. A
+//! vector of boxed elements is a tree with leaves of 32 elements. The array is its last leaf
+//! here, and full ones are added to the third variable.
 //!
 //! The builder of a string is always held like that, as a string and an array with what
 //! follows it. The first arrays are the strings that were appended, which others may know. An
@@ -32,7 +33,8 @@ pub type Filling = { Elements(ElemFamily), Boxed, Text }
 pub type BuilderStep = { New(Filling), Push, Length, Freeze }
 
 // `made_in` is the slot that the builder was made in. Copies of the slot share the variables.
-pub type GrowingArray = .{ made_in: SlotId, filling: Filling }
+// `goes_on` if it is made from a value that may have something in it.
+pub type GrowingArray = .{ made_in: SlotId, filling: Filling, goes_on: Bool }
 
 type Found = .{
   arrays: Dict<Int, GrowingArray>,
@@ -46,10 +48,12 @@ pub fn builder_steps(builtins: BuiltinRegistry) Dict<Int, BuilderStep> {
   out: Dict<Int, BuilderStep> = Dict.new()
   for f in all_families() {
     out[builtins.id("vector$builder_new${f.suffix}").id] = .New(.Elements(f))
+    out[builtins.id("vector$builder_from${f.suffix}").id] = .New(.Elements(f))
     out[builtins.id("vector$builder_push_raw${f.suffix}").id] = .Push
     out[builtins.id("vector$builder_freeze${f.suffix}").id] = .Freeze
   }
   out[builtins.id("vector$builder_new").id] = .New(.Boxed)
+  out[builtins.id("vector$builder_from").id] = .New(.Boxed)
   out[builtins.id("vector$builder_push").id] = .Push
   out[builtins.id("vector$builder_freeze").id] = .Freeze
   out[builtins.id("string$builder_from").id] = .New(.Text)
@@ -93,7 +97,7 @@ fn scan_op(found: Found, sid: SlotId, op: PreparedOp, steps: Dict<Int, BuilderSt
   case op {
     .ACall(.AGlobalFunc(fid), args) => case steps.get(fid.id) {
       .Some(.New(filling)) => {
-        found.arrays[sid.id] = .{ made_in: sid, filling }
+        found.arrays[sid.id] = .{ made_in: sid, filling, goes_on: args.len() > 0 }
         return args.fold(found, use_otherwise)
       },
       .Some(step) => {

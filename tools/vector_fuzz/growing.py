@@ -23,6 +23,9 @@ ELEMENTS = {
     'Bool': ('i % 3 == 0', 'if x { 1 } else { 0 }', lambda i: int(i % 3 == 0)),
     'Float': ('i.to_float() / 2.0', '(x * 2.0).to_int()', lambda i: i),
     'Byte': ('Byte.from_int(i % 256).unwrap()', 'x.to_int()', lambda i: i % 256),
+    # Vectors of these are trees from the start.
+    'Int?': ('.Some(i)', 'x.unwrap()', lambda i: i),
+    'Vector<Int>': ('[i]', 'x[0]', lambda i: i),
 }
 HEAD = """type R = .{ xs: Vector<ELEM>, n: Int }
 
@@ -149,9 +152,52 @@ def function(r, elem, name, last):
         want.append(f'{longer} {str(xs == other).lower()}')
         return f'println("${{dg({o}.append(elem({k})))}} ${{{p} == {o}}}")'
 
+    # A loop that goes on from `p` and does not read it. Others may be read, change or grow in it.
+    def grow(p):
+        n, k, every = r.choice([1, 2, 3, 8, 33, 40, 100]), r.randrange(100), r.choice([1, 2, 5, 40])
+        name = p if '.' not in p else 'g'
+        xs, body = list(get(p)), []
+        lines = [] if name == p else [f'  g := {p}']
+        q = r.choice([v for v in 'abc' if v != name])
+        ys, how = list(vs[q]), r.randrange(6)
+        stop = r.choice([None, None, n // 2])
+        for i in range(n):
+            if i == stop:
+                break
+            if i % every == 0:
+                xs.append(elem(i + k))
+            elif how == 0:
+                xs.append(elem(i))
+            if how == 1:
+                xs += [elem(j) for j in range(i % 3)]
+            elif how == 2:
+                ys.append(elem(i))
+            elif how == 3 and ys:
+                ys[i % len(ys)] = elem(k)
+            elif how == 4:
+                kept.append(ys) if i % 9 == 0 else None
+        if stop is not None:
+            body.append(f'if i == {stop} {{ break }}')
+        other = f' else {{ {name} = .append(elem(i)) }}' if how == 0 else ''
+        body.append(f'if i % {every} == 0 {{ {name} = .append(elem(i + {k})) }}{other}')
+        if how == 1:
+            body.append(f'for j in 0..i % 3 {{ {name} = .append(elem(j)) }}')
+        elif how == 2:
+            body.append(f'{q} = .append(elem(i))')
+        elif how == 3 and ys:
+            body.append(f'{q}[i % {q}.len()] = elem({k})')
+        elif how == 4:
+            body.append(f'if i % 9 == 0 {{ kept = .append({q}) }}')
+        lines.append(f'  for i in 0..{n} {{\n    ' + '\n    '.join(body) + '\n  }')
+        put(p, xs)
+        vs[q] = ys
+        if name != p:
+            lines.append(f'  {p} = g')
+        return '\n'.join(lines)
+
     for _ in range(r.randrange(20, 45)):
         p = place()
-        c = r.randrange(6)
+        c = r.randrange(8)
         if c == 0:
             # A loop that also reads, so that it does not become a builder.
             n, k = r.choice([1, 3, 8, 40, 100]), r.randrange(100)
@@ -170,6 +216,8 @@ def function(r, elem, name, last):
             n = r.choice([len(xs), len(xs) // 2])
             put(p, [elem(i * k) for i in range(n)] + xs[n:])
             out.append(f'  {p} = write_all({p}, {n}, {k})')
+        elif c <= 3:
+            out.append(grow(p))
         else:
             out.append('  ' + step(p))
     want.append(' '.join(str(digest(x)) for x in [vs['a'], vs['b'], vs['c'], rs['r'], rs['q'], cell[0]]))
@@ -196,7 +244,7 @@ def function(r, elem, name, last):
 
 def one(seed):
     r = random.Random(seed)
-    ty = list(ELEMENTS)[seed % 4]
+    ty = list(ELEMENTS)[seed % len(ELEMENTS)]
     to, back, elem = ELEMENTS[ty]
     src, want, error = HEAD.replace('{ TO }', '{ ' + to + ' }').replace('FROM', back), [], None
     for t in range(12):

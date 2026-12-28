@@ -1,0 +1,37 @@
+// Vectors that grow in loops and are changed nowhere in the program, so that only the start of
+// a loop tells that a vector of this type may be changed in place.
+fn grown(base: Vector<Int>, n: Int) Vector<Int> {
+  for i in 0..n {
+    if i % 2 == 0 {
+      base = .append(i)
+    }
+  }
+  base
+}
+
+fn total(xs: Vector<Int>) Int {
+  sum := 0
+  for x in xs {
+    sum = sum * 3 % 10007 + x
+  }
+  sum
+}
+
+for len in [0, 1, 3, 4, 31, 32, 33, 100] {
+  base := collect i in 0..len {
+    i
+  }
+  before := total(base)
+  a := grown(base, 7)
+  b := grown(base, 9)
+  c := grown(a, 2)
+  if base.len() != len or a.len() != len + 4 or b.len() != len + 5 or c.len() != len + 5 {
+    error("${len}: ${base.len()} ${a.len()} ${b.len()} ${c.len()}")
+  }
+  if total(base) != before
+    or a.get(len + 3) != .Some(6)
+    or c.get(len + 4) != .Some(0)
+    or b.get(len + 4) != .Some(8) {
+    error("${len}: ${base} ${a} ${b} ${c}")
+  }
+}

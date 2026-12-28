@@ -2,12 +2,10 @@
 //!
 //! Sits between the pure-ANF detector (`builder_region_detect.tw`) and the
 //! ANF-to-ANF rewrite (`builder_region.tw`). It joins certified region
-//! candidates with:
+//! candidates, of which no two share a fold, with:
 //!   * centralized per-function fresh-local allocation (one contiguous block of
 //!     three locals per surviving region, from `next_local_id`), so the rewrite
 //!     never bumps counters itself and independent regions can never collide;
-//!   * deterministic non-overlap resolution (when two certified regions share an
-//!     accumulator, loop site, or fold site, the lowest `BuilderRegionKey` wins);
 //!   * the FU-1 fold-result deadness gate — a soundness check that rejects a
 //!     region whose fold-result temp is read anywhere but the consume-reassign
 //!     (see `fold_results_dead`).
@@ -31,7 +29,6 @@ pub type BuilderRegionDecision = .{
   builder_local: LocalId, // fresh
   freeze_local: LocalId, // fresh
   assign_local: LocalId, // fresh
-  from_base: Bool,
 }
 
 pub type BuilderRegionDecisionTable = .{ by_func: Dict<Int, Vector<BuilderRegionDecision>> }
@@ -190,81 +187,10 @@ pub fn fold_results_dead(f: AnfFunctionDef, c: RegionCandidate) Bool {
   true
 }
 
-// ── Non-overlap resolution ──────────────────────────────────────────
-fn shares_fold_site(a: RegionCandidate, b: RegionCandidate) Bool {
-  for x in a.fold_sites {
-    for y in b.fold_sites {
-      if x.id == y.id {
-        return true
-      }
-    }
-  }
-  false
-}
-
-fn overlaps(a: RegionCandidate, b: RegionCandidate) Bool {
-  later := if key_less(a.region_key(), b.region_key()) {
-    b
-  } else {
-    a
-  }
-  same_loop := a.loop_site.id == b.loop_site.id
-  a.accumulator.id == b.accumulator.id and (same_loop or a.family != "string")
-    or same_loop and !later.any_fold
-    or shares_fold_site(a, b)
-}
-
-fn group_overlaps(g: Vector<RegionCandidate>, c: RegionCandidate) Bool {
-  for m in g {
-    if overlaps(m, c) {
-      return true
-    }
-  }
-  false
-}
-
-fn min_key_candidate(g: Vector<RegionCandidate>) RegionCandidate {
-  best := g[0]
-  for c in g {
-    if key_less(c.region_key(), best.region_key()) {
-      best = c
-    }
-  }
-  best
-}
-
-// Group certified candidates by transitive overlap (shared accumulator or fold
-// site) and keep the lowest-key member of each group. Independent regions form
-// singleton groups and all survive. One loop may fill several accumulators, as
-// none is mentioned in the folds of another. But a builder that is expensive for
-// a short loop, see `any_fold`, is made only for the first of them. A string may
-// have a builder in each of several loops, one after the other.
-pub fn resolve_overlaps(cands: Vector<RegionCandidate>) Vector<RegionCandidate> {
-  groups: Vector<Vector<RegionCandidate>> = []
-  for c in cands {
-    merged: Vector<RegionCandidate> = [c]
-    rest: Vector<Vector<RegionCandidate>> = []
-    for g in groups {
-      if group_overlaps(g, c) {
-        merged = .concat(g)
-      } else {
-        rest = .append(g)
-      }
-    }
-    groups = rest.append(merged)
-  }
-  out: Vector<RegionCandidate> = []
-  for g in groups {
-    out = .append(min_key_candidate(g))
-  }
-  out
-}
-
 // ── Centralized fresh-local allocation ──────────────────────────────
 // Assign each surviving region a contiguous block of three fresh locals
 // (builder/freeze/assign) starting at `next_local_id(f)`, in the deterministic
-// `region_key` order so allocation is reproducible regardless of detection or
-// grouping order.
+// `region_key` order so allocation is reproducible regardless of detection order.
 fn allocate_locals(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<BuilderRegionDecision> {
   sorted := cands.sort_by(fn(x, y) { key_cmp(x.region_key(), y.region_key()) })
   cur := next_local_id(f)
@@ -282,7 +208,6 @@ fn allocate_locals(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<Bui
         builder_local: .{ id: cur },
         freeze_local: .{ id: cur + 1 },
         assign_local: .{ id: cur + 2 },
-        from_base: c.from_base,
       },
     )
     cur = cur + 3
@@ -312,20 +237,13 @@ fn filter_fu1_safe(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<Reg
 
 /// Join certified builder-region candidates into validated decision records:
 /// one per surviving region, carrying naming boundaries plus pre-allocated
-/// fresh locals. Rejects near-misses (via detection), overlapping duplicates
-/// (lowest key wins), and regions failing the FU-1 fold-result deadness gate.
+/// fresh locals. Rejects near-misses (via detection) and regions failing the
+/// FU-1 fold-result deadness gate.
 pub fn produce_builder_region_decisions(m: AnfModule, b: BuiltinRegistry) BuilderRegionDecisionTable {
   cands := detect.detect_candidates(m, b)
   by_func: Dict<Int, Vector<BuilderRegionDecision>> = Dict.new()
   for f in m.functions {
-    certified := filter_certified(cands, f.func_id)
-
-    // FU-1 liveness is a per-candidate property, so filter it before
-    // overlap-grouping — otherwise a lower-key overlapping sibling that is
-    // FU-1-unsafe could discard a safe higher-key region in the same group.
-    fu1_safe := filter_fu1_safe(f, certified)
-    non_overlapping := resolve_overlaps(fu1_safe)
-    decisions := allocate_locals(f, non_overlapping)
+    decisions := allocate_locals(f, filter_fu1_safe(f, filter_certified(cands, f.func_id)))
     if decisions.len() > 0 {
       by_func[f.func_id.id] = decisions
     }

@@ -97,7 +97,7 @@ fn render_region_rows(
     key := "fn${v.key.func_id} seed L${v.key.seed_site} loop L${v.key.loop_site} folds ${fs} freeze L${v.key.freeze_site} ${v.key.family}"
     consumed := if v.linearly_folded {
       if key_in(post_keys, v.key) {
-        v.reason = "NOT REWRITTEN: another region in its loop has the builder, or the rewrite did not find it"
+        v.reason = "NOT REWRITTEN: the rewrite did not find it"
         "no"
       } else {
         "yes"

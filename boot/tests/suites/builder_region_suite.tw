@@ -128,28 +128,6 @@ fn fu1_candidate() detect.RegionCandidate {
     fold_sites: [LocalId.{ id: 1 }],
     structural_ok: true,
     reason: "",
-    from_base: true,
-    any_fold: false,
-  }
-}
-
-// Hand-built certified candidate for the overlap/lowest-key resolution tests.
-// Overlap keys on shared accumulator / loop_site / fold_site; the total order
-// keys on seed_site (after func_id), so varying seed_site sets the key rank.
-fn mk_candidate(seed: Int, loop_id: Int, fold: Int, acc: Int) detect.RegionCandidate {
-  detect.RegionCandidate.{
-    func_id: .{ id: 7 },
-    func: "m",
-    family: "string",
-    push_id: .{ id: 0 },
-    accumulator: .{ id: acc },
-    seed_site: .{ id: seed },
-    loop_site: .{ id: loop_id },
-    fold_sites: [LocalId.{ id: fold }],
-    structural_ok: true,
-    reason: "",
-    from_base: true,
-    any_fold: false,
   }
 }
 
@@ -351,7 +329,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "a new vector may be folded anywhere in the loop",
+      "a vector may be folded anywhere in the loop, wherever it comes from",
       fn() Result<Void, String> {
         folds := [
           "if x == 1 { acc = acc.append(x) }",
@@ -372,10 +350,9 @@ pub fn suite() runner.Suite {
           }
           for elem in [("Int", "x"), ("String", "\"\${x}\""), ("Vector<Int>", "[x]")] {
             (ty, value) := elem
-            try assert.equal(fold_in(ty, value, "[]"), 1)
-
-            // A builder that goes on from a vector costs more than a loop that seldom folds.
-            try assert.equal(fold_in(ty, value, "b"), 0)
+            for seed in ["[]", "b", "b  acc = b.slice(1, 2)", "b  for x in [1] { acc = [] }"] {
+              try assert.equal(fold_in(ty, value, seed), 1)
+            }
           }
         }
         .Ok({})
@@ -390,7 +367,6 @@ pub fn suite() runner.Suite {
           "if acc.len() == 1 { acc = acc.append(x) }",
           "if x == 1 { acc = acc.append(x) } else { acc = [] }",
           "if x == 1 { acc = acc.append(x) }  if x == 2 { println(acc.len().to_string())  return }",
-          "for y in [1, 2] { acc = acc.append(y) }  kept = kept.append(acc)  n = n + kept.len()",
           "if x == 1 { acc = acc.append(x) }  fs = fs.append(fn() { acc.len() })  n = n + fs.len()",
           "acc = acc.append(acc.len())",
         ] {
@@ -405,15 +381,38 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "of nested loops the one furthest out that only folds has the builder",
+      fn() Result<Void, String> {
+        inner := "for y in xs { acc = acc.append(y) }"
+        for loop in [
+          ("for x in xs { ${inner} }", 1, 0),
+          ("for x in xs { ${inner}  ${inner} }", 1, 0),
+          ("for x in xs { ${inner}  acc = acc.append(x) }", 1, 0),
+          ("for x in xs { ${inner}  println(\"\${acc.len()}\") }", 1, 1),
+          ("for x in xs { ${inner}  println(\"\${acc.len()}\")  ${inner} }", 2, 1),
+          ("for x in xs { acc = []  ${inner} }", 1, 1),
+          ("${inner}  ${inner}", 2, 0),
+        ] {
+          (body, regions, rejected) := loop
+          cands := candidates_for(
+            "fn m(xs: Vector<Int>, acc: Vector<Int>) Void {\n  ${body}\n  println(\"\${acc.len()}\")\n}\nm([], [])\n",
+          )
+          try assert.equal(cands.filter(fn(c) { c.structural_ok }).len(), regions)
+          try assert.equal(cands.filter(fn(c) { !c.structural_ok }).len(), rejected)
+        }
+        .Ok({})
+      },
+    )
+    .test(
       "an accumulator that is used after the arm with its fold rejects",
       fn() Result<Void, String> {
         for loop in [
-          ("acc := \"\"", "acc = acc.concat(\"a\")", true),
-          ("acc: Vector<String> = []", "acc = acc.append(\"a\")", true),
-          ("acc: Vector<Int> = []", "acc = acc.append(i)", true),
-          ("acc := base", "acc = acc.append(i)", false),
+          ("acc := \"\"", "acc = acc.concat(\"a\")"),
+          ("acc: Vector<String> = []", "acc = acc.append(\"a\")"),
+          ("acc: Vector<Int> = []", "acc = acc.append(i)"),
+          ("acc := base", "acc = acc.append(i)"),
         ] {
-          (seed, fold, anywhere) := loop
+          (seed, fold) := loop
           for exit in [
             "if i == 3 { break } else { ${fold} }",
             "if i != 3 { ${fold} } else { break }",
@@ -435,8 +434,8 @@ pub fn suite() runner.Suite {
               try assert.str_contains(found[0], "accumulator referenced outside the fold")
             }
 
-            // Another fold there is a use as well, unless folds may be anywhere.
-            try assert.equal(reasons(fold)[0] == "", anywhere)
+            // Another fold there is fine.
+            try assert.equal(reasons(fold), [""])
           }
         }
         .Ok({})
@@ -674,10 +673,10 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "conditional fold renders as a rejected candidate",
+      "a loop that also reads the vector renders as a rejected candidate",
       fn() Result<Void, String> {
         vs := verdicts_for(
-          "fn m(b: Vector<String>) Void {\n  acc := b\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm([])\n",
+          "fn m(acc: Vector<String>) Void {\n  for c in [\"a\"] { if acc.len() < 3 { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm([])\n",
         )
         try assert.equal(vs.len(), 1)
         try assert.is_false(vs[0].linearly_folded)
@@ -686,26 +685,13 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "re-folded accumulator surfaces as a rejected candidate (FU-2)",
+      "each of two loops that fold the same vector is a region",
       fn() Result<Void, String> {
         vs := verdicts_for(
           "fn m() Void {\n  acc: Vector<Int> = []\n  for c in [1] { acc = acc.append(c) }\n  println(acc.len().to_string())\n  for c in [2] { acc = acc.append(c) }\n  println(acc.len().to_string())\n}\nm()\n",
         )
-        try assert.equal(vs.len(), 2)
-        certified := 0
-        reused := 0
-        for v in vs {
-          if v.linearly_folded {
-            certified = .inc()
-          }
-          if v.reason.contains("re-used accumulator") {
-            reused = .inc()
-          }
-        }
-        try assert.equal(certified, 1)
-        try assert.equal(reused, 1)
-        try assert.is_false(vs[0].key.loop_site == vs[1].key.loop_site)
-        .Ok({})
+        try assert.equal(vs.map(fn(v) { v.linearly_folded }), [true, true])
+        assert.is_false(vs[0].key.loop_site == vs[1].key.loop_site)
       },
     )
     .test(
@@ -748,7 +734,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "rewrite emits vector builder_new/push/freeze and drops append",
+      "rewrite emits vector builder_from/push/freeze and drops append",
       fn() Result<Void, String> {
         a := compile_or_fail(
           "fn m() Void {\n  acc: Vector<Int> = []\n  for x in [1, 2] { acc = acc.append(x) }\n  println(acc.len().to_string())\n}\nm()\n",
@@ -756,10 +742,9 @@ pub fn suite() runner.Suite {
         anf2 := builder_region.rewrite_module(a.opt, a.builtins)
         fn_m := find_func(anf2, "m")
         try assert.equal(count_calls_to(fn_m.body, a.builtins.method_id("Vector", "append")), 0)
-        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_new")), 1)
+        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_freeze")), 1)
-        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 0)
         .Ok({})
       },
     )
@@ -902,36 +887,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "resolve_overlaps keeps only the lowest-key overlapping candidate",
-      fn() Result<Void, String> {
-        // Both share fold_site 10 -> overlap; lower seed_site -> lower key.
-        lo := mk_candidate(1, 5, 10, 1)
-        hi := mk_candidate(2, 5, 10, 2)
-        kept := builder_region_produce.resolve_overlaps([hi, lo])
-        try assert.equal(kept.len(), 1)
-        try assert.equal(kept[0].seed_site.id, 1)
-        .Ok({})
-      },
-    )
-    .test(
-      "resolve_overlaps keeps both disjoint candidates",
-      fn() Result<Void, String> {
-        // Distinct accumulator/loop/fold -> no overlap -> both survive.
-        a := mk_candidate(1, 5, 10, 1)
-        b := mk_candidate(2, 6, 11, 2)
-        try assert.equal(builder_region_produce.resolve_overlaps([a, b]).len(), 2)
-
-        // In one loop, only the first may be expensive.
-        c := mk_candidate(3, 6, 12, 3)
-        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 2)
-        b.any_fold = true
-        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 2)
-        c.any_fold = true
-        try assert.equal(builder_region_produce.resolve_overlaps([a, b, c]).len(), 3)
-        .Ok({})
-      },
-    )
-    .test(
       "string builder region round-trips to the persistent result",
       fn() Result<Void, String> {
         acc := ""
@@ -989,7 +944,7 @@ pub fn suite() runner.Suite {
         )
         anf2 := builder_region.rewrite_module(a.opt, a.builtins)
         fn_m := find_func(anf2, "m")
-        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_new")), 1)
+        try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 1)
         .Ok({})
       },
@@ -1056,9 +1011,9 @@ pub fn suite() runner.Suite {
             "for r in xs { for q in xs { if q > r { ${l} } } }"
           },
         ]
-        for loop, i in loops {
+        for loop in loops {
           (_, text) := loop
-          for place, k in places {
+          for place in places {
             a := compile_or_fail(
               "fn m(xs: Vector<Int>) Void {\n  ${place("${text}  println(\"\${acc.len()}\")")}\n}\nm([1, 2])\n",
             )
@@ -1066,7 +1021,7 @@ pub fn suite() runner.Suite {
               .detect_candidates(m, a.builtins)
               .filter(fn(c) { c.func == "m" and c.structural_ok })
               .len() }
-            try assert.equal(certified(a.opt) > 0, i != 3 or k == 0)
+            try assert.is_true(certified(a.opt) > 0)
             try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)
           }
         }
@@ -1074,20 +1029,15 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "the report names a certified region that is not rewritten",
+      "the report has every region, also two in one loop",
       fn() Result<Void, String> {
-        report := fn(body: String) String {
-          ir.render_regions(
-            compile_or_fail(
-              "fn m(xs: Vector<String>) Void {\n  a := xs  b := xs\n  ${body}\n  println(\"\${a.len()}\${b.len()}\")\n}\nm([])\n",
-            ),
-          )
-        }
-        two := report("for c in [\"x\"] { a = a.append(c)  b = b.append(c) }")
-        try assert.is_true(two.contains("NOT REWRITTEN"))
-        one := report("for c in [\"x\"] { a = a.append(c) }")
-        try assert.is_true(one.contains("certified"))
-        assert.is_false(one.contains("NOT REWRITTEN"))
+        report := ir.render_regions(
+          compile_or_fail(
+            "fn m(xs: Vector<String>) Void {\n  a := xs  b := xs\n  for c in [\"x\"] { a = a.append(c)  b = b.append(c) }\n  println(\"\${a.len()}\${b.len()}\")\n}\nm([])\n",
+          ),
+        )
+        try assert.equal(report.split("certified: clean fold").len(), 3)
+        assert.is_false(report.contains("NOT REWRITTEN"))
       },
     )
     .test(
@@ -1114,7 +1064,6 @@ pub fn suite() runner.Suite {
           builder_local: d.builder_local,
           freeze_local: d.freeze_local,
           assign_local: d.assign_local,
-          from_base: d.from_base,
         }
         out := builder_region.rewrite_func_with_decisions(fn_m, [stale], a.builtins)
 

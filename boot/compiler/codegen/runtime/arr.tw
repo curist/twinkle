@@ -388,6 +388,7 @@ pub fn module() WasmModule {
     family_boxed().pvec_builder_new_fn(),
     builder_from_fn(),
     builder_push_fn(),
+    after_tail_fn(),
     more_leaf_room_fn(),
     with_last_leaf_fn(),
     family_boxed().pvec_builder_append_leaf_range_fn(),
@@ -5870,12 +5871,124 @@ fn builder_push_fn() FuncDef {
   }
 }
 
+// The next functions are for compiled code that appends to a vector without a builder, see
+// `emit/growing_arrays.tw`. It has the vector `before` and an array with what follows, which has
+// `first_ROOM` at first. A last leaf of `before` stays where it is until that is full or the
+// loop is over. Then a larger array gets the elements of both, and `before` is without a last
+// leaf from then on.
+//
+// after_tail(first: Array?, count: i32, before: PVec?, with_room: i32)
+//   -> (leaf: Array, count: i32, before: PVec)
+//
+// Gives an array with the elements of the last leaf and the `count` elements of `first`. If they
+// are more than a leaf, a full one goes into `before`. With `with_room` the array has room for
+// more, otherwise it has exactly the length.
+fn after_tail_fn() FuncDef {
+  // L4=the last leaf, L5=length of it, L6=leaf, L7=elements of `first` before the ones in `leaf`
+  ta := t_ARRAY
+  leaf: Vector<Instr> = [.LocalGet(6), .RefAsNonNull]
+  before := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(2), .RefAsNonNull, .StructGet(t_PVEC, i)]
+  }
+
+  // Copies the elements of `first` from the one at local 7 on, while there are any and `leaf`
+  // has a slot for them. The first goes to the slot at local 5.
+  copy_first: Vector<Instr> = [
+    .Block(
+      "copied",
+      .None,
+      [
+        .Loop(
+          "copy",
+          .None,
+          ins([.LocalGet(7), .LocalGet(1), .I32GeU, .BrIf("copied"), .LocalGet(5)])
+            .concat(leaf)
+            .concat([.ArrayLen, .I32GeU, .BrIf("copied")])
+            .concat(leaf)
+            .concat([
+              .LocalGet(5),
+              .LocalGet(0),
+              .RefAsNonNull,
+              .LocalGet(7),
+              .ArrayGet(ta),
+              .ArraySet(ta),
+              .LocalGet(5),
+              .I32Const(1),
+              .I32Add,
+              .LocalSet(5),
+              .LocalGet(7),
+              .I32Const(1),
+              .I32Add,
+              .LocalSet(7),
+              .Br("copy"),
+            ]),
+        ),
+      ],
+    ),
+  ]
+  promote := fn(full: Vector<Instr>) Vector<Instr> {
+    ins([.LocalGet(2), .RefAsNonNull])
+      .concat(full)
+      .concat([.RefAsNonNull, .Call("promote_full_tail"), .LocalSet(2), .I32Const(0), .LocalSet(5)])
+  }
+  all: Vector<Instr> = [.LocalGet(5), .LocalGet(1), .I32Add]
+
+  // For the elements that the leaf before had no slots for.
+  next_leaf := ins([
+    .I32Const(second_ROOM),
+    .LocalGet(1),
+    .LocalGet(7),
+    .I32Sub,
+    .LocalGet(3),
+    .Select,
+    .ArrayNewDefault(ta),
+    .LocalSet(6),
+  ]).concat(copy_first)
+  joined := ins([.I32Const(second_ROOM), .I32Const(rt_BF)])
+    .concat(all)
+    .concat([.I32Const(second_ROOM), .I32LtU, .Select])
+    .concat([.I32Const(rt_BF)])
+    .concat(all)
+    .concat(all)
+    .concat([.I32Const(rt_BF), .I32GtU, .Select, .LocalGet(3), .Select])
+    .concat([.ArrayNewDefault(ta), .LocalSet(6)])
+    .concat(leaf)
+    .concat([
+      .I32Const(0),
+      .LocalGet(4),
+      .RefAsNonNull,
+      .I32Const(0),
+      .LocalGet(5),
+      .ArrayCopy(ta, ta),
+    ])
+    .concat(copy_first)
+    .concat([.LocalGet(5), .I32Const(rt_BF), .I32Eq, .LocalGet(7), .LocalGet(1), .I32LtU])
+    .concat([.LocalGet(3), .I32Or, .I32And])
+    .append(.If(.None, promote([.LocalGet(6)]).concat(next_leaf), []))
+  .{
+    name: "after_tail",
+    params: [arr_null(), .I32, pvec_null(), .I32],
+    results: [arr_ref(), .I32, pvec_ref()],
+    locals: [arr_null(), .I32, arr_null(), .I32],
+    body: before(pv_TAIL)
+      .concat([.LocalTee(4), .RefAsNonNull, .ArrayLen, .LocalSet(5)])
+      .concat(before(pv_LEN))
+      .concat([.LocalGet(5), .I32Sub])
+      .concat(before(pv_SHIFT))
+      .concat(before(pv_ROOT))
+      .concat([.GlobalGet("empty_leaf"), .StructNew(t_PVEC), .LocalSet(2)])
+      .concat([.LocalGet(5), .I32Const(rt_BF), .I32Eq])
+      .append(.If(.None, promote([.LocalGet(4)]).concat(next_leaf), joined))
+      .concat(leaf)
+      .concat([.LocalGet(5), .LocalGet(2), .RefAsNonNull]),
+  }
+}
+
 // more_leaf_room(leaf: Array?, before: PVec?) -> (leaf: Array, count: i32, before: PVec)
 //
-// For compiled code that fills a new vector without a builder. `leaf` is full, and `before`
-// holds what comes before it. Gives an array with room and the number of elements in it. The
-// first leaf grows step by step, since most vectors are short. Later ones start at full size.
-// The very first array has `first_ROOM` and is made by the compiled code itself.
+// `leaf` is full. Gives an array with room and the number of elements in it. The first leaf
+// grows step by step, since most vectors are short. Later ones start at full size. The very
+// first array of a new vector has `first_ROOM` and is made by the compiled code itself.
 //
 // `array.copy` is a call out of the compiled code in V8, also if there is nothing to copy. For
 // a few elements it takes longer than all the rest, so those are copied one by one.
@@ -5912,6 +6025,15 @@ fn more_leaf_room_fn() FuncDef {
           .Call("promote_full_tail"),
           .Return,
         ],
+        [],
+      ),
+      .LocalGet(1),
+      .RefAsNonNull,
+      .StructGet(t_PVEC, pv_TAIL),
+      .ArrayLen,
+      .If(
+        .None,
+        [.LocalGet(0), .LocalGet(2), .LocalGet(1), .I32Const(1), .Call("after_tail"), .Return],
         [],
       ),
       .LocalGet(2),
@@ -5954,7 +6076,7 @@ fn first_elements(count: Int) Vector<Instr> {
 
 // with_last_leaf(leaf: Array?, count: i32, before: PVec?) -> PVec
 //
-// The vector of `before` and the first `count` elements of `leaf`, at least one. The length of
+// The vector of `before` and the first `count` elements of `leaf`. The length of
 // a last leaf is the number of its elements, so it takes over a full one and copies any other.
 fn with_last_leaf_fn() FuncDef {
   ta := t_ARRAY
@@ -5993,7 +6115,25 @@ fn with_last_leaf_fn() FuncDef {
     params: [arr_null(), .I32, pvec_null()],
     results: [pvec_ref()],
     locals: [arr_null()],
-    body: field(pv_LEN)
+    body: field(pv_TAIL)
+      .append(.ArrayLen)
+      .append(
+        .If(
+          .None,
+          [
+            .LocalGet(0),
+            .LocalGet(1),
+            .LocalGet(2),
+            .I32Const(0),
+            .Call("after_tail"),
+            .LocalSet(2),
+            .LocalSet(1),
+            .LocalSet(0),
+          ],
+          [],
+        ),
+      )
+      .concat(field(pv_LEN))
       .concat([.LocalGet(1), .I32Add])
       .concat(field(pv_SHIFT))
       .concat(field(pv_ROOT))

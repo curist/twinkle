@@ -2,11 +2,10 @@
 //! do so in a builder. It is sound by rejection: the loop must not mention the accumulator
 //! in another way. It emits the loops that are fine and those that are not, with a reason.
 //!
-//! A vector is followed from its start, see `seed_family`, to the first loop that mentions
-//! it. The builder of a string costs nothing until something is appended, so for strings
-//! every such loop is fine, in whichever body of a function the string is declared. It may also
-//! ask for the length of the string, which the builder knows, and return the string, which
-//! finishes it early.
+//! Every such loop is fine, whatever the accumulator holds before it and in whichever body of a
+//! function it is declared, as a builder costs next to nothing until something is appended. A
+//! loop over a string may also ask for its length, which the builder knows, and return the
+//! string, which finishes it early.
 //!
 //! Variables of the module are not followed. A loop at the top level appends to a local that
 //! stands for the variable, unless a function reads the variable during the loop, see
@@ -17,10 +16,9 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.anf_analysis.{collect_free_locals}
-use compiler.builder_family.{TextReads, string_builder_config, vector_builder_config}
+use compiler.builder_family.{BuilderConfig, TextReads, string_builder_config, vector_builder_config}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
-use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies, is_loop}
 
 pub type BuilderRegionKey = .{
@@ -46,15 +44,7 @@ pub type RegionCandidate = .{
   fold_sites: Vector<LocalId>,
   structural_ok: Bool,
   reason: String,
-  from_base: Bool,
-  any_fold: Bool,
 }
-
-// `any_fold`: folds may also be conditional, in inner loops, or several. That is for strings
-// and new vectors, whose builder costs nothing until something is added. A builder that goes on
-// from a vector is too expensive for a loop that seldom folds, and for a short loop that runs
-// often.
-type SeedFamily = .{ push_id: FuncId, family: String, from_base: Bool, any_fold: Bool }
 
 type ScanResult = .{ ok: Bool, fold_sites: Vector<LocalId>, reason: String }
 
@@ -240,83 +230,6 @@ fn is_self_concat(op: AnfOp, acc: LocalId) Bool {
   }
 }
 
-// Control-flow ops are rejected on the loop main arm (first slice: unconditional).
-fn is_control_flow_op(op: AnfOp) Bool {
-  case op {
-    .AIf(_, _, _) => true,
-    .AMatch(_, _) => true,
-    .ALoop(_) => true,
-    _ => false,
-  }
-}
-
-// Scan the loop main arm: exactly one top-level fold, and acc referenced
-// NOWHERE else on the arm (condition 3/4/5, sound by rejection).
-fn scan_main_arm(arm: AnfExpr, acc: LocalId, push_id: FuncId, folds: Vector<LocalId>) ScanResult {
-  case arm {
-    .Let(local, op, _, body) => case fold_chunk(op, body, acc, acc, push_id, local) {
-      .Some(_) => {
-        // fold at top level; skip past the AAssign, continue scanning the tail
-        case body {
-          .Let(_, .AAssign(_, _), _, rest) => scan_main_arm(rest, acc, push_id, folds.append(local)),
-          _ => reject("several folds in one expression"),
-        }
-      },
-      .None => cond {
-        is_fold_attempt(op, acc, push_id) => .{
-          ok: false,
-          fold_sites: [],
-          reason: if is_self_concat(op, acc) {
-            "self-concat: chunk aliases the accumulator"
-          } else {
-            "malformed fold tail (bad consume-reassign)"
-          },
-        },
-        is_control_flow_op(op) => .{
-          ok: false,
-          fold_sites: [],
-          reason: "control flow on the loop main arm (conditional/continue-guarded fold)",
-        },
-        op_references_deep(op, acc) => .{
-          ok: false,
-          fold_sites: [],
-          reason: "accumulator referenced outside the fold (interior read / capture / publication)",
-        },
-        _ => scan_main_arm(body, acc, push_id, folds),
-      },
-    },
-    .Atom(a) => reject_if_acc(a, acc, folds),
-    .Return(.Some(a)) => reject_if_acc(a, acc, folds),
-    // Value-carrying break is checker-rejected in source ("break with a value is
-    // not supported"), so unreachable from first-slice source; kept defensive.
-    .Break(.Some(a)) => reject_if_acc(a, acc, folds),
-    .Return(.None) => finish(folds),
-    .Break(.None) => finish(folds),
-    .Continue => finish(folds),
-  }
-}
-
-fn reject_if_acc(a: Atom, acc: LocalId, folds: Vector<LocalId>) ScanResult {
-  if atom_is_local(a, acc) {
-    .{ ok: false, fold_sites: [], reason: "accumulator published on an exit edge" }
-  } else {
-    finish(folds)
-  }
-}
-
-// First slice: exactly one unconditional fold.
-fn finish(folds: Vector<LocalId>) ScanResult {
-  if folds.len() == 1 {
-    .{ ok: true, fold_sites: folds, reason: "" }
-  } else {
-    .{
-      ok: false,
-      fold_sites: [],
-      reason: "expected exactly one unconditional fold, found ${folds.len()}",
-    }
-  }
-}
-
 // Scan the whole loop body, with its branches and inner loops: `acc` may be folded in any
 // number of places, and is mentioned NOWHERE else. Then no value of it is seen before the
 // loop is left, whichever rounds fold and however the loop ends, and a round that does not
@@ -411,317 +324,17 @@ fn reject(reason: String) ScanResult {
   .{ ok: false, fold_sites: [], reason }
 }
 
-// Track locals bound to an empty array literal so `AInit(ALocal v)` seeds are
-// recognized (vector seeds lower via a temp).
-fn is_empty_array_value(op: AnfOp) Bool {
-  case op {
-    .AArrayLit(elems) => elems.len() == 0,
-    _ => false,
-  }
-}
-
-// Is `op` the seed of a vector that a builder can go on from? Returns the family.
-// `empty_arr` is the set of locals bound to an empty AArrayLit earlier in the same chain.
+// The loops of `f` that append to a string or vector from outside of them, inner ones too. The
+// loop furthest out that only appends to it gets the builder, `inside` has the accumulators of
+// such loops around `expr`.
 //
-// A non-empty source, a local or param of type `Vector<_>`, is fine as well. The rewrite
-// makes a builder with `vector$builder_from(acc)`, which copies the tail of the seed into a
-// private buffer and never mutates the seed, so a shared or aliased one needs no ownership
-// proof. It still shares the tree of the seed, and so does the vector that is made of it;
-// `backend/runtime_ownership.tw` therefore gives the seed up for updates in place.
-// `acc_mono` is the accumulator local's mono type, used to classify an `AInit(.ALocal)`
-// seed whose source is not structurally an empty array.
-fn seed_family(op: AnfOp, vec_push: FuncId, empty_arr: Dict<Int, Bool>, acc_mono: MonoType?) SeedFamily? {
-  case op {
-    .AInit(.ALocal(v)) => case empty_arr.get(v.id) {
-      .Some(_) => .Some(
-        SeedFamily.{ push_id: vec_push, family: "vector", from_base: false, any_fold: true },
-      ),
-      .None => case acc_mono {
-        // A non-empty seed (`acc := base`) — sound because `builder_from` never writes to it.
-        .Some(.Vector(_)) => .Some(
-          SeedFamily.{ push_id: vec_push, family: "vector", from_base: true, any_fold: false },
-        ),
-        _ => .None,
-      },
-    },
-    _ => .None,
-  }
-}
-
-// The exit arm of a loop's break-dispatch is exactly `Break(.None)`.
-fn is_break_exit(e: AnfExpr) Bool {
-  case e {
-    .Break(.None) => true,
-    _ => false,
-  }
-}
-
-// Find the break-dispatch AIf on the loop body's top-level chain and return its
-// non-break (main) arm. `acc` must not be referenced before that AIf, nor after it: the
-// caller looks at the arm alone, and what follows the AIf runs in each round too, with the
-// value that the arm made.
-//
-// A non-break-dispatch AIf preceding the real break-dispatch (e.g. a range
-// loop's step-sign condition, verified: `int.eq step, 0` then `if ... then
-// true else <range-math>`) is skipped and scanning continues past it — but
-// only when it does NOT reference `acc`; if it does, the accumulator is
-// observed before the fold and this bails to `.None`.
-//
-// Soundness note: `.None` says nothing about `acc`. The sole caller, `find_region`,
-// then looks at the entire loop body: a fold in it is rejected, or left to
-// `scan_loop`, and any other `acc` reference is caught by `op_references_deep`.
-// Keep the two together.
-fn loop_main_arm(body: AnfExpr, acc: LocalId) AnfExpr? {
-  case body {
-    .Let(_, op, _, rest) => case op {
-      .AIf(_, then_e, else_e) => if is_break_exit(then_e) and !is_break_exit(else_e) {
-        arm_unless_used_after(else_e, rest, acc)
-      } else {
-        if is_break_exit(else_e) and !is_break_exit(then_e) {
-          arm_unless_used_after(then_e, rest, acc)
-        } else {
-          // A non-break-dispatch AIf (e.g. range's step-sign condition computation)
-          // that doesn't touch acc: skip it and keep looking for the real
-          // break-dispatch. If it DOES reference acc, the accumulator is observed
-          // before the fold — reject.
-          if op_references_deep(op, acc) {
-            .None
-          } else {
-            loop_main_arm(rest, acc)
-          }
-        }
-      },
-      _ => if op_references_deep(op, acc) {
-        .None
-      } else {
-        loop_main_arm(rest, acc)
-      },
-    },
-    _ => .None,
-  }
-}
-
-fn arm_unless_used_after(arm: AnfExpr, rest: AnfExpr, acc: LocalId) AnfExpr? {
-  if expr_references(rest, acc) {
-    .None
-  } else {
-    .Some(arm)
-  }
-}
-
-type FoundRegion = .{ loop_site: LocalId, scan: ScanResult }
-
-// From `acc`'s seed binding, scan forward for the loop that folds `acc`. A loop
-// that folds `acc` yields the candidate (a rejected scan still yields one so
-// near-misses render). A loop or op that merely *references* `acc` without
-// folding it rejects (interior observation). An unrelated loop/op that never
-// touches `acc` is skipped and scanning continues. `.None` when no fold-bearing
-// loop for `acc` is reached before the chain ends or `acc` is observed.
-fn find_region(after_seed: AnfExpr, acc: LocalId, seed: SeedFamily) FoundRegion? {
-  push_id := seed.push_id
-  case after_seed {
-    .Let(local, op, _, body) => case op {
-      .ALoop(loop_body) => {
-        main_opt := loop_main_arm(loop_body, acc)
-        folds := case main_opt {
-          .Some(m) => references_fold(m, acc, push_id),
-          .None => references_fold(loop_body, acc, push_id),
-        }
-        if folds {
-          scan := if seed.any_fold {
-            scan_loop(loop_body, acc, push_id, .None, .{ ok: true, fold_sites: [], reason: "" })
-          } else {
-            case main_opt {
-              .Some(m) => scan_main_arm(m, acc, push_id, []),
-              .None => reject(
-                "accumulator referenced outside the fold, or fold outside the arm of the exit test",
-              ),
-            }
-          }
-          .Some(FoundRegion.{ loop_site: local, scan })
-        } else if op_references_deep(op, acc) {
-          .None // acc observed in an unrelated loop — reject
-        } else {
-          find_region(body, acc, seed) // unrelated loop — keep scanning
-        }
-      },
-      _ => if op_references_deep(op, acc) {
-        .None
-      } else {
-        find_region(body, acc, seed)
-      },
-    },
-    _ => .None,
-  }
-}
-
-// Does `e` contain a fold call ACall(push,[acc,...]) anywhere (to distinguish a
-// rejected fold-bearing region from an unrelated loop)?
-fn references_fold(e: AnfExpr, acc: LocalId, push_id: FuncId) Bool {
-  case e {
-    .Let(_, op, _, body) => is_fold_attempt(op, acc, push_id)
-      or bodies(op).any(fn(b) { references_fold(b, acc, push_id) })
-      or references_fold(body, acc, push_id),
-    _ => false,
-  }
-}
-
-fn detect_in_expr(
-  expr: AnfExpr,
-  func_id: FuncId,
-  func: String,
-  vec_push: FuncId,
-  empty_arr: Dict<Int, Bool>,
-  mono: Dict<Int, MonoType>,
-  cands: Vector<RegionCandidate>,
-) Vector<RegionCandidate> {
-  case expr {
-    .Let(local, op, _, body) => {
-      // record empty-array-value locals for vector-seed recognition
-      ea := empty_arr
-      if is_empty_array_value(op) {
-        ea[local.id] = true
-      }
-
-      out := case seed_family(op, vec_push, ea, mono.get(local.id)) {
-        .Some(sf) => case find_region(body, local, sf) {
-          .Some(fr) => cands.append(RegionCandidate.{
-            func_id,
-            func,
-            family: sf.family,
-            push_id: sf.push_id,
-            accumulator: local,
-            seed_site: local,
-            loop_site: fr.loop_site,
-            fold_sites: fr.scan.fold_sites,
-            structural_ok: fr.scan.ok,
-            reason: fr.scan.reason,
-            from_base: sf.from_base,
-            any_fold: sf.any_fold,
-          }),
-          .None => cands,
-        },
-        .None => cands,
-      }
-      inside := bodies(op).fold(
-        [],
-        fn(found, b) { detect_in_expr(b, func_id, func, vec_push, ea, mono, found) },
-      )
-      detect_in_expr(
-        body,
-        func_id,
-        func,
-        vec_push,
-        ea,
-        mono,
-        out.concat(inside.map(unless_expensive)),
-      )
-    },
-    _ => cands,
-  }
-}
-
-// For a candidate in the body of a loop or a branch, which may run many times and be short.
-fn unless_expensive(c: RegionCandidate) RegionCandidate {
-  if c.structural_ok and !c.any_fold {
-    c.structural_ok = false
-    c.reason = "in the body of a loop or branch, where this builder is too expensive for a short loop"
-  }
-  c
-}
-
-// Find the first fold call `ACall(push,[ALocal(v),_])` anywhere in `e`, also in branches and
-// inner loops, and return `v`.
-//
-// Unlike `fold_chunk`/`is_self_concat`, this deliberately does NOT exclude the
-// self-concat shape `push(v, v)`: it is a conservative "fold-shaped call" match
-// used only to SURFACE a rejected re-fold, never for certification, so
-// over-matching just yields an (always-rejected, always-sound) extra candidate.
-fn first_refold(e: AnfExpr, vec_push: FuncId) LocalId? {
-  for true {
-    case e {
-      .Let(_, op, _, rest) => {
-        case op {
-          .ACall(.AGlobalFunc(f), args) => if f.id == vec_push.id {
-            case args[0] {
-              .ALocal(v) => return .Some(v),
-              _ => {},
-            }
-          },
-          _ => {},
-        }
-        for b in bodies(op) {
-          case first_refold(b, vec_push) {
-            .Some(v) => return .Some(v),
-            .None => {},
-          }
-        }
-        e = rest
-      },
-      _ => return .None,
-    }
-  }
-  .None
-}
-
-// Walk the function body for loops that re-fold an already-materialized
-// accumulator (a second fold-bearing loop whose site was NOT claimed by the
-// seed-path scan). Such loops fold a non-empty accumulator, so they can never be
-// rewritten by the first-slice empty-seed lowering; surface them as rejected
-// candidates keyed by their own loop site (both loops fold the same local, so
-// the seed identity does not distinguish them — the claimed loop site does).
-fn scan_refold_loops(
-  e: AnfExpr,
-  func_id: FuncId,
-  func: String,
-  vec_push: FuncId,
-  claimed: Dict<Int, Bool>,
-  acc_cands: Vector<RegionCandidate>,
-) Vector<RegionCandidate> {
-  case e {
-    .Let(loop_local, .ALoop(loop_body), _, rest) => {
-      out := case claimed[loop_local.id] {
-        .Some(_) => acc_cands, // claimed primary region loop
-        .None => case first_refold(loop_body, vec_push) {
-          .Some(acc) => acc_cands.append(RegionCandidate.{
-            func_id,
-            func,
-            family: "vector",
-            push_id: vec_push,
-            accumulator: acc,
-            seed_site: acc, // no fresh seed; proxy to the accumulator local
-            loop_site: loop_local,
-            fold_sites: [],
-            structural_ok: false,
-            reason: "re-used accumulator, not a fresh seed (refold, not a builder-region seed)",
-            from_base: false,
-            any_fold: false,
-          }),
-          .None => acc_cands,
-        },
-      }
-      out = scan_refold_loops(loop_body, func_id, func, vec_push, claimed, out)
-      scan_refold_loops(rest, func_id, func, vec_push, claimed, out)
-    },
-    .Let(_, op, _, rest) => {
-      out := bodies(op).fold(
-        acc_cands,
-        fn(found, b) { scan_refold_loops(b, func_id, func, vec_push, claimed, found) },
-      )
-      scan_refold_loops(rest, func_id, func, vec_push, claimed, out)
-    },
-    _ => acc_cands,
-  }
-}
-
-// The loops of `f` that append to a string from outside of them, inner ones too. The loop
-// furthest out that only appends to it gets the builder, `inside` has the strings of such
-// loops around `expr`.
-fn string_loops(
+// What the accumulator holds before the loop makes no difference. The builder goes on from it,
+// costs next to nothing until something is added, and never writes to what others can see.
+fn appending_loops(
   f: AnfFunctionDef,
   expr: AnfExpr,
-  push_id: FuncId,
-  text: TextReads?,
+  family: String,
+  ids: BuilderConfig,
   inside: Dict<Int, Bool>,
   cands: Vector<RegionCandidate>,
 ) Vector<RegionCandidate> {
@@ -732,11 +345,17 @@ fn string_loops(
         if is_loop(op) {
           body := bodies(op)[0]
           from_outside := collect_free_locals(body, Dict.new())
-          for acc in appended_to(body, push_id, []) {
+          for acc in appended_to(body, ids.push_id, []) {
             if inside.has(acc.id) or !from_outside.has(acc.id) {
               continue
             }
-            scan := scan_loop(body, acc, push_id, text, .{ ok: true, fold_sites: [], reason: "" })
+            scan := scan_loop(
+              body,
+              acc,
+              ids.push_id,
+              ids.text,
+              .{ ok: true, fold_sites: [], reason: "" },
+            )
             if scan.ok {
               within[acc.id] = true
             }
@@ -744,22 +363,20 @@ fn string_loops(
               .{
                 func_id: f.func_id,
                 func: f.name,
-                family: "string",
-                push_id,
+                family,
+                push_id: ids.push_id,
                 accumulator: acc,
                 seed_site: acc,
                 loop_site: local,
                 fold_sites: scan.fold_sites,
                 structural_ok: scan.ok,
                 reason: scan.reason,
-                from_base: true,
-                any_fold: true,
               },
             )
           }
         }
         for body in bodies(op) {
-          cands = string_loops(f, body, push_id, text, within, cands)
+          cands = appending_loops(f, body, family, ids, within, cands)
         }
         expr = rest
       },
@@ -794,28 +411,11 @@ fn appended_to(expr: AnfExpr, push_id: FuncId, found: Vector<LocalId>) Vector<Lo
 
 pub fn detect_candidates(m: AnfModule, b: BuiltinRegistry) Vector<RegionCandidate> {
   strings := string_builder_config(b)
-  vec_push := vector_builder_config(b).push_id
+  vectors := vector_builder_config(b)
   out: Vector<RegionCandidate> = []
   for f in m.functions {
-    primaries := detect_in_expr(
-      f.body,
-      f.func_id,
-      f.name,
-      vec_push,
-      Dict.new(),
-      f.op_result_mono,
-      [],
-    )
-
-    // Every candidate the seed path produced (certified OR structurally-rejected)
-    // has claimed its loop_site; those loops must not re-surface as re-folds.
-    claimed: Dict<Int, Bool> = Dict.new()
-    for c in primaries {
-      claimed[c.loop_site.id] = true
-    }
-    refolds := scan_refold_loops(f.body, f.func_id, f.name, vec_push, claimed, [])
-    out = .concat(primaries).concat(refolds)
-    out = string_loops(f, f.body, strings.push_id, strings.text, Dict.new(), out)
+    out = appending_loops(f, f.body, "vector", vectors, Dict.new(), out)
+    out = appending_loops(f, f.body, "string", strings, Dict.new(), out)
   }
   out
 }
