@@ -1,6 +1,3 @@
+# Imports below boot/ resolve from here. The entries are in the twinkle.toml above.
 [project]
 name = "twinkle-boot"
-entries = ["main.tw"]
-
-[test]
-entries = ["tests/main.tw"]
