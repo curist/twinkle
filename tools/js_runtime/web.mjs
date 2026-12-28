@@ -177,9 +177,10 @@ export async function command(args, opts = {}) {
  * @param {object} [opts.stdout]   Stream with write(chunk); defaults to console.log.
  * @param {object} [opts.stderr]   Stream with write(chunk); defaults to console.error.
  * @param {object} [opts.env]      Environment map exposed to the program.
- * @param {object} [opts.imports]  Extern imports — `module → fn | { fn?, args? }`
+ * @param {object} [opts.imports]  Extern imports — `module → fn | { fn?, args?, sync? }`
  *   (else resolved via globalThis). `args` is the per-arg spec, e.g.
  *   `{ canvas: { fill_rect: { fn, args: ['raw','raw','raw','raw','raw'] } } }`.
+ *   `sync: true` makes calls cheap, for functions that never return a Promise.
  * @param {Iterable<[string,string | Uint8Array]>} [opts.files]  Extra in-memory files (multi-file projects).
  * @param {string} [opts.path]     Entry path; defaults to /input/main.tw.
  * @param {object} [opts.host]     Override the host adapter entirely (advanced).

@@ -211,3 +211,52 @@ test("the host cannot return null or undefined for an extern type that is not op
     assert.deepEqual(seen, []);
   }
 });
+
+// What the program does between two extern calls takes no time, so a job queued by
+// the first call runs before the second only if the program was suspended in between.
+async function callOrder(record, prelude = "") {
+  const log = [];
+  const fn = (label) => {
+    log.push(label);
+    if (label === "one") queueMicrotask(() => log.push("job"));
+  };
+  const source = `extern probe fn record(label: String)\n${prelude}\nprobe.record("one")\nprobe.record("two")\n`;
+  await runSource(source, { imports: { probe: { record: record(fn) } } });
+  return log.filter((label) => label !== "job" || log.indexOf("job") < log.indexOf("two"));
+}
+
+test("an extern marked sync is called without suspending the program", async () => {
+  assert.deepEqual(await callOrder((fn) => ({ fn, sync: true })), ["one", "two"]);
+  const withTask = "Task.spawn(fn() { 1 }).await()";
+  assert.deepEqual(await callOrder((fn) => ({ fn, sync: true }), withTask), ["one", "two"]);
+  assert.deepEqual(await callOrder((fn) => fn, withTask), ["one", "job", "two"]);
+});
+
+test("sync marks a function of globalThis without replacing it", async () => {
+  globalThis.sync_probe = { twice: (n) => n * 2 };
+  try {
+    let out = "";
+    const code = await runSource("extern sync_probe fn twice(n: Float) Float\nprintln(sync_probe.twice(21.5))\n", {
+      imports: { sync_probe: { twice: { sync: true } } },
+      stdout: { write: (s) => { out += s; } },
+    });
+    assert.equal(code, 0);
+    assert.equal(out, "43\n");
+  } finally {
+    delete globalThis.sync_probe;
+  }
+});
+
+test("a Promise from an extern marked sync is an error that names it", async () => {
+  let err = "";
+  let thrown = "";
+  try {
+    await runSource('extern probe fn later() Int\nTask.yield()\nprintln("${probe.later()}")\n', {
+      imports: { probe: { later: { fn: async () => 1, sync: true } } },
+      stderr: { write: (s) => { err += s; } },
+    });
+  } catch (e) {
+    thrown = e.message;
+  }
+  assert.match(thrown + err, /probe\.later returned a Promise, but the host declared it with "sync: true"/);
+});

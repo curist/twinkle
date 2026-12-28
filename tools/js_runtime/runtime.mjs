@@ -169,12 +169,14 @@ export function resolveExternImports(importList, hostImports, imports = {}, glob
     let fn;
     let recv;
     let args;
+    let sync = false;
 
     if (typeof scoped === "function") {
       fn = scoped;
       recv = imports[imp.module];
     } else if (scoped && typeof scoped === "object") {
       args = scoped.args;
+      sync = scoped.sync === true;
       if (typeof scoped.fn === "function") {
         fn = scoped.fn;
         recv = imports[imp.module];
@@ -188,7 +190,7 @@ export function resolveExternImports(importList, hostImports, imports = {}, glob
     }
 
     if (typeof fn === "function") {
-      found.push({ module: imp.module, name: imp.name, fn, recv, args });
+      found.push({ module: imp.module, name: imp.name, fn, recv, args, sync });
     } else {
       missing.push(`${imp.module}.${imp.name}`);
     }
@@ -311,13 +313,13 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
     return result;
   };
 
-  for (const { module, name, fn, recv, args } of found) {
+  for (const { module, name, fn, recv, args, sync } of found) {
     // Precedence: a manual `args` override wins over the section's kinds.
     const meta = externMeta[module]?.[name];
     const marshalArgs = makeMarshalArgs(args ?? meta?.args);
     const ret = meta?.ret;
     let bridgedFn;
-    if (jspi) {
+    if (jspi && !sync) {
       // JSPI mode: async wrapper so Promise-returning JS functions suspend
       // Wasm. In task-enabled programs, route the suspension through the
       // cooperative scheduler so other runnable tasks can make progress while
@@ -328,13 +330,16 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
         ? scheduler.wrapHostSuspending(asyncWrapper)
         : new WebAssembly.Suspending(asyncWrapper);
     } else {
-      // Sync mode: detect and reject Promise returns
+      // A direct call, much cheaper than one that may suspend: the host marked
+      // the extern `sync`, or this engine has no JSPI. It cannot wait for a Promise.
       bridgedFn = (...args) => {
         const result = fn.apply(recv, marshalArgs(args));
         if (result instanceof Promise) {
           throw new Error(
-            `Extern ${module}.${name} returned a Promise, but JSPI is not available. ` +
-            `Promise-returning externs require a runtime with WebAssembly.Suspending/promising support.`,
+            `Extern ${module}.${name} returned a Promise, but ` + (sync
+              ? `the host declared it with "sync: true". Leave that out for a function that returns a Promise.`
+              : `JSPI is not available. ` +
+                `Promise-returning externs require a runtime with WebAssembly.Suspending/promising support.`),
           );
         }
         return marshalReturn(result, ret);

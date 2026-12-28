@@ -41,6 +41,25 @@ await run(wasm, { imports: { canvas } });
 
 A missing extern import produces a clear error naming the exact `module.fn`.
 
+A host function may return a Promise: the program is suspended until it settles. The price
+is that every call goes through that machinery, also when no Promise comes back. Mark
+functions that never return one, and that are called often, with `sync: true`:
+
+```js
+await run(wasm, {
+  imports: {
+    canvas: {
+      next_frame: () => new Promise(requestAnimationFrame),
+      draw_rect: { fn: (x, y, w, h) => { /* ... */ }, sync: true },
+    },
+    // Without `fn` the function of globalThis is used.
+    Math: { hypot: { sync: true } },
+  },
+});
+```
+
+A function marked `sync` that returns a Promise all the same stops the program with an error.
+
 ## Browser library
 
 ```js
