@@ -597,7 +597,7 @@ fn test_match_string_trie_dispatch() Result<Void, String> {
     "match string trie dispatch",
   )
   try assert.str_contains(wat, "string_case")
-  try assert.str_contains(wat, "array.get_u $rt_types__String")
+  try assert.str_contains(wat, "struct.get $rt_types__String 0")
   try assert.str_contains(wat, "rt_str__eq")
   .Ok({})
 }

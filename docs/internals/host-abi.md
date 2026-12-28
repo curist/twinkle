@@ -74,8 +74,22 @@ so it deliberately bypasses that path (see `bridgeExternImports`).
 ## Type Conventions
 
 All string arguments and return values use the runtime string type
-(`ref null $rt_types__String`), which is `(array (mut i8))` — a mutable byte
-array holding UTF-8 data.
+(`ref null $rt_types__String`), a struct of an array that starts with the bytes
+of the string in UTF-8, and the number of these bytes:
+
+```wat
+(type $rt_types__ArrayByte (array (mut i8)))
+(type $rt_types__String (struct
+  (field $bytes (ref $rt_types__ArrayByte))
+  (field $len i32)))
+```
+
+The array may be longer than the string and may hold other strings, so a host
+must take the length from the struct, and must not write to the array. A string
+that a host makes has an array of just its bytes. The JS runtime never sees the
+fields: its bridge module (`boot/compiler/codegen/bridge.tw`) converts strings.
+The types are compared by their structure, so a program and the bridge must come
+from compilers that agree on it.
 
 Array values use `ref null $rt_types__Array` (`(array (mut anyref))`).
 

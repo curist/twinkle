@@ -7,6 +7,7 @@ use compiler.codegen.emit.control_flow.{append_result_store, arm_expected}
 use compiler.codegen.emit.helpers.{all_arms_diverge, expr_always_diverges, pattern_is_trivial}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx, is_record_scrutinee}
 use compiler.codegen.emit.scrutinee.{Scrutinee}
+use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
 
@@ -710,8 +711,7 @@ fn emit_string_length_dispatch(
     len := buckets[0].len
 
     return scrutinee_instrs
-      .append(.RefAsNonNull)
-      .append(.ArrayLen)
+      .append(get_LENGTH)
       .append(.I32Const(len))
       .append(.I32Ne)
       .append(.BrIf(default_label))
@@ -740,8 +740,7 @@ fn emit_string_length_dispatch(
     }
 
     return scrutinee_instrs
-      .append(.RefAsNonNull)
-      .append(.ArrayLen)
+      .append(get_LENGTH)
       .append(.I32Const(min_len))
       .append(.I32Sub)
       .append(.BrTable(labels, default_label))
@@ -774,9 +773,9 @@ fn emit_sparse_length_dispatch(
   out: Vector<Instr> = []
 
   for bucket in buckets {
-    out = .concat(scrutinee_instrs).append(.RefAsNonNull).append(.ArrayLen).append(
-      .I32Const(bucket.len),
-    ).append(.I32Eq).append(.BrIf(string_case_len_label(result_idx, bucket.len)))
+    out = .concat(scrutinee_instrs).append(get_LENGTH).append(.I32Const(bucket.len)).append(.I32Eq).append(
+      .BrIf(string_case_len_label(result_idx, bucket.len)),
+    )
   }
 
   out.append(.Br(default_label))
@@ -928,11 +927,7 @@ fn emit_byte_branch_chain(
 
   head := branches[0]
   tail := branches.slice(1, branches.len())
-  cond_e := mc.scrutinee
-    .value()
-    .append(.RefAsNonNull)
-    .append(.I32Const(pos))
-    .append(.ArrayGetU("rt_types__String"))
+  cond_e := byte_of(mc.scrutinee.value(), [.I32Const(pos)])
     .append(.I32Const(head.byte))
     .append(.I32Eq)
   then_body := mc.emit_trie_node(head.child, arms, default_label, end_label)

@@ -3,16 +3,12 @@
 //! This is the Twinkle-owned source of truth for the helper module that lets
 //! JS construct/read the GC values used by Twinkle's host ABI.
 
+use compiler.codegen.runtime.string_layout.{
+  LoadedBytes, bytes_NULL, bytes_REF, get_LENGTH, string_NULL, string_REF, string_from, string_type,
+  t_BYTES, t_STRING,
+}
 use compiler.codegen.wasm_ir.{
-  ExportDef, FieldDef, FuncDef, MemoryDef, MemoryExportDef, TypeDef, ValType, WasmModule,
-}
-
-fn string_null() ValType {
-  .Ref(true, .Named("String"))
-}
-
-fn string_ref() ValType {
-  .Ref(false, .Named("String"))
+  ExportDef, FieldDef, FuncDef, Instr, MemoryDef, MemoryExportDef, TypeDef, ValType, WasmModule,
 }
 
 fn array_null() ValType {
@@ -53,7 +49,8 @@ fn export(f: FuncDef) ExportDef {
 
 fn types() Vector<TypeDef> {
   [
-    .Array("String", FieldDef.{ name: .None, mutable: true, ty: .I8 }),
+    .Array(t_BYTES, FieldDef.{ name: .None, mutable: true, ty: .I8 }),
+    string_type(t_STRING, t_BYTES),
     .Array("Array", FieldDef.{ name: .None, mutable: true, ty: .Anyref }),
     .Struct(
       "Variant",
@@ -74,31 +71,10 @@ fn funcs() Vector<FuncDef> {
   [
     .{
       name: "string_len",
-      params: [string_null()],
+      params: [string_NULL],
       results: [.I32],
       locals: [],
-      body: [.LocalGet(0), .ArrayLen],
-    },
-    .{
-      name: "string_get",
-      params: [string_null(), .I32],
-      results: [.I32],
-      locals: [],
-      body: [.LocalGet(0), .LocalGet(1), .ArrayGetU("String")],
-    },
-    .{
-      name: "string_new",
-      params: [.I32],
-      results: [string_ref()],
-      locals: [],
-      body: [.I32Const(0), .LocalGet(0), .ArrayNew("String")],
-    },
-    .{
-      name: "string_set",
-      params: [string_null(), .I32, .I32],
-      results: [],
-      locals: [],
-      body: [.LocalGet(0), .LocalGet(1), .LocalGet(2), .ArraySet("String")],
+      body: [.LocalGet(0), get_LENGTH],
     },
     .{
       name: "array_new",
@@ -182,17 +158,17 @@ fn funcs() Vector<FuncDef> {
 
 // Bulk transfer: create GC String from linear memory[0..len]
 // params: (0) len: i32
-// locals: (1) i: i32, (2) str: ref String
+// locals: (1) i: i32, (2) bytes: ref ArrayByte
 fn bulk_string_new_fn() FuncDef {
   .{
     name: "bulk_string_new",
     params: [.I32],
-    results: [string_ref()],
-    locals: [.I32, string_ref()],
+    results: [string_REF],
+    locals: [.I32, bytes_REF],
     body: [
-      .I32Const(0),
+      Instr.I32Const(0),
       .LocalGet(0),
-      .ArrayNew("String"),
+      .ArrayNew(t_BYTES),
       .LocalSet(2),
       .I32Const(0),
       .LocalSet(1),
@@ -212,7 +188,7 @@ fn bulk_string_new_fn() FuncDef {
               .LocalGet(1),
               .LocalGet(1),
               .I32Load8U(0, 0),
-              .ArraySet("String"),
+              .ArraySet(t_BYTES),
               .LocalGet(1),
               .I32Const(1),
               .I32Add,
@@ -222,8 +198,7 @@ fn bulk_string_new_fn() FuncDef {
           ),
         ],
       ),
-      .LocalGet(2),
-    ],
+    ].concat(string_from([.LocalGet(2)], [.LocalGet(0)])),
   }
 }
 
@@ -231,45 +206,42 @@ fn bulk_string_new_fn() FuncDef {
 // params: (0) str: ref null String
 // locals: (1) len: i32, (2) i: i32
 fn bulk_string_read_fn() FuncDef {
+  bytes := LoadedBytes.{ local: 3 }
   .{
     name: "bulk_string_read",
-    params: [string_null()],
+    params: [string_NULL],
     results: [.I32],
-    locals: [.I32, .I32],
-    body: [
-      .LocalGet(0),
-      .ArrayLen,
-      .LocalSet(1),
-      .I32Const(0),
-      .LocalSet(2),
-      .Block(
-        "break",
-        .None,
-        [
-          .Loop(
-            "loop",
-            .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeU,
-              .BrIf("break"),
-              .LocalGet(2),
-              .LocalGet(0),
-              .LocalGet(2),
-              .ArrayGetU("String"),
-              .I32Store8(0, 0),
-              .LocalGet(2),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(2),
-              .Br("loop"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(1),
-    ],
+    locals: [.I32, .I32, bytes_NULL],
+    body: bytes
+      .load([.LocalGet(0)])
+      .concat([
+        .LocalGet(0),
+        get_LENGTH,
+        .LocalSet(1),
+        .I32Const(0),
+        .LocalSet(2),
+        .Block(
+          "break",
+          .None,
+          [
+            .Loop(
+              "loop",
+              .None,
+              [Instr.LocalGet(2), .LocalGet(1), .I32GeU, .BrIf("break"), .LocalGet(2)]
+                .concat(bytes.byte([.LocalGet(2)]))
+                .concat([
+                  .I32Store8(0, 0),
+                  .LocalGet(2),
+                  .I32Const(1),
+                  .I32Add,
+                  .LocalSet(2),
+                  .Br("loop"),
+                ]),
+            ),
+          ],
+        ),
+        .LocalGet(1),
+      ]),
   }
 }
 

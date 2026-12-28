@@ -8,6 +8,7 @@ use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, lookup_slot}
 use compiler.codegen.loop_arrays.{LoopVec}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
+use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
 use compiler.elem_family.{ElemFamily, elem_family_of, elem_mono, leaf_get, pvec_family_of}
@@ -425,25 +426,23 @@ pub fn emit_index_op(
     },
     .Dict => emit_dict_get(base, index, ctx, buf, fns),
     .Str => {
-      // String byte indexing: bounds check + array.get_u → byte (i32). The OOB
+      // String byte indexing: bounds check + read → byte (i32). The OOB
       // arm formats a rich "index N out of bounds for length L" trap (length =
       // the string's byte length) via the hidden rt.arr __panic_oob helper,
       // instead of a bare `unreachable`.
       panic_body := fns.emit_atom(index, ctx, [])
       panic_body = fns.emit_atom(base, ctx, panic_body)
-      panic_body = .append(.ArrayLen).append(.Call("rt_arr____panic_oob")).append(.Unreachable)
+      panic_body = .append(get_LENGTH).append(.Call("rt_arr____panic_oob")).append(.Unreachable)
       out := fns.emit_atom(index, ctx, buf)
       out = .append(.I64Const(0)).append(.I64GeS)
       out = fns.emit_atom(index, ctx, out)
       out = fns.emit_atom(base, ctx, out)
-      out = .append(.ArrayLen).append(.I64ExtendI32U).append(.I64LtS).append(.I32And).append(
+      out = .append(get_LENGTH).append(.I64ExtendI32U).append(.I64LtS).append(.I32And).append(
         .I32Eqz,
       ).append(.If(.None, panic_body, []))
 
       // Get byte
-      out = fns.emit_atom(base, ctx, out)
-      out = fns.emit_checked_i32_narrow(index, ctx, out)
-      out.append(.ArrayGetU("rt_types__String"))
+      byte_of(fns.emit_atom(base, ctx, out), fns.emit_checked_i32_narrow(index, ctx, []))
     },
   }
 }

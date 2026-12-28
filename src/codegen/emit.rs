@@ -21,9 +21,10 @@ use crate::ir::anf::{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Ato
 use crate::ir::core::CorePattern;
 use crate::ir::lower::prelude as prelude_ids;
 use crate::runtime::types::{
-    T_ARRAY, T_BOXED_FLOAT, T_BOXED_INT, T_CHANNEL, T_CLOSURE, T_CLOSURE_ENV, T_CLOSURE_FUNC,
-    T_ITER_STATE, T_PVEC, T_STRING, T_TASK, T_VARIANT, ref_array, ref_array_null,
-    ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string, ref_string_null,
+    T_ARRAY, T_BOXED_FLOAT, T_BOXED_INT, T_BYTES, T_CHANNEL, T_CLOSURE, T_CLOSURE_ENV,
+    T_CLOSURE_FUNC, T_ITER_STATE, T_PVEC, T_STRING, T_TASK, T_VARIANT, ref_array, ref_array_null,
+    ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string,
+    ref_string_null, string_bytes, string_len, string_of_stack,
 };
 use crate::types::env::TypeEnv;
 use crate::types::ty::{
@@ -3166,10 +3167,7 @@ fn emit_string_literal_atom(s: &str) -> Vec<Instr> {
     for b in bytes {
         instrs.push(Instr::I32Const(*b as i32));
     }
-    instrs.push(Instr::ArrayNewFixed(
-        T_STRING.to_string(),
-        bytes.len() as u32,
-    ));
+    instrs.extend(string_of_stack(bytes.len() as u32));
     instrs
 }
 
@@ -4503,15 +4501,15 @@ fn emit_index_op(
         }
         crate::ir::anf::IndexKind::String => {
             // String indexing: read byte at byte offset, return as i32 (Byte)
-            // ArrayGetU on $String (array<i8>) returns i32, traps on OOB.
+            // ArrayGetU on the bytes returns i32.
             // Guard in i64 domain first so large Int values cannot wrap via i32.
             instrs.extend(emit_trap_unless(emit_string_index_in_bounds(
                 base, index, ctx,
             )));
             instrs.extend(emit_atom(base, Some(&ref_string_null()), ctx));
-            instrs.push(Instr::RefAsNonNull);
+            instrs.push(string_bytes());
             instrs.extend(emit_index_as_i32(index, ctx));
-            instrs.push(Instr::ArrayGetU(T_STRING.to_string()));
+            instrs.push(Instr::ArrayGetU(T_BYTES.to_string()));
             // ArrayGetU gives i32, which is the Byte representation
             instrs.extend(emit_coerce_stack(&ValType::I32, bind_ty));
         }
@@ -4535,7 +4533,7 @@ fn emit_string_index_in_bounds(string: &Atom, index: &Atom, ctx: &mut EmitCtx<'_
     instrs.push(Instr::I64GeS);
     instrs.extend(emit_atom(index, Some(&ValType::I64), ctx));
     instrs.extend(emit_atom(string, Some(&ref_string_null()), ctx));
-    instrs.push(Instr::ArrayLen);
+    instrs.push(string_len());
     instrs.push(Instr::I64ExtendI32U);
     instrs.push(Instr::I64LtS);
     instrs.push(Instr::I32And);
@@ -6495,10 +6493,10 @@ fn emit_string_get_intrinsic(
     let mut then_body = vec![Instr::I32Const(OPTION_TYPE_ID.0 as i32), Instr::I32Const(1)];
     // Read the byte via ArrayGetU
     then_body.extend(emit_atom(&args[0], Some(&ref_string_null()), ctx));
-    then_body.push(Instr::RefAsNonNull);
+    then_body.push(string_bytes());
     then_body.extend(emit_atom(&args[1], Some(&ValType::I64), ctx));
     then_body.push(Instr::I32WrapI64);
-    then_body.push(Instr::ArrayGetU(T_STRING.to_string()));
+    then_body.push(Instr::ArrayGetU(T_BYTES.to_string()));
     // Box i32 byte value as ref.i31 → anyref for the variant payload
     then_body.push(Instr::RefI31);
     then_body.extend(emit_coerce_stack(&ValType::I31ref, &ValType::Anyref));
@@ -6545,7 +6543,7 @@ fn emit_string_slice_intrinsic(
     };
     let emit_len_i32 = |ctx: &mut EmitCtx<'_>| -> Vec<Instr> {
         let mut v = emit_str(ctx);
-        v.push(Instr::ArrayLen);
+        v.push(string_len());
         v
     };
 
@@ -6591,9 +6589,9 @@ fn emit_string_slice_intrinsic(
         result: None,
         then_body: {
             let mut body = emit_str(ctx);
-            body.push(Instr::RefAsNonNull);
+            body.push(string_bytes());
             body.extend(start_i32.clone());
-            body.push(Instr::ArrayGetU(T_STRING.to_string()));
+            body.push(Instr::ArrayGetU(T_BYTES.to_string()));
             body.push(Instr::I32Const(0xC0));
             body.push(Instr::I32And);
             body.push(Instr::I32Const(0x80));
@@ -6618,9 +6616,9 @@ fn emit_string_slice_intrinsic(
         result: None,
         then_body: {
             let mut body = emit_str(ctx);
-            body.push(Instr::RefAsNonNull);
+            body.push(string_bytes());
             body.extend(end_i32.clone());
-            body.push(Instr::ArrayGetU(T_STRING.to_string()));
+            body.push(Instr::ArrayGetU(T_BYTES.to_string()));
             body.push(Instr::I32Const(0xC0));
             body.push(Instr::I32And);
             body.push(Instr::I32Const(0x80));
@@ -6654,10 +6652,10 @@ fn emit_char_code_at_intrinsic(
     // Read byte from string array, zero-extend to i64
     let mut instrs = emit_trap_unless(emit_string_index_in_bounds(&args[0], &args[1], ctx));
     instrs.extend(emit_atom(&args[0], Some(&ref_string_null()), ctx));
-    instrs.push(Instr::RefAsNonNull);
+    instrs.push(string_bytes());
     instrs.extend(emit_atom(&args[1], Some(&ValType::I64), ctx));
     instrs.push(Instr::I32WrapI64);
-    instrs.push(Instr::ArrayGetU(T_STRING.to_string()));
+    instrs.push(Instr::ArrayGetU(T_BYTES.to_string()));
     instrs.push(Instr::I64ExtendI32U);
     instrs.extend(emit_coerce_stack(&ValType::I64, bind_ty));
     instrs
@@ -6688,7 +6686,7 @@ fn emit_from_char_code_intrinsic(
             ];
             v.extend(emit_atom(&args[0], Some(&ValType::I64), ctx));
             v.push(Instr::I32WrapI64);
-            v.push(Instr::ArrayNewFixed(T_STRING.to_string(), 1));
+            v.extend(string_of_stack(1));
             v.extend(emit_coerce_stack(&ref_string(), &ValType::Anyref));
             v.push(Instr::ArrayNewFixed(T_ARRAY.to_string(), 1));
             v.push(Instr::StructNew(T_VARIANT.to_string()));
@@ -6725,7 +6723,7 @@ fn emit_from_byte_intrinsic(
         then_body: {
             let mut v = vec![Instr::I32Const(0), Instr::I32Const(1)];
             v.extend(emit_atom(&args[0], Some(&ValType::I32), ctx));
-            v.push(Instr::ArrayNewFixed(T_STRING.to_string(), 1));
+            v.extend(string_of_stack(1));
             v.extend(emit_coerce_stack(&ref_string(), &ValType::Anyref));
             v.push(Instr::ArrayNewFixed(T_ARRAY.to_string(), 1));
             v.push(Instr::StructNew(T_VARIANT.to_string()));
@@ -6892,10 +6890,9 @@ fn emit_int_from_string_helper() -> FuncDef {
         Instr::LocalSet(4),
         Instr::I32Const(1),
         Instr::LocalSet(6),
-        // len = array.len(s)
+        // len = s.len
         Instr::LocalGet(0),
-        Instr::RefAsNonNull,
-        Instr::ArrayLen,
+        string_len(),
         Instr::LocalSet(3),
         // if len == 0: ok = 0, skip to end
         Instr::LocalGet(3),
@@ -6906,9 +6903,9 @@ fn emit_int_from_string_helper() -> FuncDef {
             else_body: vec![
                 // Check first byte for sign
                 Instr::LocalGet(0),
-                Instr::RefAsNonNull,
+                string_bytes(),
                 Instr::I32Const(0),
-                Instr::ArrayGetU(T_STRING.to_string()),
+                Instr::ArrayGetU(T_BYTES.to_string()),
                 Instr::LocalSet(5),
                 // if byte == 45 ('-')
                 Instr::LocalGet(5),
@@ -6974,9 +6971,9 @@ fn emit_int_from_string_helper() -> FuncDef {
                                 Instr::BrIf(done_label.clone()),
                                 // byte = s[i]
                                 Instr::LocalGet(0),
-                                Instr::RefAsNonNull,
+                                string_bytes(),
                                 Instr::LocalGet(2),
-                                Instr::ArrayGetU(T_STRING.to_string()),
+                                Instr::ArrayGetU(T_BYTES.to_string()),
                                 Instr::LocalSet(5),
                                 // if byte < 48 or byte > 57: ok = 0, break
                                 Instr::LocalGet(5),
@@ -7122,7 +7119,9 @@ fn emit_from_code_point_helper() -> FuncDef {
         Instr::I32Const(0),
         Instr::I32Const(1),
         Instr::LocalGet(0), // code point (already fits in i8)
-        Instr::ArrayNewFixed(T_STRING.to_string(), 1),
+        Instr::ArrayNewFixed(T_BYTES.into(), 1),
+        Instr::I32Const(1),
+        Instr::StructNew(T_STRING.into()),
     ];
 
     // Build body that produces a 2-byte string (0x80..0x7FF)
@@ -7141,7 +7140,9 @@ fn emit_from_code_point_helper() -> FuncDef {
         Instr::I32And,
         Instr::I32Const(0x80),
         Instr::I32Or,
-        Instr::ArrayNewFixed(T_STRING.to_string(), 2),
+        Instr::ArrayNewFixed(T_BYTES.into(), 2),
+        Instr::I32Const(2),
+        Instr::StructNew(T_STRING.into()),
     ];
 
     // Build body that produces a 3-byte string (0x800..0xFFFF, excluding surrogates)
@@ -7168,7 +7169,9 @@ fn emit_from_code_point_helper() -> FuncDef {
         Instr::I32And,
         Instr::I32Const(0x80),
         Instr::I32Or,
-        Instr::ArrayNewFixed(T_STRING.to_string(), 3),
+        Instr::ArrayNewFixed(T_BYTES.into(), 3),
+        Instr::I32Const(3),
+        Instr::StructNew(T_STRING.into()),
     ];
 
     // Build body that produces a 4-byte string (0x10000..0x10FFFF)
@@ -7203,7 +7206,9 @@ fn emit_from_code_point_helper() -> FuncDef {
         Instr::I32And,
         Instr::I32Const(0x80),
         Instr::I32Or,
-        Instr::ArrayNewFixed(T_STRING.to_string(), 4),
+        Instr::ArrayNewFixed(T_BYTES.into(), 4),
+        Instr::I32Const(4),
+        Instr::StructNew(T_STRING.into()),
     ];
 
     // After ArrayNewFixed, the string ref is on stack. We need to:
@@ -7295,7 +7300,7 @@ fn emit_from_code_point_helper() -> FuncDef {
 /// Takes (ref null $String) → (ref $Array)
 /// Copies each byte of the string into a $Array (Vector<Byte>) with i31-boxed values.
 fn emit_string_utf8_bytes_helper() -> FuncDef {
-    use crate::runtime::types::{T_ARRAY, T_STRING};
+    use crate::runtime::types::{T_ARRAY, T_BYTES};
 
     // param 0: (ref null $String) — the input string
     // local 1: i32 — len
@@ -7303,9 +7308,9 @@ fn emit_string_utf8_bytes_helper() -> FuncDef {
     // local 3: (ref $Array) — result array
 
     let body = vec![
-        // local 1 = array.len(param 0)
+        // local 1 = param 0's length
         Instr::LocalGet(0),
-        Instr::ArrayLen,
+        string_len(),
         Instr::LocalSet(1),
         // local 3 = array.new_default $Array (len)
         Instr::LocalGet(1),
@@ -7327,12 +7332,13 @@ fn emit_string_utf8_bytes_helper() -> FuncDef {
                     Instr::LocalGet(1),
                     Instr::I32GeU,
                     Instr::BrIf("$break".to_string()),
-                    // result[idx] = ref.i31(array.get_u $String (str, idx))
+                    // result[idx] = ref.i31(the byte at idx)
                     Instr::LocalGet(3),
                     Instr::LocalGet(2),
                     Instr::LocalGet(0),
+                    string_bytes(),
                     Instr::LocalGet(2),
-                    Instr::ArrayGetU(T_STRING.to_string()),
+                    Instr::ArrayGetU(T_BYTES.to_string()),
                     Instr::RefI31,
                     Instr::ArraySet(T_ARRAY.to_string()),
                     // idx += 1
@@ -7361,7 +7367,7 @@ fn emit_string_utf8_bytes_helper() -> FuncDef {
 /// Takes (ref null $Array) → anyref (Option<String> variant)
 /// Validates UTF-8 and copies bytes into a $String array.
 fn emit_string_from_utf8_helper() -> FuncDef {
-    use crate::runtime::types::{T_ARRAY, T_STRING, T_VARIANT};
+    use crate::runtime::types::{T_ARRAY, T_BYTES, T_STRING, T_VARIANT};
 
     // param 0: (ref null $Array) — input Vector<Byte>
     // local 1: i32 — len
@@ -7569,9 +7575,9 @@ fn emit_string_from_utf8_helper() -> FuncDef {
             else_body: {
                 // Valid! Copy bytes into a new $String
                 let mut some_body = vec![
-                    // Allocate string: array.new_default $String (len)
+                    // Allocate the bytes: array.new_default $Bytes (len)
                     Instr::LocalGet(1),
-                    Instr::ArrayNewDefault(T_STRING.to_string()),
+                    Instr::ArrayNewDefault(T_BYTES.to_string()),
                     Instr::LocalSet(3),
                     // idx = 0
                     Instr::I32Const(0),
@@ -7588,7 +7594,7 @@ fn emit_string_from_utf8_helper() -> FuncDef {
                                 Instr::LocalGet(1),
                                 Instr::I32GeU,
                                 Instr::BrIf("$cbreak".to_string()),
-                                // string[idx] = i31.get_u(array[idx])
+                                // bytes[idx] = i31.get_u(array[idx])
                                 Instr::LocalGet(3),
                                 Instr::LocalGet(2),
                                 Instr::LocalGet(0),
@@ -7599,7 +7605,7 @@ fn emit_string_from_utf8_helper() -> FuncDef {
                                     heap: crate::wasm::ir::HeapType::I31,
                                 },
                                 Instr::I31GetU,
-                                Instr::ArraySet(T_STRING.to_string()),
+                                Instr::ArraySet(T_BYTES.to_string()),
                                 // idx += 1
                                 Instr::LocalGet(2),
                                 Instr::I32Const(1),
@@ -7613,8 +7619,11 @@ fn emit_string_from_utf8_helper() -> FuncDef {
                     Instr::I32Const(0), // type_id (Option)
                     Instr::I32Const(1), // variant_id (Some)
                     Instr::LocalGet(3),
+                    Instr::RefAsNonNull,
+                    Instr::LocalGet(1),
+                    Instr::StructNew(T_STRING.to_string()),
                 ];
-                some_body.extend(emit_coerce_stack(&ref_string_null(), &ValType::Anyref));
+                some_body.extend(emit_coerce_stack(&ref_string(), &ValType::Anyref));
                 some_body.push(Instr::ArrayNewFixed(T_ARRAY.to_string(), 1));
                 some_body.push(Instr::StructNew(T_VARIANT.to_string()));
                 some_body.extend(emit_coerce_stack(&ref_variant(), &ValType::Anyref));
@@ -7628,12 +7637,12 @@ fn emit_string_from_utf8_helper() -> FuncDef {
         params: vec![ref_array_null()],
         results: vec![ValType::Anyref],
         locals: vec![
-            ValType::I32,      // local 1: len
-            ValType::I32,      // local 2: idx
-            ref_string_null(), // local 3: result string
-            ValType::I32,      // local 4: current byte
-            ValType::I32,      // local 5: valid flag
-            ValType::I32,      // local 6: temp for continuation byte check
+            ValType::I32,     // local 1: len
+            ValType::I32,     // local 2: idx
+            ref_bytes_null(), // local 3: bytes of the string
+            ValType::I32,     // local 4: current byte
+            ValType::I32,     // local 5: valid flag
+            ValType::I32,     // local 6: temp for continuation byte check
         ],
         body,
     }
@@ -9453,7 +9462,9 @@ mod tests {
                 Instr::I32Const(65),
                 Instr::I32Const(195),
                 Instr::I32Const(169),
-                Instr::ArrayNewFixed(T_STRING.to_string(), 3),
+                Instr::ArrayNewFixed(T_BYTES.into(), 3),
+                Instr::I32Const(3),
+                Instr::StructNew(T_STRING.into()),
             ]
         );
     }

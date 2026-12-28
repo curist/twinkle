@@ -3,18 +3,11 @@
 //! Mirrors stage0 src/runtime/str.rs.
 
 use compiler.codegen.runtime.owned_vec.{doubled}
-use compiler.codegen.wasm_ir.{ExportDef, FuncDef, HeapType, ImportDef, Instr, ValType, WasmModule}
-
-// Cross-module qualified names (already linked form)
-fn str_null() ValType {
-  .Ref(true, HeapType.Named("rt_types__String"))
+use compiler.codegen.runtime.string_layout.{
+  LoadedBytes, byte_of, bytes_NULL, copy_from, get_BYTES, get_LENGTH, string_NULL, string_REF,
+  string_from, string_of_stack, string_of_text, t_BYTES, t_STRING,
 }
-
-fn str_ref() ValType {
-  .Ref(false, HeapType.Named("rt_types__String"))
-}
-
-t_STRING := "rt_types__String"
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, WasmModule}
 
 t_STRINGS := "rt_types__Strings"
 
@@ -46,12 +39,12 @@ pub fn module() WasmModule {
         name: "f64_to_string",
         as_sym: "host_f64_to_string",
         params: [.F64],
-        results: [str_ref()],
+        results: [string_REF],
       },
     ],
     funcs,
     globals: [
-      .{ name: "empty", ty: str_ref(), mutable: false, init: [.ArrayNewFixed(t_STRING, 0)] },
+      .{ name: "empty", ty: string_REF, mutable: false, init: string_of_stack(0) },
       .{
         name: "one_byte_strings",
         ty: .Ref(false, .Named(t_STRINGS)),
@@ -73,31 +66,29 @@ pub fn module() WasmModule {
 fn len_fn() FuncDef {
   .{
     name: "len",
-    params: [str_null()],
+    params: [string_NULL],
     results: [.I32],
     locals: [],
-    body: [.LocalGet(0), .RefAsNonNull, .ArrayLen],
+    body: [.LocalGet(0), get_LENGTH],
   }
 }
 
 // concat(a: String?, b: String?) -> String
 fn concat_fn() FuncDef {
-  ts := t_STRING
-
-  // Locals: p2=len_a, p3=len_b, p4=total, p5=result
+  // Locals: p2=len_a, p3=len_b, p4=total, p5=bytes
+  target: Vector<Instr> = [.LocalGet(5), .RefAsNonNull]
+  start: Vector<Instr> = [.I32Const(0)]
   .{
     name: "concat",
-    params: [str_null(), str_null()],
-    results: [str_ref()],
-    locals: [.I32, .I32, .I32, str_null()],
+    params: [string_NULL, string_NULL],
+    results: [string_REF],
+    locals: [.I32, .I32, .I32, bytes_NULL],
     body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
+      Instr.LocalGet(0),
+      get_LENGTH,
       .LocalSet(2),
       .LocalGet(1),
-      .RefAsNonNull,
-      .ArrayLen,
+      get_LENGTH,
       .LocalSet(3),
       .LocalGet(2),
       .LocalGet(3),
@@ -105,44 +96,27 @@ fn concat_fn() FuncDef {
       .LocalSet(4),
       .I32Const(0),
       .LocalGet(4),
-      .ArrayNew(ts),
+      .ArrayNew(t_BYTES),
       .LocalSet(5),
-      .LocalGet(5),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(2),
-      .ArrayCopy(ts, ts),
-      .LocalGet(5),
-      .RefAsNonNull,
-      .LocalGet(2),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(3),
-      .ArrayCopy(ts, ts),
-      .LocalGet(5),
-      .RefAsNonNull,
-    ],
+    ]
+      .concat(copy_from([.LocalGet(0)], start, [.LocalGet(2)], target, start))
+      .concat(copy_from([.LocalGet(1)], start, [.LocalGet(3)], target, [.LocalGet(2)]))
+      .concat(string_from(target, [.LocalGet(4)])),
   }
 }
 
 // substring(s: String?, start: i32, end: i32) -> String
 fn substring_fn() FuncDef {
-  ts := t_STRING
-
-  // Locals: p3=len/new_len, p4=result
+  // Locals: p3=len/new_len, p4=bytes
+  target: Vector<Instr> = [.LocalGet(4), .RefAsNonNull]
   .{
     name: "substring",
-    params: [str_null(), .I32, .I32],
-    results: [str_ref()],
-    locals: [.I32, str_null()],
+    params: [string_NULL, .I32, .I32],
+    results: [string_REF],
+    locals: [.I32, bytes_NULL],
     body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
+      Instr.LocalGet(0),
+      get_LENGTH,
       .LocalSet(3),
       .LocalGet(1),
       .I32Const(0),
@@ -173,33 +147,21 @@ fn substring_fn() FuncDef {
       .I32Eq,
       .If(
         .None,
-        [
-          .LocalGet(0),
-          .RefAsNonNull,
-          .LocalGet(1),
-          .ArrayGetU(ts),
+        byte_of([.LocalGet(0)], [.LocalGet(1)]).concat([
           .LocalTee(2),
           .I32Const(ascii_COUNT),
           .I32LtU,
           .If(.None, [.LocalGet(2), .ReturnCall("one_byte")], []),
-        ],
+        ]),
         [],
       ),
       .I32Const(0),
       .LocalGet(3),
-      .ArrayNew(ts),
+      .ArrayNew(t_BYTES),
       .LocalSet(4),
-      .LocalGet(4),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .LocalGet(1),
-      .LocalGet(3),
-      .ArrayCopy(ts, ts),
-      .LocalGet(4),
-      .RefAsNonNull,
-    ],
+    ]
+      .concat(copy_from([.LocalGet(0)], [.LocalGet(1)], [.LocalGet(3)], target, [.I32Const(0)]))
+      .concat(string_from(target, [.LocalGet(3)])),
   }
 }
 
@@ -210,8 +172,8 @@ fn one_byte_fn() FuncDef {
   .{
     name: "one_byte",
     params: [.I32],
-    results: [str_ref()],
-    locals: [str_null()],
+    results: [string_REF],
+    locals: [string_NULL],
     body: [
       .GlobalGet("one_byte_strings"),
       .LocalGet(0),
@@ -220,15 +182,15 @@ fn one_byte_fn() FuncDef {
       .RefIsNull,
       .If(
         .None,
-        [
-          .LocalGet(0),
-          .ArrayNewFixed(t_STRING, 1),
-          .LocalSet(1),
-          .GlobalGet("one_byte_strings"),
-          .LocalGet(0),
-          .LocalGet(1),
-          .ArraySet(t_STRINGS),
-        ],
+        [Instr.LocalGet(0)]
+          .concat(string_of_stack(1))
+          .concat([
+            .LocalSet(1),
+            .GlobalGet("one_byte_strings"),
+            .LocalGet(0),
+            .LocalGet(1),
+            .ArraySet(t_STRINGS),
+          ]),
         [],
       ),
       .LocalGet(1),
@@ -239,23 +201,21 @@ fn one_byte_fn() FuncDef {
 
 // eq(a: String?, b: String?) -> i32 — the same reference, or the same bytes
 fn eq_fn() FuncDef {
-  ts := t_STRING
-
-  // Locals: p2=len, p3=i
+  // Locals: p2=len, p3=i, p4=bytes_a, p5=bytes_b
+  a := LoadedBytes.{ local: 4 }
+  b := LoadedBytes.{ local: 5 }
   .{
     name: "eq",
-    params: [str_null(), str_null()],
+    params: [string_NULL, string_NULL],
     results: [.I32],
-    locals: [.I32, .I32],
+    locals: [.I32, .I32, bytes_NULL, bytes_NULL],
     body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
+      Instr.LocalGet(0),
+      get_LENGTH,
       .LocalSet(2),
       .LocalGet(2),
       .LocalGet(1),
-      .RefAsNonNull,
-      .ArrayLen,
+      get_LENGTH,
       .I32Ne,
       .If(.None, [.I32Const(0), .Return], []),
       // Options and results leave it to what they hold to notice that both sides are the same.
@@ -263,169 +223,129 @@ fn eq_fn() FuncDef {
       .LocalGet(1),
       .RefEq,
       .If(.None, [.I32Const(1), .Return], []),
-      .I32Const(0),
-      .LocalSet(3),
-      .Block(
-        "exit",
-        .None,
-        [
-          .Loop(
-            "cmp",
-            .None,
-            [
-              .LocalGet(3),
-              .LocalGet(2),
-              .I32GeS,
-              .BrIf("exit"),
-              .LocalGet(0),
-              .RefAsNonNull,
-              .LocalGet(3),
-              .ArrayGetU(ts),
-              .LocalGet(1),
-              .RefAsNonNull,
-              .LocalGet(3),
-              .ArrayGetU(ts),
-              .I32Ne,
-              .If(.None, [.I32Const(0), .Return], []),
-              .LocalGet(3),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(3),
-              .Br("cmp"),
-            ],
-          ),
-        ],
-      ),
-      .I32Const(1),
-    ],
+    ]
+      .concat(a.load([.LocalGet(0)]))
+      .concat(b.load([.LocalGet(1)]))
+      .concat([
+        .I32Const(0),
+        .LocalSet(3),
+        .Block(
+          "exit",
+          .None,
+          [
+            .Loop(
+              "cmp",
+              .None,
+              [Instr.LocalGet(3), .LocalGet(2), .I32GeS, .BrIf("exit")]
+                .concat(a.byte([.LocalGet(3)]))
+                .concat(b.byte([.LocalGet(3)]))
+                .concat([
+                  .I32Ne,
+                  .If(.None, [.I32Const(0), .Return], []),
+                  .LocalGet(3),
+                  .I32Const(1),
+                  .I32Add,
+                  .LocalSet(3),
+                  .Br("cmp"),
+                ]),
+            ),
+          ],
+        ),
+        .I32Const(1),
+      ]),
   }
 }
 
 // cmp(a: String?, b: String?) -> i32 — returns -1, 0, or 1 (lexicographic)
 fn cmp_fn() FuncDef {
-  ts := t_STRING
-
-  // Locals: p2=min_len, p3=i, p4=byte_a, p5=byte_b, p6=len_a, p7=len_b
+  // Locals: p2=min_len, p3=i, p4=byte_a, p5=byte_b, p6=len_a, p7=len_b, p8=bytes_a, p9=bytes_b
+  a := LoadedBytes.{ local: 8 }
+  b := LoadedBytes.{ local: 9 }
   .{
     name: "cmp",
-    params: [str_null(), str_null()],
+    params: [string_NULL, string_NULL],
     results: [.I32],
-    locals: [.I32, .I32, .I32, .I32, .I32, .I32],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(6),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(7),
-      .LocalGet(6),
-      .LocalGet(7),
-      .LocalGet(6),
-      .LocalGet(7),
-      .I32LeS,
-      .Select,
-      .LocalSet(2),
-      .I32Const(0),
-      .LocalSet(3),
-      .Block(
-        "done",
-        .None,
-        [
-          .Loop(
-            "cmp_loop",
-            .None,
-            [
-              .LocalGet(3),
-              .LocalGet(2),
-              .I32GeS,
-              .BrIf("done"),
-              .LocalGet(0),
-              .RefAsNonNull,
-              .LocalGet(3),
-              .ArrayGetU(ts),
-              .LocalSet(4),
-              .LocalGet(1),
-              .RefAsNonNull,
-              .LocalGet(3),
-              .ArrayGetU(ts),
-              .LocalSet(5),
-              .LocalGet(4),
-              .LocalGet(5),
-              .I32LtU,
-              .If(.None, [.I32Const(-1), .Return], []),
-              .LocalGet(4),
-              .LocalGet(5),
-              .I32GtU,
-              .If(.None, [.I32Const(1), .Return], []),
-              .LocalGet(3),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(3),
-              .Br("cmp_loop"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(6),
-      .LocalGet(7),
-      .I32LtS,
-      .If(.None, [.I32Const(-1), .Return], []),
-      .LocalGet(6),
-      .LocalGet(7),
-      .I32GtS,
-      .If(.None, [.I32Const(1), .Return], []),
-      .I32Const(0),
-    ],
+    locals: [.I32, .I32, .I32, .I32, .I32, .I32, bytes_NULL, bytes_NULL],
+    body: a
+      .load([.LocalGet(0)])
+      .concat(b.load([.LocalGet(1)]))
+      .concat([
+        .LocalGet(0),
+        get_LENGTH,
+        .LocalSet(6),
+        .LocalGet(1),
+        get_LENGTH,
+        .LocalSet(7),
+        .LocalGet(6),
+        .LocalGet(7),
+        .LocalGet(6),
+        .LocalGet(7),
+        .I32LeS,
+        .Select,
+        .LocalSet(2),
+        .I32Const(0),
+        .LocalSet(3),
+        .Block(
+          "done",
+          .None,
+          [
+            .Loop(
+              "cmp_loop",
+              .None,
+              [Instr.LocalGet(3), .LocalGet(2), .I32GeS, .BrIf("done")]
+                .concat(a.byte([.LocalGet(3)]))
+                .append(.LocalSet(4))
+                .concat(b.byte([.LocalGet(3)]))
+                .concat([
+                  .LocalSet(5),
+                  .LocalGet(4),
+                  .LocalGet(5),
+                  .I32LtU,
+                  .If(.None, [.I32Const(-1), .Return], []),
+                  .LocalGet(4),
+                  .LocalGet(5),
+                  .I32GtU,
+                  .If(.None, [.I32Const(1), .Return], []),
+                  .LocalGet(3),
+                  .I32Const(1),
+                  .I32Add,
+                  .LocalSet(3),
+                  .Br("cmp_loop"),
+                ]),
+            ),
+          ],
+        ),
+        .LocalGet(6),
+        .LocalGet(7),
+        .I32LtS,
+        .If(.None, [.I32Const(-1), .Return], []),
+        .LocalGet(6),
+        .LocalGet(7),
+        .I32GtS,
+        .If(.None, [.I32Const(1), .Return], []),
+        .I32Const(0),
+      ]),
   }
 }
 
 // from_i64(n: i64) -> String
-// Locals: p1=neg, p2=work, p3=pos, p4=result_len, p5=buf, p6=result
+// Locals: p1=neg, p2=work, p3=pos, p4=result_len, p5=digits, p6=bytes
 fn from_i64_fn() FuncDef {
-  ts := t_STRING
+  result: Vector<Instr> = [.LocalGet(6), .RefAsNonNull]
   .{
     name: "from_i64",
     params: [.I64],
-    results: [str_ref()],
-    locals: [.I32, .I64, .I32, .I32, str_null(), str_null()],
+    results: [string_REF],
+    locals: [.I32, .I64, .I32, .I32, bytes_NULL, bytes_NULL],
     body: [
-      .LocalGet(0),
+      Instr.LocalGet(0),
       .I64Const(10),
       .I64LtU,
       .If(.None, [.LocalGet(0), .I32WrapI64, .I32Const(48), .I32Add, .ReturnCall("one_byte")], []),
       .LocalGet(0),
       .I64Const(-9223372036854775807 - 1),
       .I64Eq,
-      .If(
-        .None,
-        [
-          .I32Const(45),
-          .I32Const(57),
-          .I32Const(50),
-          .I32Const(50),
-          .I32Const(51),
-          .I32Const(51),
-          .I32Const(55),
-          .I32Const(50),
-          .I32Const(48),
-          .I32Const(51),
-          .I32Const(54),
-          .I32Const(56),
-          .I32Const(53),
-          .I32Const(52),
-          .I32Const(55),
-          .I32Const(55),
-          .I32Const(53),
-          .I32Const(56),
-          .I32Const(48),
-          .I32Const(56),
-          .ArrayNewFixed(ts, 20),
-          .Return,
-        ],
-        [],
-      ),
+      .If(.None, string_of_text("-9223372036854775808").append(.Return), []),
       .LocalGet(0),
       .I64Const(0),
       .I64LtS,
@@ -435,7 +355,7 @@ fn from_i64_fn() FuncDef {
       .LocalSet(2),
       .I32Const(0),
       .I32Const(20),
-      .ArrayNew(ts),
+      .ArrayNew(t_BYTES),
       .LocalSet(5),
       .I32Const(19),
       .LocalSet(3),
@@ -452,7 +372,7 @@ fn from_i64_fn() FuncDef {
           .I32WrapI64,
           .I32Const(48),
           .I32Add,
-          .ArraySet(ts),
+          .ArraySet(t_BYTES),
           .LocalGet(2),
           .I64Const(10),
           .I64DivS,
@@ -475,7 +395,7 @@ fn from_i64_fn() FuncDef {
           .RefAsNonNull,
           .LocalGet(3),
           .I32Const(45),
-          .ArraySet(ts),
+          .ArraySet(t_BYTES),
           .LocalGet(3),
           .I32Const(1),
           .I32Sub,
@@ -489,7 +409,7 @@ fn from_i64_fn() FuncDef {
       .LocalSet(4),
       .I32Const(0),
       .LocalGet(4),
-      .ArrayNew(ts),
+      .ArrayNew(t_BYTES),
       .LocalSet(6),
       .LocalGet(6),
       .RefAsNonNull,
@@ -500,10 +420,8 @@ fn from_i64_fn() FuncDef {
       .I32Const(1),
       .I32Add,
       .LocalGet(4),
-      .ArrayCopy(ts, ts),
-      .LocalGet(6),
-      .RefAsNonNull,
-    ],
+      .ArrayCopy(t_BYTES, t_BYTES),
+    ].concat(string_from(result, [.LocalGet(4)])),
   }
 }
 
@@ -512,7 +430,7 @@ fn from_f64_fn() FuncDef {
   .{
     name: "from_f64",
     params: [.F64],
-    results: [str_ref()],
+    results: [string_REF],
     locals: [],
     body: [.LocalGet(0), .Call("host_f64_to_string")],
   }
@@ -520,27 +438,12 @@ fn from_f64_fn() FuncDef {
 
 // from_bool(b: i32) -> String
 fn from_bool_fn() FuncDef {
-  ts := t_STRING
   .{
     name: "from_bool",
     params: [.I32],
-    results: [str_ref()],
+    results: [string_REF],
     locals: [],
-    body: [
-      .LocalGet(0),
-      .If(
-        .Some(str_ref()),
-        [.I32Const(116), .I32Const(114), .I32Const(117), .I32Const(101), .ArrayNewFixed(ts, 4)],
-        [
-          .I32Const(102),
-          .I32Const(97),
-          .I32Const(108),
-          .I32Const(115),
-          .I32Const(101),
-          .ArrayNewFixed(ts, 5),
-        ],
-      ),
-    ],
+    body: [.LocalGet(0), .If(.Some(string_REF), string_of_text("true"), string_of_text("false"))],
   }
 }
 
@@ -559,35 +462,44 @@ fn from_bool_fn() FuncDef {
 // one plain `concat` does, and one string less was made before. Otherwise the piece moves to an
 // array of twice the length and 8 bytes more, see `doubled`, and from then on it only does that.
 // So a long whole is not copied again.
+//
+// `piece` is a string here, whose length is that of its array.
 fn grow_fn() FuncDef {
-  ts := t_STRING
+  none: Vector<Instr> = [.I32Const(0)]
   len := fn(of: Int) Vector<Instr> {
-    [Instr.LocalGet(of), .RefAsNonNull, .ArrayLen]
+    [Instr.LocalGet(of), get_LENGTH]
   }
 
-  // Copies all of the string `from` into the new string, L5, at `at`.
-  copy := fn(from: Int, at: Vector<Instr>) Vector<Instr> {
-    [Instr.LocalGet(5), .RefAsNonNull]
-      .concat(at)
-      .concat([.LocalGet(from), .RefAsNonNull, .I32Const(0)])
-      .concat(len(from))
-      .append(.ArrayCopy(ts, ts))
+  // Copies the string `from` into the new string, L5, at `at`.
+  copy := fn(from: Int, at: Vector<Instr>, count: Vector<Instr>) Vector<Instr> {
+    copy_from([.LocalGet(from)], none, count, [.LocalGet(5), get_BYTES], at)
   }
 
-  join: Vector<Instr> = [Instr.I32Const(0), .LocalGet(4)]
+  // The new string, with room for as many bytes as the L6 says.
+  new: Vector<Instr> = [
+    .LocalSet(6),
+    .I32Const(0),
+    .LocalGet(6),
+    .ArrayNew(t_BYTES),
+    .LocalGet(6),
+    .StructNew(t_STRING),
+    .LocalSet(5),
+  ]
+  join: Vector<Instr> = [Instr.LocalGet(4)]
     .concat(len(0))
-    .concat([.I32Add, .ArrayNew(ts), .LocalSet(5)])
-    .concat(copy(0, [.I32Const(0)]))
-    .concat(copy(1, len(0)))
-    .concat(copy(3, len(0).concat([.LocalGet(2), .I32Add])))
+    .append(.I32Add)
+    .concat(new)
+    .concat(copy(0, none, len(0)))
+    .concat(copy(1, len(0), len(1)))
+    .concat(copy(3, len(0).concat([.LocalGet(2), .I32Add]), len(3)))
     .concat([.LocalGet(5), .RefAsNonNull, .GlobalGet("empty"), .I32Const(0), .Return])
 
-  // L4=count with the chunk, L5=new string
+  // L4=count with the chunk, L5=new string, L6=its length
   .{
     name: "grow",
-    params: [str_null(), str_null(), .I32, str_null()],
-    results: [str_ref(), str_ref(), .I32],
-    locals: [.I32, str_null()],
+    params: [string_NULL, string_NULL, .I32, string_NULL],
+    results: [string_REF, string_REF, .I32],
+    locals: [.I32, string_NULL, .I32],
     body: [Instr.LocalGet(2)]
       .concat(len(3))
       .concat([.I32Add, .LocalSet(4), .LocalGet(2)])
@@ -598,21 +510,11 @@ fn grow_fn() FuncDef {
       .append(.I32GeU)
       .concat(len(3))
       .concat(len(0))
-      .concat([.I32GeU, .I32Or, .I32And, .If(.None, join, []), .I32Const(0)])
+      .concat([.I32GeU, .I32Or, .I32And, .If(.None, join, [])])
       .concat(doubled([.LocalGet(4), .I32Const(4), .I32Add], .I8))
-      .concat([
-        .ArrayNew(ts),
-        .LocalSet(5),
-        .LocalGet(5),
-        .RefAsNonNull,
-        .I32Const(0),
-        .LocalGet(1),
-        .RefAsNonNull,
-        .I32Const(0),
-        .LocalGet(2),
-        .ArrayCopy(ts, ts),
-      ])
-      .concat(copy(3, [.LocalGet(2)]))
+      .concat(new)
+      .concat(copy(1, none, [.LocalGet(2)]))
+      .concat(copy(3, [.LocalGet(2)], len(3)))
       .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(5), .RefAsNonNull, .LocalGet(4)]),
   }
 }

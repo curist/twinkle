@@ -71,7 +71,6 @@ function decodeString(b, ref) {
 
 function encodeString(b, str) {
   const bytes = textEncoder.encode(str);
-  if (bytes.length === 0) return b.string_new(0);
   const mem = ensureMemory(b, bytes.length);
   mem.set(bytes);
   return b.bulk_string_new(bytes.length);
@@ -600,14 +599,8 @@ function makeHostImports(b, runtime) {
       } catch {
         return makeResultErr(b, encodeString(b, "invalid-utf8"));
       }
-      let str;
-      if (bytes.length === 0) {
-        str = b.string_new(0);
-      } else {
-        ensureMemory(b, bytes.length).set(bytes);
-        str = b.bulk_string_new(bytes.length);
-      }
-      return makeResultOk(b, str);
+      ensureMemory(b, bytes.length).set(bytes);
+      return makeResultOk(b, b.bulk_string_new(bytes.length));
     },
     write_file: (pathRef, contentRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));

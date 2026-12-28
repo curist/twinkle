@@ -4,15 +4,11 @@
 //! of the public runtime module surface. Keeping them here lets emit.tw lower to
 //! helper calls without also owning the helper implementations.
 
-use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, ValType, WasmModule}
-
-fn str_null() ValType {
-  .Ref(true, .Named("rt_types__String"))
+use compiler.codegen.runtime.string_layout.{
+  LoadedBytes, bytes_NULL, bytes_REF, copy_from, get_LENGTH, string_NULL, string_REF, string_from,
+  string_of_stack, t_BYTES, t_STRING,
 }
-
-fn str_ref() ValType {
-  .Ref(false, .Named("rt_types__String"))
-}
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, WasmModule}
 
 pub fn module() WasmModule {
   funcs := [
@@ -36,7 +32,7 @@ pub fn module() WasmModule {
         module: "twinkle_runtime",
         name: "parse_float",
         as_sym: "host_parse_float",
-        params: [str_null()],
+        params: [string_NULL],
         results: [.F64, .I32],
       },
     ],
@@ -52,10 +48,6 @@ pub fn module() WasmModule {
   }
 }
 
-/// How the bytes of a vector are given to the string helpers: a leaf, which has the layout
-/// of a string.
-pub bytes_array := "rt_types__ArrayByte"
-
 fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
   for i in tail {
     base = .append(i)
@@ -68,15 +60,8 @@ fn append_instrs(base: Vector<Instr>, tail: Vector<Instr>) Vector<Instr> {
 // `done_label` ends the loop.
 fn read_digits(check: Vector<Instr>, done_label: String) Vector<Instr> {
   loop_label := "digit_loop"
-  read: Vector<Instr> = [
-    .LocalGet(2),
-    .LocalGet(3),
-    .I32GeS,
-    .BrIf(done_label),
-    .LocalGet(0),
-    .RefAsNonNull,
-    .LocalGet(2),
-    .ArrayGetU("rt_types__String"),
+  more: Vector<Instr> = [.LocalGet(2), .LocalGet(3), .I32GeS, .BrIf(done_label)]
+  digit: Vector<Instr> = [
     .LocalSet(5),
     .LocalGet(5),
     .I32Const(48),
@@ -103,8 +88,22 @@ fn read_digits(check: Vector<Instr>, done_label: String) Vector<Instr> {
     .LocalSet(2),
     .Br(loop_label),
   ]
-  [.Block(done_label, .None, [.Loop(loop_label, .None, read.concat(check).concat(add))])]
+  [
+    .Block(
+      done_label,
+      .None,
+      [
+        .Loop(
+          loop_label,
+          .None,
+          more.concat(int_BYTES.byte([.LocalGet(2)])).concat(digit).concat(check).concat(add),
+        ),
+      ],
+    ),
+  ]
 }
+
+int_BYTES := LoadedBytes.{ local: 7 }
 
 fn int_from_string_helper_fn() FuncDef {
   largest := 9223372036854775807
@@ -132,51 +131,36 @@ fn int_from_string_helper_fn() FuncDef {
   ]
   .{
     name: "int_from_string_helper",
-    params: [str_null()],
+    params: [string_NULL],
     results: [.I64, .I32],
-    locals: [.I64, .I32, .I32, .I64, .I32, .I32],
-    body: [
-      .I64Const(1),
-      .LocalSet(4),
-      .I32Const(1),
-      .LocalSet(6),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .ArrayLen,
-      .LocalSet(3),
-      .LocalGet(3),
-      .I32Eqz,
-      .If(
-        .None,
-        [.I32Const(0), .LocalSet(6)],
-        [
-          .LocalGet(0),
-          .RefAsNonNull,
-          .I32Const(0),
-          .ArrayGetU("rt_types__String"),
-          .LocalSet(5),
-          .LocalGet(5),
-          .I32Const(45),
-          .I32Eq,
-          .If(
-            .None,
-            [
-              .I64Const(-1),
-              .LocalSet(4),
-              .I32Const(1),
-              .LocalSet(2),
-              .LocalGet(3),
-              .I32Const(1),
-              .I32Eq,
-              .If(.None, [.I32Const(0), .LocalSet(6)], []),
-            ],
-            [
+    locals: [.I64, .I32, .I32, .I64, .I32, .I32, bytes_NULL],
+    body: int_BYTES
+      .load([.LocalGet(0)])
+      .concat([
+        .I64Const(1),
+        .LocalSet(4),
+        .I32Const(1),
+        .LocalSet(6),
+        .LocalGet(0),
+        get_LENGTH,
+        .LocalSet(3),
+        .LocalGet(3),
+        .I32Eqz,
+        .If(
+          .None,
+          [.I32Const(0), .LocalSet(6)],
+          int_BYTES
+            .byte([.I32Const(0)])
+            .concat([
+              .LocalSet(5),
               .LocalGet(5),
-              .I32Const(43),
+              .I32Const(45),
               .I32Eq,
               .If(
                 .None,
                 [
+                  .I64Const(-1),
+                  .LocalSet(4),
                   .I32Const(1),
                   .LocalSet(2),
                   .LocalGet(3),
@@ -184,38 +168,52 @@ fn int_from_string_helper_fn() FuncDef {
                   .I32Eq,
                   .If(.None, [.I32Const(0), .LocalSet(6)], []),
                 ],
-                [.I32Const(0), .LocalSet(2)],
+                [
+                  .LocalGet(5),
+                  .I32Const(43),
+                  .I32Eq,
+                  .If(
+                    .None,
+                    [
+                      .I32Const(1),
+                      .LocalSet(2),
+                      .LocalGet(3),
+                      .I32Const(1),
+                      .I32Eq,
+                      .If(.None, [.I32Const(0), .LocalSet(6)], []),
+                    ],
+                    [.I32Const(0), .LocalSet(2)],
+                  ),
+                ],
               ),
-            ],
-          ),
-          .LocalGet(6),
-          .If(
-            .None,
-            [
-              // Up to 18 bytes always fit. Most numbers are that short.
-              .LocalGet(3),
-              .I32Const(18),
-              .I32LeS,
+              .LocalGet(6),
               .If(
                 .None,
-                read_digits([], done_label),
-                read_digits(check_step, done_label).concat(check_sum),
+                [
+                  // Up to 18 bytes always fit. Most numbers are that short.
+                  .LocalGet(3),
+                  .I32Const(18),
+                  .I32LeS,
+                  .If(
+                    .None,
+                    read_digits([], done_label),
+                    read_digits(check_step, done_label).concat(check_sum),
+                  ),
+                ],
+                [],
               ),
-            ],
-            [],
-          ),
-        ],
-      ),
-      .LocalGet(1),
-      .LocalGet(4),
-      .I64Mul,
-      .LocalGet(6),
-    ],
+            ]),
+        ),
+        .LocalGet(1),
+        .LocalGet(4),
+        .I64Mul,
+        .LocalGet(6),
+      ]),
   }
 }
 
 fn from_code_point_helper_fn() FuncDef {
-  none_body: Vector<Instr> = [.RefNull(.Named("rt_types__String"))]
+  none_body: Vector<Instr> = [.RefNull(.Named(t_STRING))]
   some_1: Vector<Instr> = [.LocalGet(0), .Call("rt_str__one_byte")]
   some_2: Vector<Instr> = [
     .LocalGet(0),
@@ -228,7 +226,6 @@ fn from_code_point_helper_fn() FuncDef {
     .I32And,
     .I32Const(0x80),
     .I32Or,
-    .ArrayNewFixed("rt_types__String", 2),
   ]
   some_3: Vector<Instr> = [
     .LocalGet(0),
@@ -248,7 +245,6 @@ fn from_code_point_helper_fn() FuncDef {
     .I32And,
     .I32Const(0x80),
     .I32Or,
-    .ArrayNewFixed("rt_types__String", 3),
   ]
   some_4: Vector<Instr> = [
     .LocalGet(0),
@@ -275,34 +271,33 @@ fn from_code_point_helper_fn() FuncDef {
     .I32And,
     .I32Const(0x80),
     .I32Or,
-    .ArrayNewFixed("rt_types__String", 4),
   ]
   .{
     name: "from_code_point_helper",
     params: [.I32],
-    results: [str_null()],
+    results: [string_NULL],
     locals: [],
     body: [
       .LocalGet(0),
       .I32Const(0),
       .I32LtS,
       .If(
-        .Some(str_null()),
+        .Some(string_NULL),
         none_body,
         [
           .LocalGet(0),
           .I32Const(0x80),
           .I32LtU,
           .If(
-            .Some(str_null()),
+            .Some(string_NULL),
             some_1,
             [
               .LocalGet(0),
               .I32Const(0x800),
               .I32LtU,
               .If(
-                .Some(str_null()),
-                some_2,
+                .Some(string_NULL),
+                some_2.concat(string_of_stack(2)),
                 [
                   .LocalGet(0),
                   .I32Const(0xD800),
@@ -312,20 +307,20 @@ fn from_code_point_helper_fn() FuncDef {
                   .I32LeU,
                   .I32And,
                   .If(
-                    .Some(str_null()),
+                    .Some(string_NULL),
                     none_body,
                     [
                       .LocalGet(0),
                       .I32Const(0xFFFF),
                       .I32LeU,
                       .If(
-                        .Some(str_null()),
-                        some_3,
+                        .Some(string_NULL),
+                        some_3.concat(string_of_stack(3)),
                         [
                           .LocalGet(0),
                           .I32Const(0x10FFFF),
                           .I32LeU,
-                          .If(.Some(str_null()), some_4, none_body),
+                          .If(.Some(string_NULL), some_4.concat(string_of_stack(4)), none_body),
                         ],
                       ),
                     ],
@@ -341,27 +336,17 @@ fn from_code_point_helper_fn() FuncDef {
 }
 
 fn string_utf8_bytes_helper_fn() FuncDef {
+  length: Vector<Instr> = [.LocalGet(0), get_LENGTH]
+  bytes: Vector<Instr> = [.LocalGet(1), .RefAsNonNull]
   .{
     name: "string_utf8_bytes_helper",
-    params: [str_null()],
-    results: [.Ref(false, .Named(bytes_array))],
-    locals: [.Ref(true, .Named(bytes_array))],
-    body: [
-      .LocalGet(0),
-      .ArrayLen,
-      .ArrayNewDefault(bytes_array),
-      .LocalSet(1),
-      .LocalGet(1),
-      .RefAsNonNull,
-      .I32Const(0),
-      .LocalGet(0),
-      .I32Const(0),
-      .LocalGet(0),
-      .ArrayLen,
-      .ArrayCopy(bytes_array, "rt_types__String"),
-      .LocalGet(1),
-      .RefAsNonNull,
-    ],
+    params: [string_NULL],
+    results: [bytes_REF],
+    locals: [bytes_NULL],
+    body: length
+      .concat([.ArrayNewDefault(t_BYTES), .LocalSet(1)])
+      .concat(copy_from([.LocalGet(0)], [.I32Const(0)], length, bytes, [.I32Const(0)]))
+      .concat(bytes),
   }
 }
 
@@ -384,7 +369,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
         .LocalGet(2),
         .I32Const(off),
         .I32Add,
-        .ArrayGetU(bytes_array),
+        .ArrayGetU(t_BYTES),
         .I32Const(0xC0),
         .I32And,
         .I32Const(0x80),
@@ -409,7 +394,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGetU(bytes_array),
+            .ArrayGetU(t_BYTES),
             .I32Const(0xA0),
             .I32LtU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -426,7 +411,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGetU(bytes_array),
+            .ArrayGetU(t_BYTES),
             .I32Const(0xA0),
             .I32GeU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -451,7 +436,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGetU(bytes_array),
+            .ArrayGetU(t_BYTES),
             .I32Const(0x90),
             .I32LtU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -468,7 +453,7 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
             .LocalGet(2),
             .I32Const(1),
             .I32Add,
-            .ArrayGetU(bytes_array),
+            .ArrayGetU(t_BYTES),
             .I32Const(0x90),
             .I32GeU,
             .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
@@ -483,47 +468,24 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
 }
 
 fn string_from_utf8_helper_fn() FuncDef {
-  none_body: Vector<Instr> = [.RefNull(.Named("rt_types__String"))]
-  some_body: Vector<Instr> = [
+  none_body: Vector<Instr> = [.RefNull(.Named(t_STRING))]
+  copy: Vector<Instr> = [
     .LocalGet(1),
-    .ArrayNewDefault("rt_types__String"),
+    .ArrayNewDefault(t_BYTES),
     .LocalSet(3),
-    .I32Const(0),
-    .LocalSet(2),
-    .Block(
-      "utf8_copy_break",
-      .None,
-      [
-        .Loop(
-          "utf8_copy_continue",
-          .None,
-          [
-            .LocalGet(2),
-            .LocalGet(1),
-            .I32GeU,
-            .BrIf("utf8_copy_break"),
-            .LocalGet(3),
-            .LocalGet(2),
-            .LocalGet(0),
-            .LocalGet(2),
-            .ArrayGetU(bytes_array),
-            .ArraySet("rt_types__String"),
-            .LocalGet(2),
-            .I32Const(1),
-            .I32Add,
-            .LocalSet(2),
-            .Br("utf8_copy_continue"),
-          ],
-        ),
-      ],
-    ),
     .LocalGet(3),
+    .I32Const(0),
+    .LocalGet(0),
+    .I32Const(0),
+    .LocalGet(1),
+    .ArrayCopy(t_BYTES, t_BYTES),
   ]
+  some_body := copy.concat(string_from([.LocalGet(3), .RefAsNonNull], [.LocalGet(1)]))
   .{
     name: "string_from_utf8_helper",
-    params: [.Ref(true, .Named(bytes_array))],
-    results: [str_null()],
-    locals: [.I32, .I32, str_null(), .I32, .I32, .I32],
+    params: [bytes_NULL],
+    results: [string_NULL],
+    locals: [.I32, .I32, bytes_NULL, .I32, .I32, .I32],
     body: [
       .LocalGet(0),
       .ArrayLen,
@@ -546,7 +508,7 @@ fn string_from_utf8_helper_fn() FuncDef {
               .BrIf("utf8_validate_break"),
               .LocalGet(0),
               .LocalGet(2),
-              .ArrayGetU(bytes_array),
+              .ArrayGetU(t_BYTES),
               .LocalSet(4),
               .LocalGet(4),
               .I32Const(0x80),
@@ -579,7 +541,7 @@ fn string_from_utf8_helper_fn() FuncDef {
                       .LocalGet(2),
                       .I32Const(1),
                       .I32Add,
-                      .ArrayGetU(bytes_array),
+                      .ArrayGetU(t_BYTES),
                       .LocalSet(6),
                       .LocalGet(6),
                       .I32Const(0xC0),
@@ -629,7 +591,7 @@ fn string_from_utf8_helper_fn() FuncDef {
       ),
       .LocalGet(5),
       .I32Eqz,
-      .If(.Some(str_null()), none_body, some_body),
+      .If(.Some(string_NULL), none_body, some_body),
     ],
   }
 }
@@ -638,16 +600,16 @@ fn string_from_utf8_helper_fn() FuncDef {
 // without UTF-8 validation. Backs `@std.buffer`'s `to_string`; the caller owns
 // the bounds/validity guarantee. Mirrors the bridge's `bulk_string_new` copy
 // loop but reads from `ptr + i` instead of a fixed scratch at offset 0.
-// params: (0) ptr: i32, (1) len: i32 ; locals: (2) i: i32, (3) str: ref String
+// params: (0) ptr: i32, (1) len: i32 ; locals: (2) i: i32, (3) bytes: ref ArrayByte
 fn string_from_mem_fn() FuncDef {
   .{
     name: "string_from_mem",
     params: [.I32, .I32],
-    results: [str_ref()],
-    locals: [.I32, str_ref()],
+    results: [string_REF],
+    locals: [.I32, bytes_REF],
     body: [
-      .LocalGet(1),
-      .ArrayNewDefault("rt_types__String"),
+      Instr.LocalGet(1),
+      .ArrayNewDefault(t_BYTES),
       .LocalSet(3),
       .I32Const(0),
       .LocalSet(2),
@@ -669,7 +631,7 @@ fn string_from_mem_fn() FuncDef {
               .LocalGet(2),
               .I32Add,
               .I32Load8U(0, 0),
-              .ArraySet("rt_types__String"),
+              .ArraySet(t_BYTES),
               .LocalGet(2),
               .I32Const(1),
               .I32Add,
@@ -679,15 +641,14 @@ fn string_from_mem_fn() FuncDef {
           ),
         ],
       ),
-      .LocalGet(3),
-    ],
+    ].concat(string_from([.LocalGet(3)], [.LocalGet(1)])),
   }
 }
 
 fn float_from_string_helper_fn() FuncDef {
   .{
     name: "float_from_string_helper",
-    params: [str_null()],
+    params: [string_NULL],
     results: [.F64, .I32],
     locals: [],
     body: [.LocalGet(0), .Call("host_parse_float")],

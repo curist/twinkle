@@ -43,26 +43,24 @@ fn len_fn() -> FuncDef {
         params: vec![ref_string_null()],
         results: vec![ValType::I32],
         locals: vec![],
-        body: vec![Instr::LocalGet(0), Instr::RefAsNonNull, Instr::ArrayLen],
+        body: vec![Instr::LocalGet(0), string_len()],
     }
 }
 
 /// `concat(a: String, b: String) -> String`
 fn concat_fn() -> FuncDef {
-    // Locals: p2=len_a, p3=len_b, p4=total, p5=result
+    // Locals: p2=len_a, p3=len_b, p4=total, p5=bytes
     FuncDef {
         name: "concat".into(),
         params: vec![ref_string_null(), ref_string_null()],
         results: vec![ref_string()],
-        locals: vec![ValType::I32, ValType::I32, ValType::I32, ref_string_null()],
+        locals: vec![ValType::I32, ValType::I32, ValType::I32, ref_bytes_null()],
         body: vec![
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(2),
             Instr::LocalGet(1),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(3),
             Instr::LocalGet(2),
             Instr::LocalGet(3),
@@ -70,45 +68,46 @@ fn concat_fn() -> FuncDef {
             Instr::LocalSet(4),
             Instr::I32Const(0),
             Instr::LocalGet(4),
-            Instr::ArrayNew(T_STRING.into()),
+            Instr::ArrayNew(T_BYTES.into()),
             Instr::LocalSet(5),
             // copy a into result[0..len_a]
             Instr::LocalGet(5),
             Instr::RefAsNonNull,
             Instr::I32Const(0),
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
+            string_bytes(),
             Instr::I32Const(0),
             Instr::LocalGet(2),
-            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
             // copy b into result[len_a..total]
             Instr::LocalGet(5),
             Instr::RefAsNonNull,
             Instr::LocalGet(2),
             Instr::LocalGet(1),
-            Instr::RefAsNonNull,
+            string_bytes(),
             Instr::I32Const(0),
             Instr::LocalGet(3),
-            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
             Instr::LocalGet(5),
             Instr::RefAsNonNull,
+            Instr::LocalGet(4),
+            Instr::StructNew(T_STRING.into()),
         ],
     }
 }
 
 /// `substring(s: String, start: i32, end: i32) -> String`
 fn substring_fn() -> FuncDef {
-    // Locals: p3=len/new_len, p4=result
+    // Locals: p3=len/new_len, p4=bytes
     FuncDef {
         name: "substring".into(),
         params: vec![ref_string_null(), ValType::I32, ValType::I32],
         results: vec![ref_string()],
-        locals: vec![ValType::I32, ref_string_null()],
+        locals: vec![ValType::I32, ref_bytes_null()],
         body: vec![
             // p3 = len(s)
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(3),
             // Clamp start into [len if start < 0, min(start, len)]
             Instr::LocalGet(1),
@@ -160,18 +159,20 @@ fn substring_fn() -> FuncDef {
             Instr::LocalSet(3),
             Instr::I32Const(0),
             Instr::LocalGet(3),
-            Instr::ArrayNew(T_STRING.into()),
+            Instr::ArrayNew(T_BYTES.into()),
             Instr::LocalSet(4),
             Instr::LocalGet(4),
             Instr::RefAsNonNull,
             Instr::I32Const(0),
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
+            string_bytes(),
             Instr::LocalGet(1),
             Instr::LocalGet(3),
-            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
             Instr::LocalGet(4),
             Instr::RefAsNonNull,
+            Instr::LocalGet(3),
+            Instr::StructNew(T_STRING.into()),
         ],
     }
 }
@@ -187,14 +188,12 @@ fn eq_fn() -> FuncDef {
         body: vec![
             // p2 = len(a)
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(2),
             // if len(a) != len(b): return 0
             Instr::LocalGet(2),
             Instr::LocalGet(1),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::I32Ne,
             Instr::If {
                 result: None,
@@ -216,13 +215,13 @@ fn eq_fn() -> FuncDef {
                         Instr::I32GeS,
                         Instr::BrIf("exit".into()),
                         Instr::LocalGet(0),
-                        Instr::RefAsNonNull,
+                        string_bytes(),
                         Instr::LocalGet(3),
-                        Instr::ArrayGetU(T_STRING.into()),
+                        Instr::ArrayGetU(T_BYTES.into()),
                         Instr::LocalGet(1),
-                        Instr::RefAsNonNull,
+                        string_bytes(),
                         Instr::LocalGet(3),
-                        Instr::ArrayGetU(T_STRING.into()),
+                        Instr::ArrayGetU(T_BYTES.into()),
                         Instr::I32Ne,
                         Instr::If {
                             result: None,
@@ -261,13 +260,11 @@ fn cmp_fn() -> FuncDef {
         body: vec![
             // p6 = len(a)
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(6),
             // p7 = len(b)
             Instr::LocalGet(1),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(7),
             // p2 = min(len_a, len_b)
             Instr::LocalGet(6),
@@ -295,15 +292,15 @@ fn cmp_fn() -> FuncDef {
                         Instr::BrIf("done".into()),
                         // p4 = a[i]
                         Instr::LocalGet(0),
-                        Instr::RefAsNonNull,
+                        string_bytes(),
                         Instr::LocalGet(3),
-                        Instr::ArrayGetU(T_STRING.into()),
+                        Instr::ArrayGetU(T_BYTES.into()),
                         Instr::LocalSet(4),
                         // p5 = b[i]
                         Instr::LocalGet(1),
-                        Instr::RefAsNonNull,
+                        string_bytes(),
                         Instr::LocalGet(3),
-                        Instr::ArrayGetU(T_STRING.into()),
+                        Instr::ArrayGetU(T_BYTES.into()),
                         Instr::LocalSet(5),
                         // if byte_a < byte_b: return -1
                         Instr::LocalGet(4),
@@ -360,19 +357,19 @@ fn cmp_fn() -> FuncDef {
 /// `from_i64(n: i64) -> String`
 ///
 /// Locals: p1=neg (i32), p2=work (i64), p3=pos (i32), p4=result_len (i32),
-///         p5=buf (String scratch, 20 bytes), p6=result (String)
+///         p5=buf (scratch, 20 bytes), p6=bytes of the result
 fn from_i64_fn() -> FuncDef {
     FuncDef {
         name: "from_i64".into(),
         params: vec![ValType::I64],
         results: vec![ref_string()],
         locals: vec![
-            ValType::I32,      // p1 = neg
-            ValType::I64,      // p2 = work
-            ValType::I32,      // p3 = pos (descends from 19)
-            ValType::I32,      // p4 = result_len
-            ref_string_null(), // p5 = buf (scratch)
-            ref_string_null(), // p6 = result
+            ValType::I32,     // p1 = neg
+            ValType::I64,     // p2 = work
+            ValType::I32,     // p3 = pos (descends from 19)
+            ValType::I32,     // p4 = result_len
+            ref_bytes_null(), // p5 = buf (scratch)
+            ref_bytes_null(), // p6 = result
         ],
         body: vec![
             // Special case: n == 0 → return "0"
@@ -382,7 +379,9 @@ fn from_i64_fn() -> FuncDef {
                 result: None,
                 then_body: vec![
                     Instr::I32Const(48),
-                    Instr::ArrayNewFixed(T_STRING.into(), 1),
+                    Instr::ArrayNewFixed(T_BYTES.into(), 1),
+                    Instr::I32Const(1),
+                    Instr::StructNew(T_STRING.into()),
                     Instr::Return,
                 ],
                 else_body: vec![],
@@ -415,7 +414,9 @@ fn from_i64_fn() -> FuncDef {
                     Instr::I32Const(56), // '8'
                     Instr::I32Const(48), // '0'
                     Instr::I32Const(56), // '8'
-                    Instr::ArrayNewFixed(T_STRING.into(), 20),
+                    Instr::ArrayNewFixed(T_BYTES.into(), 20),
+                    Instr::I32Const(20),
+                    Instr::StructNew(T_STRING.into()),
                     Instr::Return,
                 ],
                 else_body: vec![],
@@ -433,10 +434,10 @@ fn from_i64_fn() -> FuncDef {
                 else_body: vec![Instr::LocalGet(0)],
             },
             Instr::LocalSet(2),
-            // buf = array.new $String (fill=0, len=20)
+            // buf = array.new $Bytes (fill=0, len=20)
             Instr::I32Const(0),
             Instr::I32Const(20),
-            Instr::ArrayNew(T_STRING.into()),
+            Instr::ArrayNew(T_BYTES.into()),
             Instr::LocalSet(5),
             // pos = 19
             Instr::I32Const(19),
@@ -456,7 +457,7 @@ fn from_i64_fn() -> FuncDef {
                     Instr::I32WrapI64,
                     Instr::I32Const(48),
                     Instr::I32Add,
-                    Instr::ArraySet(T_STRING.into()),
+                    Instr::ArraySet(T_BYTES.into()),
                     // work /= 10
                     Instr::LocalGet(2),
                     Instr::I64Const(10),
@@ -483,7 +484,7 @@ fn from_i64_fn() -> FuncDef {
                     Instr::RefAsNonNull,
                     Instr::LocalGet(3),
                     Instr::I32Const(45), // '-'
-                    Instr::ArraySet(T_STRING.into()),
+                    Instr::ArraySet(T_BYTES.into()),
                     Instr::LocalGet(3),
                     Instr::I32Const(1),
                     Instr::I32Sub,
@@ -496,10 +497,10 @@ fn from_i64_fn() -> FuncDef {
             Instr::LocalGet(3),
             Instr::I32Sub,
             Instr::LocalSet(4),
-            // result = array.new $String (0, result_len)
+            // result = array.new $Bytes (0, result_len)
             Instr::I32Const(0),
             Instr::LocalGet(4),
-            Instr::ArrayNew(T_STRING.into()),
+            Instr::ArrayNew(T_BYTES.into()),
             Instr::LocalSet(6),
             // array.copy result 0 buf (pos+1) result_len
             Instr::LocalGet(6),
@@ -511,9 +512,11 @@ fn from_i64_fn() -> FuncDef {
             Instr::I32Const(1),
             Instr::I32Add,
             Instr::LocalGet(4),
-            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
             Instr::LocalGet(6),
             Instr::RefAsNonNull,
+            Instr::LocalGet(4),
+            Instr::StructNew(T_STRING.into()),
         ],
     }
 }
@@ -545,7 +548,9 @@ fn from_bool_fn() -> FuncDef {
                     Instr::I32Const(114),
                     Instr::I32Const(117),
                     Instr::I32Const(101),
-                    Instr::ArrayNewFixed(T_STRING.into(), 4),
+                    Instr::ArrayNewFixed(T_BYTES.into(), 4),
+                    Instr::I32Const(4),
+                    Instr::StructNew(T_STRING.into()),
                 ],
                 else_body: vec![
                     Instr::I32Const(102),
@@ -553,7 +558,9 @@ fn from_bool_fn() -> FuncDef {
                     Instr::I32Const(108),
                     Instr::I32Const(115),
                     Instr::I32Const(101),
-                    Instr::ArrayNewFixed(T_STRING.into(), 5),
+                    Instr::ArrayNewFixed(T_BYTES.into(), 5),
+                    Instr::I32Const(5),
+                    Instr::StructNew(T_STRING.into()),
                 ],
             },
         ],
@@ -561,7 +568,7 @@ fn from_bool_fn() -> FuncDef {
 }
 
 // ── String builder (transient, internal-only) ──────────────────────────────
-// StrBuilder { len: i32 (mut), buf: String (mut) }. Field 0 = len, field 1 = buf.
+// StrBuilder { len: i32 (mut), buf: Bytes (mut) }. Field 0 = len, field 1 = buf.
 // All inputs are valid UTF-8 String values, so the buffer is always valid UTF-8
 // and freeze needs no validation. Mirrors boot rt.str builder_* funcs.
 
@@ -572,15 +579,14 @@ fn builder_from_fn() -> FuncDef {
         name: "builder_from".into(),
         params: vec![ref_string_null()],
         results: vec![ref_str_builder()],
-        locals: vec![ValType::I32, ref_string_null()],
+        locals: vec![ValType::I32, ref_bytes_null()],
         body: vec![
             Instr::LocalGet(0),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(1),
             Instr::I32Const(0),
             Instr::LocalGet(1),
-            Instr::ArrayNew(T_STRING.into()),
+            Instr::ArrayNew(T_BYTES.into()),
             Instr::LocalSet(2),
             Instr::LocalGet(1),
             Instr::I32Eqz,
@@ -592,10 +598,10 @@ fn builder_from_fn() -> FuncDef {
                     Instr::RefAsNonNull,
                     Instr::I32Const(0),
                     Instr::LocalGet(0),
-                    Instr::RefAsNonNull,
+                    string_bytes(),
                     Instr::I32Const(0),
                     Instr::LocalGet(1),
-                    Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+                    Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
                 ],
             },
             Instr::LocalGet(1),
@@ -618,10 +624,10 @@ fn builder_extend_fn() -> FuncDef {
             ValType::I32,
             ValType::I32,
             ValType::I32,
-            ref_string_null(),
+            ref_bytes_null(),
             ValType::I32,
             ValType::I32,
-            ref_string_null(),
+            ref_bytes_null(),
         ],
         body: vec![
             Instr::LocalGet(0),
@@ -629,8 +635,7 @@ fn builder_extend_fn() -> FuncDef {
             Instr::StructGet(T_STR_BUILDER.into(), 0),
             Instr::LocalSet(2),
             Instr::LocalGet(1),
-            Instr::RefAsNonNull,
-            Instr::ArrayLen,
+            string_len(),
             Instr::LocalSet(3),
             Instr::LocalGet(2),
             Instr::LocalGet(3),
@@ -664,7 +669,7 @@ fn builder_extend_fn() -> FuncDef {
                     },
                     Instr::I32Const(0),
                     Instr::LocalGet(7),
-                    Instr::ArrayNew(T_STRING.into()),
+                    Instr::ArrayNew(T_BYTES.into()),
                     Instr::LocalSet(8),
                     Instr::LocalGet(2),
                     Instr::I32Eqz,
@@ -679,7 +684,7 @@ fn builder_extend_fn() -> FuncDef {
                             Instr::RefAsNonNull,
                             Instr::I32Const(0),
                             Instr::LocalGet(2),
-                            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+                            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
                         ],
                     },
                     Instr::LocalGet(0),
@@ -702,10 +707,10 @@ fn builder_extend_fn() -> FuncDef {
                     Instr::RefAsNonNull,
                     Instr::LocalGet(2),
                     Instr::LocalGet(1),
-                    Instr::RefAsNonNull,
+                    string_bytes(),
                     Instr::I32Const(0),
                     Instr::LocalGet(3),
-                    Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+                    Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
                 ],
             },
             Instr::LocalGet(0),
@@ -724,7 +729,7 @@ fn builder_freeze_fn() -> FuncDef {
         name: "builder_freeze".into(),
         params: vec![ref_str_builder_null()],
         results: vec![ref_string()],
-        locals: vec![ValType::I32, ref_string_null(), ref_string_null()],
+        locals: vec![ValType::I32, ref_bytes_null(), ref_bytes_null()],
         body: vec![
             Instr::LocalGet(0),
             Instr::RefAsNonNull,
@@ -741,11 +746,16 @@ fn builder_freeze_fn() -> FuncDef {
             Instr::I32Eq,
             Instr::If {
                 result: Some(ref_string()),
-                then_body: vec![Instr::LocalGet(2), Instr::RefAsNonNull],
+                then_body: vec![
+                    Instr::LocalGet(2),
+                    Instr::RefAsNonNull,
+                    Instr::LocalGet(1),
+                    Instr::StructNew(T_STRING.into()),
+                ],
                 else_body: vec![
                     Instr::I32Const(0),
                     Instr::LocalGet(1),
-                    Instr::ArrayNew(T_STRING.into()),
+                    Instr::ArrayNew(T_BYTES.into()),
                     Instr::LocalSet(3),
                     Instr::LocalGet(1),
                     Instr::I32Eqz,
@@ -760,11 +770,13 @@ fn builder_freeze_fn() -> FuncDef {
                             Instr::RefAsNonNull,
                             Instr::I32Const(0),
                             Instr::LocalGet(1),
-                            Instr::ArrayCopy(T_STRING.into(), T_STRING.into()),
+                            Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
                         ],
                     },
                     Instr::LocalGet(3),
                     Instr::RefAsNonNull,
+                    Instr::LocalGet(1),
+                    Instr::StructNew(T_STRING.into()),
                 ],
             },
         ],

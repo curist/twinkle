@@ -1,0 +1,87 @@
+//! How a string is laid out: a struct with an array that begins with its bytes, and their number.
+//!
+//! The array can be longer than the string, and other strings can begin in the same array, see
+//! `concat` in `runtime/str.tw`. So the length of the array says nothing about a string, and its
+//! bytes may only be written before the string exists.
+//!
+//! All code that reads or makes strings goes through this module, so nothing else depends on the
+//! fields or on the first byte being the first in the array.
+
+use compiler.codegen.wasm_ir.{Instr, TypeDef, ValType}
+
+pub t_STRING := "rt_types__String"
+/// The bytes, in the same type of array as those of a vector.
+pub t_BYTES := "rt_types__ArrayByte"
+pub string_NULL := ValType.Ref(true, .Named(t_STRING))
+pub string_REF := ValType.Ref(false, .Named(t_STRING))
+pub bytes_NULL := ValType.Ref(true, .Named(t_BYTES))
+pub bytes_REF := ValType.Ref(false, .Named(t_BYTES))
+/// Takes a string and gives its array, for a function that fills a new one.
+pub get_BYTES := Instr.StructGet(t_STRING, 0)
+/// Takes a string and gives its length.
+pub get_LENGTH := Instr.StructGet(t_STRING, 1)
+
+pub fn string_type(name: String, bytes: String) TypeDef {
+  .Struct(
+    name,
+    [
+      .{ name: .Some("bytes"), mutable: false, ty: .Ref(false, .Named(bytes)) },
+      .{ name: .Some("len"), mutable: false, ty: .I32 },
+    ],
+    .None,
+    true,
+  )
+}
+
+// ── Reading ─────────────────────────────────────────────────────────
+/// The byte of `string` at `at`, which must be within it.
+pub fn byte_of(string: Vector<Instr>, at: Vector<Instr>) Vector<Instr> {
+  string.append(get_BYTES).concat(at).append(.ArrayGetU(t_BYTES))
+}
+
+/// The bytes of a string, kept in a local by functions that read several.
+pub type LoadedBytes = .{ local: Int }
+
+pub fn load(b: LoadedBytes, string: Vector<Instr>) Vector<Instr> {
+  string.append(get_BYTES).append(.LocalSet(b.local))
+}
+
+pub fn byte(b: LoadedBytes, at: Vector<Instr>) Vector<Instr> {
+  [Instr.LocalGet(b.local)].concat(at).append(.ArrayGetU(t_BYTES))
+}
+
+/// Copies `count` bytes of `string` from `from` on into the array `target`, at `at`.
+pub fn copy_from(
+  string: Vector<Instr>,
+  from: Vector<Instr>,
+  count: Vector<Instr>,
+  target: Vector<Instr>,
+  at: Vector<Instr>,
+) Vector<Instr> {
+  target
+    .concat(at)
+    .concat(string)
+    .append(get_BYTES)
+    .concat(from)
+    .concat(count)
+    .append(.ArrayCopy(t_BYTES, t_BYTES))
+}
+
+// ── Making ──────────────────────────────────────────────────────────
+/// The string of the first `length` bytes of the array `bytes`.
+pub fn string_from(bytes: Vector<Instr>, length: Vector<Instr>) Vector<Instr> {
+  bytes.concat(length).append(.StructNew(t_STRING))
+}
+
+/// The string of the `count` bytes on the stack.
+pub fn string_of_stack(count: Int) Vector<Instr> {
+  string_from([.ArrayNewFixed(t_BYTES, count)], [.I32Const(count)])
+}
+
+/// The string of the bytes of `text`, for the runtime, which has no literals.
+pub fn string_of_text(text: String) Vector<Instr> {
+  codes := collect b in text {
+    Instr.I32Const(b.to_int())
+  }
+  codes.concat(string_of_stack(text.len()))
+}

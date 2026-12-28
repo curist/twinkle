@@ -25,7 +25,6 @@ arr_REF := ValType.Ref(false, .Named("rt_types__Array"))
 i32arr_NULL := ValType.Ref(true, .Named("rt_types__I32Array"))
 pvec_REF := ValType.Ref(false, .Named("rt_types__PVec"))
 pvec_NULL := ValType.Ref(true, .Named("rt_types__PVec"))
-string_NULL := ValType.Ref(true, .Named("rt_types__String"))
 boxed_INT_NULL := ValType.Ref(true, .Named("rt_types__BoxedInt"))
 vec_INTERNAL_NULL := ValType.Ref(true, .Named("rt_types__VecInternal"))
 t_PDICT := "rt_types__PDict"
@@ -33,7 +32,6 @@ t_HAMT_NODE := "rt_types__HamtNode"
 t_HAMT_ENTRY := "rt_types__HamtEntry"
 t_HAMT_COLLISION := "rt_types__HamtCollision"
 t_ARRAY := "rt_types__Array"
-t_STRING := "rt_types__String"
 t_BOXED_INT := "rt_types__BoxedInt"
 t_VEC_INTERNAL := "rt_types__VecInternal"
 

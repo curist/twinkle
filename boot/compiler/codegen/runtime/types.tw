@@ -4,6 +4,7 @@
 //! This module defines no functions — only type definitions that all
 //! other runtime modules reference.
 
+use compiler.codegen.runtime.string_layout.{string_type}
 use compiler.codegen.wasm_ir.{WasmModule}
 
 pub fn module() WasmModule {
@@ -11,14 +12,14 @@ pub fn module() WasmModule {
     namespace: "rt.types",
     types: [
       .Array("Array", .{ name: .None, mutable: true, ty: .Anyref }),
-      .Array("String", .{ name: .None, mutable: true, ty: .I8 }),
+      string_type("String", "ArrayByte"),
       .Array("Strings", .{ name: .None, mutable: true, ty: .Ref(true, .Named("String")) }),
       .Array("VecChildren", .{ name: .None, mutable: true, ty: .Ref(true, .Eq) }),
       .Array("I32Array", .{ name: .None, mutable: true, ty: .I32 }),
       .Array("ArrayI64", .{ name: .None, mutable: true, ty: .I64 }),
       .Array("ArrayBool", .{ name: .None, mutable: true, ty: .I32 }),
       .Array("ArrayF64", .{ name: .None, mutable: true, ty: .F64 }),
-      // Packed 1-byte leaf array backing PVecByte/MutVecByte — reads via
+      // Packed 1-byte leaf array backing PVecByte/MutVecByte and strings — reads via
       // array.get_u (unsigned) since i8 storage sign-extends otherwise.
       .Array("ArrayByte", .{ name: .None, mutable: true, ty: .I8 }),
       .Struct(

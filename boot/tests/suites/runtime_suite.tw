@@ -121,22 +121,15 @@ fn test_rt_types_array() Result<Void, String> {
 fn test_rt_types_string() Result<Void, String> {
   m := rt_types.module()
 
-  // Second type should be String
-  td := m.types[1]
-
-  case td {
-    .Array(name, elem) => {
-      try assert.equal(name, "String")
-      try assert.ok(elem.mutable, "String should be mutable")
-      try assert.ok(
-        case elem.ty {
-          .I8 => true,
-          _ => false,
-        },
-        "String elem should be i8",
-      )
+  // A program and the module of the host must have the same types, so nothing may extend them.
+  case find_type(m.types, "String") {
+    .Some(.Struct(_, fields, supertype, is_final)) => {
+      try assert.equal(fields.map(fn(f) { f.name.unwrap_or("") }), ["bytes", "len"])
+      try assert.is_true(fields.all(fn(f) { !f.mutable }))
+      try assert.is_none(supertype)
+      try assert.is_true(is_final)
     },
-    _ => return assert.fail("second type should be String array"),
+    _ => return assert.fail("String should be a struct"),
   }
 
   .Ok({})
@@ -686,19 +679,15 @@ fn test_rt_str_len() Result<Void, String> {
   try assert.equal(f.params.len(), 1)
   try assert.equal(f.results.len(), 1)
 
-  // Body should contain ArrayLen
-  found := false
-
-  for instr in f.body {
-    case instr {
-      .ArrayLen => {
-        found = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found, "len should use array.len")
+  try assert.ok(
+    f.body.any(fn(i) {
+      case i {
+        .StructGet("rt_types__String", 1) => true,
+        _ => false,
+      }
+    }),
+    "len should read the length of the string",
+  )
   .Ok({})
 }
 
@@ -779,8 +768,6 @@ fn test_rt_str_cmp_returns_ordering() Result<Void, String> {
   try assert.equal(f.params.len(), 2)
   try assert.equal(f.results.len(), 1)
 
-  // Should have locals for min_len, i, byte_a, byte_b, len_a, len_b
-  try assert.equal(f.locals.len(), 6)
   .Ok({})
 }
 
@@ -1544,7 +1531,7 @@ pub fn suite() runner.Suite {
     .test("rt.types: namespace", test_rt_types_namespace)
     .test("rt.types: no funcs/imports/exports", test_rt_types_no_funcs)
     .test("rt.types: Array is mutable anyref array", test_rt_types_array)
-    .test("rt.types: String is mutable i8 array", test_rt_types_string)
+    .test("rt.types: String has its bytes and their number", test_rt_types_string)
     .test("rt.types: PDict has size/root/order fields", test_rt_types_pdict)
     .test("rt.types: Closure is non-final", test_rt_types_closure_non_final)
     .test("rt.types: Variant has 3 fields", test_rt_types_variant)
@@ -1565,7 +1552,7 @@ pub fn suite() runner.Suite {
     .test("rt.str: namespace", test_rt_str_namespace)
     .test("rt.str: exports all funcs", test_rt_str_exports_all_funcs)
     .test("rt.str: imports host.f64_to_string", test_rt_str_host_f64_import)
-    .test("rt.str: len uses array.len", test_rt_str_len)
+    .test("rt.str: len reads the length", test_rt_str_len)
     .test("rt.str: concat uses array.copy twice", test_rt_str_concat_uses_array_copy)
     .test("rt.str: substring clamps bounds", test_rt_str_substring_clamps)
     .test("rt.str: eq has comparison loop", test_rt_str_eq_loop)

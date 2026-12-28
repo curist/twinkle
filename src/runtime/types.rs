@@ -5,6 +5,8 @@ use crate::wasm::ir::*;
 /// correctly qualified and do not need linker rewriting.
 pub const T_ARRAY: &str = "rt_types__Array";
 pub const T_STRING: &str = "rt_types__String";
+/// The bytes of a string.
+pub const T_BYTES: &str = "rt_types__Bytes";
 pub const T_STR_BUILDER: &str = "rt_types__StrBuilder";
 pub const T_HAMT_ENTRY: &str = "rt_types__HamtEntry";
 pub const T_HAMT_NODE: &str = "rt_types__HamtNode";
@@ -43,6 +45,33 @@ pub fn ref_array_null() -> ValType {
         heap: HeapType::Named(T_ARRAY.into()),
     }
 }
+/// Takes a string and gives the array of its bytes.
+pub fn string_bytes() -> Instr {
+    Instr::StructGet(T_STRING.into(), 0)
+}
+
+/// Takes a string and gives its length.
+pub fn string_len() -> Instr {
+    Instr::StructGet(T_STRING.into(), 1)
+}
+
+/// Makes a string of the `count` bytes on the stack.
+pub fn string_of_stack(count: u32) -> [Instr; 3] {
+    [
+        Instr::ArrayNewFixed(T_BYTES.into(), count),
+        Instr::I32Const(count as i32),
+        Instr::StructNew(T_STRING.into()),
+    ]
+}
+
+/// Ref-to-Bytes (nullable)
+pub fn ref_bytes_null() -> ValType {
+    ValType::Ref {
+        nullable: true,
+        heap: HeapType::Named(T_BYTES.into()),
+    }
+}
+
 /// Ref-to-String (non-null)
 pub fn ref_string() -> ValType {
     ValType::Ref {
@@ -186,10 +215,9 @@ pub fn make() -> ModuleIR {
         },
     });
 
-    // (type $String (array (mut i8)))
-    // Mutable so we can write during construction; "immutable by convention" at the API level.
+    // (type $Bytes (array (mut i8)))
     m.types.push(TypeDef::Array {
-        name: "String".into(),
+        name: "Bytes".into(),
         elem: FieldDef {
             name: None,
             mutable: true,
@@ -197,9 +225,33 @@ pub fn make() -> ModuleIR {
         },
     });
 
-    // (type $StrBuilder (struct (field $len (mut i32)) (field $buf (mut (ref $String)))))
+    // (type $String (struct (field $bytes (ref $Bytes)) (field $len i32)))
+    // The layout that the JS bridge and the boot compiler use, see
+    // boot/compiler/codegen/runtime/string_layout.tw.
+    m.types.push(TypeDef::Struct {
+        name: "String".into(),
+        supertype: None,
+        non_final: false,
+        fields: vec![
+            FieldDef {
+                name: Some("bytes".into()),
+                mutable: false,
+                ty: ValType::Ref {
+                    nullable: false,
+                    heap: HeapType::Named("Bytes".into()),
+                },
+            },
+            FieldDef {
+                name: Some("len".into()),
+                mutable: false,
+                ty: ValType::I32,
+            },
+        ],
+    });
+
+    // (type $StrBuilder (struct (field $len (mut i32)) (field $buf (mut (ref $Bytes)))))
     // Transient growable byte buffer for the string-builder optimization. Internal
-    // only; never escapes to user code. Must come after $String (it refs it).
+    // only; never escapes to user code. Must come after $Bytes (it refs it).
     m.types.push(TypeDef::Struct {
         name: "StrBuilder".into(),
         supertype: None,
@@ -215,7 +267,7 @@ pub fn make() -> ModuleIR {
                 mutable: true,
                 ty: ValType::Ref {
                     nullable: false,
-                    heap: HeapType::Named("String".into()),
+                    heap: HeapType::Named("Bytes".into()),
                 },
             },
         ],

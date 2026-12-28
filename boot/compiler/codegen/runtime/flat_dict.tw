@@ -20,6 +20,7 @@
 
 use compiler.codegen.runtime.key_form.{KeyForm, object_keys, raw_key_forms}
 use compiler.codegen.runtime.owned_vec.{add_functions}
+use compiler.codegen.runtime.string_layout.{t_STRING}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, Instr, TypeDef, ValType, WasmModule}
 
 t_DICT := "rt_types__PDict"
@@ -29,7 +30,6 @@ t_ORDER := "rt_types__PVec"
 t_SLOTS := "rt_types__ArrayI64"
 t_ENTRIES := "rt_types__Array"
 t_INT := "rt_types__BoxedInt"
-t_STRING := "rt_types__String"
 // Entries of a dict, not counting the removed ones.
 pd_SIZE := 0
 // The tree. Null while the dict is flat, like the order.

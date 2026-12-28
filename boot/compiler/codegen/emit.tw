@@ -64,8 +64,8 @@ use compiler.codegen.emit.variant_locals.{
 }
 use compiler.codegen.emit.variants as variant_emit
 use compiler.codegen.growing_arrays.{builder_steps, find_growing_arrays}
-use compiler.codegen.intrinsics.{bytes_array}
 use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
+use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH, t_BYTES}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
@@ -315,13 +315,13 @@ pub fn emit_module(
       name: "string_utf8_bytes_helper",
       as_sym: "string_utf8_bytes_helper",
       params: [.Ref(true, .Named("rt_types__String"))],
-      results: [.Ref(false, .Named(bytes_array))],
+      results: [.Ref(false, .Named(t_BYTES))],
     })
     .append(.{
       module: "codegen.intrinsics",
       name: "string_from_utf8_helper",
       as_sym: "string_from_utf8_helper",
-      params: [.Ref(true, .Named(bytes_array))],
+      params: [.Ref(true, .Named(t_BYTES))],
       results: [.Ref(true, .Named("rt_types__String"))],
     })
     .append(.{
@@ -3151,9 +3151,7 @@ fn emit_intrinsic_string_get(
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
 
   // Nested sub-bodies must use fresh []
-  found := emit_atom(args[0], ctx, [])
-    .concat(emit_checked_i32_narrow(args[1], ctx, []))
-    .append(.ArrayGetU("rt_types__String"))
+  found := byte_of(emit_atom(args[0], ctx, []), emit_checked_i32_narrow(args[1], ctx, []))
 
   // Bounds check in i64 domain
   buf2 := emit_atom(args[1], ctx, buf) // index (i64)
@@ -3165,7 +3163,7 @@ fn emit_intrinsic_string_get(
     result_idx,
     sum_layout,
     found,
-    buf5.append(.ArrayLen).append(.I64ExtendI32U).append(.I64LtS).append(.I32And),
+    buf5.append(get_LENGTH).append(.I64ExtendI32U).append(.I64LtS).append(.I32And),
   )
 }
 
@@ -3208,10 +3206,8 @@ fn emit_utf8_boundary_check(
 ) Vector<Instr> {
   // if idx > 0 && idx < len: check (s[idx] & 0xC0) != 0x80
   // The check sub-body is a nested Wasm control flow body — use fresh []
-  check_buf1 := emit_atom(str_atom, ctx, [])
-  check_buf2 := emit_checked_i32_narrow(idx_atom, ctx, check_buf1)
-  check: Vector<Instr> = check_buf2
-    .append(.ArrayGetU("rt_types__String"))
+  byte := byte_of(emit_atom(str_atom, ctx, []), emit_checked_i32_narrow(idx_atom, ctx, []))
+  check: Vector<Instr> = byte
     .append(.I32Const(192))
     .append(.I32And)
     .append(.I32Const(128))
@@ -3222,7 +3218,7 @@ fn emit_utf8_boundary_check(
   buf4 := emit_atom(idx_atom, ctx, buf3)
   buf5 := emit_atom(str_atom, ctx, buf4)
   buf5
-    .append(.ArrayLen)
+    .append(get_LENGTH)
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)
@@ -3238,10 +3234,8 @@ fn emit_utf8_boundary_check_clamped(
   // Like emit_utf8_boundary_check but uses clamped idx (max(idx, 0) as i32).
   // if clamped_idx > 0 && clamped_idx < len: check (s[clamped_idx] & 0xC0) != 0x80
   // Build the check body
-  check_buf1 := emit_atom(str_atom, ctx, [])
-  check_buf2 := emit_clamped_i32(idx_atom, ctx, check_buf1)
-  check: Vector<Instr> = check_buf2
-    .append(.ArrayGetU("rt_types__String"))
+  byte := byte_of(emit_atom(str_atom, ctx, []), emit_clamped_i32(idx_atom, ctx, []))
+  check: Vector<Instr> = byte
     .append(.I32Const(192))
     .append(.I32And)
     .append(.I32Const(128))
@@ -3253,7 +3247,7 @@ fn emit_utf8_boundary_check_clamped(
   buf3 := buf2.append(.I32Const(0)).append(.I32GtU)
   buf4 := emit_clamped_i32(idx_atom, ctx, buf3)
   buf5 := emit_atom(str_atom, ctx, buf4)
-  buf5.append(.ArrayLen).append(.I32LtU).append(.I32And).append(.If(.None, check, []))
+  buf5.append(get_LENGTH).append(.I32LtU).append(.I32And).append(.If(.None, check, []))
 }
 
 // ── char_code_at ───────────────────────────────────────────────────────
@@ -3269,15 +3263,14 @@ fn emit_intrinsic_char_code_at(
   buf4 := emit_atom(args[1], ctx, buf3)
   buf5 := emit_atom(args[0], ctx, buf4)
   buf6 := buf5
-    .append(.ArrayLen)
+    .append(get_LENGTH)
     .append(.I64ExtendI32U)
     .append(.I64LtS)
     .append(.I32And)
     .append(.I32Eqz)
   buf7 := buf6.append(.If(.None, [.Unreachable], []))
-  buf8 := emit_atom(args[0], ctx, buf7)
-  buf9 := emit_checked_i32_narrow(args[1], ctx, buf8)
-  buf9.append(.ArrayGetU("rt_types__String")).append(.I64ExtendI32U).append(.LocalSet(result_idx))
+  byte := byte_of(emit_atom(args[0], ctx, buf7), emit_checked_i32_narrow(args[1], ctx, []))
+  byte.append(.I64ExtendI32U).append(.LocalSet(result_idx))
 }
 
 // ── from_char_code: Int → Option<String> ───────────────────────────────
