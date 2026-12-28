@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
 GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
-              'vectors', 'vector_flows', 'large_vectors', 'index_writes', 'captures', 'function_values',
+              'vectors', 'vector_flows', 'large_vectors', 'index_writes', 'captures', 'function_values', 'options',
               'dicts']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"

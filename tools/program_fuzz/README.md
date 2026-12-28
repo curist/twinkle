@@ -32,6 +32,7 @@ python3 tools/program_fuzz/run.py --help
 | `captures` | closures that capture vectors, records and closures, and update what they captured | the same statements in Python |
 | `dicts` | dicts from empty to some thousand entries under several names, in records, vectors, enums, cells, closures, tasks and other dicts, updated in turn, also while a loop goes over them | the same operations on dicts in Python that are never changed |
 | `function_values` | functions of every kind as values, sent through each place that a value can take | a model |
+| `options` | options and results of random types that functions take, return, leave early with and keep in records, vectors, cells and closures, called directly, last, as values and through variables of the program | the same functions in Python |
 
 ## A failure
 

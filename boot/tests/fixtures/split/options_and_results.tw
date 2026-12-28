@@ -489,7 +489,7 @@ for n in 0..5 {
 }
 println("${done(true).is_ok()} ${twice(false).err().unwrap_or("fine")} ${twice(true) == .Ok({})}")
 println("${failing(1).is_ok()} ${failing(2).is_ok()}")
-println(dig(5000).unwrap_or(-1))
+println(dig(200000).unwrap_or(-1))
 
 // Variables of the program itself.
 top: Int? = .Some(1)
