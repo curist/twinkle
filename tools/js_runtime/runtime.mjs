@@ -319,7 +319,12 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
     const marshalArgs = makeMarshalArgs(args ?? meta?.args);
     const ret = meta?.ret;
     let bridgedFn;
-    if (jspi && !sync) {
+    if (recv === Math && meta?.ret === "f64" && meta.args.every((kind) => kind === "f64")) {
+      // No function of Math returns a Promise, and floats need no conversion.
+      // `Float.sin` and the like come this way, and engines know these functions
+      // when they are imported as they are.
+      bridgedFn = fn;
+    } else if (jspi && !sync) {
       // JSPI mode: async wrapper so Promise-returning JS functions suspend
       // Wasm. In task-enabled programs, route the suspension through the
       // cooperative scheduler so other runnable tasks can make progress while

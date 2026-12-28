@@ -260,3 +260,21 @@ test("a Promise from an extern marked sync is an error that names it", async () 
   }
   assert.match(thrown + err, /probe\.later returned a Promise, but the host declared it with "sync: true"/);
 });
+
+test("functions of Math are called without suspending the program", async () => {
+  const log = [];
+  const record = { sync: true, fn: (label) => {
+    log.push(label);
+    if (label === "one") queueMicrotask(() => log.push("job"));
+  } };
+  const source = `use @std.math
+extern probe fn record(label: String)
+x := 0.5
+probe.record("one")
+x = x.sin() + x.cos().pow(2.0) + math.random()
+probe.record("two")
+println(x > 0.0)
+`;
+  await runSource(source, { imports: { probe: { record } }, stdout: { write() {} } });
+  assert.deepEqual(log.slice(0, 2), ["one", "two"]);
+});
