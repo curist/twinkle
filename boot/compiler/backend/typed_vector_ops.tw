@@ -12,14 +12,14 @@ use compiler.backend.local_monos.{collect_pattern_monos}
 use compiler.backend.prepared_ir.{CaptureParam}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
-use compiler.elem_family.{ElemFamily, all_families, elem_family_of}
+use compiler.elem_family.{all_families, elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.raw_key.{raw_key_of, raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
 // What to call instead, by function id and family.
-type Forms = .{
+pub type Forms = .{
   // Decided by the type of the first argument.
   by_operand: Dict<Int, Dict<String, FuncId>>,
   // Decided by the type of the result.
@@ -38,7 +38,7 @@ pub fn use_typed_ops(
   captures: Dict<Int, Vector<CaptureParam>>,
   builtins: BuiltinRegistry,
 ) AnfModule {
-  forms := forms_of(all_families(), builtins)
+  forms := typed_forms(builtins)
   anf.functions = collect func in anf.functions {
     ctx := Ctx.{
       forms,
@@ -51,7 +51,8 @@ pub fn use_typed_ops(
   anf
 }
 
-fn forms_of(families: Vector<ElemFamily>, b: BuiltinRegistry) Forms {
+pub fn typed_forms(b: BuiltinRegistry) Forms {
+  families := all_families()
   typed := fn(name: String) Dict<String, FuncId> {
     out: Dict<String, FuncId> = Dict.new()
     for f in families {
@@ -116,21 +117,30 @@ fn type_of(ctx: Ctx, atom: Atom) MonoType? {
   }
 }
 
-fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId? {
-  operand := fn() MonoType? { ctx.type_of(try args.first()) }
-  case ctx.forms.by_key.get(fid.id) {
-    .Some(forms) => return case try operand() {
-      .Dict(key, _) => forms.get((try raw_key_of(key)).suffix),
+/// The operation that a call of `fid` leads to when its first argument and its result have
+/// these types. `.None` when it is `fid` itself.
+pub fn form_for(forms: Forms, fid: FuncId, operand: fn() MonoType?, result: fn() MonoType?) FuncId? {
+  case forms.by_key.get(fid.id) {
+    .Some(by_key) => return case try operand() {
+      .Dict(key, _) => by_key.get((try raw_key_of(key)).suffix),
       _ => .None,
     },
     .None => {},
   }
-  (forms, ty) := case ctx.forms.by_operand.get(fid.id) {
-    .Some(forms) => (forms, operand()),
-    .None => (try ctx.forms.by_result.get(fid.id), ctx.locals.get(result.id)),
+  (by_family, ty) := case forms.by_operand.get(fid.id) {
+    .Some(found) => (found, operand()),
+    .None => (try forms.by_result.get(fid.id), result()),
   }
   fam := try elem_family_of(try ty)
-  forms.get(fam.mono_key)
+  by_family.get(fam.mono_key)
+}
+
+fn typed_form(ctx: Ctx, result: LocalId, fid: FuncId, args: Vector<Atom>) FuncId? {
+  ctx.forms.form_for(
+    fid,
+    fn() { ctx.type_of(try args.first()) },
+    fn() { ctx.locals.get(result.id) },
+  )
 }
 
 fn rewrite(ctx: Ctx, body: AnfExpr) AnfExpr {

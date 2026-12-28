@@ -29,6 +29,7 @@ i64arr_REF := ValType.Ref(false, .Named("rt_types__ArrayI64"))
 mutdict_ARENA_ENTRY_NULL := ValType.Ref(true, .Named("rt_types__MutDictArenaEntryI64"))
 pvec_REF := ValType.Ref(false, .Named("rt_types__PVec"))
 pvec_NULL := ValType.Ref(true, .Named("rt_types__PVec"))
+pvec_F64_REF := ValType.Ref(false, .Named("rt_types__PVecF64"))
 string_NULL := ValType.Ref(true, .Named("rt_types__String"))
 boxed_INT_NULL := ValType.Ref(true, .Named("rt_types__BoxedInt"))
 vec_INTERNAL_NULL := ValType.Ref(true, .Named("rt_types__VecInternal"))
@@ -38,7 +39,6 @@ t_HAMT_ENTRY := "rt_types__HamtEntry"
 t_HAMT_COLLISION := "rt_types__HamtCollision"
 t_MUTDICT_ARENA_ENTRY := "rt_types__MutDictArenaEntryI64"
 t_ARRAY := "rt_types__Array"
-t_PVEC := "rt_types__PVec"
 t_STRING := "rt_types__String"
 t_BOXED_INT := "rt_types__BoxedInt"
 t_VEC_INTERNAL := "rt_types__VecInternal"
@@ -83,6 +83,7 @@ pub fn module() WasmModule {
     compact_fn(),
     bench_builder_rotation_fn(),
     bench_builders_fn(),
+    timings_vector_fn(),
     bench_timings_fn(),
     bench_arena_trace_fn(),
     bench_mutable_arena_make_fn(),
@@ -181,6 +182,27 @@ pub fn module() WasmModule {
       },
       .{
         module: "rt.arr",
+        name: "builder_new_f64",
+        as_sym: "arr_builder_new_f64",
+        params: [],
+        results: [arr_REF],
+      },
+      .{
+        module: "rt.arr",
+        name: "builder_push_f64",
+        as_sym: "arr_builder_push_f64",
+        params: [arr_NULL, .Anyref],
+        results: [],
+      },
+      .{
+        module: "rt.arr",
+        name: "builder_freeze_f64",
+        as_sym: "arr_builder_freeze_f64",
+        params: [arr_NULL],
+        results: [pvec_F64_REF],
+      },
+      .{
+        module: "rt.arr",
         name: "make_empty",
         as_sym: "arr_make_empty",
         params: [],
@@ -196,14 +218,14 @@ pub fn module() WasmModule {
       GlobalDef.{
         name: "builder_bench_timings",
         mutable: true,
-        ty: pvec_NULL,
-        init: [.RefNull(.Named(t_PVEC))],
+        ty: arr_NULL,
+        init: [.RefNull(.Named(t_ARRAY))],
       },
       GlobalDef.{
         name: "arena_bench_timings",
         mutable: true,
-        ty: pvec_NULL,
-        init: [.RefNull(.Named(t_PVEC))],
+        ty: arr_NULL,
+        init: [.RefNull(.Named(t_ARRAY))],
       },
       GlobalDef.{ name: "arena_bench_rotation", mutable: true, ty: .I32, init: [.I32Const(0)] },
     ].concat(dict_hash.secrets()),
@@ -2443,14 +2465,13 @@ fn bench_builder_rotation_fn() FuncDef {
 
 // ── bench_builders(dict) -> PVec<PDict> ─────────────────────────────────────
 // Spike-only A/B harness. Dense preparation happens exactly once, including
-// the compact seam's node_get value recovery. All builders then consume that
+// the lookup of each value. All builders then consume that
 // same HamtEntry array. Timings are milliseconds from twinkle_runtime.now.
 fn bench_builders_fn() FuncDef {
   // p0=dict; L1=flat, L2=capacity, L3=dense, L4=keys, L5=i, L6=j,
   // L7=key, L8=hash, L9=val, L10=sequential, L11=editable, L12=bottom_up,
   // L13=order, L14=keys_trim, L15=metrics, L16=results, L17=t0,
-  // L18..L22=prep/sequential/editable/bottom_up/order ms, L23=metrics_pvec,
-  // L24=old_root
+  // L18..L22=prep/sequential/editable/bottom_up/order ms
   .{
     name: "bench_builders",
     params: [pdict_NULL],
@@ -2478,21 +2499,13 @@ fn bench_builders_fn() FuncDef {
       .F64,
       .F64,
       .F64,
-      pvec_NULL,
-      hamt_NODE_NULL,
     ],
     body: [
-      // Dense preparation: cached hash + key + node_get value + order index.
+      // Dense preparation: hash + key + value + order index. The dict may have either form.
       .Call("host_now"),
       .LocalSet(17),
       .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(t_PDICT, pd_ROOT),
-      .LocalSet(24),
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(t_PDICT, pd_ORDER),
-      .Call("arr_to_array"),
+      .Call("order_array"),
       .LocalSet(1),
       .LocalGet(1),
       .RefAsNonNull,
@@ -2536,11 +2549,9 @@ fn bench_builders_fn() FuncDef {
                   .LocalGet(7),
                   .Call("hash_key"),
                   .LocalSet(8),
-                  .LocalGet(24),
-                  .LocalGet(8),
-                  .I32Const(0),
+                  .LocalGet(0),
                   .LocalGet(7),
-                  .Call("node_get"),
+                  .Call("get"),
                   .LocalSet(9),
                   .LocalGet(3),
                   .RefAsNonNull,
@@ -2766,7 +2777,7 @@ fn bench_builders_fn() FuncDef {
       .LocalGet(17),
       .F64Sub,
       .LocalSet(22),
-      // Cache boxed metrics for bench_timings().
+      // Keep the metrics for bench_timings().
       .LocalGet(18),
       .StructNew("rt_types__BoxedFloat"),
       .LocalGet(19),
@@ -2780,10 +2791,6 @@ fn bench_builders_fn() FuncDef {
       .ArrayNewFixed(t_ARRAY, 5),
       .LocalSet(15),
       .LocalGet(15),
-      .RefAsNonNull,
-      .Call("arr_from_array"),
-      .LocalSet(23),
-      .LocalGet(23),
       .GlobalSet("builder_bench_timings"),
       // Return sequential/editable/bottom-up PDicts in fixed order.
       .LocalGet(6),
@@ -2813,14 +2820,60 @@ fn bench_builders_fn() FuncDef {
   }
 }
 
+// ── timings_vector(timings: Array of BoxedFloat) -> PVecF64 ───────────────────
+// A new vector for each caller, who owns it.
+fn timings_vector_fn() FuncDef {
+  // p0=timings; L1=builder, L2=i
+  .{
+    name: "timings_vector",
+    params: [arr_NULL],
+    results: [pvec_F64_REF],
+    locals: [arr_NULL, .I32],
+    body: [
+      .Call("arr_builder_new_f64"),
+      .LocalSet(1),
+      .Loop(
+        "next",
+        .None,
+        [
+          .LocalGet(2),
+          .LocalGet(0),
+          .RefAsNonNull,
+          .ArrayLen,
+          .I32LtS,
+          .If(
+            .None,
+            [
+              .LocalGet(1),
+              .LocalGet(0),
+              .RefAsNonNull,
+              .LocalGet(2),
+              .ArrayGet(t_ARRAY),
+              .Call("arr_builder_push_f64"),
+              .LocalGet(2),
+              .I32Const(1),
+              .I32Add,
+              .LocalSet(2),
+              .Br("next"),
+            ],
+            [],
+          ),
+        ],
+      ),
+      .LocalGet(1),
+      .Call("arr_builder_freeze_f64"),
+    ],
+  }
+}
+
 // Return phase timings from the most recent bench_builders call.
 fn bench_timings_fn() FuncDef {
   .{
     name: "bench_timings",
     params: [],
-    results: [pvec_REF],
+    results: [pvec_F64_REF],
     locals: [],
-    body: [.GlobalGet("builder_bench_timings"), .RefAsNonNull],
+    body: [.GlobalGet("builder_bench_timings"), .Call("timings_vector")],
   }
 }
 
@@ -3609,7 +3662,7 @@ fn bench_arena_layouts_fn() FuncDef {
   // p0=n, p1=k, p2=stride; L3=capacity/physical_len, L4=m_base,
   // L5=h_base, L6=h_live_base, L7=m, L8=h, L9=h_live, L10=m_dense,
   // L11=h_dense, L12=m_dict, L13=h_dict, L14=t0, L15..L24=timings,
-  // L25=metrics, L26=metrics_pvec, L27=results, L28=m_base_entry,
+  // L25=metrics, L26=unused, L27=results, L28=m_base_entry,
   // L29=h_base_entry, L30=verify_i, L31=expected_key, L32=expected_hash,
   // L33=keys, L34=hashes, L35..L44=added timings/totals,
   // L45=m_churn_clone, L46=h_churn_clone, L47=h_churn_live_clone
@@ -3641,7 +3694,7 @@ fn bench_arena_layouts_fn() FuncDef {
       .F64,
       .F64,
       arr_NULL,
-      pvec_NULL,
+      arr_NULL,
       arr_NULL,
       mutdict_ARENA_ENTRY_NULL,
       hamt_ENTRY_NULL,
@@ -4251,7 +4304,7 @@ fn bench_arena_layouts_fn() FuncDef {
       .LocalGet(42),
       .F64Add,
       .LocalSet(44),
-      // Publish the eighteen fixed-order metrics through a temporary PVec global.
+      // Publish the eighteen fixed-order metrics through a global.
       .LocalGet(35),
       .StructNew("rt_types__BoxedFloat"),
       .LocalGet(36),
@@ -4291,10 +4344,6 @@ fn bench_arena_layouts_fn() FuncDef {
       .ArrayNewFixed(t_ARRAY, 18),
       .LocalSet(25),
       .LocalGet(25),
-      .RefAsNonNull,
-      .Call("arr_from_array"),
-      .LocalSet(26),
-      .LocalGet(26),
       .GlobalSet("arena_bench_timings"),
       // Alternate the next sample; result and timing slots remain semantic.
       .I32Const(1),
@@ -4316,9 +4365,9 @@ fn bench_arena_timings_fn() FuncDef {
   .{
     name: "bench_arena_timings",
     params: [],
-    results: [pvec_REF],
+    results: [pvec_F64_REF],
     locals: [],
-    body: [.GlobalGet("arena_bench_timings"), .RefAsNonNull],
+    body: [.GlobalGet("arena_bench_timings"), .Call("timings_vector")],
   }
 }
 

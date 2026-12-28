@@ -24,6 +24,8 @@ use .suites.backend_verify_suite
 use .suites.base_env_guardrail_suite
 use .suites.builder_region_suite
 use .suites.builtin_identity_collision_suite
+use .suites.builtin_vector_storage_suite
+use .suites.builtin_vectors_suite
 use .suites.builtins_canonical_suite
 use .suites.builtins_suite
 use .suites.bundle_suite
@@ -329,6 +331,8 @@ runner.run_all([
   value_alias_suite.suite(),
   vector_model_suite.suite(),
   vector_repr_agreement_suite.suite(),
+  builtin_vector_storage_suite.suite(),
+  builtin_vectors_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
   debug_section_suite.suite(),
