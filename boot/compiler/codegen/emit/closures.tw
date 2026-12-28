@@ -3,10 +3,17 @@
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId, SlotInfo}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
-use compiler.codegen.emit.context.{EmitCtx, LocalEntry, lookup_func_sym, lookup_slot}
-use compiler.codegen.emit.layout_helpers.{cached_layout_of}
+use compiler.codegen.emit.context.{
+  EmitCtx, Expected, LocalEntry, expected, lookup_func_sym, lookup_slot,
+}
+use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx}
+use compiler.codegen.emit.split_values.{
+  load_parts, load_whole, parts_of_object, split_locals, store_parts, store_whole,
+}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
+use compiler.codegen.wasm_layout.{
+  layout_of_backend, part_types, passed_types, result_types, travels_in_parts,
+}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{family_by_pvec_name}
@@ -14,6 +21,7 @@ use compiler.mono_type.{MonoType}
 
 pub type ClosureEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
+  emit_atom_for_expected: fn(PreparedAtom, Expected, EmitCtx, Vector<Instr>) Vector<Instr>,
   atom_mono: fn(PreparedAtom, EmitCtx) MonoType,
 }
 
@@ -28,7 +36,10 @@ pub fn emit_make_closure(fid: FuncId, free_vars: Vector<SlotId>, ctx: EmitCtx, b
 
   for fv in free_vars {
     entry := lookup_slot(ctx, fv)
-    env_buf = .append(.LocalGet(entry.index))
+    env_buf = case entry.split {
+      .Some(split) => load_whole(split, ctx.registry, env_buf),
+      .None => env_buf.append(.LocalGet(entry.index)),
+    }
     env_buf = emit_box_to_anyref(entry.mono, ctx.backend, env_buf)
   }
 
@@ -136,13 +147,17 @@ fn try_emit_typed_closure_call(
       )
 
       for a in args {
-        typed_buf = fns.emit_atom(a, ctx, typed_buf)
+        typed_buf = emit_typed_arg(a, ctx, typed_buf, fns)
       }
 
       typed_buf = .append(.LocalGet(entry.index)).append(.RefCast(true, .Named(cl.closure_sym))).append(
         .StructGet(cl.closure_sym, 2),
       )
-      typed_buf = .append(.CallRef(cl.typed_func_type_sym)).append(.LocalSet(result_idx))
+      typed_buf = .append(.CallRef(cl.typed_func_type_sym))
+      typed_buf = case ctx.split_locals[result_idx] {
+        .Some(split) => store_parts(split, typed_buf),
+        .None => typed_buf.append(.LocalSet(result_idx)),
+      }
 
       // Fallback: the existing universal erased call, also writing result_idx.
       fallback_buf := emit_universal_closure_call(
@@ -163,6 +178,18 @@ fn try_emit_typed_closure_call(
       .Some(out)
     },
     _ => .None,
+  }
+}
+
+// Puts an argument on the stack the way the type of the function tells.
+fn emit_typed_arg(a: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>, fns: ClosureEmitFns) Vector<
+  Instr,
+> {
+  mono := fns.atom_mono(a, ctx)
+  if travels_in_parts(mono, ctx.env) {
+    fns.emit_atom_for_expected(a, expected(mono, ctx.env), ctx, buf)
+  } else {
+    fns.emit_atom(a, ctx, buf)
   }
 }
 
@@ -205,10 +232,7 @@ pub fn emit_global_closure_call(
   case result_mono {
     .Void => out.concat([.Drop, .I32Const(0), .RefI31, .LocalSet(result_idx)]),
     .Never => out,
-    _ => {
-      out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
-      out.append(.LocalSet(result_idx))
-    },
+    _ => store_whole(ctx, result_idx, emit_unbox_from_anyref(result_mono, ctx.backend, out)),
   }
 }
 
@@ -251,10 +275,7 @@ fn emit_universal_closure_call(
   case result_mono {
     .Void => out.concat([.Drop, .I32Const(0), .RefI31, .LocalSet(result_idx)]),
     .Never => out,
-    _ => {
-      out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
-      out.append(.LocalSet(result_idx))
-    },
+    _ => store_whole(ctx, result_idx, emit_unbox_from_anyref(result_mono, ctx.backend, out)),
   }
 }
 
@@ -266,6 +287,7 @@ fn emit_universal_closure_call(
 pub fn emit_closure_tail_call(
   sid: SlotId,
   args: Vector<PreparedAtom>,
+  result_idx: Int,
   result_mono: MonoType,
   ctx: EmitCtx,
   buf: Vector<Instr>,
@@ -292,7 +314,7 @@ pub fn emit_closure_tail_call(
 
       // Push concrete args (no boxing)
       for a in args {
-        typed_buf = fns.emit_atom(a, ctx, typed_buf)
+        typed_buf = emit_typed_arg(a, ctx, typed_buf, fns)
       }
 
       // Push typed funcref (field 2)
@@ -303,7 +325,14 @@ pub fn emit_closure_tail_call(
       typed_buf = .append(.ReturnCallRef(cl.typed_func_type_sym))
 
       // Fallback path: universal erased call + return
-      fallback_buf := emit_universal_closure_call_and_return(entry, args, result_mono, ctx, fns)
+      fallback_buf := emit_universal_closure_call_and_return(
+        entry,
+        args,
+        result_idx,
+        result_mono,
+        ctx,
+        fns,
+      )
 
       // Branch on whether the closure has the concrete struct
       out := buf
@@ -322,6 +351,7 @@ pub fn emit_closure_tail_call(
 fn emit_universal_closure_call_and_return(
   entry: LocalEntry,
   args: Vector<PreparedAtom>,
+  result_idx: Int,
   result_mono: MonoType,
   ctx: EmitCtx,
   fns: ClosureEmitFns,
@@ -361,6 +391,10 @@ fn emit_universal_closure_call_and_return(
     .Never => out.append(.Unreachable),
     _ => {
       out = emit_unbox_from_anyref(result_mono, ctx.backend, out)
+      out = case ctx.split_locals[result_idx] {
+        .Some(split) => load_parts(split, store_whole(ctx, result_idx, out)),
+        .None => out,
+      }
       out.append(.Return)
     },
   }
@@ -433,6 +467,12 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
     body = .append(.I32Const(i))
     body = .append(.ArrayGet("rt_types__Array"))
     body = emit_unbox_from_anyref(p.mono, ctx.backend, body)
+    if travels_in_parts(p.mono, ctx.env) {
+      sum := get_sum_layout_ctx(p.mono, ctx)
+      object := 2 + locals.len()
+      locals = .append(.Ref(true, .Named(sum.sym)))
+      body = parts_of_object(sum, [.LocalGet(object)], body.append(.LocalSet(object)))
+    }
   }
 
   body = .append(.Call(func_sym))
@@ -443,7 +483,14 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
       body = .append(.RefI31)
     },
     .Never => body = .append(.Unreachable),
-    _ => body = emit_box_to_anyref(func.return_mono, ctx.backend, body),
+    ret => if travels_in_parts(ret, ctx.env) {
+      sum := get_sum_layout_ctx(ret, ctx)
+      split := split_locals(sum, 2 + locals.len())
+      locals = .concat(part_types(sum))
+      body = load_whole(split, ctx.registry, store_parts(split, body))
+    } else {
+      body = emit_box_to_anyref(ret, ctx.backend, body)
+    },
   }
 
   .{ name: tramp_sym, params: [.Anyref, .Anyref], results: [.Anyref], locals, body }
@@ -466,27 +513,27 @@ fn emit_typed_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) Fu
     body = emit_capture_extract(cap, ctx, body)
   }
 
+  // Build typed functype params: [ref null ClosureEnv, param_types...]
+  params: Vector<ValType> = [.Ref(true, .Named("rt_types__ClosureEnv"))]
+
+  for mono in sig.param_types {
+    params = .concat(passed_types(mono, ctx.env))
+  }
+
   // Forward concrete args (params 1, 2, ...)
-  for _, i in func.params {
-    body = .append(.LocalGet(i + 1))
+  for i in 1..params.len() {
+    body = .append(.LocalGet(i))
   }
 
   // A tail call through a function value enters here, so this has to be a tail call
   // too; a plain call would leave one frame behind for each step of a recursion.
   body = .append(.ReturnCall(func_sym))
 
-  // Build typed functype params: [ref null ClosureEnv, param_types...]
-  params: Vector<ValType> = [.Ref(true, .Named("rt_types__ClosureEnv"))]
-
-  for mono in sig.param_types {
-    params = .append(val_type_of_mono(mono, ctx.env))
+  .{
+    name: typed_tramp_sym,
+    params,
+    results: result_types(func.return_mono, ctx.env),
+    locals: [],
+    body,
   }
-
-  results: Vector<ValType> = case func.return_mono {
-    .Void => [],
-    .Never => [],
-    _ => [val_type_of_mono(func.return_mono, ctx.env)],
-  }
-
-  .{ name: typed_tramp_sym, params, results, locals: [], body }
 }

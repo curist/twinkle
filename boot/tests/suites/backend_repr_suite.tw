@@ -5,7 +5,8 @@
 //!
 //!   - Primitive scalars: Int→I64, Float→F64, Bool/Byte→I32
 //!   - Typed refs: String, Vector, Dict → TypedRef
-//!   - Typed sums: Optional, Result, user sums → TypedSum
+//!   - Typed sums: Optional, Result, user sums → TypedSum, in variables SplitSum for those
+//!     that travel in parts
 //!   - Closures/functions → ClosureRef
 //!   - Opaque anyref: Void, Anyref_ → OpaqueAnyref
 //!   - Dead: Never → DeadValue (via DeadPlaceholder role)
@@ -125,6 +126,10 @@ fn assert_repr(mono: MonoType, expected: ReprKind) Result<Void, String> {
       .MutVec(_) => true,
       _ => false,
     },
+    .SplitSum(_) => case got {
+      .SplitSum(_) => true,
+      _ => false,
+    },
   }
 
   if repr_ok {
@@ -195,6 +200,10 @@ fn assert_slot_repr(pf: PreparedFunc, lid_id: Int, expected: ReprKind) Result<Vo
         },
         .MutVec(_) => case info.repr {
           .MutVec(_) => true,
+          _ => false,
+        },
+        .SplitSum(_) => case info.repr {
+          .SplitSum(_) => true,
           _ => false,
         },
       }
@@ -396,7 +405,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "Optional<Int> let-local gets TypedSum repr",
+      "Optional<Int> let-local is held in parts",
       fn() {
         // fn f(x: Int) Optional<Int> { let t0 = call(fn#99, [x]); t0 }
         body: AnfExpr = .Let(
@@ -411,7 +420,7 @@ pub fn suite() runner.Suite {
           mk_mono_map([10], [MonoType.Optional(.Int)]),
           .Optional(.Int),
         )
-        assert_slot_repr(pf, 10, .TypedSum(.Optional(.Int)))
+        assert_slot_repr(pf, 10, .SplitSum(.Optional(.Int)))
       },
     )
     .test(

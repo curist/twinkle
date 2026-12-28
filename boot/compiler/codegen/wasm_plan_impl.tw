@@ -15,13 +15,12 @@ use compiler.builtins.{BuiltinEntry, BuiltinRegistry, RuntimeInfo}
 use compiler.codegen.type_order.{type_def_deps, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType, enum_tag_field}
 use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmLayout, layout_of_backend, mono_to_key, val_type_of,
+  WasmClosureLayout, WasmLayout, WasmSumLayout, layout_of_backend, mono_to_key, val_type_of,
   variant_singleton_eligible,
 }
 use compiler.codegen.wasm_plan_scan.{ScanResult, scan_module_bodies}
 use compiler.codegen.wasm_plan_types.{
-  CaptureEntry, DenseTableEntry, FuncSigEntry, ModuleGlobalEntry, StringPoolEntry,
-  VariantSingletonEntry, WasmTypeRegistry,
+  CaptureEntry, DenseTableEntry, FuncSigEntry, ModuleGlobalEntry, StringPoolEntry, WasmTypeRegistry,
 }
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType, TypeId}
@@ -451,20 +450,36 @@ fn with_type_defs_and_index(
 // Register a shared immutable global for each eligible payload-free variant
 // literal that some body actually constructs. Keyed by "${sum.sym}#${vid}" so
 // emission can look it up from the use-site's sum layout and variant id.
+// Every option type has one for `.None`: wherever the object of an option is made from its
+// parts, it can be needed.
 fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: BackendContext) WasmTypeRegistry {
   for key, req in scan.nullary_variants {
     case layout_of_backend(req.mono, ctx) {
       .Sum(sum) => if variant_singleton_eligible(sum) {
-        reg.variant_singletons["${sum.sym}#${req.vid}"] = VariantSingletonEntry.{
-          global_sym: "variant_singleton_${mono_to_key(req.mono)}_v${req.vid}",
-          mono: req.mono,
-          vid: req.vid,
-        }
+        reg = register_variant_singleton(reg, mono_to_key(req.mono), sum, req.vid)
       } else {},
       _ => {},
     }
   }
 
+  for key, layout in reg.layout_cache {
+    case layout {
+      .Sum(sum) => if key.starts_with("opt_") {
+        reg = register_variant_singleton(reg, key, sum, 0)
+      },
+      _ => {},
+    }
+  }
+
+  reg
+}
+
+fn register_variant_singleton(reg: WasmTypeRegistry, type_key: String, sum: WasmSumLayout, vid: Int) WasmTypeRegistry {
+  reg.variant_singletons["${sum.sym}#${vid}"] = .{
+    global_sym: "variant_singleton_${type_key}_v${vid}",
+    sum,
+    vid,
+  }
   reg
 }
 
@@ -573,19 +588,10 @@ fn register_closure_func_type(reg: WasmTypeRegistry, layout: WasmClosureLayout) 
   case reg.type_index[layout.typed_func_type_sym] {
     .Some(_) => reg,
     .None => {
-      results: Vector<ValType> = []
-
-      case layout.result_type {
-        .Some(vt) => {
-          results = [vt]
-        },
-        .None => {},
-      }
-
       // Typed closure functype includes env as first param (ref null ClosureEnv)
       params: Vector<ValType> = [.Ref(true, HeapType.Named(layout.env_sym))]
       params = .concat(layout.param_types)
-      td := TypeDef.FuncType(layout.typed_func_type_sym, params, results)
+      td := TypeDef.FuncType(layout.typed_func_type_sym, params, layout.result_types)
       append_type_def(reg, layout.typed_func_type_sym, td)
     },
   }

@@ -7,6 +7,7 @@ use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of}
 use compiler.codegen.wasm_ir.{GlobalDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{WasmSumLayout}
+use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{VariantId}
 use compiler.mono_type.{MonoType, TypeId}
 
@@ -50,15 +51,28 @@ pub fn emit_variant_literal(
     _ => error("emit_variant_literal: expected Sum layout for type"),
   }
 
-  // Payload-free variant hoisted to a shared immutable global: read it back
-  // instead of allocating a fresh struct at every use site.
-  case ctx.registry.variant_singletons["${sum.sym}#${vid.id}"] {
-    .Some(entry) => return buf.append(.GlobalGet(entry.global_sym)),
-    .None => {},
+  if args.len() == 0 {
+    return buf.concat(shared_variant(sum, vid.id, ctx.registry))
   }
 
-  payload_types := sum.variants[vid.id].payload_types
-  out := buf.append(.I32Const(vid.id))
+  close_variant(
+    sum,
+    vid.id,
+    emit_payload(sum, vid.id, args, ctx, buf.append(.I32Const(vid.id)), fns),
+  )
+}
+
+/// Puts the payload of a variant on the stack.
+pub fn emit_payload(
+  sum: WasmSumLayout,
+  vid: Int,
+  args: Vector<PreparedAtom>,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: VariantEmitFns,
+) Vector<Instr> {
+  payload_types := sum.variants[vid].payload_types
+  out := buf
 
   for a, i in args {
     out = fns.emit_atom(a, ctx, out)
@@ -71,7 +85,16 @@ pub fn emit_variant_literal(
     )
   }
 
-  close_variant(sum, vid.id, out)
+  out
+}
+
+/// The value of a variant without a payload. There is one for the whole program, except of
+/// types that need a value for a field that has no default.
+pub fn shared_variant(sum: WasmSumLayout, vid: Int, reg: WasmTypeRegistry) Vector<Instr> {
+  case reg.variant_singletons["${sum.sym}#${vid}"] {
+    .Some(entry) => [.GlobalGet(entry.global_sym)],
+    .None => new_variant(sum, vid, []),
+  }
 }
 
 // Ends a new value of the variant. Its tag and payload are on the stack.

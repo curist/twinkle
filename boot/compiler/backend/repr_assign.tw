@@ -19,12 +19,15 @@
 //! ErasedSum is reserved for future use. It is not currently produced by this
 //! pass (it would require tracking which anyrefs previously held typed sums).
 
-use compiler.backend.prepared_ir.{PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo}
+use compiler.backend.prepared_ir.{
+  PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo, SlotRole,
+}
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{
-  WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, val_type_of_mono,
+  WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, travels_in_parts,
+  val_type_of_mono,
 }
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_by_pvec_name}
 use compiler.mono_type.{MonoType}
@@ -100,13 +103,18 @@ fn assign_repr_for_func(
       },
     }
     cache = result.cache
+    repr := if held_in_variable(info.role) {
+      in_parts(result.repr, env)
+    } else {
+      result.repr
+    }
 
     new_slots[sid_int] = .{
       slot: info.slot,
       source_local: info.source_local,
       role: info.role,
       mono: info.mono,
-      repr: result.repr,
+      repr,
       wasm_type: result.wasm_type,
     }
   }
@@ -114,6 +122,27 @@ fn assign_repr_for_func(
   pf.slots = new_slots
 
   .{ func: pf, cache }
+}
+
+// Captured values are stored in the closure, so they arrive whole.
+fn held_in_variable(role: SlotRole) Bool {
+  case role {
+    .Local => true,
+    .PatternLocal => true,
+    .Param => true,
+    _ => false,
+  }
+}
+
+fn in_parts(repr: ReprKind, env: ResolvedEnv) ReprKind {
+  case repr {
+    .TypedSum(mono) => if travels_in_parts(mono, env) {
+      .SplitSum(mono)
+    } else {
+      repr
+    },
+    _ => repr,
+  }
 }
 
 // ── Body scanning ────────────────────────────────────────────────────
@@ -359,6 +388,7 @@ fn wasm_type_of_repr_cached(
     .I32 => .{ val_type: .I32, cache },
     .TypedRef(m) => cached_val_type_of_mono(m, env, cache),
     .TypedSum(m) => cached_val_type_of_mono(m, env, cache),
+    .SplitSum(m) => cached_val_type_of_mono(m, env, cache),
     // A typed vector slot is physically its family's typed PVec struct,
     // independent of its semantic mono (still Vector<T>).
     .TypedVec(e) => .{ val_type: pvec_wasm_type(e), cache },

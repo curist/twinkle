@@ -1,7 +1,7 @@
 //! Shared wasm planner types used by the legacy planner, emitter, and tests.
 
 use compiler.codegen.wasm_ir.{ImportDef, TypeDef}
-use compiler.codegen.wasm_layout.{WasmLayout}
+use compiler.codegen.wasm_layout.{WasmLayout, WasmSumLayout}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
 
@@ -20,10 +20,10 @@ pub type StringPoolEntry = .{
 pub type ModuleGlobalEntry = .{ sym: String, mono: MonoType }
 
 // A payload-free variant value hoisted to a shared immutable module global.
-// Keyed in the registry by "${sum.sym}#${vid}". `mono`/`vid` let emission
+// Keyed in the registry by "${sum.sym}#${vid}". `sum`/`vid` let emission
 // rebuild the global's struct initializer; `global_sym` is the name read back
 // at each use site via global.get.
-pub type VariantSingletonEntry = .{ global_sym: String, mono: MonoType, vid: Int }
+pub type VariantSingletonEntry = .{ global_sym: String, sum: WasmSumLayout, vid: Int }
 
 // A dense integer/byte `case` over constant Int results, materialized as a flat
 // `rt_types__ArrayI64` lookup table built once via `array.new_fixed`. `values`

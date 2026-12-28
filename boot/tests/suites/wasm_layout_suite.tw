@@ -269,9 +269,10 @@ fn test_layout_closure_never_return() Result<Void, String> {
   l := layout_of(.Function([.Int], .Never), env)
 
   case l {
-    .Closure(c) => case c.result_type {
-      .None => .Ok({}),
-      .Some(_) => assert.fail("expected closure with Never return to have no result type"),
+    .Closure(c) => if c.result_types.len() == 0 {
+      .Ok({})
+    } else {
+      assert.fail("expected closure with Never return to have no result type")
     },
     _ => assert.fail("expected Closure layout"),
   }

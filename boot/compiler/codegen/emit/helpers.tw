@@ -33,6 +33,7 @@ pub fn repr_name(repr: ReprKind) String {
     .I32 => "I32",
     .TypedRef(_) => "TypedRef",
     .TypedSum(_) => "TypedSum",
+    .SplitSum(_) => "SplitSum",
     .TypedVec(_) => "TypedVec",
     .MutVec(_) => "MutVec",
     .ClosureRef => "ClosureRef",

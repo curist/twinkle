@@ -719,7 +719,7 @@ fn test_tail_closure_call_emits_return_call_ref() Result<Void, String> {
     env_sym: "rt_types__ClosureEnv",
     typed_func_type_sym: "$ft_${closure_key}",
     param_types: [ValType.I64],
-    result_type: .Some(ValType.I64),
+    result_types: [ValType.I64],
   })
 
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())

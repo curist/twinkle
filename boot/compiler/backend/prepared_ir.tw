@@ -64,6 +64,10 @@ pub type ReprKind = {
   // integer tag). Any exhaustive `case … ReprKind` — in the compiler and in the
   // backend_repr_suite tests — needs a matching `.MutVec(_)` arm.
   MutVec(ElemRepr),
+  // The tag and the payloads of an enum, each in a variable of its own. Only variables of a
+  // type that `travels_in_parts` are held this way. The Wasm type of the slot is that of the
+  // object, which is made where the value is needed whole.
+  SplitSum(MonoType),
 }
 
 // SlotInfo is the complete backend record for one physical slot.

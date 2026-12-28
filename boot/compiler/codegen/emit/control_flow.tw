@@ -3,9 +3,9 @@
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr}
 use compiler.codegen.emit.context.{EmitCtx, Expected, LabelPair, expected}
 use compiler.codegen.emit.helpers.{expr_always_diverges}
+use compiler.codegen.emit.split_values.{store_parts}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ResolvedEnv}
 
 pub type ControlEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -16,10 +16,18 @@ pub type ControlEmitFns = .{
 // mono-derived vt. When result_vt is Some (the result slot was retyped, e.g.
 // PVecI64), a typed arm coerces to it (a no-op) instead of being boxed to the
 // mono-derived PVec.
-pub fn arm_expected(result_vt: ValType?, result_mono: MonoType, env: ResolvedEnv) Expected {
+pub fn arm_expected(ctx: EmitCtx, result_idx: Int, result_vt: ValType?, result_mono: MonoType) Expected {
   case result_vt {
-    .Some(vt) => .{ vt: .Some(vt), mono: result_mono },
-    .None => expected(result_mono, env),
+    .Some(vt) => .{
+      vt: .Some(vt),
+      mono: result_mono,
+      form: if ctx.split_locals.has(result_idx) {
+        .Parts
+      } else {
+        .Whole
+      },
+    },
+    .None => expected(result_mono, ctx.env),
   }
 }
 
@@ -54,8 +62,18 @@ pub fn emit_if_op(
   out := fns.emit_atom(cond_e, ctx, buf)
 
   // Nested sub-bodies must use fresh []
-  then_instrs := fns.emit_expr(then_e, arm_expected(result_vt, result_mono, ctx.env), ctx, [])
-  else_instrs := fns.emit_expr(else_e, arm_expected(result_vt, result_mono, ctx.env), ctx, [])
+  then_instrs := fns.emit_expr(
+    then_e,
+    arm_expected(ctx, result_idx, result_vt, result_mono),
+    ctx,
+    [],
+  )
+  else_instrs := fns.emit_expr(
+    else_e,
+    arm_expected(ctx, result_idx, result_vt, result_mono),
+    ctx,
+    [],
+  )
   then_div := expr_always_diverges(then_e)
   else_div := expr_always_diverges(else_e)
 
@@ -70,13 +88,13 @@ pub fn emit_if_op(
     then_body := then_instrs
 
     if !then_div {
-      then_body = append_result_store(then_body, result_idx, result_mono)
+      then_body = append_result_store(ctx, then_body, result_idx, result_mono)
     }
 
     else_body := else_instrs
 
     if !else_div {
-      else_body = append_result_store(else_body, result_idx, result_mono)
+      else_body = append_result_store(ctx, else_body, result_idx, result_mono)
     }
 
     out.append(.If(.None, then_body, else_body))
@@ -123,19 +141,19 @@ fn emit_if_else_spine(
   buf: Vector<Instr>,
   fns: ControlEmitFns,
 ) Vector<Instr> {
-  nested := fns.emit_expr(tail, arm_expected(result_vt, result_mono, ctx.env), ctx, [])
-  nested = append_result_store(nested, result_idx, result_mono)
+  nested := fns.emit_expr(tail, arm_expected(ctx, result_idx, result_vt, result_mono), ctx, [])
+  nested = append_result_store(ctx, nested, result_idx, result_mono)
   i := frames.len() - 1
 
   for i >= 0 {
     frame := frames[i]
     then_body := fns.emit_expr(
       frame.then_expr,
-      arm_expected(result_vt, result_mono, ctx.env),
+      arm_expected(ctx, result_idx, result_vt, result_mono),
       ctx,
       [],
     )
-    then_body = append_result_store(then_body, result_idx, result_mono)
+    then_body = append_result_store(ctx, then_body, result_idx, result_mono)
     cond_instrs := fns.emit_atom(frame.condition, ctx, [])
     nested = cond_instrs.append(.If(.None, then_body, nested))
     i = .dec()
@@ -176,13 +194,20 @@ pub fn emit_loop_op(
   buf.append(.Block(break_label, .None, block_instrs))
 }
 
-pub fn append_result_store(body: Vector<Instr>, result_idx: Int, result_mono: MonoType) Vector<
-  Instr,
-> {
+/// Stores the value that a body leaves on the stack in the form of `arm_expected`.
+pub fn append_result_store(
+  ctx: EmitCtx,
+  body: Vector<Instr>,
+  result_idx: Int,
+  result_mono: MonoType,
+) Vector<Instr> {
   case result_mono {
     // Void result slot is never inspected — skip the dead i31(0) sentinel store.
     .Void => body,
     .Never => body,
-    _ => body.append(.LocalSet(result_idx)),
+    _ => case ctx.split_locals[result_idx] {
+      .Some(split) => store_parts(split, body),
+      .None => body.append(.LocalSet(result_idx)),
+    },
   }
 }

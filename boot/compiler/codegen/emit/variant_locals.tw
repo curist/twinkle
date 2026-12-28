@@ -13,12 +13,13 @@ use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, pattern_is_trivial, variant_field_mono,
 }
 use compiler.codegen.emit.layout_helpers.{cached_layout_of, is_record_scrutinee, tuple_field_mono}
+use compiler.codegen.emit.scrutinee.{Scrutinee}
 use compiler.codegen.wasm_ir.{Instr}
 use compiler.codegen.wasm_layout.{WasmSumLayout, WasmVariantLayout}
 use compiler.mono_type.{MonoType}
 
-/// `setup` runs once, then `value` can be emitted for every read.
-pub type PayloadSource = .{ setup: Vector<Instr>, value: Vector<Instr> }
+/// `setup` runs once, then every read is from `value`.
+pub type PayloadSource = .{ setup: Vector<Instr>, value: Scrutinee }
 
 /// How often checking the pattern reads the value that it matches.
 pub fn condition_reads(p: PreparedPattern) Int {
@@ -49,7 +50,7 @@ pub fn reads_of(fields: Vector<PreparedPattern>, reads: fn(PreparedPattern) Int)
 
 pub fn payload_source(
   ctx: EmitCtx,
-  scrutinee: Vector<Instr>,
+  scrutinee: Scrutinee,
   sum: WasmSumLayout,
   variant: WasmVariantLayout,
   reads: Int,
@@ -59,15 +60,20 @@ pub fn payload_source(
     return .{ setup: [], value: scrutinee }
   }
 
-  cast := scrutinee.append(.RefCast(false, .Named(variant.struct_sym)))
+  object := case scrutinee {
+    .Value(instrs) => instrs,
+    // Each value of the payload is in a local already.
+    .Split(_) => return .{ setup: [], value: scrutinee },
+  }
+  cast := object.append(.RefCast(false, .Named(variant.struct_sym)))
 
   if reads < 2 {
-    return .{ setup: [], value: cast }
+    return .{ setup: [], value: .Value(cast) }
   }
 
   case ctx.variant_locals[local_key(variant, depth)] {
-    .Some(index) => .{ setup: cast.append(.LocalSet(index)), value: [.LocalGet(index)] },
-    .None => .{ setup: [], value: cast },
+    .Some(index) => .{ setup: cast.append(.LocalSet(index)), value: .Value([.LocalGet(index)]) },
+    .None => .{ setup: [], value: .Value(cast) },
   }
 }
 

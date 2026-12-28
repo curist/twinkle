@@ -6,7 +6,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
-use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.codegen.wasm_layout.{WasmSumLayout, travels_in_parts, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{ExternImport, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
@@ -18,23 +18,46 @@ pub type LocalEntry = .{
   mono: MonoType,
   repr: ReprKind,
   source_local: LocalId,
+  // For a value held in parts. Then `index` is the local of its object.
+  split: SplitLocals?,
+}
+
+/// The locals of a value held in parts, in the order of `part_types`. `tag` is the first of
+/// them and `whole`, with the object or null, the last.
+pub type SplitLocals = .{ sum: WasmSumLayout, tag: Int, whole: Int }
+
+/// What a value looks like on the stack.
+pub type Form = {
+  // One Wasm value.
+  Whole,
+  // The parts, for a type that travels in parts.
+  Parts,
 }
 
 pub type LabelPair = .{ break_label: String, continue_label: String }
 
 // The expected shape of a value at an emit destination: its physical Wasm type
 // (`.None` for a no-result position — Void/Never — where no coercion is emitted)
-// and its mono, kept only as a hint for emit_coerce_stack instruction selection.
-pub type Expected = .{ vt: ValType?, mono: MonoType }
+// and its mono, kept only as a hint for emit_coerce_stack instruction selection. In another
+// form than `.Whole`, `vt` is the type of the object.
+pub type Expected = .{ vt: ValType?, mono: MonoType, form: Form }
 
-// Build the mono-derived Expected. Never/Void carry no vt because
+// Build the mono-derived Expected, which is what a function returns. Never/Void carry no vt because
 // val_type_of_mono(.Never) hard-errors; those positions are gated upstream by
 // the existing .Void/.Never match arms in emit_expr/emit_atom_for_expected.
 pub fn expected(mono: MonoType, env: ResolvedEnv) Expected {
   case mono {
-    .Void => .{ vt: .None, mono },
-    .Never => .{ vt: .None, mono },
-    _ => .{ vt: .Some(val_type_of_mono(mono, env)), mono },
+    .Void => .{ vt: .None, mono, form: .Whole },
+    .Never => .{ vt: .None, mono, form: .Whole },
+    _ => .{
+      vt: .Some(val_type_of_mono(mono, env)),
+      mono,
+      form: if travels_in_parts(mono, env) {
+        .Parts
+      } else {
+        .Whole
+      },
+    },
   }
 }
 
@@ -99,6 +122,8 @@ pub type EmitCtx = .{
   env: ResolvedEnv,
   backend: BackendContext,
   local_map: Dict<Int, LocalEntry>,
+  // The variables held in parts, by the local of their object.
+  split_locals: Dict<Int, SplitLocals>,
   next_local: Int,
   wasm_locals: Vector<ValType>,
   label_stack: Vector<LabelPair>,

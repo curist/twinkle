@@ -1520,8 +1520,14 @@ fn repr_matches_category(actual: ReprKind, expected: ReprKind) Bool {
       .TypedRef(_) => true,
       _ => false,
     },
+    // An operation on an enum takes it in either form.
     .TypedSum(_) => case actual {
       .TypedSum(_) => true,
+      .SplitSum(_) => true,
+      _ => false,
+    },
+    .SplitSum(_) => case actual {
+      .SplitSum(_) => true,
       _ => false,
     },
     .TypedVec(_) => case actual {
@@ -1619,6 +1625,7 @@ fn repr_is_typed_value(repr: ReprKind) Bool {
     .I32 => true,
     .TypedRef(_) => true,
     .TypedSum(_) => true,
+    .SplitSum(_) => true,
     .ClosureRef => true,
     _ => false,
   }

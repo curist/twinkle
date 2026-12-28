@@ -12,10 +12,11 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
 use compiler.codegen.emit.helper_collectors.{args_of_call, collect_op_types}
 use compiler.codegen.emit.helpers.{get_sum_layout_backend}
-use compiler.codegen.emit.variants.{new_variant}
+use compiler.codegen.emit.split_values.{no_object, parts_of_object}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmRecordLayout, layout_of_backend, mono_to_key, payload_field,
+  WasmClosureLayout, WasmRecordLayout, layout_of_backend, mono_to_key, part_types, payload_field,
+  travels_in_parts,
 }
 use compiler.mono_type.{MonoType}
 
@@ -144,10 +145,13 @@ fn call_typed_step(closure: WasmClosureLayout, seed: MonoType, ctx: BackendConte
     .StructGet(t_state, s_step),
     .RefCast(false, .Named(closure.closure_sym)),
   ]
-  state: Vector<Instr> = [.LocalGet(1), .StructGet(t_state, s_seed)]
+  state := emit_unbox_from_anyref(seed, ctx, [.LocalGet(1), .StructGet(t_state, s_seed)])
+  if travels_in_parts(seed, ctx.env) {
+    state = parts_of_object(get_sum_layout_backend(seed, ctx), state, [])
+  }
   function
     .append(.StructGet(closure.closure_sym, 1))
-    .concat(emit_unbox_from_anyref(seed, ctx, state))
+    .concat(state)
     .concat(function)
     .append(.StructGet(closure.closure_sym, 2))
     .append(.CallRef(closure.typed_func_type_sym))
@@ -170,10 +174,9 @@ fn call_erased_step(stepped: MonoType, ctx: BackendContext) Vector<Instr> {
   emit_unbox_from_anyref(stepped, ctx, called)
 }
 
-// From an iterator to the option of its next item.
+// From an iterator to the option of its next item, in parts.
 fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
   option := get_sum_layout_backend(result, ctx)
-  option_vt := ValType.Ref(true, .Named(option.sym))
   item_sym := case result {
     .Optional(item) => case layout_of_backend(item, ctx) {
       .Record(layout) => layout.sym,
@@ -184,7 +187,7 @@ fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
   .{
     name: next_sym(result),
     params: [state_ref()],
-    results: [option_vt],
+    results: part_types(option),
     locals: [.Anyref],
     body: [
       .LocalGet(0),
@@ -193,11 +196,10 @@ fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
       .CallRef("rt_types__IterAdvance"),
       .LocalTee(1),
       .RefIsNull,
-      .If(
-        .Some(option_vt),
-        new_variant(option, 0, []),
-        new_variant(option, 1, [.LocalGet(1), .RefCast(false, .Named(item_sym))]),
-      ),
+      .I32Eqz,
+      .LocalGet(1),
+      .RefCast(true, .Named(item_sym)),
+      no_object(option),
     ],
   }
 }

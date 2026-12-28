@@ -1,0 +1,173 @@
+//! Values that are held as their parts: the tag of an enum, the payloads of its variants, and
+//! the object of the value or null (see `wasm_layout.travels_in_parts`).
+//!
+//! The object is made only where the value is stored or its type is erased, and only if there
+//! is none yet. So one that the program already has is handed on as it is.
+
+use compiler.codegen.emit.context.{EmitCtx, SplitLocals}
+use compiler.codegen.emit.defaults.{emit_default_value}
+use compiler.codegen.emit.variants.{new_variant, shared_variant}
+use compiler.codegen.wasm_ir.{Instr, ValType}
+use compiler.codegen.wasm_layout.{
+  WasmSumLayout, WasmVariantLayout, first_part_of, part_types, payload_field,
+}
+use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
+
+/// The locals of a value whose first part is in `tag`.
+pub fn split_locals(sum: WasmSumLayout, tag: Int) SplitLocals {
+  .{ sum, tag, whole: tag + part_types(sum).len() - 1 }
+}
+
+/// Puts the parts on the stack.
+pub fn load_parts(split: SplitLocals, buf: Vector<Instr>) Vector<Instr> {
+  for index in split.tag..split.whole + 1 {
+    buf = .append(.LocalGet(index))
+  }
+  buf
+}
+
+/// Stores the parts that are on the stack.
+pub fn store_parts(split: SplitLocals, buf: Vector<Instr>) Vector<Instr> {
+  for i in 0..part_types(split.sum).len() {
+    buf = .append(.LocalSet(split.whole - i))
+  }
+  buf
+}
+
+/// Puts the object on the stack, which is made if there is none yet.
+pub fn load_whole(split: SplitLocals, reg: WasmTypeRegistry, buf: Vector<Instr>) Vector<Instr> {
+  make := new_object(split, reg).append(.LocalSet(split.whole))
+  buf.concat([.LocalGet(split.whole), .RefIsNull, .If(.None, make, []), .LocalGet(split.whole)])
+}
+
+fn new_object(split: SplitLocals, reg: WasmTypeRegistry) Vector<Instr> {
+  sum := split.sum
+  last := sum.variants.len() - 1
+  out := object_of_variant(split, last, reg)
+  for i in 1..last + 1 {
+    vid := last - i
+    object := object_of_variant(split, vid, reg)
+    out = is_variant(sum, vid, [.LocalGet(split.tag)]).append(
+      .If(.Some(.Ref(false, .Named(sum.sym))), object, out),
+    )
+  }
+  out
+}
+
+fn object_of_variant(split: SplitLocals, vid: Int, reg: WasmTypeRegistry) Vector<Instr> {
+  first := split.tag + first_part_of(split.sum, vid)
+  payload := collect _, i in split.sum.variants[vid].payload_types {
+    Instr.LocalGet(first + i)
+  }
+  if payload.len() == 0 {
+    shared_variant(split.sum, vid, reg)
+  } else {
+    new_variant(split.sum, vid, payload)
+  }
+}
+
+/// Whether the tag on the stack is that of the variant.
+pub fn is_variant(sum: WasmSumLayout, vid: Int, tag: Vector<Instr>) Vector<Instr> {
+  cond {
+    vid == 0 => tag.append(.I32Eqz),
+    // The tag is 0 or 1.
+    sum.variants.len() == 2 => tag,
+    _ => tag.append(.I32Const(vid)).append(.I32Eq),
+  }
+}
+
+/// Stores the value on the stack, one Wasm value, in the variable whose local is `index`.
+pub fn store_whole(ctx: EmitCtx, index: Int, buf: Vector<Instr>) Vector<Instr> {
+  buf = .append(.LocalSet(index))
+  case ctx.split_locals[index] {
+    .Some(split) => store_parts(split, parts_of_object(split.sum, [.LocalGet(index)], buf)),
+    .None => buf,
+  }
+}
+
+/// Stores an option. The condition on the stack, 0 or 1, tells whether there is a value, and
+/// `payload` gives it.
+pub fn store_option(
+  ctx: EmitCtx,
+  index: Int,
+  sum: WasmSumLayout,
+  payload: Vector<Instr>,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  case ctx.split_locals[index] {
+    .Some(split) => {
+      ty := sum.variants[1].payload_types[0]
+      parts := buf.concat([
+        .LocalSet(split.tag),
+        .LocalGet(split.tag),
+        .LocalGet(split.tag),
+        .If(.Some(ty), payload, emit_default_value(ty, [])),
+        no_object(sum),
+      ])
+      store_parts(split, parts)
+    },
+    .None => buf.concat([
+      .If(
+        .Some(.Ref(false, .Named(sum.sym))),
+        new_variant(sum, 1, payload),
+        shared_variant(sum, 0, ctx.registry),
+      ),
+      .LocalSet(index),
+    ]),
+  }
+}
+
+/// The last part of a value that has no object.
+pub fn no_object(sum: WasmSumLayout) Instr {
+  .RefNull(.Named(sum.sym))
+}
+
+/// Puts the parts of an object on the stack. `object` gives it, each time it is read.
+pub fn parts_of_object(sum: WasmSumLayout, object: Vector<Instr>, buf: Vector<Instr>) Vector<Instr> {
+  tag := object.append(.StructGet(sum.sym, 0))
+  buf = .concat(tag)
+  for variant, vid in sum.variants {
+    for ty, i in variant.payload_types {
+      buf = .concat(read_payload(sum, variant, vid, i, ty, object, tag))
+    }
+  }
+  buf.concat(object)
+}
+
+fn read_payload(
+  sum: WasmSumLayout,
+  variant: WasmVariantLayout,
+  vid: Int,
+  i: Int,
+  ty: ValType,
+  object: Vector<Instr>,
+  tag: Vector<Instr>,
+) Vector<Instr> {
+  if !sum.has_own_struct(variant) {
+    // The other variants have a default value in this field.
+    return object.append(.StructGet(sum.sym, payload_field(i)))
+  }
+  read := object.concat([
+    .RefCast(false, .Named(variant.struct_sym)),
+    .StructGet(variant.struct_sym, payload_field(i)),
+  ])
+  is_variant(sum, vid, tag).append(.If(.Some(ty), read, emit_default_value(ty, [])))
+}
+
+/// Puts the parts of a new value of the variant on the stack. `payload` gives the values of
+/// that variant. Those of the others have a default, so that nothing old is left in them.
+pub fn parts_of_variant(sum: WasmSumLayout, vid: Int, payload: Vector<Instr>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  buf = .append(.I32Const(vid))
+  for variant, i in sum.variants {
+    if i == vid {
+      buf = .concat(payload)
+    } else {
+      for ty in variant.payload_types {
+        buf = emit_default_value(ty, buf)
+      }
+    }
+  }
+  buf.append(no_object(sum))
+}

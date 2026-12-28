@@ -98,9 +98,24 @@ fn test_message_of_an_unexpected_program() Result<Void, String> {
   assert.str_contains(message, "not a mistake in your program")
 }
 
+// The callee returns an Int. The types of references are left to the engine.
+fn test_results_of_tail_calls() Result<Void, String> {
+  callee: Vector<Instr> = [.LocalGet(0), .LocalGet(0), .RefFunc("f"), .ReturnCallRef("pair_to_int")]
+  fault := "the tail call of pair_to_int has other results than the function"
+  try assert_valid([.I64], callee)
+  try assert_fault([], callee, fault)
+  try assert_fault([.I32], callee, fault)
+  try assert_fault([.I64, .I64], callee, fault)
+  try assert_fault([.Anyref], callee, fault)
+  own: Vector<Instr> = [.LocalGet(0), .ReturnCall("f")]
+  try assert_valid([.I32, .I64, .Anyref], own)
+  assert_fault([.I32, .I64], [.LocalGet(0), .ReturnCall("log")], "the tail call of log")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("wasm stack check")
+    .test("a tail call has the results of its function", test_results_of_tail_calls)
     .test("function results", test_function_results)
     .test("branches that all return", test_branches_that_all_return)
     .test("nested bodies", test_nested_bodies)

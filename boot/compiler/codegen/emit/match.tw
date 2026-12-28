@@ -6,6 +6,7 @@ use compiler.codegen.emit.context.{EmitCtx, Expected, expected}
 use compiler.codegen.emit.control_flow.{append_result_store, arm_expected}
 use compiler.codegen.emit.helpers.{all_arms_diverge, expr_always_diverges, pattern_is_trivial}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx, is_record_scrutinee}
+use compiler.codegen.emit.scrutinee.{Scrutinee}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.mono_type.{MonoType}
 
@@ -13,19 +14,19 @@ pub type MatchEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
   emit_expr: fn(PreparedExpr, Expected, EmitCtx, Vector<Instr>) Vector<Instr>,
   match_scrutinee_mono: fn(PreparedAtom, EmitCtx) MonoType,
-  emit_pattern_condition: fn(PreparedPattern, Vector<Instr>, MonoType, EmitCtx, Vector<Instr>) Vector<
+  emit_scrutinee: fn(PreparedAtom, EmitCtx) Scrutinee,
+  emit_pattern_condition: fn(PreparedPattern, Scrutinee, MonoType, EmitCtx, Vector<Instr>) Vector<
     Instr,
   >,
-  emit_pattern_bindings: fn(PreparedPattern, Vector<Instr>, MonoType, EmitCtx) Vector<Instr>,
+  emit_pattern_bindings: fn(PreparedPattern, Scrutinee, MonoType, EmitCtx) Vector<Instr>,
 }
 
-/// Invariants for emitting one match: the scrutinee's pre-emitted instructions
-/// and mono, the result slot/mono being stored into, the enclosing emit context
+/// Invariants for emitting one match: where the scrutinee is and its mono, the result slot/mono being stored into, the enclosing emit context
 /// and the recursive-emit callbacks. Constant across a match's whole emission
 /// sub-tree, so it rides as the receiver (`mc.emit_arm_chain(arms, buf)`); the
 /// instruction buffer and the per-branch arm/label data stay explicit.
 type MatchCtx = .{
-  scrutinee_instrs: Vector<Instr>,
+  scrutinee: Scrutinee,
   scrutinee_mono: MonoType,
   result_idx: Int,
   result_vt: ValType?,
@@ -37,7 +38,7 @@ type MatchCtx = .{
 /// Same as MatchCtx for matches in tail position, which return/tail-call from
 /// each arm and therefore carry no result slot index.
 type TailMatchCtx = .{
-  scrutinee_instrs: Vector<Instr>,
+  scrutinee: Scrutinee,
   scrutinee_mono: MonoType,
   result_mono: MonoType,
   ctx: EmitCtx,
@@ -70,9 +71,15 @@ pub fn emit_match_op(
 ) Vector<Instr> {
   scrutinee_mono := fns.match_scrutinee_mono(scrutinee, ctx)
 
-  // scrutinee_instrs is used as sub-body content, so keep as fresh []
-  scrutinee_instrs := fns.emit_atom(scrutinee, ctx, [])
-  mc := MatchCtx.{ scrutinee_instrs, scrutinee_mono, result_idx, result_vt, result_mono, ctx, fns }
+  mc := MatchCtx.{
+    scrutinee: fns.emit_scrutinee(scrutinee, ctx),
+    scrutinee_mono,
+    result_idx,
+    result_vt,
+    result_mono,
+    ctx,
+    fns,
+  }
 
   cond {
     is_br_table_eligible(arms, scrutinee_mono, ctx) => mc.emit_br_table_match(arms, buf),
@@ -152,13 +159,19 @@ fn emit_dense_data_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf
   }
   is_byte := mc.scrutinee_mono == .Byte
   max_val := plan.min + plan.values.len() - 1
-  range_guard := emit_dense_range_cond(mc.scrutinee_instrs, plan.min, max_val, is_byte)
+  range_guard := emit_dense_range_cond(mc.scrutinee.value(), plan.min, max_val, is_byte)
   then_body := append_result_store(
-    emit_dense_table_load(getter, mc.scrutinee_instrs, plan.min, is_byte),
+    mc.ctx,
+    emit_dense_table_load(getter, mc.scrutinee.value(), plan.min, is_byte),
     mc.result_idx,
     mc.result_mono,
   )
-  else_body := append_result_store([Instr.I64Const(plan.default)], mc.result_idx, mc.result_mono)
+  else_body := append_result_store(
+    mc.ctx,
+    [Instr.I64Const(plan.default)],
+    mc.result_idx,
+    mc.result_mono,
+  )
   buf.concat(range_guard).append(.If(.None, then_body, else_body))
 }
 
@@ -180,27 +193,22 @@ fn emit_arm_chain(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Inst
     // cond / bindings / body are sub-bodies — build in fresh []
     cond_instrs := mc.fns.emit_pattern_condition(
       arm.pattern,
-      mc.scrutinee_instrs,
+      mc.scrutinee,
       mc.scrutinee_mono,
       mc.ctx,
       [],
     )
-    bindings := mc.fns.emit_pattern_bindings(
-      arm.pattern,
-      mc.scrutinee_instrs,
-      mc.scrutinee_mono,
-      mc.ctx,
-    )
+    bindings := mc.fns.emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx)
     body_instrs := mc.fns.emit_expr(
       arm.body,
-      arm_expected(mc.result_vt, mc.result_mono, mc.ctx.env),
+      arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
       mc.ctx,
       [],
     )
     then_body := bindings.concat(body_instrs)
 
     if !expr_always_diverges(arm.body) {
-      then_body = append_result_store(then_body, mc.result_idx, mc.result_mono).append(
+      then_body = append_result_store(mc.ctx, then_body, mc.result_idx, mc.result_mono).append(
         .Br(end_label),
       )
     }
@@ -352,9 +360,7 @@ fn emit_br_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector
     }
   }
 
-  dispatch := mc.scrutinee_instrs
-    .append(.StructGet(sum_layout.sym, 0))
-    .append(.BrTable(table_labels, default_label))
+  dispatch := mc.scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
   nested_body := dispatch
 
   for tag in explicit_tags {
@@ -391,22 +397,17 @@ fn emit_br_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector
 }
 
 fn emit_match_arm_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
-  bindings := mc.fns.emit_pattern_bindings(
-    arm.pattern,
-    mc.scrutinee_instrs,
-    mc.scrutinee_mono,
-    mc.ctx,
-  )
+  bindings := mc.fns.emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx)
   body_instrs := mc.fns.emit_expr(
     arm.body,
-    arm_expected(mc.result_vt, mc.result_mono, mc.ctx.env),
+    arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
     mc.ctx,
     [],
   )
   out := bindings.concat(body_instrs)
 
   if !expr_always_diverges(arm.body) {
-    out = append_result_store(out, mc.result_idx, mc.result_mono)
+    out = append_result_store(mc.ctx, out, mc.result_idx, mc.result_mono)
   }
 
   out
@@ -415,7 +416,7 @@ fn emit_match_arm_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
 /// Emit a match in tail position — branches use emit_tail_expr via fns.emit_expr
 /// so that terminal calls become return_call. No result_idx/append_result_store.
 pub fn emit_tail_match_op(
-  scrutinee_instrs: Vector<Instr>,
+  scrutinee: Scrutinee,
   scrutinee_mono: MonoType,
   arms: Vector<PreparedMatchArm>,
   result_mono: MonoType,
@@ -423,7 +424,7 @@ pub fn emit_tail_match_op(
   buf: Vector<Instr>,
   fns: MatchEmitFns,
 ) Vector<Instr> {
-  tc := TailMatchCtx.{ scrutinee_instrs, scrutinee_mono, result_mono, ctx, fns }
+  tc := TailMatchCtx.{ scrutinee, scrutinee_mono, result_mono, ctx, fns }
 
   cond {
     is_br_table_eligible(arms, scrutinee_mono, ctx) => tc.emit_tail_br_table_match(arms, buf),
@@ -450,8 +451,10 @@ fn emit_tail_dense_data_table_match(
   }
   is_byte := tc.scrutinee_mono == .Byte
   max_val := plan.min + plan.values.len() - 1
-  range_guard := emit_dense_range_cond(tc.scrutinee_instrs, plan.min, max_val, is_byte)
-  then_body := emit_dense_table_load(getter, tc.scrutinee_instrs, plan.min, is_byte).append(.Return)
+  range_guard := emit_dense_range_cond(tc.scrutinee.value(), plan.min, max_val, is_byte)
+  then_body := emit_dense_table_load(getter, tc.scrutinee.value(), plan.min, is_byte).append(
+    .Return,
+  )
   else_body: Vector<Instr> = [.I64Const(plan.default), .Return]
   buf.concat(range_guard).append(.If(.None, then_body, else_body)).append(.Unreachable)
 }
@@ -473,17 +476,12 @@ fn emit_tail_arm_chain(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Ve
   for arm in arms {
     cond_instrs := tc.fns.emit_pattern_condition(
       arm.pattern,
-      tc.scrutinee_instrs,
+      tc.scrutinee,
       tc.scrutinee_mono,
       tc.ctx,
       [],
     )
-    bindings := tc.fns.emit_pattern_bindings(
-      arm.pattern,
-      tc.scrutinee_instrs,
-      tc.scrutinee_mono,
-      tc.ctx,
-    )
+    bindings := tc.fns.emit_pattern_bindings(arm.pattern, tc.scrutinee, tc.scrutinee_mono, tc.ctx)
     body_instrs := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
     then_body := bindings.concat(body_instrs)
     out = .concat(cond_instrs).append(.If(.None, then_body, []))
@@ -530,9 +528,7 @@ fn emit_tail_br_table_match(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, bu
     }
   }
 
-  dispatch := tc.scrutinee_instrs
-    .append(.StructGet(sum_layout.sym, 0))
-    .append(.BrTable(table_labels, default_label))
+  dispatch := tc.scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
   nested_body := dispatch
 
   for tag in explicit_tags {
@@ -556,12 +552,7 @@ fn emit_tail_br_table_match(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, bu
 }
 
 fn emit_tail_match_arm_body(tc: TailMatchCtx, arm: PreparedMatchArm) Vector<Instr> {
-  bindings := tc.fns.emit_pattern_bindings(
-    arm.pattern,
-    tc.scrutinee_instrs,
-    tc.scrutinee_mono,
-    tc.ctx,
-  )
+  bindings := tc.fns.emit_pattern_bindings(arm.pattern, tc.scrutinee, tc.scrutinee_mono, tc.ctx)
   body_instrs := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
   bindings.concat(body_instrs)
 }
@@ -664,7 +655,7 @@ fn emit_string_trie_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vec
 
   default_label := string_case_default_label(result_idx)
   end_label := string_case_end_label(result_idx)
-  dispatch := emit_string_length_dispatch(mc.scrutinee_instrs, buckets, default_label, result_idx)
+  dispatch := emit_string_length_dispatch(mc.scrutinee.value(), buckets, default_label, result_idx)
   nested_body := dispatch
 
   for bucket in buckets {
@@ -937,7 +928,8 @@ fn emit_byte_branch_chain(
 
   head := branches[0]
   tail := branches.slice(1, branches.len())
-  cond_e := mc.scrutinee_instrs
+  cond_e := mc.scrutinee
+    .value()
     .append(.RefAsNonNull)
     .append(.I32Const(pos))
     .append(.ArrayGetU("rt_types__String"))
@@ -961,7 +953,7 @@ fn emit_string_candidate_chain(
 
   head := candidates[0]
   tail := candidates.slice(1, candidates.len())
-  cond_e := emit_string_eq_condition(mc.scrutinee_instrs, head.literal, mc.ctx)
+  cond_e := emit_string_eq_condition(mc.scrutinee.value(), head.literal, mc.ctx)
   arm := arms[head.arm_index]
   then_body := mc.emit_match_arm_body(arm)
 

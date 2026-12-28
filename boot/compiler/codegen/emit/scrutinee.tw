@@ -1,0 +1,42 @@
+//! The value that a pattern looks at.
+
+use compiler.codegen.emit.context.{SplitLocals}
+use compiler.codegen.emit.split_values.{is_variant}
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.codegen.wasm_layout.{WasmSumLayout, WasmVariantLayout, first_part_of, payload_field}
+
+pub type Scrutinee = {
+  // The instructions that give the value. They are emitted for every read.
+  Value(Vector<Instr>),
+  // An enum that is held in parts.
+  Split(SplitLocals),
+}
+
+/// The instructions that give a value that is not held in parts.
+pub fn value(s: Scrutinee) Vector<Instr> {
+  case s {
+    .Value(instrs) => instrs,
+    .Split(split) => error("scrutinee: ${split.sum.sym} is held in parts"),
+  }
+}
+
+/// Puts the tag of an enum on the stack.
+pub fn load_tag(s: Scrutinee, sum: WasmSumLayout) Vector<Instr> {
+  case s {
+    .Value(instrs) => instrs.append(.StructGet(sum.sym, 0)),
+    .Split(split) => [.LocalGet(split.tag)],
+  }
+}
+
+/// Whether the enum is of the variant.
+pub fn check_tag(s: Scrutinee, sum: WasmSumLayout, vid: Int) Vector<Instr> {
+  is_variant(sum, vid, s.load_tag(sum))
+}
+
+/// Reads a value of the payload. An object has been cast to the struct of the variant.
+pub fn load_payload(s: Scrutinee, variant: WasmVariantLayout, i: Int) Vector<Instr> {
+  case s {
+    .Value(instrs) => instrs.append(.StructGet(variant.struct_sym, payload_field(i))),
+    .Split(split) => [.LocalGet(split.tag + first_part_of(split.sum, variant.variant_id.id) + i)],
+  }
+}

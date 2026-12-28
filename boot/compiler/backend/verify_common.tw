@@ -24,6 +24,7 @@ pub fn expected_wasm_type(repr: ReprKind, mono: MonoType, env: ResolvedEnv) ValT
     .I32 => .I32,
     .TypedRef(m) => val_type_of_mono(m, env),
     .TypedSum(m) => val_type_of_mono(m, env),
+    .SplitSum(m) => val_type_of_mono(m, env),
     // Typed vector slot is physically its family's typed PVec struct.
     .TypedVec(e) => pvec_wasm_type(e),
     .MutVec(e) => mutvec_wasm_type(e),
@@ -76,6 +77,7 @@ pub fn repr_name(repr: ReprKind) String {
     .I32 => "I32",
     .TypedRef(_) => "TypedRef",
     .TypedSum(_) => "TypedSum",
+    .SplitSum(_) => "SplitSum",
     .TypedVec(_) => "TypedVec",
     .MutVec(_) => "MutVec",
     .ClosureRef => "ClosureRef",

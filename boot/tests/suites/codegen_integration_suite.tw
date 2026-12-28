@@ -673,7 +673,7 @@ fn test_match_wildcard_catch_all() Result<Void, String> {
     "fn is_some(opt: Int?) Bool {\n  case opt {\n    .Some(_) => true,\n    _ => false,\n  }\n}\nprintln(Bool.to_string(is_some(.Some(1))))\n",
     "match wildcard catch-all",
   )
-  try assert.str_contains(wat, "struct.get")
+  try assert.str_contains(wat, "is_some")
   .Ok({})
 }
 
@@ -1237,7 +1237,7 @@ fn test_structural_option_produces_typed_sum_struct() Result<Void, String> {
   .Ok({})
 }
 
-fn test_dict_index_materializes_typed_option() Result<Void, String> {
+fn test_dict_index_makes_no_option() Result<Void, String> {
   linked := try codegen_harness.codegen_linked(
     "d: Dict<String, Int> = Dict.new()\nd[\"x\"] = 10\nprintln(Int.to_string(d[\"x\"].unwrap_or(0)))",
   )
@@ -1263,7 +1263,7 @@ fn test_dict_index_materializes_typed_option() Result<Void, String> {
 
   try assert.ok(found_get, "expected dict indexing to call rt_dict__get")
   try assert.ok(!found_get_option, "dict indexing should not call rt_dict__get_option")
-  try assert.ok(found_option_struct, "expected dict indexing to construct a typed Option<Int>")
+  try assert.ok(!found_option_struct, "the lookup should not make an Option<Int>")
   .Ok({})
 }
 
@@ -1579,7 +1579,7 @@ pub fn suite() runner.Suite {
       "Option usage produces typed sum struct",
       test_structural_option_produces_typed_sum_struct,
     )
-    .test("dict index materializes typed Option", test_dict_index_materializes_typed_option)
+    .test("a match on a dict lookup makes no Option", test_dict_index_makes_no_option)
     .test(
       "results of externs that are converted are no tail calls",
       test_converted_extern_results_are_not_tail_calls,

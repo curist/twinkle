@@ -1,8 +1,6 @@
 //! Runtime ABI shim helpers for Wasm emission.
 
 use compiler.codegen.wasm_ir.{Instr}
-use compiler.codegen.wasm_layout.{mono_to_key}
-use compiler.mono_type.{MonoType}
 
 // Host boundary helpers: identify functions that cross the Array/PVec boundary
 pub fn is_host_vector_returning(name: String) Bool {
@@ -93,11 +91,6 @@ pub fn emit_host_arg_shim(entry_name: String, index: Int, buf: Vector<Instr>) Ve
   buf
 }
 
-/// The function that makes the option of a value of type `inner` from what the runtime gives.
-pub fn option_of_value_sym(inner: MonoType) String {
-  "option_of_value_${mono_to_key(inner)}"
-}
-
 pub host_read_file_result_helper_sym := "host_read_file_result_helper"
 pub host_read_file_string_result_helper_sym := "host_read_file_string_result_helper"
 
@@ -111,11 +104,6 @@ pub fn emit_host_result_shim(entry_name: String, buf: Vector<Instr>) Vector<Inst
       .append(.RefCast(true, .Named("rt_types__Variant")))
       .append(.Call("rt_arr__from_read_file_result"))
       .append(.Call(host_read_file_result_helper_sym))
-  }
-
-  // The value or null.
-  if entry_name == "dict$get_by_hash" {
-    return buf.append(.Call(option_of_value_sym(.Int)))
   }
 
   buf

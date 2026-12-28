@@ -64,7 +64,7 @@ pub type WasmClosureLayout = .{
   env_sym: String,
   typed_func_type_sym: String,
   param_types: Vector<ValType>,
-  result_type: ValType?,
+  result_types: Vector<ValType>,
 }
 
 pub type WasmIteratorLayout = .{ state_sym: String, step_sym: String, yield_layout: WasmLayout }
@@ -389,13 +389,9 @@ fn layout_of_result(ok: MonoType, err: MonoType, env: ResolvedEnv) WasmLayout {
 }
 
 fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv) WasmLayout {
-  param_vts := collect p in params {
-    val_type_of_mono(p, env)
-  }
-  ret_vt: ValType? = case ret {
-    .Never => .None,
-    .Void => .None,
-    _ => .Some(val_type_of_mono(ret, env)),
+  param_types: Vector<ValType> = []
+  for p in params {
+    param_types = .concat(passed_types(p, env))
   }
   key := mono_to_key(.Function(params, ret))
   .Closure(
@@ -404,10 +400,80 @@ fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv)
       universal_func_type_sym: "rt_types__ClosureFunc",
       env_sym: "rt_types__ClosureEnv",
       typed_func_type_sym: "$ft_${key}",
-      param_types: param_vts,
-      result_type: ret_vt,
+      param_types,
+      result_types: result_types(ret, env),
     },
   )
+}
+
+// ── Values in parts ─────────────────────────────────────────────────
+//
+// Most types are one Wasm value everywhere. An option is one value, an object, only where it
+// is stored or its type is erased. In a variable, as a parameter and as the result of a
+// function it is its parts: the tag, and the payload of each variant that has one. The last
+// part is the object, if the program has one already, or null. With it, a value that comes
+// out of a record and goes into another needs no new object.
+//
+// The type alone decides this, so whoever calls a function, directly or through a function
+// value, knows its parameters and results.
+//
+// Records, tuples and other enums stay whole. Most of them are stored soon, and then a value
+// in parts has to be put together again, perhaps more than once.
+/// Whether a value of the type is several Wasm values where it is not stored.
+pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
+  case ty {
+    // This is one reference that can be null.
+    .Optional(.ExternRef(_)) => false,
+    .Optional(_) => true,
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Alias(_, type_params, target)) => travels_in_parts(
+        subst_type_params(target, type_params, args),
+        env,
+      ),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The types of the parts: that of the tag, those of the payloads, variant by variant, and
+/// that of the object.
+pub fn part_types(sum: WasmSumLayout) Vector<ValType> {
+  out := [sum.tag_type]
+  for v in sum.variants {
+    out = .concat(v.payload_types)
+  }
+  out.append(.Ref(true, .Named(sum.sym)))
+}
+
+/// The part that holds the first payload of the variant.
+pub fn first_part_of(sum: WasmSumLayout, vid: Int) Int {
+  part := 1
+  for i in 0..vid {
+    part = part + sum.variants[i].payload_types.len()
+  }
+  part
+}
+
+/// The Wasm results of a function that returns the type.
+pub fn result_types(ret: MonoType, env: ResolvedEnv) Vector<ValType> {
+  case ret {
+    .Never => [],
+    .Void => [],
+    _ => passed_types(ret, env),
+  }
+}
+
+/// The Wasm parameters for one parameter of the type.
+pub fn passed_types(ty: MonoType, env: ResolvedEnv) Vector<ValType> {
+  if !travels_in_parts(ty, env) {
+    return [val_type_of_mono(ty, env)]
+  }
+
+  case layout_of(ty, env) {
+    .Sum(sum) => sum.part_types(),
+    _ => error("passed_types: ${mono_to_key(ty)} is not an enum"),
+  }
 }
 
 fn cell_layout_key(inner: WasmLayout) String {

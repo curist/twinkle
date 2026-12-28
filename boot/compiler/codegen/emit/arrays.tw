@@ -5,7 +5,6 @@ use compiler.backend.prepared_ir.{PreparedAtom}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, lookup_slot}
-use compiler.codegen.emit.runtime_abi.{option_of_value_sym}
 use compiler.codegen.loop_arrays.{LoopVec}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.wasm_ir.{Instr, ValType}
@@ -345,16 +344,10 @@ pub fn emit_index_op(
       }
     },
     .Dict => {
-      // Dict indexing returns Option<V>. The runtime gives null for a missing key.
-      value_mono := case result_ty {
-        .Optional(inner) => inner,
-        _ => error(
-          "emit_index_op: dict index expected Optional result, got ${mono_to_key(result_ty)}",
-        ),
-      }
+      // The runtime gives the value erased, and null for a missing key.
       out := fns.emit_atom(base, ctx, buf)
       out = fns.emit_erased_container_ingress(index, ctx, out)
-      out.append(.Call("rt_dict__get")).append(.Call(option_of_value_sym(value_mono)))
+      out.append(.Call("rt_dict__get"))
     },
     .Str => {
       // String byte indexing: bounds check + array.get_u → byte (i32). The OOB

@@ -7,28 +7,33 @@
 //! Wasm stack. This check runs on the linked module and therefore covers every
 //! emitter, trampoline and runtime function.
 //!
-//! It only counts values, so a module that passes can still be invalid. It does not check:
+//! A tail call must also have the results of the function it leaves: as many, with numbers and
+//! references in the same places.
+//!
+//! Otherwise it only counts values, so a module that passes can still be invalid. It does not
+//! check:
 //! - the types of values: operands, call arguments, results, struct fields, locals and
 //!   globals;
 //! - that locals and globals, the labels of branches and the fields of structs exist, that
 //!   a local which cannot be null is set before it is read, or that an immutable global or
 //!   field is left alone;
-//! - that a tail call returns what the calling function promises;
+//! - which references a tail call returns;
 //! - initial values of globals, imports, exports, data and element segments.
 //! The Wasm engine checks these when it compiles the module. The check does not run at the
 //! basic verify level.
 
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, TypeDef, ValType}
+use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.internal_error.{internal_error_message}
 
-type Arity = .{ params: Int, results: Int }
+type Arity = .{ params: Int, results: Vector<ValType> }
 
 type StackCheck = .{
   funcs: Dict<String, Arity>,
   func_types: Dict<String, Arity>,
   struct_sizes: Dict<String, Int>,
-  // Result count of the function being checked, which `return` must supply.
-  results: Int,
+  // The results of the function being checked, which `return` must supply.
+  results: Vector<ValType>,
 }
 
 // How many values an instruction takes from the stack and puts back.
@@ -42,33 +47,30 @@ pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Ve
     funcs: Dict.new(),
     func_types: Dict.new(),
     struct_sizes: Dict.new(),
-    results: 0,
+    results: [],
   }
 
   for td in types {
     case td {
       .Struct(name, fields, _, _) => ctx.struct_sizes[name] = fields.len(),
-      .FuncType(name, params, results) => ctx.func_types[name] = .{
-        params: params.len(),
-        results: results.len(),
-      },
+      .FuncType(name, params, results) => ctx.func_types[name] = .{ params: params.len(), results },
       .EnumBase(name, _) => ctx.struct_sizes[name] = 1,
       .Array(_, _) => {},
     }
   }
 
   for imp in imports {
-    ctx.funcs[imp.as_sym] = .{ params: imp.params.len(), results: imp.results.len() }
+    ctx.funcs[imp.as_sym] = .{ params: imp.params.len(), results: imp.results }
   }
 
   for f in funcs {
-    ctx.funcs[f.name] = .{ params: f.params.len(), results: f.results.len() }
+    ctx.funcs[f.name] = .{ params: f.params.len(), results: f.results }
   }
 
   for f in funcs {
-    ctx.results = f.results.len()
+    ctx.results = f.results
 
-    case ctx.body_fault(f.body, ctx.results) {
+    case ctx.body_fault(f.body, f.results.len()) {
       .Some(fault) => return .Err("wasm stack check: function ${f.name}: ${fault}"),
       .None => {},
     }
@@ -128,7 +130,38 @@ fn nested_fault(ctx: StackCheck, instr: Instr) String? {
     },
     .Block(_, result, body) => ctx.body_fault(body, value_count(result)),
     .Loop(_, result, body) => ctx.body_fault(body, value_count(result)),
+    .ReturnCall(sym) => ctx.tail_call_fault(sym, arity_of(ctx.funcs, sym)),
+    .ReturnCallRef(ty) => ctx.tail_call_fault(ty, arity_of(ctx.func_types, ty)),
     _ => .None,
+  }
+}
+
+fn tail_call_fault(ctx: StackCheck, callee: String, arity: Arity) String? {
+  if same_shape(arity.results, ctx.results) {
+    .None
+  } else {
+    .Some("the tail call of ${callee} has other results than the function")
+  }
+}
+
+fn same_shape(a: Vector<ValType>, b: Vector<ValType>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+  for ty, i in a {
+    if !(is_number(ty) and val_type_eq(ty, b[i]) or !is_number(ty) and !is_number(b[i])) {
+      return false
+    }
+  }
+  true
+}
+
+fn is_number(ty: ValType) Bool {
+  case ty {
+    .I32 => true,
+    .I64 => true,
+    .F64 => true,
+    _ => false,
   }
 }
 
@@ -169,7 +202,7 @@ fn struct_size(ctx: StackCheck, sym: String) Int {
 // `extra` counts the function reference that an indirect call takes besides its
 // arguments.
 fn call_effect(callee: Arity, extra: Int) Effect {
-  .{ pops: callee.params + extra, pushes: callee.results }
+  .{ pops: callee.params + extra, pushes: callee.results.len() }
 }
 
 // A tail call takes its arguments and leaves the function.
@@ -287,7 +320,7 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .ReturnCall(sym) => arity_of(ctx.funcs, sym).tail_call_effect(0),
     .ReturnCallRef(ty) => arity_of(ctx.func_types, ty).tail_call_effect(1),
     .Drop => .{ pops: 1, pushes: 0 },
-    .Return => .{ pops: ctx.results, pushes: 0 },
+    .Return => .{ pops: ctx.results.len(), pushes: 0 },
     .Unreachable => .{ pops: 0, pushes: 0 },
     .Nop => .{ pops: 0, pushes: 0 },
     .If(result, _, _) => .{ pops: 1, pushes: value_count(result) },

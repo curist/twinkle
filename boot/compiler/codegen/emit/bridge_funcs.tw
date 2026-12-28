@@ -1,14 +1,12 @@
 //! Runtime bridge function emission helpers.
 
 use compiler.backend.context.{BackendContext}
-use compiler.codegen.emit.anyref.{emit_unbox_from_anyref}
 use compiler.codegen.emit.helpers.{get_sum_layout_backend}
 use compiler.codegen.emit.runtime_abi.{
-  host_read_file_result_helper_sym, host_read_file_string_result_helper_sym, option_of_value_sym,
+  host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
 }
-use compiler.codegen.emit.variants.{is_nullable_extern_option, new_variant}
+use compiler.codegen.emit.variants.{new_variant}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 
@@ -22,56 +20,6 @@ fn host_payload(ty: String) Vector<Instr> {
     .ArrayGet("rt_types__Array"),
     .RefCast(true, .Named(ty)),
   ]
-}
-
-/// Makes the option of a value that the runtime gives erased, or as null for `.None`.
-pub fn emit_option_of_value(inner: MonoType, ctx: BackendContext) FuncDef {
-  value := emit_unbox_from_anyref(inner, ctx, [.LocalGet(0)])
-  option := MonoType.Optional(inner)
-
-  if is_nullable_extern_option(option) {
-    return .{
-      name: option_of_value_sym(inner),
-      params: [.Anyref],
-      results: [.Ref(true, .Extern)],
-      locals: [],
-      body: value,
-    }
-  }
-
-  layout := get_sum_layout_backend(option, ctx)
-  result := ValType.Ref(true, .Named(layout.sym))
-  .{
-    name: option_of_value_sym(inner),
-    params: [.Anyref],
-    results: [result],
-    locals: [],
-    body: [
-      .LocalGet(0),
-      .RefIsNull,
-      .If(.Some(result), new_variant(layout, 0, []), new_variant(layout, 1, value)),
-    ],
-  }
-}
-
-pub fn option_of_number_sym(inner: MonoType) String {
-  "option_of_number_${mono_to_key(inner)}"
-}
-
-/// Makes the option of a number. The second argument tells whether there is one.
-pub fn emit_option_of_number(inner: MonoType, ctx: BackendContext) FuncDef {
-  layout := get_sum_layout_backend(.Optional(inner), ctx)
-  result := ValType.Ref(true, .Named(layout.sym))
-  .{
-    name: option_of_number_sym(inner),
-    params: [layout.variants[1].payload_types[0], .I32],
-    results: [result],
-    locals: [],
-    body: [
-      .LocalGet(1),
-      .If(.Some(result), new_variant(layout, 1, [.LocalGet(0)]), new_variant(layout, 0, [])),
-    ],
-  }
 }
 
 pub fn emit_host_read_file_result_helper(ctx: BackendContext) FuncDef {

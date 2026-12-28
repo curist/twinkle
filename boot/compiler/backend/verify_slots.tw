@@ -6,6 +6,7 @@ use compiler.backend.verify_common.{
   expected_wasm_type, fail_func, fail_slot, mono_name, repr_name, slot_role_eq, slot_role_name,
   val_type_name,
 }
+use compiler.codegen.wasm_layout.{travels_in_parts}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.mono_type.{mono_eq}
 use compiler.resolver.{ResolvedEnv}
@@ -131,6 +132,25 @@ fn verify_capture_alignment(pf: PreparedFunc, closure_captures: Dict<Int, Vector
   .Ok({})
 }
 
+// Whether a value is in parts follows from its type. Otherwise a function and its callers
+// could disagree about its results.
+fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String {
+  case info.repr {
+    .SplitSum(mono) => if !travels_in_parts(mono, env) {
+      return fail_slot(pf, info, "${mono_name(mono)} is held in parts, but it travels whole")
+    },
+    .TypedSum(mono) => case info.role {
+      .CaptureParam => {},
+      _ => if travels_in_parts(mono, env) {
+        return fail_slot(pf, info, "${mono_name(mono)} is held whole, but it travels in parts")
+      },
+    },
+    _ => {},
+  }
+
+  .Ok({})
+}
+
 fn verify_slot_metadata(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String {
   case info.role {
     .DeadPlaceholder => {
@@ -165,6 +185,7 @@ fn verify_slot_metadata(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void
     _ => {},
   }
 
+  try verify_split(pf, info, env)
   expected := expected_wasm_type(info.repr, info.mono, env)
 
   // The standing physical-representation invariant: wasm_type is exactly the type
