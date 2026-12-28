@@ -9,12 +9,7 @@ pub type BuilderConfig = .{
   builder_from_id: FuncId,
   builder_push_id: FuncId,
   builder_freeze_id: FuncId,
-  // What else may be asked of the value while it grows. Strings only.
-  text: TextReads?,
 }
-
-// `String.len`, and what answers it from the builder.
-pub type TextReads = .{ len_id: FuncId, builder_len_id: FuncId }
 
 pub fn vector_builder_config(b: BuiltinRegistry) BuilderConfig {
   .{
@@ -23,24 +18,5 @@ pub fn vector_builder_config(b: BuiltinRegistry) BuilderConfig {
     builder_from_id: b.id("vector$builder_from"),
     builder_push_id: b.id("vector$builder_push"),
     builder_freeze_id: b.id("vector$builder_freeze"),
-    text: .None,
-  }
-}
-
-/// String-builder family. `String.concat` is what the user writes, and each becomes a
-/// `string$builder_extend`, since it appends a whole string rather than one element. A
-/// builder always goes on from a string, also from an empty one, so there is no
-/// `builder_new`; that id is unused. The builder is no object but a few variables of the
-/// function, see codegen/growing_arrays.tw.
-pub fn string_builder_config(b: BuiltinRegistry) BuilderConfig {
-  .{
-    push_id: b.method_id("String", "concat"),
-    builder_new_id: b.id("string$builder_from"),
-    builder_from_id: b.id("string$builder_from"),
-    builder_push_id: b.id("string$builder_extend"),
-    builder_freeze_id: b.id("string$builder_freeze"),
-    text: .Some(
-      .{ len_id: b.method_id("String", "len"), builder_len_id: b.id("string$builder_len") },
-    ),
   }
 }

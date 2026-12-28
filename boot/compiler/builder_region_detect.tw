@@ -1,11 +1,10 @@
-//! Finds loops that only grow a value, `acc = acc.append(x)` or `s = s.concat(t)`, and can
-//! do so in a builder. It is sound by rejection: the loop must not mention the accumulator
-//! in another way. It emits the loops that are fine and those that are not, with a reason.
+//! Finds loops that only grow a vector, `acc = acc.append(x)`, and can do so in a builder. It is
+//! sound by rejection: the loop must not mention the accumulator in another way. It emits the
+//! loops that are fine and those that are not, with a reason.
 //!
 //! Every such loop is fine, whatever the accumulator holds before it and in whichever body of a
-//! function it is declared, as a builder costs next to nothing until something is appended. A
-//! loop over a string may also ask for its length, which the builder knows, and return the
-//! string, which finishes it early.
+//! function it is declared, as a builder costs next to nothing until something is appended.
+//! Strings need none of this: `String.concat` does not copy a string that grows.
 //!
 //! Variables of the module are not followed. A loop at the top level appends to a local that
 //! stands for the variable, unless a function reads the variable during the loop, see
@@ -16,7 +15,7 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
 use compiler.anf_analysis.{collect_free_locals}
-use compiler.builder_family.{BuilderConfig, TextReads, string_builder_config, vector_builder_config}
+use compiler.builder_family.{BuilderConfig, vector_builder_config}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.opt.analysis.{bodies, is_loop}
@@ -27,7 +26,6 @@ pub type BuilderRegionKey = .{
   loop_site: Int,
   fold_sites: Vector<Int>, // sorted ascending
   freeze_site: Int, // the same as loop_site
-  family: String,
 }
 
 // A detected region candidate. `structural_ok` is true when conditions 3/4/5
@@ -36,7 +34,6 @@ pub type BuilderRegionKey = .{
 pub type RegionCandidate = .{
   func_id: FuncId,
   func: String,
-  family: String,
   push_id: FuncId,
   accumulator: LocalId,
   seed_site: LocalId,
@@ -58,7 +55,6 @@ pub fn region_key(c: RegionCandidate) BuilderRegionKey {
     loop_site: c.loop_site.id,
     fold_sites: ids.sort(),
     freeze_site: c.loop_site.id,
-    family: c.family,
   }
 }
 
@@ -209,9 +205,9 @@ fn leaves_round(expr: AnfExpr) Bool {
 }
 
 // A base-only fold ATTEMPT: a push call with `acc` as arg0, regardless of the
-// chunk or reassign tail. `fold_chunk` recognizes CLEAN folds; `is_fold_attempt`
-// also recognizes malformed ones (self-concat) so they surface as rejected
-// near-misses instead of vanishing.
+// reassign tail. `fold_chunk` recognizes CLEAN folds; `is_fold_attempt`
+// also recognizes malformed ones so they surface as rejected near-misses
+// instead of vanishing.
 fn is_fold_attempt(op: AnfOp, acc: LocalId, push_id: FuncId) Bool {
   case op {
     .ACall(.AGlobalFunc(f), args) => f.id == push_id.id
@@ -220,30 +216,14 @@ fn is_fold_attempt(op: AnfOp, acc: LocalId, push_id: FuncId) Bool {
   }
 }
 
-// Of a fold ATTEMPT (`is_fold_attempt` already true): is the chunk argument
-// (args[1]) the accumulator itself — `acc.concat(acc)` — rather than some
-// other malformed tail (e.g. a bad consume-reassign)?
-fn is_self_concat(op: AnfOp, acc: LocalId) Bool {
-  case op {
-    .ACall(_, args) => args.len() == 2 and atom_is_local(args[1], acc),
-    _ => false,
-  }
-}
-
 // Scan the whole loop body, with its branches and inner loops: `acc` may be folded in any
 // number of places, and is mentioned NOWHERE else. Then no value of it is seen before the
 // loop is left, whichever rounds fold and however the loop ends, and a round that does not
 // fold leaves the builder as it is.
-//
-// With `text`, `acc` is a string. Its length may be read, and it may be returned. Not within a
-// chain, where the builder is ahead of `acc`, see `chain_goes_on`.
-fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, text: TextReads?, scan: ScanResult) ScanResult {
+fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, scan: ScanResult) ScanResult {
   // In a chain of folds the result so far, see `fold_chunk`.
   base := acc
   for scan.ok {
-    if text != .None and returns_with(expr, acc) {
-      return scan
-    }
     case expr {
       .Let(local, op, _, rest) => {
         if fold_chunk(op, rest, base, acc, push_id, local).is_some() {
@@ -253,7 +233,7 @@ fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, text: TextReads?, sca
           if base.id != acc.id and is_consume_reassign(expr, acc, base) {
             base = acc
           } else {
-            scan = scan_loop_op(op, acc, push_id, text, scan)
+            scan = scan_loop_op(op, acc, push_id, scan)
           }
         }
         expr = rest
@@ -268,24 +248,19 @@ fn scan_loop(expr: AnfExpr, acc: LocalId, push_id: FuncId, text: TextReads?, sca
   scan
 }
 
-fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, text: TextReads?, scan: ScanResult) ScanResult {
+fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, scan: ScanResult) ScanResult {
   case op {
     .AIf(c, a, b) => if !atom_is_local(c, acc) {
-      return scan_loop(b, acc, push_id, text, scan_loop(a, acc, push_id, text, scan))
+      return scan_loop(b, acc, push_id, scan_loop(a, acc, push_id, scan))
     },
     .AMatch(scrutinee, arms) => if !atom_is_local(scrutinee, acc) {
-      return arms.fold(scan, fn(found, arm) { scan_loop(arm.body, acc, push_id, text, found) })
+      return arms.fold(scan, fn(found, arm) { scan_loop(arm.body, acc, push_id, found) })
     },
-    .ALoop(body) => return scan_loop(body, acc, push_id, text, scan),
+    .ALoop(body) => return scan_loop(body, acc, push_id, scan),
     _ => {},
   }
   cond {
-    builder_len(op, acc, text) != .None => scan,
-    is_fold_attempt(op, acc, push_id) => reject(if is_self_concat(op, acc) {
-      "self-concat: chunk aliases the accumulator"
-    } else {
-      "malformed fold tail (bad consume-reassign)"
-    }),
+    is_fold_attempt(op, acc, push_id) => reject("malformed fold tail (bad consume-reassign)"),
     op_references_deep(op, acc) => reject(
       "accumulator referenced outside the fold (interior read / capture / publication)",
     ),
@@ -293,38 +268,11 @@ fn scan_loop_op(op: AnfOp, acc: LocalId, push_id: FuncId, text: TextReads?, scan
   }
 }
 
-// If `op` asks for the length of `acc`, the function that answers it from the builder.
-pub fn builder_len(op: AnfOp, acc: LocalId, text: TextReads?) FuncId? {
-  reads := try text
-  case op {
-    .ACall(.AGlobalFunc(f), args) => if f.id == reads.len_id.id and atom_is_local(args[0], acc) {
-      .Some(reads.builder_len_id)
-    } else {
-      .None
-    },
-    _ => .None,
-  }
-}
-
-// Does `expr` do no more than return `acc`, as it is or in variants and records?
-pub fn returns_with(expr: AnfExpr, acc: LocalId) Bool {
-  only_returns(expr) and expr_references(expr, acc)
-}
-
-fn only_returns(expr: AnfExpr) Bool {
-  case expr {
-    .Let(_, .AVariant(_, _, _), _, rest) => only_returns(rest),
-    .Let(_, .ARecord(_, _), _, rest) => only_returns(rest),
-    .Return(_) => true,
-    _ => false,
-  }
-}
-
 fn reject(reason: String) ScanResult {
   .{ ok: false, fold_sites: [], reason }
 }
 
-// The loops of `f` that append to a string or vector from outside of them, inner ones too. The
+// The loops of `f` that append to a vector from outside of them, inner ones too. The
 // loop furthest out that only appends to it gets the builder, `inside` has the accumulators of
 // such loops around `expr`.
 //
@@ -333,7 +281,6 @@ fn reject(reason: String) ScanResult {
 fn appending_loops(
   f: AnfFunctionDef,
   expr: AnfExpr,
-  family: String,
   ids: BuilderConfig,
   inside: Dict<Int, Bool>,
   cands: Vector<RegionCandidate>,
@@ -349,13 +296,7 @@ fn appending_loops(
             if inside.has(acc.id) or !from_outside.has(acc.id) {
               continue
             }
-            scan := scan_loop(
-              body,
-              acc,
-              ids.push_id,
-              ids.text,
-              .{ ok: true, fold_sites: [], reason: "" },
-            )
+            scan := scan_loop(body, acc, ids.push_id, .{ ok: true, fold_sites: [], reason: "" })
             if scan.ok {
               within[acc.id] = true
             }
@@ -363,7 +304,6 @@ fn appending_loops(
               .{
                 func_id: f.func_id,
                 func: f.name,
-                family,
                 push_id: ids.push_id,
                 accumulator: acc,
                 seed_site: acc,
@@ -376,7 +316,7 @@ fn appending_loops(
           }
         }
         for body in bodies(op) {
-          cands = appending_loops(f, body, family, ids, within, cands)
+          cands = appending_loops(f, body, ids, within, cands)
         }
         expr = rest
       },
@@ -410,12 +350,10 @@ fn appended_to(expr: AnfExpr, push_id: FuncId, found: Vector<LocalId>) Vector<Lo
 }
 
 pub fn detect_candidates(m: AnfModule, b: BuiltinRegistry) Vector<RegionCandidate> {
-  strings := string_builder_config(b)
   vectors := vector_builder_config(b)
   out: Vector<RegionCandidate> = []
   for f in m.functions {
-    out = appending_loops(f, f.body, "vector", vectors, Dict.new(), out)
-    out = appending_loops(f, f.body, "string", strings, Dict.new(), out)
+    out = appending_loops(f, f.body, vectors, Dict.new(), out)
   }
   out
 }

@@ -1,4 +1,4 @@
-//! Fills an array, or a string, that is held in variables of the function (see
+//! Fills an array that is held in variables of the function (see
 //! `codegen.growing_arrays`).
 
 use compiler.always_copy.{always_copies}
@@ -9,9 +9,6 @@ use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.runtime.arr.{first_ROOM, pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{own_FLAT, pv_LEN, pv_OWN, pv_TAIL}
-use compiler.codegen.runtime.string_layout.{
-  copy_from, get_BYTES, get_LENGTH, string_NULL, string_from, t_BYTES,
-}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.elem_family.{ElemFamily, elem_mono, family_boxed}
 
@@ -20,8 +17,6 @@ pub fn locals_of(array: GrowingArray) Vector<ValType> {
   case array.filling {
     .Elements(fam) => vector_vars(fam),
     .Boxed => vector_vars(family_boxed()),
-    // See `text_step`.
-    .Text => [string_NULL, string_NULL, .I32, .I32],
   }
 }
 
@@ -60,9 +55,6 @@ pub fn emit_builder_step(
     ),
     .Boxed => .Some(
       buf.concat(vector_step(step, family_boxed(), vars_of(array, data), args, result, ctx, fns)),
-    ),
-    .Text => .Some(
-      text_step(step, ctx.lookup_slot(array.made_in).index, data, args, result, ctx, buf, fns),
     ),
   }
 }
@@ -112,7 +104,6 @@ fn vector_step(
       ])
     },
     .Push => v.push_element(fam, args[1], ctx, fns),
-    .Length => error("only strings have a length while they grow"),
     .Freeze => v.finish(fam, result, ctx),
   }
 }
@@ -267,119 +258,4 @@ fn finish(v: Vars, fam: ElemFamily, result: SlotId, ctx: EmitCtx) Vector<Instr> 
     ctx,
     [.LocalGet(v.count), .If(.Some(pvec), some, [.LocalGet(v.before), .RefAsNonNull])],
   ).append(.LocalSet(vec.index))
-}
-
-// `whole` is a string. What follows it is in the first `count` bytes of `piece`. As long as
-// `whole` is empty, `count` is 0.
-//
-// The operations can come in any order, also after `Freeze`.
-//
-// Only an array with room for more is ever written to. A string that others can see is taken
-// as `piece` with all of its bytes, so it has none, and an array from `grow` always has some.
-fn text_step(
-  step: BuilderStep,
-  whole: Int,
-  piece: Int,
-  args: Vector<PreparedAtom>,
-  result: SlotId,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-  fns: ArrayEmitFns,
-) Vector<Instr> {
-  chunk := piece + 1
-  count := piece + 2
-  longer := piece + 3
-  chunk_len: Vector<Instr> = [.LocalGet(chunk), get_LENGTH]
-  case step {
-    .New(_) => fns
-      .emit_atom(args[0], ctx, buf)
-      .concat([
-        .LocalSet(whole),
-        .GlobalGet("rt_str__empty"),
-        .LocalSet(piece),
-        .I32Const(0),
-        .LocalSet(count),
-      ]),
-    .Push => {
-      first: Vector<Instr> = [
-        .LocalGet(whole),
-        get_LENGTH,
-        .If(
-          .None,
-          [.LocalGet(chunk), .LocalSet(piece), .LocalGet(longer), .LocalSet(count)],
-          [.LocalGet(chunk), .LocalSet(whole)],
-        ),
-      ]
-      more: Vector<Instr> = [
-        .LocalGet(whole),
-        .LocalGet(piece),
-        .LocalGet(count),
-        .LocalGet(chunk),
-        .Call("rt_str__grow"),
-        .LocalSet(count),
-        .LocalSet(piece),
-        .LocalSet(whole),
-      ]
-      fits := copy_from(
-        [.LocalGet(chunk)],
-        [.I32Const(0)],
-        chunk_len,
-        [.LocalGet(piece), get_BYTES],
-        [.LocalGet(count)],
-      )
-      fns
-        .emit_atom(args[1], ctx, buf)
-        .append(.LocalSet(chunk))
-        .concat(chunk_len)
-        .concat([
-          .LocalGet(count),
-          .I32Add,
-          .LocalTee(longer),
-          .LocalGet(piece),
-          get_LENGTH,
-          .I32GeU,
-          .Unlikely,
-          .If(
-            .None,
-            [.LocalGet(count), .If(.None, more, first)],
-            fits.concat([.LocalGet(longer), .LocalSet(count)]),
-          ),
-        ])
-    },
-    .Length => {
-      len := ctx.lookup_slot(result)
-      emit_coerce_stack(
-        .I64,
-        len.val_type,
-        len.mono,
-        ctx,
-        buf.concat([.LocalGet(whole), get_LENGTH, .LocalGet(count), .I32Add, .I64ExtendI32U]),
-      ).append(.LocalSet(len.index))
-    },
-    // Written out here, as a function that is called this seldom may never be optimized by V8.
-    // Unoptimized code sets each byte of a new array on its own.
-    .Freeze => {
-      before: Vector<Instr> = [.LocalGet(whole), get_LENGTH]
-      length := before.concat([.LocalGet(count), .I32Add])
-      target: Vector<Instr> = [.LocalGet(chunk), get_BYTES]
-      join := string_from([Instr.I32Const(0)].concat(length).append(.ArrayNew(t_BYTES)), length)
-        .append(.LocalSet(chunk))
-        .concat(copy_from([.LocalGet(whole)], [.I32Const(0)], before, target, [.I32Const(0)]))
-        .concat(copy_from([.LocalGet(piece)], [.I32Const(0)], [.LocalGet(count)], target, before))
-        .concat([
-          .LocalGet(chunk),
-          .LocalSet(whole),
-          .GlobalGet("rt_str__empty"),
-          .LocalSet(piece),
-          .I32Const(0),
-          .LocalSet(count),
-        ])
-      buf.concat([
-        .LocalGet(count),
-        .If(.None, join, []),
-        .LocalGet(whole),
-        .LocalSet(ctx.lookup_slot(result).index),
-      ])
-    },
-  }
 }

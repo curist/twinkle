@@ -2,9 +2,9 @@
 //!
 //! Turns a certified accumulator-fold loop (produced by the pure-ANF detector in
 //! `builder_region_detect.tw`) into transient-builder calls: the persistent
-//! `acc = acc.concat(chunk)` / `acc = acc.append(x)` fold becomes
+//! `acc = acc.append(x)` fold becomes
 //!   builder := builder_from(acc)
-//!   loop { ... builder_push(builder, chunk) ... }
+//!   loop { ... builder_push(builder, x) ... }
 //!   acc := freeze(builder)
 //! This module is a pure transform over `AnfModule`, run at the top of
 //! `link_program` (producing ANF' consumed by closure conversion and the call-swap
@@ -13,17 +13,14 @@
 //! recorded fold count, the region is left persistent.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp}
-use compiler.builder_family.{BuilderConfig, string_builder_config, vector_builder_config}
-use compiler.builder_region_detect.{
-  atom_is_local, builder_len, fold_chunk, is_consume_reassign, returns_with,
-}
+use compiler.builder_family.{BuilderConfig, vector_builder_config}
+use compiler.builder_region_detect.{atom_is_local, fold_chunk, is_consume_reassign}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region_produce
 use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegionDecisionTable}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies}
-use compiler.opt.copy_prop.{subst_atom}
 use lib.source.span
 
 // ── Region representation (ported from the deleted opt/builder_region.tw) ──
@@ -65,10 +62,7 @@ fn lower_builder_region(region: BuilderRegion, builder: BuilderConfig) AnfExpr {
 // The fold-recognition (`fold_chunk`) is imported from `builder_region_detect`,
 // so the rewrite transforms exactly the shape the detector certified — one source
 // of truth, no drift when the fold shape changes.
-//
-// Where a string is returned, it is finished first. That gives it the same name as after the
-// loop, `finished`: only one of these places is ever reached.
-type Rewrite = .{ base: LocalId, builder: LocalId, finished: LocalId, ids: BuilderConfig }
+type Rewrite = .{ base: LocalId, builder: LocalId, ids: BuilderConfig }
 
 fn rewrite_loop_expr(rw: Rewrite, expr: AnfExpr) AnfExpr {
   // In a chain of folds the result so far, see `fold_chunk`.
@@ -76,14 +70,6 @@ fn rewrite_loop_expr(rw: Rewrite, expr: AnfExpr) AnfExpr {
 }
 
 fn rewrite_folds(rw: Rewrite, expr: AnfExpr, so_far: LocalId) AnfExpr {
-  if rw.ids.text != .None and returns_with(expr, rw.base) {
-    return .Let(
-      rw.finished,
-      .ACall(.AGlobalFunc(rw.ids.builder_freeze_id), [.ALocal(rw.builder)]),
-      span.unknown(),
-      subst_atom(expr, rw.base, .ALocal(rw.finished)),
-    )
-  }
   case expr {
     .Let(local, op, sp, rest) => case fold_chunk(op, rest, so_far, rw.base, rw.ids.push_id, local) {
       .Some(chunk) => AnfExpr.Let(
@@ -116,10 +102,7 @@ fn rewrite_bodies(rw: Rewrite, op: AnfOp) AnfOp {
       },
     ),
     .ALoop(body) => .ALoop(rw.rewrite_loop_expr(body)),
-    _ => case builder_len(op, rw.base, rw.ids.text) {
-      .Some(len) => .ACall(.AGlobalFunc(len), [.ALocal(rw.builder)]),
-      .None => op,
-    },
+    _ => op,
   }
 }
 
@@ -144,14 +127,6 @@ fn count_pushes(expr: AnfExpr, builder: LocalId, push_id: FuncId) Int {
 }
 
 // ── Driver ──
-fn config_for(family: String, b: BuiltinRegistry) BuilderConfig {
-  if family == "string" {
-    string_builder_config(b)
-  } else {
-    vector_builder_config(b)
-  }
-}
-
 // One region to rewrite. The decision carries PRE-ALLOCATED fresh locals and where the loop is.
 type Splice = .{ region: BuilderRegionDecision, builder: BuilderConfig }
 
@@ -166,12 +141,7 @@ fn splice_loop(splice: Splice, expr: AnfExpr) AnfExpr? {
       case op {
         .ALoop(loop_body) => {
           b := splice.builder
-          rw := Rewrite.{
-            base: r.accumulator,
-            builder: r.builder_local,
-            finished: r.freeze_local,
-            ids: b,
-          }
+          rw := Rewrite.{ base: r.accumulator, builder: r.builder_local, ids: b }
           rewritten := rw.rewrite_loop_expr(loop_body)
 
           // Coverage guard: rewritten push count must match the recorded folds.
@@ -231,15 +201,10 @@ fn splice_loop_in_op(splice: Splice, op: AnfOp) AnfOp? {
 // mismatch — including a missing accumulator mono — leaves `f` unchanged (persistent
 // fallback). `twk ir --regions` shows such a region as not consumed.
 fn rewrite_one_decision(f: AnfFunctionDef, d: BuilderRegionDecision, b: BuiltinRegistry) AnfFunctionDef {
-  base_type: MonoType? = if d.family == "string" {
-    .Some(MonoType.String)
-  } else {
-    f.op_result_mono.get(d.accumulator.id)
-  }
-  case base_type {
+  case f.op_result_mono.get(d.accumulator.id) {
     .Some(base_mono) => {
       // The detector took `push_id` from the same config.
-      splice := Splice.{ region: d, builder: config_for(d.family, b) }
+      splice := Splice.{ region: d, builder: vector_builder_config(b) }
       case splice.splice_loop(f.body) {
         .Some(new_body) => {
           f.op_result_mono[d.builder_local.id] = base_mono

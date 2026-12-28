@@ -81,7 +81,7 @@ fn render_region_rows(
   vs: Vector<region_fact.RegionVerdict>,
   post_keys: Vector<detect.BuilderRegionKey>,
 ) String {
-  out := "\nbuilder regions:\nfunc\tfamily\tlinearly_folded\tconsumed\tkey\thelpers\tproof\treason\n"
+  out := "\nbuilder regions:\nfunc\tlinearly_folded\tconsumed\tkey\thelpers\tproof\treason\n"
   for v in vs {
     fs := "["
     for id, i in v.key.fold_sites {
@@ -94,7 +94,7 @@ fn render_region_rows(
       )
     }
     fs = .concat("]")
-    key := "fn${v.key.func_id} seed L${v.key.seed_site} loop L${v.key.loop_site} folds ${fs} freeze L${v.key.freeze_site} ${v.key.family}"
+    key := "fn${v.key.func_id} seed L${v.key.seed_site} loop L${v.key.loop_site} folds ${fs} freeze L${v.key.freeze_site}"
     consumed := if v.linearly_folded {
       if key_in(post_keys, v.key) {
         v.reason = "NOT REWRITTEN: the rewrite did not find it"
@@ -106,7 +106,7 @@ fn render_region_rows(
       "-"
     }
     out = .concat(
-      "${v.func}\t${v.family}\t${v.linearly_folded}\t${consumed}\t${key}\t${v.helper_sequence}\t${v.proof_id}\t${v.reason}\n",
+      "${v.func}\t${v.linearly_folded}\t${consumed}\t${key}\t${v.helper_sequence}\t${v.proof_id}\t${v.reason}\n",
     )
   }
   out

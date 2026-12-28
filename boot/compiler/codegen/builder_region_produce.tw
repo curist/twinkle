@@ -21,7 +21,6 @@ use compiler.opt.analysis.{next_local_id}
 pub type BuilderRegionDecision = .{
   key: BuilderRegionKey,
   func_id: FuncId,
-  family: String,
   accumulator: LocalId,
   seed_site: LocalId,
   loop_site: LocalId,
@@ -35,7 +34,7 @@ pub type BuilderRegionDecisionTable = .{ by_func: Dict<Int, Vector<BuilderRegion
 
 // ── Total order on BuilderRegionKey ─────────────────────────────────
 // Deterministic and independent of detection order: func_id, then seed_site,
-// then loop_site, then fold_sites lexicographically, then family.
+// then loop_site, then fold_sites lexicographically.
 fn cmp_int(a: Int, b: Int) Order {
   cond {
     a < b => .Lt,
@@ -73,11 +72,7 @@ pub fn key_cmp(a: BuilderRegionKey, b: BuilderRegionKey) Order {
     .Eq => {},
     c => return c,
   }
-  case cmp_int_vec(a.fold_sites, b.fold_sites) {
-    .Eq => {},
-    c => return c,
-  }
-  a.family.compare(b.family)
+  cmp_int_vec(a.fold_sites, b.fold_sites)
 }
 
 fn key_less(a: BuilderRegionKey, b: BuilderRegionKey) Bool {
@@ -200,7 +195,6 @@ fn allocate_locals(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<Bui
       BuilderRegionDecision.{
         key: c.region_key(),
         func_id: c.func_id,
-        family: c.family,
         accumulator: c.accumulator,
         seed_site: c.seed_site,
         loop_site: c.loop_site,

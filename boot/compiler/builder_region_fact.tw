@@ -15,20 +15,10 @@ use compiler.builtins.{BuiltinRegistry}
 pub type RegionVerdict = .{
   key: BuilderRegionKey,
   func: String,
-  family: String,
   linearly_folded: Bool,
   helper_sequence: String,
   proof_id: String,
   reason: String,
-}
-
-fn helper_sequence(family: String) String {
-  push := if family == "string" {
-    "builder_extend"
-  } else {
-    "builder_push"
-  }
-  "${family}$builder_from -> ${push}* -> builder_freeze"
 }
 
 pub fn region_verdicts(opt: AnfModule, b: BuiltinRegistry) Vector<RegionVerdict> {
@@ -45,9 +35,8 @@ pub fn region_verdicts(opt: AnfModule, b: BuiltinRegistry) Vector<RegionVerdict>
       RegionVerdict.{
         key: c.region_key(),
         func: c.func,
-        family: c.family,
         linearly_folded: c.structural_ok,
-        helper_sequence: helper_sequence(c.family),
+        helper_sequence: "builder_from -> builder_push* -> builder_freeze",
         proof_id,
         reason,
       },

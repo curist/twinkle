@@ -65,7 +65,7 @@ fn parts() Vector<Text> {
 
 fn all_match(ts: Vector<Text>) Result<Void, String> {
   for t, i in ts {
-    if !matches(t) {
+    if !t.matches() {
       return .Err("string ${i} of ${t.bytes.len()} bytes has changed")
     }
   }

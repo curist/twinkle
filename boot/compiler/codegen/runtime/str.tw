@@ -2,10 +2,10 @@
 //!
 //! Mirrors stage0 src/runtime/str.rs.
 
-use compiler.codegen.runtime.owned_vec.{doubled, most_BYTES}
+use compiler.codegen.runtime.owned_vec.{most_BYTES}
 use compiler.codegen.runtime.string_layout.{
   LoadedBytes, byte_of, bytes_NULL, copy_from, get_BYTES, get_LENGTH, string_NULL, string_REF,
-  string_from, string_of_stack, string_of_text, t_BYTES, t_STRING,
+  string_from, string_of_stack, string_of_text, t_BYTES,
 }
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, WasmModule}
 
@@ -26,7 +26,6 @@ pub fn module() WasmModule {
     from_i64_fn(),
     from_f64_fn(),
     from_bool_fn(),
-    grow_fn(),
   ]
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
@@ -45,7 +44,6 @@ pub fn module() WasmModule {
     ],
     funcs,
     globals: [
-      .{ name: "empty", ty: string_REF, mutable: false, init: string_of_stack(0) },
       .{
         name: "one_byte_strings",
         ty: .Ref(false, .Named(t_STRINGS)),
@@ -557,77 +555,5 @@ fn from_bool_fn() FuncDef {
     results: [string_REF],
     locals: [],
     body: [.LocalGet(0), .If(.Some(string_REF), string_of_text("true"), string_of_text("false"))],
-  }
-}
-
-// ── Strings that grow in a loop ─────────────────────────────────────────────
-// Such a string is held in variables of the function, see codegen/growing_arrays.tw: `whole`
-// is a string, `piece` an array with what follows it in its first `count` bytes. `empty` is
-// the piece while there is none.
-//
-// grow(whole: String?, piece: String?, count: i32, chunk: String?)
-//   -> whole: String, piece: String, count: i32
-//
-// Appends `chunk` when `piece` has no room for it.
-//
-// The first piece is the chunk itself. If such a piece or the chunk behind it is as long as the
-// whole, the three are joined into a new whole, at least twice as long. That copies no more than
-// one plain `concat` does, and one string less was made before. Otherwise the piece moves to an
-// array of twice the length and 8 bytes more, see `doubled`, and from then on it only does that.
-// So a long whole is not copied again.
-//
-// `piece` is a string here, whose length is that of its array.
-fn grow_fn() FuncDef {
-  none: Vector<Instr> = [.I32Const(0)]
-  len := fn(of: Int) Vector<Instr> {
-    [Instr.LocalGet(of), get_LENGTH]
-  }
-
-  // Copies the string `from` into the new string, L5, at `at`.
-  copy := fn(from: Int, at: Vector<Instr>, count: Vector<Instr>) Vector<Instr> {
-    copy_from([.LocalGet(from)], none, count, [.LocalGet(5), get_BYTES], at)
-  }
-
-  // The new string, with room for as many bytes as the L6 says.
-  new: Vector<Instr> = [
-    .LocalSet(6),
-    .I32Const(0),
-    .LocalGet(6),
-    .ArrayNew(t_BYTES),
-    .LocalGet(6),
-    .StructNew(t_STRING),
-    .LocalSet(5),
-  ]
-  join: Vector<Instr> = [Instr.LocalGet(4)]
-    .concat(len(0))
-    .append(.I32Add)
-    .concat(new)
-    .concat(copy(0, none, len(0)))
-    .concat(copy(1, len(0), len(1)))
-    .concat(copy(3, len(0).concat([.LocalGet(2), .I32Add]), len(3)))
-    .concat([.LocalGet(5), .RefAsNonNull, .GlobalGet("empty"), .I32Const(0), .Return])
-
-  // L4=count with the chunk, L5=new string, L6=its length
-  .{
-    name: "grow",
-    params: [string_NULL, string_NULL, .I32, string_NULL],
-    results: [string_REF, string_REF, .I32],
-    locals: [.I32, string_NULL, .I32],
-    body: [Instr.LocalGet(2)]
-      .concat(len(3))
-      .concat([.I32Add, .LocalSet(4), .LocalGet(2)])
-      .concat(len(1))
-      .append(.I32Eq)
-      .append(.LocalGet(2))
-      .concat(len(0))
-      .append(.I32GeU)
-      .concat(len(3))
-      .concat(len(0))
-      .concat([.I32GeU, .I32Or, .I32And, .If(.None, join, [])])
-      .concat(doubled([.LocalGet(4), .I32Const(4), .I32Add], .I8))
-      .concat(new)
-      .concat(copy(1, none, [.LocalGet(2)]))
-      .concat(copy(3, [.LocalGet(2)], len(3)))
-      .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(5), .RefAsNonNull, .LocalGet(4)]),
   }
 }

@@ -112,95 +112,8 @@ fn test_vectors_need_no_builder() Result<Void, String> {
   .Ok({})
 }
 
-// Loops that append to `s`. The variables `xs`, `b` and `n` are there already.
-loops_that_grow := [
-  "for x in xs { s = .concat(x) }",
-  "for x, i in xs { if i % 3 == 0 { s = .concat(x) } }",
-  "for x, i in xs { if i % 3 == 0 { continue }  s = .concat(x) }",
-  "for x in xs { s = .concat(x)  s = .concat(\",\") }",
-  "for x in xs { s = s.concat(x).concat(\",\") }",
-  "for x in xs { s = \"\${s}\${x}\" }",
-  "for x, i in xs { s = \"\${s}\${i}: \${x},\" }",
-  "for x in xs { s = add(s, x) }",
-  "for x in xs { s = add(add(s, x), x) }",
-  "for x, i in xs { case i { 0 => {}, _ => s = .concat(x) } }",
-  "for x in xs { for y in xs { s = .concat(y) }  s = .concat(x) }",
-  "for x in xs { s = .concat(x) }  for x in xs { s = .concat(x) }",
-  "t := \"\"  for x, i in xs { if i > 1 { s = .concat(x) } else { t = .concat(x) } }  n = n + t.len()",
-  "i := 0  for true { if i == n { break }  s = .concat(b)  i = i + 1 }",
-  "i := 0  for true { s = .concat(b)  if i == n { break }  s = .concat(b)  i = i + 1 }",
-  "i := 0  for true { s = .concat(b)  i = i + 1  if i > n { break } }",
-  "for x, i in xs { if i == 9 { return 0 }  s = .concat(x)  if i == 7 { break } }",
-  "for x in xs { if s != \"\" { s = .concat(\",\") }  s = .concat(x) }",
-  "for x in xs { if \"\" == s { s = .concat(\",\") }  s = .concat(x) }",
-  "for x in xs { if !s.is_empty() { s = .concat(\",\") }  s = .concat(x) }",
-  "for x in xs { s = .concat(x)  if s.len() > 80 { break } }",
-  "for s.len() < n { s = .concat(b) }",
-  "for x in xs { s = .concat(\"\${s.len()}\")  n = n + s.len() }",
-]
-
-// A string that a loop appends to is never copied whole in each round, which would take
-// quadratic time: there is no `concat` left, wherever the string and the append are.
-fn test_strings_grow_without_concat() Result<Void, String> {
-  for loop in loops_that_grow {
-    for body in [
-      "s := \"\"  ${loop}  n = n + s.len()",
-      "s := b  ${loop}  n = n + s.len() + b.len()",
-      "for q in xs { s := q  ${loop}  n = n + s.len() }",
-      "if n > 2 { s := \"\"  ${loop}  n = n + s.len() }",
-      "case n { 1 => {}, _ => { s := \"\"  ${loop}  n = n + s.len() } }",
-      "for q in xs { for r in xs { s := r  ${loop}  n = n + s.len() } }",
-      "s := \"\"  for q in xs { s = \"\"  ${loop}  n = n + s.len() }",
-    ] {
-      src := "fn add(s: String, x: String) String { s.concat(x) }\nfn f(xs: Vector<String>, b: String, n: Int) Int {\n  ${body}\n  n\n}\nprintln(f([\"a\"], \"b\", 3))\n"
-      code := try codegen_harness.user_func_wat(src, "f")
-      if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
-        return .Err("copies the string in each round: ${body}")
-      }
-    }
-  }
-  for returned in [
-    ("String", "s"),
-    ("String?", ".Some(s)"),
-    ("Result<String, Int>", ".Ok(s)"),
-    ("Result<Int, String>", ".Err(s)"),
-    ("(String, Int)", "(s, s.len())"),
-    ("Result<(Int, String), Int>", ".Ok((s.len(), s))"),
-  ] {
-    (ty, value) := returned
-    src := "fn f(xs: Vector<String>, s: String) ${ty} {\n  for x in xs { s = .concat(x)  if x == \"b\" { return ${value} } }\n  ${value}\n}\nprintln(\"\${f([\"a\"], \"b\")}\")\n"
-    code := try codegen_harness.user_func_wat(src, "f")
-    if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
-      return .Err("copies the string in each round to return ${value}")
-    }
-  }
-  .Ok({})
-}
-
 fn code_at_top_level(src: String) Result<String, String> {
   codegen_harness.user_func_wat(src, "_init")
-}
-
-// The same at the top level of a file, where the loops run on variables of the module,
-// whether a function reads those or not.
-fn test_module_variables_grow_without_concat() Result<Void, String> {
-  for loop in loops_that_grow.filter(fn(l) { !l.contains("return") }) {
-    for body in [
-      "s := \"\"\n${loop}",
-      "s := b\n${loop}\n${loop}",
-      "s := b\nif n > 2 { ${loop} }",
-      "s := b\nfor q in xs { ${loop} }",
-    ] {
-      for reader in ["", "fn read() Int { s.len() + n }\nprintln(read())"] {
-        src := "fn add(s: String, x: String) String { s.concat(x) }\nxs := [\"a\"]\nb := \"b\"\nn := 3\n${body}\nprintln(n + s.len())\n${reader}\n"
-        code := try code_at_top_level(src)
-        if !code.contains("call $rt_str__grow") or code.contains("call $rt_str__concat") {
-          return .Err("copies the string in each round: ${src}")
-        }
-      }
-    }
-  }
-  .Ok({})
 }
 
 // Whether every write to `v` in a loop at the top level makes a copy, with `more` in the file.
@@ -223,52 +136,6 @@ fn test_module_vectors_change_in_place() Result<Void, String> {
   assert.is_true(
     try module_vector_is_shared("", "${reads}\nt := Task.spawn(read)\nprintln(t.await())"),
   )
-}
-
-// Other tasks run only when the loop waits, so a task that reads the string does not matter in
-// a loop that does not.
-fn test_module_strings_grow_beside_tasks() Result<Void, String> {
-  copies := fn(line: String) Result<Bool, String> {
-    code := try code_at_top_level(
-      "s := \"\"\nc := Cell.new(0)\nfn read() Int { s.len() }\nt := Task.spawn(read)\nprintln(t.await())\nfor i in 0..9 { ${line} }\nprintln(s)\n",
-    )
-    .Ok(code.contains("call $rt_str__concat"))
-  }
-  grow := "s = s.concat(\"ab\")"
-  for line in [
-    "for j in 0..2 { ${grow} }",
-    "for j in range_step(0, 9, 3) { ${grow} }",
-    "${grow}  c.set(c.get() + i)",
-    "${grow}  println(i)",
-    "${grow}  if c.get() > i { error(\"no\") }",
-  ] {
-    if try copies(line) {
-      return .Err("copies the string in each round: ${line}")
-    }
-  }
-
-  // The outer loop is the one that holds the string, not the inner one in each round.
-  code := try code_at_top_level(
-    "s := \"\"\nfn read() Int { s.len() }\nt := Task.spawn(read)\nprintln(t.await())\nfor i in 0..9 { for j in 0..2 { ${grow} } }\n",
-  )
-  in_loop := false
-  stores := false
-  end := ""
-  for l in code.lines() {
-    if in_loop {
-      stores = stores or l.contains("global.set $user__global")
-      in_loop = !l.starts_with(end)
-    } else if l.trim().starts_with("(loop") {
-      in_loop = true
-      end = " ".repeat(l.len() - l.trim().len()).concat(")")
-    }
-  }
-  try assert.is_false(stores)
-
-  for line in ["Task.yield()", "c.update(fn(n) { n + 1 })"] {
-    try assert.is_true(try copies("${grow}  ${line}"))
-  }
-  .Ok({})
 }
 
 // A file can have more variables than the engine allows locals in one function.
@@ -304,17 +171,7 @@ fn test_nothing_uses_a_finished_array() Result<Void, String> {
     try assert.equal(found([push, finish, finish]), 0)
     try assert.equal(found([push, finish, push]), 0)
   }
-
-  // A string is a copy, and may be finished wherever it is returned.
-  text := fn(name: String, args: Vector<PreparedAtom>) PreparedOp {
-    .ACall(.AGlobalFunc(b.id("string$builder_${name}")), args)
-  }
-  finish := text("freeze", [builder])
-  body := PreparedExpr.Return(.None)
-  for op, i in [finish, text("len", [builder]), finish, text("from", [.ALitStr("")])] {
-    body = .Let(.{ id: 3 - i }, op, span.unknown(), body)
-  }
-  assert.equal(find_growing_arrays(body, builder_steps(b)).len(), 1)
+  .Ok({})
 }
 
 pub fn suite() runner.Suite {
@@ -368,15 +225,6 @@ pub fn suite() runner.Suite {
     .test(
       "a string that grows in a loop has its parts in order, and no other string changes",
       fn() Result<Void, String> { assert_fixture_runs("string_loops") },
-    )
-    .test("a string grows in a loop without a copy per round", test_strings_grow_without_concat)
-    .test(
-      "a string of the module grows in a loop without a copy per round",
-      test_module_variables_grow_without_concat,
-    )
-    .test(
-      "a string of the module grows without copies while tasks can read it",
-      test_module_strings_grow_beside_tasks,
     )
     .test("a loop changes a vector of the module in place", test_module_vectors_change_in_place)
     .test(
