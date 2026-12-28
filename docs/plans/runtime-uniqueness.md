@@ -2157,6 +2157,9 @@ The fixture also catches a start that is taken for new although it was empty onl
 
 ## Ninth step: strings built in a loop
 
+**Replaced** on 2026-12-28, see "Strings with room": `concat` no longer copies a string that grows, in any form of code, and the
+rewriting of loops over strings described here is gone. That for vectors stays.
+
 **Status:** Done, on `spike/runtime-uniqueness`. A loop that only appends to a string takes linear time, wherever in a function or block the string is
 declared and wherever the loop appends. A variable of the module is covered too, see "Variables of the module" under "What stays slow". Before, that held for one append per round, not under `if`, to a string declared among the outermost statements of the function.
 Everything else was quadratic. The loop may also ask for the length of the string and return it. Loops that use the string in another way are still quadratic, see "What stays slow".
@@ -2323,6 +2326,8 @@ Very short stacks take 1% more instructions with the check for the longest array
 **The compiler building itself:** 153.1 G instructions, before 151.8 (+0.9%), 11.7 s of CPU time against 11.6, and 1.79 GiB in both.
 
 ### What stays slow
+
+**No longer true for strings:** of the table below, only appending in front is still quadratic, see "Strings with room".
 
 Any other use of the string in the loop leaves it as it was, quadratic. Same cost as before, cycles 0.96x to 1.02x at up to 1,000 rounds. Time for 50,000 rounds, chunks of 2 bytes, where an append that qualifies takes 0.1 ms:
 
@@ -2838,3 +2843,52 @@ The code of the other AWFY programs is the same as before. The compiler is 1.3% 
 - An append between two single accesses.
 - Writes after a call that is given a record which may hold such a vector.
 - Some writes at the top level outside of loops.
+
+## Strings with room
+
+**Status:** built on 2026-12-28. The layout is in `codegen/runtime/string_layout.tw`, `concat` in `codegen/runtime/str.tw`.
+
+A string was a bare array of bytes, so each append made a new one. Now it is an object with an array and a length, and the
+array may be longer than the string. An append writes into the room behind the string and makes only a new object.
+
+**No ownership is needed,** as the bytes of a string never change. Only one string may go on in the same array, and a mark
+in the array itself tells which: the byte behind the longest string is `0xFF`, which UTF-8 never contains. An append that finds it behind its
+string writes there and moves it. Any other append makes a copy. A chunk that begins with `0xFF`, which only a buffer can
+make, is never written behind a string.
+
+| Limit | Why |
+| --- | --- |
+| No room for strings shorter than 12 bytes | There is too little to copy. With 64, loops that build texts of 20 to 100 bytes took up to twice as long as with 12. A single append to 30 or 60 bytes takes a fifth longer with 12. |
+| A quarter of the length the first time | It is not known whether more follows. One append to 1,000 bytes takes 1.3x as long as a plain copy, and 1.7x with as much room as text. |
+| Twice the length after that | All copies together stay in proportion to the text. |
+| Never more than the longest array of V8 | Longer strings than that work as far as V8 allows, without room. |
+
+The compiler, the linter and the formatter are as fast with any of the limits tried.
+
+**What it gave.** 80,000 appends of 2 bytes, for each of the forms in the table of "What stays slow": 0.1 to 0.5 ms, before 116 to 595, and 2.4 with `fold`.
+The code that kept a growing string in variables of the function was removed. A plain loop takes about 1 ns more per append without
+it, and up to 3 for texts of 10 to 30 bytes.
+
+**What it costs,** against the bare array:
+
+| | |
+| --- | --- |
+| The compiler building itself | 1.02x to 1.03x in the median, up to 1.05x comparing best times |
+| Linter | 1.02x to 1.04x, 1.05x of the memory |
+| Formatter | 1.04x, 1.09x of the CPU time, 1.12x of the memory |
+| AWFY programs | no difference beyond the noise |
+| Joining short strings, `Int` to string, dict lookup by string, `==` | 1.05x to 1.1x |
+| Joining to 1 KB | 1.2x |
+| Keeping 200,000 short strings | 1.2x of the time |
+| A slice of one ASCII byte, compared | 0.8x, as there is one string for each such byte |
+
+**What stays slow:**
+
+- Appending in front, `s = x.concat(s)`. All access to the bytes goes through `string_layout.tw`, so that a start within the array could be added there.
+- Several strings that go on from the same long one: the first takes the room, each other one copies it once.
+- Chunks that begin with the byte `0xFF`.
+
+**Memory:** a string that something was appended to can hold up to its own length in unused room, and a short string keeps the
+array of a longer one alive that went on from it. A slice is always a copy.
+
+**Modules built before** do not run with the new runtime, nor new ones with an old runtime, as strings cross to the host in this form.
