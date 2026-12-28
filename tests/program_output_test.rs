@@ -794,3 +794,30 @@ println("${xs} ${r.xs} ${some.unwrap_or(0)}")
         "[1, 3] [1, 3, 4] 5"
     );
 }
+
+/// A `continue` in the body leaves the rest of it out, but not the step of the index.
+#[test]
+fn continue_keeps_the_index_of_an_iterator_loop() {
+    let source = r#"
+fn letters() Iterator<String> {
+  letters := ["a", ".", "b", ".", "c"]
+  Iterator.unfold(0, fn(i: Int) {
+    if i < letters.len() { UnfoldStep.Yield(letters[i], i + 1) } else { UnfoldStep.Done }
+  })
+}
+
+for ch, i in letters() {
+  if ch == "." { continue }
+  print("${ch}${i} ")
+}
+
+for s in collect ch, i in letters() {
+  if ch == "." { continue }
+  "${ch}${i} "
+} {
+  print(s)
+}
+"#;
+
+    assert_eq!(output_of("continue-index", source), "a0 b2 c4 a0 b2 c4");
+}

@@ -34,6 +34,29 @@ fn for_collect_via_into_iterator<C: IntoIterator<E>, E>(c: C) Vector<E> {
   out
 }
 
+// Leaves its loop with the index, or with `.None` at `stop`, after leaving elements out.
+fn index_of<C: IntoIterator<Int>>(c: C, want: Int, stop: Int) Int? {
+  for x, i in c {
+    if x % 2 == 0 {
+      continue
+    }
+    try unless(x == stop)
+    if x == want {
+      return .Some(i)
+    }
+  }
+
+  .Some(-1)
+}
+
+fn unless(stop: Bool) Int? {
+  if stop {
+    .None
+  } else {
+    .Some(0)
+  }
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("range and iterator")
@@ -146,6 +169,108 @@ pub fn suite() runner.Suite {
         try assert.equal(evens.len(), 5)
         try assert.equal(evens[0], 0)
         try assert.equal(evens[4], 8)
+        .Ok({})
+      },
+    )
+    .test(
+      "continue keeps the index of an iterator loop in step",
+      fn() {
+        seen: Vector<String> = []
+        for ch, i in "a.b.c".chars() {
+          if ch == "." {
+            continue
+          }
+          seen = .append("${ch}${i}")
+        }
+        try assert.equal(seen, ["a0", "b2", "c4"])
+
+        collected := collect ch, i in "a.b.c".chars() {
+          if ch == "." {
+            continue
+          }
+          "${ch}${i}"
+        }
+        try assert.equal(collected, seen)
+        .Ok({})
+      },
+    )
+    .test(
+      "return and try leave an iterator loop with the right index",
+      fn() {
+        from_five := Countdown.{ from: 5 }
+        try assert.equal(index_of(from_five, 1, 0), .Some(4))
+        try assert.equal(index_of(from_five, 1, 3), .None)
+        try assert.equal(index_of(from_five, 4, 0), .Some(-1))
+        .Ok({})
+      },
+    )
+    .test(
+      "an iterator that a loop left early starts over in the next one",
+      fn() {
+        five := Countdown.{ from: 5 }.iter()
+        first := collect x, i in five {
+          case x {
+            4 => continue,
+            2 => break,
+            _ => "${x}@${i}",
+          }
+        }
+        try assert.equal(first, ["5@0", "3@2"])
+        all := collect x, i in five {
+          x * 10 + i
+        }
+        try assert.equal(all, [50, 41, 32, 23, 14])
+        .Ok({})
+      },
+    )
+    .test(
+      "leaving an inner loop does not disturb the index of the outer one",
+      fn() {
+        three := Countdown.{ from: 3 }.iter()
+        seen: Vector<String> = []
+        for x, i in three {
+          for y, j in three {
+            cond {
+              y == 3 => continue,
+              y < x => break,
+              _ => {},
+            }
+            seen = .append("${i}${j}")
+          }
+          if x == 2 {
+            continue
+          }
+          seen = .append("${x}@${i}")
+        }
+        try assert.equal(seen, ["3@0", "11", "21", "22", "1@2"])
+        .Ok({})
+      },
+    )
+    .test(
+      "the index goes with a destructured element, and a defer sees it on each exit",
+      fn() {
+        pairs := Iterator.unfold(
+          0,
+          fn(n) {
+            UnfoldStep.Yield((n, n * 10), n + 1)
+          },
+        )
+        seen := Cell.new("")
+        for (a, b), i in pairs {
+          defer seen.update(fn(s) {
+            "${s} d${i}"
+          })
+          if a == 1 {
+            continue
+          }
+          if a == 3 {
+            break
+          }
+          seen.update(fn(s) {
+            "${s} ${a},${b}@${i}"
+          })
+        }
+        try assert.equal(seen.get(), " 0,0@0 d0 d1 2,20@2 d2 d3")
         .Ok({})
       },
     )

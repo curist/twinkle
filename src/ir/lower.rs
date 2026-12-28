@@ -2050,9 +2050,19 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // Build the tail: idx_increment → body → continue
+        let body_then_cont = CoreExpr {
+            kind: CoreExprKind::Let {
+                local: self.local_allocator.alloc(),
+                value: Box::new(body_expr),
+                body: Box::new(continue_expr),
+            },
+            ty: MonoType::Void,
+            span: iter_span,
+        };
+
+        // The index moves on before the body, so that a `continue` in it does not
+        // leave the index behind.
         let tail = if let Some(idx_ctr) = idx_counter {
-            // Let(_, Assign(idx_counter, idx_counter + 1), Continue)
             let idx_inc = CoreExpr {
                 kind: CoreExprKind::Assign {
                     local: idx_ctr,
@@ -2077,36 +2087,17 @@ impl Lowerer {
                 ty: MonoType::Void,
                 span: iter_span,
             };
-            let inc_then_cont = CoreExpr {
-                kind: CoreExprKind::Let {
-                    local: self.local_allocator.alloc(),
-                    value: Box::new(idx_inc),
-                    body: Box::new(continue_expr),
-                },
-                ty: MonoType::Void,
-                span: iter_span,
-            };
-
             CoreExpr {
                 kind: CoreExprKind::Let {
                     local: self.local_allocator.alloc(),
-                    value: Box::new(body_expr),
-                    body: Box::new(inc_then_cont),
+                    value: Box::new(idx_inc),
+                    body: Box::new(body_then_cont),
                 },
                 ty: MonoType::Void,
                 span: iter_span,
             }
         } else {
-            // No index: body → continue
-            CoreExpr {
-                kind: CoreExprKind::Let {
-                    local: self.local_allocator.alloc(),
-                    value: Box::new(body_expr),
-                    body: Box::new(continue_expr),
-                },
-                ty: MonoType::Void,
-                span: iter_span,
-            }
+            body_then_cont
         };
 
         // Wrap with advance_it before the tail
@@ -4635,8 +4626,29 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // Build tail: push → (optional idx increment) → continue
-        let after_push = if let Some(idx_ctr) = idx_counter {
+        let push_then_cont = CoreExpr {
+            kind: CoreExprKind::Let {
+                local: self.local_allocator.alloc(),
+                value: Box::new(push_call),
+                body: Box::new(continue_expr),
+            },
+            ty: MonoType::Void,
+            span: iter_span,
+        };
+        // Let(body_val, body_expr, push_then_cont)
+        let with_body = CoreExpr {
+            kind: CoreExprKind::Let {
+                local: body_val_local,
+                value: Box::new(body_expr),
+                body: Box::new(push_then_cont),
+            },
+            ty: MonoType::Void,
+            span: iter_span,
+        };
+
+        // The index moves on before the body, so that a `continue` in it does not
+        // leave the index behind.
+        let with_body = if let Some(idx_ctr) = idx_counter {
             let idx_inc = CoreExpr {
                 kind: CoreExprKind::Assign {
                     local: idx_ctr,
@@ -4665,32 +4677,13 @@ impl Lowerer {
                 kind: CoreExprKind::Let {
                     local: self.local_allocator.alloc(),
                     value: Box::new(idx_inc),
-                    body: Box::new(continue_expr),
+                    body: Box::new(with_body),
                 },
                 ty: MonoType::Void,
                 span: iter_span,
             }
         } else {
-            continue_expr
-        };
-        let push_then_cont = CoreExpr {
-            kind: CoreExprKind::Let {
-                local: self.local_allocator.alloc(),
-                value: Box::new(push_call),
-                body: Box::new(after_push),
-            },
-            ty: MonoType::Void,
-            span: iter_span,
-        };
-        // Let(body_val, body_expr, push_then_cont)
-        let with_body = CoreExpr {
-            kind: CoreExprKind::Let {
-                local: body_val_local,
-                value: Box::new(body_expr),
-                body: Box::new(push_then_cont),
-            },
-            ty: MonoType::Void,
-            span: iter_span,
+            with_body
         };
 
         // Assign(loop_it, item.rest)

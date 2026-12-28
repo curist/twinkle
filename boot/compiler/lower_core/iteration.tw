@@ -368,47 +368,47 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
     span: s,
   }
   cont := CoreExpr.{ kind: .Continue, ty: void_ty, span: s }
-
-  // Build tail: (optional idx increment) → continue
-  tail := case idx_counter_local {
-    .Some(ctr) => {
-      idx_inc := CoreExpr.{
-        kind: .Assign(
-          ctr,
-          .{
-            kind: .BinOp(
-              .Add,
-              .{ kind: .Local(ctr), ty: int_ty, span: s },
-              .{ kind: .LitInt(1), ty: int_ty, span: s },
-            ),
-            ty: int_ty,
-            span: s,
-          },
-        ),
-        ty: void_ty,
-        span: s,
-      }
-      ao_inc := ctx.alloc_anon_local()
-      ctx = ao_inc.ctx
-      CoreExpr.{ kind: .Let(ao_inc.local, idx_inc, cont), ty: void_ty, span: s }
-    },
-    .None => cont,
-  }
   ao1 := ctx.alloc_anon_local()
   ctx = ao1.ctx
-  body_then_tail := CoreExpr.{ kind: .Let(ao1.local, inner_action, tail), ty: void_ty, span: s }
+  body_then_cont := CoreExpr.{ kind: .Let(ao1.local, inner_action, cont), ty: void_ty, span: s }
 
-  // Optionally bind user index local
+  // Bind the user's index, then move the counter on before the body runs, so
+  // that a `continue` in the body does not leave the index behind.
   after_elem := case setup.idx_user_local {
     .Some(user_idx) => case idx_counter_local {
-      .Some(ctr) => CoreExpr.{
-        kind: .Let(user_idx, .{ kind: .Local(ctr), ty: int_ty, span: s }, body_then_tail),
-        ty: void_ty,
-        span: s,
+      .Some(ctr) => {
+        idx_inc := CoreExpr.{
+          kind: .Assign(
+            ctr,
+            .{
+              kind: .BinOp(
+                .Add,
+                .{ kind: .Local(ctr), ty: int_ty, span: s },
+                .{ kind: .LitInt(1), ty: int_ty, span: s },
+              ),
+              ty: int_ty,
+              span: s,
+            },
+          ),
+          ty: void_ty,
+          span: s,
+        }
+        ao_inc := ctx.alloc_anon_local()
+        ctx = ao_inc.ctx
+        inc_then_body := CoreExpr.{
+          kind: .Let(ao_inc.local, idx_inc, body_then_cont),
+          ty: void_ty,
+          span: s,
+        }
+        CoreExpr.{
+          kind: .Let(user_idx, .{ kind: .Local(ctr), ty: int_ty, span: s }, inc_then_body),
+          ty: void_ty,
+          span: s,
+        }
       },
-      .None => body_then_tail,
+      .None => body_then_cont,
     },
-    .None => body_then_tail,
+    .None => body_then_cont,
   }
   elem_bind := CoreExpr.{
     kind: .Let(
