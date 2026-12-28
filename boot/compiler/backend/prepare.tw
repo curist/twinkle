@@ -18,7 +18,6 @@ use @std.date
 use @std.proc
 
 use compiler.anf.{AnfModule}
-use compiler.backend.context.{BackendContext}
 use compiler.backend.mutvec_repr
 use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc}
 use compiler.backend.repr_assign.{assign_repr_for_module}
@@ -39,10 +38,6 @@ pub type PreparedModule = .{
   anf: AnfModule,
   closure_captures: Dict<Int, Vector<CaptureParam>>,
   funcs: Vector<PreparedFunc>,
-}
-
-pub fn backend_context(env: ResolvedEnv, prepared: PreparedModule) BackendContext {
-  .{ env }
 }
 
 fn prepare_timings_enabled() Bool {

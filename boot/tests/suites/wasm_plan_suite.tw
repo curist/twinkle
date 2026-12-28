@@ -3,7 +3,8 @@ use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, FieldAtom}
 use compiler.backend.closure_convert.{convert_closures}
-use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
+use compiler.backend.context.{backend_context}
+use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam}
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
@@ -149,13 +150,13 @@ fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared
 
 fn plan(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) WasmTypeRegistry {
   prepared := prepare(anf, env, builtins)
-  plan_wasm_types(prepared, backend_context(env, prepared), builtins)
+  plan_wasm_types(prepared, backend_context(env), builtins)
 }
 
 fn plan_with_closures(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) WasmTypeRegistry {
   closure_conversion := convert_closures(anf, env)
   prepared := prepare_backend(closure_conversion.anf, env, builtins, closure_conversion.captures)
-  plan_wasm_types(prepared, backend_context(env, prepared), builtins)
+  plan_wasm_types(prepared, backend_context(env), builtins)
 }
 
 // ── Registry types construction ─────────────────────────────────────

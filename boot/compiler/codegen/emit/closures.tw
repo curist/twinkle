@@ -11,9 +11,7 @@ use compiler.codegen.emit.split_values.{
   load_parts, load_whole, parts_of_object, split_locals, store_parts, store_whole,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{
-  layout_of_backend, part_types, passed_types, result_types, travels_in_parts,
-}
+use compiler.codegen.wasm_layout.{part_types, passed_types, result_types, travels_in_parts}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{family_by_pvec_name}
@@ -64,7 +62,7 @@ fn emit_materialized_closure(fid: FuncId, env_buf: Vector<Instr>, ctx: EmitCtx, 
   // Try to create the concrete 3-field struct with a typed funcref.
   // This enables return_call_ref for tail-position closure calls.
   case typed_closure_mono_for_func(fid, ctx) {
-    .Some(cl_mono) => case layout_of_backend(cl_mono, ctx.backend) {
+    .Some(cl_mono) => case ctx.backend.layout_of(cl_mono) {
       .Closure(cl) => {
         typed_tramp_sym := "$typed_tramp_${fid.id}"
         buf

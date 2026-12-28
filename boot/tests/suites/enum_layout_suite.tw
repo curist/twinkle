@@ -9,7 +9,7 @@ use compiler.codegen.wasm_ir.{FieldDef, TypeDef}
 use compiler.codegen.wasm_layout.{WasmSumLayout, layout_of}
 use compiler.mono_type.{MonoType}
 use compiler.resolver
-use tests.helpers.codegen_harness.{codegen_src}
+use tests.helpers.codegen_harness.{codegen_src, run_exit_code}
 
 type Mixed = {
   Nothing,
@@ -358,6 +358,32 @@ fn test_one_cast_per_arm() Result<Void, String> {
   .Ok({})
 }
 
+// Type ids start again with each program, so nothing that was found out about the types of one
+// may be used for the next: here the same ids are first a record, then an enum.
+fn test_programs_after_each_other() Result<Void, String> {
+  source := fn(first: String, make: String, read: String) {
+    "use @std.proc\ntype Shared = ${first}\ntype Holder = .{ held: Shared, all: Vector<Shared> }\nfn read(s: Shared) Int { ${read} }\nx: Shared = ${make}\nh := Holder.{ held: x, all: [x, x] }\nproc.exit(read(h.held) + read(h.all[1]))\n"
+  }
+  record := source(".{ a: Int, b: String }", ".{ a: 4, b: \"\" }", "s.a")
+  sum := source(
+    "{ One(Float), Two(Int, String), Three }",
+    ".Two(5, \"\")",
+    "case s { .Two(n, _) => n, _ => 0 }",
+  )
+  alone := collect s in [record, sum] {
+    try codegen_src(s)
+  }
+  try assert.is_true(alone[0] != alone[1])
+
+  for _ in 0..2 {
+    try assert.equal(try run_exit_code(record), 8)
+    try assert.equal(try run_exit_code(sum), 10)
+    try assert.is_true(try codegen_src(record) == alone[0])
+    try assert.is_true(try codegen_src(sum) == alone[1])
+  }
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("enum layout")
@@ -376,4 +402,5 @@ pub fn suite() runner.Suite {
       test_group_holds_the_structs_of_one_enum,
     )
     .test("an arm casts the value once", test_one_cast_per_arm)
+    .test("programs whose types have the same ids", test_programs_after_each_other)
 }

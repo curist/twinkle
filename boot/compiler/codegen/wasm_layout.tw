@@ -3,7 +3,6 @@
 //! Every concrete MonoType maps to exactly one WasmLayout.
 //! This is the single source of truth — no shadow metadata.
 
-use compiler.backend.context.{BackendContext}
 use compiler.backend.repr_policy.{ElemRepr}
 use compiler.builtin_refs.{is_unfold_step}
 use compiler.codegen.wasm_ir.{ValType}
@@ -140,10 +139,6 @@ pub fn lib_record_id(struct_sym: String) String {
 }
 
 // ── layout_of ───────────────────────────────────────────────────────
-pub fn layout_of_backend(ty: MonoType, ctx: BackendContext) WasmLayout {
-  layout_of(ty, ctx.env)
-}
-
 pub fn layout_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
   case ty {
     .Int => .Scalar(.WI64),

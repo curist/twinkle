@@ -4,7 +4,8 @@ use @std.testing as runner
 
 use commands.common.{format_compile_error}
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-use compiler.backend.prepare.{PreparedModule, backend_context}
+use compiler.backend.context.{backend_context}
+use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, PreparedPattern, ReprKind,
   SlotId, SlotInfo, SlotRole,
@@ -68,7 +69,7 @@ fn emit_module_for_test(
   builtins: BuiltinRegistry,
   env: ResolvedEnv,
 ) WasmModule {
-  emit_module(prepared, reg, builtins, backend_context(env, prepared))
+  emit_module(prepared, reg, builtins, backend_context(env))
 }
 
 fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {

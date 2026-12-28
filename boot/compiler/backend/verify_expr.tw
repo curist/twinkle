@@ -18,7 +18,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.helpers.{variant_field_mono}
 use compiler.codegen.emit.layout_helpers.{is_record_scrutinee, tuple_field_mono}
 use compiler.codegen.wasm_ir.{ValType}
-use compiler.codegen.wasm_layout.{layout_of_backend, val_type_of_mono}
+use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
 use compiler.core_ir.{FieldId, FuncId, LocalId, VariantId}
 use compiler.elem_family.{elem_family_of}
@@ -897,7 +897,7 @@ fn verify_atom_coercible_to_val_type(
 }
 
 fn record_field_val_type(result_mono: MonoType, fid: Int, backend: BackendContext) ValType? {
-  case layout_of_backend(result_mono, backend) {
+  case backend.layout_of(result_mono) {
     .Record(rec) => {
       for fl in rec.fields {
         if fl.field_id.id == fid {
@@ -1057,7 +1057,7 @@ fn verify_variant_payloads(
   vid: VariantId,
   args: Vector<PreparedAtom>,
 ) Result<Void, String> {
-  payload_types: Vector<ValType> = case layout_of_backend(result_info.mono, ctx.backend) {
+  payload_types: Vector<ValType> = case ctx.backend.layout_of(result_info.mono) {
     .Sum(sum) => {
       for variant in sum.variants {
         if variant.variant_id.id == vid.id {
@@ -1223,7 +1223,7 @@ fn verify_pattern_field_edge(
     _ => return .Ok({}),
   }
 
-  case layout_of_backend(scrut_mono, ctx.backend) {
+  case ctx.backend.layout_of(scrut_mono) {
     .Record(rec) => if i < rec.fields.len() {
       return ctx.check_vec_edge(rec.fields[i].val_type, info.wasm_type, "tuple pattern binding")
     },

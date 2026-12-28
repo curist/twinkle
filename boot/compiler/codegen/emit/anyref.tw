@@ -2,7 +2,6 @@
 
 use compiler.backend.context.{BackendContext}
 use compiler.codegen.wasm_ir.{Instr}
-use compiler.codegen.wasm_layout.{layout_of_backend}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -34,7 +33,7 @@ pub fn emit_box_to_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<Instr
     _ => {},
   }
 
-  layout := layout_of_backend(mono, ctx)
+  layout := ctx.layout_of(mono)
 
   case layout {
     .Scalar(.WI64) => buf.append(.StructNew("rt_types__BoxedInt")),
@@ -80,7 +79,7 @@ pub fn emit_unbox_from_anyref(mono: MonoType, ctx: BackendContext, buf: Vector<I
     return buf.append(.RefCast(true, .Named("rt_types__Channel")))
   }
 
-  layout := layout_of_backend(mono, ctx)
+  layout := ctx.layout_of(mono)
 
   case layout {
     .Scalar(.WI64) => buf

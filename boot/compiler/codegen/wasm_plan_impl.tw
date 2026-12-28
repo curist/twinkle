@@ -16,8 +16,7 @@ use compiler.codegen.emit.iterators
 use compiler.codegen.type_order.{type_def_deps, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType, enum_tag_field}
 use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmLayout, WasmSumLayout, layout_of_backend, mono_to_key, val_type_of,
-  variant_singleton_eligible,
+  WasmClosureLayout, WasmLayout, WasmSumLayout, mono_to_key, val_type_of, variant_singleton_eligible,
 }
 use compiler.codegen.wasm_plan_scan.{ScanResult, scan_module_bodies}
 use compiler.codegen.wasm_plan_types.{
@@ -313,7 +312,7 @@ fn register_mono(reg: WasmTypeRegistry, ty: MonoType, ctx: BackendContext) WasmT
 
           reg.in_progress[key] = true
           reg = register_mono_dependencies(reg, ty, ctx)
-          layout := layout_of_backend(ty, ctx)
+          layout := ctx.layout_of(ty)
           reg.layout_cache[key] = layout
           reg.in_progress[key] = false
           reg = register_layout_type_def(reg, layout)
@@ -454,7 +453,7 @@ fn with_type_defs_and_index(
 // parts, it can be needed.
 fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: BackendContext) WasmTypeRegistry {
   for key, req in scan.nullary_variants {
-    case layout_of_backend(req.mono, ctx) {
+    case ctx.layout_of(req.mono) {
       .Sum(sum) => if variant_singleton_eligible(sum) {
         reg = register_variant_singleton(reg, mono_to_key(req.mono), sum, req.vid)
       } else {},

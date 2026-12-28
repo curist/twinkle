@@ -1,5 +1,38 @@
-//! Explicit backend context for prepared facts that are consumed after preparation.
+//! What the stages of one build after preparation share.
 
+use compiler.codegen.wasm_layout.{WasmLayout, layout_of as make_layout}
+use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
-pub type BackendContext = .{ env: ResolvedEnv }
+/// `layouts` has the layouts that were asked for so far, by the id of the type. An id means a
+/// type only within one build, so a context must not be kept for the next one.
+pub type BackendContext = .{ env: ResolvedEnv, layouts: Cell<Dict<Int, WasmLayout>> }
+
+/// A context for one build.
+pub fn backend_context(env: ResolvedEnv) BackendContext {
+  .{ env, layouts: Cell.new(Dict.new()) }
+}
+
+/// The layout of `ty`. That of a nominal type without arguments is made once.
+pub fn layout_of(ctx: BackendContext, ty: MonoType) WasmLayout {
+  id := case ty {
+    .Named(tid, args) => if args.len() == 0 {
+      tid.id
+    } else {
+      return make_layout(ty, ctx.env)
+    },
+    _ => return make_layout(ty, ctx.env),
+  }
+
+  case ctx.layouts.get()[id] {
+    .Some(layout) => layout,
+    .None => {
+      layout := make_layout(ty, ctx.env)
+      ctx.layouts.update(fn(known) {
+        known[id] = layout
+        known
+      })
+      layout
+    },
+  }
+}

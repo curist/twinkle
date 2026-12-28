@@ -5,7 +5,8 @@ use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
 use compiler.backend.closure_convert.{convert_closures}
-use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
+use compiler.backend.context.{backend_context}
+use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, ReprKind, SlotInfo}
 use compiler.backend.repr_assign.{wasm_type_of_repr}
 use compiler.backend.verify.{verify_prepared_module, verify_prepared_module_with_level}
@@ -127,7 +128,7 @@ fn rewrite_func(pf: PreparedFunc, slots: Dict<Int, SlotInfo>) PreparedFunc {
 fn verify_err(prepared: PreparedModule, expected: String) Result<Void, String> {
   env := empty_env()
   assert.err_contains(
-    verify_prepared_module(prepared, backend_context(env, prepared), empty_builtins()),
+    verify_prepared_module(prepared, backend_context(env), empty_builtins()),
     expected,
   )
 }
@@ -138,17 +139,14 @@ fn verify_err_with_env(
   builtins: BuiltinRegistry,
   expected: String,
 ) Result<Void, String> {
-  assert.err_contains(
-    verify_prepared_module(prepared, backend_context(env, prepared), builtins),
-    expected,
-  )
+  assert.err_contains(verify_prepared_module(prepared, backend_context(env), builtins), expected)
 }
 
 fn verify_ok_with_env(prepared: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry) Result<
   Void,
   String,
 > {
-  case verify_prepared_module(prepared, backend_context(env, prepared), builtins) {
+  case verify_prepared_module(prepared, backend_context(env), builtins) {
     .Ok(_) => .Ok({}),
     .Err(msg) => .Err("expected verify ok, got: ${msg}"),
   }
@@ -292,9 +290,7 @@ pub fn suite() runner.Suite {
           .Int,
         )
         env := empty_env()
-        assert.is_ok(
-          verify_prepared_module(prepared, backend_context(env, prepared), empty_builtins()),
-        )
+        assert.is_ok(verify_prepared_module(prepared, backend_context(env), empty_builtins()))
       },
     )
     .test(
@@ -333,7 +329,7 @@ pub fn suite() runner.Suite {
         assert.is_ok(
           verify_prepared_module_with_level(
             prepared,
-            backend_context(empty_env(), prepared),
+            backend_context(empty_env()),
             empty_builtins(),
             .Basic,
           ),
@@ -400,9 +396,7 @@ pub fn suite() runner.Suite {
           .Int,
         )
         env := empty_env()
-        assert.is_ok(
-          verify_prepared_module(prepared, backend_context(env, prepared), empty_builtins()),
-        )
+        assert.is_ok(verify_prepared_module(prepared, backend_context(env), empty_builtins()))
       },
     )
     .test(

@@ -16,8 +16,8 @@ use compiler.always_copy.{always_copies}
 use compiler.anf.{AnfModule}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{convert_closures}
-use compiler.backend.context.{BackendContext}
-use compiler.backend.prepare.{PreparedModule, backend_context, prepare_backend}
+use compiler.backend.context.{BackendContext, backend_context}
+use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
@@ -143,7 +143,7 @@ pub fn link_program_with(
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
   prepared := prepare_codegen(anf, env, builtins)
-  backend_ctx := backend_context(env, prepared)
+  backend_ctx := backend_context(env)
   registry := verify_and_plan(prepared, backend_ctx, builtins)
   user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
   linked := runtime.link_with_runtime(user_module, registry)
