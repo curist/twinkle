@@ -408,7 +408,7 @@ fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv)
 
 // ── Values in parts ─────────────────────────────────────────────────
 //
-// Most types are one Wasm value everywhere. An option is one value, an object, only where it
+// Most types are one Wasm value everywhere. An option or result is one, an object, only where it
 // is stored or its type is erased. In a variable, as a parameter and as the result of a
 // function it is its parts: the tag, and the payload of each variant that has one. The last
 // part is the object, if the program has one already, or null. With it, a value that comes
@@ -425,6 +425,7 @@ pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
     // This is one reference that can be null.
     .Optional(.ExternRef(_)) => false,
     .Optional(_) => true,
+    .Result(_, _) => true,
     .Named(tid, args) => case env.lookup_type_def(tid) {
       .Some(.Alias(_, type_params, target)) => travels_in_parts(
         subst_type_params(target, type_params, args),

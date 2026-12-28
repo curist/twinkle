@@ -133,11 +133,22 @@ fn verify_capture_alignment(pf: PreparedFunc, closure_captures: Dict<Int, Vector
 }
 
 // Whether a value is in parts follows from its type. Otherwise a function and its callers
-// could disagree about its results.
+// could disagree about its results. Captured values are stored in the closure, so they are
+// whole.
 fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String {
   case info.repr {
-    .SplitSum(mono) => if !travels_in_parts(mono, env) {
-      return fail_slot(pf, info, "${mono_name(mono)} is held in parts, but it travels whole")
+    .SplitSum(mono) => cond {
+      !travels_in_parts(mono, env) => return fail_slot(
+        pf,
+        info,
+        "${mono_name(mono)} is held in parts, but it travels whole",
+      ),
+      slot_role_eq(info.role, .CaptureParam) => return fail_slot(
+        pf,
+        info,
+        "a captured value is held in parts",
+      ),
+      _ => {},
     },
     .TypedSum(mono) => case info.role {
       .CaptureParam => {},

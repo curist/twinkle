@@ -1,0 +1,185 @@
+//! Options and results move between functions as their parts. These tests look at where the
+//! code for them makes objects; `fixtures/split` tests what the values are.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.wasm_layout.{result_types, travels_in_parts}
+use compiler.resolver
+use tests.helpers.codegen_harness.{user_func_wat}
+
+fn count(text: String, part: String) Int {
+  text.split(part).len() - 1
+}
+
+// Every program calls its functions with values that the compiler cannot know.
+start :=
+  \\type Kept = .{ opt: Int?, res: Result<Int, String> }
+  \\
+  \\fn make(n: Int) Int? {
+  \\  if n < 0 { return .None }
+  \\  .Some(n)
+  \\}
+  \\
+  \\fn check(n: Int) Result<Int, String> {
+  \\  if n < 0 { return .Err("negative") }
+  \\  .Ok(n)
+  \\}
+  \\
+  \\fn keep(k: Kept) Kept {
+  \\  if k.opt.is_none() { return k }
+  \\  .{ opt: .None, res: k.res }
+  \\}
+  \\
+  \\seeds := [1, -1, 2]
+  \\
+
+// The Wasm of `subject`, a function in `source`.
+fn wat_of(source: String) Result<String, String> {
+  user_func_wat("${start}${source}", "subject")
+}
+
+fn assert_objects(source: String, wanted: Int) Result<Void, String> {
+  wat := try wat_of(source)
+  made := count(wat, "struct.new $user__$Option") + count(wat, "struct.new $user__$Result")
+  if made == wanted {
+    .Ok({})
+  } else {
+    .Err("the code makes ${made} objects, not ${wanted}:\n${wat}")
+  }
+}
+
+fn test_form_of_types() Result<Void, String> {
+  env := resolver.empty_env()
+  try assert.is_true(travels_in_parts(.Optional(.Int), env))
+  try assert.is_true(travels_in_parts(.Optional(.Optional(.Int)), env))
+  try assert.is_true(travels_in_parts(.Result(.Void, .String), env))
+  try assert.is_false(travels_in_parts(.Optional(.ExternRef(.{ id: 99 })), env))
+  try assert.is_false(travels_in_parts(.Vector(.Optional(.Int)), env))
+  try assert.is_false(travels_in_parts(.Int, env))
+  try assert.equal(result_types(.Int, env).len(), 1)
+  try assert.equal(result_types(.Void, env).len(), 0)
+
+  // The tag, a payload for each variant that has one, and the object.
+  try assert.equal(result_types(.Optional(.Float), env).len(), 3)
+  try assert.equal(result_types(.Result(.Int, .String), env).len(), 4)
+  .Ok({})
+}
+
+fn test_results_and_parameters() Result<Void, String> {
+  wat := try wat_of(
+    \\fn subject(o: Int?, n: Int) Result<Float, Int> {
+    \\  if o.is_none() and n > 3 { return .Err(n) }
+    \\  .Ok(0.5)
+    \\}
+    \\for s in seeds { println(subject(make(s), s).is_ok()) }
+    \\
+    ,
+  )
+  types := wat
+    .lines()
+    .map(fn(line) { line.trim() })
+    .filter(fn(line) { line.starts_with("(param") or line.starts_with("(result") })
+  assert.equal(
+    types,
+    [
+      "(param $p0 i32)",
+      "(param $p1 i64)",
+      "(param $p2 (ref null $user__$Option_opt_i64))",
+      "(param $p3 i64)",
+      "(result i32)",
+      "(result f64)",
+      "(result i64)",
+      "(result (ref null $user__$Result_res_f64_i64))",
+    ],
+  )
+}
+
+fn test_no_objects() Result<Void, String> {
+  // Made and returned.
+  try assert_objects(
+    "fn subject(n: Int) Int? {\n  if n < 5 { return .None }\n  .Some(n * 2)\n}\nfor s in seeds { println(subject(s).is_some()) }\n",
+    0,
+  )
+
+  // Matched, and handed on by `try`.
+  try assert_objects(
+    "fn subject(n: Int) Result<Int, String> {\n  a := try check(n)\n  b := try make(a).ok_or(\"none\")\n  case check(b) {\n    .Ok(c) => .Ok(c + 1),\n    .Err(m) => .Err(m),\n  }\n}\nfor s in seeds { println(subject(s).is_ok()) }\n",
+    0,
+  )
+
+  // Returned by a tail call.
+  try assert_objects(
+    "fn subject(n: Int) Int? {\n  if n > 9 { return subject(n - 1) }\n  return make(n)\n}\nfor s in seeds { println(subject(s).is_some()) }\n",
+    0,
+  )
+
+  // From a vector, a dict and a string.
+  try assert_objects(
+    "fn subject(xs: Vector<Int>, d: Dict<Int, Int>, s: String) Int {\n  a := xs.get(1).unwrap_or(0)\n  b := case d[a] {\n    .Some(v) => v,\n    .None => 1,\n  }\n  c := case s.get(b) {\n    .Some(v) => v.to_int(),\n    .None => 2,\n  }\n  a + b + c\n}\nprintln(subject(seeds, Dict.new(), \"abc\"))\n",
+    0,
+  )
+
+  // A variable that changes in a loop.
+  try assert_objects(
+    "fn subject(xs: Vector<Int>) Int? {\n  best: Int? = .None\n  for x in xs {\n    best = case best {\n      .Some(b) => if x > b { .Some(x) } else { best },\n      .None => .Some(x),\n    }\n  }\n  best\n}\nprintln(subject(seeds).is_some())\n",
+    0,
+  )
+  .Ok({})
+}
+
+// The fast path of a call through a function value makes no object. The other one, for
+// functions without a typed form, passes objects.
+fn test_function_values() Result<Void, String> {
+  wat := try wat_of(
+    \\fn subject(f: fn(Int) Int?, n: Int) Int? {
+    \\  if n > 7 { return f(n) }
+    \\  case f(n + 1) {
+    \\    .Some(v) => .Some(v + 1),
+    \\    .None => .None,
+    \\  }
+    \\}
+    \\for s in seeds { println(subject(make, s).is_some()) }
+    \\
+    ,
+  )
+  try assert.str_contains(wat, "return_call_ref")
+  assert.equal(count(wat, "struct.new $user__$Option"), 0)
+}
+
+fn test_one_object_where_it_is_stored() Result<Void, String> {
+  try assert_objects(
+    "fn subject(n: Int) Vector<Int?> {\n  o := make(n)\n  if n > 7 { return [] }\n  [o]\n}\nfor s in seeds { println(subject(s).len()) }\n",
+    1,
+  )
+  .Ok({})
+}
+
+// What comes out of a record goes into the next one as it is. The object is made only if
+// there is none, and then it is kept.
+fn test_an_object_is_handed_on() Result<Void, String> {
+  wat := try wat_of(
+    \\fn subject(k: Kept, n: Int) Kept {
+    \\  if n > 7 { return keep(k) }
+    \\  o := k.opt
+    \\  r := k.res
+    \\  .{ opt: o, res: r }
+    \\}
+    \\for s in seeds { println(subject(.{ opt: make(s), res: check(s) }, s).opt.is_some()) }
+    \\
+    ,
+  )
+  try assert.equal(count(wat, "struct.new $user__$Option"), 1)
+  assert.equal(count(wat, "ref.is_null"), 2)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("values in parts")
+    .test("which types travel in parts", test_form_of_types)
+    .test("parameters and results of a function", test_results_and_parameters)
+    .test("no objects between functions", test_no_objects)
+    .test("no objects through typed function values", test_function_values)
+    .test("one object where a value is stored", test_one_object_where_it_is_stored)
+    .test("an object is handed on", test_an_object_is_handed_on)
+}

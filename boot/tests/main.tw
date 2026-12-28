@@ -203,6 +203,7 @@ use .suites.unused_imports_suite
 use .suites.utf16_suite
 use .suites.value_alias_suite
 use .suites.value_semantics_suite
+use .suites.values_in_parts_suite
 use .suites.vector_model_suite
 use .suites.vector_repr_agreement_suite
 use .suites.wasm_ir_suite
@@ -225,6 +226,7 @@ runner.run_all([
   nested_closure_capture_suite.suite(),
   semantic_control_flow_suite.suite(),
   value_semantics_suite.suite(),
+  values_in_parts_suite.suite(),
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   api_vector_suite.suite(),

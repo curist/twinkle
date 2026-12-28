@@ -1,0 +1,552 @@
+//! Options and results of every kind of payload, on every way that a value can take. A
+//! function gets and returns them as their parts, and an object is made where one is stored.
+
+type Point = .{ x: Int, y: Float }
+
+type Shape = { Dot, Circle(Int), Box(Int, Point) }
+
+type Kept<T> = .{ name: String, opt: T?, res: Result<T, String> }
+
+type Stage<T> = { Waiting, Ready(T?), Done(Result<T, String>, Int) }
+
+type Named<T> = Result<T, String>
+
+fn one_entry() Dict<String, Int> {
+  d: Dict<String, Int> = Dict.new()
+  d["a"] = 1
+  d
+}
+
+fn byte(n: Int) Byte {
+  Byte.from_int(n).unwrap_or('?')
+}
+
+// ── Making and passing on ───────────────────────────────────────────
+fn make<T>(on: Bool, x: T) T? {
+  if on {
+    return .Some(x)
+  }
+  .None
+}
+
+fn check<T>(on: Bool, x: T) Result<T, String> {
+  if on {
+    return .Ok(x)
+  }
+  .Err("no")
+}
+
+fn tail<T>(n: Int, on: Bool, x: T) T? {
+  if n > 0 {
+    return tail(n - 1, on, x)
+  }
+  return make(on, x)
+}
+
+fn tail_check<T>(n: Int, on: Bool, x: T) Named<T> {
+  if n > 0 {
+    return tail_check(n - 1, on, x)
+  }
+  return check(on, x)
+}
+
+fn pass<T>(before: Int, o: T?, between: Float, r: Result<T, String>, after: Int) (
+  T?,
+  Result<T, String>,
+) {
+  if before + after > 1000 or between > 9.0 {
+    return (.None, .Err("never"))
+  }
+  (o, r)
+}
+
+fn call<T>(f: fn(Bool, T) T?, on: Bool, x: T) T? {
+  return f(on, x)
+}
+
+fn call_check<T>(f: fn(Bool, T) Result<T, String>, on: Bool, x: T) Result<T, String> {
+  r := f(on, x)
+  if r.is_err() {
+    return .Err("called: ${r.err().unwrap_or("")}")
+  }
+  r
+}
+
+fn hand<T>(f: fn(T?, Result<T, String>) Bool, o: T?, r: Result<T, String>) Bool {
+  f(o, r)
+}
+
+// ── Leaving early ───────────────────────────────────────────────────
+fn second<T>(a: T?, b: T?) T? {
+  _x := try a
+  y := try b
+  .Some(y)
+}
+
+fn both<T>(a: Result<T, String>, b: T?) Result<T, String> {
+  _x := try a
+  y := try b.ok_or("second")
+  .Ok(y)
+}
+
+fn search<T>(xs: Vector<T?>, log: Cell<Int>) T? {
+  defer {
+    log.set(log.get() + 100)
+  }
+  for o in xs {
+    defer {
+      log.set(log.get() + 1)
+    }
+    if o.is_some() {
+      return o
+    }
+  }
+  .None
+}
+
+fn last_of<T>(xs: Vector<T?>) T? {
+  found: T? = .None
+  for o, i in xs {
+    if i == 3 {
+      break
+    }
+    if o.is_none() {
+      continue
+    }
+    found = o
+  }
+  found
+}
+
+// A variable that changes between variants must not keep what the last one held.
+fn flips<T>(x: T, opt_text: fn(T?) String) String {
+  o: T? = .Some(x)
+  out := opt_text(o)
+  for i in 0..3 {
+    o = case o {
+      .Some(_) => .None,
+      .None => .Some(x),
+    }
+    out = "${out} ${i}${opt_text(o)}"
+  }
+  out
+}
+
+// The object that was made for one value of a variable must not serve for the next one.
+fn stored_in_turn<T>(x: T, y: T, opt_text: fn(T?) String, res_text: fn(Result<T, String>) String) String {
+  opts: Vector<T?> = []
+  results: Vector<Result<T, String>> = []
+  o: T? = .Some(x)
+  opts = .append(o)
+  o = .None
+  opts = .append(o)
+  o = .Some(y)
+  opts = .append(o)
+  for i in 0..4 {
+    changing: T? = cond {
+      i == 1 => .None,
+      i == 2 => .Some(y),
+      _ => .Some(x),
+    }
+    opts = .append(changing)
+    v := if i % 2 == 0 {
+      y
+    } else {
+      x
+    }
+    opts = .append(.Some(v))
+    results = .append(.Ok(v))
+    r: Result<T, String> = if i % 2 == 0 {
+      .Ok(x)
+    } else {
+      .Err("${i}")
+    }
+    results = .append(r)
+    r = .Ok(y)
+    results = .append(r)
+  }
+  "${opts.map(opt_text).join(" ")} ${results.map(res_text).join(" ")}"
+}
+
+// ── Stored and read back ────────────────────────────────────────────
+fn store<T>(
+  o: T?,
+  r: Result<T, String>,
+  opt_text: fn(T?) String,
+  res_text: fn(Result<T, String>) String,
+) String {
+  k: Kept<T> = .{ name: "k", opt: o, res: r }
+  again := Kept.{ name: "again", opt: k.opt, res: k.res }
+  k.opt = .None
+  k.res = .Err("gone")
+  xs := [o, .None, again.opt]
+  xs[1] = o
+  xs = .append(k.opt)
+  rs := collect i in 0..2 {
+    if i == 0 {
+      r
+    } else {
+      again.res
+    }
+  }
+  d: Dict<String, T?> = Dict.new()
+  d["a"] = o
+  d["b"] = .None
+  c := Cell.new(o)
+  before := c.get()
+  c.set(k.opt)
+  kept := fn() {
+    (o, r, c.get())
+  }
+  t := kept()
+  s: Stage<T> = .Ready(o)
+  e: Stage<T> = .Done(r, 7)
+  w: Stage<T> = .Waiting
+  stages := collect stage in [s, e, w] {
+    case stage {
+      .Waiting => "waiting",
+      .Ready(inner) => opt_text(inner),
+      .Done(.Ok(v), n) => "${n}${res_text(.Ok(v))}",
+      .Done(.Err(m), n) => "${n}!${m}",
+    }
+  }
+  parts := [
+    opt_text(again.opt),
+    res_text(again.res),
+    opt_text(k.opt),
+    res_text(k.res),
+    opt_text(xs[0]),
+    opt_text(xs[1]),
+    opt_text(xs[2]),
+    opt_text(xs[3]),
+    res_text(rs[0]),
+    res_text(rs[1]),
+    case d["a"] {
+      .Some(inner) => opt_text(inner),
+      .None => "missing",
+    },
+    case d["b"] {
+      .Some(inner) => opt_text(inner),
+      .None => "missing",
+    },
+    case d["c"] {
+      .Some(inner) => opt_text(inner),
+      .None => "missing",
+    },
+    opt_text(before),
+    opt_text(t._0),
+    res_text(t._1),
+    opt_text(t._2),
+  ]
+  parts.concat(stages).join(" ")
+}
+
+fn library<T>(xs: Vector<T>, o: T?, r: Result<T, String>, z: T, opt_text: fn(T?) String) String {
+  it := Iterator.unfold(
+    0,
+    fn(i) {
+      case xs.get(i) {
+        .Some(v) => .Yield(v, i + 1),
+        .None => .Done,
+      }
+    },
+  )
+  first := it.next()
+  rest := case first {
+    .Some(item) => item.rest.next(),
+    .None => .None,
+  }
+  parts := [
+    opt_text(xs.get(0)),
+    opt_text(xs.get(9)),
+    opt_text(.Some(o.unwrap_or(z))),
+    opt_text(o.map(fn(v) { v })),
+    opt_text(
+      o.and_then(fn(v) {
+        if xs.len() > 1 {
+          .Some(v)
+        } else {
+          .None
+        }
+      }),
+    ),
+    opt_text(r.ok()),
+    opt_text(o.ok_or("none").ok()),
+    opt_text(.Some(r.unwrap_or(z))),
+    opt_text(first.map(fn(i) { i.value })),
+    opt_text(rest.map(fn(i) { i.value })),
+    opt_text(xs.find(fn(_) { true })),
+    r.err().unwrap_or("-"),
+  ]
+  parts.join(" ")
+}
+
+fn all<T>(name: String, x: T, y: T, show: fn(T) String) Void {
+  opt_text := fn(o: T?) String {
+    case o {
+      .Some(v) => "+${show(v)}",
+      .None => "-",
+    }
+  }
+  res_text := fn(r: Result<T, String>) String {
+    case r {
+      .Ok(v) => "=${show(v)}",
+      .Err(m) => "!${m}",
+    }
+  }
+  println("[${name}]")
+  for on in [true, false] {
+    o := tail(3, on, x)
+    r := tail_check(2, on, y)
+    println("${opt_text(make(on, x))} ${opt_text(o)} ${res_text(r)} ${res_text(check(on, x))}")
+    passed := pass(1, o, 0.5, r, 2)
+    println("${opt_text(passed._0)} ${res_text(passed._1)}")
+    println("${opt_text(call(make, on, x))} ${res_text(call_check(check, on, y))}")
+    fs := [
+      make,
+      fn(b, v) {
+        if b {
+          .None
+        } else {
+          .Some(v)
+        }
+      },
+    ]
+    println("${opt_text(fs[0](on, x))} ${opt_text(fs[1](on, x))}")
+    println(hand(fn(a, b) { a.is_some() and b.is_ok() }, o, r))
+    println("${opt_text(second(o, make(true, y)))} ${opt_text(second(make(true, y), o))}")
+    println("${res_text(both(r, o))} ${res_text(both(check(true, x), o))}")
+    log := Cell.new(0)
+    println("${opt_text(search([.None, o, .Some(y)], log))} ${log.get()}")
+    println(opt_text(last_of([.Some(y), o, .None, .Some(x)])))
+    println(store(o, r, opt_text, res_text))
+    println(library([x, y], o, r, y, opt_text))
+  }
+  println(flips(x, opt_text))
+  println(stored_in_turn(x, y, opt_text, res_text))
+}
+
+fn same<T: Eq>(name: String, x: T, y: T) Void {
+  a: T? = .Some(x)
+  b: T? = .Some(y)
+  n: T? = .None
+  ok: Result<T, T> = .Ok(x)
+  err: Result<T, T> = .Err(x)
+  println(
+    "${name} ${a == a} ${a == b} ${a == n} ${n == n} ${ok == ok} ${ok == err} ${ok == .Ok(y)} ${[
+      a,
+      n,
+    ]
+      == [a, n]} ${[a, n] == [a, b]}",
+  )
+}
+
+fn nested(n: Int) Option<Option<Int?>> {
+  case n {
+    0 => .None,
+    1 => .Some(.None),
+    2 => .Some(.Some(.None)),
+    _ => .Some(.Some(.Some(n))),
+  }
+}
+
+fn depth(o: Option<Option<Int?>>) String {
+  case o {
+    .None => "0",
+    .Some(.None) => "1",
+    .Some(.Some(.None)) => "2",
+    .Some(.Some(.Some(n))) => "3:${n}",
+  }
+}
+
+fn mixed(n: Int) Result<Result<Int, String>?, Int?> {
+  case n {
+    0 => .Err(.None),
+    1 => .Err(.Some(1)),
+    2 => .Ok(.None),
+    3 => .Ok(.Some(.Err("three"))),
+    _ => .Ok(.Some(.Ok(n))),
+  }
+}
+
+fn done(on: Bool) Result<Void, String> {
+  if on {
+    return .Ok({})
+  }
+  .Err("not done")
+}
+
+fn failing(n: Int) Result<Void, Void> {
+  if n > 1 {
+    return .Err({})
+  }
+  .Ok({})
+}
+
+fn twice(on: Bool) Result<Void, String> {
+  try done(true)
+  try done(on)
+  .Ok({})
+}
+
+// Deep recursion that gives an option back at each level.
+fn dig(n: Int) Int? {
+  if n == 0 {
+    return .Some(0)
+  }
+  below := try dig(n - 1)
+  .Some(below + 1)
+}
+
+fn show_shape(s: Shape) String {
+  case s {
+    .Dot => "dot",
+    .Circle(r) => "circle ${r}",
+    .Box(n, p) => "box ${n} ${p.x} ${p.y}",
+  }
+}
+
+int_text := fn(o: Int?) String {
+  case o {
+    .Some(n) => "some ${n}",
+    .None => "none",
+  }
+}
+
+all("Int", 7, -9, fn(n) { n.to_string() })
+all("Float", 1.5, -0.25, fn(f) { f.to_string() })
+all("Bool", false, true, fn(b) { b.to_string() })
+all("Byte", byte(97), byte(255), fn(b) { b.to_int().to_string() })
+all("Void", {}, {}, fn(_) { "()" })
+all(
+  "String",
+  "",
+  "text",
+  fn(s) {
+    "'${s}'"
+  },
+)
+all(
+  "Point",
+  Point.{ x: 1, y: 2.5 },
+  .{ x: 3, y: 0.5 },
+  fn(p) {
+    "${p.x}/${p.y}"
+  },
+)
+all("Shape", Shape.Dot, .Box(2, .{ x: 1, y: 0.5 }), show_shape)
+all("Vector", [1, 2], [], fn(v) { v.len().to_string() })
+all("Dict", one_entry(), Dict.new(), fn(d) { d.len().to_string() })
+all(
+  "tuple",
+  (1, "a", 2.5),
+  (2, "b", 0.5),
+  fn(t) {
+    "${t._0}${t._1}${t._2}"
+  },
+)
+all("function", fn(n: Int) { n + 1 }, fn(n: Int) { n * 100 }, fn(f) { f(5).to_string() })
+all("Option", Option.Some(4), .None, int_text)
+all(
+  "Option of Option",
+  Option.Some(Option.Some(4)),
+  .Some(.None),
+  fn(o) {
+    int_text(o.unwrap_or(.Some(-1)))
+  },
+)
+all(
+  "Result",
+  Result.Ok(4),
+  .Err("bad"),
+  fn(r) {
+    case r {
+      .Ok(n) => "ok ${n}",
+      .Err(m) => "err ${m}",
+    }
+  },
+)
+
+same("Int", 1, 2)
+same("Float", 0.0, 1.0)
+same("Bool", false, true)
+same("Byte", byte(97), byte(98))
+same("String", "", "a")
+same("Shape", Shape.Dot, .Circle(0))
+same("Vector", [0], [1])
+same("Option", Option.Some(0), .None)
+same("tuple", (0, "a"), (0, "b"))
+
+for n in 0..5 {
+  r := case mixed(n) {
+    .Err(.None) => "err none",
+    .Err(.Some(k)) => "err ${k}",
+    .Ok(.None) => "ok none",
+    .Ok(.Some(.Err(m))) => "ok err ${m}",
+    .Ok(.Some(.Ok(k))) => "ok ok ${k}",
+  }
+  println("${depth(nested(n))} ${r} ${nested(n) == nested(2)} ${mixed(n) == mixed(3)}")
+}
+println("${done(true).is_ok()} ${twice(false).err().unwrap_or("fine")} ${twice(true) == .Ok({})}")
+println("${failing(1).is_ok()} ${failing(2).is_ok()}")
+println(dig(5000).unwrap_or(-1))
+
+// Variables of the program itself.
+top: Int? = .Some(1)
+top_r: Result<Float, String> = .Err("top")
+top = .map(fn(n) { n + 1 })
+top_r = .Ok(0.5)
+println("${int_text(top)} ${top_r.unwrap_or(9.0)}")
+top = .None
+top = .map(fn(n) { n + 1 })
+println(int_text(top))
+
+lookup: Dict<Int, Int?> = Dict.new()
+lookup[1] = .Some(5)
+lookup[2] = .None
+println(
+  "${int_text(lookup[1].unwrap_or(.Some(0)))} ${int_text(lookup[2].unwrap_or(.Some(0)))} ${int_text(
+    lookup[3].unwrap_or(.Some(0)),
+  )}",
+)
+println(
+  "${"héllo".get(1).map(fn(b) { b.to_int() }).unwrap_or(-1)} ${Byte.from_int(300).is_none()}",
+)
+println(
+  "${Byte.from_int(65).unwrap_or(byte(122)).to_int()} ${String.from_code_point(233).unwrap_or("?")}",
+)
+
+// Functions without a typed form, and functions that are called without one.
+held: fn(Bool, Int) Int? = make
+held_check: fn(Bool, Result<Int, String>) Result<Result<Int, String>, String> = check
+told := Cell.new("")
+tell_all: fn(Int?, Result<Int, String>, Int) Void = fn(o, r, n) {
+  told.set("${told.get()}${int_text(o)} ${r.unwrap_or(n)};")
+}
+
+fn use_held(on: Bool) String {
+  r := held_check(on, .Err("inner"))
+  "${int_text(held(on, 3))} ${r.is_ok()} ${r.ok().unwrap_or(.Ok(1)).is_ok()}"
+}
+
+fn with_builtins(xs: Vector<Int>) String {
+  to_byte := Byte.from_int
+  get: fn(Vector<Int>, Int) Int? = Vector.get
+  some: fn(Int) Int? = Option.Some
+  bad: fn(String) Result<Int, String> = Result.Err
+  or_else: fn(Int?, Int) Int = Option.unwrap_or
+  "${to_byte(65).is_some()} ${to_byte(-1).is_some()} ${int_text(get(xs, 1))} ${int_text(get(xs, 5))} ${int_text(
+    some(2),
+  )} ${bad("m").err().unwrap_or("")} ${or_else(.None, 6)} ${or_else(.Some(5), 6)}"
+}
+
+fn each(f: fn(Int?, Result<Int, String>, Int) Void) {
+  f(.Some(1), .Ok(2), 3)
+  f(.None, .Err("x"), 4)
+}
+
+println("${use_held(true)} ${use_held(false)}")
+println(with_builtins([7, 8]))
+each(tell_all)
+tell_all(held(true, 9), .Err(""), 8)
+println(told.get())

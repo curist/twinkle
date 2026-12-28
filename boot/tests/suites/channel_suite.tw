@@ -210,4 +210,22 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "options and results as items",
+      fn() {
+        ch: Channel<Result<Int?, String>> = Channel.bounded(3)
+        sent := collect item in [Result.Ok(Option.Some(1)), .Ok(.None), .Err("x")] {
+          ch.send(item)
+        }
+        ch.close()
+        late := ch.send(.Err("late"))
+        try assert.is_true(sent.all(fn(r) { r.is_ok() }))
+        try assert.is_true(late.is_err())
+        try assert.is_true(ch.recv() == .Some(.Ok(.Some(1))))
+        try assert.is_true(ch.recv() == .Some(.Ok(.None)))
+        try assert.is_true(ch.recv() == .Some(.Err("x")))
+        try assert.is_true(ch.recv() == .None)
+        .Ok({})
+      },
+    )
 }

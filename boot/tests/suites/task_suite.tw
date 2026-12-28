@@ -485,6 +485,34 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a task gives options and results",
+      fn() {
+        o := Task.spawn(fn() Int? {
+          .Some(4)
+        })
+        n := Task.spawn(fn() Float? {
+          Task.yield()
+          .None
+        })
+        r := Task.spawn(fn() Result<Byte?, String> {
+          Task.yield()
+          .Ok(Byte.from_int(7))
+        })
+        e := Task.spawn(fn() Result<Void, String> {
+          .Err("no")
+        })
+        try assert.is_true(o.await() == .Some(4))
+        try assert.is_true(n.await().is_none())
+        try assert.is_true(r.await() == .Ok(Byte.from_int(7)))
+        try assert.is_true(e.await() == .Err("no"))
+        try assert.is_true(o.try_await() == .Ok(.Some(4)))
+        try assert.is_true(e.try_await() == .Ok(.Err("no")))
+        kept := [n.try_await(), .Ok(.Some(0.5))]
+        try assert.is_true(kept == [.Ok(.None), .Ok(.Some(0.5))])
+        .Ok({})
+      },
+    )
 }
 
 fn set_task_log(log: Cell<Int>) {
