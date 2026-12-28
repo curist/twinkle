@@ -86,72 +86,10 @@ fn test_one_type() Result<Void, String> {
   assert.equal(String.from_utf8(bytes), .Some("Az"))
 }
 
-fn check_timings(timings: Vector<Float>, count: Int, again: fn() Vector<Float>) Result<Void, String> {
-  try assert.equal(timings.len(), count)
-  for t in timings {
-    try assert.ok(t >= 0.0 and t < 60000.0, "took ${t} ms")
-  }
-
-  // The runtime keeps the timings, so a write must not reach them.
-  kept := again()
-  timings[0] = -1.0
-  timings = .append(-2.0)
-  try assert.equal(timings[0], -1.0)
-  assert.equal(again(), kept)
-}
-
-fn check_builders(d: Dict<Int, Int>) Result<Void, String> {
-  built := d.bench_builders()
-  try assert.equal(built.len(), 3)
-  for b in built {
-    try assert.equal(b.keys(), d.keys())
-    for k, v in d {
-      try assert.equal(b.get(k), .Some(v))
-    }
-  }
-  check_timings(Dict.bench_timings(), 5, Dict.bench_timings)
-}
-
-fn test_builder_timings() Result<Void, String> {
-  Dict.bench_builder_rotation(0)
-  small: Dict<Int, Int> = Dict.new()
-  small[5] = 50
-  small[6] = 60
-  try check_builders(small)
-
-  // Of updates of a dict that something else holds, most give a tree.
-  large: Dict<Int, Int> = Dict.new()
-  held := [large]
-  for i in 0..500 {
-    large[i] = i * 2
-    held = [large]
-  }
-  try check_builders(large.remove(3))
-  assert.equal(held[0].len(), 500)
-}
-
-fn test_layout_timings() Result<Void, String> {
-  n := 100
-  layouts := Dict.bench_arena_layouts(n, n, 0)
-  try assert.equal(layouts.len(), 2)
-  for d in layouts {
-    keys := collect i in 0..n {
-      i * -7046029254386353131 + 1
-    }
-    try assert.equal(d.keys(), keys)
-    for k, i in keys {
-      try assert.equal(d.get(k), .Some(n + i))
-    }
-  }
-  check_timings(Dict.bench_arena_timings(), 18, Dict.bench_arena_timings)
-}
-
 pub fn suite() runner.Suite {
   runner
     .suite("vectors of builtins")
     .test("builtins for elements of every type", test_elements)
     .test("the keys of a dict", test_keys)
     .test("builtins for one type of element", test_one_type)
-    .test("timings of the dict builders", test_builder_timings)
-    .test("timings of the arena layouts", test_layout_timings)
 }

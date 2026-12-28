@@ -207,8 +207,8 @@ A follow-up runtime spike tested the missing comparison. It added
 `node_set_owned`, which mutates only a freshly constructed HAMT root, and routed
 only `compact()`'s rebuild through it. Ordinary persistent `set` and
 `set_in_place` retained their existing behavior. The threshold-crossing removal
-in [`dict_compact_builder_spike.tw`](../../../../boot/bench/dict_compact_builder_spike.tw)
-rebuilds a dict containing half the original entries:
+in `boot/bench/dict_compact_builder_spike.tw` (removed with `node_set_owned`; both
+are in the history up to 8079d35e) rebuilds a dict containing half the original entries:
 
 | original n | live entries rebuilt | sequential `node_set` | editable builder |
 |---|---:|---:|---:|

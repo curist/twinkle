@@ -350,6 +350,11 @@ measurement is a later follow-up, not part of the arena choice.
 
 ## Quick-spike result (2026-08-29)
 
+The benchmark behind this result and the next one, `boot/bench/mutdict_arena_layout_spike.tw`,
+was removed together with its runtime functions, `MutDictArenaEntryI64` and the builder
+benchmark `dict_compact_builder_spike.tw`. All are in the history up to 8079d35e. To measure
+again, start from there.
+
 The quick spike exercised the two real Wasm-GC arena layouts at 65K and 1M, with
 rotated candidate order and post-warmup sampling. The decision evidence below
 combines the two rotated runs at 1M. Each cell is the median followed by the full
@@ -576,8 +581,7 @@ layout before execution.
 - [ ] Add compile-time consumed-handle validation and assertion-grade runtime
   poison according to the S5 lifecycle contract.
 - [ ] Retain and re-check published versions after ordinary persistent operations.
-- [ ] Remove temporary benchmark surfaces only after retained runtime evidence is
-  recorded.
+- [x] Remove temporary benchmark surfaces. Done early, see the quick-spike result.
 
 ## Validation
 
