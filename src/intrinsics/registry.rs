@@ -567,6 +567,19 @@ pub fn spec(func_id: FuncId) -> Option<&'static IntrinsicSpec> {
     INTRINSIC_SPECS.iter().find(|spec| spec.func_id == func_id)
 }
 
+/// Take the next id for a function of the program, and advance `next` past it.
+///
+/// The ids of builtin functions are left out. A call names its callee by the id alone, so a
+/// function that had one of them would get the calls of the builtin function.
+pub fn alloc_user_func_id(next: &mut u32) -> FuncId {
+    while spec(FuncId(*next)).is_some() {
+        *next += 1;
+    }
+    let id = FuncId(*next);
+    *next += 1;
+    id
+}
+
 pub fn signature_func_ids() -> &'static [FuncId] {
     static IDS: OnceLock<Vec<FuncId>> = OnceLock::new();
     IDS.get_or_init(|| {

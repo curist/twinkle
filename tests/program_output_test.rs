@@ -821,3 +821,172 @@ for s in collect ch, i in letters() {
 
     assert_eq!(output_of("continue-index", source), "a0 b2 c4 a0 b2 c4");
 }
+
+/// The index of a loop over a range counts the elements, whatever their values are.
+#[test]
+fn the_index_of_a_range_loop_is_the_position() {
+    let source = r#"
+for x, i in 5..8 { print("${x}:${i} ") }
+for x, i in range_step(0, 20, 5) { print("${x}:${i} ") }
+for x, i in 5..10 {
+  if x == 6 { continue }
+  if x == 9 { break }
+  print("${x}:${i} ")
+}
+for x, i in 3..5 {
+  for y, j in 7..9 { print("${x}${y}:${i}${j} ") }
+}
+"#;
+
+    assert_eq!(
+        output_of("range-index", source),
+        "5:0 6:1 7:2 0:0 5:1 10:2 15:3 5:0 7:2 8:3 37:00 38:01 47:10 48:11"
+    );
+}
+
+/// The sign of the step says on which side of its end a range is over, for `for` and `collect`.
+#[test]
+fn a_range_can_go_in_both_directions() {
+    let source = r#"
+fn show(r: Range) Void {
+  plain := ""
+  for x in r { plain = "${plain}${x} " }
+  indexed := ""
+  for x, i in r { indexed = "${indexed}${x}:${i} " }
+  println("${plain}| ${indexed}| ${collect x, i in r { "${x}:${i}" }}")
+}
+
+show(range_step(6, 0, -2))
+show(range_step(7, 0, -3))
+show(range_step(0, 7, 3))
+show(range_step(-1, -4, -1))
+for x, i in range_step(9, 0, -1) {
+  if x == 8 { continue }
+  if x == 5 { break }
+  print("${x}:${i} ")
+}
+"#;
+
+    assert_eq!(
+        output_of("range-directions", source),
+        "\
+6 4 2 | 6:0 4:1 2:2 | [6:0, 4:1, 2:2]
+7 4 1 | 7:0 4:1 1:2 | [7:0, 4:1, 1:2]
+0 3 6 | 0:0 3:1 6:2 | [0:0, 3:1, 6:2]
+-1 -2 -3 | -1:0 -2:1 -3:2 | [-1:0, -2:1, -3:2]
+9:0 7:2 6:3"
+    );
+}
+
+/// A range is empty if its step leads away from the end or is 0, or if it starts at the end.
+/// The loops here give up after a while, so that one that does not end is a failure too.
+#[test]
+fn a_range_that_cannot_get_to_its_end_is_empty() {
+    let source = r#"
+fn turns(r: Range) Int {
+  n := 0
+  for _ in r {
+    n = n + 1
+    if n == 5 { break }
+  }
+  for _, i in r {
+    n = n + 1
+    if i == 5 { break }
+  }
+  n
+}
+
+fn show(r: Range) Void { print("${turns(r)}${collect x in r { x }} ") }
+
+show(range_step(0, 6, -1))
+show(range_step(6, 0, 1))
+show(range_step(4, 4, -1))
+show(range_step(4, 4, 1))
+show(range_step(0, 3, 0))
+show(range_step(3, 0, 0))
+"#;
+
+    assert_eq!(output_of("range-empty", source), "0[] 0[] 0[] 0[] 0[] 0[]");
+}
+
+/// A `break` in a `collect` over an iterator ends it with the elements there are already.
+#[test]
+fn break_in_a_collect_over_an_iterator_keeps_the_elements() {
+    let source = r#"
+fn count(limit: Int) Iterator<Int> {
+  Iterator.unfold(1, fn(n: Int) {
+    if n < limit { UnfoldStep.Yield(n, n + 1) } else { UnfoldStep.Done }
+  })
+}
+
+fn until(stop: Int) Vector<Int> {
+  collect x in count(6) {
+    if x == stop { break }
+    x
+  }
+}
+
+println("${until(3)} ${until(1)} ${until(9)}")
+println("${collect x, i in count(9) {
+  if x == 2 { continue }
+  if x == 5 { break }
+  "${x}@${i}"
+}}")
+println("${collect x in count(4) {
+  collect y in count(9) {
+    if y > x { break }
+    y
+  }
+}}")
+"#;
+
+    assert_eq!(
+        output_of("collect-iterator-break", source),
+        "[1, 2] [] [1, 2, 3, 4, 5]\n[1@0, 3@2, 4@3]\n[[1], [1, 2], [1, 2, 3]]"
+    );
+}
+
+/// `count` functions, `f0` to the last one, of which each gives its number.
+fn numbered_functions(count: usize) -> String {
+    (0..count)
+        .map(|n| format!("fn f{n}() Int {{ {n} }}\n"))
+        .collect()
+}
+
+/// Calls builtin functions whose fixed ids are above 1000.
+const BUILTIN_CALLS: &str = r#"
+counts: Dict<String, Int> = Dict.new()
+for word in ["a", "b", "a"] { counts[word] = counts.get(word).unwrap_or(0) + 1 }
+squares := collect x in 0..4 { x * x }
+println("${counts.get("a").unwrap_or(0)} ${squares} ${"abc".slice(1, 3)}")
+"#;
+
+/// Builtin functions have fixed ids, some of them above 1000. The functions of a module that is
+/// large enough to get there are numbered around them.
+#[test]
+fn the_functions_of_a_large_module_are_not_taken_for_builtin_ones() {
+    let source = format!(
+        "{}{BUILTIN_CALLS}println(\"${{f1199()}}\")\n",
+        numbered_functions(1200)
+    );
+    assert_eq!(
+        output_of("many-functions", &source),
+        "2 [0, 1, 4, 9] bc\n1199"
+    );
+}
+
+/// The closures of a module are numbered after its functions, and get to the fixed ids here.
+#[test]
+fn the_closures_of_a_large_module_are_not_taken_for_builtin_functions() {
+    let closures: String = (0..200)
+        .map(|n| format!("total = add_to(total, fn(x: Int) {{ x + {n} }})\n"))
+        .collect();
+    let source = format!(
+        "{}fn add_to(n: Int, f: fn(Int) Int) Int {{ n + f(1) }}\n{BUILTIN_CALLS}total := 0\n{closures}println(\"${{total}}\")\n",
+        numbered_functions(900)
+    );
+    assert_eq!(
+        output_of("many-closures", &source),
+        "2 [0, 1, 4, 9] bc\n20100"
+    );
+}

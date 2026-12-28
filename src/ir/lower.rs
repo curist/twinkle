@@ -410,7 +410,7 @@ impl Lowerer {
             match item {
                 Item::Function(decl) => {
                     if !self.func_table.contains_key(&decl.name) {
-                        let func_id = FuncId(next_func_id);
+                        let func_id = registry::alloc_user_func_id(&mut next_func_id);
                         self.func_table.insert(decl.name.clone(), func_id);
                     }
                     // Advance counter past any pre-assigned IDs
@@ -425,9 +425,8 @@ impl Lowerer {
                     if let std::collections::hash_map::Entry::Vacant(e) =
                         self.func_table.entry(qualified)
                     {
-                        let func_id = FuncId(next_func_id);
+                        let func_id = registry::alloc_user_func_id(&mut next_func_id);
                         e.insert(func_id);
-                        next_func_id += 1;
                         self.collect_extern_import(func_id, decl);
                     }
                 }
@@ -532,9 +531,7 @@ impl Lowerer {
 
     /// Allocate the next FuncId for a hoisted function (lambda or __init__).
     fn alloc_hoisted_id(&mut self) -> FuncId {
-        let id = FuncId(self.next_hoisted_id);
-        self.next_hoisted_id += 1;
-        id
+        registry::alloc_user_func_id(&mut self.next_hoisted_id)
     }
 
     fn resolves_as_value_binding(&self, name: &str) -> bool {
@@ -2256,8 +2253,10 @@ impl Lowerer {
     ///     Let(cur, r.start,
     ///       Let(end, r.end,
     ///         Let(step, r.step,
-    ///           Loop { If(cur >= end, Break,
-    ///                     Let(x, cur, [Let(i, cur,)] body; Assign(cur, cur+step); Continue) }))))
+    ///           Loop { If(range_is_done(cur, end, step), Break,
+    ///                     Let(x, cur, Assign(cur, cur+step); body; Continue) }))))
+    ///
+    /// The indexed form has a counter from 0 next to `cur`, which `i` is bound to.
     #[allow(clippy::too_many_arguments)]
     fn lower_range_for_stmt(
         &mut self,
@@ -2277,6 +2276,10 @@ impl Lowerer {
         let cur_tmp = self.local_allocator.alloc_and_bind("__cur".to_string());
         let end_tmp = self.local_allocator.alloc_and_bind("__end".to_string());
         let step_tmp = self.local_allocator.alloc_and_bind("__step".to_string());
+
+        // idx_counter: the number of elements before the current one, if the loop has an index
+        let idx_counter =
+            index_pattern.map(|_| self.local_allocator.alloc_and_bind("__idx".to_string()));
 
         // Field access: r.start (0), r.end (1), r.step (2)
         let start_get = CoreExpr {
@@ -2332,6 +2335,8 @@ impl Lowerer {
             span: iter_span,
         };
 
+        let done_cond = range_is_done(&cur_expr, &end_expr, &step_expr);
+
         // Loop body
         self.local_allocator.push_scope();
 
@@ -2340,7 +2345,6 @@ impl Lowerer {
             _ => self.local_allocator.alloc(),
         };
 
-        // Optional user-visible index variable (separate counter matching cur)
         let idx_user = index_pattern.and_then(|ip| {
             if let Pattern::Ident(name, _) = ip {
                 Some(self.local_allocator.alloc_and_bind(name.clone()))
@@ -2395,12 +2399,55 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // Optionally bind user-visible index before the increment
-        let loop_body_inner = if let Some(user_idx) = idx_user {
+        // The index moves on before the body as well, for the same reason.
+        let after_body = if let Some(idx_ctr) = idx_counter {
+            let idx_inc = CoreExpr {
+                kind: CoreExprKind::Assign {
+                    local: idx_ctr,
+                    value: Box::new(CoreExpr {
+                        kind: CoreExprKind::BinOp {
+                            op: BinOp::Add,
+                            left: Box::new(CoreExpr {
+                                kind: CoreExprKind::Local(idx_ctr),
+                                ty: MonoType::Int,
+                                span: iter_span,
+                            }),
+                            right: Box::new(CoreExpr {
+                                kind: CoreExprKind::LitInt(1),
+                                ty: MonoType::Int,
+                                span: iter_span,
+                            }),
+                        },
+                        ty: MonoType::Int,
+                        span: iter_span,
+                    }),
+                },
+                ty: MonoType::Void,
+                span: iter_span,
+            };
+            CoreExpr {
+                kind: CoreExprKind::Let {
+                    local: self.local_allocator.alloc(),
+                    value: Box::new(idx_inc),
+                    body: Box::new(after_body),
+                },
+                ty: MonoType::Void,
+                span: iter_span,
+            }
+        } else {
+            after_body
+        };
+
+        // Optionally bind user-visible index before the increments
+        let loop_body_inner = if let (Some(user_idx), Some(idx_ctr)) = (idx_user, idx_counter) {
             CoreExpr {
                 kind: CoreExprKind::Let {
                     local: user_idx,
-                    value: Box::new(cur_expr.clone()),
+                    value: Box::new(CoreExpr {
+                        kind: CoreExprKind::Local(idx_ctr),
+                        ty: MonoType::Int,
+                        span: iter_span,
+                    }),
                     body: Box::new(after_body),
                 },
                 ty: MonoType::Void,
@@ -2421,24 +2468,15 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // If(cur >= end, Break, elem_let)
+        // If(done, Break, elem_let)
         let break_expr = CoreExpr {
             kind: CoreExprKind::Break { value: None },
             ty: MonoType::Void,
             span: for_span,
         };
-        let guard = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Ge,
-                left: Box::new(cur_expr),
-                right: Box::new(end_expr),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
         let if_expr = CoreExpr {
             kind: CoreExprKind::If {
-                cond: Box::new(guard),
+                cond: Box::new(done_cond),
                 then_branch: Box::new(break_expr),
                 else_branch: Box::new(elem_let),
             },
@@ -2464,6 +2502,24 @@ impl Lowerer {
             },
             ty: cont_ty.clone(),
             span: for_span,
+        };
+        // Optionally wrap with Let(idx_counter, 0, ...)
+        let loop_then_cont = if let Some(idx_ctr) = idx_counter {
+            CoreExpr {
+                kind: CoreExprKind::Let {
+                    local: idx_ctr,
+                    value: Box::new(CoreExpr {
+                        kind: CoreExprKind::LitInt(0),
+                        ty: MonoType::Int,
+                        span: for_span,
+                    }),
+                    body: Box::new(loop_then_cont),
+                },
+                ty: cont_ty.clone(),
+                span: for_span,
+            }
+        } else {
+            loop_then_cont
         };
 
         // Wrap: Let(r, iter, Let(cur, start_get, Let(end, end_get, Let(step, step_get, loop_then_cont))))
@@ -3930,72 +3986,7 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // done = if step > 0 { cur >= end } else if step < 0 { cur <= end } else true
-        let step_gt_zero = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Gt,
-                left: Box::new(step_expr.clone()),
-                right: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
-        let step_lt_zero = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Lt,
-                left: Box::new(step_expr.clone()),
-                right: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
-        let pos_done = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Ge,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(end_expr.clone()),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
-        let neg_done = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Le,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(end_expr.clone()),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
-        let done_cond = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(step_gt_zero.clone()),
-                then_branch: Box::new(pos_done),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::If {
-                        cond: Box::new(step_lt_zero.clone()),
-                        then_branch: Box::new(neg_done),
-                        else_branch: Box::new(CoreExpr {
-                            kind: CoreExprKind::LitBool(true),
-                            ty: MonoType::Bool,
-                            span: iter_span,
-                        }),
-                    },
-                    ty: MonoType::Bool,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Bool,
-            span: iter_span,
-        };
+        let done_cond = range_is_done(&cur_expr, &end_expr, &step_expr);
 
         // len =
         //   if step > 0 {
@@ -4131,27 +4122,12 @@ impl Lowerer {
             ty: MonoType::Int,
             span: iter_span,
         };
-        let len_expr = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(step_gt_zero),
-                then_branch: Box::new(pos_len),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::If {
-                        cond: Box::new(step_lt_zero),
-                        then_branch: Box::new(neg_len),
-                        else_branch: Box::new(CoreExpr {
-                            kind: CoreExprKind::LitInt(0),
-                            ty: MonoType::Int,
-                            span: iter_span,
-                        }),
-                    },
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
+        let no_len = CoreExpr {
+            kind: CoreExprKind::LitInt(0),
             ty: MonoType::Int,
             span: iter_span,
         };
+        let len_expr = by_step_sign(&step_expr, pos_len, neg_len, no_len);
 
         self.local_allocator.push_scope();
 
@@ -4347,7 +4323,7 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // Break condition: done_cond (handles positive/negative/zero step).
+        // Break condition: done_cond.
         // Break with the current accumulator; we compact to [0, idx) after loop.
         let break_acc = CoreExpr {
             kind: CoreExprKind::Break {
@@ -4522,10 +4498,10 @@ impl Lowerer {
     ///
     ///   Let(builder, VECTOR_BUILDER_NEW(),
     ///     Let(loop_it, iter_expr,
-    ///       Loop {
+    ///       Let(_, Loop {
     ///         Let(opt, ITERATOR_NEXT(loop_it),
     ///           Match(opt) {
-    ///             None   → Break(VECTOR_BUILDER_FREEZE(builder))
+    ///             None   → Break(None)
     ///             Some(item) →
     ///               Let(x, item.value,
     ///                 Let(_, Assign(loop_it, item.rest),
@@ -4533,7 +4509,8 @@ impl Lowerer {
     ///                     Let(_, VECTOR_BUILDER_PUSH(builder, elem),
     ///                       Continue))))
     ///           })
-    ///       }))
+    ///       },
+    ///       VECTOR_BUILDER_FREEZE(builder))))
     fn lower_iterator_collect(
         &mut self,
         pattern: &Pattern,
@@ -4758,31 +4735,10 @@ impl Lowerer {
             span: iter_span,
         };
 
-        // None arm: Break(VECTOR_BUILDER_FREEZE(builder))
-        let freeze_call = CoreExpr {
-            kind: CoreExprKind::Call {
-                callee: Box::new(CoreExpr {
-                    kind: CoreExprKind::GlobalFunc(prelude::VECTOR_BUILDER_FREEZE),
-                    ty: MonoType::Function {
-                        params: vec![MonoType::Void],
-                        ret: Box::new(result_ty.clone()),
-                    },
-                    span: iter_span,
-                }),
-                args: vec![CoreExpr {
-                    kind: CoreExprKind::Local(builder_local),
-                    ty: MonoType::Void,
-                    span: iter_span,
-                }],
-            },
-            ty: result_ty.clone(),
-            span: iter_span,
-        };
-        let break_freeze = CoreExpr {
-            kind: CoreExprKind::Break {
-                value: Some(Box::new(freeze_call)),
-            },
-            ty: result_ty.clone(),
+        // None arm: the end of the iterator leaves the loop like a `break` in the body does
+        let break_expr = CoreExpr {
+            kind: CoreExprKind::Break { value: None },
+            ty: MonoType::Void,
             span,
         };
 
@@ -4804,7 +4760,7 @@ impl Lowerer {
                             variant: VariantId(0),
                             fields: vec![],
                         },
-                        body: break_freeze,
+                        body: break_expr,
                     },
                     MatchArm {
                         pattern: CorePattern::Variant {
@@ -4816,7 +4772,7 @@ impl Lowerer {
                     },
                 ],
             },
-            ty: result_ty.clone(),
+            ty: MonoType::Void,
             span: iter_span,
         };
 
@@ -4849,12 +4805,43 @@ impl Lowerer {
                 value: Box::new(next_call),
                 body: Box::new(match_expr),
             },
-            ty: result_ty.clone(),
+            ty: MonoType::Void,
             span: iter_span,
         };
         let loop_expr = CoreExpr {
             kind: CoreExprKind::Loop {
                 body: Box::new(loop_body),
+            },
+            ty: MonoType::Void,
+            span,
+        };
+
+        // The vector is made after the loop, so that every way out of it gives the elements
+        // there are.
+        let freeze_after_loop = CoreExpr {
+            kind: CoreExprKind::Call {
+                callee: Box::new(CoreExpr {
+                    kind: CoreExprKind::GlobalFunc(prelude::VECTOR_BUILDER_FREEZE),
+                    ty: MonoType::Function {
+                        params: vec![MonoType::Void],
+                        ret: Box::new(result_ty.clone()),
+                    },
+                    span: iter_span,
+                }),
+                args: vec![CoreExpr {
+                    kind: CoreExprKind::Local(builder_local),
+                    ty: MonoType::Void,
+                    span: iter_span,
+                }],
+            },
+            ty: result_ty.clone(),
+            span: iter_span,
+        };
+        let loop_then_freeze = CoreExpr {
+            kind: CoreExprKind::Let {
+                local: self.local_allocator.alloc(),
+                value: Box::new(loop_expr),
+                body: Box::new(freeze_after_loop),
             },
             ty: result_ty.clone(),
             span,
@@ -4870,13 +4857,13 @@ impl Lowerer {
                         ty: MonoType::Int,
                         span,
                     }),
-                    body: Box::new(loop_expr),
+                    body: Box::new(loop_then_freeze),
                 },
                 ty: result_ty.clone(),
                 span,
             }
         } else {
-            loop_expr
+            loop_then_freeze
         };
 
         // Let(loop_it, iter_expr, with_idx_init)
@@ -6084,6 +6071,56 @@ fn stmt_span(stmt: &Stmt) -> Span {
         Stmt::Return { span, .. } => *span,
         Stmt::Defer { span, .. } => *span,
     }
+}
+
+/// `if step > 0 { up } else if step < 0 { down } else { zero }`
+fn by_step_sign(step: &CoreExpr, up: CoreExpr, down: CoreExpr, zero: CoreExpr) -> CoreExpr {
+    let ty = zero.ty.clone();
+    let span = step.span;
+    let choose = |op: BinOp, then_branch: CoreExpr, else_branch: CoreExpr| CoreExpr {
+        kind: CoreExprKind::If {
+            cond: Box::new(CoreExpr {
+                kind: CoreExprKind::BinOp {
+                    op,
+                    left: Box::new(step.clone()),
+                    right: Box::new(CoreExpr {
+                        kind: CoreExprKind::LitInt(0),
+                        ty: MonoType::Int,
+                        span,
+                    }),
+                },
+                ty: MonoType::Bool,
+                span,
+            }),
+            then_branch: Box::new(then_branch),
+            else_branch: Box::new(else_branch),
+        },
+        ty: ty.clone(),
+        span,
+    };
+    choose(BinOp::Gt, up, choose(BinOp::Lt, down, zero))
+}
+
+/// Whether a loop over a range is over when it gets to `cur`.
+///
+/// The end is not part of the range, and the sign of the step says from which side the loop
+/// gets to it. With a step of 0 it never would, so such a range has no elements.
+fn range_is_done(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
+    let compare = |op: BinOp| CoreExpr {
+        kind: CoreExprKind::BinOp {
+            op,
+            left: Box::new(cur.clone()),
+            right: Box::new(end.clone()),
+        },
+        ty: MonoType::Bool,
+        span: step.span,
+    };
+    let always = CoreExpr {
+        kind: CoreExprKind::LitBool(true),
+        ty: MonoType::Bool,
+        span: step.span,
+    };
+    by_step_sign(step, compare(BinOp::Ge), compare(BinOp::Le), always)
 }
 
 /// Walk a Core IR expression tree and collect all `Local(id)` references

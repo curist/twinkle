@@ -1198,7 +1198,7 @@ directly iterable (e.g. `View<C>` and `@std.buffer` element views) iterate throu
 an explicit `iter()`: `for x in value.iter()`.
 
 **Indexed form.** `i: Int` starts at 0 and increments each iteration. It is
-supported for `Vector<T>`, `String`, `Range`, `Dict<K,V>`, and `Set<K>` — not for
+supported for `Vector<T>`, `String`, `Range`, `Dict<K,V>`, `Set<K>`, and
 `Iterator<T>`.
 
 **User extensions.** To iterate a custom type, either return a supported built-in
@@ -1221,8 +1221,8 @@ vs := collect (x, y), i in pairs { x + y + i } // destructured element + index
   a conditional `collect condition { body }` form (`condition: Bool`, evaluated
   like a `while`).
 * The two-binder form `collect x, i in coll` is supported for `Vector<T>`,
-  `String`, `Range`, `Dict<K,V>`, and `Set<K>` (not `Iterator<T>`). For
-  `Dict<K,V>`, the binders are key `K` and value `V`; for `String`, `x: Byte`.
+  `String`, `Range`, `Dict<K,V>`, `Set<K>`, and `Iterator<T>`. For `Dict<K,V>`,
+  the binders are key `K` and value `V`; for `String`, `x: Byte`.
 * The `(x, y)` element binder destructures a tuple-valued element, with the
   same syntax and irrefutability rule as `for` (see §13.7, "Binding-position
   destructuring").

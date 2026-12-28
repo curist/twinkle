@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 
+use crate::intrinsics::registry::alloc_user_func_id;
 use crate::ir::core::{FuncId, LocalId};
 use crate::ir::error::LowerError;
 use crate::ir::lower::{LowerInput, Lowerer};
@@ -210,9 +211,7 @@ pub fn preassign_module_function_ids(
                     }
                     existing
                 } else {
-                    let id = FuncId(*next_func_id);
-                    *next_func_id += 1;
-                    id
+                    alloc_user_func_id(next_func_id)
                 };
 
                 // Bare names must point at the current module during lowering.
@@ -222,11 +221,9 @@ pub fn preassign_module_function_ids(
             }
             Item::ExternFunction(decl) => {
                 let extern_qualified = format!("{}.{}", decl.module, decl.name);
-                func_table.entry(extern_qualified).or_insert_with(|| {
-                    let func_id = FuncId(*next_func_id);
-                    *next_func_id += 1;
-                    func_id
-                });
+                func_table
+                    .entry(extern_qualified)
+                    .or_insert_with(|| alloc_user_func_id(next_func_id));
             }
             _ => {}
         }
