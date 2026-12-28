@@ -64,7 +64,8 @@ Reference docs:
 - [../runtime-uniqueness.md](../runtime-uniqueness.md)
 - [../archive/static-uniqueness-plan.md](../archive/static-uniqueness-plan.md) — historical notes from the older optimizer line
 
-Useful incremental work includes cheaper PVec builders and bulk conversions,
+Useful incremental work includes cheaper builders for vectors that go on from
+another one, bulk conversions,
 HAMT `popcnt`, avoiding double dict traversals, and carefully gated in-place
 updates. These should stay compatible with the typed-container direction rather
 than entrenching erased payload storage.

@@ -1821,7 +1821,7 @@ because loops over vectors of records lose a lot without them.
 
 **What holds the vector.** While it is filled there is no vector. The function keeps the array and the
 number of elements in two variables of its own, and stores each element itself, without a call. Finishing makes
-the header. This applies to `Int`, `Bool`, `Float` and `Byte`. Vectors of strings and of other boxed elements keep the builder,
+the header. This applies to `Int`, `Bool`, `Float` and `Byte`. Vectors of strings and of other boxed elements kept the builder until later (see "Collecting boxed elements"),
 since they are trees. Strings themselves got a form of their own in the ninth step.
 
 `collect`, and a loop that only appends to a new vector, are both lowered to the same three operations:
@@ -2486,6 +2486,41 @@ Decided against, with the self-build as the measure:
 - **Tables of up to 8 entries without an index.** Twice as fast for many tiny dicts, 5 to 25% slower lookups in all others, no difference for the compiler.
 - **Copying shared dicts of up to 16, 24 or 32 entries.** Slower than the tree in a loop that makes many versions of one dict.
 
+
+## Collecting boxed elements
+
+A new vector of strings, records, enums or other references is filled in variables of the function too, like the unboxed ones of the
+eighth step. It is still a tree with leaves of 32 elements, so there are three variables: the last leaf, the number of elements in it, and
+the vector of the full leaves before it. `codegen/growing_arrays.tw` finds these vectors by the same scan. The runtime is called only when
+the leaf is full (`more_leaf_room`) and at the end (`with_last_leaf`).
+
+Before, every such `collect` made a builder object and a leaf of 32 slots in advance, and most results are empty or have one or two elements.
+Now nothing is allocated before the first element. The first leaf has room for 4, then 12, then 32 elements; every later one has 32 at once.
+Because the length of a last leaf is the number of its elements, a leaf with room left is copied to its exact length at the end.
+
+| Records in a `collect` | 0 | 1 | 3 | 8 | 16 | 31 | 33 | 1,000 | 100,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Time, before is 1 | 0.30x | 0.54x | 0.57x | 0.67x | 0.92x | 0.80x | 0.86x | 0.85x | 0.96x |
+
+Of the AWFY programs `storage` takes 0.71x, as it collects many vectors of vectors, and the others are the same.
+
+The compiler building itself takes 1% less, which is hardly more than the noise. It makes 6 million such vectors, more than half of them empty, and filling them did get faster.
+But V8 decides from the amount of allocation when to look through the whole heap, and now does so once more. With a heap that is large from the start
+the build takes about 3% less. Peak memory is about 15% lower.
+
+What still uses the builder object:
+
+- a loop that goes on from an existing vector, and `concat`. Both start with a full leaf of 32 slots
+- the runtime itself, in `make`, `gather` and `sort`
+
+A new vector of boxed elements that is appended to in some rounds only, or in the body of a loop or branch, is still appended to one by one. Treating it like the
+unboxed ones was tried: 0.2x to 0.8x of the time if it gets 5 elements or more, but up to 1.3x for one loop that fills two vectors with one element each.
+
+Not done:
+
+- **Doubling the first leaf from 4.** One array more, and vectors of 17 to 30 elements became up to 1.15x slower than with the builder.
+- **A first leaf of the exact length when it is known**, as for `collect` over a vector without `continue`. Not tried. The copy that it would save
+  takes a few nanoseconds for a short vector.
 
 ## Not built: small records travel as their fields
 
