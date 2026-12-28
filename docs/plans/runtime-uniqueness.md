@@ -1829,7 +1829,7 @@ make a builder, push, finish. So they get the same code, also if the append is i
 
 **Where the loop may append.** Anywhere: under `if` or in a `case`, after `continue`, in an inner loop, several times per
 round, and to several new vectors. The loop must not mention the vector in another way. Any other read, capture or assignment
-in it leaves it as it was. This holds for new vectors of unboxed elements only, and since the ninth step for strings. For boxed elements and loops that
+in it leaves it as it was. This held for new vectors of unboxed elements only, since the ninth step for strings, and since "Collecting boxed elements" for all new vectors. For loops that
 go on from an existing vector the append still has to be the only one and unconditional, see "Appends in some rounds only".
 
 **Where the vector may be declared.** In any body: of the function, a loop, an `if` or a `case`, at any depth. The loop has to be a statement of
@@ -1843,7 +1843,7 @@ These still append one by one, with an ownership check each time:
 - a second loop that goes on with the same vector
 - a loop after a single append to the same vector
 - a vector that is declared outside a loop and set to `[]` in each round
-- vectors of boxed elements and vectors that go on from another, if they are declared in the body of a loop or branch
+- vectors that go on from another, if they are declared in the body of a loop or branch
 - an `if` or `case` as a value, `out = if c { out.append(x) } else { out }`, 1.28x of the same as a statement
 - a helper that appends in some cases only, `out = add_if(out, x)`, also 1.28x. A helper that always appends is fine
 - a vector in a field of a record, `r.xs = .append(x)`
@@ -1992,7 +1992,7 @@ Against the `collect` in the last row, in time and not relative to before, the p
 
 "Declared outside" had the new code before. Of the forms with one element, the slowest is 1.11x with the hint, 1.04x without.
 
-**Not for strings and boxed elements in these bodies**, with the builder of that time. Tried as well: at 1 element vectors of strings took 2.6x to 3.0x and at 2 1.6x to 1.9x, strings built by `concat`
+**Not for strings and boxed elements in these bodies**, with the builder of that time. Both have it now, see the ninth step and "Collecting boxed elements". Tried as well: at 1 element vectors of strings took 2.6x to 3.0x and at 2 1.6x to 1.9x, strings built by `concat`
 1.4x to 1.6x at up to 5 rounds. So the detector rejects them there. That has a high price for long ones: with a builder, vectors
 of strings would take 0.2x to 0.3x at 30 to 1,000 elements. And a string built by `concat` in the body of a loop or branch still took quadratic time, as before this step: 50,000 rounds
 took 80 ms, with a builder well below 1 ms. A builder that costs nothing until the first element, or only after a few, would solve both. Strings
@@ -2036,7 +2036,7 @@ elements take 1.04x to 1.08x of the same without the hint, `collect` 1.10x to 1.
 `s.len()` gave the length from before the loop, and `return s` in that place the old string. The same went for vectors. The detector looked for other uses only in the branch beside the exit, not in what follows it. Now a
 loop where the value is mentioned after that branch keeps its appends, or is searched as a whole for new vectors of unboxed elements. `main` has the correction too.
 
-**Not for boxed elements and existing vectors**, nor for strings before the ninth step. Their builder is an object that is made in advance and has to be turned into a tree.
+**Not for boxed elements and existing vectors**, nor for strings before the ninth step. Boxed elements followed later, see "Collecting boxed elements". Their builder is an object that is made in advance and has to be turned into a tree.
 With the same rule loops of 1,000 rounds took 0.3x, but loops of one to five rounds that seldom append 3x to 7x. A new vector of
 strings still costs 3.7x of a plain append if the append is under an `if` that is always true, at 1,000 elements, and 5.7x at 30. As
 before this step. It needs a cheap way to start a boxed builder. For the same reason only one such vector per loop gets a builder.
@@ -2513,12 +2513,45 @@ What still uses the builder object:
 - a loop that goes on from an existing vector, and `concat`. Both start with a full leaf of 32 slots
 - the runtime itself, in `make`, `gather` and `sort`
 
-A new vector of boxed elements that is appended to in some rounds only, or in the body of a loop or branch, is still appended to one by one. Treating it like the
-unboxed ones was tried: 0.2x to 0.8x of the time if it gets 5 elements or more, but up to 1.3x for one loop that fills two vectors with one element each.
+### Appends in some rounds only
+
+A new vector of boxed elements may be appended to anywhere in the loop, like an unboxed one: under an `if`, in both branches, several times per round, in
+an inner loop, and in a loop that is itself in a body. One loop may fill several. Before, a loop that collects 30 elements
+took 6.5x of the time if it appended in both branches of an `if` instead of without one, as every element was then appended to a finished vector.
+Now it takes the same.
+
+Records, time against the version before, which had only `collect` and unconditional appends. "Half" and "few" are the rounds that append, 1 of 8 for few:
+
+| Elements | 0 | 1 | 2 | 3 | 5 | 8 | 16 | 30 | 33 | 100 | 1,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Every round | 1.01x | 0.89x | 0.90x | 0.89x | 0.92x | 0.88x | 1.01x | 1.01x | 0.99x | 1.03x | 1.01x |
+| Half | 0.84x | 0.89x | 0.63x | 0.47x | 0.54x | 0.37x | 0.45x | 0.19x | 0.20x | 0.24x | 0.30x |
+| Few | 0.89x | 0.97x | 0.74x | 0.66x | 0.73x | 0.57x | 0.59x | 0.31x | 0.33x | 0.41x | 0.47x |
+| Both branches | 0.85x | 0.88x | 0.71x | 0.51x | 0.56x | 0.35x | 0.42x | 0.16x | 0.17x | 0.19x | 0.25x |
+| In an inner loop | 0.91x | 0.80x | 0.76x | 0.77x | 0.45x | 0.39x | 0.46x | 0.19x | 0.17x | 0.22x | 0.26x |
+| Vector and loop in a loop | 0.76x | 1.00x | 0.68x | 0.53x | 0.52x | 0.35x | 0.42x | 0.16x | 0.17x | 0.19x | 0.25x |
+| Two vectors | 0.62x | **1.11x** | 0.67x | 0.55x | 0.61x | 0.42x | 0.48x | 0.17x | 0.19x | 0.21x | 0.26x |
+| Three vectors | 0.63x | 1.03x | 0.73x | 0.54x | 0.60x | 0.47x | 0.47x | 0.18x | 0.19x | 0.21x | 0.26x |
+| 1 round of 64 | 0.69x | 0.76x | 0.69x | 0.73x | 0.77x | 0.75x | 0.71x | 0.58x | 0.58x | 0.57x | 0.57x |
+
+Unchanged code varies by up to 10% between two programs, depending on where it is placed.
+
+**What a single element cost.** At first one loop that filled two or three vectors with one element each took up to 1.4x. The first array was made by the general step that
+copies what is there, here nothing, and `array.copy` is a call out of the compiled code in V8 even then. Now the function makes the first array
+itself, and up to 4 elements are copied one by one. `collect` gained from it too, up to 12% for 1 to 5 elements.
+
+**What is left** is about 2 ns per vector of one element: the array for 4 that is thrown away at the end. It only shows when a loop fills several vectors with one element each.
+These take 1.03x to 1.11x, or up to 1.24x if the function was optimized while all its vectors were still empty. A first array for one
+element would remove it, but takes 1.07x to 1.16x for 3 to 11 elements in a plain loop.
+
+**Not included** are loops that go on from an existing vector. Their builder still starts with a full leaf, so they need an unconditional append. Otherwise each
+element is appended to a finished vector: with both branches appending, 30 elements take 5.6x of the time without the `if`.
+
+The compiler building itself takes 1% to 2% less, with 5% less memory, and its code is 0.6% larger. `storage` takes 0.85x and `bounce` 0.95x.
 
 Not done:
 
-- **Doubling the first leaf from 4.** One array more, and vectors of 17 to 30 elements became up to 1.15x slower than with the builder.
+- **Doubling the first leaf from 4.** With one `array.copy` per step. One array more, and vectors of 17 to 30 elements became up to 1.15x slower than with the builder.
 - **A first leaf of the exact length when it is known**, as for `collect` over a vector without `continue`. Not tried. The copy that it would save
   takes a few nanoseconds for a short vector.
 
