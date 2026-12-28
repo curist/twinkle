@@ -1275,7 +1275,8 @@ is due to; the causes given here are assumptions.
    and build it only where it is needed whole, after inlining small helpers. Aimed at records in
    loops (6.3x) and helpers (4.9x), and `permute` (3.05x).
 
-No ownership state is added to records. Updates through recursion (2.2x) are accepted.
+No ownership state is added to records. Updates through recursion (2.2x) are accepted. This had no measurement behind
+it at first. It was reopened on 2026-12-28, tried and confirmed, see "Reuse of records in place" at the end.
 
 Keep an optimization only if it follows the principle above, gives at least 1.3x on what it is aimed
 at, makes nothing else more than 5% slower, and does not make the compiler noticeably slower to
@@ -2764,3 +2765,36 @@ Without the optimization none of these matters: a record costs the same wherever
 If `permute` at 3x is not acceptable, build the fields alone, with at most 4, and neither of the others. That meets the goal of 2x.
 
 **What was not tested:** other engines than V8; how much deeper or less deep a recursion can go with larger frames; records in records, taken apart more than one level; fields of the types `Float` and references, beyond the programs above.
+
+## Reuse of records in place
+
+**Status:** tried on 2026-12-28 on the branch `record-reuse`, and dropped.
+
+A record carried an ownership mark, as vectors do. Where a new record replaced one of the same type that was no longer
+used, the mark was checked, and the changed fields were written into the old object if it had one owner.
+
+**How often it applies.** Of the 65 million records that the compiler makes when it builds itself, 24% could reuse one.
+In `permute` and `towers` it is all of them, in `bounce` 4%, in `nbody` none, as those records are in vectors.
+
+**What it gave.** Median against the same compiler without it. "Suite" is the time in a run of all AWFY programs, "alone"
+the processor cycles of a program run on its own.
+
+| | Limit | All places | Only numbers and updated versions of the old value |
+| --- | --- | --- | --- |
+| `permute`, suite / alone | 0.60x | **0.65x / 0.63x** | **0.65x / 0.66x** |
+| `towers`, suite / alone | 0.85x | 0.83x / **0.99x** | **0.93x / 0.97x** |
+| `bounce`, suite / alone | 1.05x | **1.06x** / 1.02x | **1.07x** / 1.01x |
+| `nbody`, suite / alone | 1.05x | 1.04x / 1.03x | 1.04x / 1.03x |
+| Formatter | 1.05x | 1.04x | **1.05x** |
+| Loop that stores a new object each round | 1.05x | **1.33x** | the same code |
+| The compiler building itself, two series | 1.02x | 1.00x, 1.01x | 0.99x, 1.01x |
+
+Bold is over the limit. With only records of 4 or more fields nothing gets clearly slower, but `permute` has 2 fields
+and gains nothing. Why `towers` differs so much between the suite and a run alone was not found out.
+
+**What it costs.** Most of it is the larger record, 8 bytes more, and not the clearing of the marks. The analysis adds
+15% to the time of a compile. Joined with the one for vectors it might be 5% to 8%, an estimate. The compiler gets
+nothing back for that.
+
+**Correctness was not the reason.** Compilers built with it gave identical output, the boot tests passed, and the random
+programs found no wrong value.
