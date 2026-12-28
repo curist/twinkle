@@ -797,7 +797,12 @@ pub fn first_operand(expr: Expr) Expr? {
     .Field(base, _) => .Some(base),
     .Index(base, _) => .Some(base),
     .Case(scrut, _, _) => .Some(scrut),
-    .Binary(.Assign, _, _) => .None,
+    // A part of a value can only be assigned once that value is there.
+    .Binary(.Assign, target, _) => case target.kind {
+      .Field(base, _) => .Some(base),
+      .Index(base, _) => .Some(base),
+      _ => .None,
+    },
     .Binary(_, lhs, _) => .Some(lhs),
     .Unary(_, operand) => .Some(operand),
     _ => .None,

@@ -321,6 +321,57 @@ fn test_top_level() Result<Void, String> {
   .Ok({})
 }
 
+// A variable or a part of one can have the type `Never`. Assigning to a part of it reads it
+// first, as `v.x` does, and that is where the program stops.
+fn test_assigned_part_of_nothing() Result<Void, String> {
+  prefix := "use @std.proc\nfn leave() Never { proc.exit(5) }\nfn late() Int { proc.exit(6) }\n"
+  writes := [
+    "v.x = late()",
+    "v[late()] = late()",
+    "v.x.y = late()",
+    "v[late()].x = late()",
+    "v.x[late()] = late()",
+    "v[late()][late()] = late()",
+  ]
+
+  for write in writes {
+    for program in [
+      "v := leave()\n${write}\n",
+      "v: Never = leave()\n${write}\n",
+      "fn f() Void {\n  v := leave()\n  ${write}\n}\nf()\n",
+      "fn f(v: Never) Void { ${write} }\nf(leave())\n",
+      "fn f(v: Never, n: Int) Int { if n > 0 { ${write} }\n n }\nf(leave(), 1)\n",
+      "type R = .{ v: Never }\nfn f(r: R) Void { r.${write} }\nf(.{ v: leave() })\n",
+    ] {
+      case codegen_harness.run_exit_code(prefix.concat(program)) {
+        .Ok(5) => {},
+        .Ok(code) => return .Err("exit code ${code}: ${program}"),
+        .Err(message) => return .Err("${message}: ${program}"),
+      }
+    }
+  }
+
+  // The result of a call is not a variable, whether the call returns or not.
+  for write in ["leave().x = 1", "leave()[0] = 1", "leave().x[0] = 1"] {
+    try assert.err_contains(
+      codegen_harness.codegen_src(prefix.concat(write).concat("\n")),
+      "invalid assignment target",
+    )
+  }
+
+  // What is evaluated to reach the part without a value still runs, in order.
+  assert_checks_pass(
+    \\fn write(d: Vector<Vector<Never>>) Int {
+    \\  d[say(1)][say(0)].x = say(3)
+    \\  7
+    \\}
+    \\d: Vector<Vector<Never>> = [[], []]
+    \\expect(Task.spawn(fn() { write(d) }).try_await().is_err() and ran("10"), 1)
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("expressions that never complete")
@@ -338,4 +389,5 @@ pub fn suite() runner.Suite {
       test_functions_used_before_their_body_is_checked,
     )
     .test("top-level variables", test_top_level)
+    .test("assigned parts of a value that never arrives", test_assigned_part_of_nothing)
 }

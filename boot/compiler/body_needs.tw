@@ -218,6 +218,13 @@ fn enter(found: Found, depth: Int, span: Span) Found {
 }
 
 fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
+  case expr.kind {
+    .Binary(.Assign, target, _) => if !starts_from_variable(target) {
+      found.errors = .append(.Error(.InvalidAssignTarget(.{ span: target.span })))
+    },
+    _ => {},
+  }
+
   // Nothing can be done with an operand that never completes, so only it is compiled.
   case first_operand(expr) {
     .Some(operand) => if r.never_completes(operand) {
@@ -238,16 +245,7 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
     .Binary(op, lhs, rhs) => case op {
       .LogicalAnd => branch(part(found, lhs), rhs),
       .LogicalOr => branch(part(found, lhs), rhs),
-      .Assign => {
-        found = r.in_target(part(found, rhs), lhs, depth)
-
-        if starts_from_variable(lhs) {
-          found
-        } else {
-          found.errors = .append(.Error(.InvalidAssignTarget(.{ span: lhs.span })))
-          found
-        }
-      },
+      .Assign => r.in_target(part(found, rhs), lhs, depth),
       _ => r.compared(part(part(found, lhs), rhs), op, lhs, rhs, expr.span),
     },
     .Index(base, index) => {
