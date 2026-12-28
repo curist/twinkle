@@ -20,7 +20,6 @@ use compiler.anf_analysis.{collect_free_locals}
 use compiler.builder_family.{TextReads, string_builder_config, vector_builder_config}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
-use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies, is_loop}
 
@@ -52,10 +51,9 @@ pub type RegionCandidate = .{
 }
 
 // `any_fold`: folds may also be conditional, in inner loops, or several. That is for strings
-// and new vectors of unboxed elements, whose builder costs nothing until something is added.
-// A builder that goes on from a vector is too expensive for a loop that seldom folds, and for a
-// short loop that runs often. New vectors of boxed elements cost nothing in advance either, but
-// a few elements are still slower to collect than to append when several vectors share a loop.
+// and new vectors, whose builder costs nothing until something is added. A builder that goes on
+// from a vector is too expensive for a loop that seldom folds, and for a short loop that runs
+// often.
 type SeedFamily = .{ push_id: FuncId, family: String, from_base: Bool, any_fold: Bool }
 
 type ScanResult = .{ ok: Bool, fold_sites: Vector<LocalId>, reason: String }
@@ -436,12 +434,7 @@ fn seed_family(op: AnfOp, vec_push: FuncId, empty_arr: Dict<Int, Bool>, acc_mono
   case op {
     .AInit(.ALocal(v)) => case empty_arr.get(v.id) {
       .Some(_) => .Some(
-        SeedFamily.{
-          push_id: vec_push,
-          family: "vector",
-          from_base: false,
-          any_fold: acc_mono.map(fn(t) { elem_family_of(t).is_some() }).unwrap_or(false),
-        },
+        SeedFamily.{ push_id: vec_push, family: "vector", from_base: false, any_fold: true },
       ),
       .None => case acc_mono {
         // A non-empty seed (`acc := base`) — sound because `builder_from` never writes to it.

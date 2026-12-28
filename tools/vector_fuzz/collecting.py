@@ -27,6 +27,8 @@ ELEMENTS = {
     'Float': ('i.to_float() / 2.0', '(x * 2.0).to_int()', lambda i: i),
     'Byte': ('Byte.from_int(i % 256).unwrap()', 'x.to_int()', lambda i: i % 256),
     'String': ('"${i}"', 'Int.from_string(x).unwrap()', lambda i: i),
+    'Int?': ('if i % 4 == 0 { .None } else { .Some(i) }', 'x.unwrap_or(0)', lambda i: 0 if i % 4 == 0 else i),
+    'Vector<Int>': ('[i, i + 1]', 'x[0]', lambda i: i),
 }
 HEAD = """fn elem(i: Int) ELEM { TO }
 fn num(x: ELEM) Int { FROM }

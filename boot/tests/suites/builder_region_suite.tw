@@ -242,15 +242,6 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "conditional fold of a boxed vector rejects",
-      fn() Result<Void, String> { assert.equal(
-        clean_count(
-          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm()\n",
-        ),
-        0,
-      ) },
-    )
-    .test(
       "a string may be folded anywhere in the loop, wherever it comes from",
       fn() Result<Void, String> {
         folds := [
@@ -360,26 +351,32 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "a new unboxed vector may be folded anywhere in the loop",
+      "a new vector may be folded anywhere in the loop",
       fn() Result<Void, String> {
         folds := [
           "if x == 1 { acc = acc.append(x) }",
           "if x == 1 { continue }  acc = acc.append(x)",
           "acc = acc.append(x)  acc = acc.append(x)",
           "case x { 1 => acc = acc.append(x), _ => {} }",
-          "for y in [1, 2] { acc = acc.append(x + y) }",
+          "for x in [1, 2] { acc = acc.append(x) }",
           "if x == 2 { return }  acc = acc.append(x)  if x == 1 { break }",
         ]
         for fold in folds {
-          fold_in := fn(ty: String, seed: String) Int {
+          fold_in := fn(ty: String, elem: String, seed: String) Int {
             clean_count(
-              "fn m(b: Vector<${ty}>) Void {\n  acc: Vector<${ty}> = ${seed}\n  for x in [1, 2] { ${fold} }\n  println(acc.len().to_string())\n}\nm([])\n",
+              "fn m(b: Vector<${ty}>) Void {\n  acc: Vector<${ty}> = ${seed}\n  for x in [1, 2] { ${fold.replace(
+                "append(x)",
+                "append(${elem})",
+              )} }\n  println(acc.len().to_string())\n}\nm([])\n",
             )
           }
-          try assert.equal(fold_in("Int", "[]"), 1)
+          for elem in [("Int", "x"), ("String", "\"\${x}\""), ("Vector<Int>", "[x]")] {
+            (ty, value) := elem
+            try assert.equal(fold_in(ty, value, "[]"), 1)
 
-          // Their builder costs more than a loop that seldom folds.
-          try assert.equal(fold_in("Int", "b"), 0)
+            // A builder that goes on from a vector costs more than a loop that seldom folds.
+            try assert.equal(fold_in(ty, value, "b"), 0)
+          }
         }
         .Ok({})
       },
@@ -387,13 +384,14 @@ pub fn suite() runner.Suite {
     .test(
       "a fold anywhere does not excuse another use of the accumulator",
       fn() Result<Void, String> {
+        // The other vectors are read too, so that only `acc` could be a region.
         for body in [
           "if x == 1 { acc = acc.append(x) }  n = n + acc.len()",
           "if acc.len() == 1 { acc = acc.append(x) }",
           "if x == 1 { acc = acc.append(x) } else { acc = [] }",
           "if x == 1 { acc = acc.append(x) }  if x == 2 { println(acc.len().to_string())  return }",
-          "for y in [1, 2] { acc = acc.append(y) }  kept = kept.append(acc)",
-          "if x == 1 { acc = acc.append(x) }  fs = fs.append(fn() { acc.len() })",
+          "for y in [1, 2] { acc = acc.append(y) }  kept = kept.append(acc)  n = n + kept.len()",
+          "if x == 1 { acc = acc.append(x) }  fs = fs.append(fn() { acc.len() })  n = n + fs.len()",
           "acc = acc.append(acc.len())",
         ] {
           try assert.equal(
@@ -411,7 +409,7 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         for loop in [
           ("acc := \"\"", "acc = acc.concat(\"a\")", true),
-          ("acc: Vector<String> = []", "acc = acc.append(\"a\")", false),
+          ("acc: Vector<String> = []", "acc = acc.append(\"a\")", true),
           ("acc: Vector<Int> = []", "acc = acc.append(i)", true),
           ("acc := base", "acc = acc.append(i)", false),
         ] {
@@ -495,15 +493,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "continue-guarded fold of a boxed vector rejects",
-      fn() Result<Void, String> { assert.equal(
-        clean_count(
-          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\", \"b\"] { if c == \"b\" { continue }\n  acc = acc.append(c) }\n  println(acc.len().to_string())\n}\nm()\n",
-        ),
-        0,
-      ) },
-    )
-    .test(
       "Cell publication of accumulator rejects",
       fn() Result<Void, String> { assert.equal(
         clean_count(
@@ -517,15 +506,6 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert.equal(
         clean_count(
           "fn m() Void {\n  acc := \"\"\n  for c in [\"a\"] { d := acc\n  acc = acc.concat(d) }\n  println(acc)\n}\nm()\n",
-        ),
-        0,
-      ) },
-    )
-    .test(
-      "nested loop over a boxed vector rejects",
-      fn() Result<Void, String> { assert.equal(
-        clean_count(
-          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { for d in [\"x\"] { acc = acc.append(d) } }\n  println(acc.len().to_string())\n}\nm()\n",
         ),
         0,
       ) },
@@ -676,15 +656,6 @@ pub fn suite() runner.Suite {
       ) },
     )
     .test(
-      "conditional fold on a range loop rejects",
-      fn() Result<Void, String> { assert.equal(
-        clean_count(
-          "fn m() Void {\n  acc: Vector<String> = []\n  for i in range(3) { if i > 0 { acc = acc.append(\"x\") } }\n  println(acc.len().to_string())\n}\nm()\n",
-        ),
-        0,
-      ) },
-    )
-    .test(
       "clean string fold certifies",
       fn() Result<Void, String> { assert.equal(
         certified_count(
@@ -706,7 +677,7 @@ pub fn suite() runner.Suite {
       "conditional fold renders as a rejected candidate",
       fn() Result<Void, String> {
         vs := verdicts_for(
-          "fn m() Void {\n  acc: Vector<String> = []\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm()\n",
+          "fn m(b: Vector<String>) Void {\n  acc := b\n  for c in [\"a\"] { if c == \"a\" { acc = acc.append(c) } }\n  println(acc.len().to_string())\n}\nm([])\n",
         )
         try assert.equal(vs.len(), 1)
         try assert.is_false(vs[0].linearly_folded)
@@ -1095,7 +1066,7 @@ pub fn suite() runner.Suite {
               .detect_candidates(m, a.builtins)
               .filter(fn(c) { c.func == "m" and c.structural_ok })
               .len() }
-            try assert.equal(certified(a.opt) > 0, i < 2 or i > 3 or k == 0)
+            try assert.equal(certified(a.opt) > 0, i != 3 or k == 0)
             try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)
           }
         }
@@ -1108,7 +1079,7 @@ pub fn suite() runner.Suite {
         report := fn(body: String) String {
           ir.render_regions(
             compile_or_fail(
-              "fn m() Void {\n  a: Vector<String> = []  b: Vector<String> = []\n  ${body}\n  println(\"\${a.len()}\${b.len()}\")\n}\nm()\n",
+              "fn m(xs: Vector<String>) Void {\n  a := xs  b := xs\n  ${body}\n  println(\"\${a.len()}\${b.len()}\")\n}\nm([])\n",
             ),
           )
         }

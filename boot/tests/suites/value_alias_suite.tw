@@ -56,19 +56,23 @@ fn test_where_length_changes_in_place() Result<Void, String> {
 // was there before is continued by a builder.
 fn test_new_vectors_need_no_builder() Result<Void, String> {
   elems := [
-    ("Int", "i64", "i"),
-    ("Bool", "bool", "i > 1"),
-    ("Float", "f64", "1.5"),
-    ("Byte", "byte", "b"),
+    ("Int", "of_first_i64", "i"),
+    ("Bool", "of_first_bool", "i > 1"),
+    ("Float", "of_first_f64", "1.5"),
+    ("Byte", "of_first_byte", "b"),
+    // A vector of these is a tree.
+    ("String", "with_last_leaf", "\"\${i}\""),
+    ("Int?", "with_last_leaf", ".Some(i)"),
+    ("Vector<Int>", "with_last_leaf", "[i]"),
   ]
   for elem in elems {
-    (ty, suffix, x) := elem
+    (ty, finish, x) := elem
     new := "ys: Vector<${ty}> = []"
     inner := "zs: Vector<${ty}> = []  for i in 0..n { if i % 3 == 0 { zs = .append(${x}) } }  ys = zs"
     for body in [
-      "ys := collect i in 0..n { ${x} }",
-      "ys := collect i in 0..n { if i == 3 { break }  if i == 2 { continue }  ${x} }",
-      "ys := collect i in 0..n { zs := collect k in 0..i { ${x} }  zs[i / 2] }",
+      "ys: Vector<${ty}> = collect i in 0..n { ${x} }",
+      "ys: Vector<${ty}> = collect i in 0..n { if i == 3 { break }  if i == 2 { continue }\n  ${x} }",
+      "ys := collect i in 0..n { zs: Vector<${ty}> = collect k in 0..i { ${x} }  zs[i / 2] }",
       "${new}  for i in 0..n { ys = .append(${x}) }",
       "${new}  for i in 0..n { ys = ys.append(${x}).append(${x}) }",
       "${new}  for i in 0..n { if i % 3 == 0 { ys = .append(${x}) } }",
@@ -77,7 +81,7 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
       "${new}  for i in 0..n { case i { 0 => {}, _ => ys = .append(${x}) } }",
       "${new}  for i in 0..n { for k in 0..i { ys = .append(${x}) } }",
       "${new}  zs: Vector<${ty}> = []  for i in 0..n { if i > 1 { ys = .append(${x}) } else { zs = .append(${x}) } }  println(\"\${zs.len()}\")",
-      "${new}  for i in 0..n { zs := collect k in 0..i { ${x} }  ys = .append(zs[0]) }",
+      "${new}  for i in 0..n { zs: Vector<${ty}> = collect k in 0..i { ${x} }  ys = .append(zs[0]) }",
       "${new}  i := 0  for true { if i == n { break }  ys = .append(${x})  i = i + 1 }",
       "${new}  i := 0  for true { ys = .append(${x})  i = i + 1  if i > n { break } }",
       "${new}  i := 0  for true { ys = .append(${x})  if i == n { break }  ys = .append(${x})  i = i + 1 }",
@@ -91,36 +95,13 @@ fn test_new_vectors_need_no_builder() Result<Void, String> {
     ] {
       src := "fn f(n: Int, b: Byte) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65))\n"
       code := try codegen_harness.user_func_wat(src, "f")
-      try assert.is_true(code.contains("call $rt_arr__of_first_${suffix}"))
+      try assert.is_true(code.contains("call $rt_arr__${finish}"))
       try assert.is_false(code.contains("call $rt_arr__builder"))
       try assert.is_false(code.contains("call $rt_arr__push"))
     }
   }
   code := try code_of("ys := xs  for x in xs { ys = .append(x) }  ys.len() + xs.len()")
   assert.is_true(code.contains("call $rt_arr__builder_from_i64"))
-}
-
-// The same for boxed elements, where the vector is a tree. A loop that may append seldom still
-// appends one by one.
-fn test_new_vectors_of_boxed_elements_need_no_builder() Result<Void, String> {
-  for elem in [("String", "\"\${i}\""), ("Int?", ".Some(i)"), ("Vector<Int>", "[i]")] {
-    (ty, x) := elem
-    for body in [
-      "ys: Vector<${ty}> = collect i in 0..n { ${x} }",
-      "ys: Vector<${ty}> = collect i in 0..n { if i == 3 { break }  if i == 2 { continue }\n  ${x} }",
-      "ys := collect i in 0..n { zs: Vector<${ty}> = collect i in 0..i { ${x} }  zs[i / 2] }",
-      "ys: Vector<${ty}> = []  for i in 0..n { ys = .append(${x}) }",
-    ] {
-      code := try codegen_harness.user_func_wat(
-        "fn f(n: Int) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3))\n",
-        "f",
-      )
-      try assert.is_true(code.contains("call $rt_arr__with_last_leaf"))
-      try assert.is_false(code.contains("call $rt_arr__builder"))
-      try assert.is_false(code.contains("call $rt_arr__push"))
-    }
-  }
-  .Ok({})
 }
 
 // Loops that append to `s`. The variables `xs`, `b` and `n` are there already.
@@ -372,10 +353,6 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("collected_elements") },
     )
     .test("a new vector is filled without a builder", test_new_vectors_need_no_builder)
-    .test(
-      "a new vector of boxed elements is filled without a builder",
-      test_new_vectors_of_boxed_elements_need_no_builder,
-    )
     .test(
       "a string that grows in a loop has its parts in order, and no other string changes",
       fn() Result<Void, String> { assert_fixture_runs("string_loops") },

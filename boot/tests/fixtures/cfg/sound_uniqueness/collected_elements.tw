@@ -1,4 +1,5 @@
-// Vectors of every type of element made by `collect`, with as many elements as fit in the
+// Vectors of every type of element made by `collect` and by loops that append in some rounds
+// only, in branches or in inner loops. They have as many elements as fit in the
 // arrays that they are collected in, one less and one more. Each is compared with a vector that
 // is put together from parts, then changed, cut and joined next to a version that is kept.
 type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
@@ -140,6 +141,167 @@ fn appended<T>(e: Elems<T>, n: Int) Vector<T> {
   out
 }
 
+fn half_of_rounds<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..2 * n {
+    if i % 2 == 0 {
+      out = .append(make(i / 2))
+    }
+  }
+  out
+}
+
+fn few_rounds<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..9 * n + 4 {
+    if i % 9 != 8 {
+      continue
+    }
+    out = .append(make(i / 9))
+  }
+  out
+}
+
+fn both_branches<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    if i % 3 == 0 {
+      out = .append(make(i))
+    } else {
+      case i % 3 {
+        1 => out = .append(make(i)),
+        _ => {
+          x := make(i)
+          out = .append(x)
+        },
+      }
+    }
+  }
+  out
+}
+
+// Two in one round, then maybe a third in an inner loop.
+fn several_per_round<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for r in 0..n / 3 {
+    out = .append(make(r * 3)).append(make(r * 3 + 1))
+    for k in 2..3 {
+      out = .append(make(r * 3 + k))
+    }
+  }
+  for i in n / 3 * 3..n {
+    out = .append(make(i))
+  }
+  out
+}
+
+fn left_before_end<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n + 40 {
+    if i == n {
+      break
+    }
+    if i >= 0 {
+      out = .append(make(i))
+    }
+  }
+  out
+}
+
+fn returned_early<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n + 40 {
+    if i == n {
+      return out
+    }
+    if i >= 0 {
+      out = .append(make(i))
+    }
+  }
+  []
+}
+
+fn below(i: Int, end: Int) Int? {
+  if i < end {
+    .Some(i)
+  } else {
+    .None
+  }
+}
+
+// `.None` if the loop has more than `end` rounds.
+fn tried<T>(e: Elems<T>, n: Int, end: Int) Vector<T>? {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n {
+    if i % 2 == 0 {
+      out = .append(make(try below(i, end)))
+    } else {
+      out = .append(make(i))
+    }
+  }
+  .Some(out)
+}
+
+// The vector is read between two loops that append to it.
+fn read_between<T>(e: Elems<T>, n: Int) Vector<T> {
+  make := e.make
+  out: Vector<T> = []
+  for i in 0..n / 2 {
+    if i >= 0 {
+      out = .append(make(i))
+    }
+  }
+  first := out
+  for i in 0..n {
+    if i >= first.len() {
+      out = .append(make(i))
+    }
+  }
+  check(e, "first part of ${n}", first, n / 2, fn(i) { i })
+  out
+}
+
+// Three vectors from one loop: elements of the even rounds, of the odd ones, and none.
+fn check_several<T>(e: Elems<T>, n: Int) Void {
+  make := e.make
+  even: Vector<T> = []
+  odd: Vector<T> = []
+  never: Vector<T> = []
+  for i in 0..2 * n {
+    if i % 2 == 0 {
+      even = .append(make(i / 2))
+    } else {
+      odd = .append(make(i / 2))
+    }
+    if i < 0 {
+      never = .append(make(i))
+    }
+  }
+  check_all(e, "even ${n}", even, n)
+  check_all(e, "odd ${n}", odd, n)
+  check_all(e, "never ${n}", never, 0)
+}
+
+// Row `n` has `n` elements.
+fn check_rows<T>(e: Elems<T>, what: String, rows: Vector<Vector<T>>) Void {
+  make := e.make
+  for row, n in rows {
+    if n > 0 {
+      row[n - 1] = make(9)
+    }
+  }
+  for row, n in rows {
+    check(e, "${what} row ${n}", row, n, fn(i) { i })
+  }
+}
+
 fn main_for<T>(e: Elems<T>) Void {
   make := e.make
   for n in [
@@ -173,22 +335,39 @@ fn main_for<T>(e: Elems<T>) Void {
     check_all(e, "collected ${n}", collected(e, n), n)
     check_all(e, "every other ${n}", every_other(e, n), n)
     check_all(e, "appended ${n}", appended(e, n), n)
+    check_all(e, "half of the rounds ${n}", half_of_rounds(e, n), n)
+    check_all(e, "few rounds ${n}", few_rounds(e, n), n)
+    check_all(e, "both branches ${n}", both_branches(e, n), n)
+    check_all(e, "several per round ${n}", several_per_round(e, n), n)
+    check_all(e, "left before the end ${n}", left_before_end(e, n), n)
+    check_all(e, "returned early ${n}", returned_early(e, n), n)
+    check_all(e, "read between ${n}", read_between(e, n), n)
+    check_all(e, "tried ${n}", tried(e, n, n).unwrap(), n)
+    if tried(e, 2 * n + 2, n).is_some() {
+      println("${e.name} tried ${n}: went on")
+      failed.set(failed.get() + 1)
+    }
+    check_several(e, n)
   }
 
-  // One after the other from the same loop: none may share its array with the next.
+  // One after the other in the same loop: none may share its array with the next.
   rows := collect n in 0..70 {
     collect i in 0..n {
       make(i)
     }
   }
-  for row, n in rows {
-    if n > 0 {
-      row[n - 1] = make(9)
+  check_rows(e, "collected", rows)
+  rows = []
+  for n in 0..70 {
+    row: Vector<T> = []
+    for i in 0..2 * n {
+      if i % 2 == 1 {
+        row = .append(make(i / 2))
+      }
     }
+    rows = .append(row)
   }
-  for row, n in rows {
-    check(e, "row ${n}", row, n, fn(i) { i })
-  }
+  check_rows(e, "appended", rows)
 }
 
 main_for(Elems.{
