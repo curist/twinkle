@@ -2768,7 +2768,7 @@ Without the optimization none of these matters: a record costs the same wherever
 - It misses the criterion that nothing gets more than 5% slower, by 1.1x to 1.3x with up to 4 fields, and no local rule was found that avoids it.
 - Speed would depend on details like those above, which people should not have to know.
 - The limit of 1,500 lines is already exceeded by more than 1,100. The fields need an estimated 500 to 700 lines: the decision, functions with several results from the IR to the Wasm writer and its verifier, building records at
-  the borders, wrappers. The single check needs 200 to 250, about as much as the one per loop, and has no other known use. The ending in the caller needs 150 to 200 and copies code. These are guesses, nothing was tried.
+  the borders, wrappers. The single check needs 200 to 250, about as much as the one per loop, and has no other known use. (It has: see "One check for accesses in a row". It was built later.) The ending in the caller needs 150 to 200 and copies code. These are guesses, nothing was tried.
 
 If `permute` at 3x is not acceptable, build the fields alone, with at most 4, and neither of the others. That meets the goal of 2x.
 
@@ -2806,3 +2806,34 @@ nothing back for that.
 
 **Correctness was not the reason.** Compilers built with it gave identical output, the boot tests passed, and the random
 programs found no wrong value.
+
+## One check for accesses in a row
+
+**Status:** built on 2026-12-28. `codegen/access_runs.tw` finds the runs, `emit.tw` writes them.
+
+Two or more accesses to one unboxed vector in straight code, up to 100 operations with other statements between them, share
+one test: flat, owned if one of them writes, and all indices in range that are known at the start. An index that is not
+is checked at its access. If the test fails the old code runs, so a trap keeps its place and message.
+
+| Best time against before, 8 / 4,096 elements | |
+| --- | --- |
+| `swap` | 0.67x / 0.66x |
+| A step of a heap | 0.72x / 0.67x |
+| Read and write one element of a vector in a nested record | 0.77x / 0.78x |
+| Two reads in a comparison | 0.92x / 0.93x |
+| `v[i] = v[i] + 1` | 0.93x / 0.94x |
+| Append, then write | 0.91x / 0.87x |
+| **The same heap on a vector that is never flat** | 1.02x to 1.04x |
+| `permute` | 0.83x |
+| The compiler building itself | no difference beyond the noise |
+
+The code of the other AWFY programs is the same as before. The compiler is 1.3% larger, and the pass takes about 1% of a compile.
+
+**Alike:** in a helper or not, `set_at` or `v[i] = x`, a variable or a field, with `print`, `if` or `case` in between.
+
+**Not covered,** each as fast as before:
+
+- `v[i] > 0 and v[j] > 0`, as the second read is in a branch, and one access before a branch with the rest inside.
+- An append between two single accesses.
+- Writes after a call that is given a record which may hold such a vector.
+- Some writes at the top level outside of loops.
