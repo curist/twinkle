@@ -46,7 +46,8 @@ pv_len := 0
 
 pd_size := 0
 
-pub fn module(records: Vector<WasmRecordLayout>) WasmModule {
+/// Without `dicts`, for a program that has none, `eq` does not lead to the functions of dicts.
+pub fn module(records: Vector<WasmRecordLayout>, dicts: Bool) WasmModule {
   rec_eq_funcs := collect rec in records {
     gen_record_eq_fn(rec)
   }
@@ -59,11 +60,15 @@ pub fn module(records: Vector<WasmRecordLayout>) WasmModule {
     f64_rem_fn(),
     eq_array_fn(),
     eq_vec_fn(),
-    eq_dict_fn(),
   ]
+    .concat(if dicts {
+      [eq_dict_fn()]
+    } else {
+      []
+    })
     .concat(all_families().map(eq_typed_vec_fn))
     .concat(rec_eq_funcs)
-    .append(eq_fn(records))
+    .append(eq_fn(records, dicts))
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
   }
@@ -690,9 +695,31 @@ fn typed_vec_eq_dispatch() Vector<Instr> {
   instrs
 }
 
+fn dict_eq_dispatch() Vector<Instr> {
+  [
+    Instr.LocalGet(0),
+    Instr.RefTest(false, HeapType.Named(t_pdict)),
+    Instr.LocalGet(1),
+    Instr.RefTest(false, HeapType.Named(t_pdict)),
+    Instr.I32And,
+    Instr.If(
+      .None,
+      [
+        Instr.LocalGet(0),
+        Instr.RefCast(false, HeapType.Named(t_pdict)),
+        Instr.LocalGet(1),
+        Instr.RefCast(false, HeapType.Named(t_pdict)),
+        Instr.Call("eq_dict"),
+        Instr.Return,
+      ],
+      [],
+    ),
+  ]
+}
+
 // The two sides have the same static type, which has no enum as a part: those types are
 // compared by functions of their own (see compiler/equality.tw).
-fn eq_fn(records: Vector<WasmRecordLayout>) FuncDef {
+fn eq_fn(records: Vector<WasmRecordLayout>, dicts: Bool) FuncDef {
   .{
     name: "eq",
     params: [.Anyref, .Anyref],
@@ -796,24 +823,12 @@ fn eq_fn(records: Vector<WasmRecordLayout>) FuncDef {
         ],
         [],
       ),
-      Instr.LocalGet(0),
-      Instr.RefTest(false, HeapType.Named(t_pdict)),
-      Instr.LocalGet(1),
-      Instr.RefTest(false, HeapType.Named(t_pdict)),
-      Instr.I32And,
-      Instr.If(
-        .None,
-        [
-          Instr.LocalGet(0),
-          Instr.RefCast(false, HeapType.Named(t_pdict)),
-          Instr.LocalGet(1),
-          Instr.RefCast(false, HeapType.Named(t_pdict)),
-          Instr.Call("eq_dict"),
-          Instr.Return,
-        ],
-        [],
-      ),
     ]
+      .concat(if dicts {
+        dict_eq_dispatch()
+      } else {
+        []
+      })
       .concat(typed_vec_eq_dispatch())
       .concat(record_eq_dispatch(records))
       .concat([

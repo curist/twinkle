@@ -6,6 +6,7 @@
 
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.codegen
+use compiler.codegen.linker.{LinkedModule}
 use compiler.pipeline
 use compiler.query.analyze
 
@@ -25,6 +26,11 @@ pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
 /// The program in the file `path`, with the modules that it uses.
 pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> {
   pipeline.compile_entry_path_from(prelude, path)
+}
+
+/// The program before it becomes bytes, for tests that look into it or change it.
+pub fn link(artifacts: PipelineArtifacts) LinkedModule {
+  runtime.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {

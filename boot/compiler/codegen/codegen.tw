@@ -80,7 +80,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     rt_arr.module(),
     rt_dict.module(),
     rt_buf.module(),
-    rt_core.module(records),
+    rt_core.module(records, true),
     cg_intrinsics.module(),
   ]
 }
@@ -229,7 +229,8 @@ pub fn runtime() Runtime {
 fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecordLayout>) Vector<
   WasmModule,
 > {
-  own := complete([rt_core.module(records), program])
+  dicts := program.imports.any(fn(imp) { imp.module == "rt.dict" })
+  own := complete([rt_core.module(records, dicts), program])
   t0 := date.now()
   shared := share_locals(own[1])
 
@@ -237,7 +238,22 @@ fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecor
     log_time("share_locals", date.now() - t0)
   }
 
-  runtime.modules.append(own[0]).append(runtime.intrinsics).append(shared)
+  modules := if dicts {
+    runtime.modules
+  } else {
+    runtime.modules.map(without_dicts)
+  }
+  modules.append(own[0]).append(runtime.intrinsics).append(shared)
+}
+
+// A program that has no dicts asks its host for no secrets.
+fn without_dicts(m: WasmModule) WasmModule {
+  if m.namespace == "rt.dict" {
+    m.start = .None
+    m.globals = []
+  }
+
+  m
 }
 
 // These passes look at one module at a time.

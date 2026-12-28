@@ -9,6 +9,7 @@ use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.wasm_ir.{Instr}
 use compiler.codegen.wat.{emit_wat}
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn codegen_src(src: String) Result<String, String> {
@@ -352,22 +353,10 @@ fn test_link_runtime_host_imports_preserved() Result<Void, String> {
   .Ok({})
 }
 
-fn test_link_runtime_no_start_function() Result<Void, String> {
-  // Runtime modules alone have no start function
-  mods := runtime_modules([])
-
-  case link(mods, .None) {
-    .Ok(linked) => try assert.ok(
-      case linked.start {
-        .None => true,
-        _ => false,
-      },
-      "runtime-only link should have no start function",
-    ),
-    .Err(_) => return assert.fail("link should succeed"),
-  }
-
-  .Ok({})
+fn test_link_runtime_start_section() Result<Void, String> {
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
+  try assert.is_true(linked.start == .Some("rt_dict__choose_secrets"))
+  assert.is_false(linked.exports.any(fn(e) { e.wasm_name == "__twinkle_start" }))
 }
 
 // ── Checked narrowing tests ─────────────────────────────────────────
@@ -1166,8 +1155,8 @@ fn instr_has_struct_new(instrs: Vector<Instr>, target: String) Bool {
 
 fn test_structural_linked_module_exports_entry() Result<Void, String> {
   // A program with top-level statements exports an explicit entry function for the host.
-  // The linker intentionally avoids a Wasm start section so JSPI hosts can wrap startup.
-  linked := try codegen_harness.codegen_linked("println(\"hello\")")
+  // It is not in the start section, so that JSPI hosts can wrap it.
+  linked := programs.link(try programs.compile_source("println(\"hello\")"))
   try assert.ok(has_export_named(linked, "__twinkle_start"), "missing __twinkle_start export")
   try assert.ok(
     case linked.start {
@@ -1448,7 +1437,7 @@ pub fn suite() runner.Suite {
       test_vector_descent_rejects_an_impossible_height,
     )
     .test("linked runtime preserves host imports", test_link_runtime_host_imports_preserved)
-    .test("runtime-only link has no start function", test_link_runtime_no_start_function)
+    .test("the runtime alone has only a start section", test_link_runtime_start_section)
     .test("vector index emits checked i64→i32 narrowing", test_checked_narrowing_vector_index)
     .test("runtime call emits checked i64→i32 narrowing", test_checked_narrowing_runtime_call)
     .test("string index emits checked i64→i32 narrowing", test_checked_narrowing_string_index)

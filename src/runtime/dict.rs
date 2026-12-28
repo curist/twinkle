@@ -2615,9 +2615,11 @@ mod tests {
     // Seed: 0 (deterministic, no per-process randomization).
     // Mix: wymix(a,b) = lo ^ hi of 128-bit multiply a*b.
     //
+    // The boot compiler hashes the keys of dicts with secret constants instead
+    // (docs/design/dict-hash.md).
+    //
     // The same algorithm and constants are mirrored in:
     //   - src/runtime/dict.rs  (Wasm IR codegen: wymix_instrs, hash_i64_fn, hash_string_fn)
-    //   - boot/compiler/codegen/runtime/dict.tw  (boot compiler mirror)
     //   - src/query/keys.rs  (native Rust, compile-time hashing)
     //   - boot/lib/query/keys.tw  (native Twinkle, compile-time hashing)
 
@@ -2705,8 +2707,7 @@ mod tests {
 
     #[test]
     fn test_wyhash_i64_vectors() {
-        // Pinned vectors: if any value changes, the Wasm codegen in hash_i64_fn
-        // and the boot compiler's runtime/dict.tw must be updated to match.
+        // Pinned vectors for the Wasm codegen in hash_i64_fn.
         assert_eq!(hash_i64_ref(0), 0x426aa7db91aa5b32);
         assert_eq!(hash_i64_ref(1), 0x609b1ba462acd964);
         assert_eq!(hash_i64_ref(-1), 0x2dd1be9335d66126);
@@ -2717,8 +2718,7 @@ mod tests {
 
     #[test]
     fn test_wyhash_string_vectors() {
-        // Pinned vectors: must match the Wasm codegen in hash_string_fn and the
-        // boot compiler's runtime/dict.tw. Also mirrored in query/keys.rs for
+        // Pinned vectors: must match the Wasm codegen in hash_string_fn. Also mirrored in query/keys.rs for
         // the strings shared with the query-key hash path.
         assert_eq!(hash_string_ref(b""), 0x42bc986dc5eec4d3);
         assert_eq!(hash_string_ref(b"a"), 0x6cf84e5a2465e867);

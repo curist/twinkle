@@ -1,7 +1,7 @@
 //! Dict hashing regression and coverage tests.
 //!
-//! Verifies wyhash v3 migration correctness: known collision pair, insertion
-//! order, generated-symbol workloads, and wyhash v3 parity vectors.
+//! Pairs of keys that collide under FNV, insertion order, workloads with generated symbols,
+//! and numbers over the whole range.
 
 use @std.testing.assert as assert
 use @std.testing as runner

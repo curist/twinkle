@@ -14,6 +14,7 @@ Language design notes, rationale, and open questions.
 - [module.md](design/module.md) — Module system design (imports, resolution, aliasing, re-exports)
 - [compiler-architecture.md](design/compiler-architecture.md) — Compiler pipeline, architecture principles, and repository layout
 - [records.md](design/records.md) — Nominal record types
+- [dict-hash.md](design/dict-hash.md) — How dicts hash their keys, and why nobody can choose keys that make them slow
 - [values-in-parts.md](design/values-in-parts.md) — How `Option` and `Result` are passed without an object
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design

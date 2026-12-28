@@ -1,0 +1,17 @@
+// Numbers with one place in a table of 2048.
+use .chosen_keys.{hash_int, report}
+
+chosen: Vector<Int> = []
+v := 0
+for chosen.len() < 600 {
+  if (hash_int(v) >> 32 & 2047) == 77 {
+    chosen = .append(v)
+  }
+  v = .inc()
+}
+report(
+  chosen,
+  collect i in 0..600 {
+    i
+  },
+)

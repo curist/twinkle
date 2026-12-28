@@ -1,0 +1,514 @@
+//! The hash of the keys of a dict.
+//!
+//! It depends on numbers that are drawn at random when a program starts. Whoever chooses the
+//! keys of a dict could otherwise choose many with the same hash, and each operation would go
+//! through all of them. Nothing outside of a running program knows the numbers, and nothing
+//! that a program does shows them: dicts keep the order in which their entries were added.
+//!
+//! The host gives the random numbers, and `choose_secrets` stores them before any other code
+//! runs. Only programs with dicts have it.
+
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr, ValType}
+
+t_STRING := "rt_types__String"
+t_BOXED_INT := "rt_types__BoxedInt"
+string_NULL := ValType.Ref(true, .Named(t_STRING))
+secret_COUNT := 4
+
+fn secret(i: Int) String {
+  "secret_${i}"
+}
+
+/// Zero until `choose_secrets` has run.
+pub fn secrets() Vector<GlobalDef> {
+  collect i in 0..secret_COUNT {
+    .{ name: secret(i), mutable: true, ty: .I64, init: [.I64Const(0)] }
+  }
+}
+
+pub fn random_import() ImportDef {
+  .{
+    module: "twinkle_runtime",
+    name: "random_i64",
+    as_sym: "host_random_i64",
+    params: [],
+    results: [.I64],
+  }
+}
+
+pub fn functions() Vector<FuncDef> {
+  [hash_i64_fn(), hash_string_fn(), hash_key_fn(), choose_secrets_fn()]
+}
+
+/// Has to run before the first key is hashed.
+pub choose_SECRETS := "choose_secrets"
+
+fn choose_secrets_fn() FuncDef {
+  body: Vector<Instr> = []
+  for i in 0..secret_COUNT {
+    body = .concat([.Call("host_random_i64"), .GlobalSet(secret(i))])
+  }
+  .{ name: choose_SECRETS, params: [], results: [], locals: [], body }
+}
+
+// ── Mixing ──────────────────────────────────────────────────────────
+// After wyhash v3 (https://github.com/wangyi-fudan/wyhash, commit 991aa3d).
+// These return instruction arrays for inlining into hash_i64/hash_string,
+// eliminating call overhead for wymix/wyr4/wyr8.
+// Inline wymix: pops (a, b) from Wasm stack, pushes (lo ^ hi).
+// 4 i64.mul — reconstructs low half from partial products instead of a 5th mul.
+// Caller provides local indices: la/lb for inputs, rest for scratch.
+fn wymix_instrs(
+  la: Int,
+  lb: Int,
+  la_lo: Int,
+  la_hi: Int,
+  lb_lo: Int,
+  lb_hi: Int,
+  lt1: Int,
+  lt2: Int,
+  lcross: Int,
+) Vector<Instr> {
+  [
+    .LocalSet(lb),
+    .LocalSet(la),
+    .LocalGet(la),
+    .I64Const(4294967295),
+    .I64And,
+    .LocalSet(la_lo),
+    .LocalGet(la),
+    .I64Const(32),
+    .I64ShrU,
+    .LocalSet(la_hi),
+    .LocalGet(lb),
+    .I64Const(4294967295),
+    .I64And,
+    .LocalSet(lb_lo),
+    .LocalGet(lb),
+    .I64Const(32),
+    .I64ShrU,
+    .LocalSet(lb_hi),
+    .LocalGet(la_lo),
+    .LocalGet(lb_hi),
+    .I64Mul,
+    .LocalSet(lt1),
+    .LocalGet(la_hi),
+    .LocalGet(lb_lo),
+    .I64Mul,
+    .LocalSet(lt2),
+    .LocalGet(la_lo),
+    .LocalGet(lb_lo),
+    .I64Mul,
+    .LocalSet(la),
+    .LocalGet(la),
+    .I64Const(32),
+    .I64ShrU,
+    .LocalGet(lt1),
+    .I64Const(4294967295),
+    .I64And,
+    .I64Add,
+    .LocalGet(lt2),
+    .I64Const(4294967295),
+    .I64And,
+    .I64Add,
+    .LocalSet(lcross),
+    .LocalGet(la_hi),
+    .LocalGet(lb_hi),
+    .I64Mul,
+    .LocalGet(lt1),
+    .I64Const(32),
+    .I64ShrU,
+    .I64Add,
+    .LocalGet(lt2),
+    .I64Const(32),
+    .I64ShrU,
+    .I64Add,
+    .LocalGet(lcross),
+    .I64Const(32),
+    .I64ShrU,
+    .I64Add,
+    .LocalGet(la),
+    .I64Const(4294967295),
+    .I64And,
+    .LocalGet(lcross),
+    .I64Const(4294967295),
+    .I64And,
+    .I64Const(32),
+    .I64Shl,
+    .I64Or,
+    .I64Xor,
+  ]
+}
+
+// Inline wyr4: reads 4 bytes LE as u64. str_local/off_local must be locals.
+fn wyr4_instrs(str_local: Int, off_local: Int) Vector<Instr> {
+  [
+    .LocalGet(str_local),
+    .RefAsNonNull,
+    .LocalGet(off_local),
+    .ArrayGetU(t_STRING),
+    .I64ExtendI32U,
+    .LocalGet(str_local),
+    .RefAsNonNull,
+    .LocalGet(off_local),
+    .I32Const(1),
+    .I32Add,
+    .ArrayGetU(t_STRING),
+    .I64ExtendI32U,
+    .I64Const(8),
+    .I64Shl,
+    .I64Or,
+    .LocalGet(str_local),
+    .RefAsNonNull,
+    .LocalGet(off_local),
+    .I32Const(2),
+    .I32Add,
+    .ArrayGetU(t_STRING),
+    .I64ExtendI32U,
+    .I64Const(16),
+    .I64Shl,
+    .I64Or,
+    .LocalGet(str_local),
+    .RefAsNonNull,
+    .LocalGet(off_local),
+    .I32Const(3),
+    .I32Add,
+    .ArrayGetU(t_STRING),
+    .I64ExtendI32U,
+    .I64Const(24),
+    .I64Shl,
+    .I64Or,
+  ]
+}
+
+// Inline wyr8: reads 8 bytes LE as u64. off_scratch holds base offset; clobbered.
+fn wyr8_instrs(str_local: Int, off_scratch: Int) Vector<Instr> {
+  result := wyr4_instrs(str_local, off_scratch)
+  result = .concat([.LocalGet(off_scratch), .I32Const(4), .I32Add, .LocalSet(off_scratch)])
+  result = .concat(wyr4_instrs(str_local, off_scratch))
+  result.concat([.I64Const(32), .I64Shl, .I64Or])
+}
+
+// ── hash_i64(v: i64) -> i64 ──────────────────────────────────────────────────
+// As wyhash v3 hashes the eight bytes of the number, with secret constants.
+fn hash_i64_fn() FuncDef {
+  // L0=v(param), L1-L9=wymix scratch
+  mix := wymix_instrs(1, 2, 3, 4, 5, 6, 7, 8, 9)
+  body: Vector<Instr> = [
+    .GlobalGet(secret(0)),
+    .I64Const(8),
+    .I64Xor,
+    .LocalGet(0),
+    .I64Const(32),
+    .I64Shl,
+    .LocalGet(0),
+    .I64Const(32),
+    .I64ShrU,
+    .I64Or,
+    .GlobalGet(secret(0)),
+    .I64Xor,
+    .LocalGet(0),
+    .GlobalGet(secret(1)),
+    .I64Xor,
+  ]
+  body = .concat(mix).concat(mix)
+  .{
+    name: "hash_i64",
+    params: [.I64],
+    results: [.I64],
+    locals: [.I64, .I64, .I64, .I64, .I64, .I64, .I64, .I64, .I64],
+    body,
+  }
+}
+
+// ── hash_string(s: ref null $String) -> i64 ──────────────────────────────────
+// wyhash v3 with secret constants. All four have to be: with a public one it is easy to find
+// strings for which a factor of a product is zero, so that the rest of them does not count.
+fn hash_string_fn() FuncDef {
+  // L0=s(param), L1=n(i32), L2=seed(i64), L3=a(i64), L4=b(i64),
+  // L5=i(i32), L6=see1(i64), L7=see2(i64),
+  // L8=off_scratch(i32), L9-L17=wymix scratch
+  mix := wymix_instrs(9, 10, 11, 12, 13, 14, 15, 16, 17)
+
+  // ── len == 0 ──
+  len0: Vector<Instr> = [.GlobalGet(secret(0)), .GlobalGet(secret(0)), .LocalGet(2)]
+  len0 = .concat(mix).concat(mix).concat([.Return])
+
+  // ── len 1-3 ──
+  len1_3: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .I32Const(0),
+    .ArrayGetU(t_STRING),
+    .I32Const(16),
+    .I32Shl,
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(1),
+    .I32Const(1),
+    .I32ShrU,
+    .ArrayGetU(t_STRING),
+    .I32Const(8),
+    .I32Shl,
+    .I32Or,
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(1),
+    .I32Const(1),
+    .I32Sub,
+    .ArrayGetU(t_STRING),
+    .I32Or,
+    .I64ExtendI32U,
+    .LocalSet(3),
+    .I64Const(0),
+    .LocalSet(4),
+    .GlobalGet(secret(0)),
+    .LocalGet(1),
+    .I64ExtendI32U,
+    .I64Xor,
+    .LocalGet(3),
+    .GlobalGet(secret(0)),
+    .I64Xor,
+    .LocalGet(4),
+    .LocalGet(2),
+    .I64Xor,
+  ]
+  len1_3 = .concat(mix).concat(mix).concat([.Return])
+
+  // ── len 4-16 ──
+  len4_16: Vector<Instr> = [.I32Const(0), .LocalSet(8)]
+  len4_16 = .concat(wyr4_instrs(0, 8))
+  len4_16 = .concat(
+    [
+      .I64Const(32),
+      .I64Shl,
+      .LocalGet(1),
+      .I32Const(3),
+      .I32ShrU,
+      .I32Const(2),
+      .I32Shl,
+      .LocalSet(8),
+    ],
+  )
+  len4_16 = .concat(wyr4_instrs(0, 8))
+  len4_16 = .concat([.I64Or, .LocalSet(3)])
+  len4_16 = .concat([.LocalGet(1), .I32Const(4), .I32Sub, .LocalSet(8)])
+  len4_16 = .concat(wyr4_instrs(0, 8))
+  len4_16 = .concat(
+    [
+      .I64Const(32),
+      .I64Shl,
+      .LocalGet(1),
+      .I32Const(4),
+      .I32Sub,
+      .LocalGet(1),
+      .I32Const(3),
+      .I32ShrU,
+      .I32Const(2),
+      .I32Shl,
+      .I32Sub,
+      .LocalSet(8),
+    ],
+  )
+  len4_16 = .concat(wyr4_instrs(0, 8))
+  len4_16 = .concat([.I64Or, .LocalSet(4)])
+  len4_16 = .concat(
+    [
+      .GlobalGet(secret(0)),
+      .LocalGet(1),
+      .I64ExtendI32U,
+      .I64Xor,
+      .LocalGet(3),
+      .GlobalGet(secret(0)),
+      .I64Xor,
+      .LocalGet(4),
+      .LocalGet(2),
+      .I64Xor,
+    ],
+  )
+  len4_16 = .concat(mix).concat(mix).concat([.Return])
+
+  // ── long loop body (len > 48) ──
+  long_loop: Vector<Instr> = [
+    .LocalGet(5),
+    .I32Const(48),
+    .I32Add,
+    .LocalGet(1),
+    .I32GtU,
+    .BrIf("long_exit"),
+    .LocalGet(5),
+    .LocalSet(8),
+  ]
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat(
+    [.GlobalGet(secret(0)), .I64Xor, .LocalGet(5), .I32Const(8), .I32Add, .LocalSet(8)],
+  )
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat([.LocalGet(2), .I64Xor])
+  long_loop = .concat(mix)
+  long_loop = .concat([.LocalSet(2), .LocalGet(5), .I32Const(16), .I32Add, .LocalSet(8)])
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat(
+    [.GlobalGet(secret(2)), .I64Xor, .LocalGet(5), .I32Const(24), .I32Add, .LocalSet(8)],
+  )
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat([.LocalGet(6), .I64Xor])
+  long_loop = .concat(mix)
+  long_loop = .concat([.LocalSet(6), .LocalGet(5), .I32Const(32), .I32Add, .LocalSet(8)])
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat(
+    [.GlobalGet(secret(3)), .I64Xor, .LocalGet(5), .I32Const(40), .I32Add, .LocalSet(8)],
+  )
+  long_loop = .concat(wyr8_instrs(0, 8))
+  long_loop = .concat([.LocalGet(7), .I64Xor])
+  long_loop = .concat(mix)
+  long_loop = .concat(
+    [.LocalSet(7), .LocalGet(5), .I32Const(48), .I32Add, .LocalSet(5), .Br("long_loop")],
+  )
+  long_then: Vector<Instr> = [
+    .LocalGet(2),
+    .LocalSet(6),
+    .LocalGet(2),
+    .LocalSet(7),
+    .I32Const(0),
+    .LocalSet(5),
+    .Block("long_exit", .None, [.Loop("long_loop", .None, long_loop)]),
+    .LocalGet(2),
+    .LocalGet(6),
+    .I64Xor,
+    .LocalGet(7),
+    .I64Xor,
+    .LocalSet(2),
+  ]
+
+  // ── medium loop ──
+  med_loop: Vector<Instr> = [
+    .LocalGet(1),
+    .LocalGet(5),
+    .I32Sub,
+    .I32Const(16),
+    .I32LeU,
+    .BrIf("med_exit"),
+    .LocalGet(5),
+    .LocalSet(8),
+  ]
+  med_loop = .concat(wyr8_instrs(0, 8))
+  med_loop = .concat(
+    [.GlobalGet(secret(0)), .I64Xor, .LocalGet(5), .I32Const(8), .I32Add, .LocalSet(8)],
+  )
+  med_loop = .concat(wyr8_instrs(0, 8))
+  med_loop = .concat([.LocalGet(2), .I64Xor])
+  med_loop = .concat(mix)
+  med_loop = .concat(
+    [.LocalSet(2), .LocalGet(5), .I32Const(16), .I32Add, .LocalSet(5), .Br("med_loop")],
+  )
+
+  // ── final: a = wyr8(p + n - 16), b = wyr8(p + n - 8) ──
+  final_part: Vector<Instr> = [.LocalGet(1), .I32Const(16), .I32Sub, .LocalSet(8)]
+  final_part = .concat(wyr8_instrs(0, 8))
+  final_part = .concat([.LocalSet(3), .LocalGet(1), .I32Const(8), .I32Sub, .LocalSet(8)])
+  final_part = .concat(wyr8_instrs(0, 8))
+  final_part = .concat(
+    [
+      .LocalSet(4),
+      .GlobalGet(secret(0)),
+      .LocalGet(1),
+      .I64ExtendI32U,
+      .I64Xor,
+      .LocalGet(3),
+      .GlobalGet(secret(0)),
+      .I64Xor,
+      .LocalGet(4),
+      .LocalGet(2),
+      .I64Xor,
+    ],
+  )
+  final_part = .concat(mix).concat(mix)
+
+  // ── Assemble body ──
+  body: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .ArrayLen,
+    .LocalSet(1),
+    .GlobalGet(secret(1)),
+    .LocalSet(2),
+    .LocalGet(1),
+    .I32Eqz,
+    .If(.None, len0, []),
+    .LocalGet(1),
+    .I32Const(4),
+    .I32LtU,
+    .If(.None, len1_3, []),
+    .LocalGet(1),
+    .I32Const(17),
+    .I32LtU,
+    .If(.None, len4_16, []),
+    .LocalGet(1),
+    .I32Const(48),
+    .I32GtU,
+    .If(.None, long_then, [.I32Const(0), .LocalSet(5)]),
+    .Block("med_exit", .None, [.Loop("med_loop", .None, med_loop)]),
+  ]
+  body = .concat(final_part)
+  .{
+    name: "hash_string",
+    params: [string_NULL],
+    results: [.I64],
+    locals: [
+      .I32,
+      .I64,
+      .I64,
+      .I64,
+      .I32,
+      .I64,
+      .I64,
+      .I32,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+      .I64,
+    ],
+    body,
+  }
+}
+
+// ── hash_key(key: anyref) -> i64 ─────────────────────────────────────────────
+fn hash_key_fn() FuncDef {
+  .{
+    name: "hash_key",
+    params: [.Anyref],
+    results: [.I64],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .RefTest(false, .I31),
+      .If(
+        .None,
+        [.LocalGet(0), .RefCast(false, .I31), .I31GetU, .I64ExtendI32U, .Call("hash_i64"), .Return],
+        [],
+      ),
+      .LocalGet(0),
+      .RefTest(false, .Named(t_BOXED_INT)),
+      .If(
+        .None,
+        [
+          .LocalGet(0),
+          .RefCast(false, .Named(t_BOXED_INT)),
+          .StructGet(t_BOXED_INT, 0),
+          .Call("hash_i64"),
+          .Return,
+        ],
+        [],
+      ),
+      .LocalGet(0),
+      .RefCast(true, .Named(t_STRING)),
+      .Call("hash_string"),
+    ],
+  }
+}

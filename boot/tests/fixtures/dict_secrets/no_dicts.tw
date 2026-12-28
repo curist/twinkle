@@ -1,0 +1,5 @@
+type P = .{ name: String, parts: Vector<Float>, next: P? }
+
+a := P.{ name: "a", parts: [1.5], next: .None }
+b := P.{ name: "a", parts: [1.5], next: .Some(a) }
+println("${a == b} ${[a] == [b]}")

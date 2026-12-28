@@ -1,0 +1,65 @@
+// A dict in the module itself, updates in place, copies, `Set`, trees, all types of keys. The
+// program checks itself, so it ends the same way with all secrets.
+use @std.proc
+
+early: Dict<String, Int> = Dict.new()
+early[""] = 0
+early["one"] = 1
+
+fn check(ok: Bool, at: Int) {
+  if !ok {
+    proc.exit(at)
+  }
+}
+
+fn text(i: Int) String {
+  "${i * 7919}".repeat(1 + i % 9)
+}
+
+fn fill<K>(n: Int, key: fn(Int) K, at: Int) Void {
+  d: Dict<K, Int> = Dict.new()
+  for i in 0..n {
+    d[key(i)] = i
+  }
+  old := d
+  for i in 0..n {
+    if i % 3 == 0 {
+      d = .remove(key(i))
+    } else {
+      d[key(i)] = -i
+    }
+  }
+  again: Dict<K, Int> = Dict.new()
+  for i in 0..n {
+    if i % 3 != 0 {
+      again[key(i)] = -i
+    }
+  }
+  check(old.len() == n, at)
+  check(d == again, at + 1)
+  check(d.values() == again.values(), at + 2)
+  seen := 0
+  for _, v in old {
+    check(v == seen, at + 3)
+    seen = .inc()
+  }
+  for i in 0..n {
+    check(
+      d[key(i)]
+        == if i % 3 == 0 {
+          .None
+        } else {
+          .Some(-i)
+        },
+      at + 4,
+    )
+  }
+}
+
+check(early[""] == .Some(0) and early["one"] == .Some(1) and early["two"] == .None, 1)
+for n in [3, 100, 9000] {
+  fill(n, fn(i) { i * 1048576 }, 10)
+  fill(n, text, 20)
+}
+fill(200, fn(i) { Byte.from_int(i).unwrap_or('a') }, 30)
+check(Set.from_vector([3, 1, 3, 2]).to_vector() == [3, 1, 2], 40)

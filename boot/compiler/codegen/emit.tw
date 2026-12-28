@@ -378,6 +378,23 @@ type LibEmitResult = .{
   imports: Vector<ImportDef>,
 }
 
+// What the helpers of the host for dicts call. A library can have dicts without a function that
+// makes or changes one.
+fn lib_dict_imports() Vector<ImportDef> {
+  dict := ValType.Ref(true, .Named("rt_types__PDict"))
+  made: Vector<ValType> = [.Ref(false, .Named("rt_types__PDict"))]
+  order: Vector<ValType> = [.Ref(false, .Named("rt_types__PVec"))]
+  import := fn(name: String, params: Vector<ValType>, results: Vector<ValType>) ImportDef {
+    .{ module: "rt.dict", name, as_sym: "rt_dict__${name}", params, results }
+  }
+  [
+    import("keys", [dict], order),
+    import("get", [dict, .Anyref], [.Anyref]),
+    import("make", [], made),
+    import("set", [dict, .Anyref, .Anyref], made),
+  ]
+}
+
 fn emit_lib_exports(
   anf: AnfModule,
   reg: WasmTypeRegistry,
@@ -517,6 +534,7 @@ fn emit_lib_exports(
   // insertion-order iteration and per-entry marshalling, so no wasm loop is
   // emitted. Keys/values are anyref (boxed), so one set serves every dict.
   if any_export_uses_dict(anf.lib_exports) {
+    imports = .concat(lib_dict_imports())
     funcs = .append(
       FuncDef.{
         name: "__lib_dict_keys",

@@ -1,0 +1,41 @@
+// Texts of 32 bytes. The last eight are such that the hash multiplies what the eight before
+// them give by zero.
+use .chosen_keys.{mix, report, s0, s1}
+
+fn letters(n: Int) String {
+  bytes := collect i in 0..8 {
+    Byte.from_int(97 + (n >> i * 4 & 15)).unwrap_or('a')
+  }
+  String.from_utf8(bytes).unwrap_or("")
+}
+
+fn word(s: String) Int {
+  w := 0
+  for i in 0..8 {
+    w = w | s[i].to_int() << i * 8
+  }
+  w
+}
+
+n := 0
+last: String? = .None
+for last.is_none() {
+  n = .inc()
+  seed := mix(word(letters(n)) ^ s0, word(letters(0)) ^ s1)
+  bytes := collect i in 0..8 {
+    Byte.from_int(seed >> i * 8 & 255).unwrap_or('a')
+  }
+  if (seed & -9187201950435737472) == 0 {
+    last = String.from_utf8(bytes)
+  }
+}
+start := letters(n).concat(letters(0))
+end := last.unwrap_or("")
+report(
+  collect i in 0..600 {
+    start.concat(letters(i)).concat(end)
+  },
+  collect i in 0..600 {
+    letters(i).repeat(4)
+  },
+)

@@ -263,6 +263,16 @@ function importListFromExternMeta(externMeta) {
 function bridgeExternImports(importList, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null) {
   const { found, missing } = resolveExternImports(importList, hostImports, imports);
 
+  const notHere = missing.filter((name) => name.startsWith("twinkle_runtime."));
+  if (notHere.length > 0) {
+    throw new Error(
+      `This Twinkle runtime does not have ${notHere.join(", ")}, which the program needs. ` +
+      (notHere.includes("twinkle_runtime.random_i64") && !globalThis.crypto?.getRandomValues
+        ? "It comes from globalThis.crypto.getRandomValues, which is missing here."
+        : "A newer version of the compiler made the program: update the @twinkle-lang/twinkle package."),
+    );
+  }
+
   if (missing.length > 0) {
     const [m0, f0] = missing[0].split(".");
     throw new Error(
@@ -526,6 +536,13 @@ function makeHostImports(b, runtime) {
       throw new HostExit(c);
     },
     now: () => performance.now(),
+
+    // --- Random numbers ---
+    // The secrets of the hash of dict keys. Without a source of good random numbers there is
+    // no such function, and a module that needs it does not load.
+    ...(globalThis.crypto?.getRandomValues && {
+      random_i64: () => crypto.getRandomValues(new BigInt64Array(1))[0],
+    }),
     // sleep / stdin reads / run_wasm get re-pointed at suspending versions in
     // the JSPI block (runWasmBytesAsync); these are the synchronous fallbacks.
     sleep: (_ms) => {

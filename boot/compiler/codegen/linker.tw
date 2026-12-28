@@ -340,6 +340,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
   out_memory_exports: Vector<MemoryExportDef> = []
   out_memories: Vector<MemoryDef> = []
   out_data: Vector<DataSegment> = []
+  start: String? = .None
   start_funcs: Vector<String> = []
 
   for m, mi in modules {
@@ -436,7 +437,15 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
     // Collect start functions
     case m.start {
       .Some(s) => {
-        start_funcs = .append(rename_func(prefix, import_redirects, s))
+        sym := rename_func(prefix, import_redirects, s)
+
+        if retain_final_exports(m.namespace) {
+          start_funcs = .append(sym)
+        } else if start.is_none() {
+          start = .Some(sym)
+        } else {
+          error("linker: two runtime modules have a start function")
+        }
       },
       .None => {},
     }
@@ -447,7 +456,9 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
   // Instead of a Wasm start section (which runs during instantiation and
   // cannot be wrapped with WebAssembly.promising), we export the entry
   // function so the host can call it explicitly. This is required for JSPI.
-  start: String? = .None
+  //
+  // The start function of the runtime never waits for anything, and no host may forget
+  // it. It goes into the start section.
   init_func: FuncDef? = .None
 
   // Collect all call targets: start funcs + entry
@@ -509,6 +520,11 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
 
     for g in out_globals {
       reached = .add_targets(g.init)
+    }
+
+    case start {
+      .Some(sym) => reached = .add(sym),
+      .None => {},
     }
 
     case init_func {

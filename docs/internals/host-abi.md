@@ -116,6 +116,23 @@ The public APIs are `Int.from_string` and `Float.from_string`. Integer parsing i
 implemented in pure Wasm (no host import needed); float parsing delegates here
 because decimals, exponents, and special values are impractical in inline Wasm.
 
+### Random numbers
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.random_i64` | `() → (i64)` | 64 random bits, new ones for each call, from a source that is fit for secrets |
+
+Only programs that have dicts import it. They call it from the start section of the module,
+so before `__twinkle_start` and while the module is being instantiated, and keep the numbers as
+the secrets of the hash of dict keys: whoever chooses the keys of a dict must not be able to
+choose many with the same hash. See [../design/dict-hash.md](../design/dict-hash.md).
+
+The JS runtime takes the numbers from `crypto.getRandomValues`. If the engine does not have
+that, there is no `random_i64`, and a program with dicts does not load.
+
+Source: `boot/compiler/codegen/runtime/dict_hash.tw`. The stage0 compiler, which only builds the
+boot compiler, has a hash without secrets and does not import the function.
+
 ### Linear-memory buffer shim (stage0 only)
 
 The stage0 (Rust) compiler emits `buf_alloc` / `buf_free` / `buf_load_*` /
@@ -216,6 +233,12 @@ sections, so a stripped module renders only the trap headline.
   modules but reject `WebAssembly.Module.imports`, `exports`, or
   `customSections`, so fallback resolution may otherwise misreport an internal
   import such as `task.task_create` as a missing user-provided extern.
+
+- **`twinkle_runtime.random_i64` must be unpredictable.** In JavaScript it is
+  `() => crypto.getRandomValues(new BigInt64Array(1))[0]`. Do not use `Math.random`, a clock or
+  a fixed number: programs would run, but anybody who sends them keys for a dict could make them
+  slow. It must return at once, not a Promise. It is called during instantiation, before the
+  host has the instance.
 
 - **`twinkle_runtime.error` must not return.** It should trap/abort the Wasm
   instance. The same applies to `twinkle_runtime.exit`.

@@ -1,0 +1,43 @@
+// For programs that choose their keys as somebody does who believes the secrets of the hash to
+// be the constants of wyhash, which everybody knows.
+use @std.date
+use @std.proc
+
+low := 4294967295
+pub s0 := -1800455987208640293
+pub s1 := -6884282663029611473
+
+pub fn mix(a: Int, b: Int) Int {
+  t1 := (a & low) * (b >> 32 & low)
+  t2 := (a >> 32 & low) * (b & low)
+  cross := ((a & low) * (b & low) >> 32 & low) + (t1 & low) + (t2 & low)
+  high := (a >> 32 & low) * (b >> 32 & low)
+  a * b ^ high + (t1 >> 32 & low) + (t2 >> 32 & low) + (cross >> 32 & low)
+}
+
+pub fn hash_int(v: Int) Int {
+  mix(s0 ^ 8, mix((v << 32 | v >> 32 & low) ^ s0, v ^ s1))
+}
+
+fn work<K>(keys: Vector<K>) Float {
+  from := date.now()
+  d: Dict<K, Int> = Dict.new()
+  for k in keys {
+    d[k] = 1
+  }
+  for k in keys {
+    if !d.has(k) {
+      proc.exit(1)
+    }
+  }
+  date.now() - from
+}
+
+/// Exits with the tenfold of the work of adding and reading the chosen keys, compared with the
+/// work for the others.
+pub fn report<K>(chosen: Vector<K>, others: Vector<K>) Void {
+  if Set.from_vector(chosen).len() != others.len() {
+    proc.exit(2)
+  }
+  proc.exit(250.min((work(chosen) * 10.0 / work(others)).to_int()))
+}
