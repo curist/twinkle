@@ -997,8 +997,10 @@ class Code:
         def turn(e, deferred):
             if e[q] == n:
                 raise Break
+            # The receiver is read first. The new element can change the variable.
+            old = e[name]
             x = value(e.inner())
-            e.assign(name, self.sized(e[name] + (x if t == 'Str' else (x,))))
+            e.assign(name, self.sized(old + (x if t == 'Str' else (x,))))
             for _, use in rest:
                 use(e, deferred)
         turn = self.scoped(turn)
