@@ -1829,21 +1829,16 @@ make a builder, push, finish. So they get the same code, also if the append is i
 
 **Where the loop may append.** Anywhere: under `if` or in a `case`, after `continue`, in an inner loop, several times per
 round, and to several new vectors. The loop must not mention the vector in another way. Any other read, capture or assignment
-in it leaves it as it was. This held for new vectors of unboxed elements only, since the ninth step for strings, and since "Collecting boxed elements" for all new vectors. For loops that
-go on from an existing vector the append still has to be the only one and unconditional, see "Appends in some rounds only".
+in it leaves it as it was. This held for new vectors of unboxed elements only, since the ninth step for strings, since "Collecting boxed elements" for all new vectors, and
+since "Loops that go on from an existing vector" for every vector.
 
-**Where the vector may be declared.** In any body: of the function, a loop, an `if` or a `case`, at any depth. The loop has to be a statement of
-the same body, after the declaration, and the first statement that mentions the vector. The vector is made each time the body runs, and so is its array.
-If the declaration is outside a loop and the append in a loop inside that one, the outer loop is the one that counts: the array is made once
-before it and goes on from round to round. If the outer loop mentions the vector in another way, neither is changed.
+**Where the vector may be declared.** In any body: of the function, a loop, an `if` or a `case`, at any depth. In this step the loop had to be the first statement that mentions
+the vector. Now neither the declaration nor what comes before the loop matters.
+If the append is in a loop inside a loop, the outermost one that does nothing else with the vector counts: the array is made once
+before it and goes on from round to round.
 
 These still append one by one, with an ownership check each time:
 
-- a loop in an `if` or `case` when the vector is declared outside of that branch
-- a second loop that goes on with the same vector
-- a loop after a single append to the same vector
-- a vector that is declared outside a loop and set to `[]` in each round
-- vectors that go on from another, if they are declared in the body of a loop or branch
 - an `if` or `case` as a value, `out = if c { out.append(x) } else { out }`, 1.28x of the same as a statement
 - a helper that appends in some cases only, `out = add_if(out, x)`, also 1.28x. A helper that always appends is fine
 - a vector in a field of a record, `r.xs = .append(x)`
@@ -1854,10 +1849,8 @@ These still append one by one, with an ownership check each time:
 
 Two appends in one expression, `out = out.append(a).append(b)`, were on this list until the ninth step.
 
-A vector that starts as `[x]`, `Vector.make(0, ..)`, a slice, or what a function returns goes on from another vector, also if that is empty.
-
 **Which builders.** One scan of the function's own body, when its code is written out
-(`codegen/growing_arrays.tw`). The array lives in variables if the builder was made empty and is only
+(`codegen/growing_arrays.tw`). The array lives in variables if the builder is only
 pushed to, finished, or copied to another name for the same builder. Any other use leaves it a builder. No source program was
 found where that happens. It decides nothing about ownership.
 
@@ -1868,7 +1861,7 @@ found where that happens. It decides nothing about ownership.
 | A body that waits in a task | Variables belong to the call, as everywhere else. |
 | A body that captures the variable | The vector has no name before it is finished, and a closure takes the finished one. An accumulator that a closure uses is not lowered to a builder. |
 | Elements whose representation is decided later | Does not happen. Generic functions have been specialized by then, and the type alone decides since the third step. |
-| A loop that goes on from an existing vector | Keeps the builder, which shares the leaves of that vector. |
+| A loop that goes on from an existing vector | Kept the builder in this step. Now see "Loops that go on from an existing vector". |
 
 **Room.** None before the first element, so a loop that never appends makes no array. Then for 4 elements, then twice as many each time,
 as for a vector that grows in place. The length is not estimated in advance, so no estimate can be wrong or too large
@@ -2510,7 +2503,7 @@ the build takes about 3% less. Peak memory is about 15% lower.
 
 What still uses the builder object:
 
-- a loop that goes on from an existing vector, and `concat`. Both start with a full leaf of 32 slots
+- `concat`, which starts with a full leaf of 32 slots
 - the runtime itself, in `make`, `gather` and `sort`
 
 ### Appends in some rounds only
@@ -2540,12 +2533,8 @@ Unchanged code varies by up to 10% between two programs, depending on where it i
 copies what is there, here nothing, and `array.copy` is a call out of the compiled code in V8 even then. Now the function makes the first array
 itself, and up to 4 elements are copied one by one. `collect` gained from it too, up to 12% for 1 to 5 elements.
 
-**What is left** is about 2 ns per vector of one element: the array for 4 that is thrown away at the end. It only shows when a loop fills several vectors with one element each.
-These take 1.03x to 1.11x, or up to 1.24x if the function was optimized while all its vectors were still empty. A first array for one
-element would remove it, but takes 1.07x to 1.16x for 3 to 11 elements in a plain loop.
-
-**Not included** are loops that go on from an existing vector. Their builder still starts with a full leaf, so they need an unconditional append. Otherwise each
-element is appended to a finished vector: with both branches appending, 30 elements take 5.6x of the time without the `if`.
+Vectors of one element still made an array for 4 that was thrown away at the end. That is gone too, see the next section, and so are the loops that
+went on from an existing vector and appended one by one.
 
 The compiler building itself takes 1% to 2% less, with 5% less memory, and its code is 0.6% larger. `storage` takes 0.85x and `bounce` 0.95x.
 
@@ -2554,6 +2543,68 @@ Not done:
 - **Doubling the first leaf from 4.** With one `array.copy` per step. One array more, and vectors of 17 to 30 elements became up to 1.15x slower than with the builder.
 - **A first leaf of the exact length when it is known**, as for `collect` over a vector without `continue`. Not tried. The copy that it would save
   takes a few nanoseconds for a short vector.
+
+### Loops that go on from an existing vector
+
+`a := base` followed by a loop that only appends to `a`, in any rounds and any number of times, is filled in variables as well. `base` can be a parameter, a
+field, a result, a slice, or what an earlier loop filled. Before, only a loop with a single unconditional append was, with a builder object. Every other one
+appended to a finished vector: 30 records took 500 to 600 ns, against 70 ns for a new vector.
+
+**Nothing happens before the first append.** The function keeps `before`, the vector that the loop starts from, and a loop that appends nothing gives back
+just that. A new vector is the case where `before` is empty, so there is one mechanism, and `builder_region_detect.tw` has one rule for vectors and strings.
+
+**The first element stays in a variable.** The second one makes the array for 4. If the loop ends with one element, it is a plain append to `before`. So a vector of one
+element makes no array that is thrown away, and a large base with one or two appended elements costs what it did before.
+
+**The last leaf of `before` is not touched.** It is joined with the new elements when their first array is full, or at the end (`after_tail`), always into a new array. After
+that `before` is without a last leaf and the loop is the same as for a new vector. If the first new element fills the last leaf, or that is full already, the element is pushed at
+once, since the two would end up in different leaves.
+
+**Unboxed vectors that nothing else has** are the exception. The loop takes over their array at the first append and stores into it, and the end writes array and length back.
+Whether nobody else has the vector is asked at run time, as for `append`. So the start of such a loop counts as a use that may change the vector (`runtime_ownership.tw`),
+and gives up the claim of any other name that is still in use. A vector of up to 32 elements that is shared is joined flat. A longer one becomes a tree when the new part is
+not longer than it is.
+
+Time against the version before, both branches of an `if` append. "Shared" is a base that is used again, "own" one that nothing else has:
+
+| Elements appended | 0 | 1 | 2 | 3 | 5 | 30 | 1,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Records, shared, 1 element | 2.19x | 1.24x | 1.12x | 0.77x | 0.69x | 0.17x | 0.25x |
+| Records, shared, 33 | 2.38x | 1.16x | 1.09x | 0.74x | 0.67x | 0.17x | 0.26x |
+| Records, shared, 1,000 | 2.24x | 1.18x | 0.97x | 0.68x | 0.91x | 0.34x | 0.38x |
+| Records, shared, 100,000 | 2.30x | 1.05x | 1.05x | 1.05x | 1.02x | 0.63x | 0.57x |
+| Records, own, 1 | 1.99x | 1.06x | 0.78x | 0.57x | 0.65x | 0.21x | 0.24x |
+| Records, own, 33 | 2.00x | 1.08x | 0.82x | 0.64x | 0.65x | 0.32x | 0.25x |
+| Records, own, 1,000 | 1.96x | 1.05x | 0.84x | 0.72x | 0.74x | 0.52x | 0.43x |
+| `Int`, shared, 1 element | 1.84x | 1.31x | 1.21x | 1.13x | 0.95x | 0.83x | 0.67x |
+| `Int`, shared, 33 | 1.87x | 1.24x | 1.08x | 0.75x | 0.59x | 0.18x | 0.10x |
+| `Int`, shared, 1,000 | 1.94x | 1.14x | 0.90x | 0.61x | 0.49x | 0.29x | 0.11x |
+| `Int`, shared, 100,000 | 1.94x | 1.06x | 1.11x | 1.04x | 0.92x | 0.35x | 0.15x |
+| `Int`, own, 1 | 2.02x | 1.42x | 1.08x | 0.90x | 0.76x | 0.63x | 0.49x |
+| `Int`, own, 33 | 1.93x | 1.33x | 1.02x | 0.89x | 0.74x | 0.56x | 0.57x |
+| `Int`, own, 1,000 | 1.87x | 1.38x | 1.02x | 0.89x | 0.76x | 0.70x | 0.61x |
+
+With one append in 64 rounds the times are 0.6x to 0.9x for nearly all of these, also for no and for one append. New vectors keep what they had, against `collect` as it was before the last
+section: two vectors with one element each take 0.8x instead of 1.1x, three 0.9x to 1.0x instead of 1.0x to 1.3x, and plain loops of 3 to 11 elements 0.8x to 1.0x.
+
+The compiler building itself takes about 5% less time and instructions than the version before, although its code is 1.3% larger. The AWFY programs together are 7.5% larger.
+
+**What got slower:**
+
+- **Loops of a few rounds that append nothing or once**, called all the time: 1 to 2 ns per loop. They take 2 to 3 ns instead of 1 to 1.5, and 5 to 9 ns instead of 4 to 8. The work
+  is the same, and without inlining in V8 the times are too. The function with the loop is now too large to be put into its caller.
+- **`storage`** takes 0.88x to 0.95x of the time before "Appends in some rounds only", and took 0.80x to 0.86x with that alone. It collects 1 to 10 elements, a random number each time. The first two
+  elements take different paths now, which is probably harder to predict. The array for 4 at the first element would bring that back, and with it the loss for vectors of one element.
+- A round that does not append is the same code as before, but V8 assigns registers differently, and such rounds took between 0.7x and 1.2x in different programs.
+
+**Tried and not kept:**
+
+- Putting the second element directly into the new array instead of storing it afterwards. 3% for `storage`, but rounds without an append then took 1.3x to 1.7x.
+- Asking for the own array of an unboxed vector before the loop. 1 to 2 ns for every loop that appends nothing.
+
+**Not done: room at the end of boxed leaves,** so that a plain `append` to an owned vector copies nothing, as unboxed ones do. By the times of unboxed
+vectors that would bring 30 records from about 500 to an estimated 80 to 90 ns, still more than in variables, and does nothing for a shared base. It would help appends outside of loops. It
+touches everything that takes the length of a last leaf for the number of its elements.
 
 ## Not built: small records travel as their fields
 
