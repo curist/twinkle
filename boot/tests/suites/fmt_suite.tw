@@ -59,6 +59,7 @@ fn test_crlf_cases() Result<Void, String> {
     "multiline_interpolation",
     "only_comments",
     "raw_string",
+    "blank_lines_after_comments",
     "top_level_blank_lines",
   ] {
     path := if name.contains("/") {
@@ -309,6 +310,10 @@ pub fn suite() runner.Suite {
     )
     .test("breaks complex inline blocks", assert_fmt_case("inline_blocks"))
     .test("preserves blank lines and auto-blanks before comments", assert_fmt_case("blank_lines"))
+    .test(
+      "keeps empty lines behind the comments between top-level items",
+      assert_fmt_case("blank_lines_after_comments"),
+    )
     .test(
       "preserves author blank lines between top-level statements",
       assert_fmt_case("top_level_blank_lines"),

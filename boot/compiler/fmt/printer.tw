@@ -365,33 +365,17 @@ fn get_eof_trivia(tokens: Vector<Token>) Vector<Trivia> {
   }
 }
 
-/// Emit trivia entries as Doc nodes. Each comment becomes Text + HardLine.
-/// BlankLine becomes HardLine (producing a blank line after the preceding newline).
+/// Print each comment on a line of its own, and the empty lines between and behind them.
 fn emit_trivia(trivia: Vector<Trivia>) Doc {
-  result := Doc.Nil
-
-  for t, i in trivia {
-    case t.kind {
-      .BlankLine => {
-        prev_is_comment := i > 0 and is_comment_trivia(trivia[i - 1])
-        next_is_comment := i + 1 < trivia.len() and is_comment_trivia(trivia[i + 1])
-        prev_is_doc := i > 0 and is_doc_trivia(trivia[i - 1])
-        next_is_doc := i + 1 < trivia.len() and is_doc_trivia(trivia[i + 1])
-
-        starts_comment_group := !prev_is_comment and next_is_comment
-        separates_doc_comments := prev_is_doc and next_is_doc
-
-        if starts_comment_group or separates_doc_comments {
-          result = doc.concat([result, doc.hard_line()])
-        }
-      },
-      _ => {
-        result = doc.concat([result, emit_comment(t), doc.hard_line()])
-      },
+  parts := collect t in trivia {
+    if is_blank_trivia(t) {
+      doc.hard_line()
+    } else {
+      doc.concat([emit_comment(t), doc.hard_line()])
     }
   }
 
-  result
+  doc.concat(parts)
 }
 
 fn is_comment_trivia(t: Trivia) Bool {
@@ -403,46 +387,11 @@ fn is_comment_trivia(t: Trivia) Bool {
   }
 }
 
-fn is_doc_trivia(t: Trivia) Bool {
-  case t.kind {
-    .DocComment => true,
-    .ModuleDocComment => true,
-    _ => false,
-  }
-}
-
 fn is_blank_trivia(t: Trivia) Bool {
   case t.kind {
     .BlankLine => true,
     _ => false,
   }
-}
-
-fn has_module_doc_in_trivia(trivia: Vector<Trivia>) Bool {
-  for t in trivia {
-    case t.kind {
-      .ModuleDocComment => return true,
-      _ => {},
-    }
-  }
-
-  false
-}
-
-fn ends_with_module_doc_trivia(trivia: Vector<Trivia>) Bool {
-  idx := trivia.len() - 1
-
-  for idx >= 0 {
-    case trivia[idx].kind {
-      .BlankLine => {
-        idx = .dec()
-      },
-      .ModuleDocComment => return true,
-      _ => return false,
-    }
-  }
-
-  false
 }
 
 fn has_blank_in_trivia(trivia: Vector<Trivia>) Bool {
@@ -602,7 +551,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
 
   // Sorting can put another import first. Its comments follow those of the file.
   if first_start != original_first_start {
-    leading_file_trivia = .concat(non_blank_trivia(tm.get_trivia(first_start)))
+    leading_file_trivia = .concat(drop_leading_blanks(tm.get_trivia(first_start)))
   }
 
   leading_file_trivia = tm.split_extern_comments(items, 0, leading_file_trivia).above
@@ -612,8 +561,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
     result = emit_trivia(leading_file_trivia)
 
     // Separate a leading module doc comment from the code that follows.
-    if has_module_doc_in_trivia(leading_file_trivia)
-      and ends_with_module_doc_trivia(leading_file_trivia) {
+    if leading_file_trivia[leading_file_trivia.len() - 1].kind == .ModuleDocComment {
       result = doc.concat([result, doc.hard_line()])
     }
   }
@@ -650,9 +598,8 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         if prev_import_group != cur_import_group {
           needs_blank = true
         }
-      } else if has_blank_in_trivia(trivia) {
-        // Preserve an author-written blank line before this item (including a
-        // blank that sits above a leading comment)
+      } else if trivia.len() > 0 and is_blank_trivia(trivia[0]) {
+        // Preserve an author-written blank line before this item and its comments.
         needs_blank = true
       }
 
@@ -660,7 +607,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         result = doc.concat([result, doc.hard_line()])
       }
 
-      own_comments := non_blank_trivia(tm.split_extern_comments(items, i, trivia).above)
+      own_comments := drop_leading_blanks(tm.split_extern_comments(items, i, trivia).above)
 
       if own_comments.len() > 0 {
         result = doc.concat([result, emit_trivia(own_comments)])

@@ -1,0 +1,47 @@
+// The file.
+
+// A second paragraph.
+
+// Sorted to the top.
+
+use @std.fs
+// One area.
+
+use @std.path
+
+use zeta
+
+// A section.
+
+// About a.
+a := 1
+// Said of a.
+
+b := 2
+
+// Apart.
+
+c := 3
+
+/// Adds.
+fn f() Int {
+  1
+}
+
+// Said of f.
+
+fn g() Int {
+  2
+}
+
+// Hosts.
+
+extern host {
+  // About h.
+  fn h() Int
+  fn k() Int
+}
+
+// The end.
+
+// The very end.
