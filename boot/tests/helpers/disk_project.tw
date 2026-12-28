@@ -1,0 +1,26 @@
+//! Projects on disk, for tests about what the compiler reads itself.
+
+use @std.fs
+use @std.path
+
+/// Write the files, given by name and text, below a folder for `name`, and return that folder.
+/// Files of an earlier run stay, so each test needs its own name.
+pub fn write_files(name: String, files: Vector<(String, String)>) Result<String, String> {
+  root := "/tmp/twk_disk_project/${name}"
+
+  for (file, text) in files {
+    at := path.join(root, file)
+    try fs
+      .mkdirp(path.dirname(at))
+      .map_err(fn(_) {
+        "cannot make the folder of ${at}"
+      })
+    try fs
+      .write_text(at, text)
+      .map_err(fn(_) {
+        "cannot write ${at}"
+      })
+  }
+
+  .Ok(root)
+}

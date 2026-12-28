@@ -7,6 +7,7 @@ use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
 use lib.source.report.{FixEdit}
+use tests.helpers.disk_project
 use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
@@ -208,6 +209,25 @@ fn assert_renames_to(files: Marked, new_name: String, wanted: Vector<String>) Vo
   }
 
   .Ok({})
+}
+
+// Rename `f` in `dep.tw`, the only open file of a project whose `twinkle.toml` lists no entries.
+// `main.tw` of the same project uses it. The folder of the project, and the answer.
+fn rename_in_nested_project(name: String, above: String) Result<(String, server_core.Step), String> {
+  dep := "pub fn f() Int { 1 }\n"
+  root := try disk_project.write_files(
+    name,
+    [
+      ("twinkle.toml", above),
+      ("inner/twinkle.toml", "name = \"inner\"\n"),
+      ("inner/dep.tw", dep),
+      ("inner/main.tw", "use dep\nx := dep.f()\n"),
+    ],
+  )
+  inner := "file://${root}/inner"
+  state := state_with_doc("${inner}/dep.tw", dep)
+  state.full_dirty = true
+  .Ok((inner, state.handle_message(rename_request(1, "${inner}/dep.tw", 0, 7, "g"))))
 }
 
 pub fn suite() runner.Suite {
@@ -1302,6 +1322,23 @@ pub fn suite() runner.Suite {
           src.len() - 5,
         )
         .Ok({})
+      },
+    )
+    .test(
+      "renames in a closed file that a twinkle.toml further up leads to",
+      fn() {
+        above := "[project]\nentries = [\"inner/main.tw\"]\n"
+        (inner, step) := try rename_in_nested_project("rename_above", above)
+        try assert.equal(try rename_edit_texts(step, "${inner}/dep.tw"), ["g"])
+        assert.equal(try rename_edit_texts(step, "${inner}/main.tw"), ["g"])
+      },
+    )
+    .test(
+      "a malformed twinkle.toml further up leaves the open files",
+      fn() {
+        (inner, step) := try rename_in_nested_project("rename_malformed", "nonsense")
+        try assert.equal(try rename_edit_texts(step, "${inner}/dep.tw"), ["g"])
+        assert.is_err(rename_edit_texts(step, "${inner}/main.tw"))
       },
     )
 }

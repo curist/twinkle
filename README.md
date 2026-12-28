@@ -135,6 +135,11 @@ twk run          # run the single project entry
 twk test         # run the configured test entries
 ```
 
+A directory inside a project can have a `twinkle.toml` of its own, so that imports
+below it resolve from there. If that file lists no entries, the commands and the
+language server use the entries that a `twinkle.toml` further up lists for files of
+that inner project.
+
 A target name is derived from each entry file stem (`cmd/server.tw` → `server`,
 `cmd/server/main.tw` → `main`). With more than one project entry, `build` needs
 `--all` or `--target <name>`, and `run` needs `--target <name>`:

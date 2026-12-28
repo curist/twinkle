@@ -45,6 +45,9 @@ Available today:
 > `name`/`entries`, and `[test]` `entries`, validating entries as project-local
 > `.tw` paths. The LSP seeds workspace analysis from the configured entries
 > (open-document fallback when none), and `twk test` consumes `[test].entries`.
+> A nested project whose file lists no entries, such as `boot/`, takes those that
+> a `twinkle.toml` further up lists for it; imports still resolve from the nearest
+> file.
 > The broader `fmt`/`lint`/`check`/`build`/`run` command migration shipped with
 > [archive/project-subcommands.md](archive/project-subcommands.md).
 

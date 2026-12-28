@@ -2,6 +2,16 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.project.config
+use tests.helpers.disk_project
+
+// The config of the project at `folder`, below the given files.
+fn load_at(name: String, folder: String, files: Vector<(String, String)>) Result<
+  config.Config,
+  String,
+> {
+  root := try disk_project.write_files("project_config/${name}", files)
+  config.load("${root}/${folder}")
+}
 
 pub fn suite() runner.Suite {
   runner
@@ -159,6 +169,80 @@ pub fn suite() runner.Suite {
         cfg := config.empty()
         try assert.equal(cfg.entry_paths("/proj").len(), 0)
         .Ok({})
+      },
+    )
+    .test(
+      "a project without entries takes its own from the file above",
+      fn() {
+        cfg := try load_at(
+          "above",
+          "inner",
+          [
+            (
+              "twinkle.toml",
+              "[project]\nname = \"outer\"\nentries = [\"main.tw\", \"inner/main.tw\", \"inner2/main.tw\", \"inner/deep/main.tw\"]\n[test]\nentries = [\"inner/tests/main.tw\"]\n[lib]\nentry = \"inner/./lib.tw\"\n",
+            ),
+            ("inner/twinkle.toml", "name = \"inner\"\n"),
+            ("inner/deep/twinkle.toml", ""),
+          ],
+        )
+        try assert.equal(cfg.name, .Some("inner"))
+        try assert.equal(cfg.project_entries, ["main.tw"])
+        try assert.equal(cfg.test_entries, ["tests/main.tw"])
+        assert.equal(cfg.lib_entries, ["lib.tw"])
+      },
+    )
+    .test(
+      "the entries of the nearest file win",
+      fn() {
+        cfg := try load_at(
+          "nearest",
+          "inner",
+          [
+            ("twinkle.toml", "[project]\nentries = [\"inner/main.tw\"]\n"),
+            ("inner/twinkle.toml", "[test]\nentries = [\"tests.tw\"]\n"),
+          ],
+        )
+        try assert.equal(cfg.project_entries, [])
+        assert.equal(cfg.test_entries, ["tests.tw"])
+      },
+    )
+    .test(
+      "a file above that lists only other projects is passed",
+      fn() {
+        cfg := try load_at(
+          "levels",
+          "a/b/c",
+          [
+            ("twinkle.toml", "[project]\nentries = [\"a/b/c/far.tw\"]\n"),
+            ("a/twinkle.toml", "[project]\nentries = [\"b/c/near.tw\"]\n"),
+            ("a/b/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n"),
+            ("a/b/c/twinkle.toml", ""),
+          ],
+        )
+        assert.equal(cfg.project_entries, ["near.tw"])
+      },
+    )
+    .test(
+      "a project without entries and without a file above has none",
+      fn() {
+        cfg := try load_at("alone", "inner", [("inner/twinkle.toml", "name = \"inner\"\n")])
+        try assert.equal(cfg.name, .Some("inner"))
+        assert.equal(cfg.entries(), [])
+      },
+    )
+    .test(
+      "a malformed file above is an error that names it, if it is needed",
+      fn() {
+        above := ("twinkle.toml", "nonsense")
+        case load_at("malformed", "inner", [above, ("inner/twinkle.toml", "")]) {
+          .Ok(_) => return .Err("expected an error"),
+          .Err(msg) => try assert.is_true(msg.contains("malformed/twinkle.toml: malformed line")),
+        }
+
+        own := ("inner/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")
+        cfg := try load_at("malformed", "inner", [above, own])
+        assert.equal(cfg.project_entries, ["main.tw"])
       },
     )
 }

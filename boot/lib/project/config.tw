@@ -8,6 +8,8 @@
 use @std.fs
 use @std.path
 
+use lib.module.loader
+
 pub type Config = .{
   name: String?,
   project_entries: Vector<String>,
@@ -22,21 +24,66 @@ pub fn empty() Config {
 
 /// Load and validate the project config rooted at `project_root`.
 /// A missing `twinkle.toml` yields defaults so existing projects keep working.
+///
+/// A project whose `twinkle.toml` lists no entries takes those that a `twinkle.toml` further
+/// up lists for it, so that a project inside of another one need not repeat them.
 pub fn load(project_root: String) Result<Config, String> {
-  toml_path := path.join(project_root, "twinkle.toml")
+  root := path.normalize(project_root)
 
-  if !fs.exists(toml_path) {
+  if !fs.exists(toml_path(root)) {
     return .Ok(empty())
   }
 
-  content := case fs.read_text(toml_path) {
-    .Ok(text) => text,
-    .Err(_) => return .Err("failed to read ${toml_path}"),
+  cfg := try read(root)
+  dir := root
+
+  // A file that lists only entries of other projects says nothing about this one, so the
+  // search goes on above it. An entry far up can do no harm: it counts only if its own nearest
+  // root is this one. A file that cannot be read may be the one that lists them, and going past
+  // it could pick other entries without a word, so that is an error.
+  for cfg.entries().len() == 0 and path.dirname(dir) != dir {
+    dir = path.dirname(dir)
+
+    if fs.exists(toml_path(dir)) {
+      above := try read(dir)
+      cfg.project_entries = entries_of(root, dir, above.project_entries)
+      cfg.test_entries = entries_of(root, dir, above.test_entries)
+      cfg.lib_entries = entries_of(root, dir, above.lib_entries)
+    }
   }
 
-  cfg := try parse(content)
-  try cfg.validate()
   .Ok(cfg)
+}
+
+fn toml_path(dir: String) String {
+  path.join(dir, "twinkle.toml")
+}
+
+fn read(dir: String) Result<Config, String> {
+  file := toml_path(dir)
+  content := case fs.read_text(file) {
+    .Ok(text) => text,
+    .Err(_) => return .Err("failed to read ${file}"),
+  }
+  in_file := fn(problem: String) {
+    "${file}: ${problem}"
+  }
+  cfg := try parse(content).map_err(in_file)
+  try cfg.validate().map_err(in_file)
+  .Ok(cfg)
+}
+
+// Those `entries` of the config in `dir` whose imports resolve from `root`, relative to `root`.
+fn entries_of(root: String, dir: String, entries: Vector<String>) Vector<String> {
+  collect entry in entries {
+    file := path.normalize(path.join(dir, entry))
+
+    if loader.find_project_root(path.dirname(file)) != root {
+      continue
+    }
+
+    file.substring(root.len() + 1, file.len())
+  }
 }
 
 /// Parse the constrained TOML subset into a `Config`.

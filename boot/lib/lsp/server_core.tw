@@ -975,7 +975,7 @@ fn empty_array_response_step(state: State, req: protocol.Request) Step {
   .{ state, outgoing: [req.id.success_response(json.array([]))] }
 }
 
-// Analysis seed entry URIs for a project root. When `twinkle.toml` configures
+// Analysis seed entry URIs for a project root. When `config.load` finds
 // `[project]`/`[test]` entries, those become the roots so the whole configured
 // project is analyzed; otherwise we fall back to the open documents.
 fn analysis_entry_uris(root: String, docs: Vector<document_store.Document>) Vector<String> {
