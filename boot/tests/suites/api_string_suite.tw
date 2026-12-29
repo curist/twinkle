@@ -201,6 +201,41 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "characters of one to four bytes, in every order",
+      fn() {
+        // U+0000, U+007F, U+0080, U+07FF, U+0800, U+FFFF, U+10000, U+10FFFF
+        limits := [0x0, 0x7F, 0x80, 0x7FF, 0x800, 0xFFFF, 0x10000, 0x10FFFF]
+        letters := collect cp in limits {
+          String.from_code_point(cp).unwrap()
+        }
+
+        for a, x in letters {
+          for b, y in letters {
+            for c, z in letters {
+              // The first letter twice, so that ASCII comes in runs as well.
+              parts := [a, a, b, c]
+              text := parts.join("")
+              try assert.equal(text.char_len(), 4)
+              try assert.equal(text.chars().to_vector(), parts)
+              try assert.equal(text.code_point_at(2), .Some(limits[y]))
+              try assert.equal(text.code_point_at(3), .Some(limits[z]))
+              try assert.equal(text.code_point_at(1), .Some(limits[x]))
+              try assert.is_none(text.code_point_at(4))
+
+              for start in 0..6 {
+                for end in 0..6 {
+                  first := start.min(4)
+                  last := end.min(4).max(first)
+                  try assert.equal(text.substring(start, end), parts[first..last].join(""))
+                }
+              }
+            }
+          }
+        }
+        .Ok({})
+      },
+    )
+    .test(
       "substring clamps indices",
       fn() {
         try assert.equal("abc".substring(0, 100), "abc")

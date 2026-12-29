@@ -62,10 +62,8 @@ fn decode_cp(s: String, pos: Int) Int {
   }
 }
 
-// Return the byte length of the UTF-8 sequence starting at `pos`.
-fn cp_len(s: String, pos: Int) Int {
-  lead := Byte.to_int(s[pos])
-
+// Return the byte length of the UTF-8 sequence that starts with `lead`.
+fn cp_len(lead: Byte) Int {
   if lead < 0x80 {
     1
   } else if lead < 0xE0 {
@@ -180,7 +178,7 @@ fn is_extended_pictographic(cp: Int) Bool {
 fn next_grapheme_end(s: String, pos: Int) Int {
   len := s.len()
   cp := decode_cp(s, pos)
-  next := pos + cp_len(s, pos)
+  next := pos + cp_len(s[pos])
 
   if next >= len {
     return next
@@ -214,7 +212,7 @@ fn next_grapheme_end(s: String, pos: Int) Int {
     next_cp := decode_cp(s, next)
 
     if is_regional_indicator(next_cp) {
-      next = next + cp_len(s, next)
+      next = next + cp_len(s[next])
     }
   }
 
@@ -234,17 +232,17 @@ fn next_grapheme_end(s: String, pos: Int) Int {
 
     // GB9: × Extend
     if is_gcb_extend(next_cp) {
-      next = next + cp_len(s, next)
+      next = next + cp_len(s[next])
     } else if next_cp == 0x200D {
       // GB9: × ZWJ
-      next = next + cp_len(s, next)
+      next = next + cp_len(s[next])
 
       // GB11: ExtPict Extend* ZWJ × ExtPict — only if base context is ExtPict
       if saw_extpict and next < len {
         after_zwj := decode_cp(s, next)
 
         if is_extended_pictographic(after_zwj) {
-          next = next + cp_len(s, next)
+          next = next + cp_len(s[next])
           saw_extpict = true
         }
       }
@@ -335,6 +333,34 @@ pub fn code_point_at(s: String, i: Int) Int? {
   .None
 }
 
+// The byte position `count` characters after `from`, at most the end of the string. Most text is
+// ASCII. The inner loop goes over that without the length of a character in the way: a compiler may
+// compute that without branches, and then every step waits for the byte that the step before has read.
+fn skip_chars(s: String, from: Int, count: Int) Int {
+  len := s.len()
+  pos := from
+  left := count
+
+  for left > 0 and pos < len {
+    lead := s[pos]
+
+    if lead < 0x80 {
+      pos = pos + 1
+      left = left - 1
+
+      for left > 0 and pos < len and s[pos] < 0x80 {
+        pos = pos + 1
+        left = left - 1
+      }
+    } else {
+      pos = pos + cp_len(lead)
+      left = left - 1
+    }
+  }
+
+  pos
+}
+
 /// Return a substring by character (Unicode scalar) indices [start, end).
 /// Indices are clamped to [0, char_len]; start > end yields "".
 pub fn substring(s: String, start: Int, end: Int) String {
@@ -343,69 +369,37 @@ pub fn substring(s: String, start: Int, end: Int) String {
   } else {
     start
   }
-  end := if end < 0 {
-    0
-  } else {
-    end
-  }
 
   if start >= end {
     return ""
   }
 
-  len := s.len()
-  pos := 0
-  idx := 0
-  byte_start := len
-  byte_end := len
-
-  for pos < len {
-    if idx == start {
-      byte_start = pos
-    }
-
-    if idx == end {
-      byte_end = pos
-      break
-    }
-
-    lead := s[pos]
-    byte_len := if lead < 128 {
-      1
-    } else if lead < 224 {
-      2
-    } else if lead < 240 {
-      3
-    } else {
-      4
-    }
-    pos = pos + byte_len
-    idx = idx + 1
-  }
-
-  if idx == start {
-    byte_start = pos
-  }
-
-  if idx == end {
-    byte_end = pos
-  }
-
-  if byte_start >= byte_end {
-    return ""
-  }
-
-  s.slice(byte_start, byte_end)
+  byte_start := skip_chars(s, 0, start)
+  s.slice(byte_start, skip_chars(s, byte_start, end - start))
 }
 
 /// Return the number of Unicode scalars.
 pub fn char_len(s: String) Int {
+  len := s.len()
   count := 0
   pos := 0
 
-  for pos < s.len() {
-    pos = pos + cp_len(s, pos)
-    count = count + 1
+  // The inner loop is there for the same reason as in `skip_chars`.
+  for pos < len {
+    lead := s[pos]
+
+    if lead < 0x80 {
+      pos = pos + 1
+      count = count + 1
+
+      for pos < len and s[pos] < 0x80 {
+        pos = pos + 1
+        count = count + 1
+      }
+    } else {
+      pos = pos + cp_len(lead)
+      count = count + 1
+    }
   }
 
   count
