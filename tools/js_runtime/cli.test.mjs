@@ -119,6 +119,38 @@ test("a trace shows the caller of a plain call, not of a returned one", () => {
   }
 });
 
+test("an error in a small helper that a loop calls names the line in the helper", () => {
+  // The code of the helper is in the loop, so the helper has no frame of its own. How it is
+  // written, straight or with branches, makes no difference to what is shown. The record is there
+  // because one with branches only goes in place where that saves a record.
+  const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
+  try {
+    const env = { ...process.env, RENDERER_WASM: buildRenderer(root), NO_COLOR: "1" };
+    const bodies = {
+      straight: "  xs[p.n + 2]\n",
+      returned: "  if p.n < 0 { return 0 }\n  if p.n == 0 { return 1 }\n  xs[p.n + 2]\n",
+      arm: "  case p.n {\n    0 => 1,\n    _ => xs[p.n + 2],\n  }\n",
+    };
+    for (const [name, body] of Object.entries(bodies)) {
+      const trapPath = join(root, `${name}.tw`);
+      const source =
+        "type P = .{ n: Int }\n" +
+        `fn helper(xs: Vector<Int>, p: P) Int {\n${body}}\n` +
+        "fn sum(xs: Vector<Int>) Int {\n  t := 0\n  for i in 0..9 { t = t + helper(xs, .{ n: i }) }\n  t\n}\n" +
+        "println(sum([1, 2, 3]))\n";
+      writeFileSync(trapPath, source);
+      const { status, stderr } = spawnSync("node", [entry, "run", trapPath], { encoding: "utf8", env });
+
+      assert.notEqual(status, 0);
+      const line = source.slice(0, source.indexOf("xs[")).split("\n").length;
+      const frames = [...stderr.matchAll(/^\s*at (\S+) \(.*?:(\d+):/gm)].map((m) => [m[1], Number(m[2])]);
+      assert.deepEqual(frames, [["sum", line], ["<script>", source.split("\n").length - 1]], stderr);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("twk run points the caret at the user's error() call site (not the prelude shim)", () => {
   // `error(...)` traps through the prelude `error` frame (an @std/... logical
   // path with no on-disk file), but its caller is user code. Phase 4.1 makes

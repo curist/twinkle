@@ -128,15 +128,15 @@ pub fn splice_branch(
   bind_all(bindings, rest)
 }
 
-// Whether `atom` stands for the result of something that never ends.
-fn never_there(atom: Atom, types: Dict<Int, MonoType>) Bool {
+/// Whether `atom` stands for the result of something that never ends.
+pub fn never_there(atom: Atom, types: Dict<Int, MonoType>) Bool {
   case atom {
     .ALocal(local) => types[local.id] == .Some(.Never),
     _ => false,
   }
 }
 
-fn is_discarded(result_local: LocalId, types: Dict<Int, MonoType>) Bool {
+pub fn is_discarded(result_local: LocalId, types: Dict<Int, MonoType>) Bool {
   case types[result_local.id] {
     .Some(.Void) => true,
     .Some(.Never) => true,

@@ -36,9 +36,10 @@ start :=
   \\seeds := [1, -1, 2]
   \\
 
-// The Wasm of `subject`, a function in `source`.
+// The Wasm of `subject`, a function in `source`. It is used as a value too, or it would be gone if
+// it is put in place of every call.
 fn wat_of(source: String) Result<String, String> {
-  user_func_wat("${start}${source}", "subject")
+  user_func_wat("${start}${source}println([subject].len())\n", "subject")
 }
 
 fn assert_objects(source: String, wanted: Int) Result<Void, String> {

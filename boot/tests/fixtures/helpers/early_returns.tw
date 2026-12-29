@@ -1,0 +1,119 @@
+// Small helpers with branches, `return` and `try`, called in loops. What a helper leaves is only
+// itself: the loop goes on, and what follows the way that returned does not run.
+type P = .{ x: Int, y: Int }
+
+fn to_string(p: P) String {
+  "(${p.x} ${p.y})"
+}
+
+fn tell(text: String, n: Int) Int {
+  println("${text} ${n}")
+  n
+}
+
+fn sign(n: Int) Int {
+  if n < 0 {
+    println("below")
+    return -1
+  }
+  if n == 0 {
+    return 0
+  }
+  println("above")
+  1
+}
+
+fn sorted_out(n: Int) String {
+  m := case n % 4 {
+    0 => return "none",
+    1 => n + 10,
+    2 => {
+      if n > 3 {
+        return "large"
+      }
+      return "two"
+    },
+    _ => return if n > 3 {
+      "seven"
+    } else {
+      "three"
+    },
+  }
+  "one ${m}"
+}
+
+fn half(n: Int) Int? {
+  if n % 2 == 1 {
+    return .None
+  }
+  .Some(n / 2)
+}
+
+fn quarter(n: Int) Int? {
+  a := try half(n)
+  b := try half(tell("half", a))
+  .Some(tell("quarter", b))
+}
+
+fn checked(n: Int) Result<P, String> {
+  if n > 4 {
+    return .Err("too large: ${n}")
+  }
+  x := try half(n).ok_or("odd: ${n}")
+  .Ok(.{ x, y: n })
+}
+
+fn swapped(n: Int) Result<P, Int> {
+  p := try checked(n).map_err(fn(e) { e.len() })
+  .Ok(.{ x: p.y, y: p.x })
+}
+
+// A `return` with nothing and a function that ends without one.
+fn note(n: Int, limit: Int) Void {
+  if n > limit {
+    return
+  }
+  println("note ${n}")
+}
+
+fn cleaned_up(n: Int) Int {
+  defer println("cleaned up ${n}")
+  if n > 1 {
+    return tell("early", n)
+  }
+  tell("late", n)
+}
+
+fn run(n: Int) Int {
+  t := 0
+  for i in 0..n {
+    defer println("round ${i} is over")
+    t = t + sign(i - 2)
+    println(sorted_out(i))
+    println("${quarter(i)} ${checked(i)} ${swapped(i)}")
+    note(i, 3)
+    if i == 5 {
+      continue
+    }
+    t = t * 3 + cleaned_up(i)
+    if t > 1000 {
+      break
+    }
+  }
+  t
+}
+
+println("total ${run(9)}")
+
+for i in 0..3 {
+  println("top ${sign(i - 1)} ${cleaned_up(i)}")
+}
+
+xs := collect i in 0..8 {
+  if half(i).is_none() {
+    continue
+  }
+  sorted_out(i)
+}
+
+println(xs)

@@ -1,0 +1,160 @@
+//! Rewrites a function body without `return`, so that each way through it ends with the value of
+//! the function. Such a body can stand in the middle of another function.
+//!
+//! What follows a branch moves into the way that goes on to it:
+//!
+//!     if c { return a }  rest      becomes      if c { a } else { rest }
+//!
+//! No code is there twice. So a body where several ways go on to the same statements, beside one
+//! that returns, stays as it is. That would need a jump out of a block.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Binding, bind_all}
+use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{bodies, next_local_id}
+use compiler.opt.branch_simp.{is_discarded, never_there, splice_branch}
+use lib.source.span.{Span}
+
+type Rewrite = .{
+  // The type of the function's result.
+  result: MonoType,
+  types: Cell<Dict<Int, MonoType>>,
+  next: Cell<Int>,
+}
+
+/// `func` without `return`, or `.None` if that would take a jump. It must have no loop.
+pub fn value_at_end(func: AnfFunctionDef) AnfFunctionDef? {
+  r := Rewrite.{
+    result: func.return_ty,
+    types: Cell.new(func.op_result_mono),
+    next: Cell.new(next_local_id(func)),
+  }
+  func.body = try r.at_end(func.body)
+  func.op_result_mono = r.types.get()
+  .Some(func)
+}
+
+fn at_end(r: Rewrite, expr: AnfExpr) AnfExpr? {
+  steps: Vector<Binding> = []
+  rest := expr
+
+  for true {
+    case rest {
+      .Let(local, op, sp, after) => {
+        if bodies(op).any(returns) {
+          last := try r.branches_at_end(local, op, sp, after)
+          return .Some(bind_all(steps, last))
+        }
+        steps = .append(.{ local, op, sp })
+        rest = after
+      },
+      .Return(a) => return .Some(bind_all(steps, .Atom(a.unwrap_or(.ALitVoid)))),
+      .Atom(_) => return .Some(expr),
+      _ => return .None,
+    }
+  }
+
+  .None
+}
+
+// The operation has a way that returns, and `after` follows it.
+fn branches_at_end(r: Rewrite, local: LocalId, op: AnfOp, sp: Span, after: AnfExpr) AnfExpr? {
+  types := r.types.get()
+  copied := bodies(op).filter(fn(b) { goes_on(b, types) }).len() > 1
+  if copied and has_statements(after) {
+    return .None
+  }
+
+  new_op := case op {
+    .AIf(c, a, b) => AnfOp.AIf(c, try r.way(a, local, after), try r.way(b, local, after)),
+    .AMatch(scrutinee, arms) => {
+      new_arms: Vector<AnfMatchArm> = []
+      for arm in arms {
+        arm.body = try r.way(arm.body, local, after)
+        new_arms = .append(arm)
+      }
+      AnfOp.AMatch(scrutinee, new_arms)
+    },
+    _ => return .None,
+  }
+
+  value := LocalId.{ id: r.next.get() }
+  r.next.set(value.id + 1)
+  r.types.set(r.types.get().set(value.id, r.result))
+  .Some(.Let(value, new_op, sp, .Atom(.ALocal(value))))
+}
+
+// One branch, and then `after`, which reads the value of the branch from `local`.
+fn way(r: Rewrite, branch: AnfExpr, local: LocalId, after: AnfExpr) AnfExpr? {
+  types := r.types.get()
+  r.at_end(if has_statements(after) {
+    splice_branch(branch, local, after, types)
+  } else {
+    // Without a variable, which each way would bind again.
+    ending_in(branch, local, after, types)
+  })
+}
+
+fn ending_in(branch: AnfExpr, local: LocalId, last: AnfExpr, types: Dict<Int, MonoType>) AnfExpr {
+  case branch {
+    .Let(x, op, sp, rest) => .Let(x, op, sp, ending_in(rest, local, last, types)),
+    .Atom(a) => {
+      is_value := case last {
+        .Atom(v) => v == .ALocal(local),
+        .Return(.Some(v)) => v == .ALocal(local),
+        _ => false,
+      }
+      cond {
+        never_there(a, types) => branch,
+        !is_value => last,
+        is_discarded(local, types) => .Atom(.ALitVoid),
+        _ => branch,
+      }
+    },
+    _ => branch,
+  }
+}
+
+fn has_statements(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, _, _, _) => true,
+    _ => false,
+  }
+}
+
+fn returns(expr: AnfExpr) Bool {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        if bodies(op).any(returns) {
+          return true
+        }
+        expr = rest
+      },
+      .Return(_) => return true,
+      _ => return false,
+    }
+  }
+  false
+}
+
+// Whether what follows the branch `expr` may run after it.
+fn goes_on(expr: AnfExpr, types: Dict<Int, MonoType>) Bool {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        inner := bodies(op)
+        if never_there(.ALocal(local), types) {
+          return false
+        }
+        if inner.len() > 0 and !inner.any(fn(b) { goes_on(b, types) }) {
+          return false
+        }
+        expr = rest
+      },
+      .Atom(_) => return true,
+      _ => return false,
+    }
+  }
+  false
+}

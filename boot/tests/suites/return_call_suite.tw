@@ -182,6 +182,34 @@ fn test_in_loops() Result<Void, String> {
   )
 }
 
+// The small functions are put into the loop that calls them. Their branches go on with a call of
+// the function around the loop, which still gives up its frame.
+fn test_small_helpers_in_loops() Result<Void, String> {
+  assert_flat(
+    \\fn a(n: Int, p: P) Int {
+    \\  for i in 0..3 {
+    \\    if i == 1 { return onward(n, p) }
+    \\  }
+    \\  0
+    \\}
+    \\fn onward(n: Int, p: P) Int {
+    \\  if n == 0 { return p.x }
+    \\  if n % 2 == 0 { return a(n - 1, p) }
+    \\  case n % 3 {
+    \\    0 => return b(n - 1, p, false),
+    \\    _ => return a(n - 1, p),
+    \\  }
+    \\}
+    \\fn b(n: Int, p: P, stop: Bool) Int {
+    \\  for !stop { return onward(n, p) }
+    \\  0
+    \\}
+    \\fn run() Void { reached.set(a(steps + 1, .{ x: 7, name: "" })) }
+    \\
+    ,
+  )
+}
+
 fn test_function_values() Result<Void, String> {
   try assert_flat(
     \\fn go(n: Int, k: fn(Int) Void) Void { return k(n - 1) }
@@ -370,6 +398,7 @@ pub fn suite() runner.Suite {
     .test("functions that never return", test_never)
     .test("in branches", test_in_branches)
     .test("in loops", test_in_loops)
+    .test("small helpers in loops", test_small_helpers_in_loops)
     .test("function values", test_function_values)
     .test("function values in top-level variables", test_function_values_in_top_level_variables)
     .test("generic functions", test_generic_functions)

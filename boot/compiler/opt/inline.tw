@@ -2,24 +2,32 @@
 //! one everywhere, so that what is
 //! known about the loop's own variables also holds for what the helper does with them.
 //!
-//! A helper is a function whose body is short and runs straight through: no loop, match,
-//! closure, deferred code or early exit. Leaving a call as it is is always correct.
+//! A helper is a function whose body is short and has no loop, closure or deferred code. Leaving a
+//! call as it is is always correct.
+//!
+//! A helper that has a match or returns early makes the loop longer and gains nothing by itself: the
+//! engine puts such a function in place on its own where that pays. But a record has to be made for a
+//! call. So such a helper is copied only where that lets `records_in_variables.tw` do without a
+//! record: one that the caller makes and the helper takes apart, or the other way around. Before that,
+//! `value_at_end.tw` moves what follows an early return into the other branches.
 //!
 //! `x = f(x, ...)` works on `x` itself: the helper's parameter does not become a variable of
 //! its own, because the value it starts with is not used again.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, Binding}
-use compiler.anf_analysis.{collect_free_locals}
+use compiler.anf_analysis.{collect_free_locals, collect_func_refs}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bound_locals, is_loop, map_bodies, next_local_id}
-use compiler.opt.branch_simp.{splice_branch}
+use compiler.opt.analysis.{bodies, bound_locals, is_loop, map_bodies, next_local_id}
+use compiler.opt.branch_simp.{never_there, splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
+use compiler.opt.value_at_end.{value_at_end}
 use lib.source.span.{Span}
 
-// The most operations in a helper, and the most that one function may gain.
+// The most operations in a helper, and the most that one function may gain. The branches and
+// arms of a helper all count, as all of them are copied.
 helper_SIZE := 16
 
 // The most operations in a helper on an unboxed vector that is put in place outside of loops too,
@@ -31,26 +39,174 @@ added_SIZE := 256
 // Helpers may call helpers.
 max_NESTING := 3
 
+/// A function to put in place: its value is at the end of each way through it. `size` is its
+/// number of operations, `tiny` says if it goes in place outside of loops too.
+pub type Helper = .{ func: AnfFunctionDef, size: Int, tiny: Bool, records: Records? }
+
+// What a helper with a match or an early return does with records: the parameters whose fields it
+// reads, and whether it makes the record that is its result.
+type Records = .{ reads: Vector<Bool>, makes: Bool }
+
+/// By function id, and those of them that have `records` once more.
+pub type Helpers = .{ all: Dict<Int, Helper>, with_records: Dict<Int, Helper> }
+
 type Inliner = .{
-  helpers: Dict<Int, AnfFunctionDef>,
+  helpers: Helpers,
   uses: Dict<Int, Int>,
   next: Cell<Int>,
   room: Cell<Int>,
   types: Cell<Dict<Int, MonoType>>,
+  traffic: Cell<Traffic>,
 }
 
-/// The helpers among `functions`, by function id.
-pub fn find_helpers(functions: Vector<AnfFunctionDef>) Dict<Int, AnfFunctionDef> {
-  out: Dict<Int, AnfFunctionDef> = Dict.new()
+// The variables that get a record made in the function, and those whose fields it reads.
+// `copies` leads from a variable to those that it is given to.
+type Traffic = .{ made: Dict<Int, Bool>, read: Dict<Int, Bool>, copies: Vector<(Int, Int)> }
+
+no_traffic := Traffic.{ made: Dict.new(), read: Dict.new(), copies: [] }
+
+/// The helpers among `functions`.
+pub fn find_helpers(functions: Vector<AnfFunctionDef>) Helpers {
+  out := Helpers.{ all: Dict.new(), with_records: Dict.new() }
   for f in functions {
-    if f.is_init or f.return_ty == .Never {
-      continue
-    }
-    if room_after(f.body, helper_SIZE, true) >= 0 and is_closed(f) {
-      out[f.func_id.id] = f
+    case as_helper(f) {
+      .Some(h) => {
+        out.all[f.func_id.id] = h
+        if h.records.is_some() {
+          out.with_records[f.func_id.id] = h
+        }
+      },
+      .None => {},
     }
   }
   out
+}
+
+fn as_helper(f: AnfFunctionDef) Helper? {
+  plain := is_plain(f.body, true)
+  left := room_after(f.body, helper_SIZE, plain)
+  if left < 0 or f.is_init or f.return_ty == .Never or !is_closed(f) {
+    return .None
+  }
+  size := helper_SIZE - left
+  if plain {
+    on_flat_vector := f.params.any(fn(p) { elem_family_of(p.ty).is_some() })
+    return .Some(
+      .{
+        func: try value_at_end(f),
+        size,
+        tiny: on_flat_vector and size <= tiny_SIZE,
+        records: .None,
+      },
+    )
+  }
+  if collect_func_refs(f.body, true, Dict.new()).has(f.func_id.id) {
+    return .None
+  }
+  t := traffic_in(f.body, Dict.new(), no_traffic).through_copies()
+  records := Records.{
+    reads: f.params.map(fn(p) { t.read.has(p.local.id) }),
+    makes: t.made.keys().any(fn(id) { f.op_result_mono[id] == .Some(f.return_ty) }),
+  }
+  if !records.makes and !records.reads.any(fn(x) { x }) {
+    return .None
+  }
+  .Some(.{ func: try value_at_end(f), size, tiny: false, records: .Some(records) })
+}
+
+// Whether `expr` has no match, and no `return` before its end.
+fn is_plain(expr: AnfExpr, at_end: Bool) Bool {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        case op {
+          .AMatch(_, _) => return false,
+          _ => if !bodies(op).all(fn(b) { is_plain(b, false) }) {
+            return false
+          },
+        }
+        expr = rest
+      },
+      .Return(_) => return at_end,
+      _ => return true,
+    }
+  }
+  true
+}
+
+// Adds what `expr` does with records to `t`. The result of a helper that makes one counts as made.
+fn traffic_in(expr: AnfExpr, helpers: Dict<Int, Helper>, t: Traffic) Traffic {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        case op {
+          .ARecord(_, _) => t.made[local.id] = true,
+          .ARecordUpdate(from, _, _, _) => {
+            t.made[local.id] = true
+            t = .reads(from)
+          },
+          .ARecordGet(from, _, _) => t = .reads(from),
+          .AInit(from) => t = .copy(local, from),
+          .AAssign(to, from) => t = .copy(to, from),
+          .ACall(.AGlobalFunc(fid), _) => if makes_record(helpers, fid.id) {
+            t.made[local.id] = true
+          },
+          _ => {
+            for b in bodies(op) {
+              t = traffic_in(b, helpers, t)
+              case value_of(b) {
+                .Some(a) => t = .copy(local, a),
+                .None => {},
+              }
+            }
+          },
+        }
+        expr = rest
+      },
+      _ => return t,
+    }
+  }
+  t
+}
+
+fn copy(t: Traffic, to: LocalId, from: Atom) Traffic {
+  case from {
+    .ALocal(l) => t.copies = .append((l.id, to.id)),
+    _ => {},
+  }
+  t
+}
+
+// What is given to a variable was made if one of them was, and is read if one of them is.
+fn through_copies(t: Traffic) Traffic {
+  stable := false
+  for !stable {
+    stable = true
+    for c in t.copies {
+      (from, to) := c
+      if t.made.has(from) and !t.made.has(to) {
+        t.made[to] = true
+        stable = false
+      }
+      if t.read.has(to) and !t.read.has(from) {
+        t.read[from] = true
+        stable = false
+      }
+    }
+  }
+  t
+}
+
+fn makes_record(helpers: Dict<Int, Helper>, id: Int) Bool {
+  helpers[id].and_then(fn(h) { h.records }).map(fn(r) { r.makes }).unwrap_or(false)
+}
+
+fn reads(t: Traffic, from: Atom) Traffic {
+  case from {
+    .ALocal(l) => t.read[l.id] = true,
+    _ => {},
+  }
+  t
 }
 
 fn is_closed(f: AnfFunctionDef) Bool {
@@ -61,29 +217,35 @@ fn is_closed(f: AnfFunctionDef) Bool {
   collect_free_locals(f.body, declared).len() == 0
 }
 
-// What is left of `room` operations after `expr`, or less than zero if it is too long or does
-// not run straight through.
-fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
+// What is left of `room` operations after `expr`, or less than zero if it is too long or has
+// something that a helper must not have. An early return leaves statements behind that only give a
+// value another name. They count for `plain` code alone.
+fn room_after(expr: AnfExpr, room: Int, plain: Bool) Int {
   for room >= 0 {
     case expr {
       .Let(_, op, _, rest) => {
         room = case op {
-          .AIf(_, a, b) => room_after(b, room_after(a, room - 1, false), false),
-          .AMatch(_, _) => -1,
+          .AIf(_, a, b) => room_after(b, room_after(a, room - 1, plain), plain),
+          // Each arm is a test.
+          .AMatch(_, arms) => arms.fold(
+            room,
+            fn(left, arm) { room_after(arm.body, left - 1, plain) },
+          ),
           .ALoop(_) => -1,
           .ADefer(_) => -1,
           .AMakeClosure(_, _) => -1,
           .AGlobalSet(_, _) => -1,
+          .AInit(_) => if plain {
+            room - 1
+          } else {
+            room
+          },
           _ => room - 1,
         }
         expr = rest
       },
       .Atom(_) => return room,
-      .Return(.Some(_)) => return if at_end {
-        room
-      } else {
-        -1
-      },
+      .Return(_) => return room,
       _ => return -1,
     }
   }
@@ -91,8 +253,8 @@ fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
 }
 
 /// `func` with the helpers that its loops call and the tiny ones put in place, or `.None` if there are none.
-pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) AnfFunctionDef? {
-  if !calls_helper(func.body, helpers, false) {
+pub fn inline_helpers(func: AnfFunctionDef, helpers: Helpers) AnfFunctionDef? {
+  if !calls_helper(func.body, helpers.all, false) {
     return .None
   }
   inl := Inliner.{
@@ -101,19 +263,20 @@ pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) 
     next: Cell.new(next_local_id(func)),
     room: Cell.new(added_SIZE),
     types: Cell.new(func.op_result_mono),
+    traffic: Cell.new(no_traffic),
   }
+  inl.follow(func.body, false)
   func.body = inl.walk(func.body, false, 0)
   func.op_result_mono = inl.types.get()
   .Some(func)
 }
 
-fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp, in_loop: Bool) AnfFunctionDef? {
+fn helper_of(helpers: Dict<Int, Helper>, op: AnfOp, in_loop: Bool) Helper? {
   case op {
     .ACall(.AGlobalFunc(fid), _) => {
-      f := try helpers[fid.id]
-      on_flat_vector := f.params.any(fn(p) { elem_family_of(p.ty).is_some() })
-      if in_loop or on_flat_vector and room_after(f.body, tiny_SIZE, true) >= 0 {
-        .Some(f)
+      h := try helpers[fid.id]
+      if in_loop or h.tiny {
+        .Some(h)
       } else {
         .None
       }
@@ -122,7 +285,7 @@ fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp, in_loop: Bool) AnfFu
   }
 }
 
-fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool) Bool {
+fn calls_helper(expr: AnfExpr, helpers: Dict<Int, Helper>, in_loop: Bool) Bool {
   for true {
     case expr {
       .Let(_, op, _, rest) => {
@@ -144,7 +307,7 @@ fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool
 }
 
 // A statement of a body: one that stays, or a call that the helper takes the place of.
-type Step = { Keep(Binding), Place(AnfFunctionDef, Binding) }
+type Step = { Keep(Binding), Copy(Helper, Binding) }
 
 fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
   steps: Vector<Step> = []
@@ -164,7 +327,7 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
   for i in 0..steps.len() {
     rest = case steps[steps.len() - 1 - i] {
       .Keep(b) => .Let(b.local, b.op, b.sp, rest),
-      .Place(f, b) => inl.put_in_place(f, call_args(b.op), b.local, b.sp, rest, in_loop, nesting),
+      .Copy(h, b) => inl.put_in_place(h, call_args(b.op), b.local, b.sp, rest, in_loop, nesting),
     }
   }
 
@@ -172,19 +335,12 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
 }
 
 fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
-  helper: AnfFunctionDef? = if nesting < max_NESTING {
-    helper_of(inl.helpers, b.op, in_loop)
-  } else {
-    .None
-  }
-
-  case helper {
-    .Some(f) => {
-      left := room_after(f.body, inl.room.get(), true)
-
-      if left >= 0 {
+  case helper_of(inl.helpers.all, b.op, in_loop) {
+    .Some(h) => {
+      left := inl.room.get() - h.size
+      if left >= 0 and nesting < max_NESTING and inl.saves(h, b) {
         inl.room.set(left)
-        return .Place(f, b)
+        return .Copy(h, b)
       }
     },
     .None => {},
@@ -193,6 +349,36 @@ fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
   within := in_loop or is_loop(b.op)
   b.op = map_bodies(b.op, fn(body) { inl.walk(body, within, nesting) })
   .Keep(b)
+}
+
+// Whether the call `b` is worth a copy of `h`: always if it is plain, else if a record need not be
+// made for the call or its result.
+fn saves(inl: Inliner, h: Helper, b: Binding) Bool {
+  records := case h.records {
+    .Some(r) => r,
+    .None => return true,
+  }
+  t := inl.traffic.get()
+  if records.makes and t.read.has(b.local.id) {
+    return true
+  }
+  for a, i in call_args(b.op) {
+    case a {
+      .ALocal(l) => if records.reads[i] and t.made.has(l.id) {
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+// Adds the records of `expr` to the traffic, if that is asked for: if a helper with records is called.
+fn follow(inl: Inliner, expr: AnfExpr, in_loop: Bool) {
+  helpers := inl.helpers.with_records
+  if calls_helper(expr, helpers, in_loop) {
+    inl.traffic.update(fn(t) { traffic_in(expr, helpers, t).through_copies() })
+  }
 }
 
 fn call_args(op: AnfOp) Vector<Atom> {
@@ -204,7 +390,7 @@ fn call_args(op: AnfOp) Vector<Atom> {
 
 fn put_in_place(
   inl: Inliner,
-  f: AnfFunctionDef,
+  h: Helper,
   args: Vector<Atom>,
   result: LocalId,
   sp: Span,
@@ -212,6 +398,7 @@ fn put_in_place(
   in_loop: Bool,
   nesting: Int,
 ) AnfExpr {
+  f := h.func
   target := inl.updated_by(args, result, rest)
   names: Dict<Int, Int> = Dict.new()
   for id in bound_locals(f.body, []) {
@@ -227,15 +414,17 @@ fn put_in_place(
   }
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
-  updated := case (target, value_of(body)) {
-    (.Some(x), .Some(a)) => a == .ALocal(x),
-    _ => false,
-  }
+
+  // If there is only one way and it ends with another value, the assignment after the call does.
+  stores := target
+    .map(fn(x) { h.records.is_some() or value_of(body) == .Some(.ALocal(x)) })
+    .unwrap_or(false)
+  inl.follow(body, in_loop)
   body = inl.walk(body, in_loop, nesting + 1)
-  body = if updated {
-    followed_by(body, without_assign(rest))
+  body = if stores {
+    followed_by(inl.stored_in(body, target.unwrap(), sp), without_assign(rest), inl.types.get())
   } else {
-    splice_branch(without_return(body), result, rest, inl.types.get())
+    splice_branch(body, result, rest, inl.types.get())
   }
   for p, i in f.params {
     param := LocalId.{ id: names[p.local.id].unwrap_or(-1) }
@@ -270,15 +459,36 @@ fn fresh(inl: Inliner, ty: MonoType?) Int {
       types[id] = t
       types
     }),
-    .None => {},
+    // The type of a variable from a pattern is not known. There can be one of a variable that had this
+    // number and was removed.
+    .None => if inl.types.get().has(id) {
+      inl.types.update(fn(types) { types.remove(id) })
+    },
   }
   id
+}
+
+// `body`, with its value assigned to `x` at the end of each way instead.
+fn stored_in(inl: Inliner, body: AnfExpr, x: LocalId, sp: Span) AnfExpr {
+  case body {
+    .Let(local, op, op_sp, rest) => if rest == .Atom(.ALocal(local)) and bodies(op).len() > 0 {
+      done := LocalId.{ id: inl.fresh(.Some(.Void)) }
+      .Let(done, map_bodies(op, fn(b) { inl.stored_in(b, x, sp) }), op_sp, .Atom(.ALitVoid))
+    } else {
+      .Let(local, op, op_sp, inl.stored_in(rest, x, sp))
+    },
+    .Atom(a) => cond {
+      never_there(a, inl.types.get()) => body,
+      a == .ALocal(x) => .Atom(.ALitVoid),
+      _ => .Let(.{ id: inl.fresh(.Some(.Void)) }, .AAssign(x, a), sp, .Atom(.ALitVoid)),
+    },
+    _ => body,
+  }
 }
 
 fn value_of(expr: AnfExpr) Atom? {
   case expr {
     .Let(_, _, _, rest) => value_of(rest),
-    .Return(a) => a,
     .Atom(a) => .Some(a),
     _ => .None,
   }
@@ -293,17 +503,14 @@ fn without_assign(rest: AnfExpr) AnfExpr {
 }
 
 // `body` without its value, then `rest`.
-fn followed_by(body: AnfExpr, rest: AnfExpr) AnfExpr {
+fn followed_by(body: AnfExpr, rest: AnfExpr, types: Dict<Int, MonoType>) AnfExpr {
   case body {
-    .Let(local, op, sp, after) => .Let(local, op, sp, followed_by(after, rest)),
-    _ => rest,
-  }
-}
-
-fn without_return(expr: AnfExpr) AnfExpr {
-  case expr {
-    .Let(local, op, sp, rest) => .Let(local, op, sp, without_return(rest)),
-    .Return(.Some(a)) => .Atom(a),
-    _ => expr,
+    .Let(local, op, sp, after) => .Let(local, op, sp, followed_by(after, rest, types)),
+    .Atom(a) => if never_there(a, types) {
+      body
+    } else {
+      rest
+    },
+    _ => body,
   }
 }

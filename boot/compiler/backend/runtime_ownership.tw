@@ -928,6 +928,14 @@ fn is_live(fc: FuncCtx, live: NodeSet, node: Int) Bool {
   fc.all_live or node >= fc.places.pinned_from or live.has(node)
 }
 
+// A copy into a name that gets another value before anything reads it uses nothing.
+fn is_wanted(fc: FuncCtx, live: NodeSet, u: Use) Bool {
+  case u.kind {
+    .Copy(dsts) => dsts.any(fn(d) { fc.is_live(live, d) }),
+    _ => true,
+  }
+}
+
 fn add_uses(live: NodeSet, uses: Vector<Use>) NodeSet {
   for u in uses {
     live = .add(u.node)
@@ -1009,7 +1017,7 @@ fn walk_let(
   events: Vector<Event>,
 ) Walk {
   places := fc.places
-  uses := fc.ctx.op_uses(places, l.sid, l.op)
+  uses := fc.ctx.op_uses(places, l.sid, l.op).filter(fn(u) { fc.is_wanted(live_after, u) })
   before := without(live_after, places.slots.get(l.sid.id))
   inner := exits
   inner.tail = places.let_exit(l.sid, live_after)

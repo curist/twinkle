@@ -186,6 +186,7 @@ use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
 use .suites.slot_assign_suite
+use .suites.small_helpers_suite
 use .suites.source_suite
 use .suites.stack_check_suite
 use .suites.stack_parse_suite
@@ -383,6 +384,7 @@ runner.run_all([
   line_index_suite.suite(),
   loop_optimizations_suite.suite(),
   records_in_variables_suite.suite(),
+  small_helpers_suite.suite(),
   access_runs_suite.suite(),
   lsp_protocol_suite.suite(),
   lsp_framing_suite.suite(),

@@ -25,6 +25,11 @@ crypto.getRandomValues = (array) => {
   return array;
 };
 
+// The same times in every run, for programs that print how long they took.
+let time = 1700000000000;
+Date.now = () => (time += 1);
+performance.now = () => Date.now() - 1700000000000;
+
 const encoder = new TextEncoder();
 function stream(fd) {
   return {
