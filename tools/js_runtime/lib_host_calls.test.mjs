@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { compile, loadLib } from "./index.mjs";
+import { compile, loadLib, run } from "./index.mjs";
 import { loadLib as loadLibWeb } from "./web.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -143,6 +143,28 @@ test("two modules may declare one host function with different types", async () 
   assert.deepEqual(shown, ["word", 1.5]);
   lib.show_both();
   assert.deepEqual(shown, ["word", 1.5, "word", 1.5]);
+});
+
+test("each declaration of a host function converts by its own types", async () => {
+  const path = join(here, "fixtures", "extern_conversions", "main.tw");
+  const asLibrary = await compile(path, { lib: true });
+  const asProgram = await compile(path);
+  // Answers with a value of the kind that it got.
+  const give = (value) => {
+    if (typeof value === "string") return `${value}!`;
+    if (typeof value === "bigint") return value + 1n;
+    assert.ok(value instanceof Uint8Array, `unexpected ${typeof value}`);
+    return value.reverse();
+  };
+  const expected = "a word! [3, 2, 1] 6";
+  for (const record of [give, { fn: give, sync: true }, async (value) => give(value)]) {
+    const shown = [];
+    const imports = { host: { give: record, show: (text) => { shown.push(text); } } };
+    assert.equal(await run(asProgram, { imports }), 0);
+    const lib = await loadLib(asLibrary, { imports });
+    assert.deepEqual(shown, [expected, expected]);
+    if (record.constructor.name !== "AsyncFunction") assert.equal(lib.again(5), expected);
+  }
 });
 
 // The same library in a process of its own, where `setup` takes something from the engine.

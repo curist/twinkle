@@ -209,7 +209,9 @@ export function resolveExternImports(importList, hostImports, imports = {}, glob
  */
 /**
  * Read the compiler-emitted `twinkle.externs` custom section into a
- * `module → name → { args, ret }` map. Best-effort: `customSections` may throw
+ * `module → name → [{ args, ret }]` map. Modules of a program may declare a host function with
+ * different types. Each declaration is an import of its own, and the list has them in the order of
+ * the imports. Best-effort: `customSections` may throw
  * on GC modules in some engines (same risk class as `Module.imports`), and the
  * section is absent for non-Twinkle wasm — either way we return `{}` and the
  * manual override / string-default path takes over.
@@ -226,7 +228,7 @@ function readExternMeta(wasmModule) {
     const list = JSON.parse(new TextDecoder().decode(new Uint8Array(sections[0])));
     const map = {};
     for (const e of list) {
-      (map[e.module] ??= {})[e.name] = { args: e.args, ret: e.ret };
+      ((map[e.module] ??= {})[e.name] ??= []).push({ args: e.args, ret: e.ret });
     }
     return map;
   } catch {
@@ -277,8 +279,8 @@ function checkHostAbi(wasmModule, externMeta) {
 function importListFromExternMeta(externMeta) {
   const list = [];
   for (const [module, entries] of Object.entries(externMeta)) {
-    for (const name of Object.keys(entries)) {
-      list.push({ module, name, kind: "function" });
+    for (const [name, declarations] of Object.entries(entries)) {
+      for (const _ of declarations) list.push({ module, name, kind: "function" });
     }
   }
   return list;
@@ -332,33 +334,27 @@ function makeLibraryCalls(wasmBytes) {
       return new Error(`${what} has to wait, but ${CALLED_THROUGH_EXPORT}`);
     },
 
-    // Sets each import `{ module, name, plain, suspending }` that the program has.
+    // Sets each import `{ module, name, bindings }` that the program has. A binding is
+    // `{ plain, suspending }`, or a function that needs no choice. There is one for each time that
+    // the program imports the name, or one for all.
     addExterns(externs, hostImports) {
-      // One that several modules declare comes several times.
-      externs = [...new Map(externs.map((e) => [`${e.module}.${e.name}`, e])).values()];
       if (externs.length === 0) return;
       layout ??= readTypesAndImports(new Uint8Array(wasmBytes));
       const wanted = [];
-      for (const extern of externs) {
-        // The program imports it once for each declaration, each with a type of its own.
-        const types = layout.imports
-          .filter((i) => i.module === extern.module && i.name === extern.name)
-          .map((i) => i.type);
-        wanted.push(...types.map((type) => ({ extern, type })));
-      }
-      if (wanted.length === 0) return;
-      this.callsHost = true;
-      const switches = makeSwitches(layout.types, flag, wanted);
-      for (const extern of externs) {
-        const own = switches.filter((_, i) => wanted[i].extern === extern);
-        if (own.length === 0) continue;
-        // An engine reads the imports one by one, in the order in which the module has them.
-        let next = 0;
-        Object.defineProperty(hostImports[extern.module] ??= {}, extern.name, {
-          enumerable: true,
-          get: () => own[next++ % own.length],
+      const switched = [];
+      for (const { module, name, bindings } of externs) {
+        const types = layout.imports.filter((i) => i.module === module && i.name === name).map((i) => i.type);
+        if (types.length === 0) continue;
+        const values = types.map((_, i) => bindings[i] ?? bindings[0]);
+        types.forEach((type, i) => {
+          if (values[i].suspending) wanted.push({ type, binding: values[i], values, at: i });
         });
+        switched.push({ module, name, values });
       }
+      if (switched.length === 0) return;
+      this.callsHost = true;
+      makeSwitches(layout.types, flag, wanted).forEach((fn, i) => { wanted[i].values[wanted[i].at] = fn; });
+      for (const { module, name, values } of switched) setImport(hostImports, module, name, values);
     },
   };
 }
@@ -420,8 +416,8 @@ function readTypesAndImports(bytes) {
   return { types, imports };
 }
 
-// A Wasm function for each `{ extern, type }`, which calls `extern.plain` while `flag` is set
-// and `extern.suspending` otherwise. A program links only with functions of the very types
+// A Wasm function for each `{ binding, type }`, which calls `binding.plain` while `flag` is set
+// and `binding.suspending` otherwise. A program links only with functions of the very types
 // that it declares, so the module takes over the type section of the program.
 function makeSwitches(types, flag, wanted) {
   const leb = (n) => (n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...leb(n >>> 7)]);
@@ -458,11 +454,37 @@ function makeSwitches(types, flag, wanted) {
     ],
     bodies,
     {
-      plain: wanted.map(({ extern }) => extern.plain),
-      suspending: wanted.map(({ extern }) => extern.suspending),
+      plain: wanted.map(({ binding }) => binding.plain),
+      suspending: wanted.map(({ binding }) => binding.suspending),
       library: { flag },
     },
   );
+}
+
+// The values of a name that the program imports several times.
+class ImportSequence {
+  constructor(values) {
+    this.values = values;
+  }
+}
+
+function setImport(hostImports, module, name, values) {
+  (hostImports[module] ??= {})[name] = values.length === 1 ? values[0] : new ImportSequence(values);
+}
+
+// What an instance is made with. An engine reads the imports one by one, in the order in which the
+// module has them, so a name can give another value each time.
+function importObject(hostImports) {
+  const modules = {};
+  for (const [module, entries] of Object.entries(hostImports)) {
+    modules[module] = { ...entries };
+    for (const [name, value] of Object.entries(entries)) {
+      if (!(value instanceof ImportSequence)) continue;
+      let next = 0;
+      Object.defineProperty(modules[module], name, { get: () => value.values[next++] });
+    }
+  }
+  return modules;
 }
 
 function bridgeExternImports(importList, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null, library = null) {
@@ -530,10 +552,20 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
 
   // Also for externs marked `sync`: the error for a Promise depends on who called.
   if (library && found.length > 0) library.callsHost = true;
-  const libraryExterns = [];
+  // One entry for each name, with a binding for each time that the program imports it.
+  const externs = new Map();
+  for (const { module, name } of found) {
+    const key = JSON.stringify([module, name]);
+    if (!externs.has(key)) externs.set(key, { module, name, times: 0, bindings: [] });
+    externs.get(key).times++;
+  }
   for (const { module, name, fn, recv, args, sync } of found) {
+    const { times, bindings } = externs.get(JSON.stringify([module, name]));
+    // Compilers up to 0.22.0 may list a declaration that the program does not import. Then there
+    // is no telling which is which.
+    const declarations = externMeta[module]?.[name] ?? [];
+    const meta = declarations.length === times ? declarations[bindings.length] : declarations.at(-1);
     // Precedence: a manual `args` override wins over the section's kinds.
-    const meta = externMeta[module]?.[name];
     const marshalArgs = makeMarshalArgs(args ?? meta?.args);
     const ret = meta?.ret;
     // A direct call, much cheaper than one that may suspend. It cannot wait for a Promise.
@@ -562,12 +594,11 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
         return marshalReturn(result, ret);
       };
     }
-    let bridgedFn;
     if (recv === Math && meta?.ret === "f64" && meta.args.every((kind) => kind === "f64")) {
       // No function of Math returns a Promise, and floats need no conversion.
       // `Float.sin` and the like come this way, and engines know these functions
       // when they are imported as they are.
-      bridgedFn = fn;
+      bindings.push(fn);
     } else if (jspi && !sync) {
       // JSPI mode: async wrapper so Promise-returning JS functions suspend
       // Wasm. In task-enabled programs, route the suspension through the
@@ -575,21 +606,19 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
       // this host Promise is pending.
       const asyncWrapper = async (...args) =>
         marshalReturn(await fn.apply(recv, marshalArgs(args)), ret);
-      bridgedFn = scheduler
-        ? scheduler.wrapHostSuspending(asyncWrapper)
-        : new WebAssembly.Suspending(asyncWrapper);
-      if (library) {
-        libraryExterns.push({ module, name, plain, suspending: bridgedFn });
-        continue;
-      }
+      const suspending = suspendingWith(scheduler)(asyncWrapper);
+      bindings.push(library ? { plain, suspending } : suspending);
     } else {
       // The host marked the extern `sync`, or this engine has no JSPI.
-      bridgedFn = plain;
+      bindings.push(plain);
     }
-    if (!hostImports[module]) hostImports[module] = {};
-    hostImports[module][name] = bridgedFn;
   }
-  library?.addExterns(libraryExterns, hostImports);
+  const choosing = [];
+  for (const extern of externs.values()) {
+    if (library && extern.bindings.some((binding) => binding.suspending)) choosing.push(extern);
+    else setImport(hostImports, extern.module, extern.name, extern.bindings);
+  }
+  library?.addExterns(choosing, hostImports);
 }
 
 function autoBridgeExternImports(wasmModule, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null, library = null) {
@@ -624,7 +653,7 @@ function instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, e
   // fallback for common browser globals such as performance/Math.
   for (let i = 0; i < 64; i++) {
     try {
-      return new WebAssembly.Instance(mainModule, hostImports);
+      return new WebAssembly.Instance(mainModule, importObject(hostImports));
     } catch (e) {
       const imp = missingImportFromError(e);
       if (!imp) throw e;
@@ -1712,12 +1741,16 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler) {
     return;
   }
   const waits = [
-    { module: "twinkle_runtime", name: "sleep", plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) },
+    {
+      module: "twinkle_runtime",
+      name: "sleep",
+      bindings: [{ plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) }],
+    },
   ];
   if (scheduler) {
     library.scheduler = scheduler;
     for (const [name, plain] of Object.entries(scheduler.plainImports)) {
-      waits.push({ module: "task", name, plain, suspending: scheduler.imports[name] });
+      waits.push({ module: "task", name, bindings: [{ plain, suspending: scheduler.imports[name] }] });
     }
   }
   library.addExterns(waits, hostImports);

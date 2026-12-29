@@ -1,8 +1,6 @@
 use .words
 
-extern host {
-  fn show(value: Float) Void
-}
+extern host fn show(value: Float) Void
 
 fn both() Void {
   words.show("word")

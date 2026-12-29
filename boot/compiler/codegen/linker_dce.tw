@@ -4,7 +4,7 @@
 //! reached from the final export surface. This catches runtime helpers, codegen intrinsics,
 //! and host imports that the Core IR DCE cannot see because they are introduced by codegen.
 
-use compiler.codegen.wasm_ir.{ExternMeta, ImportDef, Instr}
+use compiler.codegen.wasm_ir.{Instr}
 
 /// The symbols found so far. `queue` has them in the order they were found; the caller goes
 /// through it with a cursor, and adds what the body of each function refers to.
@@ -39,12 +39,4 @@ pub fn add_targets(state: Reached, instrs: Vector<Instr>) Reached {
   }
 
   state
-}
-
-/// The metadata of the externs that are among `imports`. They are matched by module and name,
-/// since `ExternMeta` has no symbol.
-pub fn live_extern_meta(metas: Vector<ExternMeta>, imports: Vector<ImportDef>) Vector<ExternMeta> {
-  metas.filter(fn(em) {
-    imports.any(fn(imp) { imp.module == em.module and imp.name == em.name })
-  })
 }

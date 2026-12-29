@@ -1,0 +1,26 @@
+use .bytes
+use .unused
+use .words
+
+extern host {
+  fn give(value: Int) Int
+  fn show(text: String) Void
+}
+
+fn all(n: Int) String {
+  first := words.give("a word")
+  data := bytes.give([1, 2, 3])
+  second := host.give(n)
+  "${first} ${data} ${second}"
+}
+
+// The compiler leaves this declaration out of the program.
+if 41 == 42 {
+  println(unused.give(true))
+}
+
+host.show(all(5))
+
+pub fn again(n: Int) String {
+  all(n)
+}

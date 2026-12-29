@@ -22,10 +22,9 @@ use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
-use compiler.codegen.emit.{emit_module}
+use compiler.codegen.emit.{emit_module, extern_symbol}
 use compiler.codegen.intrinsics as cg_intrinsics
 use compiler.codegen.linker.{LinkedModule, link_reachable}
-use compiler.codegen.linker_dce.{live_extern_meta}
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -299,7 +298,7 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
 
   // Attach extern FFI metadata for the twinkle.externs custom section,
   // derived from the source extern_imports (MonoTypes), for the live imports.
-  result.extern_meta = live_extern_meta(collect_extern_meta(anf), result.imports)
+  result.extern_meta = collect_extern_meta(anf, result.imports)
   result.export_meta = collect_export_meta(anf)
 
   // Conditional linear-memory emission: rt.buf's memory + globals survive the
@@ -383,12 +382,19 @@ fn mono_type_kind(ty: MonoType) String {
   }
 }
 
-/// Build the FFI metadata for every declared extern import, from the source
-/// MonoTypes. Wasm DCE later trims this to the imports that survive.
-fn collect_extern_meta(anf: AnfModule) Vector<ExternMeta> {
+/// Build the FFI metadata of the externs that are among `imports`, from the source MonoTypes.
+/// Modules may declare a host function with different types. Each declaration is an import of its
+/// own, and the runtime tells them apart by the order, which is the one of the imports.
+fn collect_extern_meta(anf: AnfModule, imports: Vector<ImportDef>) Vector<ExternMeta> {
   result: Vector<ExternMeta> = []
 
   for fid, ext in anf.extern_imports {
+    sym := extern_symbol(fid, ext)
+
+    if !imports.any(fn(imp) { imp.as_sym.ends_with(sym) }) {
+      continue
+    }
+
     args := collect ty in ext.param_tys {
       mono_type_kind(ty)
     }

@@ -64,6 +64,8 @@ Most of these were wrong or lost silently in 0.20.0.
   "trying to suspend without WebAssembly.promising". If such a function returns a Promise, the error names it.
 - Tasks that an export of a library starts run after it has returned. They never ran. An export that would
   have to wait itself, as for a task that has not ended, gets an error that says so.
+- Two modules may declare one host function with different types, and each converts values by its own.
+  Both used the types of the last one, which ended in a `TypeError`.
 - `time.sleep` works in the top-level code and the tasks of a library.
 
 ## Changed after 0.21.0

@@ -76,7 +76,9 @@ use compiler.codegen.wasm_layout.{
 }
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
-use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
+use compiler.core_ir.{
+  BinOp, ExternImport, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId,
+}
 use compiler.elem_family.{
   ElemFamily, all_families, elem_family_of, family_byte, host_array_type, pvec_family_of,
 }
@@ -112,6 +114,11 @@ fn extern_param_needs_to_array(ty: MonoType) Bool {
 }
 
 // ── Module emission ────────────────────────────────────────────────────
+/// The symbol of an extern in the module of the program. The linker puts a prefix before it.
+pub fn extern_symbol(fid: Int, ext: ExternImport) String {
+  "$extern_${fid}_${sanitize_name(ext.wasm_module)}_${sanitize_name(ext.wasm_name)}"
+}
+
 pub fn emit_module(
   prepared: PreparedModule,
   reg: WasmTypeRegistry,
@@ -131,9 +138,7 @@ pub fn emit_module(
   }
 
   for fid, ext in anf.extern_imports {
-    func_sym_map[fid] = "$extern_${fid}_${sanitize_name(ext.wasm_module)}_${sanitize_name(
-      ext.wasm_name,
-    )}"
+    func_sym_map[fid] = extern_symbol(fid, ext)
   }
 
   for pf in prepared.funcs {

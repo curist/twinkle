@@ -1,6 +1,4 @@
-extern host {
-  fn show(value: String, times: Int) Void
-}
+extern host fn show(value: String, times: Int) Void
 
 pub fn show(s: String) Void {
   host.show(s, 2)

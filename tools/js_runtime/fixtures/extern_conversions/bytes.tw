@@ -1,0 +1,5 @@
+extern host fn give(value: Vector<Byte>, times: Int) Vector<Byte>
+
+pub fn give(bytes: Vector<Byte>) Vector<Byte> {
+  host.give(bytes, 2)
+}

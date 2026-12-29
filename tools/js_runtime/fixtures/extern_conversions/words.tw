@@ -1,0 +1,5 @@
+extern host fn give(value: String) String
+
+pub fn give(s: String) String {
+  host.give(s)
+}

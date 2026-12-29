@@ -1,0 +1,5 @@
+extern host fn give(value: Bool) Bool
+
+pub fn give(b: Bool) Bool {
+  host.give(b)
+}

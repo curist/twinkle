@@ -258,6 +258,14 @@ bridged (see the `hasJspi` block in `runtime.mjs`). Under a synchronous runtime,
 |---|---|---|
 | `twinkle_runtime.sleep` | `(i64) → ()` | Suspend for at least `ms` milliseconds (JSPI only) |
 
+### One extern with several declarations
+
+Modules of a program may declare the same host function with different types. Each declaration that the
+program uses is an import of its own, under the same name, and `twinkle.externs` lists them in the order
+of the imports. The JS runtime binds each one with a conversion for its own types. An engine reads the
+import object once for each import, in order, so the name gives another value each time
+(`importObject` in `runtime.mjs`).
+
 ### Externs of a library
 
 Under JSPI a user extern is a `WebAssembly.Suspending` import, so that the program can wait for a
