@@ -244,6 +244,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "fn with an opaque type is skipped with a warning, since the host would get the fields",
+      fn() {
+        src :=
+          \\pub opaque type Box = .{ x: Int }
+          \\pub fn made() Box { .{ x: 1 } }
+          \\pub fn width(b: Box) Int { b.x }
+          \\
+
+        artifacts := try pipeline.compile_source_lib(src)
+        try assert.equal(artifacts.anf.lib_exports.len(), 0)
+        try assert.str_contains(warning_text(artifacts.warnings), "`made`")
+        try assert.str_contains(warning_text(artifacts.warnings), "`width`")
+        .Ok({})
+      },
+    )
+    .test(
       "non-pub functions are neither exported nor warned about",
       fn() {
         src := "${eligible_src}\nfn secret() Int {\n  42\n}\n"

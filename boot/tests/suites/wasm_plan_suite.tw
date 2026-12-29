@@ -87,6 +87,7 @@ fn env_with_record(name: String, type_id: Int, fields: Vector<ResolvedField>) Re
     def: .Some(ResolvedTypeDef.Record(name, [], fields)),
     span: dummy_span(),
     is_extern: false,
+    opaque_in: .None,
   }
   resolver.empty_env().add_type(entry, name)
 }
@@ -100,6 +101,7 @@ fn env_with_two_records() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    opaque_in: .None,
   }
   outer := TypeEntry.{
     id: .{ id: 11 },
@@ -113,6 +115,7 @@ fn env_with_two_records() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    opaque_in: .None,
   }
   resolver.empty_env().add_type(inner, "Inner").add_type(outer, "Outer")
 }
@@ -135,6 +138,7 @@ fn env_with_recursive_record() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    opaque_in: .None,
   }
   resolver.empty_env().add_type(node, "Node")
 }

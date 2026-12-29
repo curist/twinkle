@@ -1,0 +1,829 @@
+//! `pub opaque type`: only the module that declares the type can use its fields or variants.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.json
+use lib.lsp.server_core
+use tests.helpers.codegen_harness
+use tests.helpers.disk_project
+use tests.helpers.quick_fixes
+
+// A record, a generic one, an enum, one without payloads, and one with a record in a payload.
+shapes :=
+  \\pub opaque type Box = .{ size: Int, act: fn(Int) Int, tags: Vector<Int> }
+  \\pub fn box() Box { .{ size: 1, act: fn(x) { x }, tags: [1] } }
+  \\pub fn grow(b: Box) Box {
+  \\  b.size = b.size + b.tags[0]
+  \\  b
+  \\}
+  \\pub fn width(b: Box) Int { b.size }
+  \\
+  \\pub opaque type Pair<T> = .{ left: T, right: T }
+  \\pub fn pair<T>(left: T, right: T) Pair<T> { .{ left, right } }
+  \\pub fn first<T>(p: Pair<T>) T { p.left }
+  \\pub fn len<T>(_: Pair<T>) Int { 2 }
+  \\pub fn at<T>(p: Pair<T>, i: Int) T { if i == 0 { p.left } else { p.right } }
+  \\pub fn iter<T>(p: Pair<T>) Iterator<T> {
+  \\  Iterator.unfold(0, fn(i) {
+  \\    if i < 2 { .Yield(p.at(i), i + 1) } else { .Done }
+  \\  })
+  \\}
+  \\
+  \\pub opaque type Token = { Word(String), Number(Int), End }
+  \\pub fn word(s: String) Token { .Word(s) }
+  \\pub fn end() Token { Token.End }
+  \\pub fn to_string(t: Token) String {
+  \\  case t {
+  \\    .Word(s) => s,
+  \\    Token.Number(n) => "${"$"}{n}",
+  \\    .End => "end",
+  \\  }
+  \\}
+  \\
+  \\pub opaque type Level = { Low, High }
+  \\pub fn low() Level { .Low }
+  \\pub fn high() Level { Level.from_tag(1).unwrap() }
+  \\pub fn compare(a: Level, b: Level) Order { a.tag.compare(b.tag) }
+  \\
+  \\pub opaque type Found = { Nothing, On(.{ line: Int }) }
+  \\pub fn on() Found { .On(.{ line: 1 }) }
+  \\pub fn place() {
+  \\  f := on()
+  \\  case f {
+  \\    .On(p) => p,
+  \\    .Nothing => .{ line: 0 },
+  \\  }
+  \\}
+  \\
+  \\pub type Open = .{ box: Box, token: Token, x: Int }
+  \\pub fn open() Open { .{ box: box(), token: end(), x: 1 } }
+  \\
+
+// Types that arrive under another name, or without one.
+middle :=
+  \\use shapes
+  \\pub type Case = shapes.Box
+  \\pub type Sign = shapes.Token
+  \\pub type Ints = shapes.Pair<Int>
+  \\pub case_ := shapes.box
+  \\pub sign := shapes.end
+  \\pub fn ints() Ints { shapes.pair(1, 2) }
+  \\pub fn all() Vector<shapes.Token> { [shapes.end()] }
+  \\
+
+imports :=
+  \\use shapes
+  \\use shapes.{Box, Pair, Token, Level, Found, Open}
+  \\use middle
+  \\use middle.{Case, Sign, Ints}
+  \\
+
+fn with_main(main: String) Vector<(String, String)> {
+  [("main.tw", "${imports}${main}"), ("shapes.tw", shapes), ("middle.tw", middle)]
+}
+
+// The errors of a program, without their help and without warnings about imports.
+fn errors(main: String) Vector<String> {
+  collect message in quick_fixes.messages(with_main(main)) {
+    if message.starts_with("unused import") {
+      continue
+    }
+
+    message.split("\n")[0]
+  }
+}
+
+fn hidden(type_name: String, action: String) String {
+  "`${type_name}` is opaque: only module `shapes` can ${action}"
+}
+
+// Each `source` has this error and no other one.
+fn refused(cases: Vector<(String, String, String)>) fn() Void!String {
+  fn() {
+    for (source, type_name, action) in cases {
+      try assert.equal((source, errors(source)), (source, [hidden(type_name, action)]))
+    }
+
+    .Ok({})
+  }
+}
+
+literal := "make one with `.{ .. }`"
+
+fn runs(name: String, main: String) Void!String {
+  root := try disk_project.write_files(
+    "opaque_${name}",
+    [("twinkle.toml", ""), ("main.tw", main), ("shapes.tw", shapes), ("middle.tw", middle)],
+  )
+  try assert.equal(try codegen_harness.run_path_exit_code("${root}/main.tw"), 0)
+  .Ok({})
+}
+
+// ── What stays possible ─────────────────────────────────────────────
+fn test_allowed_outside() Void!String {
+  runs(
+    "allowed",
+    \\${imports}
+    \\fn same<T: Eq>(a: T, b: T) Bool { a == b }
+    \\fn expect(what: String, ok: Bool) { if !ok { error(what) } }
+    \\
+    \\b: Case = shapes.box()
+    \\b = .grow()
+    \\expect("method", b.width() == 2 and shapes.width(b) == 2)
+    \\
+    \\p := shapes.pair(3, 4)
+    \\expect("index", p[0] == 3 and p[1] == 4)
+    \\sum := 0
+    \\for x in p { sum = sum + x }
+    \\expect("for", sum == 7)
+    \\expect("eq", p == shapes.pair(3, 4) and p != shapes.pair(4, 3) and same(p, p))
+    \\expect("nested eq", [(p, 1)] == [(shapes.pair(3, 4), 1)])
+    \\expect("alias", middle.ints() == shapes.pair(1, 2) and middle.ints().first() == 1)
+    \\
+    \\t: Sign = shapes.word("hi")
+    \\expect("interpolation", "${"$"}{t} ${"$"}{shapes.end()}" == "hi end")
+    \\expect("eq of enums", t != middle.sign() and middle.all() == [shapes.end()])
+    \\expect("order", shapes.low() < shapes.high())
+    \\expect("capture", [t].map(fn(x) { x.to_string() }) == ["hi"])
+    \\
+    \\(q, _) := (p, 1)
+    \\expect("binding", case (q, true) { (y, true) => y.first(), (_, false) => 0 } == 3)
+    \\expect("catch all", case t { _ => 1 } == 1)
+    \\expect("option", case Option.Some(t) { .Some(u) => u == t, .None => false })
+    \\
+    \\o := shapes.open()
+    \\o.x = 5
+    \\o.box = shapes.box().grow()
+    \\o.token = t
+    \\expect("plain record next to it", o.x == 5 and o.box.width() == 2 and o.token == t)
+    \\
+    ,
+  )
+}
+
+fn test_missing_arms_do_not_name_variants() Void!String {
+  for (source, missing) in [
+    ("x := case shapes.end() { }", "_"),
+    ("x := case (shapes.end(), true) { (_, true) => 1 }", "(_, false)"),
+    ("x := case Option.Some(shapes.end()) { .None => 1 }", ".Some(value0)"),
+  ] {
+    try assert.equal(errors(source), ["non-exhaustive match"])
+    text := "${imports}${source}\n"
+    state := quick_fixes.server_with(with_main("${source}\n"))
+    offered := try quick_fixes.offered(state, "main.tw", text, source.slice(5, source.len()))
+    try assert.equal(offered.len(), 1)
+    try shows(offered[0].text, ["${missing} => "], [".Word", ".Number", ".End"])
+  }
+
+  .Ok({})
+}
+
+fn test_names_that_do_not_exist() Void!String {
+  try assert.equal(errors("x := shapes.box().sise"), ["no field `sise`"])
+  try assert.equal(errors("x := Token.Wort(\"\")"), ["type `Token` has no variant `Wort`"])
+  .Ok({})
+}
+
+fn test_message() Void!String {
+  found := quick_fixes
+    .messages(with_main("x := shapes.box().size"))
+    .filter(fn(m) { m.contains("opaque") })
+  try assert.equal(
+    found,
+    [
+      "${hidden("Box", "use field `size`")}\nhelp: use a function of `shapes` instead, such as `box`, `grow`, `width`",
+    ],
+  )
+  .Ok({})
+}
+
+// ── Declarations ────────────────────────────────────────────────────
+fn test_wrong_declarations() Void!String {
+  for (source, message) in [
+    ("opaque type T = .{ x: Int }", "`opaque` needs `pub`"),
+    (
+      \\x := 1
+      \\opaque type T = { A }
+      \\y := 2
+      ,
+      "`opaque` needs `pub`",
+    ),
+    ("pub opaque type T = Int", "a type alias cannot be `opaque`"),
+    (
+      \\pub type A = .{ x: Int }
+      \\pub opaque type T = A
+      ,
+      "a type alias cannot be `opaque`",
+    ),
+    ("pub opaque extern js type T", "an extern declaration cannot be `opaque`"),
+    ("pub extern js opaque type T", "an extern declaration cannot be `opaque`"),
+    ("opaque extern js type T", "an extern declaration cannot be `opaque`"),
+    (
+      \\pub extern js {
+      \\  opaque type T
+      \\}
+      ,
+      "an extern declaration cannot be `opaque`",
+    ),
+  ] {
+    found := quick_fixes.messages([("main.tw", source)]).map(fn(m) { m.split("\n")[0] })
+    try assert.equal((source, found), (source, [message]))
+  }
+
+  .Ok({})
+}
+
+fn test_opaque_as_a_name() Void!String {
+  root := try disk_project.write_files(
+    "opaque_name",
+    [
+      ("twinkle.toml", ""),
+      (
+        "opaque.tw",
+        \\pub opaque := 2
+        \\pub fn of(opaque: Int) Int { opaque }
+        \\
+        ,
+      ),
+      (
+        "main.tw",
+        \\use opaque
+        \\use opaque as other
+        \\type Paint = .{ opaque: Bool }
+        \\fn twice(opaque: Int) Int { opaque + opaque }
+        \\fn plain() Int {
+        \\  opaque := 4
+        \\  opaque = opaque + 1
+        \\  opaque
+        \\}
+        \\p := Paint.{ opaque: true }
+        \\p.opaque = !p.opaque
+        \\if p.opaque or twice(2) != 4 or plain() != 5 or other.opaque != 2 or opaque.of(3) != 3 {
+        \\  error("wrong")
+        \\}
+        \\
+        ,
+      ),
+      (
+        "function.tw",
+        \\fn opaque() Int { 7 }
+        \\x := opaque
+        \\type T = .{ x: Int }
+        \\opaque
+        \\type U = .{ x: Int }
+        \\if x() != 7 { error("wrong") }
+        \\
+        ,
+      ),
+    ],
+  )
+  try assert.equal(try codegen_harness.run_path_exit_code("${root}/main.tw"), 0)
+  try assert.equal(try codegen_harness.run_path_exit_code("${root}/function.tw"), 0)
+  .Ok({})
+}
+
+fn test_format() Void!String {
+  written :=
+    \\/// A box.
+    \\pub opaque type Box<T: Eq> = .{ size: T }
+    \\
+    \\pub opaque type Token = { Word(String), End }
+    \\
+    \\pub opaque := 1
+    \\
+
+  try assert.equal(try quick_fixes.formatted(written), written)
+  try assert.equal(
+    try quick_fixes.formatted("pub   opaque\ttype A=.{x:Int}\n"),
+    "pub opaque type A = .{ x: Int }\n",
+  )
+  .Ok({})
+}
+
+// ── In the editor ───────────────────────────────────────────────────
+// The answer to a request at the first `^` of the text of `file`, which is taken out of it.
+fn answer(method: String, file: String, marked: String, others: Vector<(String, String)>) String!String {
+  answer_about(method, file, marked, others, [])
+}
+
+fn renamed_to(name: String, file: String, marked: String, others: Vector<(String, String)>) Int!String {
+  text := try answer_about(
+    "textDocument/rename",
+    file,
+    marked,
+    others,
+    [json.kv("newName", .Str(name))],
+  )
+  .Ok(text.split("\"${name}\"").len() - 1)
+}
+
+fn answer_about(
+  method: String,
+  file: String,
+  marked: String,
+  others: Vector<(String, String)>,
+  more: Vector<json.Field>,
+) String!String {
+  state := quick_fixes.server_with([(file, marked.replace("^", ""))].concat(others))
+  ask(state, method, file, marked, more)
+}
+
+// The completions after a `.` that is typed in the place of `was`, at the first `^`.
+fn after_dot(file: String, marked: String, was: String, others: Vector<(String, String)>) String!String {
+  state := quick_fixes.server_with([(file, marked.replace("^", was))].concat(others))
+  typed := marked.replace("^", ".^")
+  state = quick_fixes.change(state, file, typed.replace("^", ""))
+  ask(state, "textDocument/completion", file, typed, [])
+}
+
+fn ask(
+  state: server_core.State,
+  method: String,
+  file: String,
+  marked: String,
+  more: Vector<json.Field>,
+) String!String {
+  offset := try marked.index_of("^").ok_or("no place is marked")
+  before := marked.slice(0, offset)
+  lines := before.split("\n")
+  params := json.object(
+    [
+      json.kv("textDocument", json.object([json.kv("uri", .Str(quick_fixes.uri_of(file)))])),
+      json.kv("position", quick_fixes.position(lines.len() - 1, lines[lines.len() - 1].len())),
+    ].concat(more),
+  )
+  step := state.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+  .Ok((try quick_fixes.result_of(step)).to_string())
+}
+
+others := [("shapes.tw", shapes), ("middle.tw", middle)]
+
+fn outside(method: String, main: String) String!String {
+  answer(method, "main.tw", "${imports}${main}", others)
+}
+
+fn shows(found: String, wanted: Vector<String>, unwanted: Vector<String>) Void!String {
+  for part in wanted {
+    try assert.ok(found.contains(part), "`${part}` is not in ${found}")
+  }
+
+  for part in unwanted {
+    try assert.ok(!found.contains(part), "`${part}` is in ${found}")
+  }
+
+  .Ok({})
+}
+
+fn test_completion() Void!String {
+  method := "textDocument/completion"
+  fields := ["\"size\"", "\"tags\""]
+  variants := ["\"Word\"", "\"Number\"", "\"Low\""]
+  try shows(
+    try outside(
+      method,
+      \\b := shapes.box()
+      \\x := b.^
+      ,
+    ),
+    ["\"width\"", "\"grow\""],
+    fields,
+  )
+  try shows(
+    try outside(
+      method,
+      \\b := middle.case_()
+      \\x := b.^
+      ,
+    ),
+    ["\"width\""],
+    fields,
+  )
+  try shows(
+    try answer(
+      method,
+      "shapes.tw",
+      \\${shapes}
+      \\b := box()
+      \\x := b.^
+      ,
+      [],
+    ),
+    fields.append("\"width\""),
+    [],
+  )
+
+  arm := "_ => 1"
+  main := fn(body: String, was: String) {
+    after_dot("main.tw", "${imports}${body}", was, others)
+  }
+  try shows(try main("x := case shapes.end() { ^ }", arm), [], variants)
+  try shows(
+    try main(
+      \\fn f(t: Token) Int {
+      \\  case t { ^ }
+      \\}
+      ,
+      arm,
+    ),
+    [],
+    variants,
+  )
+  try shows(
+    try main(
+      \\t := shapes.end()
+      \\t = ^
+      ,
+      "t",
+    ),
+    [],
+    variants,
+  )
+  try shows(
+    try main(
+      \\type Sort = { Up, Down }
+      \\x := case Sort.Up { ^ }
+      ,
+      arm,
+    ),
+    ["\"Down\""],
+    variants,
+  )
+  try shows(
+    try after_dot(
+      "shapes.tw",
+      \\${shapes}
+      \\x := case end() { ^ }
+      ,
+      arm,
+      [],
+    ),
+    ["\"Word\"", "\"Number\""],
+    [],
+  )
+  .Ok({})
+}
+
+fn test_hover() Void!String {
+  method := "textDocument/hover"
+  try shows(try outside(method, "x: ^Box = shapes.box()"), ["pub opaque type Box"], ["size", "="])
+  try shows(
+    try outside(method, "x: ^Pair<Int> = shapes.pair(1, 2)"),
+    ["pub opaque type Pair<T>"],
+    ["left"],
+  )
+  try shows(try outside(method, "x: ^Token = shapes.end()"), ["pub opaque type Token"], ["Word"])
+  try shows(try outside(method, "x := shapes.box().^size"), [], ["Int"])
+  try shows(try outside(method, "x := Token.^Word(\"\")"), [], ["Word("])
+  try shows(try outside(method, "x: Token = .^Word(\"\")"), [], ["Word("])
+  try shows(try outside(method, "x := case shapes.end() { .^Word(s) => 1, _ => 2 }"), [], ["Word("])
+  try shows(try outside(method, "x: Box = .{ ^size: 1 }"), [], ["Int"])
+  try shows(try outside(method, "x: ^Open = shapes.open()"), ["type Open = .{"], ["pub opaque"])
+  inside := shapes.split("opaque type Box = ").join("opaque type ^Box = ")
+  try shows(try answer(method, "shapes.tw", inside, []), ["pub opaque type Box = .{ size: Int"], [])
+  .Ok({})
+}
+
+fn test_rename() Void!String {
+  dep :=
+    \\pub opaque type ^Box = .{ size: Int }
+    \\pub fn new() Box { .{ size: 1 } }
+    \\pub fn width(b: Box) Int { b.size }
+    \\
+
+  main :=
+    \\use dep
+    \\use dep.{Box}
+    \\b: Box = dep.new()
+    \\
+
+  try assert.equal(try renamed_to("Case", "dep.tw", dep, [("main.tw", main)]), 5)
+  field := dep.split("^").join("").split("b.size").join("b.^size")
+  try assert.equal(try renamed_to("total", "dep.tw", field, [("main.tw", main)]), 3)
+  .Ok({})
+}
+
+fn test_symbols_and_colors() Void!String {
+  dep :=
+    \\^pub opaque type Box = .{ size: Int }
+    \\pub opaque type Token = { Word }
+    \\
+
+  symbols := try answer("textDocument/documentSymbol", "dep.tw", dep, [])
+  try shows(symbols, ["\"Box\"", "\"size\"", "\"Token\"", "\"Word\""], [])
+
+  // `Box` is at column 16 with 3 letters, as a type.
+  colors := try answer("textDocument/semanticTokens/full", "dep.tw", dep, [])
+  try shows(colors, ["[0,16,3,1,"], [])
+  .Ok({})
+}
+
+fn test_imports_are_offered() Void!String {
+  offered := fn(main: String, at: String) {
+    state := quick_fixes.server_with([
+      ("main.tw", main),
+      ("shapes.tw", shapes),
+      ("middle.tw", middle),
+    ])
+    quick_fixes
+      .offered(state, "main.tw", main, at)
+      .map(fn(all) {
+        all.map(fn(a) { a.title }).filter(fn(t) { t.contains("shapes") or t.contains("middle") })
+      })
+  }
+  needs :=
+    \\use shapes
+    \\use middle
+    \\
+
+  try assert.equal((try offered("${needs}x: Token = shapes.end()", "Token")).len(), 1)
+  try assert.equal(try offered("${needs}x := Token.Word(\"\")", "Token"), [])
+  try assert.equal(try offered("${needs}x := Sign.Word(\"\")", "Sign"), [])
+  try assert.equal(try offered("${needs}x := Box.{ size: 1 }", "Box"), [])
+  try assert.equal(try offered("${needs}x := Case.{ size: 1 }", "Case"), [])
+  .Ok({})
+}
+
+// ── After an edit ───────────────────────────────────────────────────
+fn test_recheck() Void!String {
+  open :=
+    \\pub type Box = .{ size: Int }
+    \\pub fn new() Box { .{ size: 1 } }
+    \\
+
+  closed := open.split("pub type").join("pub opaque type")
+  passes_on :=
+    \\use dep
+    \\pub fn make() dep.Box { dep.new() }
+    \\
+
+  problem := ["`Box` is opaque: only module `dep` can use field `size`"]
+
+  for main in [
+    \\use dep
+    \\x := dep.new().size
+    ,
+    \\use between
+    \\x := between.make().size
+    ,
+  ] {
+    state := quick_fixes.server_with([
+      ("main.tw", main),
+      ("dep.tw", open),
+      ("between.tw", passes_on),
+    ])
+    shown := fn(s: server_core.State) {
+      s.last_published[quick_fixes.uri_of("main.tw")]
+        .map(fn(p) {
+          p.diagnostics.map(fn(d) { d.message.split("\n")[0] })
+        })
+        .unwrap_or(["not checked"])
+    }
+    try assert.equal(shown(state), [])
+    state = quick_fixes.settle(quick_fixes.change(state, "dep.tw", closed))
+    try assert.equal(shown(state), problem)
+    state = quick_fixes.settle(quick_fixes.change(state, "dep.tw", open))
+    try assert.equal(shown(state), [])
+  }
+
+  .Ok({})
+}
+
+// Modules that import each other are checked with what each has declared so far.
+fn test_cycle() Void!String {
+  a :=
+    \\use b
+    \\pub opaque type A = .{ x: Int }
+    \\pub fn new() A { .{ x: b.one() } }
+    \\pub fn get(a: A) Int { a.x }
+    \\pub fn two() Int { new().x + b.one() }
+
+  files := fn(body: String) {
+    [
+      (
+        "b.tw",
+        \\use a
+        \\pub fn one() Int { 1 }
+        \\pub fn f() Int { ${body} }
+        ,
+      ),
+      ("a.tw", a),
+    ]
+  }
+  try assert.equal(quick_fixes.messages(files("a.new().get()")), [])
+  found := quick_fixes.messages(files("a.new().x")).map(fn(m) { m.split("\n")[0] })
+  try assert.equal(found, ["`A` is opaque: only module `a` can use field `x`"])
+  .Ok({})
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("opaque types")
+    .test("everything that reveals nothing works outside", test_allowed_outside)
+    .test(
+      "fields of a record are hidden",
+      refused([
+        ("x := shapes.box().size", "Box", "use field `size`"),
+        (
+          \\b := shapes.box()
+          \\x := b.act(1)
+          ,
+          "Box",
+          "use field `act`",
+        ),
+        (
+          \\b := shapes.box()
+          \\x := b.act
+          ,
+          "Box",
+          "use field `act`",
+        ),
+        ("x := [shapes.box()].map(fn(b) { b.size })", "Box", "use field `size`"),
+        ("fn f(b: Box) Int { b.tags[0] }", "Box", "use field `tags`"),
+        ("fn f(b: Box) String { \"\${b.size}\" }", "Box", "use field `size`"),
+        ("fn f(b: Box) Int { b.tags.len() }", "Box", "use field `tags`"),
+        ("fn f(b: Box) { for t in b.tags { println(\"\${t}\") } }", "Box", "use field `tags`"),
+        ("x := shapes.open().box.size", "Box", "use field `size`"),
+        ("fn f(p: Pair<Int>) Int { p.left }", "Pair", "use field `left`"),
+        ("fn f<T>(p: Pair<T>) T { p.right }", "Pair", "use field `right`"),
+        ("x := middle.case_().size", "Box", "use field `size`"),
+        ("fn f(c: Case) Int { c.size }", "Box", "use field `size`"),
+        ("fn f(p: Ints) Int { p.left }", "Pair", "use field `left`"),
+        // The record in a payload has no name, but a function can return it.
+        ("x := shapes.place().line", "Found.On", "use field `line`"),
+      ]),
+    )
+    .test(
+      "fields cannot be written",
+      refused([
+        (
+          \\b := shapes.box()
+          \\b.size = 2
+          ,
+          "Box",
+          "use field `size`",
+        ),
+        (
+          \\b := shapes.box()
+          \\b.size = .inc()
+          ,
+          "Box",
+          "use field `size`",
+        ),
+        (
+          \\b := shapes.box()
+          \\b.tags[0] = 2
+          ,
+          "Box",
+          "use field `tags`",
+        ),
+        (
+          \\b := [shapes.box()]
+          \\b[0].size = 2
+          ,
+          "Box",
+          "use field `size`",
+        ),
+        (
+          \\o := shapes.open()
+          \\o.box.size = 2
+          ,
+          "Box",
+          "use field `size`",
+        ),
+        (
+          \\o := shapes.open()
+          \\o.box.tags[0] = 2
+          ,
+          "Box",
+          "use field `tags`",
+        ),
+        (
+          \\c := middle.case_()
+          \\c.size = 2
+          ,
+          "Box",
+          "use field `size`",
+        ),
+        (
+          \\fn f(p: Pair<Int>) Pair<Int> {
+          \\  p.left = 1
+          \\  p
+          \\}
+          ,
+          "Pair",
+          "use field `left`",
+        ),
+      ]),
+    )
+    .test(
+      "records cannot be made",
+      refused([
+        ("x := Box.{ size: 1, act: fn(n) { n }, tags: [] }", "Box", literal),
+        ("x: Box = .{ size: 1 }", "Box", literal),
+        ("x: Box = .{ }", "Box", literal),
+        (
+          \\size := 1
+          \\x: Box = .{ size }
+          ,
+          "Box",
+          literal,
+        ),
+        ("x := shapes.Box.{ size: 1 }", "Box", literal),
+        ("x := shapes.width(.{ size: 1 })", "Box", literal),
+        ("fn f() Box { .{ size: 1 } }", "Box", literal),
+        ("fn f() Box { return .{ size: 1 } }", "Box", literal),
+        ("x: Vector<Box> = [.{ size: 1 }]", "Box", literal),
+        ("x: Box? = .Some(.{ size: 1 })", "Box", literal),
+        ("x: Open = .{ box: .{ size: 1 }, token: shapes.end(), x: 1 }", "Box", literal),
+        (
+          \\o := shapes.open()
+          \\o.box = .{ size: 1 }
+          ,
+          "Box",
+          literal,
+        ),
+        ("x := Pair.{ left: 1, right: 2 }", "Pair", literal),
+        ("x: Pair<Int> = .{ left: 1, right: 2 }", "Pair", literal),
+        ("x: Case = .{ size: 1 }", "Box", literal),
+        ("x := Ints.{ left: 1, right: 2 }", "Pair", literal),
+        // The type is known only after the literal.
+        ("x := [.{ size: 1 }, shapes.box()]", "Box", literal),
+        ("fn f(c: Bool) { if c { .{ size: 1 } } else { shapes.box() } }", "Box", literal),
+      ]),
+    )
+    .test(
+      "variants cannot be made",
+      refused([
+        ("x := Token.Word(\"\")", "Token", "use variant `Word`"),
+        ("x := Token.End", "Token", "use variant `End`"),
+        ("x := Token.Word", "Token", "use variant `Word`"),
+        ("x := [\"\"].map(Token.Word)", "Token", "use variant `Word`"),
+        ("x := shapes.Token.Word(\"\")", "Token", "use variant `Word`"),
+        ("x: Token = .Word(\"\")", "Token", "use variant `Word`"),
+        ("x: Token = .End", "Token", "use variant `End`"),
+        ("x := shapes.to_string(.End)", "Token", "use variant `End`"),
+        ("fn f() Token { .End }", "Token", "use variant `End`"),
+        ("x := shapes.end() == .End", "Token", "use variant `End`"),
+        ("x := [.End, shapes.end()]", "Token", "use variant `End`"),
+        ("x := Sign.End", "Token", "use variant `End`"),
+        ("x: Sign = .End", "Token", "use variant `End`"),
+        (
+          \\o := shapes.open()
+          \\o.token = .End
+          ,
+          "Token",
+          "use variant `End`",
+        ),
+        ("x := Found.On(.{ line: 1 })", "Found", "use variant `On`"),
+      ]),
+    )
+    .test(
+      "patterns cannot look inside",
+      refused([
+        ("x := case shapes.end() { .End => 1, _ => 2 }", "Token", "use variant `End`"),
+        ("x := case shapes.end() { .Word(s) => s, _ => \"\" }", "Token", "use variant `Word`"),
+        ("x := case shapes.end() { Token.End => 1, _ => 2 }", "Token", "use variant `End`"),
+        ("x := case middle.sign() { Sign.End => 1, _ => 2 }", "Token", "use variant `End`"),
+        // Not a second error about variants that are missing.
+        ("x := case shapes.end() { .End => 1 }", "Token", "use variant `End`"),
+        ("x := case (1, shapes.end()) { (_, .End) => 1, _ => 2 }", "Token", "use variant `End`"),
+        (
+          "x := case Option.Some(shapes.end()) { .Some(.Word(s)) => s.len(), _ => 2 }",
+          "Token",
+          "use variant `Word`",
+        ),
+        (
+          "x := middle.all().map(fn(t) { case t { .End => 1, _ => 2 } })",
+          "Token",
+          "use variant `End`",
+        ),
+        ("fn f(l: Level) Int { case l { .Low => 1, _ => 2 } }", "Level", "use variant `Low`"),
+      ]),
+    )
+    .test(
+      "the tag is hidden",
+      refused([
+        ("x := shapes.low().tag", "Level", "use `.tag`"),
+        ("x := Level.from_tag(0)", "Level", "use `from_tag`"),
+        ("x := Level.from_tag", "Level", "use `from_tag`"),
+        ("x := [0].map(Level.from_tag)", "Level", "use `from_tag`"),
+        // Not a message that names a variant.
+        ("x := shapes.end().tag", "Token", "use `.tag`"),
+        ("x := Token.from_tag(0)", "Token", "use `from_tag`"),
+      ]),
+    )
+    .test("missing arms do not name variants", test_missing_arms_do_not_name_variants)
+    .test("a name that does not exist is another error", test_names_that_do_not_exist)
+    .test("the error names functions of the module", test_message)
+    .test("wrong declarations have their own errors", test_wrong_declarations)
+    .test("`opaque` stays a name", test_opaque_as_a_name)
+    .test("the formatter keeps `opaque`", test_format)
+    .test("completion", test_completion)
+    .test("hover", test_hover)
+    .test("rename", test_rename)
+    .test("symbols and semantic tokens", test_symbols_and_colors)
+    .test("imports are offered only for what is possible", test_imports_are_offered)
+    .test("users are checked again when `opaque` changes", test_recheck)
+    .test("modules that import each other", test_cycle)
+}

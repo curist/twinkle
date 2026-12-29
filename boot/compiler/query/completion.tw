@@ -290,7 +290,7 @@ fn completions_for_type(env: ResolvedEnv, ty: MonoType) Vector<lsp_completion.Co
 
   // Record fields
   case ty {
-    .Named(tid, args) => case env.lookup_type_def(tid) {
+    .Named(tid, args) => case env.visible_type_def(tid) {
       .Some(.Record(_, params, fields)) => {
         items = .concat(field_completions(env, fields, params, args))
       },
@@ -867,7 +867,7 @@ fn variants_for_type(env: ResolvedEnv, ty: MonoType) Vector<lsp_completion.Compl
         documentation: .None,
       },
     ],
-    .Named(tid, _) => case env.lookup_type_def(tid) {
+    .Named(tid, _) => case env.visible_type_def(tid) {
       .Some(.Sum(type_name, _, variants)) => variant_items(type_name, variants),
       _ => [],
     },
@@ -898,7 +898,7 @@ fn all_variant_completions(snap: SemanticSnapshot) Vector<lsp_completion.Complet
   for i in 0..env.types.len() {
     name := env.type_names[i]
 
-    case env.types[i].def {
+    case env.visible_type_def(env.types[i].id) {
       .Some(.Sum(_, _, variants)) => {
         for v in variants {
           items = .append(
@@ -1252,7 +1252,7 @@ fn walk_field_path(env: ResolvedEnv, ty: MonoType, segments: Vector<String>, idx
 
 fn field_type(env: ResolvedEnv, ty: MonoType, field_name: String) MonoType? {
   case ty {
-    .Named(tid, args) => case env.lookup_type_def(tid) {
+    .Named(tid, args) => case env.visible_type_def(tid) {
       .Some(.Record(_, params, fields)) => {
         for f in fields {
           if f.name == field_name {

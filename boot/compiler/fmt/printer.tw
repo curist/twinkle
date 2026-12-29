@@ -816,6 +816,10 @@ fn format_type_decl(decl: TypeDecl, tm: TriviaMap) Doc {
     parts = .append(doc.text("pub "))
   }
 
+  if decl.is_opaque {
+    parts = .append(doc.text("opaque "))
+  }
+
   parts = .append(doc.text("type ${decl.name}"))
 
   if decl.type_params.len() > 0 {

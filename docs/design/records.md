@@ -88,7 +88,8 @@ y_coord := p.y
 ```
 
 `p.x` is valid iff the static type of `p` is a record type with field `x`.
-Access to unknown fields is a compile-time error.
+Access to unknown fields is a compile-time error, and so is access to a field of an opaque type
+from another module (see `pub opaque type` in the spec, §8.2).
 
 ---
 

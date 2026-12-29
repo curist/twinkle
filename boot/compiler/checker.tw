@@ -1028,7 +1028,7 @@ fn unknown_short_form(ctx: InferCtx, expr: Expr) DiagKind {
 // The name of the type in scope that `matches`, or a placeholder if there are several.
 fn only_type(ctx: InferCtx, matches: fn(ResolvedTypeDef) Bool) String {
   names := collect name, tid in ctx.env.type_bindings {
-    if !ctx.env.lookup_type_def(tid).map(matches).unwrap_or(false) {
+    if !ctx.env.visible_type_def(tid).map(matches).unwrap_or(false) {
       continue
     }
 
@@ -2897,16 +2897,14 @@ fn synth_call(
         .Some(resolved) => {
           named_ty := resolved.ty
 
-          case resolve_variant_info(method_name, named_ty, resolved.ctx.env) {
-            .Some(.Ok(info)) => {
-              if args.len() != info.field_types.len() {
+          case resolved.ctx.find_variant(method_name, named_ty, s) {
+            .Found(payloads) => {
+              if args.len() != payloads.len() {
                 return .{
                   ty: named_ty,
                   ctx: resolved.ctx,
                   diags: diags.append(
-                    .Error(
-                      .WrongArity(.{ span: s, expected: info.field_types.len(), found: args.len() }),
-                    ),
+                    .Error(.WrongArity(.{ span: s, expected: payloads.len(), found: args.len() })),
                   ),
                 }
               }
@@ -2917,18 +2915,19 @@ fn synth_call(
               cur_ctx := pu.ctx
               cur_diags := pu.diags
 
-              ar := cur_ctx.check_args(args, info.field_types, cur_diags)
+              ar := cur_ctx.check_args(args, payloads, cur_diags)
               cur_ctx = ar.ctx
               cur_diags = ar.diags
 
               bounds_r := check_type_instantiation_bounds(named_ty, s, cur_ctx, cur_diags)
               cur_ctx = bounds_r.ctx
               cur_diags = bounds_r.diags
-              callee_ty := MonoType.Function(info.field_types, named_ty)
+              callee_ty := MonoType.Function(payloads, named_ty)
               cur_ctx = .set_type_map(base.id, named_ty)
               cur_ctx = .set_type_map(callee.id, callee_ty)
               return .{ ty: named_ty, ctx: cur_ctx, diags: cur_diags }
             },
+            .Hidden(err) => return resolved.ctx.failed(s, err, diags),
             _ => {},
           }
 
@@ -3698,62 +3697,101 @@ fn try_synth_method_value(
 }
 
 // ── Records, Fields, Variants ───────────────────────────────────────
-type VariantInfo = .{ field_types: Vector<MonoType> }
+type FoundVariant = {
+  // With the types of its payloads.
+  Found(Vector<MonoType>),
+  Unknown(String),
+  // It is one of an opaque type.
+  Hidden(DiagKind),
+  NotAnEnum,
+}
 
 type ResolvedTypeExpr = .{ tid: TypeId, ty: MonoType, ctx: InferCtx }
 
-// Resolve a variant name against a zonked type, returning substituted field types.
-// Returns .Ok(info) if found, .Err(message) on error, .None if not a sum type.
-fn resolve_variant_info(name: String, zonked: MonoType, env: ResolvedEnv) Result<
-  VariantInfo,
-  String,
->? {
+// The error for something that needs the parts of a type that is opaque here, as "use field `x`".
+fn hidden_part(ctx: InferCtx, tid: TypeId, action: String, span: Span) DiagKind? {
+  owner := try ctx.env.hidden_in(tid)
+  .Some(
+    .Error(
+      .OpaqueType(
+        .{
+          span,
+          action,
+          type_name: ctx.env.declared_type_name(tid),
+          module_name: module_display_name(owner),
+          functions: ctx.env.functions_for_opaque(tid),
+        },
+      ),
+    ),
+  )
+}
+
+// The error if `x.name` stands for a field, or the tag, of a value `x` whose type is opaque here.
+fn hidden_member(ctx: InferCtx, tid: TypeId, name: String, span: Span) DiagKind? {
+  action := case try ctx.env.lookup_type_def(tid) {
+    .Record(_, _, fields) => if fields.any(fn(f) { f.name == name }) {
+      "use field `${name}`"
+    } else {
+      return .None
+    },
+    .Sum(_, _, _) => if name == "tag" {
+      "use `.tag`"
+    } else {
+      return .None
+    },
+    _ => return .None,
+  }
+  ctx.hidden_part(tid, action, span)
+}
+
+// Look for a variant of a zonked type. `span` is where it is used.
+fn find_variant(ctx: InferCtx, name: String, zonked: MonoType, span: Span) FoundVariant {
   case zonked {
     .Optional(inner) => {
       if name == "Some" {
-        return .Some(.Ok(.{ field_types: [inner] }))
+        return .Found([inner])
       }
 
       if name == "None" {
-        return .Some(.Ok(.{ field_types: [] }))
+        return .Found([])
       }
 
-      .Some(.Err("unknown variant .${name} for Optional"))
+      .Unknown("unknown variant .${name} for Optional")
     },
     .Result(ok_ty, err_ty) => {
       if name == "Ok" {
-        return .Some(.Ok(.{ field_types: [ok_ty] }))
+        return .Found([ok_ty])
       }
 
       if name == "Err" {
-        return .Some(.Ok(.{ field_types: [err_ty] }))
+        return .Found([err_ty])
       }
 
-      .Some(.Err("unknown variant .${name} for Result"))
+      .Unknown("unknown variant .${name} for Result")
     },
-    .Named(tid, type_args) => {
-      def := try env.lookup_type_def(tid)
+    .Named(tid, type_args) => case ctx.env.lookup_type_def(tid) {
+      .Some(.Sum(_, type_params, variants)) => {
+        variant := case variants.find(fn(v) { v.name == name }) {
+          .Some(found) => found,
+          .None => return .Unknown("unknown variant .${name}"),
+        }
 
-      case def {
-        .Sum(_, type_params, variants) => {
-          var_map := build_var_map(type_params, type_args)
+        case ctx.hidden_part(tid, "use variant `${name}`", span) {
+          .Some(err) => return .Hidden(err),
+          .None => {},
+        }
 
-          for v in variants {
-            if v.name == name {
-              field_types := collect ft in v.fields {
-                subst_vars(ft, var_map)
-              }
+        var_map := build_var_map(type_params, type_args)
 
-              return .Some(.Ok(.{ field_types }))
-            }
-          }
-
-          .Some(.Err("unknown variant .${name}"))
-        },
-        _ => .None,
-      }
+        .Found(
+          collect ft in variant.fields {
+            subst_vars(ft, var_map)
+          },
+        )
+      },
+      _ => .NotAnEnum,
     },
-    _ => .None,
+    _ => .NotAnEnum,
   }
 }
 
@@ -3800,7 +3838,7 @@ fn type_by_name(ctx: InferCtx, name: String) ResolvedTypeExpr? {
 // Builtin Option/Result are represented by dedicated MonoType kinds, not Named,
 // so a qualified constructor (Option.Some, Result.Ok) must produce the canonical
 // kind — otherwise the result type is `Named(0/1, …)` and won't unify with `T?`
-// or `Result<T, E>`. resolve_variant_info already understands both kinds.
+// or `Result<T, E>`. find_variant already understands both kinds.
 fn canonical_named_type(tid: TypeId, type_args: Vector<MonoType>, env: ResolvedEnv) MonoType {
   name := case env.find_type_name(tid) {
     .Some(n) => n,
@@ -3829,9 +3867,14 @@ fn first_payload_variant_name(variants: Vector<ResolvedVariant>) String? {
 // Check a use of the reserved static `T.from_tag` of a field-less enum. Returns `.None`
 // for any other receiver so the caller falls through to ordinary method resolution. A
 // payload enum is an error, and so is one whose module also declares a `from_tag` method.
-fn check_from_tag(tid: TypeId, s: Span, env: ResolvedEnv, diags: Vector<DiagKind>) Vector<DiagKind>? {
-  case env.lookup_type_def(tid) {
+fn check_from_tag(ctx: InferCtx, tid: TypeId, s: Span, diags: Vector<DiagKind>) Vector<DiagKind>? {
+  case ctx.env.lookup_type_def(tid) {
     .Some(.Sum(sum_name, _, variants)) => {
+      case ctx.hidden_part(tid, "use `from_tag`", s) {
+        .Some(err) => return .Some(diags.append(err)),
+        .None => {},
+      }
+
       case first_payload_variant_name(variants) {
         .Some(pv) => return .Some(
           diags.append(
@@ -3848,7 +3891,7 @@ fn check_from_tag(tid: TypeId, s: Span, env: ResolvedEnv, diags: Vector<DiagKind
         .None => {},
       }
 
-      case env.lookup_type_method(tid, "from_tag") {
+      case ctx.env.lookup_type_method(tid, "from_tag") {
         .Some(_) => .Some(
           diags.append(
             error_with_help(
@@ -3878,7 +3921,7 @@ fn try_synth_from_tag_call(
   diags: Vector<DiagKind>,
 ) SynthOut? {
   ty := MonoType.Optional(named_ty)
-  use_diags := try check_from_tag(resolved.tid, s, ctx.env, diags)
+  use_diags := try ctx.check_from_tag(resolved.tid, s, diags)
   cond {
     use_diags.len() > diags.len() => .Some(.{ ty, ctx, diags: use_diags }),
     args.len() != 1 => .Some(
@@ -3909,22 +3952,23 @@ fn synth_field(
     .Some(resolved) => {
       named_ty := resolved.ty
 
-      case resolve_variant_info(field_name, named_ty, resolved.ctx.env) {
-        .Some(.Ok(info)) => {
+      case resolved.ctx.find_variant(field_name, named_ty, s) {
+        .Found(payloads) => {
           // Zero-arg variant: value of the named type; otherwise: constructor function
           new_ctx := resolved.ctx.set_type_map(base.id, named_ty)
 
-          if info.field_types.len() == 0 {
+          if payloads.len() == 0 {
             return .{ ty: named_ty, ctx: new_ctx, diags }
           } else {
-            return .{ ty: .Function(info.field_types, named_ty), ctx: new_ctx, diags }
+            return .{ ty: .Function(payloads, named_ty), ctx: new_ctx, diags }
           }
         },
+        .Hidden(err) => return resolved.ctx.failed(s, err, diags),
         _ => {},
       }
 
       if field_name == "from_tag" {
-        case check_from_tag(resolved.tid, s, resolved.ctx.env, diags) {
+        case resolved.ctx.check_from_tag(resolved.tid, s, diags) {
           .Some(use_diags) => return .{
             ty: .Function([.Int], .Optional(named_ty)),
             ctx: resolved.ctx.set_type_map(base.id, named_ty),
@@ -3966,6 +4010,11 @@ fn synth_field(
           .Error(.NotARecord(.{ span: s, ty: zonked_base })),
           br.diags,
         ),
+      }
+
+      case br.ctx.hidden_member(tid, field_name, name_span) {
+        .Some(err) => return br.ctx.failed(s, err, br.diags),
+        .None => {},
       }
 
       // Reserved `.tag` accessor on enums: `Int` for a field-less enum, else D2.
@@ -4071,6 +4120,11 @@ fn check_record_lit(
 
       case def {
         .Record(_, type_params, fields) => {
+          case ctx.hidden_part(tid, "make one with `.{ .. }`", s) {
+            .Some(err) => return .{ ctx: ctx.note_failed(zonked, s), diags: diags.append(err) },
+            .None => {},
+          }
+
           outer := ctx.short_forms.len()
           cur_ctx := ctx
           cur_diags := diags
@@ -4139,13 +4193,13 @@ fn check_variant_lit(
 ) CheckOut {
   zonked := expand_alias(zonk(expected, ctx.subst), ctx.env, 0)
 
-  case resolve_variant_info(name, zonked, ctx.env) {
-    .Some(.Ok(info)) => {
-      if args.len() != info.field_types.len() {
+  case ctx.find_variant(name, zonked, s) {
+    .Found(payloads) => {
+      if args.len() != payloads.len() {
         return .{
           ctx,
           diags: diags.append(
-            .Error(.WrongArity(.{ span: s, expected: info.field_types.len(), found: args.len() })),
+            .Error(.WrongArity(.{ span: s, expected: payloads.len(), found: args.len() })),
           ),
         }
       }
@@ -4154,18 +4208,19 @@ fn check_variant_lit(
       cur_diags := diags
 
       for i in 0..args.len() {
-        ar := cur_ctx.check_part(args[i], info.field_types[i], cur_diags)
+        ar := cur_ctx.check_part(args[i], payloads[i], cur_diags)
         cur_ctx = ar.ctx
         cur_diags = ar.diags
       }
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
-    .Some(.Err(msg)) => .{
+    .Unknown(msg) => .{
       ctx,
       diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
     },
-    .None => .{
+    .Hidden(err) => .{ ctx: ctx.note_failed(zonked, s), diags: diags.append(err) },
+    .NotAnEnum => .{
       ctx,
       diags: diags.append(.Error(.VariantTypeMismatch(.{ span: s, name, ty: zonked }))),
     },
@@ -5065,15 +5120,13 @@ fn check_variant_pattern(
 ) CheckOut {
   zonked := expand_alias(zonk(expected, ctx.subst), ctx.env, 0)
 
-  case resolve_variant_info(name, zonked, ctx.env) {
-    .Some(.Ok(info)) => {
-      if sub_pats.len() != info.field_types.len() {
+  case ctx.find_variant(name, zonked, s) {
+    .Found(payloads) => {
+      if sub_pats.len() != payloads.len() {
         return .{
           ctx,
           diags: diags.append(
-            .Error(
-              .WrongArity(.{ span: s, expected: info.field_types.len(), found: sub_pats.len() }),
-            ),
+            .Error(.WrongArity(.{ span: s, expected: payloads.len(), found: sub_pats.len() })),
           ),
         }
       }
@@ -5082,18 +5135,28 @@ fn check_variant_pattern(
       cur_diags := diags
 
       for i in 0..sub_pats.len() {
-        pr := check_pattern(sub_pats[i], info.field_types[i], cur_ctx, cur_diags)
+        pr := check_pattern(sub_pats[i], payloads[i], cur_ctx, cur_diags)
         cur_ctx = pr.ctx
         cur_diags = pr.diags
       }
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
-    .Some(.Err(msg)) => .{
+    .Unknown(msg) => .{
       ctx,
       diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
     },
-    .None => {
+    .Hidden(err) => {
+      for sub in sub_pats {
+        for variable in pattern_variables(sub) {
+          m := ctx.fresh_meta()
+          ctx = m.ctx.note_failed(m.ty, s).bind_local(variable, m.ty)
+        }
+      }
+
+      .{ ctx, diags: diags.append(err) }
+    },
+    .NotAnEnum => {
       // The types of the variables are as open as that of the variant.
       case zonked {
         .MetaVar(_) => {
@@ -5732,6 +5795,14 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
 
       case zonked_base {
         .Named(tid, type_args) => {
+          case br.ctx.hidden_member(tid, field_name, lhs.name_span) {
+            .Some(err) => {
+              rr := br.ctx.synth(rhs, br.diags.append(err))
+              return .{ ty: .Void, ctx: rr.ctx, diags: rr.diags }
+            },
+            .None => {},
+          }
+
           def := case br.ctx.env.lookup_type_def(tid) {
             .Some(d) => d,
             .None => return .{

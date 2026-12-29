@@ -238,7 +238,27 @@ The editor does this with the code action "Move `Position` to its own file", on 
 and functions are allowed (see below).
 
 **What a file hides.** Functions without `pub` are private to it. The fields of a record are
-not: every module that has a value can read them.
+not, unless its type is opaque: `pub opaque type` hides the fields of a record, or the variants
+of an enum, from every other module. All of them are hidden or none.
+
+**One opaque type, and plain records next to it.** A file that guards something has one opaque
+type. The records that its functions take or return are in the same file and not opaque:
+
+```tw
+// server.tw
+pub type Options = .{ port: Int, host: String }
+pub type Stats = .{ open: Int, total: Int }
+
+pub opaque type Server = .{ options: Options, open: Int, total: Int }
+
+pub fn new(options: Options) Server { .{ options, open: 0, total: 0 } }
+pub fn stats(s: Server) Stats { .{ open: s.open, total: s.total } }
+```
+
+A record like `Stats` gives the readable part in one call, so there is no need for a function for
+each field. Only the opaque type can promise something about its values: everyone can make an
+`Options`, so `new` is the place to check it. This is a convention and not a rule. A file that
+holds data for others to read, such as a syntax tree, has no opaque type.
 
 **Why no other syntax.** Two forms were considered and left out. `fn Position.to_string(...)`
 allows two such methods in one file, but repeats the type in every method. A `module` block

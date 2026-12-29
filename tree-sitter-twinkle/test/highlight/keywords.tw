@@ -28,6 +28,14 @@ pub type MyType = Int
 //^ keyword.modifier
 //  ^^^^ keyword.type
 
+pub opaque type Hidden = { A }
+//^ keyword.modifier
+//  ^^^^^^ keyword.modifier
+//         ^^^^ keyword.type
+
+fn keep(opaque: Int) Int { opaque }
+//                         ^^^^^^ variable
+
 use math.vector as vec
 //^ keyword.import
 //              ^^ keyword.import

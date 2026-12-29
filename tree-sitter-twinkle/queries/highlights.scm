@@ -17,7 +17,7 @@
 
 [ "use" "as" ] @keyword.import
 
-"pub" @keyword.modifier
+[ "pub" "opaque" ] @keyword.modifier
 
 [ "if" "else" "case" "cond" "for" "in" "collect" ] @keyword.control
 

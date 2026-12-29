@@ -229,6 +229,17 @@ impl Parser {
             false
         };
 
+        // `pub opaque type`: only the boot compiler checks what `opaque` hides.
+        if is_pub
+            && self.peek().is_some_and(|t| t.kind == TokenKind::Ident && t.text == "opaque")
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.kind == TokenKind::Type)
+        {
+            self.advance();
+        }
+
         match self.peek_kind() {
             Some(TokenKind::Use) => {
                 if is_pub {
@@ -2805,6 +2816,28 @@ mod tests {
         let tokens = Lexer::lex(source, file_id).unwrap();
         let mut parser = Parser::new(tokens, file_id);
         parser.parse_stmt()
+    }
+
+    #[test]
+    fn test_parse_opaque_type() {
+        let parse = |src: &str| crate::syntax::parse_source(src, "test.tw").map(|(ast, _)| ast);
+
+        let file = parse("pub opaque type Box<T> = .{ x: T }\npub opaque type E = { A, B(Int) }")
+            .expect("opaque types parse");
+        assert_eq!(file.items.len(), 2);
+        for item in &file.items {
+            assert!(matches!(item, Item::TypeDecl(decl) if decl.is_pub));
+        }
+
+        // It is a name everywhere else.
+        for src in [
+            "pub opaque := 1",
+            "opaque := 1\nx := opaque\ntype T = Int",
+            "fn opaque(opaque: Int) Int { opaque }",
+            "type T = .{ opaque: Int }",
+        ] {
+            assert!(parse(src).is_ok(), "{src}");
+        }
     }
 
     #[test]

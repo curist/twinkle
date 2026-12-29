@@ -105,3 +105,11 @@ pub fn span_through(c: Cursor, from_pos: Int) Span {
 
   c.tokens[from_pos].span.merge(c.tokens[end_pos].span)
 }
+
+/// Whether this is the word `opaque` right before one of `kind`. Elsewhere, and at the end of a line,
+/// it is a name.
+pub fn is_opaque_before(c: Cursor, kind: TokenKind) Bool {
+  next := c.at(1)
+  c.kind() == .Ident
+    and c.text() == "opaque" and next.kind() == kind and !next.preceded_by_newline()
+}

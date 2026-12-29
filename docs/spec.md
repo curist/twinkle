@@ -752,9 +752,49 @@ share the value namespace.
 
 Without `pub`, only the module itself can use a name, also as a method: if `point.tw`
 declares `fn norm(p: Point) Int`, then `p.norm()` is an error in every other module. The
-fields of a record can be read wherever a value of its type is available. A method that
+fields of a record can be used wherever a value of its type is available, and the variants of
+an enum too, unless the type is opaque. A method that
 provides a contract (§10.1) backs its operator or syntax in all modules without `pub`, so
 `"${p}"` works with a private `to_string`, while `p.to_string()` needs a public one.
+
+**Opaque types.** `pub opaque type` exports a type and hides what is in it: the fields of a
+record, or the variants of an enum. Only the module that declares the type can use them.
+
+```tw
+// counter.tw
+pub opaque type Counter = .{ count: Int }
+
+pub fn new() Counter { .{ count: 0 } }
+pub fn next(c: Counter) Counter { .{ count: c.count + 1 } }
+pub fn value(c: Counter) Int { c.count }
+```
+
+```tw fragment
+// main.tw
+use counter
+
+c := counter.new().next()
+println("${c.value()}")   // ok
+println("${c.count}")     // error: `Counter` is opaque
+```
+
+In every other module:
+
+* It is an error to read or write a field, to make a value with a record literal or a variant, to
+  name a variant in a pattern, and to use `.tag` or `from_tag`.
+* The type can be named, and its values can be bound, passed on and stored. The public functions
+  and methods of its module work. A `case` on such an enum needs a `_` arm or a name.
+* `==` works by the usual rules (§10.1), and so do the other contracts, such as interpolation,
+  `for` and `c[i]`. They reveal no field.
+* A library that is built with `--lib` does not export functions and values with an opaque type,
+  since the host would get the fields.
+
+All fields or variants are hidden, or none. There is no exception for a module in the same folder.
+A `pub` alias of an opaque type is another name for it, and does not open it.
+
+`opaque` needs `pub`, since a type without `pub` is private anyway. A type alias and an extern type
+cannot be opaque. `opaque` is a word of the language only in front of `type`. Everywhere else it is
+a name like any other.
 
 **Re-exports** have no special syntax — use explicit `pub` rebinding:
 

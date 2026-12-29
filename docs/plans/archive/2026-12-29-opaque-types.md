@@ -1,5 +1,11 @@
 # Opaque Types Implementation Plan
 
+**Status: done.** `pub opaque type` works as in `docs/spec.md` §8.2. The rules below hold. The
+steps and their code describe an older compiler, and were not followed.
+
+Decided later: `==`, interpolation, `for` and `c[i]` work on opaque values everywhere. Extern types
+cannot be opaque. The editor offers and shows no hidden part.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add `pub opaque type` so a module can export a nominal type while hiding its record fields or enum variants from other modules.

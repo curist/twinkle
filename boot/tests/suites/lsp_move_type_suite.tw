@@ -491,6 +491,63 @@ fn test_enum() Void!String {
   assert.str_contains(try text_of(done, "geo.tw"), "pub type Shape = shape.Shape\n")
 }
 
+fn test_opaque_type() Void!String {
+  text :=
+    \\pub opaque type Name = .{ text: String }
+    \\
+    \\pub fn shown(n: Name) String {
+    \\  n.text
+    \\}
+    \\
+    \\
+
+  main := (
+    "main.tw",
+    \\use geo
+    \\
+    \\fn show(n: geo.Name) {
+    \\  println(n.shown())
+    \\}
+    \\
+    ,
+  )
+
+  // The type is still opaque, also for the file that it came from.
+  rest :=
+    \\pub fn first(names: Vector<Name>) String {
+    \\  names[0].shown()
+    \\}
+    \\
+
+  done := try moved([("geo.tw", "${text}${rest}"), main], "geo.tw", "Name")
+  try assert.str_starts_with(try text_of(done, "geo/name.tw"), text.trim_end())
+  try assert.str_contains(try text_of(done, "geo.tw"), "\npub type Name = name.Name\n")
+
+  // So what stays there must not look inside.
+  for kept in [
+    \\pub fn make(text: String) Name {
+    \\  .{ text }
+    \\}
+    \\
+    ,
+    \\pub fn size(names: Vector<Name>) Int {
+    \\  names[0].text.len()
+    \\}
+    \\
+    ,
+    \\pub fn both(_: Int, a: Name, b: Name) Int {
+    \\  case (a, b) { (x, _) => x.text.len() }
+    \\}
+    \\
+    ,
+  ] {
+    reason := try refused([("geo.tw", "${text}${kept}")], "geo.tw", "Name")
+    try assert.str_contains(reason, "opaque")
+  }
+
+  .Ok({})
+}
+
 fn test_private_helpers() Void!String {
   type_text := "pub type Name = .{ text: String }\n\nfn shown(n: Name) String {\n  pad(n.text)\n}\n\n"
   pad := "fn pad(s: String) String {\n  one(s)\n}\n\nfn one(s: String) String {\n  \" \${s}\"\n}\n\n"
@@ -1102,6 +1159,7 @@ pub fn suite() runner.Suite {
     .test("a private type", test_private_type)
     .test("a generic type", test_generic_type)
     .test("an enum that another file uses", test_enum)
+    .test("an opaque type", test_opaque_type)
     .test("private helpers go along or prevent it", test_private_helpers)
     .test("a private helper type", test_private_helper_type)
     .test("the new file exists", test_target_exists)

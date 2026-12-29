@@ -88,6 +88,29 @@ fn is_item_start(kind: TokenKind) Bool {
   }
 }
 
+fn starts_opaque_item(c: Cursor) Bool {
+  c.is_opaque_before(.Type) or c.is_opaque_before(.Extern)
+}
+
+fn opaque_without_pub(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "`opaque` needs `pub`",
+    [
+      "write `pub opaque type` to export a type and hide its fields or variants",
+      "or leave out `opaque`: without `pub`, other modules cannot name the type",
+    ],
+  )
+}
+
+fn opaque_extern(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "an extern declaration cannot be `opaque`",
+    ["leave out `opaque`: there are no fields or variants to hide"],
+  )
+}
+
 fn is_stmt_leader(c: Cursor) Bool {
   k := c.kind()
 
@@ -130,7 +153,7 @@ fn recover_to_next_item(c: Cursor) Cursor {
     }
 
     if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 {
-      if cur.preceded_by_newline() and is_item_start(k) {
+      if cur.preceded_by_newline() and (is_item_start(k) or starts_opaque_item(cur)) {
         return cur
       }
 
@@ -1389,6 +1412,11 @@ fn parse_extern(c: Cursor) ItemsParse {
   }
 
   // Standalone: extern mod type Name  or  extern mod fn ...
+  if c.is_opaque_before(.Type) {
+    diagnostics_out = .append(opaque_extern(c.span()))
+    c = .advance()
+  }
+
   if c.kind() == .Type {
     parsed := parse_extern_type_decl(c, is_pub, module_name, start_span)
     diagnostics_out = .concat(parsed.diagnostics)
@@ -1402,6 +1430,13 @@ fn parse_extern(c: Cursor) ItemsParse {
 }
 
 fn parse_extern_block_item(c: Cursor, is_pub: Bool, module_name: String, start_span: Span) ItemParse {
+  if c.is_opaque_before(.Type) {
+    err := opaque_extern(c.span())
+    parsed := parse_extern_type_decl(c.advance(), is_pub, module_name, start_span)
+    parsed.diagnostics = [err].concat(parsed.diagnostics)
+    return parsed
+  }
+
   if c.kind() == .Type {
     return parse_extern_type_decl(c, is_pub, module_name, start_span)
   }
@@ -1531,21 +1566,32 @@ fn parse_type(c: Cursor) ItemParse {
   is_pub := false
   start_pos := c.pos
   start_span := c.span()
+  opaque_at: Span? = .None
 
   if c.kind() == .Pub {
     is_pub = true
     c = .advance()
+  }
 
-    if c.kind() != .Type {
-      diagnostics_out = .append(diag.error(start_span, "expected 'type' after 'pub'"))
-      recovered := recover_to_next_item(c)
+  if c.is_opaque_before(.Type) {
+    opaque_at = .Some(c.span())
 
-      if recovered.pos <= start_pos {
-        recovered = c.with_pos(start_pos + 1)
-      }
-
-      return .{ value: .ErrorItem(start_span), cursor: recovered, diagnostics: diagnostics_out }
+    if !is_pub {
+      diagnostics_out = .append(opaque_without_pub(c.span()))
     }
+
+    c = .advance()
+  }
+
+  if c.kind() != .Type {
+    diagnostics_out = .append(diag.error(start_span, "expected 'type' after 'pub'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(start_span), cursor: recovered, diagnostics: diagnostics_out }
   }
 
   type_span := c.span()
@@ -1621,10 +1667,30 @@ fn parse_type(c: Cursor) ItemParse {
     diagnostics_out = .concat(parsed_alias.diagnostics)
     c = parsed_alias.cursor
     def = .Alias(parsed_alias.value)
+
+    case opaque_at {
+      .Some(at) => diagnostics_out = .append(
+        diag.error_with_help(
+          at,
+          "a type alias cannot be `opaque`",
+          ["declare `${name}` as a record or an enum, or leave out `opaque`"],
+        ),
+      ),
+      .None => {},
+    }
   }
 
-  decl_span := c.span_from(start_pos)
-  decl := TypeDecl.{ is_pub, name, name_span, type_params, def, span: decl_span, doc: .None }
+  is_opaque := is_pub and opaque_at.is_some()
+  decl := TypeDecl.{
+    is_pub,
+    is_opaque,
+    name,
+    name_span,
+    type_params,
+    def,
+    span: c.span_from(start_pos),
+    doc: .None,
+  }
   .{ value: .Type(decl), cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -3321,6 +3387,15 @@ fn parse_pub_top_level_stmt(c: Cursor) ItemParse {
 
 fn parse_item_at(c: Cursor) ItemParse {
   k := c.kind()
+  after_pub := if k == .Pub {
+    c.advance()
+  } else {
+    c
+  }
+
+  if after_pub.is_opaque_before(.Type) {
+    return parse_type(c)
+  }
 
   case k {
     .Use => parse_use(c),
@@ -3364,6 +3439,18 @@ fn parse_item_at(c: Cursor) ItemParse {
 
 fn step(self: ParseState) ParseState {
   prev_pos := self.cursor.pos
+
+  // `pub opaque extern js type Node`
+  opaque_at := if self.cursor.kind() == .Pub {
+    self.cursor.at(1)
+  } else {
+    self.cursor
+  }
+
+  if opaque_at.is_opaque_before(.Extern) {
+    self.diagnostics = .append(opaque_extern(opaque_at.span()))
+    self.cursor = opaque_at.advance()
+  }
 
   if self.cursor.kind() == .Extern
     or self.cursor.kind() == .Pub and self.cursor.at(1).kind() == .Extern {

@@ -324,6 +324,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
         ["declare it with `pub fn ${d.name}` to use it in other modules"]
       },
     },
+    .OpaqueType(d) => .{
+      severity: .Error,
+      title: diag.opaque_type_title(d.action, d.type_name, d.module_name),
+      labels: [primary(d.span, .Some("hidden by `${d.module_name}`"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .FieldMethodCollision(d) => .{
       severity: .Error,
       title: "inherent method `${d.name}` conflicts with field `${d.name}` on `${d.type_name}`",

@@ -103,13 +103,16 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
   }
   naming := rows.filter(fn(row) { !is_catch_all(row[last]) and payloads_of(row[last]).is_some() })
 
-  // Naming a variant of a type that is not known is an error of its own.
-  case ty {
-    .MetaVar(_) => if naming.len() > 0 {
-      search.found = []
-      return search
-    },
-    _ => {},
+  // Naming a variant of a type that is not known or opaque here is an error of its own.
+  has_own_error := case ty {
+    .MetaVar(_) => naming.len() > 0,
+    .Named(tid, _) => naming.len() > 0 and ctx.env.hidden_in(tid).is_some(),
+    _ => false,
+  }
+
+  if has_own_error {
+    search.found = []
+    return search
   }
 
   // Literals never cover a type, so what they leave out is what all other values leave out.
@@ -239,7 +242,7 @@ fn pattern(c: Constructor, payloads: Vector<MissingPattern>, qualifier: String) 
 }
 
 // There are none for a type that has too many values to name them, or whose values cannot be
-// taken apart.
+// taken apart, as those of an opaque type of another module.
 fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
   case ty {
     .Bool => .Some([.{ kind: .Bool(true), payloads: [] }, .{ kind: .Bool(false), payloads: [] }]),
@@ -250,7 +253,7 @@ fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
       [.{ kind: .Variant("Ok"), payloads: [ok] }, .{ kind: .Variant("Err"), payloads: [err] }],
     ),
     .Named(tid, args) => {
-      def := try ctx.env.lookup_type_def(tid)
+      def := try ctx.env.visible_type_def(tid)
 
       case def {
         .Sum(_, params, variants) => .Some(
@@ -277,7 +280,7 @@ fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
 fn is_empty(ctx: CoverageCtx, ty: MonoType) Bool {
   case ty {
     .Never => true,
-    .Named(tid, _) => case ctx.env.lookup_type_def(tid) {
+    .Named(tid, _) => case ctx.env.visible_type_def(tid) {
       .Some(.Sum(_, _, variants)) => variants.len() == 0,
       _ => false,
     },

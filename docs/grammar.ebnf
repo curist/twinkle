@@ -58,7 +58,9 @@ ModulePath =
 (* ===== Type Declarations ===== *)
 
 TypeDecl =
-    [ "pub" ] "type" Identifier [ TypeParams ] "=" TypeDef ;
+    [ "pub" [ "opaque" ] ] "type" Identifier [ TypeParams ] "=" TypeDef ;
+(* `opaque` is a keyword only between `pub` and `type`. An opaque type is a record or a sum type,
+   not an alias. *)
 
 TypeDef =
       RecordTypeDef      (* .{ field: Type, ... } *)

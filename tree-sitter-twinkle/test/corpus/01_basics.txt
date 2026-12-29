@@ -833,3 +833,79 @@ pub extern canvas {
       parameters: (parameter_list)
       return_type: (extern_type
         (primitive_type)))))
+
+================================================================================
+Opaque types
+================================================================================
+
+pub opaque type Box<T> = .{ inside: T }
+pub opaque type Token = { End }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        name: (identifier)))
+    definition: (record_type_def
+      (record_field_declarations
+        (record_field_declaration
+          name: (identifier)
+          type: (type
+            (type_name
+              (identifier)))))))
+  (type_declaration
+    name: (identifier)
+    definition: (sum_type_def
+      (variant_definition_list
+        (variant_definition
+          name: (identifier))))))
+
+================================================================================
+Opaque — a name everywhere else
+================================================================================
+
+pub opaque := opaque
+opaque
+type A = Int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier))))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier))))))))))))))
+  (type_declaration
+    name: (identifier)
+    definition: (type
+      (primitive_type))))

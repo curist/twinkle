@@ -800,6 +800,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         env := resolver
           .empty_env()
@@ -1224,6 +1225,7 @@ pub fn suite() runner.Suite {
           def: .None,
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         env = .add_type(e1, "Foo")
         e2 := resolver.TypeEntry.{
@@ -1232,6 +1234,7 @@ pub fn suite() runner.Suite {
           def: .None,
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         env = .add_type(e2, "Bar")
         try assert.is_true(env.has_type("Foo"))
@@ -1250,6 +1253,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("geom.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         env := resolver.empty_env().register_type_entry(entry, "geom.Support")
         try assert.equal(env.types.len(), 1)
@@ -1730,6 +1734,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         sig := resolver.FunctionSig.{
           name: "expose",
@@ -1768,6 +1773,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         outer_entry := resolver.TypeEntry.{
           id: outer_tid,
@@ -1786,6 +1792,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         sig := resolver.FunctionSig.{
           name: "expose",
@@ -1832,6 +1839,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         wrapper_entry := resolver.TypeEntry.{
           id: wrapper_tid,
@@ -1850,6 +1858,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         parsed := parser.parse("pub type Wrapper = .{ inner: Int }", 0)
         env := resolver
@@ -1918,6 +1927,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         make_sig := resolver.FunctionSig.{
           name: "make_env",
@@ -2009,6 +2019,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          opaque_in: .None,
         }
         sig := resolver.FunctionSig.{
           name: "expose",

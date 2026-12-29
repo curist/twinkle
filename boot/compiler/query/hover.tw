@@ -679,7 +679,7 @@ fn hover_member_of_type(ctx: HoverContext, base: Expr, name: String) HoverResult
 fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
   case ctx.typed.env.expand_aliases(record) {
     .Named(tid, args) => {
-      def := try ctx.typed.env.lookup_type_def(tid)
+      def := try ctx.typed.env.visible_type_def(tid)
 
       case def {
         .Record(_, params, fields) => {
@@ -837,7 +837,7 @@ fn hover_type_name(ctx: HoverContext, name: String) HoverResult? {
 
   entry := try env.lookup_type(name)
   code := case entry.def {
-    .Some(def) => type_text(env, def),
+    .Some(def) => type_text(env, entry, def),
     .None => if entry.is_extern {
       "extern type ${last_segment(name)}"
     } else {
@@ -967,7 +967,7 @@ fn variant_info_for_named(
   args: Vector<MonoType>,
   variant_name: String,
 ) VariantInfo? {
-  def := try env.lookup_type_def(tid)
+  def := try env.visible_type_def(tid)
 
   case def {
     .Sum(type_name, params, variants) => variant_info_from_variants(

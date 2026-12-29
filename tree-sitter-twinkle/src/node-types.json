@@ -3278,6 +3278,10 @@
     "named": true
   },
   {
+    "type": "opaque",
+    "named": false
+  },
+  {
     "type": "or",
     "named": false
   },

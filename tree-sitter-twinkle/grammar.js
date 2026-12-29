@@ -88,9 +88,9 @@ module.exports = grammar({
       $._expression,
     ),
 
-    top_level_let_binding: $ => seq(
-      optional('pub'),
-      $.let_binding,
+    top_level_let_binding: $ => choice(
+      seq(optional('pub'), $.let_binding),
+      seq('pub', alias($._opaque_binding, $.let_binding)),
     ),
 
     // Statements on the same line need a `;` between them.
@@ -98,8 +98,9 @@ module.exports = grammar({
 
     // ===== Type Declarations =====
 
+    // `opaque` is a name everywhere else, see `_opaque_binding`.
     type_declaration: $ => seq(
-      optional('pub'),
+      optional(seq('pub', optional('opaque'))),
       'type',
       field('name', $.identifier),
       optional(field('type_parameters', $.type_parameters)),
@@ -803,20 +804,10 @@ module.exports = grammar({
       $._expression,
     ),
 
-    let_binding: $ => choice(
-      seq(
-        field('name', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
-        ':=',
-        field('value', $._expression),
-      ),
-      seq(
-        field('name', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
-        ':',
-        field('type', $.type),
-        '=',
-        field('value', $._expression),
-      ),
-    ),
+    let_binding: $ => binding($, choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
+
+    // `pub opaque := 1`. After `pub`, `opaque` is a keyword for the parser.
+    _opaque_binding: $ => binding($, alias('opaque', $.identifier)),
 
     defer_statement: $ => seq(
       'defer',
@@ -970,4 +961,18 @@ module.exports = grammar({
 /** One or more of `statement`, with `terminator` between them and allowed at the end. */
 function statements(statement, terminator) {
   return seq(statement, repeat(seq(terminator, statement)), optional(terminator));
+}
+
+/** `name := value` or `name: type = value`. */
+function binding($, name) {
+  return choice(
+    seq(field('name', name), ':=', field('value', $._expression)),
+    seq(
+      field('name', name),
+      ':',
+      field('type', $.type),
+      '=',
+      field('value', $._expression),
+    ),
+  );
 }

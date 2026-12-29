@@ -1336,6 +1336,7 @@ pub fn suite() runner.Suite {
           ),
           span: s0,
           is_extern: false,
+          opaque_in: .None,
         }
 
         // UnfoldStep — what advancing the iterator gives
@@ -1359,6 +1360,7 @@ pub fn suite() runner.Suite {
           ),
           span: s0,
           is_extern: false,
+          opaque_in: .None,
         }
         env := resolver
           .empty_env()

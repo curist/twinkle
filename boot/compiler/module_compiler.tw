@@ -607,12 +607,18 @@ fn is_leaf_lib_type(t: LibType) Bool {
 
 // A record type (`Named` with a record def) is eligible when every field type
 // is eligible. Enums, aliases, and generic records (whose field types carry
-// unresolved `Var`s) come back `.None`.
+// unresolved `Var`s) come back `.None`. So do opaque types, since the host gets and
+// gives the fields of a record.
 fn classify_record(ty: MonoType, env: ResolvedEnv) LibType? {
   tid := case ty {
     .Named(t, _) => t,
     _ => return .None,
   }
+
+  if env.type_entry(tid).opaque_in.is_some() {
+    return .None
+  }
+
   case record_info(env, tid) {
     .Some(info) => {
       lib_fields: Vector<LibField> = []

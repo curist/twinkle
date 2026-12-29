@@ -139,6 +139,7 @@ use .suites.number_rules_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
+use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
 use .suites.operand_order_suite
@@ -450,4 +451,5 @@ runner.run_all([
   mutvec_boxed_runtime_suite.suite(),
   extern_option_suite.suite(),
   stale_results_suite.suite(),
+  opaque_types_suite.suite(),
 ])

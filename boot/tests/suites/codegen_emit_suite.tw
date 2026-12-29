@@ -511,6 +511,7 @@ fn env_with_sum_type(tid: TypeId, name: String, variant_names: Vector<String>) R
     def: .Some(.Sum(name, [], variants)),
     span: .{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    opaque_in: .None,
   }
   env := resolver.empty_env()
   env.types = [entry]

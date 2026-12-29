@@ -48,6 +48,7 @@ fn builtin_type_entry(next: Cell<Int>, arity: Int, def: ResolvedTypeDef) TypeEnt
     def: .Some(def),
     span: .{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    opaque_in: .None,
   }
 }
 
@@ -249,6 +250,7 @@ fn reserved_stdlib_type_entries(start_id: Int) Vector<TypeEntry> {
       def: .None,
       span: .{ file_id: 0, start: 0, end: 0 },
       is_extern: false,
+      opaque_in: .None,
     }
   }
 }

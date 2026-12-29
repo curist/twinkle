@@ -66,6 +66,15 @@ pub fn suite() runner.Suite {
   runner
     .suite("view")
     .test(
+      "views are equal if their parts are",
+      fn() {
+        v := view.from([1, 2, 3])
+        try assert.is_true(v.drop_first() == view.from([1, 2, 3]).drop_first())
+        try assert.is_false(v == v.drop_first())
+        .Ok({})
+      },
+    )
+    .test(
       "from wraps the whole backing",
       fn() {
         xs: Vector<Int> = [10, 20, 30]

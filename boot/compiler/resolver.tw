@@ -179,7 +179,16 @@ pub type ModuleExports = .{
 }
 
 // ── Resolved Environment ────────────────────────────────────────────
-pub type TypeEntry = .{ id: TypeId, arity: Int, def: ResolvedTypeDef?, span: Span, is_extern: Bool }
+pub type TypeEntry = .{
+  id: TypeId,
+  arity: Int,
+  def: ResolvedTypeDef?,
+  span: Span,
+  is_extern: Bool,
+  // The module that declares the type, if the type is opaque: the only one that can use its fields
+  // or variants.
+  opaque_in: String?,
+}
 
 pub type MethodEntry = .{ method_name: String, function_name: String }
 
@@ -359,6 +368,65 @@ fn lookup_type_by_id(env: ResolvedEnv, tid: TypeId) TypeEntry? {
     .Some(i) => .Some(env.types[i]),
     .None => .None,
   }
+}
+
+/// The module that hides the fields or variants of a type from the module of `env`, if one does.
+pub fn hidden_in(env: ResolvedEnv, tid: TypeId) String? {
+  owner := try (try env.lookup_type_by_id(tid)).opaque_in
+
+  if owner == env.module_path {
+    .None
+  } else {
+    .Some(owner)
+  }
+}
+
+/// The definition of a type, if the source of the module of `env` may use its fields or variants.
+/// The compiler itself uses `lookup_type_def`, as for the equality of opaque values.
+pub fn visible_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
+  if env.hidden_in(tid).is_some() {
+    .None
+  } else {
+    env.lookup_type_def(tid)
+  }
+}
+
+/// The name of a type where it is declared, without a module.
+pub fn declared_type_name(env: ResolvedEnv, tid: TypeId) String {
+  case env.type_origins[tid.id] {
+    .Some(origin) => origin.slice(origin.index_of("::").unwrap_or(-2) + 2, origin.len()),
+    .None => env.find_type_name(tid).unwrap_or(""),
+  }
+}
+
+// How many functions an error names.
+max_functions_named := 4
+
+/// Some public functions that make a value of an opaque type or take one, to name in an error.
+pub fn functions_for_opaque(env: ResolvedEnv, tid: TypeId) Vector<String> {
+  owner := env.hidden_in(tid)
+  names: Vector<String> = []
+
+  for sig in env.functions {
+    from := case env.lookup_function_origin(sig.name) {
+      .Some(found) => found,
+      .None => continue,
+    }
+    has_type := [sig.ret, sig.params.get(0)].any(fn(ty) { ty.and_then(declared_tid) == .Some(tid) })
+
+    // A function can be known under more than one name, as after `use m.{f}`.
+    is_new := !names.contains(from.func_name)
+
+    if sig.is_pub and has_type and is_new and owner == .Some(from.module_path) {
+      names = .append(from.func_name)
+    }
+
+    if names.len() == max_functions_named {
+      break
+    }
+  }
+
+  names
 }
 
 /// The entry of a type that is known to be in the environment.
@@ -548,6 +616,12 @@ pub fn register_type_entry(env: ResolvedEnv, entry: TypeEntry, preferred_name: S
     .Some(idx) => {
       env.type_index[preferred_name] = idx
       env.type_id_index[entry.id.id] = idx
+
+      // The type was known by its name only.
+      if env.types[idx].def.is_none() and entry.def.is_some() {
+        env.types[idx] = entry
+      }
+
       env
     },
     .None => {
@@ -1688,7 +1762,14 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         ids = assigned.registry
         tid := assigned.id
         cur = .add_type(
-          .{ id: tid, arity: decl.type_params.len(), def: .None, span: decl.span, is_extern: false },
+          .{
+            id: tid,
+            arity: decl.type_params.len(),
+            def: .None,
+            span: decl.span,
+            is_extern: false,
+            opaque_in: .None,
+          },
           decl.name,
         )
 
@@ -1710,6 +1791,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
                         def: .None,
                         span: variant.span,
                         is_extern: false,
+                        opaque_in: .None,
                       },
                       display_name,
                     )
@@ -1762,7 +1844,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         ids = assigned.registry
         tid := assigned.id
         cur = .add_type(
-          .{ id: tid, arity: 0, def: .None, span: decl.span, is_extern: true },
+          .{ id: tid, arity: 0, def: .None, span: decl.span, is_extern: true, opaque_in: .None },
           decl.name,
         )
         cur.extern_namespaces[decl.module] = true
@@ -2269,6 +2351,46 @@ fn resolve_ast_type_params(env: ResolvedEnv, ast_params: Vector<TypeParam>, s: S
 }
 
 fn resolve_type_decl(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
+  r := env.resolve_type_def(decl)
+
+  if decl.is_opaque {
+    r.env = .set_opaque(decl)
+  }
+
+  r
+}
+
+// The records in the payloads of an enum are opaque with it: a function can return one.
+fn set_opaque(env: ResolvedEnv, decl: TypeDecl) ResolvedEnv {
+  names := case decl.def {
+    .Sum(variants) => variants.map(fn(v) {
+      "${decl.name}.${v.name}"
+    }),
+    _ => [],
+  }
+  tids := collect name in names {
+    case env.type_index[name] {
+      .Some(i) => env.types[i].id,
+      .None => continue,
+    }
+  }
+
+  case env.type_bindings[decl.name] {
+    .Some(tid) => tids = .append(tid),
+    .None => {},
+  }
+
+  for tid in tids {
+    case env.find_type_entry_index(tid) {
+      .Some(i) => env.types[i].opaque_in = .Some(env.module_path),
+      .None => {},
+    }
+  }
+
+  env
+}
+
+fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
   r := env.resolve_ast_type_params(decl.type_params, decl.span)
   type_params := r.params
   names := resolved_type_param_names(type_params)

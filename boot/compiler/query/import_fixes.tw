@@ -334,9 +334,19 @@ fn types_for(ctx: ImportContext, from: Exporter, name: String?, used: TypeUse) V
 fn type_fits(ctx: ImportContext, file: String, decl: TypeDecl, used: TypeUse) Bool {
   case used {
     .Annotation(a) => a.has_args == decl.type_params.len() > 0,
+    _ => !decl.is_opaque and ctx.has_part(file, decl, used),
+  }
+}
+
+fn has_part(ctx: ImportContext, file: String, decl: TypeDecl, used: TypeUse) Bool {
+  case used {
+    .Annotation(_) => false,
     .Record => case decl.def {
       .Record(_) => true,
-      .Alias(_) => true,
+      .Alias(_) => ctx.store
+        .latest_typed(file)
+        .map(fn(typed) { !names_opaque_type(typed.env, decl.name) })
+        .unwrap_or(true),
       _ => false,
     },
     .Variant(v) => case decl.def {
@@ -351,10 +361,22 @@ fn type_fits(ctx: ImportContext, file: String, decl: TypeDecl, used: TypeUse) Bo
   }
 }
 
+// Whether the type or alias `name` stands for an opaque type, whose parts no importer can use.
+fn names_opaque_type(env: ResolvedEnv, name: String) Bool {
+  env
+    .lookup_type(name)
+    .map(fn(entry) { env.type_entry(env.method_source_tid(entry)).opaque_in.is_some() })
+    .unwrap_or(false)
+}
+
 fn alias_has_variant(env: ResolvedEnv, name: String, used: VariantUse) Bool {
   entry := case env.lookup_type(name) {
     .Some(found) => found,
     .None => return false,
+  }
+
+  if names_opaque_type(env, name) {
+    return false
   }
 
   case env.lookup_type_def(env.method_source_tid(entry)) {

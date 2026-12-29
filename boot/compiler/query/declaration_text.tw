@@ -2,7 +2,7 @@
 
 use compiler.resolver.{
   FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
-  ty_to_string_env,
+  TypeEntry, ty_to_string_env,
 }
 
 /// The longest declaration of a type that stays on one line.
@@ -27,8 +27,26 @@ pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
   "fn ${last_segment(sig.name)}${type_params_text(env, sig.type_params)}(${params.join(", ")}) ${ret}"
 }
 
-/// `type Point = .{ x: Int, y: Int }`, over several lines if it is long.
-pub fn type_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
+/// `type Point = .{ x: Int, y: Int }`, over several lines if it is long. An opaque type has only its
+/// name outside of its module, as `pub opaque type Server`.
+pub fn type_text(env: ResolvedEnv, entry: TypeEntry, def: ResolvedTypeDef) String {
+  if entry.opaque_in.is_none() {
+    return definition_text(env, def)
+  }
+
+  text := if env.hidden_in(entry.id).is_none() {
+    definition_text(env, def)
+  } else {
+    case def {
+      .Record(name, params, _) => type_head(env, name, params),
+      .Sum(name, params, _) => type_head(env, name, params),
+      .Alias(name, params, _) => type_head(env, name, params),
+    }
+  }
+  "pub opaque ${text}"
+}
+
+fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
   case def {
     .Record(name, params, fields) => {
       members := collect f in fields {

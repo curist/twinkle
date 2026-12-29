@@ -88,6 +88,7 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
   h = mix_word(h, t.entry.id.id)
   h = mix_word(h, t.entry.arity)
   h = mix_flag(h, t.entry.is_extern)
+  h = mix_text(h, t.entry.opaque_in)
   h = mix_text(h, t.origin)
 
   case t.entry.def {

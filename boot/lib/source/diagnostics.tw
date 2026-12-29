@@ -81,6 +81,17 @@ pub type ErrorDiag = {
   MissingImport(.{ span: Span, name: String, module_name: String, reason: MissingImportReason }),
   // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
   PrivateFunction(.{ span: Span, name: String, module_name: String, in_library: Bool }),
+  // `action` is what the source does with an opaque type of another module, and `functions` are some
+  // that the module has for it.
+  OpaqueType(
+    .{
+      span: Span,
+      action: String,
+      type_name: String,
+      module_name: String,
+      functions: Vector<String>,
+    },
+  ),
   FieldMethodCollision(.{ span: Span, type_name: String, name: String, method_span: Span }),
   DuplicateTypeParam(.{ span: Span, name: String }),
   UnknownContract(.{ span: Span, name: String }),
@@ -183,6 +194,7 @@ pub fn span(kind: DiagKind) Span {
       .MethodNameTaken(d) => d.span,
       .PrivateFunction(d) => d.span,
       .MissingImport(d) => d.span,
+      .OpaqueType(d) => d.span,
       .FieldMethodCollision(d) => d.method_span,
       .DuplicateTypeParam(d) => d.span,
       .UnknownContract(d) => d.span,
@@ -265,6 +277,7 @@ pub fn message(kind: DiagKind) String {
       .MethodNameTaken(d) => "duplicate function definition: ${d.name}",
       .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
       .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
+      .OpaqueType(d) => opaque_type_title(d.action, d.type_name, d.module_name),
       .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
       .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
       .UnknownContract(d) => "unknown contract '${d.name}'",
@@ -304,6 +317,7 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .NotIterable(d) => d.help_lines,
       .NotIndexable(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
+      .OpaqueType(d) => opaque_type_help(d.module_name, d.functions),
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .MethodNameTaken(d) => method_name_taken_help(d.name, d.first_type, d.type_name),
       .CannotSynthesize(d) => unknown_type_help(d.named),
@@ -342,6 +356,22 @@ pub fn captured_rebind_title(name: String, in_defer: Bool) String {
 
 pub fn imported_rebind_title(name: String) String {
   "cannot rebind `${name}`: it is imported from another module"
+}
+
+pub fn opaque_type_title(action: String, type_name: String, module_name: String) String {
+  "`${type_name}` is opaque: only module `${module_name}` can ${action}"
+}
+
+fn opaque_type_help(module_name: String, functions: Vector<String>) Vector<String> {
+  examples := if functions.len() == 0 {
+    ""
+  } else {
+    names := collect name in functions {
+      "`${name}`"
+    }
+    ", such as ${names.join(", ")}"
+  }
+  ["use a function of `${module_name}` instead${examples}"]
 }
 
 pub fn missing_import_title(name: String, module_name: String, reason: MissingImportReason) String {

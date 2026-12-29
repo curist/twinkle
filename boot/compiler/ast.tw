@@ -71,6 +71,7 @@ pub type ExternFunctionDecl = .{
 
 pub type TypeDecl = .{
   is_pub: Bool,
+  is_opaque: Bool,
   name: String,
   name_span: Span,
   type_params: Vector<TypeParam>,
