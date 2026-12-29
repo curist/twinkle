@@ -60,6 +60,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - An edit ends a check that is running, and the next check goes on with what that one has found. A request
   that the client cancels while it waits is not worked on.
 - `(a, b) = expr` rebinds existing variables from a tuple, so also `(a, b) = (b, a)`.
+- An export of a library can call host functions without `sync: true` in engines with JSPI. It ended in
+  "trying to suspend without WebAssembly.promising". If such a function returns a Promise, the error names it.
 
 ## Changed after 0.21.0
 
@@ -97,6 +99,8 @@ Most of these were wrong or lost silently in 0.20.0.
 
 ## Left to look into
 
-- Exports of a library that call host functions fail in Node 26 with "trying to suspend without
-  WebAssembly.promising". 0.20.0 does it too.
+- A task that an export of a library starts never runs: nothing starts the scheduler again after the
+  library is loaded. This is not new.
+- `npm run build` in a bundle from `twk build --web` fails, because Vite's default target has no top-level
+  `await`, which the generated `main.mjs` uses. `npm run dev` works.
 - The held tasks and "Noted for later" in the plan.

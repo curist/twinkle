@@ -60,6 +60,18 @@ await run(wasm, {
 
 A function marked `sync` that returns a Promise all the same stops the program with an error.
 
+In a library from `twk build --lib`, top-level code can wait for a Promise while `loadLib` loads
+it. An export cannot, because it returns its result directly: if a host function returns a
+Promise during a call of an export, the export throws an error that names the function. A
+function that returns an ordinary value needs no mark for this.
+
+```js
+import { loadLib } from "@twinkle-lang/twinkle";
+
+const lib = await loadLib("shapes.lib.wasm", { imports: { canvas } });
+const area = lib.area(3, 4); // not a Promise
+```
+
 ## Browser library
 
 ```js

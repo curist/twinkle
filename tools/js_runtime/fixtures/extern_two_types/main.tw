@@ -1,0 +1,16 @@
+use .words
+
+extern host {
+  fn show(value: Float) Void
+}
+
+fn both() Void {
+  words.show("word")
+  host.show(1.5)
+}
+
+both()
+
+pub fn show_both() Void {
+  both()
+}

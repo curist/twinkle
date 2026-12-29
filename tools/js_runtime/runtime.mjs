@@ -284,7 +284,173 @@ function importListFromExternMeta(externMeta) {
   return list;
 }
 
-function bridgeExternImports(importList, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null) {
+// ---------------------------------------------------------------------------
+// Host functions of a library
+// ---------------------------------------------------------------------------
+
+/**
+ * Top-level code of a library, and its tasks, run on stacks that can be suspended, and wait for
+ * a host function that returns a Promise. An export gives its result directly, so it runs on
+ * the stack of its caller, where a Suspending import traps before the host function is called.
+ *
+ * So an extern of a library is a small Wasm function that calls either the Suspending import or
+ * a plain one. It must be Wasm: with a JS function in between, the stack could not be suspended.
+ * `inExport` decides. It is set for exactly as long as an export runs, which nothing can
+ * interrupt but calls that the host makes itself. While other code of the library is suspended
+ * it is not set for that code.
+ */
+function makeLibraryCalls(wasmBytes) {
+  const { flag, set_flag } = new WebAssembly.Instance(new WebAssembly.Module(exportFlagBytes)).exports;
+  let layout;
+  return {
+    inExport: false,
+    callsHost: false, // whether the library has externs
+
+    // The same function for calls from outside.
+    asExport(fn) {
+      if (!this.callsHost) return fn;
+      return (...args) => {
+        // The host calls an export while another one waits for it.
+        if (this.inExport) return fn(...args);
+        // In this order the two stay in step if there is no stack left to set the flag.
+        set_flag(1);
+        this.inExport = true;
+        try {
+          return fn(...args);
+        } finally {
+          set_flag(0);
+          this.inExport = false;
+        }
+      };
+    },
+
+    // Sets the import of each extern `{ module, name, plain, suspending }`.
+    addExterns(externs, hostImports) {
+      // One that several modules declare comes several times.
+      externs = [...new Map(externs.map((e) => [`${e.module}.${e.name}`, e])).values()];
+      if (externs.length === 0) return;
+      layout ??= readTypesAndImports(new Uint8Array(wasmBytes));
+      const wanted = [];
+      for (const extern of externs) {
+        // The program imports it once for each declaration, each with a type of its own.
+        const types = layout.imports
+          .filter((i) => i.module === extern.module && i.name === extern.name)
+          .map((i) => i.type);
+        wanted.push(...types.map((type) => ({ extern, type })));
+      }
+      const switches = makeSwitches(layout.types, flag, wanted);
+      for (const extern of externs) {
+        const own = switches.filter((_, i) => wanted[i].extern === extern);
+        // An engine reads the imports one by one, in the order in which the module has them.
+        let next = 0;
+        Object.defineProperty(hostImports[extern.module] ??= {}, extern.name, {
+          enumerable: true,
+          get: () => own[next++ % own.length],
+        });
+      }
+    },
+  };
+}
+
+// `inExport` as a global that Wasm code can read. Setting it through a Wasm function is much
+// faster than through WebAssembly.Global.
+//   (module
+//     (global (export "flag") (mut i32) (i32.const 0))
+//     (func (export "set_flag") (param i32) (global.set 0 (local.get 0))))
+const exportFlagBytes = Uint8Array.from([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x05, 0x01, 0x60, 0x01, 0x7f, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x06, 0x06, 0x01, 0x7f, 0x01, 0x41, 0x00, 0x0b,
+  0x07, 0x13, 0x02,
+  0x04, 0x66, 0x6c, 0x61, 0x67, 0x03, 0x00,
+  0x08, 0x73, 0x65, 0x74, 0x5f, 0x66, 0x6c, 0x61, 0x67, 0x00, 0x00,
+  0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x24, 0x00, 0x0b,
+]);
+
+// The content of the type section, and the functions that the module imports. The compiler
+// makes no other imports.
+function readTypesAndImports(bytes) {
+  let at = 8;
+  const u32 = () => {
+    let value = 0;
+    for (let shift = 0; ; shift += 7) {
+      const byte = bytes[at++];
+      value |= (byte & 0x7f) << shift;
+      if (byte < 0x80) return value >>> 0;
+    }
+  };
+  const name = () => {
+    const length = u32();
+    at += length;
+    return textDecoder.decode(bytes.subarray(at - length, at));
+  };
+  let types = new Uint8Array(0);
+  const imports = [];
+  while (at < bytes.length) {
+    const id = bytes[at++];
+    const size = u32();
+    const end = at + size;
+    if (id === 1) types = bytes.subarray(at, end);
+    if (id === 2) {
+      for (let count = u32(); count > 0; count--) {
+        const entry = { module: name(), name: name() };
+        if (bytes[at++] !== 0) throw new Error(`The library imports ${entry.module}.${entry.name}, which is not a function.`);
+        imports.push({ ...entry, type: u32() });
+      }
+      break;
+    }
+    at = end;
+  }
+  return { types, imports };
+}
+
+// A Wasm function for each `{ extern, type }`, which calls `extern.plain` while `flag` is set
+// and `extern.suspending` otherwise. A program links only with functions of the very types
+// that it declares, so the module takes over the type section of the program.
+function makeSwitches(types, flag, wanted) {
+  const leb = (n) => (n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...leb(n >>> 7)]);
+  const list = (items) => [...leb(items.length), ...items.flat()];
+  const section = (id, content) => [id, ...leb(content.length), ...content];
+  const text = (s) => list([...textEncoder.encode(s)]);
+  const instantiate = (imports, bodies, importObject) => {
+    const imported = imports.filter(([, , kind]) => kind === 0).length;
+    const bytes = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, types),
+      ...section(2, list(imports.map(([module, name, ...desc]) => [...text(module), ...text(name), ...desc]))),
+      ...section(3, list(wanted.map(({ type }) => leb(type)))),
+      ...section(7, list(wanted.map((_, i) => [...text(`${i}`), 0, ...leb(imported + i)]))),
+      ...section(10, list(bodies.map((body) => list([0, ...body, 0x0b])))),
+    ]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), importObject);
+    return wanted.map((_, i) => exports[i]);
+  };
+
+  // The `length` of a Wasm function is the number of its parameters.
+  const unreachable = instantiate([], wanted.map(() => [0x00]), {});
+  const bodies = unreachable.map(({ length }, i) => {
+    const args = Array.from({ length }, (_, k) => [0x20, ...leb(k)]).flat(); // local.get
+    const call = (index) => [...args, 0x10, ...leb(index)];
+    // global.get 0, if, call plain, return, end, call suspending
+    return [0x23, 0, 0x04, 0x40, ...call(i), 0x0f, 0x0b, ...call(wanted.length + i)];
+  });
+  return instantiate(
+    [
+      ...wanted.map(({ type }, i) => ["plain", `${i}`, 0, ...leb(type)]),
+      ...wanted.map(({ type }, i) => ["suspending", `${i}`, 0, ...leb(type)]),
+      ["library", "flag", 3, 0x7f, 1], // a mutable i32
+    ],
+    bodies,
+    {
+      plain: wanted.map(({ extern }) => extern.plain),
+      suspending: wanted.map(({ extern }) => extern.suspending),
+      library: { flag },
+    },
+  );
+}
+
+function bridgeExternImports(importList, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null, library = null) {
   const { found, missing } = resolveExternImports(importList, hostImports, imports);
 
   const notHere = missing.filter((name) => name.startsWith("twinkle_runtime."));
@@ -347,11 +513,40 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
     return result;
   };
 
+  if (library && found.length > 0) library.callsHost = true;
+  const libraryExterns = [];
   for (const { module, name, fn, recv, args, sync } of found) {
     // Precedence: a manual `args` override wins over the section's kinds.
     const meta = externMeta[module]?.[name];
     const marshalArgs = makeMarshalArgs(args ?? meta?.args);
     const ret = meta?.ret;
+    // A direct call, much cheaper than one that may suspend. It cannot wait for a Promise.
+    const refusePromise = (promise) => {
+      // Nobody else will look at how it ends.
+      Promise.resolve(promise).catch(() => {});
+      throw new Error(
+        `Extern ${module}.${name} returned a Promise, but ` + (library?.inExport
+          ? `it was called through an export of a library, which returns its own result ` +
+            `directly and so cannot wait. Only top-level code, and tasks that it starts, can.`
+          : sync
+          ? `the host declared it with "sync: true". Leave that out for a function that returns a Promise.`
+          : `JSPI is not available. ` +
+            `Promise-returning externs require a runtime with WebAssembly.Suspending/promising support.`),
+      );
+    };
+    let plain = (...args) => {
+      const result = fn.apply(recv, marshalArgs(args));
+      if (result instanceof Promise) refusePromise(result);
+      return marshalReturn(result, ret);
+    };
+    if (library && !sync) {
+      // It stands in for a call that may suspend, which waits for any object with `then`.
+      plain = (...args) => {
+        const result = fn.apply(recv, marshalArgs(args));
+        if (typeof result === "object" && typeof result?.then === "function") refusePromise(result);
+        return marshalReturn(result, ret);
+      };
+    }
     let bridgedFn;
     if (recv === Math && meta?.ret === "f64" && meta.args.every((kind) => kind === "f64")) {
       // No function of Math returns a Promise, and floats need no conversion.
@@ -368,28 +563,21 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
       bridgedFn = scheduler
         ? scheduler.wrapHostSuspending(asyncWrapper)
         : new WebAssembly.Suspending(asyncWrapper);
+      if (library) {
+        libraryExterns.push({ module, name, plain, suspending: bridgedFn });
+        continue;
+      }
     } else {
-      // A direct call, much cheaper than one that may suspend: the host marked
-      // the extern `sync`, or this engine has no JSPI. It cannot wait for a Promise.
-      bridgedFn = (...args) => {
-        const result = fn.apply(recv, marshalArgs(args));
-        if (result instanceof Promise) {
-          throw new Error(
-            `Extern ${module}.${name} returned a Promise, but ` + (sync
-              ? `the host declared it with "sync: true". Leave that out for a function that returns a Promise.`
-              : `JSPI is not available. ` +
-                `Promise-returning externs require a runtime with WebAssembly.Suspending/promising support.`),
-          );
-        }
-        return marshalReturn(result, ret);
-      };
+      // The host marked the extern `sync`, or this engine has no JSPI.
+      bridgedFn = plain;
     }
     if (!hostImports[module]) hostImports[module] = {};
     hostImports[module][name] = bridgedFn;
   }
+  library?.addExterns(libraryExterns, hostImports);
 }
 
-function autoBridgeExternImports(wasmModule, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null) {
+function autoBridgeExternImports(wasmModule, hostImports, b, jspi = false, imports = {}, externMeta = {}, scheduler = null, library = null) {
   let importList;
   try {
     importList = WebAssembly.Module.imports(wasmModule);
@@ -400,7 +588,7 @@ function autoBridgeExternImports(wasmModule, hostImports, b, jspi = false, impor
     // extern modules absent from the import object.
     importList = importListFromExternMeta(externMeta);
   }
-  bridgeExternImports(importList, hostImports, b, jspi, imports, externMeta, scheduler);
+  bridgeExternImports(importList, hostImports, b, jspi, imports, externMeta, scheduler, library);
 }
 
 function missingImportFromError(e) {
@@ -414,7 +602,7 @@ function missingImportFromError(e) {
   return null;
 }
 
-function instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler = null) {
+function instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler = null, library = null) {
   // Last-ditch Safari fallback: if both Module.imports() and customSections()
   // are unavailable for a GC module, instantiate once, read the missing import
   // from the LinkError text, bridge it, and retry. This preserves globalThis
@@ -428,7 +616,7 @@ function instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, e
       if (imp.name === null) {
         hostImports[imp.module] = {};
       } else {
-        bridgeExternImports([imp], hostImports, b, jspi, imports, externMeta, scheduler);
+        bridgeExternImports([imp], hostImports, b, jspi, imports, externMeta, scheduler, library);
       }
     }
   }
@@ -1335,7 +1523,7 @@ function moduleNeedsTasks(wasmModule) {
 // Wasm preparation (shared by sync and async paths)
 // ---------------------------------------------------------------------------
 
-function prepareWasm(wasmBytes, opts, { jspi = false } = {}) {
+function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   const {
     programPath = "<memory>.wasm",
     guestArgs = [],
@@ -1402,7 +1590,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false } = {}) {
   const callbackRegistry = makeCallbackRegistry();
   provideCallbackImports(hostImports, exportMeta, b, callbackRegistry);
 
-  autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler);
+  autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   checkHostAbi(mainModule, externMeta);
 
   return {
@@ -1444,32 +1632,15 @@ let cachedRendererLib = null;
 // `__twinkle_start` are already synchronous; this just skips the JSPI/task
 // awaiting the async loader needs.
 function loadLibSync(wasmBytes, opts = {}) {
-  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, scheduler } = prepareWasm(wasmBytes, opts);
-  const registry = callbackRegistry;
-  const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler);
+  const library = makeLibraryCalls(wasmBytes);
+  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, scheduler } = prepareWasm(wasmBytes, opts, { library });
+  const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   runtime.instance = instance;
   if (instance.exports.__twinkle_start) {
     instance.exports.__twinkle_start();
   }
 
-  const lib = {};
-  for (const meta of exportMeta) {
-    const wasmName = meta.wasmName ?? meta.wasm_name ?? meta.name;
-    const fn = instance.exports[wasmName];
-    if (typeof fn !== "function") continue;
-    if (meta.kind === "value") {
-      lib[meta.name] = coerceLibReturn(fn(), meta.ret, b, instance);
-    } else {
-      lib[meta.name] = (...args) => {
-        const coerced = (meta.args ?? []).map(
-          (kind, i) => coerceLibArg(args[i], kind, b, instance, registry),
-        );
-        return coerceLibReturn(fn(...coerced), meta.ret, b, instance);
-      };
-    }
-  }
-  Object.defineProperty(lib, "instance", { value: instance, enumerable: false });
-  return lib;
+  return libraryExports(instance, exportMeta, b, callbackRegistry, library);
 }
 
 // Render a child trap through the renderer library, loaded lazily from the
@@ -1790,11 +1961,37 @@ function provideCallbackImports(hostImports, exportMeta, b, registry) {
   }
 }
 
-export async function loadLibBytes(wasmBytes, opts = {}) {
-  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, { jspi: hasJspi });
+// The exports of a loaded library as JS values and functions.
+function libraryExports(instance, exportMeta, b, registry, library) {
+  // A closure that the library returned runs its code through __lib_apply.
+  const guest = { exports: { ...instance.exports } };
+  if (guest.exports.__lib_apply) guest.exports.__lib_apply = library.asExport(guest.exports.__lib_apply);
 
-  const registry = callbackRegistry;
-  const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler);
+  const lib = {};
+  for (const meta of exportMeta) {
+    const wasmName = meta.wasmName ?? meta.wasm_name ?? meta.name;
+    if (typeof instance.exports[wasmName] !== "function") continue;
+    const fn = library.asExport(instance.exports[wasmName]);
+    if (meta.kind === "value") {
+      lib[meta.name] = coerceLibReturn(fn(), meta.ret, b, guest);
+    } else {
+      lib[meta.name] = (...args) => {
+        const coerced = (meta.args ?? []).map(
+          (kind, i) => coerceLibArg(args[i], kind, b, guest, registry),
+        );
+        return coerceLibReturn(fn(...coerced), meta.ret, b, guest);
+      };
+    }
+  }
+  Object.defineProperty(lib, "instance", { value: instance, enumerable: false });
+  return lib;
+}
+
+export async function loadLibBytes(wasmBytes, opts = {}) {
+  const library = makeLibraryCalls(wasmBytes);
+  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, { jspi: hasJspi, library });
+
+  const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   runtime.instance = instance;
   const runsTasks = !!scheduler && (needsTasks || typeof instance.exports.__task_run === "function");
 
@@ -1812,24 +2009,7 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
     }
   }
 
-  const lib = {};
-  for (const meta of exportMeta) {
-    const wasmName = meta.wasmName ?? meta.wasm_name ?? meta.name;
-    const fn = instance.exports[wasmName];
-    if (typeof fn !== "function") continue;
-    if (meta.kind === "value") {
-      lib[meta.name] = coerceLibReturn(fn(), meta.ret, b, instance);
-    } else {
-      lib[meta.name] = (...args) => {
-        const coerced = (meta.args ?? []).map(
-          (kind, i) => coerceLibArg(args[i], kind, b, instance, registry),
-        );
-        return coerceLibReturn(fn(...coerced), meta.ret, b, instance);
-      };
-    }
-  }
-  Object.defineProperty(lib, "instance", { value: instance, enumerable: false });
-  return lib;
+  return libraryExports(instance, exportMeta, b, callbackRegistry, library);
 }
 
 export async function runWasmBytesAsync(wasmBytes, opts = {}) {

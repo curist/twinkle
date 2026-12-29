@@ -123,6 +123,24 @@ Missing host import(s): canvas.draw_rect, canvas.clear
 Provide them via the run() "imports" option (e.g. { imports: { canvas: { draw_rect: fn } } }) or define them on globalThis.
 ```
 
+### Host functions that return a Promise
+
+A program is suspended until the Promise settles, in engines with WebAssembly JSPI. Mark functions
+that never return one, and that are called often, with `sync: true`, which makes calls much cheaper:
+`{ draw_rect: { fn: (x, y, w, h) => { /* ... */ }, sync: true } }`.
+
+The top-level code of a library (`twk build --lib`) can wait in the same way while `loadLib` loads it.
+Its exports return their results directly, not as Promises, so they cannot wait:
+
+```js
+const lib = await loadLib("shapes.lib.wasm", { imports: { canvas } });
+const area = lib.area(3, 4); // may call functions of `canvas`
+```
+
+If a host function returns a Promise during such a call, the export throws an error that names the
+function. The host function has run by then. Fetch what an export needs before calling it, and pass
+it as an argument.
+
 ## Boundary types
 
 Extern parameter/return types are limited to `Int`, `Float`, `Bool`, `String`,
