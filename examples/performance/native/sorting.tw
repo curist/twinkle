@@ -12,76 +12,90 @@ fn checksum(xs: Vector<Int>) Int {
   sum
 }
 
-fn repeat(times: Int, f: fn() Int) Int {
+/// Every sort of a round gets other numbers. A processor learns the comparisons of a few thousand
+/// numbers by heart if it sees them again and again, and the time says little then.
+inputs := 10
+
+fn repeat(times: Int, f: fn(Int) Int) Int {
   sum := 0
-  for _ in 0..times {
-    sum = harness.mix(sum, f())
+  for i in 0..times {
+    sum = harness.mix(sum, f(i % inputs))
   }
   sum
 }
 
 count := harness.hidden(5000)
 
-ints := harness.random_ints(harness.hidden(8), count, 1000000)
-
-floats := ints.map(fn(n) { n.to_float() / 7.0 })
-
-names := ints.map(fn(n) {
-  "name ${n}"
-})
-
-people := collect n, i in ints {
-  Person.{ name: names[i], age: n % 90, height: floats[i] }
+ints := collect i in 0..inputs {
+  harness.random_ints(harness.hidden(8 + i), count, 1000000)
 }
 
-/// In order, except for a few numbers.
-nearly_sorted := collect n, i in ints {
-  if i % 50 == 0 {
-    n
-  } else {
-    i * 200
+floats := ints.map(fn(xs) {
+  xs.map(fn(n) { n.to_float() / 7.0 })
+})
+
+names := ints.map(fn(xs) {
+  xs.map(fn(n) {
+    "name ${n}"
+  })
+})
+
+people := collect xs, i in ints {
+  collect n, j in xs {
+    Person.{ name: names[i][j], age: n % 90, height: floats[i][j] }
   }
 }
 
-fn case_of(name: String, times: Int, sort: fn() Int) Benchmark {
+/// In order, except for a few numbers.
+nearly_sorted := collect xs in ints {
+  collect n, i in xs {
+    if i % 50 == 0 {
+      n
+    } else {
+      i * 200
+    }
+  }
+}
+
+fn case_of(name: String, times: Int, sort: fn(Int) Int) Benchmark {
   .{ name, size: times, ops: times * count, run: fn(n) { repeat(n, sort) } }
 }
 
 harness.run_all([
-  case_of("int_default", 5, fn() { checksum(ints.sort()) }),
-  case_of("int_nearly_sorted", 10, fn() { checksum(nearly_sorted.sort()) }),
+  case_of("int_default", 5, fn(i) { checksum(ints[i].sort()) }),
+  case_of("int_nearly_sorted", 10, fn(i) { checksum(nearly_sorted[i].sort()) }),
   case_of(
     "int_comparator",
     5,
-    fn() {
-      checksum(ints.sort_by(fn(a, b) { b.compare(a) }))
+    fn(i) {
+      checksum(ints[i].sort_by(fn(a, b) { b.compare(a) }))
     },
   ),
   case_of(
     "float_default",
     5,
-    fn() {
-      checksum(floats.sort().map(fn(x) { (x * 7.0).round().to_int() }))
+    fn(i) {
+      checksum(floats[i].sort().map(fn(x) { (x * 7.0).round().to_int() }))
     },
   ),
   case_of(
     "string_default",
     2,
-    fn() {
-      checksum(names.sort().map(fn(s) { s[s.len() - 1].to_int() }))
+    fn(i) {
+      checksum(names[i].sort().map(fn(s) { s[s.len() - 1].to_int() }))
     },
   ),
   case_of(
     "record_by_two_fields",
     2,
-    fn() {
+    fn(i) {
       by_age_and_name := fn(a: Person, b: Person) Order {
         case a.age.compare(b.age) {
           .Eq => a.name.compare(b.name),
           other => other,
         }
       }
-      checksum(people.sort_by(by_age_and_name).map(fn(p) { p.age + p.name.len() }))
+      checksum(people[i].sort_by(by_age_and_name).map(fn(p) { p.age + p.name.len() }))
     },
   ),
 ])

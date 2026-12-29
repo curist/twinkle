@@ -831,7 +831,7 @@ Sizes are relative to each other.
 | | Stage | Size | Tells or gives us | Stop if |
 | --- | --- | --- | --- | --- |
 | 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
-| 1 | **Experiment.** C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
+| 1 | **Experiment**, done, see [the results](#what-the-first-stage-showed). C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
 | 1b | **Trial for the collector.** Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
@@ -870,6 +870,35 @@ For each: time, largest memory, number and size of allocations, size of the prog
 that compile immutable values to native code, such as Koka and MoonBit, are for later. They must do the same thing: an array that is changed in place is
 no replacement for a vector whose old versions are kept.
 
+### What the first stage showed
+
+Measured on an Apple M4 on a quiet machine, `examples/performance/native/run.py`, five alternating runs. Time relative to V8, less is faster:
+
+| | All cases | AWFY alone |
+| --- | --- | --- |
+| As it is: every object lies in fresh memory | 0.98 | 1.29 |
+| **Memory touched before**, nearer to a collector that gives memory back | **0.85** | **1.07** |
+| The same without null, bounds and cast checks | 0.76 | 1.00 |
+| `malloc` for each object | 1.19 | 1.88 |
+
+No collector is part of these numbers, and it will take some of the gain. An empty program starts in about 5 ms instead of 25.
+
+The compiler runs natively and writes the same bytes as on V8. So calls, casts and allocation are fast enough, and **the answer is to go on**.
+What is slower has causes that are known:
+
+- **Short-lived small records**, up to 2.2 times slower. V8 removes them. With `malloc` clang does too, and the worst case goes from 2.2 to
+  0.6, but all other allocations get slower. So this needs the pass of our own, see [Objects that are never made](#objects-that-are-never-made).
+- **Branches that clang turns into a calculation.** That is better where a branch cannot be predicted and worse where it can, because each step
+  then waits for the one before. `substring` steps over characters that are nearly always ASCII: a hint for that takes `json` from
+  1.4 to 0.6. Clang options against such calculations in general gain as much there, but lose in sorting random numbers and in counting words, and nothing is left on average.
+  So hints belong where we know what is likely.
+- **Checks** cost about a tenth. That is the most that removing repeated ones can gain.
+
+`queens`, `list` and `bounce` are 1.1 to 1.2 times slower and were not looked into.
+
+A lesson for measuring: sorting the same numbers in every round looked twice as slow as V8. The processor had learned the comparisons by heart, which only
+helps code with branches. With other numbers each time, native is as fast or faster.
+
 ## Decisions
 
 Decided:
@@ -884,7 +913,7 @@ Recommended, to be confirmed before the stage that needs them:
 | --- | --- | --- |
 | Start | `LinkedModule` | 1 |
 | Compiler | Clang only at first | 1 |
-| Tail calls | `musttail` between functions with the same parameters, by padding where a cycle needs it. A trampoline only for function values that do not fit | 1 |
+| Tail calls | `musttail` between functions with the same parameters, by padding where a cycle needs it, also through function values. No trampoline is needed | 1, done |
 | References | Plain pointers with a low bit for `i31`, behind macros | 1 |
 | Moving objects | Never | 2 |
 | Collector | Our own, [in Twinkle](#written-in-twinkle), blocks with lines, conservative for stacks | 2, after the trial |
@@ -895,7 +924,7 @@ Recommended, to be confirmed before the stage that needs them:
 
 Open, and yours to decide:
 
-1. What result of stage 1 is good enough to go on? A proposal: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
+1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
 2. How are C functions declared, and does the same `extern` serve JavaScript and C?
@@ -909,7 +938,8 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Idea | Gain | Effort | Needs | Both |
 | --- | --- | --- | --- | --- |
 | Objects that never leave a function are not made | Large. Without it, slower than V8 in places | L | Nothing | Yes |
-| Let clang remove objects through `malloc` | Unknown | S | Stage 1 | |
+| Let clang remove objects through `malloc` | Large for short-lived records, a loss for all others | S | Measured in stage 1, not worth it as a whole | |
+| Hints for branches that are nearly always the same, such as ASCII | Large in few places | S | | |
 | Small objects on the stack | Unknown | L | Knowing what callees keep | |
 | Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |

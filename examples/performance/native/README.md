@@ -1,7 +1,7 @@
 # Benchmarks for the C backend
 
 Programs that compare native code, made through C, with the same program as Wasm on V8. They answer the
-question of [the first stage](../../../docs/plans/native-c-first-stage.md): can calls, casts and allocation be
+question of [the first stage](../../../docs/plans/archive/native-c-first-stage.md): can calls, casts and allocation be
 as fast as on V8?
 
 [AWFY](../awfy/README.md) compares Twinkle with other languages. Here both sides run the same Twinkle program, and
@@ -90,7 +90,7 @@ programs are still measured.
 | | `option_result` | One number | Results in several parts |
 | | `closures`, `map_filter_fold`, `iterators` | One call, one element | Function values, passed to the library or kept in a vector |
 | `strings` | Append, interpolate, write hex digits, look through bytes, find, split and join, compare | One piece, line, byte or comparison | Strings that grow in place, and bytes |
-| `awfy` | The programs of [AWFY](../awfy/README.md) | One solution, or one step | The mark to be reached, see [the plan](../../../docs/plans/native-c-first-stage.md#how-to-decide) |
+| `awfy` | The programs of [AWFY](../awfy/README.md) | One solution, or one step | The mark to be reached, see [the plan](../../../docs/plans/archive/native-c-first-stage.md#how-to-decide) |
 
 `awfy` runs the same functions as the suite, but with the rounds of this harness and other sizes. Left out are the
 variants with `@std.buffer` (`*_mut`), which the first C backend does not have, and those that only write the same program in another way.

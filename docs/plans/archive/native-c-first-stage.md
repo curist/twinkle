@@ -1,6 +1,8 @@
 # C backend: the first stage
 
-The experiment that [the design](../design/native-backend.md#the-first-stage) asks for: C for the
+Done. The results are in [the design](../../design/native-backend.md#what-the-first-stage-showed).
+
+The experiment that [the design](../../design/native-backend.md#the-first-stage) asks for: C for the
 `LinkedModule`, no collector, just enough of a host to run benchmarks. It answers one question, before
 anyone writes a collector: **can calls, casts and allocation be as fast as on V8?**
 
@@ -32,8 +34,8 @@ These come from the design and keep later choices open.
 - Integers wrap, shifts are masked, floats are not fused (`-ffp-contract=off`), conversions trap or saturate like the instruction.
 - `swiftcall` for functions with several results.
 - `musttail` where the parameters agree. A function that calls itself is a loop. In a cycle of functions
-  called by name the parameters are padded. A call of a function value that does not fit goes through a trampoline.
-  [Spec 7.9](../spec.md#79-calls-that-give-up-the-frame) holds at `-O0` too.
+  called by name or through function values the parameters are padded.
+  [Spec 7.9](../../spec.md#79-calls-that-give-up-the-frame) holds at `-O0` too.
 - Order of evaluation is that of the Wasm code: a value on the stack that a later instruction could change is stored first.
 
 The checking build adds `-fsanitize=address,undefined` as far as it works with the allocator, and assertions that a pointer
@@ -79,7 +81,7 @@ Two variants are measured because they decide what comes next:
 ## How to decide
 
 The mark is the time of V8 over all of AWFY, and no program more than 1.5 times slower. What misses it is looked into, and
-[the cause decides](../design/native-backend.md#decisions).
+[the cause decides](../../design/native-backend.md#decisions).
 
 ## Not in this stage
 
