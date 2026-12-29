@@ -40,6 +40,7 @@ throughput.
 | Area | Description | Status | Details |
 |------|-------------|--------|---------|
 | Performance | Track compiled-program runtime performance, compiler performance, vector/order-by work, and dataframe benchmark context | In Progress | [performance/](performance/README.md) |
+| AWFY gaps | `towers` and `bounce`, the programs furthest behind Node: what was tried, what is not known, and how to start | Planned | [towers-and-bounce.md](towers-and-bounce.md) |
 
 
 ### Later — Tooling & Ecosystem
