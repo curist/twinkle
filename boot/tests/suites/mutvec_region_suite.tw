@@ -195,6 +195,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a vector that is read under its first name too is not claimed",
+      fn() {
+        src :=
+          \\type R = .{ xs: Vector<Int>, n: Int }
+          \\fn f(n: Int) Int {
+          \\  r := R.{ xs: (collect i in 0..n { i }), n }
+          \\  ys := r.xs
+          \\  for i in 0..n { ys[i] = ys[i] + 5 }
+          \\  ys[0] * 100 + r.xs[0]
+          \\}
+          \\println(f(4))
+          \\
+        assert.equal(region_count(src), 0)
+      },
+    )
+    .test(
       "handle rebound to a fresh collect is NOT claimed (re-init, not threading)",
       fn() {
         try assert.equal(

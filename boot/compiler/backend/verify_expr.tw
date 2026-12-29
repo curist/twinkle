@@ -350,6 +350,10 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
       try ctx.reject_dead_use(target_info, "assign target")
       try ctx.verify_atom_use(atom, "assign value")
 
+      if atom == .ALitVoid and target_info.mono != .Void {
+        return ctx.verify_emptied(target_info)
+      }
+
       case ctx.infer_atom_val_type(atom) {
         .Some(vt) => try ctx.check_vec_edge(vt, target_info.wasm_type, "AAssign"),
         .None => {},
@@ -808,6 +812,14 @@ fn describe_atom(ctx: VerifyCtx, atom: PreparedAtom) String {
     },
     .ALitStr(s) => "ALitStr(${s})",
     .ALitVoid => "ALitVoid",
+  }
+}
+
+// Only a local that can be a null reference can be empty.
+fn verify_emptied(ctx: VerifyCtx, info: SlotInfo) Result<Void, String> {
+  case info.wasm_type {
+    .Ref(_, _) => .Ok({}),
+    _ => fail_slot(ctx.pf, info, "assign empties a variable that is not a reference"),
   }
 }
 

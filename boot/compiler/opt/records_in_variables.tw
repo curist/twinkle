@@ -1,0 +1,1752 @@
+//! Keeps the fields of a record in variables as long as nothing needs the record itself.
+//!
+//! The pass walks the code of a function once from start to end and follows every record that
+//! it sees made. Making one only notes what its fields are, reading a field gives what was
+//! noted, and an update notes a new record that shares the other fields. The record itself is
+//! made at the first place that needs it whole: a call, a store, a capture, `return`. After
+//! [Partial escape analysis and scalar replacement for Java](https://doi.org/10.1145/2544137.2544157).
+//!
+//! **One record stays one record.** It is made at most once on every way through the code, never
+//! where it was not made before, and all its names then mean that one. If only some of the ways
+//! that meet have made it, a variable tells whether it was, and the next place that needs it asks.
+//!
+//! **Where ways meet** and a name stands for a different record on each, these become one if none
+//! of them was made, or if all are versions of one record that exists: a variable for each field
+//! that differs. Otherwise all are made.
+//!
+//! **A loop** is walked with a guess of what is the same in every round, until it holds. A record
+//! that a round changes gets variables for the fields that differ. If a round needs the record
+//! that it starts with whole, the record is made on every way into the round.
+//!
+//! **A record that exists before the loop** is taken apart too, and stays in a variable until a
+//! round changes it. From then on the variable is empty, so that a vector in a field has one name
+//! left and is updated in place. A loop that changes nothing ends with the record it began with.
+//!
+//! **What a field holds** must not change with the variable it came from. A variable that is
+//! assigned somewhere is copied first.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom}
+use compiler.anf_analysis.{collect_pattern_bindings, op_atoms}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{FuncId, LocalId}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
+use compiler.opt.record_facts.{
+  RecordFacts, field_types, is_record, is_used_after, is_used_in_or_after, record_facts,
+}
+use compiler.opt.unused_variables.{Filled, without_unused}
+use compiler.resolver.{ResolvedEnv}
+use lib.source.span
+use lib.source.span.{Span}
+
+// ── What is known at a place in the code ────────────────────────────
+// `Parts` is a record that is followed, by its number.
+type Value = { Plain(Atom), Parts(Int) }
+
+// The value is not known if it still has to be read from the base.
+type Field = .{ value: Value?, in_base: Bool }
+
+type Rec = .{
+  ty: MonoType,
+  tid: TypeId,
+  sp: Span,
+  fields: Vector<Field>,
+  // A record that exists and has the same value in all fields marked with `in_base`. That may be
+  // all of them, and still this is another record, which is unequal if it holds NaN.
+  base: Atom?,
+  // Whether the record itself exists, and what holds it then.
+  made: Atom,
+  whole: Atom?,
+  // The body it was noted in.
+  body: Int,
+}
+
+type State = .{ names: Dict<Int, Int>, recs: Dict<Int, Rec> }
+
+// One of the ways that meet at the end of an operation or at the start of a round. `steps` and
+// `moves` are what has to be done at its end, where `mark` is.
+type Way = .{ state: State, value: Value?, mark: Int, steps: Vector<Step>, moves: Vector<Move> }
+
+// A record that is only made on some ways has a variable that is empty on the others, so that it
+// holds nothing from an earlier round. A move may copy that, but nothing looks into the record
+// before it has asked. The variable moved from is not used again: a record that two would hold is
+// made first.
+type Move = .{ target: Int, value: Atom }
+
+// How a round finds a value that the loop may change: the same in every round, in a variable of
+// its own, or a record of which this is said for each field, for whether it is made and for what
+// holds it. A `path` leads to a part: the name of the record, then the numbers of fields.
+type Plan = { Same, Own, Each(Vector<Plan>, Bool, Bool) }
+
+type Loop = .{ id: Int, next: Vector<Way>, left: Vector<Way> }
+
+type Ctx = .{ env: ResolvedEnv, ranges: Ranges }
+
+type Ranges = .{ range: Int, from: Int, step: Int }
+
+type Walk = .{
+  ctx: Ctx,
+  facts: RecordFacts,
+  types: Dict<Int, MonoType>,
+  next: Int,
+  next_rec: Int,
+  // How deep in bodies each variable starts. After the end of a body its variables are gone.
+  depths: Dict<Int, Int>,
+  depth: Int,
+  body: Int,
+  bodies: Int,
+  state: State,
+  steps: Vector<Step>,
+  // Variables that have the value of another one, or of a literal, for good.
+  same_as: Dict<Int, Atom>,
+  filled: Dict<Int, Filled>,
+  loops: Vector<Loop>,
+  // How many of `loops` can run this code again.
+  repeats: Int,
+  // For each record that was needed whole, the most loops that could repeat that.
+  needed: Dict<Int, Int>,
+  plans: Dict<Int, Dict<Int, Plan>>,
+  // Nothing gets here.
+  dead: Bool,
+  gained: Bool,
+  // No plan was found in a reasonable time.
+  gave_up: Bool,
+}
+
+no: Atom = .ALitBool(false)
+
+yes: Atom = .ALitBool(true)
+
+max_ROUNDS := 12
+
+/// The functions that changed, by their place in the module.
+pub fn records_in_variables(module: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Dict<
+  Int,
+  AnfFunctionDef,
+> {
+  ctx := Ctx.{
+    env,
+    ranges: .{
+      range: builtins.id("range").id,
+      from: builtins.id("range_from").id,
+      step: builtins.id("range_step").id,
+    },
+  }
+  changed: Dict<Int, AnfFunctionDef> = Dict.new()
+  for f, i in module.functions {
+    if ctx.may_gain(f.body, true) {
+      case ctx.change(f) {
+        .Some(g) => changed[i] = g,
+        .None => {},
+      }
+    }
+  }
+  changed
+}
+
+// Whether a record is made that is not just the result of the function. `is_last` tells whether
+// the value of `expr` is that result.
+fn may_gain(ctx: Ctx, expr: AnfExpr, is_last: Bool) Bool {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        found := case op {
+          .ARecord(_, _) => !is_result(local, rest, is_last),
+          .ARecordUpdate(_, _, _, _) => !is_result(local, rest, is_last),
+          .ACall(.AGlobalFunc(f), _) => ctx.ranges
+            .fields(f, [.ALitVoid, .ALitVoid, .ALitVoid])
+            .is_some(),
+          .AIf(_, a, b) => {
+            last := is_result(local, rest, is_last)
+            ctx.may_gain(a, last) or ctx.may_gain(b, last)
+          },
+          .AMatch(_, arms) => {
+            last := is_result(local, rest, is_last)
+            arms.any(fn(arm) { ctx.may_gain(arm.body, last) })
+          },
+          .ALoop(body) => ctx.may_gain(body, false),
+          _ => false,
+        }
+        if found {
+          return true
+        }
+        expr = rest
+      },
+      _ => return false,
+    }
+  }
+  false
+}
+
+fn is_result(local: LocalId, rest: AnfExpr, is_last: Bool) Bool {
+  case rest {
+    .Atom(a) => is_last and a == .ALocal(local),
+    .Return(a) => a == .Some(.ALocal(local)),
+    _ => false,
+  }
+}
+
+fn change(ctx: Ctx, func: AnfFunctionDef) AnfFunctionDef? {
+  first := next_local_id(func)
+  w := Walk.{
+    ctx,
+    facts: record_facts(func, ctx.env),
+    types: func.op_result_mono,
+    next: first,
+    next_rec: 0,
+    depths: Dict.new(),
+    depth: 0,
+    body: 0,
+    bodies: 0,
+    state: .{ names: Dict.new(), recs: Dict.new() },
+    steps: [],
+    same_as: Dict.new(),
+    filled: Dict.new(),
+    loops: [],
+    repeats: 0,
+    needed: Dict.new(),
+    plans: Dict.new(),
+    dead: false,
+    gained: false,
+    gave_up: false,
+  }
+  (done, body, _) := w.walk(func.body)
+  if done.gave_up or !done.gained {
+    return .None
+  }
+  func.body = without_unused(body, done.filled, first, done.facts.loops_around)
+  func.op_result_mono = done.types
+  .Some(func)
+}
+
+// ── Values ──────────────────────────────────────────────────────────
+fn fresh(w: Walk, ty: MonoType?) (Walk, LocalId) {
+  id := w.next
+  w.next = id + 1
+  case ty {
+    .Some(t) => w.types[id] = t,
+    // There can be a type of a variable that an earlier pass has removed.
+    .None => if w.types.has(id) {
+      w.types = .remove(id)
+    },
+  }
+  (w, .{ id })
+}
+
+fn push(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
+  w.steps = .append(.{ local, op, span: sp })
+  w.depths[local.id] = w.depth
+  if w.same_as.has(local.id) {
+    w.same_as = .remove(local.id)
+  }
+  w
+}
+
+// A new variable with the value of `op`.
+fn hold(w: Walk, op: AnfOp, ty: MonoType?, sp: Span) (Walk, Atom) {
+  (w1, local) := w.fresh(ty)
+  (w1.push(local, op, sp), .ALocal(local))
+}
+
+fn value_of(w: Walk, a: Atom) Value {
+  case a {
+    .ALocal(l) => case w.state.names[l.id] {
+      .Some(id) => .Parts(id),
+      .None => .Plain(w.same_as[l.id].unwrap_or(a)),
+    },
+    _ => .Plain(a),
+  }
+}
+
+// Whether the atom has the same value wherever it can be read.
+fn is_constant(w: Walk, a: Atom) Bool {
+  case a {
+    .ALocal(l) => !w.facts.assigned.has(l.id),
+    .AGlobalLocal(_) => false,
+    _ => true,
+  }
+}
+
+// The value as it is now, whatever is assigned later.
+fn as_now(w: Walk, v: Value) (Walk, Value) {
+  case v {
+    .Plain(a) => if w.is_constant(a) {
+      (w, v)
+    } else {
+      ty := case a {
+        .ALocal(l) => w.types[l.id].or_some(w.facts.types[l.id]),
+        _ => .None,
+      }
+      (w1, copy) := w.hold(.AInit(a), ty, span.unknown())
+      (w1, .Plain(copy))
+    },
+    .Parts(_) => (w, v),
+  }
+}
+
+fn note(w: Walk, r: Rec) (Walk, Int) {
+  id := w.next_rec
+  w.next_rec = id + 1
+  w.state.recs[id] = r
+  (w, id)
+}
+
+fn rec(s: State, id: Int) Rec {
+  s.recs[id].unwrap()
+}
+
+fn is_made(r: Rec) Bool {
+  r.made == yes
+}
+
+// The record that `a` holds, with its fields to be read when they are wanted.
+fn apart(w: Walk, a: Atom, ty: MonoType) (Walk, Int) {
+  (w1, v) := w.as_now(.Plain(a))
+  base := w1.whole_atom(v)
+  tid := case ty {
+    .Named(t, _) => t,
+    _ => error("records in variables: not a record"),
+  }
+  unread := Field.{ value: .None, in_base: true }
+  w1.note(.{
+    ty,
+    tid,
+    sp: span.unknown(),
+    fields: Vector.make(field_types(w.ctx.env, ty).unwrap().len(), unread),
+    base: .Some(base),
+    made: yes,
+    whole: .Some(base),
+    body: w.body,
+  })
+}
+
+// What holds a value that is not in parts, or a record that was made.
+fn whole_atom(w: Walk, v: Value) Atom {
+  case v {
+    .Plain(a) => a,
+    .Parts(id) => w.state.rec(id).whole.unwrap(),
+  }
+}
+
+fn field_type(w: Walk, r: Rec, field: Int) MonoType {
+  field_types(w.ctx.env, r.ty).unwrap()[field]
+}
+
+fn read(w: Walk, id: Int, field: Int) (Walk, Value) {
+  r := w.state.rec(id)
+  case r.fields[field].value {
+    .Some(v) => (w, v),
+    .None => {
+      get := AnfOp.ARecordGet(r.base.unwrap(), .{ id: field }, r.tid)
+      (w1, a) := w.hold(get, .Some(w.field_type(r, field)), span.unknown())
+      r.fields[field].value = .Some(.Plain(a))
+      w1.state.recs[id] = r
+      (w1, .Plain(a))
+    },
+  }
+}
+
+// ── Making a record ─────────────────────────────────────────────────
+fn made_whole(w: Walk, v: Value) (Walk, Atom) {
+  case v {
+    .Plain(a) => (w, a),
+    .Parts(id) => {
+      w = .make(id)
+      (w, w.whole_atom(v))
+    },
+  }
+}
+
+fn make(w: Walk, id: Int) Walk {
+  if w.needed[id].unwrap_or(-1) < w.repeats {
+    w.needed[id] = w.repeats
+  }
+  r := w.state.rec(id)
+  if r.is_made() {
+    return w
+  }
+
+  // At the end of a way nothing is won, the record is only made later.
+  if w.body >= 0 and r.body != w.body and r.made == no {
+    w.gained = true
+  }
+
+  // If the record was made before, so were its parts, and this makes nothing.
+  for f in r.fields {
+    case f.value {
+      .Some(.Parts(part)) => w = .make(part),
+      _ => {},
+    }
+  }
+  (w1, steps, op) := w.creation(r)
+  w = w1
+  if r.made == no {
+    for s in steps {
+      w = .push(s.local, s.op, s.span)
+    }
+    (w2, whole) := w.hold(op, .Some(r.ty), r.sp)
+    w = w2
+    r.whole = .Some(whole)
+  } else {
+    (w2, new) := w.fresh(.Some(r.ty))
+    made := followed_by(steps.append(.{ local: new, op, span: r.sp }), .Atom(.ALocal(new)))
+    ask := AnfOp.AIf(r.made, .Atom(r.whole.unwrap()), made)
+    (w3, whole) := w2.hold(ask, .Some(r.ty), r.sp)
+    w = w3
+    r.whole = .Some(whole)
+  }
+  r.made = yes
+  w.state.recs[id] = r
+  w
+}
+
+// What makes a record whose parts are made.
+fn creation(w: Walk, r: Rec) (Walk, Vector<Step>, AnfOp) {
+  changed := collect f, i in r.fields {
+    if f.in_base {
+      continue
+    }
+    i
+  }
+  if r.base.is_some() and changed.len() == 1 {
+    value := w.whole_atom(r.fields[changed[0]].value.unwrap())
+    return (w, [], .ARecordUpdate(r.base.unwrap(), .{ id: changed[0] }, value, r.tid))
+  }
+  steps: Vector<Step> = []
+  atoms: Vector<FieldAtom> = []
+  for f, i in r.fields {
+    value := case f.value {
+      .Some(v) => w.whole_atom(v),
+      .None => {
+        (w1, local) := w.fresh(.Some(w.field_type(r, i)))
+        w = w1
+        steps = .append(.{ local, op: .ARecordGet(r.base.unwrap(), .{ id: i }, r.tid), span: r.sp })
+        Atom.ALocal(local)
+      },
+    }
+    atoms = .append(.{ field: .{ id: i }, value })
+  }
+  (w, steps, .ARecord(r.tid, atoms))
+}
+
+// ── Statements ──────────────────────────────────────────────────────
+// Returns the new code and, if its end is reached, what is known there.
+fn walk(w: Walk, expr: AnfExpr) (Walk, AnfExpr, Way?) {
+  for true {
+    case expr {
+      .Let(local, op, sp, rest) => {
+        w = .statement(local, op, sp)
+        if w.gave_up {
+          return (w, expr, .None)
+        }
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  case expr {
+    .Atom(a) => {
+      if w.depth == 0 or w.dead {
+        (w1, whole) := w.made_whole(w.value_of(a))
+        return (w1, followed_by(w1.steps, .Atom(whole)), .None)
+      }
+      (w1, way) := w.end(.Some(a))
+      (w1, followed_by(w1.steps, .Atom(way.tail())), .Some(way))
+    },
+    .Return(.Some(a)) => {
+      (w1, whole) := w.made_whole(w.value_of(a))
+      (w1, followed_by(w1.steps, .Return(.Some(whole))), .None)
+    },
+    .Break(a) => {
+      (w1, way) := w.end(a)
+      if !w.dead {
+        w1.loops[w1.loops.len() - 1].left = .append(way)
+      } else {
+        (w2, whole) := w1.made_whole(way.value.unwrap_or(.Plain(.ALitVoid)))
+        return (w2, followed_by(w2.steps, .Break(a.map(fn(_) { whole }))), .None)
+      }
+      (w1, followed_by(w1.steps, .Break(a.map(fn(_) { way.tail() }))), .None)
+    },
+    .Continue => {
+      (w1, way) := w.end(.None)
+      if !w.dead {
+        w1.loops[w1.loops.len() - 1].next = .append(way)
+      }
+      (w1, followed_by(w1.steps, .Continue), .None)
+    },
+    _ => (w, followed_by(w.steps, expr), .None),
+  }
+}
+
+// The end of a way, with a mark for what is still to be done there.
+fn end(w: Walk, a: Atom?) (Walk, Way) {
+  (w1, mark) := w.fresh(.Some(.Void))
+  value := a.map(fn(x) { w.value_of(x) })
+  w1 = .push(mark, .AInit(.ALitVoid), span.unknown())
+  (w1, .{ state: w.state, value, mark: mark.id, steps: [], moves: [] })
+}
+
+fn tail(way: Way) Atom {
+  case way.value {
+    .Some(.Plain(a)) => a,
+    _ => .ALitVoid,
+  }
+}
+
+// Walks a body of an operation from `state`.
+fn walk_body(w: Walk, expr: AnfExpr, state: State) (Walk, AnfExpr, Way?) {
+  outside := w
+  w.state = state
+  w.steps = []
+  w.depth = .inc()
+  w.bodies = .inc()
+  w.body = w.bodies
+  w.repeats = repeats_of(expr, w.repeats)
+  (w1, body, way) := w.walk(expr)
+  w1.steps = outside.steps
+  w1.depth = outside.depth
+  w1.body = outside.body
+  w1.repeats = outside.repeats
+  w1.dead = outside.dead
+  (w1, body, way)
+}
+
+// How many loops can run the end of `expr` again.
+fn repeats_of(expr: AnfExpr, repeats: Int) Int {
+  for true {
+    case expr {
+      .Let(_, _, _, rest) => expr = rest,
+      .Return(_) => return 0,
+      .Break(_) => return if repeats > 0 {
+        repeats - 1
+      } else {
+        0
+      },
+      _ => return repeats,
+    }
+  }
+  repeats
+}
+
+fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
+  case op {
+    .ARecord(tid, fields) => w.new_record(local, tid, fields, sp),
+    .ARecordUpdate(base, field, value, _) => w.update(local, base, field.id, value, sp),
+    .ARecordGet(a, field, _) => case w.value_of(a) {
+      .Parts(id) => {
+        r := w.state.rec(id)
+        w.gained = w.gained or !r.is_made() or r.fields[field.id].value.is_some()
+        (w1, v) := w.read(id, field.id)
+        w1.name(local, v, sp)
+      },
+      .Plain(from) => case w.updated_variable(from) {
+        .Some(name) => {
+          (w1, id) := w.apart(from, w.facts.types[name].unwrap())
+          w1.state.names[name] = id
+          (w2, v) := w1.read(id, field.id)
+          w2.name(local, v, sp)
+        },
+        .None => w.push(local, map_operands(op, fn(_) { from }), sp),
+      },
+    },
+    .AInit(a) => w.name(local, w.value_of(a), sp),
+    .AAssign(target, a) => w.assign(local, target, w.value_of(a), sp),
+    .AMakeClosure(_, captured) => {
+      for c in captured {
+        case w.state.names[c.id] {
+          .Some(id) => {
+            w = .make(id)
+            whole := w.whole_atom(.Parts(id))
+            if whole != .ALocal(c) {
+              (w1, done) := w.fresh(.Some(.Void))
+              w = w1.push(done, .AAssign(c, whole), sp)
+            }
+          },
+          .None => {},
+        }
+      }
+      w.push(local, op, sp)
+    },
+    .ACall(.AGlobalFunc(f), args) => case w.ctx.ranges.fields(f, args) {
+      .Some(atoms) => case w.types[local.id] {
+        .Some(.Named(tid, _)) => w.new_record(
+          local,
+          tid,
+          collect a, i in atoms {
+            FieldAtom.{ field: .{ id: i }, value: a }
+          },
+          sp,
+        ),
+        _ => w.other(local, op, sp),
+      },
+      .None => w.other(local, op, sp),
+    },
+    .AIf(c, a, b) => {
+      (w0, cond_) := w.made_whole(w.value_of(c))
+      before := w0.state
+      (w1, a1, end_a) := w0.walk_body(a, before)
+      (w2, b1, end_b) := w1.walk_body(b, before)
+      (w3, in_parts) := w2.join([end_a, end_b].compact(), local, before)
+      w3.push_result(local, .AIf(cond_, a1, b1), in_parts, sp)
+    },
+    .AMatch(s, arms) => {
+      (w0, subject) := w.made_whole(w.value_of(s))
+      w = w0
+      before := w.state
+      ways: Vector<Way> = []
+      new_arms: Vector<AnfMatchArm> = []
+      for arm in arms {
+        for bound in collect_pattern_bindings(arm.pattern, Dict.new()).keys() {
+          w.depths[bound] = w.depth + 1
+        }
+        (w1, body, way) := w.walk_body(arm.body, before)
+        w = w1
+        new_arms = .append(.{ pattern: arm.pattern, body })
+        ways = .concat([way].compact())
+      }
+      (w1, in_parts) := w.join(ways, local, before)
+      w1.push_result(local, .AMatch(subject, new_arms), in_parts, sp)
+    },
+    .ALoop(body) => w.walk_loop(local, body, sp),
+    .ADefer(_) => {
+      w.gave_up = true
+      w
+    },
+    _ => w.other(local, op, sp),
+  }
+}
+
+// The variable in `a`, if it gets other values and is updated somewhere. Such a record is copied
+// at the first use of a field. After an update the variable must not be read any more: then two
+// references would lead to the vectors of its fields, and they could not be updated in place.
+fn updated_variable(w: Walk, a: Atom) Int? {
+  case a {
+    .ALocal(l) => if w.facts.updated.has(l.id) and w.facts.assigned.has(l.id) {
+      .Some(l.id)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+// The fields of the record that a call of this builtin makes.
+fn fields(r: Ranges, f: FuncId, args: Vector<Atom>) Vector<Atom>? {
+  cond {
+    f.id == r.range => .Some([.ALitInt(0), args[0], .ALitInt(1)]),
+    f.id == r.from => .Some([args[0], args[1], .ALitInt(1)]),
+    f.id == r.step => .Some([args[0], args[1], args[2]]),
+    _ => .None,
+  }
+}
+
+// The result of an operation whose value is in parts holds nothing.
+fn push_result(w: Walk, local: LocalId, op: AnfOp, in_parts: Bool, sp: Span) Walk {
+  if in_parts {
+    (w1, done) := w.fresh(.Some(.Void))
+    w1.push(done, op, sp)
+  } else {
+    w.push(local, op, sp)
+  }
+}
+
+// An operation that needs its operands whole.
+fn other(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
+  atoms := op_atoms(op)
+  known: Dict<Int, Atom> = Dict.new()
+  for a in atoms {
+    case a {
+      .ALocal(l) => {
+        (w1, whole) := w.made_whole(w.value_of(a))
+        w = w1
+        if whole != a {
+          known[l.id] = whole
+        }
+      },
+      _ => {},
+    }
+  }
+  if known.len() > 0 {
+    op = map_operands(
+      op,
+      fn(a) {
+        case a {
+          .ALocal(l) => known[l.id].unwrap_or(a),
+          _ => a,
+        }
+      },
+    )
+  }
+  w.push(local, op, sp)
+}
+
+// `local` gets its first value.
+fn name(w: Walk, local: LocalId, v: Value, sp: Span) Walk {
+  case v {
+    .Parts(id) => {
+      w.state.names[local.id] = id
+      w
+    },
+    .Plain(a) => {
+      can_stand_in := w.is_constant(a)
+        and !w.facts.assigned.has(local.id) and !w.facts.captured.has(local.id)
+      if can_stand_in {
+        w.same_as[local.id] = a
+        w
+      } else {
+        w.push(local, .AInit(a), sp)
+      }
+    },
+  }
+}
+
+fn assign(w: Walk, done: LocalId, target: LocalId, v: Value, sp: Span) Walk {
+  // The type of a variable from a pattern is not known, so such a variable stays as it is.
+  is_followed := w.facts.loops_around.has(target.id)
+  case v {
+    .Parts(id) => if is_followed {
+      w.state.names[target.id] = id
+      w.same_as[done.id] = .ALitVoid
+      return w
+    },
+    .Plain(_) => {},
+  }
+  (w1, whole) := w.made_whole(v)
+  if is_followed and w1.state.names.has(target.id) {
+    w1.state.names = .remove(target.id)
+  }
+  w1.push(done, .AAssign(target, whole), sp)
+}
+
+fn new_record(w: Walk, local: LocalId, tid: TypeId, given: Vector<FieldAtom>, sp: Span) Walk {
+  fields := Vector.make(given.len(), Field.{ value: .None, in_base: false })
+  for f in given {
+    (w1, v) := w.as_now(w.value_of(f.value))
+    w = w1
+    fields[f.field.id].value = .Some(v)
+  }
+  (w1, id) := w.note(.{
+    ty: w.types[local.id].unwrap(),
+    tid,
+    sp,
+    fields,
+    base: .None,
+    made: no,
+    whole: .None,
+    body: w.body,
+  })
+  w1.state.names[local.id] = id
+  w1
+}
+
+fn update(w: Walk, local: LocalId, from: Atom, field: Int, value: Atom, sp: Span) Walk {
+  (w1, v) := w.as_now(w.value_of(value))
+  (w2, old) := case w1.value_of(from) {
+    .Parts(id) => (w1, id),
+    .Plain(a) => {
+      (opened, id) := w1.apart(a, w.types[local.id].unwrap())
+      case w1.updated_variable(a) {
+        .Some(name) => opened.state.names[name] = id,
+        .None => {},
+      }
+      (opened, id)
+    },
+  }
+  r := w2.state.rec(old)
+  if !r.is_made() {
+    w2.gained = true
+  }
+  r.fields[field] = .{ value: .Some(v), in_base: false }
+  r.made = no
+  r.whole = .None
+  r.sp = sp
+  r.body = w.body
+  (w3, id) := w2.note(r)
+  w3.state.names[local.id] = id
+  w3
+}
+
+// ── Where ways meet ─────────────────────────────────────────────────
+// Goes to the end of the way, to add steps there.
+fn at_end(w: Walk, way: Way) Walk {
+  w.state = way.state
+  w.steps = way.steps
+  w.depth = .inc()
+  w.body = -1
+  w
+}
+
+// Goes back to where `was` is, with the way as it is now.
+fn back(w: Walk, was: Walk, way: Way) (Walk, Way) {
+  way.state = w.state
+  way.steps = w.steps
+  w.state = was.state
+  w.steps = was.steps
+  w.depth = was.depth
+  w.body = was.body
+  (w, way)
+}
+
+type Meeting = .{
+  w: Walk,
+  ways: Vector<Way>,
+  // For each way: the group that each record belongs to, by the ids of its records.
+  groups: Vector<Dict<Int, String>>,
+  visited: Dict<String, Bool>,
+  made_one: Bool,
+  // The records after the meeting.
+  recs: Dict<Int, Rec>,
+  by_group: Dict<String, Int>,
+}
+
+// Sets the state after an operation whose ways are `ways`. The result tells whether the value of
+// the operation, `local`, is a record in parts.
+fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) {
+  if ways.len() == 0 {
+    w.state = before
+    w.dead = true
+    return (w, false)
+  }
+  names: Dict<Int, Bool> = Dict.new()
+  for way in ways {
+    for name in way.state.names.keys() {
+      if is_used_after(w.facts, name, local.id) {
+        names[name] = true
+      }
+    }
+  }
+  in_parts := ways.any(fn(way) { way.value.map(is_parts).unwrap_or(false) })
+  if in_parts and is_used_after(w.facts, local.id, local.id) {
+    names[local.id] = true
+  }
+  w.state = .{ names: Dict.new(), recs: Dict.new() }
+  if names.len() == 0 and !in_parts {
+    return (w, false)
+  }
+
+  followed := names.keys()
+  tuples := collect name in followed {
+    collect way in ways {
+      if name == local.id {
+        way.value.unwrap()
+      } else {
+        way.state.value_of_name(name)
+      }
+    }
+  }
+  m := Meeting.{
+    w,
+    ways,
+    groups: [],
+    visited: Dict.new(),
+    made_one: true,
+    recs: Dict.new(),
+    by_group: Dict.new(),
+  }
+  for m.made_one {
+    m.made_one = false
+    m.visited = Dict.new()
+    m.groups = Vector.make(ways.len(), Dict.new())
+    for t in tuples {
+      m = .settle(t)
+    }
+  }
+  after: Dict<Int, Int> = Dict.new()
+  for name, i in followed {
+    if m.is_in_parts(tuples[i]) {
+      (m1, id) := m.merged(tuples[i])
+      m = m1
+      after[name] = id
+    } else if name == local.id {
+      in_parts = false
+    } else {
+      m.ways = collect way, k in m.ways {
+        way.moved(.{ id: name }, way.state.atom_of(tuples[i][k]))
+      }
+    }
+  }
+  w = m.w
+  w.state = .{ names: after, recs: m.recs }
+  for way in m.ways {
+    value: Atom? = case way.value {
+      .Some(.Parts(id)) => if in_parts {
+        .None
+      } else {
+        way.state.rec(id).whole
+      },
+      _ => .None,
+    }
+    w = .fill(way, value, in_parts)
+  }
+  (w, in_parts)
+}
+
+fn is_parts(v: Value) Bool {
+  case v {
+    .Parts(_) => true,
+    _ => false,
+  }
+}
+
+fn value_of_name(s: State, name: Int) Value {
+  case s.names[name] {
+    .Some(id) => .Parts(id),
+    .None => .Plain(.ALocal(.{ id: name })),
+  }
+}
+
+fn atom_of(s: State, v: Value) Atom {
+  case v {
+    .Plain(a) => a,
+    .Parts(id) => s.rec(id).whole.unwrap(),
+  }
+}
+
+fn moved(way: Way, target: LocalId, value: Atom) Way {
+  if value != .ALocal(target) {
+    way.moves = .append(.{ target: target.id, value })
+  }
+  way
+}
+
+fn set(w: Walk, target: LocalId, value: Atom) Walk {
+  (w1, done) := w.fresh(.Some(.Void))
+  w1.push(done, .AAssign(target, value), span.unknown())
+}
+
+fn has_atom(targets: Dict<Int, Bool>, a: Atom) Bool {
+  case a {
+    .ALocal(l) => targets.has(l.id),
+    _ => false,
+  }
+}
+
+// The moves of one way happen at the same time.
+fn fill(w: Walk, way: Way, value: Atom?, no_value: Bool) Walk {
+  targets: Dict<Int, Bool> = Dict.new()
+  for m in way.moves {
+    targets[m.target] = true
+  }
+  was := w
+  w = .at_end(way)
+  moves := way.moves
+  for m, i in moves {
+    if has_atom(targets, m.value) {
+      (w1, copy) := w.hold(.AInit(m.value), w.types[m.target], span.unknown())
+      w = w1
+      moves[i].value = copy
+    }
+  }
+  for m in moves {
+    w = .set(.{ id: m.target }, m.value)
+  }
+  (w2, filled) := w.back(was, way)
+  w2.filled[way.mark] = .{
+    steps: filled.steps,
+    value: if no_value {
+      .Some(.ALitVoid)
+    } else {
+      value
+    },
+  }
+  w2
+}
+
+// The number of the record that all values are, or -1.
+fn same_record(values: Vector<Value>) Int {
+  same := -1
+  for v, i in values {
+    case v {
+      .Parts(id) => if i == 0 {
+        same = id
+      } else if same != id {
+        return -1
+      },
+      .Plain(_) => return -1,
+    }
+  }
+  same
+}
+
+fn group_of(values: Vector<Value>) String {
+  same := same_record(values)
+  if same >= 0 {
+    return "${same}"
+  }
+  key := ""
+  for v in values {
+    key = case v {
+      .Parts(id) => "${key}${id},",
+      .Plain(_) => "${key}_,",
+    }
+  }
+  key
+}
+
+fn not_made(s: State, v: Value) Bool {
+  case v {
+    .Parts(id) => !s.rec(id).is_made(),
+    .Plain(_) => false,
+  }
+}
+
+fn make_at(m: Meeting, way: Int, id: Int) Meeting {
+  (w, changed) := m.w.at_end(m.ways[way]).make(id).back(m.w, m.ways[way])
+  m.w = w
+  m.ways[way] = changed
+  m.made_one = true
+  m
+}
+
+// Makes what cannot stay in parts: a record that others of its group are made of already, and
+// one that belongs to two groups, which would become two records.
+fn settle(m: Meeting, values: Vector<Value>) Meeting {
+  if !values.any(is_parts) {
+    return m
+  }
+  key := group_of(values)
+  if m.visited.has(key) {
+    return m
+  }
+  m.visited[key] = true
+  same := same_record(values)
+  if same < 0 and !m.are_versions(values) {
+    found := false
+    for v, i in values {
+      found = found or !m.ways[i].state.not_made(v)
+    }
+    if found {
+      for v, i in values {
+        case v {
+          .Parts(id) => if m.ways[i].state.not_made(v) {
+            m = .make_at(i, id)
+          },
+          .Plain(_) => {},
+        }
+      }
+      return m
+    }
+  }
+
+  for v, i in values {
+    case v {
+      .Parts(id) => if m.ways[i].state.not_made(v) {
+        case m.groups[i].get(id) {
+          .Some(other) => if other != key {
+            m = .make_at(i, id)
+          },
+          .None => m.groups[i][id] = key,
+        }
+      },
+      .Plain(_) => {},
+    }
+  }
+
+  for tuple in m.fields_of(values) {
+    if tuple.any(is_parts) {
+      m = .settle(tuple)
+    }
+  }
+  m
+}
+
+// For each field what it is on each way. One that is not read yet is nothing in parts.
+fn fields_of(m: Meeting, values: Vector<Value>) Vector<Vector<Value>> {
+  recs := collect v, i in values {
+    case v {
+      .Parts(id) => m.ways[i].state.rec(id),
+      .Plain(_) => return [],
+    }
+  }
+  collect _, f in recs[0].fields {
+    collect r in recs {
+      r.fields[f].value.unwrap_or(.Plain(.ALitVoid))
+    }
+  }
+}
+
+// Whether some ways have a record that exists, and the others updates of it that were not made.
+fn are_versions(m: Meeting, values: Vector<Value>) Bool {
+  base: Atom? = .None
+  updated := false
+  for v, i in values {
+    case v {
+      .Parts(id) => {
+        r := m.ways[i].state.rec(id)
+        if r.base.is_none() or i > 0 and r.base != base {
+          return false
+        }
+        base = r.base
+        updated = updated or !r.is_made()
+      },
+      .Plain(_) => return false,
+    }
+  }
+  updated
+}
+
+fn is_in_parts(m: Meeting, values: Vector<Value>) Bool {
+  if same_record(values) >= 0 or m.are_versions(values) {
+    return true
+  }
+  for v, i in values {
+    if !m.ways[i].state.not_made(v) {
+      return false
+    }
+  }
+  true
+}
+
+fn is_in_reach(w: Walk, a: Atom) Bool {
+  case a {
+    .ALocal(l) => w.depths[l.id].unwrap_or(0) <= w.depth,
+    _ => true,
+  }
+}
+
+// One atom for what each way has. What a way does not have is empty.
+fn one_of(m: Meeting, atoms: Vector<Atom?>, ty: MonoType) (Meeting, Atom) {
+  first := atoms.find_map(fn(a) { a }).unwrap()
+  if atoms.all(fn(a) { a == .Some(first) }) and m.w.is_in_reach(first) {
+    return (m, first)
+  }
+  (w, local) := m.w.fresh(.Some(ty))
+  w.depths[local.id] = w.depth
+  m.w = w
+  m.ways = collect way, i in m.ways {
+    case atoms[i] {
+      .Some(a) => way.moved(local, a),
+      .None => way.moved(local, .ALitVoid),
+    }
+  }
+  (m, .ALocal(local))
+}
+
+fn one_value(m: Meeting, values: Vector<Value>, ty: MonoType) (Meeting, Value) {
+  if m.is_in_parts(values) {
+    (m1, id) := m.merged(values)
+    return (m1, .Parts(id))
+  }
+  atoms := collect v, i in values {
+    Option.Some(m.ways[i].state.atom_of(v))
+  }
+  (m1, a) := m.one_of(atoms, ty)
+  (m1, .Plain(a))
+}
+
+// The record that the ones of a group become.
+fn merged(m: Meeting, values: Vector<Value>) (Meeting, Int) {
+  key := group_of(values)
+  case m.by_group[key] {
+    .Some(id) => return (m, id),
+    .None => {},
+  }
+  same := same_record(values)
+  id := same
+  if same < 0 {
+    id = m.w.next_rec
+    m.w.next_rec = id + 1
+  }
+  m.by_group[key] = id
+
+  recs := collect v, i in values {
+    case v {
+      .Parts(r) => m.ways[i].state.rec(r),
+      .Plain(_) => error("records in variables: a record of a group is not in parts"),
+    }
+  }
+  r := recs[0]
+  r.body = m.w.body
+
+  // The object, and whether there is one.
+  wholes := recs.map(fn(x) { x.whole })
+  (m1, made) := m.one_of(recs.map(fn(x) { Option.Some(x.made) }), .Bool)
+  m = m1
+  r.made = made
+  r.whole = .None
+  if wholes.any(fn(x) { x.is_some() }) {
+    (m2, whole) := m.one_of(wholes, r.ty)
+    m = m2
+    r.whole = .Some(whole)
+  }
+
+  // A base is good for all if it is the same. An object has all its fields.
+  one_base := recs.all(fn(x) { x.base == r.base })
+  if r.is_made() and !(one_base and r.base.is_some() and m.w.is_in_reach(r.base.unwrap())) {
+    r.base = r.whole
+    r.fields = collect f in r.fields {
+      f.in_base = true
+      f
+    }
+    recs = collect x in recs {
+      x.fields = r.fields
+      x
+    }
+  } else if one_base and r.base.is_some() {
+    (m3, base) := m.one_of(recs.map(fn(x) { x.base }), r.ty)
+    m = m3
+    r.base = .Some(base)
+  } else {
+    r.base = .None
+  }
+
+  for _, i in r.fields {
+    in_base := r.base.is_some() and recs.all(fn(x) { x.fields[i].in_base })
+    known: Vector<Value> = []
+    if in_base {
+      known = m.known_of(values, i)
+      if known.len() < values.len() or !m.is_one_already(known) {
+        r.fields[i] = .{ value: .None, in_base: true }
+        continue
+      }
+    } else {
+      for v, k in values {
+        case v {
+          .Parts(of) => {
+            (at_way, x) := m.w.at_end(m.ways[k]).read(of, i)
+            (w, way) := at_way.back(m.w, m.ways[k])
+            m.w = w
+            m.ways[k] = way
+            known = .append(x)
+          },
+          .Plain(_) => {},
+        }
+      }
+    }
+    (m4, value) := m.one_value(known, m.w.field_type(r, i))
+    m = m4
+    r.fields[i] = .{ value: .Some(value), in_base }
+  }
+  m.recs[id] = r
+  (m, id)
+}
+
+// The values of a field on the ways that have read it.
+fn known_of(m: Meeting, values: Vector<Value>, field: Int) Vector<Value> {
+  out: Vector<Value> = []
+  for v, i in values {
+    case v {
+      .Parts(id) => case m.ways[i].state.rec(id).fields[field].value {
+        .Some(x) => out = .append(x),
+        .None => {},
+      },
+      .Plain(_) => {},
+    }
+  }
+  out
+}
+
+fn is_one_already(m: Meeting, values: Vector<Value>) Bool {
+  case values[0] {
+    .Plain(a) => values.all(fn(v) { v == values[0] }) and m.w.is_in_reach(a),
+    .Parts(_) => same_record(values) >= 0,
+  }
+}
+
+// ── Loops ───────────────────────────────────────────────────────────
+fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
+  before := w.state
+  steps := w.steps
+  needed := w.needed
+  assigned := w.facts.loops[local.id].unwrap().assigned.filter(fn(r) { is_used_in_or_after(
+    w.facts,
+    r,
+    local.id,
+  ) })
+
+  // Records that a round needs whole and that no round changes.
+  first: Vector<Int> = []
+  for _ in 0..max_ROUNDS {
+    w.state = before.only_used_in_or_after(w.facts, local.id)
+    w.steps = steps
+    w.needed = Dict.new()
+    for id in first {
+      w = .make(id)
+    }
+    w = .open_loop(local.id, assigned)
+    opened := w.state
+    outer := w.repeats
+    w.loops = .append(.{ id: local.id, next: [], left: [] })
+    w.repeats = w.loops.len()
+    (w1, new_body, way) := w.walk_body(body, opened)
+    w = w1
+    if w.gave_up {
+      return w
+    }
+    level := w.loops.len()
+    l := w.loops[level - 1]
+    w.loops = .drop_last()
+    w.repeats = outer
+    l.next = .concat([way].compact())
+
+    check := w.check_round(local.id, assigned, before, opened, l.next, level)
+    if check.holds and check.first.len() == 0 {
+      for id, n in w.needed {
+        if needed[id].unwrap_or(-1) < n {
+          needed[id] = n
+        }
+      }
+      w.needed = needed
+      plans := w.plans[local.id].unwrap_or(Dict.new())
+      for next in l.next {
+        w = .next_round(next, plans, opened)
+      }
+      (w2, in_parts) := w.join(l.left, local, before)
+      return w2.push_result(local, .ALoop(new_body), in_parts, sp)
+    }
+    w.plans[local.id] = check.plans
+    first = .concat(check.first)
+  }
+  w.gave_up = true
+  w
+}
+
+fn only_used_in_or_after(s: State, facts: RecordFacts, op: Int) State {
+  for name in s.names.keys() {
+    if !is_used_in_or_after(facts, name, op) {
+      s.names = .remove(name)
+    }
+  }
+  s
+}
+
+// The plan to start with: a record of a type that the loop makes is taken apart.
+fn first_plan(w: Walk, ty: MonoType, made: Dict<Int, Bool>, otherwise: Plan) Plan {
+  case ty {
+    .Named(tid, _) => if made.has(tid.id) and is_record(w.ctx.env, ty) {
+      .Each(
+        collect t in field_types(w.ctx.env, ty).unwrap() {
+          w.first_plan(t, made, .Same)
+        },
+        false,
+        false,
+      )
+    } else {
+      otherwise
+    },
+    _ => otherwise,
+  }
+}
+
+// Gives the variables of the loop their first values, and sets the state that every round
+// starts with.
+fn open_loop(w: Walk, loop: Int, assigned: Vector<Int>) Walk {
+  plans := w.plans[loop].unwrap_or(Dict.new())
+  for r in assigned {
+    if !plans.has(r) {
+      made := w.facts.loops[loop].unwrap().made
+      plans[r] = w.first_plan(w.facts.types[r].unwrap(), made, .Own)
+    }
+  }
+  w.plans[loop] = plans
+
+  // One record that would be opened twice becomes two, so it is made before.
+  claims: Vector<Claim> = []
+  for name, id in w.state.names {
+    if !plans.has(name) {
+      claims = .concat(w.state.claims(.Same, .Parts(id), [name]))
+    }
+  }
+  for r in assigned {
+    claims = .concat(w.state.claims(plans[r].unwrap(), w.state.value_of_name(r), [r]))
+  }
+  for c in shared(claims) {
+    w = .make(c.id)
+  }
+
+  for r in assigned {
+    v := w.state.value_of_name(r)
+    case plans[r].unwrap() {
+      .Own => {
+        (w1, whole) := w.made_whole(v)
+        w = w1
+        if w.state.names.has(r) {
+          w.state.names = .remove(r)
+        }
+        if whole != .ALocal(.{ id: r }) {
+          (w2, done) := w.fresh(.Some(.Void))
+          w = w2.push(done, .AAssign(.{ id: r }, whole), span.unknown())
+        }
+      },
+      plan => {
+        (w1, id) := w.open(loop, plan, v, w.facts.types[r].unwrap(), [r])
+        w1.state.names[r] = id
+        w = w1
+      },
+    }
+  }
+  w
+}
+
+// A record in a place where it is taken apart, or in one where it stays the same.
+type Claim = .{ id: Int, path: Vector<Int>, stays: Bool }
+
+fn claims(s: State, plan: Plan, v: Value, path: Vector<Int>) Vector<Claim> {
+  case v {
+    .Parts(id) => {
+      r := s.rec(id)
+      case plan {
+        .Own => [],
+        _ => {
+          out: Vector<Claim> = if r.is_made() {
+            []
+          } else {
+            [.{ id, path, stays: plan == .Same }]
+          }
+          for f, i in r.fields {
+            case f.value {
+              .Some(x) => out = .concat(s.claims(plan.of_field(i), x, path.append(i))),
+              .None => {},
+            }
+          }
+          out
+        },
+      }
+    },
+    .Plain(_) => [],
+  }
+}
+
+fn of_field(p: Plan, i: Int) Plan {
+  case p {
+    .Each(fields, _, _) => fields[i],
+    _ => p,
+  }
+}
+
+// The claims to a record that has several, unless it just stays the same.
+fn shared(claims: Vector<Claim>) Vector<Claim> {
+  count: Dict<Int, Int> = Dict.new()
+  opened: Dict<Int, Bool> = Dict.new()
+  for c in claims {
+    count[c.id] = count[c.id].unwrap_or(0) + 1
+    if !c.stays {
+      opened[c.id] = true
+    }
+  }
+  claims.filter(fn(c) { opened.has(c.id) and count[c.id].unwrap() > 1 })
+}
+
+fn changes(p: Plan) Bool {
+  case p {
+    .Same => false,
+    .Own => true,
+    .Each(fields, made, whole) => made or whole or fields.any(changes),
+  }
+}
+
+// The record with which a round starts.
+fn open(w: Walk, loop: Int, plan: Plan, v: Value, ty: MonoType, path: Vector<Int>) (Walk, Int) {
+  (w0, old) := case v {
+    .Parts(id) => (w, id),
+    .Plain(a) => w.apart(a, ty),
+  }
+  w = w0
+  (plans, own_made, own_whole) := case plan {
+    .Each(fields, made, whole) => (fields, made, whole),
+    _ => error("records in variables: a loop has no plan for a record"),
+  }
+  types := field_types(w.ctx.env, ty).unwrap()
+  fields: Vector<Field> = []
+  for p, i in plans {
+    (w1, x) := w.read(old, i)
+    w = w1
+    is_changed := p.changes()
+    case p {
+      .Same => {},
+      .Own => {
+        (w2, whole) := w.made_whole(x)
+        (w3, own) := w2.hold(.AInit(whole), .Some(types[i]), span.unknown())
+        w = w3
+        x = .Plain(own)
+      },
+      .Each(_, _, _) => {
+        (w2, part) := w.open(loop, p, x, types[i], path.append(i))
+        w = w2
+        x = .Parts(part)
+      },
+    }
+    in_base := w.state.rec(old).fields[i].in_base and !is_changed
+    fields = .append(.{ value: .Some(x), in_base })
+  }
+  r := w.state.rec(old)
+  r.fields = fields
+  r.body = -1
+
+  // Without an object at the start and after every round there is nothing to ask.
+  if own_made and (own_whole or r.whole.is_some()) {
+    (w1, made) := w.hold(.AInit(r.made), .Some(.Bool), span.unknown())
+    w = w1
+    r.made = made
+  }
+  if own_whole {
+    case r.whole {
+      .Some(whole) => {
+        (w1, own) := w.hold(.AInit(whole), .Some(ty), span.unknown())
+        w = w1
+        r.whole = .Some(own)
+      },
+      .None => {
+        // Empty until a round has made a record.
+        (w1, local) := w.fresh(.Some(ty))
+        w1.depths[local.id] = w.depth
+        w = w1.set(local, .ALitVoid)
+        r.whole = .Some(.ALocal(local))
+      },
+    }
+  }
+  w.note(r)
+}
+
+type Check = .{ holds: Bool, plans: Dict<Int, Plan>, first: Vector<Int> }
+
+// Compares what every round starts with to what the rounds leave.
+fn check_round(
+  w: Walk,
+  loop: Int,
+  assigned: Vector<Int>,
+  before: State,
+  opened: State,
+  next: Vector<Way>,
+  level: Int,
+) Check {
+  plans := w.plans[loop].unwrap_or(Dict.new())
+  holds := true
+  first: Vector<Int> = []
+  c := Comparison.{ needed: w.needed, level, opened, left: opened }
+  for r in assigned {
+    old := plans[r].unwrap()
+    plan := old
+    if plan != .Own {
+      c.left = opened
+      plan = c.compare(plan, opened.value_of_name(r), opened.value_of_name(r))
+      for way in next {
+        c.left = way.state
+        plan = c.compare(plan, opened.value_of_name(r), way.state.value_of_name(r))
+      }
+    }
+    plans[r] = plan
+  }
+  for way in next {
+    claims: Vector<Claim> = []
+    for name, id in opened.names {
+      if !plans.has(name) {
+        claims = .concat(way.state.claims(.Same, .Parts(id), [name]))
+      }
+    }
+    for r in assigned {
+      claims = .concat(way.state.claims(plans[r].unwrap(), way.state.value_of_name(r), [r]))
+    }
+    for x in shared(claims) {
+      if x.stays {
+        if before.recs.has(x.id) and !first.contains(x.id) {
+          first = .append(x.id)
+        }
+      } else {
+        plans[x.path[0]] = .unwrap().with_own(x.path, 1)
+      }
+    }
+  }
+  old_plans := w.plans[loop].unwrap_or(Dict.new())
+  for r in assigned {
+    holds = holds and plans[r].unwrap() == old_plans[r].unwrap()
+  }
+
+  // Records from before the loop that the end of a round would make, each time.
+  for way in next {
+    for r in assigned {
+      for id in way.state.made_for(plans[r].unwrap(), way.state.value_of_name(r)) {
+        if before.recs.has(id) and !first.contains(id) {
+          first = .append(id)
+        }
+      }
+    }
+  }
+
+  // Records from before the loop that no round changes, only makes.
+  for id, r in opened.recs {
+    if !r.is_made() and before.recs.has(id) and !first.contains(id) {
+      is_needed := w.needed[id].unwrap_or(-1) >= level
+      if is_needed or next.any(fn(way) { way.state.has_made(id, r.made) }) {
+        first = .append(id)
+      }
+    }
+  }
+  .{ holds, plans, first }
+}
+
+// What has to be made at the end of a round, so that `plan` finds the value `v`.
+fn made_for(s: State, plan: Plan, v: Value) Vector<Int> {
+  id := case v {
+    .Parts(id) => id,
+    .Plain(_) => return [],
+  }
+  r := s.rec(id)
+  out: Vector<Int> = []
+  if plan == .Own {
+    if r.is_made() {
+      return []
+    }
+    out = .append(id)
+  }
+  if plan != .Same {
+    for f, i in r.fields {
+      case f.value {
+        .Some(x) => out = .concat(s.made_for(plan.of_field(i), x)),
+        .None => {},
+      }
+    }
+  }
+  out
+}
+
+// Whether the record may have been made since `made` was true of it.
+fn has_made(s: State, id: Int, made: Atom) Bool {
+  case s.recs[id] {
+    .Some(r) => r.made != made,
+    // Nothing leads to it any more.
+    .None => false,
+  }
+}
+
+fn with_own(p: Plan, path: Vector<Int>, from: Int) Plan {
+  if from >= path.len() {
+    return .Own
+  }
+  case p {
+    .Each(fields, made, whole) => {
+      i := path[from]
+      fields[i] = .with_own(path, from + 1)
+      .Each(fields, made, whole)
+    },
+    _ => .Own,
+  }
+}
+
+type Comparison = .{ needed: Dict<Int, Int>, level: Int, opened: State, left: State }
+
+// The plan for a value that is `a` at the start of a round and `b` at the end.
+fn compare(c: Comparison, plan: Plan, a: Value, b: Value) Plan {
+  case plan {
+    .Own => .Own,
+    .Same => case (a, b) {
+      (.Plain(x), .Plain(y)) => if x == y {
+        .Same
+      } else {
+        .Own
+      },
+      (.Parts(i), .Parts(j)) => cond {
+        i == j => .Same,
+        c.left.rec(j).is_made() => .Own,
+        _ => c.compare(c.opened.rec(i).all_the_same(), a, b),
+      },
+      (.Plain(x), .Parts(j)) => {
+        r := c.left.rec(j)
+        cond {
+          !r.is_made() => r.all_the_same(),
+          r.whole == .Some(x) => .Same,
+          _ => .Own,
+        }
+      },
+      (.Parts(_), .Plain(_)) => .Own,
+    },
+    .Each(fields, made, whole) => {
+      i := case a {
+        .Parts(id) => id,
+        .Plain(_) => return plan,
+      }
+      if c.needed[i].unwrap_or(-1) >= c.level {
+        return .Own
+      }
+      j := case b {
+        .Parts(id) => id,
+        .Plain(_) => return .Own,
+      }
+      old := c.opened.rec(i)
+      new := c.left.rec(j)
+      if i != j and new.is_made() {
+        return .Own
+      }
+      plans := collect p, f in fields {
+        x := new.fields[f]
+        from_same_base := x.in_base and old.fields[f].in_base and new.base == old.base
+        if i == j or from_same_base {
+          p
+        } else {
+          c.compare(p, old.fields[f].value.unwrap(), x.value.unwrap_or(.Plain(.ALitVoid)))
+        }
+      }
+      .Each(plans, made or new.made != old.made, whole or new.whole != old.whole)
+    },
+  }
+}
+
+fn all_the_same(r: Rec) Plan {
+  .Each(r.fields.map(fn(_) { Plan.Same }), false, false)
+}
+
+// Gives the variables of the loop their values for the next round, at the end of `way`.
+fn next_round(w: Walk, way: Way, plans: Dict<Int, Plan>, opened: State) Walk {
+  was := w
+  w = .at_end(way)
+  moves: Vector<Move> = []
+  for r, plan in plans {
+    v := w.state.value_of_name(r)
+    if plan == .Own {
+      (w1, whole) := w.made_whole(v)
+      w = w1
+      moves = .append(.{ target: r, value: whole })
+    } else if opened.names.has(r) {
+      (w1, more) := w.moves_to(plan, opened, opened.value_of_name(r), v)
+      w = w1
+      moves = .concat(more)
+    }
+  }
+  (w2, way2) := w.back(was, way)
+  for m in moves {
+    way2 = .moved(.{ id: m.target }, m.value)
+  }
+  w2.fill(way2, .None, false)
+}
+
+fn moves_to(w: Walk, plan: Plan, opened: State, a: Value, b: Value) (Walk, Vector<Move>) {
+  case plan {
+    .Same => (w, []),
+    .Own => {
+      (w1, whole) := w.made_whole(b)
+      (w1, move_to(opened.atom_of(a), whole))
+    },
+    .Each(plans, made, whole) => case (a, b) {
+      (.Parts(i), .Parts(j)) => {
+        moves: Vector<Move> = []
+        old := opened.rec(i)
+        if i != j {
+          for p, f in plans {
+            if p.changes() {
+              (w1, x) := w.read(j, f)
+              (w2, more) := w1.moves_to(p, opened, old.fields[f].value.unwrap(), x)
+              w = w2
+              moves = .concat(more)
+            }
+          }
+        }
+        new := w.state.rec(j)
+        if made and new.made != old.made {
+          moves = .concat(move_to(old.made, new.made))
+        }
+        if whole {
+          moves = .concat(move_to(old.whole.unwrap(), new.whole.unwrap_or(.ALitVoid)))
+        }
+        (w, moves)
+      },
+      _ => error("records in variables: a round leaves a record whole"),
+    },
+  }
+}
+
+fn move_to(target: Atom, value: Atom) Vector<Move> {
+  case target {
+    .ALocal(l) => [.{ target: l.id, value }],
+    _ => error("records in variables: a loop changes a constant"),
+  }
+}

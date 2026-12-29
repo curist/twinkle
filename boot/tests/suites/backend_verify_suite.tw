@@ -333,6 +333,26 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a variable can be emptied if it is a reference",
+      fn() {
+        emptied := fn(ty: MonoType) {
+          body: AnfExpr = .Let(
+            lid(11),
+            .AAssign(lid(0), .ALitVoid),
+            span.unknown(),
+            .Atom(.ALitVoid),
+          )
+          types := mk_mono_map([11], [MonoType.Void])
+          prepared_module([mk_param(0, ty)], body, types, .Void)
+        }
+        env := empty_env()
+        try assert.is_ok(
+          verify_prepared_module(emptied(.String), backend_context(env), empty_builtins()),
+        )
+        verify_err(emptied(.Int), "empties a variable that is not a reference")
+      },
+    )
+    .test(
       "void function returning value is rejected",
       fn() {
         body: AnfExpr = .Return(.Some(.ALitInt(1)))

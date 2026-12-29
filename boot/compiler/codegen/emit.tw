@@ -2135,7 +2135,14 @@ fn emit_op(
 
       // AAssign produces void; the result slot is never inspected, so skip
       // materializing the i31(0) sentinel (dead store in every rebinding).
-      emit_copy(atom, lookup_slot(ctx, target), ctx, buf)
+      entry := lookup_slot(ctx, target)
+      if atom == .ALitVoid and entry.mono != .Void {
+        case entry.val_type {
+          .Ref(_, heap) => return buf.append(.RefNull(heap)).append(.LocalSet(entry.index)),
+          _ => error("emit: L${entry.index} is emptied, but is not a reference"),
+        }
+      }
+      emit_copy(atom, entry, ctx, buf)
     },
     .AGlobalSet(gid, atom) => case ctx.registry.module_globals[gid.id] {
       .Some(gentry) => {

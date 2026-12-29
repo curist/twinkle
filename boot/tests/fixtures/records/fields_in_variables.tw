@@ -1,0 +1,279 @@
+// The fields of records keep the values that they were given, whatever happens to the variables
+// they came from, and to other records.
+type P = .{ x: Int, y: Int }
+
+fn to_string(p: P) String {
+  "(${p.x} ${p.y})"
+}
+
+type Q = .{ p: P, name: String, n: Int }
+
+type V = .{ items: Vector<Int>, seen: Dict<String, Int>, n: Int }
+
+fn at_least(n: Int) Int {
+  if n > 100 {
+    at_least(n - 1)
+  } else {
+    n
+  }
+}
+
+fn stale(n: Int) String {
+  a := at_least(n)
+  p := P.{ x: a, y: a + 1 }
+  a = 50
+  q := P.{ x: a, y: p.x }
+  a = 60
+  p.x = a
+  a = 70
+  "${p.x} ${p.y} ${q.x} ${q.y} ${a}"
+}
+
+fn stale_in_a_loop(n: Int) String {
+  a := 1
+  p := P.{ x: a, y: 0 }
+  out := ""
+  for i in 0..n {
+    p = .{ x: a, y: p.x }
+    a = a * 2 + i
+    out = "${out}${p.x},${p.y},${a};"
+  }
+  out
+}
+
+fn stale_after_a_branch(n: Int) String {
+  a := at_least(n)
+  p := if a > 2 {
+    P.{ x: a, y: 1 }
+  } else {
+    P.{ x: 1, y: a }
+  }
+  if a > 1 {
+    a = 0
+  }
+  q := P.{ x: p.y, y: a }
+  a = 9
+  "${p.x} ${p.y} ${q.x} ${q.y}"
+}
+
+fn other_place(n: Int) String {
+  a := P.{ x: 1, y: 2 }
+  b := P.{ x: 3, y: 4 }
+  c := P.{ x: 5, y: 6 }
+  for i in 0..n {
+    first := a
+    a = b
+    b = c
+    c = .{ x: first.y, y: first.x + i }
+  }
+  "${a} ${b} ${c}"
+}
+
+fn fields_in_turn(n: Int) String {
+  p := P.{ x: 1, y: 2 }
+  for _ in 0..n {
+    p = .{ x: p.y, y: p.x }
+  }
+  "${p.x} ${p.y}"
+}
+
+fn nested(n: Int) String {
+  q := Q.{ p: .{ x: 0, y: 1 }, name: "q", n: 0 }
+  old := q
+  for i in 0..n {
+    part := q.p
+    q.p.x = q.p.x + i
+    q.n = q.n + part.x
+    if i % 2 == 0 {
+      q.p = .{ x: q.p.y, y: part.x }
+    }
+    if i == 3 {
+      old = q
+    }
+  }
+  "${q.p} ${q.name} ${q.n} ${old.p} ${old.n} ${old.p.x}"
+}
+
+fn exits(n: Int) String {
+  p := P.{ x: 0, y: 1 }
+  for i in 0..n {
+    p.x = p.x + i
+    if p.x > 9 {
+      break
+    }
+    if i % 3 == 1 {
+      continue
+    }
+    p.y = p.y * 2
+    if p.y > 1000 {
+      return "early ${p}"
+    }
+  }
+  "${p}"
+}
+
+fn loops_in_loops(n: Int) String {
+  sum := P.{ x: 0, y: 0 }
+  out := ""
+  for i in 0..n {
+    row := P.{ x: i, y: 0 }
+    for j in i..n {
+      row.y = row.y + j
+      if j == 2 {
+        sum = row
+      }
+      sum.x = sum.x + row.y
+    }
+    out = "${out}${row.y}${sum}"
+  }
+  out
+}
+
+fn collections(v: V, n: Int) V {
+  for i in 0..n {
+    v.items = .append(i)
+    v.seen["k${i % 2}"] = v.items.len()
+    v.n = v.n + v.seen.len()
+  }
+  v
+}
+
+fn old_versions(n: Int) String {
+  v := V.{ items: [7], seen: Dict.new(), n: 0 }
+  before := v
+  kept: Vector<V> = []
+  for i in 0..n {
+    v.items = .append(i)
+    if i % 2 == 0 {
+      kept = .append(v)
+    }
+    v.items[0] = i * 10
+  }
+  sizes := kept.map(fn(k) {
+    "${k.items}"
+  })
+  "${before.items} ${v.items} ${sizes}"
+}
+
+// Only some ways make the record, and its vector then has two names.
+fn vectors_on_some_ways(n: Int) String {
+  v := V.{ items: [n], seen: Dict.new(), n }
+  kept: Vector<V> = []
+  if n % 2 == 0 {
+    v.n = n + 1
+    if n % 4 == 0 {
+      kept = .append(v)
+    }
+  } else {
+    v.n = n
+  }
+  kept = .append(v)
+  for i in 0..n {
+    if i % 2 == 0 {
+      v.n = v.n + i
+      if i % 4 == 0 {
+        kept = .append(v)
+      }
+    } else {
+      v.n = v.n - 1
+    }
+    v.items[0] = v.items[0] + 1
+    if v.n % 3 == 0 {
+      kept = .append(v)
+    }
+  }
+  kept = .append(v)
+  "${collect k in kept {
+    "${k.items}${k.n}"
+  }}"
+}
+
+fn vectors_into_a_loop(n: Int) String {
+  v := V.{ items: [n], seen: Dict.new(), n }
+  kept: Vector<V> = []
+  if n > 2 {
+    kept = .append(v)
+  }
+  for i in 0..n {
+    v.n = v.n + 1
+    if i % 3 == 1 {
+      kept = .append(v)
+    }
+  }
+  kept = .append(v)
+  v.items[0] = 9
+  "${collect k in kept {
+    "${k.items}${k.n}"
+  }}"
+}
+
+fn captured(n: Int) String {
+  p := P.{ x: n, y: 0 }
+  tell := fn() {
+    "${p.x}/${p.y}"
+  }
+  p.y = 5
+  tell2 := fn() {
+    "${p.x}/${p.y}"
+  }
+  p = .{ x: 8, y: 9 }
+  "${tell()} ${tell2()} ${p}"
+}
+
+fn deferred(n: Int) Int {
+  p := P.{ x: n, y: 1 }
+  defer println("at the end ${p}")
+  p.x = p.x + 1
+  println("before the end ${p}")
+  p.x
+}
+
+fn ranges(n: Int) String {
+  r := 2..n
+  out := "${r.start} ${r.end};"
+  for i in r {
+    out = "${out}${i}"
+  }
+  r = if n > 4 {
+    0..2
+  } else {
+    5..7
+  }
+  for i in r {
+    out = "${out} ${i}"
+  }
+  for i in range_step(9, 0, -4) {
+    out = "${out},${i}"
+  }
+  out
+}
+
+fn found(e: Result<P, Int>) String {
+  p := case e {
+    .Ok(p) => .{ x: p.y, y: p.x },
+    .Err(n) => P.{ x: n, y: n },
+  }
+  p.x = p.x + 1
+  "${p.x} ${p.y}"
+}
+
+for n in 0..4 {
+  println("${stale(n)} | ${stale_after_a_branch(n)} | ${ranges(n + 3)}")
+}
+for n in [0, 1, 2, 5, 12] {
+  println("${n}: ${stale_in_a_loop(n)}")
+  println(other_place(n))
+  println(fields_in_turn(n))
+  println(nested(n))
+  println(exits(n))
+  println(old_versions(n))
+  println(vectors_on_some_ways(n))
+  println(vectors_into_a_loop(n))
+}
+println(loops_in_loops(4))
+v := V.{ items: [], seen: Dict.new(), n: 0 }
+w := collections(v, 3)
+println("${v.items} ${v.n} ${w.items} ${w.n} ${w.seen.len()} ${collections(w, 0).items}")
+println(captured(4))
+println(deferred(4))
+println("${found(.Ok(.{ x: 1, y: 2 }))} ${found(.Err(4))}")

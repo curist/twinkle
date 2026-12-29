@@ -1,7 +1,7 @@
 //! What several passes ask about the code: the next free local id of a function, for passes that
 //! add locals, the bodies inside an operation, and a chain of statements as a list.
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, FieldAtom}
 use compiler.core_ir.{CorePattern, LocalId}
 use lib.source.span.{Span}
 
@@ -241,6 +241,36 @@ pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
     .ALoop(body) => .ALoop(f(body)),
     .ADefer(body) => .ADefer(f(body)),
     _ => op,
+  }
+}
+
+/// `op` with each of its operands replaced, but for those in its bodies and what it captures.
+pub fn map_operands(op: AnfOp, f: fn(Atom) Atom) AnfOp {
+  case op {
+    .ACall(callee, args) => .ACall(f(callee), args.map(f)),
+    .AIf(c, a, b) => .AIf(f(c), a, b),
+    .AMatch(s, arms) => .AMatch(f(s), arms),
+    .ALoop(_) => op,
+    .ABinOp(o, a, b, kind) => .ABinOp(o, f(a), f(b), kind),
+    .AUnOp(o, a, kind) => .AUnOp(o, f(a), kind),
+    .AMakeClosure(_, _) => op,
+    .ARecord(tid, fields) => .ARecord(
+      tid,
+      collect x in fields {
+        FieldAtom.{ field: x.field, value: f(x.value) }
+      },
+    ),
+    .ARecordGet(a, field, tid) => .ARecordGet(f(a), field, tid),
+    .ARecordUpdate(a, field, v, tid) => .ARecordUpdate(f(a), field, f(v), tid),
+    .AVariant(tid, vid, args) => .AVariant(tid, vid, args.map(f)),
+    .AArrayLit(items) => .AArrayLit(items.map(f)),
+    .AIndex(a, k, kind, ty) => .AIndex(f(a), f(k), kind, ty),
+    .AInit(a) => .AInit(f(a)),
+    .AAssign(target, a) => .AAssign(target, f(a)),
+    .AGlobalSet(gid, a) => .AGlobalSet(gid, f(a)),
+    .ADefer(_) => op,
+    .AWrapAnyref(a, ty) => .AWrapAnyref(f(a), ty),
+    .AUnwrapAnyref(a, ty) => .AUnwrapAnyref(f(a), ty),
   }
 }
 

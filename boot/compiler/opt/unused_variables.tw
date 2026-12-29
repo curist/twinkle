@@ -1,0 +1,174 @@
+//! Puts together the code of a function that `records_in_variables.tw` has walked: inserts what
+//! was found out late, and leaves out the variables that nothing reads.
+
+use compiler.anf.{AnfExpr, AnfOp, Atom}
+use compiler.anf_analysis.{op_atoms}
+use compiler.opt.analysis.{Step, bodies, followed_by, map_bodies}
+use compiler.opt.use_count.{is_pure}
+
+/// What has to be done at a mark, and the value that the code after it ends with, if it is
+/// another than it says.
+pub type Filled = .{ steps: Vector<Step>, value: Atom? }
+
+/// `body` with `filled` put in at the marks, which are variables. A variable from `first` on, or
+/// one of `records`, is left out with all that it is given if nothing that stays reads it.
+pub fn without_unused(body: AnfExpr, filled: Dict<Int, Filled>, first: Int, records: Dict<Int, Int>) AnfExpr {
+  p := Pruner.{ first, records }
+  body = with_filled(body, filled)
+  found := p.scan(body, .{ needed: Dict.new(), from: Dict.new(), open: [] })
+  for found.open.len() > 0 {
+    id := found.open[found.open.len() - 1]
+    found.open = .drop_last()
+    for source in found.from[id].unwrap_or([]) {
+      found = .need(source)
+    }
+  }
+  p.prune(body, found.needed)
+}
+
+type Pruner = .{ first: Int, records: Dict<Int, Int> }
+
+type Found = .{
+  needed: Dict<Int, Bool>,
+  // What a variable that may be left out is given.
+  from: Dict<Int, Vector<Int>>,
+  // Needed, but what they are given is not marked yet.
+  open: Vector<Int>,
+}
+
+fn with_filled(expr: AnfExpr, filled: Dict<Int, Filled>) AnfExpr {
+  steps: Vector<Step> = []
+  value: Atom? = .None
+  for true {
+    case expr {
+      .Let(local, op, sp, rest) => {
+        case filled[local.id] {
+          .Some(f) => {
+            steps = .concat(f.steps)
+            value = f.value
+          },
+          .None => {
+            whole := map_bodies(op, fn(b) { with_filled(b, filled) })
+            steps = .append(.{ local, op: whole, span: sp })
+          },
+        }
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  case value {
+    .Some(v) => expr = case expr {
+      .Atom(_) => .Atom(v),
+      .Break(.Some(_)) => .Break(.Some(v)),
+      _ => expr,
+    },
+    .None => {},
+  }
+  followed_by(steps, expr)
+}
+
+// The variable that a statement gives a value, if it can be left out.
+fn target(p: Pruner, s: Step) Int? {
+  case s.op {
+    .AAssign(t, _) => if s.local.id >= p.first and (t.id >= p.first or p.records.has(t.id)) {
+      .Some(t.id)
+    } else {
+      .None
+    },
+    op => if s.local.id >= p.first and is_pure(op) {
+      .Some(s.local.id)
+    } else {
+      .None
+    },
+  }
+}
+
+fn need(found: Found, id: Int) Found {
+  if !found.needed.has(id) {
+    found.needed[id] = true
+    found.open = .append(id)
+  }
+  found
+}
+
+fn scan(p: Pruner, expr: AnfExpr, found: Found) Found {
+  for true {
+    case expr {
+      .Let(local, op, sp, rest) => {
+        case p.target(.{ local, op, span: sp }) {
+          .Some(t) => found.from[t] = add_locals(op, found.from[t].unwrap_or([])),
+          .None => {
+            for a in op_atoms(op) {
+              found = .need_atom(a)
+            }
+            for b in bodies(op) {
+              found = p.scan(b, found)
+            }
+          },
+        }
+        expr = rest
+      },
+      .Atom(a) => return found.need_atom(a),
+      .Return(.Some(a)) => return found.need_atom(a),
+      .Break(.Some(a)) => return found.need_atom(a),
+      _ => return found,
+    }
+  }
+  found
+}
+
+fn need_atom(found: Found, a: Atom) Found {
+  case a {
+    .ALocal(l) => found.need(l.id),
+    _ => found,
+  }
+}
+
+fn add_locals(op: AnfOp, out: Vector<Int>) Vector<Int> {
+  for a in op_atoms(op) {
+    out = add_local(a, out)
+  }
+  for b in bodies(op) {
+    for true {
+      case b {
+        .Let(_, inner, _, rest) => {
+          out = add_locals(inner, out)
+          b = rest
+        },
+        .Atom(a) => {
+          out = add_local(a, out)
+          break
+        },
+        _ => break,
+      }
+    }
+  }
+  out
+}
+
+fn add_local(a: Atom, out: Vector<Int>) Vector<Int> {
+  case a {
+    .ALocal(l) => out.append(l.id),
+    _ => out,
+  }
+}
+
+fn prune(p: Pruner, expr: AnfExpr, needed: Dict<Int, Bool>) AnfExpr {
+  steps: Vector<Step> = []
+  for true {
+    case expr {
+      .Let(local, op, sp, rest) => {
+        s := Step.{ local, op, span: sp }
+        stays := p.target(s).map(fn(t) { needed.has(t) }).unwrap_or(true)
+        if stays {
+          s.op = map_bodies(op, fn(b) { p.prune(b, needed) })
+          steps = .append(s)
+        }
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  followed_by(steps, expr)
+}

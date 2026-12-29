@@ -1252,15 +1252,36 @@ fn decide(fc: FuncCtx, events: Vector<Event>) Retires {
     }
     classes = classes_of(parent)
     settled = true
+    unexplained: Dict<Int, Bool> = Dict.new()
     for c in consumed {
       names := classes.other_names(c.in_use, c.use_.node)
       if !names.is_empty() {
+        found := false
         for copy, i in live_copies {
           if !retired_copies.has(i)
             and (names.has(copy.use_.node) or copy.dsts.any(fn(d) { names.has(d) })) {
             retired_copies[i] = true
             settled = false
+            found = true
           }
+        }
+        if !found {
+          updated := find_root(moved, c.use_.node)
+          for n in 0..fc.places.count {
+            if names.has(n) and find_root(moved, n) != updated {
+              unexplained[find_root(moved, n)] = true
+            }
+          }
+        }
+      }
+    }
+
+    // The copy may be of a name that only handed the vector on to the one in use.
+    if settled and unexplained.len() > 0 {
+      for copy, i in live_copies {
+        if !retired_copies.has(i) and copy.dsts.any(fn(d) { unexplained.has(find_root(moved, d)) }) {
+          retired_copies[i] = true
+          settled = false
         }
       }
     }
