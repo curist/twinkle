@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test rust-test fuzz library-check native-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -28,6 +28,7 @@ help:
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
 	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
+	@printf '  make native-test       Compare native programs, through C, with Wasm\n'
 	@printf '  make fmt               Format boot compiler .tw source files\n'
 	@printf '  make bench             Run the Vector benchmark suite (examples/performance/compiler/)\n'
 	@printf '  make bench-guard       Check vector scaling/bulk-copy guards\n'
@@ -60,6 +61,14 @@ fuzz:
 LIBRARY_CHECK_FLAGS ?= --cases 15
 library-check:
 	python3 tools/library_check/run.py $(LIBRARY_CHECK_FLAGS)
+
+# Programs as native ones, through C, with the target/twk that exists. One after the other, since
+# the last ones need much memory.
+native-test:
+	python3 tools/native/check.py
+	python3 tools/native/library_check.py $(LIBRARY_CHECK_FLAGS)
+	python3 tools/native/collector_check.py
+	python3 tools/native/self_build.py
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.
