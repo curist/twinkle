@@ -1,0 +1,760 @@
+# A native backend through C
+
+**Status: exploration, 2026-12-29. Nothing here is built.** One thing is decided: native code is
+reached by generating C, not by generating machine code ourselves. Everything else is a
+recommendation or an open choice, and [Decisions](#decisions) lists which.
+
+This is a map of the whole area: what the first version needs, what could follow, and how the
+pieces depend on each other. Each stage gets its own plan in `docs/plans/` when it starts.
+
+- [Why](#why)
+- [Where we are](#where-we-are)
+- [Where C is generated from](#where-c-is-generated-from)
+- [From Wasm to C](#from-wasm-to-c)
+- [Objects](#objects)
+- [Garbage collection](#garbage-collection)
+- [Ownership](#ownership)
+- [Host functions](#host-functions)
+- [Tasks](#tasks)
+- [Calling C](#calling-c)
+- [Speed](#speed)
+- [Building, running and shipping](#building-running-and-shipping)
+- [Debugging](#debugging)
+- [Testing](#testing)
+- [Risks](#risks)
+- [Stages](#stages)
+- [Decisions](#decisions)
+- [All ideas in one table](#all-ideas-in-one-table)
+
+## Why
+
+1. **Stand on our own.** `twk` is a Wasm module inside Deno. Nearly all of the binary is Deno and V8.
+   A native `twk` would be a small program that needs nothing else at run time.
+2. **Call C.** Native code can use any C library directly: SQLite, system calls, graphics.
+   A Wasm program can only reach what a JavaScript host offers it.
+3. **Control.** Stack size, collector, object layout and threads are V8's choices today.
+
+Speed is a hope, not a reason. V8 is good at what Twinkle programs do, see [Speed](#speed).
+
+**Wasm stays.** The playground, the npm package and `twk build --lib` for JavaScript need it. The
+native backend is a second way out of the same compiler, and both must give the same results.
+
+## Where we are
+
+```
+ANF → prepared IR → emit → link → LinkedModule ─┬→ .wasm / .wat     today
+                             ↑                  └→ .c → clang       new
+              runtime modules (rt.arr, rt.dict, rt.str, …)
+```
+
+The runtime for vectors, dicts, strings and equality is not a Wasm file and not Rust. It is written in
+Twinkle as values of `Instr` (`codegen/wasm_ir.tw`) and linked with the program. A backend that starts
+at the `LinkedModule` gets it for free.
+
+What helps us:
+
+- The IR has few instructions, with structured control flow and no exceptions, SIMD or threads.
+- Every struct and array type is declared with its fields, so a collector can learn which words are
+  references from the module alone.
+- Nearly all fields are immutable. That makes a generational collector and load elimination simpler
+  than for most languages.
+- `SpanMark` already carries source positions through to the end.
+- `tools/program_fuzz` compares only what programs print, so it can test another backend unchanged.
+
+What such a module contains, measured on the compiler itself:
+
+| | What it means |
+| --- | --- |
+| Struct reads are the most common instruction, about as many as calls | Field access must be one load |
+| Tens of thousands of casts, more than half to types of the program | A cast must be a compare of one word |
+| No type is more than one level below its parent | Such a compare is possible |
+| About one function in twelve returns 2 to 4 values, see [values-in-parts.md](values-in-parts.md) | Returns through memory would cost where that work gained |
+| Tail calls are common, and about half go to a function with another number of parameters | C cannot guarantee these, see [Tail calls](#tail-calls) |
+| Only 2% of the instructions that access an existing array or struct write to it | Few places would need a write barrier |
+
+## Where C is generated from
+
+| Start | For | Against |
+| --- | --- | --- |
+| **`LinkedModule`** (recommended) | Runtime and emitter are reused. The same input as the Wasm encoder, so differences between backends are easy to find | Types are lowered already: anyref, boxes and casts chosen for Wasm |
+| Prepared IR | Knows Twinkle's types, could choose better layouts | Needs a second emitter and a second runtime |
+| ANF | Most freedom | The same, and closure conversion and ownership again |
+
+Start with the `LinkedModule`. What Wasm forced on the emitter can later be changed piece by piece with a
+target setting in the emitter. A second runtime is not planned at any stage. Single functions may get a
+C version where that is measured to pay, see [Runtime functions in C](#runtime-functions-in-c).
+
+## From Wasm to C
+
+One C function per Wasm function. Operands become C temporaries, locals become C variables, `Block`,
+`Loop` and `Br` become labels and `goto`.
+
+Every value that has an effect or can trap gets its own statement, because C does not say in which order
+operands are evaluated.
+
+### Where C differs
+
+C leaves undefined what Wasm defines, and clang uses that. Each row is a wrong result waiting to happen:
+
+| Wasm | In C |
+| --- | --- |
+| Integers wrap | Calculate unsigned, or compile with `-fwrapv` |
+| Shift counts are taken modulo the width | Mask them |
+| Division by zero and smallest / -1 trap, smallest % -1 is 0 | Check. The machine itself does not trap on arm64 |
+| `i64.trunc_f64_s` traps for NaN and what does not fit | Check the range first |
+| `f64.min` and `f64.max` give NaN if one side is NaN, and know -0 | Not `fmin` and `fmax`, which ignore NaN |
+| Each float operation rounds | `-ffp-contract=off`. By default clang turns `a * b + c` into one operation with another result. Checked on this machine |
+| Reads of null and outside an array trap | Check. In C they are undefined, so the check cannot be left to the hardware without care |
+| Objects are read through one of two types | `-fno-strict-aliasing`, or types that tell the truth |
+| Locals start at zero | Initialize them |
+
+### Types
+
+V8 compares types by structure, native code will compare them by an id. If two structs of different names
+are equal in Wasm, a cast between them passes today and would trap natively. No case is known. Ids should
+first be given out by Wasm's rule, using the groups of `type_order.tw`, and made stricter later.
+
+### Several results
+
+C returns structs of more than 16 bytes through memory. An `Option<Int>` in parts is larger than that. Clang's
+`swiftcall` convention returns up to four values in registers, and four is the most we have. Checked for
+three integers or references, and for four with a float.
+
+It exists only in clang. Behind a macro, other compilers get the slower form.
+
+### Tail calls
+
+Programs loop by calling, and the emitter uses `return_call` for that, so it must not use up stack.
+
+- `musttail` guarantees it, but clang refuses it if the signatures of the two functions differ. That holds
+  for `swiftcall`, `swiftasynccall` and `preserve_none` as well.
+- Without it, clang makes a jump at `-O2` if all arguments fit in registers and no local has its address
+  taken. It does not at `-O0`.
+
+The recommendation has three parts:
+
+1. A function that calls itself becomes a loop.
+2. Functions that end in calls of one another get the same signature, filled up with unused parameters, and
+   `musttail`. All references have one C type, which makes most signatures equal to begin with.
+3. For calls through a closure, the signature follows from the function type. Where it differs from
+   the caller's, a trampoline.
+
+Whether padding costs anything has to be measured. The specification does not mention tail calls. If it stays
+like that, part 2 could be limited to cycles, where unbounded depth can occur.
+
+### Size of the output
+
+The C for the compiler will be some tens of megabytes. A synthetic program with as many functions, reads, casts
+and calls, in eight files compiled at once on an M4:
+
+| | Time | CPU |
+| --- | --- | --- |
+| `-O0` | 1.0 s | 8 s |
+| `-O1` | 4.4 s | 30 s |
+| `-O2` | 5.4 s | 37 s |
+
+Real code may be worse. For comparison, `twk` builds itself to Wasm in about 3.3 s. So C is bearable for a release and heavy for daily work.
+The output must be split into files from the start, in a way that keeps most files
+unchanged after a small edit.
+
+## Objects
+
+### Header
+
+Every object needs its type, for casts and for the collector. Recommended is one word of 8 bytes:
+
+```
+| type id (24) | collector and sharing (8) | length of an array, or free (32) |
+```
+
+A table indexed by the type id holds size, positions of references, parent and name. A cast compares the
+id, or the parent's id in the table. An enum with a tag of its own could drop it later, since the type id
+tells the variant.
+
+The mark bits can be in the header or in a table beside the heap. Beside it, marking does not touch the
+objects, and constants can be in read-only memory. The bits for [sharing](#ownership) belong in the header,
+where an update can test them with one load.
+
+### References in general code
+
+`anyref` holds a pointer or an `i31`. Pointers are aligned, so the lowest bit tells them apart. There are
+three ways to go on from there:
+
+| | Gains | Costs |
+| --- | --- | --- |
+| **As in Wasm:** 31 bits in the pointer, larger `Int`s boxed | Nothing to change | `Int` is boxed in every generic container |
+| **63 bits in the pointer**, box only what does not fit | Nearly no `BoxedInt` any more | An extra test at each unboxing. Only possible with 64-bit slots |
+| **References of 32 bits**, relative to the start of the heap | Half the memory for everything made of references | An addition at each read, heap limited to 16 GB with 8-byte alignment, since one bit still marks an `i31` |
+
+V8 in Node and Deno uses slots of 8 bytes, as measured here, so plain pointers take no more memory than today. Chrome
+uses 4 bytes. Start as in Wasm. The other two exclude each other mostly, and
+the choice should follow measurements of memory. **Access to references must go through macros from the first day,** or it cannot be changed later.
+
+### Constants
+
+Strings, `.None` and other enum values without payload, and records of constants can be static data of the C
+program, with a header that says they are always alive. They then cost nothing at start and are never
+scanned, provided they are immutable or lead only to other constants.
+
+### What we could change once the layout is ours
+
+- **Bytes of short strings in the string itself.** Today each string is two objects.
+- **A vector's elements in its own object**, for short vectors.
+- **Closures with typed captures.** Captured values are now in an array of `anyref`, so numbers in it are
+  boxed.
+- **Records in vectors side by side**, without an object each. This is what Go does for `nbody` and
+  `bounce`. It is the largest possible gain and the largest change, because generic code expects a
+  reference.
+- **Smaller fields.** Two `Bool`s and a tag fit in one word.
+
+The first, third and fifth would also help the Wasm backend, or at least could be tried there.
+
+## Garbage collection
+
+### Finding the roots
+
+The collector must know which locals hold references. C does not tell.
+
+| | Speed | Work | Remarks |
+| --- | --- | --- | --- |
+| **Read the whole stack and guess** (conservative) | No cost while running | Small | Objects found this way cannot be moved. A number that looks like a pointer keeps garbage alive |
+| Keep a list of roots in memory (shadow stack) | Each reference that lives across a call is stored | Medium | Exact, works with every C compiler |
+| Stack maps | No cost while running | Not possible from C | Would come with a machine code backend |
+
+Recommended is conservative for stacks and registers, exact for the heap. This is easier than it sounds
+because collection can only start inside an allocation: there are no other threads to stop.
+
+Rules it depends on:
+
+- Clang may keep only a pointer into the middle of an object, so any address inside an object must
+  find it.
+- Registers have to be saved to the stack before scanning.
+- The stack of every waiting task has to be scanned too.
+- References must not hide in memory of C, see [Calling C](#calling-c).
+
+### Which collector
+
+| | Allocation | Collection | Moves | Work |
+| --- | --- | --- | --- | --- |
+| Never free | Fastest | None | No | Tiny. For the first experiment, and an option for short programs |
+| Boehm's collector, a library | Slow | Whole heap | No | Tiny. Useful to test the rest before our own is ready |
+| Mark and sweep with size classes | Medium | Marks what is alive | No | Small |
+| **Blocks with lines (Immix)** | Nearly as fast as never freeing | Marks what is alive | Optional | Medium |
+| The same with old objects kept marked (sticky marks) | The same | Mostly only new objects | No | A write barrier on top |
+| Copying young generation | Fastest | Only what is alive and young | Yes | Large, needs exact roots |
+| Reference counting | Medium | None, but work at every copy | No | Large, see [Ownership](#ownership) |
+
+Twinkle programs make many small objects that die at once. V8 copies the few that survive, so garbage is
+almost free. A collector that does not move has to come close to that in another way. **Immix** does: the heap is
+in blocks of lines, allocation runs through free lines by adding to a pointer, and a line is free when
+nothing in it is marked. Since it does not have to move anything, it fits conservative roots.
+
+Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
+designed so that the third fits, which mainly means where mark bits are.
+
+**The barrier is cheap for us.** Old objects can only refer to newer ones after a write to an existing
+object. The language has no such writes, except in `Cell`. The runtime has a few more: vectors updated in
+place, room in tails, dicts. These are few places, all in the runtime or the emitter. Updating records in
+place would add more, see [Ownership](#ownership).
+
+### Later
+
+- Give memory back to the system; a limit and a clear message when it is reached.
+- Marking on several threads. Possible with a stopped program.
+- Marking in small steps, for programs that need short pauses, such as a user interface. Needs a second kind of
+  barrier.
+- Regions: a compiler run frees nearly everything at once. Turning the collector off below a chosen heap
+  size already gives most of that.
+- Finalizers for handles of C, see [Calling C](#calling-c).
+
+## Ownership
+
+Whether an update may happen in place is asked at run time, see
+[runtime-uniqueness.md](../plans/runtime-uniqueness.md). Vectors and dicts have an `own` word for that. It is
+cleared when a second reference may exist, and never set again. An exact reference count would answer the
+question better: 1 means that nobody else has the object. Counting could also free memory. **These are two
+jobs, and they can be done by different means.**
+
+### Which means
+
+| | Frees memory | Knows the owner | Cost |
+| --- | --- | --- | --- |
+| **Tracing, and a hint about sharing** (recommended) | Tracing | Mostly | Marking when a second reference is made |
+| Exact counts, tracing only for cycles (Python, Nim) | Counts | Always | Work at each copy and each end of a reference |
+| Counts that leave out local variables (deferred) | Counts, after a look at the stack | **No.** A variable may hold another reference | Low |
+| New objects traced, old ones counted (LXR) | Both | **No**, for the same reason | Low |
+| Exact counts for some types only | Both | For these types | All code must count them, generic code too |
+
+The third and fourth are known for their speed, but they get it by giving up what we would want counts for.
+
+### A hint that may be wrong in one direction
+
+If tracing alone frees memory, a mark or a count only has to be right when it says "not shared":
+
+- Saying "shared" too often costs a copy. It never leaks and never frees too early.
+- Missing a second reference corrupts a value. That is so today for a missed `retire`.
+- Cycles do not matter.
+- When an object dies, nothing has to be done for what it refers to.
+- Counting down is optional. It can be done only where it is cheap and saves copies.
+
+So it can grow in steps. Each is measured alone, and dropped if it does not pay:
+
+1. **One bit in the header of every object**, set when a second reference may exist and never cleared. It is what
+   `own` does, for records too. The header has room, so objects do not grow.
+2. **A few bits as a small count**, with counting down at the end of local variables. A short alias, such as
+   `t := v.append(i)` in a loop, then no longer costs a copy in each round. A full count stays full.
+3. **Moving an element out of its container during an update**, so that `v[i].x = 1` finds a record with one
+   owner. `bounce` and `nbody` keep their records in vectors, where the first two steps do not help.
+
+What to look out for:
+
+- Copying an object gives everything it refers to a second reference. Either each of these is marked, or
+  the object keeps one bit per child, as tree nodes do now.
+- Constants count as shared.
+- Writing a reference to a new object into an old one needs the barrier of a generational collector.
+- What a dead container referred to still looks shared. Only exact counts would know better.
+
+**What the trial with records says.** Records were updated in place on V8 once, see
+[Reuse of records in place](../plans/runtime-uniqueness.md#reuse-of-records-in-place). `permute` took about 0.65x of the time, and the
+compiler gained nothing, although a quarter of its records could be reused. Most of the cost was that records
+got 8 bytes larger, which does not apply here. So the first step is worth another trial, with modest
+hopes for programs like the compiler.
+
+### Exact counts
+
+Koka and Lean show that immutable languages do well with them. They find every single owner, reuse the memory of an
+object for the next one, need little memory, and need no look at the stack. Against them:
+
+- Local variables must be counted, or 1 proves nothing. The compiler has to remove most of that again. The last
+  uses and read-only parameters that `runtime_ownership.tw` knows are a beginning.
+- Reading can become writing: a walk through a syntax tree counts up and down unless the compiler proves that it only borrows.
+- Freeing a large tree takes time at once, unless it is spread out.
+- Closures and cells can form cycles, so a tracing collector is needed as well, or cycles leak.
+- Counting must be inserted before the `LinkedModule`, and the shared runtime has to do it everywhere. The
+  backends would differ far more than now.
+- With several threads, counts of shared objects need atomic operations.
+
+A complete trial is therefore no quick experiment: a single forgotten count breaks the program. But the question
+can be answered without one.
+
+### Settling it early
+
+What has to be known is how much exact counts could gain, and what they would cost at least. Both can be measured
+without correct counting:
+
+| | When | What | Answers |
+| --- | --- | --- | --- |
+| A | Done, on Wasm | Count in the runtime how often and how much an update copies because the value is not owned, and the share of the time. For the compiler, the formatter and AWFY | The most that *any* better knowledge of owners could save for vectors and dicts |
+| B | With stage 1 | At some of these copies, search everything reachable for other references to the object | How many copies exact counts would really avoid. Variables that are no longer used can look like references, so this gives a lower bound |
+| C | With stage 1 | Generate the counting up and down, but never act on it | What counting costs at least. Mistakes do no harm, since nothing is freed or updated because of a count |
+
+#### Result of A
+
+Measured on 2026-12-29. The last column is the time of all copies that exact counts could avoid at best.
+
+| | Updates that copy though the old value may be unused | At most, of the run time |
+| --- | --- | --- |
+| The compiler building itself | 11% | 4 to 7% |
+| `twk lint` on the compiler | 24% | 10 to 18% |
+| `twk fmt` | 0.5% | below 0.5% |
+| AWFY without `towers` | almost none | below 0.5% |
+| `towers` | 98% | on paper a third to a half, in truth nothing, see below |
+
+The ranges come from a CPU profile, from counts times measured costs, and from a compiler that always copies. The true
+gain is lower, because some of these values are still shared. And counting itself is not subtracted.
+
+**Most of it needs no counts.** In these two cases what is missing is an operation that works in place, not better knowledge of owners:
+
+- **Dicts that have become trees.** After a dict was shared, an update copies a path of the tree, also when its header has one owner again. That is 44% of the bytes in
+  the build and 81% in `lint`, mostly type environments. Marks in the nodes, as vectors have them, could avoid part of it.
+- **`drop_last` on vectors of references** has no form that works in place. 19% of the bytes in the build.
+
+**In `towers` counts would not help.** It updates a peg while the record still holds it, so the count would be 2. It needs
+the field to be taken out of the record first, which is step 3 above for records.
+
+**Conclusion: no exact counts for the sake of ownership.** The gain is bounded by a few percent for most programs, and the larger part of it can be had in
+the runtime that exists, for both backends. `lint` is the exception in size, but not in cause. Measurements B and C are not needed for now. Reasons to come back
+to them: the two cases above are fixed and much remains, or the collector disappoints in memory or pauses.
+
+Not covered: records, enums, closures and strings, which have no marks today. For records there is only the trial above.
+
+The answer matters for stage 2, where the collector is written. Stage 1 never frees memory and is the same
+either way.
+
+## Host functions
+
+Each import of `twinkle_runtime` gets a C function. The compiler uses files, standard streams, arguments,
+environment, time, exit and random numbers.
+
+Details that need care:
+
+| | |
+| --- | --- |
+| Float to string | Must give the digits of JavaScript: the shortest that read back as the same number, and its rules for exponents. Trying `%.*e` with growing precision is correct and slow; Ryu is fast |
+| `Math` | The last digit of `sin` or `pow` can differ between V8 and the system's library. Either accept and document that, or bring our own functions, which gives the same result on all systems |
+| `f64` remainder, `parse_float` | `rt.core` has the first. The second needs JavaScript's rules for what a number looks like |
+| Secrets of dicts | From the system's generator, at start, as in [dict-hash.md](dict-hash.md) |
+| `run_wasm` | Has no native form, see [`twk run`](#twk-run) |
+| Errors of files | The fixed words that `@std.fs` expects |
+
+`extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
+target.
+
+### Buffers
+
+`@std.buffer` addresses a linear memory with 32 bits, see [buffer.md](buffer.md). It promises that a mistake never reaches
+other values. If the native program reserves 4 GB of address space and adds the 32-bit address to its
+start, that promise holds without any check, and the memory never moves. Reserving costs no real memory.
+
+## Tasks
+
+The scheduler is JavaScript today and suspends with JSPI. Natively each task gets its own stack, and
+switching is a few instructions of assembly per processor. The rules for the order of tasks, for deadlocks
+and unobserved failures have to be the same as in `runtime.mjs`; the `tasks` generator of `program_fuzz`
+checks them.
+
+- **Waiting** for timers and input goes through `kqueue` on macOS and `epoll` on Linux.
+- **`try_await`** catches traps in a task. A trap then has to leave the task instead of ending the program. No code
+  of the program runs after a trap, not even `defer`, so its stack can simply be dropped.
+- **Stack size.** Address space can be reserved generously and is only used when touched.
+
+### Deep recursion
+
+This gets much simpler. We choose the size of the stack: a gigabyte reserved costs nothing until it is used. A guard page
+and a handler on another stack turn an overflow into our own message. The transformation in
+[stack-safety-transform.md](../plans/stack-safety-transform.md) would then be needed for browsers only.
+
+### Several threads
+
+Values cannot change, so it is tempting to share them between threads. **The runtime does change them**, though:
+the `own` word, vectors updated in place, and room in tails that versions share. None of that is safe with threads. Ways out,
+for much later:
+
+1. A heap for each thread, and channels that copy. Simple, and like the compile workers planned for Wasm.
+2. Share, but take ownership away from everything a value reaches when it is sent. Tails with
+   room need an atomic operation or an exact copy.
+
+The first needs a collector without global state. Keeping its state in one struct from the beginning costs little.
+
+## Calling C
+
+The aim: declare a C function in Twinkle, call it at the cost of a call, and need C code of your own only for unusual
+cases.
+
+### Declaring
+
+`extern` blocks name a JavaScript object today. C needs more: which library, which header, and which
+types. The form is open. A sketch:
+
+```text
+extern "c" sqlite3 from "sqlite3.h" {
+  type Db
+  fn sqlite3_open(path: CString, out: Buffer) CInt
+  fn sqlite3_close(db: Db) CInt
+}
+```
+
+What to link belongs in `twinkle.toml`: libraries, frameworks, search paths, and C files of the project.
+
+**Generating C has a large advantage here.** The generated file can include the real header. Clang
+then checks our declaration against it, macros and `static inline` functions work, and calls with a variable
+number of arguments follow the right convention, which is a special one on Apple's arm64. A backend for
+machine code has none of this.
+
+### Types
+
+| C | Twinkle | Remarks |
+| --- | --- | --- |
+| `int64_t`, `double`, `bool`, `uint8_t` | `Int`, `Float`, `Bool`, `Byte` | Direct |
+| `int`, `size_t`, `uint32_t`, `float`, … | Names for the boundary, `Int` or `Float` inside | Needs a rule for values that do not fit: trap |
+| `T *` that we only hand around | `extern type` | Exists already. `Option` of it for null |
+| `const char *` into C | `String` | Copied with a zero at the end, freed after the call. A zero inside is an error |
+| `char *` from C | `String` | Copied. The declaration must say who frees it |
+| Pointer and length | `Buffer`, or bytes during the call | |
+| Pointer for a result | `Buffer`, or results of the function | Several results as a tuple would be pleasant |
+| Structs | At first through `Buffer` or a C file | Later: records with C layout |
+| Enums, flags, constants | `Int` | Generated from the header |
+
+### Memory
+
+- **During a call**, C may use the memory of our objects, if the collector does not move them. This is the
+  strongest reason not to move.
+- **After a call**, C must not keep such a pointer: the collector does not look into the memory of C. For that
+  there has to be a handle that keeps an object alive until it is released.
+- **Our strings may share an array**, see `string_layout.tw`. C must never write to them.
+- **Handles of C** need closing. `defer` does this today. Finalizers could help as a last resort, but they run
+  late or never, so they should not be the normal way.
+
+### Calls back into Twinkle
+
+C takes a function pointer and usually a `void *` for data. A generated C function can take the closure
+from the `void *`, held by a handle. APIs without the `void *` need a fixed number of
+prepared functions, or no support.
+
+A callback may wait for a task. With a stack for each task this works, which JSPI cannot do through
+JavaScript frames. A trap in a callback ends the program, or drops the C frames
+inside `try_await`; C code may then leak or keep a lock.
+
+### Blocking and threads
+
+A C function that blocks stops all tasks. Later, a mark on the declaration could move such a call to another thread,
+if it takes only numbers and buffers. Callbacks from foreign threads are not allowed; they have to go through a queue.
+
+### Errors
+
+`errno` has to be read directly after the call, before the collector or the scheduler changes it. A form of
+declaration that returns it as `Result` would be useful.
+
+### The other direction
+
+`twk build --lib` could make a C library with a header, so that programs in C, Swift or Rust can call Twinkle. Types and export
+descriptions exist already for JavaScript, see [js-embedding.md](../js-embedding.md).
+
+### Bindings from headers
+
+Clang can print the declarations of a header as JSON. A tool in Twinkle could turn them into `extern`
+blocks. Only worth it when hand-written ones become a burden.
+
+### Safety
+
+A Wasm program cannot touch anything its host does not give it. A native program can, and a wrong declaration corrupts
+memory. Projects should have to turn C on in `twinkle.toml`, and `twk` should be able to say which dependencies use it.
+
+## Speed
+
+### What to expect
+
+From the AWFY snapshot of 2026-12-29, in microseconds:
+
+| | Twinkle | Node | Go | What limits it |
+| --- | --- | --- | --- | --- |
+| `list` | **4.7** | 5.8 | 9.6 | Allocation. V8 is hard to beat |
+| `storage` | **16,364** | 20,534 | 21,899 | The same |
+| `mandelbrot` | 17,213 | **16,932** | 23,243 | Float arithmetic, equal |
+| `bubble` | 1,896 | 1,934 | **1,243** | Array access |
+| `towers` | 37,913 | 7,029 | **3,079** | New records and vectors in each step |
+| `bounce` | 11,760 | 3,550 | **2,862** | The same |
+
+So **native code alone will not close the large gaps.** They come from what the program does, not from how the
+instructions are translated. The compiler, `list` and `storage` could get slower, because they live from V8's
+allocation.
+
+What should improve in any case: the start of a program, short programs that end before V8 has optimized them, byte and
+string work, and calls to the system.
+
+### What clang cannot know
+
+Clang optimizes arithmetic, loops, registers and inlining. It does not know our rules:
+
+| Fact | What we should do with it before C is generated |
+| --- | --- |
+| Immutable fields never change | Read each once, also across calls. Clang must assume that any call changes all memory |
+| The length of an array and the type of an object never change | The same for bounds checks and casts |
+| A value that was cast once has that type | Remove later casts |
+| A new object that never leaves the function | Do not make it |
+| Two objects made one after the other | One check for room for both |
+| Null checks | Most are decided by the types |
+
+A pass over the `LinkedModule` that removes repeated reads, casts and checks is the most valuable one. What it does for the Wasm backend
+is to be measured too: V8 may do much of it already, but code that it has not optimized would profit.
+
+### Runtime functions in C
+
+- Copying bytes becomes `memcpy`, instead of groups of eight.
+- UTF-8 checks, search in strings and comparison can use vector instructions.
+- The hash of dicts can use instructions for wide multiplication or AES. It must keep the guarantees of [dict-hash.md](dict-hash.md).
+
+Each such function needs a test against the version in `Instr`.
+
+### Choices made for V8
+
+Some code is the way it is because V8 was measured. These need to be measured again, and may need a setting for the target:
+
+- `share_locals.tw` saves stack in unoptimized code. Clang does this itself.
+- `byte_copy.tw` avoids eight reads in one round.
+- `most_BYTES` in `owned_vec.tw` is V8's longest array.
+- Growth of tails and strings, and the size of leaves.
+- `Unlikely` becomes `__builtin_expect`.
+- Which values travel in parts, see [values-in-parts.md](values-in-parts.md).
+
+### From the C compiler
+
+Profile-guided optimization fits the compiler well, since it has a perfect test load: building itself. Optimization across files, `-mcpu`,
+and ordering functions by use come for nothing except build time.
+
+## Building, running and shipping
+
+### `twk build`
+
+`-o x.c` writes C, as `.wat` does for text. A native target runs clang on it. The part of the runtime that does not depend on
+the program can be compiled once and kept, except where inlining into the program matters.
+
+### `twk run`
+
+Without V8 there is nothing in `twk` that runs a program. This is the largest open question of a `twk` without Deno:
+
+| | Start | Needs on the machine | Work |
+| --- | --- | --- | --- |
+| Clang with `-O0`, runtime compiled before | Some 100 ms, to be measured | Clang | Small |
+| TinyCC inside `twk` | Fast | Nothing | Medium. No `musttail` and no `swiftcall`; arm64 on macOS has to be checked |
+| An interpreter for the `LinkedModule` | Fast | Nothing | Medium. Slow programs, but also useful to check both backends and to run code at compile time |
+| Another Wasm engine inside `twk` | Fast | Nothing | Medium. Must support GC, tail calls; a large dependency again |
+| Our own machine code | Fast | Nothing | Large. Everything around it is reused from this design |
+| Keep the Deno version beside it | As today | Nothing | None |
+
+Today `twk run` of a one-line program takes 0.14 s from source. **Keep the Deno version** until the native one is
+trusted, then decide with numbers. `twk test` has the same question.
+
+### Bootstrapping
+
+The generated C of the compiler is a complete source of the compiler for any system with clang. It could take over the role of
+the Rust stage0: `cc` builds `twk`, and `twk` builds itself. That would end the need to teach stage0 each language feature before
+the compiler can use it, see [compiler-architecture.md](compiler-architecture.md).
+
+Against it: generated C is not readable, so one has to trust the build that made it. It is large, and belongs with a release rather than in
+the repository. The Rust compiler can stay as a second opinion for as long as it is useful.
+
+### Systems
+
+macOS on arm64 first. Linux on arm64 and x64 needs other code for switching stacks, the event loop and finding the stack. Browsers stay with Wasm.
+Windows is a separate project, mostly because of host functions.
+
+Clang on macOS comes with the command line tools of Xcode. The linker signs programs for use on the same machine; passing them on to
+others needs a signature from Apple's program.
+
+## Debugging
+
+- `SpanMark` becomes `#line`, and debuggers show Twinkle source and step through it.
+- Traps should print the same trace as today. That needs a table from code addresses to functions and positions, either from the debug
+  information or written by us, and frames that can be walked.
+- Names in the debugger are the names in C. A script for `lldb` could show strings, vectors and dicts as values.
+- `perf` and Instruments work without any help from us.
+
+## Testing
+
+Two backends for the same module are the best test we can have: **every program must behave the same in both.**
+
+1. Fixtures and the boot suite, compiled natively.
+2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
+3. The compiler, built natively, must write exactly the same Wasm for itself as the Deno version does. This exercises almost everything at once.
+4. A collector mode that collects at every allocation, or every n-th, and fills freed memory with a pattern. Without it, missed roots show up
+   as rare crashes far from the cause.
+5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
+6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C.
+
+## Risks
+
+| Risk | What we do about it |
+| --- | --- |
+| Slower than V8 where much is allocated | The first stage measures the best case, before a collector is written |
+| The collector misses a reference, memory is corrupted | Collect at every allocation in tests, from its first day |
+| Undefined behavior in C, wrong results only at `-O2` | The table under [Where C differs](#where-c-differs), sanitizers, both levels in tests |
+| Building takes too long | Many files, a runtime compiled before, `-O0` for daily work |
+| Two backends drift apart | They share everything up to the `LinkedModule`, and the same tests |
+| Garbage kept alive by chance | Measure memory against V8. Usually small with 64-bit addresses |
+| Tied to clang | Conventions behind macros; other compilers may be slower, not wrong |
+| Work never ends | Each stage below is useful by itself, or tells us to stop |
+
+## Stages
+
+Sizes are relative to each other.
+
+| | Stage | Size | Tells or gives us | Stop if |
+| --- | --- | --- | --- | --- |
+| 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
+| 1 | **Experiment.** C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Allocation-heavy programs are clearly slower than V8 even though nothing is ever freed |
+| 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
+| 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
+| 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
+| 5 | **Speed.** Repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
+| 6 | **`twk` without Deno.** `run`, `test`, language server, releases, Linux | M | The dream | |
+| 7 | **Bootstrapping from C** | S | Rust is optional | |
+
+After stage 2 the order of 3, 4 and 5 is free. If C libraries are what we look forward to most, 3 can come first.
+Callbacks, structs, generated bindings, threads and layouts come after stage 6, or when a program needs them.
+
+### The first stage
+
+It does not have to be complete, but must not make later choices impossible:
+
+- `LinkedModule` in, C files out, split by size.
+- All reads, writes and references through macros.
+- The 8-byte header with a type id.
+- `swiftcall` for functions with several results, `musttail` where signatures are equal.
+- Allocation that adds to a pointer, in line, and never frees.
+- Checks as in Wasm. Leaving them out would make the numbers meaningless.
+
+Measure on a quiet machine, in alternating runs against `target/twk run`: AWFY after warm-up, start-up time, the time of clang, the largest
+memory, and the share of time in allocation. Also measure with a small heap that is reused, because fresh memory from the system is slower than memory
+a collector would give back.
+
+## Decisions
+
+Decided:
+
+- Native code through C.
+- Wasm remains, for the browser and JavaScript.
+
+Recommended, to be confirmed before the stage that needs them:
+
+| | Recommendation | Stage |
+| --- | --- | --- |
+| Start | `LinkedModule` | 1 |
+| Compiler | Clang only at first | 1 |
+| References | Plain pointers with a low bit for `i31`, behind macros | 1 |
+| Moving objects | Never | 2 |
+| Collector | Our own, blocks with lines, conservative for stacks | 2 |
+| Knowing the owner | A hint in the header beside the tracing collector, no exact counts, see [measurement A](#result-of-a) | 2 |
+| Linear memory | Reserve 4 GB, keep 32-bit addresses | 2 |
+| Tasks | A stack for each | 4 |
+
+Open, and yours to decide:
+
+1. What result of stage 1 is good enough to go on? A proposal: level with V8 over all of AWFY, and no program more than 1.5x slower.
+2. How are C functions declared, and does the same `extern` serve JavaScript and C?
+3. May `Math` differ in the last digit between the targets?
+4. Is it acceptable that `twk run` needs clang, or must a single file be enough?
+5. Should the specification promise tail calls?
+
+## All ideas in one table
+
+So that nothing gets lost. "Both" means that the Wasm backend could gain too.
+
+| Idea | Gain | Effort | Needs | Both |
+| --- | --- | --- | --- | --- |
+| Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
+| Constants as static data | Start-up, less marking | S | Stage 1 | |
+| `memcpy` and vector instructions for bytes | Large for strings | S | Stage 1 | |
+| Measure choices made for V8 again | Unknown | S | Stage 1 | |
+| Profile-guided optimization of `twk` | Medium | S | Stage 2 | |
+| One check for several allocations | Small to medium | S | Stage 1 | |
+| Sticky marks | Large with a large heap | M | Stage 2 | |
+| Marking on several threads | Medium with a large heap | M | Stage 2 | |
+| Marking in small steps | Short pauses | L | Sticky marks | |
+| `Int` of 63 bits without a box | Medium in generic code | M | Plain pointers | |
+| References of 32 bits | Up to half the memory | M | Macros; excludes the row above | |
+| Short strings in one object | Medium | M | | Perhaps |
+| Closures with typed captures | Medium for closures over numbers | M | | Yes |
+| Smaller fields | Memory | S | | Partly |
+| Tag of an enum in the header | Memory | S | | |
+| Records side by side in vectors | Very large for `nbody`, `bounce` | XL | Changes to generic code | |
+| Objects that never leave a function are not made | Medium to large | L | | Yes |
+| Exact roots with a shadow stack | Allows moving | M | | |
+| Ownership marks in the nodes of dict trees | Up to 15% for `lint`, a few percent for the compiler | M | Nothing | Yes |
+| `drop_last` in place for vectors of references | Small | S | Nothing | Yes |
+| A bit for sharing in every header | Large for `permute`, small for the compiler | M | Stage 2 | |
+| A small count with counting down for variables | Small, see measurement A | M | The bit | Perhaps |
+| Moving values out of containers and records for updates | Perhaps large for `towers`, `bounce`, `nbody` | L | The bit | Perhaps |
+| Exact reference counts | Small for ownership, see measurement A | XL | Replaces most of the collector | |
+| Large stack in place of the stack-safety transformation | Simplicity | S | Stage 4 | |
+| C: numbers, strings, handles | Opens C libraries | M | Stage 2 | |
+| C: callbacks | Most user interfaces | M | Handles that keep objects alive | |
+| C: records with C layout | Comfort | M | | |
+| C: blocking calls on threads | Tasks go on | M | Stage 4 | |
+| C: bindings from headers | Comfort | M | | |
+| C library from Twinkle | Use from Swift, Rust, C | M | Stage 2 | |
+| Interpreter for the `LinkedModule` | `twk run`, checks both backends | M | | Yes |
+| Threads with a heap each | Several cores | L | Collector state in one struct | |
+| Shared values between threads | The same without copies | XL | Safe ownership | |
+| Linux | More users of the binary | M | Stage 4 | |
+| Machine code without C | No clang, stack maps, any tail call | XL | Reuses collector and host functions | |
