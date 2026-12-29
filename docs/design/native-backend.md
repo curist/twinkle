@@ -341,7 +341,8 @@ designed so that the third fits, which mainly means where mark bits are.
 
 **To be settled first in stage 2: marks and conservative roots.** The trial has the marks in the header, with two values that alternate. A dead object keeps its old mark, which
 is the current one again two collections later. That does no harm with exact roots, but an old address on the stack could then lead to a dead object that looks marked. Conservative
-roots also need to know whether an address is the start of an object. A table beside the heap can answer both.
+roots also need to know whether an address is the start of an object. A table beside the heap can answer both. [The plan](../plans/native-collector.md) has a proposal that costs
+nothing when an object is made.
 
 **The barrier is cheap for us.** Old objects can only refer to newer ones after a write to an existing
 object. The language has no such writes, except in `Cell`. The runtime has a few more: vectors updated in
@@ -902,9 +903,8 @@ What is slower has causes that are known:
 - **Short-lived small records**, up to 2.2 times slower. V8 removes them. With `malloc` clang does too, and the worst case goes from 2.2 to
   0.6, but all other allocations get slower. So this needs the pass of our own, see [Objects that are never made](#objects-that-are-never-made).
 - **Branches that clang turns into a calculation.** That is better where a branch cannot be predicted and worse where it can, because each step
-  then waits for the one before. `substring` steps over characters that are nearly always ASCII: a hint for that takes `json` from
-  1.4 to 0.6. Clang options against such calculations in general gain as much there, but lose in sorting random numbers and in counting words, and nothing is left on average.
-  So hints belong where we know what is likely.
+  then waits for the one before. `substring` stepped over characters like that, although they are nearly always ASCII. With a loop of its own for ASCII, `json` takes
+  less than half the time natively, and V8 gained as well. From 1.4 that leads to about 0.8, worked out and not measured side by side. Clang options against such calculations in general lose in sorting random numbers and in counting words, and nothing is left on average.
 - **Checks** cost about a tenth. That is the most that removing repeated ones can gain.
 
 `queens`, `list` and `bounce` are 1.1 to 1.2 times slower and were not looked into.
@@ -952,7 +952,6 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | --- | --- | --- | --- | --- |
 | Objects that never leave a function are not made | Large. Without it, slower than V8 in places | L | Nothing | Yes |
 | Let clang remove objects through `malloc` | Large for short-lived records, a loss for all others | S | Measured in stage 1, not worth it as a whole | |
-| Hints for branches that are nearly always the same, such as ASCII | Large in few places | S | | |
 | Small objects on the stack | Unknown | L | Knowing what callees keep | |
 | Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |
