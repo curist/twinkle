@@ -67,7 +67,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
 - `for x in c`, `c[i]` and `c[i] = v` work on values of your own types, with the same methods that they need
   in a generic function: `len` and `at`, `iter`, `set_at`. They worked on a type parameter only. The error
-  for another type names the methods that are missing.
+  for another type names the methods that are missing. `c[i] = v` does not need the `append` of
+  `IndexWrite`, so it works on a grid of fixed size.
 - `c[a..b]` on a type whose `slice` has other parameters is a normal error, not an internal one.
 - `c[i][j] = v` is an error if the `at` and the `set_at` of `c` have different types of elements.
 

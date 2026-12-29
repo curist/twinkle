@@ -311,6 +311,65 @@ fn test_nested_writes() Result<Void, String> {
   )
 }
 
+grid_type: String =
+  \\type Grid<T> = .{ cells: Vector<T> }
+  \\fn len<T>(g: Grid<T>) Int { g.cells.len() }
+  \\fn at<T>(g: Grid<T>, i: Int) T {
+  \\  note("at")
+  \\  g.cells[i]
+  \\}
+  \\fn set_at<T>(g: Grid<T>, i: Int, v: T) Grid<T> {
+  \\  note("set")
+  \\  .{ cells: g.cells.set_at(i, v) }
+  \\}
+  \\fn grid<T>(cells: Vector<T>) Grid<T> { .{ cells } }
+  \\
+
+write_forms: String =
+  \\type Spot = .{ x: Int, y: Int }
+  \\type Board = .{ row: Rows<Int>, n: Int }
+  \\c := rows([1, 2])
+  \\c[traced(1)] = traced(7)
+  \\c[traced(0)] = .inc()
+  \\deep := rows([rows([1, 2]), rows([3, 4])])
+  \\deep[traced(1)][traced(0)] = traced(7)
+  \\deep[traced(0)][traced(1)] = .inc()
+  \\spots := rows([Spot.{ x: 1, y: 2 }])
+  \\spots[traced(0)].x = traced(5)
+  \\spots[traced(0)].y = .inc()
+  \\b := Board.{ row: c, n: 0 }
+  \\b.row[traced(1)] = b.row[0]
+  \\expect_trace("1 7 set 0 at set 1 at 0 7 set set 0 at 1 at set set 0 at 5 set 0 at set 1 at set", 1)
+  \\expect([c[0], c[1], deep[0][1], deep[1][0]] == [2, 7, 3, 7], 2)
+  \\expect(spots[0] == Spot.{ x: 5, y: 3 } and b.row[1] == 2, 3)
+  \\
+
+// A bound needs the whole contract, but `c[i] = v` calls only `set_at`.
+fn test_writes_without_append() Result<Void, String> {
+  grid_forms := write_forms.replace("Rows", "Grid").replace("rows(", "grid(")
+  try assert_checks_pass(grid_type.concat(grid_forms))
+  try assert_log_checks_pass(write_forms.replace("Rows", "Log").replace("rows(", "log("))
+
+  // An `append` that has nothing to do with the contract does not matter.
+  try assert_checks_pass(
+    grid_type
+      .concat("fn append<T>(g: Grid<T>, a: String, b: String) String { a.concat(b) }\n")
+      .concat(grid_forms),
+  )
+
+  bound := "type Grid = .{ n: Int }\nfn set_at(g: Grid, i: Int, v: Int) Grid { .{ n: v } }\nfn put<C: IndexWrite<Int>>(c: C) C {\n  c[0] = 1\n  c\n}\n"
+  try assert_rejected(
+    bound.concat("g := put(Grid.{ n: 1 })\n"),
+    ["type argument `Grid` does not satisfy `IndexWrite`"],
+  )
+
+  // What syntax accepts does not decide what a bound accepts, whichever comes first.
+  assert_rejected(
+    bound.concat("g := Grid.{ n: 1 }\ng[0] = 2\nh := put(g)\ng[0] = 3\n"),
+    ["type argument `Grid` does not satisfy `IndexWrite`"],
+  )
+}
+
 fn test_types_of_elements() Result<Void, String> {
   assert_log_checks_pass(
     \\type Sorted<T> = .{ items: Vector<T> }
@@ -425,14 +484,26 @@ fn test_missing_methods() Result<Void, String> {
     bag.concat("fn at(b: Bag, i: Int) Int { i }\nx := b[0]\n"),
     ["`Bag` has no `len`"],
   )
-  try assert_rejected(
-    bag.concat("b[0] = 1\n"),
-    ["`c[i] = v` works on a type with `set_at(self, Int, E) Self` and `append(self, E) Self`"],
-  )
-  try assert_rejected(
-    bag.concat("fn set_at(b: Bag, i: Int, v: Int) Bag { b }\nb[0] = 1\n"),
-    ["`Bag` has no `append`"],
-  )
+  case codegen_harness.codegen_src(bag.concat("b[0] = 1\n")) {
+    .Ok(_) => return .Err("a write without `set_at` is accepted"),
+    .Err(message) => {
+      try assert.str_contains(
+        message,
+        "`c[i] = v` works on a type with `set_at(self, Int, E) Self`",
+      )
+      try assert.is_false(message.contains("append"))
+    },
+  }
+
+  // These also read the element.
+  writable := bag.concat("fn set_at(b: Bag, i: Int, v: Int) Bag { b }\n")
+  for text in ["b[0] = .inc()\n", "b[0][0] = 1\n"] {
+    try assert_rejected(
+      writable.concat(text),
+      ["`c[i]` works on a type with `len(self) Int` and `at(self, Int) E`"],
+    )
+  }
+
   assert_rejected(
     bag.concat("x := b[0..1]\n"),
     ["`c[a..b]` works on a type with `slice(self, Int, Int) Self`"],
@@ -452,13 +523,9 @@ fn test_methods_that_do_not_fit() Result<Void, String> {
     bag.concat("fn slice(b: Bag, n: Int) Bag { b }\nx := b[0..1]\n"),
     ["the `slice` of `Bag` does not fit: it is `slice(Bag, Int) Bag`"],
   )
-
-  // Both methods fit, but not together.
   try assert_rejected(
-    bag
-      .concat("fn set_at(b: Bag, i: Int, v: Int) Bag { b }\n")
-      .concat("fn append(b: Bag, v: String) Bag { b }\nb[0] = 1\n"),
-    ["the `append` of `Bag` does not fit: it is `append(Bag, String) Bag`"],
+    bag.concat("fn set_at(b: Bag, i: Int, v: Int) Void {}\nb[0] = 1\n"),
+    ["the `set_at` of `Bag` does not fit: it is `set_at(Bag, Int, Int) Void`"],
   )
   row :=
     \\type Row<T> = .{ xs: Vector<T> }
@@ -588,6 +655,7 @@ pub fn suite() runner.Suite {
     .test("reads", test_reads)
     .test("writes", test_writes)
     .test("nested writes", test_nested_writes)
+    .test("writes on a type without `append`", test_writes_without_append)
     .test("types of elements", test_types_of_elements)
     .test("methods with inferred results", test_inferred_results)
     .test("types of the library", test_library_types)

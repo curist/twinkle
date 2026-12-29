@@ -100,6 +100,16 @@ pub fn methods(contract: BuiltinContract) Vector<ContractMethodRequirement> {
   contract.spec().methods
 }
 
+/// The methods that syntax such as `c[i] = v` needs on a value of a type of the program. A bound
+/// needs all methods of the contract, but a collection of fixed size can be written without having
+/// an `append`.
+pub fn syntax_methods(contract: BuiltinContract) Vector<ContractMethodRequirement> {
+  case contract {
+    .IndexWrite => contract.methods().filter(fn(req) { req.method_name == "set_at" }),
+    _ => contract.methods(),
+  }
+}
+
 /// The contract that a bound in a program names.
 pub fn resolve_builtin_contract_name(name: String) BuiltinContract? {
   all_contracts.find(fn(contract) { contract.name() == name })

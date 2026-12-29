@@ -378,6 +378,10 @@ A type that satisfies a builtin contract gets what the contract backs, whoever d
 rule because of its name, except for those that do not go by a contract: `Range`, `Iterator`, and
 `Vector`, `String` and `Dict` with their direct reads and writes.
 
+`c[i] = v` on such a value needs only `set_at`. `IndexWrite` also has `append`, for generic code
+that grows a collection, but the syntax does not call it, and a grid of fixed size has none. A
+bound still means the whole contract, since the body of the function may use all of it.
+
 The builtin contracts stay a list in the compiler. A declaration syntax that only the prelude may
 use would give programs nothing.
 

@@ -1093,6 +1093,16 @@ pub fn suite() runner.Suite {
           "put",
           "Can't rename `set_at` to `put`: `main.tw` would have an error: not indexable",
         )
+
+        // The bound needs it, although `c[i] = v` does not.
+        try assert_refused(
+          use_in_main(
+            "append",
+            "fn put<C: IndexWrite<Int>>(c: C) C { c.set_at(0, 1) }\nb := put(a.Bag.{ n: 1 })",
+          ),
+          "push",
+          "Can't rename `append` to `push`: `main.tw` would have an error: type does not satisfy IndexWrite",
+        )
         assert_refused(
           use_in_main("iter", "x := collect n in a.Once.{ n: 1 } { n }"),
           "all",

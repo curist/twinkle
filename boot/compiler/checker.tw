@@ -2151,19 +2151,34 @@ fn satisfies_contract(ty: MonoType, contract: BuiltinContract, ctx: InferCtx) Re
 type ElementProof = .{ elem_ty: MonoType, ctx: InferCtx }
 
 // What syntax such as `c[i]` on a value of type `ty` works with, unless `ty` has a rule of its
-// own as `Vector` does. It is the same for a type parameter with the bound and for a type with
-// the methods.
+// own as `Vector` does. A type parameter needs the bound, and any other type the methods that the
+// syntax calls for.
 fn element_by_contract(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) ElementProof? {
   if !ty.has_contract_syntax() {
     return .None
   }
 
   elem := ctx.fresh_meta()
+  proof := case ty {
+    .Var(_) => satisfies_contract_with_elem(ty, contract, .Some(elem.ty), elem.ctx),
+    _ => elem.ctx.prove_syntax_methods(ty, contract, elem.ty),
+  }
 
-  case satisfies_contract_with_elem(ty, contract, .Some(elem.ty), elem.ctx) {
+  case proof {
     .Ok(proved) => .Some(.{ elem_ty: zonk(elem.ty, proved.subst), ctx: proved }),
     .Err(_) => .None,
   }
+}
+
+fn prove_syntax_methods(ctx: InferCtx, ty: MonoType, contract: BuiltinContract, elem_ty: MonoType) Result<
+  InferCtx,
+  String,
+> {
+  for req in contract.syntax_methods() {
+    ctx = try prove_contract_method(ty, contract, req, ctx, Dict.new(), .Some(elem_ty))
+  }
+
+  .Ok(ctx)
 }
 
 // Like `satisfies_contract`, but for a parameterized bound (`C: IndexRead<E>`):
@@ -6910,7 +6925,8 @@ fn not_indexable(ctx: InferCtx, ty: MonoType, contract: BuiltinContract, span: S
   .Error(.NotIndexable(.{ span, ty, missing_bound, help_lines }))
 }
 
-// How the program can make syntax work on its type `ty`, which satisfies none of `contracts`.
+// How the program can make syntax work on its type `ty`, which has the methods for none of
+// `contracts`.
 fn contract_help(
   ctx: InferCtx,
   ty: MonoType,
@@ -6927,7 +6943,7 @@ fn contract_help(
   }
 
   ways := collect contract in contracts {
-    methods := collect req in contract.methods() {
+    methods := collect req in contract.syntax_methods() {
       "`${req.requirement_text()}`"
     }
     methods.join(" and ")
@@ -6950,7 +6966,7 @@ fn contract_help(
   lines
 }
 
-// What keeps the methods that `ty` has from satisfying `contract`.
+// What keeps the methods that `ty` has from working with the syntax of `contract`.
 fn contract_problems(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vector<String> {
   owner := ctx.type_name(ty)
   elem := ctx.fresh_meta()
@@ -6958,7 +6974,7 @@ fn contract_problems(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vec
   missing: Vector<String> = []
   problems: Vector<String> = []
 
-  for req in contract.methods() {
+  for req in contract.syntax_methods() {
     name := req.method_name
     sig := case resolve_method_func_name(ty, name, ctx.env).and_then(fn(fn_name) { ctx.env.lookup_registered_function(
       fn_name,
@@ -6991,7 +7007,7 @@ fn contract_problems(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vec
     }
   }
 
-  if missing.len() == contract.methods().len() {
+  if missing.len() == contract.syntax_methods().len() {
     []
   } else {
     missing.concat(problems)

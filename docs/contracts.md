@@ -211,8 +211,8 @@ Explicit satisfaction:
 | `for x in c`, `collect x in c` | `IndexRead<E>` or `IntoIterator<E>` |
 
 For generic operands, the relevant contract must be present as a bound. For
-concrete operands, the type must satisfy the contract through the rules above. The syntax
-means the same for both:
+concrete operands, the type must satisfy the contract through the rules above, except that
+`c[i] = v` needs only `set_at`. The syntax means the same for both:
 
 ```tw
 type Row = .{ cells: Vector<Int> }
@@ -225,29 +225,25 @@ fn set_at(r: Row, i: Int, v: Int) Row {
   r
 }
 
-fn append(r: Row, v: Int) Row {
-  r.cells = .append(v)
-  r
-}
-
 row := Row.{ cells: [1, 2] }
 row[0] = 5                       // row = row.set_at(0, 5)
 row[1] = .inc()                  // reads row.at(1)
 for x, i in row { println(x + row[i]) }
 ```
 
-The type has to satisfy the whole contract, so `c[i]` needs a `len` too, and `c[i] = v` an
-`append`. If it does not, the error names what is missing. As anywhere, the methods can be
-private in the module of the type.
+`c[i]` needs a `len` as well as an `at`. `c[i] = v` needs only `set_at(self, Int, E) Self`, so a
+collection of fixed size works without an `append`. Such a type does not satisfy
+`IndexWrite<E>`, so a function with that bound does not take it. If a method is missing or does
+not fit, the error says so. As anywhere, the methods can be private in the module of the type.
 
 `c[i]` desugars to `IndexRead.at(c, i)`, which should trap on an index out of bounds. `Vector`
 and `String` keep their direct positional read, and keyed `Dict<K, V>[K] -> V?` stays a separate
 special case (a future `KeyedRead<K, V>`).
 
 `c[i] = v` desugars to `c = IndexWrite.set_at(c, i, v)`. A nested target such as `c[i][j] = v`
-and the shorthand `c[i] = .f()` also read `c[i]`, so they need `IndexRead<E>` as well, with the
-same `E`. Evaluation order and nesting follow [spec §7.6](spec.md#76-update-syntax-desugaring). A
-missing bound is reported at the target.
+and the shorthand `c[i] = .f()` also read `c[i]`, so they need `IndexRead<E>` as well (`len` and
+`at` on a concrete type), with the same `E`. Evaluation order and nesting follow
+[spec §7.6](spec.md#76-update-syntax-desugaring). A missing bound is reported at the target.
 
 A loop over a value that satisfies `IndexRead<E>` reads `len` once and then `at` for each index.
 A value that satisfies only `IntoIterator<E>` is read through `iter`. With both, the loop goes by

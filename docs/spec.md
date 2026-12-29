@@ -480,8 +480,9 @@ reached, so if an index itself rebinds the target, that rebinding is overwritten
 
 A slice is a new value and not a part of the target: `xs[1..3][0] = x` is an error.
 
-If the type of `c` is a user-defined type or a generic parameter, `c[i] = x` needs
-`IndexWrite<E>` (§10) and means `c = c.set_at(i, x)`, under the same rules. A target that goes
+If the type of `c` is a user-defined type or a generic parameter, `c[i] = x` means
+`c = c.set_at(i, x)`, under the same rules. A user-defined type needs a
+`set_at(self, Int, E) Self`, and a parameter the bound `IndexWrite<E>` (§10). A target that goes
 through an element also reads that element, and the shorthand below reads the assigned part, so
 these need `IndexRead<E>` as well:
 
@@ -969,7 +970,8 @@ Builtin types satisfy the relevant access contracts: `Vector`, `String`, and
 `Set`, `Channel` and `View<C>` satisfy `IntoIterator`. `Vector`, `String`, `Dict`, `Range` and
 `Iterator` iterate via `for` (§12) without a contract. A user-defined type with the methods
 gets the syntax too: `c[i]`, `c[i] = v`, `c[a..b]` and `for x in c` work on its values as they
-do on a type parameter with the bound. `Dict` is indexed by key, so it satisfies
+do on a type parameter with the bound. Of `IndexWrite`, `c[i] = v` then needs only `set_at`.
+`Dict` is indexed by key, so it satisfies
 neither `IndexRead` nor `IndexWrite`.
 
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
