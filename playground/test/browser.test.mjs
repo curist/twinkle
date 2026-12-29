@@ -92,10 +92,18 @@ for (const name of browsers) {
         const picture = async () => (await page.locator('#output canvas').screenshot()).toString('base64')
         await page.click('#run-btn')
         await page.waitForFunction(() => document.getElementById('status').textContent === 'Running…')
-        await page.waitForTimeout(500)
-        const before = await picture()
-        await page.waitForTimeout(500)
-        assert.notEqual(await picture(), before)
+        // A slow machine draws the first frame late. The second change shows that more follow.
+        let last = await picture()
+        for (const change of ['first', 'second']) {
+          const deadline = Date.now() + TIMEOUT
+          let next = last
+          while (next === last) {
+            assert.ok(Date.now() < deadline, `no ${change} change of the picture`)
+            await page.waitForTimeout(100)
+            next = await picture()
+          }
+          last = next
+        }
         assert.equal(await text(page, 'status'), 'Running…')
         await page.click('#run-btn')
         assert.equal(await text(page, 'status'), 'Stopped')
