@@ -746,7 +746,7 @@ and scheduling, or is about loops over dense arrays, which our vectors are not. 
 
 | Paper | For us |
 | --- | --- |
-| [Allocation folding based on dominance](https://doi.org/10.1145/2602988.2602994) (Clifford and others, 2014), done in V8 | Objects that are made one after the other share one check for room. We often make them in groups: a string and its bytes, an array and what refers to it. A group is complete before the next call of the collector, which its walk over new objects needs anyway |
+| [Allocation folding based on dominance](https://doi.org/10.1145/2602988.2602994) (Clifford and others, 2014), done in V8 | Objects that are made one after the other share one check for room. We often make them in groups: a string and its bytes, an array and what refers to it. A group is complete before the next call of the collector, which its walk over new objects needs anyway. OCaml does the simple form, within straight code, in one short pass (`asmcomp/comballoc.ml`) |
 | [Global value numbers and redundant computations](https://doi.org/10.1145/73560.73562) (Rosen and others, 1988), [Global code motion, global value numbering](https://doi.org/10.1145/207110.207154) (Click, 1995) | The usual way to remove repeated reads, casts and checks. In most languages the hard part is what a write or a call may have changed. Fields of our records never change, so a read is like an addition |
 | [Partial redundancy elimination for access path expressions](https://doi.org/10.1002/spe.371) (Hosking and others, 2001) | The same for chains such as `a.b.c`, for Java. The authors report mixed success, partly because of aliasing and exact exceptions. We have no aliasing here, but traps have to stay in order too |
 | [ABCD: eliminating array bounds checks on demand](https://doi.org/10.1145/349299.349342) (Bodík and others, 2000) | Which checks follow from comparisons before. Fits `for i in 0..xs.len()`. The length of a value never changes, which is what the method has to prove elsewhere |
@@ -979,6 +979,7 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Profile-guided optimization of `twk` | Medium | S | Stage 2 | |
 | One check for several allocations, see [papers](#papers-that-fit) | Small to medium. In the C of the compiler up to half of the places where objects are made could share a check | S | The collector, connected | |
 | Sticky marks | Large with a large heap | M | Stage 2 | |
+| Fetch objects ahead while marking, through a small queue as in OCaml (`runtime/major_gc.c`) | Marking objects at random places waits mostly for memory. No help for chains | S | The collector, connected | |
 | Marking on several threads | Medium with a large heap | M | Stage 2 | |
 | Marking in small steps | Short pauses | L | Sticky marks | |
 | `Int` of 63 bits without a box | Medium in generic code | M | Plain pointers | |
@@ -995,6 +996,7 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | A small count with counting down for variables | Small, see measurement A | M | The bit | Perhaps |
 | Moving values out of containers and records for updates | Perhaps large for `towers`, `bounce`, `nbody` | L | The bit | Perhaps |
 | Exact reference counts | Small for ownership, see measurement A | XL | Replaces most of the collector | |
+| Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`) | No deep stack for functions that build a list or tree | M | New objects that are filled in later, also for the collector | Yes |
 | Large stack in place of the stack-safety transformation | Simplicity | S | Stage 4 | |
 | C: numbers, strings, handles | Opens C libraries | M | Stage 2 | |
 | C: callbacks | Most user interfaces | M | Handles that keep objects alive | |
