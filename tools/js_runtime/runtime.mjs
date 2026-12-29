@@ -620,8 +620,7 @@ function makeHostImports(b, runtime) {
         return makeResultErr(b, encodeString(b, fsFailure(e)));
       }
     },
-    // Read a file straight to a GC String (Result<String, String>), skipping the
-    // Vector<Byte> trie that read_file + String.from_utf8 build. Validates UTF-8
+    // Read a file straight to a GC String (Result<String, String>). Validates UTF-8
     // here; on invalid bytes the Err payload is the fixed "invalid-utf8" token so
     // the sole caller (fs.read_text) can map it back to FsError.InvalidUtf8.
     read_file_string: (pathRef) => {

@@ -1581,7 +1581,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "extern Vector<Byte> import uses $Array at boundary and wraps call site",
+      "extern Vector<Byte> import takes the packed bytes and the call site converts",
       test_extern_vector_byte_import_uses_packed_bytes,
     )
     .test(

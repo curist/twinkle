@@ -867,7 +867,8 @@ analysis on the spike branch, to replace the counted figures with real ones, com
 ### Where byte vectors come from and go to
 
 Listed before anything was changed for `Byte`. "Host array" is the flat `$Array` of boxed values
-that every import and the JS bridge use; it is not a vector, and it keeps its form.
+that every import and the JS bridge use; it is not a vector. (Bytes have come to cross as a packed
+array since, see [vector-byte-buffer-interop.md](vector-byte-buffer-interop.md).)
 
 | Place | Today | Needed for the unboxed form |
 |---|---|---|

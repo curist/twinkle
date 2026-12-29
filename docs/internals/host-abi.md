@@ -54,15 +54,15 @@ Extern functions must declare a return type (there is no body to infer one from)
 use `Void` for fire-and-forget calls.
 
 The compiler maps each extern parameter/result to its Wasm boundary type and,
-where a parameter or result is a `Vector<…>`, inserts the `$PVec`↔`$Array`
-conversions (`rt_arr__to_array` / `rt_arr__from_array`) around the call so the
-host always sees the flat `$Array` representation. `Vector<Byte>!String`
-(the `read_file` shape) crosses as a `$Variant` and is rebuilt into the typed
-`Result` after the call. `String!String` (the `read_file_string` shape) likewise
-crosses as a `$Variant`; the host returns it fully formed with a `String`
-payload, so the rebuild helper only unwraps `payload[0]` into the typed `Result`
-struct (no `$Array`→`$PVec` step). Diverging fns may be declared `Never` (emits
-no result).
+where a parameter or result is a `Vector<Byte>` or `Vector<String>`, inserts the
+conversions between the vector and an array around the call
+(`rt_arr__to_array_byte` / `rt_arr__owned_from_array_byte`, and
+`rt_arr__to_array` / `rt_arr__from_array`). So the host never sees how a vector is
+stored. `Vector<Byte>!String` (the `read_file` shape) crosses as a `$Variant`
+with the array of bytes as `payload[0]`, and is rebuilt into the typed `Result`
+after the call. `String!String` (the `read_file_string` shape) likewise crosses as
+a `$Variant`, with a `String` as `payload[0]`. Diverging fns may be declared
+`Never` (emits no result).
 
 The JS runtime provides all of `twinkle_runtime.*` from `makeHostImports`. The
 generic extern bridge can also marshal `bytes`/`strvec`/`readfile` kinds for
@@ -91,7 +91,38 @@ fields: its bridge module (`boot/compiler/codegen/bridge.tw`) converts strings.
 The types are compared by their structure, so a program and the bridge must come
 from compilers that agree on it.
 
-Array values use `ref null $rt_types__Array` (`(array (mut anyref))`).
+A `Vector<Byte>` crosses as `ref null $rt_types__ArrayByte`, the type of array that
+strings have too, with one element for each byte of the vector and no more.
+The two sides treat it differently:
+
+- **From the program to the host** it can be the array of the vector itself. The host
+  reads it before the call returns, or before it suspends, and must not write to it
+  or keep it. The JS runtime copies it, so a `Uint8Array` that a host function gets
+  is its own.
+- **From the host to the program** it becomes the array of a vector. The program
+  writes to it in place, so the host makes a new one for each value. The JS runtime
+  copies out of the `Uint8Array` that a host function returns.
+
+Other arrays, of strings among them, are `ref null $rt_types__Array`
+(`(array (mut anyref))`).
+
+### Version of the form of values
+
+A module that exchanges values with its host has the import
+`twinkle_runtime.abi_2: () → ()`. It is never called. The number counts up when
+values start to cross in another form, so that a program and a runtime which would
+misread each other do not start:
+
+- A runtime that has no function of this name says that the program needs a newer
+  one.
+- The JS runtime refuses a module that imports from `twinkle_runtime`, has
+  externs or exports vectors, but does not have the import: an older version of
+  the compiler made it, and it has to be built again.
+
+A new host function does not change the number, since a module that needs it names
+it anyway. A library without vectors, strings or externs stays without imports.
+To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw`,
+`HOST_ABI` in `runtime.mjs`, and the import in `src/runtime/core.rs`.
 
 ---
 
@@ -153,7 +184,7 @@ boot compiler, has a hash without secrets and does not import the function.
 ### Linear-memory buffer shim (stage0 only)
 
 The stage0 (Rust) compiler emits `buf_alloc` / `buf_free` / `buf_load_*` /
-`buf_store_*` as host imports, used only when the guest exports no memory of its
+`buf_store_*`, among them those for the bytes of a whole vector, as host imports, used only when the guest exports no memory of its
 own. The boot compiler implements these as ordinary Wasm functions, so
 boot-compiled programs never import them.
 
@@ -169,10 +200,10 @@ Declared via `extern twinkle_runtime` in the stdlib.
 |---|---|---|
 | `twinkle_runtime.read_file` | `(ref null $String) → (ref null $Variant)` | Read file as bytes; returns `Result<Vector<Byte>, String>` |
 | `twinkle_runtime.read_file_string` | `(ref null $String) → (ref null $Variant)` | Read file straight to a host-validated `String`; returns `Result<String, String>` (Err payload `"invalid-utf8"` for invalid UTF-8, else the I/O message). Backs `fs.read_text` |
-| `twinkle_runtime.write_file` | `(ref null $String, ref null $String) → ()` | Write string to file (path, content) |
-| `twinkle_runtime.write_bytes` | `(ref null $String, ref null $Array) → ()` | Write byte array to file (path, bytes) |
-| `twinkle_runtime.mkdirp` | `(ref null $String) → ()` | Create directory and parents |
-| `twinkle_runtime.list_dir` | `(ref null $String) → (ref $Array)` | List directory entries as array of strings |
+| `twinkle_runtime.write_file` | `(ref null $String, ref null $String) → (ref null $String)` | Write string to file (path, content); returns `""`, or what failed |
+| `twinkle_runtime.write_bytes` | `(ref null $String, ref null $ArrayByte) → (ref null $String)` | Write byte array to file (path, bytes); returns the same |
+| `twinkle_runtime.mkdirp` | `(ref null $String) → (ref null $String)` | Create directory and parents; returns the same |
+| `twinkle_runtime.read_dir` | `(ref null $String) → (ref $Array)` | `""` or what failed, then each entry as its kind (`f`, `d` or `o`) and its name |
 | `twinkle_runtime.exists` | `(ref null $String) → (i32)` | Check if path exists (1=yes, 0=no) |
 
 ### Buffer (linear-memory) file I/O
@@ -183,9 +214,13 @@ shim when the guest exports none).
 
 | Import | Signature | Description |
 |---|---|---|
-| `twinkle_runtime.read_buffer_len_raw` | `(ref null $String) → (i64)` | File length in bytes, or `-1` if missing |
-| `twinkle_runtime.read_buffer_raw` | `(ref null $String, i64, i64) → (i64)` | Read file into `[ptr, ptr+len)`; returns bytes read or `-1` |
-| `twinkle_runtime.write_buffer_raw` | `(ref null $String, i64, i64) → ()` | Write `[ptr, ptr+len)` to file |
+| `twinkle_runtime.read_buffer_open` | `(ref null $String) → (i64)` | Read a file and keep its content; returns its length, or `-1` if it is missing, `-2` if it may not be read, `-3` otherwise |
+| `twinkle_runtime.read_buffer_take` | `(i64) → ()` | Put the kept content at `ptr`, where the program made room for it, and forget it |
+| `twinkle_runtime.write_buffer_raw` | `(ref null $String, i64, i64) → (ref null $String)` | Write `[ptr, ptr+len)` to file; returns `""`, or what failed |
+
+The program calls `read_buffer_open` and `read_buffer_take` right after one another. A
+single call would have to allocate in the memory of the program, so the host would
+have to call back into it.
 
 ### Process
 
@@ -196,7 +231,7 @@ shim when the guest exports none).
 | `twinkle_runtime.cwd` | `() → (ref $String)` | Current working directory |
 | `twinkle_runtime.exit` | `(i64) → ()` | Exit process with given code (declared `Never`; must not return) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
-| `twinkle_runtime.run_wasm` | `(ref null $Array, ref null $Array, ref null $Array) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
+| `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
 
 The third arg, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
@@ -206,11 +241,11 @@ renderer reads a source snippet (empty string disables snippet reads).
 
 | Import | Signature | Description |
 |---|---|---|
-| `twinkle_runtime.stdin_read_chunk` | `(i64) → (ref $Array)` | Read up to `max_bytes`; empty array at EOF |
-| `twinkle_runtime.stdin_read_timeout` | `(i64, i64) → (ref $Array)` | Read up to `max_bytes`, waiting at most `timeout_ms` |
+| `twinkle_runtime.stdin_read_chunk` | `(i64) → (ref $ArrayByte)` | Read up to `max_bytes`; empty array at EOF |
+| `twinkle_runtime.stdin_read_timeout` | `(i64, i64) → (ref $ArrayByte)` | Read up to `max_bytes`, waiting at most `timeout_ms` |
 | `twinkle_runtime.stdin_eof` | `() → (i32)` | True (1) after stdin reaches EOF |
-| `twinkle_runtime.stdout_write_bytes` | `(ref null $Array) → ()` | Write raw bytes to stdout |
-| `twinkle_runtime.stderr_write_bytes` | `(ref null $Array) → ()` | Write raw bytes to stderr |
+| `twinkle_runtime.stdout_write_bytes` | `(ref null $ArrayByte) → ()` | Write raw bytes to stdout |
+| `twinkle_runtime.stderr_write_bytes` | `(ref null $ArrayByte) → ()` | Write raw bytes to stderr |
 | `twinkle_runtime.is_terminal` | `(i64) → (i32)` | True (1) when standard fd `0`, `1`, or `2` is attached to a terminal |
 
 **Async (JSPI):** `sleep`, `stdin_read_chunk`, `stdin_read_timeout`, and
