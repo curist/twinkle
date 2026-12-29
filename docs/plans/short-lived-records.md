@@ -1,0 +1,93 @@
+# Records that are never made
+
+**Status:** design, nothing built. To follow the collector ([native-collector.md](native-collector.md)).
+
+A record that is made, read field by field and dropped should cost nothing. V8 removes many of them, clang removes none,
+and today our own optimizer keeps even one that never leaves its function. That includes the `Range` of `for i in 0..n`.
+
+The design comes from papers, not from the code of other compilers:
+
+- **[P]** [Partial escape analysis and scalar replacement for Java](https://doi.org/10.1145/2544137.2544157), 2014
+- **[C]** [Call-pattern specialisation for Haskell programs](https://doi.org/10.1145/1291151.1291200), 2007
+- **[R]** [Constructed product result analysis for Haskell](https://doi.org/10.1017/s0956796803004751), 2004
+
+## What there is to gain
+
+The same loop with a record and, edited by hand, with variables. Time per round, natively with the new collector, on a machine
+that was not quiet, so a rough guide only:
+
+| | Record | Variables |
+| --- | --- | --- |
+| Two records that stay in the loop body | 4.7 ns | 0.6 ns |
+| A record that is kept in one round of 1,024 | 2.1 ns | 0.6 ns |
+| A record that goes from round to round | 2.5 ns | 0.3 ns |
+| A record that goes through a recursion | 2.0 ns | 0.3 ns |
+
+These loops do almost nothing else, so real programs gain less.
+
+## Step 1: within one function
+
+One walk over the code of a function, which keeps for each record it saw made: either **virtual**, with an atom for each field,
+or **made**, with the variable that holds it. This is the algorithm of [P].
+
+- Making a record makes nothing. The walk notes the fields, which are atoms already in our IR.
+- A read of a field of a virtual record becomes the atom. An update `r.x = v` gives a new virtual record that shares the other atoms.
+- Any other use needs the object: a call, a store into something that is made, a capture, `return`. The record is made just before it, and only on that path.
+- Where branches meet, a record that is virtual in all of them stays virtual, with a variable for each field that differs. If one of them has made it, the others make it at their end.
+- A loop starts from a guess, that what is virtual before it stays so. The body is walked again until the guess holds.
+
+**Simpler for us than in [P]:** fields never change, there are no locks and no return to an interpreter, and code is a tree
+without jumps into it.
+
+**To take care of:**
+
+- An atom may be a variable that gets a new value later. The walk then has to keep the old value in a variable of its own.
+- **Identity.** A record made at two places is two objects. `==` shows that if a field is not equal to itself, such as a NaN.
+  `record_vars.tw` has the rule: such a record is only taken apart if nothing needs it whole.
+- A record must not be made more often than before. One needed whole in a loop but made outside of it is made before the loop.
+- Traps keep their order. Making a record cannot trap, reading a field cannot either.
+
+It should take over the work of `record_vars.tw`, which does this for records that a loop updates.
+
+## Step 2: loops through calls
+
+A function that calls itself gets a second version that takes the fields, used **only by calls that make the record right there** [C].
+
+The [earlier study](runtime-uniqueness.md) rejected fields as parameters, because the function cannot know whether its callers have the
+record already. If so, the change makes things slower, up to 1.4x. Here the call decides:
+
+| | Fields for all calls, rejected | A second version |
+| --- | --- | --- |
+| The caller has the record already | slower | calls the first version, as today |
+| The caller makes it | faster | faster |
+| Function values, exports, externs | need a wrapper | use the first version |
+| A line that needs the record whole | all or nothing | step 1 makes it on that path |
+
+What remains is the last row: if that path runs often, the record is made there each time, after its fields were passed.
+[C] names this as its main open problem and only specializes if the parameter is not used whole, or accepts the risk. We start with the strict rule.
+
+**Limits:** small functions, one second version for each, and the function has to read a field of the parameter.
+[C] reports 10% on average for its programs, and code that grows by a few percent.
+
+## Step 3: results, only if measured
+
+Returning the fields instead of a record is decided by the function alone [R], if each path makes the record or gets it from such a call. In the study
+this gave the most for small functions, about 0.3x, but 1.41x for a walk that also takes a record, if the parameter does not follow. So not before step 2.
+Functions that end in each other's calls have to agree, or `return f(x)` grows the stack.
+
+## Order and gates
+
+Each step is measured alone, on both backends, and dropped if the gain is lost in the noise.
+
+1. **Step 1.** Keep it if the small-record programs of `examples/performance/native` get clearly faster natively, no AWFY program and not the self-build is more than 2% slower, and a compile takes at most 3% longer.
+2. **Step 2.** The same, and in addition: the table "What it costs" of the study has no row above 1.05x.
+3. **Step 3** only if records in results still show in profiles.
+
+**Style must not decide the speed:** the same program as a loop, a recursion, with a helper, with a record field and with a closure is part of the
+measurement. Helpers depend on what the inliner puts in place, so its limits may have to change with step 1.
+
+## Tests
+
+- Random programs that make, update, compare, keep and drop records in branches and loops, with NaN and types with their own `eq`, against the compiler without the pass.
+- A count of the records made: never more than before.
+- Mistakes put in on purpose: a stale variable, a record made on the wrong path, a missing second walk of a loop.
