@@ -1,0 +1,21 @@
+// Two records that stay in the body of a loop.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+fn run(n: Int) Int {
+  sum := 0
+  for i in 0..n {
+    p := Point.{ x: i, y: i * 3 }
+    q := Point.{ x: p.y - 1, y: p.x + sum % 7 }
+    sum = sum + p.x * q.y - q.x
+  }
+  sum
+}
+
+println(run(rounds))

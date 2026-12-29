@@ -1,0 +1,15 @@
+carried 1000
+closure 3000
+either_branch 1000
+handed_on 0
+helper 4000
+helper_with_branches 1000
+kept_rarely 1001
+kept_twice 1814
+loop_body 2000
+range 1000
+read_elements 0
+record_in_record 5000
+recursion 1000
+recursion_result 2000
+updated 0

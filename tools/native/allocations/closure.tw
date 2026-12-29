@@ -1,0 +1,22 @@
+// A closure that reads a record, and one that makes and returns it.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+fn run(n: Int) Int {
+  make := fn(i: Int) Point { .{ x: i, y: i % 11 } }
+  sum := 0
+  for i in 0..n {
+    p := make(i)
+    weight := fn(by: Int) Int { p.x * by + p.y }
+    sum = sum + weight(2) - weight(1)
+  }
+  sum
+}
+
+println(run(rounds))

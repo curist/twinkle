@@ -1,0 +1,30 @@
+// Small helpers that take records and return a new one.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Vec2 = .{ x: Float, y: Float }
+
+fn rotate(v: Vec2, by: Vec2) Vec2 {
+  .{ x: v.x * by.x - v.y * by.y, y: v.x * by.y + v.y * by.x }
+}
+
+fn dot(a: Vec2, b: Vec2) Float {
+  a.x * b.x + a.y * b.y
+}
+
+fn run(n: Int) Int {
+  step := Vec2.{ x: 0.0, y: 1.0 }
+  sum := 0.0
+  for i in 0..n {
+    v := Vec2.{ x: (i % 5).to_float(), y: 2.0 }
+    sum = sum + v.rotate(step).dot(v.rotate(step).rotate(step))
+    sum = sum + v.dot(step)
+  }
+  sum.to_int()
+}
+
+println(run(rounds))

@@ -1,0 +1,22 @@
+// A recursion that makes the record for the next call.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type State = .{ left: Int, sum: Int }
+
+fn walk(s: State) Int {
+  if s.left == 0 {
+    return s.sum
+  }
+  walk(.{ left: s.left - 1, sum: (s.sum * 3 + s.left) % 1000003 })
+}
+
+fn run(n: Int) Int {
+  walk(.{ left: n, sum: 1 })
+}
+
+println(run(rounds))

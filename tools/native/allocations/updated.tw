@@ -1,0 +1,22 @@
+// A record that goes from round to round and gets new values for some fields.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type State = .{ count: Int, sum: Int, step: Int }
+
+fn run(n: Int) Int {
+  s := State.{ count: 0, sum: 0, step: 3 }
+  for i in 0..n {
+    s.count = .inc()
+    if i % 2 == 0 {
+      s.sum = s.sum + s.step * i
+    }
+  }
+  s.sum + s.count
+}
+
+println(run(rounds))

@@ -67,6 +67,7 @@ library-check:
 # the last ones need much memory.
 native-test:
 	python3 tools/native/check.py
+	python3 tools/native/allocation_check.py
 	python3 tools/native/library_check.py $(LIBRARY_CHECK_FLAGS)
 	python3 tools/native/collector_check.py
 	python3 tools/native/self_build.py
