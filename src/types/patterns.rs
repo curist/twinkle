@@ -3,10 +3,10 @@ use super::env::{LocalEnv, TypeEnv};
 use super::error::TypeError;
 use super::ty::{
     MonoType, OPTION_TYPE_ID, RESULT_TYPE_ID, TUPLE2_TYPE_ID, TUPLE3_TYPE_ID, TUPLE4_TYPE_ID,
+    TypeId, Variant,
 };
 use crate::syntax::ast::{CaseArm, Literal, Pattern};
 use crate::syntax::span::Span;
-use std::collections::HashSet;
 
 /// Resolve the compiler-known TupleN TypeId for a given arity (2..=4).
 ///
@@ -153,37 +153,8 @@ impl<'a> PatternChecker<'a> {
 
                         match variant {
                             Some(v) => {
-                                // For Option<T> and Result<T,E>, the TypeDef holds placeholder
-                                // Void fields. Use the actual type args from the MonoType.
-                                let actual_field_tys: Vec<MonoType> = if *type_id == OPTION_TYPE_ID
-                                {
-                                    match name.as_str() {
-                                        "None" => vec![],
-                                        "Some" => {
-                                            vec![args.first().cloned().unwrap_or(MonoType::Void)]
-                                        }
-                                        _ => v.fields.clone(),
-                                    }
-                                } else if *type_id == RESULT_TYPE_ID {
-                                    match name.as_str() {
-                                        "Ok" => {
-                                            vec![args.first().cloned().unwrap_or(MonoType::Void)]
-                                        }
-                                        "Err" => {
-                                            vec![args.get(1).cloned().unwrap_or(MonoType::Void)]
-                                        }
-                                        _ => v.fields.clone(),
-                                    }
-                                } else {
-                                    // User-defined generic sum type: apply type-arg substitution
-                                    let type_params = self
-                                        .type_env
-                                        .get_def(*type_id)
-                                        .map(|d| d.type_params().to_vec())
-                                        .unwrap_or_default();
-                                    let subst = build_type_subst(&type_params, args);
-                                    v.fields.iter().map(|f| apply_subst(f, &subst)).collect()
-                                };
+                                let actual_field_tys =
+                                    variant_field_types(self.type_env, *type_id, args, v);
 
                                 // Check arity
                                 if actual_field_tys.len() != fields.len() {
@@ -282,7 +253,7 @@ impl<'a> PatternChecker<'a> {
     }
 
     /// Check exhaustiveness of case patterns
-    /// Returns Ok if patterns are exhaustive, Err with missing variants otherwise
+    /// Returns Ok if patterns are exhaustive, Err with an example of what is missing otherwise
     #[allow(clippy::result_unit_err)]
     pub fn check_exhaustiveness(
         type_env: &TypeEnv,
@@ -291,139 +262,147 @@ impl<'a> PatternChecker<'a> {
         arms: &[CaseArm],
         span: Span,
     ) -> Result<(), ()> {
-        // Bool has a finite literal domain, so `true` + `false` is exhaustive.
-        // Other primitive domains remain open-ended and require a catch-all arm.
-        if matches!(scrut_ty, MonoType::Bool) {
-            let has_catch_all = arms
-                .iter()
-                .any(|arm| matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(_, _)));
-            if has_catch_all {
-                return Ok(());
-            }
-
-            let mut has_true = false;
-            let mut has_false = false;
-            for arm in arms {
-                if let Pattern::Literal(crate::syntax::ast::Literal::Bool(value), _) = &arm.pattern
-                {
-                    if *value {
-                        has_true = true;
-                    } else {
-                        has_false = true;
-                    }
-                }
-            }
-
-            let mut missing = Vec::new();
-            if !has_true {
-                missing.push("true".to_string());
-            }
-            if !has_false {
-                missing.push("false".to_string());
-            }
-            if !missing.is_empty() {
-                errors.push(TypeError::NonExhaustiveMatch { missing, span });
-                return Err(());
-            }
-            return Ok(());
-        }
-
-        // For open-ended primitive types, only a wildcard/identifier arm is exhaustive.
-        if matches!(scrut_ty, MonoType::Int | MonoType::String | MonoType::Byte) {
-            let has_wildcard = arms
-                .iter()
-                .any(|arm| matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(_, _)));
-            if !has_wildcard {
-                errors.push(TypeError::NonExhaustiveMatch {
-                    missing: vec!["_ (wildcard required for primitive match)".to_string()],
-                    span,
-                });
-                return Err(());
-            }
-            return Ok(());
-        }
-
-        // Tuple scrutinee: conservative rule (v1). TupleN is a record, not a
-        // sum type, so it has no variant set to track coverage against.
-        // Instead: any arm whose pattern is fully irrefutable (a bare `_`/
-        // identifier, or a tuple pattern whose every element is irrefutable)
-        // covers all cases. A case with only refutable tuple arms and no
-        // wildcard is reported non-exhaustive.
-        if let MonoType::Named { type_id, .. } = scrut_ty
-            && is_tuple_named(*type_id)
-        {
-            let is_exhaustive = arms.iter().any(|arm| pattern_is_irrefutable(&arm.pattern));
-            if is_exhaustive {
-                return Ok(());
-            }
-            errors.push(TypeError::NonExhaustiveMatch {
-                missing: vec!["_ (wildcard required for tuple match)".to_string()],
-                span,
-            });
-            return Err(());
-        }
-
-        // Get the type_id for the sum type
-        let type_id = match scrut_ty {
-            MonoType::Named { type_id, .. } => type_id,
-            _ => {
-                // Scrutinee must be a sum type (should have been checked earlier)
-                return Ok(());
-            }
+        let rows: Vec<Vec<&Pattern>> = arms.iter().map(|arm| vec![&arm.pattern]).collect();
+        let mut rows_left = MAX_ROWS;
+        let missing = match missing_row(
+            type_env,
+            &rows,
+            std::slice::from_ref(scrut_ty),
+            &mut rows_left,
+        ) {
+            Ok(None) => return Ok(()),
+            Ok(Some(example)) => example,
+            Err(TooManyRows) => vec!["too many combinations of patterns to check".to_string()],
         };
-
-        // Get all variants of the sum type
-        let variants = match type_env.get_variants(*type_id) {
-            Some(v) => v,
-            None => {
-                // Not a sum type (should have been checked earlier)
-                return Ok(());
-            }
-        };
-
-        // Collect all variant names that must be covered
-        let mut required_variants: HashSet<String> =
-            variants.iter().map(|v| v.name.clone()).collect();
-
-        // Check if there's a wildcard pattern
-        let mut has_wildcard = false;
-
-        // Mark covered variants
-        for arm in arms {
-            match &arm.pattern {
-                Pattern::Wildcard(_) | Pattern::Ident(_, _) => {
-                    // Wildcard or identifier pattern covers all variants
-                    has_wildcard = true;
-                    break;
-                }
-                Pattern::Variant { name, .. } => {
-                    required_variants.remove(name);
-                }
-                Pattern::Literal(_, _) => {
-                    // Literal patterns don't cover variants
-                    // This is actually an error case but will be caught by pattern checking
-                }
-                Pattern::Tuple(_, _) => {
-                    // Tuple patterns don't cover variants; check_pattern already
-                    // rejects them against a sum-type scrutinee.
-                }
-            }
-        }
-
-        // If there's a wildcard, we're exhaustive
-        if has_wildcard {
-            return Ok(());
-        }
-
-        // If there are uncovered variants, report error
-        if !required_variants.is_empty() {
-            let missing: Vec<String> = required_variants.into_iter().collect();
-            errors.push(TypeError::NonExhaustiveMatch { missing, span });
-            return Err(());
-        }
-
-        Ok(())
+        errors.push(TypeError::NonExhaustiveMatch { missing, span });
+        Err(())
     }
+}
+
+/// The number of combinations of patterns can grow exponentially, so the check gives up, with an
+/// error, after it has looked at this many rows.
+const MAX_ROWS: usize = 100_000;
+
+struct TooManyRows;
+
+/// The types of the payloads of a variant.
+fn variant_field_types(
+    type_env: &TypeEnv,
+    type_id: TypeId,
+    args: &[MonoType],
+    variant: &Variant,
+) -> Vec<MonoType> {
+    // For Option<T> and Result<T,E>, the TypeDef holds placeholder Void fields.
+    let arg = |i: usize| vec![args.get(i).cloned().unwrap_or(MonoType::Void)];
+    match (type_id, variant.name.as_str()) {
+        (OPTION_TYPE_ID, "None") => vec![],
+        (OPTION_TYPE_ID, "Some") | (RESULT_TYPE_ID, "Ok") => arg(0),
+        (RESULT_TYPE_ID, "Err") => arg(1),
+        _ => {
+            let type_params = type_env
+                .get_def(type_id)
+                .map(|d| d.type_params().to_vec())
+                .unwrap_or_default();
+            let subst = build_type_subst(&type_params, args);
+            let fields = variant.fields.iter();
+            fields.map(|f| apply_subst(f, &subst)).collect()
+        }
+    }
+}
+
+/// One way to make a value of a type: its name in patterns, and the types of its payloads. A
+/// tuple has no name.
+type Constructor = (String, Vec<MonoType>);
+
+/// None for a type that has too many values to name them, or whose values cannot be taken apart.
+fn constructors(type_env: &TypeEnv, ty: &MonoType) -> Vec<Constructor> {
+    match ty {
+        MonoType::Bool => vec![("true".to_string(), vec![]), ("false".to_string(), vec![])],
+        MonoType::Named { type_id, args } if is_tuple_named(*type_id) => {
+            vec![(String::new(), args.clone())]
+        }
+        MonoType::Named { type_id, args } => {
+            let variants = type_env.get_variants(*type_id).unwrap_or_default();
+            let fields = |v| variant_field_types(type_env, *type_id, args, v);
+            variants
+                .iter()
+                .map(|v| (v.name.clone(), fields(v)))
+                .collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// The name of the constructor that a pattern asks for, and the patterns of its payloads.
+fn pattern_parts(pattern: &Pattern) -> Option<(&str, &[Pattern])> {
+    match pattern {
+        Pattern::Literal(Literal::Bool(true), _) => Some(("true", &[])),
+        Pattern::Literal(Literal::Bool(false), _) => Some(("false", &[])),
+        Pattern::Variant { name, fields, .. } => Some((name, fields)),
+        Pattern::Tuple(subs, _) => Some(("", subs)),
+        _ => None,
+    }
+}
+
+/// An example of values, one for each column, that no row matches. The first column is split by
+/// the constructors of its type, see L. Maranget, "Warnings for pattern matching" (2007).
+fn missing_row(
+    type_env: &TypeEnv,
+    rows: &[Vec<&Pattern>],
+    columns: &[MonoType],
+    rows_left: &mut usize,
+) -> Result<Option<Vec<String>>, TooManyRows> {
+    *rows_left = rows_left.checked_sub(rows.len() + 1).ok_or(TooManyRows)?;
+    let covers_all = |row: &Vec<&Pattern>| row.iter().all(|p| pattern_is_irrefutable(p));
+    if rows.iter().any(covers_all) {
+        return Ok(None);
+    }
+    let Some((ty, others)) = columns.split_first() else {
+        return Ok(Some(vec![]));
+    };
+
+    let is_named =
+        |row: &Vec<&Pattern>| !pattern_is_irrefutable(row[0]) && pattern_parts(row[0]).is_some();
+    if !rows.iter().any(is_named) {
+        // Literals never cover a type, so what they leave out is what other values leave out.
+        let open = rows.iter().filter(|row| pattern_is_irrefutable(row[0]));
+        let rest: Vec<Vec<&Pattern>> = open.map(|row| row[1..].to_vec()).collect();
+        let found = missing_row(type_env, &rest, others, rows_left)?;
+        return Ok(found.map(|mut example| {
+            example.insert(0, "_".to_string());
+            example
+        }));
+    }
+
+    for (name, payloads) in constructors(type_env, ty) {
+        let mut fitting = vec![];
+        for row in rows {
+            let mut specialized: Vec<&Pattern> = if pattern_is_irrefutable(row[0]) {
+                vec![row[0]; payloads.len()]
+            } else {
+                match pattern_parts(row[0]) {
+                    Some((n, subs)) if n == name && subs.len() == payloads.len() => {
+                        subs.iter().collect()
+                    }
+                    _ => continue,
+                }
+            };
+            specialized.extend(&row[1..]);
+            fitting.push(specialized);
+        }
+        let columns = [&payloads[..], others].concat();
+        if let Some(mut example) = missing_row(type_env, &fitting, &columns, rows_left)? {
+            let rest = example.split_off(payloads.len());
+            let head = match (name.as_str(), example.is_empty()) {
+                ("", _) => format!("({})", example.join(", ")),
+                ("true" | "false", _) => name,
+                (_, true) => format!(".{name}"),
+                _ => format!(".{name}({})", example.join(", ")),
+            };
+            return Ok(Some([vec![head], rest].concat()));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

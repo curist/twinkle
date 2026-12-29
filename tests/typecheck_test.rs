@@ -491,3 +491,60 @@ fn f() Int {
         errors.join("\n")
     );
 }
+
+const NESTED: &str =
+    "type Shape = { Circle(Float), Unit }\ntype Tree = { Leaf, Node(Tree, Bool) }\n";
+
+#[test]
+fn test_nested_patterns_that_leave_something_out() {
+    for (ty, arms, missing) in [
+        (
+            "Option<Shape>",
+            ".None => 1, .Some(.Unit) => 2",
+            ".Some(.Circle(_))",
+        ),
+        (
+            "Option<Bool>",
+            ".None => 1, .Some(true) => 2",
+            ".Some(false)",
+        ),
+        ("Option<Int>", ".None => 1, .Some(3) => 2", ".Some(_)"),
+        (
+            "(Bool, Shape)",
+            "(true, _) => 1, (_, .Unit) => 2",
+            "(false, .Circle(_))",
+        ),
+        (
+            "Tree",
+            ".Leaf => 1, .Node(.Leaf, _) => 2, .Node(_, true) => 3",
+            ".Node(.Node(_, _), false)",
+        ),
+        ("Int", "1 => 1", "_"),
+    ] {
+        let src = format!("{NESTED}fn f(x: {ty}) Int {{ case x {{ {arms} }} }}");
+        let joined = check_errors(&src).join("\n");
+        assert!(joined.contains(missing), "{arms}: {joined}");
+    }
+}
+
+#[test]
+fn test_nested_patterns_that_are_complete() {
+    for (ty, arms) in [
+        (
+            "Option<Shape>",
+            ".None => 1, .Some(.Unit) => 2, .Some(.Circle(_)) => 3",
+        ),
+        (
+            "(Bool, Bool)",
+            "(true, _) => 1, (_, false) => 2, (_, true) => 3",
+        ),
+        ("(Bool, Int)", "(true, n) => n, (false, n) => n"),
+        (
+            "Tree",
+            ".Leaf => 1, .Node(_, true) => 2, .Node(_, false) => 3",
+        ),
+    ] {
+        let src = format!("{NESTED}fn f(x: {ty}) Int {{ case x {{ {arms} }} }}");
+        assert_eq!(check_errors(&src), Vec::<String>::new(), "{arms}");
+    }
+}
