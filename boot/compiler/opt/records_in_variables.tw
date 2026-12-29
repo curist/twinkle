@@ -1673,7 +1673,12 @@ fn compare(c: Comparison, plan: Plan, a: Value, b: Value) Plan {
         if i == j or from_same_base {
           p
         } else {
-          c.compare(p, old.fields[f].value.unwrap(), x.value.unwrap_or(.Plain(.ALitVoid)))
+          case old.fields[f].value {
+            .Some(v) => c.compare(p, v, x.value.unwrap_or(.Plain(.ALitVoid))),
+            // Not read yet, so the record was not taken apart so far. The next try does that, reads
+            // all fields, and compares them.
+            .None => p,
+          }
         }
       }
       .Each(plans, made or new.made != old.made, whole or new.whole != old.whole)

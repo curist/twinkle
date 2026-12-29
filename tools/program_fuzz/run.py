@@ -21,8 +21,8 @@ from case import Broken, Program, Ran, Rejected, agrees
 
 GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
-              'options', 'iterators', 'patterns', 'records', 'small_helpers',
-              'dicts']
+              'options', 'iterators', 'patterns', 'records',
+              'dicts', 'small_helpers', 'decided']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
