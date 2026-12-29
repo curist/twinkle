@@ -74,24 +74,26 @@ pub fn state_size() Int {
 }
 
 /// Where the next small object goes. A program has the code for that in line: it adds the size to
-/// this word unless the result is more than `limit`. So these two words are the first.
+/// this word unless the result is more than `limit`, so C knows where these two words are. They are
+/// not next to each other: clang would load both with one instruction, and the processor has to
+/// wait if half of what it loads was stored just before.
 pub fn next(heap: Heap) Address {
   raw.load64(word(heap, 0))
 }
 
 pub fn limit(heap: Heap) Address {
-  raw.load64(word(heap, 1))
+  raw.load64(word(heap, 2))
 }
 
 /// New objects go between these addresses. Two times 0 if there is no such range.
 pub fn set_range(heap: Heap, next: Address, limit: Address) {
   raw.store64(word(heap, 0), next)
-  raw.store64(word(heap, 1), limit)
+  raw.store64(word(heap, 2), limit)
 }
 
 /// The same for objects that are too large for a hole, which have a range of their own.
 pub fn medium_next(heap: Heap) Address {
-  raw.load64(word(heap, 2))
+  raw.load64(word(heap, 1))
 }
 
 pub fn medium_limit(heap: Heap) Address {
@@ -99,7 +101,7 @@ pub fn medium_limit(heap: Heap) Address {
 }
 
 pub fn set_medium_range(heap: Heap, next: Address, limit: Address) {
-  raw.store64(word(heap, 2), next)
+  raw.store64(word(heap, 1), next)
   raw.store64(word(heap, 3), limit)
 }
 

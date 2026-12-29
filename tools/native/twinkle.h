@@ -190,8 +190,10 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 // New objects lie one after the other between these addresses. This is the start of the state of the
 // collector, see boot/collector/heap.tw.
 struct tw_heap {
-  char *next, *limit;
-  uint64_t rest[35];
+  char *next;
+  uint64_t between; // so that clang does not load `next` and `limit` as a pair, which is slow
+  char *limit;
+  uint64_t rest[34];
 };
 extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
