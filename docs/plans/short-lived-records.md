@@ -75,13 +75,32 @@ Returning the fields instead of a record is decided by the function alone [R], i
 this gave the most for small functions, about 0.3x, but 1.41x for a walk that also takes a record, if the parameter does not follow. So not before step 2.
 Functions that end in each other's calls have to agree, or `return f(x)` grows the stack.
 
+## More helpers put in place
+
+Step 1 sees only what our inliner has put in place, and that leaves out every helper with a `case`, a loop or an early `return`.
+
+- First small helpers with `case` or an early `return`, which becomes a jump to the end of the copied body.
+- Then functions with a single call, whatever they contain, up to a size limit. MLton does the general form of this,
+  [Contification using dominators](https://doi.org/10.1145/507635.507639), for whole programs like ours, in about 2% of the time of a compile.
+- This needs a jump out of a block in the IR. [Compiling without continuations](https://doi.org/10.1145/3062341.3062380) warns that later passes must keep
+  such jumps as jumps, so they get a form of their own and a check.
+
+[Unboxed objects and polymorphic typing](https://doi.org/10.1145/143165.143205) decides by the type alone, as we do for `Option` and `Result`. For records the
+study showed what that costs where the record exists already. It also keeps the elements of lists boxed for generic code, so records side by side in vectors are a project of their own.
+
 ## Order and gates
 
-Each step is measured alone, on both backends, and dropped if the gain is lost in the noise.
+1. **Tests**, see below, before any change of the compiler.
+2. **Records within one function.**
+3. **More helpers put in place.**
+4. **Loops through calls.**
+5. **Results,** only if profiles still show records there.
 
-1. **Step 1.** Keep it if the small-record programs of `examples/performance/native` get clearly faster natively, no AWFY program and not the self-build is more than 2% slower, and a compile takes at most 3% longer.
-2. **Step 2.** The same, and in addition: the table "What it costs" of the study has no row above 1.05x.
-3. **Step 3** only if records in results still show in profiles.
+Each is measured alone, on both backends, and dropped if the gain is lost in the noise:
+
+- The programs with small records in `examples/performance/native` get clearly faster natively. No AWFY program and not the self-build is more than 2% slower.
+- A compile takes at most 3% longer for each step. The compiler and what it writes may grow by up to 5% with helpers and loops through calls.
+- For loops through calls, the table "What it costs" of the study has no row above 1.05x.
 
 **Style must not decide the speed:** the same program as a loop, a recursion, with a helper, with a record field and with a closure is part of the
 measurement. Helpers depend on what the inliner puts in place, so its limits may have to change with step 1.
