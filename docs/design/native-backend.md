@@ -34,7 +34,8 @@ pieces depend on each other. Each stage gets its own plan in `docs/plans/` when 
    A Wasm program can only reach what a JavaScript host offers it.
 3. **Control.** Stack size, collector, object layout and threads are V8's choices today.
 
-Speed is a hope, not a reason. V8 is good at what Twinkle programs do, see [Speed](#speed).
+Speed is a hope, not a reason. V8 is good at what Twinkle programs do, see [Speed](#speed). The question worth
+asking there is: **how close can a program whose values never change come to native code that changes them?**
 
 **Wasm stays.** The playground, the npm package and `twk build --lib` for JavaScript need it. The
 native backend is a second way out of the same compiler, and both must give the same results.
@@ -79,6 +80,14 @@ What such a module contains, measured on the compiler itself:
 | **`LinkedModule`** (recommended) | Runtime and emitter are reused. The same input as the Wasm encoder, so differences between backends are easy to find | Types are lowered already: anyref, boxes and casts chosen for Wasm |
 | Prepared IR | Knows Twinkle's types, could choose better layouts | Needs a second emitter and a second runtime |
 | ANF | Most freedom | The same, and closure conversion and ownership again |
+
+One can argue for the opposite: choose native layouts first, and do not imitate the object model of Wasm GC. The
+layouts one would choose first exist already, though, and come along with the `LinkedModule`: generic
+code is specialized, numbers in records are not boxed, vectors of `Int`, `Float`, `Bool` and `Byte` are flat, and
+`Option` and `Result` travel without an object. What is left is erased types in containers of references and in closures.
+Both backends gain if that is removed in the emitter, which
+[backend-anyref-elimination.md](../plans/performance/backend-anyref-elimination.md) is about. The place to start from should be
+looked at again if stage 1 shows that casts and boxes are what costs the time, or if records are to lie side by side in vectors.
 
 Start with the `LinkedModule`. What Wasm forced on the emitter can later be changed piece by piece with a
 target setting in the emitter. A second runtime is not planned at any stage. Single functions may get a
@@ -542,6 +551,24 @@ allocation.
 What should improve in any case: the start of a program, short programs that end before V8 has optimized them, byte and
 string work, and calls to the system.
 
+### Objects that are never made
+
+**Not making an object comes before making it cheaply, and before reusing it.** The trial with reuse of records and the
+work on options both point there.
+
+It is also where native code can lose by surprise. V8 removes a new object if it never leaves the function, after it has
+inlined small calls. Clang does not know that our allocation is one: in a function that makes two records and only reads their
+fields, it kept both. That came to 52 instructions, against 3 with the records as C variables. So what V8 does for
+us today has to be replaced:
+
+| | |
+| --- | --- |
+| **A pass before C is generated** | An object that is only read field by field becomes variables. It sees only what our own inliner has inlined, so that has to do more. `opt/record_vars.tw` does this today for records that a loop updates, and could be the start. Both backends gain |
+| **Let clang do it** | Clang removes calls of `malloc` whose result is not needed, and did so in the same test. An attribute on a function of ours was not enough. Our allocator would have to carry that name, and then cannot run in line. To be tried in stage 1, since it costs little to try |
+
+An object that lives only as long as the function but is passed to calls could be on the stack. That needs to know that
+no callee keeps it, and the collector must recognize such objects. Later, if at all.
+
 ### What clang cannot know
 
 Clang optimizes arithmetic, loops, registers and inlining. It does not know our rules:
@@ -551,7 +578,7 @@ Clang optimizes arithmetic, loops, registers and inlining. It does not know our 
 | Immutable fields never change | Read each once, also across calls. Clang must assume that any call changes all memory |
 | The length of an array and the type of an object never change | The same for bounds checks and casts |
 | A value that was cast once has that type | Remove later casts |
-| A new object that never leaves the function | Do not make it |
+| A new object that never leaves the function | Do not make it, see above |
 | Two objects made one after the other | One check for room for both |
 | Null checks | Most are decided by the types |
 
@@ -647,6 +674,7 @@ Two backends for the same module are the best test we can have: **every program 
 | Risk | What we do about it |
 | --- | --- |
 | Slower than V8 where much is allocated | The first stage measures the best case, before a collector is written |
+| Objects stay that V8 removes today | Compare the number of allocations with V8, not only the time. See [Objects that are never made](#objects-that-are-never-made) |
 | The collector misses a reference, memory is corrupted | Collect at every allocation in tests, from its first day |
 | Undefined behavior in C, wrong results only at `-O2` | The table under [Where C differs](#where-c-differs), sanitizers, both levels in tests |
 | Building takes too long | Many files, a runtime compiled before, `-O0` for daily work |
@@ -666,7 +694,7 @@ Sizes are relative to each other.
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
-| 5 | **Speed.** Repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
+| 5 | **Speed.** Objects that are never made, repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
 | 6 | **`twk` without Deno.** `run`, `test`, language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
 
@@ -687,6 +715,18 @@ It does not have to be complete, but must not make later choices impossible:
 Measure on a quiet machine, in alternating runs against `target/twk run`: AWFY after warm-up, start-up time, the time of clang, the largest
 memory, and the share of time in allocation. Also measure with a small heap that is reused, because fresh memory from the system is slower than memory
 a collector would give back.
+
+AWFY says little about versions that are kept, and that is what the language is about. So these are measured too:
+
+- Updates in a loop with one owner, and the same with a version kept after every 1, 10 and 100 updates, for vectors and dicts.
+- Small records through calls and recursion, and records in records.
+- Loops over vectors of numbers: reading and writing in order and at random, and sorting.
+- Dicts: insert, update, look up, go through all.
+- One real program, such as the parser.
+
+For each: time, largest memory, number and size of allocations, size of the program. Comparisons with C, or with other languages
+that compile immutable values to native code, such as Koka and MoonBit, are for later. They must do the same thing: an array that is changed in place is
+no replacement for a vector whose old versions are kept.
 
 ## Decisions
 
@@ -722,6 +762,9 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 
 | Idea | Gain | Effort | Needs | Both |
 | --- | --- | --- | --- | --- |
+| Objects that never leave a function are not made | Large. Without it, slower than V8 in places | L | Nothing | Yes |
+| Let clang remove objects through `malloc` | Unknown | S | Stage 1 | |
+| Small objects on the stack | Unknown | L | Knowing what callees keep | |
 | Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |
 | `memcpy` and vector instructions for bytes | Large for strings | S | Stage 1 | |
@@ -738,7 +781,6 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Smaller fields | Memory | S | | Partly |
 | Tag of an enum in the header | Memory | S | | |
 | Records side by side in vectors | Very large for `nbody`, `bounce` | XL | Changes to generic code | |
-| Objects that never leave a function are not made | Medium to large | L | | Yes |
 | Exact roots with a shadow stack | Allows moving | M | | |
 | Ownership marks in the nodes of dict trees | Up to 15% for `lint`, a few percent for the compiler | M | Nothing | Yes |
 | `drop_last` in place for vectors of references | Small | S | Nothing | Yes |
