@@ -209,6 +209,35 @@ fn test_range_and_kinds() Void!String {
   assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([named]))]), 1)
 }
 
+fn test_unused_import() Void!String {
+  library := ("shapes.tw", "${shapes}pub fn area(s: Shape) Int { 1 }\n")
+
+  for (main, at, expected) in [
+    ("use shapes.{Shape, area}\nx := area(.Dot)\n", "Shape", "use shapes.{area}\nx := area(.Dot)\n"),
+    (
+      "use @std.path\nuse shapes\nx := path.join(\"a\", \"b\")\n",
+      "use shapes",
+      "use @std.path\nx := path.join(\"a\", \"b\")\n",
+    ),
+    ("use @std.path // note\nx := 1\n", "use", " // note\nx := 1\n"),
+    (
+      "use @std.testing.{Suite, suite}\r\ns := suite(\"é\")\r\n",
+      "Suite",
+      "use @std.testing.{suite}\r\ns := suite(\"é\")\r\n",
+    ),
+    ("use shapes\r\nx := 1\r\n", "use", "x := 1\r\n"),
+  ] {
+    state := quick_fixes.server_with([("main.tw", main), library])
+    action := try only(try quick_fixes.offered(state, "main.tw", main, at))
+    try assert.str_contains(action.title, "remove unused import")
+    try assert.is_true(action.is_preferred)
+    try assert.equal(action.text, expected)
+    try assert.equal(quick_fixes.messages([("main.tw", action.text), library]), [])
+  }
+
+  .Ok({})
+}
+
 // Nothing is offered for an error that has no fix.
 fn test_no_fix() Void!String {
   text := "x: Int = \"a\"\n"
@@ -220,6 +249,7 @@ fn test_no_fix() Void!String {
 pub fn suite() runner.Suite {
   runner
     .suite("lsp quick fixes")
+    .test("removes an unused import", test_unused_import)
     .test("offers nothing without a fix", test_no_fix)
     .test("missing arms: layouts of the case", test_layouts)
     .test("missing arms: after an arm that ends in a line of a string", test_after_string_lines)

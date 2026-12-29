@@ -233,11 +233,11 @@ pub fn diagnostics_only(result: UnusedImportResult) Vector<DiagKind> {
 // ── Reconstruction ──────────────────────────────────────────────────
 /// Reconstruct a `use` statement with only the used items retained.
 /// For selective imports (`use foo.{A, B, C}`), rebuilds with unused
-/// items filtered out. Returns the full `use` line including trailing newline.
+/// items filtered out. The result has no line break at its end, like the span of the statement.
 pub fn reconstruct_use_decl(decl: UseDecl, unused_names: Vector<String>) String {
   path_str := decl.path.join(".")
   prefix := cond {
-    decl.is_stdlib => "@std.",
+    decl.is_stdlib => "@",
     decl.is_relative => ".",
     _ => "",
   }
@@ -286,7 +286,7 @@ pub fn reconstruct_use_decl(decl: UseDecl, unused_names: Vector<String>) String 
       } else {
         sep := ", "
         items_str := kept.join(sep)
-        "use ${prefix}${path_str}.{${items_str}}\n"
+        "use ${prefix}${path_str}.{${items_str}}"
       }
     },
     .None => {

@@ -42,7 +42,7 @@ pub fn suite() runner.Suite {
           .Some([make_value_item("A"), make_value_item("B"), make_value_item("C")]),
         )
         result := reconstruct_use_decl(decl, ["B"])
-        try assert.equal(result, "use foo.{A, C}\n")
+        try assert.equal(result, "use foo.{A, C}")
         .Ok({})
       },
     )
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
       fn() {
         decl := make_use_decl(["foo", "bar"], .Some([make_value_item("X"), make_value_item("Y")]))
         result := reconstruct_use_decl(decl, ["Y"])
-        try assert.equal(result, "use foo.bar.{X}\n")
+        try assert.equal(result, "use foo.bar.{X}")
         .Ok({})
       },
     )
@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
           .Some([make_value_item_aliased("add", "plus"), make_value_item("sub")]),
         )
         result := reconstruct_use_decl(decl, ["sub"])
-        try assert.equal(result, "use lib.math.{add as plus}\n")
+        try assert.equal(result, "use lib.math.{add as plus}")
         .Ok({})
       },
     )
@@ -84,7 +84,7 @@ pub fn suite() runner.Suite {
           .Some([make_type_item("Foo"), make_type_item("Bar"), make_value_item("baz")]),
         )
         result := reconstruct_use_decl(decl, ["Bar"])
-        try assert.equal(result, "use models.{Foo, baz}\n")
+        try assert.equal(result, "use models.{Foo, baz}")
         .Ok({})
       },
     )
@@ -94,13 +94,13 @@ pub fn suite() runner.Suite {
         decl := UseDecl.{
           is_stdlib: true,
           is_relative: false,
-          path: ["fs"],
+          path: ["std", "fs"],
           alias: .None,
           items: .Some([make_value_item("read"), make_value_item("write")]),
           span: dummy_span(),
         }
         result := reconstruct_use_decl(decl, ["write"])
-        try assert.equal(result, "use @std.fs.{read}\n")
+        try assert.equal(result, "use @std.fs.{read}")
         .Ok({})
       },
     )
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
           span: dummy_span(),
         }
         result := reconstruct_use_decl(decl, ["unused_fn"])
-        try assert.equal(result, "use .utils.{helper}\n")
+        try assert.equal(result, "use .utils.{helper}")
         .Ok({})
       },
     )
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
       fn() {
         decl := make_use_decl(["foo"], .Some([make_value_item("A"), make_value_item("B")]))
         result := reconstruct_use_decl(decl, [])
-        try assert.equal(result, "use foo.{A, B}\n")
+        try assert.equal(result, "use foo.{A, B}")
         .Ok({})
       },
     )
@@ -323,7 +323,7 @@ pub fn suite() runner.Suite {
         try assert.equal(edit.use_span.end, 25)
 
         // Replacement should reconstruct with only used_fn
-        try assert.equal(edit.replacement, "use foo.{used_fn}\n")
+        try assert.equal(edit.replacement, "use foo.{used_fn}")
         .Ok({})
       },
     )

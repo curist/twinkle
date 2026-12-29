@@ -284,26 +284,26 @@ fn test_import_unused() Result<Void, String> {
   )
 
   for (main, expected) in [
-    ("use e\nproc.exit(5)\n", "\nproc.exit(5)\n"),
-    ("use e as x\nproc.exit(5)\n", "\nproc.exit(5)\n"),
+    ("use e\nproc.exit(5)\n", "proc.exit(5)\n"),
+    ("use e as x\nproc.exit(5)\n", "proc.exit(5)\n"),
     // Another module provides the function that is used.
     (
       "use e\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
-      "\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+      "use f\nproc.exit(Math.sqrt(4.0).to_int())\n",
     ),
     (
       "use e\nuse e.{foo}\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "use e\n\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
     ),
     // The program declares it itself.
     (
       "use e\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "extern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
     ),
     // What the module keeps to itself does not count.
     (
       "use e\nuse g\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "use e\n\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
     ),
   ] {
     try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)
@@ -371,12 +371,12 @@ fn test_import_without_effect() Result<Void, String> {
   acts := "println(\"registered\")\npub x := 6\npub y := 2\n"
 
   for (main, reg, expected) in [
-    ("use reg\nproc.exit(5)\n", plain, "\nproc.exit(5)\n"),
-    ("use reg.{n, P}\nproc.exit(5)\n", plain, "\nproc.exit(5)\n"),
-    ("use reg\nproc.exit(5)\n", "use c\npub x := c.k\n", "\nproc.exit(5)\n"),
-    ("use reg\nproc.exit(5)\n", "use d\npub fn g() Int { d.h() }\n", "\nproc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", plain, "proc.exit(5)\n"),
+    ("use reg.{n, P}\nproc.exit(5)\n", plain, "proc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use c\npub x := c.k\n", "proc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use d\npub fn g() Int { d.h() }\n", "proc.exit(5)\n"),
     // The import stays, and with it what the module does.
-    ("use reg.{x, y}\nproc.exit(x)\n", acts, "use reg.{x}\n\nproc.exit(x)\n"),
+    ("use reg.{x, y}\nproc.exit(x)\n", acts, "use reg.{x}\nproc.exit(x)\n"),
   ] {
     program: Program = [
       ("main", main),
