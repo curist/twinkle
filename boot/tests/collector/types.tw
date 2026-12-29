@@ -1,0 +1,91 @@
+//! Types for the objects in the tests, and the table of them that the collector reads.
+
+use collector.object
+use collector.raw
+use collector.raw.{Address}
+
+// `references` are the offsets of a record, or any if the elements of an array are references.
+type Shape = .{ size: Int, element: Int, references: Vector<Int> }
+
+fn record(size: Int, references: Vector<Int>) Shape {
+  .{ size, element: 0, references }
+}
+
+fn array(element: Int, references: Vector<Int>) Shape {
+  .{ size: 8, element, references }
+}
+
+// By type id. No object has the id 0.
+shapes: Vector<Shape> = [
+  record(0, []),
+  record(8, []),
+  record(16, []),
+  record(16, [8]),
+  record(32, [8, 24]),
+  record(40, [16, 32]),
+  // More than fit in the bits of a number, and longer than a line.
+  record(
+    8 + 8 * 70,
+    collect i in 0..70 {
+      8 + 8 * i
+    },
+  ),
+  array(1, []),
+  array(8, []),
+  array(8, [8]),
+]
+
+pub link := 3
+
+pub pair := 4
+
+pub array_of_bytes := 7
+
+pub array_of_numbers := 8
+
+pub array_of_references := 9
+
+pub fn count() Int {
+  shapes.len()
+}
+
+pub fn is_array(type_id: Int) Bool {
+  shapes[type_id].element != 0
+}
+
+pub fn size(type_id: Int, length: Int) Int {
+  shape := shapes[type_id]
+  shape.size + length * shape.element
+}
+
+/// With the bytes that make it a multiple of 8.
+pub fn room(type_id: Int, length: Int) Int {
+  size(type_id, length) + 7 & -8
+}
+
+/// Where the references are, from the start of the object.
+pub fn reference_offsets(type_id: Int, length: Int) Vector<Int> {
+  shape := shapes[type_id]
+  if shape.element == 0 or shape.references.is_empty() {
+    return shape.references
+  }
+  collect i in 0..length {
+    8 + 8 * i
+  }
+}
+
+pub fn write_table() Address {
+  entries := shapes.len() * object.entry_size()
+  offsets := shapes.fold(0, fn(sum, s) { sum + s.references.len() })
+  table := raw.reserve(entries + 4 * offsets)
+  next := entries
+  for shape, id in shapes {
+    entry := table + id * object.entry_size()
+    object.set_entry(entry, shape.size, shape.element, shape.references.len(), next)
+    for offset in shape.references {
+      raw.store32(table + next, offset)
+      next = next + 4
+    }
+  }
+  table
+}

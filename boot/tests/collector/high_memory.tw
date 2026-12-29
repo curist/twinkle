@@ -1,44 +1,65 @@
-// A heap of 5 GB with objects at both ends and around a multiple of 4 GB, and references between
-// all of them. Little of that memory is touched. Only for native programs.
+//! A heap of more than 5 GB with references between objects at both ends of it. One huge array lies
+//! between them, of which little is touched. Only for native programs.
+
 use @std.testing.assert as assert
 
-use collector.heap
-use tests.collector.model.{
-  Object, array_of_references, collect_and_check, moved, random_objects, report, world, write_types,
-}
-
-mb := 1 << 20
+use tests.collector.model.{World, no_references, random, world}
+use tests.collector.types
 
 gb := 1 << 30
 
-fn test_far_references(seed: Int) Result<String, String> {
-  h := heap.create(5 * gb + 256 * mb, write_types())
-  start := heap.start(h)
-
-  // The addresses before and after this one have different upper halves.
-  border := (start / (4 * gb) + 1) * 4 * gb
-  if border < start + 8 * mb {
-    border = border + 4 * gb
-  }
-
-  low := moved(random_objects(seed, 300), start)
-  across := Object.{ at: border - 80, type_id: array_of_references, length: 20 }
-  middle := moved(random_objects(seed + 1, 300), border + 4096)
-  high := moved(random_objects(seed + 2, 300), heap.end(h) - 8 * mb)
-  w := world(h, low.append(across).concat(middle).concat(high))
-  try assert.is_true(w.objects.last().unwrap().at - w.objects[0].at > 5 * gb)
-
-  w.fill(fn(i, k) { w.random_reference(seed, i, k) })
-  out := ""
-  for round in 1..3 {
-    roots := collect r in 0..4 {
-      w.random_reference(seed + round, r, 0)
+fn make_some(w: World, count: Int) Result<World, String> {
+  for i in 0..count {
+    w = try case i % 3 {
+      0 => w.make(types.pair, 0, no_references),
+      1 => w.make(types.link, 0, no_references),
+      _ => w.make(types.array_of_references, random(w.seed, i, 1, 200), no_references),
     }
-    done := try collect_and_check(w, roots.append(across.at))
-    out = "${out}\n  ${done.what}"
-    w = done.world
+    w = .hold(w.latest)
   }
-  .Ok(out)
+  .Ok(w)
 }
 
-report("far references", test_far_references(1))
+fn connect(w: World) World {
+  for at, i in w.roots {
+    for k in 0..w.objects[at].unwrap().references.len() {
+      if random(w.seed, i, k, 3) == 0 {
+        w = .set_reference(at, k, w.roots[random(w.seed, i, 1000 + k, w.roots.len())])
+      }
+    }
+  }
+  w
+}
+
+fn test_far_references(seed: Int) Result<World, String> {
+  // The first allowance is for all that is made before the first collection.
+  w := try make_some(world(6 * gb, 6 * gb, seed), 600)
+  w = try w.make(types.array_of_numbers, 5 * gb / 8, no_references)
+  huge := w.latest
+  w = try make_some(w.hold(huge), 600)
+  w = connect(w)
+  try assert.is_true(w.roots.last().unwrap() - w.roots[0] > 5 * gb)
+
+  for round in 1..4 {
+    roots := collect i in 0..5 {
+      w.roots[random(seed, round, i, w.roots.len())]
+    }
+    w.roots = roots.append(huge)
+    w = try w.collect_and_check()
+    w = try make_some(w, 300)
+    w = connect(w)
+  }
+
+  // Another one of this size only has room in the same memory.
+  w.roots = []
+  w = try w.collect_and_check()
+  w = try w.make(types.array_of_numbers, 5 * gb / 8, no_references)
+  w.hold(w.latest).collect_and_check()
+}
+
+pub fn test(seed: Int) Result<String, String> {
+  w := try test_far_references(seed).map_err(fn(message) {
+    "seed ${seed}: ${message}"
+  })
+  .Ok(w.describe())
+}

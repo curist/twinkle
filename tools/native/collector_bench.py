@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Compare marking in Twinkle (boot/collector) with the same algorithm in C (collector_bench.c).
+"""Measure the collector (boot/collector) in native programs.
 
-Both are in one program, compiled with the same options, and mark the same heaps in turn. The
-whole program runs several times, since the places of code and data in memory differ then.
+- Marking in Twinkle, against the same algorithm in C, and against marks in the header of each object
+  (collector_bench.c). All are in one program, compiled with the same options, and mark the same
+  heaps in turn. The program runs several times, since the places of code and data in memory differ
+  then.
+- Allocation: its cost, and the memory that is lost between objects (allocation_bench.c).
 
     tools/native/collector_bench.py [--runs N] [--rounds N] [CLANG_OPTION ...]
 """
@@ -16,7 +19,46 @@ import tempfile
 
 from check import HERE, ROOT
 
-FUNCTIONS = {'CREATE': 'create', 'TRACE': 'trace'}
+FUNCTIONS = ('create', 'allocate', 'begin', 'add_root', 'trace', 'sweep')
+
+
+def marking(exe, runs, rounds):
+    samples = collections.defaultdict(list)
+    for _ in range(runs):
+        out = subprocess.run([exe, str(rounds)], capture_output=True, text=True, check=True)
+        for line in out.stdout.splitlines():
+            name, objects, references, *ns = line.split('\t')
+            samples[name, int(objects), int(references)].append([float(n) for n in ns])
+
+    print('Marking: medians in ns, and ratios with the quartiles of all rounds.\n')
+    print('| | Twinkle, for each object | for each reference | Twinkle / C | C with marks in the header, object | Table / header, both in C |')
+    print('| --- | --- | --- | --- | --- | --- |')
+    for (name, objects, references), all_rounds in samples.items():
+        twinkle, _, header = (statistics.median(v) for v in zip(*all_rounds))
+
+        def ratio(a, b):
+            low, middle, high = statistics.quantiles([r[a] / r[b] for r in all_rounds], n=4)
+            return f'{middle:.2f} ({low:.2f}-{high:.2f})'
+        print(f'| {name} | {twinkle / objects:.2f} | {twinkle / references:.2f} | {ratio(0, 1)} | {header / objects:.2f} | {ratio(1, 2)} |')
+
+
+def allocation(exe, runs):
+    samples = collections.defaultdict(list)
+    for _ in range(runs):
+        out = subprocess.run([exe], capture_output=True, text=True, check=True)
+        for line in out.stdout.splitlines():
+            name, *numbers = line.split('\t')
+            samples[name].append([int(n) for n in numbers])
+
+    print('\nAllocation: medians. Alive / used lines says how much of the lines that are not free holds objects, and')
+    print('heap / alive how much memory all of it takes.\n')
+    print('| | Objects | ns for each, all in all | Slow calls for 1000 objects | ns for each call | Collections | ns for each KB allocated | Alive / used lines | Heap / alive |')
+    print('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+    for name, all_runs in samples.items():
+        objects, size, ns, calls, slow_ns, count, collect_ns, alive, used, heap = (statistics.median(v) for v in zip(*all_runs))
+        space = f'{alive / used:.2f} | {heap / alive:.1f}' if alive else '| '
+        print(f'| {name} | {objects:.0f} | {ns / objects:.1f} | {1000 * calls / objects:.1f} | {slow_ns / calls:.1f} | {count:.0f} '
+              f'| {1024 * collect_ns / size:.1f} | {space} |')
 
 
 def main():
@@ -24,31 +66,20 @@ def main():
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--runs', type=int, default=5)
     p.add_argument('--rounds', type=int, default=11)
-    p.add_argument('--keep', help='a folder for the C and the program')
+    p.add_argument('--keep', help='a folder for the C and the programs')
     args, options = p.parse_known_args()
-    samples = collections.defaultdict(list)
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
-        subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder, 'shapes'],
-                       cwd=ROOT, check=True)
-        c = open(f'{folder}/shapes.c').read()
-        names = {macro: re.search(rf'\b(user___f\d+_collector_{name})\(', c)[1] for macro, name in FUNCTIONS.items()}
-        subprocess.run([f'{HERE}/build.sh', f'{HERE}/collector_bench.c', '-o', f'{folder}/bench', *options,
-                        f'-DPROGRAM="{folder}/shapes.c"', *(f'-D{m}={n}' for m, n in names.items())], check=True)
-        for _ in range(args.runs):
-            out = subprocess.run([f'{folder}/bench', str(args.rounds)], capture_output=True, text=True, check=True)
-            for line in out.stdout.splitlines():
-                name, objects, references, twinkle, in_c = line.split('\t')
-                samples[name, int(objects), int(references)].append((float(twinkle), float(in_c)))
+        subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
+        c = open(f'{folder}/run.c').read()
+        names = [f'-D{f.upper()}=' + re.search(rf'\b(user___f\d+_collector_{f})\(', c)[1] for f in FUNCTIONS]
 
-    print('Medians in ns. The ratio is Twinkle / C, with the quartiles of all rounds.\n')
-    print('| | Objects | Twinkle, object | C, object | Twinkle, reference | C, reference | Ratio |')
-    print('| --- | --- | --- | --- | --- | --- | --- |')
-    for (name, objects, references), pairs in samples.items():
-        twinkle, in_c = (statistics.median(v) for v in zip(*pairs))
-        low, middle, high = statistics.quantiles([a / b for a, b in pairs], n=4)
-        print(f'| {name} | {objects} | {twinkle / objects:.2f} | {in_c / objects:.2f} | {twinkle / references:.2f} '
-              f'| {in_c / references:.2f} | {middle:.2f} ({low:.2f}-{high:.2f}) |')
+        def build(name):
+            subprocess.run([f'{HERE}/build.sh', f'{HERE}/{name}.c', '-o', f'{folder}/{name}', *options,
+                            f'-DPROGRAM="{folder}/run.c"', *names], check=True)
+            return f'{folder}/{name}'
+        marking(build('collector_bench'), args.runs, args.rounds)
+        allocation(build('allocation_bench'), min(args.runs, 3))
 
 
 if __name__ == '__main__':

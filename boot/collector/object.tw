@@ -3,10 +3,11 @@
 //!
 //! An object is at a multiple of 8 and starts with a header of 8 bytes:
 //!
-//!     type id (24 bits) | mark (2) | free (6) | length of an array (32)
+//!     type id (24 bits) | free (8) | length of an array (32)
 //!
-//! The fields of a record follow, or the elements of an array. A reference is 0 for null, or a
-//! number of 31 bits with the lowest bit set, or the address of an object.
+//! No type has the id 0, so a header is never 0. The fields of a record follow, or the elements
+//! of an array. A reference is 0 for null, or a number of 31 bits with the lowest bit set, or the
+//! address of an object.
 //!
 //! The table of types has an entry of 16 bytes for each type id:
 //!
@@ -40,30 +41,6 @@ pub fn is_object(reference: Int) Bool {
   reference != 0 and (reference & 1) == 0
 }
 
-// ── Marks ──────────────────────────────────────────────────────────────
-
-// A new object has the mark 0. Each collection uses the other one of two marks, so nobody has
-// to take away the marks of the last one.
-fn mark_bits() Int {
-  3 << 24
-}
-
-pub fn first_mark() Int {
-  1 << 24
-}
-
-pub fn other_mark(mark: Int) Int {
-  mark ^ mark_bits()
-}
-
-pub fn has_mark(header: Int, mark: Int) Bool {
-  (header & mark_bits()) == mark
-}
-
-pub fn with_mark(header: Int, mark: Int) Int {
-  header & ~mark_bits() | mark
-}
-
 // ── The table of types ─────────────────────────────────────────────────
 pub fn entry_size() Int {
   16
@@ -84,6 +61,11 @@ pub fn set_entry(entry: Address, size: Int, element: Int, references: Int, offse
 /// The bytes of the object with this entry and header.
 pub fn size(entry: Address, header: Int) Int {
   raw.load32(entry) + length(header) * raw.load32(entry + 4)
+}
+
+/// The bytes from an object with this header to the next one.
+pub fn room(types: Address, header: Int) Int {
+  size(entry_of(types, header), header) + 7 & -8
 }
 
 pub fn is_array(entry: Address) Bool {

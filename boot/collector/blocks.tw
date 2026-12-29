@@ -1,0 +1,100 @@
+//! What is in each block, as a number of 32 bits:
+//!
+//! - up to 256: the free lines that allocation can take. When it enters a block, this becomes 0
+//! - `large + n`: a part of a large object, which starts n blocks before
+//!
+//! A large object is at the start of its first block, and nothing else is in its blocks. Their
+//! lines are free all the time.
+
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+fn lines_in_block() Int {
+  heap.block_size() / heap.line_size()
+}
+
+fn large() Int {
+  1 << 31
+}
+
+fn entry_of(h: Heap, block: Address) Address {
+  heap.blocks(h) + (block - heap.start(h) >> 15) * 4
+}
+
+pub fn free_lines(h: Heap, block: Address) Int {
+  raw.load32(entry_of(h, block))
+}
+
+pub fn set_free_lines(h: Heap, block: Address, lines: Int) {
+  raw.store32(entry_of(h, block), lines)
+}
+
+pub fn set_used_lines(h: Heap, block: Address, lines: Int) {
+  set_free_lines(h, block, lines_in_block() - lines)
+}
+
+/// Whether the block has free lines and also used ones.
+pub fn has_holes(h: Heap, block: Address) Bool {
+  free := free_lines(h, block)
+  free > 0 and free < lines_in_block()
+}
+
+fn is_empty(h: Heap, block: Address) Bool {
+  free_lines(h, block) == lines_in_block()
+}
+
+/// The first empty block from `block` on, or the end of the heap.
+pub fn next_empty(h: Heap, block: Address) Address {
+  for block < heap.end(h) and !is_empty(h, block) {
+    block = block + heap.block_size()
+  }
+  block
+}
+
+/// The first block from `block` on that is not empty, or `most`, or the end of the heap.
+pub fn end_of_empty(h: Heap, block: Address, most: Address) Address {
+  most = .min(heap.end(h))
+  for block < most and is_empty(h, block) {
+    block = block + heap.block_size()
+  }
+  block
+}
+
+// ── Large objects ──────────────────────────────────────────────────────
+pub fn is_large(h: Heap, block: Address) Bool {
+  free_lines(h, block) >= large()
+}
+
+/// Where the large object starts that `block` is a part of.
+pub fn start_of_large(h: Heap, block: Address) Address {
+  block - (free_lines(h, block) - large()) * heap.block_size()
+}
+
+/// How many blocks the large object has that starts at `block`.
+pub fn count_of_large(h: Heap, block: Address) Int {
+  end := block + heap.block_size()
+  for end < heap.end(h) and is_large(h, end) and start_of_large(h, end) == block {
+    end = end + heap.block_size()
+  }
+  (end - block) / heap.block_size()
+}
+
+/// `count` blocks from `block` on are for one large object.
+pub fn set_large(h: Heap, block: Address, count: Int) {
+  n := 0
+  for n < count {
+    raw.store32(entry_of(h, block) + 4 * n, large() + n)
+    n = n + 1
+  }
+}
+
+/// `count` blocks from `block` on are empty.
+pub fn set_empty(h: Heap, block: Address, count: Int) {
+  n := 0
+  for n < count {
+    raw.store32(entry_of(h, block) + 4 * n, lines_in_block())
+    n = n + 1
+  }
+}

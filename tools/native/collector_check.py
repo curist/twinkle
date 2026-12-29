@@ -1,30 +1,56 @@
 #!/usr/bin/env python3
 """Run the tests of the collector (boot/collector) natively, as C at -O0, at -O2 and with the
-sanitizers of clang. `twk test` runs the same programs on Wasm, except for `high_memory`, which
-needs addresses that Wasm does not have.
+sanitizers of clang. `twk test` runs short versions of them on Wasm, except for the heap above 4 GB,
+which needs addresses that Wasm does not have.
 
-    tools/native/collector_check.py [--builds O0,O2,check]
+Then every mistake in boot/tests/helpers/collector_mistakes.tw is made, and has to be noticed.
+
+    tools/native/collector_check.py [--builds O0,O2,check] [--seeds N] [--first SEED] [--steps N]
+    tools/native/collector_check.py --keep FOLDER     leaves the C and the programs there
+
+If a random program fails, the message has its seed. `FOLDER/run_O0 sequences SEED 1 STEPS` runs it
+again.
 """
 import argparse
 import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 from check import BUILDS, HERE, ROOT
 
-# What ends with an error says so, in this order: the arguments, and a part of the message.
-MISUSE = [
-    ('load an address of 32 bits', 'touched memory that it does not have'),
-    ('store at an address of 32 bits', 'touched memory that it does not have'),
-    ('stop', 'the collector stopped, reason 7'),
+# What has to end with an error, and a part of the message. The sanitizer has a message of its own
+# for a bad address.
+FAULT = 'touched memory that it does not have'
+ERRORS = [
+    ('raw_memory', 'load an address of 32 bits', FAULT),
+    ('raw_memory', 'store at an address of 32 bits', FAULT),
+    ('raw_memory', 'stop', 'the collector stopped, reason 7'),
+    ('limit', 'the collector stopped, reason 1'),
 ]
+SEEDS_IN_ONE_RUN = 10
+
+
+def run(command, limit):
+    """The exit code and the messages. The tests free no memory of their own, so it has a limit."""
+    try:
+        p = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=limit,
+                           env={**os.environ, 'TW_HEAP_MB': '4000'})
+    except subprocess.TimeoutExpired:
+        return None, f'no end after {limit} s'
+    return p.returncode, p.stdout + p.stderr
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--builds', default='O0,O2,check')
+    p.add_argument('--first', type=int, default=1)
+    p.add_argument('--seeds', type=int, default=200)
+    p.add_argument('--steps', type=int, default=6000)
+    p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--keep', help='a folder for the C and the programs')
     args = p.parse_args()
     failed = 0
 
@@ -33,28 +59,51 @@ def main():
         failed += bool(problem)
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n{problem}' if problem else ''), flush=True)
 
-    with tempfile.TemporaryDirectory() as folder:
-        subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder,
-                        'raw_memory', 'shapes', 'high_memory'], cwd=ROOT, check=True)
-        for build in args.builds.split(','):
-            def program(name):
-                exe = f'{folder}/{name}'
-                subprocess.run([f'{HERE}/build.sh', f'{exe}.c', '-o', exe, *BUILDS[build]], check=True)
-                return exe
+    def build(source, exe, options):
+        subprocess.run([f'{HERE}/build.sh', source, '-o', exe, *options], check=True)
+        return exe
 
-            def run(exe, arg):
-                return subprocess.run([exe, arg], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool:
+        folder = args.keep or temporary
+        os.makedirs(folder, exist_ok=True)
+        written = subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder, 'mistakes'],
+                                 cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        if written.returncode:
+            report('the C of the tests', 'cannot be written')
+            return 1
+        builds = args.builds.split(',')
+        exes = [build(f'{folder}/run.c', f'{folder}/run_{b}', BUILDS[b]) for b in builds]
 
-            exe = program('raw_memory')
-            r = run(exe, 'everything')
-            report(f'{build} raw memory', r.returncode and r.stderr)
-            # The sanitizer has a message of its own for a bad address.
-            for arg, message in MISUSE if build != 'check' else MISUSE[-1:]:
-                r = run(exe, arg)
-                report(f'{build} raw memory: {arg}', r.returncode == 0 and 'no error' or message not in r.stderr and r.stderr)
-            for name in 'shapes', 'high_memory':
-                r = run(program(name), 'print')
-                report(f'{build} {name}', r.returncode and r.stdout + r.stderr)
+        for name, exe in zip(builds, exes):
+            tests = [('raw_memory', 'everything'), ('shapes',), ('high_memory', '1')] + [('room', str(seed)) for seed in range(1, 6)]
+            for test in tests:
+                code, out = run([exe, *test], 300)
+                report(f'{name} {" ".join(test)}', code != 0 and out)
+            for *test, message in ERRORS:
+                if name == 'check' and message == FAULT:
+                    continue
+                code, out = run([exe, *test], 60)
+                report(f'{name} {" ".join(test)}', 'no error' if code == 0 else message not in out and out)
+
+            firsts = range(args.first, args.first + args.seeds, SEEDS_IN_ONE_RUN)
+            count = [min(SEEDS_IN_ONE_RUN, args.first + args.seeds - f) for f in firsts]
+            results = pool.map(lambda f, n: run([exe, 'sequences', str(f), str(n), str(args.steps)], 600), firsts, count)
+            problems = [out for code, out in results if code != 0]
+            report(f'{name} {args.seeds} random programs from seed {args.first}', '\n'.join(problems))
+
+        # Without optimization, since clang takes longer than the test.
+        def mistake(line):
+            kind, file, arguments, name = line.split('\t')
+            if kind == 'compiled':
+                return name, file, 'by the compiler'
+            exe = build(f'{folder}/{file}', f'{folder}/{file[:-2]}', ['-O0'])
+            code, out = run([exe, *arguments.split()], 60)
+            problem = {0: 'nobody notices it', None: out}.get(code)
+            return name, problem, (out.strip().split('\n') or [''])[-1]
+
+        for name, problem, how in pool.map(mistake, written.stdout.splitlines()):
+            report(f'mistake: {name}' + ('' if problem else f' ({how})'), problem)
+    print(f'{failed} failed')
     return 1 if failed else 0
 
 

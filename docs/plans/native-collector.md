@@ -16,23 +16,27 @@ Files, printing and time already work natively. Of the host functions that the c
 
 A collection finds addresses on the stack that may be anything. For each it has to know whether it lies in an object that may still be in use, and where that object starts.
 
-**Proposal: no cost when an object is made.**
+**Settled: no cost when an object is made.** This is built and tested in `boot/collector`, and not connected to programs yet.
 
-- Marks are in a table beside the heap, one bit for each 8 bytes. A set bit is the start of an object that survived the last collection.
-- The allocator notes each free range that it takes from a block. Objects made since the last collection lie there one after the other without gaps, so
-  their starts are found by walking the range from its beginning. Only ranges that something on the stack points into are walked, and none is longer than a block.
-- A collection first finds the objects that the stack refers to, with the old table and these ranges. Then it clears the table and marks.
-- Large objects have a list of their own.
+- Two tables beside the heap have a bit for each 8 bytes, set where an object starts. `starts` has the objects that were alive in the last collection, `marks` those that the running one
+  finds. Then they swap. So the old table is valid while the stack is searched, and each object is on the mark stack at most once.
+- A table with a byte for each line says whether it is free, used, or part of a range that allocation took since the last collection. New objects lie in a range one after the
+  other, and a word that is 0 follows the last one.
+- When something on the stack leads into such a range, it is walked once, and its objects go into `starts`.
+- An address just behind an object counts as well. The price: an address of an object also keeps the one directly before it alive.
+- Large objects have blocks of their own, and the table of blocks says where they start.
 
-So a dead object cannot look alive: it is neither in the table nor in a new range. The alternative is a bit that is set for each new object, which is simpler and costs
-a little at every allocation. It is the way out if walking gets complicated.
+So a dead object cannot look alive. The table costs time in marking: as much as the mark in the header for small objects in order, up to 1.5 times for large arrays and chains.
+Twinkle is as fast as C with both. The header has 8 free bits now.
 
-The trial measured marks in the header. Marks in a table are measured the same way before anything is built on them.
+What one collection and allocation cost is in the range of what was hoped for. One number is not: when objects die at random, the heap takes 3.4 to 4.5 times what is alive.
+Whether real programs do that shows when the compiler runs with it. Two known causes: the rule for the next collection counts used lines and not live bytes, and objects larger than a line
+do not go into holes.
 
 ## Steps
 
-1. **Marks beside the heap**, and finding objects from any address inside them, with the random heaps of the trial. Measured against the trial.
-2. **Allocation from free lines.** The fast path stays as it is: add to a pointer, compare with a limit. The slow path is Twinkle: the next free range, the next block, a block for
+1. Done. **Marks beside the heap**, and finding objects from any address inside them, with the random heaps of the trial. Measured against the trial.
+2. Done. **Allocation from free lines.** The fast path stays as it is: add to a pointer, compare with a limit. The slow path is Twinkle: the next free range, the next block, a block for
    objects that do not fit into a range, large objects on their own, and the decision when to collect. Tested on Wasm against a model.
 3. **Connection to programs.**
    - The compiler embeds `boot/collector` and links it into native programs only. Wasm programs do not change by a byte.

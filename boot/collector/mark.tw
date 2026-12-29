@@ -1,44 +1,70 @@
-//! Finds the objects that are alive: `begin`, then `add_root` for each reference that the
-//! program holds, then `trace`. After that, every object that the roots lead to has the mark of
-//! the heap, and the lines it lies in are used.
+//! Finds the objects that are alive: `begin`, then `add_root` and `add_words` for what the
+//! program holds, then `trace`. After that, the table `starts` has every object that the roots
+//! lead to and no other, and the lines it lies in are used.
 
+use .allocate
+use .bits
+use .blocks
+use .find
 use .heap
 use .heap.{Heap}
+use .lines
 use .object
 use .raw
 use .raw.{Address}
 
-/// Starts a collection: nothing is alive, and no line is used.
+/// Starts a collection. What is alive is written to the table `marks`, so that `starts` still
+/// says where the objects are.
 pub fn begin(h: Heap) {
-  heap.set_mark(h, object.other_mark(heap.mark(h)))
-  raw.clear(heap.lines(h), heap.line_count(h))
+  allocate.close_ranges(h)
+  bits.clear(h, heap.marks(h))
 }
 
+/// The program holds this reference.
 pub fn add_root(h: Heap, reference: Int) {
-  heap.set_stack_top(h, reach(reference, heap.mark(h), heap.stack_top(h)))
+  marks := bits.origin(h, heap.marks(h))
+  heap.set_stack_top(h, reach(reference, marks, heap.stack_top(h)))
+}
+
+/// Between `from` and `to` are words that may be references, as on the stack of the program. Any
+/// address in an object keeps it alive, and also the one just behind its end, where a loop
+/// may have stopped.
+pub fn add_words(h: Heap, from: Address, to: Address) {
+  for from < to {
+    number := raw.load64(from)
+    add_root(h, find.object_at(h, number))
+    add_root(h, find.object_at(h, number - 1))
+    from = from + 8
+  }
 }
 
 /// Marks everything that the roots lead to.
 pub fn trace(h: Heap) {
+  // From here on, nobody asks which ranges are new.
+  lines.clear(h)
+
   types := heap.types(h)
-  mark := heap.mark(h)
+  marks := bits.origin(h, heap.marks(h))
+  lines_origin := lines.origin(h)
   bottom := heap.stack(h)
   top := heap.stack_top(h)
-  lines := byte_of_line_0(h)
 
   for top > bottom {
     top = top - 8
     at := raw.load64(top)
     header := raw.load64(at)
     entry := object.entry_of(types, header)
-    use_lines(lines, at, object.size(entry, header))
+    size := object.size(entry, header)
+    if size <= heap.block_size() {
+      lines.use_for(lines_origin, at, size)
+    }
 
     if object.is_array(entry) {
       if object.references(entry) != 0 {
         slot := at + object.header_size()
         end := slot + 8 * object.length(header)
         for slot < end {
-          top = reach(raw.load64(slot), mark, top)
+          top = reach(raw.load64(slot), marks, top)
           slot = slot + 8
         }
       }
@@ -46,40 +72,21 @@ pub fn trace(h: Heap) {
       offset := object.offsets(types, entry)
       end := offset + 4 * object.references(entry)
       for offset < end {
-        top = reach(raw.load64(at + raw.load32(offset)), mark, top)
+        top = reach(raw.load64(at + raw.load32(offset)), marks, top)
         offset = offset + 4
       }
     }
   }
   heap.set_stack_top(h, top)
+  heap.swap_starts_and_marks(h)
 }
 
-// Marks the object that `reference` leads to and puts it on the stack, unless it has the mark
+// Marks the object that `reference` leads to and puts it on the stack, unless it is marked
 // already. Returns the new top.
-fn reach(reference: Int, mark: Int, top: Address) Address {
-  if !object.is_object(reference) {
+fn reach(reference: Int, marks: Address, top: Address) Address {
+  if !object.is_object(reference) or !bits.add(marks, reference) {
     return top
   }
-  header := raw.load64(reference)
-  if object.has_mark(header, mark) {
-    return top
-  }
-  raw.store64(reference, object.with_mark(header, mark))
   raw.store64(top, reference)
   top + 8
-}
-
-// Where the byte of the line 0 would be, if the heap went down to the address 0. The byte of any
-// other line is as many bytes behind it as its number says.
-fn byte_of_line_0(h: Heap) Address {
-  heap.lines(h) - heap.line_of(heap.start(h))
-}
-
-fn use_lines(byte_of_line_0: Address, at: Address, size: Int) {
-  line := byte_of_line_0 + heap.line_of(at)
-  last := byte_of_line_0 + heap.line_of(at + size - 1)
-  for line <= last {
-    raw.store8(line, 1)
-    line = line + 1
-  }
 }

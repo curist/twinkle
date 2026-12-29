@@ -339,10 +339,8 @@ nothing in it is marked. Since it does not have to move anything, it fits conser
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
 
-**To be settled first in stage 2: marks and conservative roots.** The trial has the marks in the header, with two values that alternate. A dead object keeps its old mark, which
-is the current one again two collections later. That does no harm with exact roots, but an old address on the stack could then lead to a dead object that looks marked. Conservative
-roots also need to know whether an address is the start of an object. A table beside the heap can answer both. [The plan](../plans/native-collector.md) has a proposal that costs
-nothing when an object is made.
+**Marks and conservative roots.** Marks are in a table beside the heap, not in the header, since any number on the stack has to be checked: is it an address in an object that may be in
+use, and where does that start? [The plan](../plans/native-collector.md) says how this works without a cost when an object is made.
 
 **The barrier is cheap for us.** Old objects can only refer to newer ones after a write to an existing
 object. The language has no such writes, except in `Cell`. The runtime has a few more: vectors updated in

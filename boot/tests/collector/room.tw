@@ -1,0 +1,70 @@
+//! How much memory a program needs that always holds about the same: it replaces one of its objects
+//! at random, again and again. What is lost between the objects has a limit and does not grow.
+
+use collector.heap
+use tests.collector.model.{World, no_references, random, world}
+use tests.collector.types
+
+type Mix = .{ name: String, words: fn(Int) Int, most_for_each_byte: Int }
+
+// The number of words of an object, which depends on a random number. The limits are what was
+// measured, and a little more.
+mixes: Vector<Mix> = [
+  .{ name: "small", words: fn(n) { 2 + n % 9 }, most_for_each_byte: 4 },
+  .{
+    name: "small and medium",
+    words: fn(n) {
+      if n % 50 == 0 {
+        17 + n % 500
+      } else {
+        2 + n % 9
+      }
+    },
+    most_for_each_byte: 5,
+  },
+  .{ name: "large", words: fn(n) { 4096 + n % 20000 }, most_for_each_byte: 3 },
+]
+
+fn memory(w: World) Int {
+  heap.end(w.heap) - heap.start(w.heap)
+}
+
+fn run(mix: Mix, seed: Int) Result<World, String> {
+  w := world(1 << 25, 1 << 17, seed)
+  words := fn(i: Int) Int { mix.words(random(seed, i, 0, 1 << 30)) }
+  alive := 0
+  for alive < 1 << 19 {
+    w = try w.make(types.array_of_numbers, words(w.roots.len()), no_references)
+    w = .hold(w.latest)
+    alive = alive + 8 * words(w.roots.len())
+  }
+
+  size_before := 0
+  step := 0
+  for w.collections < 16 {
+    w = try w.make(types.array_of_numbers, words(1000000 + step), no_references)
+    w.roots[random(seed, step, 1, w.roots.len())] = w.latest
+    step = .inc()
+    if w.collections == 8 {
+      size_before = memory(w)
+    }
+  }
+  if memory(w) > mix.most_for_each_byte * w.most_alive {
+    return .Err("too much memory: ${w.describe()}")
+  }
+  if 4 * memory(w) > 5 * size_before {
+    return .Err("${size_before} bytes were enough, but later it was more: ${w.describe()}")
+  }
+  .Ok(w)
+}
+
+pub fn test(seed: Int) Result<String, String> {
+  out := ""
+  for mix in mixes {
+    w := try run(mix, seed).map_err(fn(message) {
+      "${mix.name}, seed ${seed}: ${message}"
+    })
+    out = "${out}${mix.name}: ${w.describe()}\n"
+  }
+  .Ok(out)
+}

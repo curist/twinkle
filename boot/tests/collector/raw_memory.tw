@@ -1,5 +1,5 @@
-// Raw memory by itself. The argument names what to do. All but `everything` end with an error.
-use @std.proc
+//! Raw memory by itself.
+
 use @std.testing.assert as assert
 
 use collector.raw
@@ -62,16 +62,17 @@ fn everything() Result<Void, String> {
   assert.equal(raw.load8(at), 0xFE)
 }
 
-at := raw.reserve(64)
-case proc.args()[1] {
-  "everything" => case everything() {
-    .Ok(_) => println("ok"),
-    .Err(message) => error(message),
-  },
-  "load an address of 32 bits" => println(raw.load64(at & 0xFFFFFFFF)),
-  "store at an address of 32 bits" => raw.store64(at & 0xFFFFFFFF, 1),
-  "load from null" => println(raw.load64(0)),
-  "copy to itself" => raw.copy(at, at + 8, 16),
-  "stop" => raw.stop(7),
-  other => error("no case ${other}"),
+/// All but `everything` have to end the program.
+pub fn test(name: String) Result<String, String> {
+  at := raw.reserve(64)
+  case name {
+    "everything" => try everything(),
+    "load an address of 32 bits" => println(raw.load64(at & 0xFFFFFFFF)),
+    "store at an address of 32 bits" => raw.store64(at & 0xFFFFFFFF, 1),
+    "load from null" => println(raw.load64(0)),
+    "copy to itself" => raw.copy(at, at + 8, 16),
+    "stop" => raw.stop(7),
+    _ => return .Err("no case ${name}"),
+  }
+  .Ok(name)
 }

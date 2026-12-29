@@ -1,0 +1,147 @@
+//! What is in each line of the heap, as a byte:
+//!
+//! - `free`: nothing that is alive. The bytes are what was there before
+//! - `used`: something that is alive. The table `starts` knows the objects here
+//! - `first_of_range`, and `in_range` for the lines behind it: a range that allocation took
+//!   since the last collection. New objects lie in it one after the other, from its start on. If
+//!   the last one does not end where the range does, a word follows that is 0, as no header is
+//!
+//! `at` and `end` are where a line starts. They are in the same block, or `end` is its end.
+
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+fn free() Int {
+  0
+}
+
+fn used() Int {
+  1
+}
+
+fn first_of_range() Int {
+  2
+}
+
+fn in_range() Int {
+  3
+}
+
+fn byte_of(h: Heap, at: Address) Address {
+  heap.lines(h) + (at - heap.start(h) >> 7)
+}
+
+// What is in the line that has `at` in it.
+fn state(h: Heap, at: Address) Int {
+  raw.load8(byte_of(h, at))
+}
+
+pub fn is_used(h: Heap, at: Address) Bool {
+  state(h, at) == used()
+}
+
+/// Whether it belongs to a range for new objects.
+pub fn is_in_range(h: Heap, at: Address) Bool {
+  state(h, at) >= first_of_range()
+}
+
+// The first line from `at` on that is not `state`, or `end`.
+fn skip(h: Heap, at: Address, end: Address, state: Int) Address {
+  eight := state * 0x0101010101010101
+  byte := byte_of(h, at)
+  last := byte + (end - at >> 7)
+  first := byte
+  for byte < last and raw.load8(byte) == state {
+    // The table and the blocks in it are at multiples of 8.
+    byte = if byte % 8 == 0 and raw.load64(byte) == eight {
+      byte + 8
+    } else {
+      byte + 1
+    }
+  }
+  at + (byte - first) * heap.line_size()
+}
+
+/// Where the next free line is, or `end`. Nobody may have taken a range from this block since the
+/// last collection.
+pub fn next_free(h: Heap, at: Address, end: Address) Address {
+  skip(h, at, end, used())
+}
+
+/// Where the free lines from `at` on end.
+pub fn end_of_free(h: Heap, at: Address, end: Address) Address {
+  skip(h, at, end, free())
+}
+
+/// How many of the lines of a block are used, after marking, when a line is used or free.
+pub fn used_in_block(h: Heap, block: Address) Int {
+  word := byte_of(h, block)
+  end := word + heap.block_size() / heap.line_size()
+
+  // Eight sums in the bytes of a number, each up to 32.
+  sums := 0
+  for word < end {
+    sums = sums + raw.load64(word)
+    word = word + 8
+  }
+  fours := (sums & 0x00FF00FF00FF00FF) + (sums >> 8 & 0x00FF00FF00FF00FF)
+  fours * 0x0001000100010001 >> 48 & 0xFFFF
+}
+
+/// Makes all lines free.
+pub fn clear(h: Heap) {
+  raw.clear(heap.lines(h), (heap.end(h) - heap.start(h)) / heap.line_size())
+}
+
+// ── Used lines ─────────────────────────────────────────────────────────
+
+/// The place in the table that belongs to the address 0. It makes `use_for` faster.
+pub fn origin(h: Heap) Address {
+  heap.lines(h) - (heap.start(h) >> 7)
+}
+
+/// The lines of an object of `size` bytes are used.
+pub fn use_for(origin: Address, object: Address, size: Int) {
+  line := origin + (object >> 7)
+  last := origin + (object + size - 1 >> 7)
+  for line <= last {
+    raw.store8(line, used())
+    line = line + 1
+  }
+}
+
+// ── Ranges for new objects ─────────────────────────────────────────────
+pub fn take_range(h: Heap, at: Address, end: Address) {
+  set(h, at, end, in_range())
+  raw.store8(byte_of(h, at), first_of_range())
+}
+
+/// Where the range starts that has `at` in it.
+pub fn start_of_range(h: Heap, at: Address) Address {
+  line := at & -heap.line_size()
+  for state(h, line) == in_range() {
+    line = line - heap.line_size()
+  }
+  line
+}
+
+/// Where the range ends that starts at `at`.
+pub fn end_of_range(h: Heap, at: Address) Address {
+  skip(h, at + heap.line_size(), heap.end_of_block(at), in_range())
+}
+
+/// The table `starts` knows the objects in a range now, so its lines are like others.
+pub fn use_range(h: Heap, at: Address, end: Address) {
+  set(h, at, end, used())
+}
+
+fn set(h: Heap, at: Address, end: Address, state: Int) {
+  byte := byte_of(h, at)
+  last := byte + (end - at >> 7)
+  for byte < last {
+    raw.store8(byte, state)
+    byte = byte + 1
+  }
+}

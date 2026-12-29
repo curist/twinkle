@@ -1,0 +1,166 @@
+//! Memory for new objects.
+//!
+//! Most objects never come here: a program adds to `heap.next` as long as there is room before
+//! `heap.limit`. Then `allocate` looks for more:
+//!
+//! - a small object, up to a line, goes to the next hole, which is any range of free lines
+//!   between used ones. When there are no holes left, it goes to an empty block
+//! - a medium object, up to a block, goes to a range of its own in a block that was empty, so
+//!   nobody has to look for a hole that is long enough
+//! - a large object gets blocks of its own
+//!
+//! **What the program promises.** The memory holds old bytes. Before the program asks for the next
+//! object, this one has its header, and all its references have a value. `size` is a multiple of
+//! 8, and the same as `object.room` says about the header.
+
+use .blocks
+use .heap
+use .heap.{Heap}
+use .lines
+use .raw
+use .raw.{Address}
+
+/// Where an object of `size` bytes can go, or 0 if there has to be a collection first. After a
+/// collection it never returns 0. It ends the program if there is no memory.
+pub fn allocate(h: Heap, size: Int) Address {
+  is_medium := size > heap.line_size() and size <= heap.block_size()
+  if is_medium and size <= heap.medium_limit(h) - heap.medium_next(h) {
+    at := heap.medium_next(h)
+    heap.set_medium_range(h, at + size, heap.medium_limit(h))
+    return at
+  }
+  if heap.taken(h) >= heap.allowance(h) {
+    return 0
+  }
+
+  at := cond {
+    size > heap.block_size() => large(h, size),
+    is_medium => medium(h, size),
+    _ => small(h, size),
+  }
+
+  // Another collection only helps if something was made since the last one.
+  if at == 0 and heap.taken(h) == 0 {
+    heap.out_of_memory()
+  }
+  at
+}
+
+/// Notes where the new objects end. After that there is no range for more.
+pub fn close_ranges(h: Heap) {
+  close_range(heap.next(h), heap.limit(h))
+  close_range(heap.medium_next(h), heap.medium_limit(h))
+  heap.set_range(h, 0, 0)
+  heap.set_medium_range(h, 0, 0)
+}
+
+/// All free lines and empty blocks can be taken, and `allowance` bytes of them before the next
+/// collection.
+pub fn start_again(h: Heap, allowance: Int) {
+  heap.set_cursor(h, heap.start(h))
+  heap.set_first_empty(h, heap.start(h))
+  heap.set_taken(h, 0)
+  heap.set_allowance(h, allowance)
+}
+
+// ── Small, medium and large objects ────────────────────────────────────
+
+// These return 0 if there is no memory.
+fn small(h: Heap, size: Int) Address {
+  at := next_hole(h)
+  if at != 0 {
+    end := lines.end_of_free(h, at, heap.end_of_block(at))
+    heap.set_cursor(h, end)
+    return first_of_range(h, at, end, size)
+  }
+  at = empty_blocks(h, 1)
+  if at == 0 {
+    return 0
+  }
+  first_of_range(h, at, at + heap.block_size(), size)
+}
+
+// The first object in the new range for small ones from `at` to `end`.
+fn first_of_range(h: Heap, at: Address, end: Address, size: Int) Address {
+  close_range(heap.next(h), heap.limit(h))
+  take_range(h, at, end)
+  heap.set_range(h, at + size, end)
+  at
+}
+
+fn medium(h: Heap, size: Int) Address {
+  at := empty_blocks(h, 1)
+  if at == 0 {
+    return 0
+  }
+  end := at + heap.block_size()
+  close_range(heap.medium_next(h), heap.medium_limit(h))
+  take_range(h, at, end)
+  heap.set_medium_range(h, at + size, end)
+  at
+}
+
+fn large(h: Heap, size: Int) Address {
+  count := heap.blocks_for(size)
+  at := empty_blocks(h, count)
+  if at != 0 {
+    blocks.set_large(h, at, count)
+    add_taken(h, count * heap.block_size())
+  }
+  at
+}
+
+// ── Ranges ─────────────────────────────────────────────────────────────
+fn take_range(h: Heap, at: Address, end: Address) {
+  blocks.set_free_lines(h, heap.block_of(at), 0)
+  lines.take_range(h, at, end)
+  add_taken(h, end - at)
+}
+
+fn add_taken(h: Heap, bytes: Int) {
+  heap.set_taken(h, heap.taken(h) + bytes)
+}
+
+// Without the word, old bytes behind the last object would look like more objects.
+fn close_range(next: Address, limit: Address) {
+  if next < limit {
+    raw.store64(next, 0)
+  }
+}
+
+// ── Finding memory ─────────────────────────────────────────────────────
+
+// Where the next hole starts, or 0.
+fn next_hole(h: Heap) Address {
+  at := heap.cursor(h)
+  for at < heap.end(h) {
+    // If it is not the start of a block, this is where the last hole ended.
+    if at != heap.block_of(at) or blocks.has_holes(h, at) {
+      end := heap.end_of_block(at)
+      at = lines.next_free(h, at, end)
+      if at < end {
+        return at
+      }
+    } else {
+      at = heap.end_of_block(at)
+    }
+  }
+  heap.set_cursor(h, at)
+  0
+}
+
+// `count` empty blocks in a row, the first ones there are, or else new ones. 0 if there is no
+// room for them.
+fn empty_blocks(h: Heap, count: Int) Address {
+  at := blocks.next_empty(h, heap.first_empty(h))
+  heap.set_first_empty(h, at)
+  for at < heap.end(h) {
+    end := at + count * heap.block_size()
+    end_of_empty := blocks.end_of_empty(h, at, end)
+    if end_of_empty == end {
+      return at
+    }
+    at = blocks.next_empty(h, end_of_empty)
+  }
+  heap.grow(h, count)
+}

@@ -1,58 +1,42 @@
-//! Finds the free lines after marking. The objects are not looked at: a line without a mark has
+//! Finds the free memory after marking. No object is looked at: a line that is not used has
 //! nothing in it that is alive, and new objects can go there.
-//!
-//! Lines are counted from 0, the first one of the heap. An `end` is always the end of a block.
 
+use .allocate
+use .bits
+use .blocks
 use .heap
 use .heap.{Heap}
-use .raw
+use .lines
 use .raw.{Address}
 
-/// The first free line from `line` on, or `end` if there is none before it.
-pub fn next_free_line(h: Heap, line: Int, end: Int) Int {
-  skip(heap.lines(h), line, end, 1)
-}
-
-/// The first used line from `line` on, or `end` if there is none before it.
-pub fn next_used_line(h: Heap, line: Int, end: Int) Int {
-  skip(heap.lines(h), line, end, 0)
-}
-
-/// Notes for each block how many of its lines are free, and returns the sum.
+/// Counts the free lines of each block, makes the blocks of dead large objects empty, and lets
+/// allocation start again. Returns the bytes in lines and blocks that are used.
 pub fn sweep(h: Heap) Int {
-  free := 0
-  line := 0
-  block := heap.blocks(h)
-  for line < heap.line_count(h) {
-    end := line + heap.lines_in_block()
-    in_block := free_lines(h, line, end)
-    raw.store32(block, in_block)
-    free = free + in_block
-    line = end
-    block = block + 4
-  }
-  free
-}
-
-fn free_lines(h: Heap, line: Int, end: Int) Int {
-  free := 0
-  for line < end {
-    hole := next_free_line(h, line, end)
-    line = next_used_line(h, hole, end)
-    free = free + line - hole
-  }
-  free
-}
-
-// The first line from `line` on whose byte is not `byte`, or `end`.
-fn skip(lines: Address, line: Int, end: Int, byte: Int) Int {
-  eight := byte * 0x0101010101010101
-  for line < end and raw.load8(lines + line) == byte {
-    line = if line % 8 == 0 and raw.load64(lines + line) == eight {
-      line + 8
+  used := 0
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if blocks.is_large(h, block) {
+      count := blocks.count_of_large(h, block)
+      if bits.has(bits.origin(h, heap.starts(h)), block) {
+        used = used + count * heap.block_size()
+      } else {
+        blocks.set_empty(h, block, count)
+      }
+      block = block + count * heap.block_size()
     } else {
-      line + 1
+      in_block := lines.used_in_block(h, block)
+      blocks.set_used_lines(h, block, in_block)
+      used = used + in_block * heap.line_size()
+      block = block + heap.block_size()
     }
   }
-  line
+  allocate.start_again(h, allowance(h, used))
+  used
+}
+
+// How much the program may take before the next collection: as much as is used now. So marking an
+// object is paid for by the allocation of another one, and the heap grows to about twice of
+// what is used.
+fn allowance(h: Heap, used: Int) Int {
+  used.max(heap.least_allowance(h))
 }

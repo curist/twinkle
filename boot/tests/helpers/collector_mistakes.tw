@@ -1,0 +1,298 @@
+//! Mistakes that somebody could make in the collector, each as a change of its source. The tests
+//! have to notice all of them, on Wasm and natively.
+
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+
+/// A mistake is noticed when a test ends with an error, or when the compiler rejects the
+/// collector with a message that has these parts.
+pub type Noticed = { ByTest(Vector<String>), ByCompiler(Vector<String>) }
+
+pub type Mistake = .{ name: String, edits: Vector<Edit>, noticed: Noticed }
+
+fn edit(file: String, from: String, to: String) Edit {
+  .{ file: "collector/${file}", from, to }
+}
+
+fn in_shapes(name: String, file: String, from: String, to: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["shapes"]) }
+}
+
+// For those that need objects of many kinds in many places. The seeds are chosen so that all of
+// these mistakes show.
+fn in_sequences(name: String, file: String, from: String, to: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "1", "2", "2500"]) }
+}
+
+/// Mistakes in what the collector does.
+pub wrong_results: Vector<Mistake> = [
+  // Addresses
+  in_shapes(
+    "load an address cut to 32 bits",
+    "mark.tw",
+    "at := raw.load64(top)",
+    "at := raw.load32(top)",
+  ),
+  in_shapes(
+    "store an address cut to 32 bits",
+    "mark.tw",
+    "raw.store64(top, reference)",
+    "raw.store32(top, reference)",
+  ),
+  in_sequences("take numbers for objects", "object.tw", "and (reference & 1) == 0", ""),
+  // References
+  in_sequences(
+    "miss the last reference of a record",
+    "mark.tw",
+    "for offset < end",
+    "for offset < end - 4",
+  ),
+  in_shapes("miss the last element of an array", "mark.tw", "for slot < end", "for slot < end - 8"),
+  in_shapes(
+    "miss the references in arrays",
+    "mark.tw",
+    "object.references(entry) != 0",
+    "object.references(entry) == 2",
+  ),
+  // Marks
+  in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", ""),
+  in_sequences(
+    "clear the starts before the search",
+    "mark.tw",
+    "bits.clear(h, heap.marks(h))",
+    "bits.clear(h, heap.starts(h))\n  bits.clear(h, heap.marks(h))",
+  ),
+  in_sequences(
+    "search in the wrong table",
+    "find.tw",
+    "bits.last(bits.origin(h, heap.starts(h))",
+    "bits.last(bits.origin(h, heap.marks(h))",
+  ),
+  in_shapes("go on with the old starts", "mark.tw", "heap.swap_starts_and_marks(h)", ""),
+  // Lines
+  in_shapes("keep old lines", "mark.tw", "lines.clear(h)", ""),
+  in_shapes("free the last line of an object", "lines.tw", "for line <= last", "for line < last"),
+  in_shapes(
+    "use a line behind an object",
+    "lines.tw",
+    "object + size - 1 >> 7",
+    "object + size >> 7",
+  ),
+  in_shapes("take a full block for an empty one", "lines.tw", ">> 48 & 0xFFFF", ">> 48 & 0xFF"),
+  in_shapes("read past the lines of a block", "lines.tw", "byte % 8 == 0 and", ""),
+  // Ranges for new objects
+  in_sequences("do not note a range", "allocate.tw", "lines.take_range(h, at, end)", ""),
+  in_shapes(
+    "end a range too late",
+    "allocate.tw",
+    "heap.set_range(h, at + size, end)",
+    "heap.set_range(h, at + size, end + 8)",
+  ),
+  in_sequences(
+    "end a range too early",
+    "allocate.tw",
+    "heap.set_range(h, at + size, end)",
+    "heap.set_range(h, at + size, end - 8)",
+  ),
+  in_sequences("do not note the end of new objects", "allocate.tw", "raw.store64(next, 0)", ""),
+  in_sequences(
+    "leave a medium range without an end",
+    "allocate.tw",
+    "close_range(heap.medium_next(h), heap.medium_limit(h))\n  take_range",
+    "take_range",
+  ),
+  in_sequences(
+    "leave a small range without an end",
+    "allocate.tw",
+    "close_range(heap.next(h), heap.limit(h))\n  take_range",
+    "take_range",
+  ),
+  in_sequences(
+    "take a block twice",
+    "allocate.tw",
+    "blocks.set_free_lines(h, heap.block_of(at), 0)",
+    "",
+  ),
+  // Large objects
+  in_sequences(
+    "free large objects too early",
+    "sweep.tw",
+    "bits.origin(h, heap.starts(h))",
+    "bits.origin(h, heap.marks(h))",
+  ),
+  in_shapes("never free large objects", "sweep.tw", "blocks.set_empty(h, block, count)", ""),
+  in_shapes(
+    "forget the last block of a large object",
+    "allocate.tw",
+    "blocks.set_large(h, at, count)",
+    "blocks.set_large(h, at, count - 1)",
+  ),
+  in_sequences("forget where a large object starts", "blocks.tw", "large() + n)", "large())"),
+  // The search for objects
+  in_sequences(
+    "find an object that ends before the address",
+    "find.tw",
+    "number < at + object.room",
+    "number <= at + object.room",
+  ),
+  in_sequences("skip too much in the table", "bits.tw", "(at & -512) - 8", "at - 512"),
+  in_sequences(
+    "forget addresses behind the end",
+    "mark.tw",
+    "find.object_at(h, number - 1)",
+    "find.object_at(h, number)",
+  ),
+  in_sequences(
+    "take the size without what is behind it",
+    "find.tw",
+    "room := object.room(heap.types(h), header)",
+    "room := object.size(object.entry_of(heap.types(h), header), header)",
+  ),
+  // When to collect, and what is used again
+  in_sequences(
+    "collect only without memory",
+    "allocate.tw",
+    "heap.taken(h) >= heap.allowance(h)",
+    "false",
+  ),
+  in_sequences(
+    "collect too often",
+    "allocate.tw",
+    "heap.taken(h) >= heap.allowance(h)",
+    "heap.taken(h) > 0",
+  ),
+  in_shapes(
+    "never go back to the first hole",
+    "allocate.tw",
+    "heap.set_cursor(h, heap.start(h))",
+    "",
+  ),
+  in_shapes(
+    "use only one hole of a block",
+    "allocate.tw",
+    "heap.set_cursor(h, end)",
+    "heap.set_cursor(h, heap.end_of_block(at))",
+  ),
+  in_shapes(
+    "never go back to the first empty block",
+    "allocate.tw",
+    "heap.set_first_empty(h, heap.start(h))",
+    "",
+  ),
+]
+
+// ── What the compiler rejects ──────────────────────────────────────────
+
+// More functions, each with something that a collector must not do.
+helpers :=
+  \\
+  \\type Extent = .{ first: Address, last: Address }
+  \\fn range_of(at: Address, size: Int) Extent {
+  \\  if size > 64 {
+  \\    .{ first: at, last: at + size }
+  \\  } else {
+  \\    .{ first: at, last: at + 8 }
+  \\  }
+  \\}
+  \\fn apply(f: fn(Int) Int, x: Int) Int {
+  \\  if x > 5 {
+  \\    f(apply(f, x - 5))
+  \\  } else {
+  \\    f(x)
+  \\  }
+  \\}
+  \\fn step() Int {
+  \\  8
+  \\}
+  \\eight := step()
+  \\
+
+fn rejected(name: String, file: String, from: String, to: String, parts: Vector<String>) Mistake {
+  import := "use .raw.{Address}\n"
+  .{
+    name,
+    edits: [edit(file, from, to), edit(file, import, "${import}${helpers}")],
+    noticed: .ByCompiler(parts),
+  }
+}
+
+// In a loop of `trace`.
+fn in_trace(name: String, to: String, parts: Vector<String>) Mistake {
+  rejected(name, "mark.tw", "slot = slot + 8", to, parts)
+}
+
+// A vector in the function `name` of a file, before `from`.
+fn vector_in(file: String, name: String, from: String) Mistake {
+  vector :=
+    \\steps := [h, 8]
+    \\if steps.fold(0, fn(sum, step) { sum + step }) == 0 {
+    \\  heap.broken()
+    \\}
+    \\
+  .{
+    name: "a vector in ${name}",
+    edits: [edit(file, from, "${vector}${from}")],
+    noticed: .ByCompiler(["collector.${name} makes an object"]),
+  }
+}
+
+/// The collector must not need the collector.
+pub forbidden: Vector<Mistake> = [
+  in_trace(
+    "a record in trace",
+    "slot = range_of(slot, slot & 127).last",
+    ["collector.trace makes an object (struct.new", "Extent"],
+  ),
+  in_trace(
+    "a closure",
+    "slot = apply(fn(x) { x + marks }, slot)",
+    ["calls a function value (call_ref)"],
+  ),
+  in_trace(
+    "a message",
+    "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
+    ["collector.trace -> ", "global.get user__$str_"],
+  ),
+  in_trace(
+    "something printed",
+    "println(slot)\nslot = slot + 8",
+    ["collector.trace -> ", "makes an object"],
+  ),
+  in_trace(
+    "a variable of a file",
+    "slot = slot + eight",
+    ["collector.trace reads a variable that is not in raw memory"],
+  ),
+  rejected(
+    "a vector in reach",
+    "mark.tw",
+    "raw.store64(top, reference)\n  top + 8",
+    "raw.store64(top, reference)\n  steps := [top, 8]\n  steps.fold(0, fn(sum, step) { sum + step })",
+    ["collector.reach makes an object"],
+  ),
+  vector_in("allocate.tw", "allocate", "at := cond {"),
+  vector_in("allocate.tw", "small", "at := next_hole(h)"),
+  vector_in("allocate.tw", "medium", "take_range(h, at, end)\n  heap.set_medium_range"),
+  vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
+  vector_in("find.tw", "note_starts", "lines.use_range(h, range, end)"),
+  vector_in("sweep.tw", "sweep", "blocks.set_empty(h, block, count)"),
+]
+
+/// What is wrong if the compiler does not reject `m`, or not for the right reason.
+pub fn check_rejected(m: Mistake, parts: Vector<String>) Result<Void, String> {
+  linked := try collector_programs
+    .compile_and_link("run", m.edits)
+    .map_err(fn(message) {
+      "${m.name}: ${message}"
+    })
+  message := case collector_programs.check(linked) {
+    .Ok(_) => return .Err("nobody notices ${m.name}"),
+    .Err(message) => message,
+  }
+  for part in parts {
+    if !message.contains(part) {
+      return .Err("${m.name}: `${part}` is not in: ${message}")
+    }
+  }
+  .Ok({})
+}

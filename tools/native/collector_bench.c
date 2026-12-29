@@ -1,5 +1,5 @@
-// Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C,
-// in one program and on the same heaps. `collector_bench.py` builds it: PROGRAM is the C of a program with the collector,
+// Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C, and
+// against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` builds it: PROGRAM is the C of a program with the collector,
 // and CREATE and TRACE are the names of its functions there.
 #define main unused_main
 #include PROGRAM
@@ -8,72 +8,95 @@
 
 // ── The collector in C ────────────────────────────────────────────────────────────────────
 
+// The state, as boot/collector/heap.tw lays it out.
 typedef struct {
-  uint64_t start, end;
+  uint64_t next, limit, medium_next, medium_limit;
+  uint64_t start, end, reserved_end;
   char *types;
-  uint64_t mark;
   uint8_t *lines;
   uint32_t *blocks;
+  uint64_t *starts, *marks;
   uint64_t **stack, **top;
+  uint64_t more[8];
 } Heap;
 
 typedef struct {
   uint32_t size, element, references, offsets;
 } Type;
 
+// Where the marks are: in the table, as in Twinkle, or in the header of each object, with two
+// values that alternate.
+typedef enum { TABLE, HEADER } Marks;
 #define MARK_BITS ((uint64_t)3 << 24)
+static uint64_t mark_in_header = (uint64_t)1 << 24;
 
-static inline uint64_t **reach(uint64_t reference, uint64_t mark, uint64_t **top) {
+TW_INLINE uint64_t **reach(Marks kind, uint64_t reference, uint64_t *marks, uint64_t mark, uint64_t **top) {
   if (reference == 0 || (reference & 1)) return top;
   uint64_t *object = (uint64_t *)reference;
-  uint64_t header = *object;
-  if ((header & MARK_BITS) == mark) return top;
-  *object = (header & ~MARK_BITS) | mark;
+  if (kind == TABLE) {
+    uint64_t *word = marks + (reference >> 9), bit = (uint64_t)1 << (reference >> 3 & 63);
+    if (*word & bit) return top;
+    *word |= bit;
+  } else {
+    uint64_t header = *object;
+    if ((header & MARK_BITS) == mark) return top;
+    *object = (header & ~MARK_BITS) | mark;
+  }
   *top = object;
   return top + 1;
 }
 
-static void trace(Heap *heap) {
+TW_INLINE void trace(Marks kind, Heap *heap) {
   char *types = heap->types;
-  uint64_t mark = heap->mark;
+  uint64_t mark = mark_in_header;
   uint64_t **bottom = heap->stack, **top = heap->top;
   uint8_t *lines = heap->lines - (heap->start >> 7);
+  uint64_t *marks = heap->marks - (heap->start >> 9);
+  memset(heap->lines, 0, (heap->end - heap->start) >> 7);
 
   while (top > bottom) {
     uint64_t *object = *--top;
     uint64_t at = (uint64_t)object, header = *object, length = header >> 32;
     Type *type = (Type *)types + (header & 0xFFFFFF);
 
-    uint8_t *last = lines + ((at + type->size + length * type->element - 1) >> 7);
-    for (uint8_t *line = lines + (at >> 7); line <= last; line++) {
-      *line = 1;
-      // Without this, clang calls memset here, and nearly always for one byte. Small objects
-      // then take 1.8 times as long. It does not do that for the C of Twinkle.
+    uint64_t size = type->size + length * type->element;
+    if (size <= 32768) {
+      uint8_t *last = lines + ((at + size - 1) >> 7);
+      for (uint8_t *line = lines + (at >> 7); line <= last; line++) {
+        *line = 1;
+        // Without this, clang calls memset here, and nearly always for one byte. Small objects
+        // then take 1.8 times as long. It does not do that for the C of Twinkle.
 #ifndef WITH_MEMSET
-      __asm__ volatile("");
+        __asm__ volatile("");
 #endif
+      }
     }
 
     if (type->element) {
       if (type->references) {
-        for (uint64_t *slot = object + 1, *end = slot + length; slot < end; slot++) top = reach(*slot, mark, top);
+        for (uint64_t *slot = object + 1, *end = slot + length; slot < end; slot++) top = reach(kind, *slot, marks, mark, top);
       }
     } else {
       uint32_t *offset = (uint32_t *)(types + type->offsets), *end = offset + type->references;
-      for (; offset < end; offset++) top = reach(*(uint64_t *)(at + *offset), mark, top);
+      for (; offset < end; offset++) top = reach(kind, *(uint64_t *)(at + *offset), marks, mark, top);
     }
   }
   heap->top = top;
+  uint64_t *starts = heap->starts;
+  heap->starts = heap->marks, heap->marks = starts;
 }
+
+static void trace_with_table(int64_t heap) { trace(TABLE, (Heap *)heap); }
+static void trace_with_header(int64_t heap) { trace(HEADER, (Heap *)heap); }
 
 // What comes before, and is not measured.
-static void begin(Heap *heap, uint64_t root) {
-  heap->mark ^= MARK_BITS;
-  memset(heap->lines, 0, (heap->end - heap->start) >> 7);
-  heap->top = reach(root, heap->mark, heap->top);
+static void begin(Heap *heap, uint64_t root, bool in_header) {
+  if (in_header) mark_in_header ^= MARK_BITS;
+  memset(heap->marks, 0, (heap->end - heap->start) >> 6);
+  heap->marks[(root - heap->start) >> 9] |= (uint64_t)1 << (root >> 3 & 63);
+  *(uint64_t *)root = (*(uint64_t *)root & ~MARK_BITS) | mark_in_header;
+  *heap->top++ = (uint64_t *)root;
 }
-
-static void trace_in_c(int64_t heap) { trace((Heap *)heap); }
 
 // ── Heaps ─────────────────────────────────────────────────────────────────────────────────
 
@@ -104,6 +127,14 @@ static uint64_t next_random(void) {
   return seed;
 }
 
+// A heap that is in use up to its end, as if everything had been allocated.
+static int64_t new_heap(uint64_t size) {
+  Heap *heap = (Heap *)twinkle_raw__reserve(sizeof(Heap));
+  CREATE((int64_t)heap, (int64_t)size, types(), 0);
+  heap->end = heap->reserved_end;
+  return (int64_t)heap;
+}
+
 // The places of `n` objects: one after the other, or in random order.
 static uint64_t *places(int64_t heap, uint64_t n, uint64_t size, bool shuffled) {
   uint64_t *at = malloc(n * sizeof *at);
@@ -130,7 +161,7 @@ static uint64_t tree(uint64_t **at, uint64_t n) {
 }
 
 static Case small_objects(const char *name, uint64_t n, bool shuffled) {
-  int64_t heap = CREATE((int64_t)n * 32, types());
+  int64_t heap = new_heap(n * 32);
   uint64_t *at = places(heap, n, 32, shuffled), *rest = at;
   uint64_t root = tree(&rest, n);
   free(at);
@@ -138,7 +169,7 @@ static Case small_objects(const char *name, uint64_t n, bool shuffled) {
 }
 
 static Case chain(const char *name, uint64_t n, bool shuffled) {
-  int64_t heap = CREATE((int64_t)n * 16, types());
+  int64_t heap = new_heap(n * 16);
   uint64_t *at = places(heap, n, 16, shuffled);
   for (uint64_t i = 0; i < n; i++) {
     uint64_t *link = (uint64_t *)at[i];
@@ -152,7 +183,7 @@ static Case chain(const char *name, uint64_t n, bool shuffled) {
 // An array of `arrays` arrays that lead to `length` places each, all in the same `leaves` objects.
 static Case large_arrays(const char *name, uint64_t arrays, uint64_t length, uint64_t leaves) {
   uint64_t size = 8 + 8 * length;
-  int64_t heap = CREATE((int64_t)(leaves * 16 + arrays * size + 8 + 8 * arrays), types());
+  int64_t heap = new_heap(leaves * 16 + arrays * size + 8 + 8 * arrays);
   uint64_t *leaf = places(heap, leaves, 16, false);
   for (uint64_t i = 0; i < leaves; i++) *(uint64_t *)leaf[i] = LEAF;
   uint64_t first = leaf[leaves - 1] + 16, *root = (uint64_t *)(first + arrays * size);
@@ -165,7 +196,8 @@ static Case large_arrays(const char *name, uint64_t arrays, uint64_t length, uin
     for (uint64_t i = 0; i < length; i++) array[1 + i] = i % 8 == 7 ? i << 1 | 1 : leaf[(a * length + i) % leaves];
   }
   free(leaf);
-  return (Case){name, heap, (uint64_t)root, leaves + arrays + 1, arrays * length + arrays};
+  // Every eighth leaf has only numbers in its places.
+  return (Case){name, heap, (uint64_t)root, leaves / 8 * 7 + arrays + 1, arrays * length + arrays};
 }
 
 // ── Measuring ─────────────────────────────────────────────────────────────────────────────
@@ -174,7 +206,7 @@ static Case large_arrays(const char *name, uint64_t arrays, uint64_t length, uin
 static double measure(Case *c, void (*volatile marker)(int64_t), int times) {
   uint64_t sum = 0;
   for (int i = 0; i < times; i++) {
-    begin((Heap *)c->heap, c->root);
+    begin((Heap *)c->heap, c->root, marker == trace_with_header);
     uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     marker(c->heap);
     sum += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before;
@@ -182,13 +214,19 @@ static double measure(Case *c, void (*volatile marker)(int64_t), int times) {
   return (double)sum / times;
 }
 
-// Every line and object that is marked, so that both do the same work.
-static uint64_t outcome(Case *c, void (*marker)(int64_t), uint64_t size) {
+// Every line and object that is marked, so that all do the same work. The marks in headers are
+// compared through the number of objects.
+static uint64_t outcome(Case *c, void (*marker)(int64_t), bool in_header) {
   Heap *h = (Heap *)c->heap;
   measure(c, marker, 1);
-  uint64_t hash = 0;
+  uint64_t hash = 0, marked = 0;
   for (uint64_t i = 0; i < (h->end - h->start) >> 7; i++) hash = hash * 31 + h->lines[i];
-  for (uint64_t at = h->start; at < h->end; at += size) hash = hash * 31 + ((*(uint64_t *)at & MARK_BITS) == h->mark);
+  if (in_header) {
+    for (uint64_t at = h->start; at < h->end; at += 8) marked += (*(uint64_t *)at & MARK_BITS) == mark_in_header;
+  } else {
+    for (uint64_t i = 0; i < (h->end - h->start) >> 9; i++) marked += (uint64_t)__builtin_popcountll(h->starts[i]);
+  }
+  if (marked < c->objects || (!in_header && marked > c->objects)) tw_trap("not all objects are marked");
   return hash;
 }
 
@@ -204,22 +242,18 @@ int main(int argc, char **argv) {
       large_arrays("large arrays, in cache", 4, 4000, 4000),
       large_arrays("large arrays", 40, 200000, 4000000),
   };
+  void (*markers[])(int64_t) = {TRACE, trace_with_table, trace_with_header};
   for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
     Case *c = &cases[i];
-    // The mark is another one each time, and both start with the same one here.
-    uint64_t a = outcome(c, TRACE, 8), skipped = outcome(c, TRACE, 8);
-    (void)skipped;
-    uint64_t b = outcome(c, trace_in_c, 8);
-    if (a != b) tw_trap("the two do not mark the same");
+    uint64_t expected = outcome(c, TRACE, false);
+    if (outcome(c, trace_with_table, false) != expected || outcome(c, trace_with_header, true) != expected) {
+      tw_trap("not all mark the same");
+    }
     int times = 1 + (int)(4000000 / (c->references + c->objects));
     for (int r = 0; r < rounds; r++) {
-      double twinkle, in_c;
-      if (r & 1) {
-        in_c = measure(c, trace_in_c, times), twinkle = measure(c, TRACE, times);
-      } else {
-        twinkle = measure(c, TRACE, times), in_c = measure(c, trace_in_c, times);
-      }
-      printf("%s\t%llu\t%llu\t%f\t%f\n", c->name, c->objects, c->references, twinkle, in_c);
+      double ns[3];
+      for (int k = 0; k < 3; k++) ns[(r + k) % 3] = measure(c, markers[(r + k) % 3], times);
+      printf("%s\t%llu\t%llu\t%f\t%f\t%f\n", c->name, c->objects, c->references, ns[0], ns[1], ns[2]);
     }
   }
   return 0;

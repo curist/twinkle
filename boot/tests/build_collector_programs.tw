@@ -1,27 +1,61 @@
-//! Writes the C of the programs in `boot/tests/collector`, for `tools/native/collector_check.py`.
+//! Writes the C of the tests in `boot/tests/collector` to a folder, for
+//! `tools/native/collector_check.py`: `run.c`, and with `mistakes` one more for each mistake in
+//! `helpers/collector_mistakes.tw`. Prints what each of these is, separated by tabs: `run`, the
+//! file, the arguments, and the name of the mistake. For those that the compiler has to notice there
+//! is no file, and it prints `compiled` and what is wrong, if anything.
+//!
 //! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
 //!
-//! Run: target/twk run boot/tests/build_collector_programs.tw -- FOLDER NAME ...
+//! Run: target/twk run boot/tests/build_collector_programs.tw -- FOLDER [mistakes]
 
 use @std.fs
 use @std.path
 use @std.proc
 
 use compiler.pipeline
+use tests.helpers.collector_mistakes
 use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
 
 folder := proc.args()[1]
-for name in proc.args().slice(2, proc.args().len()) {
-  artifacts := case collector_programs.compile(name, []) {
-    .Ok(artifacts) => artifacts,
-    .Err(message) => error(message),
+
+fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
+  artifacts := try collector_programs.compile("run", edits)
+  text := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
+  fs
+    .write_text(path.join(folder, name), text)
+    .map_err(fn(_) {
+      "cannot write to ${folder}"
+    })
+}
+
+fn write_mistakes() Result<Void, String> {
+  for m, i in collector_mistakes.wrong_results.concat(collector_mistakes.forbidden) {
+    case m.noticed {
+      .ByTest(args) => {
+        file := "mistake_${i}.c"
+        try write(file, m.edits).map_err(fn(message) {
+          "${m.name}: ${message}"
+        })
+        println("run\t${file}\t${args.join(" ")}\t${m.name}")
+      },
+      .ByCompiler(parts) => {
+        problem := case m.check_rejected(parts) {
+          .Ok(_) => "",
+          .Err(message) => message.replace("\n", " "),
+        }
+        println("compiled\t${problem}\t\t${m.name}")
+      },
+    }
   }
-  text := case pipeline.emit_c(artifacts, false) {
-    .Ok(text) => text,
-    .Err(problems) => error(problems.join("\n")),
-  }
-  case fs.write_text(path.join(folder, "${name}.c"), text) {
-    .Ok(_) => {},
-    .Err(_) => error("cannot write to ${folder}"),
-  }
+  .Ok({})
+}
+
+result := write("run.c", [])
+if proc.args().contains("mistakes") {
+  result = .and_then(fn(_) { write_mistakes() })
+}
+case result {
+  .Ok(_) => {},
+  .Err(message) => error(message),
 }

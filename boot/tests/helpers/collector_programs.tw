@@ -10,6 +10,9 @@ use @std.path
 use commands.common.{format_compile_error}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builtins.{make_builtin_registry}
+use compiler.codegen.codegen
+use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.linker.{LinkedModule}
 use compiler.module_compiler
 use compiler.query.analyze
 use lib.module.core_lib
@@ -17,7 +20,8 @@ use lib.source.identity
 use lib.source.overlay
 use tests.helpers.programs
 
-/// A change to a file of the collector or to the program: the first `from` becomes `to`.
+/// A change to a file of the collector or to the program: `from` becomes `to`. It has to be there
+/// exactly once, or the change says something else than when it was written.
 pub type Edit = .{ file: String, from: String, to: String }
 
 /// The program `boot/tests/collector/<name>.tw`, with the collector it uses.
@@ -56,6 +60,16 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
     .map(fn(done) { done.artifacts })
 }
 
+/// The program of `compile` before the check, which `check` does.
+pub fn compile_and_link(name: String, edits: Vector<Edit>) Result<LinkedModule, String> {
+  artifacts := try compile(name, edits)
+  .Ok(codegen.runtime().link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, []))
+}
+
+pub fn check(linked: LinkedModule) Result<Void, String> {
+  check_collector(linked)
+}
+
 fn document(file: String, edits: Vector<Edit>) Result<overlay.OverlayDocument, String> {
   text := try fs
     .read_text("boot/${file}")
@@ -64,8 +78,11 @@ fn document(file: String, edits: Vector<Edit>) Result<overlay.OverlayDocument, S
     })
   for edit in edits {
     if edit.file == file {
-      at := try text.index_of(edit.from).ok_or("boot/${file} has no `${edit.from}` to replace")
-      text = "${text.slice(0, at)}${edit.to}${text.slice(at + edit.from.len(), text.len())}"
+      parts := text.split(edit.from)
+      if parts.len() != 2 {
+        return .Err("boot/${file} has `${edit.from}` ${parts.len() - 1} times and not once")
+      }
+      text = parts.join(edit.to)
     }
   }
   .Ok(.{ identity: identity.from_path(path.join(core_lib.root, file)), text, version: .None })

@@ -1,0 +1,28 @@
+//! What the arguments of a test program say it has to do.
+
+use @std.proc
+
+use tests.collector.high_memory
+use tests.collector.limit
+use tests.collector.raw_memory
+use tests.collector.room
+use tests.collector.sequences
+use tests.collector.shapes
+
+fn number(n: Int) Int {
+  Int.from_string(proc.args()[n]).unwrap()
+}
+
+/// A description of what was done, or of what is wrong.
+pub fn run_test() Result<String, String> {
+  case proc.args()[1] {
+    "raw_memory" => raw_memory.test(proc.args()[2]),
+    "shapes" => shapes.test(),
+    // The first seed, how many, and the steps for each.
+    "sequences" => sequences.test(number(2), number(3), number(4)),
+    "room" => room.test(number(2)),
+    "limit" => limit.test(),
+    "high_memory" => high_memory.test(number(2)),
+    other => .Err("no test ${other}"),
+  }
+}

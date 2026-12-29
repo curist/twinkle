@@ -1,0 +1,60 @@
+//! Which object a number from the stack may refer to, if it is an address at all.
+//!
+//! This only works after `mark.begin` and before `mark.trace`: it needs the lines and the table
+//! `starts` of the last collection, and the ends of the ranges for new objects.
+
+use .bits
+use .blocks
+use .heap
+use .heap.{Heap}
+use .lines
+use .object
+use .raw
+use .raw.{Address}
+
+/// The start of the object that `number` is an address in, or 0. The object was alive after the
+/// last collection or is newer. No other memory is taken for an object.
+pub fn object_at(h: Heap, number: Int) Address {
+  if number < heap.start(h) or number >= heap.end(h) {
+    return 0
+  }
+  at := if blocks.is_large(h, heap.block_of(number)) {
+    blocks.start_of_large(h, heap.block_of(number))
+  } else {
+    before(h, number & -8)
+  }
+  if at != 0 and number < at + object.room(heap.types(h), raw.load64(at)) {
+    at
+  } else {
+    0
+  }
+}
+
+// The last object in the block of `at` that does not start behind `at`, or 0.
+fn before(h: Heap, at: Address) Address {
+  if lines.is_in_range(h, at) {
+    note_starts(h, lines.start_of_range(h, at))
+  }
+  bits.last(bits.origin(h, heap.starts(h)), heap.block_of(at), at)
+}
+
+// Puts the new objects of a range into the table. Nobody did that when they were made, because
+// it is only needed for the few ranges that the stack leads to, and once for each.
+fn note_starts(h: Heap, range: Address) {
+  starts := bits.origin(h, heap.starts(h))
+  end := lines.end_of_range(h, range)
+  at := range
+  for at < end {
+    header := raw.load64(at)
+    if header == 0 {
+      break
+    }
+    bits.add(starts, at)
+    room := object.room(heap.types(h), header)
+    if room < object.header_size() or room > end - at {
+      heap.broken()
+    }
+    at = at + room
+  }
+  lines.use_range(h, range, end)
+}

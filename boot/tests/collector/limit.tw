@@ -1,0 +1,13 @@
+//! A program that holds more than its heap has room for.
+
+use collector.heap
+use tests.collector.model.{no_references, world}
+use tests.collector.types
+
+/// Has to end the program, when all blocks are full.
+pub fn test() Result<String, String> {
+  size := 4 * heap.block_size()
+  w := try world(size, size, 1).make_many(types.pair, 0, size / 32)
+  w = try w.make_many(types.pair, 0, 1)
+  .Ok("there was room for one more")
+}

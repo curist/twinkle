@@ -1,0 +1,60 @@
+//! A table with a bit for each 8 bytes of the heap, which is set where an object starts.
+//!
+//! The functions take `origin`, the place in the table that belongs to the address 0. No table
+//! goes down that far, but then an address leads to its bit without a look at the heap.
+
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+/// The origin of `table`, which is `heap.starts(h)` or `heap.marks(h)`.
+pub fn origin(h: Heap, table: Address) Address {
+  table - word_of(0, heap.start(h))
+}
+
+// 64 bits in a word are 512 bytes of the heap.
+fn word_of(origin: Address, at: Address) Address {
+  origin + (at >> 9) * 8
+}
+
+fn bit_of(at: Address) Int {
+  1 << (at >> 3 & 63)
+}
+
+pub fn has(origin: Address, at: Address) Bool {
+  (raw.load64(word_of(origin, at)) & bit_of(at)) != 0
+}
+
+/// Sets the bit of `at` and says whether it was not set before.
+pub fn add(origin: Address, at: Address) Bool {
+  word := word_of(origin, at)
+  bits := raw.load64(word)
+  bit := bit_of(at)
+  if (bits & bit) != 0 {
+    return false
+  }
+  raw.store64(word, bits | bit)
+  true
+}
+
+/// The last address with a bit from `first` to `at`, or 0. Both are multiples of 8.
+pub fn last(origin: Address, first: Address, at: Address) Address {
+  for at >= first {
+    bits := raw.load64(word_of(origin, at))
+    if (bits & bit_of(at)) != 0 {
+      return at
+    }
+    at = if bits == 0 {
+      (at & -512) - 8
+    } else {
+      at - 8
+    }
+  }
+  0
+}
+
+/// Takes all bits away.
+pub fn clear(h: Heap, table: Address) {
+  raw.clear(table, (heap.end(h) - heap.start(h)) / 64)
+}
