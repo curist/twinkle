@@ -54,6 +54,7 @@ doc-examples:
 FUZZ_FLAGS ?= --seconds 60
 fuzz:
 	python3 tools/program_fuzz/run.py $(FUZZ_FLAGS)
+	python3 tools/program_fuzz/record_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.

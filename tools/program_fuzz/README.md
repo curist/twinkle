@@ -35,6 +35,7 @@ python3 tools/program_fuzz/run.py --help
 | `options` | options and results of random types that functions take, return, leave early with and keep in records, vectors, cells and closures, called directly, last, as values and through variables of the program | the same functions in Python |
 | `iterators` | loops and `collect` over iterators and chains of them, with states and values of several types, left early, used again, and with step functions that print or fail | an iterator in Python whose state cannot change |
 | `patterns` | `case` with nested patterns over enums, generic and recursive ones, options, results, tuples and literals, and the same with an arm missing | the patterns in Python; the ones with a missing arm must be rejected |
+| `records` | small records made in straight code, branches, loops and recursions, read field by field, updated, compared, kept on some paths only; fields made from variables that change later, or that take each other's place; NaN and types with an own `eq` | the same statements in Python, where a record is one object as long as nothing makes it anew |
 
 ## A failure
 
@@ -75,6 +76,10 @@ changes on purpose, change the model:
   has one of two messages, depending on whether a task waits for a channel. An error at the top
   level ends the program at once. If tasks have failed that nothing awaited, the program ends
   with the message of the one that was started first.
+- `records`: a record stays the same object when it is assigned, passed, returned, captured or put
+  into a field, an option, a vector, a dict or a cell and read again. A literal and an update
+  always give a new one. `==` shows this if a record holds a NaN. `docs/contracts.md` leaves open
+  how often an own `eq` is called and in which order parts are compared, so no `eq` prints anything.
 - Division rounds toward zero and `%` has the sign of its left operand. The messages for a
   divisor of zero, and for the smallest `Int` divided by -1, are those of the engine.
 
@@ -97,6 +102,11 @@ is a method that returns the text and a Python function that does the same.
 
 A generator is worth keeping if it finds a bug that is known. Run it with a compiler from
 before the fix, or take the fix out.
+
+`record_mistakes.py` does it without a compiler: it puts mistakes into the models of `records`, such
+as a field that is read from a variable with another value by now, or a record that is made a second
+time, and checks that enough of the programs print something else then. `make fuzz` runs it too.
+`--show KIND` prints a model with such a mistake.
 
 ## Edits in the language server
 
