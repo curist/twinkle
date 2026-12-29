@@ -47,7 +47,11 @@ leads to an object with the expected header.
    so they find wrong C better than examples do.
 4. **The compiler itself as C**: it only has to compile. That shows the time of clang and the size on real code, and whether the
    output has to be split into several files.
-5. **Measurements**, and a section with the results in the design document.
+5. **Expressions as a small tree** instead of strings, once the steps above pass. The emitter has to know which locals an
+   operand reads, to store it before one of them changes. Kept beside a string, that can be forgotten, and the C is silently
+   wrong. Derived from a tree, it cannot, and one printer places all parentheses. Statements and declarations stay text.
+   This is no place for optimizations: they belong into the shared IR, where Wasm may gain as well.
+6. **Measurements**, and a section with the results in the design document.
 
 The programs to measure are written at the same time, independently of the emitter: `examples/performance/native/`.
 
