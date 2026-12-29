@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tree-sitter-twinkle"
 description = "Twinkle grammar for tree-sitter"
-version = "0.1.7"
+version = "0.1.8"
 keywords = ["incremental", "parsing", "tree-sitter", "twinkle"]
 classifiers = [
   "Intended Audience :: Developers",
