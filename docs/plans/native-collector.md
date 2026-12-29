@@ -10,7 +10,7 @@ Where we start (Apple M4):
 | On V8 | 3.65 s, on several threads | 1.2 GB |
 | Native, nothing is freed | 2.9 s, on one thread | 9.0 GB |
 
-**Now:** the bytes are the same, in 4.9 s with 2.6 GB, measured next to 4.0 s and 1.2 GB on V8, and 3.2 s and 9.0 GB without collections. See [below](#where-the-time-and-the-memory-go).
+**Now:** the bytes are the same, in 4.55 s with 2.3 GB, measured next to 4.33 s and 1.3 GB on V8 while other programs were running. To be measured again on a quiet machine. See [below](#where-the-time-and-the-memory-go).
 
 Files, printing and time already work natively. Of the host functions that the compiler uses, only tasks, channels and `run_wasm` are missing, and `build` and `check` do not call them.
 
@@ -22,18 +22,14 @@ A collection finds addresses on the stack that may be anything. For each it has 
 
 - Two tables beside the heap have a bit for each 8 bytes, set where an object starts. `starts` has the objects that were alive in the last collection, `marks` those that the running one
   finds. Then they swap. So the old table is valid while the stack is searched, and each object is on the mark stack at most once.
-- A table with a byte for each line says whether it is free, used, or part of a range that allocation took since the last collection. New objects lie in a range one after the
-  other, and a word that is 0 follows the last one.
+- Two tables have a bit for each line of 16 bytes: `lines`, whether something in it is alive, and `ranges`, whether a range that allocation took since the last collection starts there.
+  New objects lie in a range one after the other, and a word that is 0 follows the last one.
 - When something on the stack leads into such a range, it is walked once, and its objects go into `starts`.
 - An address just behind an object counts as well. The price: an address of an object also keeps the one directly before it alive.
 - Large objects have blocks of their own, and the table of blocks says where they start.
 
 So a dead object cannot look alive. The table costs time in marking: as much as the mark in the header for small objects in order, up to 1.5 times for large arrays and chains.
 Twinkle is as fast as C with both. The header has 8 free bits now.
-
-What one collection and allocation cost is in the range of what was hoped for. One number is not: when objects die at random, the heap takes 3.4 to 4.5 times what is alive.
-Whether real programs do that shows when the compiler runs with it. Two known causes: the rule for the next collection counts used lines and not live bytes, and objects larger than a line
-do not go into holes.
 
 ## Steps
 
@@ -44,34 +40,39 @@ do not go into holes.
 4. Done. **Finding mistakes.** The modes are described in `tools/native/twinkle_heap.c`: collect at every allocation or every n-th, fill free memory with a pattern, check all objects and
    globals. `make native-test` runs the programs, the library, the benchmarks and random programs in them. `connection_check.py` makes mistakes on purpose.
 5. Done. **The compiler builds itself**, with the same bytes, also with a collection and a full check at every 500,000th allocation.
-6. **When to collect.** First a simple rule: when as much was allocated as was alive after the last collection, with a lower limit. Then measured, on the compiler and
-   on programs with little and much that stays alive.
+6. Done, but for the decision about sticky marks. **Less time and memory for collections**: smaller lines, a queue while marking, and a rule for when to collect that depends on the
+   square root of what is alive.
 
 Not in this stage: sticky marks, tasks, marking on several threads, giving memory back to the system, C libraries. The table of marks is chosen so that sticky marks fit later.
 
 ## Where the time and the memory go
 
-Benchmarks: level with the build that never frees, over all programs as well as for nearly every case, and with less memory than V8 in most. There, little is alive. In the compiler much is:
+In the benchmarks little is alive, and collections cost next to nothing. In the compiler much is, so it is the measure here. All of this is for one build of itself, with Wasm as output.
 
-- **Memory.** At the last collection 600 MB are alive, in lines of together 1,280 MB. An object has 35 bytes on average and a line 128, and those that survive lie between others that
-  do not. With lines of 64 bytes it would be 980 MB, with 32 it would be 780 MB. The next collection comes after as many bytes again, so the heap grows to twice the lines and not twice the objects.
-- **Time.** 19 collections take 1.7 s, the longest 0.26 s. Nearly all of that is marking. Without them, the program takes 3.0 s and not 2.65 s: free lines are found in short
-  pieces, 5 lines on average, and objects lie less close together. A build that never frees loses more than that to the system, for fresh memory.
+| Change, each on top of the ones before | Collections | For each marked object | Largest memory |
+| --- | --- | --- | --- |
+| Before: lines of 128 bytes with a byte each, as much again before the next collection | 19 in 1.70 s | 14.2 ns | 2.56 GB |
+| Lines of 32 bytes, 1.8 times as much before the next collection | 18 in 1.65 s | 14.6 ns | 2.32 GB |
+| A queue while marking, and no jump for each reference | 18 in 1.30 s | 11.5 ns | 2.32 GB |
+| A bit for each line. This saves time in allocation, about 0.15 s | 18 in 1.33 s | 11.8 ns | 2.28 GB |
+| The square root, and lines of 16 bytes | 13 in about 1.05 s | 12 ns | 2.3 GB |
 
-What was tried, for step 6, at a time when the first line took 4.7 s:
+- **Lines.** An object of 35 bytes on average keeps all lines that it is in. The same objects are in 1,290 MB of lines of 128 bytes, 930 MB of 64, 790 MB of 32 and 670 MB of 16. Small lines
+  were slower at first, since a search through a byte for each took too long. With a bit for each, a word says enough about 64 lines, and even the smallest cost nothing.
+- **Holes** between used lines are only taken if there is room for 128 bytes. A least length of 256 or 512 saves no time and takes more memory.
+- **The queue.** An object from the stack is fetched and waits until 16 others are, as in OCaml. Without the wait, marking takes 1.8 times as long in the same collector. References go
+  on the stack when they are marked: to test the mark only after the queue was slower.
+- **No jumps.** Whether a reference is an object and whether it is new cannot be guessed well by the processor. Both are computed, and the place above the stack is written in any case.
+- **When to collect.** For the same memory, an allowance that grows with the square root of what is alive needs less marking than one in proportion to it, since the collections with
+  much alive are the expensive ones that also set the largest memory (Kirisame and others, 2022). With 3 GB in use a program may take the same again, with less in use more than that, up to
+  four times. The first collection is after 32 MB.
 
-| | Time | Memory |
-| --- | --- | --- |
-| As it is: collect when as much was taken as was in use | 4.7 s | 2.6 GB |
-| After half as much | 6.5 s | 2.1 GB |
-| After 1.5 times as much | 4.3 s | 2.9 GB |
-| After twice as much | 3.9 s | 3.3 GB |
-| After three times as much | 3.5 s | 4.2 GB |
-| The first collection after 128 MB and not 32 | 4.7 s | 2.6 GB |
-| A queue of 16 objects between fetching and marking, as in OCaml | 14% less in collections, 5% in all | The same |
+What was tried and left out: to spare registers in the way from the program to the slow allocation (`preserve_most`), which made programs a little smaller and not faster.
 
-A queue of 64 is no better than one of 16. It needs a function for raw memory that fetches ahead. The rule alone cannot reach both goals, so what is left is less marking: **sticky marks**, since most
-of what is alive stays alive from one collection to the next, and smaller lines.
+**What sticky marks would add.** Over all collections of that build, about 78% of the marked objects had been marked by the collection before. So at most 0.8 s of the 1.05 s would go away, and in practice less: new
+references in old objects have to be noted when they are written, some full collections remain, and what dies old stays longer. That is the only large piece left in the collector. A missed
+write would be a silent wrong result, so before that the writes into objects that exist already have to be listed: `Cell`, updates in place of owned vectors and dicts,
+builders, closures that are filled later, host functions.
 
 ## How to decide
 

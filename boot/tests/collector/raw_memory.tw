@@ -57,6 +57,25 @@ fn everything() Result<Void, String> {
     try assert.equal(raw.load8(other + i), 0)
   }
   try assert.equal(raw.load8(other + 98), 99)
+
+  for (number, ones, zeros) in [
+    (1, 1, 0),
+    (-1, 64, 0),
+    (1 << 63, 1, 63),
+    (3 << 31, 2, 31),
+    (0xF0F0 << 32, 8, 36),
+    (-8, 61, 3),
+  ] {
+    try assert.equal(raw.count_ones(number), ones)
+    try assert.equal(raw.zeros_below(number), zeros)
+  }
+  try assert.equal(raw.count_ones(0), 0)
+
+  // This has no result, and any number is fine.
+  raw.fetch(at)
+  raw.fetch(0)
+  raw.fetch(-1)
+
   raw.copy(at, other, 0)
   raw.clear(at, 0)
   assert.equal(raw.load8(at), 0xFE)

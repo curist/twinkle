@@ -41,6 +41,12 @@ pub fn is_object(reference: Int) Bool {
   reference != 0 and (reference & 1) == 0
 }
 
+/// The same as a number, 1 or 0, without a jump.
+pub fn leads_to_object(reference: Int) Int {
+  is_not_null := (reference | -reference) >> 63 & 1
+  is_not_null & (reference & 1 ^ 1)
+}
+
 // ── The table of types ─────────────────────────────────────────────────
 pub fn entry_size() Int {
   16

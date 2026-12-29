@@ -2,6 +2,7 @@
 
 use @std.testing.assert as assert
 
+use collector.allowance
 use collector.blocks
 use collector.check
 use collector.heap
@@ -48,6 +49,7 @@ fn test_shared() Result<World, String> {
 fn test_full() Result<World, String> {
   size := 3 * heap.block_size()
   w := world(size, 1 << 20, 4)
+  w.old_words = false
   for _ in 0..3 {
     w = try w.make_many(types.pair, 0, size / 32)
     try assert.equal(heap.next(w.heap), heap.limit(w.heap))
@@ -80,12 +82,13 @@ fn test_borders() Result<World, String> {
   w.collect_with([])
 }
 
-// One object is alive in every second line. All other lines are filled again.
+// One object is alive in every 256 bytes. All lines between them are filled again.
 fn test_holes() Result<World, String> {
   size := 4 * heap.block_size()
   w := try world(size, 1 << 20, 7).make_many(types.pair, 0, size / 32)
+  w.old_words = false
 
-  // Not at the start of a line, since such an address may also belong to the object before it.
+  // Not at the start of a block, since such an address may also belong to the object before it.
   keep := collect at in w.roots {
     if at % 256 != 32 {
       continue
@@ -97,15 +100,84 @@ fn test_holes() Result<World, String> {
   collections := w.collections
   room := 0
   for block in 0..4 {
-    room = room + 128 * blocks.free_lines(w.heap, heap.start(w.heap) + block * heap.block_size())
+    room = room
+      + heap.line_size() * blocks.free_lines(w.heap, heap.start(w.heap) + block * heap.block_size())
   }
-  try assert.is_true(room > size / 3)
-  for _ in 0..room / 32 {
+
+  // An address behind an object also keeps the next one.
+  try assert.equal(room, size - 32 * alive)
+
+  // In each block, the hole before the first object that is alive has only 32 bytes and stays empty.
+  count := room / 32 - 4
+  for _ in 0..count {
     w = try w.make(types.pair, 0, no_references)
   }
   try assert.equal(w.collections, collections)
-  try assert.equal(w.objects.len(), alive + room / 32)
+  try assert.equal(w.objects.len(), alive + count)
   w.collect_with([])
+}
+
+// Between the objects that are alive there is room for some small objects, but not for all.
+fn test_short_holes() Result<World, String> {
+  size := 2 * heap.block_size()
+  w := try world(4 * heap.block_size(), 1 << 20, 9).make_many(types.pair, 0, size / 32)
+  w.old_words = false
+  keep := collect at in w.roots {
+    if at % 128 != 32 {
+      continue
+    }
+    at
+  }
+  w = try w.collect_with(keep)
+  for length in [15, 7, 1] {
+    w = try w.make_many(types.array_of_numbers, length, 1)
+    try assert.is_true(w.latest >= heap.start(w.heap) + size)
+  }
+  w.collect_with(w.roots)
+}
+
+// A chain whose stack is empty at each step, so all objects are found by the last one in the queue,
+// and the last one leads to many.
+fn test_late_references() Result<World, String> {
+  w := try world(1 << 18, 1 << 22, 10).make_many(types.link, 0, 100)
+  leaves := w.roots
+  w = try w.make(types.array_of_references, 100, fn(k) { leaves[k] })
+  first := w.latest
+  for _ in 0..40 {
+    next := first
+    w = try w.make(types.link, 0, fn(_) { next })
+    first = w.latest
+  }
+  w.collect_with([first])
+}
+
+fn test_allowance() Result<World, String> {
+  mb := 1 << 20
+  w := world(1 << 16, 32 * mb, 11)
+  for (used, expected) in [
+    (0, 32),
+    (1, 32),
+    (8, 32),
+    (10, 40),
+    (100, 400),
+    (192, 768),
+    // From here on it is the square root.
+    (768, 1536),
+    (3072, 3072),
+    (12288, 6144),
+  ] {
+    found := allowance.after(w.heap, used * mb)
+    try assert.equal(found, expected * mb)
+  }
+
+  // More in use never means less to take.
+  last := 0
+  for k in 0..5000 {
+    now := allowance.after(w.heap, k * 1234567)
+    try assert.is_true(now >= last)
+    last = now
+  }
+  .Ok(w)
 }
 
 // Each of these is what a program leaves behind that does not keep its promise, in small objects, in
@@ -119,11 +191,11 @@ fn test_broken_objects() Result<World, String> {
   large := w.roots[200]
   array := w.roots[201]
 
-  // The object that dies, in a line of its own.
+  // The object that dies, in lines of its own.
   dead := w.roots[100]
   w = try w.collect_with(w.roots.filter(fn(at) { at < dead - 256 or at > dead + 256 }))
 
-  // One that is new. It is longer than a line, so it does not go where the dead one was.
+  // One that is new. It is too large for a hole, so it does not go where the dead one was.
   w = try w.make(types.array_of_references, 20, no_references)
   new := w.latest
   mark.begin(h)
@@ -171,6 +243,9 @@ pub fn test() Result<String, String> {
     ("full", test_full),
     ("borders", test_borders),
     ("holes", test_holes),
+    ("short holes", test_short_holes),
+    ("many references at the end", test_late_references),
+    ("allowance", test_allowance),
     ("broken objects", test_broken_objects),
   ] {
     done := try test().map_err(fn(message) {

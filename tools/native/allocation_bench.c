@@ -11,7 +11,7 @@ typedef struct {
   char *next, *limit;
   uint64_t medium_next, medium_limit;
   uint64_t start, end;
-  uint64_t more[14];
+  uint64_t more[31];
 } Heap;
 static Heap heap;
 #define HEAP ((int64_t)&heap)

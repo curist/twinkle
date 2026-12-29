@@ -38,6 +38,16 @@ pub fn add(origin: Address, at: Address) Bool {
   true
 }
 
+/// Like `add` if `condition` is 1. Nothing if it is 0, and then `at` can be any number. 1 if the bit
+/// was not set before. There is no jump in here. `spare` is a word that is 0, and stays so.
+pub fn add_if(origin: Address, at: Address, condition: Int, spare: Address) Int {
+  word := word_of(origin, at) & -condition | spare & condition - 1
+  shift := at >> 3 & 63
+  bits := raw.load64(word)
+  raw.store64(word, bits | condition << shift)
+  (bits >> shift ^ 1) & condition
+}
+
 /// The last address with a bit from `first` to `at`, or 0. Both are multiples of 8.
 pub fn last(origin: Address, first: Address, at: Address) Address {
   for at >= first {

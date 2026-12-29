@@ -1,12 +1,13 @@
 //! A heap and the state of its collector, all of it in raw memory.
 //!
 //! The heap is a range of addresses that is reserved once. It consists of blocks of 32 KB, and
-//! those of lines of 128 bytes. The blocks from `start` to `end` are in use, and `end` grows. An
+//! those of lines of 16 bytes. The blocks from `start` to `end` are in use, and `end` grows. An
 //! object of up to 32 KB lies in one block. A larger one has blocks of its own.
 //!
 //! Beside the heap there are tables:
 //!
-//! - `lines`: a byte for each line, whether new objects can go there
+//! - `lines` and `ranges`: a bit for each line, whether something in it is alive, and whether a range
+//!   for new objects starts there, see `lines`
 //! - `blocks`: 32 bits for each block, how much room it has, or that it is a part of a large object
 //! - `starts` and `marks`: a bit for each 8 bytes, where the objects are that were alive in the
 //!   last collection, and those that the running one has found
@@ -20,7 +21,26 @@ use .raw.{Address}
 pub type Heap = Address
 
 // ── Lines and blocks ───────────────────────────────────────────────────
+
+/// Smaller lines waste less memory, because an object keeps all of the lines that it is in. As the
+/// tables have a bit for each, they cost little.
 pub fn line_size() Int {
+  1 << line_bits()
+}
+
+/// An address without so many of its last bits says which line it is in.
+pub fn line_bits() Int {
+  4
+}
+
+/// Objects up to this size go into holes between used lines.
+pub fn most_small() Int {
+  128
+}
+
+/// Holes that are shorter stay empty. Every small object has to fit into any hole that is taken, so
+/// this is not less than `most_small`.
+pub fn least_hole() Int {
   128
 }
 
@@ -50,7 +70,7 @@ fn word(heap: Heap, n: Int) Address {
 
 /// The size of the state in bytes.
 pub fn state_size() Int {
-  8 * 19
+  8 * (21 + queue_length())
 }
 
 /// Where the next small object goes. A program has the code for that in line: it adds the size to
@@ -69,7 +89,7 @@ pub fn set_range(heap: Heap, next: Address, limit: Address) {
   raw.store64(word(heap, 1), limit)
 }
 
-/// The same for objects that are larger than a line, which have a range of their own.
+/// The same for objects that are too large for a hole, which have a range of their own.
 pub fn medium_next(heap: Heap) Address {
   raw.load64(word(heap, 2))
 }
@@ -191,6 +211,26 @@ pub fn least_allowance(heap: Heap) Int {
   raw.load64(word(heap, 18))
 }
 
+/// A word that is 0, for a write that should have no effect.
+pub fn spare(heap: Heap) Address {
+  word(heap, 19)
+}
+
+/// The table of `ranges`, see `lines`.
+pub fn ranges(heap: Heap) Address {
+  raw.load64(word(heap, 20))
+}
+
+/// Where objects wait in marking while they are fetched.
+pub fn queue(heap: Heap) Address {
+  word(heap, 21)
+}
+
+/// A power of 2.
+pub fn queue_length() Int {
+  16
+}
+
 // ── Making one ─────────────────────────────────────────────────────────
 
 /// Makes a heap for `size` bytes or a little more, without objects. `heap` is a place for the
@@ -208,16 +248,17 @@ pub fn create(heap: Heap, size: Int, types: Address, least_allowance: Int) {
   raw.store64(word(heap, 5), start)
   raw.store64(word(heap, 6), start + size)
   raw.store64(word(heap, 7), types)
-  raw.store64(word(heap, 8), raw.reserve(size / line_size()))
+  raw.store64(word(heap, 8), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 9), raw.reserve(blocks * 4))
   raw.store64(word(heap, 10), raw.reserve(size / 64))
   raw.store64(word(heap, 11), raw.reserve(size / 64))
 
   // Every object is on the stack at most once, and the smallest has 8 bytes, as an entry has. So
-  // there is always room, and nobody has to look.
-  stack := raw.reserve(size)
+  // there is always room, and nobody has to look. Marking also writes the place above the top.
+  stack := raw.reserve(size + 8)
   raw.store64(word(heap, 12), stack)
   raw.store64(word(heap, 13), stack)
+  raw.store64(word(heap, 20), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 14), start)
   raw.store64(word(heap, 15), start)
   raw.store64(word(heap, 17), least_allowance)

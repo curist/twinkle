@@ -30,8 +30,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "load an address cut to 32 bits",
     "mark.tw",
-    "at := raw.load64(top)",
-    "at := raw.load32(top)",
+    "next := raw.load64(top)",
+    "next := raw.load32(top)",
   ),
   in_shapes(
     "store an address cut to 32 bits",
@@ -39,7 +39,18 @@ pub wrong_results: Vector<Mistake> = [
     "raw.store64(top, reference)",
     "raw.store32(top, reference)",
   ),
-  in_sequences("take numbers for objects", "object.tw", "and (reference & 1) == 0", ""),
+  in_sequences(
+    "take numbers for objects",
+    "object.tw",
+    "is_not_null & (reference & 1 ^ 1)",
+    "is_not_null",
+  ),
+  in_shapes(
+    "take null for an object",
+    "object.tw",
+    "is_not_null & (reference & 1 ^ 1)",
+    "reference & 1 ^ 1",
+  ),
   // References
   in_sequences(
     "miss the last reference of a record",
@@ -53,6 +64,19 @@ pub wrong_results: Vector<Mistake> = [
     "mark.tw",
     "object.references(entry) != 0",
     "object.references(entry) == 2",
+  ),
+  // The queue
+  in_shapes(
+    "stop while objects are in the queue",
+    "mark.tw",
+    "for top > bottom or left < entered",
+    "for top > bottom",
+  ),
+  in_shapes(
+    "put more into the queue than it has room for",
+    "mark.tw",
+    "entered - left <= places",
+    "entered - left <= places + 1",
   ),
   // Marks
   in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", ""),
@@ -71,17 +95,35 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes("go on with the old starts", "mark.tw", "heap.swap_starts_and_marks(h)", ""),
   // Lines
   in_shapes("keep old lines", "mark.tw", "lines.clear(h)", ""),
-  in_shapes("free the last line of an object", "lines.tw", "for line <= last", "for line < last"),
+  in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more"),
   in_shapes(
     "use a line behind an object",
     "lines.tw",
-    "object + size - 1 >> 7",
-    "object + size >> 7",
+    "object + size - 1 >> heap.line_bits()",
+    "object + size >> heap.line_bits()",
   ),
-  in_shapes("take a full block for an empty one", "lines.tw", ">> 48 & 0xFFFF", ">> 48 & 0xFF"),
-  in_shapes("read past the lines of a block", "lines.tw", "byte % 8 == 0 and", ""),
+  in_sequences("miss the lines in the next word", "lines.tw", "use_each(origin, object, size)", ""),
+  in_shapes(
+    "count half of the lines of a block",
+    "lines.tw",
+    "for at < block + heap.block_size()",
+    "for at < block + heap.block_size() / 2",
+  ),
+  in_shapes(
+    "take a hole that is too short",
+    "heap.tw",
+    "least_hole() Int {\n  128",
+    "least_hole() Int {\n  64",
+  ),
+  in_sequences(
+    "take lines behind a word for free",
+    "lines.tw",
+    "bits >> length & (1 << 64 - length) - 1",
+    "bits >> length",
+  ),
+  in_sequences("go on behind the end of a block", "lines.tw", "if at >= end {", "if false {"),
   // Ranges for new objects
-  in_sequences("do not note a range", "allocate.tw", "lines.take_range(h, at, end)", ""),
+  in_sequences("do not note a range", "allocate.tw", "lines.take_range(h, at)", ""),
   in_shapes(
     "end a range too late",
     "allocate.tw",
@@ -112,6 +154,13 @@ pub wrong_results: Vector<Mistake> = [
     "allocate.tw",
     "blocks.set_free_lines(h, heap.block_of(at), 0)",
     "",
+  ),
+  in_sequences("keep old ranges", "lines.tw", "raw.clear(heap.ranges(h), size)", ""),
+  in_sequences(
+    "look for a range only in one word",
+    "lines.tw",
+    "for line >= first and",
+    "for line >= (at & -reach_of_word()) and",
   ),
   // Large objects
   in_sequences(
@@ -170,8 +219,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "use only one hole of a block",
     "allocate.tw",
+    "heap.set_cursor(h, lines.end_of_hole(h, at, end))",
     "heap.set_cursor(h, end)",
-    "heap.set_cursor(h, heap.end_of_block(at))",
   ),
   in_shapes(
     "never go back to the first empty block",
@@ -179,8 +228,16 @@ pub wrong_results: Vector<Mistake> = [
     "heap.set_first_empty(h, heap.start(h))",
     "",
   ),
+  in_shapes("let a small program take too much", "allowance.tw", ".min(most_times() * used)", ""),
+  in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", ""),
+  in_shapes("start below the root", "allowance.tw", "65 - zeros_above(n)", "60 - zeros_above(n)"),
   // The search for mistakes
-  in_shapes("look only at old objects", "check.tw", "find.note_starts(h, at)", ""),
+  in_shapes(
+    "look only at old objects",
+    "check.tw",
+    "find.note_starts(h, at)",
+    "lines.forget_range(h, at)",
+  ),
   in_shapes(
     "take the inside of an object for its start",
     "check.tw",
@@ -286,15 +343,15 @@ pub forbidden: Vector<Mistake> = [
   rejected(
     "a vector in reach",
     "mark.tw",
-    "raw.store64(top, reference)\n  top + 8",
-    "raw.store64(top, reference)\n  steps := [top, 8]\n  steps.fold(0, fn(sum, step) { sum + step })",
+    "raw.store64(top, reference)",
+    "raw.store64(top, reference)\n  steps := [top, 8]\n  top = steps.fold(0, fn(sum, step) { sum + step }) - 8",
     ["collector.reach makes an object"],
   ),
   vector_in("allocate.tw", "allocate", "at := cond {"),
   vector_in("allocate.tw", "small", "at := next_hole(h)"),
   vector_in("allocate.tw", "medium", "take_range(h, at, end)\n  heap.set_medium_range"),
   vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
-  vector_in("find.tw", "note_starts", "lines.use_range(h, range, end)"),
+  vector_in("find.tw", "note_starts", "lines.forget_range(h, range)"),
   vector_in("sweep.tw", "sweep", "blocks.set_empty(h, block, count)"),
 ]
 

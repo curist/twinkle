@@ -255,7 +255,7 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  _Static_assert(sizeof tw_heap == 8 * 19, "the size that boot/collector/heap.tw says");
+  _Static_assert(sizeof tw_heap == 8 * 37, "the size that boot/collector/heap.tw says");
   tw_collector_create(HEAP, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
 }
 

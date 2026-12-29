@@ -382,8 +382,8 @@ the next call for memory.
 What is awkward in the language: no distinct type over `Int` that costs nothing, so an address and a heap can be mixed up; and constants of a file cannot be used, so
 they are functions.
 
-One trap: clang may turn the loop that marks the lines of an object into a call of `memset`, which costs up to 1.8 times for small objects. It did that to the version in C, but not to ours. The
-benchmark shows it if a later clang does.
+Marking spends its time on waiting for memory and on jumps that the processor guesses wrong. So objects wait in a short queue while they are fetched, and there is no jump for each reference.
+`tools/native/collector_bench.py` compares it with the same in C.
 
 In C remain: asking the system for memory, finding the stacks, saving registers, the order of the steps of a collection, and the fast path of allocation, which is in line.
 

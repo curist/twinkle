@@ -8,16 +8,20 @@
 
 // ── The collector in C ────────────────────────────────────────────────────────────────────
 
+#define LINE_BITS 4
+
 // The state, as boot/collector/heap.tw lays it out.
 typedef struct {
   uint64_t next, limit, medium_next, medium_limit;
   uint64_t start, end, reserved_end;
   char *types;
-  uint8_t *lines;
+  uint64_t *lines;
   uint32_t *blocks;
   uint64_t *starts, *marks;
   uint64_t **stack, **top;
-  uint64_t more[8];
+  uint64_t more[6];
+  uint64_t *ranges;
+  uint64_t queue[16];
 } Heap;
 
 typedef struct {
@@ -30,51 +34,54 @@ typedef enum { TABLE, HEADER } Marks;
 #define MARK_BITS ((uint64_t)3 << 24)
 static uint64_t mark_in_header = (uint64_t)1 << 24;
 
+// Puts the object on the stack if it is new, without a jump.
 TW_INLINE uint64_t **reach(Marks kind, uint64_t reference, uint64_t *marks, uint64_t mark, uint64_t **top) {
-  if (reference == 0 || (reference & 1)) return top;
-  uint64_t *object = (uint64_t *)reference;
+  static uint64_t none;
+  *top = (uint64_t *)reference;
+  uint64_t is_object = (reference != 0) & ~reference;
   if (kind == TABLE) {
-    uint64_t *word = marks + (reference >> 9), bit = (uint64_t)1 << (reference >> 3 & 63);
-    if (*word & bit) return top;
-    *word |= bit;
-  } else {
-    uint64_t header = *object;
-    if ((header & MARK_BITS) == mark) return top;
-    *object = (header & ~MARK_BITS) | mark;
+    uint64_t *word = is_object ? marks + (reference >> 9) : &none, bits = *word;
+    *word = bits | is_object << (reference >> 3 & 63);
+    return top + (is_object & ~(bits >> (reference >> 3 & 63)));
   }
-  *top = object;
-  return top + 1;
+  uint64_t *object = is_object ? (uint64_t *)reference : &none, header = *object;
+  *object = is_object ? (header & ~MARK_BITS) | mark : header;
+  return top + (is_object & ((header & MARK_BITS) != mark));
 }
 
 TW_INLINE void trace(Marks kind, Heap *heap) {
   char *types = heap->types;
   uint64_t mark = mark_in_header;
   uint64_t **bottom = heap->stack, **top = heap->top;
-  uint8_t *lines = heap->lines - (heap->start >> 7);
+  uint64_t *lines = heap->lines - (heap->start >> (LINE_BITS + 6));
   uint64_t *marks = heap->marks - (heap->start >> 9);
-  memset(heap->lines, 0, (heap->end - heap->start) >> 7);
+  memset(heap->lines, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
+  memset(heap->ranges, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
 
-  while (top > bottom) {
-    uint64_t *object = *--top;
-    uint64_t at = (uint64_t)object, header = *object, length = header >> 32;
+  enum { QUEUE = sizeof heap->queue / sizeof *heap->queue };
+  uint64_t entered = 0, left = 0;
+  while (top > bottom || left < entered) {
+    if (top > bottom && entered - left < QUEUE) {
+      uint64_t next = (uint64_t)*--top;
+      __builtin_prefetch((void *)next);
+      __builtin_prefetch(lines + (next >> (LINE_BITS + 6)));
+      heap->queue[entered++ % QUEUE] = next;
+      continue;
+    }
+    uint64_t at = heap->queue[left++ % QUEUE];
+    uint64_t header = *(uint64_t *)at, length = header >> 32;
     Type *type = (Type *)types + (header & 0xFFFFFF);
-
     uint64_t size = type->size + length * type->element;
-    if (size <= 32768) {
-      uint8_t *last = lines + ((at + size - 1) >> 7);
-      for (uint8_t *line = lines + (at >> 7); line <= last; line++) {
-        *line = 1;
-        // Without this, clang calls memset here, and nearly always for one byte. Small objects
-        // then take 1.8 times as long. It does not do that for the C of Twinkle.
-#ifndef WITH_MEMSET
-        __asm__ volatile("");
-#endif
-      }
+    uint64_t line = at >> LINE_BITS, last = (at + size - 1) >> LINE_BITS;
+    if ((line & 63) + (last - line) < 64) {
+      lines[line >> 6] |= (((uint64_t)2 << (last - line)) - 1) << (line & 63);
+    } else if (size <= 32768) {
+      for (; line <= last; line++) lines[line >> 6] |= (uint64_t)1 << (line & 63);
     }
 
     if (type->element) {
       if (type->references) {
-        for (uint64_t *slot = object + 1, *end = slot + length; slot < end; slot++) top = reach(kind, *slot, marks, mark, top);
+        for (uint64_t *slot = (uint64_t *)at + 1, *end = slot + length; slot < end; slot++) top = reach(kind, *slot, marks, mark, top);
       }
     } else {
       uint32_t *offset = (uint32_t *)(types + type->offsets), *end = offset + type->references;
@@ -220,7 +227,7 @@ static uint64_t outcome(Case *c, void (*marker)(int64_t), bool in_header) {
   Heap *h = (Heap *)c->heap;
   measure(c, marker, 1);
   uint64_t hash = 0, marked = 0;
-  for (uint64_t i = 0; i < (h->end - h->start) >> 7; i++) hash = hash * 31 + h->lines[i];
+  for (uint64_t i = 0; i < (h->end - h->start) >> (LINE_BITS + 6); i++) hash = hash * 31 + h->lines[i];
   if (in_header) {
     for (uint64_t at = h->start; at < h->end; at += 8) marked += (*(uint64_t *)at & MARK_BITS) == mark_in_header;
   } else {

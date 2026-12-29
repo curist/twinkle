@@ -2,6 +2,7 @@
 //! nothing in it that is alive, and new objects can go there.
 
 use .allocate
+use .allowance
 use .bits
 use .blocks
 use .heap
@@ -30,13 +31,6 @@ pub fn sweep(h: Heap) Int {
       block = block + heap.block_size()
     }
   }
-  allocate.start_again(h, allowance(h, used))
+  allocate.start_again(h, allowance.after(h, used))
   used
-}
-
-// How much the program may take before the next collection: as much as is used now. So marking an
-// object is paid for by the allocation of another one, and the heap grows to about twice of
-// what is used.
-fn allowance(h: Heap, used: Int) Int {
-  used.max(heap.least_allowance(h))
 }

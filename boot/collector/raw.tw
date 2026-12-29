@@ -11,6 +11,9 @@ extern twinkle_raw {
   fn store64(at: Int, value: Int)
   fn copy(to: Int, from: Int, size: Int)
   fn clear(at: Int, size: Int)
+  fn count_ones(number: Int) Int
+  fn zeros_below(number: Int) Int
+  fn fetch(at: Int)
   fn reserve(size: Int) Int
   fn stop(reason: Int) Never
 }
@@ -54,6 +57,22 @@ pub fn copy(to: Address, from: Address, size: Int) {
 /// Sets `size` bytes to 0.
 pub fn clear(at: Address, size: Int) {
   twinkle_raw.clear(at, size)
+}
+
+/// How many of the 64 bits are 1.
+pub fn count_ones(number: Int) Int {
+  twinkle_raw.count_ones(number)
+}
+
+/// How many bits of `number` are 0 below the lowest one that is 1. It must not be 0.
+pub fn zeros_below(number: Int) Int {
+  twinkle_raw.zeros_below(number)
+}
+
+/// Tells the processor that this will be needed soon. It changes nothing else, and any number is
+/// fine.
+pub fn fetch(at: Int) {
+  twinkle_raw.fetch(at)
 }
 
 /// A new range of `size` bytes that are 0, for the rest of the program. Native programs pay only

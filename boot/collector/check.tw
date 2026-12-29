@@ -21,12 +21,10 @@ use .raw.{Address}
 
 /// Puts all new objects into the table `starts`, and not only those that the stack leads to.
 pub fn know_new_objects(h: Heap) {
-  at := heap.start(h)
+  at := lines.next_range(h, heap.start(h), heap.end(h))
   for at < heap.end(h) {
-    if lines.is_in_range(h, at) {
-      find.note_starts(h, at)
-    }
-    at = at + heap.line_size()
+    find.note_starts(h, at)
+    at = lines.next_range(h, at, heap.end(h))
   }
 }
 

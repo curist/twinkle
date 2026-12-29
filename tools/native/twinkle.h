@@ -191,7 +191,7 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 // collector, see boot/collector/heap.tw.
 struct tw_heap {
   char *next, *limit;
-  uint64_t rest[17];
+  uint64_t rest[35];
 };
 extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
@@ -379,6 +379,10 @@ TW_INLINE void twinkle_raw__copy(int64_t to, int64_t from, int64_t n) {
   memcpy((void *)to, (const void *)from, (size_t)n);
 }
 TW_INLINE void twinkle_raw__clear(int64_t at, int64_t n) { memset((void *)at, 0, (size_t)n); }
+// The zeros below the lowest one of `n`, which is not 0.
+TW_INLINE int64_t twinkle_raw__zeros_below(int64_t n) { return __builtin_ctzll((uint64_t)n); }
+TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcountll((uint64_t)n); }
+TW_INLINE void twinkle_raw__fetch(int64_t at) { __builtin_prefetch((const void *)at); }
 // Address space for `n` bytes that are 0. It takes memory only where it is written to.
 int64_t twinkle_raw__reserve(int64_t n);
 _Noreturn void twinkle_raw__stop(int64_t reason);

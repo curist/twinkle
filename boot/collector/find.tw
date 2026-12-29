@@ -32,8 +32,9 @@ pub fn object_at(h: Heap, number: Int) Address {
 
 // The last object in the block of `at` that does not start behind `at`, or 0.
 fn before(h: Heap, at: Address) Address {
-  if lines.is_in_range(h, at) {
-    note_starts(h, lines.start_of_range(h, at))
+  range := lines.start_of_range(h, at)
+  if range != 0 {
+    note_starts(h, range)
   }
   bits.last(bits.origin(h, heap.starts(h)), heap.block_of(at), at)
 }
@@ -56,5 +57,5 @@ pub fn note_starts(h: Heap, range: Address) {
     }
     at = at + room
   }
-  lines.use_range(h, range, end)
+  lines.forget_range(h, range)
 }

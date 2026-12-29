@@ -1,0 +1,54 @@
+//! When to collect again.
+//!
+//! A collection costs what is alive, and the more a program may take before the next one, the fewer
+//! there are. If it may always take as much as is alive, marking costs the same for each new object,
+//! but a program with little alive saves hardly any memory by that. The least time for all memory
+//! together is where the allowance grows with the square root of what is alive ("Optimal heap limits
+//! for reducing browser memory use", Kirisame and others, 2022).
+
+use .heap
+use .heap.{Heap}
+
+/// The bytes that a program may take before the next collection, when `used` are in use now.
+pub fn after(h: Heap, used: Int) Int {
+  // In KB, because the product of two sizes in bytes can be too large for an `Int`.
+  allowance := root((used >> 10) * (balance() >> 10)) << 10
+  allowance.min(most_times() * used).max(heap.least_allowance(h))
+}
+
+// With so much in use, a program may take the same again. With less it may take more than that, and
+// with more less.
+fn balance() Int {
+  3 << 30
+}
+
+// But not more than so many times of what is in use, or a small program would be a large one.
+fn most_times() Int {
+  4
+}
+
+// The square root of `n`, rounded down.
+fn root(n: Int) Int {
+  if n < 2 {
+    return n
+  }
+
+  // Newton's method comes down from any number that is not less than the root.
+  guess := 1 << (65 - zeros_above(n)) / 2
+  better := guess + n / guess >> 1
+  for better < guess {
+    guess = better
+    better = guess + n / guess >> 1
+  }
+  guess
+}
+
+// How many of the 64 bits are 0 above the highest one that is 1.
+fn zeros_above(n: Int) Int {
+  count := 64
+  for n != 0 {
+    n = n >> 1
+    count = count - 1
+  }
+  count
+}

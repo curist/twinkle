@@ -23,7 +23,7 @@ pub fn begin(h: Heap) {
 /// The program holds this reference.
 pub fn add_root(h: Heap, reference: Int) {
   marks := bits.origin(h, heap.marks(h))
-  heap.set_stack_top(h, reach(reference, marks, heap.stack_top(h)))
+  heap.set_stack_top(h, reach(reference, marks, heap.spare(h), heap.stack_top(h)))
 }
 
 /// Between `from` and `to` are words that may be references, as on the stack of the program. Any
@@ -39,32 +39,48 @@ pub fn add_words(h: Heap, from: Address, to: Address) {
 }
 
 /// Marks everything that the roots lead to.
+///
+/// Most of the time goes into waiting for memory, and into jumps that the processor guesses wrong. So
+/// an object from the stack waits in a queue while the processor fetches it, and whether a reference
+/// leads to something new is computed without a jump.
 pub fn trace(h: Heap) {
   // From here on, nobody asks which ranges are new.
   lines.clear(h)
 
   types := heap.types(h)
   marks := bits.origin(h, heap.marks(h))
-  lines_origin := lines.origin(h)
+  lines_origin := lines.origin(h, heap.lines(h))
+  spare := heap.spare(h)
   bottom := heap.stack(h)
   top := heap.stack_top(h)
 
-  for top > bottom {
-    top = top - 8
-    at := raw.load64(top)
+  // Counts what went into the queue and what came out. A place is one of these without its high bits.
+  queue := heap.queue(h)
+  places := heap.queue_length() - 1
+  entered := 0
+  left := 0
+  for top > bottom or left < entered {
+    if top > bottom and entered - left <= places {
+      top = top - 8
+      next := raw.load64(top)
+      raw.fetch(next)
+      lines.fetch(lines_origin, next)
+      raw.store64(queue + 8 * (entered & places), next)
+      entered = entered + 1
+      continue
+    }
+    at := raw.load64(queue + 8 * (left & places))
+    left = left + 1
+
     header := raw.load64(at)
     entry := object.entry_of(types, header)
-    size := object.size(entry, header)
-    if size <= heap.block_size() {
-      lines.use_for(lines_origin, at, size)
-    }
-
+    lines.use_for(lines_origin, at, object.size(entry, header))
     if object.is_array(entry) {
       if object.references(entry) != 0 {
         slot := at + object.header_size()
         end := slot + 8 * object.length(header)
         for slot < end {
-          top = reach(raw.load64(slot), marks, top)
+          top = reach(raw.load64(slot), marks, spare, top)
           slot = slot + 8
         }
       }
@@ -72,7 +88,7 @@ pub fn trace(h: Heap) {
       offset := object.offsets(types, entry)
       end := offset + 4 * object.references(entry)
       for offset < end {
-        top = reach(raw.load64(at + raw.load32(offset)), marks, top)
+        top = reach(raw.load64(at + raw.load32(offset)), marks, spare, top)
         offset = offset + 4
       }
     }
@@ -82,11 +98,8 @@ pub fn trace(h: Heap) {
 }
 
 // Marks the object that `reference` leads to and puts it on the stack, unless it is marked
-// already. Returns the new top.
-fn reach(reference: Int, marks: Address, top: Address) Address {
-  if !object.is_object(reference) or !bits.add(marks, reference) {
-    return top
-  }
+// already. Returns the new top. The place above it is written in any case.
+fn reach(reference: Int, marks: Address, spare: Address, top: Address) Address {
   raw.store64(top, reference)
-  top + 8
+  top + 8 * bits.add_if(marks, reference, object.leads_to_object(reference), spare)
 }

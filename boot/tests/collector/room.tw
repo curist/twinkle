@@ -8,9 +8,10 @@ use tests.collector.types
 type Mix = .{ name: String, words: fn(Int) Int, most_for_each_byte: Int }
 
 // The number of words of an object, which depends on a random number. The limits are what was
-// measured, and a little more.
+// measured, and a little more: a program with little alive may take four times that before a
+// collection.
 mixes: Vector<Mix> = [
-  .{ name: "small", words: fn(n) { 2 + n % 9 }, most_for_each_byte: 4 },
+  .{ name: "small", words: fn(n) { 2 + n % 9 }, most_for_each_byte: 6 },
   .{
     name: "small and medium",
     words: fn(n) {
@@ -20,9 +21,9 @@ mixes: Vector<Mix> = [
         2 + n % 9
       }
     },
-    most_for_each_byte: 5,
+    most_for_each_byte: 7,
   },
-  .{ name: "large", words: fn(n) { 4096 + n % 20000 }, most_for_each_byte: 3 },
+  .{ name: "large", words: fn(n) { 4096 + n % 20000 }, most_for_each_byte: 6 },
 ]
 
 fn memory(w: World) Int {
@@ -40,6 +41,7 @@ fn run(mix: Mix, seed: Int) Result<World, String> {
   }
 
   size_before := 0
+  alive_before := 1
   step := 0
   for w.collections < 16 {
     w = try w.make(types.array_of_numbers, words(1000000 + step), no_references)
@@ -47,13 +49,18 @@ fn run(mix: Mix, seed: Int) Result<World, String> {
     step = .inc()
     if w.collections == 8 {
       size_before = memory(w)
+      alive_before = w.most_alive
     }
   }
   if memory(w) > mix.most_for_each_byte * w.most_alive {
     return .Err("too much memory: ${w.describe()}")
   }
-  if 4 * memory(w) > 5 * size_before {
-    return .Err("${size_before} bytes were enough, but later it was more: ${w.describe()}")
+
+  // For each byte that is alive, since a program with few large objects does not always hold the same.
+  if 4 * memory(w) * alive_before > 5 * size_before * w.most_alive {
+    return .Err(
+      "${size_before} bytes were enough for ${alive_before}, but later it was more: ${w.describe()}",
+    )
   }
   .Ok(w)
 }

@@ -24,6 +24,9 @@ pub fn module() WasmModule {
     store_fn("store64", [.I64Store(0, 0)]),
     copy_fn(),
     clear_fn(),
+    count_ones_fn(),
+    zeros_below_fn(),
+    fetch_fn(),
     reserve_fn(),
     stop_fn(),
   ]
@@ -142,6 +145,56 @@ fn clear_fn() FuncDef {
     [.I64],
     [count_up(2, 1, plus(0, 2).concat([.I64Const(0), .Call("store8")]))],
   )
+}
+
+// count_ones(n)
+fn count_ones_fn() FuncDef {
+  func(
+    "count_ones",
+    [.I64],
+    [.I64],
+    [],
+    [
+      .LocalGet(0),
+      .I32WrapI64,
+      .I32Popcnt,
+      .LocalGet(0),
+      .I64Const(32),
+      .I64ShrU,
+      .I32WrapI64,
+      .I32Popcnt,
+      .I32Add,
+      .I64ExtendI32U,
+    ],
+  )
+}
+
+// zeros_below(n): these are the ones of `!n & n - 1`. 0 has no answer in C.
+fn zeros_below_fn() FuncDef {
+  func(
+    "zeros_below",
+    [.I64],
+    [.I64],
+    [],
+    [
+      .LocalGet(0),
+      .I64Eqz,
+      .If(.None, [.Unreachable], []),
+      .LocalGet(0),
+      .I64Const(-1),
+      .I64Xor,
+      .LocalGet(0),
+      .I64Const(1),
+      .I64Sub,
+      .I64And,
+      .Call("count_ones"),
+    ],
+  )
+}
+
+// fetch(at): only a hint for the processor. Any number is fine.
+fn fetch_fn() FuncDef {
+  func("fetch", [.I64], [], [], [])
 }
 
 // reserve(n) -> the address of `n` bytes that are 0

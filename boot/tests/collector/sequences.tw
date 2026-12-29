@@ -89,8 +89,9 @@ pub fn test(first: Int, count: Int, steps: Int) Result<String, String> {
     used = used + heap.end(w.heap) - heap.start(w.heap)
   }
 
-  // Memory of dead objects was used again.
-  if 2 * allocated < 3 * used {
+  // Memory of dead objects was used again. Not often, since a program with little alive may take a
+  // lot before a collection.
+  if 10 * allocated < 11 * used {
     return .Err("seeds from ${first}: ${allocated} bytes for objects took ${used} bytes of memory")
   }
   .Ok(out)

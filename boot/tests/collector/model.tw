@@ -21,10 +21,12 @@ use tests.collector.types
 pub type Object = .{ at: Address, type_id: Int, length: Int, references: Vector<Int> }
 
 /// `objects` are all that were alive in the last collection or are newer. The program holds the
-/// `roots`, and `latest` is what it made last. `words` stands for its stack.
+/// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
+/// `old_words` that keep something alive by chance.
 pub type World = .{
   heap: Heap,
   words: Address,
+  old_words: Bool,
   objects: Dict<Address, Object>,
   roots: Vector<Address>,
   latest: Address,
@@ -52,6 +54,7 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
   .{
     heap: h,
     words: raw.reserve(8 * most_words),
+    old_words: true,
     objects: Dict.new(),
     roots: [],
     latest: 0,
@@ -302,8 +305,10 @@ pub fn collect_and_check(w: World) Result<World, String> {
   }
 
   // Numbers that are no addresses, or old ones.
-  for k in 0..at_random(2, 40) {
-    on_stack = .append(numbers[at_random(100 + k, numbers.len())])
+  if w.old_words {
+    for k in 0..at_random(2, 40) {
+      on_stack = .append(numbers[at_random(100 + k, numbers.len())])
+    }
   }
   for number, i in on_stack {
     raw.store64(w.words + 8 * i, number)
@@ -353,6 +358,10 @@ pub fn check_soundness(h: Heap) Result<Void, String> {
   }
 }
 
+fn lines_in_block() Int {
+  heap.block_size() / heap.line_size()
+}
+
 fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, String> {
   h := w.heap
   start := heap.start(h)
@@ -372,10 +381,11 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, St
       }
       continue
     }
-    for line in (at - start) / 128..(at + size - 1 - start) / 128 + 1 {
+    for line in (at - start) / heap.line_size()..(at + size - 1 - start) / heap.line_size() + 1 {
       if !used_lines.has(line) {
         used_lines[line] = true
-        in_block[line / 256] = in_block[line / 256].unwrap_or(0) + 1
+        block := line / lines_in_block()
+        in_block[block] = in_block[block].unwrap_or(0) + 1
       }
     }
   }
@@ -392,8 +402,8 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, St
     return .Err("${marked} are marked, but ${alive.len()} are alive")
   }
 
-  for line in 0..(heap.end(h) - start) / 128 {
-    is_used := lines.is_used(h, start + 128 * line)
+  for line in 0..(heap.end(h) - start) / heap.line_size() {
+    is_used := lines.is_used(h, start + heap.line_size() * line)
     if is_used != used_lines.has(line) {
       return .Err("line ${line}: used should be ${used_lines.has(line)}, but is ${is_used}")
     }
@@ -401,14 +411,14 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, St
   for block in 0..(heap.end(h) - start) / heap.block_size() {
     expected := case large[block] {
       .Some(n) => (1 << 31) + n,
-      .None => 256 - in_block[block].unwrap_or(0),
+      .None => lines_in_block() - in_block[block].unwrap_or(0),
     }
     found := raw.load32(heap.blocks(h) + 4 * block)
     if found != expected {
       return .Err("the entry of block ${block} should be ${expected}, but is ${found}")
     }
   }
-  assert.equal(used, 128 * used_lines.len() + heap.block_size() * large.len())
+  assert.equal(used, heap.line_size() * used_lines.len() + heap.block_size() * large.len())
 }
 
 fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
