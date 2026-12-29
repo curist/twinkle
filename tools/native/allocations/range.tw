@@ -1,0 +1,19 @@
+// A loop over a range in every round of another one.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+fn run(n: Int) Int {
+  sum := 0
+  for i in 0..n {
+    for j in 0..3 {
+      sum = sum + i * j
+    }
+  }
+  sum
+}
+
+println(run(rounds))

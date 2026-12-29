@@ -1,0 +1,23 @@
+// A record in a field of another one, both read only by their fields.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+type Line = .{ from: Point, to: Point, width: Int }
+
+fn run(n: Int) Int {
+  sum := 0
+  for i in 0..n {
+    line := Line.{ from: .{ x: i, y: 1 }, to: .{ x: i + 3, y: i % 7 }, width: 2 }
+    line.to.x = .inc()
+    sum = sum + (line.to.x - line.from.x) * line.width + line.to.y - line.from.y
+  }
+  sum
+}
+
+println(run(rounds))

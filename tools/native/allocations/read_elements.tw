@@ -1,0 +1,28 @@
+// Records that exist already, read out of a vector. Nothing should be made.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+fn run(n: Int) Int {
+  points := collect i in 0..10 {
+    Point.{ x: i, y: i * i }
+  }
+  sum := 0
+  for i in 0..n {
+    p := points[i % 10]
+    q := if p.x < 5 {
+      p
+    } else {
+      points[0]
+    }
+    sum = sum + p.y - q.x
+  }
+  sum
+}
+
+println(run(rounds))

@@ -1,0 +1,19 @@
+// A record that goes from round to round, made anew in each.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Pair = .{ a: Int, b: Int }
+
+fn run(n: Int) Int {
+  p := Pair.{ a: 0, b: 1 }
+  for _ in 0..n {
+    p = .{ a: p.b, b: (p.a + p.b) % 1000003 }
+  }
+  p.a
+}
+
+println(run(rounds))

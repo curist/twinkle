@@ -1,0 +1,24 @@
+// A record that one round of 100 keeps, and the others only read.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+fn run(n: Int) Int {
+  kept: Vector<Point> = []
+  sum := 0
+  for i in 0..n {
+    p := Point.{ x: i, y: i * i % 13 }
+    if i % 100 == 0 {
+      kept = .append(p)
+    }
+    sum = sum + p.x - p.y
+  }
+  kept.fold(sum, fn(a, p) { a * 3 % 1000003 + p.x + p.y })
+}
+
+println(run(rounds))
