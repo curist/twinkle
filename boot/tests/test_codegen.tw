@@ -1,5 +1,7 @@
 use @std.testing as runner
+
 use .suites.backend_verify_suite
+use .suites.c_backend_suite
 use .suites.codegen_integration_suite
 use .suites.insert_boundaries_suite
 use .suites.linker_suite
@@ -18,6 +20,7 @@ runner.run_all([
   slot_assign_suite.suite(),
   wat_suite.suite(),
   linker_suite.suite(),
+  c_backend_suite.suite(),
   runtime_suite.suite(),
   codegen_integration_suite.suite(),
   backend_verify_suite.suite(),

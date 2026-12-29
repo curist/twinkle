@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Compile a Twinkle program to a native one, through C.
+#
+#   tools/native/build.sh prog.tw -o prog            optimized (-O2)
+#   tools/native/build.sh prog.tw -o prog -O0        any other options go to clang
+#   tools/native/build.sh prog.tw -o prog --check    with the sanitizers of clang and a check of
+#                                                    the type of each object at each access
+#   tools/native/build.sh prog.c  -o prog            from C that was written before
+#   tools/native/build.sh prog.tw -o prog --whole    a large program at once and not in parts:
+#                                                    slower to build, with more inlining
+#
+# Useful options for clang: -g, and -DTW_NO_CHECKS, -DTW_ALLOC_MALLOC and -DTW_COUNT, which
+# twinkle.h describes. TWK and CC choose the compilers.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+twk="${TWK:-$here/../../target/twk}"
+source="" out="" whole="" flags=() level="-O2"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    # The allocator of the system lets the sanitizer see the end of each object.
+    --check) level="-O1"
+      flags+=(-g -DTW_DEBUG -DTW_ALLOC_MALLOC -fsanitize=address,undefined -fno-sanitize-recover=all) ;;
+    --whole) whole=yes ;;
+    -O*) level="$1" ;;
+    -*) flags+=("$1") ;;
+    *) source="$1" ;;
+  esac
+  shift
+done
+if [ -z "$source" ] || [ -z "$out" ]; then
+  sed -n '2,14s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+fi
+
+c="$source"
+if [ "${source##*.}" = tw ]; then
+  c="$out.c"
+  log="$("$twk" build "$source" -o "$c" 2>&1)" || { printf '%s\n' "$log" >&2; exit 1; }
+fi
+
+# Floats: no `a * b + c` in one step, which would round differently. Aliasing: objects are
+# read through different struct types.
+clang=("${CC:-clang}" -std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off
+  -fno-strict-aliasing -I "$here")
+parts="$(sed -n '2s,^// parts: ,,p' "$c")"
+if [ "${parts:-1}" -gt 1 ] && [ -z "$whole" ]; then
+  objects="$(mktemp -d)"
+  trap 'rm -rf "$objects"' EXIT
+  seq 0 $((parts - 1)) | xargs -P "${JOBS:-8}" -I @part@ \
+    "${clang[@]}" -DTW_ONLY=@part@ -c "$c" -o "$objects/@part@.o"
+  "${clang[@]}" "$here/twinkle.c" "$objects"/*.o -o "$out"
+else
+  "${clang[@]}" "$c" "$here/twinkle.c" -o "$out"
+fi

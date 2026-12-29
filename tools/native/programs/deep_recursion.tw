@@ -1,0 +1,29 @@
+// A million frames, which `twk run` has room for.
+type List = { Nil, Cons(Int, List) }
+
+fn count(n: Int) Int {
+  if n == 0 {
+    0
+  } else {
+    1 + count(n - 1)
+  }
+}
+
+println(count(1000000))
+
+fn build(n: Int) List {
+  if n == 0 {
+    .Nil
+  } else {
+    .Cons(n, build(n - 1))
+  }
+}
+
+fn sum(l: List) Int {
+  case l {
+    .Nil => 0,
+    .Cons(n, rest) => n + sum(rest),
+  }
+}
+
+println(sum(build(300000)))

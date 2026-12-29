@@ -1,0 +1,83 @@
+//! Constants in C. A negative one starts with its minus, and `expr` puts it in parentheses
+//! where it needs them.
+
+pub fn int64(v: Int) String {
+  if v == 1 << 63 {
+    "INT64_MIN"
+  } else {
+    "${v}"
+  }
+}
+
+/// The 32 bits of `v`, which the program may have written as a number with or without sign.
+pub fn int32(v: Int) String {
+  low := v & 0xFFFFFFFF
+  signed := if low >= 0x80000000 {
+    low - 0x100000000
+  } else {
+    low
+  }
+  if signed == -0x80000000 {
+    "INT32_MIN"
+  } else {
+    int64(signed)
+  }
+}
+
+pub fn float64(v: Float) String {
+  if v != v {
+    return "tw_from_bits(${int64(v.bits())})"
+  }
+  text := v.to_string()
+  cond {
+    text == "Infinity" => "__builtin_inf()",
+    text == "-Infinity" => "-__builtin_inf()",
+    // `to_string` gives 0 for both zeros.
+    v == 0.0 => if 1.0 / v < 0.0 {
+      "-0.0"
+    } else {
+      "0.0"
+    },
+    _ => with_point(text),
+  }
+}
+
+// Without a point or an exponent it would be an integer.
+fn with_point(text: String) String {
+  if text.contains(".") or text.contains("e") {
+    text
+  } else {
+    "${text}.0"
+  }
+}
+
+/// `bytes` as strings of C, one for each line of the output.
+pub fn string_lines(bytes: Vector<Byte>) Vector<String> {
+  lines: Vector<String> = []
+  line := ""
+  for b in bytes {
+    line = .concat(character(b))
+    if line.len() >= 100 {
+      lines = .append("\"${line}\"")
+      line = ""
+    }
+  }
+  if line != "" or lines.len() == 0 {
+    lines = .append("\"${line}\"")
+  }
+  lines
+}
+
+fn character(b: Byte) String {
+  cond {
+    b == '"' => "\\\"",
+    b == '\\' => "\\\\",
+    // `??` would start a trigraph.
+    b >= ' ' and b <= '~' and b != '?' => String.from_byte(b).unwrap_or(""),
+    // Always three digits, so that a digit after it does not belong to it.
+    _ => {
+      n := b.to_int()
+      "\\${n / 64}${n / 8 % 8}${n % 8}"
+    },
+  }
+}

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# `twk run FILE [-- ARGS]` as a native program, for tools that take a compiler:
+#
+#   tools/program_fuzz/run.py --compiler tools/native/twk
+#
+# A program that needs a host function without a version in C runs as Wasm. NATIVE_SKIPPED
+# names a file that gets a line with the reasons for each of them. NATIVE_BUILD has options
+# for build.sh, such as -O0 or --check.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+twk="${TWK:-$here/../../target/twk}"
+[ "${1:-}" = run ] || exec "$twk" "$@"
+file="$2"
+shift 2
+[ "${1:-}" = -- ] && shift
+
+folder="$(mktemp -d)"
+trap 'rm -rf "$folder"' EXIT
+if ! "$twk" build "$file" -o "$folder/program.c" > /dev/null 2> "$folder/log"; then
+  reasons="$(sed $'s/\x1b\\[[0-9;]*m//g' "$folder/log" | sed -n 's/^error: the C backend has //p' | paste -sd ';' -)"
+  if [ -n "$reasons" ]; then
+    [ -n "${NATIVE_SKIPPED:-}" ] && printf '%s: %s\n' "$file" "$reasons" >> "$NATIVE_SKIPPED"
+    exec "$twk" run "$file" -- "$@"
+  fi
+  cat "$folder/log" >&2
+  exit 1
+fi
+cat "$folder/log" >&2
+if ! "$here/build.sh" "$folder/program.c" -o "$folder/program" ${NATIVE_BUILD:-} 2> "$folder/log"; then
+  echo "internal: clang rejects the C" >&2
+  head -c 3000 "$folder/log" >&2
+  exit 1
+fi
+# The program is the first of its own arguments, as with `twk run`.
+(exec -a "$file" "$folder/program" "$@")

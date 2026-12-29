@@ -1,0 +1,159 @@
+// Records, enums, options, results, tuples, closures, generic code, strings, bytes, dicts.
+type Point = .{ x: Int, y: Float, name: String }
+
+type Shape = { Empty, Circle(Float), Rect(Float, Float), Named(String, Point), Many(Vector<Shape>) }
+
+type Left = { A, B }
+
+type Right = { C, D }
+
+type Tree = { Leaf, Node(Tree, Int, Tree) }
+
+fn area(s: Shape) Float {
+  case s {
+    .Empty => 0.0,
+    .Circle(r) => 3.0 * r * r,
+    .Rect(a, b) => a * b,
+    .Named(_, p) => p.y,
+    .Many(xs) => xs.fold(0.0, fn(sum, x) { sum + area(x) }),
+  }
+}
+
+point := Point.{ x: 1, y: 2.5, name: "p" }
+moved := point
+moved.x = 7
+shapes := [Shape.Empty, .Circle(1.5), .Rect(2.0, 3.0), .Named("n", point)]
+println(area(.Many(shapes.append(.Many(shapes)))))
+println("${point.x} ${moved.x} ${point == moved} ${shapes == shapes.append(.Empty).drop_last()}")
+
+fn insert(t: Tree, n: Int) Tree {
+  case t {
+    .Leaf => .Node(.Leaf, n, .Leaf),
+    .Node(l, m, r) => if n < m {
+      .Node(insert(l, n), m, r)
+    } else {
+      .Node(l, m, insert(r, n))
+    },
+  }
+}
+
+fn list(t: Tree) Vector<Int> {
+  case t {
+    .Leaf => [],
+    .Node(l, m, r) => list(l).append(m).concat(list(r)),
+  }
+}
+
+tree := Tree.Leaf
+for i in 0..200 {
+  tree = insert(tree, i * 7919 % 211)
+}
+println(list(tree))
+
+fn same<T: Eq>(a: T, b: T) Bool {
+  a == b
+}
+
+println(
+  "${same(1, 1)} ${same(1.5, 2.5)} ${same("a", "a")} ${same(Left.A, .B)} ${same(Right.C, .C)}",
+)
+println("${same([1, 2], [1, 2])} ${same(Option.Some(1), .None)} ${same((1, "a"), (1, "a"))}")
+println("${same(1 << 40, 1 << 40)} ${same(-1, (1 << 31) - 1)}")
+
+fn parse(s: String) Int!String {
+  Int.from_string(s).ok_or("not a number: ${s}")
+}
+
+fn add(a: String, b: String) Int!String {
+  .Ok(try parse(a) + try parse(b))
+}
+
+println("${add("4", "38")} ${add("4", "x")}")
+results: Vector<(Int, Float?)> = [(1, .Some(0.5)), (2, .None)]
+for r in results {
+  println("${r._0} ${r._1.unwrap_or(-1.0)}")
+}
+
+fn adder(n: Int, f: Float, s: String, b: Bool) fn(Int) String {
+  fn(m) {
+    "${n + m} ${f} ${s} ${b}"
+  }
+}
+
+println(adder(1 << 40, 0.1, "s", true)(2))
+
+fn compose<A, B, C>(f: fn(A) B, g: fn(B) C) fn(A) C {
+  fn(x) { g(f(x)) }
+}
+
+println(
+  compose(
+    fn(n: Int) { n.to_float() / 2.0 },
+    fn(x: Float) {
+      "<${x}>"
+    },
+  )(5),
+)
+fs := collect i in 0..3 {
+  fn(x: Int) { x * i }
+}
+println(fs.map(fn(f) { f(10) }))
+
+text := "héllo wörld \u{1f44d}"
+println(
+  "${text.len()} ${text.char_len()} ${text.to_ascii_upper()} ${text.replace("l", "LL")} ${text.split(
+    " ",
+  )}",
+)
+println(
+  "${text.index_of("w")} ${text.slice(0, 3)} ${text.starts_with("hé")} ${"a" < "b"} ${"ab".compare(
+    "a",
+  )}",
+)
+long := ""
+for i in 0..500 {
+  long = "${long}${i},"
+}
+println(long)
+println(text.utf8_bytes().map(fn(b) { b.to_int() }))
+bytes := collect i in 0..300 {
+  Byte.from_int(i % 256).unwrap()
+}
+println(bytes.fold(0, fn(n, b) { n * 31 + b.to_int() }))
+
+d: Dict<String, Int> = Dict.new()
+for i in 0..2000 {
+  d["k${i % 700}"] = i
+}
+kept := d
+for i in 0..350 {
+  d = .remove("k${i * 2}")
+}
+println("${d.len()} ${kept.len()} ${d.get("k1")} ${d.get("k2")} ${kept.get("k2")}")
+println(d.keys().join(" "))
+e: Dict<Int, Float> = Dict.new()
+for i in 0..1000 {
+  e[i * i] = i.to_float().sqrt()
+}
+println("${e.len()} ${e[81]} ${e.get(82)}")
+s: Set<Int> = Set.new()
+for i in 0..100 {
+  s = .insert(i % 13)
+}
+println(s.len())
+
+big := collect i in 0..5000 {
+  i * 3
+}
+part := big.slice(77, 4000).concat(big.slice(0, 1234))
+part[2000] = -1
+println("${part.len()} ${part[2000]} ${part[3922]} ${part[3923]} ${part.sum()} ${big[2077]}")
+println(big.map(fn(x) { x * 7 % 1000 }).sort().slice(0, 40))
+floats := collect i in 0..100 {
+  1.0 / (i + 1).to_float()
+}
+println(floats.sort_by(fn(a, b) { a.compare(b) }).slice(0, 5))
+bools := collect i in 0..100 {
+  i % 3 == 0
+}
+println(bools.count_where(fn(b) { b }))

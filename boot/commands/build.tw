@@ -1,4 +1,4 @@
-//! Build command: compile to linked WAT or Wasm.
+//! Build command: compile to linked WAT or Wasm, or to C.
 //!
 //! Explicit mode builds the named file to `-o` (or a `.wat` beside the source).
 //! Project mode (no file argument) builds the configured project entries to
@@ -51,8 +51,8 @@ pub fn resolve_build_output(parsed: ParseResult, file: String) String!String {
 fn validate_output_ext(out: String) String!String {
   ext := path.extension(out)
 
-  if ext != ".wat" and ext != ".wasm" {
-    return .Err("boot build only supports .wat or .wasm outputs")
+  if ext != ".wat" and ext != ".wasm" and ext != ".c" {
+    return .Err("boot build only supports .wat, .wasm or .c outputs")
   }
 
   .Ok(out)
@@ -247,7 +247,7 @@ fn run_build_project(parsed: ParseResult) {
   }
 }
 
-// Compile `file` and write the artifact to `out`, choosing Wasm or WAT by the
+// Compile `file` and write the artifact to `out`, choosing Wasm, WAT or C by the
 // output extension. Returns whether the build succeeded.
 fn build_to(
   file: String,
@@ -282,10 +282,10 @@ fn build_to(
     }
   }
 
-  ok := if path.extension(out) == ".wasm" {
-    write_wasm(artifacts, out)
-  } else {
-    write_wat(artifacts, out)
+  ok := case path.extension(out) {
+    ".wasm" => write_wasm(artifacts, out),
+    ".c" => write_c(artifacts, out),
+    _ => write_wat(artifacts, out),
   }
 
   .{ ok, seen_diags }
@@ -513,6 +513,32 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
   case fs.write_text(out, wat) {
     .Ok(_) => {
       println("WAT output: ${out}")
+      true
+    },
+    .Err(err) => {
+      eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
+      false
+    },
+  }
+}
+
+// C for clang, see `tools/native`. The program has to be one that needs nothing without a
+// version in C. TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions
+// that do not exist in C end the program.
+fn write_c(artifacts: PipelineArtifacts, out: String) Bool {
+  text := case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
+    .Ok(text) => text,
+    .Err(problems) => {
+      for problem in problems {
+        eprintln("error: the C backend has ${problem}")
+      }
+      return false
+    },
+  }
+
+  case fs.write_text(out, text) {
+    .Ok(_) => {
+      println("C output: ${out}")
       true
     },
     .Err(err) => {

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Run programs natively and compare them with `twk run`: what they print, the error that ends
+them, and the exit code.
+
+    tools/native/check.py                      the programs of tools/native/programs
+    tools/native/check.py FILE_OR_FOLDER ...   others
+    tools/native/check.py --builds O0,O2,check with these builds (default: all three)
+
+A program that needs a host function without a version in C is counted, and not compared.
+"""
+import argparse
+import collections
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+BUILDS = {'O0': ['-O0'], 'O2': ['-O2'], 'check': ['--check']}
+
+
+def outcome(command, limit=300):
+    """Prints, message of the error, exit code."""
+    try:
+        p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=limit,
+                           env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '6000'})
+    except subprocess.TimeoutExpired:
+        return b'', f'no end after {limit} s', None
+    err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
+    error = re.search(r'^error: (.*)$', err, re.M)
+    return p.stdout, error[1] if error else None, p.returncode
+
+
+def judge(path, args, folder):
+    """The reason why the program cannot run natively, or the differences."""
+    base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
+    p = subprocess.run([args.twk, 'build', path, '-o', f'{base}.c'], capture_output=True, text=True,
+                       env={**os.environ, 'NO_COLOR': '1'})
+    if p.returncode:
+        missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
+        return (missing or ['does not compile: ' + (p.stderr.strip().split('\n') or [''])[0][:200]]), []
+    want = outcome([args.twk, 'run', path])
+    problems = []
+    for build in args.builds:
+        exe = f'{base}_{build}'
+        p = subprocess.run([f'{HERE}/build.sh', f'{base}.c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
+        if p.returncode:
+            problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
+            continue
+        got = outcome([exe])
+        if got != want:
+            for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
+                if a != b:
+                    problems.append(f'{build}: {name}\n    native {str(a)[-600:]}\n    wanted {str(b)[-600:]}')
+        os.remove(exe)
+    return [], problems
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('paths', nargs='*', default=[f'{HERE}/programs'])
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    p.add_argument('--builds', default='O0,O2,check')
+    p.add_argument('--jobs', type=int, default=4)
+    args = p.parse_args()
+    args.builds = args.builds.split(',')
+    files = []
+    for path in args.paths:
+        if os.path.isdir(path):
+            files += sorted(os.path.join(d, f) for d, _, fs in os.walk(path) for f in fs if f.endswith('.tw'))
+        else:
+            files.append(path)
+    reasons, failed = collections.Counter(), 0
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
+        for path, (missing, problems) in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
+            for reason in missing:
+                reasons[reason] += 1
+            if missing:
+                print(f'not run  {os.path.relpath(path, ROOT)}: {"; ".join(missing)}')
+            if problems:
+                failed += 1
+                print(f'FAILED   {os.path.relpath(path, ROOT)}\n  ' + '\n  '.join(problems), flush=True)
+    print(f'\n{len(files)} programs, {failed} failed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

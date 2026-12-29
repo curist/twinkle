@@ -1,0 +1,334 @@
+//! C for a linked module: one file that is compiled together with `tools/native/twinkle.c`.
+//!
+//! The parts of the backend:
+//! - `type_ids`: which types are the same, and the ids of objects
+//! - `values`: C types of values, fields and signatures
+//! - `signatures`: the parameters of each function, so that calls can give up the frame
+//! - `body`, `instructions`: function bodies
+//! - `host`: the host functions that exist in C
+//! - `names`, `literals`: identifiers and constants
+
+use compiler.codegen.c.body.{empty_body, start_label}
+use compiler.codegen.c.expr.{local_name}
+use compiler.codegen.c.host.{has_c_version}
+use compiler.codegen.c.instructions.{Context, Global, unsupported_instr}
+use compiler.codegen.c.literals.{string_lines}
+use compiler.codegen.c.names.{c_names, identifier}
+use compiler.codegen.c.signatures.{Signature, places, signatures}
+use compiler.codegen.c.values.{
+  Types, convention, field_name, function_type, parameter_types, result_type, type_of_letter,
+  types_of,
+}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
+
+/// The C program for `linked`, or what it needs that has no version in C. With
+/// `missing_hosts_trap`, a call of a host function without one ends the program instead, for
+/// looking at programs that cannot run natively yet.
+pub fn emit_c(linked: LinkedModule, missing_hosts_trap: Bool) Result<String, Vector<String>> {
+  problems := unsupported(linked, missing_hosts_trap)
+  if problems.len() > 0 {
+    return .Err(problems)
+  }
+
+  ts := types_of(linked.types)
+  ctx := module_context(ts, linked)
+  parts := parts_of(collect f in linked.funcs {
+    function_lines(ctx, f)
+  })
+  lines := [
+    "// Written by twk. See tools/native for how to compile it.",
+    "// parts: ${parts.len()}",
+    "#include \"twinkle.h\"",
+  ]
+    .concat(type_lines(ts, linked.types))
+    .append("#include \"twinkle_host.h\"")
+    .concat(shape_lines(ctx, linked))
+    .concat(stub_lines(ts, linked.imports))
+    .concat(data_lines(ctx, linked))
+    .concat(global_lines(ctx, linked))
+    .concat(collect f in linked.funcs {
+      "${head(ctx, f)};"
+    })
+  for part, i in parts {
+    lines = .append("\n#if TW_PART(${i})").concat(part).append("#endif")
+  }
+  .Ok("${lines.concat(in_first_part(main_lines(ctx, linked))).join("\n")}\n")
+}
+
+// How many lines of functions are compiled together. Clang can work on several parts at a
+// time, and on a small program at once.
+lines_in_part := 60000
+
+// The functions in parts, for a file that can be compiled as a whole or part by part. The
+// macros in `twinkle.h` make the difference.
+fn parts_of(funcs: Vector<Vector<String>>) Vector<Vector<String>> {
+  parts: Vector<Vector<String>> = []
+  part: Vector<String> = []
+  for lines in funcs {
+    if part.len() > lines_in_part {
+      parts = .append(part)
+      part = []
+    }
+    for line in lines {
+      part = .append(line)
+    }
+  }
+  parts.append(part)
+}
+
+fn in_first_part(lines: Vector<String>) Vector<String> {
+  ["#if TW_PART(0)"].concat(lines).append("#endif")
+}
+
+fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
+  problems: Vector<String> = []
+  for imp in linked.imports {
+    if !missing_hosts_trap and !has_c_version(imp) {
+      problems = .append("no host function `${imp.module}.${imp.name}`")
+    }
+  }
+  for f in linked.funcs {
+    case unsupported_instr(f.body) {
+      .Some(name) => problems = .append("no instruction `${name}`, used in ${f.name}"),
+      .None => {},
+    }
+  }
+  if linked.tables.len() > 0 or linked.elems.len() > 0 {
+    problems = .append("no tables of functions")
+  }
+  if linked.memories.len() > 1 {
+    problems = .append("no more than one linear memory")
+  }
+  for d in linked.data {
+    if d.offset.len() > 0 {
+      problems = .append("no data in the linear memory at the start (${d.name})")
+    }
+  }
+  if linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") }) {
+    problems = .append("no libraries, only programs")
+  }
+  problems
+}
+
+fn module_context(ts: Types, linked: LinkedModule) Context {
+  names := c_names(
+    linked.funcs
+      .map(fn(f) { f.name })
+      .concat(linked.globals.map(fn(g) { g.name }))
+      .concat(linked.data.map(fn(d) { d.name })),
+  )
+  ctx := Context.{
+    types: ts,
+    signatures: signatures(ts, linked),
+    names,
+    globals: Dict.new(),
+    data_sizes: Dict.new(),
+    func_params: Dict.new(),
+    func_results: Dict.new(),
+    name: "",
+    signature: .{ params: "", results: "" },
+    locals: [],
+    labels: Dict.new(),
+  }
+  for imp in linked.imports {
+    ctx.names[imp.as_sym] = host_name(imp)
+    ctx.func_params[imp.as_sym] = imp.params
+    ctx.func_results[imp.as_sym] = imp.results
+  }
+  for f in linked.funcs {
+    ctx.func_params[f.name] = f.params
+    ctx.func_results[f.name] = f.results
+  }
+  for g in linked.globals {
+    ctx.globals[g.name] = Global.{ ty: g.ty, mutable: g.mutable }
+  }
+  for d in linked.data {
+    ctx.data_sizes[d.name] = d.bytes.len()
+  }
+  ctx
+}
+
+// ── Types ──────────────────────────────────────────────────────────────
+fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  ids: Vector<String> = []
+  structs: Vector<String> = []
+  names: Vector<String> = ["\"nothing\""]
+
+  for td in types {
+    sym := type_def_name(td)
+    name := ts.struct_name(sym)
+    fields: Vector<String> = case td {
+      .FuncType(_, _, _) => continue,
+      .Array(_, field) => ["${ts.stored_type(field.ty)} at[];"],
+      _ => collect f, i in ts.fields_of(sym) {
+        "${ts.stored_type(f.ty)} ${field_name(f, i)};"
+      },
+    }
+    first := ts.ids.first_id(sym)
+    ids = .append("  ID_${name} = ${first}, LAST_${name} = ${ts.ids.last_id(sym)},")
+    structs = .append("struct ${name} { uint64_t header; ${fields.join(" ")} };")
+    if ts.ids.same_of(sym) == sym {
+      for names.len() <= first {
+        names = .append("0")
+      }
+      names[first] = "\"${name}\""
+    }
+  }
+
+  ["", "enum {"]
+    .concat(ids)
+    .append("};")
+    .concat(structs)
+    .concat(
+      in_first_part([
+        "const char *const tw_type_names[] = {${names.join(", ")}};",
+        "const uint32_t tw_type_count = ${names.len()};",
+      ]),
+    )
+}
+
+// The structs of several results, and the types of pointers to functions.
+fn shape_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  // The runtime has the first one, since a host function needs it.
+  results: Dict<String, Bool> = Dict.new().set("di", true)
+  lines: Vector<String> = [""]
+  types: Dict<String, Signature> = Dict.new()
+
+  for _, sig in ctx.signatures.func_types {
+    types[function_type(sig.params, sig.results)] = sig
+  }
+  for shape in linked.funcs
+    .map(fn(f) { ctx.types.letters(f.results) })
+    .concat(linked.imports.map(fn(imp) { ctx.types.letters(imp.results) }))
+    .concat(types.values().map(fn(sig) { sig.results })) {
+    if shape.len() > 1 and !results.has(shape) {
+      results[shape] = true
+      fields := collect i in 0..shape.len() {
+        "${type_of_letter(shape.slice(i, i + 1))} r${i};"
+      }
+      lines = .append("typedef struct { ${fields.join(" ")} } ${result_type(shape)};")
+    }
+  }
+  for name, sig in types {
+    lines = .append(
+      "typedef ${result_type(sig.results)} (${convention(sig.results)}*${name})(${parameter_types(
+        sig.params,
+      )});",
+    )
+  }
+  lines
+}
+
+// ── Host functions ─────────────────────────────────────────────────────
+fn host_name(imp: ImportDef) String {
+  "host_${identifier(imp.module)}_${identifier(imp.name)}"
+}
+
+fn stub_lines(ts: Types, imports: Vector<ImportDef>) Vector<String> {
+  lines: Vector<String> = []
+  done: Dict<String, Bool> = Dict.new()
+  for imp in imports {
+    name := host_name(imp)
+    if !has_c_version(imp) and !done.has(name) {
+      done[name] = true
+      results := ts.letters(imp.results)
+      head := "static ${convention(results)}${result_type(results)} ${name}(${parameter_types(
+        ts.letters(imp.params),
+      )})"
+      lines = .append("${head} { tw_trap(\"no host function ${imp.module}.${imp.name} in C\"); }")
+    }
+  }
+  lines
+}
+
+// ── Constant data and globals ──────────────────────────────────────────
+fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  lines: Vector<String> = []
+  for d in linked.data {
+    lines = .append("TW_LOCAL const char ${ctx.name_of(d.name)}[] =")
+    for l in string_lines(d.bytes) {
+      lines = .append("  ${l}")
+    }
+    lines = .append("  ;")
+  }
+  declarations := collect d in linked.data {
+    "TW_LOCAL extern const char ${ctx.name_of(d.name)}[];"
+  }
+  ["", "#if TW_PART(0)"].concat(lines).append("#else").concat(declarations).append("#endif")
+}
+
+fn global_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  collect g in linked.globals {
+    "TW_SHARED ${ctx.types.c_type(g.ty)} ${ctx.name_of(g.name)};"
+  }
+}
+
+// ── Functions ──────────────────────────────────────────────────────────
+fn head(ctx: Context, f: FuncDef) String {
+  sig := ctx.signatures.func_signature(f.name)
+  params := collect i in 0..sig.params.len() {
+    "${type_of_letter(sig.params.slice(i, i + 1))} unused${i}"
+  }
+  for at, i in places(sig, ctx.types.letters(f.params)) {
+    params[at] = "${type_of_letter(sig.params.slice(at, at + 1))} ${local_name(i)}"
+  }
+  list := if params.len() == 0 {
+    "void"
+  } else {
+    params.join(", ")
+  }
+  "TW_LOCAL ${convention(sig.results)}${result_type(sig.results)} ${ctx.name_of(f.name)}(${list})"
+}
+
+fn function_lines(ctx: Context, f: FuncDef) Vector<String> {
+  ctx.name = f.name
+  ctx.signature = ctx.signatures.func_signature(f.name)
+  ctx.locals = f.params.concat(f.locals)
+  body := ctx.function_body(f.body)
+  start := if body.is_loop() {
+    ["${start_label}:;"]
+  } else {
+    []
+  }
+  ["", "${head(ctx, f)} {"]
+    .concat(start)
+    .concat(ctx.local_lines(f.params.len()))
+    .concat(body.lines)
+    .append("}")
+}
+
+// ── The program ────────────────────────────────────────────────────────
+
+// Global values in their order, then the runtime, then the program itself.
+fn main_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  b := empty_body()
+  for g in linked.globals {
+    b = ctx.instrs(g.init, b)
+    b = .drop_operands(1).line("${ctx.name_of(g.name)} = ${b.peek(0).expr.text()};")
+  }
+  first := case linked.start {
+    .Some(sym) => [sym],
+    .None => [],
+  }
+  entries := linked.exports
+    .filter(fn(e) { e.wasm_name == "__twinkle_start" })
+    .map(fn(e) { e.func_sym })
+  for sym in first.concat(entries) {
+    b = ctx.instrs([.Call(sym)], b)
+  }
+  memory := case linked.memories.get(0) {
+    .Some(m) => "${m.min_pages}, ${m.max_pages.unwrap_or(65536)}",
+    .None => "0, 0",
+  }
+  ["", "static void program(void) {"]
+    .concat(b.lines)
+    .concat([
+      "}",
+      "",
+      "int main(int argc, char **argv) {",
+      "  return tw_main(argc, argv, ${memory}, program);",
+      "}",
+    ])
+}

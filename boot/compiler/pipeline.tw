@@ -2,8 +2,9 @@ use @std.buffer.{Buffer}
 
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.builtins.{make_builtin_registry}
+use compiler.codegen.c.module as c_backend
 use compiler.codegen.codegen.{
-  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with,
+  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with, link_program,
 }
 use compiler.imports
 use compiler.module_compiler
@@ -156,6 +157,14 @@ pub fn compile_path(path: String) Result<PipelineArtifacts, CompileError> {
 
 pub fn emit_wat(artifacts: PipelineArtifacts) String {
   codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+}
+
+/// C for the program, or what it needs that has no version in C. See `emit_c`.
+pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<String, Vector<String>> {
+  c_backend.emit_c(
+    link_program(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
+    missing_hosts_trap,
+  )
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {

@@ -1,0 +1,526 @@
+// The host functions, in C. They do what tools/js_runtime/runtime.mjs does for Wasm, and
+// boot/compiler/codegen/c/host.tw lists them for the compiler. The program includes this file
+// after its types, because strings, arrays and results of files are types of the program.
+#pragma once
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct rt_types__String tw_string;
+typedef struct rt_types__ArrayByte tw_byte_array;
+
+// ── Strings and arrays ────────────────────────────────────────────────────────────────────
+
+static const char *tw_string_bytes(tw_ref s) {
+  return (const char *)((tw_byte_array *)((tw_string *)s)->f_bytes)->at;
+}
+static size_t tw_string_length(tw_ref s) { return s ? (size_t)((tw_string *)s)->f_len : 0; }
+
+static tw_ref tw_new_bytes(const void *bytes, size_t length) {
+  if (length > INT32_MAX) tw_trap("too many bytes for an array");
+  tw_ref r = TW_NEW_ARRAY(rt_types__ArrayByte, (int32_t)length);
+  if (length) memcpy(((tw_byte_array *)r)->at, bytes, length);
+  return r;
+}
+static tw_ref tw_new_string(const char *text, size_t length) {
+  tw_ref bytes = tw_new_bytes(text, length);
+  tw_ref r = TW_NEW(rt_types__String);
+  ((tw_string *)r)->f_bytes = bytes;
+  ((tw_string *)r)->f_len = (int32_t)length;
+  return r;
+}
+static tw_ref tw_new_text(const char *text) { return tw_new_string(text, strlen(text)); }
+
+// A copy that ends with a zero. Freed by the caller.
+static char *tw_c_string(tw_ref s) {
+  size_t length = tw_string_length(s);
+  char *out = malloc(length + 1);
+  if (length) memcpy(out, tw_string_bytes(s), length);
+  out[length] = 0;
+  return out;
+}
+
+static tw_ref tw_new_array(int32_t length) { return TW_NEW_ARRAY(rt_types__Array, length); }
+static void tw_put(tw_ref array, int32_t i, tw_ref v) {
+  ((struct rt_types__Array *)array)->at[i] = v;
+}
+
+// What the program expects for a `Result`: 0 for `.Ok`, 1 for `.Err`.
+static tw_ref tw_new_result(int32_t variant, tw_ref value) {
+  tw_ref payload = tw_new_array(1);
+  tw_put(payload, 0, value);
+  tw_ref r = TW_NEW(rt_types__Variant);
+  ((struct rt_types__Variant *)r)->f_type_id = 1;
+  ((struct rt_types__Variant *)r)->f_variant_id = variant;
+  ((struct rt_types__Variant *)r)->f_payload = payload;
+  return r;
+}
+
+// ── Printing ──────────────────────────────────────────────────────────────────────────────
+
+static void tw_write(FILE *stream, const char *bytes, size_t length) {
+  // The two streams can lead to the same place, where the order has to be right.
+  if (stream == stderr) fflush(stdout);
+  if (length) fwrite(bytes, 1, length, stream);
+}
+static void tw_write_string(FILE *stream, tw_ref s) {
+  if (s) tw_write(stream, tw_string_bytes(s), tw_string_length(s));
+}
+static void host_twinkle_runtime_print(tw_ref s) { tw_write_string(stdout, s); }
+static void host_twinkle_runtime_println(tw_ref s) {
+  tw_write_string(stdout, s);
+  putc('\n', stdout);
+}
+static void host_twinkle_runtime_eprint(tw_ref s) { tw_write_string(stderr, s); }
+static void host_twinkle_runtime_eprintln(tw_ref s) {
+  tw_write_string(stderr, s);
+  putc('\n', stderr);
+}
+_Noreturn static void host_twinkle_runtime_error(tw_ref s) {
+  char *message = tw_c_string(s);
+  tw_trap(message);
+}
+static void tw_write_bytes(FILE *stream, tw_ref bytes) {
+  if (bytes) tw_write(stream, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes));
+}
+static void host_twinkle_runtime_stdout_write_bytes(tw_ref bytes) { tw_write_bytes(stdout, bytes); }
+static void host_twinkle_runtime_stderr_write_bytes(tw_ref bytes) { tw_write_bytes(stderr, bytes); }
+
+// ── Numbers as text ───────────────────────────────────────────────────────────────────────
+
+// Finds the shortest decimal digits that read back as `x`, which is finite and positive.
+// `digits` gets no zeros at the end, and x = 0.DIGITS * 10^exponent.
+static int tw_shortest(double x, char digits[18], int *exponent) {
+  char text[32];
+  // 15 digits tell all numbers of that many digits apart, except subnormal ones. So if 15 are
+  // enough, fewer are the same digits without the zeros at the end.
+  int precision = x >= 0x1p-1022 ? 15 : 1;
+  int64_t bits = tw_bits(x);
+  bool power_of_two = (bits & 0xFFFFFFFFFFFFF) == 0;
+  for (;; precision++) {
+    snprintf(text, sizeof text, "%.*e", precision - 1, x);
+    if (precision >= 17 || strtod(text, 0) == x) break;
+    // Below a power of two the numbers are closer together. The nearest decimal can then lie
+    // on that side and read back as another number, while the next one above is right.
+    if (power_of_two) {
+      char *end = strchr(text, 'e');
+      char *p = end - 1;
+      while (p >= text && (*p == '9' || *p == '.')) {
+        if (*p == '9') *p = '0';
+        p--;
+      }
+      if (p >= text) {
+        ++*p;
+        if (strtod(text, 0) == x) break;
+      }
+    }
+  }
+  int count = 0;
+  for (char *p = text; *p != 'e'; p++) if (*p != '.') digits[count++] = *p;
+  while (count > 1 && digits[count - 1] == '0') count--;
+  *exponent = atoi(strchr(text, 'e') + 1) + 1;
+  return count;
+}
+
+// The text of a number in JavaScript.
+static int tw_format(double x, char out[40]) {
+  if (x != x) return (int)strlcpy(out, "NaN", 40);
+  if (x == 0) return (int)strlcpy(out, "0", 40);
+  char *p = out;
+  if (x < 0) {
+    *p++ = '-';
+    x = -x;
+  }
+  if (x > 0x1.fffffffffffffp1023) return (int)(p - out) + (int)strlcpy(p, "Infinity", 30);
+  if (x < 0x1p53 && x == (double)(int64_t)x) {
+    return (int)(p - out) + snprintf(p, 30, "%lld", (long long)x);
+  }
+  char digits[18];
+  int n, k = tw_shortest(x, digits, &n);
+  if (k <= n && n <= 21) {
+    memcpy(p, digits, k);
+    p += k;
+    for (int i = k; i < n; i++) *p++ = '0';
+  } else if (0 < n && n <= 21) {
+    memcpy(p, digits, n);
+    p += n;
+    *p++ = '.';
+    memcpy(p, digits + n, k - n);
+    p += k - n;
+  } else if (-6 < n && n <= 0) {
+    *p++ = '0';
+    *p++ = '.';
+    for (int i = n; i < 0; i++) *p++ = '0';
+    memcpy(p, digits, k);
+    p += k;
+  } else {
+    *p++ = digits[0];
+    if (k > 1) {
+      *p++ = '.';
+      memcpy(p, digits + 1, k - 1);
+      p += k - 1;
+    }
+    p += snprintf(p, 8, "e%c%d", n > 0 ? '+' : '-', n > 0 ? n - 1 : 1 - n);
+  }
+  return (int)(p - out);
+}
+static tw_ref host_twinkle_runtime_f64_to_string(double x) {
+  char text[40];
+  int length = tw_format(x, text);
+  return tw_new_string(text, (size_t)length);
+}
+
+// The length of the white space at `p`, as JavaScript sees it.
+static int tw_space(const unsigned char *p, const unsigned char *end) {
+  if (p == end) return 0;
+  if (*p == ' ' || (*p >= 9 && *p <= 13)) return 1;
+  if (end - p >= 2 && p[0] == 0xC2 && p[1] == 0xA0) return 2;
+  if (end - p < 3) return 0;
+  uint32_t c = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+  bool space = c == 0xE19A80 || (c >= 0xE28080 && c <= 0xE2808A) || c == 0xE280A8
+      || c == 0xE280A9 || c == 0xE280AF || c == 0xE2819F || c == 0xE38080 || c == 0xEFBBBF;
+  return space ? 3 : 0;
+}
+static int tw_digits(const char *p) {
+  int n = 0;
+  while (p[n] >= '0' && p[n] <= '9') n++;
+  return n;
+}
+static bool tw_is_number(const char *p) {
+  if (*p == '+' || *p == '-') p++;
+  if (!strcmp(p, "Infinity")) return true;
+  int whole = tw_digits(p), fraction = 0;
+  p += whole;
+  if (*p == '.') {
+    fraction = tw_digits(p + 1);
+    p += 1 + fraction;
+  }
+  if (!whole && !fraction) return false;
+  if (*p == 'e' || *p == 'E') {
+    p++;
+    if (*p == '+' || *p == '-') p++;
+    int n = tw_digits(p);
+    if (!n) return false;
+    p += n;
+  }
+  return *p == 0;
+}
+static TW_RESULTS tw_results_di host_twinkle_runtime_parse_float(tw_ref s) {
+  char *copy = tw_c_string(s);
+  size_t length = tw_string_length(s);
+  tw_results_di out = {0, 0};
+  const unsigned char *p = (unsigned char *)copy, *end = p + length;
+  for (int n; (n = tw_space(p, end));) p += n;
+  for (bool more = true; more;) {
+    more = false;
+    for (int n = 1; n <= 3; n++) {
+      if (end - p >= n && tw_space(end - n, end) == n) {
+        end -= n;
+        more = true;
+        break;
+      }
+    }
+  }
+  copy[(const char *)end - copy] = 0;
+  // A zero in the text ends it for C.
+  if (strlen((const char *)p) == (size_t)(end - p) && tw_is_number((const char *)p)) {
+    out = (tw_results_di){strtod((const char *)p, 0), 1};
+  }
+  free(copy);
+  return out;
+}
+
+// ── Process and time ──────────────────────────────────────────────────────────────────────
+
+static tw_ref host_twinkle_runtime_args(void) {
+  tw_ref r = tw_new_array(tw_argc);
+  for (int i = 0; i < tw_argc; i++) tw_put(r, i, tw_new_text(tw_argv[i]));
+  return r;
+}
+static tw_ref host_twinkle_runtime_env(tw_ref name) {
+  char *key = tw_c_string(name);
+  char *value = getenv(key);
+  free(key);
+  if (!value) return tw_new_array(0);
+  tw_ref r = tw_new_array(1);
+  tw_put(r, 0, tw_new_text(value));
+  return r;
+}
+static tw_ref host_twinkle_runtime_cwd(void) {
+  char *path = getcwd(0, 0);
+  if (!path) tw_trap("the current folder does not exist");
+  tw_ref r = tw_new_text(path);
+  free(path);
+  return r;
+}
+_Noreturn static void host_twinkle_runtime_exit(int64_t code) { tw_exit((int)(code & 255)); }
+static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int)fd); }
+
+static double host_twinkle_runtime_now(void) {
+  return (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - tw_start_time) / 1e6;
+}
+static void host_twinkle_runtime_sleep(int64_t ms) {
+  fflush(stdout);
+  if (ms <= 0) return;
+  struct timespec left = {ms / 1000, ms % 1000 * 1000000};
+  while (nanosleep(&left, &left) && errno == EINTR) {}
+}
+static int64_t host_twinkle_runtime_random_i64(void) {
+  int64_t n;
+  arc4random_buf(&n, sizeof n);
+  return n;
+}
+// Says which host functions the program was compiled for. Never called.
+static void host_twinkle_runtime_abi_2(void) {}
+
+// ── Files ─────────────────────────────────────────────────────────────────────────────────
+
+// The words that @std.fs has a case for, otherwise the message.
+static tw_ref tw_failure(int error) {
+  if (error == ENOENT) return tw_new_text("not-found");
+  if (error == EACCES || error == EPERM) return tw_new_text("permission-denied");
+  return tw_new_text(strerror(error));
+}
+
+// The whole file, or the error. Freed by the caller.
+static int tw_read_whole(tw_ref path, char **bytes, size_t *length) {
+  char *name = tw_c_string(path);
+  int fd = open(name, O_RDONLY | O_CLOEXEC);
+  free(name);
+  if (fd < 0) return errno;
+  struct stat info;
+  size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
+  char *out = malloc(room);
+  size_t have = 0;
+  for (;;) {
+    if (have == room) out = realloc(out, room *= 2);
+    ssize_t n = read(fd, out + have, room - have);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      int error = errno;
+      close(fd);
+      free(out);
+      return error;
+    }
+    if (n == 0) break;
+    have += (size_t)n;
+  }
+  close(fd);
+  *bytes = out;
+  *length = have;
+  return 0;
+}
+// "" if it went well.
+static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
+  char *name = tw_c_string(path);
+  int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  free(name);
+  if (fd < 0) return tw_failure(errno);
+  while (length) {
+    // The system takes no more than 2 GB at once.
+    ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      int error = errno;
+      close(fd);
+      return tw_failure(error);
+    }
+    bytes += n;
+    length -= (size_t)n;
+  }
+  if (close(fd)) return tw_failure(errno);
+  return tw_new_text("");
+}
+
+static bool tw_is_utf8(const unsigned char *p, size_t length) {
+  const unsigned char *end = p + length;
+  while (p < end) {
+    if (*p < 0x80) {
+      p++;
+      continue;
+    }
+    int more = *p >= 0xC2 && *p <= 0xDF ? 1 : *p >= 0xE0 && *p <= 0xEF ? 2 : *p >= 0xF0 && *p <= 0xF4 ? 3 : 0;
+    if (!more || end - p <= more) return false;
+    // The first byte after these must not lead to a form that is too long, to half of a pair,
+    // or past the last code point.
+    unsigned char low = *p == 0xE0 ? 0xA0 : *p == 0xF0 ? 0x90 : 0x80;
+    unsigned char high = *p == 0xED ? 0x9F : *p == 0xF4 ? 0x8F : 0xBF;
+    if (p[1] < low || p[1] > high) return false;
+    for (int i = 2; i <= more; i++) if ((p[i] & 0xC0) != 0x80) return false;
+    p += more + 1;
+  }
+  return true;
+}
+
+static tw_ref host_twinkle_runtime_read_file(tw_ref path) {
+  char *bytes;
+  size_t length;
+  int error = tw_read_whole(path, &bytes, &length);
+  if (error) return tw_new_result(1, tw_failure(error));
+  tw_ref r = tw_new_result(0, tw_new_bytes(bytes, length));
+  free(bytes);
+  return r;
+}
+static tw_ref host_twinkle_runtime_read_file_string(tw_ref path) {
+  char *bytes;
+  size_t length;
+  int error = tw_read_whole(path, &bytes, &length);
+  if (error) return tw_new_result(1, tw_failure(error));
+  tw_ref r = tw_is_utf8((unsigned char *)bytes, length)
+      ? tw_new_result(0, tw_new_string(bytes, length))
+      : tw_new_result(1, tw_new_text("invalid-utf8"));
+  free(bytes);
+  return r;
+}
+static tw_ref host_twinkle_runtime_write_file(tw_ref path, tw_ref text) {
+  return tw_write_whole(path, text ? tw_string_bytes(text) : "", tw_string_length(text));
+}
+static tw_ref host_twinkle_runtime_write_bytes(tw_ref path, tw_ref bytes) {
+  if (!bytes) return tw_write_whole(path, "", 0);
+  return tw_write_whole(path, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes));
+}
+static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
+  char *name = tw_c_string(path);
+  int error = 0;
+  for (char *p = name + 1; !error; p++) {
+    if (*p && *p != '/') continue;
+    char end = *p;
+    *p = 0;
+    struct stat info;
+    if (mkdir(name, 0777) && !(errno == EEXIST && !stat(name, &info) && S_ISDIR(info.st_mode))) error = errno;
+    *p = end;
+    if (!end) break;
+  }
+  free(name);
+  return error ? tw_failure(error) : tw_new_text("");
+}
+static int32_t host_twinkle_runtime_exists(tw_ref path) {
+  char *name = tw_c_string(path);
+  int32_t found = access(name, F_OK) == 0;
+  free(name);
+  return found;
+}
+// The status, then each entry as its kind and its name.
+static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
+  char *name = tw_c_string(path);
+  DIR *folder = opendir(name);
+  if (!folder) {
+    tw_ref r = tw_new_array(1);
+    tw_put(r, 0, tw_failure(errno));
+    free(name);
+    return r;
+  }
+  size_t count = 0, room = 16;
+  char **entries = malloc(room * sizeof *entries);
+  for (struct dirent *e; (e = readdir(folder));) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    if (count == room) entries = realloc(entries, (room *= 2) * sizeof *entries);
+    struct stat info;
+    bool known = !fstatat(dirfd(folder), e->d_name, &info, 0);
+    char kind = !known ? 'o' : S_ISREG(info.st_mode) ? 'f' : S_ISDIR(info.st_mode) ? 'd' : 'o';
+    asprintf(&entries[count++], "%c%s", kind, e->d_name);
+  }
+  closedir(folder);
+  free(name);
+  tw_ref r = tw_new_array((int32_t)count + 1);
+  tw_put(r, 0, tw_new_text(""));
+  for (size_t i = 0; i < count; i++) {
+    tw_put(r, (int32_t)i + 1, tw_new_text(entries[i]));
+    free(entries[i]);
+  }
+  free(entries);
+  return r;
+}
+
+// Files that go straight to and from the linear memory, in two calls for reading: the first
+// gives the size or a negative number, the second one the content.
+static char *tw_memory_range(int64_t at, uint64_t length) {
+  if (at < 0 || (uint64_t)at > tw_memory_size || length > tw_memory_size - (uint64_t)at) {
+    tw_trap("memory access out of bounds");
+  }
+  return tw_memory + at;
+}
+static int64_t host_twinkle_runtime_read_buffer_open(tw_ref path) {
+  int error = tw_read_whole(path, &tw_open_file, &tw_open_size);
+  if (!error) return (int64_t)tw_open_size;
+  return error == ENOENT ? -1 : error == EACCES || error == EPERM ? -2 : -3;
+}
+static void host_twinkle_runtime_read_buffer_take(int64_t at) {
+  memcpy(tw_memory_range(at, tw_open_size), tw_open_file, tw_open_size);
+  free(tw_open_file);
+  tw_open_file = 0;
+}
+static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int64_t length) {
+  return tw_write_whole(path, tw_memory_range(at, (uint64_t)length), (size_t)length);
+}
+
+// ── Input ─────────────────────────────────────────────────────────────────────────────────
+
+static tw_ref tw_read_input(int64_t most, int timeout_ms) {
+  fflush(stdout);
+  if (most <= 0) return tw_new_bytes("", 0);
+  if (most > 1 << 24) most = 1 << 24;
+  struct pollfd input = {.fd = 0, .events = POLLIN};
+  if (timeout_ms >= 0 && poll(&input, 1, timeout_ms) <= 0) return tw_new_bytes("", 0);
+  char *bytes = malloc((size_t)most);
+  ssize_t n;
+  while ((n = read(0, bytes, (size_t)most)) < 0 && errno == EINTR) {}
+  if (n == 0) tw_input_ended = true;
+  tw_ref r = tw_new_bytes(bytes, n > 0 ? (size_t)n : 0);
+  free(bytes);
+  return r;
+}
+static tw_ref host_twinkle_runtime_stdin_read_chunk(int64_t most) { return tw_read_input(most, -1); }
+static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) {
+  return tw_read_input(most, ms < 0 ? 0 : ms > INT32_MAX ? INT32_MAX : (int)ms);
+}
+static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
+
+// ── Math ──────────────────────────────────────────────────────────────────────────────────
+
+// These are the functions of the system. The last digit can differ from JavaScript's.
+#define TW_MATH(name)                                                                          \
+  static double host_Math_##name(double x) { return name(x); }
+TW_MATH(acos)
+TW_MATH(acosh)
+TW_MATH(asin)
+TW_MATH(asinh)
+TW_MATH(atan)
+TW_MATH(atanh)
+TW_MATH(cbrt)
+TW_MATH(cos)
+TW_MATH(cosh)
+TW_MATH(exp)
+TW_MATH(expm1)
+TW_MATH(log)
+TW_MATH(log10)
+TW_MATH(log1p)
+TW_MATH(log2)
+TW_MATH(sin)
+TW_MATH(sinh)
+TW_MATH(tan)
+TW_MATH(tanh)
+static double host_Math_atan2(double y, double x) { return atan2(y, x); }
+static double host_Math_hypot(double x, double y) { return hypot(x, y); }
+static double host_Math_fround(double x) { return (double)(float)x; }
+static double host_Math_sign(double x) { return x > 0 ? 1 : x < 0 ? -1 : x; }
+// JavaScript has no answer where C says 1.
+static double host_Math_pow(double base, double exponent) {
+  if (exponent != exponent || (isinf(exponent) && fabs(base) == 1)) return NAN;
+  return pow(base, exponent);
+}
+static uint32_t tw_low_bits(double x) {
+  return isfinite(x) ? (uint32_t)(int64_t)fmod(trunc(x), 0x1p32) : 0;
+}
+static double host_Math_imul(double a, double b) {
+  return (double)(int32_t)(tw_low_bits(a) * tw_low_bits(b));
+}
+static double host_Math_random(void) {
+  return (double)((uint64_t)host_twinkle_runtime_random_i64() >> 11) * 0x1p-53;
+}

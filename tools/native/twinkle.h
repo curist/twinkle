@@ -1,0 +1,358 @@
+// What the C that `twk build x.tw -o x.c` writes is made of: values, objects, allocation,
+// checks and the operations of Wasm. Clang only. See docs/design/native-backend.md.
+//
+// The program can be compiled with
+//   -DTW_NO_CHECKS     null, bounds and casts are not checked. Only to measure what checks cost
+//   -DTW_ALLOC_MALLOC  each object comes from malloc
+//   -DTW_COUNT         prints the number and the size of the allocations at the end
+//   -DTW_DEBUG         each access checks that the object has the type that the code expects
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#pragma clang diagnostic ignored "-Wunused-function"
+#pragma clang diagnostic ignored "-Wunused-variable"
+#pragma clang diagnostic ignored "-Wunused-label"
+#pragma clang diagnostic ignored "-Wparentheses-equality"
+
+#define TW_INLINE static inline __attribute__((always_inline))
+#define TW_LIKELY(c) __builtin_expect(!!(c), 1)
+#define TW_UNLIKELY(c) __builtin_expect(!!(c), 0)
+
+// A function with several results returns up to four values in registers this way. Without
+// it, a struct of more than 16 bytes goes through memory.
+#define TW_RESULTS __attribute__((swiftcall))
+// The call gives up the frame, at every optimization level, or does not compile.
+#define TW_TAIL __attribute__((musttail))
+
+// The functions of a large program come in parts, which can be compiled at the same time:
+// -DTW_ONLY=0, -DTW_ONLY=1 and so on. Without it the file is compiled as a whole, and calls
+// between all functions can be inlined.
+#ifdef TW_ONLY
+#define TW_PART(n) (TW_ONLY == (n))
+#define TW_LOCAL __attribute__((visibility("hidden")))
+#if TW_ONLY == 0
+#define TW_SHARED TW_LOCAL
+#else
+#define TW_SHARED TW_LOCAL extern
+#endif
+#else
+#define TW_PART(n) 1
+#define TW_LOCAL static
+#define TW_SHARED static
+#endif
+
+// ── Traps ─────────────────────────────────────────────────────────────────────────────────
+
+// Ends the program with an error. Output that was printed before comes out first.
+_Noreturn __attribute__((cold, noinline)) void tw_trap(const char *message);
+
+#ifdef TW_NO_CHECKS
+#define TW_CHECK(ok, message) ((void)0)
+#else
+#define TW_CHECK(ok, message) (TW_LIKELY(ok) ? (void)0 : tw_trap(message))
+#endif
+
+// ── Objects ───────────────────────────────────────────────────────────────────────────────
+
+// Each object starts with one word: the id of its type (24 bits), 8 bits for a collector, and
+// the length of an array (32 bits). The program defines a struct T for each type, and the
+// constants ID_T and LAST_T. The subtypes of T have the ids after ID_T up to LAST_T.
+struct tw_object {
+  uint64_t header;
+};
+
+// An object, null, or an i31: a number of 31 bits with the lowest bit set.
+typedef struct tw_object *tw_ref;
+typedef void (*tw_func)(void);
+
+#define TW_HEADER(id, length) ((uint64_t)(id) | (uint64_t)(uint32_t)(length) << 32)
+#define TW_TYPE(r) ((uint32_t)(r)->header & 0xFFFFFF)
+#define TW_LENGTH(r) ((int32_t)((r)->header >> 32))
+
+TW_INLINE bool tw_is_i31(tw_ref r) { return (uintptr_t)r & 1; }
+
+TW_INLINE bool tw_in(tw_ref r, uint32_t first, uint32_t last) {
+  return TW_TYPE(r) - first <= last - first;
+}
+
+#ifdef TW_DEBUG
+void tw_check_object(tw_ref r, uint32_t first, uint32_t last);
+TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
+  tw_check_object(r, first, last);
+  return r;
+}
+#define TW_OBJECT(T, r) ((struct T *)tw_checked(r, ID_##T, LAST_##T))
+#else
+#define TW_OBJECT(T, r) ((struct T *)(r))
+#endif
+
+// All reads and writes of objects go through these.
+#define TW_FIELD(T, r, field) (TW_OBJECT(T, r)->field)
+#define TW_SET_FIELD(T, r, field, v) ((void)(TW_OBJECT(T, r)->field = (v)))
+
+#define TW_AT(T, r, i)                                                                         \
+  ({                                                                                           \
+    tw_ref r_ = (r);                                                                           \
+    uint32_t i_ = (uint32_t)(i);                                                               \
+    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), "array element access out of bounds");              \
+    TW_OBJECT(T, r_)->at[i_];                                                                  \
+  })
+#define TW_SET_AT(T, r, i, v)                                                                  \
+  ({                                                                                           \
+    tw_ref r_ = (r);                                                                           \
+    uint32_t i_ = (uint32_t)(i);                                                               \
+    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), "array element access out of bounds");              \
+    TW_OBJECT(T, r_)->at[i_] = (v);                                                            \
+    (void)0;                                                                                   \
+  })
+
+TW_INLINE tw_ref tw_nonnull(tw_ref r) {
+  TW_CHECK(r, "dereferencing a null pointer");
+  return r;
+}
+TW_INLINE tw_func tw_nonnull_func(tw_func f) {
+  TW_CHECK(f, "dereferencing a null pointer");
+  return f;
+}
+
+// Tests and casts. The forms with `any` are for references that can be an i31.
+#define TW_IS(T, r) tw_is(r, ID_##T, LAST_##T)
+#define TW_ANY_IS(T, r) tw_any_is(r, ID_##T, LAST_##T)
+#define TW_CAST(T, r) tw_cast(r, ID_##T, LAST_##T)
+#define TW_ANY_CAST(T, r) tw_any_cast(r, ID_##T, LAST_##T)
+#define TW_CAST_NULL(T, r) tw_cast_null(r, ID_##T, LAST_##T)
+#define TW_ANY_CAST_NULL(T, r) tw_any_cast_null(r, ID_##T, LAST_##T)
+
+TW_INLINE int32_t tw_is(tw_ref r, uint32_t first, uint32_t last) {
+  return r && tw_in(r, first, last);
+}
+TW_INLINE int32_t tw_any_is(tw_ref r, uint32_t first, uint32_t last) {
+  return r && !tw_is_i31(r) && tw_in(r, first, last);
+}
+TW_INLINE tw_ref tw_cast(tw_ref r, uint32_t first, uint32_t last) {
+  TW_CHECK(tw_is(r, first, last), "illegal cast");
+  return r;
+}
+TW_INLINE tw_ref tw_any_cast(tw_ref r, uint32_t first, uint32_t last) {
+  TW_CHECK(tw_any_is(r, first, last), "illegal cast");
+  return r;
+}
+TW_INLINE tw_ref tw_cast_null(tw_ref r, uint32_t first, uint32_t last) {
+  TW_CHECK(!r || tw_in(r, first, last), "illegal cast");
+  return r;
+}
+TW_INLINE tw_ref tw_any_cast_null(tw_ref r, uint32_t first, uint32_t last) {
+  TW_CHECK(!r || (!tw_is_i31(r) && tw_in(r, first, last)), "illegal cast");
+  return r;
+}
+
+TW_INLINE tw_ref tw_i31(int32_t v) { return (tw_ref)(uintptr_t)((uint32_t)v << 1 | 1); }
+TW_INLINE int32_t tw_i31_get_s(tw_ref r) { return (int32_t)(uint32_t)(uintptr_t)r >> 1; }
+TW_INLINE int32_t tw_i31_get_u(tw_ref r) {
+  return (int32_t)((uint32_t)(uintptr_t)r >> 1);
+}
+TW_INLINE tw_ref tw_cast_i31(tw_ref r) {
+  TW_CHECK(tw_is_i31(r), "illegal cast");
+  return r;
+}
+TW_INLINE tw_ref tw_cast_i31_null(tw_ref r) {
+  TW_CHECK(!r || tw_is_i31(r), "illegal cast");
+  return r;
+}
+TW_INLINE tw_ref tw_cast_none(tw_ref r) {
+  TW_CHECK(!r, "illegal cast");
+  return r;
+}
+
+// ── Allocation ────────────────────────────────────────────────────────────────────────────
+
+// Objects lie one after the other in a large range of addresses, and nothing is ever freed.
+extern char *tw_next;
+extern char *tw_limit;
+_Noreturn void tw_out_of_memory(void);
+
+#ifdef TW_COUNT
+extern uint64_t tw_allocations;
+extern uint64_t tw_allocated;
+#define TW_COUNTED(size) (tw_allocations++, tw_allocated += (size))
+#else
+#define TW_COUNTED(size) ((void)0)
+#endif
+
+// `size` is a multiple of 8.
+TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
+  TW_COUNTED(size);
+#ifdef TW_ALLOC_MALLOC
+  char *p = malloc(size);
+  if (TW_UNLIKELY(!p)) tw_out_of_memory();
+#else
+  char *p = tw_next;
+  if (TW_UNLIKELY(size > (size_t)(tw_limit - p))) tw_out_of_memory();
+  tw_next = p + size;
+#endif
+  tw_ref r = (tw_ref)p;
+  r->header = header;
+  return r;
+}
+
+// The fields of a new object have to be written before anything else happens.
+#define TW_NEW(T) tw_allocate(sizeof(struct T), TW_HEADER(ID_##T, 0))
+#define TW_ARRAY_SIZE(T, n) \
+  ((sizeof(struct T) + (size_t)(uint32_t)(n) * sizeof(((struct T *)0)->at[0]) + 7) & ~(size_t)7)
+#define TW_NEW_ARRAY(T, n)                                                                     \
+  ({                                                                                           \
+    int32_t n_ = (n);                                                                          \
+    tw_allocate(TW_ARRAY_SIZE(T, n_), TW_HEADER(ID_##T, n_));                                  \
+  })
+#define TW_INIT_AT(T, r, i, v) ((void)(((struct T *)(r))->at[i] = (v)))
+
+#define TW_ARRAY_FILLED(T, v, n)                                                               \
+  ({                                                                                           \
+    __auto_type v_ = (v);                                                                      \
+    int32_t c_ = (n);                                                                          \
+    tw_ref a_ = TW_NEW_ARRAY(T, c_);                                                           \
+    for (uint32_t k_ = 0; k_ < (uint32_t)c_; k_++) ((struct T *)a_)->at[k_] = v_;              \
+    a_;                                                                                        \
+  })
+#define TW_ARRAY_ZERO(T, n)                                                                    \
+  ({                                                                                           \
+    int32_t c_ = (n);                                                                          \
+    tw_ref a_ = TW_NEW_ARRAY(T, c_);                                                           \
+    memset(((struct T *)a_)->at, 0, (size_t)(uint32_t)c_ * sizeof(((struct T *)0)->at[0]));    \
+    a_;                                                                                        \
+  })
+// Of the constant `data`, `n` elements that start at the byte `from`.
+#define TW_ARRAY_DATA(T, data, size, from, n)                                                  \
+  ({                                                                                           \
+    uint32_t f_ = (uint32_t)(from);                                                            \
+    int32_t c_ = (n);                                                                          \
+    size_t b_ = (size_t)(uint32_t)c_ * sizeof(((struct T *)0)->at[0]);                         \
+    TW_CHECK(f_ + b_ <= (size), "data segment out of bounds");                                 \
+    tw_ref a_ = TW_NEW_ARRAY(T, c_);                                                           \
+    memcpy(((struct T *)a_)->at, (data) + f_, b_);                                             \
+    a_;                                                                                        \
+  })
+// The two arrays have elements of the same C type, and may be the same.
+#define TW_ARRAY_COPY(T, to, at_to, U, from, at_from, n)                                       \
+  ({                                                                                           \
+    tw_ref d_ = (to), s_ = (from);                                                             \
+    uint32_t i_ = (uint32_t)(at_to), j_ = (uint32_t)(at_from), c_ = (uint32_t)(n);             \
+    TW_CHECK((uint64_t)i_ + c_ <= (uint32_t)TW_LENGTH(d_) &&                                   \
+                 (uint64_t)j_ + c_ <= (uint32_t)TW_LENGTH(s_),                                 \
+             "array element access out of bounds");                                            \
+    memmove(TW_OBJECT(T, d_)->at + i_, TW_OBJECT(U, s_)->at + j_,                              \
+            (size_t)c_ * sizeof(((struct T *)0)->at[0]));                                      \
+    (void)0;                                                                                   \
+  })
+
+// ── Numbers ───────────────────────────────────────────────────────────────────────────────
+
+// Integers wrap and shifts use the low bits of the count. Both are undefined for signed
+// numbers in C.
+#define TW_ADD32(a, b) ((int32_t)((uint32_t)(a) + (uint32_t)(b)))
+#define TW_SUB32(a, b) ((int32_t)((uint32_t)(a) - (uint32_t)(b)))
+#define TW_MUL32(a, b) ((int32_t)((uint32_t)(a) * (uint32_t)(b)))
+#define TW_SHL32(a, b) ((int32_t)((uint32_t)(a) << ((b) & 31)))
+#define TW_SHR32_U(a, b) ((int32_t)((uint32_t)(a) >> ((b) & 31)))
+#define TW_ADD64(a, b) ((int64_t)((uint64_t)(a) + (uint64_t)(b)))
+#define TW_SUB64(a, b) ((int64_t)((uint64_t)(a) - (uint64_t)(b)))
+#define TW_MUL64(a, b) ((int64_t)((uint64_t)(a) * (uint64_t)(b)))
+#define TW_SHL64(a, b) ((int64_t)((uint64_t)(a) << ((b) & 63)))
+#define TW_SHR64_S(a, b) ((int64_t)(a) >> ((b) & 63))
+#define TW_SHR64_U(a, b) ((int64_t)((uint64_t)(a) >> ((b) & 63)))
+
+// These checks are part of what the operation means, so TW_NO_CHECKS leaves them in.
+#define TW_DIVISION(bits)                                                                      \
+  TW_INLINE int##bits##_t tw_div##bits(int##bits##_t a, int##bits##_t b) {                     \
+    if (TW_UNLIKELY(b == 0)) tw_trap("divide by zero");                                        \
+    if (TW_UNLIKELY(b == -1 && a == INT##bits##_MIN)) tw_trap("divide result unrepresentable"); \
+    return a / b;                                                                              \
+  }                                                                                            \
+  TW_INLINE int##bits##_t tw_rem##bits(int##bits##_t a, int##bits##_t b) {                     \
+    if (TW_UNLIKELY(b == 0)) tw_trap("remainder by zero");                                     \
+    return b == -1 ? 0 : a % b;                                                                \
+  }
+TW_DIVISION(32)
+TW_DIVISION(64)
+
+TW_INLINE double tw_min(double a, double b) {
+  if (a != a || b != b) return __builtin_nan("");
+  if (a == b) return __builtin_signbit(a) ? a : b;
+  return a < b ? a : b;
+}
+TW_INLINE double tw_max(double a, double b) {
+  if (a != a || b != b) return __builtin_nan("");
+  if (a == b) return __builtin_signbit(a) ? b : a;
+  return a > b ? a : b;
+}
+TW_INLINE int64_t tw_trunc(double x) {
+  // False for NaN too.
+  if (TW_UNLIKELY(!(x >= -0x1p63 && x < 0x1p63))) tw_trap("float unrepresentable in integer range");
+  return (int64_t)x;
+}
+TW_INLINE int64_t tw_bits(double x) {
+  int64_t n;
+  memcpy(&n, &x, 8);
+  return n;
+}
+TW_INLINE double tw_from_bits(int64_t n) {
+  double x;
+  memcpy(&x, &n, 8);
+  return x;
+}
+
+// ── Linear memory ─────────────────────────────────────────────────────────────────────────
+
+// All 4 GB that 32 bits can address are reserved, so it never moves.
+extern char *tw_memory;
+extern uint64_t tw_memory_size;
+int32_t tw_memory_grow(int32_t pages);
+
+TW_INLINE char *tw_address(int32_t address, uint32_t offset, uint32_t size) {
+  uint64_t at = (uint64_t)(uint32_t)address + offset;
+  if (TW_UNLIKELY(at + size > tw_memory_size)) tw_trap("memory access out of bounds");
+  return tw_memory + at;
+}
+#define TW_LOAD(type, address, offset)                                                         \
+  ({                                                                                           \
+    type m_;                                                                                   \
+    memcpy(&m_, tw_address(address, offset, sizeof(type)), sizeof(type));                      \
+    m_;                                                                                        \
+  })
+#define TW_STORE(type, address, offset, v)                                                     \
+  ({                                                                                           \
+    type m_ = (type)(v);                                                                       \
+    memcpy(tw_address(address, offset, sizeof(type)), &m_, sizeof(type));                      \
+    (void)0;                                                                                   \
+  })
+
+// ── The program ───────────────────────────────────────────────────────────────────────────
+
+// The results of a function with several, named after their C types. The program defines the
+// others that it needs.
+typedef struct {
+  double r0;
+  int32_t r1;
+} tw_results_di;
+
+// What the host functions remember between calls.
+extern uint64_t tw_start_time;
+extern char *tw_open_file;
+extern size_t tw_open_size;
+extern bool tw_input_ended;
+
+// Defined by the program.
+extern const char *const tw_type_names[];
+extern const uint32_t tw_type_count;
+
+// Prepares memory and stack and runs `program`. Never returns.
+int tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void));
+extern int tw_argc;
+extern char **tw_argv;
+_Noreturn void tw_exit(int code);

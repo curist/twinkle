@@ -1,0 +1,205 @@
+//! Which types a cast tells apart, and the ids that objects carry in their header.
+//!
+//! Wasm compares types by structure: two types are the same if their recursive groups are.
+//! So they get the same id here, because a cast between them passes in Wasm. The subtypes of
+//! a type have the ids that follow its own, which makes a test for it one comparison.
+
+use compiler.codegen.type_order.{compute_type_order, type_def_name}
+use compiler.codegen.wasm_ir.{FieldDef, HeapType, TypeDef, ValType, enum_tag_field}
+
+pub type TypeIds = .{
+  // One name for all types that are the same.
+  same: Dict<String, String>,
+  // By that name: the id and that of the last subtype.
+  first: Dict<String, Int>,
+  last: Dict<String, Int>,
+  parent: Dict<String, String>,
+}
+
+type Numbering = .{ ids: TypeIds, next: Int }
+
+pub fn type_ids(types: Vector<TypeDef>) TypeIds {
+  defs: Dict<String, TypeDef> = Dict.new()
+  for td in types {
+    defs[type_def_name(td)] = td
+  }
+
+  ids := TypeIds.{ same: Dict.new(), first: Dict.new(), last: Dict.new(), parent: Dict.new() }
+  groups: Dict<String, Vector<String>> = Dict.new()
+  distinct: Vector<TypeDef> = []
+
+  for group in compute_type_order(types) {
+    shape := ids.group_shape(defs, group)
+    case groups[shape] {
+      .Some(known) => {
+        for name, i in group {
+          ids.same[name] = known[i]
+        }
+      },
+      .None => {
+        groups[shape] = group
+        for name in group {
+          ids.same[name] = name
+          distinct = .append(def_of(defs, name))
+        }
+      },
+    }
+  }
+
+  children: Dict<String, Vector<String>> = Dict.new()
+  for td in distinct {
+    case td {
+      .Struct(name, _, .Some(super_type), _) => {
+        parent := ids.same_of(super_type)
+        ids.parent[name] = parent
+        children[parent] = children.get(parent).unwrap_or([]).append(name)
+      },
+      _ => {},
+    }
+  }
+
+  // 0 is not the type of any object.
+  n := Numbering.{ ids, next: 1 }
+  for td in distinct {
+    name := type_def_name(td)
+    if is_object(td) and !n.ids.parent.has(name) {
+      n = .number(name, children)
+    }
+  }
+  n.ids
+}
+
+fn number(n: Numbering, name: String, children: Dict<String, Vector<String>>) Numbering {
+  n.ids.first[name] = n.next
+  n.next = .inc()
+  for child in children.get(name).unwrap_or([]) {
+    n = .number(child, children)
+  }
+  n.ids.last[name] = n.next - 1
+  n
+}
+
+fn is_object(td: TypeDef) Bool {
+  case td {
+    .FuncType(_, _, _) => false,
+    _ => true,
+  }
+}
+
+fn def_of(defs: Dict<String, TypeDef>, name: String) TypeDef {
+  case defs[name] {
+    .Some(td) => td,
+    .None => error("type_ids: missing type ${name}"),
+  }
+}
+
+pub fn same_of(ids: TypeIds, name: String) String {
+  case ids.same[name] {
+    .Some(s) => s,
+    .None => error("type_ids: unknown type ${name}"),
+  }
+}
+
+pub fn first_id(ids: TypeIds, name: String) Int {
+  case ids.first[ids.same_of(name)] {
+    .Some(id) => id,
+    .None => error("type_ids: no objects of type ${name}"),
+  }
+}
+
+pub fn last_id(ids: TypeIds, name: String) Int {
+  case ids.last[ids.same_of(name)] {
+    .Some(id) => id,
+    .None => error("type_ids: no objects of type ${name}"),
+  }
+}
+
+/// Whether every value of the type `name` also has the type `wanted`.
+pub fn is_subtype(ids: TypeIds, name: String, wanted: String) Bool {
+  a := ids.same_of(name)
+  b := ids.same_of(wanted)
+  a == b or ids.parent[a] == .Some(b)
+}
+
+// ── Structure as text ──────────────────────────────────────────────────
+// Types outside of the group appear by the name that stands for them, those inside by their
+// position.
+type Group = .{ ids: TypeIds, position: Dict<String, Int> }
+
+fn group_shape(ids: TypeIds, defs: Dict<String, TypeDef>, group: Vector<String>) String {
+  g := Group.{ ids, position: Dict.new() }
+  for name, i in group {
+    g.position[name] = i
+  }
+  (collect name in group {
+    g.def_shape(def_of(defs, name))
+  }).join(";")
+}
+
+fn def_shape(g: Group, td: TypeDef) String {
+  case td {
+    .Struct(_, fields, super_type, is_final) => {
+      parent := case super_type {
+        .Some(s) => g.name_shape(s),
+        .None => "",
+      }
+      "struct ${is_final} ${parent} ${fields.map(fn(f) { g.field_shape(f) }).join(",")}"
+    },
+    .EnumBase(_, _) => "struct false  ${g.field_shape(enum_tag_field())}",
+    .Array(_, field) => "array ${g.field_shape(field)}",
+    .FuncType(_, params, results) => "func ${g.val_shapes(params)}->${g.val_shapes(results)}",
+  }
+}
+
+fn field_shape(g: Group, f: FieldDef) String {
+  "${f.mutable} ${g.val_shape(f.ty)}"
+}
+
+fn val_shapes(g: Group, vts: Vector<ValType>) String {
+  vts.map(fn(vt) { g.val_shape(vt) }).join(",")
+}
+
+fn name_shape(g: Group, name: String) String {
+  case g.position[name] {
+    .Some(i) => "#${i}",
+    .None => g.ids.same_of(name),
+  }
+}
+
+fn val_shape(g: Group, vt: ValType) String {
+  case vt {
+    .I8 => "i8",
+    .I32 => "i32",
+    .I64 => "i64",
+    .F64 => "f64",
+    .Anyref => "null any",
+    .I31ref => "null i31",
+    .Funcref => "null func",
+    .Ref(nullable, ht) => {
+      null := if nullable {
+        "null "
+      } else {
+        ""
+      }
+      "${null}${g.heap_shape(ht)}"
+    },
+  }
+}
+
+fn heap_shape(g: Group, ht: HeapType) String {
+  case ht {
+    .Named(name) => g.name_shape(name),
+    .Any => "any",
+    .Eq => "eq",
+    .I31 => "i31",
+    .Func => "func",
+    .None_ => "none",
+    .Extern => "extern",
+  }
+}
+
+/// Function types that are the same have the same text.
+pub fn signature_text(ids: TypeIds, params: Vector<ValType>, results: Vector<ValType>) String {
+  g := Group.{ ids, position: Dict.new() }
+  "${g.val_shapes(params)}->${g.val_shapes(results)}"
+}

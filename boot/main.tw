@@ -68,9 +68,9 @@ run_cmd := command
   .add_option("target", "In project mode, the project entry to run")
 
 build_cmd := command
-  .make("build", "Compile to linked WAT or Wasm")
+  .make("build", "Compile to linked WAT or Wasm, or to C")
   .add_positional("file", "Path to a .tw source file (omit for project mode)")
-  .add_short_option("output", "o", "Output path (.wat or .wasm)")
+  .add_short_option("output", "o", "Output path (.wat, .wasm or .c)")
   .add_option(
     "target",
     "In project mode, the entry to build; also selects a lib entry with --lib/--node/--web",

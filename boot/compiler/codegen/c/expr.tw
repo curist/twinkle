@@ -1,0 +1,124 @@
+//! C expressions as trees, for the operands on the stack of a function body.
+//!
+//! The emitter has to know which locals an operand reads, since the operand must be stored
+//! before one of them changes. The tree tells, so nobody has to keep a list beside the text.
+
+pub type CExpr = {
+  Local(Int),
+  // Whatever else has a name: temporaries, functions, fields, types, the constant globals.
+  // Nothing here changes while an operand is on the stack.
+  Name(String),
+  // A number as C writes it. It may start with a minus.
+  Literal(String),
+  Unary(String, CExpr),
+  Infix(String, CExpr, CExpr),
+  Cast(String, CExpr),
+  // Macros are called like functions. Types and fields are arguments with a name.
+  Call(CExpr, Vector<CExpr>),
+  Conditional(CExpr, CExpr, CExpr),
+}
+
+pub fn local_name(i: Int) String {
+  "p${i}"
+}
+
+pub fn call(name: String, arguments: Vector<CExpr>) CExpr {
+  .Call(.Name(name), arguments)
+}
+
+pub fn number(n: Int) CExpr {
+  .Literal("${n}")
+}
+
+fn parts(e: CExpr) Vector<CExpr> {
+  case e {
+    .Local(_) => [],
+    .Name(_) => [],
+    .Literal(_) => [],
+    .Unary(_, x) => [x],
+    .Infix(_, x, y) => [x, y],
+    .Cast(_, x) => [x],
+    .Call(f, arguments) => [f].concat(arguments),
+    .Conditional(c, x, y) => [c, x, y],
+  }
+}
+
+pub fn reads(e: CExpr, local: Int) Bool {
+  case e {
+    .Local(i) => i == local,
+    _ => e.parts().any(fn(x) { x.reads(local) }),
+  }
+}
+
+pub fn reads_locals(e: CExpr) Bool {
+  case e {
+    .Local(_) => true,
+    _ => e.parts().any(reads_locals),
+  }
+}
+
+/// About how long the text is, without writing it.
+pub fn width(e: CExpr) Int {
+  own := case e {
+    .Local(i) => local_name(i).len(),
+    .Name(name) => name.len(),
+    .Literal(text) => text.len(),
+    .Unary(op, _) => op.len(),
+    // With parentheses, which most of these need.
+    .Infix(op, _, _) => op.len() + 4,
+    .Cast(ty, _) => ty.len() + 2,
+    .Call(_, arguments) => 2 * arguments.len(),
+    .Conditional(_, _, _) => 8,
+  }
+  e.parts().fold(own, fn(sum, x) { sum + x.width() })
+}
+
+/// The expression in C, for a place where nothing around it can take it apart: between
+/// parentheses or commas, or after `=`. Parentheses are only decided on here and below.
+pub fn text(e: CExpr) String {
+  case e {
+    .Local(i) => local_name(i),
+    .Name(name) => name,
+    .Literal(text) => text,
+    .Unary(op, x) => "${op}${x.after_prefix()}",
+    .Infix(op, x, y) => "${x.beside_infix()} ${op} ${y.beside_infix()}",
+    .Cast(ty, x) => "(${ty})${x.after_prefix()}",
+    .Call(f, arguments) => "${f.as_callee()}(${arguments.map(text).join(", ")})",
+    .Conditional(c, x, y) => "${c.beside_infix()} ? ${x.beside_infix()} : ${y.beside_infix()}",
+  }
+}
+
+fn in_parentheses(e: CExpr) String {
+  "(${e.text()})"
+}
+
+// Mixed operators always get parentheses. Few people know by heart how `&` and `==` bind, and
+// clang warns.
+fn beside_infix(e: CExpr) String {
+  case e {
+    .Infix(_, _, _) => e.in_parentheses(),
+    .Conditional(_, _, _) => e.in_parentheses(),
+    _ => e.text(),
+  }
+}
+
+// `- -1` must not become `--1`, and `(T)-1` looks like a subtraction.
+fn after_prefix(e: CExpr) String {
+  case e {
+    .Unary("-", _) => e.in_parentheses(),
+    .Literal(text) => if text.starts_with("-") {
+      e.in_parentheses()
+    } else {
+      text
+    },
+    _ => e.beside_infix(),
+  }
+}
+
+fn as_callee(e: CExpr) String {
+  case e {
+    .Name(name) => name,
+    .Call(_, _) => e.text(),
+    _ => e.in_parentheses(),
+  }
+}

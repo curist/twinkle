@@ -1,0 +1,48 @@
+//! Names of the module as C identifiers.
+
+type Names = .{ of: Dict<String, String>, taken: Dict<String, Bool> }
+
+/// A C identifier for each of `syms`, all different, that looks as much like it as possible.
+pub fn c_names(syms: Vector<String>) Dict<String, String> {
+  names := Names.{ of: Dict.new(), taken: Dict.new() }
+
+  // A name that is an identifier already is never given to another one.
+  for sym in syms {
+    if identifier(sym) == sym {
+      names.taken[sym] = true
+      names.of[sym] = sym
+    }
+  }
+
+  for sym in syms {
+    if !names.of.has(sym) {
+      base := identifier(sym)
+      name := base
+      n := 2
+      for names.taken.has(name) {
+        name = "${base}_${n}"
+        n = .inc()
+      }
+      names.taken[name] = true
+      names.of[sym] = name
+    }
+  }
+  names.of
+}
+
+/// `sym` with everything that C does not allow in a name made into `_`.
+pub fn identifier(sym: String) String {
+  out := ""
+  start := 0
+  for b, i in sym.utf8_bytes() {
+    if !(b.is_alnum() or b == '_') {
+      out = "${out}${sym.slice(start, i)}_"
+      start = i + 1
+    }
+  }
+  if start == 0 {
+    sym
+  } else {
+    "${out}${sym.slice(start, sym.len())}"
+  }
+}

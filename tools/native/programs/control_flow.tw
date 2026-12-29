@@ -1,0 +1,81 @@
+// Loops with several ways out, tables of jumps, blocks with values.
+fn name(n: Int) String {
+  case n {
+    0 => "zero",
+    1 => "one",
+    2 => "two",
+    3 => "three",
+    4 => "four",
+    5 => "five",
+    9 => "nine",
+    _ => "many",
+  }
+}
+
+println(
+  (collect i in -2..12 {
+    name(i)
+  }).join(" "),
+)
+
+fn search(grid: Vector<Vector<Int>>, x: Int) (Int, Int)? {
+  for row, i in grid {
+    for y, j in row {
+      if y == x {
+        return .Some((i, j))
+      }
+      if y > x {
+        break
+      }
+      if y < 0 {
+        continue
+      }
+    }
+  }
+  .None
+}
+
+grid := collect i in 0..10 {
+  collect j in 0..10 {
+    i * j
+  }
+}
+println("${search(grid, 42)} ${search(grid, 43)} ${search(grid, 0)}")
+n := 0
+for true {
+  n = n + 1
+  if n % 2 == 0 {
+    continue
+  }
+  if n > 50 {
+    break
+  }
+  defer {
+    println("end")
+  }
+  n = n + 3
+}
+println(n)
+primes := collect i in 2..200 {
+  prime := true
+  for k in 2..i {
+    if k * k > i {
+      break
+    }
+    if i % k == 0 {
+      prime = false
+      break
+    }
+  }
+  if !prime {
+    continue
+  }
+  i
+}
+println(primes)
+words := cond {
+  n > 100 => ["a"],
+  n > 50 => ["b", "c"],
+  _ => [],
+}
+println(words)

@@ -1,0 +1,219 @@
+//! The C signature of each function, chosen so that calls can give up the frame.
+//!
+//! Clang promises that only for a caller and a callee with the same signature. A chain of such
+//! calls can be of any length only if it goes round in a cycle, by name or through function
+//! values. So the functions of a cycle all get the same parameters: enough of each C type for
+//! any of them, and a call fills those that the callee does not have with zeros.
+//!
+//! A function value can lead to any function of its type that is used as a value. All of them
+//! share the signature of the type. Then a call through a function value needs no other form
+//! than one by name, and no trampoline.
+
+use compiler.codegen.c.values.{Types}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.graph_scc
+
+/// One letter for each parameter and result, see `values.letter`.
+pub type Signature = .{ params: String, results: String }
+
+pub type Signatures = .{ funcs: Dict<String, Signature>, func_types: Dict<String, Signature> }
+
+// The calls that give up the frame, and the functions used as values, of one or all functions.
+type Uses = .{ calls: Vector<String>, value_calls: Vector<String>, values: Dict<String, Bool> }
+
+// Functions and types that must have the same signature. Each leads to another one of its
+// class, and the last one stands for all.
+type Classes = .{ next: Dict<String, String> }
+
+pub fn signatures(ts: Types, linked: LinkedModule) Signatures {
+  own: Dict<String, Signature> = Dict.new()
+  type_of: Dict<String, String> = Dict.new()
+
+  for f in linked.funcs {
+    node := func_node(f.name)
+    own[node] = .{ params: ts.letters(f.params), results: ts.letters(f.results) }
+    type_of[f.name] = type_node(ts.ids.signature_text(f.params, f.results))
+  }
+
+  named_types: Dict<String, String> = Dict.new()
+  for td in linked.types {
+    case td {
+      .FuncType(name, params, results) => {
+        node := type_node(ts.ids.signature_text(params, results))
+        named_types[name] = node
+        own[node] = .{ params: ts.letters(params), results: ts.letters(results) }
+      },
+      _ => {},
+    }
+  }
+
+  // An edge for each call that gives up the frame, and from each function type to the
+  // functions that its values can be.
+  edges: Dict<String, Vector<String>> = Dict.new()
+  values: Dict<String, Bool> = Dict.new()
+  for f in linked.funcs {
+    uses := uses_of(f.body, Uses.{ calls: [], value_calls: [], values })
+    values = uses.values
+    targets := uses.calls
+      .filter(fn(name) { type_of.has(name) })
+      .map(func_node)
+      .concat(uses.value_calls.map(fn(name) { named_types.get(name).unwrap_or("") }))
+    if targets.len() > 0 {
+      edges[func_node(f.name)] = targets
+    }
+  }
+  for g in linked.globals {
+    values = uses_of(g.init, Uses.{ calls: [], value_calls: [], values }).values
+  }
+
+  classes := Classes.{ next: Dict.new() }
+  for name in values.keys() {
+    case type_of[name] {
+      .Some(ty) => {
+        edges[ty] = edges.get(ty).unwrap_or([]).append(func_node(name))
+
+        // Values of types that no call names have no signature of their own.
+        if own.has(ty) {
+          classes = .join(func_node(name), ty)
+        }
+      },
+      .None => {},
+    }
+  }
+
+  component: Dict<String, Int> = Dict.new()
+  for members, i in graph_scc.strongly_connected(own.keys(), edges) {
+    for node in members {
+      component[node] = i
+    }
+  }
+  for node, targets in edges {
+    for target in targets {
+      if component[node] == component[target] and own.has(target) and own.has(node) {
+        classes = .join(node, target)
+      }
+    }
+  }
+
+  chosen := classes.common_signatures(own)
+  signature_of := fn(node: String) Signature {
+    case chosen[classes.class_of(node)] {
+      .Some(sig) => sig,
+      .None => error("C backend: no signature for ${node}"),
+    }
+  }
+  out := Signatures.{ funcs: Dict.new(), func_types: Dict.new() }
+  for f in linked.funcs {
+    out.funcs[f.name] = signature_of(func_node(f.name))
+  }
+  for name, node in named_types {
+    out.func_types[name] = signature_of(node)
+  }
+  for imp in linked.imports {
+    out.funcs[imp.as_sym] = .{ params: ts.letters(imp.params), results: ts.letters(imp.results) }
+  }
+  out
+}
+
+fn func_node(name: String) String {
+  "f ${name}"
+}
+
+fn type_node(text: String) String {
+  "t ${text}"
+}
+
+fn uses_of(body: Vector<Instr>, uses: Uses) Uses {
+  for instr in body {
+    case instr {
+      .ReturnCall(sym) => uses.calls = .append(sym),
+      .ReturnCallRef(ty) => uses.value_calls = .append(ty),
+      .RefFunc(sym) => uses.values[sym] = true,
+      .If(_, then_body, else_body) => uses = uses_of(else_body, uses_of(then_body, uses)),
+      .Block(_, _, inner) => uses = uses_of(inner, uses),
+      .Loop(_, _, inner) => uses = uses_of(inner, uses),
+      _ => {},
+    }
+  }
+  uses
+}
+
+fn class_of(cs: Classes, node: String) String {
+  for true {
+    case cs.next[node] {
+      .Some(n) => node = n,
+      .None => break,
+    }
+  }
+  node
+}
+
+fn join(cs: Classes, a: String, b: String) Classes {
+  from := cs.class_of(a)
+  to := cs.class_of(b)
+  if from != to {
+    cs.next[from] = to
+  }
+  cs
+}
+
+fn common_signatures(cs: Classes, own: Dict<String, Signature>) Dict<String, Signature> {
+  common: Dict<String, Signature> = Dict.new()
+  for node, sig in own {
+    class := cs.class_of(node)
+    common[class] = case common[class] {
+      .Some(so_far) => .{ params: common_params(so_far.params, sig.params), results: sig.results },
+      .None => sig,
+    }
+  }
+  common
+}
+
+// Parameters that both `a` and `b` fit in.
+fn common_params(a: String, b: String) String {
+  if a == b {
+    return a
+  }
+  out := ""
+  for letter in ["r", "l", "i", "f", "d"] {
+    in_a := a.count(letter)
+    in_b := b.count(letter)
+    most := if in_a > in_b {
+      in_a
+    } else {
+      in_b
+    }
+    out = "${out}${letter.repeat(most)}"
+  }
+  out
+}
+
+/// Where the parameters `own` of a function are among those of its signature: the n-th of a
+/// C type is the n-th of that type there.
+pub fn places(sig: Signature, own: String) Vector<Int> {
+  next: Dict<String, Int> = Dict.new()
+  collect i in 0..own.len() {
+    letter := own.slice(i, i + 1)
+    at := next.get(letter).unwrap_or(0)
+    for sig.params.slice(at, at + 1) != letter {
+      at = .inc()
+    }
+    next[letter] = at + 1
+    at
+  }
+}
+
+pub fn func_signature(sigs: Signatures, sym: String) Signature {
+  case sigs.funcs[sym] {
+    .Some(sig) => sig,
+    .None => error("C backend: unknown function ${sym}"),
+  }
+}
+
+pub fn type_signature(sigs: Signatures, sym: String) Signature {
+  case sigs.func_types[sym] {
+    .Some(sig) => sig,
+    .None => error("C backend: unknown function type ${sym}"),
+  }
+}

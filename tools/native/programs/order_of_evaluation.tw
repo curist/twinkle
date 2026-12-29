@@ -1,0 +1,91 @@
+// Values that are needed later stay as they were when a call or a write changes where they
+// came from, and errors come at the right time.
+count := Cell.new(0)
+
+fn next() Int {
+  count.set(count.get() + 1)
+  count.get()
+}
+
+fn say(s: String) Int {
+  println(s)
+  next()
+}
+
+type Pair = .{ a: Int, b: Int, c: Int }
+
+total := 10
+
+fn bump() Int {
+  count.set(count.get() * 10)
+  count.get()
+}
+
+println(count.get() + next() * 100 + count.get() * next())
+p := Pair.{ a: say("a"), b: say("b") - say("c"), c: count.get() + bump() + count.get() }
+println("${p.a} ${p.b} ${p.c}")
+
+i := 5
+j := i
+  + {
+    i = i * 2
+    i
+  }
+  + i
+println("${i} ${j}")
+
+xs := [1, 2, 3]
+old := xs
+y := xs[0]
+  + {
+    xs[0] = 50
+    xs[0]
+  }
+  + xs[0]
+println("${y} ${old[0]} ${xs[0]}")
+
+fn swap(n: Int, a: Int, b: Int, c: String) String {
+  if n == 0 {
+    return "${a} ${b} ${c}"
+  }
+  return swap(
+    n - 1,
+    b,
+    a + b,
+    if a > b {
+      "x"
+    } else {
+      c
+    },
+  )
+}
+
+println(swap(20, 0, 1, "c"))
+
+fn both(a: Bool, b: Bool) String {
+  "${a
+    and {
+      println("right of and")
+      b
+    }} ${a
+    or {
+      println("right of or")
+      b
+    }}"
+}
+
+for a in [true, false] {
+  for b in [true, false] {
+    println(both(a, b))
+  }
+}
+
+fn fails(n: Int) Int {
+  if n > 0 {
+    error("fails ${n}")
+  } else {
+    1
+  }
+}
+
+println([say("before"), fails(1), say("never")].len())
