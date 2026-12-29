@@ -11,7 +11,7 @@ use @std.proc
 
 use compiler.base_env.{add_internal_builtins, builtin_env, reserved_stdlib_type_origin}
 use compiler.checker
-use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
@@ -494,10 +494,9 @@ fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_interna
       .ExternType(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
         diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
       },
-      // These functions read and write any address.
-      .ExternFunction(decl) => if !is_internal and decl.module == raw_memory.namespace {
+      .ExternFunction(decl) => if !is_internal and is_for_library(decl.module) {
         diags = .append(
-          diag.error(decl.span, "`${raw_memory.namespace}` is only for the library of Twinkle"),
+          diag.error(decl.span, "`${decl.module}` is only for the library of Twinkle"),
         )
       },
       _ => {},

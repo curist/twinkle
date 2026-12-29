@@ -12,8 +12,9 @@ use compiler.codegen.c.module.{emit_c}
 use compiler.codegen.c.names.{c_names}
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
+use compiler.codegen.c.versions.{is_in_c, versions_in_c}
 use compiler.codegen.codegen
-use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.native_collector.{link_collector}
 use tests.helpers.programs
@@ -464,7 +465,7 @@ fn test_a_program() Result<Void, String> {
   assert.is_true(c.contains("int main("))
 }
 
-// `twinkle.h` has the functions for raw memory, for real addresses. The ones for Wasm are left out.
+// C has the functions for raw memory, for real addresses. The ones for Wasm are left out.
 fn test_raw_memory() Result<Void, String> {
   c := try c_of(
     program(
@@ -477,7 +478,59 @@ fn test_raw_memory() Result<Void, String> {
     ),
   )
   try assert.is_true(c.contains("= twinkle_raw__load64(p0);"))
-  assert.is_false(c.contains("twinkle_raw__load64(int64_t"))
+  try assert.is_true(c.contains("\nint64_t twinkle_raw__load64(int64_t p0);"))
+  assert.equal(body_of(c, "twinkle_raw__load64"), [])
+}
+
+// A function with a version in C that the runtime no longer has would be written twice, or in
+// Wasm only, and nobody would notice.
+fn test_versions_in_c_belong_to_the_runtime() Result<Void, String> {
+  modules := codegen.runtime_modules([])
+  linked := try link(modules, .None).map_err(fn(_) { "the runtime does not link" })
+  for v in versions_in_c() {
+    m := try modules.find(fn(m) { m.namespace == v.namespace }).ok_or("no module ${v.namespace}")
+    for name in v.functions {
+      if !m.exports.any(fn(e) { e.wasm_name == name }) {
+        return .Err("${v.namespace} has no `${name}` any more, but there is a version in C")
+      }
+    }
+    for name in v.functions.concat(v.helpers) {
+      sym := linked_symbol(v.namespace, name)
+      if !linked.funcs.any(fn(f) { f.name == sym }) {
+        return .Err("no function ${sym}")
+      }
+      try assert.is_true(is_in_c(sym))
+    }
+  }
+
+  // None of the functions for raw memory may be written as it is for Wasm.
+  for f in linked.funcs {
+    if f.name.starts_with("twinkle_raw__") and !is_in_c(f.name) {
+      return .Err("${f.name} has no version in C")
+    }
+  }
+  assert.is_false(is_in_c("rt_str__concat"))
+}
+
+fn test_strings_use_the_versions_in_c() Result<Void, String> {
+  artifacts := try programs.compile_source(
+    "a := [\"b\", \"a\"].sort().join(\"\")\nprintln(a.index_of(\"b\"))\nprintln(a.starts_with(\"a\") or a == \"c\")",
+  )
+  linked := programs.link(artifacts)
+  c := try c_of(linked)
+  for name in ["rt_str__eq", "rt_str__cmp", "twinkle_text__find", "twinkle_text__same_at"] {
+    // Wasm needs the shared version of each.
+    if !linked.funcs.any(fn(f) { f.name == name }) {
+      return .Err("the program does not call ${name}")
+    }
+    if c.contains("TW_LOCAL int32_t ${name}(") or body_of(c, name) != [] {
+      return .Err("${name} is written")
+    }
+    try assert.is_true(c.contains(" ${name}(tw_ref p0, "))
+  }
+
+  // It has no version in C.
+  assert.is_false(body_of(c, "twinkle_text__order") == [])
 }
 
 // What the collector reads: for each type its size and its references, and the globals with one.
@@ -560,6 +613,8 @@ pub fn suite() runner.Suite {
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("host functions have types", test_host_functions_have_types)
     .test("raw memory", test_raw_memory)
+    .test("versions in C belong to the runtime", test_versions_in_c_belong_to_the_runtime)
+    .test("strings use the versions in C", test_strings_use_the_versions_in_c)
     .test("the collector knows all references", test_the_collector_knows_all_references)
     .test("the collector is in native programs only", test_the_collector_is_in_native_programs_only)
     .test("a program", test_a_program)

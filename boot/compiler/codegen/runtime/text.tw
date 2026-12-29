@@ -1,0 +1,187 @@
+//! twinkle_text: looking for text in text, for the methods of `String`.
+//!
+//! `boot/prelude/string.tw` reaches these functions as externs of the module `twinkle_text`, which
+//! only the library may declare. The versions here go byte by byte. A native program has its own
+//! `find` and `same_at` (`tools/native/twinkle_text.h`), which compare many bytes at a time, and
+//! must give the same results.
+
+use compiler.codegen.runtime.string_layout.{
+  LoadedBytes, byte_of, bytes_NULL, get_LENGTH, string_NULL,
+}
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, WasmModule}
+
+pub namespace := "twinkle_text"
+
+pub fn module() WasmModule {
+  funcs := [find_fn(), same_at_fn(), order_fn()]
+  .{
+    namespace,
+    types: [],
+    imports: [
+      ImportDef.{
+        module: "rt.str",
+        name: "cmp",
+        as_sym: "rt_str__cmp",
+        params: [string_NULL, string_NULL],
+        results: [.I32],
+      },
+    ],
+    funcs,
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: funcs.map(fn(f) { ExportDef.{ wasm_name: f.name, func_sym: f.name } }),
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}
+
+// The last position in the string `s` where all of `part` still fits, or a negative number.
+fn last_place(s: Int, part: Int) Vector<Instr> {
+  [.LocalGet(s), get_LENGTH, .LocalGet(part), get_LENGTH, .I32Sub]
+}
+
+// Whether the position in local `at`, of 64 bits, is not one from 0 to `last`.
+fn outside(at: Int, last: Vector<Instr>) Vector<Instr> {
+  [Instr.LocalGet(at), .I64Const(0), .I64LtS, .LocalGet(at)]
+    .concat(last)
+    .concat([.I64ExtendI32S, .I64GtS, .I32Or])
+}
+
+// Goes on behind the loop if the bytes of `s` at `at` are not those of `part`, from the byte `j`
+// of `part` on. `at` and `j` are locals of 32 bits.
+fn compare_from(s: LoadedBytes, at: Int, part: LoadedBytes, length: Int, j: Int, differ: String) Instr {
+  .Block(
+    "same",
+    .None,
+    [
+      .Loop(
+        "next_byte",
+        .None,
+        [Instr.LocalGet(j), .LocalGet(length), .I32GeS, .BrIf("same")]
+          .concat(s.byte([.LocalGet(at), .LocalGet(j), .I32Add]))
+          .concat(part.byte([.LocalGet(j)]))
+          .concat([
+            .I32Ne,
+            .BrIf(differ),
+            .LocalGet(j),
+            .I32Const(1),
+            .I32Add,
+            .LocalSet(j),
+            .Br("next_byte"),
+          ]),
+      ),
+    ],
+  )
+}
+
+// find(s, part, from) -> the first position from `from` on where `part` begins in `s`, or -1
+//
+// Also -1 if `part` does not fit in what follows `from`, or `from` is not a position in `s`. A
+// `part` without bytes is at `from`.
+fn find_fn() FuncDef {
+  // Locals: p3=i, p4=last, p5=j, p6=length of part, p7=first byte of part, p8=bytes of s, p9=bytes of part
+  s := LoadedBytes.{ local: 8 }
+  part := LoadedBytes.{ local: 9 }
+  .{
+    name: "find",
+    params: [string_NULL, string_NULL, .I64],
+    results: [.I64],
+    locals: [.I32, .I32, .I32, .I32, .I32, bytes_NULL, bytes_NULL],
+    body: last_place(0, 1)
+      .append(.LocalSet(4))
+      .concat(outside(2, [.LocalGet(4)]))
+      .concat([
+        .If(.None, [.I64Const(-1), .Return], []),
+        .LocalGet(1),
+        get_LENGTH,
+        .LocalTee(6),
+        .I32Eqz,
+        .If(.None, [.LocalGet(2), .Return], []),
+        .LocalGet(2),
+        .I32WrapI64,
+        .LocalSet(3),
+      ])
+      .concat(byte_of([.LocalGet(1)], [.I32Const(0)]))
+      .append(.LocalSet(7))
+      .concat(s.load([.LocalGet(0)]))
+      .concat(part.load([.LocalGet(1)]))
+      .concat([
+        .Loop(
+          "next_place",
+          .None,
+          [
+            Instr.Block(
+              "differ",
+              .None,
+              s
+                .byte([.LocalGet(3)])
+                .concat([
+                  .LocalGet(7),
+                  .I32Ne,
+                  .BrIf("differ"),
+                  .I32Const(1),
+                  .LocalSet(5),
+                  compare_from(s, 3, part, 6, 5, "differ"),
+                  .LocalGet(3),
+                  .I64ExtendI32S,
+                  .Return,
+                ]),
+            ),
+            .LocalGet(3),
+            .I32Const(1),
+            .I32Add,
+            .LocalTee(3),
+            .LocalGet(4),
+            .I32LeS,
+            .BrIf("next_place"),
+          ],
+        ),
+        .I64Const(-1),
+      ]),
+  }
+}
+
+// same_at(s, at, part) -> i32 — whether the bytes of `s` from `at` on begin with `part`
+//
+// 0 if `part` does not fit there, also for an `at` that is not a position in `s`.
+fn same_at_fn() FuncDef {
+  // Locals: p3=start, p4=j, p5=length of part, p6=bytes of s, p7=bytes of part
+  s := LoadedBytes.{ local: 6 }
+  part := LoadedBytes.{ local: 7 }
+  .{
+    name: "same_at",
+    params: [string_NULL, .I64, string_NULL],
+    results: [.I32],
+    locals: [.I32, .I32, .I32, bytes_NULL, bytes_NULL],
+    body: outside(1, last_place(0, 2))
+      .concat([
+        .If(.None, [.I32Const(0), .Return], []),
+        .LocalGet(1),
+        .I32WrapI64,
+        .LocalSet(3),
+        .LocalGet(2),
+        get_LENGTH,
+        .LocalSet(5),
+      ])
+      .concat(s.load([.LocalGet(0)]))
+      .concat(part.load([.LocalGet(2)]))
+      .concat([
+        .Block("differ", .None, [compare_from(s, 3, part, 5, 4, "differ"), .I32Const(1), .Return]),
+        .I32Const(0),
+      ]),
+  }
+}
+
+// order(a, b) -> -1, 0 or 1: what `<` and `>` use, as an `Int`
+fn order_fn() FuncDef {
+  .{
+    name: "order",
+    params: [string_NULL, string_NULL],
+    results: [.I64],
+    locals: [],
+    body: [.LocalGet(0), .LocalGet(1), .Call("rt_str__cmp"), .I64ExtendI32S],
+  }
+}

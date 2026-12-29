@@ -15,7 +15,7 @@
 
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
-use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
   ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
@@ -68,12 +68,17 @@ fn qualify(prefix: String, sym: String) String {
   "${prefix}__${sym}"
 }
 
+/// The name that the function `sym` of the module `namespace` has in a linked module.
+pub fn linked_symbol(namespace: String, sym: String) String {
+  qualify(ns_prefix(namespace), sym)
+}
+
 fn retain_final_exports(ns: String) Bool {
   // Runtime module exports are only a linker-internal resolution surface.
   // Keeping them in the final flat module creates duplicate public export
   // names like `len` across rt.str / rt.arr / rt.dict.
   // codegen.intrinsics exports are also internal-only helpers.
-  !ns.starts_with("rt.") and ns != "codegen.intrinsics" and ns != raw_memory.namespace
+  !ns.starts_with("rt.") and ns != "codegen.intrinsics" and !is_for_library(ns)
 }
 
 // ── Rename map helpers ─────────────────────────────────────────────────

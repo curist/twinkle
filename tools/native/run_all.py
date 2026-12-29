@@ -33,6 +33,7 @@ TOGETHER = {
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
+    'text': ([f'{HERE}/text_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
 }
 # On its own: it prints times that should mean something, and needs much memory.

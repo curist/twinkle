@@ -1,4 +1,5 @@
 use @std.testing as runner
+
 use tests.suites.api_cell_suite
 use tests.suites.api_dict_suite
 use tests.suites.api_option_result_suite
@@ -18,6 +19,7 @@ use tests.suites.source_suite
 use tests.suites.stdlib_host_suite
 use tests.suites.stdlib_path_suite
 use tests.suites.stdlib_testing_suite
+use tests.suites.string_search_suite
 
 runner.run_all([
   lib_json_suite.suite(),
@@ -33,6 +35,7 @@ runner.run_all([
   api_cell_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
+  string_search_suite.suite(),
   api_dict_suite.suite(),
   api_range_iterator_suite.suite(),
   stdlib_path_suite.suite(),

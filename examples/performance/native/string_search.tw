@@ -1,0 +1,148 @@
+// Comparing strings, and looking for text in them.
+use .harness
+use .harness.{Benchmark}
+
+/// `count` different strings of `length` bytes. They differ in the last six only.
+fn similar(count: Int, length: Int) Vector<String> {
+  start := "some/folder/".repeat(length / 12 + 1).slice(0, length - 6)
+  numbers := harness.shuffled(harness.hidden(15), count)
+  numbers.map(fn(n) {
+    "${start}${100000 + n}"
+  })
+}
+
+/// The same texts again, in new strings.
+fn copies(texts: Vector<String>) Vector<String> {
+  texts.map(fn(s) { s.slice(0, 1).concat(s.slice(1, s.len())) })
+}
+
+fn write_log(count: Int) String {
+  lines := collect i in 0..count {
+    "2026-01-${i % 28 + 1} worker ${i * 7919 % 97}: request ${i} took ${i * i % 1000} ms, ok"
+  }
+  lines.join("\n")
+}
+
+fn count_equal(a: Vector<String>, b: Vector<String>, start: Int) Int {
+  sum := start
+  for s, i in a {
+    if s == b[i] {
+      sum = harness.mix(sum, i)
+    }
+  }
+  sum
+}
+
+fn count_less(xs: Vector<String>, start: Int) Int {
+  sum := start
+  for i in 1..xs.len() {
+    if xs[i - 1] < xs[i] {
+      sum = harness.mix(sum, i)
+    }
+  }
+  sum
+}
+
+fn count_in_dict(keys: Vector<String>) Int {
+  counts: Dict<String, Int> = Dict.new()
+  for key, i in keys {
+    counts[key] = counts[key].unwrap_or(0) + i
+  }
+  counts.values().fold(0, harness.mix)
+}
+
+fn prefixes(xs: Vector<String>, start: Int) Int {
+  sum := start
+  for x, i in xs {
+    if x.starts_with("some/") and x.ends_with("7") {
+      sum = harness.mix(sum, i)
+    }
+  }
+  sum
+}
+
+fn find_in_each(xs: Vector<String>, part: String, start: Int) Int {
+  sum := start
+  for x in xs {
+    sum = harness.mix(sum, x.index_of(part).unwrap_or(-1))
+  }
+  sum
+}
+
+fn total(parts: Vector<String>) Int {
+  parts.fold(0, fn(sum, part) { harness.mix(sum, part.len()) })
+}
+
+/// `ops` is for one time, and `run` gets the number of the time.
+fn case_of(name: String, times: Int, ops: Int, run: fn(Int) Int) Benchmark {
+  .{
+    name,
+    size: times,
+    ops: times * ops,
+    run: fn(n) {
+      sum := 0
+      for r in 0..n {
+        sum = harness.mix(sum, run(r))
+      }
+      sum
+    },
+  }
+}
+
+short := similar(1000, 8)
+
+short_copies := copies(short)
+
+long := similar(1000, 1000)
+
+long_copies := copies(long)
+
+paths := similar(2000, 40)
+
+// Each of 500 keys eight times.
+keys := harness
+  .random_ints(harness.hidden(16), 4000, 500)
+  .map(fn(n) {
+    "customer ${n}"
+  })
+
+log := write_log(harness.hidden(2000))
+
+log_lines := log.lines()
+
+// The first two and the last two letters of `worst_part` are the same as here at every place.
+worst_text := "a".repeat(harness.hidden(20000))
+
+worst_part := "a".repeat(10).concat("b").concat("a".repeat(10))
+
+harness.run_all([
+  case_of("equal_short", 100, 1000, fn(r) { count_equal(short, short_copies, r) }),
+  case_of("equal_long", 20, 1000, fn(r) { count_equal(long, long_copies, r) }),
+  case_of("order_short", 100, 999, fn(r) { count_less(short, r) }),
+  case_of("order_long", 20, 999, fn(r) { count_less(long, r) }),
+  case_of("sort_names", 2, 2000, fn(_) { total(paths.sort()) }),
+  case_of("count_in_dict", 4, 4000, fn(_) { count_in_dict(keys) }),
+  case_of("find_line", 10, log.len(), fn(r) { log.index_of("request ${1980 + r} ").unwrap() }),
+  case_of("find_byte", 10, log.len(), fn(r) { log.index_of("#").unwrap_or(r) }),
+  case_of("find_worst", 5, 20000, fn(r) { worst_text.index_of(worst_part).unwrap_or(r) }),
+  case_of("count_word", 5, log.len(), fn(_) { log.count("request") }),
+  case_of("replace_word", 5, log.len(), fn(_) { log.replace("request", "answer").len() }),
+  case_of("prefixes", 20, 2000, fn(r) { prefixes(paths, r) }),
+  case_of(
+    "find_in_short",
+    20,
+    2000,
+    fn(r) {
+      find_in_each(paths, "1${r}", r)
+    },
+  ),
+  case_of(
+    "split_fields",
+    1,
+    2000 * 8,
+    fn(_) {
+      log_lines.fold(0, fn(sum, line) { harness.mix(sum, total(line.split(" "))) })
+    },
+  ),
+  case_of("split_lines", 5, 2000, fn(_) { total(log.lines()) }),
+])

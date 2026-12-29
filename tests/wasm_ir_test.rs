@@ -210,6 +210,55 @@ fn test_link_missing_export_error() {
     ));
 }
 
+/// The prelude declares functions of the runtime with `extern`. If the runtime is linked, they are
+/// no imports, unlike those of a module that only the host has.
+#[test]
+fn test_extern_of_a_linked_module_is_resolved() {
+    let import = |module: &str| ImportDef {
+        module: module.into(),
+        name: "f".into(),
+        as_sym: format!("{module}_f"),
+        params: vec![],
+        results: vec![],
+    };
+    let func = |name: &str, body: Vec<Instr>| FuncDef {
+        name: name.into(),
+        params: vec![],
+        results: vec![],
+        locals: vec![],
+        body,
+    };
+    let mut runtime = ModuleIR::new("twinkle_text");
+    runtime.funcs.push(func("f", vec![]));
+    runtime.exports.push(ExportDef {
+        wasm_name: "f".into(),
+        func_sym: "f".into(),
+    });
+    let mut user = ModuleIR::new("user");
+    user.imports.push(import("twinkle_text"));
+    user.imports.push(import("console"));
+    user.funcs.push(func(
+        "main",
+        vec![
+            Instr::Call("twinkle_text_f".into()),
+            Instr::Call("console_f".into()),
+        ],
+    ));
+
+    let externs = ["twinkle_text".to_string(), "console".to_string()].into();
+    let linked =
+        twinkle::wasm::linker::link_with_extern_modules(vec![runtime, user], None, &externs)
+            .expect("link should succeed");
+    let imported: Vec<&str> = linked.imports.iter().map(|i| i.module.as_str()).collect();
+    assert_eq!(imported, ["console"]);
+    let main = linked
+        .funcs
+        .iter()
+        .find(|f| f.name.ends_with("main"))
+        .unwrap();
+    assert!(matches!(&main.body[0], Instr::Call(sym) if sym == "twinkle_text__f"));
+}
+
 #[test]
 fn test_link_rewrites_if_block_loop_result_ref_types() {
     let mut m = ModuleIR::new("user");

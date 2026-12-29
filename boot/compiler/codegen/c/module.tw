@@ -7,6 +7,7 @@
 //! - `body`, `instructions`: function bodies
 //! - `collector`: its functions, and what it has to know about the program
 //! - `host`: the host functions that exist in C
+//! - `versions`: the functions of the runtime that exist in C as well
 //! - `names`, `literals`: identifiers and constants
 
 use compiler.codegen.c.body.{empty_body, start_label}
@@ -17,12 +18,13 @@ use compiler.codegen.c.expr.{local_name}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.instructions.{Context, Global, unsupported_instr}
 use compiler.codegen.c.literals.{string_lines}
-use compiler.codegen.c.names.{c_names, identifier, is_raw}
+use compiler.codegen.c.names.{c_names, identifier}
 use compiler.codegen.c.signatures.{Signature, places, signatures}
 use compiler.codegen.c.values.{
   Types, convention, field_name, function_type, parameter_types, result_type, type_of_letter,
   types_of,
 }
+use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
@@ -41,7 +43,7 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
 
   ts := types_of(linked.types)
   ctx := module_context(ts, linked)
-  written := linked.funcs.filter(fn(f) { !is_raw(f.name) })
+  written := linked.funcs.filter(fn(f) { !is_in_c(f.name) })
   parts := parts_of(collect f in written {
     function_lines(ctx, f)
   })
@@ -52,12 +54,17 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
   ]
     .concat(type_lines(ts, linked.types))
     .append("#include \"twinkle_host.h\"")
+    .append("#include \"twinkle_text.h\"")
     .concat(shape_lines(ctx, linked))
     .concat(stub_lines(ts, linked.imports))
     .concat(data_lines(ctx, linked))
     .concat(global_lines(ctx, linked))
-    .concat(collect f in written {
-      "${head(ctx, f)};"
+    .concat(collect f in linked.funcs {
+      if is_in_c(f.name) {
+        "${head_without_linkage(ctx, f)};"
+      } else {
+        "${head(ctx, f)};"
+      }
     })
   for part, i in parts {
     lines = .append("\n#if TW_PART(${i})").concat(part).append("#endif")
@@ -147,7 +154,7 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
     ctx.func_results[imp.as_sym] = imp.results
   }
   for f in linked.funcs {
-    if is_raw(f.name) {
+    if is_in_c(f.name) {
       ctx.names[f.name] = f.name
     }
     ctx.func_params[f.name] = f.params
@@ -323,7 +330,7 @@ fn function_with_head(ctx: Context, head: String, f: FuncDef) Vector<String> {
 fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModule) Vector<String> {
   ctx := module_context(types_of(collector.types), collector)
   for name, c_name in collector_names(collector) {
-    if !is_raw(name) {
+    if !is_in_c(name) {
       ctx.names[name] = c_name
     }
   }

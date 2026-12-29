@@ -201,6 +201,7 @@ use .suites.stdlib_testing_suite
 use .suites.string_edge_cases_suite
 use .suites.string_literal_suite
 use .suites.string_room_suite
+use .suites.string_search_suite
 use .suites.strip_debug_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
@@ -250,6 +251,7 @@ runner.run_all([
   api_cell_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
+  string_search_suite.suite(),
   api_dict_suite.suite(),
   api_set_suite.suite(),
   api_float_suite.suite(),

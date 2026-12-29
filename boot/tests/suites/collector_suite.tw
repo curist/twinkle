@@ -59,6 +59,11 @@ fn test_not_for_programs() Result<Void, String> {
   try rejected("extern twinkle_raw fn load64(at: Int) Int\nprintln(twinkle_raw.load64(8))", reason)
   try rejected("pub extern twinkle_raw {\n  fn store8(at: Int, value: Int)\n}", reason)
   try rejected("println(twinkle_raw.load64(8))", "twinkle_raw")
+  try rejected(
+    "extern twinkle_text fn order(a: String, b: String) Int",
+    "`twinkle_text` is only for the library",
+  )
+  try rejected("println(twinkle_text.order(\"a\", \"b\"))", "twinkle_text")
   try rejected("use collector.raw", "Cannot resolve module")
   try rejected("use @std.collector.raw", "Cannot resolve module")
   try rejected("use @collector.raw", "Cannot resolve module")

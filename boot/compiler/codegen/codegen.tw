@@ -36,6 +36,7 @@ use compiler.codegen.runtime.flat_vec
 use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.str as rt_str
+use compiler.codegen.runtime.text as text_search
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.share_locals.{share_locals}
 use compiler.codegen.stack_check.{check_stack}
@@ -84,6 +85,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     rt_core.module(records, true),
     cg_intrinsics.module(),
     raw_memory.module(),
+    text_search.module(),
   ]
 }
 
@@ -230,6 +232,7 @@ pub fn runtime() Runtime {
       rt_dict.module(),
       rt_buf.module(),
       raw_memory.module(),
+      text_search.module(),
     ]),
     intrinsics: complete([cg_intrinsics.module()])[0],
   }

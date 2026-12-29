@@ -1,0 +1,137 @@
+// Comparing strings, and looking for text in them. Native programs do this with functions in C
+// (tools/native/twinkle_text.h), and Wasm goes byte by byte, so what is printed here compares the two.
+// collect every 97
+use @std.buffer
+
+// Any bytes, also ones that no text in UTF-8 has.
+fn text_of(bytes: Vector<Int>) String {
+  b := buffer.new(bytes.len() + 1)
+  for byte, i in bytes {
+    b.set_byte(i, byte)
+  }
+  text := b.to_string(0, bytes.len())
+  b.free()
+  text
+}
+
+fn random_bytes(seed: Int, count: Int, letters: Vector<Int>) Vector<Int> {
+  state := seed
+  collect _ in 0..count {
+    state = state * 6364136223846793005 + 1442695040888963407
+    letters[(state >> 33 & 0xffff) % letters.len()]
+  }
+}
+
+fn mix(sum: Int, n: Int) Int {
+  sum * 31 + n & 0xffffffffffff
+}
+
+fn number(b: Bool) Int {
+  if b {
+    1
+  } else {
+    0
+  }
+}
+
+fn order_number(o: Order) Int {
+  case o {
+    .Lt => 1,
+    .Eq => 2,
+    .Gt => 3,
+  }
+}
+
+// All that can be asked about the order of two strings, as one number.
+fn compared(sum: Int, a: String, b: String) Int {
+  sum = mix(sum, order_number(a.compare(b)))
+  sum = mix(sum, number(a == b))
+  sum = mix(sum, number(a < b) + 2 * number(a <= b))
+  mix(sum, number(a > b) + 2 * number(a >= b))
+}
+
+fn searched(sum: Int, s: String, part: String) Int {
+  sum = mix(sum, s.index_of(part).unwrap_or(-1) + 1)
+  sum = mix(sum, number(s.contains(part)) + 2 * number(s.starts_with(part)))
+  sum = mix(sum, number(s.ends_with(part)))
+  sum = mix(sum, s.count(part))
+  for piece in s.split(part) {
+    sum = mix(sum, piece.len())
+  }
+  sum
+}
+
+lengths := [0, 1, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64, 1000]
+
+for n in lengths {
+  bytes := random_bytes(n, n, [0, 97, 128, 255])
+  s := text_of(bytes)
+  sum := compared(compared(0, s, s), s, text_of(bytes))
+  for at in 0..n.min(64) {
+    // In a long text the last bytes.
+    place := n - 1 - at
+    for byte in [0, 127, 128, 255] {
+      changed := bytes
+      changed[place] = byte
+      sum = compared(compared(sum, s, text_of(changed)), text_of(changed), s)
+    }
+    start := text_of(bytes.slice(0, place))
+    sum = compared(compared(sum, s, start), start, s)
+  }
+  println("a difference at each place, ${n} bytes: ${sum}")
+}
+
+seed := 1
+for letters in [[97], [97, 98], [0, 255], [0, 1, 127, 192, 255]] {
+  for n in lengths {
+    s := text_of(random_bytes(seed, n, letters))
+    found := 0
+    sum := 0
+    for m in [1, 2, 3, 7, 16, 17, 18, 33] {
+      seed = .inc()
+      part := text_of(random_bytes(seed, m, letters))
+      found = found + number(s.contains(part))
+      sum = compared(searched(sum, s, part), s, part)
+      if m <= n {
+        from := seed * 7 % (n - m + 1)
+        sum = searched(sum, s, s.slice(from, from + m))
+      }
+    }
+    println("random text, letters ${letters}, ${n} bytes: ${found} ${sum}")
+  }
+}
+
+// `part` at each place, and one that differs in the middle only.
+for m in [1, 2, 3, 16, 17] {
+  part := "[".concat("x".repeat(m)).slice(0, m - 1).concat("]")
+  near := "[".concat("y".repeat(m)).slice(0, m - 1).concat("]")
+  sum := 0
+  for before in 0..36 {
+    for after in [0, 1, 15, 16] {
+      s := "x".repeat(before).concat(part).concat("x".repeat(after))
+      sum = searched(searched(sum, s, part), s, near)
+    }
+  }
+  println("${part} at each place: ${sum}")
+}
+
+// The bytes of both can be in the same array, where those of the longer one go on after the end
+// of the other.
+text := "a text of some length, ".concat("with room")
+longer := text.concat(" at its end")
+println(compared(compared(0, text, longer), longer, text))
+for part in [longer, " at its end", "room at", "m ", "", "with room", "a text"] {
+  println(
+    "${text.index_of(part)} ${text.starts_with(part)} ${text.ends_with(part)} ${text.count(part)}",
+  )
+}
+println(longer.starts_with(text))
+println("".ends_with("much longer than the empty text"))
+
+names := collect i in 0..40 {
+  "name ${i * 7919 % 101}${"é".repeat(i % 3)}"
+}
+println(names.sort().join(","))
+println("a, b,, c".split(", ").join("|"))
+println("one\r\ntwo\n\nthree\r".lines().join("|"))
+println("some text, some more text".replace("some", "any"))
