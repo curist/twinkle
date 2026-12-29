@@ -1,16 +1,16 @@
 //! DiagKind → Report renderer.
 //!
 //! `to_report(kind, ctx)` converts a structured DiagKind into a Report
-//! ready for terminal rendering (M3). Type names are resolved via
-//! `ctx.env` when available; `ty_to_string` is used as a fallback.
+//! ready for terminal rendering (M3). Type names come from the diagnostic
+//! or `ctx.env`; a type that neither knows shows as its id.
 //!
 //! `ctx.module` is carried for future use by renderers that need
 //! enclosing-function context via `find_path` (none of the current
 //! variants require it, but M5 may add them).
 
 use compiler.ast.{Module}
-use compiler.mono_type.{MonoType, ty_to_string}
-use compiler.resolver.{ResolvedEnv, is_tuple_type_name}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{ResolvedEnv, ty_to_string_named}
 use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind, ErrorDiag, WarningDiag}
 use lib.source.registry.{FileRegistry}
@@ -28,52 +28,18 @@ pub type RenderCtx = .{
 
 // ── Internal helpers ──────────────────────────────────────────────────
 fn fmt_ty(ty: MonoType, ctx: RenderCtx) String {
-  case ty {
-    .Named(tid, args) => {
-      name := resolve_type_name(tid.id, ctx)
-
-      if args.len() == 0 {
-        name
-      } else {
-        joined := collect a in args {
-          fmt_ty(a, ctx)
-        }
-
-        if is_tuple_type_name(name) {
-          "(${joined.join(", ")})"
-        } else {
-          "${name}<${joined.join(", ")}>"
-        }
-      }
-    },
-    _ => case ctx.env {
-      .Some(env) => env.ty_to_string_env(ty),
-      .None => ty_to_string(ty),
-    },
-  }
+  ty_to_string_named(ty, fn(tid) { ctx.type_name(tid) })
 }
 
-fn resolve_type_name(id: Int, ctx: RenderCtx) String {
-  // 1. diagnostic-local snapshot
-  case ctx.type_names {
-    .Some(names) => case names[id] {
-      .Some(n) => return n,
-      .None => {},
-    },
-    .None => {},
-  }
+// The names that came with the diagnostic go first. They are those of its module.
+fn type_name(ctx: RenderCtx, tid: TypeId) String? {
+  own := ctx.type_names.and_then(fn(names) { names[tid.id] })
 
-  // 2. render context env
-  case ctx.env {
-    .Some(env) => case env.find_type_name(.{ id }) {
-      .Some(n) => return n,
-      .None => {},
-    },
-    .None => {},
+  if own.is_some() {
+    own
+  } else {
+    ctx.env.and_then(fn(env) { env.find_type_name(tid) })
   }
-
-  // 3. debug fallback
-  "Named(${id})"
 }
 
 fn primary(span: Span, label: String?) SpanLabel {

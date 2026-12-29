@@ -315,6 +315,34 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "type names within other types come from the snapshot",
+      fn() {
+        shape := MonoType.Named(.{ id: 99 }, [])
+        names: Dict<Int, String> = Dict.new()
+        names[99] = "Shape"
+        names[98] = "Tuple2"
+        names[97] = "Canvas"
+        snapshot_ctx := ctx()
+        snapshot_ctx.type_names = .Some(names)
+        cases: Vector<(MonoType, String)> = [
+          (.Optional(shape), "Shape?"),
+          (.Vector(.Optional(shape)), "Vector<Shape?>"),
+          (.Dict(.String, shape), "Dict<String, Shape>"),
+          (.Result(shape, .ExternRef(.{ id: 97 })), "Result<Shape, Canvas>"),
+          (.Function([shape], .Vector(shape)), "fn(Shape) Vector<Shape>"),
+          (.Optional(.Named(.{ id: 98 }, [.Optional(shape), .Bool])), "(Shape?, Bool)?"),
+        ]
+
+        for (ty, expected) in cases {
+          kind := DiagKind.Error(.MissingField(.{ span: s(0, 10), name: "y", ty }))
+          title := diag_render.to_report(kind, snapshot_ctx).title
+          try assert.is_true(title.contains("`${expected}`"))
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "primary label span matches the diagnostic span",
       fn() {
         kind := DiagKind.Error(.UndefinedVar(.{ span: s(7, 14), name: "bar" }))

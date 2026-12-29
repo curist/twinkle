@@ -63,6 +63,7 @@ Most of these were wrong or lost silently in 0.20.0.
   a `case` on a `Float` was already.
 - "Remove unused import" in the editor removes only the name it says. If a `use` has several unused
   names, a second action removes all of them.
+- Type errors name the types within others: `Shape?`, where they had `Named(21)?`.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
 
 ## Changed after 0.21.1

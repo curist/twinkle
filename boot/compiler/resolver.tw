@@ -3489,15 +3489,21 @@ fn mono_contains_circular(env: ResolvedEnv, ty: MonoType, visited: Dict<Int, Boo
   }
 }
 
-// Environment-aware type stringifier — resolves Named(id) to actual type names.
-// Use this for user-facing diagnostics.
 /// True for the compiler-known tuple record names, whose `Named` types render
 /// with the `(A, B)` sugar in diagnostics rather than `Tuple2<A, B>`.
 pub fn is_tuple_type_name(name: String) Bool {
   name == "Tuple2" or name == "Tuple3" or name == "Tuple4"
 }
 
+/// The type as written in source, with the names that `env` has. For diagnostics.
 pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
+  ty_to_string_named(ty, fn(tid) { env.find_type_name(tid) })
+}
+
+/// The type as written in source. A type that `name_of` does not know shows as its id.
+pub fn ty_to_string_named(ty: MonoType, name_of: fn(TypeId) String?) String {
+  shown := fn(inner: MonoType) { ty_to_string_named(inner, name_of) }
+
   case ty {
     .Int => "Int",
     .Float => "Float",
@@ -3506,47 +3512,29 @@ pub fn ty_to_string_env(env: ResolvedEnv, ty: MonoType) String {
     .String => "String",
     .Void => "Void",
     .Anyref_ => "Anyref",
-    .ExternRef(tid) => case env.find_type_name(tid) {
-      .Some(n) => n,
-      .None => "ExternRef(${tid.id})",
-    },
+    .ExternRef(tid) => name_of(tid).unwrap_or("ExternRef(${tid.id})"),
     .Never => "Never",
     .Var(n) => shown_type_var(n),
     .MetaVar(id) => "?${id}",
-    .Vector(inner) => "Vector<${env.ty_to_string_env(inner)}>",
-    .Dict(k, v) => "Dict<${env.ty_to_string_env(k)}, ${env.ty_to_string_env(v)}>",
+    .Vector(inner) => "Vector<${shown(inner)}>",
+    .Dict(k, v) => "Dict<${shown(k)}, ${shown(v)}>",
     .Optional(inner) => case inner {
       // `fn(Int) Int?` is a function that returns an option.
-      .Function(_, _) => "Option<${env.ty_to_string_env(inner)}>",
-      _ => "${env.ty_to_string_env(inner)}?",
+      .Function(_, _) => "Option<${shown(inner)}>",
+      _ => "${shown(inner)}?",
     },
-    .Result(ok, err) => "Result<${env.ty_to_string_env(ok)}, ${env.ty_to_string_env(err)}>",
+    .Result(ok, err) => "Result<${shown(ok)}, ${shown(err)}>",
     .Named(tid, args) => {
-      name := case env.find_type_name(tid) {
-        .Some(n) => n,
-        .None => "Named(${tid.id})",
-      }
+      name := name_of(tid).unwrap_or("Named(${tid.id})")
+      joined := args.map(shown).join(", ")
 
-      if args.len() == 0 {
-        name
-      } else {
-        joined := collect a in args {
-          env.ty_to_string_env(a)
-        }
-
-        if is_tuple_type_name(name) {
-          "(${joined.join(", ")})"
-        } else {
-          "${name}<${joined.join(", ")}>"
-        }
+      cond {
+        args.len() == 0 => name,
+        is_tuple_type_name(name) => "(${joined})",
+        _ => "${name}<${joined}>",
       }
     },
-    .Function(params, ret) => {
-      joined := collect p in params {
-        env.ty_to_string_env(p)
-      }
-      "fn(${joined.join(", ")}) ${env.ty_to_string_env(ret)}"
-    },
+    .Function(params, ret) => "fn(${params.map(shown).join(", ")}) ${shown(ret)}",
     .ErrorType => "<error>",
   }
 }
