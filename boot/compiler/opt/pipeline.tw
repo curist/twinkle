@@ -16,6 +16,7 @@ use compiler.opt.copy_prop.{copy_propagate_with_pinned}
 use compiler.opt.dead_let.{dead_let_elim_with_pinned}
 use compiler.opt.defer_elim.{eliminate_defers}
 use compiler.opt.inline.{find_helpers, inline_helpers}
+use compiler.opt.record_parameters.{add_second_versions}
 use compiler.opt.records_in_variables.{records_in_variables}
 use compiler.resolver.{ResolvedEnv}
 
@@ -246,13 +247,26 @@ pub fn optimize_module(module: AnfModule) AnfModule {
 /// Keeps records in variables where that can be done, and simplifies what is changed by it. A
 /// literal in a field, such as the step of a range, often decides a branch.
 pub fn optimize_with_records(module: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) AnfModule {
-  changed := records_in_variables(module, env, builtins)
+  first_new := module.functions.len()
+  added := add_second_versions(module, env, builtins)
+  module = added.module
+  changed := records_in_variables(module, env, builtins, added.versions)
+  if proc.env("TWINKLE_TIMINGS").is_some() {
+    eprintln(
+      "[time:opt] second versions: ${added.tried} functions walked ${added.walks} times, ${added.versions.len()} versions",
+    )
+  }
+  for i in first_new..module.functions.len() {
+    if !changed.has(i) {
+      changed[i] = module.functions[i]
+    }
+  }
   if changed.len() == 0 {
     return module
   }
   ctx := optimizer_context(module)
   for i, f in changed {
-    module.functions[i] = optimize_function_with_context(f, ctx).func
+    module.functions[i] = optimize_function_with_context(added.without_frames(f), ctx).func
   }
   module
 }

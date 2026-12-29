@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -24,6 +24,7 @@ help:
 	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make library-check     Compare the library with models in Python (tools/library_check)\n'
 	@printf '  make records-in-variables-mistakes  Check that the tests of that pass notice mistakes in it\n'
+	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
@@ -63,6 +64,11 @@ fuzz:
 # the target/twk that exists.
 records-in-variables-mistakes:
 	python3 tools/records_in_variables_mistakes.py
+
+# Mistakes in the second versions of functions, which take the fields of records, each of which the
+# tests have to notice, for the target/twk that exists.
+record-parameters-mistakes:
+	python3 tools/record_parameters_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.
