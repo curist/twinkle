@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.13)
 
 project(tree-sitter-twinkle
-        VERSION "0.1.6"
+        VERSION "0.1.7"
         DESCRIPTION "Twinkle grammar for tree-sitter"
         HOMEPAGE_URL "https://github.com/curist/twinkle"
         LANGUAGES C)
