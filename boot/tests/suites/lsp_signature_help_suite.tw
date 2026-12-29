@@ -2,6 +2,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.json
+use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
@@ -18,6 +19,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
+    client: client_capabilities.none(),
     diagnostics_tier: .Full,
     parse_dirty_uris: Dict.new(),
     full_dirty: false,

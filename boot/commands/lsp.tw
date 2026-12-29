@@ -28,7 +28,6 @@ type LoopCtx = .{
   shared: Cell<server_core.State>,
   gen: Cell<Int>,
   progress: Cell<Int>,
-  supports_progress: Cell<Bool>,
   chunks: Channel<Vector<Byte>>,
   chunk_acks: Channel<Bool>,
   diagnostics: Channel<Int>,
@@ -39,7 +38,6 @@ pub fn run_lsp_command(_parsed: ParseResult) {
     shared: Cell.new(server_core.initial_state()),
     gen: Cell.new(0),
     progress: Cell.new(0),
-    supports_progress: Cell.new(false),
     chunks: Channel.new(),
     chunk_acks: Channel.new(),
     diagnostics: Channel.bounded(8),
@@ -128,36 +126,8 @@ fn write_message(ctx: LoopCtx, out: json.Json) {
   stdout.write_text(framing.encode_message(out.stringify()))
 }
 
-fn note_client_capabilities(ctx: LoopCtx, message: protocol.Message) {
-  case message {
-    .Request(req) => if req.method == "initialize" and supports_work_done_progress(req.params) {
-      ctx.supports_progress.set(true)
-    },
-    _ => {},
-  }
-}
-
-fn supports_work_done_progress(params: json.Json?) Bool {
-  value := case params {
-    .Some(v) => v,
-    .None => return false,
-  }
-  caps := case value.decode(json.field("capabilities", json.raw())) {
-    .Ok(v) => v,
-    .Err(_) => return false,
-  }
-  window := case caps.decode(json.field("window", json.raw())) {
-    .Ok(v) => v,
-    .Err(_) => return false,
-  }
-  case window.decode(json.field("workDoneProgress", json.bool())) {
-    .Ok(v) => v,
-    .Err(_) => false,
-  }
-}
-
 fn begin_progress(ctx: LoopCtx, title: String, message: String, percentage: Int?) String {
-  if !ctx.supports_progress.get() {
+  if !ctx.shared.get().client.work_done_progress {
     return ""
   }
 
@@ -259,7 +229,6 @@ fn process_message(ctx: LoopCtx, next: inbox.Next) {
     _ => {},
   }
 
-  ctx.note_client_capabilities(next.message)
   before := ctx.shared.get()
   step := before.handle_message(next.message)
   ctx.shared.set(step.state)

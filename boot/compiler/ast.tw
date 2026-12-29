@@ -437,6 +437,81 @@ pub fn stmt_span(stmt: Stmt) Span {
 /// How the top level of a module declares a name.
 pub type Declared = { Exported, Private, InExtern(String), Nowhere }
 
+/// The record or enum of the module that a function is a method of, because its first parameter
+/// has that type. An alias in the same module stands for its type.
+pub fn method_owner(module: Module, decl: FunctionDecl) String? {
+  ty := try (try decl.params.get(0)).ty
+  name := try ty.type_head()
+
+  if decl.type_params.any(fn(p) { p.name == name }) {
+    return .None
+  }
+
+  module.aliased_type(name)
+}
+
+// The record or enum of the module that `name` stands for.
+fn aliased_type(module: Module, name: String) String? {
+  seen: Vector<String> = []
+
+  for !seen.contains(name) {
+    seen = .append(name)
+    decl := try module.type_named(name)
+
+    case decl.def {
+      .Record(_) => return .Some(name),
+      .Sum(_) => return .Some(name),
+      .Alias(ty) => name = try ty.type_head(),
+      .ErrorDef(_) => return .None,
+    }
+  }
+
+  .None
+}
+
+/// The first type that the module declares with this name.
+pub fn type_named(module: Module, name: String) TypeDecl? {
+  for item in module.items {
+    case item {
+      .Type(decl) => if decl.name == name {
+        return .Some(decl)
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+/// The first function that the module declares with this name.
+pub fn function_named(module: Module, name: String) FunctionDecl? {
+  for item in module.items {
+    case item {
+      .Function(decl) => if decl.name == name {
+        return .Some(decl)
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+// `Box` of `Box<Int>`, if it has no module before it.
+fn type_head(ty: TypeExpr) String? {
+  path := case ty.kind {
+    .Path(found) => found,
+    .Applied(found, _) => found,
+    _ => return .None,
+  }
+
+  if path.segments.len() == 1 {
+    .Some(path.segments[0])
+  } else {
+    .None
+  }
+}
+
 /// Whether another module can import `name`. Types start with an uppercase letter, functions
 /// and values do not, so a name says which of them it means.
 pub fn declared(module: Module, name: String) Declared {

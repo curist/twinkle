@@ -1,0 +1,218 @@
+//! The program as it would be after some edits, and the errors that it would have then.
+//!
+//! What breaks is not decided by rules. The changed text is analyzed like any other, so
+//! whatever can go wrong is found, also what nobody thought of.
+
+use compiler.imports
+use compiler.query.cache
+use compiler.query.diagnostics
+use compiler.query.diagnostics.{Diagnostic, DocumentInput, WorkspaceInput}
+use lib.source.identity
+use lib.source.span.{Span}
+
+pub type FileEdit = .{ uri: String, span: Span, new_text: String }
+
+/// `entries` are the files that the analysis of the project starts from.
+pub type Program = .{
+  entries: Vector<String>,
+  project_root: String,
+  documents: Vector<DocumentInput>,
+}
+
+/// The changed text of a file. `edits` are in the order of the text.
+pub type ChangedFile = .{ path: String, uri: String, source: String, edits: Vector<FileEdit> }
+
+pub fn path_of_uri(uri: String) String {
+  case identity.from_file_uri(uri) {
+    .Ok(id) => id.path,
+    .Err(_) => identity.from_path(uri).path,
+  }
+}
+
+pub fn canonical(p: Program, path: String) String {
+  imports.canonical_module_path(path, imports.make_canonical_roots(p.project_root))
+}
+
+/// A file as a message names it.
+pub fn shown_path(p: Program, path: String) String {
+  root := "${p.project_root}/"
+  parts := path.split("/")
+
+  if path.starts_with(root) {
+    path.slice(root.len(), path.len())
+  } else {
+    parts[parts.len() - 1]
+  }
+}
+
+pub fn open_paths(p: Program) Vector<String> {
+  p.documents.map(fn(d) { p.canonical(path_of_uri(d.uri)) })
+}
+
+pub fn first_line(d: Diagnostic) String {
+  d.message.split("\n")[0]
+}
+
+pub fn line_of(source: String, offset: Int) Int {
+  source.slice(0, offset).split("\n").len()
+}
+
+// ── The changed program ─────────────────────────────────────────────
+/// Group edits that are sorted by file and place.
+pub fn changed_files(p: Program, store: cache.Store, edits: Vector<FileEdit>) Vector<ChangedFile> {
+  files: Vector<ChangedFile> = []
+
+  for edit in edits {
+    last := files.len() - 1
+
+    if last >= 0 and files[last].uri == edit.uri {
+      files[last].edits = .append(edit)
+      continue
+    }
+
+    path := p.canonical(path_of_uri(edit.uri))
+    source := store.latest_parsed(path).map(fn(parsed) { parsed.source }).unwrap_or("")
+    files = .append(.{ path, uri: edit.uri, source, edits: [edit] })
+  }
+
+  files
+}
+
+pub fn changed_text(file: ChangedFile) String {
+  parts: Vector<String> = []
+  at := 0
+
+  for edit in file.edits {
+    parts = .append(file.source.slice(at, edit.span.start)).append(edit.new_text)
+    at = edit.span.end
+  }
+
+  parts.append(file.source.slice(at, file.source.len())).join("")
+}
+
+/// The program in which `files` have their changed text.
+pub fn with_changes(p: Program, files: Vector<ChangedFile>) Program {
+  changed: Dict<String, Bool> = Dict.new()
+  documents := collect file in files {
+    changed[path_of_uri(file.uri)] = true
+    DocumentInput.{ uri: file.uri, text: file.changed_text(), version: .None }
+  }
+
+  for d in p.documents {
+    if !changed.has(path_of_uri(d.uri)) {
+      documents = .append(d)
+    }
+  }
+
+  p.documents = documents
+  p
+}
+
+/// The files to analyze so that everything is seen that `paths` can have an effect on.
+pub fn all_starts(p: Program, paths: Vector<String>) Vector<String> {
+  p.entries.map(fn(uri) { p.canonical(path_of_uri(uri)) }).concat(p.open_paths()).concat(paths)
+}
+
+pub type Analysis = .{ cache: cache.Store, errors: Vector<Diagnostic> }
+
+pub fn analyze(p: Program, store: cache.Store, entry: String) diagnostics.WorkspaceAnalysisResult {
+  diagnostics.analyze_workspace(
+    store,
+    WorkspaceInput.{
+      entry_uri: identity.from_path(entry).uri,
+      project_root: p.project_root,
+      open_documents: p.documents,
+    },
+  )
+}
+
+/// Analyze the program of each of `starts` that is not a part of an earlier one.
+pub fn analyze_all(p: Program, store: cache.Store, starts: Vector<String>) Analysis {
+  errors: Vector<Diagnostic> = []
+  reached: Dict<String, Bool> = Dict.new()
+
+  for start in starts {
+    if reached.has(start) {
+      continue
+    }
+
+    out := p.analyze(store, start)
+    store = out.cache
+    errors = .concat(out.diagnostics.filter(fn(d) { d.severity == .Error }))
+
+    for path in out.modules.unwrap_or([start]) {
+      reached[path] = true
+    }
+  }
+
+  .{ cache: store, errors }
+}
+
+// ── Errors ──────────────────────────────────────────────────────────
+/// An error after the edits, with the file that it is in if that is one of the changed ones, and
+/// its place before the edits.
+pub type NewError = .{ diagnostic: Diagnostic, file: ChangedFile?, place: Int }
+
+/// The errors after the edits that are not at a place that had one of its kind before.
+pub fn new_errors(files: Vector<ChangedFile>, before: Vector<Diagnostic>, after: Vector<Diagnostic>) Vector<
+  NewError,
+> {
+  known: Dict<String, Bool> = Dict.new()
+
+  for d in before {
+    known["${path_of_uri(d.uri)}:${start_of(d)}:${d.stage}"] = true
+  }
+
+  collect d in after {
+    path := path_of_uri(d.uri)
+    file := files.find(fn(f) { path_of_uri(f.uri) == path })
+    place := file.map(fn(f) { f.old_place(start_of(d)) }).unwrap_or(start_of(d))
+
+    if known.has("${path}:${place}:${d.stage}") {
+      continue
+    }
+
+    .{ diagnostic: d, file, place }
+  }
+}
+
+/// "`main.tw`, line 3 would have an error: ..". A file that the edits create has no lines yet.
+pub fn describe(p: Program, found: NewError) String {
+  line := found.file
+    .map(fn(f) {
+      if f.source == "" {
+        ""
+      } else {
+        ", line ${line_of(f.source, found.place)}"
+      }
+    })
+    .unwrap_or("")
+  "`${p.shown_path(path_of_uri(found.diagnostic.uri))}`${line} would have an error: ${first_line(
+    found.diagnostic,
+  )}"
+}
+
+fn start_of(d: Diagnostic) Int {
+  d.span.map(fn(s) { s.start }).unwrap_or(0)
+}
+
+fn old_place(file: ChangedFile, place: Int) Int {
+  moved := 0
+
+  for edit in file.edits {
+    start := edit.span.start + moved
+
+    if place <= start {
+      break
+    }
+
+    // Inside what an edit wrote.
+    if place < start + edit.new_text.len() {
+      return edit.span.start
+    }
+
+    moved = moved + edit.new_text.len() - edit.span.len()
+  }
+
+  place - moved
+}

@@ -9,6 +9,7 @@ use compiler.query.cache
 use lib.source.diagnostics
 use lib.source.identity
 use lib.source.overlay
+use lib.source.report
 use lib.source.report.{FixEdit}
 use lib.source.rewrite
 use lib.source.span
@@ -41,7 +42,7 @@ pub fn suite() runner.Suite {
     .test(
       "apply_edits: single range replacement",
       fn() {
-        out := lint.apply_edits("abcdef", [FixEdit.{ start: 1, end: 3, replacement: "X" }])
+        out := report.apply_edits("abcdef", [FixEdit.{ start: 1, end: 3, replacement: "X" }])
         try assert.equal(out, "aXdef")
         .Ok({})
       },
@@ -66,7 +67,7 @@ pub fn suite() runner.Suite {
           FixEdit.{ start: 0, end: 1, replacement: "" },
           FixEdit.{ start: 4, end: 6, replacement: "Z" },
         ]
-        out := lint.apply_edits("abcdef", edits)
+        out := report.apply_edits("abcdef", edits)
         try assert.equal(out, "bcdZ")
         .Ok({})
       },
@@ -75,15 +76,15 @@ pub fn suite() runner.Suite {
       "apply_edits: new lines end like those of the source",
       fn() {
         edits := [FixEdit.{ start: 3, end: 4, replacement: "x\ny" }]
-        try assert.equal(lint.apply_edits("a\r\nb\r\n", edits), "a\r\nx\r\ny\r\n")
-        try assert.equal(lint.apply_edits("a \nb\n", edits), "a \nx\ny\n")
+        try assert.equal(report.apply_edits("a\r\nb\r\n", edits), "a\r\nx\r\ny\r\n")
+        try assert.equal(report.apply_edits("a \nb\n", edits), "a \nx\ny\n")
         .Ok({})
       },
     )
     .test(
       "apply_edits: insertion (start == end)",
       fn() {
-        out := lint.apply_edits("ac", [FixEdit.{ start: 1, end: 1, replacement: "b" }])
+        out := report.apply_edits("ac", [FixEdit.{ start: 1, end: 1, replacement: "b" }])
         try assert.equal(out, "abc")
         .Ok({})
       },
@@ -594,7 +595,7 @@ pub fn suite() runner.Suite {
       "apply_edits: redundant-print-stringify edit replaces only the argument",
       fn() {
         src := "println(\"\${foo}\")\n"
-        out := lint.apply_edits(src, [FixEdit.{ start: 8, end: 16, replacement: "foo" }])
+        out := report.apply_edits(src, [FixEdit.{ start: 8, end: 16, replacement: "foo" }])
         try assert.equal(out, "println(foo)\n")
         .Ok({})
       },

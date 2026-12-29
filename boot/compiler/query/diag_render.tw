@@ -294,6 +294,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some(d.other.unwrap_or("already defined")),
     ),
+    .MethodNameTaken(d) => .{
+      severity: .Error,
+      title: "duplicate function definition: `${d.name}`",
+      labels: [primary(d.span, .Some("already defined"))],
+      help_lines: diag.method_name_taken_help(d.name, d.first_type, d.type_name),
+    },
     .MissingImport(d) => .{
       severity: .Error,
       title: diag.missing_import_title(d.name, d.module_name, d.reason),

@@ -1,0 +1,73 @@
+//! What the client can do, as far as an answer of the server depends on it.
+
+use lib.json
+
+pub type ClientCapabilities = .{
+  // It shows the progress of long work.
+  work_done_progress: Bool,
+  // An edit may create a file.
+  creates_files: Bool,
+  // A server may say more about its code actions than that it has some.
+  code_action_options: Bool,
+  // It asks for the edit of an action once the user has chosen it.
+  resolves_edits: Bool,
+  // It can show an action that is not possible, with the reason.
+  disabled_actions: Bool,
+}
+
+/// A client that says nothing.
+pub fn none() ClientCapabilities {
+  .{
+    work_done_progress: false,
+    creates_files: false,
+    code_action_options: false,
+    resolves_edits: false,
+    disabled_actions: false,
+  }
+}
+
+/// Read the parameters of `initialize`. What is missing or not understood is not there.
+pub fn from_initialize(params: json.Json?) ClientCapabilities {
+  capabilities := case params {
+    .Some(value) => at(value, ["capabilities"]),
+    .None => return none(),
+  }
+  workspace_edit := ["workspace", "workspaceEdit"]
+  code_action := ["textDocument", "codeAction"]
+  .{
+    work_done_progress: has(capabilities, ["window", "workDoneProgress"]),
+    creates_files: has(capabilities, workspace_edit.append("documentChanges"))
+      and lists(capabilities, workspace_edit.append("resourceOperations"), "create"),
+    code_action_options: at(capabilities, code_action.append("codeActionLiteralSupport")) != .Null,
+    resolves_edits: lists(
+      capabilities,
+      code_action.concat(["resolveSupport", "properties"]),
+      "edit",
+    ),
+    disabled_actions: has(capabilities, code_action.append("disabledSupport")),
+  }
+}
+
+/// What the server says about its code actions.
+pub fn code_action_provider(client: ClientCapabilities) json.Json {
+  if !client.code_action_options {
+    return .Bool(true)
+  }
+
+  json.object([
+    json.kv("codeActionKinds", json.array([.Str("quickfix"), .Str("refactor.move")])),
+    json.kv("resolveProvider", .Bool(true)),
+  ])
+}
+
+fn at(value: json.Json, keys: Vector<String>) json.Json {
+  keys.fold(value, fn(found, key) { found.decode(json.field(key, json.raw())).unwrap_or(.Null) })
+}
+
+fn has(value: json.Json, keys: Vector<String>) Bool {
+  at(value, keys).decode(json.bool()).unwrap_or(false)
+}
+
+fn lists(value: json.Json, keys: Vector<String>, wanted: String) Bool {
+  at(value, keys).decode(json.string().list()).unwrap_or([]).contains(wanted)
+}

@@ -1627,6 +1627,27 @@ pub fn duplicate_type(module: Module, name: String, span: Span) diag.DiagKind {
   )
 }
 
+// The error for a function whose name an earlier one of the module has.
+fn duplicate_function(module: Module, decl: FunctionDecl) diag.DiagKind {
+  taken_by := module.function_named(decl.name).and_then(fn(first) { module.method_owner(first) })
+
+  case module.method_owner(decl) {
+    .Some(type_name) => case taken_by {
+      .Some(first_type) => if first_type != type_name {
+        return .Error(
+          .MethodNameTaken(.{ span: decl.span, name: decl.name, type_name, first_type }),
+        )
+      },
+      .None => {},
+    },
+    .None => {},
+  }
+
+  .Error(
+    .DuplicateName(.{ span: decl.span, kind: "function definition", name: decl.name, other: .None }),
+  )
+}
+
 fn unresolved_type_binding(env: ResolvedEnv, name: String) Bool {
   entry := case env.lookup_type(name) {
     .Some(found) => found,
@@ -1702,13 +1723,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         }
       },
       .Function(decl) => if seen_fns.has(decl.name) {
-        diags = .append(
-          .Error(
-            .DuplicateName(
-              .{ span: decl.span, kind: "function definition", name: decl.name, other: .None },
-            ),
-          ),
-        )
+        diags = .append(duplicate_function(module, decl))
       } else {
         seen_fns[decl.name] = true
       },

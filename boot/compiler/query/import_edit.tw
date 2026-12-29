@@ -6,6 +6,7 @@ use compiler.fmt.printer.{import_group, import_sort_key}
 use compiler.imports
 use compiler.lexer
 use compiler.parser
+use compiler.unused_imports.{ImportEdit}
 use lib.source.report.{FixEdit}
 use lib.text.lines
 
@@ -68,6 +69,30 @@ pub fn insert_import(module: Module, decl: UseDecl, source: String) FixEdit {
   }
 }
 
+/// Add declarations below the imports that are sorted together with the first one. The module must
+/// have some.
+pub fn insert_below_imports(module: Module, text: String, source: String) FixEdit {
+  newline := lines.newline_of(source)
+  end := first_imports(module).fold(0, fn(at, decl) { at.max(decl.span.end) })
+  insertion(
+    end_with_comment(source, end),
+    "${newline}${newline}${lines.with_newlines(text, newline)}",
+  )
+}
+
+/// Take out an import, or the names of it that the edit leaves out.
+pub fn import_removal(text: String, edit: ImportEdit) FixEdit {
+  .{
+    start: edit.use_span.start,
+    end: if edit.replacement == "" {
+      lines.end_of_removed(text, edit.use_span.start, edit.use_span.end)
+    } else {
+      edit.use_span.end
+    },
+    replacement: edit.replacement,
+  }
+}
+
 fn insertion(at: Int, text: String) FixEdit {
   .{ start: at, end: at, replacement: text }
 }
@@ -80,14 +105,19 @@ fn item_text(item: ImportItem) String {
   }
 }
 
-// The statement as the formatter prints it.
-fn import_text(decl: UseDecl) String {
+/// The statement as the formatter prints it.
+pub fn import_text(decl: UseDecl) String {
   items := decl.items
     .map(fn(found) {
       ".{${found.map(item_text).join(", ")}}"
     })
     .unwrap_or("")
-  text := "use ${imports.format_import_path(decl)}${items}"
+  alias := decl.alias
+    .map(fn(name) {
+      " as ${name}"
+    })
+    .unwrap_or("")
+  text := "use ${imports.format_import_path(decl)}${items}${alias}"
   lexed := lexer.lex(text, 0)
   parsed := parser.parse_tokens(text, 0, lexed.value, lexed.diagnostics)
 

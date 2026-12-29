@@ -227,6 +227,25 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "MethodNameTaken: says how each type gets its own method",
+      fn() {
+        kind := DiagKind.Error(
+          .MethodNameTaken(
+            .{ span: s(1, 10), name: "to_string", type_name: "TextRange", first_type: "Position" },
+          ),
+        )
+        r := diag_render.to_report(kind, ctx())
+        try assert.equal(r.title, "duplicate function definition: `to_string`")
+        try assert.equal(
+          r.help_lines,
+          [
+            "`Position` and `TextRange` cannot both have a `to_string` in one file: move one of them to its own file",
+          ],
+        )
+        assert.equal(r.help_lines, kind.help_lines())
+      },
+    )
+    .test(
       "StringConcatOperator: suggests String.concat or interpolation",
       fn() {
         kind := DiagKind.Error(.StringConcatOperator(.{ span: s(1, 10) }))

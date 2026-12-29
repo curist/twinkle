@@ -421,6 +421,31 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a method name that two types want",
+      fn() {
+        types := "type A = .{ x: Int }\ntype B = { One, Two }\ntype C = A\ntype Box<T> = .{ v: T }\n"
+        help := fn(second: String) {
+          diags := resolve_src("${types}fn show(a: A) {}\nfn show(${second}) {}").diagnostics
+          diags
+            .find(fn(d) { d.message() == "duplicate function definition: show" })
+            .map(fn(d) { d.help_lines() })
+            .unwrap_or(["no error"])
+        }
+        try assert.equal(
+          help("b: B"),
+          ["`A` and `B` cannot both have a `show` in one file: move one of them to its own file"],
+        )
+        try assert.equal(help("b: Box<Int>").len(), 1)
+
+        // The same type, also by another name, or none of this module.
+        for second in ["a: A", "c: C", "n: Int", "", "a: A?", "b: Vector<B>"] {
+          try assert.equal(help(second), [])
+        }
+
+        .Ok({})
+      },
+    )
+    .test(
       "duplicate fn produces exactly one env entry",
       fn() {
         r := resolve_src("fn foo(x: Int) Int { x }\nfn foo(y: Int) Int { y }")

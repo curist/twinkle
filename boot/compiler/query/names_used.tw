@@ -1,0 +1,163 @@
+//! Which names of the top level each item of a module uses. It takes no types, so it also
+//! works for a module with errors.
+
+use compiler.ast.{
+  Block, Expr, Item, Module, Param, Pattern, RecordEntry, Stmt, TypeDef, TypeExpr, TypeParam,
+}
+use compiler.query.occurrence_build
+
+/// The names in an item so far. `locals` has the start of each name that is a local variable, and
+/// `type_params` the type parameters of the item.
+type Used = .{ locals: Dict<Int, Bool>, type_params: Vector<String>, names: Dict<String, Bool> }
+
+/// The names that the items of the module use, in the order of the items. They can be from the
+/// module itself, from an import, or built in. Of `geo.Point` and `Shape.Circle` it is the first
+/// part. A method or field that is used with a dot is not among them.
+pub fn names_used(module: Module) Vector<Vector<String>> {
+  locals: Dict<Int, Bool> = Dict.new()
+
+  for site in occurrence_build.build_lexical("", "", module).occurrences {
+    case site.symbol_key {
+      .Local(_, _) => locals[site.span.start] = true,
+      _ => {},
+    }
+  }
+
+  collect item in module.items {
+    Used.{ locals, type_params: [], names: Dict.new() }.in_item(item).names.keys()
+  }
+}
+
+fn note(used: Used, name: String) Used {
+  if !used.type_params.contains(name) {
+    used.names[name] = true
+  }
+
+  used
+}
+
+fn in_item(used: Used, item: Item) Used {
+  case item {
+    .Use(_) => used,
+    .Type(decl) => used.with_type_params(decl.type_params).in_type_def(decl.def),
+    .Function(decl) => used
+      .with_type_params(decl.type_params)
+      .in_signature(decl.params, decl.return_type)
+      .in_block(decl.body),
+    .ExternFunction(decl) => used.in_signature(decl.params, decl.return_type),
+    .ExternType(_) => used,
+    .Stmt(stmt) => used.in_stmt(stmt),
+    .ErrorItem(_) => used,
+  }
+}
+
+fn with_type_params(used: Used, params: Vector<TypeParam>) Used {
+  used.type_params = params.map(fn(p) { p.name })
+
+  for param in params {
+    for bound in param.bounds {
+      used = .in_types(bound.type_args)
+    }
+  }
+
+  used
+}
+
+fn in_signature(used: Used, params: Vector<Param>, return_type: TypeExpr?) Used {
+  params.fold(used, fn(acc: Used, p) { acc.in_annotation(p.ty) }).in_annotation(return_type)
+}
+
+fn in_type_def(used: Used, def: TypeDef) Used {
+  case def {
+    .Record(fields) => used.in_types(fields.map(fn(f) { f.ty })),
+    .Sum(variants) => variants.fold(used, fn(acc: Used, v) { acc.in_types(v.fields) }),
+    .Alias(ty) => used.in_type(ty),
+    .ErrorDef(_) => used,
+  }
+}
+
+fn in_annotation(used: Used, ty: TypeExpr?) Used {
+  ty.map(fn(found) { used.in_type(found) }).unwrap_or(used)
+}
+
+fn in_types(used: Used, types: Vector<TypeExpr>) Used {
+  types.fold(used, fn(acc: Used, ty) { acc.in_type(ty) })
+}
+
+fn in_type(used: Used, ty: TypeExpr) Used {
+  case ty.kind {
+    .Path(path) => used.in_path(path.segments),
+    .Applied(path, args) => used.in_path(path.segments).in_types(args),
+    .Function(params, ret) => used.in_types(params).in_type(ret),
+    .Record(fields) => used.in_types(fields.map(fn(f) { f.ty })),
+    .Sum(variants) => variants.fold(used, fn(acc: Used, v) { acc.in_types(v.fields) }),
+    .Optional(inner) => used.in_type(inner),
+    .Result(ok, err) => used.in_type(ok).in_type(err),
+    .Tuple(elems) => used.in_types(elems),
+    .ErrorType => used,
+  }
+}
+
+fn in_path(used: Used, segments: Vector<String>) Used {
+  segments.get(0).map(fn(name) { used.note(name) }).unwrap_or(used)
+}
+
+fn in_block(used: Used, block: Block) Used {
+  block.fold_block(used, in_stmt, in_expr)
+}
+
+fn in_stmt(used: Used, stmt: Stmt) Used {
+  case stmt {
+    .Let(ls) => {
+      used = .in_annotation(ls.ty)
+
+      if ls.is_rebind and !used.locals.has(ls.name_span.start) {
+        used = .note(ls.name)
+      }
+    },
+    .LetPattern(lp) => used = .in_annotation(lp.ty),
+    _ => {},
+  }
+
+  stmt.fold_stmt(used, in_expr, in_block)
+}
+
+fn in_expr(used: Used, expr: Expr) Used {
+  case expr.kind {
+    .Ident(name) => if !used.locals.has(expr.name_span.start) {
+      used = .note(name)
+    },
+    .Record(entries) => used = .in_entries(entries),
+    .NamedRecord(name, entries) => used = .in_path(name.split(".")).in_entries(entries),
+    .Case(_, arms, _) => used = arms.fold(used, fn(acc, arm) { acc.in_pattern(arm.pattern) }),
+    .Closure(params, return_type, _) => used = .in_signature(params, return_type),
+    _ => {},
+  }
+
+  expr.fold_parts(used, in_expr, in_block)
+}
+
+// `.{ name }` uses a value without an expression for it.
+fn in_entries(used: Used, entries: Vector<RecordEntry>) Used {
+  for entry in entries {
+    if entry.value.is_none() and !used.locals.has(entry.span.start) {
+      used = .note(entry.name)
+    }
+  }
+
+  used
+}
+
+fn in_pattern(used: Used, pat: Pattern) Used {
+  subs: Vector<Pattern> = case pat.kind {
+    .QualifiedVariant(path, _, args) => {
+      used = .in_path(path)
+      args
+    },
+    .Variant(_, args) => args,
+    .Tuple(elems) => elems,
+    .Literal(value) => return used.in_expr(value),
+    _ => [],
+  }
+  subs.fold(used, fn(acc: Used, sub) { acc.in_pattern(sub) })
+}

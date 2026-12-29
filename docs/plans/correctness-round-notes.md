@@ -64,6 +64,9 @@ Most of these were wrong or lost silently in 0.20.0.
 - "Remove unused import" in the editor removes only the name it says. If a `use` has several unused
   names, a second action removes all of them.
 - Type errors name the types within others: `Shape?`, where they had `Named(21)?`.
+- The editor can move a record or an enum with its methods to its own file, `geo/position.tw` for a
+  `Position` in `geo.tw`. It does so only if the program has no new error then. If two types of a module
+  want the same method name, the error says that this is the way.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
 - `for x in c`, `c[i]` and `c[i] = v` work on values of your own types, with the same methods that they need
   in a generic function: `len` and `at`, `iter`, `set_at`. They worked on a type parameter only. The error

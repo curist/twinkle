@@ -1,6 +1,6 @@
 //! LSP rendering for rename: builds a `WorkspaceEdit` from the edits of a rename.
 
-use compiler.query.rename_check.{RenameEdit}
+use compiler.query.edit_check.{FileEdit}
 use lib.json
 use lib.lsp.range as lsp_range
 use lib.text.line_index
@@ -8,10 +8,7 @@ use lib.text.line_index
 /// Build a `WorkspaceEdit` JSON value from the edits of a rename. They are grouped by
 /// document URI; `index_for` supplies the line index used to convert byte spans to
 /// LSP ranges (edits whose index cannot be resolved are skipped).
-pub fn workspace_edit_response(
-  edits: Vector<RenameEdit>,
-  index_for: fn(String) line_index.LineIndex?,
-) json.Json {
+pub fn workspace_edit_response(edits: Vector<FileEdit>, index_for: fn(String) line_index.LineIndex?) json.Json {
   by_uri: Dict<String, Vector<json.Json>> = Dict.new()
   order: Vector<String> = []
 

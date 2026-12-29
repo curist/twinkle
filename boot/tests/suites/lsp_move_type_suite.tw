@@ -1,0 +1,1123 @@
+//! The code action "Move `Position` to its own file", through the protocol: the edit is applied to
+//! the files, and the result must be a program without errors.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.json
+use lib.lsp.server_core
+use lib.text.line_index
+use tests.helpers.disk_project
+use tests.helpers.quick_fixes
+
+type Files = Vector<(String, String)>
+
+// What the client says about itself in `initialize`.
+type Client = .{ creates_files: Bool, resolves: Bool, shows_disabled: Bool }
+
+at_once := Client.{ creates_files: true, resolves: false, shows_disabled: true }
+
+later := Client.{ creates_files: true, resolves: true, shows_disabled: true }
+
+fn capabilities(client: Client) json.Json {
+  operations := if client.creates_files {
+    [json.Json.Str("create"), json.Json.Str("rename")]
+  } else {
+    [json.Json.Str("rename")]
+  }
+  properties := if client.resolves {
+    [json.Json.Str("edit")]
+  } else {
+    []
+  }
+  json.object([
+    json.kv(
+      "workspace",
+      json.object([
+        json.kv(
+          "workspaceEdit",
+          json.object([
+            json.kv("documentChanges", .Bool(true)),
+            json.kv("resourceOperations", json.array(operations)),
+          ]),
+        ),
+      ]),
+    ),
+    json.kv(
+      "textDocument",
+      json.object([
+        json.kv(
+          "codeAction",
+          json.object([
+            json.kv("codeActionLiteralSupport", json.object([])),
+            json.kv("disabledSupport", .Bool(client.shows_disabled)),
+            json.kv("resolveSupport", json.object([json.kv("properties", json.array(properties))])),
+          ]),
+        ),
+      ]),
+    ),
+  ])
+}
+
+fn send(state: server_core.State, method: String, params: json.Json) server_core.Step {
+  state.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+}
+
+fn server_with(client: Client, files: Files) server_core.State {
+  params := json.object([json.kv("capabilities", capabilities(client))])
+  state := send(server_core.initial_state(), "initialize", params).state
+
+  for (file, text) in files {
+    state = quick_fixes.open(state, file, text)
+  }
+
+  quick_fixes.settle(state)
+}
+
+fn text_of(files: Files, name: String) String!String {
+  files
+    .find(fn(f) { quick_fixes.uri_of(f._0) == quick_fixes.uri_of(name)
+      or f._0.starts_with("file://") and f._0.ends_with("/${name}") })
+    .map(fn(f) { f._1 })
+    .ok_or("there is no `${name}`, only ${files.map(fn(f) { f._0 })}")
+}
+
+// The files in a project on disk, which has a `twinkle.toml`. Only that is written.
+fn in_project(name: String, files: Files) Files!String {
+  root := try disk_project.write_files("move_type_${name}", [("twinkle.toml", "")])
+  .Ok(
+    files.map(fn(f) {
+      ("file://${root}/${f._0}", f._1)
+    }),
+  )
+}
+
+fn uri_in(files: Files, name: String) String!String {
+  files
+    .find(fn(f) {
+      f._0.ends_with("/${name}")
+    })
+    .map(fn(f) { f._0 })
+    .ok_or("there is no `${name}`")
+}
+
+fn cursor_at(text: String, at: String) json.Json!String {
+  offset := try text.index_of(at).ok_or("`${at}` is not in the text")
+  p := line_index.new(text).byte_offset_to_position(offset, .Utf16)
+  .Ok(quick_fixes.position(p.line, p.character))
+}
+
+fn move_actions(
+  state: server_core.State,
+  files: Files,
+  file: String,
+  at: String,
+  context: Vector<json.Field>,
+) Vector<json.Json>!String {
+  cursor := try cursor_at(try text_of(files, file), at)
+  uri := uri_in(files, file).unwrap_or(file)
+  actions := try quick_fixes.request(state, uri, cursor, cursor, context)
+  .Ok(actions.filter(fn(a) { is_move(a) }))
+}
+
+fn is_move(action: json.Json) Bool {
+  action.decode(json.field("kind", json.string())) == .Ok("refactor.move")
+}
+
+fn string_at(value: json.Json, key: String) String!String {
+  value.decode(json.field(key, json.string()))
+}
+
+// ── The files after an edit ─────────────────────────────────────────
+fn applied(files: Files, action: json.Json) Files!String {
+  edit := try action.decode(json.field("edit", json.raw()))
+  changes := try edit.decode(json.field("documentChanges", json.raw().list()))
+
+  for change in changes {
+    if string_at(change, "kind") == .Ok("create") {
+      uri := try string_at(change, "uri")
+
+      if text_of(files, uri).is_ok() {
+        return .Err("${uri} exists already")
+      }
+
+      files = .append((uri, ""))
+      continue
+    }
+
+    document := try change.decode(json.field("textDocument", json.raw()))
+    uri := try string_at(document, "uri")
+    text := try text_of(files, uri)
+
+    for e in try change.decode(json.field("edits", json.raw().list())) {
+      range := try e.decode(json.field("range", json.raw()))
+      start := try offset_of(range, "start", text)
+      end := try offset_of(range, "end", text)
+      text = "${text.slice(0, start)}${try string_at(e, "newText")}${text.slice(end, text.len())}"
+    }
+
+    files = .map(
+      fn(f) {
+        if quick_fixes.uri_of(f._0) == uri {
+          (f._0, text)
+        } else {
+          f
+        }
+      },
+    )
+  }
+
+  .Ok(files)
+}
+
+fn offset_of(range: json.Json, side: String, text: String) Int!String {
+  p := try range.decode(json.field(side, json.raw()))
+  line := try p.decode(json.field("line", json.int()))
+  character := try p.decode(json.field("character", json.int()))
+  line_index
+    .new(text)
+    .position_to_byte_offset(.{ line, character }, .Utf16)
+    .ok_or("the edit has a position outside of the text")
+}
+
+// All diagnostics of a server that has these files open, warnings too.
+fn problems(files: Files) Vector<String> {
+  state := quick_fixes.server_with(files)
+  found: Vector<String> = []
+
+  for (file, _) in files {
+    messages := state.last_published[quick_fixes.uri_of(file)]
+      .map(fn(p) {
+        p.diagnostics.map(fn(d) {
+          "${file}: ${d.message}"
+        })
+      })
+      .unwrap_or(["${file}: not checked"])
+    found = .concat(messages)
+  }
+
+  found
+}
+
+// The files after the move of the type `name` that `file` has. They are a correct program, written
+// as the formatter does it, and the same comes out if the edit is asked for later.
+fn moved(files: Files, file: String, name: String) Files!String {
+  listed := try move_actions(
+    server_with(at_once, files),
+    files,
+    file,
+    "${name}${after_name(files, file, name)}",
+    [],
+  )
+  done := try applied(files, try possible(listed))
+  try assert.equal(problems(done), [])
+
+  for (_, text) in done {
+    try assert.equal(try quick_fixes.formatted(text), text)
+  }
+
+  state := server_with(later, files)
+  open_action := try possible(
+    try move_actions(state, files, file, "${name}${after_name(files, file, name)}", []),
+  )
+  try assert.is_true(open_action.decode(json.field("edit", json.raw())).is_err())
+  resolved := try quick_fixes.result_of(send(state, "codeAction/resolve", open_action))
+  try assert.equal(try applied(files, resolved), done)
+  .Ok(done)
+}
+
+// What follows the name where the type is declared, so that no other use of it is found.
+fn after_name(files: Files, file: String, name: String) String {
+  text := text_of(files, file).unwrap_or("")
+
+  if text.contains("type ${name}<") {
+    "<"
+  } else {
+    " = "
+  }
+}
+
+fn possible(actions: Vector<json.Json>) json.Json!String {
+  if actions.len() != 1 {
+    return .Err("expected one action, got ${actions.len()}")
+  }
+
+  case reason_of(actions[0]) {
+    .Some(reason) => .Err("not possible: ${reason}"),
+    .None => .Ok(actions[0]),
+  }
+}
+
+fn reason_of(action: json.Json) String? {
+  disabled := try action.decode(json.field("disabled", json.raw())).ok()
+  string_at(disabled, "reason").ok()
+}
+
+// Why the type cannot move. Without support for a reason, the action is not there. If only the
+// check of the program can tell, a client that asks later gets it as an error.
+fn refused(files: Files, file: String, name: String) String!String {
+  at := "${name}${after_name(files, file, name)}"
+  actions := try move_actions(server_with(at_once, files), files, file, at, [])
+  try assert.equal(actions.len(), 1)
+  reason := try reason_of(actions[0]).ok_or("the action is offered")
+  silent := Client.{ creates_files: true, resolves: false, shows_disabled: false }
+  try assert.equal((try move_actions(server_with(silent, files), files, file, at, [])).len(), 0)
+  state := server_with(later, files)
+  listed := (try move_actions(state, files, file, at, []))[0]
+
+  case reason_of(listed) {
+    .Some(early) => try assert.equal(early, reason),
+    .None => {
+      step := send(state, "codeAction/resolve", listed)
+      err := try step.outgoing[0].decode(json.field("error", json.raw()))
+      try assert.equal(try string_at(err, "message"), "Can't move `${name}`: ${reason}")
+    },
+  }
+
+  .Ok(reason)
+}
+
+fn assert_files(found: Files, expected: Files) Void!String {
+  for (name, text) in expected {
+    try assert.equal(try text_of(found, name), text)
+  }
+
+  assert.equal(found.len(), expected.len())
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+fn test_plain_move() Void!String {
+  files := [
+    (
+      "geo.tw",
+      \\pub type Position = .{ line: Int, character: Int }
+      \\
+      \\pub fn to_string(p: Position) String {
+      \\  "${"$"}{p.line}:${"$"}{p.character}"
+      \\}
+      \\
+      \\pub fn whole_line(p: Position) Position {
+      \\  .{ line: p.line, character: 0 }
+      \\}
+      \\
+      \\pub fn origin() Position {
+      \\  .{ line: 0, character: 0 }
+      \\}
+      \\
+      \\pub fn first(p: Position) Int {
+      \\  whole_line(p).line
+      \\}
+      \\
+      \\pub fn twice(n: Int) Int {
+      \\  whole_line(origin()).line + n * 2
+      \\}
+      \\
+      ,
+    ),
+    (
+      "main.tw",
+      \\use geo
+      \\use geo.{Position, whole_line}
+      \\
+      \\p := Position.{ line: 1, character: geo.twice(2) }
+      \\println("${"$"}{p} ${"$"}{p.whole_line()} ${"$"}{geo.whole_line(p)} ${"$"}{whole_line(p).first()}")
+      \\
+      ,
+    ),
+  ]
+  done := try moved(files, "geo.tw", "Position")
+  assert_files(
+    done,
+    [
+      (
+        "geo.tw",
+        \\use .geo.position
+        \\
+        \\pub type Position = position.Position
+        \\
+        \\pub to_string := position.to_string
+        \\pub whole_line := position.whole_line
+        \\pub first := position.first
+        \\
+        \\pub fn origin() Position {
+        \\  .{ line: 0, character: 0 }
+        \\}
+        \\
+        \\pub fn twice(n: Int) Int {
+        \\  whole_line(origin()).line + n * 2
+        \\}
+        \\
+        ,
+      ),
+      (
+        "geo/position.tw",
+        \\pub type Position = .{ line: Int, character: Int }
+        \\
+        \\pub fn to_string(p: Position) String {
+        \\  "${"$"}{p.line}:${"$"}{p.character}"
+        \\}
+        \\
+        \\pub fn whole_line(p: Position) Position {
+        \\  .{ line: p.line, character: 0 }
+        \\}
+        \\
+        \\pub fn first(p: Position) Int {
+        \\  whole_line(p).line
+        \\}
+        \\
+        ,
+      ),
+      files[1],
+    ],
+  )
+}
+
+// A method becomes public only if other code calls it by name, with or without a dot.
+fn test_private_type() Void!String {
+  files := [
+    (
+      "main.tw",
+      \\type Position = .{ line: Int }
+      \\
+      \\fn to_string(p: Position) String {
+      \\  "L${"$"}{p.line}"
+      \\}
+      \\
+      \\fn next(p: Position) Position {
+      \\  .{ line: up(p.line) }
+      \\}
+      \\
+      \\fn above(p: Position) Position {
+      \\  .{ line: p.line - 1 }
+      \\}
+      \\
+      \\fn same(p: Position) Position {
+      \\  p
+      \\}
+      \\
+      \\fn up(n: Int) Int {
+      \\  n + step
+      \\}
+      \\
+      \\step := 1
+      \\
+      \\p := Position.{ line: 1 }
+      \\println("${"$"}{p.same()} ${"$"}{next(p)}")
+      \\
+      ,
+    ),
+  ]
+  done := try moved(files, "main.tw", "Position")
+  assert_files(
+    done,
+    [
+      (
+        "main.tw",
+        \\use .main.position.{Position, next}
+        \\
+        \\p := Position.{ line: 1 }
+        \\println("${"$"}{p.same()} ${"$"}{next(p)}")
+        \\
+        ,
+      ),
+      (
+        "main/position.tw",
+        \\pub type Position = .{ line: Int }
+        \\
+        \\fn to_string(p: Position) String {
+        \\  "L${"$"}{p.line}"
+        \\}
+        \\
+        \\pub fn next(p: Position) Position {
+        \\  .{ line: up(p.line) }
+        \\}
+        \\
+        \\fn above(p: Position) Position {
+        \\  .{ line: p.line - 1 }
+        \\}
+        \\
+        \\pub fn same(p: Position) Position {
+        \\  p
+        \\}
+        \\
+        \\fn up(n: Int) Int {
+        \\  n + step
+        \\}
+        \\
+        \\step := 1
+        \\
+        ,
+      ),
+    ],
+  )
+}
+
+fn test_generic_type() Void!String {
+  body := "fn get<T>(b: Box<T>) T {\n  b.value\n}\n"
+  rest := "pub fn full() Box<Int> {\n  .{ value: 1 }\n}\n"
+  main := (
+    "main.tw",
+    "use geo\nuse geo.{Box}\n\nb: Box<Int> = geo.full()\nprintln(\"\${b.value} \${Box.{ value: \"a\" }.value}\")\n",
+  )
+  files := [("geo.tw", "pub type Box<T> = .{ value: T }\n\n${body}\n${rest}"), main]
+  done := try moved(files, "geo.tw", "Box")
+  try assert_files(
+    done,
+    [
+      ("geo.tw", "use .geo.box\n\npub type Box<T> = box.Box<T>\n\n${rest}"),
+      ("geo/box.tw", "pub type Box<T> = .{ value: T }\n\n${body}"),
+      main,
+    ],
+  )
+
+  // A generic function is no value that `geo.tw` could go on exporting.
+  files[0] = ("geo.tw", "pub type Box<T> = .{ value: T }\n\npub ${body}\n${rest}")
+  assert.str_contains(try refused(files, "geo.tw", "Box"), "`get` is generic")
+}
+
+fn test_enum() Void!String {
+  files := [
+    (
+      "geo.tw",
+      "pub type Shape = { Circle(Float), Dot }\n\npub fn area(s: Shape) Float {\n  case s {\n    .Circle(r) => r,\n    Shape.Dot => 0.0,\n  }\n}\n",
+    ),
+    (
+      "main.tw",
+      "use geo\nuse geo.{Shape}\n\nfor s in [Shape.Circle(1.0), geo.Shape.Dot] {\n  case s {\n    Shape.Circle(_) => println(\"\${s.area()}\"),\n    geo.Shape.Dot => println(\"dot\"),\n  }\n}\n",
+    ),
+  ]
+  done := try moved(files, "geo.tw", "Shape")
+  try assert.equal(try text_of(done, "main.tw"), files[1]._1)
+  assert.str_contains(try text_of(done, "geo.tw"), "pub type Shape = shape.Shape\n")
+}
+
+fn test_private_helpers() Void!String {
+  type_text := "pub type Name = .{ text: String }\n\nfn shown(n: Name) String {\n  pad(n.text)\n}\n\n"
+  pad := "fn pad(s: String) String {\n  one(s)\n}\n\nfn one(s: String) String {\n  \" \${s}\"\n}\n\n"
+
+  // Only the methods use them.
+  done := try moved([("geo.tw", "${type_text}${pad}pub fn f() {}\n")], "geo.tw", "Name")
+  try assert.equal(
+    try text_of(done, "geo.tw"),
+    "use .geo.name\n\npub type Name = name.Name\n\npub fn f() {}\n",
+  )
+  try assert.str_contains(try text_of(done, "geo/name.tw"), pad.trim_end())
+
+  // The rest uses one of them, or what one of them uses.
+  for (used, blamed) in [("pad", "pad"), ("one", "one")] {
+    reason := try refused(
+      [("geo.tw", "${type_text}${pad}pub fn f() String {\n  ${used}(\"a\")\n}\n")],
+      "geo.tw",
+      "Name",
+    )
+    try assert.equal(reason, "`${blamed}` is private, and code that stays uses it too")
+  }
+
+  // A local variable with the name is no use.
+  try moved(
+    [("geo.tw", "${type_text}${pad}pub fn f(pad: Int) Int {\n  pad\n}\n")],
+    "geo.tw",
+    "Name",
+  )
+  .Ok({})
+}
+
+// A private type goes along with all of its methods, or not at all.
+fn test_private_helper_type() Void!String {
+  text := "pub type Name = .{ inner: Inner }\n\nfn shown(n: Name) String {\n  n.inner.show()\n}\n\ntype Inner = .{ text: String }\n\nfn show(i: Inner) String {\n  i.text\n}\n\n"
+  done := try moved([("geo.tw", "${text}pub fn f() {}\n")], "geo.tw", "Name")
+  try assert.str_contains(try text_of(done, "geo/name.tw"), "\nfn show(i: Inner) String {")
+  reason := try refused(
+    [
+      (
+        "geo.tw",
+        "${text}pub fn f(i: Inner) String {\n  i.text\n}\n\npub fn g() Inner {\n  .{ text: \"\" }\n}\n",
+      ),
+    ],
+    "geo.tw",
+    "Name",
+  )
+  assert.str_contains(reason, "`Inner`")
+}
+
+fn test_target_exists() Void!String {
+  geo := ("geo.tw", "pub type Name = .{ text: String }\n")
+  try assert.equal(
+    try refused([geo, ("geo/name.tw", "x := 1\n")], "geo.tw", "Name"),
+    "`geo/name.tw` exists already",
+  )
+
+  // It does not have to be open.
+  root := try disk_project.write_files(
+    "move_type_target",
+    [("twinkle.toml", ""), geo, ("geo/name.tw", "x := 1\n")],
+  )
+  assert.equal(
+    try refused([("file://${root}/geo.tw", geo._1)], "file://${root}/geo.tw", "Name"),
+    "`geo/name.tw` exists already",
+  )
+}
+
+fn test_imports() Void!String {
+  files := try in_project(
+    "imports",
+    [
+      (
+        "lib/geo.tw",
+        \\use @std.path
+        \\use @std.time
+        \\
+        \\use lib.words
+        \\use lib.words.{loud, quiet as soft}
+        \\
+        \\use .geo.unit
+        \\use .geo.unit.{meter}
+        \\use .sibling
+        \\use .sibling.{Kind, other}
+        \\
+        \\pub type Unit = unit.Unit
+        \\
+        \\pub type Name = .{ text: String, kind: Kind, unit: Unit }
+        \\
+        \\fn shown(n: Name) String {
+        \\  path.join(loud(soft(n.text)), words.plain).concat(sibling.name(n.kind)).concat(meter)
+        \\}
+        \\
+        \\pub fn rest() String {
+        \\  other().concat(loud(""))
+        \\}
+        \\
+        ,
+      ),
+      (
+        "lib/words.tw",
+        "pub fn loud(s: String) String {\n  s\n}\n\npub fn quiet(s: String) String {\n  s\n}\n\npub plain := \"a\"\n",
+      ),
+      (
+        "lib/sibling.tw",
+        "pub type Kind = { A, B }\n\npub fn name(k: Kind) String {\n  \"\${k == .A}\"\n}\n\npub fn other() String {\n  \"\"\n}\n",
+      ),
+      ("lib/geo/unit.tw", "pub type Unit = { M, Km }\n\npub meter := \"m\"\n"),
+    ],
+  )
+  done := try moved_with_warnings(
+    files,
+    "lib/geo.tw",
+    "Name",
+    ["${try uri_in(files, "lib/geo.tw")}: unused import: time"],
+  )
+  try assert.equal(
+    (try text_of(done, "lib/geo.tw")).split("pub fn")[0],
+    \\use @std.time
+    \\
+    \\use lib.words.{loud}
+    \\
+    \\use .geo.name
+    \\use .geo.unit
+    \\use .sibling.{other}
+    \\
+    \\pub type Name = name.Name
+    \\
+    \\pub type Unit = unit.Unit
+    \\
+    \\
+    ,
+  )
+  assert.equal(
+    (try text_of(done, "lib/geo/name.tw")).split("pub type")[0],
+    \\use @std.path
+    \\
+    \\use lib.sibling
+    \\use lib.sibling.{Kind}
+    \\use lib.words
+    \\use lib.words.{loud, quiet as soft}
+    \\
+    \\use .unit.{Unit, meter}
+    \\
+    \\
+    ,
+  )
+}
+
+// An import that was unused before is not the business of this action.
+fn moved_with_warnings(files: Files, file: String, name: String, left: Vector<String>) Files!String {
+  listed := try move_actions(server_with(at_once, files), files, file, "${name} = ", [])
+  done := try applied(files, try possible(listed))
+  try assert.equal(problems(done), left)
+  .Ok(done)
+}
+
+fn test_import_from_old_file() Void!String {
+  text := "pub type Kind = { A, B }\n\npub type Name = .{ kind: Kind }\n\nfn shown(n: Name) String {\n  help(n.kind == .A)\n}\n\npub fn help(b: Bool) String {\n  \"\${b}\"\n}\n"
+  done := try moved(try in_project("from_old", [("lib/geo.tw", text)]), "lib/geo.tw", "Name")
+  try assert.str_contains(
+    try text_of(done, "lib/geo/name.tw"),
+    "use lib.geo.{Kind, help}\n\npub type Name",
+  )
+
+  // Modules that import each other can have no top-level values.
+  reason := try refused(
+    try in_project("from_old", [("lib/geo.tw", "${text}\npub limit := 3\n")]),
+    "lib/geo.tw",
+    "Name",
+  )
+  try assert.str_contains(reason, "`lib/geo.tw` has top-level statements")
+  exported := text.replace("fn shown", "pub fn shown")
+  try assert.str_contains(
+    try refused(try in_project("from_old", [("lib/geo.tw", exported)]), "lib/geo.tw", "Name"),
+    "would have to export `shown` from there as a value",
+  )
+
+  // Without a `twinkle.toml`, the new file would be a project of its own.
+  assert.str_contains(
+    try refused([("geo.tw", text)], "geo.tw", "Name"),
+    "`geo/name.tw` would need `use geo`, which takes a `twinkle.toml`",
+  )
+}
+
+fn test_comments() Void!String {
+  files := [
+    (
+      "geo.tw",
+      \\//! About the module.
+      \\
+      \\// ── Names ──
+      \\
+      \\// Not a doc comment.
+      \\/// A name.
+      \\pub type Name = .{
+      \\  // The text.
+      \\  text: String, // after
+      \\} // after the type
+      \\
+      \\// About f.
+      \\pub fn f() {
+      \\  // inside f
+      \\}
+      \\
+      \\/// Shows it.
+      \\fn shown(n: Name) String {
+      \\  // inside
+      \\  n.text
+      \\}
+      \\// The end.
+      \\
+      ,
+    ),
+  ]
+  done := try moved(files, "geo.tw", "Name")
+  assert_files(
+    done,
+    [
+      (
+        "geo.tw",
+        \\//! About the module.
+        \\
+        \\use .geo.name
+        \\
+        \\pub type Name = name.Name
+        \\
+        \\// ── Names ──
+        \\
+        \\// About f.
+        \\pub fn f() {
+        \\  // inside f
+        \\}
+        \\
+        \\// The end.
+        \\
+        ,
+      ),
+      (
+        "geo/name.tw",
+        \\// Not a doc comment.
+        \\/// A name.
+        \\pub type Name = .{
+        \\  // The text.
+        \\  text: String, // after
+        \\} // after the type
+        \\
+        \\/// Shows it.
+        \\fn shown(n: Name) String {
+        \\  // inside
+        \\  n.text
+        \\}
+        \\
+        ,
+      ),
+    ],
+  )
+}
+
+fn test_duplicate_method() Void!String {
+  files := try in_project(
+    "duplicate",
+    [
+      (
+        "geo.tw",
+        \\pub type Position = .{ line: Int }
+        \\
+        \\pub type TextRange = .{ start: Position, end: Position }
+        \\
+        \\pub fn to_string(p: Position) String {
+        \\  "L${"$"}{p.line}"
+        \\}
+        \\
+        \\pub fn to_string(r: TextRange) String {
+        \\  "${"$"}{r.start} to ${"$"}{r.end}"
+        \\}
+        \\
+        ,
+      ),
+      (
+        "main.tw",
+        "use geo.{TextRange}\n\nr := TextRange.{ start: .{ line: 1 }, end: .{ line: 2 } }\nprintln(\"\${r}\")\n",
+      ),
+    ],
+  )
+  message := "duplicate function definition: to_string\nhelp: `Position` and `TextRange` cannot both have a `to_string` in one file: move one of them to its own file"
+  state := server_with(at_once, files)
+  shown := state.last_published[try uri_in(files, "geo.tw")]
+    .map(fn(p) { p.diagnostics })
+    .unwrap_or([])
+  try assert.equal(shown.map(fn(d) { d.message }), [message])
+  at := "pub fn to_string(r"
+  offered := try move_actions(state, files, "geo.tw", at, [])
+  try assert.equal(
+    titles(offered),
+    ["Move `TextRange` to its own file", "Move `Position` to its own file"],
+  )
+
+  for action in offered {
+    about := try action.decode(json.field("diagnostics", json.raw().list()))
+    try assert.equal(try string_at(about[0], "message"), message)
+    try assert.equal(problems(try applied(files, action)), [])
+  }
+
+  // The name of the type gives the same action, and that of the other type its own.
+  try moved(files, "geo.tw", "TextRange")
+  try moved(files, "geo.tw", "Position")
+
+  // Two for the same type are no reason to move it.
+  same := [("geo.tw", "type A = .{ n: Int }\n\nfn f(a: A) {}\n\nfn f(a: A) {}\n")]
+  try assert.equal(
+    (try move_actions(server_with(at_once, same), same, "geo.tw", "f(a: A) {}\n\nfn", [])).len(),
+    0,
+  )
+  .Ok({})
+}
+
+fn titles(actions: Vector<json.Json>) Vector<String> {
+  actions.map(fn(a) {
+    "${string_at(a, "title").unwrap_or("")}${reason_of(a)
+      .map(fn(r) {
+        ", not possible: ${r}"
+      })
+      .unwrap_or("")}"
+  })
+}
+
+// What the error for the second `to_string` offers. All that is possible gives a correct program,
+// and a client that asks later sees the same.
+fn offered_for_duplicate(files: Files) Vector<String>!String {
+  text := files[0]._1
+  file := files[0]._0
+  second := text.split("fn to_string(")[2]
+  at := "to_string(${second}"
+  actions := try move_actions(server_with(at_once, files), files, file, at, [])
+
+  for action in actions {
+    if reason_of(action).is_none() {
+      try assert.equal(problems(try applied(files, action)), [])
+    }
+  }
+
+  listed := try move_actions(server_with(later, files), files, file, at, [])
+  try assert.equal(titles(listed), titles(actions))
+  .Ok(titles(actions))
+}
+
+// `B` cannot take the private `A` along, because the new file would have both methods again.
+fn test_duplicate_method_of_helper() Void!String {
+  a := "fn to_string(a: A) String {\n  \"A\${a.n}\"\n}\n\n"
+  b := "fn to_string(b: B) String {\n  \"B(\${b.a})\"\n}\n\n"
+  line := "println(B.{ a: .{ n: 1 } })\n"
+  move_a := "Move `A` to its own file"
+  move_b := "Move `B` to its own file"
+
+  for methods in ["${a}${b}", "${b}${a}"] {
+    for (type_a, type_b, is_pub) in [
+      ("type A", "type B", false),
+      ("type A", "pub type B", true),
+      ("pub type A", "pub type B", true),
+    ] {
+      with_pub := if is_pub {
+        methods.replace("fn to_string", "pub fn to_string")
+      } else {
+        methods
+      }
+      text := "${type_a} = .{ n: Int }\n\n${type_b} = .{ a: A }\n\n${with_pub}"
+
+      // A program: only `A` can go first.
+      script := try in_project("helper", [("dup.tw", "${text}${line}")])
+      try assert.equal(try offered_for_duplicate(script), [move_a])
+      done := try moved(script, "dup.tw", "A")
+      try assert.str_contains(try text_of(done, "dup/a.tw"), "fn to_string(a: A)")
+      try moved(done, "dup.tw", "B")
+      reason := try refused(script, "dup.tw", "B")
+
+      if type_a == "type A" {
+        try assert.equal(
+          reason,
+          "it needs `A`, which has a `to_string` too: move `A` to its own file first",
+        )
+      }
+
+      // A library: `B` can import `A` from there.
+      library := try in_project("helper", [("dup.tw", text)])
+      offered := try offered_for_duplicate(library)
+      try assert.equal(offered.len(), 2)
+      try assert.is_true(offered.contains(move_a) and offered.contains(move_b))
+
+      if type_a == "type A" {
+        try assert.equal(offered[0], move_a)
+      }
+
+      done = try moved(library, "dup.tw", "B")
+      try assert.str_contains(try text_of(done, "dup.tw"), "pub type A = ")
+      try assert.str_contains(try text_of(done, "dup/b.tw"), "use dup.{A}\n")
+    }
+  }
+
+  // Each needs the other, and top-level code allows no such imports.
+  both := "type A = .{ n: Int, b: B? }\n\ntype B = .{ a: A? }\n\nfn to_string(a: A) String {\n  \"\${a.n}\"\n}\n\nfn to_string(b: B) String {\n  \"\${b.a.is_some()}\"\n}\n\n"
+  offered := try offered_for_duplicate(
+    try in_project("both", [("dup.tw", "${both}println(B.{ a: .None })\n")]),
+  )
+  try assert.equal(offered.len(), 2)
+
+  for title in offered {
+    try assert.str_contains(title, "`dup.tw` has top-level statements")
+  }
+
+  try assert.equal(
+    try offered_for_duplicate(try in_project("both", [("dup.tw", both)])),
+    [move_b, move_a],
+  )
+
+  // Two helpers of a third type.
+  helpers := "type A = .{ n: Int }\n\ntype B = { One }\n\npub type C = .{ a: A, b: B }\n\nfn to_string(a: A) String {\n  \"\${a.n}\"\n}\n\nfn to_string(b: B) String {\n  \"\${b == .One}\"\n}\n"
+  try assert.equal(
+    try offered_for_duplicate(try in_project("helpers", [("dup.tw", helpers)])),
+    [move_b, move_a],
+  )
+  try moved(try in_project("helpers", [("dup.tw", helpers)]), "dup.tw", "C")
+  .Ok({})
+}
+
+// Without the method, `==` would silently compare the fields.
+fn test_method_through_alias() Void!String {
+  text := "pub type Name = .{ text: String }\n\npub type Label = Name\n\nfn eq(a: Label, b: Label) Bool {\n  a.text.len() == b.text.len()\n}\n"
+  done := try moved(try in_project("alias", [("geo.tw", text)]), "geo.tw", "Name")
+  assert.str_contains(try text_of(done, "geo/name.tw"), "fn eq(")
+}
+
+fn test_names_taken() Void!String {
+  // The module cannot be called like the function.
+  done := try moved(
+    [
+      (
+        "geo.tw",
+        "pub type Name = .{ text: String }\n\npub fn name() Name {\n  .{ text: \"\" }\n}\n",
+      ),
+    ],
+    "geo.tw",
+    "Name",
+  )
+  try assert.str_contains(
+    try text_of(done, "geo.tw"),
+    "use .geo.name as geo_name\n\npub type Name = geo_name.Name\n",
+  )
+  assert.equal(
+    try refused([("geo.tw", "pub type Type = .{ text: String }\n")], "geo.tw", "Type"),
+    "a module cannot be called `type`",
+  )
+}
+
+fn test_new_error_elsewhere() Void!String {
+  // Another file cannot get at the extern block any more.
+  files := [
+    (
+      "geo.tw",
+      "pub type Name = .{ n: Float }\n\nextern Math {\n  fn floor(n: Float) Float\n}\n\nfn low(n: Name) Float {\n  Math.floor(n.n)\n}\n",
+    ),
+  ]
+  try assert.str_contains(try refused(files, "geo.tw", "Name"), "extern block `Math`")
+
+  // A private method of a type that stays. Only the types tell.
+  hidden := try in_project(
+    "hidden",
+    [
+      (
+        "geo.tw",
+        "pub type Kind = { A, B }\n\nfn shown(k: Kind) String {\n  \"\${k == .A}\"\n}\n\npub type Name = .{ kind: Kind }\n\nfn show(n: Name) String {\n  n.kind.shown()\n}\n",
+      ),
+    ],
+  )
+  assert.str_contains(
+    try refused(hidden, "geo.tw", "Name"),
+    "`geo/name.tw` would have an error: function 'shown' of module 'geo' is not `pub`",
+  )
+}
+
+fn test_where_it_is_offered() Void!String {
+  text := "pub type Name = .{ text: String }\n\ntype Other = Name\n\nfn f(n: Name) String {\n  n.text\n}\n"
+  files := [("geo.tw", text)]
+  state := server_with(at_once, files)
+
+  // Not on an alias, nor on a use of the type, nor in it.
+  for at in ["Other =", "Name) String", "text: String", "pub type"] {
+    try assert.equal((try move_actions(state, files, "geo.tw", at, [])).len(), 0)
+  }
+
+  // It needs no diagnostics, so it is there right after an edit. But not with a syntax error.
+  edited := quick_fixes.change(state, "geo.tw", "\n${text}")
+  try assert.equal(
+    (try move_actions(edited, [("geo.tw", "\n${text}")], "geo.tw", "Name =", [])).len(),
+    1,
+  )
+  broken := "${text}fn (\n"
+  edited = quick_fixes.change(state, "geo.tw", broken)
+  assert.equal((try move_actions(edited, [("geo.tw", broken)], "geo.tw", "Name =", [])).len(), 0)
+}
+
+fn test_only() Void!String {
+  files := [("geo.tw", "use @std.path\n\npub type Name = .{ text: String }\n")]
+  state := server_with(at_once, files)
+  only := fn(kinds: Vector<String>) {
+    [json.kv("only", json.array(kinds.map(fn(k) { json.Json.Str(k) })))]
+  }
+
+  for (kinds, count) in [
+    (["refactor"], 1),
+    (["refactor.move"], 1),
+    (["quickfix", "refactor.move"], 1),
+    (["quickfix"], 0),
+    (["refactor.extract"], 0),
+    (["source"], 0),
+  ] {
+    try assert.equal((try move_actions(state, files, "geo.tw", "Name", only(kinds))).len(), count)
+  }
+
+  // The other kind keeps to it as well.
+  cursor := quick_fixes.position(0, 4)
+  fixes := try quick_fixes.request(state, "geo.tw", cursor, cursor, only(["refactor"]))
+  try assert.equal(fixes.len(), 0)
+  fixes = try quick_fixes.request(state, "geo.tw", cursor, cursor, only(["quickfix"]))
+  assert.equal(fixes.len(), 1)
+}
+
+fn test_client_without_support() Void!String {
+  files := [("geo.tw", "pub type Name = .{ text: String }\n")]
+  client := Client.{ creates_files: false, resolves: true, shows_disabled: true }
+  try assert.equal(
+    (try move_actions(server_with(client, files), files, "geo.tw", "Name", [])).len(),
+    0,
+  )
+  state := quick_fixes.server_with(files)
+  assert.equal((try move_actions(state, files, "geo.tw", "Name", [])).len(), 0)
+}
+
+fn test_provider() Void!String {
+  params := json.object([json.kv("capabilities", capabilities(later))])
+  result := try quick_fixes.result_of(send(server_core.initial_state(), "initialize", params))
+  provider := try (try result.decode(json.field("capabilities", json.raw()))).decode(
+    json.field("codeActionProvider", json.raw()),
+  )
+  try assert.is_true(try provider.decode(json.field("resolveProvider", json.bool())))
+  assert.equal(
+    try provider.decode(json.field("codeActionKinds", json.string().list())),
+    ["quickfix", "refactor.move"],
+  )
+}
+
+// The text can change between the list and the choice. The edit is for what is there now.
+fn test_resolve_after_edit() Void!String {
+  before := "pub type Name = .{ text: String }\n"
+  files := [("geo.tw", before)]
+  state := server_with(later, files)
+  action := try possible(try move_actions(state, files, "geo.tw", "Name", []))
+  after := "pub limit := 3\n\n${before}"
+  edited := quick_fixes.change(state, "geo.tw", after)
+  resolved := try quick_fixes.result_of(send(edited, "codeAction/resolve", action))
+  done := try applied([("geo.tw", after)], resolved)
+  try assert.equal(
+    try text_of(done, "geo.tw"),
+    "use .geo.name\n\npub type Name = name.Name\n\npub limit := 3\n",
+  )
+
+  // The type is gone.
+  edited = quick_fixes.change(state, "geo.tw", "x := 1\n")
+  err := try send(edited, "codeAction/resolve", action).outgoing[0].decode(
+    json.field("error", json.raw()),
+  )
+  try assert.equal(try string_at(err, "message"), "Can't move `Name`: there is no type `Name`")
+
+  // Any other action comes back as it is.
+  other := json.object([json.kv("title", .Str("other"))])
+  assert.equal(try quick_fixes.result_of(send(state, "codeAction/resolve", other)), other)
+}
+
+// Both files keep the line ends that the file has.
+fn test_line_ends() Void!String {
+  text := "pub type Name = .{ text: String }\n\n// Shows it.\nfn shown(n: Name) String {\n  n.text\n}\n\npub fn f() {}\n"
+  files := [("geo.tw", text.split("\n").join("\r\n"))]
+  state := server_with(at_once, files)
+  action := try possible(try move_actions(state, files, "geo.tw", "Name", []))
+  done := try applied(files, action)
+
+  for (_, found) in done {
+    try assert.is_true(found.contains("\r\n"))
+    try assert.equal(found.split("\r\n").join("\n").split("\n").join("\r\n"), found)
+  }
+
+  assert.equal(problems(done), [])
+}
+
+// A file that has errors of its own stays as wrong as it was.
+fn test_with_other_errors() Void!String {
+  files := [
+    ("geo.tw", "pub type Name = .{ text: String }\n"),
+    ("main.tw", "use geo.{Name}\n\nn := Name.{ text: 1 }\n"),
+  ]
+  state := server_with(at_once, files)
+  action := try possible(try move_actions(state, files, "geo.tw", "Name", []))
+  assert.equal(problems(try applied(files, action)), ["main.tw: type mismatch"])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp move type")
+    .test("moves a type with its methods", test_plain_move)
+    .test("a private type", test_private_type)
+    .test("a generic type", test_generic_type)
+    .test("an enum that another file uses", test_enum)
+    .test("private helpers go along or prevent it", test_private_helpers)
+    .test("a private helper type", test_private_helper_type)
+    .test("the new file exists", test_target_exists)
+    .test("imports", test_imports)
+    .test("imports from the old file", test_import_from_old_file)
+    .test("comments", test_comments)
+    .test("two types with the same method", test_duplicate_method)
+    .test("a helper type with the same method", test_duplicate_method_of_helper)
+    .test("a method through an alias", test_method_through_alias)
+    .test("names that are taken", test_names_taken)
+    .test("a new error prevents it", test_new_error_elsewhere)
+    .test("where it is offered", test_where_it_is_offered)
+    .test("only the kinds that the client wants", test_only)
+    .test("a client that cannot create files", test_client_without_support)
+    .test("the server announces it", test_provider)
+    .test("the edit is made for the current text", test_resolve_after_edit)
+    .test("line ends stay as they are", test_line_ends)
+    .test("errors that are there already", test_with_other_errors)
+}

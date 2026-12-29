@@ -10,6 +10,7 @@ use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
+use lib.source.report
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -97,7 +98,7 @@ fn assert_fixed(program: Program, rule: String, expected: String, store: cache.S
     }
 
     // Two unused names of one `use` have the same edit.
-    source = lint.apply_edits(source, edits[0].edits)
+    source = report.apply_edits(source, edits[0].edits)
     program[0] = (entry, source)
   }
 

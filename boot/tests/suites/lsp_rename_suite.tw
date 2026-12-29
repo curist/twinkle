@@ -1,11 +1,12 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use commands.lint
 use lib.json
+use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use lib.source.report
 use lib.source.report.{FixEdit}
 use tests.helpers.disk_project
 use tests.helpers.programs
@@ -24,6 +25,7 @@ pub fn state_with_docs(docs: document_store.Store) server_core.State {
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
+    client: client_capabilities.none(),
     diagnostics_tier: .Full,
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
@@ -167,7 +169,7 @@ fn renamed_text(step: server_core.Step, uri: String, text: String) String!String
     )
   }
 
-  .Ok(lint.apply_edits(text, edits))
+  .Ok(report.apply_edits(text, edits))
 }
 
 // A rename from any of the marked places changes all of them and nothing else.

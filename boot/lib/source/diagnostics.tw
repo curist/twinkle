@@ -74,6 +74,9 @@ pub type ErrorDiag = {
   ReservedTypeName(.{ span: Span, name: String }),
   // `other` says where the other one is, if that is another module.
   DuplicateName(.{ span: Span, kind: String, name: String, other: String? }),
+  // A second function called `name`, where each of the two is a method of another type of the
+  // module. `type_name` is the type of this one, `first_type` that of the one before.
+  MethodNameTaken(.{ span: Span, name: String, type_name: String, first_type: String }),
   // `use` names something that the module does not export. `reason` says what it has instead.
   MissingImport(.{ span: Span, name: String, module_name: String, reason: MissingImportReason }),
   // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
@@ -177,6 +180,7 @@ pub fn span(kind: DiagKind) Span {
       .CompilerBug(d) => d.span,
       .ReservedTypeName(d) => d.span,
       .DuplicateName(d) => d.span,
+      .MethodNameTaken(d) => d.span,
       .PrivateFunction(d) => d.span,
       .MissingImport(d) => d.span,
       .FieldMethodCollision(d) => d.method_span,
@@ -258,6 +262,7 @@ pub fn message(kind: DiagKind) String {
         .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
         .None => "duplicate ${d.kind}: ${d.name}",
       },
+      .MethodNameTaken(d) => "duplicate function definition: ${d.name}",
       .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
       .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
       .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
@@ -300,6 +305,7 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .NotIndexable(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .MissingImport(d) => missing_import_help(d.name, d.reason),
+      .MethodNameTaken(d) => method_name_taken_help(d.name, d.first_type, d.type_name),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
       .BareReturn(_) => [
@@ -360,6 +366,12 @@ pub fn missing_import_help(name: String, reason: MissingImportReason) Vector<Str
 }
 
 /// Which types can be hashed, and what to do with a value of type `ty` instead.
+pub fn method_name_taken_help(name: String, first_type: String, type_name: String) Vector<String> {
+  [
+    "`${first_type}` and `${type_name}` cannot both have a `${name}` in one file: move one of them to its own file",
+  ]
+}
+
 pub fn unsupported_key_help(ty: MonoType) Vector<String> {
   [
     "only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`",

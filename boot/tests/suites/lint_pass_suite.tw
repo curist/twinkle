@@ -1,13 +1,13 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use commands.lint as lintcmd
 use compiler.checker
 use compiler.lint
 use compiler.lint_rules
 use compiler.mono_type.{MonoType}
 use compiler.parser
 use compiler.resolver
+use lib.source.report
 use lib.source.report.{FixEdit}
 use tests.helpers.programs
 
@@ -197,7 +197,7 @@ fn fix_to_fixpoint(src: String) String {
       return cur
     }
 
-    cur = lintcmd.apply_edits(cur, edits)
+    cur = report.apply_edits(cur, edits)
     i = .inc()
   }
 
@@ -591,7 +591,7 @@ pub fn suite() runner.Suite {
 
         // Whole-statement delete plus one forward rename; no type gate needed.
         try assert.equal(fs[0].edits.len(), 2)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("acc2"))
         try assert.is_true(fixed.contains("consume(acc)"))
         .Ok({})
@@ -606,7 +606,7 @@ pub fn suite() runner.Suite {
         fs := rr_findings(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 2)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("foo"))
         try assert.is_true(fixed.contains("consume(bar)"))
         .Ok({})
@@ -670,7 +670,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 2)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("acc2"))
         try assert.is_true(fixed.contains("acc = step(acc)"))
         try assert.is_true(fixed.contains("consume(acc)"))
@@ -696,7 +696,7 @@ pub fn suite() runner.Suite {
 
         // Binding rewrite (`acc2 := ` -> `acc = `) plus one forward rename.
         try assert.equal(fs[0].edits.len(), 2)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_true(fixed.contains("acc = step(acc)"))
         try assert.is_true(fixed.contains("consume(acc)"))
         .Ok({})
@@ -746,7 +746,7 @@ pub fn suite() runner.Suite {
 
         // Binding rewrite plus one edit per forward read.
         try assert.equal(fs[0].edits.len(), 3)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("state_next"))
         try assert.is_true(fixed.contains("combine(state, state)"))
         .Ok({})
@@ -758,7 +758,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  acc := 0\n  acc2 := acc\n  // keep me\n  consume(acc2)\n}\n"
         fs := rr_findings(src)
         try assert.equal(fs.len(), 1)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_true(fixed.contains("// keep me"))
         try assert.is_false(fixed.contains("acc2"))
         .Ok({})
@@ -1016,7 +1016,7 @@ pub fn suite() runner.Suite {
 
         // The seed is deleted and every `cur` — the body target, its reads, and
         // the block tail — is rethreaded onto the base name.
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("cur"))
         try assert.is_true(fixed.contains("acc = step(item, acc)"))
         .Ok({})
@@ -1028,7 +1028,7 @@ pub fn suite() runner.Suite {
         src := "fn f(items: Vector<Int>) Int {\n  acc := 0\n  cur := acc\n  for item in items {\n    cur = step(item, cur)\n    cur = adjust(cur)\n  }\n  cur\n}\n"
         fs := rr_findings(src)
         try assert.equal(fs.len(), 1)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("cur"))
         try assert.is_true(fixed.contains("acc = step(item, acc)"))
         try assert.is_true(fixed.contains("acc = adjust(acc)"))
@@ -1661,7 +1661,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings(src)
         try assert.equal(fs.len(), 1)
         try assert.ok(fs[0].edits.len() == 3, "expected def + 2 call-site edits")
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.ok(fixed.contains("n: Int = 42"), "def -> module constant")
         try assert.ok(fixed.contains("n + n"), "call sites drop ()")
         try assert.is_false(fixed.contains("n()"))
@@ -1723,7 +1723,7 @@ pub fn suite() runner.Suite {
         src := "fn label() String {\n  \"hi\"\n}\nfn shout() String {\n  label().concat(\"!\")\n}\n"
         fs := cf_findings(src)
         try assert.equal(fs.len(), 1)
-        fixed := lintcmd.apply_edits(src, fs[0].edits)
+        fixed := report.apply_edits(src, fs[0].edits)
         try assert.ok(fixed.contains("label: String = \"hi\""), "def -> String constant")
         try assert.ok(fixed.contains("label.concat(\"!\")"), "call site drops ()")
         try assert.equal(cf_findings(fixed).len(), 0)

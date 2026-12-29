@@ -1,0 +1,119 @@
+//! Move a record or an enum with its methods to its own file: from `geo.tw` to
+//! `geo/position.tw`, see `docs/design/module.md`.
+//!
+//! The plan takes the syntax of the one file only, so it can be made each time the cursor is on
+//! the name of a type. The edits are given only if the program that they lead to has no new error.
+
+use compiler.query.cache
+use compiler.query.edit_check
+use compiler.query.edit_check.{FileEdit, NewError, Program}
+use compiler.query.move_type.plan.{Plan}
+use compiler.query.move_type.texts
+use lib.source.identity
+use lib.source.span
+use lib.text.lines
+
+/// The text of the file to create, and what changes in the one that has the type.
+pub type Move = .{ new_uri: String, new_text: String, old_edit: FileEdit }
+
+pub type MoveResult = .{ cache: cache.Store, move: Move!String }
+
+/// The edits for a plan. `uri` is the file that has the type.
+pub fn move_type(plan: Plan, program: Program, store: cache.Store, uri: String) MoveResult {
+  file := plan.source.path
+  before := program.analyze_all(store, program.all_starts([file]))
+  store = before.cache
+  starts := program.all_starts([file, plan.new_path])
+  made_public: Vector<String> = []
+
+  for true {
+    move := case move_with(plan, made_public, uri) {
+      .Ok(found) => found,
+      .Err(reason) => return .{ cache: store, move: .Err(reason) },
+    }
+    created := FileEdit.{ uri: move.new_uri, span: span.new(0, 0, 0), new_text: move.new_text }
+    files := program.changed_files(store, [created, move.old_edit])
+    after := program.with_changes(files).analyze_all(store, starts)
+    errors := edit_check.new_errors(files, before.errors, after.errors)
+
+    if errors.len() == 0 {
+      return .{ cache: store, move: .Ok(move) }
+    }
+
+    // Only the types tell that `x.name()` is a method that was private to the old file.
+    hidden := hidden_methods(plan, errors).filter(fn(name) { !made_public.contains(name) })
+
+    if hidden.len() == 0 {
+      return .{ cache: store, move: .Err(program.describe(errors[0])) }
+    }
+
+    made_public = .concat(hidden)
+  }
+
+  .{ cache: store, move: .Err("") }
+}
+
+// The moved functions that other code cannot use, because they are private.
+fn hidden_methods(plan: Plan, errors: Vector<NewError>) Vector<String> {
+  moved := plan.moved_functions()
+  names: Vector<String> = []
+
+  for e in errors {
+    case e.diagnostic.kind {
+      .Some(.Error(.PrivateFunction(d))) => if d.module_name == plan.module_name
+        and moved.contains(d.name) and !names.contains(d.name) {
+        names = .append(d.name)
+      },
+      _ => {},
+    }
+  }
+
+  names
+}
+
+fn move_with(plan: Plan, made_public: Vector<String>, uri: String) Move!String {
+  written := try texts.texts(plan, made_public)
+  .Ok(
+    .{
+      new_uri: identity.from_path(plan.new_path).uri,
+      new_text: with_line_ends_of(plan.source.text, written.new_file),
+      old_edit: changed_lines(
+        uri,
+        plan.source.text,
+        with_line_ends_of(plan.source.text, written.old_file),
+      ),
+    },
+  )
+}
+
+// The formatter ends lines with `\n`.
+fn with_line_ends_of(source: String, text: String) String {
+  lines.with_newlines(text.split("\r\n").join("\n"), lines.newline_of(source))
+}
+
+// One edit from the first line that is different to the last one, so that an editor keeps its place
+// in the rest.
+fn changed_lines(uri: String, old: String, new: String) FileEdit {
+  shorter := old.len().min(new.len())
+  start := 0
+
+  for start < shorter and old[start] == new[start] {
+    start = .inc()
+  }
+
+  for start > 0 and old[start - 1] != '\n' {
+    start = .dec()
+  }
+
+  rest := 0
+
+  for rest < shorter - start and old[old.len() - rest - 1] == new[new.len() - rest - 1] {
+    rest = .inc()
+  }
+
+  for rest > 0 and old[old.len() - rest - 1] != '\n' {
+    rest = .dec()
+  }
+
+  .{ uri, span: span.new(0, start, old.len() - rest), new_text: new.slice(start, new.len() - rest) }
+}

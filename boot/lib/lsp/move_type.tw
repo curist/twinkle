@@ -1,0 +1,318 @@
+//! The code action that moves a type to its own file.
+//!
+//! An editor asks for actions each time the cursor moves. So the list only takes the plan, and the
+//! edit with its check of the whole program waits until the user chooses the action. A client that
+//! cannot ask again gets the edit at once.
+
+use @std.fs
+
+use compiler.ast.{Module}
+use compiler.lexer
+use compiler.parser
+use compiler.query.cache
+use compiler.query.edit_check.{Program}
+use compiler.query.move_type.plan as planning
+use compiler.query.move_type.plan.{Source}
+use compiler.query.move_type.{Move, move_type}
+use lib.json
+use lib.lsp.client_capabilities.{ClientCapabilities}
+use lib.lsp.code_action.{code_action, text_edit}
+use lib.lsp.range as lsp_range
+use lib.source.diagnostics.{DiagKind, has_errors}
+use lib.text.line_index
+use lib.text.lines
+
+pub kind := "refactor.move"
+
+/// The document that has the type, by its canonical path, and the program that it is part of.
+pub type Origin = .{
+  uri: String,
+  version: Int?,
+  path: String,
+  text: String,
+  index: line_index.LineIndex,
+  program: Program,
+  store: cache.Store,
+  client: ClientCapabilities,
+}
+
+/// A type to move, and the diagnostics that ask for it.
+type Wanted = .{ name: String, diagnostics: Vector<json.Json> }
+
+type Offer = .{ wanted: Wanted, action: json.Json }
+
+pub type Listed = .{ store: cache.Store, actions: Vector<json.Json> }
+
+pub type Resolved = .{ store: cache.Store, action: json.Json!String }
+
+/// The actions for the type whose name is at `offset`, and for `asked_for`: diagnostics, each with
+/// the types of which one has to move. If one of these can, the others that cannot are left out.
+pub fn actions(origin: Origin, offset: Int, asked_for: Vector<(Vector<String>, json.Json)>) Listed {
+  listed := Listed.{ store: origin.store, actions: [] }
+
+  if !origin.client.creates_files or origin.path.contains("/__twinkle_core/") {
+    return listed
+  }
+
+  module := case origin.parsed() {
+    .Some(found) => found,
+    .None => return listed,
+  }
+  wanted: Vector<Wanted> = []
+
+  for (names, diagnostic) in asked_for {
+    for name in names {
+      case wanted.position(fn(w) { w.name == name }) {
+        .Some(i) => wanted[i].diagnostics = .append(diagnostic),
+        .None => wanted = .append(.{ name, diagnostics: [diagnostic] }),
+      }
+    }
+  }
+
+  case planning.type_at(module, offset) {
+    .Some(decl) => if !wanted.any(fn(w) { w.name == decl.name }) {
+      wanted = .append(.{ name: decl.name, diagnostics: [] })
+    },
+    .None => {},
+  }
+
+  clean: Vector<Offer> = []
+  opening: Vector<Offer> = []
+  refused: Vector<Offer> = []
+
+  for w in wanted {
+    planned := origin.source(module).plan(w.name)
+    opens := planned.map(fn(p) { p.opened.len() > 0 }).unwrap_or(false)
+    edit: json.Json!String = case planned {
+      .Ok(found) => if origin.asks_later() {
+        .Ok(.Null)
+      } else {
+        moved := move_type(found, origin.program, listed.store, origin.uri)
+        listed.store = moved.cache
+        moved.move.map(fn(move) { origin.workspace_edit(move) })
+      },
+      .Err(reason) => .Err(reason),
+    }
+
+    case edit {
+      .Ok(found) => {
+        offer := Offer.{ wanted: w, action: origin.action(w, found) }
+
+        // One that makes nothing of the old file public is the better choice.
+        if opens {
+          opening = .append(offer)
+        } else {
+          clean = .append(offer)
+        }
+      },
+      .Err(reason) => refused = .append(.{ wanted: w, action: w.disabled_action(reason) }),
+    }
+  }
+
+  possible := clean.concat(opening)
+  listed.actions = possible.map(fn(offer) { offer.action })
+
+  if origin.client.disabled_actions {
+    for offer in refused {
+      if !possible.any(fn(other) { other.wanted.shares_diagnostic(offer.wanted) }) {
+        listed.actions = .append(offer.action)
+      }
+    }
+  }
+
+  listed
+}
+
+/// Whether the client asks for the edit once the user has chosen the action.
+pub fn asks_later(origin: Origin) Bool {
+  origin.client.resolves_edits and origin.client.code_action_options
+}
+
+/// The action with its edit, or why there is none.
+pub fn resolve(origin: Origin, action: json.Json, name: String) Resolved {
+  planned := origin
+    .parsed()
+    .ok_or("the file has a syntax error")
+    .and_then(fn(module) { origin.source(module).plan(name) })
+  found := case planned {
+    .Ok(p) => p,
+    .Err(reason) => return .{ store: origin.store, action: .Err(refusal(name, reason)) },
+  }
+  moved := move_type(found, origin.program, origin.store, origin.uri)
+  .{
+    store: moved.cache,
+    action: case moved.move {
+      .Ok(move) => .Ok(with_edit(action, origin.workspace_edit(move))),
+      .Err(reason) => .Err(refusal(name, reason)),
+    },
+  }
+}
+
+/// The document and the type of an action that comes back for its edit.
+pub fn data_of(action: json.Json) (String, String)? {
+  data := try action.decode(json.field("data", json.raw())).ok()
+  uri := try data.decode(json.field("uri", json.string())).ok()
+  name := try data.decode(json.field("moveType", json.string())).ok()
+  .Some((uri, name))
+}
+
+fn refusal(name: String, reason: String) String {
+  "Can't move `${name}`: ${reason}"
+}
+
+fn title(name: String) String {
+  "Move `${name}` to its own file"
+}
+
+/// Whether the text looks like the name of a type that is declared here. It takes no parse.
+pub fn is_on_type_name(text: String, offset: Int) Bool {
+  start := offset
+
+  for start > 0 and (text[start - 1].is_alnum() or text[start - 1] == '_') {
+    start = .dec()
+  }
+
+  start < text.len()
+    and text[start].is_upper()
+    and text.slice(lines.line_start(text, start), start).trim_end().ends_with("type")
+}
+
+fn parsed(origin: Origin) Module? {
+  known := origin.store.latest_parsed(origin.path)
+  is_current := known.map(fn(p) { p.source == origin.text }).unwrap_or(false)
+  (module, diagnostics) := case known {
+    .Some(p) => if is_current {
+      (p.module, p.diagnostics)
+    } else {
+      parse(origin.text)
+    },
+    .None => parse(origin.text),
+  }
+
+  if has_errors(diagnostics) {
+    .None
+  } else {
+    .Some(module)
+  }
+}
+
+fn parse(text: String) (Module, Vector<DiagKind>) {
+  lexed := lexer.lex(text, 0)
+  parsed := parser.parse_tokens(text, 0, lexed.value, lexed.diagnostics)
+  (parsed.value, parsed.diagnostics)
+}
+
+fn source(origin: Origin, module: Module) Source {
+  open := origin.program.open_paths()
+  .{
+    module,
+    text: origin.text,
+    path: origin.path,
+    project_root: origin.program.project_root,
+    exists: fn(file) { open.contains(file) or fs.exists(file) },
+    extern_functions: fn(file) {
+      items := origin.store.latest_parsed(file).map(fn(p) { p.module.items }).unwrap_or([])
+
+      collect item in items {
+        case item {
+          .ExternFunction(decl) => if decl.is_pub {
+            "${decl.module}.${decl.name}"
+          } else {
+            continue
+          },
+          _ => continue,
+        }
+      }
+    },
+  }
+}
+
+fn shares_diagnostic(w: Wanted, other: Wanted) Bool {
+  w.diagnostics.any(fn(d) { other.diagnostics.contains(d) })
+}
+
+// ── JSON ────────────────────────────────────────────────────────────
+fn action(origin: Origin, w: Wanted, edit: json.Json) json.Json {
+  if edit != .Null {
+    return code_action(title(w.name), kind, edit, w.diagnostics, false)
+  }
+
+  json.object([
+    json.kv("title", .Str(title(w.name))),
+    json.kv("kind", .Str(kind)),
+    json.kv("diagnostics", json.array(w.diagnostics)),
+    json.kv(
+      "data",
+      json.object([json.kv("uri", .Str(origin.uri)), json.kv("moveType", .Str(w.name))]),
+    ),
+  ])
+}
+
+fn disabled_action(w: Wanted, reason: String) json.Json {
+  json.object([
+    json.kv("title", .Str(title(w.name))),
+    json.kv("kind", .Str(kind)),
+    json.kv("diagnostics", json.array(w.diagnostics)),
+    json.kv("disabled", json.object([json.kv("reason", .Str(reason))])),
+  ])
+}
+
+fn with_edit(action: json.Json, edit: json.Json) json.Json {
+  case action {
+    .Object(fields) => {
+      fields["edit"] = edit
+      .Object(fields)
+    },
+    _ => action,
+  }
+}
+
+// The file has to be there before it gets its text.
+fn workspace_edit(origin: Origin, move: Move) json.Json {
+  first := line_index.new("")
+  changed := move.old_edit.span
+  json.object([
+    json.kv(
+      "documentChanges",
+      json.array([
+        json.object([
+          json.kv("kind", .Str("create")),
+          json.kv("uri", .Str(move.new_uri)),
+          json.kv(
+            "options",
+            json.object([
+              json.kv("overwrite", .Bool(false)),
+              json.kv("ignoreIfExists", .Bool(false)),
+            ]),
+          ),
+        ]),
+        document_edit(
+          move.new_uri,
+          .None,
+          text_edit(lsp_range.byte_range_to_lsp_range(first, 0, 0), move.new_text),
+        ),
+        document_edit(
+          origin.uri,
+          origin.version,
+          text_edit(
+            lsp_range.byte_range_to_lsp_range(origin.index, changed.start, changed.end),
+            move.old_edit.new_text,
+          ),
+        ),
+      ]),
+    ),
+  ])
+}
+
+fn document_edit(uri: String, version: Int?, edit: json.Json) json.Json {
+  json.object([
+    json.kv(
+      "textDocument",
+      json.object([
+        json.kv("uri", .Str(uri)),
+        json.kv("version", version.map(fn(v) { json.Json.Int(v) }).unwrap_or(.Null)),
+      ]),
+    ),
+    json.kv("edits", json.array([edit])),
+  ])
+}

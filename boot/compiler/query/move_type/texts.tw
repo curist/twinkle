@@ -1,0 +1,313 @@
+//! The texts of the two files after a type has moved to its own, as `twk fmt` writes them.
+
+use @std.path
+
+use compiler.ast.{ImportItem, Item, Module, UseDecl, item_span, type_param_names}
+use compiler.fmt.formatter
+use compiler.lexer
+use compiler.parser
+use compiler.query.import_edit
+use compiler.query.move_type.plan.{Plan}
+use compiler.tokens.{Token, Trivia}
+use compiler.unused_imports.{check_unused_imports, reconstruct_use_decl}
+use lib.source.diagnostics.{has_errors}
+use lib.source.report.{FixEdit, apply_edits}
+use lib.source.span
+use lib.text.lines
+
+pub type Texts = .{ new_file: String, old_file: String }
+
+type Parsed = .{ module: Module, tokens: Vector<Token>, text: String }
+
+/// The texts for a plan. `made_public` has the names of private functions that code outside of the
+/// new file needs, beside those that the plan knows of.
+pub fn texts(plan: Plan, made_public: Vector<String>) Texts!String {
+  source := try parse(plan.source.text)
+  pieces := plan.moved.map(fn(i) { source.piece_of(plan.source.module.items[i]) })
+  result := Texts.{
+    new_file: try new_file(plan, pieces, plan.needed.concat(made_public)),
+    old_file: try old_file(plan, pieces),
+  }
+
+  if !source.keeps_comments(result) {
+    return .Err("a comment would be lost")
+  }
+
+  .Ok(result)
+}
+
+fn parse(text: String) Parsed!String {
+  lexed := lexer.lex(text, 0)
+  parsed := parser.parse_tokens(text, 0, lexed.value, lexed.diagnostics)
+
+  if has_errors(parsed.diagnostics) {
+    return .Err("the file could not be written with correct syntax")
+  }
+
+  .Ok(.{ module: parsed.value, tokens: lexed.value, text })
+}
+
+fn formatted(text: String) String!String {
+  parsed := try parse(text)
+  formatter
+    .format(parsed.module, parsed.tokens, text)
+    .map_err(fn(_) { "the file could not be formatted" })
+}
+
+// ── Items in the text ───────────────────────────────────────────────
+/// An item with the comments right above it and the one after it. `at` is where the item itself
+/// starts.
+type Piece = .{ start: Int, at: Int, end: Int }
+
+fn piece_of(source: Parsed, item: Item) Piece {
+  span := item_span(item)
+  start := span.start
+  end := span.end
+
+  for token, i in source.tokens {
+    if token.span.start == span.start {
+      start = attached(token.leading_trivia)
+        .get(0)
+        .map(fn(first) { first.span.start })
+        .unwrap_or(start)
+    }
+
+    if token.span.end == span.end {
+      last := if source.tokens[i + 1].kind == .Semi {
+        source.tokens[i + 1]
+      } else {
+        token
+      }
+      end = last.trailing_trivia.fold(last.span.end, fn(at, t) { at.max(t.span.end) })
+      break
+    }
+  }
+
+  .{ start, at: span.start, end }
+}
+
+// The comments without an empty line below them. A comment on the module is not about the item.
+fn attached(trivia: Vector<Trivia>) Vector<Trivia> {
+  first := 0
+
+  for t, i in trivia {
+    if t.kind == .BlankLine or t.kind == .ModuleDocComment {
+      first = i + 1
+    }
+  }
+
+  trivia.slice(first, trivia.len())
+}
+
+fn keeps_comments(source: Parsed, result: Texts) Bool {
+  left: Dict<String, Int> = Dict.new()
+
+  for text in [result.new_file, result.old_file] {
+    for comment in comments_in(lexer.lex(text, 0).value) {
+      left[comment] = .unwrap_or(0).inc()
+    }
+  }
+
+  for comment in comments_in(source.tokens) {
+    count := left[comment].unwrap_or(0)
+
+    if count == 0 {
+      return false
+    }
+
+    left[comment] = count.dec()
+  }
+
+  true
+}
+
+fn comments_in(tokens: Vector<Token>) Vector<String> {
+  found: Vector<String> = []
+
+  for token in tokens {
+    for t in token.leading_trivia.concat(token.trailing_trivia) {
+      if t.kind != .BlankLine {
+        found = .append(t.text.trim())
+      }
+    }
+  }
+
+  found
+}
+
+// ── The new file ────────────────────────────────────────────────────
+fn new_file(plan: Plan, pieces: Vector<Piece>, public: Vector<String>) String!String {
+  text := plan.source.text
+  uses := plan.imports.map(import_edit.import_text).join("\n")
+  items := collect piece, i in pieces {
+    visibility := if becomes_public(plan, plan.source.module.items[plan.moved[i]], public) {
+      "pub "
+    } else {
+      ""
+    }
+    "${text.slice(piece.start, piece.at)}${visibility}${text.slice(piece.at, piece.end)}"
+  }
+  formatted("${uses}\n\n${items.join("\n\n")}\n")
+}
+
+fn becomes_public(plan: Plan, item: Item, public: Vector<String>) Bool {
+  case item {
+    .Type(decl) => !decl.is_pub and (decl.name == plan.decl.name or public.contains(decl.name)),
+    .Function(decl) => !decl.is_pub and public.contains(decl.name),
+    _ => false,
+  }
+}
+
+// ── The old file ────────────────────────────────────────────────────
+fn old_file(plan: Plan, pieces: Vector<Piece>) String!String {
+  text := plan.source.text
+  opened := plan.opened.map(fn(i) {
+    at := item_span(plan.source.module.items[i]).start
+    FixEdit.{ start: at, end: at, replacement: "pub " }
+  })
+  rest := apply_edits(text, pieces.map(fn(piece) { removal(text, piece) }).concat(opened))
+  lines_below := exports(plan)
+
+  if lines_below.len() > 0 {
+    rest = try with_import(rest, import_of_new(plan, .None))
+  }
+
+  if plan.needed.len() > 0 {
+    rest = try with_import(rest, import_of_new(plan, .Some(plan.needed.map(import_item))))
+  }
+
+  if lines_below.len() > 0 {
+    parsed := try parse(rest)
+    below := import_edit.insert_below_imports(parsed.module, lines_below.join("\n"), rest)
+    rest = apply_edits(rest, [below])
+  }
+
+  formatted(try without_unused_imports(plan, rest))
+}
+
+// An item goes with the empty lines below it.
+fn removal(text: String, piece: Piece) FixEdit {
+  end := lines.end_of_removed(text, piece.start, piece.end)
+
+  for end < text.len()
+    and lines.line_start(text, end) == end
+    and text.slice(end, lines.line_end(text, end)).trim() == "" {
+    end = lines.next_line(text, end)
+  }
+
+  .{ start: piece.start, end, replacement: "" }
+}
+
+// What other files still find in the old one. Methods come with their type.
+fn exports(plan: Plan) Vector<String> {
+  module_name := plan.alias
+  name := plan.decl.name
+  found: Vector<String> = []
+
+  if plan.decl.is_pub {
+    params := type_param_names(plan.decl.type_params).join(", ")
+    args := if params == "" {
+      ""
+    } else {
+      "<${params}>"
+    }
+    found = .append("pub type ${name}${args} = ${module_name}.${name}${args}")
+  }
+
+  for function in plan.exported {
+    found = .append("pub ${function} := ${module_name}.${function}")
+  }
+
+  found
+}
+
+fn import_of_new(plan: Plan, items: Vector<ImportItem>?) UseDecl {
+  folder := path.stem(plan.source.path)
+  .{
+    is_stdlib: false,
+    is_relative: true,
+    path: [folder, plan.module_name],
+    alias: if items.is_some() or plan.alias == plan.module_name {
+      .None
+    } else {
+      .Some(plan.alias)
+    },
+    items,
+    span: span.unknown(),
+  }
+}
+
+fn import_item(name: String) ImportItem {
+  if name[0].is_upper() {
+    .Type(.{ name, alias: .None, span: span.unknown() })
+  } else {
+    .Value(.{ name, alias: .None, span: span.unknown() })
+  }
+}
+
+fn with_import(text: String, decl: UseDecl) String!String {
+  parsed := try parse(text)
+  .Ok(apply_edits(text, [import_edit.insert_import(parsed.module, decl, text)]))
+}
+
+// Remove the imports that only the moved code used. Those that were unused before stay.
+fn without_unused_imports(plan: Plan, text: String) String!String {
+  before: Dict<String, Bool> = Dict.new()
+
+  for (name, _) in unused_names(plan, plan.source.module) {
+    before[name] = true
+  }
+
+  parsed := try parse(text)
+  unused := unused_names(plan, parsed.module)
+  loads_new := plan.needed.len() > 0 or exports(plan).len() > 0
+  edits: Vector<FixEdit> = []
+
+  for item in parsed.module.items {
+    decl := case item {
+      .Use(found) => found,
+      _ => continue,
+    }
+    names := collect (name, at) in unused {
+      if !decl.span.contains(at) or before.has(name) {
+        continue
+      }
+
+      name
+    }
+
+    if names.len() == 0 {
+      continue
+    }
+
+    replacement := reconstruct_use_decl(decl, names)
+
+    // The new file loads the module too, so what it does then still happens.
+    if replacement != "" or loads_new {
+      edits = .append(import_edit.import_removal(text, .{ use_span: decl.span, replacement }))
+    }
+  }
+
+  .Ok(apply_edits(text, edits))
+}
+
+// The imported names that nothing uses, each with its place.
+fn unused_names(plan: Plan, module: Module) Vector<(String, Int)> {
+  externs: Dict<Int, Vector<String>> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Use(decl) => externs[decl.span.start] = plan.source.externs_of(decl),
+      _ => {},
+    }
+  }
+
+  found := check_unused_imports(module, externs, fn(_) { false }).items
+
+  collect item in found {
+    case item.kind {
+      .Warning(.UnusedImport(d)) => (d.binding, d.span.start),
+      _ => continue,
+    }
+  }
+}

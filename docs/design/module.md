@@ -150,22 +150,12 @@ use graphics.vector   // error: module identifier "vector" is already bound
 
 ---
 
-## No Destructuring Imports (MVP)
+## Destructuring Imports
 
-Destructuring imports (`use foo.bar.{a, b}`) are deferred past MVP. The spec
-enforces qualified access (`bar.fn`) as the default, which is readable and
-grep-friendly.
-
-Future syntax (when added):
-
-```tw
-use math.vector.{translate, scale}
-use math.vector.{translate as tr, scale}
-```
-
-To both alias a module and destructure, two separate statements are required —
-there is no combined form. Wildcard imports (`use foo.bar.*`) will never be
-supported.
+`use math.vector.{translate, Vec2 as V2}` brings single names into scope, types and
+values alike. It does not bind the module itself: to have both, write two `use` lines.
+Qualified access (`vector.translate`) stays the default, since it shows where a name is
+from. Wildcard imports (`use foo.bar.*`) will never be supported.
 
 ---
 
@@ -179,9 +169,81 @@ use math.vector
 pub translate := vector.translate
 ```
 
+A type is re-exported with an alias. It is the same type, and its methods come with it:
+
+```tw
+pub type Vec2 = vector.Vec2
+```
+
 Dedicated re-export forms (`pub use ...`) were rejected because they create
 invisible name aliases that are hard to trace. Explicit `pub` rebinding is
 consistent with the rest of the language.
+
+---
+
+## A File for Each Type with Methods
+
+A module is a file, and a module has one function of each name. So two types that both
+want a `to_string`, `compare` or `iter` cannot share a file. Give each its own, in a
+folder named after the module that they belong to:
+
+```text
+geo.tw
+geo/
+  position.tw
+  text_range.tw
+```
+
+```tw
+// geo/position.tw
+pub type Position = .{ line: Int, character: Int }
+
+pub fn new(line: Int, character: Int) Position { .{ line, character } }
+pub fn to_string(p: Position) String { "${p.line}:${p.character}" }
+```
+
+```tw
+// geo/text_range.tw
+use .position.{Position}
+
+pub type TextRange = .{ start: Position, end: Position }
+
+pub fn to_string(r: TextRange) String { "${r.start} to ${r.end}" }
+```
+
+The parent can present them as one module. Methods come along with their type, so only
+types and the functions without a receiver need a line:
+
+```tw
+// geo.tw
+use .geo.position
+use .geo.text_range
+
+pub type Position = position.Position
+pub type TextRange = text_range.TextRange
+pub new_position := position.new
+```
+
+A user of `geo` then writes `use geo.{Position, TextRange}`, and `p.to_string()` and
+`"${r}"` work.
+
+**When to split.** Split when a second type wants a method name that is taken, or when
+functions start to carry the name of their type, as in `position_to_string` and
+`range_to_string`. Not before: a type with few methods and no such clash, such as the
+state of a walk or a result record, is best kept next to the code that uses it.
+
+The editor does this with the code action "Move `Position` to its own file", on the name of the type.
+
+**Types that need each other** can be in separate files, since import cycles through types
+and functions are allowed (see below).
+
+**What a file hides.** Functions without `pub` are private to it. The fields of a record are
+not: every module that has a value can read them.
+
+**Why no other syntax.** Two forms were considered and left out. `fn Position.to_string(...)`
+allows two such methods in one file, but repeats the type in every method. A `module` block
+inside a file would mean what a file means already, and need `pub` and `use` between parts of
+one file.
 
 ---
 

@@ -1,0 +1,807 @@
+//! What goes along when a type moves to its own file, and what the two files then need of each
+//! other. It takes only the syntax of the one module, so it is quick.
+
+use @std.path
+
+use compiler.ast.{FunctionDecl, ImportItem, Item, Module, TypeDecl, UseDecl, type_param_names}
+use compiler.imports
+use compiler.lexer
+use compiler.query.names_used.{names_used}
+use compiler.unused_imports.{acts_on_load}
+use lib.source.span
+
+/// The module that has the type. `path` is canonical. `exists` tells of a path whether a file is
+/// there, on disk or in the editor, and `extern_functions` which public extern functions a file has,
+/// as `Math.abs`.
+pub type Source = .{
+  module: Module,
+  text: String,
+  path: String,
+  project_root: String,
+  exists: fn(String) Bool,
+  extern_functions: fn(String) Vector<String>,
+}
+
+pub type Plan = .{
+  source: Source,
+  decl: TypeDecl,
+  // The name of the new module, and the path of its file.
+  module_name: String,
+  new_path: String,
+  // The items that move, by their place in the module.
+  moved: Vector<Int>,
+  // What the new file imports.
+  imports: Vector<UseDecl>,
+  // The name that the old file gives the new module, and the functions that it exports from there.
+  alias: String,
+  exported: Vector<String>,
+  // What the old file imports from the new one by name. It is private there so far.
+  needed: Vector<String>,
+  // The private items that stay and that the new file imports, by their place. They become `pub`.
+  opened: Vector<Int>,
+}
+
+/// `names` has the names that each item uses, `uses` the declarations that they mean, and `owners`
+/// the type of each method. All go by the place of the item in the module.
+type Decls = .{
+  module: Module,
+  names: Vector<Vector<String>>,
+  by_name: Dict<String, Vector<Int>>,
+  owners: Dict<Int, String>,
+  uses: Vector<Vector<Int>>,
+}
+
+/// The record or enum whose name is at `offset`.
+pub fn type_at(module: Module, offset: Int) TypeDecl? {
+  for item in module.items {
+    case item {
+      .Type(decl) => if decl.name_span.start <= offset and offset <= decl.name_span.end {
+        return if is_own_type(decl) {
+          .Some(decl)
+        } else {
+          .None
+        }
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+fn is_own_type(decl: TypeDecl) Bool {
+  case decl.def {
+    .Record(_) => true,
+    .Sum(_) => true,
+    _ => false,
+  }
+}
+
+/// How to move the record or enum `name`, or why that is not possible.
+pub fn plan(source: Source, name: String) Plan!String {
+  module := source.module
+  decl := try module.type_named(name).ok_or("there is no type `${name}`")
+  module_name := snake_case(name)
+  stem := path.stem(source.path)
+
+  for part in [stem, module_name] {
+    if !is_module_name(part) {
+      return .Err("a module cannot be called `${part}`")
+    }
+  }
+
+  folder := path.join(path.dirname(source.path), stem)
+  new_path := path.join(folder, "${module_name}.tw")
+  is_there := source.exists
+
+  if is_there(new_path) {
+    return .Err("`${source.shown(new_path)}` exists already")
+  }
+
+  decls := declarations(module)
+  own := try decls.type_and_methods(name)
+  decls.uses = collect names, i in decls.names {
+    decls.meant(names, own, own.has(i))
+  }
+  (moved, opened, kept) := try decls.moving(own)
+  needs := try source.needs_of(decls, moved, folder)
+  exported := try source.exported_functions(decls, moved)
+  has_values := exported.len() > 0
+    or module.items.any(fn(item) {
+      case item {
+        .Stmt(_) => true,
+        _ => false,
+      }
+    })
+
+  if needs.back.len() > 0 and has_values {
+    for clash in kept {
+      if needs.back.contains(clash.type_name) and !decls.needs_type(clash.type_name, name) {
+        return .Err(
+          "it needs `${clash.type_name}`, which has a `${clash.method}` too: move `${clash.type_name}` to its own file first",
+        )
+      }
+    }
+
+    return .Err(source.cycle_reason(new_path, needs.back[0], exported))
+  }
+
+  // Without that file, the folder of a file counts as its project, so the new one would have
+  // another than the old one.
+  if !is_there(path.join(source.project_root, "twinkle.toml")) {
+    for decl in needs.imports {
+      if !decl.is_stdlib and !decl.is_relative {
+        return .Err(
+          "`${source.shown(new_path)}` would need `use ${imports.format_import_path(decl)}`, which takes a `twinkle.toml` in the folder of the project",
+        )
+      }
+    }
+  }
+
+  used_here := decls.used_by_rest(moved)
+  needed := collect i in moved {
+    if is_public(module.items[i]) or !used_here.has(i) {
+      continue
+    }
+
+    declared_names(module.items[i])[0]
+  }
+
+  .Ok(
+    .{
+      source,
+      decl,
+      module_name,
+      new_path,
+      moved,
+      imports: needs.imports,
+      alias: try decls.free_alias(module_name, stem),
+      exported,
+      needed,
+      opened,
+    },
+  )
+}
+
+/// The path of a file as a message names it.
+pub fn shown(source: Source, file: String) String {
+  root := "${source.project_root}/"
+
+  if file.starts_with(root) {
+    file.slice(root.len(), file.len())
+  } else {
+    file
+  }
+}
+
+/// `TextRange` as `text_range`, and `HTTPServer` as `http_server`.
+pub fn snake_case(name: String) String {
+  words := ""
+
+  for i in 0..name.len() {
+    if name[i].is_upper() and i > 0 {
+      follows_small := !name[i - 1].is_upper() and name[i - 1] != '_'
+      starts_word := name[i - 1].is_upper() and i + 1 < name.len() and name[i + 1].is_lower()
+
+      if follows_small or starts_word {
+        words = .concat("_")
+      }
+    }
+
+    words = .concat(name.slice(i, i + 1))
+  }
+
+  words.to_ascii_lower()
+}
+
+// Whether `use` can name a file like that.
+fn is_module_name(name: String) Bool {
+  toks := lexer.lex(name, 0).value
+  toks.len() == 2 and toks[0].kind == .Ident and toks[0].text == name and !name[0].is_upper()
+}
+
+// ── What moves ──────────────────────────────────────────────────────
+fn declarations(module: Module) Decls {
+  by_name: Dict<String, Vector<Int>> = Dict.new()
+  owners: Dict<Int, String> = Dict.new()
+
+  for item, i in module.items {
+    for name in declared_names(item) {
+      by_name[name] = .unwrap_or([]).append(i)
+    }
+
+    case item {
+      .Function(decl) => case module.method_owner(decl) {
+        .Some(owner) => owners[i] = owner,
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+
+  .{ module, names: names_used(module), by_name, owners, uses: [] }
+}
+
+// The names that other items use for this one. A function of an extern block goes by the name of
+// the block.
+fn declared_names(item: Item) Vector<String> {
+  case item {
+    .Type(decl) => [decl.name],
+    .Function(decl) => [decl.name],
+    .ExternType(decl) => [decl.name],
+    .ExternFunction(decl) => [decl.module],
+    .Stmt(stmt) => stmt.bound_names(),
+    .Use(_) => [],
+    .ErrorItem(_) => [],
+  }
+}
+
+fn is_public(item: Item) Bool {
+  case item {
+    .Type(decl) => decl.is_pub,
+    .Function(decl) => decl.is_pub,
+    .ExternType(decl) => decl.is_pub,
+    .Stmt(.Let(ls)) => ls.is_pub,
+    _ => false,
+  }
+}
+
+fn type_and_methods(decls: Decls, name: String) Dict<Int, Bool>!String {
+  types := decls.by_name[name].unwrap_or([])
+
+  if types.len() > 1 {
+    return .Err("there are two types `${name}`")
+  }
+
+  own: Dict<Int, Bool> = Dict.new()
+
+  for i in types.concat(decls.methods_of(name)) {
+    own[i] = true
+  }
+
+  .Ok(own)
+}
+
+/// A helper type that cannot come along, because the new file has a method of this name already.
+type Clash = .{ type_name: String, method: String }
+
+// `own`, and the private things that nothing else uses. Then what has to become `pub` in the old
+// file, and the types that this is for.
+fn moving(decls: Decls, own: Dict<Int, Bool>) (Vector<Int>, Vector<Int>, Vector<Clash>)!String {
+  kept := decls.clashes(own, decls.with_helpers(own, []))
+  moved := decls.with_helpers(own, kept)
+  opened: Dict<Int, Bool> = Dict.new()
+  used_here := decls.used_by_rest(moved.keys())
+
+  for i in moved.keys() {
+    for used in decls.uses[i] {
+      item := decls.module.items[used]
+
+      if moved.has(used) or is_public(item) {
+        continue
+      }
+
+      if decls.is_of(used, kept) {
+        opened[used] = true
+        continue
+      }
+
+      name := declared_names(item)[0]
+      return .Err(
+        case item {
+          .ExternFunction(_) => "it uses the extern block `${name}`, which stays",
+          _ => if used_here.has(used) {
+            "`${name}` is private, and code that stays uses it too"
+          } else {
+            decls.owners[used]
+              .map(fn(owner) {
+                "it uses `${name}`, a private method of `${owner}`, which stays"
+              })
+              .unwrap_or("it uses `${name}`, which is private and cannot move along")
+          },
+        },
+      )
+    }
+  }
+
+  .Ok((moved.keys().sort(), opened.keys().sort(), kept))
+}
+
+// The private types that `moved` has or needs, and that have a method whose name is taken in the
+// new file.
+fn clashes(decls: Decls, own: Dict<Int, Bool>, moved: Dict<Int, Bool>) Vector<Clash> {
+  taken: Dict<String, Bool> = Dict.new()
+
+  for i in own.keys() {
+    if decls.owners.has(i) {
+      taken[declared_names(decls.module.items[i])[0]] = true
+    }
+  }
+
+  near := moved
+
+  for i in moved.keys() {
+    for used in decls.uses[i] {
+      near[used] = true
+    }
+  }
+
+  found: Vector<Clash> = []
+
+  for i in near.keys().sort() {
+    type_name := case decls.module.items[i] {
+      .Type(decl) => decl.name,
+      _ => continue,
+    }
+
+    if own.has(i) or is_public(decls.module.items[i]) {
+      continue
+    }
+
+    methods := decls.methods_of(type_name).map(fn(m) { declared_names(decls.module.items[m])[0] })
+
+    case methods.find(fn(name) { taken.has(name) }) {
+      .Some(method) => found = .append(.{ type_name, method }),
+      .None => {
+        for name in methods {
+          taken[name] = true
+        }
+      },
+    }
+  }
+
+  found
+}
+
+// Whether the item is one of the types in `kept`, or a method of one.
+fn is_of(decls: Decls, i: Int, kept: Vector<Clash>) Bool {
+  name := case decls.module.items[i] {
+    .Type(decl) => decl.name,
+    _ => case decls.owners[i] {
+      .Some(owner) => owner,
+      .None => return false,
+    },
+  }
+  kept.any(fn(clash) { clash.type_name == name })
+}
+
+// Whether the type `name` or its methods use `other`, also through what else they use.
+fn needs_type(decls: Decls, name: String, other: String) Bool {
+  seen: Dict<Int, Bool> = Dict.new()
+  pending := decls.by_name[name].unwrap_or([])
+
+  for pending.len() > 0 {
+    batch := pending
+    pending = []
+
+    for i in batch {
+      if !seen.has(i) {
+        seen[i] = true
+        pending = .concat(decls.uses[i]).concat(decls.methods_at(i))
+      }
+    }
+  }
+
+  decls.by_name[other].unwrap_or([]).any(fn(i) { seen.has(i) })
+}
+
+fn methods_of(decls: Decls, name: String) Vector<Int> {
+  collect i, owner in decls.owners {
+    if owner != name {
+      continue
+    }
+
+    i
+  }
+}
+
+// The declarations that `names` mean. If two functions have the same name, the one that is on the
+// same side of the move is meant.
+fn meant(decls: Decls, names: Vector<String>, own: Dict<Int, Bool>, is_own: Bool) Vector<Int> {
+  found: Vector<Int> = []
+
+  for name in names {
+    all := decls.by_name[name].unwrap_or([])
+    same_side := all.filter(fn(i) { own.has(i) == is_own })
+    found = .concat(
+      if same_side.len() > 0 {
+        same_side
+      } else {
+        all
+      },
+    )
+  }
+
+  found
+}
+
+// `own` with the private things that only it uses. The types in `kept` stay.
+fn with_helpers(decls: Decls, own: Dict<Int, Bool>, kept: Vector<Clash>) Dict<Int, Bool> {
+  moved := own
+  pending := own.keys()
+
+  for pending.len() > 0 {
+    batch := pending
+    pending = []
+
+    for i in batch {
+      for next in decls.uses[i].concat(decls.methods_at(i)) {
+        if !moved.has(next) and decls.can_go_along(next) and !decls.is_of(next, kept) {
+          moved[next] = true
+          pending = .append(next)
+        }
+      }
+    }
+  }
+
+  // What the rest uses has to stay, and then so has what that uses.
+  for true {
+    used := decls.used_by_rest(moved.keys())
+    all := moved
+    staying := all.keys().filter(fn(i) { !own.has(i) and (used.has(i) or decls.is_split(all, i)) })
+
+    if staying.len() == 0 {
+      break
+    }
+
+    for i in staying {
+      moved = .remove(i)
+    }
+  }
+
+  moved
+}
+
+// The methods of the type at `i`, if there is one.
+fn methods_at(decls: Decls, i: Int) Vector<Int> {
+  case decls.module.items[i] {
+    .Type(decl) => decls.methods_of(decl.name),
+    _ => [],
+  }
+}
+
+// Whether a type and one of its methods would be in different files.
+fn is_split(decls: Decls, moved: Dict<Int, Bool>, i: Int) Bool {
+  owner := decls.owners[i].and_then(fn(name) { decls.by_name[name] }).unwrap_or([])
+  owner.concat(decls.methods_at(i)).any(fn(other) { !moved.has(other) })
+}
+
+// A value may go along if nothing happens when it is computed.
+fn can_go_along(decls: Decls, i: Int) Bool {
+  item := decls.module.items[i]
+
+  if is_public(item) {
+    return false
+  }
+
+  case item {
+    .Function(_) => true,
+    .Type(_) => true,
+    .Stmt(.Let(_)) => !acts_on_load(.{ items: [item], doc: .None, span: span.unknown() }),
+    _ => false,
+  }
+}
+
+fn used_by_rest(decls: Decls, moved: Vector<Int>) Dict<Int, Bool> {
+  goes: Dict<Int, Bool> = Dict.new()
+
+  for i in moved {
+    goes[i] = true
+  }
+
+  used: Dict<Int, Bool> = Dict.new()
+
+  for targets, i in decls.uses {
+    if !goes.has(i) {
+      for target in targets {
+        used[target] = true
+      }
+    }
+  }
+
+  used
+}
+
+// ── What the old file needs ─────────────────────────────────────────
+// The functions that other files can call as `geo.whole_line(p)`. If a function that stays has the
+// name, that is the one they get.
+fn exported_functions(source: Source, decls: Decls, moved: Vector<Int>) Vector<String>!String {
+  names: Vector<String> = []
+
+  for i in moved {
+    decl: FunctionDecl = case decls.module.items[i] {
+      .Function(found) => found,
+      _ => continue,
+    }
+
+    if !decl.is_pub or decls.by_name[decl.name].unwrap_or([]).any(fn(j) { !moved.contains(j) }) {
+      continue
+    }
+
+    if decl.type_params.len() > 0 {
+      return .Err(
+        "`${decl.name}` is generic, so `${source.shown(source.path)}` could not export it any more",
+      )
+    }
+
+    names = .append(decl.name)
+  }
+
+  .Ok(names)
+}
+
+fn free_alias(decls: Decls, module_name: String, stem: String) String!String {
+  bound := bindings(decls.module)
+
+  for name in [module_name, "${stem}_${module_name}"] {
+    if !decls.by_name.has(name) and !bound.has(name) {
+      return .Ok(name)
+    }
+  }
+
+  .Err("the name `${module_name}` is taken")
+}
+
+fn cycle_reason(source: Source, new_path: String, name: String, exported: Vector<String>) String {
+  file := source.shown(source.path)
+  why := if exported.len() > 0 {
+    "`${file}` would have to export `${exported[0]}` from there as a value"
+  } else {
+    "`${file}` has top-level statements"
+  }
+  "`${source.shown(new_path)}` would import `${name}` from `${file}`, but ${why}, and such modules cannot import each other"
+}
+
+// ── What the new file needs ─────────────────────────────────────────
+/// `back` has the names that come from the old file.
+type Needs = .{ imports: Vector<UseDecl>, back: Vector<String> }
+
+/// What an import gives a name to: a module, or one thing of it.
+type Binding = .{ decl: UseDecl, item: ImportItem? }
+
+fn bindings(module: Module) Dict<String, Binding> {
+  found: Dict<String, Binding> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .Use(decl) => case decl.items {
+        .Some(items) => {
+          for it in items {
+            (name, alias, _) := it.parts()
+            found[alias.unwrap_or(name)] = .{ decl, item: .Some(it) }
+          }
+        },
+        .None => found[imports.module_alias(decl)] = .{ decl, item: .None },
+      },
+      _ => {},
+    }
+  }
+
+  found
+}
+
+fn needs_of(source: Source, decls: Decls, moved: Vector<Int>, folder: String) Needs!String {
+  bound := bindings(source.module)
+  needs := Needs.{ imports: [], back: [] }
+  seen: Dict<String, Bool> = Dict.new()
+
+  for i in moved {
+    for name in decls.names[i] {
+      if seen.has(name) {
+        continue
+      }
+
+      seen[name] = true
+      targets := decls.by_name[name].unwrap_or([])
+
+      if targets.any(fn(j) { moved.contains(j) }) {
+        continue
+      }
+
+      binding := if targets.len() > 0 {
+        case re_exported(source.module.items[targets[0]], bound) {
+          .Some(origin) => origin,
+          .None => {
+            needs.back = .append(name)
+            Binding.{
+              decl: try source.absolute_import(source.path),
+              item: .Some(import_item(name, name)),
+            }
+          },
+        }
+      } else {
+        case bound[name] {
+          .Some(found) => found,
+          .None => case source.extern_block(name) {
+            .Some(decl) => .{ decl, item: .None },
+            // It is built in, or unknown before the move too.
+            .None => continue,
+          },
+        }
+      }
+      binding.decl = try source.seen_from(folder, binding.decl)
+      needs.imports = with_import(needs.imports, binding)
+    }
+  }
+
+  .Ok(needs)
+}
+
+// The import that brings in the extern block `name` of another module.
+fn extern_block(source: Source, name: String) UseDecl? {
+  for item in source.module.items {
+    case item {
+      .Use(decl) => if source
+        .externs_of(decl)
+        .any(fn(f) {
+          f.starts_with("${name}.")
+        }) {
+        return .Some(decl)
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+/// The public extern functions that an import of the old file brings in.
+pub fn externs_of(source: Source, decl: UseDecl) Vector<String> {
+  if decl.items.is_some() {
+    return []
+  }
+
+  extern_functions := source.extern_functions
+  extern_functions(imports.module_of_use(decl, source.path, source.project_root))
+}
+
+fn import_item(name: String, binding: String) ImportItem {
+  alias: String? = if name == binding {
+    .None
+  } else {
+    .Some(binding)
+  }
+
+  if name[0].is_upper() {
+    .Type(.{ name, alias, span: span.unknown() })
+  } else {
+    .Value(.{ name, alias, span: span.unknown() })
+  }
+}
+
+// Where `pub type Position = position.Position` or `pub new := position.new` takes it from.
+// Importing it from there does not make the files import each other.
+fn re_exported(item: Item, bound: Dict<String, Binding>) Binding? {
+  (module_name, name, binding) := try origin_of(item)
+  origin := try bound[module_name]
+
+  if origin.item.is_some() {
+    return .None
+  }
+
+  origin.decl.alias = .None
+  .Some(.{ decl: origin.decl, item: .Some(import_item(name, binding)) })
+}
+
+// The module, the name there and the name here of something that only passes on another module's.
+fn origin_of(item: Item) (String, String, String)? {
+  case item {
+    .Type(decl) => {
+      ty := case decl.def {
+        .Alias(found) => found,
+        _ => return .None,
+      }
+      (segments, args) := case ty.kind {
+        .Path(p) => (p.segments, []),
+        .Applied(p, given) => (p.segments, given),
+        _ => return .None,
+      }
+      arg_names := collect arg in args {
+        case arg.kind {
+          .Path(p) => p.segments.join("."),
+          _ => "",
+        }
+      }
+
+      if segments.len() != 2 or arg_names != type_param_names(decl.type_params) {
+        return .None
+      }
+
+      .Some((segments[0], segments[1], decl.name))
+    },
+    .Stmt(.Let(ls)) => case ls.value.kind {
+      .Field(base, name) => case base.kind {
+        .Ident(module_name) => .Some((module_name, name, ls.name)),
+        _ => .None,
+      },
+      _ => .None,
+    },
+    _ => .None,
+  }
+}
+
+fn with_import(known: Vector<UseDecl>, binding: Binding) Vector<UseDecl> {
+  decl := binding.decl
+  written := imports.format_import_path(decl)
+
+  case binding.item {
+    .None => if known.any(fn(other) { other.items.is_none() and other.span == decl.span }) {
+      known
+    } else {
+      known.append(decl)
+    },
+    .Some(item) => {
+      for other, i in known {
+        if other.items.is_some() and imports.format_import_path(other) == written {
+          known[i].items = .Some(other.items.unwrap_or([]).append(item))
+          return known
+        }
+      }
+
+      decl.items = .Some([item])
+      known.append(decl)
+    },
+  }
+}
+
+// The same import in a file of `folder`. A path that starts with a dot is relative to the folder of
+// the file, and none can go up from there.
+fn seen_from(source: Source, folder: String, decl: UseDecl) UseDecl!String {
+  if !decl.is_relative {
+    return .Ok(decl)
+  }
+
+  target := imports.module_of_use(decl, source.path, source.project_root)
+
+  if target.starts_with("${folder}/") {
+    decl.path = module_path(target.slice(folder.len() + 1, target.len()))
+    return .Ok(decl)
+  }
+
+  found := try source.absolute_import(target)
+  decl.is_relative = false
+  decl.path = found.path
+  .Ok(decl)
+}
+
+// The import of a file by its path from the root of the project.
+fn absolute_import(source: Source, file: String) UseDecl!String {
+  root := "${source.project_root}/"
+
+  if !file.starts_with(root) {
+    return .Err("`${file}` is not in the folder of the project")
+  }
+
+  segments := module_path(file.slice(root.len(), file.len()))
+
+  for part in segments {
+    if !is_module_name(part) {
+      return .Err("`use` cannot name `${part}`")
+    }
+  }
+
+  .Ok(
+    .{
+      is_stdlib: false,
+      is_relative: false,
+      path: segments,
+      alias: .None,
+      items: .None,
+      span: span.unknown(),
+    },
+  )
+}
+
+// The names in `lib/geo.tw`.
+fn module_path(file: String) Vector<String> {
+  file.slice(0, file.len() - ".tw".len()).split("/")
+}
+
+pub fn moved_functions(plan: Plan) Vector<String> {
+  collect i in plan.moved {
+    case plan.source.module.items[i] {
+      .Function(decl) => decl.name,
+      _ => continue,
+    }
+  }
+}

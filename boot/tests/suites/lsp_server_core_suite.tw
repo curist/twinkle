@@ -3,6 +3,7 @@ use @std.testing as runner
 
 use compiler.query.cache as query_cache
 use lib.json
+use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
@@ -148,6 +149,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -186,6 +188,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -236,6 +239,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -303,6 +307,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -454,6 +459,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -500,6 +506,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -657,6 +664,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -701,6 +709,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -745,6 +754,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: true,
           diagnostics_deadline_ms: 999999999999.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
@@ -802,6 +812,7 @@ pub fn suite() runner.Suite {
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
+          client: client_capabilities.none(),
           diagnostics_tier: .Full,
           parse_dirty_uris: Dict.new(),
           full_dirty: false,

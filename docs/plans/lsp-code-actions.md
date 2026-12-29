@@ -14,6 +14,7 @@ Done:
 * Remove an unused import, or all unused names of its `use`.
 * A1: add the missing arms of a `case`.
 * A2: import an unknown name.
+* Move a type to its own file.
 
 How it works:
 
@@ -27,6 +28,8 @@ How it works:
 * The request's range and `context.only` count. A diagnostic that the client names in its context counts
   too, because some editors ask for a whole line with a range that is only the cursor.
 * An action is `isPreferred` if its diagnostic has no other.
+* An action that needs the whole program for its edit is listed without it. The client asks for the edit
+  with `codeAction/resolve` once the user has chosen it. A client that cannot do so gets it at once.
 
 ---
 
@@ -42,8 +45,7 @@ In scope and left:
 Out of scope:
 
 * Extract variable / extract function refactorings
-* Advanced refactoring (move module, change signature)
-* Code action resolve (lazy edit computation)
+* Other refactorings across files (move or rename a module, change a signature)
 
 ---
 
@@ -75,6 +77,42 @@ uses, are read on request, and parsed if they have the name.
 
 Not offered: functions of `extern` blocks, private names, names that the file has already, targets of an
 assignment, and internal modules of the library.
+
+### Move a Type to Its Own File (done)
+
+"Move `Position` to its own file" makes `geo/position.tw` out of a part of `geo.tw`, as
+[module.md](../design/module.md) has it. The kind is `refactor.move`. It is there with the cursor on the
+name where a record or an enum is declared, and on a function whose name another type of the module has
+for a method. There it is for both types. If one of them can move, the other is not shown as disabled. The
+help of that error says the same.
+
+* `boot/compiler/query/move_type/plan.tw` decides what moves, from the syntax of the file: the type, the
+  functions with it as first parameter, and private functions, types and plain values that only these
+  use. `names_used.tw` tells which names an item uses. The list of actions takes no more than this.
+  A private type stays if it has a method with the name of a moved one. The new file imports it then, and
+  it becomes `pub`. If the files cannot import each other, the reason says which type to move first.
+* `move_type/texts.tw` writes both files as `twk fmt` does. The old file keeps a public type as an alias,
+  and its public methods as values (`pub whole_line := position.whole_line`), so other files need no
+  change.
+* `move_type.tw` checks the program with both files in place, as a rename does (`edit_check.tw`). With a
+  new error in any file there is no edit. The check also tells which private methods other code calls with
+  a dot. These become `pub`.
+* `boot/lib/lsp/move_type.tw` has the requests. The client must allow `documentChanges` that create a
+  file. If it can show why an action is not possible, it gets the reason.
+
+Not offered:
+
+* if the file exists, or its name would be a keyword;
+* if code that stays uses a private item that the moved code uses too;
+* if a public method is generic, because `geo.tw` could not export it as a value;
+* if the new file needs something of the old one, and the old one has top-level values. Such modules cannot
+  import each other. The exported methods are values too, so this is the most frequent reason;
+* if the new file needs an import from the root of the project and there is no `twinkle.toml`;
+* if it uses functions of an `extern` block of the old file;
+* for aliases and `extern` types.
+
+Exporting only the methods that some file calls as `geo.whole_line(p)` would allow many more moves. A file
+that no known program imports could then break without notice.
 
 ### Lint rewrites in the editor
 

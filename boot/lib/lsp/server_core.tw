@@ -18,6 +18,7 @@ use compiler.query.definition as query_definition
 use compiler.query.diagnostics as query_diagnostics
 use compiler.query.document_highlight as query_document_highlight
 use compiler.query.document_symbols as query_document_symbols
+use compiler.query.edit_check.{FileEdit}
 use compiler.query.folding_range as query_folding_range
 use compiler.query.hover as query_hover
 use compiler.query.import_fixes.{ImportContext}
@@ -25,12 +26,13 @@ use compiler.query.inlay_hints as query_inlay_hints
 use compiler.query.progress.{ProgressSink}
 use compiler.query.references as query_references
 use compiler.query.rename as query_rename
-use compiler.query.rename_check.{RenameEdit}
 use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
 use compiler.query.workspace_symbols as query_workspace_symbols
 use lib.json
+use lib.lsp.client_capabilities
+use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action as lsp_code_action
 use lib.lsp.completion as lsp_completion
 use lib.lsp.definition as lsp_definition
@@ -41,6 +43,7 @@ use lib.lsp.document_symbol as lsp_document_symbol
 use lib.lsp.folding_range as lsp_folding_range
 use lib.lsp.hover as lsp_hover
 use lib.lsp.inlay_hint as lsp_inlay_hint
+use lib.lsp.move_type as lsp_move_type
 use lib.lsp.params
 use lib.lsp.protocol
 use lib.lsp.range as lsp_range
@@ -78,6 +81,7 @@ pub type State = .{
   parse_dirty_uris: Dict<String, Bool>,
   full_dirty: Bool,
   last_published: Dict<String, PublishedDiagnostics>,
+  client: ClientCapabilities,
 }
 
 /// The diagnostics that the client has for a file, and the text that they are about.
@@ -102,6 +106,7 @@ pub fn initial_state() State {
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
     last_published: Dict.new(),
+    client: client_capabilities.none(),
   }
 }
 
@@ -121,6 +126,7 @@ pub fn cancelled_response(req: protocol.Request) json.Json {
 fn handle_request(state: State, req: protocol.Request) Step {
   case req.method {
     "initialize" => {
+      state.client = client_capabilities.from_initialize(req.params)
       result := json.object([
         json.kv(
           "capabilities",
@@ -145,7 +151,7 @@ fn handle_request(state: State, req: protocol.Request) Step {
               "completionProvider",
               json.object([json.kv("triggerCharacters", json.array([.Str(".")]))]),
             ),
-            json.kv("codeActionProvider", .Bool(true)),
+            json.kv("codeActionProvider", state.client.code_action_provider()),
             json.kv("documentSymbolProvider", .Bool(true)),
             json.kv("workspaceSymbolProvider", .Bool(true)),
             json.kv("inlayHintProvider", .Bool(true)),
@@ -170,6 +176,7 @@ fn handle_request(state: State, req: protocol.Request) Step {
     "textDocument/documentHighlight" => state.handle_document_highlight(req),
     "textDocument/completion" => state.handle_completion(req),
     "textDocument/codeAction" => state.handle_code_action(req),
+    "codeAction/resolve" => state.handle_resolve_code_action(req),
     "textDocument/documentSymbol" => state.handle_document_symbol(req),
     "textDocument/signatureHelp" => state.handle_signature_help(req),
     "textDocument/formatting" => state.handle_formatting(req),
@@ -399,8 +406,10 @@ fn no_snapshot_step(state: State, req: protocol.Request, empty: json.Json) Step 
 // An error code of the protocol.
 content_modified := -32801
 
-// Another one.
+// The others that the server uses.
 request_cancelled := -32800
+
+request_failed := -32803
 
 fn workspace_input(state: State, doc: document_store.Document) query_diagnostics.WorkspaceInput {
   open_docs := state.documents.docs.values()
@@ -672,14 +681,14 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   state.renamed_step(req, renamed.edits)
 }
 
-fn renamed_step(state: State, req: protocol.Request, edits: Result<Vector<RenameEdit>, String>) Step {
+fn renamed_step(state: State, req: protocol.Request, edits: Result<Vector<FileEdit>, String>) Step {
   case edits {
     .Ok(found) => state.rename_success_step(req, found),
     .Err(msg) => state.rename_error_step(req, msg),
   }
 }
 
-fn rename_success_step(state: State, req: protocol.Request, edits: Vector<RenameEdit>) Step {
+fn rename_success_step(state: State, req: protocol.Request, edits: Vector<FileEdit>) Step {
   response := lsp_rename.workspace_edit_response(
     edits,
     fn(uri: String) line_index.LineIndex? {
@@ -764,11 +773,83 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     .None => return state.empty_array_response_step(req),
   }
 
-  if !action_params.wants_kind(lsp_code_action.quick_fix) {
-    return state.empty_array_response_step(req)
+  diagnostics := state.diagnostics_for_actions(doc, action_params)
+  actions: Vector<json.Json> = []
+
+  if action_params.wants_kind(lsp_code_action.quick_fix) {
+    actions = state.fix_actions(doc, diagnostics)
   }
 
-  fixable := collect d in state.diagnostics_for_actions(doc, action_params) {
+  if action_params.wants_kind(lsp_move_type.kind) {
+    asked_for := collect d in diagnostics {
+      case d.kind {
+        .Some(.Error(.MethodNameTaken(taken))) => (
+          [taken.type_name, taken.first_type],
+          lsp_diagnostics.diagnostic_to_json(doc.index, d),
+        ),
+        _ => continue,
+      }
+    }
+    cursor := position_offset(doc.index, action_params.range.start).unwrap_or(0)
+
+    // Most requests come with the cursor somewhere else.
+    if asked_for.len() > 0 or lsp_move_type.is_on_type_name(doc.text, cursor) {
+      listed := state.move_origin(doc).actions(cursor, asked_for)
+      state.query_cache = listed.store
+      actions = .concat(listed.actions)
+    }
+  }
+
+  .{ state, outgoing: [req.id.success_response(json.array(actions))] }
+}
+
+// An action that was listed without its edit.
+fn handle_resolve_code_action(state: State, req: protocol.Request) Step {
+  action := req.params.unwrap_or(.Null)
+  (uri, name) := case lsp_move_type.data_of(action) {
+    .Some(found) => found,
+    .None => return .{ state, outgoing: [req.id.success_response(action)] },
+  }
+  doc := case state.documents.get(uri) {
+    .Some(d) => d,
+    .None => return state.request_failed_step(req, "the document is not open"),
+  }
+  resolved := state.move_origin(doc).resolve(action, name)
+  state.query_cache = resolved.store
+
+  case resolved.action {
+    .Ok(found) => .{ state, outgoing: [req.id.success_response(found)] },
+    .Err(reason) => state.request_failed_step(req, reason),
+  }
+}
+
+fn request_failed_step(state: State, req: protocol.Request, message: String) Step {
+  err := protocol.RpcError.{ code: request_failed, message, data: .None }
+  .{ state, outgoing: [req.id.error_response(err)] }
+}
+
+fn move_origin(state: State, doc: document_store.Document) lsp_move_type.Origin {
+  input := state.workspace_input(doc)
+  entries := analysis_entry_uris(input.project_root, state.documents.docs.values())
+  roots := imports.make_canonical_roots(input.project_root)
+  .{
+    uri: doc.uri,
+    version: doc.version,
+    path: imports.canonical_module_path(doc.identity.path, roots),
+    text: doc.text,
+    index: doc.index,
+    program: .{ entries, project_root: input.project_root, documents: input.open_documents },
+    store: state.query_cache,
+    client: state.client,
+  }
+}
+
+fn fix_actions(
+  state: State,
+  doc: document_store.Document,
+  diagnostics: Vector<query_diagnostics.Diagnostic>,
+) Vector<json.Json> {
+  fixable := collect d in diagnostics {
     data := case d.data {
       .Some(found) => found,
       .None => case state.import_fixes(doc, d) {
@@ -778,8 +859,7 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     }
     lsp_code_action.Fixable.{ shown: lsp_diagnostics.diagnostic_to_json(doc.index, d), data }
   }
-  actions := lsp_code_action.fix_actions(doc.uri, doc.index, fixable)
-  .{ state, outgoing: [req.id.success_response(json.array(actions))] }
+  lsp_code_action.fix_actions(doc.uri, doc.index, fixable)
 }
 
 // They need a search, so they are not made before someone asks.

@@ -20,6 +20,7 @@ use compiler.mono_type.{MonoType, TypeId}
 use compiler.needs.{Failure}
 use compiler.query.cache
 use compiler.query.fingerprint
+use compiler.query.import_edit
 use compiler.query.interface.{ModuleInterface, Published}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
@@ -41,7 +42,6 @@ use lib.source.report as report
 use lib.source.rewrite as rewrites_mod
 use lib.source.span
 use lib.source.span.{Span}
-use lib.text.lines
 
 // ── Types ───────────────────────────────────────────────────────────
 /// A diagnostic emitted during analysis, tagged with module identity.
@@ -1064,7 +1064,9 @@ fn convert_unused_import_diags(
       ("remove all unused names of this `use`", item.edit_for_all),
     ] {
       case edit {
-        .Some(found) => fixes = .append(.{ title, edits: [import_removal(source.text, found)] }),
+        .Some(found) => fixes = .append(
+          .{ title, edits: [import_edit.import_removal(source.text, found)] },
+        ),
         .None => {},
       }
     }
@@ -1077,18 +1079,6 @@ fn convert_unused_import_diags(
       data: fixes_to_json(fixes),
       type_names: empty_type_names(),
     }
-  }
-}
-
-fn import_removal(text: String, edit: unused_imports.ImportEdit) report.FixEdit {
-  .{
-    start: edit.use_span.start,
-    end: if edit.replacement == "" {
-      lines.end_of_removed(text, edit.use_span.start, edit.use_span.end)
-    } else {
-      edit.use_span.end
-    },
-    replacement: edit.replacement,
   }
 }
 
