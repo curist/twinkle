@@ -531,8 +531,17 @@ target.
 other values. If the native program reserves 4 GB of address space and adds the 32-bit address to its
 start, that promise holds without any check, and the memory never moves. Reserving costs no real memory.
 
-`Buffer.address` is then a position in these 4 GB and not a pointer. A call of a C function has to add the start. The limit for the size of one buffer stays.
-The collector does not use `Buffer`, see [Written in Twinkle](#written-in-twinkle).
+`Buffer.address` is then a position in these 4 GB and not a pointer. A call of a C function has to add the start. The collector does not use `Buffer`, see [Written in Twinkle](#written-in-twinkle).
+
+**Why not 64 bits for `Buffer` too?**
+
+- On Wasm, an engine can reserve all that 32 bits reach and leave out the check of each access. With 64 bits it usually has to check. Newer
+  engines would be needed, and JavaScript would get addresses as `BigInt`. The cost was not measured.
+- In a native program, a real address can reach every value. Either each access is checked, or the promise above is gone.
+- Memory of C libraries is better served by a type of its own, because other rules hold for it.
+
+What remains is a buffer of more than about 2 GB, which nobody needs yet. That can come later without a change to programs, natively first, since the functions
+of `Buffer` already take and return `Int`. Until then, no code should rely on small addresses.
 
 ## Tasks
 
