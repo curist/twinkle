@@ -38,3 +38,12 @@ pub fn merge<K, V>(d: Dict<K, V>, other: Dict<K, V>) Dict<K, V> {
 
   result
 }
+
+/// Convert a dict to its string representation, e.g. "{a: 1, b: 2}". The entries are in the order
+/// of iteration, so equal dicts can have different strings.
+pub fn to_string<K: Stringify, V: Stringify>(d: Dict<K, V>) String {
+  parts: Vector<String> = collect k, v in d {
+    "${k}: ${v}"
+  }
+  "{${parts.join(", ")}}"
+}

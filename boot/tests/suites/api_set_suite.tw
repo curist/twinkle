@@ -249,4 +249,16 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "to_string shows the elements in the order of iteration",
+      fn() {
+        empty: Set<Int> = Set.new()
+        try assert.equal(empty.to_string(), "{}")
+        s := Set.from_vector(["b", "a", "b", "c"])
+        try assert.equal("${s}", "{b, a, c}")
+        try assert.equal("${s.remove("b").insert("b")}", "{a, c, b}")
+        try assert.equal("${[Set.from_vector([1, 2])]}", "[{1, 2}]")
+        assert.equal(Set.from_vector([1, 2]), Set.from_vector([2, 1]))
+      },
+    )
 }

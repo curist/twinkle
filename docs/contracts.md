@@ -71,6 +71,10 @@ Other satisfaction:
 - `Result<T, E>` satisfies `Stringify` through its prelude
   `to_string<T: Stringify, E: Stringify>` witness: `Ok(v)` → `Ok(<v>)`,
   `Err(e)` → `Err(<e>)`.
+- `Dict<K, V>` satisfies `Stringify` through its prelude
+  `to_string<K: Stringify, V: Stringify>` witness: `{a: 1, b: 2}`, in the order of
+  iteration. `Set<K>` does the same as `{a, b}`. `==` ignores that order, so equal
+  dicts or sets can have different strings.
 - A `to_string` whose bounds lead back to the same type satisfies `Stringify`: it calls itself.
 - `Stringify` is not auto-derived.
 

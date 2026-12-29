@@ -512,6 +512,7 @@ existing key keeps its position, and remove+reinsert appends it at the end.
 | `.upsert(key, f)` | `fn<K,V>(d: Dict<K,V>, key: K, f: fn(Option<V>) V) Dict<K,V>` | Insert or transform: `f` sees `.Some(v)` if present, `.None` if absent, and returns the new value. General form |
 | `.update(key, default, f)` | `fn<K,V>(d: Dict<K,V>, key: K, default: V, f: fn(V) V) Dict<K,V>` | Apply `f` to the existing value, or seed `default` when absent (`f` not applied to the default). Common case for counters/accumulators |
 | `.merge(other)` | `fn<K,V>(d: Dict<K,V>, other: Dict<K,V>) Dict<K,V>` | Merge `other` into `d`; `other`'s value wins on shared keys |
+| `.to_string()` | `fn<K: Stringify, V: Stringify>(d: Dict<K,V>) String` | Witnesses `Stringify`: `{a: 1, b: 2}`, in the order of iteration; enables `${d}` interpolation |
 
 **Lookup syntax:** `d[key]` — returns `Option<V>`.
 
@@ -545,6 +546,7 @@ preserved, so `to_vector` and iteration are deterministic. No import needed.
 | `.intersection(other)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in both sets (order from `a`) |
 | `.difference(other)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in `a` but not `b` (order from `a`) |
 | `.is_subset(other)` | `fn<K>(a: Set<K>, b: Set<K>) Bool` | Whether every element of `a` is in `b` |
+| `.to_string()` | `fn<K: Stringify>(s: Set<K>) String` | Witnesses `Stringify`: `{a, b}`, in the order of iteration; enables `${s}` interpolation |
 
 Sets support `==`/`!=` using membership equality, so insertion order does not
 affect equality. Sets are directly iterable in insertion order; `.to_vector()`

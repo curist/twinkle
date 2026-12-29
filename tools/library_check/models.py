@@ -731,6 +731,9 @@ for name, code, args, result, model in [
     ('update', D + '.update(b, c, fn(v) { v + 10 })', [Changes, Key, Small], DI,
      lambda a, k, d: {**dict_of(a), k: dict_of(a).get(k, d - 10) + 10}),
     ('merge', D + '.merge(dict_of(b))', [Changes, Changes], DI, lambda a, b: {**dict_of(a), **dict_of(b)}),
+    ('to_string', f'"${{{D}}}"', [Changes], Text, lambda a: str(dict_of(a))),
+    ('to_string', 'text_dict_of(a).to_string()', [TextChanges], Text,
+     lambda a: '{' + ', '.join(f'{k}: {v}' for k, v in dict_of(a).items()) + '}'),
 ]:
     F(f'Dict.{name.removeprefix("Dict.")}', code, args, result, model)
 for name, code, args, result, model in [
@@ -743,6 +746,7 @@ for name, code, args, result, model in [
     ('to_vector', S + '.to_vector()', [Changes], Ints, lambda a: list(dict_of(a))),
     ('iter', S + '.iter().to_vector()', [Changes], Ints, lambda a: list(dict_of(a))),
     ('Set.from_vector', 'Set.from_vector(a).to_vector()', [Smalls], Ints, lambda a: list(dict.fromkeys(a))),
+    ('to_string', '"${Set.from_vector(a)}"', [Smalls], Text, lambda a: '{' + ', '.join(map(str, dict.fromkeys(a))) + '}'),
     ('union', S + '.union(set_of(b)).to_vector()', [Changes, Changes], Ints, lambda a, b: list({**dict_of(a), **dict_of(b)})),
     ('intersection', S + '.intersection(set_of(b)).to_vector()', [Changes, Changes], Ints, lambda a, b: [x for x in dict_of(a) if x in dict_of(b)]),
     ('difference', S + '.difference(set_of(b)).to_vector()', [Changes, Changes], Ints, lambda a, b: [x for x in dict_of(a) if x not in dict_of(b)]),

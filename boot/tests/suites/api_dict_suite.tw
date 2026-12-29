@@ -9,6 +9,10 @@ fn make_dict() Dict<String, Int> {
   d
 }
 
+fn shown<T: Stringify>(x: T) String {
+  "<${x}>"
+}
+
 fn linker_stress_key(i: Int) String {
   dollar := "$"
 
@@ -440,6 +444,55 @@ pub fn suite() runner.Suite {
         try assert.equal(m.get("y"), .Some(99))
         try assert.equal(m.get("z"), .Some(3))
         .Ok({})
+      },
+    )
+    .test(
+      "to_string shows the entries in the order of iteration",
+      fn() {
+        empty: Dict<String, Int> = Dict.new()
+        try assert.equal(empty.to_string(), "{}")
+        d := make_dict()
+        try assert.equal("${d}", "{a: 1, b: 2, c: 3}")
+        d["a"] = 9
+        d = .remove("b")
+        d["b"] = 4
+        assert.equal("${d}", "{a: 9, c: 3, b: 4}")
+      },
+    )
+    .test(
+      "to_string takes each kind of key and nested values",
+      fn() {
+        inner: Dict<Int, Vector<Int>> = Dict.new()
+        inner[1] = [1, 2]
+        inner[-2] = []
+        outer: Dict<Byte, Dict<Int, Vector<Int>>?> = Dict.new()
+        outer[7] = .Some(inner)
+        outer[8] = .None
+        assert.equal([outer].to_string(), "[{7: Some({1: [1, 2], -2: []}), 8: None}]")
+      },
+    )
+    .test(
+      "a dict satisfies Stringify in generic code",
+      fn() {
+        try assert.equal(shown(make_dict()), "<{a: 1, b: 2, c: 3}>")
+        assert.equal(make_dict(), make_dict())
+      },
+    )
+    .test(
+      "to_string takes a dict that is shared and a large one",
+      fn() {
+        d: Dict<Int, Int> = Dict.new()
+        for i in 0..100 {
+          d[i] = i
+        }
+        old := d
+        d[0] = 5
+        entries := collect i in 1..100 {
+          "${i}: ${i}"
+        }
+        rest := entries.join(", ")
+        try assert.equal("${old}", "{0: 0, ${rest}}")
+        assert.equal("${d}", "{0: 5, ${rest}}")
       },
     )
 }

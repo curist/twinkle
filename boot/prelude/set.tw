@@ -130,3 +130,12 @@ pub fn is_subset<K>(a: Set<K>, b: Set<K>) Bool {
 
   true
 }
+
+/// Convert a set to its string representation, e.g. "{1, 2, 3}". The elements are in the order of
+/// iteration, so equal sets can have different strings.
+pub fn to_string<K: Stringify>(s: Set<K>) String {
+  parts: Vector<String> = collect k in s {
+    k.to_string()
+  }
+  "{${parts.join(", ")}}"
+}
