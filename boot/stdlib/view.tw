@@ -15,7 +15,7 @@
 //! the backing's `IndexRead<E>` via the contract's functional dependency, so
 //! `View` needs only the backing parameter `C`.
 
-pub type View<C> = .{ source: C, start: Int, count: Int }
+pub opaque type View<C> = .{ source: C, start: Int, count: Int }
 
 /// Wrap an entire backing in a view (O(1)).
 pub fn from<C: IndexRead<E>, E>(c: C) View<C> {

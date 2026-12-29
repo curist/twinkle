@@ -2,7 +2,7 @@ use .arg
 use .command
 use .style
 
-pub type App = .{
+pub opaque type App = .{
   name: String,
   help: String,
   commands: Vector<command.Command>,

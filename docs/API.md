@@ -3,6 +3,9 @@
 This reference documents concrete built-in and standard-library APIs. The
 compiler-recognized contract reference is [contracts.md](contracts.md).
 
+`opaque Digest` stands for a type that hides its fields. Use it through its functions and methods
+(`docs/spec.md`, §8.2).
+
 ## Primitive Types
 
 | Type | Wasm repr | Description |
@@ -414,7 +417,7 @@ qualified calls, and `use @std.queue.{Queue}` when naming the type directly.
 The queue is immutable: push and pop operations return a new queue while sharing
 structure where possible.
 
-`Queue<T>` is designed for efficient operations at both ends. It uses vectors
+`opaque Queue<T>` is designed for efficient operations at both ends. It uses vectors
 internally and normally pushes/pops against vector tails; when one side empties,
 it rebalances by reversing/splitting the remaining elements. Prefer conservative
 amortized-performance assumptions until benchmark data is available. For tiny
@@ -451,7 +454,7 @@ Persistent priority queue, implemented as a pairing heap. Import with
 `use @std.heap.{Heap}` when naming the type directly. The heap is immutable:
 every operation returns a new heap while sharing structure where possible.
 
-Priority is defined by a comparator stored in the heap. The value for which the
+Priority is defined by a comparator stored in the `opaque Heap<T>`. The value for which the
 comparator returns `.Lt` against all others is dequeued first, so a comparator
 of `Int.compare` gives a **min-heap** and a reversed comparator
 (`fn(a, b) Order { b.compare(a) }`) gives a **max-heap**. `new_ord` is a
@@ -612,9 +615,7 @@ linear-memory `Buffer` scratch internally — faster than the functional path ev
 counting the copy-in, so any program that hashes pulls in a Wasm memory section.
 The `*_buf` variants skip the copy when the bytes already live in a reused `Buffer`.
 
-```tw
-type Digest = .{ bytes: Vector<Byte> }
-```
+They all return an `opaque Digest`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -681,7 +682,7 @@ math.random()           // e.g. 0.4271…
 
 Pure-Twinkle regular expressions for structured text parsing. Compile once with
 `regexp.compile`/`regexp.must` (or `compile_with`/`must_with` for options), then
-use the inherent methods on `Regexp`. Matches use Unicode scalar offsets;
+use the inherent methods on `opaque Regexp`. Matches use Unicode scalar offsets;
 captures are 1-based (`group(0)` is the whole match). Matching is linear-time
 (Pike VM): there is no backtracking, so patterns never blow up on adversarial
 input.
@@ -866,7 +867,7 @@ Runtime timing utilities.
 
 ### `@std.view`
 
-A read-only, zero-copy window `View<C>` over any `IndexRead` backing (a `Vector`,
+A read-only, zero-copy window `opaque View<C>` over any `IndexRead` backing (a `Vector`,
 a `String`, or another `View`). Element reads delegate through the contract, so
 `at` is a direct backing read plus an integer add; the window ops are O(1) and
 share the one backing. A `View` itself satisfies `IndexRead<E>`. Requires

@@ -4,7 +4,7 @@ use .span.{Span}
 
 type SourceFile = .{ name: String, source: String, line_starts: Vector<Int> }
 
-pub type FileRegistry = .{ data: Cell<RegistryData> }
+pub opaque type FileRegistry = .{ data: Cell<RegistryData> }
 
 type RegistryData = .{ files: Dict<Int, SourceFile>, count: Int }
 

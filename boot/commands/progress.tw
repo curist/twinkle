@@ -6,7 +6,7 @@
 use @std.io.{is_terminal}
 use @std.proc
 
-pub type Meter = .{ active: Bool, label: String, total: Int }
+pub opaque type Meter = .{ active: Bool, label: String, total: Int }
 
 fn terminal_progress_enabled() Bool {
   if !is_terminal(.Stderr) {

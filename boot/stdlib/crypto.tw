@@ -20,7 +20,7 @@ use .crypto.sha1 as sha1_impl
 use .crypto.sha256 as sha256_impl
 
 /// A fixed-size digest value.
-pub type Digest = .{ bytes: Vector<Byte> }
+pub opaque type Digest = .{ bytes: Vector<Byte> }
 
 fn byte(n: Int) Byte {
   Byte.from_int(n & 0xff).unwrap()

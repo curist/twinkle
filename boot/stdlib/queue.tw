@@ -6,7 +6,7 @@
 //! When the active side is empty, the queue is rebalanced by materializing the
 //! remaining logical sequence and splitting it across both sides.
 
-pub type Queue<T> = .{ front: Vector<T>, back: Vector<T> }
+pub opaque type Queue<T> = .{ front: Vector<T>, back: Vector<T> }
 
 pub type Pop<T> = .{ value: T, rest: Queue<T> }
 

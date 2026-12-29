@@ -13,7 +13,7 @@ use compiler.query.cache
 use compiler.resolver
 use lib.query.keys
 
-pub type Runner = .{
+pub opaque type Runner = .{
   path: String,
   source_hash: Int,
   deps_hash: Int,

@@ -34,7 +34,7 @@ use .type_growth
 use .type_util.{subst_type_params, type_parts}
 
 // ── Types ───────────────────────────────────────────────────────────
-pub type InferCtx = .{
+type InferCtx = .{
   env: ResolvedEnv,
   module_aliases: Dict<String, Bool>,
   locals: Vector<Dict<String, MonoType>>,

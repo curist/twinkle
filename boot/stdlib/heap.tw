@@ -6,13 +6,10 @@
 //! stored in the heap, so `push` / `pop` / `merge` take no comparator argument
 //! and the same heap is a min-heap or max-heap purely by how it was built
 //! (`Int.compare` gives a min-heap; a reversed comparator gives a max-heap).
-//!
-//! `Tree<T>` is a representation detail. Use the module API and treat `root`
-//! as opaque.
 
-pub type Heap<T> = .{ root: Tree<T>, cmp: fn(T, T) Order, size: Int }
+pub opaque type Heap<T> = .{ root: Tree<T>, cmp: fn(T, T) Order, size: Int }
 
-pub type Tree<T> = { Empty, Node(T, Vector<Tree<T>>) }
+type Tree<T> = { Empty, Node(T, Vector<Tree<T>>) }
 
 pub type Pop<T> = .{ value: T, rest: Heap<T> }
 

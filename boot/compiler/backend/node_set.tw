@@ -3,7 +3,7 @@
 bits := 64
 
 // Words that are missing at the end have no members.
-pub type NodeSet = .{ words: Vector<Int> }
+pub opaque type NodeSet = .{ words: Vector<Int> }
 
 pub fn empty() NodeSet {
   .{ words: [] }

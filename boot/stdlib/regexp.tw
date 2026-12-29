@@ -16,7 +16,7 @@ pub type CompileOptions = types.Flags
 
 /// A compiled pattern. Build with `compile`/`compile_with` or `must`/`must_with`;
 /// reuse across matches.
-pub type Regexp = .{
+pub opaque type Regexp = .{
   program: Vector<types.Inst>,
   group_count: Int,
   group_names: Vector<types.NamedGroup>,
