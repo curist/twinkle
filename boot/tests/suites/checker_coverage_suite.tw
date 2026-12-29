@@ -287,4 +287,19 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a Float cannot be matched inside of another value either",
+      fn() {
+        for src in [
+          "fn f(x: Float?) Int { case x { .Some(1.5) => 1, _ => 2 } }",
+          "fn f(x: (Float, Int)) Int { case x { (1.5, 1) => 1, _ => 2 } }",
+        ] {
+          msgs := try check_errs_builtins(src)
+          try assert.equal(msgs.len(), 1)
+          try assert.str_contains(msgs[0], "match on")
+        }
+
+        .Ok({})
+      },
+    )
 }

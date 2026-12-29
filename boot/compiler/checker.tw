@@ -5046,6 +5046,12 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
     } else {
       r := ctx.synth(expr, diags)
       u := r.ctx.unify(r.ty, expected, pat.span, r.diags)
+
+      // As for a `case` on a Float itself. Lowering has no test for one.
+      if r.ty == .Float and u.diags.len() == r.diags.len() {
+        u.diags = .append(.Error(.InvalidScrutinee(.{ span: pat.span, ty: .Float })))
+      }
+
       .{ ctx: u.ctx, diags: u.diags }
     },
     .Variant(name, sub_pats) => check_variant_pattern(
