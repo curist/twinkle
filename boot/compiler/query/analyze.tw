@@ -1057,25 +1057,18 @@ fn convert_unused_import_diags(
       .Warning(.UnusedImport(d)) => d.binding,
       _ => "import",
     }
-    fixes: Vector<report.SuggestedFix> = case item.edit {
-      .Some(edit) => [
-        .{
-          title: "remove unused import `${binding}`",
-          edits: [
-            .{
-              start: edit.use_span.start,
-              end: if edit.replacement == "" {
-                lines.end_of_removed(source.text, edit.use_span.start, edit.use_span.end)
-              } else {
-                edit.use_span.end
-              },
-              replacement: edit.replacement,
-            },
-          ],
-        },
-      ],
-      .None => [],
+    fixes: Vector<report.SuggestedFix> = []
+
+    for (title, edit) in [
+      ("remove unused import `${binding}`", item.edit),
+      ("remove all unused names of this `use`", item.edit_for_all),
+    ] {
+      case edit {
+        .Some(found) => fixes = .append(.{ title, edits: [import_removal(source.text, found)] }),
+        .None => {},
+      }
     }
+
     AnalysisDiag.{
       identity: source.identity,
       version: source.version,
@@ -1084,6 +1077,18 @@ fn convert_unused_import_diags(
       data: fixes_to_json(fixes),
       type_names: empty_type_names(),
     }
+  }
+}
+
+fn import_removal(text: String, edit: unused_imports.ImportEdit) report.FixEdit {
+  .{
+    start: edit.use_span.start,
+    end: if edit.replacement == "" {
+      lines.end_of_removed(text, edit.use_span.start, edit.use_span.end)
+    } else {
+      edit.use_span.end
+    },
+    replacement: edit.replacement,
   }
 }
 

@@ -83,6 +83,8 @@ Most of these were wrong or lost silently in 0.20.0.
   type `Never` needs no arm.
 - A `Float` literal inside of a pattern, as in `.Some(0.5)`, matched every number. It is an error now, as
   a `case` on a `Float` was already.
+- "Remove unused import" in the editor removes only the name it says. If a `use` has several unused
+  names, a second action removes all of them.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
 
 ## Changed after 0.21.0

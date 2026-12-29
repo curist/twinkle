@@ -8,8 +8,8 @@ use lib.source.diagnostics.{DiagKind}
 use lib.source.span.{Span}
 
 use .ast.{
-  Block, Expr, FunctionDecl, Module, Param, Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr,
-  TypeParam, TypePath, UseDecl,
+  Block, Expr, FunctionDecl, ImportItem, Module, Param, Pattern, RecordEntry, Stmt, TypeDecl,
+  TypeExpr, TypeParam, TypePath, UseDecl,
 }
 
 // ── Edit types ─────────────────────────────────────────────────────
@@ -18,7 +18,12 @@ pub type ImportEdit = .{ use_span: Span, replacement: String }
 
 /// Pairs a warning diagnostic with its corresponding edit. There is none if it would drop
 /// an import whose module does something when it is loaded.
-pub type UnusedImportDiag = .{ kind: DiagKind, edit: ImportEdit? }
+pub type UnusedImportDiag = .{
+  kind: DiagKind,
+  edit: ImportEdit?,
+  // Removes all unused names of the same `use`, if there are others.
+  edit_for_all: ImportEdit?,
+}
 
 /// Result of unused import analysis — diagnostics with actionable edits.
 pub type UnusedImportResult = .{ items: Vector<UnusedImportDiag> }
@@ -50,81 +55,35 @@ pub fn check_unused_imports(
     case item {
       .Use(decl) => case decl.items {
         .Some(items) => {
-          // Selective import: check each item individually
-          // Collect unused names for this decl to compute the edit
-          unused_in_decl: Vector<String> = []
+          unused := collect imp in items {
+            (_, span, binding) := item_parts(imp)
 
-          for imp in items {
-            case imp {
-              .Value(v) => {
-                binding := case v.alias {
-                  .Some(a) => a,
-                  .None => v.name,
-                }
-
-                if !final_used.has(binding) {
-                  unused_in_decl = .append(binding)
-                }
-              },
-              .Type(t) => {
-                binding := case t.alias {
-                  .Some(a) => a,
-                  .None => t.name,
-                }
-
-                if !final_used.has(binding) {
-                  unused_in_decl = .append(binding)
-                }
-              },
+            if final_used.has(binding) {
+              continue
             }
+
+            (span, binding)
           }
 
-          // If any unused, compute edit for the whole use statement
-          if unused_in_decl.len() > 0 {
-            replacement := reconstruct_use_decl(decl, unused_in_decl)
+          if unused.len() > 0 {
+            without := fn(names: Vector<String>) {
+              replacement := reconstruct_use_decl(decl, names)
 
-            // As long as one name is left, the module is still loaded.
-            acts := replacement == "" and acts_on_load(decl.span.start)
-            edit := removal(decl.span, replacement, acts)
+              // As long as one name is left, the module is still loaded.
+              acts := replacement == "" and acts_on_load(decl.span.start)
+              (acts, removal(decl.span, replacement, acts))
+            }
+            (acts, edit_for_all) := without(unused.map(fn(u) { u._1 }))
 
-            // Emit one diagnostic per unused name
-            for imp in items {
-              case imp {
-                .Value(v) => {
-                  binding := case v.alias {
-                    .Some(a) => a,
-                    .None => v.name,
-                  }
-
-                  if !final_used.has(binding) {
-                    result_items = .append(
-                      UnusedImportDiag.{
-                        kind: .Warning(
-                          .UnusedImport(.{ span: v.span, binding, acts_on_load: acts }),
-                        ),
-                        edit,
-                      },
-                    )
-                  }
+            for (span, binding) in unused {
+              kind := DiagKind.Warning(.UnusedImport(.{ span, binding, acts_on_load: acts }))
+              result_items = .append(
+                if unused.len() > 1 and !acts {
+                  .{ kind, edit: without([binding])._1, edit_for_all }
+                } else {
+                  .{ kind, edit: edit_for_all, edit_for_all: .None }
                 },
-                .Type(t) => {
-                  binding := case t.alias {
-                    .Some(a) => a,
-                    .None => t.name,
-                  }
-
-                  if !final_used.has(binding) {
-                    result_items = .append(
-                      UnusedImportDiag.{
-                        kind: .Warning(
-                          .UnusedImport(.{ span: t.span, binding, acts_on_load: acts }),
-                        ),
-                        edit,
-                      },
-                    )
-                  }
-                },
-              }
+              )
             }
           }
         },
@@ -151,6 +110,7 @@ pub fn check_unused_imports(
                   .UnusedImport(.{ span: decl.span, binding: alias, acts_on_load: acts }),
                 ),
                 edit: removal(decl.span, "", acts),
+                edit_for_all: .None,
               },
             )
           }
@@ -161,6 +121,19 @@ pub fn check_unused_imports(
   }
 
   .{ items: result_items }
+}
+
+// How the item is written, its place, and the name it has in this module.
+fn item_parts(item: ImportItem) (String, Span, String) {
+  (name, alias, span) := case item {
+    .Value(v) => (v.name, v.alias, v.span),
+    .Type(t) => (t.name, t.alias, t.span),
+  }
+
+  case alias {
+    .Some(a) => ("${name} as ${a}", span, a),
+    .None => (name, span, name),
+  }
 }
 
 fn removal(use_span: Span, replacement: String, acts_on_load: Bool) ImportEdit? {
@@ -244,41 +217,14 @@ pub fn reconstruct_use_decl(decl: UseDecl, unused_names: Vector<String>) String 
 
   case decl.items {
     .Some(items) => {
-      // Filter to only used items
-      kept: Vector<String> = []
+      kept := collect item in items {
+        (text, _, binding) := item_parts(item)
 
-      for item in items {
-        name := case item {
-          .Value(v) => case v.alias {
-            .Some(a) => a,
-            .None => v.name,
-          },
-          .Type(t) => case t.alias {
-            .Some(a) => a,
-            .None => t.name,
-          },
-        }
-        is_unused := false
-
-        for u in unused_names {
-          if u == name {
-            is_unused = true
-          }
+        if unused_names.contains(binding) {
+          continue
         }
 
-        if !is_unused {
-          item_str := case item {
-            .Value(v) => case v.alias {
-              .Some(a) => "${v.name} as ${a}",
-              .None => v.name,
-            },
-            .Type(t) => case t.alias {
-              .Some(a) => "${t.name} as ${a}",
-              .None => t.name,
-            },
-          }
-          kept = .append(item_str)
-        }
+        text
       }
 
       if kept.len() == 0 {

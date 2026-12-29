@@ -265,6 +265,44 @@ fn test_unused_import() Void!String {
   .Ok({})
 }
 
+fn test_one_of_several_unused_imports() Void!String {
+  library := (
+    "shapes.tw",
+    "${shapes}pub fn area(s: Shape) Int { 1 }\npub fn size(s: Shape) Int { 2 }\n",
+  )
+
+  for (names, at, one, all) in [
+    ("Shape, area, size", "area", "use shapes.{Shape, size}\n", "use shapes.{size}\n"),
+    (
+      "Shape as S, area as a, size",
+      "Shape",
+      "use shapes.{area as a, size}\n",
+      "use shapes.{size}\n",
+    ),
+    ("Shape, area", "area", "use shapes.{Shape}\n", ""),
+  ] {
+    rest := if names.contains("size") {
+      "x := size(.Dot)\n"
+    } else {
+      "x := 1\n"
+    }
+    main := "use shapes.{${names}}\n${rest}"
+    state := quick_fixes.server_with([("main.tw", main), library])
+    found := try quick_fixes.offered(state, "main.tw", main, at)
+    try assert.equal(
+      titles(found).map(fn(t) { t.slice(0, 13) }),
+      ["remove unused", "remove all un"],
+    )
+    try assert.equal(found.map(fn(a) { a.text }), ["${one}${rest}", "${all}${rest}"])
+    try assert.is_true(found.all(fn(a) { !a.is_preferred }))
+    left := quick_fixes.messages([("main.tw", found[0].text), library])
+    try assert.equal(left.len(), 1)
+    try assert.equal(quick_fixes.messages([("main.tw", found[1].text), library]), [])
+  }
+
+  .Ok({})
+}
+
 // Nothing is offered for an error that has no fix.
 fn test_no_fix() Void!String {
   text := "x: Int = \"a\"\n"
@@ -619,6 +657,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("lsp quick fixes")
     .test("removes an unused import", test_unused_import)
+    .test("one of several unused imports", test_one_of_several_unused_imports)
     .test("offers nothing without a fix", test_no_fix)
     .test("missing arms: layouts of the case", test_layouts)
     .test("missing arms: after an arm that ends in a line of a string", test_after_string_lines)

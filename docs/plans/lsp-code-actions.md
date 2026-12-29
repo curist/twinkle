@@ -11,7 +11,7 @@ for common diagnostics and patterns.
 
 Done:
 
-* Remove an unused import.
+* Remove an unused import, or all unused names of its `use`.
 * A1: add the missing arms of a `case`.
 * A2: import an unknown name.
 

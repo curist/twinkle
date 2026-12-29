@@ -81,7 +81,8 @@ pub fn apply_edits(source: String, edits: Vector<FixEdit>) String {
   result
 }
 
-/// Parse the `data.fixes[].edits[]` JSON a diagnostic carries into FixEdits.
+/// The edits of the last fix in the `data.fixes[]` JSON of a diagnostic. An unused import that is
+/// one of several in its `use` has a fix for itself, and then one for all of them.
 fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
   out: Vector<FixEdit> = []
   value := case data {
@@ -93,7 +94,7 @@ fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
     .Err(_) => return out,
   }
 
-  for fix_obj in fixes {
+  for fix_obj in fixes.slice((fixes.len() - 1).max(0), fixes.len()) {
     edits := case json.decode(fix_obj, json.field("edits", json.list(json.raw()))) {
       .Ok(v) => v,
       .Err(_) => continue,
