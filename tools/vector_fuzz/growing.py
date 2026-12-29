@@ -26,6 +26,7 @@ ELEMENTS = {
     # Vectors of these are trees from the start.
     'Int?': ('.Some(i)', 'x.unwrap()', lambda i: i),
     'Vector<Int>': ('[i]', 'x[0]', lambda i: i),
+    'String': ('"${i}"', 'Int.from_string(x).unwrap()', lambda i: i),
 }
 HEAD = """type R = .{ xs: Vector<ELEM>, n: Int }
 
@@ -63,7 +64,7 @@ def function(r, elem, name, last):
     out, want = [f'fn {name}() Void {{'], []
     vs = {}
     for v in 'abc':
-        n, k = r.choice([0, 1, 2, 4, 30, 32, 33, 63, 64, 65, 90, 500]), r.randrange(500)
+        n, k = r.choice([0, 1, 2, 4, 30, 32, 33, 63, 64, 65, 90, 500, 1056, 1057]), r.randrange(500)
         vs[v] = [elem(i + k) for i in range(n)]
         out.append(f'  {v} := mk({n}, {k})')
     rs = {'r': vs['a'], 'q': [elem(i) for i in range(5)]}
@@ -195,9 +196,40 @@ def function(r, elem, name, last):
             lines.append(f'  {p} = g')
         return '\n'.join(lines)
 
+    # Used as a stack that goes over the end of a leaf and back. Other names, records and
+    # containers get the version of some rounds.
+    def stack(p):
+        n, up, down = r.choice([3, 20, 70, 150]), r.choice([1, 2, 3, 40]), r.choice([1, 2, 3, 40])
+        first, every, write = r.random() < .5, r.choice([2, 9, 40]), r.random() < .5
+        xs, k = list(get(p)), r.randrange(100)
+        q = r.choice([v for v in 'abc' if v != p])
+        keep = r.choice(['', f'kept = .append({p})', f'{q} = {p}', f'fs = .append(fn() {{ dg(s) }})'])
+        body = [f'if (i % {up + down} < {up}) == {str(first).lower()} {{ {p} = {p}.append(elem(i + {k})) }} '
+                f'else if {p}.len() > 0 {{ {p} = {p}.drop_last() }}']
+        if write:
+            body.append(f'if {p}.len() > 0 {{ {p}[{p}.len() - 1] = elem(i) }}')
+        if keep:
+            body.append(f'if i % {every} == 0 {{ ' + ('s := ' + p + '\n' if 'dg(s)' in keep else '') + keep + ' }')
+        for i in range(n):
+            if (i % (up + down) < up) == first:
+                xs.append(elem(i + k))
+            elif xs:
+                xs.pop()
+            if write and xs:
+                xs[-1] = elem(i)
+            if keep and i % every == 0:
+                if 'dg(s)' in keep:
+                    fs.append(list(xs))
+                elif keep.startswith('kept'):
+                    kept.append(list(xs))
+                else:
+                    vs[q] = list(xs)
+        put(p, xs)
+        return f'  for i in 0..{n} {{\n    ' + '\n    '.join(body) + '\n  }'
+
     for _ in range(r.randrange(20, 45)):
         p = place()
-        c = r.randrange(8)
+        c = r.randrange(10)
         if c == 0:
             # A loop that also reads, so that it does not become a builder.
             n, k = r.choice([1, 3, 8, 40, 100]), r.randrange(100)
@@ -218,6 +250,8 @@ def function(r, elem, name, last):
             out.append(f'  {p} = write_all({p}, {n}, {k})')
         elif c <= 3:
             out.append(grow(p))
+        elif c >= 8:
+            out.append(stack(p))
         else:
             out.append('  ' + step(p))
     want.append(' '.join(str(digest(x)) for x in [vs['a'], vs['b'], vs['c'], rs['r'], rs['q'], cell[0]]))

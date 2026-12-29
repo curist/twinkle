@@ -1,0 +1,207 @@
+// Looks at vectors that own their tail. `owns_tail`, `slots`, `used`, `is_null_at` and
+// `owned_leaves` get their body from the test, since the language cannot express it. They have a loop
+// here so that no call is replaced by the body before that. The exit code is 0 if everything is right.
+use @std.proc
+
+fn owns_tail(a: Vector<String>) Bool {
+  n := 0
+  for n < a.len() {
+    n = .inc()
+  }
+  n == 1
+}
+
+// The slots of the array of the tail.
+fn slots(a: Vector<String>) Int {
+  n := 0
+  for n < a.len() {
+    n = .inc()
+  }
+  n
+}
+
+// The elements in the tail.
+fn used(a: Vector<String>) Int {
+  n := 0
+  for n < a.len() {
+    n = .inc()
+  }
+  n
+}
+
+// Whether the slot at `index` of the array of the tail is null.
+fn is_null_at(a: Vector<String>, index: Int) Bool {
+  n := 0
+  for n < a.len() {
+    n = .inc()
+  }
+  n == index
+}
+
+// A bit for each leaf that the root owns. The vector has no more than one level of nodes.
+fn owned_leaves(a: Vector<String>) Int {
+  n := 0
+  for n < a.len() {
+    n = .inc()
+  }
+  n
+}
+
+fn expect(holds: Bool, code: Int) Void {
+  if !holds {
+    proc.exit(code)
+  }
+}
+
+// Everything after the last element is free.
+fn has_free_rest(a: Vector<String>) Bool {
+  for i in used(a)..slots(a) {
+    if !is_null_at(a, i) {
+      return false
+    }
+  }
+  true
+}
+
+// `xs` has `n` elements, all in the tail, and shares them with `source`.
+fn check(source: Vector<String>, n: Int) Void {
+  xs := source
+
+  // The array may have other owners, so what stays is copied into one of exactly that length.
+  xs = .append("a")
+  expect(n == 0 or !owns_tail(xs), 1)
+  xs = .drop_last()
+  expect(owns_tail(xs) and used(xs) == n, 2)
+  expect(n == 0 or slots(xs) == n, 3)
+  expect(source.len() == n, 4)
+
+  // From here on nothing is copied, except that the array becomes longer.
+  xs = .append("b")
+  expect(owns_tail(xs) and used(xs) == n + 1 and has_free_rest(xs), 5)
+  room := slots(xs)
+  xs = .drop_last()
+  expect(owns_tail(xs) and used(xs) == n and slots(xs) == room and has_free_rest(xs), 6)
+  xs = .append("c")
+  xs[n] = "d"
+  expect(owns_tail(xs) and slots(xs) == room and xs[n] == "d", 7)
+
+  // Another name ends that. The old version keeps its elements, and also the one that is removed
+  // from the new version, since the slot is in the array of both.
+  old := xs
+  expect(!owns_tail(xs), 8)
+  xs = .drop_last()
+  expect(!is_null_at(old, n) and old.len() == n + 1 and old[n] == "d", 9)
+  xs = .append("e")
+  expect(old[n] == "d" and xs[n] == "e", 10)
+}
+
+start: Vector<String> = []
+for n in 0..31 {
+  check(start, n)
+  start = .concat(["x"])
+}
+
+// A leaf that was an owned tail is owned by its node, and is the tail again later.
+xs: Vector<String> = ["x"].drop_last()
+for i in 1..200 {
+  xs = .append("${i}")
+  full := (i - 1) / 32
+  expect(owns_tail(xs) and used(xs) == i - full * 32 and has_free_rest(xs), 11)
+  expect(owned_leaves(xs) == (1 << full) - 1, 12)
+}
+for i in 0..199 {
+  xs = .drop_last()
+  left := 198 - i
+  full := (left - 1).max(0) / 32
+  expect(xs.len() == left and owns_tail(xs), 13)
+  expect(used(xs) == left - full * 32 and has_free_rest(xs), 14)
+  expect(owned_leaves(xs) == (1 << full) - 1, 15)
+  expect(left == 0 or xs[left - 1] == "${left}", 16)
+}
+
+// Nodes and leaves of an old version stay as they are.
+for i in 0..65 {
+  xs = .append("${i}")
+}
+old := xs
+for _ in 0..2 {
+  xs = .drop_last()
+}
+expect(owns_tail(xs) and used(xs) == 31 and owned_leaves(xs) == 0, 17)
+xs = .append("new")
+xs = .append("newer")
+expect(owned_leaves(xs) == 2, 18)
+expect(old.len() == 65 and old[63] == "63" and old[64] == "64", 19)
+
+// The same with two levels of nodes, and with an old version from just before the second level. The
+// loops read what they append, since an append that nothing reads would go to a builder, which makes
+// other trees.
+fn grown(n: Int) Vector<String> {
+  xs: Vector<String> = []
+  for i in 0..n {
+    xs = .append("${i}")
+    expect(xs[i].len() > 0, 20)
+  }
+  xs
+}
+
+fn is_grown(xs: Vector<String>, n: Int) Bool {
+  for x, i in xs {
+    if x != "${i}" {
+      return false
+    }
+  }
+  xs.len() == n
+}
+
+for n in [1024, 1056, 1057, 1088, 1089, 1160, 2112] {
+  xs := grown(n)
+  old := xs
+  for i in 0..70 {
+    xs = .append("more ${i}")
+    expect(xs[n + i].len() > 0, 20)
+  }
+  longer := xs
+  for _ in 0..150 {
+    xs = .drop_last()
+  }
+  expect(xs.len() == n - 80 and xs[n - 81] == "${n - 81}", 20)
+  for i in 0..150 {
+    xs = .append("again ${i}")
+    xs[i * 7] = "written"
+  }
+  expect(is_grown(old, n), 21)
+
+  // The old version finds nothing of the others behind its own elements.
+  for i in 0..150 {
+    old = .append("${n + i}")
+    expect(old[n + i].len() > 0, 21)
+  }
+  expect(is_grown(old, n + 150), 21)
+  expect(old.concat(longer).len() == 2 * n + 220, 21)
+  for k in 0..70 {
+    expect(longer[n + k] == "more ${k}", 22)
+  }
+  expect(longer.len() == n + 70 and longer[n - 1] == "${n - 1}" and longer[n + 69] == "more 69", 22)
+  expect(xs.len() == n + 70 and xs[n + 69] == "again 149", 23)
+}
+
+// The tree gets another level, above a root that the old version still has.
+for n in [1025, 1040, 1056] {
+  for shrinks in [false, true] {
+    xs := grown(n)
+    old := xs
+    for i in 0..40 {
+      xs = .append("${i}")
+      expect(xs[n + i].len() > 0, 24)
+    }
+    if shrinks {
+      for _ in 0..80 {
+        xs = .drop_last()
+      }
+    }
+    xs[5] = "written"
+    expect(is_grown(old, n) and xs[5] == "written", 25)
+  }
+}
+proc.exit(0)

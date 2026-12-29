@@ -34,12 +34,13 @@ pub fn module() WasmModule {
       .Struct(
         "PVec",
         [
-          .{ name: .Some("len"), mutable: false, ty: .I32 },
+          // An owner changes the two lengths in place, see `owned_tail.tw`.
+          .{ name: .Some("len"), mutable: true, ty: .I32 },
           .{ name: .Some("shift"), mutable: false, ty: .I32 },
           .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
           // May be longer than the tail, see `push` in `rt.arr`.
           .{ name: .Some("tail"), mutable: true, ty: .Ref(false, .Named("Array")) },
-          .{ name: .Some("tail_len"), mutable: false, ty: .I32 },
+          .{ name: .Some("tail_len"), mutable: true, ty: .I32 },
         ],
         .None,
         true,

@@ -9,7 +9,9 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.codegen.runtime.owned_vec.{pv_TAIL}
+use compiler.always_copy.{always_copies}
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.owned_vec.{own_TAIL, pv_ROOT, pv_TAIL, t_NODE, vi_OWN}
 use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{Instr}
 use tests.helpers.programs
@@ -263,8 +265,110 @@ fn at_random<T>(k: Kind<T>, seed: Int, steps: Int) Result<Void, String> {
   k.check_all(versions, "seed ${seed}")
 }
 
+// The keys of the first `n` elements, from a model that is never made shorter itself.
+fn first_keys(cells: Dict<Int, Int>, n: Int) Vector<Int> {
+  collect i in 0..n {
+    cells.get(i).unwrap()
+  }
+}
+
+// One vector used as a stack for a long time, in place wherever nothing else has it. It often goes
+// over the end of a leaf and back. Some versions are kept and go on by themselves later.
+fn as_stack<T>(k: Kind<T>, seed: Int, size: Int, steps: Int) Result<Void, String> {
+  s := next(seed)
+  start := k.version(size, 0)
+  xs := start.xs
+  cells: Dict<Int, Int> = Dict.new()
+  for key, i in start.keys {
+    cells[i] = key
+  }
+  n := size
+  kept: Vector<Version<T>> = [start]
+  for step in 0..steps {
+    what := "stack from ${size}, seed ${seed}, step ${step}"
+    key := (step + 1) * 100
+    s = next(s)
+    op := pick(s, 20)
+    s = next(s)
+    count := [1, 1, 2, 3, 31, 32, 33, 66][pick(s, 8)]
+    s = next(s)
+    cond {
+      op < 7 => {
+        for i in 0..count {
+          xs = .append(k.make(key + i))
+          if k.key(xs[n]) != k.key(k.make(key + i)) {
+            return .Err("${what}: another element at ${n}")
+          }
+          cells[n] = key + i
+          n = .inc()
+        }
+      },
+      op < 14 => {
+        for _ in 0..count.min(n + 1) {
+          xs = .drop_last()
+          n = .dec().max(0)
+        }
+      },
+      op < 16 and n > 0 => {
+        at := [n - 1, 0, pick(s, n)][step % 3]
+        xs[at] = k.make(key)
+        cells[at] = key
+      },
+      op == 16 => {
+        n = n - pick(s, 3).min(n)
+        xs = .slice(0, n)
+      },
+      op == 17 and n > 0 => {
+        // Cuts the tree in another place than at the end of a leaf.
+        from := pick(s, 40).min(n - 1)
+        xs = .slice(from, n)
+        keys := first_keys(cells, n)
+        n = n - from
+        for i in 0..n {
+          cells[i] = keys[from + i]
+        }
+      },
+      op == 18 => {
+        // Goes on from an old version, whose place the present one takes.
+        i := pick(s, kept.len())
+        other := kept[i]
+        kept[i] = .{ xs, keys: first_keys(cells, n) }
+        xs = other.xs
+        n = other.keys.len()
+        for old, at in other.keys {
+          cells[at] = old
+        }
+      },
+      _ => kept = .append(.{ xs, keys: first_keys(cells, n) }),
+    }
+    if n < 100 or step % 16 == 0 {
+      try k.check(.{ xs, keys: first_keys(cells, n) }, what)
+    }
+  }
+  try k.check(.{ xs, keys: first_keys(cells, n) }, "stack from ${size}, seed ${seed}")
+  try k.check_all(kept, "stack from ${size}, seed ${seed}")
+
+  // Down to nothing and up again, with an old version of each length around the ends of leaves.
+  for n > 0 {
+    xs = .drop_last()
+    n = .dec()
+    if n % 32 < 2 or n % 32 == 31 {
+      kept = .append(.{ xs, keys: first_keys(cells, n) })
+    }
+  }
+  for i in 0..67 {
+    xs = .append(k.make(i))
+    cells[i] = i
+    try k.check(.{ xs, keys: first_keys(cells, i + 1) }, "filled again to ${i + 1}")
+  }
+  k.check_all(kept, "emptied from ${size}, seed ${seed}")
+}
+
 fn check_kind<T>(k: Kind<T>) Result<Void, String> {
   try k.from_every_length()
+  for size, i in [0, 1, 31, 32, 33, 64, 65, 1023, 1024, 1056, 1057, 1090] {
+    try k.as_stack(i * 7919 + 17, size, 150)
+  }
   for seed in 1..13 {
     try k.at_random(seed * 7919, 60)
   }
@@ -434,6 +538,33 @@ fn shared_tails() Result<Int, String> {
   run_fixture("shared_tails", bodies)
 }
 
+// An owner stays one while it grows and shrinks, and leaves no removed element behind.
+fn owned_tails() Result<Int, String> {
+  vec: Vector<Instr> = [.LocalGet(0), .RefAsNonNull]
+  field := fn(i: Int) Vector<Instr> {
+    vec.append(.StructGet("rt_types__PVec", i))
+  }
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["_owns_tail"] = field(pv_TAIL_LEN + 1).concat([.I32Const(own_TAIL), .I32And])
+  bodies["_slots"] = field(pv_TAIL).concat([.ArrayLen, .I64ExtendI32U])
+  bodies["_used"] = field(pv_TAIL_LEN).append(.I64ExtendI32U)
+  bodies["_is_null_at"] = field(pv_TAIL).concat([
+    .LocalGet(1),
+    .I32WrapI64,
+    .ArrayGet("rt_types__Array"),
+    .RefIsNull,
+  ])
+  bodies["_owned_leaves"] = field(pv_ROOT).concat([
+    .RefIsNull,
+    .If(
+      .Some(.I64),
+      [.I64Const(0)],
+      field(pv_ROOT).concat([.RefAsNonNull, .StructGet(t_NODE, vi_OWN), .I64ExtendI32U]),
+    ),
+  ])
+  run_fixture("owned_tails", bodies)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("vector versions")
@@ -524,6 +655,20 @@ pub fn suite() runner.Suite {
     )
     .test("elements that are null references", fn() { assert.equal(try null_elements(), 0) })
     .test("who shares an array, and what it keeps", fn() { assert.equal(try shared_tails(), 0) })
+    .test(
+      "an owner grows and shrinks in place",
+      fn() {
+        // Without updates in place the first question for an owner fails.
+        assert.equal(
+          try owned_tails(),
+          if always_copies() {
+            2
+          } else {
+            0
+          },
+        )
+      },
+    )
     .test(
       "in every place",
       fn() {

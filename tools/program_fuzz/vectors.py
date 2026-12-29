@@ -206,7 +206,7 @@ class Gen:
 
     def stmt(s, sc, d):
         r = s.r
-        k = r.randrange(23)
+        k = r.randrange(26)
         t = s.t if r.random() < 0.8 else s.other
         img = IMG[t]
         vs = [n for n, (q, m) in sc.items() if q == "V" + t and m]
@@ -217,6 +217,28 @@ class Gen:
                 e[n] = f(e)
             return go
 
+        if k > 22 and vs:  # used as a stack that goes over the end of a leaf, with old versions
+            v, old, i = r.choice(vs), s.fresh("v"), s.fresh("i")
+            n, up, down = r.choice([4, 40, 90]), r.choice([1, 2, 35]), r.choice([1, 2, 35])
+            keep = r.choice([None, n // 2, n - 1])
+            (x, fx) = s.iex(sc)
+            sc[old] = ("V" + t, True)
+
+            def stack(e, o):
+                q = list(e[v])
+                e[old] = list(q)
+                y = fx(e)
+                for j in range(n):
+                    if j % (up + down) < up:
+                        q.append(img(y + j))
+                    elif len(q) > 3:
+                        q.pop()
+                    if j == keep:
+                        e[old] = list(q)
+                e[v] = s.cap(q)
+            kept = "" if keep is None else f"if {i} == {keep} {{ {old} = {v} }}\n"
+            return (f"{old} := {v}\n{i}x := {x}\nfor {i} in 0..{n} {{\nif {i} % {up + down} < {up} {{ {v} = .append({MK[t](f'{i}x + {i}')}) }}"
+                    f" else if {v}.len() > 3 {{ {v} = .drop_last() }}\n{kept}}}"), stack
         if k > 19 and vs:  # several versions made from the same one, and one made from those
             old, a, b, c = r.choice(vs), s.fresh("v"), s.fresh("v"), s.fresh("v")
             (x, fx), (y, fy), (z, fz) = s.iex(sc), s.iex(sc), s.iex(sc)

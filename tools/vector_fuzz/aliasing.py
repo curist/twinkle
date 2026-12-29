@@ -62,6 +62,8 @@ fn elem(i: Int) Float { if i % 11 == 0 { nan } else if i % 13 == 0 { -0.0 } else
 fn num(x: Float) Int { b := x.bits() % 1000003  if b < 0 { 0 - b } else { b } }""",
     'Byte': """fn elem(i: Int) Byte { Byte.from_int((i % 256 + 256) % 256).unwrap() }
 fn num(x: Byte) Int { x.to_int() }""",
+    'String': """fn elem(i: Int) String { "${i}" }
+fn num(x: String) Int { Int.from_string(x).unwrap() }""",
 }
 
 
@@ -105,7 +107,7 @@ def gen(r,idx):
         if c==4: return f'rd({r.choice(V)}, {r.randrange(50)})'
         return f'({r.randrange(99)} + k)'
     def st(ind,d):
-        p='  '*ind; c=r.randrange(37); v=r.choice(V); g=r.choice(Gs)
+        p='  '*ind; c=r.randrange(39); v=r.choice(V); g=r.choice(Gs)
         def w(t):
             i=ie(); return f'{t}[({i}) % {t}.len()] = «{ie()}»'
         if c<6: L.append(p+w(v))
@@ -146,7 +148,14 @@ def gen(r,idx):
         elif c==34: L.append(p+r.choice([f'o.h = h',f'o.g = {g}',f'h = o.h',f'{g} = o.h.g',f'{g} = o.g','o.h.g = o.g','o.g = o.h.g',f'{v} = o.h.g.b',f'{v} = o.h.c']))
         elif c==35: L.append(p+f'{r.choice(["o.d","o.h.c","o.h.g.a","o.g.b"])} = {ve()}')
         elif c==36: L.append(p+r.choice([f'o = oswap(o)',f'o = oput(o, {ie()}, «{ie()}»)',f'h = hput(h, {ie()}, «{ie()}»)',f'o.h = hput(o.h, {ie()}, «{ie()}»)',f'acc = acc + dgo(o) + dgh(o.h)',f'o = .{{ d: {v}, h, g: {g} }}']))
-        else: L.append(p+w(v))
+        else:
+            # Used as a stack, over the end of a leaf and back. Some versions are kept.
+            i=fresh('i'); n,m,up=r.choice([5,40,70]),r.randrange(2,9),r.randrange(1,9)
+            L.append(p+f'for {i} in 0..{n} {{')
+            L.append(p+f'  if {i} % {m} < {up} {{ {v} = .append(«{i}») }} else if {v}.len() > 3 {{ {v} = .drop_last() }}')
+            L.append(p+f'  if {i} == {r.randrange(n)} {{ {r.choice([f"kept = .append({v})",f"{g}.a = {v}",f"{r.choice(V)} = {v}",f"cell.set({v})"])} }}')
+            L.append(p+f'  if {i} % {r.choice([3,7])} == 1 {{ {v}[{v}.len() - 1] = «{i} + 7» }}')
+            L.append(p+'}')
     L.append(f'fn t{idx}(n: Int, k: Int) Int {{')
     for i,v in enumerate(V): L.append(f'  {v} := mk({r.choice(["n","n","n + 5","32","40"])}, {i})')
     L+=['  g0 := mkg(n, 5)','  g1 := mkg(n, 6)','  h := H.{ g: mkg(n, 7), t: 1, c: mk(n, 8) }','  o := O.{ d: mk(n, 11), h, g: g0 }','  cell := Cell.new(mk(n, 9))','  acc := 0',
@@ -168,7 +177,7 @@ def one(seed):
         src += f'for n in [3, 33, 64, 70, 100, 1100] {{ println("t{i} ${{n}} ${{t{i}(n, 1)}} ${{t{i}(n, 2)}}") }}\n'
     if seed % 3 == 2:
         src = to_generic(src)
-    ty = ['Int', 'Float', 'Byte', 'Bool'][seed // 3 % 4]
+    ty = ['Int', 'Float', 'Byte', 'Bool', 'String'][seed // 3 % 5]
     src = with_elements(src.replace('GG<Int>', 'GG<ELEM>'), ty)
     path = f'{OUT}/aliasing_{seed}.tw'
     with open(path, 'w') as f:
