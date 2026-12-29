@@ -8,9 +8,9 @@
 //! exports, and everything else that knows nothing of the second version.
 //!
 //! **When there is a second version:**
-//!   - The function only uses fields of the record, or hands it on to itself, on all ways on which
-//!     it calls itself. An end of the recursion may need the record itself, and makes it there: one
-//!     record in place of one for each call.
+//!   - The function never needs the record itself, only fields of it, or it hands the record on to
+//!     itself. Otherwise the second version would have to make the record again, and that would
+//!     be another one: a record with a NaN is equal to itself only.
 //!   - At least as many calls of the function by itself make the record as hand it on, which is
 //!     slower with fields. The same holds for a record in a field, which can be taken by its
 //!     fields as well.
@@ -19,12 +19,11 @@
 //!     record has one for all.
 //!   - There are few fields, and the function is not large.
 //!
-//! **A record that the second version may make is given away.** A record with a NaN is equal to
-//! itself only, so there must not be two of what was one. A call only passes the fields of such a
-//! record if it does not exist on any way that leads there, if it is in one argument only, and if
-//! nothing uses it after the call. The same holds for the records inside it. So whoever has a record
-//! by its fields is the only one who has it, through any number of calls, and it is made at most
-//! once. Other calls make the record and pass it to the first version.
+//! **An end of the recursion that needs the record** could make it there, as in
+//! `if n == 0 { acc } else { f(n - 1, .{ .. }) }`. This was tried and taken out again. There must not
+//! be two of what was one record, so a call had to prove that nobody else has this one, or anything
+//! in it. That was easy to get wrong, and hardly any function gained by it: most that call
+//! themselves pass records that exist already.
 //!
 //! **This runs right before `records_in_variables.tw` and uses its walk.** A second version is the
 //! function with the fields of the parameter noted as a record that is not made. The walk tells
@@ -56,28 +55,37 @@ max_FIELDS := 8
 // How deep records in records are taken apart.
 max_NESTING := 3
 
-// `functions` are the ids of those that are compiled with the program.
-type Module = .{ env: ResolvedEnv, builtins: BuiltinRegistry, functions: Dict<Int, Bool> }
+// `functions` are those that are compiled with the program.
+type Module = .{ env: ResolvedEnv, builtins: BuiltinRegistry, functions: Vector<AnfFunctionDef> }
 
 /// The module with the second versions at the end, which are known by the ids of the first ones.
-/// `others` has for both versions of a function the other one.
-pub type Added = .{ module: AnfModule, versions: Dict<Int, Version>, others: Dict<Int, Int> }
+/// `others` has for both versions of a function the other one. `tried` is how many functions were
+/// walked to find out whether there is one, and `walks` how often this was done in all.
+pub type Added = .{
+  module: AnfModule,
+  versions: Dict<Int, Version>,
+  others: Dict<Int, Int>,
+  tried: Int,
+  walks: Int,
+}
 
 pub fn add_second_versions(module: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Added {
-  added := Added.{ module, versions: Dict.new(), others: Dict.new() }
-  m := Module.{ env, builtins, functions: Dict.new() }
+  added := Added.{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
+  m := Module.{ env, builtins, functions: module.functions }
+  next := -1
   for f in module.functions {
-    m.functions[f.func_id.id] = true
-  }
-  next := next_func_id(module)
-  for f in module.functions {
-    if f.is_init or !is_candidate(f, env) {
+    if f.is_init or !may_get_version(f, env) {
       continue
     }
-    m.functions[next] = true
-    case version_of(f, .{ id: next }, m) {
-      .Some((version, g)) => {
-        added.versions[f.func_id.id] = version
+    if next < 0 {
+      next = next_func_id(module)
+    }
+    (found, walks) := version_of(f, .{ id: next }, m)
+    added.tried = .inc()
+    added.walks = added.walks + walks
+    case found {
+      .Some((shapes, g)) => {
+        added.versions[f.func_id.id] = .{ func_id: g.func_id, shapes }
         added.others[f.func_id.id] = next
         added.others[next] = f.func_id.id
         added.module.functions = .append(g)
@@ -101,13 +109,34 @@ fn next_func_id(module: AnfModule) Int {
 }
 
 // ── Which functions ─────────────────────────────────────────────────
-// Whether some call of the function by itself may pass another record than the one it was given.
-fn is_candidate(f: AnfFunctionDef, env: ResolvedEnv) Bool {
-  if !f.params.any(fn(p) { is_small_record(env, p.ty) }) or size_up_to(f.body, max_SIZE) > max_SIZE {
+// The walk that tells whether there is a second version takes long, and few functions get one. So
+// one look at the code rules out nearly all others: those that call themselves only with records
+// that exist already, and those that need a record they are given. It may miss a function that would
+// get a second version, which then stays as it is.
+fn may_get_version(f: AnfFunctionDef, env: ResolvedEnv) Bool {
+  if !f.params.any(fn(p) { is_small_record(env, p.ty) }) or !calls_itself(f.body, f.func_id) {
     return false
   }
+  k := Look.{
+    id: f.func_id,
+    size: 0,
+    given: Dict.new(),
+    needed: Dict.new(),
+    made: Dict.new(),
+    from: [],
+    whole: Dict.new(),
+    calls: [],
+  }
   for p, i in f.params {
-    if is_small_record(env, p.ty) and passes_other(f.body, f.func_id, i, .ALocal(p.local)) {
+    k.given[p.local.id] = i
+  }
+  k = .look(f.body, .None)
+  if k.size > max_SIZE {
+    return false
+  }
+  k = .spread()
+  for p, i in f.params {
+    if is_small_record(env, p.ty) and !k.needed.has(i) and k.gains(i) {
       return true
     }
   }
@@ -116,96 +145,212 @@ fn is_candidate(f: AnfFunctionDef, env: ResolvedEnv) Bool {
 
 // A type without fields may be one that only its own functions can make, such as a cell.
 fn is_small_record(env: ResolvedEnv, ty: MonoType) Bool {
-  field_types(env, ty)
-    .map(fn(types) { types.len() > 0 and types.len() <= max_FIELDS })
-    .unwrap_or(false)
-}
-
-// How many operations there are in `expr`. The count ends when it is over `most`.
-fn size_up_to(expr: AnfExpr, most: Int) Int {
-  size := 0
-  for size <= most {
-    case expr {
-      .Let(_, op, _, rest) => {
-        size = .inc()
-        for b in bodies(op) {
-          size = size + size_up_to(b, most - size)
-        }
-        expr = rest
-      },
-      _ => return size,
-    }
+  case ty {
+    .Named(tid, _) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, _, fields)) => fields.len() > 0 and fields.len() <= max_FIELDS,
+      _ => false,
+    },
+    _ => false,
   }
-  size
 }
 
-// Whether `expr` calls the function `id` with another argument than `param` in this place, or
-// calls it at all and gives the parameter another value.
-fn passes_other(expr: AnfExpr, id: FuncId, place: Int, param: Atom) Bool {
-  uses := own_uses(expr, id, place, param, .{ calls: false, assigns: false, others: false })
-  uses.others or uses.calls and uses.assigns
-}
-
-type OwnUses = .{ calls: Bool, assigns: Bool, others: Bool }
-
-fn own_uses(expr: AnfExpr, id: FuncId, place: Int, param: Atom, out: OwnUses) OwnUses {
+fn calls_itself(expr: AnfExpr, id: FuncId) Bool {
   for true {
     case expr {
       .Let(_, op, _, rest) => {
-        case op {
-          .ACall(.AGlobalFunc(f), args) => if f.id == id.id {
-            out.calls = true
-            out.others = out.others or args[place] != param
-          },
-          .AAssign(target, _) => out.assigns = out.assigns or param == .ALocal(target),
-          _ => {
-            for b in bodies(op) {
-              out = own_uses(b, id, place, param, out)
-            }
-          },
+        found := case op {
+          .ACall(.AGlobalFunc(f), _) => f.id == id.id,
+          .AIf(_, a, b) => calls_itself(a, id) or calls_itself(b, id),
+          .AMatch(_, arms) => arms.any(fn(arm) { calls_itself(arm.body, id) }),
+          .ALoop(body) => calls_itself(body, id),
+          _ => false,
+        }
+        if found {
+          return true
         }
         expr = rest
       },
-      _ => return out,
+      _ => return false,
     }
   }
-  out
+  false
+}
+
+// What was seen, in the order of the code.
+type Look = .{
+  id: FuncId,
+  // How many operations there are.
+  size: Int,
+  // The variables that hold what a parameter was given, and the parameters of which the function
+  // needs that whole. In any case, as this counts only until the variable gets another value.
+  given: Dict<Int, Int>,
+  needed: Dict<Int, Bool>,
+  // The variables that may hold a record made here, and which take their value from which.
+  made: Dict<Int, Bool>,
+  from: Vector<(Int, Int)>,
+  // The variables with a value that something needed whole.
+  whole: Dict<Int, Bool>,
+  calls: Vector<Vector<Passed>>,
+}
+
+// What a call of the function by itself passes: what this parameter was given, a variable that
+// nothing has needed whole yet, or something else.
+type Passed = { Same, Unused(Int), Other }
+
+// `result` is the variable that gets the value of `expr`, if there is one.
+fn look(k: Look, expr: AnfExpr, result: LocalId?) Look {
+  for k.size <= max_SIZE {
+    case expr {
+      .Let(local, op, _, rest) => {
+        k.size = .inc()
+        k = .look_at(local, op)
+        expr = rest
+      },
+      .Atom(a) => return case result {
+        .Some(to) => k.takes(to, a),
+        .None => k.needs(a),
+      },
+      .Return(.Some(a)) => return k.needs(a),
+      _ => return k,
+    }
+  }
+  k
+}
+
+fn look_at(k: Look, local: LocalId, op: AnfOp) Look {
+  case op {
+    .ARecord(_, fields) => {
+      k.made[local.id] = true
+      for f in fields {
+        k = .needs(f.value)
+      }
+      k
+    },
+    .ARecordUpdate(_, _, value, _) => {
+      k.made[local.id] = true
+      k.needs(value)
+    },
+    .ARecordGet(_, _, _) => k,
+    .AInit(a) => {
+      case a {
+        .ALocal(l) => case k.given[l.id] {
+          .Some(place) => k.given[local.id] = place,
+          .None => {},
+        },
+        _ => {},
+      }
+      k.takes(local, a)
+    },
+    .AAssign(to, a) => {
+      k.given = .remove(to.id)
+      k.whole = .remove(to.id)
+      k.takes(to, a)
+    },
+    .AIf(_, a, b) => k.look(a, .Some(local)).look(b, .Some(local)),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        k = .look(arm.body, .Some(local))
+      }
+      k
+    },
+    .ALoop(body) => k.look(body, .Some(local)),
+    .ACall(.AGlobalFunc(f), args) => if f.id == k.id.id {
+      k.calls = .append(
+        collect a, i in args {
+          k.passed(a, i)
+        },
+      )
+      k
+    } else {
+      args.fold(k, needs)
+    },
+    _ => op_atoms(op).fold(k, needs),
+  }
+}
+
+fn passed(k: Look, a: Atom, place: Int) Passed {
+  case a {
+    .ALocal(l) => cond {
+      k.given[l.id] == .Some(place) => .Same,
+      k.whole.has(l.id) => .Other,
+      _ => .Unused(l.id),
+    },
+    _ => .Other,
+  }
+}
+
+fn takes(k: Look, to: LocalId, a: Atom) Look {
+  case a {
+    .ALocal(l) => k.from = .append((to.id, l.id)),
+    _ => {},
+  }
+  k
+}
+
+fn needs(k: Look, a: Atom) Look {
+  case a {
+    .ALocal(l) => {
+      k.whole[l.id] = true
+      case k.given[l.id] {
+        .Some(place) => k.needed[place] = true,
+        .None => {},
+      }
+    },
+    _ => {},
+  }
+  k
+}
+
+// Finds all variables that may hold a record made here.
+fn spread(k: Look) Look {
+  found := k.made.len() > 0
+  for found {
+    found = false
+    for (to, source) in k.from {
+      if k.made.has(source) and !k.made.has(to) {
+        k.made[to] = true
+        found = true
+      }
+    }
+  }
+  k
+}
+
+// Whether at least as many calls may make the record for this parameter as hand it on.
+fn gains(k: Look, place: Int) Bool {
+  made := 0
+  same := 0
+  for c in k.calls {
+    case c[place] {
+      .Same => same = .inc(),
+      .Unused(id) => if k.made.has(id) {
+        made = .inc()
+      },
+      .Other => {},
+    }
+  }
+  made > 0 and made >= same
 }
 
 // ── Which parameters ────────────────────────────────────────────────
-// A version that never makes a record comes first, as any call that makes the record can use it.
-fn version_of(f: AnfFunctionDef, id: FuncId, m: Module) (Version, AnfFunctionDef)? {
-  case fitting_version(f, id, m, false) {
-    .Some(v) => .Some(v),
-    .None => fitting_version(f, id, m, true),
-  }
-}
-
 // Begins with all records and leaves out what does not fit, until nothing is left to leave out.
-// Unless `may_make`, this includes each record that the version would have to make.
-fn fitting_version(f: AnfFunctionDef, id: FuncId, m: Module, may_make: Bool) (
-  Version,
-  AnfFunctionDef,
-)? {
-  version := Version.{ func_id: id, shapes: first_shapes(f, m.env), made: [] }
-  for version.shapes.any(fn(s) { s != .Whole }) {
-    found := try second_version(f, version, m.env, m.builtins)
-    more: Vector<Int> = []
-    if may_make {
-      more = found.needed.keys().filter(fn(n) { !version.made.contains(n) })
-    } else {
-      for n in found.needed.keys() {
-        found.needed[n] = true
-      }
+fn version_of(f: AnfFunctionDef, id: FuncId, m: Module) ((Vector<Shape>, AnfFunctionDef)?, Int) {
+  shapes := first_shapes(f, m.env)
+  walks := 0
+  for shapes.any(fn(s) { s != .Whole }) {
+    walks = .inc()
+    case second_version(f, .{ func_id: id, shapes }, m.env, m.builtins) {
+      .Some(found) => {
+        next := fitting(found, shapes, f, m)
+        if next == shapes {
+          return (.Some((shapes, found.func)), walks)
+        }
+        shapes = next
+      },
+      .None => break,
     }
-    shapes := fitting(found, version.shapes, f, m)
-    if shapes == version.shapes and more.len() == 0 {
-      return .Some((version, found.func))
-    }
-    version.shapes = shapes
-    version.made = .concat(more)
   }
-  .None
+  (.None, walks)
 }
 
 fn first_shapes(f: AnfFunctionDef, env: ResolvedEnv) Vector<Shape> {
@@ -243,7 +388,7 @@ fn fitting(v: SecondVersion, shapes: Vector<Shape>, f: AnfFunctionDef, m: Module
     return together
   }
   not_needed := shapes.map(fn(s) {
-    s.narrowed(fn(n) { !v.needed[n].unwrap_or(false) })
+    s.narrowed(fn(n) { !v.needed.has(n) })
   })
   if not_needed != shapes {
     return not_needed
@@ -269,6 +414,7 @@ fn fitting(v: SecondVersion, shapes: Vector<Shape>, f: AnfFunctionDef, m: Module
 fn storing(v: SecondVersion, shapes: Vector<Shape>, f: AnfFunctionDef, m: Module) Vector<Int> {
   out: Vector<Int> = []
   at := 0
+  m.functions = .append(v.func)
   for s, i in shapes {
     (found, after) := m.stored_in(v.func, s, f.params[i].ty, -1, at)
     out = .concat(found)
@@ -314,7 +460,7 @@ fn stores(m: Module, expr: AnfExpr, local: LocalId) Bool {
     case expr {
       .Let(_, op, _, rest) => {
         is_stored := case op {
-          .ACall(.AGlobalFunc(f), args) => args.contains(value) and !m.functions.has(f.id),
+          .ACall(.AGlobalFunc(f), args) => args.contains(value) and !m.is_function(f),
           .AMatch(_, arms) => op_atoms(op).contains(value)
             and arms.any(fn(arm) { is_name(arm.pattern) }),
           _ => op_atoms(op).contains(value),
@@ -330,6 +476,10 @@ fn stores(m: Module, expr: AnfExpr, local: LocalId) Bool {
     }
   }
   false
+}
+
+fn is_function(m: Module, id: FuncId) Bool {
+  m.functions.any(fn(f) { f.func_id.id == id.id })
 }
 
 fn is_name(pattern: CorePattern) Bool {

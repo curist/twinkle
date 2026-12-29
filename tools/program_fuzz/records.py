@@ -848,8 +848,8 @@ class Code:
         P = [f'def {name}({", ".join(params)}):', ' tick(5)']
         if recursive:
             last, t, p = s, [], []
-            if fields_only and self.chance(.6):
-                # The end of the recursion may use the records whole.
+            if fields_only and self.chance(.25):
+                # The end of the recursion uses the records whole, so they have to be made.
                 last = s.inner()
                 for x in s.fields_only:
                     last[x] = Var(s[x].type, True, s[x].assigned)

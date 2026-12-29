@@ -6,9 +6,7 @@ use compiler.core_ir.{FuncId}
 /// The number names that record among all of the function that are taken this way.
 pub type Shape = { Whole, Fields(Int, Vector<Shape>) }
 
-/// `made` are the records of which the version makes one if it needs it whole. The call gives these
-/// away: nothing else may have them, or there would be two.
-pub type Version = .{ func_id: FuncId, shapes: Vector<Shape>, made: Vector<Int> }
+pub type Version = .{ func_id: FuncId, shapes: Vector<Shape> }
 
 /// What a call of a function by itself hands over for a record that its second version takes by
 /// fields: one that is made for the call, at least on some ways, one that the function was given, or
@@ -17,14 +15,6 @@ pub type Handed = { New, Given(Int), Existing }
 
 /// `by_fields` says of each argument whether there is no need to make it.
 pub type OwnCall = .{ by_fields: Vector<Bool>, handed: Dict<Int, Handed> }
-
-/// Whether one of the records `ids` is taken by its fields.
-pub fn has_one_of(s: Shape, ids: Vector<Int>) Bool {
-  case s {
-    .Whole => false,
-    .Fields(id, parts) => ids.contains(id) or parts.any(fn(p) { p.has_one_of(ids) }),
-  }
-}
 
 /// The records that `keep` is true of are still taken by fields.
 pub fn narrowed(s: Shape, keep: fn(Int) Bool) Shape {

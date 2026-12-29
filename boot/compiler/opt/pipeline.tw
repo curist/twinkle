@@ -251,6 +251,11 @@ pub fn optimize_with_records(module: AnfModule, env: ResolvedEnv, builtins: Buil
   added := add_second_versions(module, env, builtins)
   module = added.module
   changed := records_in_variables(module, env, builtins, added.versions)
+  if proc.env("TWINKLE_TIMINGS").is_some() {
+    eprintln(
+      "[time:opt] second versions: ${added.tried} functions walked ${added.walks} times, ${added.versions.len()} versions",
+    )
+  }
   for i in first_new..module.functions.len() {
     if !changed.has(i) {
       changed[i] = module.functions[i]

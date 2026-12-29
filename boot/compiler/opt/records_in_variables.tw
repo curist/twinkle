@@ -34,7 +34,7 @@ use compiler.anf_analysis.{collect_pattern_bindings, op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.opt.analysis.{Step, bodies, followed_by, map_operands, next_local_id}
+use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
 use compiler.opt.record_facts.{
   RecordFacts, field_types, is_record, is_used_after, is_used_in_or_after, record_facts,
 }
@@ -64,18 +64,9 @@ type Rec = .{
   whole: Atom?,
   // The body it was noted in.
   body: Int,
-  // The records given to the function by their fields that this one may be, see `given_of`.
-  given: Vector<Int>,
 }
 
-type State = .{
-  names: Dict<Int, Int>,
-  recs: Dict<Int, Rec>,
-  // Whether a way that leads here has called the function that the second version is made of, and
-  // which of the records given to it by their fields were made on one.
-  called: Bool,
-  given_made: Vector<Int>,
-}
+type State = .{ names: Dict<Int, Int>, recs: Dict<Int, Rec> }
 
 // One of the ways that meet at the end of an operation or at the start of a round. `steps` and
 // `moves` are what has to be done at its end, where `mark` is.
@@ -132,10 +123,17 @@ type Walk = .{
   gained: Bool,
   // No plan was found in a reasonable time.
   gave_up: Bool,
-  // The calls that the function makes to itself, and which records given by their fields it makes.
-  // Those are true that are made on a way that also has such a call.
-  own_calls: Dict<Int, OwnCall>,
-  given_needed: Dict<Int, Bool>,
+  second: Second,
+}
+
+// What is found out for a second version. All of it is empty in the walk of any other function.
+type Second = .{
+  // For a record, those given to the function by their fields that it may be, see `given_of`.
+  given: Dict<Int, Vector<Int>>,
+  // The calls that the function makes to itself.
+  calls: Dict<Int, OwnCall>,
+  // The given records that are needed whole.
+  needed: Dict<Int, Bool>,
 }
 
 no: Atom = .ALitBool(false)
@@ -222,7 +220,7 @@ fn is_result(local: LocalId, rest: AnfExpr, is_last: Bool) Bool {
 fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
   .{
     ctx,
-    facts: record_facts(func, ctx.env, ctx.versions),
+    facts: record_facts(func, ctx.env),
     types: func.op_result_mono,
     next: first,
     next_rec: 0,
@@ -230,7 +228,7 @@ fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
     depth: 0,
     body: 0,
     bodies: 0,
-    state: .{ names: Dict.new(), recs: Dict.new(), called: false, given_made: [] },
+    state: .{ names: Dict.new(), recs: Dict.new() },
     steps: [],
     same_as: Dict.new(),
     filled: Dict.new(),
@@ -241,8 +239,7 @@ fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
     dead: false,
     gained: false,
     gave_up: false,
-    own_calls: Dict.new(),
-    given_needed: Dict.new(),
+    second: .{ given: Dict.new(), calls: Dict.new(), needed: Dict.new() },
   }
 }
 
@@ -262,9 +259,8 @@ fn finished(w: Walk, func: AnfFunctionDef, body: AnfExpr, first: Int) AnfFunctio
 }
 
 /// The function as its second version, the calls to itself in it, and which of the records that
-/// it is given by their fields it makes, with whether it also calls itself on such a way. It can only
-/// be used if `version` says of all these that they are made, and if no call hands over some of the
-/// records by their fields and others not.
+/// it is given by their fields it needs whole. It can only be used if there are none of these, and
+/// if no call hands over some of the records by their fields and others not.
 pub type SecondVersion = .{ func: AnfFunctionDef, calls: Vector<OwnCall>, needed: Dict<Int, Bool> }
 
 pub fn second_version(
@@ -305,8 +301,8 @@ pub fn second_version(
   .Some(
     .{
       func: done.finished(func, body, first),
-      calls: done.own_calls.values(),
-      needed: done.given_needed,
+      calls: done.second.calls.values(),
+      needed: done.second.needed,
     },
   )
 }
@@ -333,8 +329,8 @@ fn given(w: Walk, shape: Shape, ty: MonoType) (Walk, Value, Vector<Param>) {
         made: no,
         whole: .None,
         body: 0,
-        given: [n],
       })
+      w1.second.given[id] = [n]
       (w1, .Parts(id), params)
     },
     _ => {
@@ -442,7 +438,6 @@ fn apart(w: Walk, a: Atom, ty: MonoType) (Walk, Int) {
     made: yes,
     whole: .Some(base),
     body: w.body,
-    given: [],
   })
 }
 
@@ -488,7 +483,7 @@ fn make(w: Walk, id: Int) Walk {
     w.needed[id] = w.repeats
   }
   r := w.state.rec(id)
-  w = .need_given(r.given)
+  w = .need_given(w.given_ids(id))
   if r.is_made() {
     return w
   }
@@ -527,12 +522,13 @@ fn make(w: Walk, id: Int) Walk {
   w
 }
 
+fn given_ids(w: Walk, id: Int) Vector<Int> {
+  w.second.given[id].unwrap_or([])
+}
+
 fn need_given(w: Walk, given: Vector<Int>) Walk {
   for n in given {
-    w.given_needed[n] = w.given_needed[n].unwrap_or(false) or w.state.called
-    if !w.state.given_made.contains(n) {
-      w.state.given_made = .append(n)
-    }
+    w.second.needed[n] = true
   }
   w
 }
@@ -646,27 +642,6 @@ fn walk_body(w: Walk, expr: AnfExpr, state: State) (Walk, AnfExpr, Way?) {
   w1.repeats = outside.repeats
   w1.dead = outside.dead
   (w1, body, way)
-}
-
-// Whether `expr` calls the function and then goes on.
-fn calls_in(expr: AnfExpr, id: Int) Bool {
-  for true {
-    case expr {
-      .Let(_, .ACall(_, _), _, .Return(_)) => return false,
-      .Let(_, op, _, rest) => {
-        is_call := case op {
-          .ACall(.AGlobalFunc(f), _) => f.id == id,
-          _ => bodies(op).any(fn(b) { calls_in(b, id) }),
-        }
-        if is_call {
-          return true
-        }
-        expr = rest
-      },
-      _ => return false,
-    }
-  }
-  false
 }
 
 // How many loops can run the end of `expr` again.
@@ -821,7 +796,9 @@ fn call_version(
   is_own: Bool,
   sp: Span,
 ) Walk {
-  by_fields := w.can_be_passed(local, args, v)
+  by_fields := collect a in args {
+    w.state.not_made(w.value_of(a))
+  }
   all := true
   some := false
   for shape, i in v.shapes {
@@ -833,13 +810,9 @@ fn call_version(
   if is_own {
     handed: Dict<Int, Handed> = Dict.new()
     for shape, i in v.shapes {
-      handed = w.state.handed(shape, w.value_of(args[i]), handed)
+      handed = w.handed(shape, w.value_of(args[i]), handed)
     }
-    w.own_calls[local.id] = .{ by_fields, handed }
-    w.state.called = true
-    for n in w.state.given_made {
-      w.given_needed[n] = true
-    }
+    w.second.calls[local.id] = .{ by_fields, handed }
     if some and !all {
       // The version is made anew with other shapes, so this needs no record.
       return w.push(local, op, sp)
@@ -858,76 +831,7 @@ fn call_version(
   w.push(local, .ACall(.AGlobalFunc(v.func_id), atoms), sp)
 }
 
-// Which arguments can be passed by their fields: records that are not made. One that the version may
-// make must not be made on any way that leads here, and nothing else may have it.
-fn can_be_passed(w: Walk, local: LocalId, args: Vector<Atom>, v: Version) Vector<Bool> {
-  by_fields := collect a in args {
-    w.state.not_made(w.value_of(a))
-  }
-  if v.made.len() == 0 or !by_fields.any(fn(b) { b }) {
-    return by_fields
-  }
-  held: Vector<Int> = []
-  for a in args {
-    held = .concat(w.state.unmade_in(w.value_of(a)))
-  }
-  for name, id in w.state.names {
-    if is_used_after(w.facts, name, local.id) {
-      held = .concat(w.state.unmade_in(.Parts(id)))
-    }
-  }
-  collect a, i in args {
-    by_fields[i] and w.state.can_give(v.shapes[i], w.value_of(a), v.made, held)
-  }
-}
-
-// The records in a value, itself included, that are not made. One that is there twice is found twice.
-fn unmade_in(s: State, v: Value) Vector<Int> {
-  case v {
-    .Parts(id) => {
-      r := s.rec(id)
-      out := if r.is_made() {
-        []
-      } else {
-        [id]
-      }
-      for f in r.fields {
-        case f.value {
-          .Some(x) => out = .concat(s.unmade_in(x)),
-          .None => {},
-        }
-      }
-      out
-    },
-    .Plain(_) => [],
-  }
-}
-
-// Whether each part of the value that the version may make, which are those of `made` in the shape,
-// is a record that does not exist and is in `held` only once.
-fn can_give(s: State, shape: Shape, v: Value, made: Vector<Int>, held: Vector<Int>) Bool {
-  case shape {
-    .Whole => true,
-    .Fields(n, parts) => case v {
-      .Plain(_) => !shape.has_one_of(made),
-      .Parts(id) => {
-        r := s.rec(id)
-        if made.contains(n) and (r.made != no or held.filter(fn(h) { h == id }).len() != 1) {
-          return false
-        }
-        for p, i in parts {
-          // A field that is not read yet is one of a record that exists.
-          if !s.can_give(p, r.fields[i].value.unwrap_or(.Plain(.ALitVoid)), made, held) {
-            return false
-          }
-        }
-        true
-      },
-    },
-  }
-}
-
-fn handed(s: State, shape: Shape, v: Value, out: Dict<Int, Handed>) Dict<Int, Handed> {
+fn handed(w: Walk, shape: Shape, v: Value, out: Dict<Int, Handed>) Dict<Int, Handed> {
   case shape {
     .Whole => out,
     .Fields(n, parts) => {
@@ -935,18 +839,19 @@ fn handed(s: State, shape: Shape, v: Value, out: Dict<Int, Handed>) Dict<Int, Ha
         .Plain(_) => {
           out[n] = .Existing
           for p in parts {
-            out = s.handed(p, v, out)
+            out = w.handed(p, v, out)
           }
         },
         .Parts(id) => {
-          r := s.rec(id)
+          r := w.state.rec(id)
+          given := w.given_ids(id)
           out[n] = cond {
             r.made != no => .Existing,
-            r.given.len() == 1 => .Given(r.given[0]),
+            given.len() == 1 => .Given(given[0]),
             _ => .New,
           }
           for p, i in parts {
-            out = s.handed(p, r.fields[i].value.unwrap_or(.Plain(.ALitVoid)), out)
+            out = w.handed(p, r.fields[i].value.unwrap_or(.Plain(.ALitVoid)), out)
           }
         },
       }
@@ -1064,7 +969,6 @@ fn new_record(w: Walk, local: LocalId, tid: TypeId, given: Vector<FieldAtom>, sp
     made: no,
     whole: .None,
     body: w.body,
-    given: [],
   })
   w1.state.names[local.id] = id
   w1
@@ -1092,7 +996,6 @@ fn update(w: Walk, local: LocalId, from: Atom, field: Int, value: Atom, sp: Span
   r.whole = .None
   r.sp = sp
   r.body = w.body
-  r.given = []
   (w3, id) := w2.note(r)
   w3.state.names[local.id] = id
   w3
@@ -1151,8 +1054,7 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
   if in_parts and is_used_after(w.facts, local.id, local.id) {
     names[local.id] = true
   }
-  called := ways.any(fn(way) { way.state.called })
-  w.state = .{ names: Dict.new(), recs: Dict.new(), called, given_made: made_on(ways) }
+  w.state = .{ names: Dict.new(), recs: Dict.new() }
   if names.len() == 0 and !in_parts {
     return (w, false)
   }
@@ -1199,12 +1101,7 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
     }
   }
   w = m.w
-  w.state = .{
-    names: after,
-    recs: m.recs,
-    called: m.ways.any(fn(way) { way.state.called }),
-    given_made: made_on(m.ways),
-  }
+  w.state = .{ names: after, recs: m.recs }
   for way in m.ways {
     value: Atom? = case way.value {
       .Some(.Parts(id)) => if in_parts {
@@ -1217,14 +1114,6 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
     w = .fill(way, value, in_parts)
   }
   (w, in_parts)
-}
-
-fn made_on(ways: Vector<Way>) Vector<Int> {
-  out: Vector<Int> = []
-  for way in ways {
-    out = .concat(way.state.given_made.filter(fn(n) { !out.contains(n) }))
-  }
-  out
 }
 
 fn is_parts(v: Value) Bool {
@@ -1503,7 +1392,10 @@ fn merged(m: Meeting, values: Vector<Value>) (Meeting, Int) {
   }
   r := recs[0]
   r.body = m.w.body
-  r.given = given_of(recs)
+  given := m.given_of(values)
+  if given.len() > 0 {
+    m.w.second.given[id] = given
+  }
 
   // The object, and whether there is one.
   wholes := recs.map(fn(x) { x.whole })
@@ -1569,17 +1461,23 @@ fn merged(m: Meeting, values: Vector<Value>) (Meeting, Int) {
 }
 
 // Which given ones the record of a group may be. -1 stands for any that is not given.
-fn given_of(recs: Vector<Rec>) Vector<Int> {
-  out: Vector<Int> = []
-  if recs.any(fn(r) { r.given.len() > 0 }) {
-    for r in recs {
-      if r.given.len() == 0 {
-        r.given = [-1]
-      }
-      out = .concat(r.given.filter(fn(n) { !out.contains(n) }))
-    }
+fn given_of(m: Meeting, values: Vector<Value>) Vector<Int> {
+  if m.w.second.given.len() == 0 {
+    return []
   }
-  out
+  out: Vector<Int> = []
+  for v in values {
+    ids := case v {
+      .Parts(id) => m.w.second.given[id].unwrap_or([-1]),
+      .Plain(_) => [-1],
+    }
+    out = .concat(ids.filter(fn(n) { !out.contains(n) }))
+  }
+  if out == [-1] {
+    []
+  } else {
+    out
+  }
 }
 
 // The values of a field on the ways that have read it.
@@ -1606,10 +1504,6 @@ fn is_one_already(m: Meeting, values: Vector<Value>) Bool {
 
 // ── Loops ───────────────────────────────────────────────────────────
 fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
-  // What a round makes comes after the calls of the round before.
-  if w.ctx.own >= 0 {
-    w.state.called = w.state.called or calls_in(body, w.ctx.own)
-  }
   before := w.state
   steps := w.steps
   needed := w.needed
@@ -1837,9 +1731,6 @@ fn open(w: Walk, loop: Int, plan: Plan, v: Value, ty: MonoType, path: Vector<Int
   r := w.state.rec(old)
   r.fields = fields
   r.body = -1
-  if r.given.len() > 0 and plan.changes() {
-    r.given = .append(-1)
-  }
 
   // Without an object at the start and after every round there is nothing to ask.
   if own_made and (own_whole or r.whole.is_some()) {
@@ -1863,7 +1754,16 @@ fn open(w: Walk, loop: Int, plan: Plan, v: Value, ty: MonoType, path: Vector<Int
       },
     }
   }
-  w.note(r)
+  given := w.given_ids(old)
+  (w1, id) := w.note(r)
+  if given.len() > 0 {
+    w1.second.given[id] = if plan.changes() {
+      given.append(-1)
+    } else {
+      given
+    }
+  }
+  (w1, id)
 }
 
 type Check = .{ holds: Bool, plans: Dict<Int, Plan>, first: Vector<Int> }
@@ -2095,7 +1995,8 @@ fn moves_to(w: Walk, plan: Plan, opened: State, a: Value, b: Value) (Walk, Vecto
         old := opened.rec(i)
         if i != j {
           // The next round does not know which given record it may have, unless it is the same.
-          w = .need_given(w.state.rec(j).given.filter(fn(n) { !old.given.contains(n) }))
+          known := w.given_ids(i)
+          w = .need_given(w.given_ids(j).filter(fn(n) { !known.contains(n) }))
           for p, f in plans {
             if p.changes() {
               (w1, x) := w.read(j, f)
