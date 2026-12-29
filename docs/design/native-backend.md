@@ -9,6 +9,7 @@ pieces depend on each other. Each stage gets its own plan in `docs/plans/` when 
 
 - [Why](#why)
 - [Where we are](#where-we-are)
+- [What immutable values give us](#what-immutable-values-give-us)
 - [Where C is generated from](#where-c-is-generated-from)
 - [From Wasm to C](#from-wasm-to-c)
 - [Objects](#objects)
@@ -70,8 +71,34 @@ What such a module contains, measured on the compiler itself:
 | Tens of thousands of casts, more than half to types of the program | A cast must be a compare of one word |
 | No type is more than one level below its parent | Such a compare is possible |
 | About one function in twelve returns 2 to 4 values, see [values-in-parts.md](values-in-parts.md) | Returns through memory would cost where that work gained |
-| Tail calls are common, and about half go to a function with another number of parameters | C cannot guarantee these, see [Tail calls](#tail-calls) |
+| Tail calls are common, and about half go to a function with another number of parameters | Clang guarantees a tail call only between equal parameters, see [Tail calls](#tail-calls) |
 | Only 2% of the instructions that access an existing array or struct write to it | Few places would need a write barrier |
+
+## What immutable values give us
+
+**That values never change is not only a promise to the programmer. It is knowledge that the backend can use**, and that a
+C compiler cannot find out by itself:
+
+| Knowledge | Use |
+| --- | --- |
+| A field that was read once has the same value for good | [Fewer reads, casts and checks](#what-clang-cannot-know) |
+| An old object cannot refer to a newer one, but for a few places in the runtime | [A cheap write barrier](#which-collector) |
+| Nobody can see where a record is stored | [Records without an object](#objects-that-are-never-made), or side by side in a vector |
+| Constants stay constant | [Static data](#constants), also for whole tables |
+| An old version that nobody has cannot be missed | [Updates in place](#ownership) |
+
+Two limits need care.
+
+**What the program sees never changes, but memory does.** Vectors and dicts are updated in place, and move between forms. So it has
+to be known for each field whether it is stable. The module says so already: a field with `mutable: false` cannot be written, and the
+Wasm engine rejects a module that tries. The length of an array and the type of an object are stable too. Elements of arrays are not. If
+records are updated in place one day, their fields are no longer stable in this sense: a value that was read may
+be used again, but a read may not be moved behind the update.
+
+**A record can be told from its copy today,** as [contracts.md](../contracts.md) describes. `==` first asks whether both sides are the same object, and only then compares the fields. For a
+record that holds a NaN, `p == p` is true and `p == copy` is false. The same goes for a part whose own `eq` does not make it equal to itself. `Option` and `Result`
+are always compared by content for this reason, see [values-in-parts.md](values-in-parts.md). Records that are taken apart, copied or stored in line
+must either follow that rule too, or be left alone where the difference would show, as `opt/record_vars.tw` does.
 
 ## Where C is generated from
 
@@ -133,23 +160,80 @@ It exists only in clang. Behind a macro, other compilers get the slower form.
 
 ### Tail calls
 
-Programs loop by calling, and the emitter uses `return_call` for that, so it must not use up stack.
+A tail call gives up the frame of the caller, so that a loop made of calls runs in constant stack. For a language this is a **promise or it is
+nothing**: a program that needs it crashes where it is only an optimization.
 
-- `musttail` guarantees it, but clang refuses it if the signatures of the two functions differ. That holds
-  for `swiftcall`, `swiftasynccall` and `preserve_none` as well.
-- Without it, clang makes a jump at `-O2` if all arguments fit in registers and no local has its address
-  taken. It does not at `-O0`.
+#### What the compiler does today
 
-The recommendation has three parts:
+Checked with loops of 10 to 30 million calls:
+
+| | Uses stack |
+| --- | --- |
+| A function that ends in a call of itself | No |
+| `return f(x)`, for functions called by name, generic ones, function values, and results in parts | No |
+| `return f(x)` in a function without a result (`Void`) that calls another one | **Yes.** Looks like a gap, not a decision |
+| A call of another function as the last expression, without `return` | Yes, on purpose: the caller would be missing in the trace of an error |
+| Below a `defer`, or as the operand of `try` | Yes, and it has to be: something is left to do after the call |
+
+The specification does not mention any of it.
+
+#### What others promise
+
+| | Promise | How one sees it in the source |
+| --- | --- | --- |
+| Scheme | Every call in tail position | Not at all |
+| WebAssembly, since 3.0 | `return_call` and its forms, also with other parameters. Same results | Own instructions |
+| Rust, unstable | `become f(x)`, with the same parameters, result and convention | Own keyword. The compiler rejects what it cannot do |
+| Clang, GCC 15 | `musttail` on a `return`. Clang wants the same parameters | Attribute, an error if impossible |
+| Safari's JavaScript | Every tail call in strict code. The other engines do not, although the standard asks for it | Not at all |
+| Scala, Kotlin, Clojure | Only calls of itself, made into a loop | `@tailrec`, `tailrec`, `recur` |
+| Python | None, on purpose | Traces were a main reason |
+
+Two lessons. **Traces are the usual objection.** Safari answers it with a log that keeps the last 128 frames that were given up. And the newer
+designs **make it visible in the source**, so that nobody loses frames or a guarantee by accident. The rule that we have by chance does the same: write `return`.
+
+#### How to do it in C
+
+Measured with two functions of 2 and 4 parameters that call each other, on an M4:
+
+| | At `-O2` | At `-O0` | |
+| --- | --- | --- | --- |
+| Both in one function, with `goto` | 0.9 ns | | Only if all functions are known. Large functions slow clang down |
+| Left to clang | 1.0 ns | overflows | No promise |
+| **Same parameters by padding, `musttail`** | 1.0 ns | 1.7 to 2.7 ns | Unused parameters cost next to nothing |
+| Parameters in memory, `musttail` | 2.9 ns | 3.0 ns | One signature for all, so it also works for function values of any type |
+| Trampoline | 2.8 ns | 3.8 ns | Plain C, works with every compiler |
+
+Other ways in use: `wasm2c`, which has the very same task, writes a second version of each function that is reached by a tail call. It takes its arguments in memory and is driven by a trampoline.
+Chicken and Cyclone never return from C functions, and move what is alive off the stack when it is full. That needs a collector that moves objects. GHC once edited the assembly code of the C compiler.
+
+**Padding fits us.** All references have one C type, so mostly only the number of parameters differs. In the compiler, functions connected by tail calls form about a thousand groups,
+nearly all of them small and with at most 8 parameters, which fit in registers. The largest has 67 functions. **Only two groups are real cycles**, of 4 and 2 functions. Without a cycle, or a
+function value, the depth is limited by the program text.
+
+So:
 
 1. A function that calls itself becomes a loop.
-2. Functions that end in calls of one another get the same signature, filled up with unused parameters, and
-   `musttail`. All references have one C type, which makes most signatures equal to begin with.
-3. For calls through a closure, the signature follows from the function type. Where it differs from
-   the caller's, a trampoline.
+2. Cycles of functions called by name get the same parameters and `musttail`.
+3. Other `return f(x)` by name: `musttail` if the parameters agree, otherwise left to clang. No depth can build up.
+4. `return k(x)` through a function value can hide a cycle. If the caller has the same parameters, `musttail`. Otherwise the general form of the
+   function value is called, which has the same signature for all, through a small trampoline. This should be rare, but has to be tested.
 
-Whether padding costs anything has to be measured. The specification does not mention tail calls. If it stays
-like that, part 2 could be limited to cycles, where unbounded depth can occur.
+`musttail` also says that nobody holds the address of a local variable any more, which is true for code that we generate.
+
+#### What the specification could say
+
+> `return f(x)` gives up the frame of the function it is in, whether `f` is a name or a function value, and also if there is no result. So does a function whose last step
+> is a call of itself. This does not hold if a `defer` is still to run, for operands of `try`, and for extern functions.
+
+It costs little, since it is nearly what happens today: the case of `Void` has to be fixed, and tests have to hold on to the rest. A plain last expression keeps its caller, so traces stay as they are. A lint
+could point out a cycle of functions that call each other without `return`. A keyword of its own, such as `become`, would be clearer still, and one more thing to learn.
+
+Sources: [Clang on `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail),
+[GCC](https://gcc.gnu.org/onlinedocs/gcc/Statement-Attributes.html), [Rust](https://doc.rust-lang.org/nightly/std/keyword.become.html),
+[finished proposals of WebAssembly](https://github.com/WebAssembly/proposals/blob/main/finished-proposals.md), [`wasm2c`](https://github.com/WebAssembly/wabt/blob/main/src/c-writer.cc),
+[WebKit](https://webkit.org/blog/6240/ecmascript-6-proper-tail-calls-in-webkit/), [Baker on Cheney on the M.T.A.](https://www.plover.com/misc/hbaker-archive/CheneyMTA.html),
+[van Rossum on Python](https://neopythonic.blogspot.com/2009/04/final-words-on-tail-calls.html). The rows for Scheme, Scala, Kotlin and Clojure, and the remark on GHC, are common knowledge and were not looked up.
 
 ### Size of the output
 
@@ -233,10 +317,21 @@ The collector must know which locals hold references. C does not tell.
 Recommended is conservative for stacks and registers, exact for the heap. This is easier than it sounds
 because collection can only start inside an allocation: there are no other threads to stop.
 
-Rules it depends on:
+**Generated code and collector need a contract**, and it matters more than which collector it is. A collection can start in a function that
+allocates, and in any function that may lead to one, which includes C functions that call back. At each such call:
+
+- A reference that is needed later is in a register or on the stack as an address in its object. It is never kept as a
+  number, a compressed form, or a sum of two addresses.
+- An object is complete: all fields are set, and an array has no slot with old memory in it.
+- A reference that is only in memory outside of the heap is in a place that the collector knows: globals, handles, stacks of tasks.
+
+We write the code that has to follow this, but clang may rearrange it. What follows from that:
 
 - Clang may keep only a pointer into the middle of an object, so any address inside an object must
-  find it.
+  find it. This happens in simple loops: in a test the start of an array was gone before the first call. An
+  address just behind the end can occur as well.
+- Where clang could go further than that, an empty `asm` statement that uses the reference keeps it alive. Whether it is needed, and where,
+  shows in tests that collect at every allocation.
 - Registers have to be saved to the stack before scanning.
 - The stack of every waiting task has to be scanned too.
 - References must not hide in memory of C, see [Calling C](#calling-c).
@@ -440,8 +535,10 @@ the `own` word, vectors updated in place, and room in tails that versions share.
 for much later:
 
 1. A heap for each thread, and channels that copy. Simple, and like the compile workers planned for Wasm.
-2. Share, but take ownership away from everything a value reaches when it is sent. Tails with
-   room need an atomic operation or an exact copy.
+2. Share, but take ownership away from everything a value reaches when it is sent, so that it is **frozen**. From then on every thread reads it without a lock,
+   and what a thread makes itself is still updated in place without atomic operations. Tails with
+   room need an atomic operation or an exact copy, dicts must not change their form, a `Cell` cannot be sent,
+   and the collector has to know all threads.
 
 The first needs a collector without global state. Keeping its state in one struct from the beginning costs little.
 
@@ -488,6 +585,10 @@ machine code has none of this.
 
 - **During a call**, C may use the memory of our objects, if the collector does not move them. This is the
   strongest reason not to move.
+- **Staying alive is not enough.** The runtime may update a vector, dict or string in place while C still reads it. There are three
+  separate promises: the object is not freed, it does not move, and it is **not changed**. The second comes with our collector. For the third, whatever C
+  gets to see must count as shared, during the call and for as long as a handle exists. `runtime_ownership.tw` already
+  gives up ownership of what is passed to the host, and handles must do the same.
 - **After a call**, C must not keep such a pointer: the collector does not look into the memory of C. For that
   there has to be a handle that keeps an object alive until it is released.
 - **Our strings may share an array**, see `string_layout.tw`. C must never write to them.
@@ -575,7 +676,7 @@ Clang optimizes arithmetic, loops, registers and inlining. It does not know our 
 
 | Fact | What we should do with it before C is generated |
 | --- | --- |
-| Immutable fields never change | Read each once, also across calls. Clang must assume that any call changes all memory |
+| Fields with `mutable: false` never change | Read each once, also across calls. Clang must assume that any call changes all memory |
 | The length of an array and the type of an object never change | The same for bounds checks and casts |
 | A value that was cast once has that type | Remove later casts |
 | A new object that never leaves the function | Do not make it, see above |
@@ -690,7 +791,7 @@ Sizes are relative to each other.
 | | Stage | Size | Tells or gives us | Stop if |
 | --- | --- | --- | --- | --- |
 | 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
-| 1 | **Experiment.** C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Allocation-heavy programs are clearly slower than V8 even though nothing is ever freed |
+| 1 | **Experiment.** C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
@@ -741,6 +842,7 @@ Recommended, to be confirmed before the stage that needs them:
 | --- | --- | --- |
 | Start | `LinkedModule` | 1 |
 | Compiler | Clang only at first | 1 |
+| Tail calls | `musttail` between functions with the same parameters, by padding where a cycle needs it. A trampoline only for function values that do not fit | 1 |
 | References | Plain pointers with a low bit for `i31`, behind macros | 1 |
 | Moving objects | Never | 2 |
 | Collector | Our own, blocks with lines, conservative for stacks | 2 |
@@ -750,11 +852,13 @@ Recommended, to be confirmed before the stage that needs them:
 
 Open, and yours to decide:
 
-1. What result of stage 1 is good enough to go on? A proposal: level with V8 over all of AWFY, and no program more than 1.5x slower.
+1. What result of stage 1 is good enough to go on? A proposal: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
+   What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
+   Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
 2. How are C functions declared, and does the same `extern` serve JavaScript and C?
 3. May `Math` differ in the last digit between the targets?
 4. Is it acceptable that `twk run` needs clang, or must a single file be enough?
-5. Should the specification promise tail calls?
+5. Should the specification promise tail calls, with the wording under [Tail calls](#what-the-specification-could-say)? Best settled before stage 1.
 
 ## All ideas in one table
 
@@ -767,6 +871,8 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Small objects on the stack | Unknown | L | Knowing what callees keep | |
 | Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |
+| Vectors and dicts of constants made at compile time | Start-up, for programs with large tables | M | Static data. Dicts need hashes without secrets, or an index made at start | Partly |
+| Compare records by content only | Allows records without identity | S | Changes a documented rule, and `==` of an object with itself is no longer free | Yes |
 | `memcpy` and vector instructions for bytes | Large for strings | S | Stage 1 | |
 | Measure choices made for V8 again | Unknown | S | Stage 1 | |
 | Profile-guided optimization of `twk` | Medium | S | Stage 2 | |
