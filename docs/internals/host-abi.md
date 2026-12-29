@@ -274,11 +274,12 @@ the host function returns. In a library only `__twinkle_start` and the tasks tha
 stack. An export is called directly, because it returns its result and not a Promise.
 
 So for a library the JS runtime puts a small Wasm function in place of each extern that is not marked
-`sync`, and of `sleep` and the operations of `task` that may suspend. It calls either the Suspending import or a plain JS function, depending on a flag that is set
-while an export, or a closure that an export returned, runs (`makeLibraryCalls` in `runtime.mjs`). It
-cannot be a JS function, because a stack with JS frames on it cannot be suspended. Its type must be the
-one that the program declares, so the module with these functions takes over the type section of the
-program. The compiler knows nothing about this.
+`sync`, and of `sleep` and the operations of `task` that may suspend. It calls either the Suspending
+import or a plain JS function, depending on a flag that is set while an export, or a closure that an
+export returned, runs (`makeLibraryCalls` in `runtime.mjs`). It cannot be a JS function, because a stack
+with JS frames on it cannot be suspended. Its type must be the one that the program declares, so the
+module with these functions takes over the type section of the program. The compiler knows nothing
+about this.
 
 The plain function throws an error with the name of the extern if the host returns a Promise. The plain
 operations on tasks and channels throw one if they have no answer at once. The scheduler goes on after

@@ -309,3 +309,12 @@ case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+failsWith("of several tasks that failed, the one started first ends the program", `
+use @std.time
+Task.spawn(fn() { time.sleep(5); error("first") })
+Task.spawn(fn() { error("second") })
+t := Task.spawn(fn() Int { error("handled") })
+t.try_await()
+println("end")
+`, /first/, "end\n");

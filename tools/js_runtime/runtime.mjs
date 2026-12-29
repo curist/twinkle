@@ -296,10 +296,10 @@ function importListFromExternMeta(externMeta) {
  * the stack of its caller, where a Suspending import traps before the host function is called.
  *
  * So an import of a library that may suspend is a small Wasm function that calls either the
- * Suspending import or a plain one, which throws if it would have to wait. It must be Wasm: with a JS function in between, the stack could not be suspended.
- * `inExport` decides. It is set for exactly as long as an export runs, which nothing can
- * interrupt but calls that the host makes itself. While other code of the library is suspended
- * it is not set for that code.
+ * Suspending import or a plain one, which throws if it would have to wait. It must be Wasm:
+ * with a JS function in between, the stack could not be suspended. `inExport` decides. It is
+ * set for exactly as long as an export runs, which nothing can interrupt but calls that the
+ * host makes itself. While other code of the library is suspended it is not set for that code.
  */
 function makeLibraryCalls(wasmBytes) {
   const { flag, set_flag } = new WebAssembly.Instance(new WebAssembly.Module(exportFlagBytes)).exports;
@@ -1074,6 +1074,11 @@ function makeTaskUnavailableImports() {
 // Cooperative task scheduler (JSPI binding of the abstract suspension intrinsics)
 // ---------------------------------------------------------------------------
 
+// What a task without a result ends with, the i31 of zero.
+const VOID_RESULT = 0;
+
+const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: true };
+
 /**
  * The JS host side of Twinkle's stackful Task<T> model. The compiler lowers
  * task composition operations to operation-named intrinsics
@@ -1111,7 +1116,12 @@ function createTaskScheduler(bridge, library = null) {
     nextChannelId: 1,
     current: TOP,
     turnHeld: true, // a task is executing; top-level has the first turn
-    tasks: new Map(),
+    // The program holds a task or channel as a number, so nothing says when it no longer does.
+    // What can be known without an entry has none: a task in neither of the first two maps has
+    // ended without a result, and a channel that is not in the map is closed and empty.
+    tasks: new Map(), // those that have not ended, or have failed
+    results: new Map(), // of the others, by id
+    failures: new Map(), // the failed tasks that nobody has awaited
     channels: new Map(),
     runnable: [], // entries: {kind:'start', id} | {kind:'resume', id, fire}
     pendingHost: 0, // in-flight timers / stdin reads
@@ -1155,17 +1165,16 @@ function createTaskScheduler(bridge, library = null) {
     fn();
   }
 
+  // In the order in which the tasks were started.
+  const unawaitedFailures = () => [...s.failures.values()].sort((a, b) => a.id - b.id);
+
   function checkQuiescence() {
     if (s.pumping || s.runnable.length > 0 || s.pendingHost > 0) return;
     if (s.loaded) {
       // Tasks that are blocked are no deadlock, because an export may still wake them. A failure
       // that would end a program has nobody to go to but the host as a whole.
-      for (const t of s.tasks.values()) {
-        if (t.state === "failed" && !t.awaited) {
-          t.awaited = true;
-          Promise.reject(asError(t.error));
-        }
-      }
+      for (const t of unawaitedFailures()) Promise.reject(asError(t.error));
+      s.failures.clear();
       return;
     }
     // Nothing runnable and no task-host work outstanding. A top-level pseudo-task
@@ -1184,11 +1193,10 @@ function createTaskScheduler(bridge, library = null) {
     if (!s.topLevelDone) return;
     // A spawned task that failed and was never awaited surfaces as the program's
     // failure rather than being swallowed.
-    for (const t of s.tasks.values()) {
-      if (t.state === "failed" && !t.awaited) {
-        settleDone(() => s.doneReject(asError(t.error)));
-        return;
-      }
+    const [first] = unawaitedFailures();
+    if (first) {
+      settleDone(() => s.doneReject(asError(first.error)));
+      return;
     }
     settleDone(() => s.doneResolve());
   }
@@ -1228,7 +1236,7 @@ function createTaskScheduler(bridge, library = null) {
       let p;
       try {
         p = s.promisingTaskRun(rec.closure);
-        rec.closure = null; // a library may run for long, and its tasks stay listed
+        rec.closure = null;
       } catch (e) {
         onFail(entry.id, e);
         return;
@@ -1267,6 +1275,8 @@ function createTaskScheduler(bridge, library = null) {
     if (!rec) return;
     rec.state = "done";
     rec.result = result;
+    s.tasks.delete(id);
+    if (result !== VOID_RESULT) s.results.set(id, result);
     wakeWaiters(rec);
     if (id === TOP) {
       // Top-level finished; drain spawned-but-unawaited tasks before exit.
@@ -1285,6 +1295,7 @@ function createTaskScheduler(bridge, library = null) {
       settleDone(() => s.doneReject(asError(err)));
       return;
     }
+    if (!rec.awaited) s.failures.set(id, rec);
     wakeWaiters(rec);
     yieldTurn();
   }
@@ -1304,13 +1315,16 @@ function createTaskScheduler(bridge, library = null) {
     return id;
   }
 
-  // The task if it has ended, otherwise null.
+  // The state and result or error of the task if it has ended, otherwise null.
   function endedTask(what, targetId) {
     const tid = Number(targetId);
     const target = s.tasks.get(tid);
-    if (!target) throw new Error(what + ": invalid task id " + tid);
-    if (target.state !== "done" && target.state !== "failed") return null;
-    target.awaited = true;
+    if (!target) {
+      if (!(tid > TOP && tid < s.nextId)) throw new Error(what + ": invalid task id " + tid);
+      return { state: "done", result: s.results.has(tid) ? s.results.get(tid) : VOID_RESULT };
+    }
+    if (target.state !== "failed") return null;
+    s.failures.delete(tid);
     return target;
   }
 
@@ -1443,8 +1457,14 @@ function createTaskScheduler(bridge, library = null) {
   function requireChannel(id) {
     const cid = Number(id);
     const ch = s.channels.get(cid);
-    if (!ch) throw new Error("Channel: invalid channel id " + cid);
-    return ch;
+    if (ch) return ch;
+    if (!(cid > 0 && cid < s.nextChannelId)) throw new Error("Channel: invalid channel id " + cid);
+    return CLOSED_CHANNEL;
+  }
+
+  // A closed channel changes only when a value is taken from it.
+  function forgetIfDrained(id, ch) {
+    if (ch.closed && ch.buffer.length === 0) s.channels.delete(Number(id));
   }
 
   function channelNew() {
@@ -1523,6 +1543,7 @@ function createTaskScheduler(bridge, library = null) {
   function channelRecv(id) {
     const ch = requireChannel(id);
     const received = recvAtOnce(ch);
+    forgetIfDrained(id, ch);
     if (received !== undefined) return received;
 
     const caller = s.current;
@@ -1538,6 +1559,7 @@ function createTaskScheduler(bridge, library = null) {
     const ch = requireChannel(id);
     if (ch.closed) return;
     ch.closed = true;
+    forgetIfDrained(id, ch);
 
     for (;;) {
       const receiver = ch.recvQ.shift();
@@ -1581,7 +1603,9 @@ function createTaskScheduler(bridge, library = null) {
       throw library.cannotWait("Channel.send");
     },
     channel_recv(id) {
-      const received = recvAtOnce(requireChannel(id));
+      const ch = requireChannel(id);
+      const received = recvAtOnce(ch);
+      forgetIfDrained(id, ch);
       if (received !== undefined) return received;
       throw library.cannotWait("Channel.recv");
     },

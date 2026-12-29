@@ -66,6 +66,8 @@ Most of these were wrong or lost silently in 0.20.0.
   have to wait itself, as for a task that has not ended, gets an error that says so.
 - Two modules may declare one host function with different types, and each converts values by its own.
   Both used the types of the last one, which ended in a `TypeError`.
+- Tasks without a result that have ended, and closed channels, no longer take memory, and starting a task
+  no longer gets slower with the number of ended ones.
 - `time.sleep` works in the top-level code and the tasks of a library.
 - `npm run build` works in a project from `twk build --web`. It failed on a top-level `await`. The built page
   works under any path, and there is `npm run preview`. Build again to get the new `main.mjs`.
@@ -106,4 +108,7 @@ Most of these were wrong or lost silently in 0.20.0.
 
 ## Left to look into
 
+- The JS runtime keeps the result of every ended task, and every channel that is not closed, because the
+  program holds them only as numbers. If the compiler passed the `Task` struct itself to `task_create`, and
+  `__task_run` stored the result in it, nothing would have to be kept for a task that has ended.
 - The held tasks and "Noted for later" in the plan.

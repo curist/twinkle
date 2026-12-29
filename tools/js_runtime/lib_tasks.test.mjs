@@ -239,3 +239,112 @@ for (const f of [lib.start, lib.nap]) { try { f(); } catch (e) { console.log(e.m
   });
   assert.match(stdout, /^1n\nTask concurrency requires a JSPI-capable runtime.*\n.*sleep has to wait, but .* export/);
 });
+
+test("tasks that have ended can be awaited late and more than once", async () => {
+  const lib = await load(`
+kept: Channel<Task<String?>> = Channel.bounded(8)
+quiet: Channel<Task<Void>> = Channel.bounded(8)
+failing: Channel<Task<Int>> = Channel.bounded(8)
+pub fn start() Int {
+  kept.send(Task.spawn(fn() String? { .Some("kept") }))
+  kept.send(Task.spawn(fn() String? { .None }))
+  quiet.send(Task.spawn(fn() Void { {} }))
+  failing.send(Task.spawn(fn() Int { error("broken") }))
+  Task.spawn(fn() { case failing.recv() { .Some(t) => { t.try_await(); failing.send(t); {} }, .None => {} } })
+  1
+}
+pub fn more(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) }; n }
+pub fn read() String {
+  case kept.recv() {
+    .Some(t) => { kept.send(t); "\${t.await()} \${t.try_await()}" },
+    .None => "closed",
+  }
+}
+pub fn quiet_twice() Bool {
+  case quiet.recv() {
+    .Some(t) => { quiet.send(t); t.await(); t.try_await().is_ok() },
+    .None => false,
+  }
+}
+pub fn failure() String {
+  case failing.recv() {
+    .Some(t) => { failing.send(t); "\${t.try_await()} \${t.try_await()}" },
+    .None => "closed",
+  }
+}
+`);
+  lib.start();
+  await pause();
+  lib.more(1000);
+  await pause();
+  for (let i = 0; i < 2; i++) {
+    assert.equal(lib.read(), "Some(kept) Ok(Some(kept))");
+    assert.equal(lib.read(), "None Ok(None)");
+    assert.equal(lib.quiet_twice(), true);
+    assert.equal(lib.failure(), "Err(broken) Err(broken)");
+  }
+});
+
+test("a closed channel stays closed, and gives what is still in it", async () => {
+  const lib = await load(`
+c: Channel<Int> = Channel.bounded(2)
+pub fn state() String { "\${c.send(9).is_ok()} \${c.recv()} \${c.recv()} \${c.recv()}" }
+pub fn fill() Void { c.send(1); c.send(2); c.close() }
+pub fn close() Void { c.close() }
+`);
+  lib.fill();
+  assert.equal(lib.state(), "false Some(1) Some(2) None");
+  lib.close();
+  assert.equal(lib.state(), "false None None None");
+});
+
+// What is left after many tasks and channels, and what they cost later calls.
+const MANY = `extern host fn mark() Void
+pub fn tasks(n: Int) Int { for _ in 0..n { Task.spawn(fn() Void { {} }) }; n }
+pub fn numbers(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) }; n }
+pub fn channels(n: Int) Int { for _ in 0..n { c: Channel<Int> = Channel.new(); c.close() }; n }
+pub fn one() Int { Task.spawn(fn() { host.mark() }); 1 }
+`;
+
+test("tasks without a result and closed channels leave nothing behind", async () => {
+  const { setFlagsFromString } = await import("node:v8");
+  const { runInNewContext } = await import("node:vm");
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc");
+  const heap = async () => {
+    for (let i = 0; i < 4; i++) { await pause(1); collect(); }
+    return process.memoryUsage().heapUsed;
+  };
+  const lib = await load(MANY, { mark: () => {} });
+  for (const name of ["tasks", "channels"]) {
+    lib[name](1000);
+    const before = await heap();
+    for (let i = 0; i < 50; i++) { lib[name](1000); await pause(0); }
+    const each = (await heap() - before) / 50_000;
+    assert.ok(each < 20, `${name}: ${each} bytes each`);
+  }
+});
+
+test("ended tasks do not slow down the ones after them", async () => {
+  let mark;
+  const lib = await load(MANY, { mark: { sync: true, fn: () => mark() } });
+  const cost = async () => {
+    let best = Infinity;
+    for (let round = 0; round < 5; round++) {
+      const start = performance.now();
+      for (let i = 0; i < 100; i++) {
+        const ran = new Promise((resolve) => { mark = resolve; });
+        lib.one();
+        await ran;
+        await new Promise(setImmediate);
+      }
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  };
+  await cost();
+  const fresh = await cost();
+  for (let i = 0; i < 100; i++) { lib.numbers(1000); await pause(0); }
+  const later = await cost();
+  assert.ok(later < 5 * fresh, `${fresh} ms, and ${later} ms after many tasks`);
+});
