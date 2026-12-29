@@ -1,0 +1,352 @@
+//! How many records a recursion makes that passes a new one to each call, and what such programs
+//! do when they go deep, fail, or are called in other ways. What they print is tested by
+//! `fixtures/records/through_calls.tw` and by the random programs of `tools/program_fuzz`.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.codegen_harness
+use tests.helpers.record_counts.{Case, c, check}
+
+passed: Vector<Case> = [
+  c(
+    "the last step",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    9,
+    0,
+  ),
+  c(
+    "with return",
+    "fn g(n: Int, p: P) Int {\n  if n == 0 { return p.x + p.y }\n  return g(n - 1, .{ x: p.y, y: p.x + n })\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    9,
+    0,
+  ),
+  c(
+    "something left to do",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x } else { p.y + g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    9,
+    0,
+  ),
+  c(
+    "two calls",
+    "fn g(n: Int, p: P) Int { if n <= 0 { p.x } else { g(n - 1, .{ x: p.y, y: n }) + g(n - 2, .{ x: n, y: p.x }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    9,
+    0,
+  ),
+  c(
+    "updates",
+    "fn g(p: P) Int {\n  if p.y == 0 { return p.x }\n  p.x = p.x + p.y\n  p.y = p.y - 1\n  g(p)\n}\nfn f(n: Int) Int { g(.{ x: 0, y: n }) }",
+    9,
+    0,
+  ),
+  c(
+    "an update on one way",
+    "fn g(n: Int, p: P) Int {\n  if n == 0 { return p.x }\n  if n % 3 == 0 { p.x = p.x + n }\n  g(n - 1, p)\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: n }) }",
+    9,
+    0,
+  ),
+  c(
+    "changed in a loop",
+    "fn g(n: Int, p: P) Int {\n  if n == 0 { return p.x }\n  for i in 0..n { p = .{ x: p.y, y: p.x + i } }\n  g(n - 1, p)\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: n }) }",
+    5,
+    0,
+  ),
+  c(
+    "a helper",
+    "fn step(p: P, n: Int) P { .{ x: p.y, y: p.x + n } }\nfn g(n: Int, p: P) Int {\n  sum := 0\n  for i in 0..2 {\n    if n > 0 { sum = sum + g(n - 1, step(p, i)) }\n  }\n  sum + p.x\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    4,
+    0,
+  ),
+  c(
+    "two records",
+    "fn g(n: Int, p: P, q: P) Int { if n == 0 { p.x + q.y } else { g(n - 1, .{ x: q.y, y: n }, .{ x: p.y, y: p.x }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, .{ x: 2, y: 3 }) }",
+    9,
+    0,
+  ),
+  c(
+    "in the place of another",
+    "fn g(n: Int, p: P, q: P) Int { if n == 0 { p.x + q.y } else { g(n - 1, q, .{ x: p.y, y: p.x }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, .{ x: 2, y: 3 }) }",
+    9,
+    0,
+  ),
+  c(
+    "one record twice",
+    "fn g(n: Int, p: P, q: P) Int {\n  if n == 0 { return p.x + q.y }\n  r := P.{ x: p.y, y: q.x + n }\n  g(n - 1, r, r)\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, .{ x: 2, y: 3 }) }",
+    9,
+    0,
+  ),
+  c(
+    "records in records",
+    "fn g(n: Int, q: Q) Int { if n == 0 { q.p.x + q.n } else { g(n - 1, .{ p: .{ x: q.p.y, y: n }, n: q.n + 1 }) } }\nfn f(n: Int) Int { g(n, .{ p: .{ x: 0, y: 1 }, n: 0 }) }",
+    9,
+    0,
+  ),
+  c(
+    "a record inside changes",
+    "fn g(n: Int, q: Q) Int {\n  if n == 0 { return q.p.x + q.n }\n  q.p.x = q.p.x + n\n  g(n - 1, q)\n}\nfn f(n: Int) Int { g(n, .{ p: .{ x: 0, y: 1 }, n: 0 }) }",
+    9,
+    0,
+  ),
+  c(
+    "a tuple",
+    "fn g(n: Int, t: (Int, Float)) Float { \n  (a, b) := t\n  if n == 0 { b } else { g(n - 1, (a + n, b + 0.5)) }\n}\nfn f(n: Int) Int { g(n, (0, 0.5)).to_int() }",
+    9,
+    0,
+  ),
+  c(
+    "a record of any type",
+    "type Two<T> = .{ a: T, b: T }\nfn g<T>(n: Int, t: Two<T>) T { if n == 0 { t.a } else { g(n - 1, .{ a: t.b, b: t.a }) } }\nfn f(n: Int) Int { g(n, .{ a: 1, b: n }) + g(n, .{ a: \"a\", b: \"bc\" }).len() }",
+    9,
+    0,
+  ),
+  c(
+    "called in a loop, and used after the call",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n {\n    p.y = i\n    p.x = g(i, p) + p.y\n  }\n  p.x\n}",
+    5,
+    0,
+  ),
+  c(
+    "try, defer and an early return",
+    "fn g(n: Int, p: P) Int? {\n  if n == 0 { return .Some(p.x) }\n  defer made.set(made.get() + p.x * 0)\n  if p.y < 0 { return .None }\n  x := try g(n - 1, .{ x: p.y, y: p.x + n })\n  .Some(x + p.x)\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }).unwrap_or(0) }",
+    9,
+    0,
+  ),
+  c(
+    "an option in the record",
+    "type O = .{ best: Int?, n: Int }\nfn g(n: Int, o: O) Int { if n == 0 { o.best.unwrap_or(0) + o.n } else { g(n - 1, .{ best: .Some(n + o.n), n: o.n + 1 }) } }\nfn f(n: Int) Int { g(n, .{ best: .None, n: 1 }) }",
+    9,
+    0,
+  ),
+  c(
+    "eight fields",
+    "type W = .{ a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int }\nfn g(n: Int, w: W) Int {\n  if n == 0 { return w.a }\n  w.a = w.h\n  w.h = n\n  g(n - 1, w)\n}\nfn f(n: Int) Int { g(n, .{ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }) }",
+    9,
+    0,
+  ),
+]
+
+// The first version of the function is still there for these calls.
+both: Vector<Case> = [
+  c(
+    "a record that exists at the start",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept := keep([], p, 1)\n  g(n, p) + kept.len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "a record that exists on every second call",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { p.x } else if n % 2 == 0 { g(n - 1, .{ x: p.y, y: n }, kept) } else { g(n - 1, kept[0], kept) }\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, keep([], .{ x: 5, y: 6 }, 1)) }",
+    9,
+    1,
+  ),
+  c(
+    "a record that is needed after the call",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  sum := g(n, p)\n  sum + keep([], p, 1).len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "a function value",
+    "fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn call(h: fn(Int, P) Int, n: Int) Int { if n < 0 { call(h, 1) } else { h(n, .{ x: 0, y: 1 }) } }\nfn f(n: Int) Int { call(g, n) }",
+    9,
+    1,
+  ),
+  // Only the first record is new in all calls that make one.
+  c(
+    "calls that make different records",
+    "fn g(n: Int, p: P, q: P, kept: Vector<P>) Int {\n  if n == 0 { p.x + q.y } else if n % 2 == 0 { g(n - 1, .{ x: q.y, y: n }, .{ x: p.y, y: n }, kept) } else { g(n - 1, .{ x: q.x, y: n }, kept[0], kept) }\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, .{ x: 2, y: 3 }, keep([], .{ x: 5, y: 6 }, 1)) }",
+    8,
+    6,
+  ),
+  c(
+    "a record inside that stays the same one",
+    "fn g(n: Int, q: Q) Int { if n == 0 { q.p.x + q.n } else { g(n - 1, .{ p: q.p, n: q.n + 1 }) } }\nfn f(n: Int) Int { g(n, .{ p: .{ x: 0, y: 1 }, n: 0 }) }",
+    9,
+    1,
+  ),
+]
+
+// As many as without a second version, if nothing else is said.
+as_before: Vector<Case> = [
+  c(
+    "the last record is the result",
+    "fn g(n: Int, p: P) P { if n == 0 { p } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }).x }",
+    9,
+    10,
+  ),
+  c(
+    "every record is kept",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int { if n == 0 { kept.len() } else { g(n - 1, .{ x: p.y, y: n }, keep(kept, p, 1)) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    9,
+    10,
+  ),
+  // One record for all calls. If each took its fields, each would have to make it.
+  c(
+    "one record is kept by every call that it is handed on to",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { p.x + kept.len() } else if n % 9 == 0 { g(n - 1, .{ x: p.y, y: n }, kept) } else { g(n - 1, p, keep(kept, p, 1)) }\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    9,
+    2,
+  ),
+  c(
+    "kept if it is not a new one",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { return p.x + kept.len() }\n  q := if n % 9 == 0 { P.{ x: n, y: 2 } } else { p }\n  g(n - 1, q, keep(kept, q, 1))\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    9,
+    2,
+  ),
+  c(
+    "kept after a loop in which it was not a new one",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { return kept.len() }\n  q := P.{ x: n, y: 2 }\n  for i in 0..n {\n    q = p\n    p = .{ x: i, y: n }\n  }\n  g(n - 1, .{ x: q.y, y: n }, keep(kept, q, 1))\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    8,
+    45,
+  ),
+  c(
+    "handed on more often than made",
+    "fn g(n: Int, p: P) Int { if n <= 0 { p.x } else { g(n - 1, p) + g(n - 2, p) + g(n - 3, .{ x: p.y, y: n }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }",
+    4,
+    9,
+  ),
+  c(
+    "nine fields",
+    "type W = .{ a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int }\nfn g(n: Int, w: W) Int {\n  if n == 0 { return w.a }\n  w.a = w.i\n  w.i = n\n  g(n - 1, w)\n}\nfn f(n: Int) Int { g(n, .{ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 }) }",
+    9,
+    10,
+  ),
+  // One of the two is taken by its fields.
+  c(
+    "ten fields in two records",
+    "type W = .{ a: Int, b: Int, c: Int, d: Int, e: Int }\nfn g(n: Int, v: W, w: W) Int {\n  if n == 0 { return v.a + w.b }\n  v.a = w.e\n  w.e = v.d\n  g(n - 1, v, w)\n}\nfn f(n: Int) Int { g(n, .{ a: 1, b: 2, c: 3, d: 4, e: 5 }, .{ a: 1, b: 2, c: 3, d: 4, e: 5 }) }",
+    9,
+    10,
+  ),
+]
+
+fn test_large_functions() Result<Void, String> {
+  lines := (collect i in 0..500 {
+    "  s = (s ^ p.x) * ${i + 3}\n"
+  }).join("")
+  large :=
+    \\fn g(n: Int, p: P) Int {
+    \\  if n == 0 { return p.x }
+    \\  s := n
+    \\LINES
+    \\  g(n - 1, .{ x: s, y: p.x })
+    \\}
+    \\fn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }
+    \\
+  check([c("a large function", large.replace("LINES", lines), 3, 4)])
+}
+
+// An option is an object only in another object. Each call that stores one makes its own then,
+// where the record has one for all.
+fn test_options() Result<Void, String> {
+  start :=
+    \\type O = .{ n: Int, best: Int? }
+    \\fn keep<T>(xs: Vector<T>, x: T, n: Int) Vector<T> { if n > 0 { keep(xs, x, n - 1) } else { xs.append(x) } }
+    \\
+  end := "\nprintln(g(9, .{ best: .Some(1), n: 1 }, []))\n"
+  cases := [
+    (
+      "in a vector",
+      false,
+      "fn g(n: Int, o: O, kept: Vector<Int?>) Int {\n  if n == 0 { return kept.len() + o.n }\n  if n % 9 == 0 { return g(n - 1, .{ best: .Some(n), n }, kept) }\n  return g(n - 1, o, kept.append(o.best))\n}",
+    ),
+    (
+      "in a new record, handed on in others",
+      false,
+      "fn g(n: Int, o: O, kept: Vector<O>) Int {\n  if n <= 0 { return keep(kept, .{ best: o.best, n: 1 }, 1).len() }\n  g(n - 1, .{ best: o.best, n }, kept) + g(n - 2, .{ best: o.best, n: o.n }, kept)\n}",
+    ),
+    (
+      "under another name",
+      false,
+      "fn g(n: Int, o: O, kept: Vector<Int?>) Int {\n  if n == 0 { return kept.len() + o.n }\n  case o.best {\n    .None => g(n - 1, .{ best: .Some(n), n }, kept),\n    b => g(n - 1, .{ best: b, n: o.n }, kept.append(b)),\n  }\n}",
+    ),
+    (
+      "looked into, and passed to a function",
+      true,
+      "fn low(best: Int?, n: Int) Int { if n > 0 { low(best, n - 1) } else { best.unwrap_or(9) } }\nfn g(n: Int, o: O, kept: Vector<Int?>) Int {\n  if n == 0 { return kept.len() + low(o.best, 3) }\n  case o.best {\n    .Some(m) => g(n - m, .{ best: o.best, n }, kept),\n    _ => g(n - 1, .{ best: .Some(n), n }, kept),\n  }\n}",
+    ),
+  ]
+  for (says, by_fields, src) in cases {
+    wat := try codegen_harness.user_func_wat("${start}${src}${end}", "g")
+    try assert.ok(wat.contains("(param $p1 (ref null $user__$O") != by_fields, says)
+  }
+  .Ok({})
+}
+
+// The vector in the record has one name in each call, so it is updated in place.
+fn test_vectors_in_place() Result<Void, String> {
+  src :=
+    \\type V = .{ items: Vector<Int>, n: Int }
+    \\fn g(n: Int, v: V) Int {
+    \\  if n == 0 { return v.items.len() + v.n }
+    \\  v.items = .append(n)
+    \\  g(n - 1, v)
+    \\}
+    \\println(g(9, .{ items: [], n: 0 }))
+    \\
+  wat := try codegen_harness.user_func_wat(src, "g")
+  assert.ok(!wat.contains("retire"), "a call copies the vector")
+}
+
+// Reading the fields of a record only to pass them takes longer than to pass the record.
+fn test_no_fields_are_read_for_a_call() Result<Void, String> {
+  src :=
+    \\type P = .{ x: Int, y: Int }
+    \\fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }
+    \\fn f(n: Int, p: P) Vector<P> {
+    \\  if n == 0 { return [p] }
+    \\  q := P.{ x: n, y: 1 }
+    \\  kept := f(n - 1, q)
+    \\  if g(n, p) > g(n, q) { kept.append(q) } else { kept }
+    \\}
+    \\println(f(3, .{ x: 1, y: 2 }).len())
+    \\
+  wat := try codegen_harness.user_func_wat(src, "f")
+  try assert.is_false(wat.contains("struct.get $user__$P"))
+
+  // Both calls are of the first version.
+  calls := wat.split("_g\n")
+  try assert.equal(calls.len() - 1, 2)
+  assert.equal(
+    calls[0].slice(calls[0].len() - 5, calls[0].len()),
+    calls[1].slice(calls[1].len() - 5, calls[1].len()),
+  )
+}
+
+fn exits_with(src: String, want: Int) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code("use @std.proc\n${src}"), want)
+}
+
+// The versions call each other as their last step, with and without `return`.
+fn test_depth() Result<Void, String> {
+  start := "type P = .{ x: Int, y: Int }\nkept: Vector<P> = [.{ x: 5, y: 6 }]\n"
+  try exits_with(
+    "${start}fn g(n: Int, p: P) Int { if n == 0 { p.x % 100 } else { g(n - 1, .{ x: p.y, y: n }) } }\nproc.exit(g(10000000, .{ x: 0, y: 1 }))",
+    2,
+  )
+  try exits_with(
+    "${start}fn g(n: Int, p: P) Int {\n  if n == 0 { p.x % 100 } else if n % 2 == 0 { g(n - 1, .{ x: p.y, y: n }) } else { g(n - 1, kept[0]) }\n}\nproc.exit(g(10000000, .{ x: 0, y: 1 }))",
+    5,
+  )
+  try exits_with(
+    "${start}fn g(n: Int, p: P) Int {\n  if n == 0 { return p.x % 100 }\n  if n % 2 == 0 { return g(n - 1, .{ x: p.y, y: n }) }\n  return g(n - 1, kept[0])\n}\nproc.exit(g(10000000, .{ x: 0, y: 1 }))",
+    5,
+  )
+  exits_with(
+    "${start}sum := Cell.new(0)\nfn g(n: Int, p: P) {\n  if n == 0 { return }\n  case n % 3 {\n    0 => g(n - 1, .{ x: p.y, y: n }),\n    1 => {\n      sum.set(p.x)\n      g(n - 1, kept[0])\n    },\n    _ => g(n - 1, p),\n  }\n}\ng(10000000, .{ x: 0, y: 1 })\nproc.exit(sum.get())",
+    6,
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("record parameters")
+    .test("a recursion makes no record to pass it", fn() { check(passed) })
+    .test("a record that exists is passed as it is", fn() { check(both) })
+    .test("a record that is needed is made once, by the caller", fn() { check(as_before) })
+    .test("no fields are read only to pass them", test_no_fields_are_read_for_a_call)
+    .test("a large function has one version", test_large_functions)
+    .test("an option in a record that is stored is one object", test_options)
+    .test("a vector in a record is updated in place", test_vectors_in_place)
+    .test("versions that call each other do not fill the stack", test_depth)
+}

@@ -4,7 +4,9 @@ A compiler may leave out a record that is only ever read field by field, and kee
 variables. The programs have what such a compiler can get wrong: a variable that changes after a
 field was made from it, records that are needed whole on some paths only, two branches that leave
 different records in one variable, records that go from round to round or through a recursion, and
-fields that take each other's place.
+fields that take each other's place. Some recursive functions only use the fields of the records
+that they are given, and call themselves with new ones, with those they have, or with one in the
+place of another.
 
 The same statements are emitted in Python and run there, with records that cannot change. The model
 also knows which records are one and the same object (docs/contracts.md, "The same reference on
@@ -227,6 +229,7 @@ class Var:
 class Scope(dict):
     """Name -> Var. `returns` is the type for `return`, or None at the top level."""
     returns, loop, blocks, itself, depth = None, False, True, None, 0
+    fields_only = ()                                           # record parameters that only `itself` uses whole
 
     def inner(self, **changes):
         new = Scope(self)
@@ -351,7 +354,13 @@ class Code:
         name, params, result = s.itself
         args = [('n - 1', 'n - 1')]
         for p in params[1:]:
-            if p in self.records and self.chance(.6):
+            handed_on = [n for n in s.fields_only if s[n].type == p]
+            if handed_on and self.chance(.35):
+                args.append((self.r.choice(handed_on),) * 2)
+            elif handed_on:
+                nested = {f: self.record(t, s, 2) for f, t in self.types.fields[p].items() if t in self.records and self.chance(.6)}
+                args.append(self.record(p, s, 1, nested))
+            elif p in self.records and self.chance(.6):
                 args.append(self.record(p, s, 1))
             else:
                 args.append(self.variable(p, s) or self.expr(p, s, 1))
@@ -825,13 +834,15 @@ class Code:
             params[self.new('r' if t in self.records else 'v' if '<' in t else t[0].lower())] = t
         s = Scope()
         types = list(params.values())
-        recursive = self.chance(.5)
+        recursive = self.chance(.6)
+        fields_only = recursive and self.chance(.6)
         if recursive:
             params = {'n': 'Int', **params}
             types = ['Int'] + types
             result = self.r.choice([result, types[1]])
         for p, t in params.items():
-            s[p] = Var(t, self.chance(.6) or t not in self.records, p != 'n')
+            s[p] = Var(t, not fields_only and self.chance(.6) or t not in self.records, p != 'n')
+        s.fields_only = [p for p, t in params.items() if fields_only and t in self.records]
         s.returns = result
         T = [f'fn {name}({", ".join(f"{p}: {t}" for p, t in params.items())}) {result} {{']
         P = [f'def {name}({", ".join(params)}):', ' tick(5)']
@@ -856,7 +867,8 @@ class Code:
         s = Scope()
         for name, types, result in self.functions:
             for _ in range(3):
-                args = [(str(n := self.r.randrange(4)),) * 2 if t == 'Int' else self.literal(t) for t in types]
+                args = [(str(n := self.r.randrange(4)),) * 2 if t == 'Int'
+                        else self.record(t, Scope(), 1) if t in self.records and self.chance(.5) else self.literal(t) for t in types]
                 a = self.applied(name, args)
                 T.append(f'println("{name} ${{{a[0]}}}")')
                 P.append(f'out("{name}", S({a[1]}))')

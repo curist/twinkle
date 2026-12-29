@@ -119,6 +119,49 @@ test("a trace shows the caller of a plain call, not of a returned one", () => {
   }
 });
 
+test("a recursion that passes new records fails at the same place, with the same trace", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
+  try {
+    const renderer = buildRenderer(root);
+    const run = (name, src) => {
+      writeFileSync(join(root, name), "type P = .{ x: Int, y: Int }\n" + src);
+      const { status, stdout, stderr } = spawnSync("node", [entry, "run", name], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, RENDERER_WASM: renderer, NO_COLOR: "1" },
+      });
+      assert.notEqual(status, 0);
+      assert.match(stderr, /divide by zero/);
+      return [stdout, [...stderr.matchAll(/^\s*at (.*)/gm)].map((m) => m[1])];
+    };
+
+    const waiting =
+      'fn g(n: Int, p: P) Int {\n  println("${n} ${p.x}")\n  if n == 0 { return 100 / p.x }\n' +
+      "  p.y + g(n - 1, .{ x: p.x - 1, y: START / p.y })\n}\n" +
+      "fn start(n: Int) Int { g(n, .{ x: n, y: 1 }) + 1 }\nprintln(start(2))\n";
+    const end = ["g (a.tw:5:9)", "start (a.tw:7:24)", "<script> (a.tw:8:9)"];
+    assert.deepEqual(run("a.tw", waiting.replace("START", "1")), [
+      "2 2\n1 1\n0 0\n",
+      ["g (a.tw:4:22)", "g (a.tw:5:9)", ...end],
+    ]);
+    // The field is computed before the call, and only one that can be reached.
+    assert.deepEqual(run("a.tw", waiting.replace("START", "(n - 2)")), [
+      "2 2\n1 1\n",
+      ["g (a.tw:5:36)", ...end],
+    ]);
+
+    // The last step of a function gives up its frame, whichever way the record comes.
+    const last =
+      "kept: Vector<P> = [.{ x: 0, y: 0 }]\n" +
+      "fn g(n: Int, p: P) Int {\n  if n == 0 { 100 / p.x } else if n % 2 == 0 {\n" +
+      "    g(n - 1, .{ x: p.y, y: n })\n  } else {\n    g(n - 1, kept[0])\n  }\n}\n" +
+      "println(g(5, .{ x: 1, y: 2 }))\n";
+    assert.deepEqual(run("b.tw", last), ["", ["g (b.tw:4:15)", "<script> (b.tw:10:9)"]]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("twk run points the caret at the user's error() call site (not the prelude shim)", () => {
   // `error(...)` traps through the prelude `error` frame (an @std/... logical
   // path with no on-disk file), but its caller is user code. Phase 4.1 makes

@@ -1,0 +1,172 @@
+// Records that go through a recursion. A record that is made for a call may only travel as its
+// fields there, and then nothing may show that: a record is the same one under all its names, and
+// `==` tells, because a NaN is unlike itself.
+type F = .{ x: Float, n: Int }
+
+fn to_string(f: F) String {
+  "(${f.x} ${f.n})"
+}
+
+type Pair<A, B> = .{ a: A, b: B }
+
+type Deep = .{ from: F, to: F, steps: Int }
+
+type State = .{ items: Vector<Int>, seen: Dict<Int, String>, text: String }
+
+fn nan() Float {
+  0.0 / 0.0
+}
+
+fn same<T>(x: T, n: Int) T {
+  if n > 0 {
+    same(x, n - 1)
+  } else {
+    x
+  }
+}
+
+// Only the fields are used.
+fn sum(n: Int, f: F) Float {
+  if n == 0 {
+    f.x
+  } else {
+    sum(n - 1, .{ x: f.x + f.n.to_float(), n: f.n + n })
+  }
+}
+
+// The record that comes out is the one of the last call, and all calls that hand it on have it.
+fn last(n: Int, f: F, seen: Vector<F>) String {
+  if n == 0 {
+    return "${seen.map(fn(g) { g == f })} ${f == same(f, 1)}"
+  }
+  if n % 2 == 0 {
+    last(n - 1, .{ x: nan(), n }, seen.append(f))
+  } else {
+    last(n - 1, f, seen.append(f))
+  }
+}
+
+// The caller compares a record that it has passed on.
+fn passed_on(n: Int) String {
+  f := F.{ x: nan(), n }
+  a := sum(n, f)
+  g := f
+  b := sum(n, g)
+  f.n = 7
+  "${a} ${b} ${f == g} ${g == same(g, 1)} ${sum(1, f)}"
+}
+
+// Compared in the recursion.
+fn compared(n: Int, f: F, g: F) Int {
+  if n == 0 {
+    return 0
+  }
+  here := if f == g {
+    1
+  } else {
+    10
+  }
+  h := F.{ x: nan(), n }
+  if n % 2 == 0 {
+    here + compared(n - 1, h, h)
+  } else {
+    here + compared(n - 1, h, .{ x: h.x, n })
+  }
+}
+
+// Each call takes the place of one record by the other.
+fn turned(n: Int, f: F, g: F) String {
+  if n == 0 {
+    "${f.n} ${g.n} ${f.x}"
+  } else if n % 3 == 0 {
+    turned(n - 1, g, f)
+  } else {
+    turned(n - 1, g, .{ x: f.x + 0.5, n: g.n * 2 + f.n })
+  }
+}
+
+// The fields are read before any of them changes.
+fn swapped<A: Stringify>(n: Int, p: Pair<A, A>) String {
+  if n == 0 {
+    "${p.a}-${p.b}"
+  } else {
+    swapped(n - 1, .{ a: p.b, b: p.a })
+  }
+}
+
+fn walked(d: Deep) String {
+  if d.steps == 0 {
+    return "${d.from.x} ${d.to.n} ${d.from.n} ${d.to.x}"
+  }
+  d.steps = d.steps - 1
+  if d.steps % 2 == 0 {
+    d.from = .{ x: d.to.x, n: d.from.n + 1 }
+  } else {
+    d.to.n = d.to.n + d.from.n
+  }
+  walked(d)
+}
+
+// Old versions of what the fields hold stay as they were.
+fn gathered(n: Int, s: State, old: Vector<Vector<Int>>) String {
+  if n == 0 {
+    return "${s.items} ${s.seen[2]} ${s.seen.len()} ${s.text} ${old}"
+  }
+  if n == 2 {
+    old = .append(s.items)
+  }
+  s.items = .append(n)
+  s.seen[n] = "s${n}"
+  s.text = "${s.text}${n}"
+  gathered(n - 1, s, old)
+}
+
+// An early way out, `defer` and `try`, and the call is not the last step.
+fn guarded(n: Int, p: Pair<Int, String>) Result<Int, String> {
+  defer println("left ${n} ${p.a} ${p.b}")
+  if n == 0 {
+    return .Ok(p.a)
+  }
+  if p.a > 20 {
+    return .Err("${p.b} at ${n}")
+  }
+  x := try guarded(n - 1, .{ a: p.a * 3, b: "${p.b}${n}" })
+  .Ok(x + p.a)
+}
+
+// A closure keeps a record of its call.
+fn kept(n: Int, f: F, fs: Vector<fn() Int>) Vector<Int> {
+  if n == 0 {
+    return fs.map(fn(g) { g() })
+  }
+  kept(n - 1, .{ x: f.x, n: f.n + n }, fs.append(fn() { f.n * n }))
+}
+
+// Closures that call the function, and only see fields.
+fn spread(n: Int, f: F) Int {
+  if n == 0 {
+    return f.n
+  }
+  k := f.n
+  [0, 1].fold(0, fn(s, i) { s + spread(n - 1, .{ x: 0.5, n: k + i }) })
+    + spread(n - 1, .{ x: f.x, n: 1 }) + spread(n - 1, .{ x: f.x, n: 1 })
+}
+
+fn twice(f: fn(Int, F) Float, g: F) Float {
+  f(2, g) + f(3, .{ x: 1.5, n: 2 })
+}
+
+for n in 1..4 {
+  println("${sum(n, .{ x: 0.5, n: 1 })} ${passed_on(n)}")
+  println(last(n, .{ x: nan(), n: 0 }, []))
+  println(compared(n, .{ x: nan(), n: 0 }, .{ x: 1.0, n: 0 }))
+  println(turned(n + 2, .{ x: 0.0, n: 1 }, .{ x: 1.0, n: 2 }))
+  println("${swapped(n, .{ a: 1, b: 2 })} ${swapped(n, .{ a: "x", b: "y" })}")
+  println(walked(.{ from: .{ x: 0.5, n: 1 }, to: .{ x: 1.5, n: 2 }, steps: n + 3 }))
+  println(gathered(n, .{ items: [n], seen: Dict.new(), text: "" }, []))
+  println(guarded(n, .{ a: n, b: "p" }))
+  println(guarded(n + 1, .{ a: 5, b: "q" }))
+  println(kept(n, .{ x: 0.0, n: 1 }, []))
+  println(spread(n, .{ x: 0.0, n }))
+  println(twice(sum, .{ x: 0.0, n }))
+}

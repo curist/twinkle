@@ -274,7 +274,6 @@ impl CompileState {
     /// Returns an error listing any names not found in the module's exports.
     pub fn register_import_items(
         &mut self,
-        alias: &str,
         exports: &ModuleExports,
         items: &[ImportItem],
     ) -> Result<(), Vec<(String, &'static str)>> {
@@ -345,44 +344,35 @@ impl CompileState {
                     let &type_id = exports.public_types.get(name).unwrap();
                     self.type_env
                         .register_type_alias(unqualified.to_string(), type_id);
-
-                    // Register inherent methods for the imported type.
-                    // The signature is stored directly in TypeEnv so method
-                    // resolution bypasses ValueEnv entirely (Option B).
-                    for (func_name, sig) in &exports.public_functions {
-                        if let Some(receiver_ty) = sig.params.first()
-                            && let Some(receiver_type_id) = method_receiver_type_id(receiver_ty)
-                            && receiver_type_id == type_id
-                        {
-                            // Use the module's qualified name for
-                            // FuncId resolution in the lowerer.
-                            let qualified_name = format!("{}.{}", alias, func_name);
-
-                            // Register FuncId mapping so the lowerer
-                            // can resolve the qualified name.
-                            if let Some(&func_id) = exports.public_func_ids.get(func_name) {
-                                self.func_table.insert(qualified_name.clone(), func_id);
-                                let ext_ref = ExternalFuncRef {
-                                    module_path: exports.canonical_path.clone(),
-                                    local_func_id: func_id,
-                                };
-                                self.qualified_func_targets
-                                    .insert(qualified_name.clone(), ext_ref.clone());
-                                // Persist for transitive method resolution
-                                self.method_func_targets
-                                    .insert(qualified_name.clone(), ext_ref);
-                            }
-
-                            self.type_env.add_method(
-                                type_id,
-                                func_name.clone(),
-                                qualified_name,
-                                Some(sig.clone()),
-                            );
-                        }
-                    }
                 }
             }
+        }
+
+        // A value brings the methods of its type with it, whether the type is named in the import
+        // or not. The signature is stored directly in TypeEnv, so method resolution bypasses
+        // ValueEnv entirely. The path in the names keeps modules with the same last name apart.
+        for (func_name, sig) in &exports.public_functions {
+            let Some(type_id) = sig.params.first().and_then(method_receiver_type_id) else {
+                continue;
+            };
+            if !exports.public_types.values().any(|&tid| tid == type_id) {
+                continue;
+            }
+            let method_name = format!("{}.{}", exports.canonical_path.display(), func_name);
+            if let Some(&func_id) = exports.public_func_ids.get(func_name) {
+                self.func_table.insert(method_name.clone(), func_id);
+                let ext_ref = ExternalFuncRef {
+                    module_path: exports.canonical_path.clone(),
+                    local_func_id: func_id,
+                };
+                self.qualified_func_targets
+                    .insert(method_name.clone(), ext_ref.clone());
+                // Persist for transitive method resolution
+                self.method_func_targets
+                    .insert(method_name.clone(), ext_ref);
+            }
+            self.type_env
+                .add_method(type_id, func_name.clone(), method_name, Some(sig.clone()));
         }
 
         if missing.is_empty() {

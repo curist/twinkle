@@ -58,7 +58,7 @@ pub(super) fn project_dependency_exports(
             if let Some(items) = items {
                 // Destructured import: only bring the listed names into scope,
                 // NOT the parent module name.
-                if let Err(missing) = state.register_import_items(alias, exports, items) {
+                if let Err(missing) = state.register_import_items(exports, items) {
                     let details: Vec<String> = missing
                         .iter()
                         .map(|(name, kind)| format!("{} `{}`", kind, name))
