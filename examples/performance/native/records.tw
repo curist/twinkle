@@ -184,12 +184,53 @@ fn walk(c: Counter, depth: Int) Counter {
   c.walk(depth - 1).walk(depth - 1)
 }
 
+fn limited(v: Vec2, most: Float) Vec2 {
+  if v.x > most {
+    return .{ x: most, y: v.y }
+  }
+  if v.x < 0.0 {
+    return .{ x: 0.0, y: v.y }
+  }
+  v
+}
+
+/// A small helper that has the answer early for some records.
+fn limits(n: Int) Int {
+  v := Vec2.{ x: 0.5, y: 0.25 }
+  sum := 0.0
+  for i in 0..n {
+    v = limited(.{ x: v.x + v.y, y: 0.5 - v.y }, (i % 64).to_float())
+    sum = sum + v.x
+  }
+  to_checksum(sum)
+}
+
+fn moved(b: Bounds, step: Int) Bounds {
+  case step % 4 {
+    0 => .{ low: b.low + 1, high: b.high, sum: b.sum },
+    1 => .{ low: b.low, high: b.high + step, sum: b.sum },
+    2 => .{ low: b.high, high: b.low, sum: b.sum + 1 },
+    _ => b,
+  }
+}
+
+/// A small helper with a `case` that makes another record in most of its arms.
+fn cases(n: Int) Int {
+  b := Bounds.{ low: 0, high: 1, sum: 0 }
+  for i in 0..n {
+    b = moved(b, harness.next_random(i) % 1000)
+  }
+  harness.mix(b.sum, b.high - b.low)
+}
+
 numbers := harness.random_ints(harness.hidden(5), 65536, 1000000)
 
 harness.run_all([
   Benchmark.{ name: "rotate_vec2", size: 500000, ops: 500000, run: rotations },
   Benchmark.{ name: "vec3_math", size: 80000, ops: 80000, run: vectors },
   Benchmark.{ name: "rays_and_spheres", size: 200, ops: 200 * 200, run: rays },
+  Benchmark.{ name: "helper_with_return", size: 500000, ops: 500000, run: limits },
+  Benchmark.{ name: "helper_with_case", size: 500000, ops: 500000, run: cases },
   Benchmark.{ name: "nested_particles", size: 400, ops: 400 * 50, run: particles },
   Benchmark.{
     name: "bounds_recursion",

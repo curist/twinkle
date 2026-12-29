@@ -74,6 +74,7 @@ programs are still measured.
 | `dict_updates_int`, `dict_updates_string` | Set existing keys, insert, remove, in the same steps | One update | The same for dicts. With `String` keys also hashing and comparing |
 | `records` | `rotate_vec2`, `vec3_math` | One step | Records that live for one line. Best case for a compiler that keeps them in registers |
 | | `rays_and_spheres` | One ray | Records in records and in an `Option`, from several calls |
+| | `helper_with_return`, `helper_with_case` | One call | Small helpers with branches that take a record and give one back |
 | | `nested_particles` | One particle | A field deep inside a record changes, for records in a vector |
 | | `bounds_recursion`, `record_through_recursion` | One leaf | Records as results and arguments of recursion, where they cannot be removed as easily |
 | `number_loops` | `Int` and `Float`: read and write in order and at random places | One element | Bounds checks and loads in tight loops |
