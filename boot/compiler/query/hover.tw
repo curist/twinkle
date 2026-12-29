@@ -12,7 +12,7 @@ use compiler.ast.{
   RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl, punned_value,
 }
 use compiler.checker.{CheckResult}
-use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name, spec}
+use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
 use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
@@ -428,52 +428,27 @@ fn hover_params(ctx: HoverContext, params: Vector<Param>, types: Vector<MonoType
 
 // ── Contracts ──────────────────────────────────────────────────────
 fn contract_text(contract: BuiltinContract) (String, String) {
-  case contract {
-    .Stringify => (
-      "contract Stringify",
-      "Required method: `fn to_string(value: Self) String`\n\nUsed by string interpolation and generic stringification.",
-    ),
-    .Eq => (
-      "contract Eq",
-      "Required method: `fn eq(value: Self, other: Self) Bool`\n\nUsed by `==`, `!=`, and generic equality.",
-    ),
-    .Ord => (
-      "contract Ord",
-      "Required method: `fn compare(value: Self, other: Self) Order`\n\nUsed by `<`, `<=`, `>`, `>=`, and generic ordering.",
-    ),
-    .IndexRead => (
-      "contract IndexRead<E>",
-      "Required methods: `fn len(self: Self) Int`, `fn at(self: Self, index: Int) E`\n\nGeneral positional read access; backs `self[i]` and write-once generic algorithms.",
-    ),
-    .IndexWrite => (
-      "contract IndexWrite<E>",
-      "Required methods: `fn set_at(self: Self, index: Int, value: E) Self`, `fn append(self: Self, value: E) Self`\n\nGeneral positional write access (unchecked, traps OOB); returns an updated `Self`.",
-    ),
-    .IntoIterator => (
-      "contract IntoIterator<E>",
-      "Required method: `fn iter(self: Self) Iterator<E>`\n\nProduces an iterator over elements; backs `for x in self` for non-indexable iterables.",
-    ),
-    .Sliceable => (
-      "contract Sliceable",
-      "Required method: `fn slice(self: Self, start: Int, end: Int) Self`\n\nContiguous half-open `[start, end)` sub-sequence; backs `self[a..b]`.",
-    ),
+  spec := contract.spec()
+  type_args := if contract.type_arg_count() == 0 {
+    ""
+  } else {
+    "<E>"
   }
+  required := if spec.methods.len() == 1 {
+    "Required method"
+  } else {
+    "Required methods"
+  }
+  methods := collect req in spec.methods {
+    "`${req.declaration_text()}`"
+  }
+  ("contract ${spec.name}${type_args}", "${required}: ${methods.join(", ")}\n\n${spec.doc}")
 }
 
 // The declaration of the method that `contract` requires, with the type itself as `Self`.
 fn contract_method_text(contract: BuiltinContract, method: String) String? {
-  case (contract, method) {
-    (.Stringify, "to_string") => .Some("fn to_string(value: Self) String"),
-    (.Eq, "eq") => .Some("fn eq(value: Self, other: Self) Bool"),
-    (.Ord, "compare") => .Some("fn compare(value: Self, other: Self) Order"),
-    (.IndexRead, "len") => .Some("fn len(self: Self) Int"),
-    (.IndexRead, "at") => .Some("fn at(self: Self, index: Int) E"),
-    (.IndexWrite, "set_at") => .Some("fn set_at(self: Self, index: Int, value: E) Self"),
-    (.IndexWrite, "append") => .Some("fn append(self: Self, value: E) Self"),
-    (.IntoIterator, "iter") => .Some("fn iter(self: Self) Iterator<E>"),
-    (.Sliceable, "slice") => .Some("fn slice(self: Self, start: Int, end: Int) Self"),
-    _ => .None,
-  }
+  req := try contract.methods().find(fn(req) { req.method_name == method })
+  .Some(req.declaration_text())
 }
 
 // ── Statements ─────────────────────────────────────────────────────
@@ -738,7 +713,7 @@ fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResul
   if meta.func_name == "" {
     contract := try meta.contract
     code := try contract_method_text(contract, meta.method_name)
-    name := spec(contract).name
+    name := contract.name()
     return ctx.shown(code, .Some("Contract method from `${name}`."))
   }
 

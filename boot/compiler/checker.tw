@@ -18,7 +18,7 @@ use .ast.{
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
-use .contracts.{BuiltinContract, ContractMethodRequirement, ContractReturnShape}
+use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
@@ -547,7 +547,7 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     case satisfies_contract(need.ty, need.contract, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
-        key := "${need.span.start}:${need.span.end}:${contract_name(need.contract)}"
+        key := "${need.span.start}:${need.span.end}:${need.contract.name()}"
 
         if !reported.has(key) {
           reported[key] = true
@@ -557,7 +557,7 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
                 .{
                   span: need.span,
                   ty: ctx.type_as_written(zonk(need.ty, ctx.subst)),
-                  contract: contract_name(need.contract),
+                  contract: need.contract.name(),
                   owner: "this expression",
                   reason,
                 },
@@ -1605,54 +1605,13 @@ fn pre_unify_return(
   }
 }
 
-fn same_builtin_contract(a: BuiltinContract, b: BuiltinContract) Bool {
-  case a {
-    .Stringify => case b {
-      .Stringify => true,
-      _ => false,
-    },
-    .Eq => case b {
-      .Eq => true,
-      _ => false,
-    },
-    .Ord => case b {
-      .Ord => true,
-      _ => false,
-    },
-    .IndexRead => case b {
-      .IndexRead => true,
-      _ => false,
-    },
-    .IndexWrite => case b {
-      .IndexWrite => true,
-      _ => false,
-    },
-    .IntoIterator => case b {
-      .IntoIterator => true,
-      _ => false,
-    },
-    .Sliceable => case b {
-      .Sliceable => true,
-      _ => false,
-    },
-  }
-}
-
-fn contract_name(contract: BuiltinContract) String {
-  contract.spec().name
-}
-
-fn contract_return_type(
-  env: ResolvedEnv,
-  shape: ContractReturnShape,
-  recv_ty: MonoType,
-  elem_ty: MonoType,
-) MonoType {
-  case shape {
+// What `ty` stands for on a receiver of type `recv_ty` with elements of type `elem_ty`.
+fn required_type(env: ResolvedEnv, ty: ContractType, recv_ty: MonoType, elem_ty: MonoType) MonoType {
+  case ty {
     .String => .String,
     .Bool => .Bool,
-    .Order => builtin_refs.order_type(env),
     .Int => .Int,
+    .Order => builtin_refs.order_type(env),
     .Receiver => recv_ty,
     .Elem => elem_ty,
     .IteratorElem => builtin_refs.iterator_type(env, elem_ty),
@@ -1685,7 +1644,7 @@ fn scoped_bound_for_contract(
 
   for bound in tp.bounds {
     case bound {
-      .Builtin(found, type_args) => if same_builtin_contract(found, contract) {
+      .Builtin(found, type_args) => if found == contract {
         return .Some(type_args)
       },
     }
@@ -1749,39 +1708,32 @@ fn lookup_scoped_contract_method(
   .None
 }
 
-fn builtin_contract_satisfied_by_primitive(ty: MonoType, contract: BuiltinContract) Bool {
-  case contract {
-    .Stringify => case ty {
-      .Int => true,
-      .Float => true,
-      .Bool => true,
-      .Byte => true,
-      .String => true,
-      _ => false,
-    },
-    .Eq => case ty {
-      .Int => true,
-      .Float => true,
-      .Bool => true,
-      .Byte => true,
-      .String => true,
-      .Void => true,
-      _ => false,
-    },
-    .Ord => case ty {
-      .Int => true,
-      .Float => true,
-      .Byte => true,
-      .String => true,
-      _ => false,
-    },
-    // IndexRead/IndexWrite/IntoIterator/Sliceable are satisfied via inherent
-    // methods, not a primitive shortcut.
-    .IndexRead => false,
-    .IndexWrite => false,
-    .IntoIterator => false,
-    .Sliceable => false,
+// The types of the parameters after the receiver, and of the result.
+type RequiredTypes = .{ params: Vector<MonoType>, ret: MonoType }
+
+fn required_types(found: ScopedContractMatch, recv_ty: MonoType, env: ResolvedEnv) RequiredTypes {
+  // A contract without a type argument does not mention elements.
+  elem_ty := found.type_args.get(0).unwrap_or(recv_ty)
+  params := collect (_, ty) in found.req.params {
+    required_type(env, ty, recv_ty, elem_ty)
   }
+  .{
+    params: params.slice(1, params.len()),
+    ret: required_type(env, found.req.ret, recv_ty, elem_ty),
+  }
+}
+
+fn builtin_contract_satisfied_by_primitive(ty: MonoType, contract: BuiltinContract) Bool {
+  satisfied: Vector<BuiltinContract> = case ty {
+    .Int => [.Stringify, .Eq, .Ord],
+    .Float => [.Stringify, .Eq, .Ord],
+    .Byte => [.Stringify, .Eq, .Ord],
+    .String => [.Stringify, .Eq, .Ord],
+    .Bool => [.Stringify, .Eq],
+    .Void => [.Eq],
+    _ => [],
+  }
+  satisfied.contains(contract)
 }
 
 fn silent_unify(ctx: InferCtx, a: MonoType, b: MonoType) InferCtx? {
@@ -1810,16 +1762,9 @@ fn fit_contract_method(
   )
   sig := try ctx.env.lookup_registered_function(fn_name).ok_or("missing ${req.requirement_text()}")
   inst := instantiate_declared(sig, ctx)
-  expected_param_count := req.receiver_param_count + req.arg_shapes.len()
 
-  if inst.params.len() != expected_param_count {
-    return .Err(
-      "${req.method_name} has the wrong receiver-only shape for ${contract_name(contract)}",
-    )
-  }
-
-  if req.receiver_param_count != 1 {
-    return .Err("unsupported contract receiver shape for ${contract_name(contract)}")
+  if inst.params.len() != req.params.len() {
+    return .Err("${req.method_name} has the wrong receiver-only shape for ${contract.name()}")
   }
 
   // The method's own type parameters stand for the unknown types in `ty`, as for that of the
@@ -1846,20 +1791,15 @@ fn fit_contract_method(
   }
 
   // Validate non-receiver parameters match their declared shape.
-  for i in 0..req.arg_shapes.len() {
-    param_idx := req.receiver_param_count + i
-    expected_arg := case req.arg_shapes[i] {
-      .Receiver => ty,
-      .Int => MonoType.Int,
-      .Elem => elem_ty,
-    }
+  for i in 1..req.params.len() {
+    expected_arg := required_type(ctx.env, req.params[i]._1, ty, elem_ty)
     recv_ctx = try recv_ctx
-      .silent_unify(expected_arg, inst.params[param_idx])
-      .ok_or("${req.method_name} parameter ${param_idx} does not match ${ctx.type_name(ty)}")
+      .silent_unify(expected_arg, inst.params[i])
+      .ok_or("${req.method_name} parameter ${i} does not match ${ctx.type_name(ty)}")
   }
 
   ret_ty := zonk(inst.ret, recv_ctx.subst)
-  expected_ret := contract_return_type(ctx.env, req.ret, ty, elem_ty)
+  expected_ret := required_type(ctx.env, req.ret, ty, elem_ty)
 
   // Unify (not compare) so an `Elem`/`Receiver` return binds against the
   // satisfier's actual return type; for concrete shapes this is an equality check.
@@ -1904,18 +1844,6 @@ fn prove_method_bounds(method: FittingMethod, active: Dict<String, Bool>) Result
   .Ok(cur_ctx)
 }
 
-fn contract_supports_auto_derive(contract: BuiltinContract) Bool {
-  case contract {
-    .Eq => true,
-    .Stringify => false,
-    .Ord => false,
-    .IndexRead => false,
-    .IndexWrite => false,
-    .IntoIterator => false,
-    .Sliceable => false,
-  }
-}
-
 fn try_builtin_container_contract(
   ty: MonoType,
   contract: BuiltinContract,
@@ -1936,17 +1864,12 @@ fn try_builtin_container_contract(
       },
       _ => .None,
     },
-    .Stringify => .None,
     .Ord => case ty {
       .Vector(elem) => .Some(prove_contract(elem, .Ord, ctx, active, .None)),
       _ => .None,
     },
-    // IndexRead/IndexWrite/IntoIterator/Sliceable have no structural container
-    // rule; they prove via inherent methods.
-    .IndexRead => .None,
-    .IndexWrite => .None,
-    .IntoIterator => .None,
-    .Sliceable => .None,
+    // The others go by methods, also for a container.
+    _ => .None,
   }
 }
 
@@ -2059,7 +1982,7 @@ fn prove_contract(
   }
 
   // Types of two modules can have the same name, so the key uses their ids.
-  base_key := "${type_key(zonked)}::${contract_name(contract)}"
+  base_key := "${type_key(zonked)}::${contract.name()}"
 
   // Parameterized contracts (IndexRead<E> / IndexWrite<E> / IntoIterator<E>)
   // must cache per element type: a bare `ty::contract` key cannot tell
@@ -2093,7 +2016,7 @@ fn prove_contract(
       .Some(satisfied) => if satisfied {
         return .Ok(ctx)
       } else {
-        return .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract_name(contract)}")
+        return .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract.name()}")
       },
       .None => {},
     }
@@ -2107,7 +2030,7 @@ fn prove_contract(
       return .Ok(ctx)
     }
 
-    return .Err("cyclic proof for ${ctx.type_name(zonked)}: ${contract_name(contract)}")
+    return .Err("cyclic proof for ${ctx.type_name(zonked)}: ${contract.name()}")
   }
 
   active[base_key] = true
@@ -2176,8 +2099,8 @@ fn prove_contract(
     return .Ok(cur_ctx)
   }
 
-  // Fall back to auto-derive for contracts that support it (currently Eq only)
-  if contract_supports_auto_derive(contract) {
+  // Only `Eq` can be derived from the parts of a type.
+  if contract == .Eq {
     // The type's own `eq` is the only rule for its values, also where the bounds of
     // that `eq` do not hold.
     if ctx.has_eq_witness(zonked) {
@@ -2214,7 +2137,7 @@ fn prove_contract(
     ctx.contract_cache[cache_key] = false
   }
 
-  .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract_name(contract)}")
+  .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract.name()}")
 }
 
 fn satisfies_contract(ty: MonoType, contract: BuiltinContract, ctx: InferCtx) Result<
@@ -2390,7 +2313,7 @@ fn check_resolved_type_param_bounds(
     case satisfies_contract_with_elem(ty, next.contract, next.elem_hint, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
-        contract := contract_name(next.contract)
+        contract := next.contract.name()
         diags = .append(
           .Error(
             .ContractViolation(
@@ -3613,26 +3536,8 @@ fn try_synth_method_call(
 
   case contract_match {
     .Some(m) => {
-      // `Elem` slots resolve to the bound's declared element type arg (e.g. `E`
-      // in `C: IndexRead<E>`); fall back to the receiver if the bound is nullary.
-      elem_ty := if m.type_args.len() > 0 {
-        m.type_args[0]
-      } else {
-        base_ty
-      }
-      ret_ty := contract_return_type(br.ctx.env, m.req.ret, base_ty, elem_ty)
-
-      extra_params: Vector<MonoType> = []
-
-      for shape in m.req.arg_shapes {
-        case shape {
-          .Receiver => extra_params = .append(base_ty),
-          .Int => extra_params = .append(MonoType.Int),
-          .Elem => extra_params = .append(elem_ty),
-        }
-      }
-
-      pu := br.ctx.pre_unify_return(ret_ty, call_expected, callee_span, br.diags)
+      types := m.required_types(base_ty, br.ctx.env)
+      pu := br.ctx.pre_unify_return(types.ret, call_expected, callee_span, br.diags)
       meta := MethodCallInfo.{
         func_name: "",
         has_receiver: true,
@@ -3643,8 +3548,8 @@ fn try_synth_method_call(
       return .Some(
         pu.ctx.check_instantiated_call(
           pu.diags,
-          extra_params,
-          ret_ty,
+          types.params,
+          types.ret,
           args,
           callee_span,
           callee_id,
@@ -3736,21 +3641,7 @@ fn try_synth_method_value(
 
   case scoped_match {
     .Some(m) => {
-      elem_ty := if m.type_args.len() > 0 {
-        m.type_args[0]
-      } else {
-        base_ty
-      }
-      extra_params: Vector<MonoType> = []
-
-      for shape in m.req.arg_shapes {
-        case shape {
-          .Receiver => extra_params = .append(base_ty),
-          .Int => extra_params = .append(MonoType.Int),
-          .Elem => extra_params = .append(elem_ty),
-        }
-      }
-
+      types := m.required_types(base_ty, ctx.env)
       ctx.method_calls[expr_id] = .{
         func_name: "",
         has_receiver: true,
@@ -3758,13 +3649,7 @@ fn try_synth_method_value(
         method_name,
       }
 
-      return .Some(
-        .{
-          ty: .Function(extra_params, contract_return_type(ctx.env, m.req.ret, base_ty, elem_ty)),
-          ctx,
-          diags,
-        },
-      )
+      return .Some(.{ ty: .Function(types.params, types.ret), ctx, diags })
     },
     .None => {},
   }
@@ -6280,13 +6165,7 @@ fn apply_contract(
         diags: diags.append(
           .Error(
             .ContractViolation(
-              .{
-                span: s,
-                ty: ctx.type_as_written(ty),
-                contract: contract_name(contract),
-                owner,
-                reason,
-              },
+              .{ span: s, ty: ctx.type_as_written(ty), contract: contract.name(), owner, reason },
             ),
           ),
         ),
@@ -7019,7 +6898,7 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
 // bound, so the message names the missing one.
 fn not_indexable(ctx: InferCtx, ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
   missing_bound: String? = case ty {
-    .Var(_) => .Some(contract_name(contract)),
+    .Var(_) => .Some(contract.name()),
     _ => .None,
   }
   syntax := case contract {

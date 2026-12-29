@@ -639,15 +639,10 @@ fn recover_contract_elem(ctx: MonoCtx, recv: MonoType, contract: BuiltinContract
       _ => {},
     }
 
-    j := 0
-
-    for shape in req.arg_shapes {
-      case shape {
-        .Elem => return ctx.resolve_method_arg_from_sig(recv, req.method_name, j + 1),
-        _ => {},
+    for (_, ty), i in req.params {
+      if ty == .Elem {
+        return ctx.resolve_method_arg_from_sig(recv, req.method_name, i)
       }
-
-      j = .inc()
     }
   }
 

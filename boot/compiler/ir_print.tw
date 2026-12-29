@@ -2,7 +2,6 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, IndexKind, Op
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wasm_ir.{WasmModule}
 use compiler.codegen.wat.{emit_wat, emit_wat_unlinked_for_test}
-use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{BinOp, CoreExpr, CoreModule, CorePattern, FieldId, Param, UnOp, VariantId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
@@ -32,10 +31,6 @@ fn bool_name(v: Bool) String {
   } else {
     "false"
   }
-}
-
-fn contract_name(contract: BuiltinContract) String {
-  contract.spec().name
 }
 
 fn lookup_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
@@ -214,7 +209,7 @@ pub fn render_core_expr(lines: Vector<String>, env: ResolvedEnv, expr: CoreExpr,
       fn(out, arg) { render_core_expr(out, env, arg, indent + 4) },
     ),
     .ContractCall(contract, method_name, receiver, args) => {
-      out := line(lines, indent, "ContractCall ${contract_name(contract)}.${method_name} : ${ty}")
+      out := line(lines, indent, "ContractCall ${contract.name()}.${method_name} : ${ty}")
       out = render_core_expr(out, env, receiver, indent + 2)
       args.fold(out, fn(inner_out, arg) { render_core_expr(inner_out, env, arg, indent + 4) })
     },
