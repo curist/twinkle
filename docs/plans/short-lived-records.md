@@ -1,6 +1,6 @@
 # Records that are never made
 
-**Status:** steps 1 and 2 and small helpers with branches are built, measured and stay, see [what they bring](../design/native-backend.md#optimizations-that-were-measured). Next: count what step 3 and functions with a single call could save.
+**Status:** steps 1 and 2 and small helpers with branches are built, measured and stay, see [what they bring](../design/native-backend.md#optimizations-that-were-measured). Being built: step 3.
 
 A record that is made, read field by field and dropped should cost nothing. V8 removes many of them, clang removes none,
 and today our own optimizer keeps even one that never leaves its function. That includes the `Range` of `for i in 0..n`.
@@ -79,13 +79,27 @@ Returning the fields instead of a record is decided by the function alone [R], i
 this gave the most for small functions, about 0.3x, but 1.41x for a walk that also takes a record, if the parameter does not follow. So not before step 2.
 Functions that end in each other's calls have to agree, or `return f(x)` grows the stack.
 
+**Counted before it is built.** Of all objects that a program makes, this many are records that a function makes and returns, and that its caller only reads:
+
+| Program | Share of all objects |
+| --- | --- |
+| The compiler building itself | 9 % |
+| `lint` / `fmt` of a large file | 12 % / 5 % |
+| `permute`, `vec3_math`, `bounce` | 99 %, 50 %, 50 % |
+| `json`, `storage`, `towers` | 32 %, 27 %, 14 % |
+
+This is with a rule that the compiler can check: each path makes the record or gets it from such a function, functions that end in each other's calls agree,
+and at most 6 values are returned. Then no record that exists already is ever taken apart. In the compiler little time is behind these objects, as making a small one takes about 1 ns.
+So the step stays only if the benchmarks get clearly faster and the compiler does not get slower.
+
 ## More helpers put in place
 
 Step 1 sees only what our inliner has put in place, and that leaves out every helper with a `case`, a loop or an early `return`.
 
 - **Built:** small helpers with `case` or an early `return`, where a copy saves a record. What follows the return moves into the branch that
   goes on, so that no jump is needed. A helper where several ways go on to the same code stays a call.
-- Then functions with a single call, whatever they contain, up to a size limit. MLton does the general form of this,
+- **Counted and left out:** functions with a single call, whatever they contain. Nearly all objects that this saves in real programs also go with step 3.
+  MLton does the general form of this,
   [Contification using dominators](https://doi.org/10.1145/507635.507639), for whole programs like ours, in about 2% of the time of a compile.
 - This needs a jump out of a block in the IR. [Compiling without continuations](https://doi.org/10.1145/3062341.3062380) warns that later passes must keep
   such jumps as jumps, so they get a form of their own and a check.
