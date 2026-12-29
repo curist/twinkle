@@ -163,19 +163,10 @@ It exists only in clang. Behind a macro, other compilers get the slower form.
 A tail call gives up the frame of the caller, so that a loop made of calls runs in constant stack. For a language this is a **promise or it is
 nothing**: a program that needs it crashes where it is only an optimization.
 
-#### What the compiler does today
+#### What the language promises
 
-Checked with loops of 10 to 30 million calls:
-
-| | Uses stack |
-| --- | --- |
-| A function that ends in a call of itself | No |
-| `return f(x)`, for functions called by name, generic ones, function values, and results in parts | No |
-| `return f(x)` in a function without a result (`Void`) that calls another one | **Yes.** Looks like a gap, not a decision |
-| A call of another function as the last expression, without `return` | Yes, on purpose: the caller would be missing in the trace of an error |
-| Below a `defer`, or as the operand of `try` | Yes, and it has to be: something is left to do after the call |
-
-The specification does not mention any of it.
+[The specification](../spec.md#79-calls-that-give-up-the-frame) says it: `return f(x)` gives up the frame, for names, methods and function values, with and without a result. So does a function whose last
+expression is a call of itself. A `defer` that is still to run, `try`, functions of the runtime and externs are the exceptions. A call of another function without `return` keeps its caller, for the trace of an error.
 
 #### What others promise
 
@@ -190,7 +181,7 @@ The specification does not mention any of it.
 | Python | None, on purpose | Traces were a main reason |
 
 Two lessons. **Traces are the usual objection.** Safari answers it with a log that keeps the last 128 frames that were given up. And the newer
-designs **make it visible in the source**, so that nobody loses frames or a guarantee by accident. The rule that we have by chance does the same: write `return`.
+designs **make it visible in the source**, so that nobody loses frames or a guarantee by accident. Ours does the same: write `return`.
 
 #### How to do it in C
 
@@ -220,14 +211,6 @@ So:
    function value is called, which has the same signature for all, through a small trampoline. This should be rare, but has to be tested.
 
 `musttail` also says that nobody holds the address of a local variable any more, which is true for code that we generate.
-
-#### What the specification could say
-
-> `return f(x)` gives up the frame of the function it is in, whether `f` is a name or a function value, and also if there is no result. So does a function whose last step
-> is a call of itself. This does not hold if a `defer` is still to run, for operands of `try`, and for extern functions.
-
-It costs little, since it is nearly what happens today: the case of `Void` has to be fixed, and tests have to hold on to the rest. A plain last expression keeps its caller, so traces stay as they are. A lint
-could point out a cycle of functions that call each other without `return`. A keyword of its own, such as `become`, would be clearer still, and one more thing to learn.
 
 Sources: [Clang on `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail),
 [GCC](https://gcc.gnu.org/onlinedocs/gcc/Statement-Attributes.html), [Rust](https://doc.rust-lang.org/nightly/std/keyword.become.html),
@@ -835,6 +818,7 @@ Decided:
 
 - Native code through C.
 - Wasm remains, for the browser and JavaScript.
+- Tail calls are promised, see [the specification](../spec.md#79-calls-that-give-up-the-frame).
 
 Recommended, to be confirmed before the stage that needs them:
 
@@ -858,7 +842,6 @@ Open, and yours to decide:
 2. How are C functions declared, and does the same `extern` serve JavaScript and C?
 3. May `Math` differ in the last digit between the targets?
 4. Is it acceptable that `twk run` needs clang, or must a single file be enough?
-5. Should the specification promise tail calls, with the wording under [Tail calls](#what-the-specification-could-say)? Best settled before stage 1.
 
 ## All ideas in one table
 
