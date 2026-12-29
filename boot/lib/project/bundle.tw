@@ -91,7 +91,8 @@ fn web_package_json(pin: String) String {
     "  },",
     "  \"scripts\": {",
     "    \"dev\": \"vite\",",
-    "    \"build\": \"vite build\"",
+    "    \"build\": \"vite build\",",
+    "    \"preview\": \"vite preview\"",
     "  }",
     "}",
   ])
@@ -123,14 +124,18 @@ fn node_main_mjs(name: String) String {
   ])
 }
 
-// Library-agnostic web host: render the discovered exports into the page.
+// Library-agnostic web host: render the discovered exports into the page. Without a top-level
+// `await`, which the browsers that Vite builds for by default need not have.
 fn web_main_mjs(name: String) String {
   lines_to_file([
     "import { loadLib } from \"@twinkle-lang/twinkle/web\";",
     "",
-    "const lib = await loadLib(new URL(\"./${name}.lib.wasm\", import.meta.url));",
+    "main();",
     "",
-    "document.getElementById(\"out\").textContent = report(lib);",
+    "async function main() {",
+    "  const lib = await loadLib(new URL(\"./${name}.lib.wasm\", import.meta.url));",
+    "  document.getElementById(\"out\").textContent = report(lib);",
+    "}",
     "",
     "function report(lib) {",
     "  const keys = Object.keys(lib);",
@@ -156,7 +161,10 @@ fn vite_config() String {
     "import { defineConfig } from \"vite\";",
     "",
     "// The sibling .lib.wasm is served as an asset via `new URL(...)` in main.mjs.",
-    "export default defineConfig({});",
+    "export default defineConfig({",
+    "  base: \"./\", // the built page works under any path",
+    "  build: { assetsInlineLimit: 0 }, // keep a small .wasm a file of its own",
+    "});",
   ])
 }
 

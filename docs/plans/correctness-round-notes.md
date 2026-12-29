@@ -67,6 +67,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - Two modules may declare one host function with different types, and each converts values by its own.
   Both used the types of the last one, which ended in a `TypeError`.
 - `time.sleep` works in the top-level code and the tasks of a library.
+- `npm run build` works in a project from `twk build --web`. It failed on a top-level `await`. The built page
+  works under any path, and there is `npm run preview`. Build again to get the new `main.mjs`.
 
 ## Changed after 0.21.0
 
@@ -104,6 +106,4 @@ Most of these were wrong or lost silently in 0.20.0.
 
 ## Left to look into
 
-- `npm run build` in a bundle from `twk build --web` fails, because Vite's default target has no top-level
-  `await`, which the generated `main.mjs` uses. `npm run dev` works.
 - The held tasks and "Noted for later" in the plan.

@@ -69,6 +69,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(pkg, "\"vite\"")
         try assert.str_contains(pkg, "\"dev\": \"vite\"")
         try assert.str_contains(pkg, "\"build\": \"vite build\"")
+        try assert.str_contains(pkg, "\"preview\": \"vite preview\"")
 
         main := try content_of(files, "main.mjs")
         try assert.str_contains(main, "import { loadLib } from \"@twinkle-lang/twinkle/web\"")
@@ -78,7 +79,23 @@ pub fn suite() runner.Suite {
         try assert.str_contains(html, "<title>demo</title>")
         try assert.str_contains(html, "src=\"./main.mjs\"")
 
-        try assert.is_ok(content_of(files, "vite.config.js"))
+        config := try content_of(files, "vite.config.js")
+        try assert.str_contains(config, "base: \"./\"")
+        try assert.str_contains(config, "assetsInlineLimit: 0")
+        .Ok({})
+      },
+    )
+    .test(
+      "web bundle has no top-level await, which the default target of Vite lacks",
+      fn() {
+        main := try content_of(bundle.web_files("demo", "0.15.0"), "main.mjs")
+
+        for line in main.split("\n") {
+          if !line.starts_with(" ") {
+            try assert.is_false(line.contains("await "))
+          }
+        }
+
         .Ok({})
       },
     )
