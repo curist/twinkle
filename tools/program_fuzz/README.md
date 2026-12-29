@@ -106,7 +106,16 @@ before the fix, or take the fix out.
 `record_mistakes.py` does it without a compiler: it puts mistakes into the models of `records`, such
 as a field that is read from a variable with another value by now, or a record that is made a second
 time, and checks that enough of the programs print something else then. `make fuzz` runs it too.
-`--show KIND` prints a model with such a mistake.
+`--show KIND` prints a model with such a mistake. `make records-in-variables-mistakes` puts mistakes
+into the compiler itself, and checks that its suites notice them.
+
+`object_counts.py` compares two compilers by the number of objects that the programs make when they
+run. A program can print the right thing and still make a record too often, or copy a vector that
+could have been updated in place:
+
+```bash
+python3 tools/program_fuzz/object_counts.py old/boot.wasm target/boot.wasm records --count 100
+```
 
 ## Edits in the language server
 

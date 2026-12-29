@@ -62,6 +62,8 @@ pub type AnfOp = {
   AArrayLit(Vector<Atom>),
   AIndex(Atom, Atom, IndexKind, MonoType),
   AInit(Atom),
+  // `ALitVoid`, given to a variable of another type, empties it: it holds nothing until the next
+  // assignment, and is not read before that.
   AAssign(LocalId, Atom),
   AGlobalSet(GlobalId, Atom),
   ADefer(AnfExpr),

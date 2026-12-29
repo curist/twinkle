@@ -1000,6 +1000,105 @@ false
 1100 flags 1403417
 empty 0 0
 top 8931440040 1833810040
+== records/fields_in_variables.tw
+60 1 50 0 70 | 1 0 0 0 | 2 3;2 5 6,9,5,1
+60 2 50 1 70 | 1 1 1 1 | 2 4;23 5 6,9,5,1
+60 3 50 2 70 | 1 2 2 0 | 2 5;234 0 1,9,5,1
+60 4 50 3 70 | 3 1 1 0 | 2 6;2345 0 1,9,5,1
+0: 
+(1 2) (3 4) (5 6)
+1 2
+(0 1) q 0 (0 1) 0 0
+(0 1)
+[7] [7] []
+[[0]1, [0]1, [0]1]
+[[0]0]
+1: 1,1,2;
+(3 4) (5 6) (2 1)
+2 1
+(1 0) q 0 (0 1) 0 0
+(0 2)
+[7] [0, 0] [[7, 0]]
+[[1]1, [1]1, [2]1]
+[[1]2]
+2: 1,1,2;2,1,5;
+(5 6) (2 1) (4 4)
+1 2
+(2 0) q 1 (0 1) 0 0
+(1 2)
+[7] [10, 0, 1] [[7, 0]]
+[[2]3, [2]3, [3]3, [4]2]
+[[2]4, [2]4]
+5: 1,1,2;2,1,5;5,2,12;12,5,27;27,12,58;
+(6 7) (1 5) (4 8)
+2 1
+(2 3) q 6 (3 2) 3 3
+(10 8)
+[7] [40, 0, 1, 2, 3, 4] [[7, 0], [10, 0, 1, 2], [30, 0, 1, 2, 3, 4]]
+[[5]5, [5]5, [8]6, [9]9, [10]9, [10]9]
+[[5]5, [5]7, [5]10, [5]10]
+12: 1,1,2;2,1,5;5,2,12;12,5,27;27,12,58;58,27,121;121,58,248;248,121,503;503,248,1014;1014,503,2037;2037,1014,4084;4084,2037,8179;
+(7 14) (11 18) (15 22)
+1 2
+(21 16) q 61 (3 2) 3 3
+(10 8)
+[7] [110, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] [[7, 0], [10, 0, 1, 2], [30, 0, 1, 2, 3, 4], [50, 0, 1, 2, 3, 4, 5, 6], [70, 0, 1, 2, 3, 4, 5, 6, 7, 8], [90, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]
+[[12]13, [12]13, [12]13, [14]12, [16]17, [20]21, [20]29, [24]37]
+[[12]12, [12]14, [12]17, [12]20, [12]23, [12]24]
+6(9 3)6(10 3)5(9 2)3(12 2)
+[] 0 [0, 1, 2] 5 2 [0, 1, 2]
+4/0 4/5 (8 9)
+before the end (5 1)
+at the end (4 1)
+5
+3 1 5 4
+== records/made_on_no_way.tw
+4.5 0.5 2 0.5 1 true 0.5 3.5
+== records/same_record.tw
+true true false false | true false false false | true true true | true true
+true false 0 | [true] true | 1 true true 0
+[(0 1), (1 2), (2 3)]
+true true 1
+true
+true false
+[(0.5 1), (0.5 1)] true | [(0.5 0)] true | [(NaN 0), (NaN 100)] [true, true]
+true true false false | true false false false | true true true | true true
+false true 2 | [true] true | 1 true true 1
+[(1 0), (0 -1), (-1 -2)]
+true true 1
+false
+true false
+[(0.5 1)] true | [(0.5 2)] true | [(NaN 0), (NaN 101), (NaN 101), (NaN 0)] [true, true, true, true]
+true true false false | true false false false | true true true | true true
+true false 2 | [true, true] true | 2 true false 3
+[(2 4), (4 4), (4 4), (4 4)]
+false true 2
+false
+true false
+[(0.5 3)] true | [(0.5 4), (0.5 4)] true | [(NaN 101), (NaN 1), (NaN 101)] [true, true, true]
+true true false false | true false false false | true true true | true true
+false true 4 | [true, true] true | 3 true false 4
+[(3 2), (2 1), (1 0)]
+false true 4
+false
+true false
+[(0.5 3)] true | [(0.5 3), (0.5 5), (0.5 6)] false | [(NaN 0), (NaN 101), (NaN 102), (NaN 1)] [false, false, true, true]
+true true false false | true false false false | true true true | true true
+true false 4 | [false, false, true] false | 4 true false 6
+[(4 4), (4 4), (4 6), (6 6)]
+false true 7
+false
+true false
+[(0.5 5), (0.5 5)] true | [(0.5 4), (0.5 6), (0.5 8)] false | [(NaN 101), (NaN 2), (NaN 2), (NaN 102)] [false, true, true, true]
+true true false false | true false false false | true true true | true true
+false true 6 | [false, false, true] false | 4 true false 7
+[(5 4), (4 3), (3 2)]
+false true 11
+false
+true false
+[(0.5 5)] true | [(0.5 5), (0.5 7), (0.5 10), (0.5 10)] false | [(NaN 0), (NaN 101), (NaN 2), (NaN 103), (NaN 2)] [false, false, true, true, true]
+still true
+2
 == split/options_and_results.tw
 [Int]
 +7 +7 =-9 =7

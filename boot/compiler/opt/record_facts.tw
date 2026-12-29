@@ -1,0 +1,274 @@
+//! What `records_in_variables.tw` has to know about a function before it changes it: which
+//! variables hold records and until where they are used, and what each loop assigns and makes.
+//!
+//! Places in the code are numbered in the order in which they are written. A variable is needed as
+//! long as a use can still be reached: one further on, but not in another branch of the same `if`
+//! or `case`, or one anywhere in a loop around, if the variable is from outside that loop.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
+use compiler.anf_analysis.{op_atoms}
+use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{bodies}
+use compiler.resolver.{ResolvedEnv}
+use compiler.type_util.{subst_type_params}
+
+pub type LoopFacts = .{
+  // The records from outside that get another value in the loop.
+  assigned: Vector<Int>,
+  // The types of the records that are made in it.
+  made: Dict<Int, Bool>,
+}
+
+// Where an operation is written: in a body of `op` that ends at `end`.
+type Around = .{ op: Int, end: Int }
+
+pub type RecordFacts = .{
+  types: Dict<Int, MonoType>,
+  // Variables that get another value after their first, and those that a closure captures.
+  assigned: Dict<Int, Bool>,
+  captured: Dict<Int, Bool>,
+  // Records whose variable an update names.
+  updated: Dict<Int, Bool>,
+  // For each record: the places that use it in order, the place where it starts, and the number of
+  // loops around that.
+  uses: Dict<Int, Vector<Int>>,
+  first: Dict<Int, Int>,
+  loops_around: Dict<Int, Int>,
+  // The places before and after the operations that have bodies, by their result.
+  starts: Dict<Int, Int>,
+  ends: Dict<Int, Int>,
+  around: Dict<Int, Around>,
+  loops: Dict<Int, LoopFacts>,
+}
+
+type Scan = .{ facts: RecordFacts, env: ResolvedEnv, place: Int }
+
+/// The type arguments, parameters and field types are those of `ty`, if it is a record.
+pub fn field_types(env: ResolvedEnv, ty: MonoType) Vector<MonoType>? {
+  case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, params, fields)) => .Some(
+        collect f in fields {
+          if params.len() == 0 {
+            f.ty
+          } else {
+            subst_type_params(f.ty, params, args)
+          }
+        },
+      ),
+      _ => .None,
+    },
+    _ => .None,
+  }
+}
+
+pub fn is_record(env: ResolvedEnv, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, _, _)) => true,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
+  s := Scan.{
+    facts: .{
+      types: func.op_result_mono,
+      assigned: Dict.new(),
+      captured: Dict.new(),
+      updated: Dict.new(),
+      uses: Dict.new(),
+      first: Dict.new(),
+      loops_around: Dict.new(),
+      starts: Dict.new(),
+      ends: Dict.new(),
+      around: Dict.new(),
+      loops: Dict.new(),
+    },
+    env,
+    place: 0,
+  }
+  for p in func.params {
+    s.facts.types[p.local.id] = p.ty
+    s = .start(p.local, 0)
+  }
+  s.scan(func.body, []).facts
+}
+
+/// Whether `record` can still be used after `op`, an operation with bodies.
+pub fn is_used_after(facts: RecordFacts, record: Int, op: Int) Bool {
+  facts.is_used_from(record, op, facts.ends[op].unwrap())
+}
+
+/// Whether `record` can still be used in `op`, an operation with bodies, or after it.
+pub fn is_used_in_or_after(facts: RecordFacts, record: Int, op: Int) Bool {
+  facts.is_used_from(record, op, facts.starts[op].unwrap())
+}
+
+fn is_used_from(facts: RecordFacts, record: Int, op: Int, place: Int) Bool {
+  uses := facts.uses[record].unwrap_or([])
+  if uses.len() == 0 {
+    return false
+  }
+  for true {
+    case facts.around[op] {
+      .Some(a) => {
+        if has_use(uses, place, a.end) {
+          return true
+        }
+        start := facts.starts[a.op].unwrap()
+        end := facts.ends[a.op].unwrap()
+        is_from_outside := facts.first[record].unwrap_or(0) <= start
+        if facts.loops.has(a.op) and is_from_outside and has_use(uses, start, end) {
+          return true
+        }
+        op = a.op
+        place = end
+      },
+      .None => return uses[uses.len() - 1] > place,
+    }
+  }
+  false
+}
+
+// Whether one of `uses` comes after `from` and not after `to`.
+fn has_use(uses: Vector<Int>, from: Int, to: Int) Bool {
+  low := 0
+  high := uses.len()
+  for low < high {
+    middle := (low + high) / 2
+    if uses[middle] > from {
+      high = middle
+    } else {
+      low = middle + 1
+    }
+  }
+  low < uses.len() and uses[low] <= to
+}
+
+fn start(s: Scan, local: LocalId, loops: Int) Scan {
+  case s.facts.types[local.id] {
+    .Some(ty) => if is_record(s.env, ty) {
+      s.facts.loops_around[local.id] = loops
+      s.facts.first[local.id] = s.place
+    },
+    .None => {},
+  }
+  s
+}
+
+fn use_atom(s: Scan, a: Atom) Scan {
+  case a {
+    .ALocal(local) => if s.facts.loops_around.has(local.id) {
+      s.facts.uses[local.id] = .unwrap_or([]).append(s.place)
+    },
+    _ => {},
+  }
+  s
+}
+
+fn scan(s: Scan, expr: AnfExpr, loops: Vector<Int>) Scan {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        s.place = .inc()
+        s = .start(local, loops.len())
+        for a in op_atoms(op) {
+          s = .use_atom(a)
+        }
+        s = .scan_op(local, op, loops)
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  s.place = .inc()
+  case expr {
+    .Atom(a) => s.use_atom(a),
+    .Return(.Some(a)) => s.use_atom(a),
+    .Break(.Some(a)) => s.use_atom(a),
+    _ => s,
+  }
+}
+
+fn scan_op(s: Scan, local: LocalId, op: AnfOp, loops: Vector<Int>) Scan {
+  case op {
+    .ARecord(tid, _) => s.makes(tid.id, loops),
+    .ARecordUpdate(from, _, _, tid) => {
+      case from {
+        .ALocal(l) => if s.facts.loops_around.has(l.id) {
+          s.facts.updated[l.id] = true
+        },
+        _ => {},
+      }
+      s.makes(tid.id, loops)
+    },
+    .AMakeClosure(_, captured) => {
+      for c in captured {
+        s.facts.captured[c.id] = true
+      }
+      s
+    },
+    .AAssign(target, _) => {
+      s.facts.assigned[target.id] = true
+      case s.facts.loops_around[target.id] {
+        .Some(around) => {
+          for l in loops.slice(around, loops.len()) {
+            f := s.facts.loops[l].unwrap()
+            if !f.assigned.contains(target.id) {
+              f.assigned = .append(target.id)
+              s.facts.loops[l] = f
+            }
+          }
+        },
+        .None => {},
+      }
+      s
+    },
+    .ALoop(body) => {
+      s.facts.loops[local.id] = .{ assigned: [], made: Dict.new() }
+      s.with_bodies(local, op, loops.append(local.id))
+    },
+    .AIf(_, _, _) => s.with_bodies(local, op, loops),
+    .AMatch(_, _) => s.with_bodies(local, op, loops),
+    _ => s,
+  }
+}
+
+fn makes(s: Scan, tid: Int, loops: Vector<Int>) Scan {
+  for l in loops {
+    f := s.facts.loops[l].unwrap()
+    f.made[tid] = true
+    s.facts.loops[l] = f
+  }
+  s
+}
+
+fn with_bodies(s: Scan, local: LocalId, op: AnfOp, loops: Vector<Int>) Scan {
+  s.facts.starts[local.id] = s.place
+  for b in bodies(op) {
+    s = .scan(b, loops)
+    s = .written_in(b, .{ op: local.id, end: s.place })
+  }
+  s.place = .inc()
+  s.facts.ends[local.id] = s.place
+  s
+}
+
+fn written_in(s: Scan, body: AnfExpr, around: Around) Scan {
+  for true {
+    case body {
+      .Let(local, _, _, rest) => {
+        if s.facts.starts.has(local.id) {
+          s.facts.around[local.id] = around
+        }
+        body = rest
+      },
+      _ => return s,
+    }
+  }
+  s
+}

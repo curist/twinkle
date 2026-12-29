@@ -21,6 +21,7 @@ use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_suffix, mutvec_families}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
+use compiler.opt.use_count.{count_uses}
 use lib.source.span
 
 pub type MutVecProducer = { CollectSeed, MakeSeed, ArrayLitSeed }
@@ -135,13 +136,24 @@ fn producer_of_op(op: AnfOp, ids: OpIds, suffix: String) MutVecProducer? {
 
 // A handle is owned-born iff its defining op is a supported producer — either
 // directly, or through one `AInit` copy (both `collect` and `Vector.make` bind a
-// temp that an `AInit` re-binds to the source-level handle local).
-fn classify_producer(h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds, suffix: String) MutVecProducer? {
+// temp that an `AInit` re-binds to the source-level handle local). A temp with another use is
+// a second name for the vector, which would see the writes.
+fn classify_producer(
+  h: LocalId,
+  defs: Dict<Int, AnfOp>,
+  uses: Dict<Int, Int>,
+  ids: OpIds,
+  suffix: String,
+) MutVecProducer? {
   case defs.get(h.id) {
     .Some(op) => case op {
-      .AInit(.ALocal(src)) => case defs.get(src.id) {
-        .Some(srcop) => producer_of_op(srcop, ids, suffix),
-        .None => .None,
+      .AInit(.ALocal(src)) => {
+        srcop := try defs.get(src.id)
+        if uses[src.id] == .Some(1) {
+          producer_of_op(srcop, ids, suffix)
+        } else {
+          .None
+        }
       },
       _ => producer_of_op(op, ids, suffix),
     },
@@ -398,12 +410,12 @@ fn handle_vector_family(f: AnfFunctionDef, h: LocalId) String? {
   }
 }
 
-fn eligible(f: AnfFunctionDef, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) MutVecRegion? {
+fn eligible(f: AnfFunctionDef, h: LocalId, defs: Dict<Int, AnfOp>, uses: Dict<Int, Int>, ids: OpIds) MutVecRegion? {
   family := case handle_vector_family(f, h) {
     .Some(s) => s,
     .None => return .None,
   }
-  producer := case classify_producer(h, defs, ids, family) {
+  producer := case classify_producer(h, defs, uses, ids, family) {
     .Some(p) => p,
     .None => return .None,
   }
@@ -492,11 +504,15 @@ fn collect_set_bases_in_op(op: AnfOp, ids: OpIds, out: Vector<LocalId>) Vector<L
 }
 
 fn detect_in_func(f: AnfFunctionDef, ids: OpIds) Vector<MutVecRegion> {
-  defs := collect_defs(f.body, Dict.new())
   bases := collect_set_bases(f.body, ids, [])
+  if bases.len() == 0 {
+    return []
+  }
+  defs := collect_defs(f.body, Dict.new())
+  uses := count_uses(f.body)
   regions: Vector<MutVecRegion> = []
   for h in bases {
-    case eligible(f, h, defs, ids) {
+    case eligible(f, h, defs, uses, ids) {
       .Some(r) => regions = .append(r),
       .None => {},
     }

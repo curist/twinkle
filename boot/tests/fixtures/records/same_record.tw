@@ -1,0 +1,234 @@
+// A record is the same one under all its names, and an update or a literal gives another. `==`
+// tells, because a NaN is unlike itself and because `eq` of `Odd` says so of the number 13.
+type F = .{ x: Float, n: Int }
+
+fn to_string(f: F) String {
+  "(${f.x} ${f.n})"
+}
+
+type Odd = .{ no: Int }
+
+fn eq(a: Odd, b: Odd) Bool {
+  a.no == b.no and a.no != 13
+}
+
+type Box = .{ odd: Odd, n: Int }
+
+type Two = .{ a: F, b: F }
+
+type Held = .{ f: F, n: Int }
+
+fn nan() Float {
+  0.0 / 0.0
+}
+
+fn same<T>(x: T, n: Int) T {
+  if n > 0 {
+    same(x, n - 1)
+  } else {
+    x
+  }
+}
+
+fn names(n: Int) String {
+  p := F.{ x: nan(), n }
+  q := p
+  r := p
+  r.n = n
+  "${p == q} ${same(p, 1) == q} ${p == r} ${p == F.{ x: p.x, n }}"
+}
+
+fn own_eq(n: Int) String {
+  b := Box.{ odd: .{ no: 13 }, n }
+  c := b
+  d := Box.{ odd: b.odd, n }
+  "${b == c} ${b.odd == c.odd} ${b == d} ${b.odd == d.odd}"
+}
+
+fn twice_in_one(n: Int) String {
+  p := F.{ x: nan(), n }
+  t := Two.{ a: p, b: p }
+  "${t.a == t.b} ${t.a == p} ${same(t, 1).b == p}"
+}
+
+// Needed on one way, and again after the ways have met.
+fn on_one_way(n: Int) String {
+  p := F.{ x: nan(), n }
+  kept: Vector<F> = []
+  if n > 1 {
+    kept = .append(p)
+  }
+  kept = .append(p)
+  if n > 2 {
+    kept = .append(p)
+  }
+  "${kept.all(fn(k) { k == p })} ${kept[0] == kept[kept.len() - 1]}"
+}
+
+fn from_two_ways(n: Int) String {
+  p := F.{ x: nan(), n }
+  q := F.{ x: nan(), n: n + 1 }
+  r := if n % 2 == 0 {
+    p
+  } else {
+    q
+  }
+  "${r == p} ${r == q} ${r.n}"
+}
+
+// Made in one round, needed in later ones. Before that round there is no object.
+fn in_one_round(n: Int) String {
+  p := F.{ x: nan(), n: 0 }
+  kept: Vector<F> = []
+  for i in 0..n {
+    if i == 1 {
+      kept = .append(p)
+    }
+    if i == 3 {
+      kept = .append(p)
+      p.n = p.n + i
+    }
+  }
+  kept = .append(p)
+  "${collect k in kept {
+    k == p
+  }} ${kept[0] == kept[kept.len() - 1]}"
+}
+
+// Ways inside of ways, where only some make the record.
+fn on_some_ways(n: Int) String {
+  p := F.{ x: 1.5, n }
+  kept: Vector<F> = []
+  for i in 0..3 {
+    p.x = (p.n % 8).to_float()
+    if n % 2 == 0 {
+      if n % 3 == 0 {
+        p.n = p.n + 1
+      } else {
+        case (n + i) % 3 {
+          0 => {},
+          1 => kept = .append(p),
+          _ => p.n = p.n + 2,
+        }
+      }
+    } else {
+      p.n = p.n - 1
+    }
+    kept = .append(p)
+  }
+  "${kept}"
+}
+
+// Not made on the way that changes it last.
+fn in_a_way_of_a_way(n: Int) String {
+  p := F.{ x: 0.5, n }
+  kept: Vector<F> = []
+  if n % 2 == 0 {
+    p.n = n + 1
+    if n % 4 == 0 {
+      kept = .append(p)
+    }
+  } else {
+    p.n = n
+  }
+  kept = .append(p)
+  "${kept} ${kept[0] == p}"
+}
+
+// Whether there is an object changes before the loop and in its rounds.
+fn into_a_loop(n: Int) String {
+  p := F.{ x: 0.5, n }
+  kept: Vector<F> = []
+  if n > 2 {
+    kept = .append(p)
+  }
+  for i in 0..n {
+    p.n = p.n + 1
+    if i % 3 == 1 {
+      kept = .append(p)
+    }
+  }
+  kept = .append(p)
+  "${kept} ${kept[0] == p}"
+}
+
+// Two records take each other's place, and only some have an object by then.
+fn in_turn(n: Int) String {
+  a := F.{ x: nan(), n: 0 }
+  b := F.{ x: nan(), n: 100 }
+  kept: Vector<F> = []
+  if n % 2 == 1 {
+    kept = .append(a)
+  }
+  for i in 0..n {
+    was := a
+    a = b
+    b = was
+    a.n = a.n + 1
+    if i % 3 == 0 {
+      kept = .append(a)
+    }
+  }
+  kept = .append(a).append(b)
+  "${kept} ${collect k in kept {
+    k == a or k == b
+  }}"
+}
+
+// The record that a loop starts with may be there or not.
+fn before_a_loop(n: Int) String {
+  p := F.{ x: nan(), n }
+  kept: Vector<F> = []
+  if n > 2 {
+    kept = .append(p)
+  }
+  first := p
+  for i in 0..n {
+    if i % 2 == 1 {
+      kept = .append(p)
+      p.n = p.n + 1
+    }
+  }
+  kept = .append(first)
+  "${kept.len()} ${kept[0] == first} ${first == p} ${p.n}"
+}
+
+fn in_no_round(h: Held, n: Int) String {
+  old := h
+  for i in 0..n {
+    h.n = h.n + i
+  }
+  "${h == old} ${h.f == old.f} ${h.n}"
+}
+
+// Each round makes another record, with the field of the one from outside.
+fn made_alike(p: F, n: Int) String {
+  first := p
+  for i in 0..n {
+    p = F.{ x: p.x, n: p.n }
+  }
+  "${p == first}"
+}
+
+fn captured(n: Int) String {
+  p := F.{ x: nan(), n }
+  is_same := fn(q: F) { p == q }
+  "${is_same(p)} ${is_same(F.{ x: p.x, n })}"
+}
+
+fn deferred(n: Int) F {
+  p := F.{ x: nan(), n }
+  defer println("still ${p == p}")
+  same(p, 1)
+}
+
+for n in 0..6 {
+  println("${names(n)} | ${own_eq(n)} | ${twice_in_one(n)} | ${on_one_way(n)}")
+  println("${from_two_ways(n)} | ${in_one_round(n)} | ${before_a_loop(n)}")
+  println(on_some_ways(n))
+  println(in_no_round(.{ f: .{ x: nan(), n: 1 }, n: 1 }, n))
+  println(made_alike(.{ x: nan(), n: 1 }, n))
+  println(captured(n))
+  println("${in_a_way_of_a_way(n)} | ${into_a_loop(n)} | ${in_turn(n)}")
+}
+println(deferred(2).n)

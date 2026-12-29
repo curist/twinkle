@@ -27,8 +27,12 @@ growable regions of `codegen/mutvec_region.tw` and `codegen/builder_region.tw`
 ones, for good or during a loop, so that the other passes and the backend see what they see in a
 function.
 
-`record_vars.tw` runs after the optimizer, on the whole module: it keeps the fields of a record in
-variables while a loop updates them.
+`records_in_variables.tw` runs after the optimizer, on the whole module: it follows each record
+that a function makes, keeps its fields in variables, and makes the record only on the ways that
+need it whole. It walks branches and loops, so a record that a loop carries from round to round is
+covered too. `record_facts.tw` gathers what it has to know of a function before, and
+`unused_variables.tw` leaves out the variables that turned out not to be needed. The loop of step 2
+runs again on the functions that changed.
 
 ```
 AnfModule

@@ -1,0 +1,54 @@
+// The condition is always true once the numbers are known. So the code that would make some of the
+// records is left out, and what only it sets is never read.
+type Part = .{ a: Float, b: Float, c: Int? }
+
+type Whole = .{ a: Part, b: Part, c: Int, d: Bool }
+
+type Two = .{ a: Whole, b: Whole }
+
+fn part(n: Int) Part {
+  .{ a: n.to_float(), b: 0.5, c: .Some(n) }
+}
+
+fn next(p: Part, by: Int) Part {
+  if by > 100 {
+    next(p, by - 1)
+  } else {
+    .{ a: p.b, b: p.a, c: .Some(by) }
+  }
+}
+
+fn from(t: Two, p: Part, q: Part) Whole {
+  u := t
+  .{ a: .{ a: 1.5, b: u.b.a.a - t.a.a.b, c: .Some(u.a.c) }, b: q, c: t.b.c * t.b.c, d: u.a.d }
+}
+
+one := Whole.{ a: .{ a: 2.5, b: 3.5, c: .Some(2) }, b: next(part(1), 4), c: 1, d: 3 >= 2 }
+two := Two.{ a: one, b: one }
+last: Whole = if two.a.c != one.c + two.a.c {
+  one = .{
+    a: one.b,
+    b: .{ a: 4.5, b: two.b.b.a, c: two.a.b.c },
+    c: one.c % 5,
+    d: two.a.d or two.b.d,
+  }
+  Whole.{
+    a: .{ a: 4.5, b: one.b.b, c: .Some(two.a.c) },
+    b: if one.d {
+      part(2)
+    } else {
+      one.b
+    },
+    c: one.c,
+    d: 1 < one.c,
+  }
+} else {
+  from(two, part(3), next(part(1), two.a.c))
+}
+for i in 0..2 {
+  two.b = one
+  last = .{ a: last.b, b: last.a, c: i, d: two.b.d }
+}
+println(
+  "${last.a.a} ${last.a.b} ${last.b.a} ${last.b.b} ${last.c} ${last.d} ${two.b.a.a} ${two.a.a.b}",
+)
