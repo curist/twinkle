@@ -1,0 +1,72 @@
+//! Conditions that are known only when a record is kept in variables. Then no way leads to the code
+//! that follows, and what it would read is gone.
+
+type P = .{ a: Int, b: Int, x: Float }
+
+type Flags = .{ on: Bool, n: Int }
+
+fn show(p: P) String {
+  "${p.a} ${p.b} ${p.x}"
+}
+
+// Both ways of the inner `if` return once its condition is known, and what follows is never reached.
+fn all_ways_return(p: P, n: Int) P {
+  flags := Flags.{ on: false, n }
+  p.b = p.a
+  q := if n > 1 {
+    p.a = p.a + 1
+    p
+  } else {
+    if n == 0 {
+      return p
+    } else {
+      if flags.on {
+        P.{ a: p.b, b: -3, x: p.x }
+      } else {
+        return P.{ a: n, b: n, x: p.x }
+      }
+    }
+  }
+  q.b = q.a + 1
+  q
+}
+
+// The only `break` is in a branch that is never taken.
+fn never_leaves(p: P, n: Int) P {
+  flags := Flags.{ on: false, n }
+  q := p
+  for true {
+    n = n + 1
+    if n > 9 {
+      return .{ a: n, b: q.a, x: q.x }
+    }
+    q = P.{ a: q.a + n, b: n, x: q.x }
+    if flags.on {
+      break
+    }
+  }
+  q.a = q.b
+  q
+}
+
+fn in_arms(p: P, n: Int) P {
+  flags := Flags.{ on: false, n }
+  q := case n {
+    0 => return p,
+    1 => if flags.on {
+      P.{ a: 1, b: p.a, x: p.x }
+    } else {
+      return .{ a: 5, b: p.a, x: p.x }
+    },
+    _ => return .{ a: 6, b: p.b, x: p.x },
+  }
+  q.a = q.a + q.b
+  q
+}
+
+for n in 0..4 {
+  p := P.{ a: n * 2, b: 7, x: 0.5 }
+  println(show(all_ways_return(p, n)))
+  println(show(never_leaves(p, n)))
+  println(show(in_arms(p, n)))
+}
