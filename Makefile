@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -24,6 +24,7 @@ help:
 	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make library-check     Compare the library with models in Python (tools/library_check)\n'
 	@printf '  make records-in-variables-mistakes  Check that the tests of that pass notice mistakes in it\n'
+	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
@@ -62,6 +63,11 @@ fuzz:
 # the target/twk that exists.
 records-in-variables-mistakes:
 	python3 tools/records_in_variables_mistakes.py
+
+# Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
+# the target/twk that exists.
+boxed-tails-mistakes:
+	python3 tools/boxed_tails_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.
