@@ -344,6 +344,44 @@ object. The language has no such writes, except in `Cell`. The runtime has a few
 place, room in tails, dicts. These are few places, all in the runtime or the emitter. Updating records in
 place would add more, see [Ownership](#ownership).
 
+### Written in Twinkle
+
+The collector is written in Twinkle and compiled to C with the program. That is the wish of the author, and it has practical sides:
+
+- **It can be tested on Wasm.** Finding what is alive, freeing lines and choosing blocks only need a piece of memory. They can run against random
+  heaps and a simple model before any native program needs them.
+- It goes through clang like the rest, so there is no reason for it to be slower than C. To be measured.
+- What it needs, raw memory, is also needed for [calling C](#calling-c).
+- The runtime stays in one language.
+
+A marking loop in ordinary Twinkle with `@std.buffer` already compiles to code that makes no objects. What is missing:
+
+- **Raw memory**: load, store, copy and clear at an address. Only the library may call these functions, like those behind `Buffer` today.
+- **A check that the collector does not allocate.** From the functions that are marked as part of it, the compiler follows all calls in the
+  `LinkedModule` and rejects instructions that make an object, and calls through function values. Without this check a harmless edit can break the collector,
+  for example by a record that is no longer kept in variables.
+- **State in raw memory**, since functions cannot rebind variables of a file. One struct for all of it, so that several heaps stay possible.
+- Errors end the program through a function that does not need a string object.
+
+In C remain: asking the system for memory, finding the stacks, saving registers, and the fast path of allocation, which the emitter writes in line.
+
+**Addresses.** An `Int` has 64 bits, so an address fits in the source. Only the functions behind `Buffer` cut it to 32 bits, because linear memory
+on Wasm has such addresses. So raw memory gets functions of its own, and [`Buffer`](#buffers) stays as it is:
+
+| | Native | Wasm |
+| --- | --- | --- |
+| Raw memory | A real address with 64 bits | An offset in linear memory, for tests |
+| `Buffer` | 32 bits in its own 4 GB | As today |
+
+Code that loses the upper half of an address must not go unnoticed:
+
+- In tests on Wasm, raw memory adds a large number such as 2^40 to every address it gives out, and checks and removes it on each access.
+- On macOS with arm64, code, stack and heap lie above 4 GB and nothing can be mapped below. An address that was cut off ends the program at once.
+  On other systems the heap can be reserved at a high address.
+
+**Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C, made to be copied into other projects, with the same design: blocks with lines, conservative
+for stacks, sticky marks. Its own list still has macOS and arm64 as open. It serves as the measure for ours, and as the way out if ours gets stuck.
+
 ### Later
 
 - Give memory back to the system; a limit and a clear message when it is reached.
@@ -492,6 +530,9 @@ target.
 `@std.buffer` addresses a linear memory with 32 bits, see [buffer.md](buffer.md). It promises that a mistake never reaches
 other values. If the native program reserves 4 GB of address space and adds the 32-bit address to its
 start, that promise holds without any check, and the memory never moves. Reserving costs no real memory.
+
+`Buffer.address` is then a position in these 4 GB and not a pointer. A call of a C function has to add the start. The limit for the size of one buffer stays.
+The collector does not use `Buffer`, see [Written in Twinkle](#written-in-twinkle).
 
 ## Tasks
 
@@ -752,6 +793,12 @@ Two backends for the same module are the best test we can have: **every program 
    as rare crashes far from the cause.
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C.
+7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
+8. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
+   targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
+
+[Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
+a good comparison: the same `.wasm`, with our host functions added, in a container.
 
 ## Risks
 
@@ -759,6 +806,7 @@ Two backends for the same module are the best test we can have: **every program 
 | --- | --- |
 | Slower than V8 where much is allocated | The first stage measures the best case, before a collector is written |
 | Objects stay that V8 removes today | Compare the number of allocations with V8, not only the time. See [Objects that are never made](#objects-that-are-never-made) |
+| The collector in Twinkle is too slow, or the compiler gets in its way | A trial before it is written, see [Stages](#stages). Whippet, or C, as the way out |
 | The collector misses a reference, memory is corrupted | Collect at every allocation in tests, from its first day |
 | Undefined behavior in C, wrong results only at `-O2` | The table under [Where C differs](#where-c-differs), sanitizers, both levels in tests |
 | Building takes too long | Many files, a runtime compiled before, `-O0` for daily work |
@@ -775,6 +823,7 @@ Sizes are relative to each other.
 | --- | --- | --- | --- | --- |
 | 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
 | 1 | **Experiment.** C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
+| 1b | **Trial for the collector.** Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
@@ -829,7 +878,8 @@ Recommended, to be confirmed before the stage that needs them:
 | Tail calls | `musttail` between functions with the same parameters, by padding where a cycle needs it. A trampoline only for function values that do not fit | 1 |
 | References | Plain pointers with a low bit for `i31`, behind macros | 1 |
 | Moving objects | Never | 2 |
-| Collector | Our own, blocks with lines, conservative for stacks | 2 |
+| Collector | Our own, [in Twinkle](#written-in-twinkle), blocks with lines, conservative for stacks | 2, after the trial |
+| Raw memory | Separate from `Buffer`, 64-bit addresses, only for the library | 1b |
 | Knowing the owner | A hint in the header beside the tracing collector, no exact counts, see [measurement A](#result-of-a) | 2 |
 | Linear memory | Reserve 4 GB, keep 32-bit addresses | 2 |
 | Tasks | A stack for each | 4 |
@@ -888,4 +938,5 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Threads with a heap each | Several cores | L | Collector state in one struct | |
 | Shared values between threads | The same without copies | XL | Safe ownership | |
 | Linux | More users of the binary | M | Stage 4 | |
+| Raw memory for user code | Structs of C without copies | S | A decision on safety | |
 | Machine code without C | No clang, stack maps, any tail call | XL | Reuses collector and host functions | |
