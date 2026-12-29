@@ -31,9 +31,8 @@ fn code_of(body: String) Result<String, String> {
   code_with("Int", "[1]", "", body)
 }
 
-// The function is used as a value too, or it would be gone if it is put in place of the call.
 fn code_with(elem: String, some: String, more: String, body: String) Result<String, String> {
-  src := "type R = .{ xs: Vector<${elem}>, n: Int }\n${more}fn f(xs: Vector<${elem}>, r: R) Int {\n  ${body}\n}\nprintln(f(${some}, R.{ xs: ${some}, n: 3 }))\nprintln([f].len())\n"
+  src := "type R = .{ xs: Vector<${elem}>, n: Int }\n${more}fn f(xs: Vector<${elem}>, r: R) Int {\n  ${body}\n}\nprintln(f(${some}, R.{ xs: ${some}, n: 3 }))\n"
   codegen_harness.user_func_wat(src, "f")
 }
 

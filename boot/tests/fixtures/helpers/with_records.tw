@@ -1,0 +1,86 @@
+//! Helpers that return early or match, and take or give a record that is only there for the call.
+//! Those that are small enough go in place in the loops below.
+
+type P = .{ x: Int, y: Int }
+
+type R = .{ xs: Vector<Int>, n: Int }
+
+fn from_arms(p: P) Int {
+  case p.x % 4 {
+    0 => return 7,
+    1 => p.x * 10,
+    2 => return p.y,
+    _ => -p.x,
+  }
+}
+
+fn before_the_end(p: P) Int {
+  m := p.x + 1
+  if m > 5 {
+    if m > 7 {
+      return m * 100
+    }
+    m = m + p.y
+  }
+  println("m ${m}")
+  m
+}
+
+fn bounce(p: P) P {
+  if p.x > 6 {
+    return .{ x: 0, y: p.y + 1 }
+  }
+  if p.y > 3 {
+    return .{ x: p.x, y: 0 }
+  }
+  p.x = p.x + 2
+  p
+}
+
+// Reads what the other parameter had before the update.
+fn turned(p: P, q: P) P {
+  if p.x > 40 {
+    return .{ x: q.y, y: q.x }
+  }
+  p.x = p.x + q.y
+  p.y = p.y + q.x
+  p
+}
+
+fn split(n: Int) P {
+  if n < 0 {
+    return .{ x: 0, y: -n }
+  }
+  .{ x: n / 3, y: n % 3 }
+}
+
+fn put(r: R, i: Int) R {
+  if i % 3 == 0 {
+    return r
+  }
+  r.xs[i % 4] = i
+  r.n = .inc()
+  r
+}
+
+fn run(n: Int) {
+  p := P.{ x: 1, y: 2 }
+  q := P.{ x: 1, y: 2 }
+  r := R.{ xs: [0, 0, 0, 0], n: 0 }
+  old := r.xs
+  for i in 0..n {
+    println("${from_arms(.{ x: i, y: 50 })} ${before_the_end(.{ x: i, y: 1 })}")
+    p = bounce(p)
+    q = turned(q, q)
+    s := if i % 2 == 0 {
+      split(i - 3)
+    } else {
+      p
+    }
+    r = put(r, i)
+    println("${p.x} ${p.y} ${q.x} ${q.y} ${s.x} ${s.y} ${r.n}")
+  }
+  println("${r.xs} ${old}")
+}
+
+run(12)

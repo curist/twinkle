@@ -23,7 +23,7 @@ pub fn count_uses(expr: AnfExpr) Dict<Int, Int> {
 
 // Iterate the Let spine (the deep direction), recurse only into shallow
 // control-flow branch bodies. Threads `uses` as the accumulator.
-pub fn count_uses_into(expr: AnfExpr, uses: Dict<Int, Int>) Dict<Int, Int> {
+fn count_uses_into(expr: AnfExpr, uses: Dict<Int, Int>) Dict<Int, Int> {
   cur := expr
   u := uses
   done := false

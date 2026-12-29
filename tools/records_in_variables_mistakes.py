@@ -101,6 +101,10 @@ MISTAKES = [
     ('uses in the next round do not count', FACTS,
      'if facts.loops.has(a.op) and is_from_outside and', 'if false and is_from_outside and'),
     # The backend
+    ('a value that is replaced unread counts as used', OWNERSHIP,
+     'dsts.any(fn(d) { fc.is_live(live, d) })', 'true'),
+    ('a copy never counts as a use', OWNERSHIP,
+     'dsts.any(fn(d) { fc.is_live(live, d) })', 'false'),
     ('a second name that was handed on is not followed', OWNERSHIP,
      'if settled and unexplained.len() > 0 {', 'if false {'),
     ('change a vector in place that is read under its first name', REGION,

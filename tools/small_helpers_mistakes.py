@@ -5,7 +5,7 @@
 
 Each mistake is one change in a copy of the compiler: in the pass that copies the helpers
 (`inline.tw`), or in the one that moves what follows a `return` into the other branches
-(`value_at_end.tw`), or in what `runtime_ownership.tw` makes of the result. One of the suites below has to fail with it. NAME chooses the mistakes whose name
+(`value_at_end.tw`). One of the suites below has to fail with it. NAME chooses the mistakes whose name
 contains it. See `compiler_mistakes.py`.
 
 Some mistakes change what a program prints. Others only leave calls, copies or records that need not be
@@ -24,7 +24,6 @@ import compiler_mistakes
 INLINE = 'compiler/opt/inline.tw'
 VALUE = 'compiler/opt/value_at_end.tw'
 BRANCHES = 'compiler/opt/branch_simp.tw'
-OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 
 SUITES = ['small_helpers', 'fixture_output', 'loop_optimizations']
 
@@ -45,15 +44,32 @@ MISTAKES = [
      'if never_there(.ALocal(local), types) {\n          return false', 'if false {\n          return false'),
     # What is a helper, and where it goes
     ('a match is no helper', INLINE,
-     '.AMatch(_, arms) => arms.fold(room, fn(left, arm) { room_after(arm.body, left - 1) }),', '.AMatch(_, _) => -1,'),
+     'fn(left, arm) { room_after(arm.body, left - 1, plain) },', 'fn(_, _) { -1 },'),
     ('branches do not count', INLINE,
-     'room_after(b, room_after(a, room - 1))', 'room - 1'),
+     'room_after(b, room_after(a, room - 1, plain), plain)', 'room - 1'),
+    ('what an early return leaves behind counts', INLINE,
+     '.AInit(_) => if plain {', '.AInit(_) => if true {'),
     ('a function that calls itself is a helper', INLINE,
      'if collect_func_refs(f.body, true, Dict.new()).has(f.func_id.id) {', 'if false {'),
-    ('a helper goes into its own copy', INLINE,
-     ' and !at.within.contains(h.func.func_id.id)', ''),
     ('calls outside of loops too', INLINE,
      'if in_loop or h.tiny {', 'if true {'),
+    ('a match alone is plain', INLINE,
+     '.AMatch(_, _) => return false,', '.AMatch(_, _) => {},'),
+    ('an early return is plain', INLINE,
+     '.Return(_) => return at_end,', '.Return(_) => return true,'),
+    # What a copy saves
+    ('a record from elsewhere counts as made', INLINE,
+     'if records.reads[i] and t.made.has(l.id) {', 'if records.reads[i] {'),
+    ('a record that is needed whole counts as read', INLINE,
+     'if records.makes and t.read.has(b.local.id) {', 'if records.makes {'),
+    ('a record that the helper makes does not count', INLINE,
+     'if records.makes and t.read.has(b.local.id) {', 'if false {'),
+    ('a record that the helper reads does not count', INLINE,
+     'if records.reads[i] and t.made.has(l.id) {', 'if false {'),
+    ('copies of a record are not followed', INLINE,
+     'if t.read.has(to) and !t.read.has(from) {', 'if false {'),
+    ('a helper in a helper is not followed', INLINE,
+     'body = inl.walk(body, in_loop, nesting + 1)', 'body = inl.walk(body, false, nesting + 1)'),
     # Code that nothing leads to
     ('code after a branch that nothing leaves stays', BRANCHES,
      'if !r.goes_on {', 'if false {'),
@@ -62,14 +78,8 @@ MISTAKES = [
     # Variables
     ('two copies of a helper share their variables', INLINE,
      'names[id] = inl.fresh(f.op_result_mono[id])', 'names[id] = id'),
-    ('a helper changes the variable of an argument', INLINE,
-     '!h.assigned.has(p.local.id) and ', ''),
-    ('a parameter that only is read gets a variable', INLINE,
-     '!h.assigned.has(p.local.id) and ', 'false and '),
     ('a variable that is passed twice is changed under both names', INLINE,
      '.len() == 1\n', '.len() >= 1\n'),
-    ('the uses in a copied helper are not known', INLINE,
-     'inl.uses.set(count_uses_into(body, inl.uses.get()))', ''),
     ('a variable of a pattern keeps the type of a removed one', INLINE,
      '.None => if inl.types.get().has(id) {', '.None => if false {'),
     # `x = f(x)`
@@ -80,10 +90,6 @@ MISTAKES = [
     ('the assignment after the helper stays', INLINE,
      'followed_by(inl.stored_in(body, target.unwrap(), sp), without_assign(rest), inl.types.get())',
      'followed_by(inl.stored_in(body, target.unwrap(), sp), rest, inl.types.get())'),
-    ('helpers with branches take the room of the others', INLINE,
-     'if h.branches or at.in_branches {', 'if false {'),
-    ('a value that is replaced unread counts as used', OWNERSHIP,
-     'dsts.any(fn(d) { fc.is_live(live, d) })', 'true'),
 ]
 
 if __name__ == '__main__':
