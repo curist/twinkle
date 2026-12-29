@@ -1,0 +1,9 @@
+//! The modules of the runtime that the library reaches with `extern`. They are linked into the
+//! program, so no host has them, and a program may not declare them.
+
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.text as text_search
+
+pub fn is_for_library(namespace: String) Bool {
+  namespace == raw_memory.namespace or namespace == text_search.namespace
+}

@@ -743,8 +743,12 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 
 ### Runtime functions in C
 
+`boot/compiler/codegen/c/versions.tw` lists the functions of the shared runtime that have a version in C. The emitter only declares these, so
+clang rejects a version with other parameters and does not link without one. The compiler's tests see to it that the runtime still has each of them.
+
+- Built: equality and order of strings, and search in them (`tools/native/twinkle_text.h`). `tools/native/text_check.py` makes mistakes in these on purpose.
 - Copying bytes becomes `memcpy`, instead of groups of eight.
-- UTF-8 checks, search in strings and comparison can use vector instructions.
+- UTF-8 checks can use vector instructions.
 - The hash of dicts can use instructions for wide multiplication or AES. It must keep the guarantees of [dict-hash.md](dict-hash.md).
 
 Each such function needs a test against the version in `Instr`.
@@ -754,7 +758,15 @@ Wasm loads its 128-bit vectors from linear memory only. The bytes of our strings
 the garbage collector, which it reads one element at a time. So `memcmp` and `memchr` have no
 counterpart there without another place for strings. In C they are one call. In a loop on its own
 they took a half to two thirds of the time for 8 bytes, and were 14 to 15 times as fast for 1024. What
-programs gain is not measured. First `==` and the order of strings, then searching.
+programs gain is not measured.
+
+**The methods of `String` search with two small functions of the runtime**, `find` and `same_at` in `runtime/text.tw`. The prelude reaches them as externs of the module
+`twinkle_text`, which only the library may declare, as it does with raw memory. So there is one place to replace, and the linked module knows it by a fixed name. Functions of the prelude itself
+have none: after linking they look like those of a program.
+
+`find` in C compares the first and the last byte of what it looks for with 16 places at once. `memchr` for the first byte is as simple, but needs a call for nearly every place in a text that is full
+of that byte. Texts of that kind still take a time of length times length, on both targets, as before. There are ways without this worst case,
+but they first have to prepare what they look for, and most searches are short.
 
 Clang also uses vector instructions for simple loops by itself. Ours run over tries with leaves of
 32 elements, so they would have to go leaf by leaf for that.

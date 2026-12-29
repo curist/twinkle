@@ -195,7 +195,7 @@ fn test_rt_buf_module_shape() Result<Void, String> {
 // ── runtime_modules tests ───────────────────────────────────────────
 fn test_runtime_modules_count() Result<Void, String> {
   mods := runtime_modules([])
-  try assert.equal(mods.len(), 8)
+  try assert.equal(mods.len(), 9)
   .Ok({})
 }
 
@@ -212,6 +212,7 @@ fn test_runtime_modules_namespaces() Result<Void, String> {
   try assert.ok(names[5] == "rt.core", "sixth module should be rt.core")
   try assert.ok(names[6] == "codegen.intrinsics", "seventh module should be codegen.intrinsics")
   try assert.ok(names[7] == "twinkle_raw", "eighth module should be twinkle_raw")
+  try assert.ok(names[8] == "twinkle_text", "ninth module should be twinkle_text")
   .Ok({})
 }
 

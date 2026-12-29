@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from check import BUILDS, HERE, ROOT, every, outcome
 
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h']
+RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_text.h']
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
 # Programs without a mistake need at most a third of it.

@@ -190,6 +190,14 @@ pub fn link_with_extern_modules(
 ) -> Result<LinkedModuleIR, Vec<LinkError>> {
     let mut errors: Vec<LinkError> = Vec::new();
 
+    // The library declares a few functions of the runtime with `extern` as well. A module that is
+    // linked is not external.
+    let mut extern_modules = extern_modules.clone();
+    for module in &modules {
+        extern_modules.remove(&module.namespace);
+    }
+    let extern_modules = &extern_modules;
+
     // Build export map: (namespace, wasm_name) → qualified func sym
     // Maps what each module exports by its wasm_name to the qualified sym
     let mut export_map: HashMap<(String, String), String> = HashMap::new();

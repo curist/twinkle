@@ -90,6 +90,9 @@ programs are still measured.
 | | `option_result` | One number | Results in several parts |
 | | `closures`, `map_filter_fold`, `iterators` | One call, one element | Function values, passed to the library or kept in a vector |
 | `strings` | Append, interpolate, write hex digits, look through bytes, find, split and join, compare | One piece, line, byte or comparison | Strings that grow in place, and bytes |
+| `string_search` | `equal_…`, `order_…`, `sort_names`, `count_in_dict` | One comparison, one element, one key | Comparing strings of 8 and 1000 bytes, alone and in sorting and dicts |
+| | `find_…`, `count_word`, `replace_word` | One byte of the text | Looking for text: a line at the end, one byte, and `find_worst`, where nearly every place looks like the start of it |
+| | `prefixes`, `find_in_short`, `split_fields`, `split_lines` | One call, one part | Short texts, where the call itself counts |
 | `awfy` | The programs of [AWFY](../awfy/README.md) | One solution, or one step | The mark to be reached, see [the plan](../../../docs/plans/archive/native-c-first-stage.md#how-to-decide) |
 
 `awfy` runs the same functions as the suite, but with the rounds of this harness and other sizes. Left out are the

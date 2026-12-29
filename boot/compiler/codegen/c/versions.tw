@@ -1,0 +1,58 @@
+//! The functions of the shared runtime that have a version of their own in C.
+//!
+//! The emitter leaves out the shared version of each of these and calls the one in
+//! `tools/native/twinkle.h` or `twinkle_text.h`, which has the same name. It only declares them, so
+//! clang rejects a program if a version in C has other parameters, and cannot link it if there is
+//! none. That the runtime still has all of them is for `boot/tests/suites/c_backend_suite.tw`.
+
+use compiler.codegen.linker.{linked_symbol}
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.text as text_search
+
+/// `helpers` are functions that only the shared versions of the others call. A program in C has
+/// no use for them.
+pub type InC = .{ namespace: String, functions: Vector<String>, helpers: Vector<String> }
+
+pub fn versions_in_c() Vector<InC> {
+  [
+    // `memcmp` and similar functions look at many bytes at once, which Wasm cannot do with the bytes of
+    // a string.
+    .{ namespace: "rt.str", functions: ["eq", "cmp"], helpers: [] },
+    .{ namespace: text_search.namespace, functions: ["find", "same_at"], helpers: [] },
+    // The shared versions are for tests on Wasm and would not find real addresses.
+    .{
+      namespace: raw_memory.namespace,
+      functions: [
+        "load8",
+        "load32",
+        "load64",
+        "store8",
+        "store32",
+        "store64",
+        "copy",
+        "clear",
+        "reserve",
+        "stop",
+      ],
+      helpers: ["offset"],
+    },
+  ]
+}
+
+// By the names that they have in a linked module.
+left_out := symbols()
+
+fn symbols() Dict<String, Bool> {
+  found: Dict<String, Bool> = Dict.new()
+  for v in versions_in_c() {
+    for name in v.functions.concat(v.helpers) {
+      found[linked_symbol(v.namespace, name)] = true
+    }
+  }
+  found
+}
+
+/// Whether the function `sym` of a linked module is not written, because C has its own version.
+pub fn is_in_c(sym: String) Bool {
+  left_out.has(sym)
+}

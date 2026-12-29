@@ -51,6 +51,7 @@ PROGRAMS = [
     "tail_calls",
     "calls",
     "strings",
+    "string_search",
     "awfy",
 ]
 

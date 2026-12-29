@@ -5,8 +5,9 @@
 //! program. Its functions come into the same file as those of the program, but only
 //! `tools/native/twinkle_heap.c` calls them, by the names that it exports.
 
-use compiler.codegen.c.names.{identifier, is_raw}
+use compiler.codegen.c.names.{identifier}
 use compiler.codegen.c.values.{Types, field_name}
+use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.linker_dce.{nothing_reached}
 use compiler.codegen.type_order.{type_def_name}
@@ -33,7 +34,7 @@ pub fn no_collector() LinkedModule {
 }
 
 /// The functions of the collector that its exports lead to. Not the one that prepares its
-/// files: there is nothing to prepare, see `collector_check`. Raw memory is in `twinkle.h`.
+/// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C.
 pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
   by_name: Dict<String, FuncDef> = Dict.new()
   for f in collector.funcs {
@@ -47,7 +48,7 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
   for next < reached.queue.len() {
     name := reached.queue[next]
     next = .inc()
-    if is_raw(name) {
+    if is_in_c(name) {
       continue
     }
     case by_name[name] {
@@ -55,7 +56,7 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
       .None => {},
     }
   }
-  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_raw(f.name) })
+  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_in_c(f.name) })
 }
 
 /// The C names of the functions of the collector. A program that contains the collector as well, as
