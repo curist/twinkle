@@ -138,6 +138,29 @@ fn test_builtin_and_generic() Void!String {
   .Ok({})
 }
 
+// Nothing else fits every type if `error` is not the function of the prelude.
+fn test_other_error() Void!String {
+  for (before, call, count) in [
+    ("fn error(line: Int, text: String) Int { line }\n", "", 0),
+    ("", "error := 1\n  ", 0),
+    ("fn error(text: String) Never { proc.exit(1) }\n", "", 1),
+  ] {
+    text := "use @std.proc\n\n${before}fn f(b: Bool) Int {\n  ${call}case b { true => 1 }\n}\n\nproc.exit(f(true))\n"
+    state := quick_fixes.server_with([("main.tw", text)])
+    found := try quick_fixes.offered(state, "main.tw", text, "case")
+    try assert.equal(found.len(), count)
+
+    // An arm without a value needs none.
+    text = .replace("b: Bool) Int", "b: Bool)").replace("true => 1", "true => {}").replace(
+      "proc.exit(f(true))",
+      "f(true)\nproc.exit(0)",
+    )
+    try assert.str_contains(try fixed(text, "case"), "    false => {},\n")
+  }
+
+  .Ok({})
+}
+
 fn test_nested() Void!String {
   text := "${shapes}fn f(s: Shape, b: Bool) Int {\n  case s {\n    .Circle(_) => case b { true => 1 },\n    .Rect(_, _) => 2,\n  }\n}\n"
   state := quick_fixes.server_with([("main.tw", text)])
@@ -257,6 +280,7 @@ pub fn suite() runner.Suite {
     .test("missing arms: a line that is too long", test_long_arm)
     .test("missing arms: qualified as the other arms", test_qualified)
     .test("missing arms: builtin and generic types", test_builtin_and_generic)
+    .test("missing arms: another function called `error`", test_other_error)
     .test("missing arms: nested", test_nested)
     .test("missing arms: UTF-16 positions and CRLF", test_positions)
     .test("only for the text that was checked", test_only_for_the_checked_text)

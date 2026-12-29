@@ -102,6 +102,7 @@ pub fn suite() runner.Suite {
               missing: .{
                 variants: [.{ name: "true", arity: 0 }, .{ name: "false", arity: 0 }],
                 gives_value: false,
+                has_error: true,
                 qualifier: "",
                 start: 2,
                 open: 7,

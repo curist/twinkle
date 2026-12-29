@@ -5436,6 +5436,7 @@ fn check_exhaustiveness(
                 missing: .{
                   variants: missing,
                   gives_value: zonk(result, ctx.subst) != .Void,
+                  has_error: ctx.has_error_function(),
                   qualifier: arms_qualifier(arms, scrut_ty, ctx),
                   start: s.start,
                   open: end.open,
@@ -5452,6 +5453,16 @@ fn check_exhaustiveness(
       }
     },
   }
+}
+
+// Whether `error("..")` ends the program here, and is not something else that has the name.
+fn has_error_function(ctx: InferCtx) Bool {
+  ctx.lookup_local("error").is_none()
+    and ctx.env
+      .lookup_function("error")
+      .map(fn(sig) { sig.ret == .Some(.Never)
+        and sig.params.len() == 1 and (sig.params[0] == .String or sig.type_params.len() == 1) })
+      .unwrap_or(false)
 }
 
 // What the last arm that names a variant has before it, as `Shape` in `Shape.Circle(r)`.

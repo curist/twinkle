@@ -390,7 +390,12 @@ pub fn unknown_type_help(named: String) Vector<String> {
 /// Machine-applicable fixes for a diagnostic of the file with the text `source`.
 pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
-    .Error(.MissingVariants(d)) => [d.missing.fix(source)],
+    .Error(.MissingVariants(d)) => d.missing
+      .fix(source)
+      .map(fn(fix) {
+        [fix]
+      })
+      .unwrap_or([]),
     _ => [],
   }
 }

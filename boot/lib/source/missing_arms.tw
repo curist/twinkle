@@ -12,6 +12,8 @@ pub type MissingArms = .{
   variants: Vector<MissingVariant>,
   // Where the arms give a value, `{}` does not fit, but `error(...)` fits every type.
   gives_value: Bool,
+  // Whether `error` is the function of the prelude there. A file can have its own.
+  has_error: Bool,
   // What the other arms have before the variant, as `Shape` in `Shape.Circle(r)`, or nothing.
   qualifier: String,
   // The start of the expression, and the braces.
@@ -47,16 +49,23 @@ pub fn title(missing: MissingArms) String {
 }
 
 /// The edit that adds all of them after the other arms, laid out as the formatter does it. A
-/// `case` on one line is broken into lines for that.
-pub fn fix(missing: MissingArms, source: String) SuggestedFix {
-  .{
-    title: missing.title(),
-    edits: if lines.is_in_line_string(source, missing.start) {
-      missing.edits_on_the_line(source)
-    } else {
-      missing.edits_on_new_lines(source)
-    },
+/// `case` on one line is broken into lines for that. There is none if nothing can stand for the
+/// values that the arms give.
+pub fn fix(missing: MissingArms, source: String) SuggestedFix? {
+  if missing.gives_value and !missing.has_error {
+    return .None
   }
+
+  .Some(
+    .{
+      title: missing.title(),
+      edits: if lines.is_in_line_string(source, missing.start) {
+        missing.edits_on_the_line(source)
+      } else {
+        missing.edits_on_new_lines(source)
+      },
+    },
+  )
 }
 
 // `true` and `false` are not variants.
@@ -86,10 +95,10 @@ fn pattern(missing: MissingArms, v: MissingVariant) String {
 }
 
 fn body(missing: MissingArms, v: MissingVariant) String {
-  if missing.gives_value {
-    "error(${todo(v)})"
-  } else {
-    "{}"
+  cond {
+    !missing.gives_value => "{}",
+    missing.has_error => "error(${v.todo()})",
+    _ => "...",
   }
 }
 
@@ -163,7 +172,7 @@ fn arm_lines(missing: MissingArms, v: MissingVariant, indent: String, newline: S
   line := "${head}${missing.body(v)}"
 
   if missing.gives_value and line.len() > line_width {
-    "${head}error(${newline}${indent}  ${todo(v)},${newline}${indent}),"
+    "${head}error(${newline}${indent}  ${v.todo()},${newline}${indent}),"
   } else {
     "${line},"
   }

@@ -26,6 +26,7 @@ fn missing_variants_kind() DiagKind {
         missing: .{
           variants: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
           gives_value: false,
+          has_error: true,
           qualifier: "",
           start: 0,
           open: 7,
