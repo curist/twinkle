@@ -533,7 +533,7 @@ Details that need care:
 | `Math` | The last digit of `sin` or `pow` can differ between V8 and the system's library. Either accept and document that, or bring our own functions, which gives the same result on all systems |
 | `f64` remainder, `parse_float` | `rt.core` has the first. The second needs JavaScript's rules for what a number looks like |
 | Secrets of dicts | From the system's generator, at start, as in [dict-hash.md](dict-hash.md) |
-| `run_wasm` | Has no native form, see [`twk run`](#twk-run) |
+| `run_wasm` | Has no native form, and does not need one, see [`twk run`](#twk-run) |
 | Errors of files | The fixed words that `@std.fs` expects |
 
 `extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
@@ -766,19 +766,20 @@ the program can be compiled once and kept, except where inlining into the progra
 
 ### `twk run`
 
-Without V8 there is nothing in `twk` that runs a program. This is the largest open question of a `twk` without Deno:
+**The native `twk` does not run Wasm**, neither for `twk run` nor for `twk test`. So it needs no Wasm engine, and `run_wasm` stays without a native form.
+Its work is `build`, `check`, `fmt`, `lint`, `fix` and the language server. The version with Deno remains for running Wasm.
 
-| | Start | Needs on the machine | Work |
-| --- | --- | --- | --- |
-| Clang with `-O0`, runtime compiled before | Some 100 ms, to be measured | Clang | Small |
-| TinyCC inside `twk` | Fast | Nothing | Medium. No `musttail` and no `swiftcall`; arm64 on macOS has to be checked |
-| An interpreter for the `LinkedModule` | Fast | Nothing | Medium. Slow programs, but also useful to check both backends and to run code at compile time |
-| Another Wasm engine inside `twk` | Fast | Nothing | Medium. Must support GC, tail calls; a large dependency again |
-| Our own machine code | Fast | Nothing | Large. Everything around it is reused from this design |
-| Keep the Deno version beside it | As today | Nothing | None |
+Until something better exists, `run` and `test` of the native version end with a message that says to build the program, or to use the other version. The natural next step
+is to run the program as a native one: C, clang with `-O0`, start. That needs clang on the machine, and has to be measured: today `twk run` of a one-line program
+takes 0.14 s from source.
 
-Today `twk run` of a one-line program takes 0.14 s from source. **Keep the Deno version** until the native one is
-trusted, then decide with numbers. `twk test` has the same question.
+Other ways to run a program without clang, if that is ever wanted:
+
+| | Work | Remarks |
+| --- | --- | --- |
+| TinyCC inside `twk` | Medium | No `musttail` and no `swiftcall`; arm64 on macOS has to be checked |
+| An interpreter for the `LinkedModule` | Medium | Slow programs, but also useful to check both backends and to run code at compile time |
+| Our own machine code | Large | Everything around it is reused from this design |
 
 ### Bootstrapping
 
@@ -851,7 +852,7 @@ Sizes are relative to each other.
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
 | 5 | **Speed.** Objects that are never made, repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
-| 6 | **`twk` without Deno.** `run`, `test`, language server, releases, Linux | M | The dream | |
+| 6 | **`twk` without Deno**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
 
 After stage 2 the order of 3, 4 and 5 is free. If C libraries are what we look forward to most, 3 can come first.
@@ -918,6 +919,7 @@ Decided:
 
 - Native code through C.
 - Wasm remains, for the browser and JavaScript.
+- The native `twk` does not run Wasm, see [`twk run`](#twk-run).
 - Tail calls are promised, see [the specification](../spec.md#79-calls-that-give-up-the-frame).
 
 Recommended, to be confirmed before the stage that needs them:
@@ -942,7 +944,7 @@ Open, and yours to decide:
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
 2. How are C functions declared, and does the same `extern` serve JavaScript and C?
 3. May `Math` differ in the last digit between the targets?
-4. Is it acceptable that `twk run` needs clang, or must a single file be enough?
+4. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
 
 ## All ideas in one table
 
