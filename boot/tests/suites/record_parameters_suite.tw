@@ -128,6 +128,12 @@ passed: Vector<Case> = [
 // The first version of the function is still there for these calls.
 both: Vector<Case> = [
   c(
+    "inside another one too",
+    "fn g(n: Int, p: P, q: Q, kept: Vector<P>) Vector<P> {\n  if n == 0 { return keep(keep(kept, p, 1), q.p, 1) }\n  r := P.{ x: p.y, y: q.n }\n  g(n - 1, r, .{ p: r, n }, kept)\n}\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  g(n, p, .{ p, n: 0 }, []).len()\n}",
+    9,
+    10,
+  ),
+  c(
     "a record that exists at the start",
     "fn g(n: Int, p: P) Int { if n == 0 { p.x + p.y } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept := keep([], p, 1)\n  g(n, p) + kept.len()\n}",
     9,
@@ -166,11 +172,107 @@ both: Vector<Case> = [
   ),
 ]
 
-// As many as without a second version, if nothing else is said.
-as_before: Vector<Case> = [
+// The record is needed only where the recursion ends, and made there.
+ends: Vector<Case> = [
   c(
     "the last record is the result",
     "fn g(n: Int, p: P) P { if n == 0 { p } else { g(n - 1, .{ x: p.y, y: p.x + n }) } }\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }).x }",
+    9,
+    1,
+  ),
+  c(
+    "the last record is kept",
+    "fn g(n: Int, p: P, kept: Vector<P>) Vector<P> {\n  if n == 0 { return keep(kept, p, 1) }\n  g(n - 1, .{ x: p.y, y: n }, kept)\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []).len() }",
+    9,
+    1,
+  ),
+  c(
+    "one of several ends",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if p.x > 90 { return keep(kept, p, 1).len() }\n  if n == 0 { p.y } else { g(n - 1, .{ x: p.y, y: n }, kept) }\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    9,
+    0,
+  ),
+  c(
+    "at the leaves",
+    "fn g(n: Int, p: P, c: Cell<Vector<P>>) {\n  if n == 0 {\n    c.set(keep(c.get(), p, 1))\n  } else {\n    g(n - 1, .{ x: p.y, y: n }, c)\n    g(n - 1, .{ x: n, y: p.x }, c)\n  }\n}\nfn f(n: Int) Int {\n  c: Cell<Vector<P>> = Cell.new([])\n  g(n, .{ x: 0, y: 1 }, c)\n  c.get().len()\n}",
+    3,
+    8,
+  ),
+  c(
+    "handed on in a loop before the end",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  for i in 0..n {\n    if i > 2 { return g(n - 1, .{ x: p.y, y: i }, kept) }\n  }\n  keep(kept, p, 1).len()\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    9,
+    1,
+  ),
+  c(
+    "a record with a new one inside",
+    "fn g(n: Int, q: Q) Q { if n == 0 { q } else { g(n - 1, .{ p: .{ x: q.p.y, y: n }, n: q.n + 1 }) } }\nfn f(n: Int) Int { g(n, .{ p: .{ x: 0, y: 1 }, n: 0 }).n }",
+    9,
+    2,
+  ),
+  c(
+    "kept after a loop in which it was not a new one",
+    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { return kept.len() }\n  q := P.{ x: n, y: 2 }\n  for i in 0..n {\n    q = p\n    p = .{ x: i, y: n }\n  }\n  g(n - 1, .{ x: q.y, y: n }, keep(kept, q, 1))\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
+    8,
+    8,
+  ),
+  // Two if both calls gave the fields of `p`.
+  c(
+    "the caller needs the record too",
+    "fn g(n: Int, p: P, kept: Vector<P>) Vector<P> { if n == 0 { keep(kept, p, 1) } else { g(n - 1, .{ x: p.y, y: n }, kept) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept := g(0, p, [])\n  keep(kept, p, 1).len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "every round of a loop passes the same record",
+    "fn g(n: Int, p: P, kept: Vector<P>) Vector<P> { if n == 0 { keep(kept, p, 1) } else { g(n - 1, .{ x: p.y, y: n }, kept) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept: Vector<P> = []\n  for i in 0..n { kept = g(0, p, kept) }\n  kept.len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "the record inside exists",
+    "fn g(n: Int, q: Q, kept: Vector<Q>) Vector<Q> {\n  if n == 0 { return keep(kept, q, 1) }\n  g(n - 1, .{ p: .{ x: q.p.y, y: n }, n: q.n + 1 }, kept)\n}\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  ps := keep([], p, 1)\n  g(0, .{ p: ps[0], n: 0 }, []).len() + ps.len()\n}",
+    9,
+    2,
+  ),
+  c(
+    "the last record comes from a loop, and the caller needs it",
+    "fn g(n: Int, p: P, kept: Vector<P>) Vector<P> {\n  if n > 0 { return g(n - 1, .{ x: p.y, y: n }, kept) }\n  q := P.{ x: n, y: 2 }\n  for i in n..1 {\n    q = p\n    p = .{ x: i, y: n }\n  }\n  keep(kept, q, 1)\n}\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept := g(0, p, [])\n  keep(kept, p, 1).len()\n}",
+    9,
+    2,
+  ),
+  // The end needs the record inside, which no call can give away. The one around it is not needed.
+  c(
+    "the same record inside in each round",
+    "fn g(n: Int, q: Q, kept: Vector<P>) Int {\n  if n == 0 { keep(kept, q.p, 1).len() } else { g(n - 1, .{ p: kept[0], n: q.n + 1 }, kept) }\n}\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept := keep([], p, 1)\n  g(n, .{ p: kept[0], n: 0 }, kept)\n}",
+    9,
+    1,
+  ),
+  c(
+    "the record may exist",
+    "fn g(n: Int, p: P, kept: Vector<P>) Vector<P> { if n == 0 { keep(kept, p, 1) } else { g(n - 1, .{ x: p.y, y: n }, kept) } }\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept: Vector<P> = []\n  if n > 3 { kept = keep(kept, p, 1) }\n  g(0, p, kept).len()\n}",
+    9,
+    1,
+  ),
+]
+
+// As many as without a second version, if nothing else is said.
+as_before: Vector<Case> = [
+  c(
+    "the same record for two",
+    "fn g(n: Int, p: P, q: P, kept: Vector<P>) Vector<P> {\n  if n == 0 { return keep(keep(kept, p, 1), q, 1) }\n  r := P.{ x: p.y, y: q.x }\n  g(n - 1, r, r, kept)\n}\nfn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  g(n, p, p, []).len()\n}",
+    9,
+    10,
+  ),
+  c(
+    "kept after the call",
+    "fn g(n: Int, p: P, c: Cell<Vector<P>>) {\n  if n > 0 { g(n - 1, .{ x: p.y, y: n }, c) }\n  c.set(keep(c.get(), p, 1))\n}\nfn f(n: Int) Int {\n  c: Cell<Vector<P>> = Cell.new([])\n  g(n, .{ x: 0, y: 1 }, c)\n  c.get().len()\n}",
+    9,
+    10,
+  ),
+  c(
+    "kept in a round after a call",
+    "fn g(n: Int, p: P, c: Cell<Vector<P>>) {\n  for i in 0..n {\n    if i == 1 { c.set(keep(c.get(), p, 1)) }\n    if i == 0 { g(n - 1, .{ x: p.y, y: n }, c) }\n  }\n}\nfn f(n: Int) Int {\n  c: Cell<Vector<P>> = Cell.new([])\n  g(n, .{ x: 0, y: 1 }, c)\n  c.get().len()\n}",
     9,
     10,
   ),
@@ -192,12 +294,6 @@ as_before: Vector<Case> = [
     "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { return p.x + kept.len() }\n  q := if n % 9 == 0 { P.{ x: n, y: 2 } } else { p }\n  g(n - 1, q, keep(kept, q, 1))\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
     9,
     2,
-  ),
-  c(
-    "kept after a loop in which it was not a new one",
-    "fn g(n: Int, p: P, kept: Vector<P>) Int {\n  if n == 0 { return kept.len() }\n  q := P.{ x: n, y: 2 }\n  for i in 0..n {\n    q = p\n    p = .{ x: i, y: n }\n  }\n  g(n - 1, .{ x: q.y, y: n }, keep(kept, q, 1))\n}\nfn f(n: Int) Int { g(n, .{ x: 0, y: 1 }, []) }",
-    8,
-    45,
   ),
   c(
     "handed on more often than made",
@@ -234,6 +330,43 @@ fn test_large_functions() Result<Void, String> {
     \\fn f(n: Int) Int { g(n, .{ x: 0, y: 1 }) }
     \\
   check([c("a large function", large.replace("LINES", lines), 3, 4)])
+}
+
+// If each call makes its record, there is nothing to gain from passing the fields.
+fn test_a_record_for_each_call() Result<Void, String> {
+  start :=
+    \\type P = .{ x: Int, y: Int }
+    \\fn keep(c: Cell<Vector<P>>, p: P, n: Int) { if n > 0 { keep(c, p, n - 1) } else { c.set(c.get().append(p)) } }
+    \\fn g(n: Int, p: P, c: Cell<Vector<P>>) {
+    \\
+  end :=
+    \\
+    \\}
+    \\c: Cell<Vector<P>> = Cell.new([])
+    \\g(4, .{ x: 0, y: 1 }, c)
+    \\println(c.get().len())
+    \\
+  cases := [
+    ("before the call", "  keep(c, p, 1)\n  if n > 0 { g(n - 1, .{ x: p.y, y: n }, c) }"),
+    ("after the call", "  if n > 0 { g(n - 1, .{ x: p.y, y: n }, c)\n    keep(c, p, 1) }"),
+    (
+      "where ways meet after the call",
+      "  if n > 0 { g(n - 1, .{ x: p.y, y: n }, c) }\n  keep(c, p, 1)",
+    ),
+    (
+      "after a loop with the call",
+      "  for i in 0..n { g(i, .{ x: p.y, y: n }, c) }\n  keep(c, p, 1)",
+    ),
+    (
+      "in the round after the call",
+      "  for i in 0..n {\n    if i == 0 { g(n - 1, .{ x: p.y, y: n }, c) } else { keep(c, p, 1) }\n  }",
+    ),
+  ]
+  for (says, body) in cases {
+    wat := try codegen_harness.user_func_wat("${start}${body}${end}", "g")
+    try assert.ok(wat.contains("(param $p1 (ref null $user__$P"), says)
+  }
+  .Ok({})
 }
 
 // An option is an object only in another object. Each call that stores one makes its own then,
@@ -332,6 +465,10 @@ fn test_depth() Result<Void, String> {
     "${start}fn g(n: Int, p: P) Int {\n  if n == 0 { return p.x % 100 }\n  if n % 2 == 0 { return g(n - 1, .{ x: p.y, y: n }) }\n  return g(n - 1, kept[0])\n}\nproc.exit(g(10000000, .{ x: 0, y: 1 }))",
     5,
   )
+  try exits_with(
+    "${start}fn g(n: Int, p: P) P { if n == 0 { p } else if n % 2 == 0 { g(n - 1, .{ x: p.y, y: n }) } else { g(n - 1, kept[0]) } }\nproc.exit(g(10000000, .{ x: 0, y: 1 }).y)",
+    6,
+  )
   exits_with(
     "${start}sum := Cell.new(0)\nfn g(n: Int, p: P) {\n  if n == 0 { return }\n  case n % 3 {\n    0 => g(n - 1, .{ x: p.y, y: n }),\n    1 => {\n      sum.set(p.x)\n      g(n - 1, kept[0])\n    },\n    _ => g(n - 1, p),\n  }\n}\ng(10000000, .{ x: 0, y: 1 })\nproc.exit(sum.get())",
     6,
@@ -343,7 +480,9 @@ pub fn suite() runner.Suite {
     .suite("record parameters")
     .test("a recursion makes no record to pass it", fn() { check(passed) })
     .test("a record that exists is passed as it is", fn() { check(both) })
+    .test("a record that the end needs is made there", fn() { check(ends) })
     .test("a record that is needed is made once, by the caller", fn() { check(as_before) })
+    .test("a record that each call needs is passed as it is", test_a_record_for_each_call)
     .test("no fields are read only to pass them", test_no_fields_are_read_for_a_call)
     .test("a large function has one version", test_large_functions)
     .test("an option in a record that is stored is one object", test_options)

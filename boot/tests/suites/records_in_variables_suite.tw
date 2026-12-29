@@ -156,31 +156,31 @@ loops: Vector<Case> = [
   ),
   c(
     "from outside, changed and handed on after the loop",
-    "fn g(p: P, n: Int) P {\n  for i in 0..n { p.x = p.x + i }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    "fn g(p: P, n: Int) P {\n  if n < 0 { return g(p, 1) }\n  for i in 0..n { p.x = p.x + i }\n  p\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
     9,
     2,
   ),
   c(
     "from outside, changed in some rounds",
-    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    if i % 2 == 0 { p.x = p.x + i }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    "fn g(p: P, n: Int) P {\n  if n < 0 { return g(p, 1) }\n  for i in 0..n {\n    if i % 2 == 0 { p.x = p.x + i }\n  }\n  p\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
     9,
     2,
   ),
   c(
     "from outside, changed in a loop in a loop",
-    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    for j in 0..i { p.x = p.x + j }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    "fn g(p: P, n: Int) P {\n  if n < 0 { return g(p, 1) }\n  for i in 0..n {\n    for j in 0..i { p.x = p.x + j }\n  }\n  p\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
     9,
     2,
   ),
   c(
     "from outside, changed in a loop in some rounds",
-    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => p.y = i,\n      _ => { for j in 0..i { p.x = p.x + j } },\n    }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    "fn g(p: P, n: Int) P {\n  if n < 0 { return g(p, 1) }\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => p.y = i,\n      _ => { for j in 0..i { p.x = p.x + j } },\n    }\n  }\n  p\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
     9,
     2,
   ),
   c(
     "a vector of a record from outside, changed in a loop in some rounds",
-    "fn g(v: V, n: Int) V {\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => v.n = i,\n      _ => { for j in 0..i { v.items = .append(j) } },\n    }\n  }\n  if n < 0 { g(v, 1) } else { v }\n}\nfn f(n: Int) Int { g(.{ items: [], n: 1 }, n).n }",
+    "fn g(v: V, n: Int) V {\n  if n < 0 { return g(v, 1) }\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => v.n = i,\n      _ => { for j in 0..i { v.items = .append(j) } },\n    }\n  }\n  v\n}\nfn f(n: Int) Int { g(.{ items: [], n: 1 }, n).n }",
     9,
     2,
   ),
@@ -268,10 +268,11 @@ fn shares_from_outside(body: String) Result<Int, String> {
   src :=
     \\type V = .{ items: Vector<Int>, n: Int }
     \\fn f(v: V, n: Int) V {
+    \\  if n < 0 { return f(v, 1) }
     \\  for i in 0..n {
     \\    BODY
     \\  }
-    \\  if n < 0 { f(v, 1) } else { v }
+    \\  v
     \\}
     \\println(f(.{ items: [], n: 0 }, 9).items.len())
     \\

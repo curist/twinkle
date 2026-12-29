@@ -10,6 +10,7 @@ use compiler.anf_analysis.{op_atoms}
 use compiler.core_ir.{LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies}
+use compiler.opt.record_shapes.{Version}
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{subst_type_params}
 
@@ -35,14 +36,15 @@ pub type RecordFacts = .{
   uses: Dict<Int, Vector<Int>>,
   first: Dict<Int, Int>,
   loops_around: Dict<Int, Int>,
-  // The places before and after the operations that have bodies, by their result.
+  // The places before and after the operations that have bodies, and those of the noted calls, by
+  // their result.
   starts: Dict<Int, Int>,
   ends: Dict<Int, Int>,
   around: Dict<Int, Around>,
   loops: Dict<Int, LoopFacts>,
 }
 
-type Scan = .{ facts: RecordFacts, env: ResolvedEnv, place: Int }
+type Scan = .{ facts: RecordFacts, env: ResolvedEnv, called: Dict<Int, Version>, place: Int }
 
 /// The type arguments, parameters and field types are those of `ty`, if it is a record.
 pub fn field_types(env: ResolvedEnv, ty: MonoType) Vector<MonoType>? {
@@ -73,7 +75,8 @@ pub fn is_record(env: ResolvedEnv, ty: MonoType) Bool {
   }
 }
 
-pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
+/// The places of calls of the functions `called` are noted as well.
+pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv, called: Dict<Int, Version>) RecordFacts {
   s := Scan.{
     facts: .{
       types: func.op_result_mono,
@@ -89,6 +92,7 @@ pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
       loops: Dict.new(),
     },
     env,
+    called,
     place: 0,
   }
   for p in func.params {
@@ -98,7 +102,7 @@ pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
   s.scan(func.body, []).facts
 }
 
-/// Whether `record` can still be used after `op`, an operation with bodies.
+/// Whether `record` can still be used after `op`, an operation with bodies or a noted call.
 pub fn is_used_after(facts: RecordFacts, record: Int, op: Int) Bool {
   facts.is_used_from(record, op, facts.ends[op].unwrap())
 }
@@ -234,6 +238,13 @@ fn scan_op(s: Scan, local: LocalId, op: AnfOp, loops: Vector<Int>) Scan {
     },
     .AIf(_, _, _) => s.with_bodies(local, op, loops),
     .AMatch(_, _) => s.with_bodies(local, op, loops),
+    .ACall(.AGlobalFunc(f), _) => {
+      if s.called.has(f.id) {
+        s.facts.starts[local.id] = s.place
+        s.facts.ends[local.id] = s.place
+      }
+      s
+    },
     _ => s,
   }
 }

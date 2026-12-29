@@ -1,0 +1,128 @@
+// A branch that a literal in a field decides. Code that is never reached reads what was set in
+// a branch that is gone.
+type P = .{ x: Int, y: Int }
+
+fn odd(n: Int) Int {
+  k := n
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: 1 }
+  for i in 0..n {
+    d := k * 2
+    one.y = i
+    if one.x == 1 {
+      continue
+    }
+    p.y = d
+    k = p.y
+  }
+  p.y + k
+}
+
+fn ret(n: Int) Int {
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: n }
+  if n > 5 {
+    return n
+  }
+  p.y = n * 3
+  if one.x == 1 {
+    return p.y
+  }
+  p.x = p.y * n
+  p.x + one.y
+}
+
+fn both(n: Int) Int {
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: n }
+  if n > 5 {
+    return n
+  } else {
+    p.x = n * 7
+    if one.x == 1 {
+      return p.x + 1
+    }
+    p.y = n * n
+  }
+  p.x + p.y
+}
+
+fn endless(n: Int) Int {
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: n }
+  for true {
+    p.x = p.x + 1
+    if p.x > 9 {
+      return p.x
+    }
+    if one.x == 2 {
+      p.y = p.x * n
+      break
+    }
+  }
+  p.y + one.y
+}
+
+fn arms(n: Int) Int {
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: n }
+  case n % 3 {
+    0 => return 4,
+    1 => return 5,
+    _ => {
+      p.y = n * 2
+      if one.x == 1 {
+        return p.y
+      }
+      p.x = n * p.y
+    },
+  }
+  p.x + p.y
+}
+
+println(
+  "${odd(1)} ${odd(5)} ${ret(2)} ${ret(8)} ${both(2)} ${both(7)} ${arms(1)} ${arms(2)} ${arms(3)}",
+)
+println("${endless(4)} ${endless(12)}")
+
+// So many conditions in a row that not each can have its own round of simplifying.
+fn many(n: Int) Int {
+  p := P.{ x: n, y: n }
+  one := P.{ x: 1, y: n }
+  if one.x == 2 {
+    println("never 0")
+  }
+  if one.x == 3 {
+    println("never 1")
+  }
+  if one.x == 4 {
+    println("never 2")
+  }
+  if one.x == 5 {
+    println("never 3")
+  }
+  if one.x == 6 {
+    println("never 4")
+  }
+  if one.x == 7 {
+    println("never 5")
+  }
+  if one.x == 8 {
+    println("never 6")
+  }
+  if one.x == 9 {
+    println("never 7")
+  }
+  if n > 5 {
+    return n
+  } else {
+    p.x = n * 7
+    if one.x == 1 {
+      return p.x + 1
+    }
+    p.y = n * n
+  }
+  p.x + p.y
+}
+
+println(many(2))

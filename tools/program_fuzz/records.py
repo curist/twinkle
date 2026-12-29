@@ -847,9 +847,18 @@ class Code:
         T = [f'fn {name}({", ".join(f"{p}: {t}" for p, t in params.items())}) {result} {{']
         P = [f'def {name}({", ".join(params)}):', ' tick(5)']
         if recursive:
-            a = self.variable(result, s) or self.expr(result, s, 1)
-            T.append(f'if n <= 0 {{ return {a[0]} }}')
-            P.append(f' if n <= 0: return {a[1]}')
+            last, t, p = s, [], []
+            if fields_only and self.chance(.6):
+                # The end of the recursion may use the records whole.
+                last = s.inner()
+                for x in s.fields_only:
+                    last[x] = Var(s[x].type, True, s[x].assigned)
+                t, p = self.statements(last, '  ', self.r.randrange(3))
+                if found := self.same_ones(last, 6):
+                    t, p = t + found[0], p + [f'  {found[1][0]}']
+            a = self.variable(result, last) or self.expr(result, last, 1)
+            T += ['if n <= 0 {', *t, f'return {a[0]}', '}']
+            P += [' if n <= 0:', *p, f'  return {a[1]}']
             s.itself = name, types, result
         t, p = self.body(s, result, ' ', self.r.choice([0, 1, 2, 3, 5]))
         self.functions.append((name, types, result))

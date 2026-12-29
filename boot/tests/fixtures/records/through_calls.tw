@@ -156,7 +156,79 @@ fn twice(f: fn(Int, F) Float, g: F) Float {
   f(2, g) + f(3, .{ x: 1.5, n: 2 })
 }
 
+// The end needs the record whole, all others only its fields.
+fn at_end(n: Int, f: F, seen: Vector<F>) Vector<F> {
+  if n == 0 {
+    seen.append(f).append(f)
+  } else {
+    at_end(n - 1, .{ x: f.x, n: f.n + 1 }, seen)
+  }
+}
+
+fn both_at_end(n: Int, f: F, g: F) String {
+  if n == 0 {
+    return "${f == g} ${f == f} ${[f] == [g]} ${f.n} ${g.n}"
+  }
+  h := F.{ x: nan(), n: g.n + 1 }
+  if n % 2 == 0 {
+    both_at_end(n - 1, h, h)
+  } else {
+    both_at_end(n - 1, h, .{ x: h.x, n: h.n })
+  }
+}
+
+fn deep_at_end(n: Int, d: Deep) Deep {
+  if n == 0 {
+    d
+  } else {
+    deep_at_end(
+      n - 1,
+      .{ from: .{ x: d.to.x, n }, to: .{ x: nan(), n: d.steps }, steps: d.steps + 1 },
+    )
+  }
+}
+
+// The loop ends with the record of the round before.
+fn from_loop(n: Int, f: F, seen: Vector<F>) Vector<F> {
+  if n > 0 {
+    return from_loop(n - 1, .{ x: f.x, n }, seen)
+  }
+  g := F.{ x: 0.5, n }
+  for i in n..1 {
+    g = f
+    f = .{ x: nan(), n: i }
+  }
+  seen.append(g)
+}
+
+// The caller has kept what it passed, or a part of it, or has it on some ways only.
+fn kept_by_caller(n: Int) String {
+  f := F.{ x: nan(), n }
+  a := at_end(0, f, [])
+  g := F.{ x: nan(), n }
+  b := at_end(0, g, [g])
+  h := F.{ x: nan(), n }
+  c: Vector<F> = []
+  if n % 2 == 0 {
+    c = at_end(0, h, c)
+  }
+  c = at_end(0, h, c)
+  part := F.{ x: nan(), n }
+  d := deep_at_end(0, .{ from: part, to: part, steps: n })
+  same_one := F.{ x: nan(), n }
+  k := F.{ x: nan(), n }
+  e := from_loop(0, k, [])
+  println("${e[0] == k} ${e[0].n}")
+  "${a[0] == f} ${a[0] == a[1]} ${b[0] == b[1]} ${c.map(fn(x) { x == h })} ${d.from == part} ${d.from
+    == d.to} ${both_at_end(0, same_one, same_one)}"
+}
+
 for n in 1..4 {
+  last_ones := at_end(n, .{ x: nan(), n }, [])
+  println("${last_ones[0] == last_ones[1]} ${last_ones[0].n} ${kept_by_caller(n)}")
+  println(both_at_end(n, .{ x: nan(), n: 0 }, .{ x: 1.0, n: 0 }))
+  end := deep_at_end(n, .{ from: .{ x: 0.5, n: 7 }, to: .{ x: 1.5, n: 8 }, steps: 0 })
+  println("${end.from} ${end.to} ${end.steps} ${end.from == end.from}")
   println("${sum(n, .{ x: 0.5, n: 1 })} ${passed_on(n)}")
   println(last(n, .{ x: nan(), n: 0 }, []))
   println(compared(n, .{ x: nan(), n: 0 }, .{ x: 1.0, n: 0 }))

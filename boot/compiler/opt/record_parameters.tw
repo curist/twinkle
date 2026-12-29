@@ -8,9 +8,9 @@
 //! exports, and everything else that knows nothing of the second version.
 //!
 //! **When there is a second version:**
-//!   - The function never needs the record itself, only fields of it, or it hands the record on to
-//!     itself. Otherwise the second version would have to make the record again, and that would
-//!     be another one: a record with a NaN is equal to itself only.
+//!   - The function only uses fields of the record, or hands it on to itself, on all ways on which
+//!     it calls itself. An end of the recursion may need the record itself, and makes it there: one
+//!     record in place of one for each call.
 //!   - At least as many calls of the function by itself make the record as hand it on, which is
 //!     slower with fields. The same holds for a record in a field, which can be taken by its
 //!     fields as well.
@@ -18,6 +18,13 @@
 //!     objects (see `docs/design/values-in-parts.md`), so each call would make one, where the
 //!     record has one for all.
 //!   - There are few fields, and the function is not large.
+//!
+//! **A record that the second version may make is given away.** A record with a NaN is equal to
+//! itself only, so there must not be two of what was one. A call only passes the fields of such a
+//! record if it does not exist on any way that leads there, if it is in one argument only, and if
+//! nothing uses it after the call. The same holds for the records inside it. So whoever has a record
+//! by its fields is the only one who has it, through any number of calls, and it is made at most
+//! once. Other calls make the record and pass it to the first version.
 //!
 //! **This runs right before `records_in_variables.tw` and uses its walk.** A second version is the
 //! function with the fields of the parameter noted as a record that is not made. The walk tells
@@ -69,8 +76,8 @@ pub fn add_second_versions(module: AnfModule, env: ResolvedEnv, builtins: Builti
     }
     m.functions[next] = true
     case version_of(f, .{ id: next }, m) {
-      .Some((shapes, g)) => {
-        added.versions[f.func_id.id] = .{ func_id: g.func_id, shapes }
+      .Some((version, g)) => {
+        added.versions[f.func_id.id] = version
         added.others[f.func_id.id] = next
         added.others[next] = f.func_id.id
         added.module.functions = .append(g)
@@ -107,8 +114,11 @@ fn is_candidate(f: AnfFunctionDef, env: ResolvedEnv) Bool {
   false
 }
 
+// A type without fields may be one that only its own functions can make, such as a cell.
 fn is_small_record(env: ResolvedEnv, ty: MonoType) Bool {
-  field_types(env, ty).map(fn(types) { types.len() <= max_FIELDS }).unwrap_or(false)
+  field_types(env, ty)
+    .map(fn(types) { types.len() > 0 and types.len() <= max_FIELDS })
+    .unwrap_or(false)
 }
 
 // How many operations there are in `expr`. The count ends when it is over `most`.
@@ -163,16 +173,37 @@ fn own_uses(expr: AnfExpr, id: FuncId, place: Int, param: Atom, out: OwnUses) Ow
 }
 
 // ── Which parameters ────────────────────────────────────────────────
+// A version that never makes a record comes first, as any call that makes the record can use it.
+fn version_of(f: AnfFunctionDef, id: FuncId, m: Module) (Version, AnfFunctionDef)? {
+  case fitting_version(f, id, m, false) {
+    .Some(v) => .Some(v),
+    .None => fitting_version(f, id, m, true),
+  }
+}
+
 // Begins with all records and leaves out what does not fit, until nothing is left to leave out.
-fn version_of(f: AnfFunctionDef, id: FuncId, m: Module) (Vector<Shape>, AnfFunctionDef)? {
-  shapes := first_shapes(f, m.env)
-  for shapes.any(fn(s) { s != .Whole }) {
-    found := try second_version(f, .{ func_id: id, shapes }, m.env, m.builtins)
-    next := fitting(found, shapes, f, m)
-    if next == shapes {
-      return .Some((shapes, found.func))
+// Unless `may_make`, this includes each record that the version would have to make.
+fn fitting_version(f: AnfFunctionDef, id: FuncId, m: Module, may_make: Bool) (
+  Version,
+  AnfFunctionDef,
+)? {
+  version := Version.{ func_id: id, shapes: first_shapes(f, m.env), made: [] }
+  for version.shapes.any(fn(s) { s != .Whole }) {
+    found := try second_version(f, version, m.env, m.builtins)
+    more: Vector<Int> = []
+    if may_make {
+      more = found.needed.keys().filter(fn(n) { !version.made.contains(n) })
+    } else {
+      for n in found.needed.keys() {
+        found.needed[n] = true
+      }
     }
-    shapes = next
+    shapes := fitting(found, version.shapes, f, m)
+    if shapes == version.shapes and more.len() == 0 {
+      return .Some((version, found.func))
+    }
+    version.shapes = shapes
+    version.made = .concat(more)
   }
   .None
 }
@@ -212,7 +243,7 @@ fn fitting(v: SecondVersion, shapes: Vector<Shape>, f: AnfFunctionDef, m: Module
     return together
   }
   not_needed := shapes.map(fn(s) {
-    s.narrowed(fn(n) { !v.needed.has(n) })
+    s.narrowed(fn(n) { !v.needed[n].unwrap_or(false) })
   })
   if not_needed != shapes {
     return not_needed

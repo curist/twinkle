@@ -34,7 +34,7 @@ use compiler.anf_analysis.{collect_pattern_bindings, op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
+use compiler.opt.analysis.{Step, bodies, followed_by, map_operands, next_local_id}
 use compiler.opt.record_facts.{
   RecordFacts, field_types, is_record, is_used_after, is_used_in_or_after, record_facts,
 }
@@ -68,7 +68,14 @@ type Rec = .{
   given: Vector<Int>,
 }
 
-type State = .{ names: Dict<Int, Int>, recs: Dict<Int, Rec> }
+type State = .{
+  names: Dict<Int, Int>,
+  recs: Dict<Int, Rec>,
+  // Whether a way that leads here has called the function that the second version is made of, and
+  // which of the records given to it by their fields were made on one.
+  called: Bool,
+  given_made: Vector<Int>,
+}
 
 // One of the ways that meet at the end of an operation or at the start of a round. `steps` and
 // `moves` are what has to be done at its end, where `mark` is.
@@ -125,8 +132,8 @@ type Walk = .{
   gained: Bool,
   // No plan was found in a reasonable time.
   gave_up: Bool,
-  // The calls that the function makes to itself, and which records given by their fields it needs
-  // whole.
+  // The calls that the function makes to itself, and which records given by their fields it makes.
+  // Those are true that are made on a way that also has such a call.
   own_calls: Dict<Int, OwnCall>,
   given_needed: Dict<Int, Bool>,
 }
@@ -215,7 +222,7 @@ fn is_result(local: LocalId, rest: AnfExpr, is_last: Bool) Bool {
 fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
   .{
     ctx,
-    facts: record_facts(func, ctx.env),
+    facts: record_facts(func, ctx.env, ctx.versions),
     types: func.op_result_mono,
     next: first,
     next_rec: 0,
@@ -223,7 +230,7 @@ fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
     depth: 0,
     body: 0,
     bodies: 0,
-    state: .{ names: Dict.new(), recs: Dict.new() },
+    state: .{ names: Dict.new(), recs: Dict.new(), called: false, given_made: [] },
     steps: [],
     same_as: Dict.new(),
     filled: Dict.new(),
@@ -255,8 +262,9 @@ fn finished(w: Walk, func: AnfFunctionDef, body: AnfExpr, first: Int) AnfFunctio
 }
 
 /// The function as its second version, the calls to itself in it, and which of the records that
-/// it is given by their fields it needs whole. It can only be used if there are none of these, and
-/// if no call hands over some of the records by their fields and others not.
+/// it is given by their fields it makes, with whether it also calls itself on such a way. It can only
+/// be used if `version` says of all these that they are made, and if no call hands over some of the
+/// records by their fields and others not.
 pub type SecondVersion = .{ func: AnfFunctionDef, calls: Vector<OwnCall>, needed: Dict<Int, Bool> }
 
 pub fn second_version(
@@ -521,7 +529,10 @@ fn make(w: Walk, id: Int) Walk {
 
 fn need_given(w: Walk, given: Vector<Int>) Walk {
   for n in given {
-    w.given_needed[n] = true
+    w.given_needed[n] = w.given_needed[n].unwrap_or(false) or w.state.called
+    if !w.state.given_made.contains(n) {
+      w.state.given_made = .append(n)
+    }
   }
   w
 }
@@ -635,6 +646,27 @@ fn walk_body(w: Walk, expr: AnfExpr, state: State) (Walk, AnfExpr, Way?) {
   w1.repeats = outside.repeats
   w1.dead = outside.dead
   (w1, body, way)
+}
+
+// Whether `expr` calls the function and then goes on.
+fn calls_in(expr: AnfExpr, id: Int) Bool {
+  for true {
+    case expr {
+      .Let(_, .ACall(_, _), _, .Return(_)) => return false,
+      .Let(_, op, _, rest) => {
+        is_call := case op {
+          .ACall(.AGlobalFunc(f), _) => f.id == id,
+          _ => bodies(op).any(fn(b) { calls_in(b, id) }),
+        }
+        if is_call {
+          return true
+        }
+        expr = rest
+      },
+      _ => return false,
+    }
+  }
+  false
 }
 
 // How many loops can run the end of `expr` again.
@@ -789,9 +821,7 @@ fn call_version(
   is_own: Bool,
   sp: Span,
 ) Walk {
-  by_fields := collect a in args {
-    w.state.not_made(w.value_of(a))
-  }
+  by_fields := w.can_be_passed(local, args, v)
   all := true
   some := false
   for shape, i in v.shapes {
@@ -806,6 +836,10 @@ fn call_version(
       handed = w.state.handed(shape, w.value_of(args[i]), handed)
     }
     w.own_calls[local.id] = .{ by_fields, handed }
+    w.state.called = true
+    for n in w.state.given_made {
+      w.given_needed[n] = true
+    }
     if some and !all {
       // The version is made anew with other shapes, so this needs no record.
       return w.push(local, op, sp)
@@ -822,6 +856,75 @@ fn call_version(
     atoms = .concat(more)
   }
   w.push(local, .ACall(.AGlobalFunc(v.func_id), atoms), sp)
+}
+
+// Which arguments can be passed by their fields: records that are not made. One that the version may
+// make must not be made on any way that leads here, and nothing else may have it.
+fn can_be_passed(w: Walk, local: LocalId, args: Vector<Atom>, v: Version) Vector<Bool> {
+  by_fields := collect a in args {
+    w.state.not_made(w.value_of(a))
+  }
+  if v.made.len() == 0 or !by_fields.any(fn(b) { b }) {
+    return by_fields
+  }
+  held: Vector<Int> = []
+  for a in args {
+    held = .concat(w.state.unmade_in(w.value_of(a)))
+  }
+  for name, id in w.state.names {
+    if is_used_after(w.facts, name, local.id) {
+      held = .concat(w.state.unmade_in(.Parts(id)))
+    }
+  }
+  collect a, i in args {
+    by_fields[i] and w.state.can_give(v.shapes[i], w.value_of(a), v.made, held)
+  }
+}
+
+// The records in a value, itself included, that are not made. One that is there twice is found twice.
+fn unmade_in(s: State, v: Value) Vector<Int> {
+  case v {
+    .Parts(id) => {
+      r := s.rec(id)
+      out := if r.is_made() {
+        []
+      } else {
+        [id]
+      }
+      for f in r.fields {
+        case f.value {
+          .Some(x) => out = .concat(s.unmade_in(x)),
+          .None => {},
+        }
+      }
+      out
+    },
+    .Plain(_) => [],
+  }
+}
+
+// Whether each part of the value that the version may make, which are those of `made` in the shape,
+// is a record that does not exist and is in `held` only once.
+fn can_give(s: State, shape: Shape, v: Value, made: Vector<Int>, held: Vector<Int>) Bool {
+  case shape {
+    .Whole => true,
+    .Fields(n, parts) => case v {
+      .Plain(_) => !shape.has_one_of(made),
+      .Parts(id) => {
+        r := s.rec(id)
+        if made.contains(n) and (r.made != no or held.filter(fn(h) { h == id }).len() != 1) {
+          return false
+        }
+        for p, i in parts {
+          // A field that is not read yet is one of a record that exists.
+          if !s.can_give(p, r.fields[i].value.unwrap_or(.Plain(.ALitVoid)), made, held) {
+            return false
+          }
+        }
+        true
+      },
+    },
+  }
 }
 
 fn handed(s: State, shape: Shape, v: Value, out: Dict<Int, Handed>) Dict<Int, Handed> {
@@ -1048,7 +1151,8 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
   if in_parts and is_used_after(w.facts, local.id, local.id) {
     names[local.id] = true
   }
-  w.state = .{ names: Dict.new(), recs: Dict.new() }
+  called := ways.any(fn(way) { way.state.called })
+  w.state = .{ names: Dict.new(), recs: Dict.new(), called, given_made: made_on(ways) }
   if names.len() == 0 and !in_parts {
     return (w, false)
   }
@@ -1095,7 +1199,12 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
     }
   }
   w = m.w
-  w.state = .{ names: after, recs: m.recs }
+  w.state = .{
+    names: after,
+    recs: m.recs,
+    called: m.ways.any(fn(way) { way.state.called }),
+    given_made: made_on(m.ways),
+  }
   for way in m.ways {
     value: Atom? = case way.value {
       .Some(.Parts(id)) => if in_parts {
@@ -1108,6 +1217,14 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
     w = .fill(way, value, in_parts)
   }
   (w, in_parts)
+}
+
+fn made_on(ways: Vector<Way>) Vector<Int> {
+  out: Vector<Int> = []
+  for way in ways {
+    out = .concat(way.state.given_made.filter(fn(n) { !out.contains(n) }))
+  }
+  out
 }
 
 fn is_parts(v: Value) Bool {
@@ -1489,6 +1606,10 @@ fn is_one_already(m: Meeting, values: Vector<Value>) Bool {
 
 // ── Loops ───────────────────────────────────────────────────────────
 fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
+  // What a round makes comes after the calls of the round before.
+  if w.ctx.own >= 0 {
+    w.state.called = w.state.called or calls_in(body, w.ctx.own)
+  }
   before := w.state
   steps := w.steps
   needed := w.needed

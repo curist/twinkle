@@ -105,7 +105,13 @@ type PassTiming = .{
   defer_elim: Float,
 }
 
-type FixedPointResult = .{ expr: AnfExpr, rounds: Int, at_cap: Bool, timing: PassTiming }
+type FixedPointResult = .{
+  expr: AnfExpr,
+  types: Dict<Int, MonoType>,
+  rounds: Int,
+  at_cap: Bool,
+  timing: PassTiming,
+}
 
 type FunctionOptimizeResult = .{
   func: AnfFunctionDef,
@@ -143,6 +149,7 @@ fn optimize_function_with_context(func: AnfFunctionDef, ctx: OptimizerContext) F
 
   fixed := run_fixed_point_simplifications(func.body, func.op_result_mono, ctx)
   timing = .add_pass_timing(fixed.timing)
+  func.op_result_mono = fixed.types
   optimized := rebuild_func_with_body(func, fixed.expr)
   .{ func: optimized, timing, rounds: fixed.rounds, at_cap: fixed.at_cap }
 }
@@ -170,6 +177,9 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
     timing.const_fold = timing.const_fold + (td - tc)
     r4 := branch_simplify(cur, types)
     cur = r4.expr
+    for local in r4.never {
+      types[local] = .Never
+    }
     te := date.now()
     timing.branch_simp = timing.branch_simp + (te - td)
 
@@ -178,7 +188,7 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
     }
   }
 
-  .{ expr: cur, rounds: round, at_cap: round >= cap, timing }
+  .{ expr: cur, types, rounds: round, at_cap: round >= cap, timing }
 }
 
 // ── optimize_module ─────────────────────────────────────────────────

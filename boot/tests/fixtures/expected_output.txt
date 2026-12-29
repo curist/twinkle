@@ -1000,6 +1000,10 @@ false
 1100 flags 1403417
 empty 0 0
 top 8931440040 1833810040
+== records/decided_branches.tw
+2 10 6 8 15 7 5 4 4
+10 13
+15
 == records/fields_in_variables.tw
 60 1 50 0 70 | 1 0 0 0 | 2 3;2 5 6,9,5,1
 60 2 50 1 70 | 1 1 1 1 | 2 4;23 5 6,9,5,1
@@ -1634,6 +1638,10 @@ total 314275
 39 16 32
 0 2
 == records/through_calls.tw
+true 1
+true 2 true true true [true, true] true true true true true 1 1
+false true false 1 1
+(1.5 1) (NaN 0) 1 true
 1.5 NaN NaN false true NaN
 [true] true
 10
@@ -1651,6 +1659,10 @@ Ok(65)
 [1]
 5
 19.5
+true 2
+true 4 true true true [true, true, true, true] true true true true true 2 2
+false true false 2 2
+(NaN 1) (NaN 1) 2 true
 4.5 NaN NaN false true NaN
 [false, true] true
 11
@@ -1669,6 +1681,10 @@ Err(q32 at 1)
 [2, 3]
 26
 21.5
+true 3
+true 6 true true true [true, true] true true true true true 3 3
+false true false 3 3
+(NaN 1) (NaN 2) 3 true
 11.5 NaN NaN false true NaN
 [false, false, true] true
 21
@@ -1690,3 +1706,16 @@ Err(q43 at 2)
 == records/inside_another_in_loop.tw
 9
 8
+== records/known_conditions.tw
+0 0 0.5
+10 45 0.5
+0 7 0.5
+1 1 0.5
+10 46 0.5
+5 2 0.5
+5 6 0.5
+10 46 0.5
+6 7 0.5
+7 8 0.5
+10 45 0.5
+6 7 0.5
