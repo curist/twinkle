@@ -4,6 +4,7 @@
 //! textDocument/codeAction response.
 
 use lib.json
+use lib.source.report.{FixEdit, SuggestedFix}
 use lib.text.line_index
 
 use .range.{byte_range_to_lsp_range}
@@ -43,59 +44,56 @@ pub fn code_action(
   json.object(fields)
 }
 
-/// Build quickfix code actions from any diagnostic carrying a `data.fixes`
-/// payload (the uniform shape produced by analyze.fixes_to_json). Each fix
-/// becomes one CodeAction whose WorkspaceEdit applies all of the fix's edits.
-pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector<json.Json>) Vector<
+/// A diagnostic as the client has it, and its fixes in the shape of analyze.fixes_to_json.
+pub type Fixable = .{ shown: json.Json, data: json.Json }
+
+/// Build a quickfix code action from each fix, whose WorkspaceEdit applies all edits of the fix.
+/// Diagnostics with the same fix share the first action.
+pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector<Fixable>) Vector<
   json.Json,
 > {
   actions: Vector<json.Json> = []
+  seen: Dict<String, Bool> = Dict.new()
 
-  for diag in diagnostics {
-    data := case diag.decode(json.field("data", json.raw())) {
-      .Ok(d) => d,
-      .Err(_) => continue,
-    }
-    fixes := case data.decode(json.field("fixes", json.raw().list())) {
-      .Ok(fs) => fs,
-      .Err(_) => continue,
-    }
+  for d in diagnostics {
+    fixes := d.data.decode(json.field("fixes", fix_decoder().list())).unwrap_or([])
 
     for fix in fixes {
-      title := case fix.decode(json.field("title", json.string())) {
-        .Ok(t) => t,
-        .Err(_) => "apply fix",
+      text_edits := collect e in fix.edits {
+        text_edit(byte_range_to_lsp_range(index, e.start, e.end), e.replacement)
       }
-      edit_objs := case fix.decode(json.field("edits", json.raw().list())) {
-        .Ok(es) => es,
-        .Err(_) => continue,
+      edit := workspace_edit(uri, text_edits)
+      key := "${fix.title}\n${edit.stringify()}"
+
+      if text_edits.len() == 0 or seen.has(key) {
+        continue
       }
 
-      text_edits: Vector<json.Json> = []
-
-      for e in edit_objs {
-        start := case e.decode(json.field("start", json.int())) {
-          .Ok(v) => v,
-          .Err(_) => continue,
-        }
-        end := case e.decode(json.field("end", json.int())) {
-          .Ok(v) => v,
-          .Err(_) => continue,
-        }
-        replacement := case e.decode(json.field("replacement", json.string())) {
-          .Ok(v) => v,
-          .Err(_) => continue,
-        }
-        range := byte_range_to_lsp_range(index, start, end)
-        text_edits = .append(text_edit(range, replacement))
-      }
-
-      if text_edits.len() > 0 {
-        ws_edit := workspace_edit(uri, text_edits)
-        actions = .append(code_action(title, quick_fix, ws_edit, [diag], fixes.len() == 1))
-      }
+      seen[key] = true
+      actions = .append(code_action(fix.title, quick_fix, edit, [d.shown], fixes.len() == 1))
     }
   }
 
   actions
+}
+
+fn fix_decoder() json.Decoder<SuggestedFix> {
+  .{
+    run: fn(value: json.Json) Result<SuggestedFix, String> {
+      title := try value.decode(json.field("title", json.string()))
+      edits := try value.decode(json.field("edits", edit_decoder().list()))
+      .Ok(.{ title, edits })
+    },
+  }
+}
+
+fn edit_decoder() json.Decoder<FixEdit> {
+  .{
+    run: fn(value: json.Json) Result<FixEdit, String> {
+      start := try value.decode(json.field("start", json.int()))
+      end := try value.decode(json.field("end", json.int()))
+      replacement := try value.decode(json.field("replacement", json.string()))
+      .Ok(.{ start, end, replacement })
+    },
+  }
 }

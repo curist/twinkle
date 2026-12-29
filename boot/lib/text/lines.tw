@@ -61,22 +61,34 @@ pub fn is_in_line_string(source: String, offset: Int) Bool {
   source.slice(line_start(source, offset), offset).trim_start().starts_with("\\\\")
 }
 
+/// The start of the line below the one with `offset`, or the end of the text.
+pub fn next_line(source: String, offset: Int) Int {
+  at := line_end(source, offset)
+
+  if at < source.len() and source[at] == '\r' {
+    at = .inc()
+  }
+
+  if at < source.len() and source[at] == '\n' {
+    at = .inc()
+  }
+
+  at
+}
+
 /// Where to cut if everything from `start` to `end` goes: if nothing is left on the line, its
 /// line break goes too.
 pub fn end_of_removed(source: String, start: Int, end: Int) Int {
-  rest := line_end(source, end)
+  rest := source.slice(end, line_end(source, end))
 
-  if line_start(source, start) != start or source.slice(end, rest).trim() != "" {
-    return end
+  if line_start(source, start) != start or rest.trim() != "" {
+    end
+  } else {
+    next_line(source, end)
   }
+}
 
-  if rest < source.len() and source[rest] == '\r' {
-    rest = .inc()
-  }
-
-  if rest < source.len() and source[rest] == '\n' {
-    rest = .inc()
-  }
-
-  rest
+/// A text whose lines end in `\n`, with another line end.
+pub fn with_newlines(text: String, newline: String) String {
+  text.split("\n").join(newline)
 }

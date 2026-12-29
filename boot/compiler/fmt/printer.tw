@@ -467,14 +467,16 @@ fn sort_uses(uses: Vector<UseDecl>) Vector<UseDecl> {
   uses.sort_by(fn(a, b) { import_sort_key(a).compare(import_sort_key(b)) })
 }
 
-fn import_sort_key(decl: UseDecl) String {
+/// Neighbouring imports are printed in the order of this.
+pub fn import_sort_key(decl: UseDecl) String {
   group := import_group(decl).to_string()
   path := decl.path.join(".")
   variant := import_variant_order(decl).to_string()
   "${group}:${path}:${variant}"
 }
 
-fn import_group(decl: UseDecl) Int {
+/// An empty line goes between imports of different groups.
+pub fn import_group(decl: UseDecl) Int {
   cond {
     decl.is_stdlib => 0,
     decl.is_relative => 2,

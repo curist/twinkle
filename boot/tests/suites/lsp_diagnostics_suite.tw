@@ -23,6 +23,7 @@ pub fn suite() runner.Suite {
           message: "bad",
           stage: "check",
           data: .None,
+          kind: .None,
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(2), index, [diag])
         try assert.equal(
@@ -79,6 +80,7 @@ pub fn suite() runner.Suite {
           message: "unused import: B",
           stage: "import",
           data: .Some(data),
+          kind: .None,
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
         params := try json.decode(out, json.field("params", json.raw()))
@@ -111,6 +113,7 @@ pub fn suite() runner.Suite {
           message: "bad",
           stage: "check",
           data: .None,
+          kind: .None,
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
         params := try json.decode(out, json.field("params", json.raw()))

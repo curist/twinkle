@@ -1,0 +1,828 @@
+//! Imports for a name that nothing in the file declares.
+//!
+//! The modules that the last check has read are known already. Others are the standard library,
+//! and a limited number of files of the project that no program uses yet.
+
+use @std.fs
+use @std.path
+
+use compiler.ast.{ImportItem, Module, TypeDecl, UseDecl, pattern_leaf_idents}
+use compiler.imports
+use compiler.lexer
+use compiler.parser
+use compiler.query.ast_path
+use compiler.query.cache
+use compiler.resolver.{ResolvedEnv}
+use lib.module.core_lib
+use lib.module.loader
+use lib.source.diagnostics.{DiagKind, has_errors}
+use lib.source.report.{FixEdit, SuggestedFix}
+use lib.source.span.{Span}
+
+use .import_edit
+
+/// How many modules are offered for one name.
+max_offered := 5
+
+/// How much is read of a project beside the modules that are known.
+max_folders := 40
+
+max_files := 200
+
+/// The file with the error, by its canonical path.
+pub type ImportContext = .{ store: cache.Store, file: String, project_root: String }
+
+/// A variant as it is used, with payloads or without.
+type VariantUse = .{ name: String, has_payload: Bool }
+
+type TypeUse = {
+  // As a type, with type arguments or without.
+  Annotation(.{ has_args: Bool }),
+  // `Point.{ .. }`
+  Record,
+  Variant(VariantUse),
+}
+
+/// What the name must be to fit where it is used.
+type Wanted = {
+  FunctionOrValue(String),
+  // The module, or a value with fields and methods.
+  ModuleOrValue(.{ module: String, member: String }),
+  ModuleType(.{ module: String, name: String, used: TypeUse }),
+  Type(.{ name: String, used: TypeUse }),
+  // A variant without its type, and where the type has to go.
+  Unqualified(.{ variant: VariantUse, at: Int, joined_with: String }),
+}
+
+type Exporter = .{ path: String, parsed: cache.ParsedModule }
+
+/// A module that can be imported, with what to import from it. No item stands for the module.
+type Candidate = .{ from: Exporter, item: String? }
+
+/// Every fix for the diagnostic that makes its name known, the most likely first. There are none
+/// for an error that is not about an unknown name.
+pub fn import_fixes(ctx: ImportContext, kind: DiagKind) Vector<SuggestedFix> {
+  parsed := case ctx.store.latest_parsed(ctx.file) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  wanted := case wanted_by(kind, parsed) {
+    .Some(found) => found,
+    .None => return [],
+  }
+
+  case wanted {
+    .Unqualified(u) => {
+      in_reach := ctx.qualified_in_reach(parsed, u.variant, u.at, u.joined_with)
+
+      if in_reach.len() > 0 {
+        return in_reach
+      }
+    },
+    _ => {},
+  }
+
+  bound := bound_names(parsed.module)
+  candidates := ctx
+    .exporters(wanted, parsed)
+    .fold([], fn(all: Vector<Candidate>, from) { all.concat(ctx.candidates_in(from, wanted)) })
+  usable := candidates.filter(fn(c) { !bound.has(c.item.unwrap_or(path.stem(c.from.path))) })
+  collect c in ctx.best_first(usable, parsed) {
+    decl := ctx.import_of(c, parsed)
+    import_edit := ctx.edit_for(c, decl, parsed)
+    label := imports.format_import_path(decl)
+
+    fix: SuggestedFix = case c.item {
+      .Some(name) => case wanted {
+        .Unqualified(u) => .{
+          title: "use `${name}.${u.variant.name}` from `${label}`",
+          edits: [import_edit, qualification(name, u.at, u.joined_with)],
+        },
+        _ => .{ title: "import `${name}` from `${label}`", edits: [import_edit] },
+      },
+      .None => .{ title: "import `${label}`", edits: [import_edit] },
+    }
+    fix
+  }
+}
+
+// ── What is wanted ──────────────────────────────────────────────────
+fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
+  source := parsed.source
+
+  case kind {
+    .Error(.UndefinedVar(d)) => {
+      if is_rebound(parsed.module, d.name, d.span) or !has_at(source, d.span.start, d.name) {
+        return .None
+      }
+
+      end := d.span.start + d.name.len()
+      is_type := d.name[0].is_upper()
+
+      case member_after(source, end) {
+        .Some(member) => cond {
+          is_type and member[0].is_upper() => .Some(
+            .Type(.{ name: d.name, used: .Variant(variant_use(source, end, member)) }),
+          ),
+          is_type => .None,
+          member[0].is_upper() => .Some(module_type_use(source, end, d.name, member)),
+          _ => .Some(.ModuleOrValue(.{ module: d.name, member })),
+        },
+        .None => if is_type {
+          has_payload := byte_at(source, end) == .Some('(')
+          .Some(
+            .Unqualified(
+              .{ variant: .{ name: d.name, has_payload }, at: d.span.start, joined_with: "." },
+            ),
+          )
+        } else {
+          .Some(.FunctionOrValue(d.name))
+        },
+      }
+    },
+    .Error(.UndefinedType(d)) => {
+      if !has_at(source, d.span.start, d.name) {
+        return .None
+      }
+
+      end := d.span.start + d.name.len()
+      used: TypeUse = if has_at(source, end, ".{") {
+        .Record
+      } else {
+        .Annotation(.{ has_args: byte_at(source, end) == .Some('<') })
+      }
+      names := d.name.split(".")
+
+      case names.len() {
+        1 => .Some(.Type(.{ name: d.name, used })),
+        2 => .Some(.ModuleType(.{ module: names[0], name: names[1], used })),
+        _ => .None,
+      }
+    },
+    .Error(.CannotSynthesize(d)) => {
+      // `.Some` and the like have no type that a module exports.
+      if !d.form.starts_with(".")
+        or !has_at(source, d.span.start, d.form)
+        or ["", ".Some", ".None", ".Ok", ".Err"].contains(d.form) {
+        return .None
+      }
+
+      name := d.form.slice(1, d.form.len())
+      if !name[0].is_upper() {
+        return .None
+      }
+
+      has_payload := byte_at(source, d.span.start + d.form.len()) == .Some('(')
+      .Some(.Unqualified(.{ variant: .{ name, has_payload }, at: d.span.start, joined_with: "" }))
+    },
+    _ => .None,
+  }
+}
+
+// `shapes.Shape.Circle(..)` or `shapes.Shape.{ .. }`.
+fn module_type_use(source: String, end: Int, module: String, name: String) Wanted {
+  after := end + 1 + name.len()
+  used: TypeUse = case member_after(source, after) {
+    .Some(variant) => .Variant(variant_use(source, after, variant)),
+    .None => .Record,
+  }
+  .ModuleType(.{ module, name, used })
+}
+
+fn variant_use(source: String, base_end: Int, name: String) VariantUse {
+  .{ name, has_payload: byte_at(source, base_end + 1 + name.len()) == .Some('(') }
+}
+
+// Whether the statement with the name gives it another value. That is an error for an import.
+fn is_rebound(module: Module, name: String, span: Span) Bool {
+  ast_path.find_path(module, span.start).nodes.any(fn(node) {
+    case node {
+      .Stmt(.Let(ls)) => ls.is_rebind and ls.name == name and ls.name_span.contains(span.start),
+      .Expr(e) => case e.kind {
+        .Binary(.Assign, target, _) => target.span.contains(span.start),
+        _ => false,
+      },
+      _ => false,
+    }
+  })
+}
+
+// ── The source around an offset ─────────────────────────────────────
+fn byte_at(source: String, offset: Int) Byte? {
+  if offset >= 0 and offset < source.len() {
+    .Some(source[offset])
+  } else {
+    .None
+  }
+}
+
+fn has_at(source: String, offset: Int, text: String) Bool {
+  offset + text.len() <= source.len() and source.slice(offset, offset + text.len()) == text
+}
+
+// The name after a `.` that belongs to what ends at `offset`. It can be on the next line.
+fn member_after(source: String, offset: Int) String? {
+  dot := offset
+
+  for byte_at(source, dot).map(fn(b) { b.is_space() }).unwrap_or(false) {
+    dot = .inc()
+  }
+
+  end := dot + 1
+
+  for byte_at(source, end).map(is_name_byte).unwrap_or(false) {
+    end = .inc()
+  }
+
+  if byte_at(source, dot) != .Some('.') or end == dot + 1 {
+    return .None
+  }
+
+  name := source.slice(dot + 1, end)
+
+  // On the next line, `.Circle` starts a statement.
+  if dot > offset and name[0].is_upper() {
+    .None
+  } else {
+    .Some(name)
+  }
+}
+
+fn is_name_byte(b: Byte) Bool {
+  b.is_alnum() or b == '_'
+}
+
+// ── What modules export ─────────────────────────────────────────────
+fn candidates_in(ctx: ImportContext, from: Exporter, wanted: Wanted) Vector<Candidate> {
+  module := from.parsed.module
+  stem := path.stem(from.path)
+
+  case wanted {
+    .FunctionOrValue(name) => if exports_function(module, name) or exports_value(module, name) {
+      [.{ from, item: .Some(name) }]
+    } else {
+      []
+    },
+    .ModuleOrValue(w) => cond {
+      stem == w.module and (exports_function(module, w.member) or exports_value(module, w.member)) => [
+        .{ from, item: .None },
+      ],
+      exports_value(module, w.module) => [.{ from, item: .Some(w.module) }],
+      _ => [],
+    },
+    .ModuleType(w) => if stem == w.module and ctx.types_for(from, .Some(w.name), w.used).len() > 0 {
+      [.{ from, item: .None }]
+    } else {
+      []
+    },
+    .Type(w) => ctx
+      .types_for(from, .Some(w.name), w.used)
+      .map(fn(name) {
+        Candidate.{ from, item: .Some(name) }
+      }),
+    .Unqualified(w) => ctx
+      .types_for(from, .None, .Variant(w.variant))
+      .map(fn(name) {
+        Candidate.{ from, item: .Some(name) }
+      }),
+  }
+}
+
+fn exports_function(module: Module, name: String) Bool {
+  module.items.any(fn(item) {
+    case item {
+      .Function(decl) => decl.is_pub and decl.name == name,
+      _ => false,
+    }
+  })
+}
+
+fn exports_value(module: Module, name: String) Bool {
+  module.items.any(fn(item) {
+    case item {
+      .Stmt(.Let(ls)) => ls.is_pub and ls.name == name,
+      _ => false,
+    }
+  })
+}
+
+// The names of the public types that can be used like this, all of them or those called `name`.
+fn types_for(ctx: ImportContext, from: Exporter, name: String?, used: TypeUse) Vector<String> {
+  collect item in from.parsed.module.items {
+    case item {
+      .Type(decl) => {
+        if !decl.is_pub
+          or name.map(fn(n) { n != decl.name }).unwrap_or(false)
+          or !ctx.type_fits(from.path, decl, used) {
+          continue
+        }
+
+        decl.name
+      },
+      .ExternType(decl) => {
+        if !decl.is_pub or name != .Some(decl.name) or used != .Annotation(.{ has_args: false }) {
+          continue
+        }
+
+        decl.name
+      },
+      _ => continue,
+    }
+  }
+}
+
+fn type_fits(ctx: ImportContext, file: String, decl: TypeDecl, used: TypeUse) Bool {
+  case used {
+    .Annotation(a) => a.has_args == decl.type_params.len() > 0,
+    .Record => case decl.def {
+      .Record(_) => true,
+      .Alias(_) => true,
+      _ => false,
+    },
+    .Variant(v) => case decl.def {
+      .Sum(variants) => variants.any(fn(d) { d.name == v.name
+        and d.fields.len() > 0 == v.has_payload }),
+      .Alias(_) => ctx.store
+        .latest_typed(file)
+        .map(fn(typed) { alias_has_variant(typed.env, decl.name, v) })
+        .unwrap_or(false),
+      _ => false,
+    },
+  }
+}
+
+fn alias_has_variant(env: ResolvedEnv, name: String, used: VariantUse) Bool {
+  entry := case env.lookup_type(name) {
+    .Some(found) => found,
+    .None => return false,
+  }
+
+  case env.lookup_type_def(env.method_source_tid(entry)) {
+    .Some(.Sum(_, _, variants)) => variants.any(fn(v) { v.name == used.name
+      and v.fields.len() > 0 == used.has_payload }),
+    _ => false,
+  }
+}
+
+// ── The file itself ─────────────────────────────────────────────────
+// The names that the top level of the module declares or imports.
+fn bound_names(module: Module) Dict<String, Bool> {
+  bound: Dict<String, Bool> = Dict.new()
+
+  for item in module.items {
+    names: Vector<String> = case item {
+      .Function(decl) => [decl.name],
+      .Type(decl) => [decl.name],
+      .ExternType(decl) => [decl.name],
+      .ExternFunction(decl) => [decl.module],
+      .Stmt(.Let(ls)) => [ls.name],
+      .Stmt(.LetPattern(ls)) => pattern_leaf_idents(ls.pattern),
+      .Use(decl) => case decl.items {
+        .Some(items) => items.map(bound_name),
+        .None => [imports.module_alias(decl)],
+      },
+      _ => [],
+    }
+
+    for name in names {
+      bound[name] = true
+    }
+  }
+
+  bound
+}
+
+fn bound_name(item: ImportItem) String {
+  (name, alias, _) := item.parts()
+  alias.unwrap_or(name)
+}
+
+// The variant with the type before it, for the types that the file can name already.
+fn qualified_in_reach(
+  ctx: ImportContext,
+  parsed: cache.ParsedModule,
+  variant: VariantUse,
+  at: Int,
+  joined_with: String,
+) Vector<SuggestedFix> {
+  names: Vector<String> = []
+
+  for item in parsed.module.items {
+    case item {
+      .Type(decl) => if ctx.type_fits(ctx.file, decl, .Variant(variant)) {
+        names = .append(decl.name)
+      },
+      .Use(decl) => names = .concat(ctx.imported_types_with(decl, variant)),
+      _ => {},
+    }
+  }
+
+  collect name in names {
+    .{ title: "use `${name}.${variant.name}`", edits: [qualification(name, at, joined_with)] }
+  }
+}
+
+fn imported_types_with(ctx: ImportContext, decl: UseDecl, variant: VariantUse) Vector<String> {
+  file := ctx.module_of(decl)
+  parsed := case ctx.store.latest_parsed(file) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  types := ctx.types_for(.{ path: file, parsed }, .None, .Variant(variant))
+
+  case decl.items {
+    .None => types.map(fn(name) {
+      "${imports.module_alias(decl)}.${name}"
+    }),
+    .Some(items) => collect item in items {
+      (name, _, _) := item.parts()
+
+      if !types.contains(name) {
+        continue
+      }
+
+      bound_name(item)
+    },
+  }
+}
+
+fn qualification(type_name: String, at: Int, joined_with: String) FixEdit {
+  .{ start: at, end: at, replacement: "${type_name}${joined_with}" }
+}
+
+// ── The import ──────────────────────────────────────────────────────
+fn module_of(ctx: ImportContext, decl: UseDecl) String {
+  imports.module_of_use(decl, ctx.file, ctx.project_root)
+}
+
+fn uses_in(module: Module) Vector<UseDecl> {
+  collect item in module.items {
+    case item {
+      .Use(decl) => decl,
+      _ => continue,
+    }
+  }
+}
+
+// The import without its items, with the path as the project's files write it.
+fn import_of(ctx: ImportContext, c: Candidate, own: cache.ParsedModule) UseDecl {
+  bare := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: [],
+    alias: .None,
+    items: .None,
+    span: .{ file_id: 0, start: 0, end: 0 },
+  }
+
+  case uses_in(own.module).find(fn(decl) { ctx.module_of(decl) == c.from.path }) {
+    .Some(decl) => {
+      bare.is_stdlib = decl.is_stdlib
+      bare.is_relative = decl.is_relative
+      bare.path = decl.path
+      return bare
+    },
+    .None => {},
+  }
+
+  if is_std(c.from.path) {
+    bare.is_stdlib = true
+    bare.path = ["std"].concat(segments_below(c.from.path, loader.resolve_stdlib_root()))
+  } else if path.dirname(c.from.path) == path.dirname(ctx.file)
+    and ctx.writes_siblings_relative(own) {
+    bare.is_relative = true
+    bare.path = [path.stem(c.from.path)]
+  } else {
+    bare.path = segments_below(c.from.path, ctx.project_root)
+  }
+
+  bare
+}
+
+// Whether files import those of their own folder with `use .sibling`. The file itself decides if
+// it has such an import, and the majority in the project otherwise.
+fn writes_siblings_relative(ctx: ImportContext, own: cache.ParsedModule) Bool {
+  in_own := ctx.relative_siblings(ctx.file, own.module)
+
+  if in_own != 0 {
+    return in_own > 0
+  }
+
+  total := 0
+
+  for file in ctx.store.parsed.keys() {
+    if !ctx.is_in_project(file) {
+      continue
+    }
+
+    case ctx.store.latest_parsed(file) {
+      .Some(parsed) => total = total + ctx.relative_siblings(file, parsed.module),
+      .None => {},
+    }
+  }
+
+  total > 0
+}
+
+// The number of imports of siblings that are relative, less those that are not.
+fn relative_siblings(ctx: ImportContext, file: String, module: Module) Int {
+  folder := segments_below(file, ctx.project_root).drop_last()
+
+  uses_in(module).fold(
+    0,
+    fn(total, decl) {
+      cond {
+        decl.is_stdlib => total,
+        decl.is_relative => if decl.path.len() == 1 {
+          total + 1
+        } else {
+          total
+        },
+        decl.path.drop_last() == folder => total - 1,
+        _ => total,
+      }
+    },
+  )
+}
+
+fn edit_for(ctx: ImportContext, c: Candidate, decl: UseDecl, own: cache.ParsedModule) FixEdit {
+  name := case c.item {
+    .Some(found) => found,
+    .None => return import_edit.insert_import(own.module, decl, own.source),
+  }
+  item: ImportItem = if name[0].is_upper() {
+    .Type(.{ name, alias: .None, span: decl.span })
+  } else {
+    .Value(.{ name, alias: .None, span: decl.span })
+  }
+  selective := uses_in(own.module).find(fn(d) { d.items.is_some()
+    and ctx.module_of(d) == c.from.path })
+
+  case selective {
+    .Some(found) => import_edit.extend_import(found, [item], own.source),
+    .None => {
+      decl.items = .Some([item])
+      import_edit.insert_import(own.module, decl, own.source)
+    },
+  }
+}
+
+// ── Which modules there are ─────────────────────────────────────────
+fn is_std(file: String) Bool {
+  file.starts_with("${loader.resolve_stdlib_root()}/")
+}
+
+fn is_in_project(ctx: ImportContext, file: String) Bool {
+  file.starts_with("${ctx.project_root}/") and !file.starts_with("${core_lib.root}/")
+}
+
+// The path of a module below `root`, as an import writes it.
+fn segments_below(file: String, root: String) Vector<String> {
+  below := file.slice(root.len() + 1, file.len())
+  below.slice(0, below.len() - path.extension(below).len()).split("/")
+}
+
+fn has_module_name(segments: Vector<String>) Bool {
+  segments.all(fn(s) { s != ""
+    and (s[0].is_lower() or s[0] == '_') and s.utf8_bytes().all(is_name_byte) })
+}
+
+// The modules that may export what is wanted.
+fn exporters(ctx: ImportContext, wanted: Wanted, own: cache.ParsedModule) Vector<Exporter> {
+  library := std_modules()
+  internal := internal_std_modules(library)
+  known := collect file in ctx.store.parsed.keys() {
+    if file == ctx.file or !(is_std(file) or ctx.is_in_project(file)) {
+      continue
+    }
+
+    case ctx.store.latest_parsed(file) {
+      .Some(parsed) => Exporter.{ path: file, parsed },
+      .None => continue,
+    }
+  }
+  read := collect file in library.concat(ctx.unknown_files()) {
+    if ctx.store.parsed.has(file) {
+      continue
+    }
+
+    source := case core_lib.read_text(file) {
+      .Some(text) => text,
+      .None => case fs.read_text(file) {
+        .Ok(text) => text,
+        .Err(_) => continue,
+      },
+    }
+
+    if !may_export(file, source, wanted) {
+      continue
+    }
+
+    lexed := lexer.lex(source, 0)
+    parsed := parser.parse_tokens(source, 0, lexed.value, lexed.diagnostics)
+    Exporter.{
+      path: file,
+      parsed: .{ source, module: parsed.value, diagnostics: parsed.diagnostics },
+    }
+  }
+  known
+    .concat(read)
+    .filter(fn(from) {
+      root := if is_std(from.path) {
+        loader.resolve_stdlib_root()
+      } else {
+        ctx.project_root
+      }
+      !internal.has(from.path)
+        and has_module_name(segments_below(from.path, root))
+        and !has_errors(from.parsed.diagnostics)
+    })
+}
+
+// Whether it is worth to parse the file.
+fn may_export(file: String, source: String, wanted: Wanted) Bool {
+  case wanted {
+    .FunctionOrValue(name) => source.contains(name),
+    .ModuleOrValue(w) => source.contains(w.module)
+      or path.stem(file) == w.module and source.contains(w.member),
+    .ModuleType(w) => path.stem(file) == w.module and source.contains(w.name),
+    .Type(w) => source.contains(w.name),
+    .Unqualified(w) => source.contains(w.variant.name),
+  }
+}
+
+fn std_modules() Vector<String> {
+  root := loader.resolve_stdlib_root()
+  files: Vector<String> = []
+
+  for name in core_lib.list_dir(root).unwrap_or([]) {
+    at := path.join(root, name)
+    files = .append(at)
+    files = .concat(core_lib.list_dir(at).unwrap_or([]).map(fn(inner) { path.join(at, inner) }))
+  }
+
+  files.filter(fn(file) { path.extension(file) == ".tw" })
+}
+
+// The library imports its own parts with `use .part`. Others are not meant to use those.
+fn internal_std_modules(files: Vector<String>) Dict<String, Bool> {
+  found: Dict<String, Bool> = Dict.new()
+
+  for file in files {
+    for line in core_lib.read_text(file).unwrap_or("").split("\n") {
+      if line.starts_with("use .") {
+        name := line.slice(5, line.len()).split(" ")[0].split(".{")[0]
+        found[loader.resolve_relative_module_path(file, name.split("."))] = true
+      }
+    }
+  }
+
+  found
+}
+
+// The files of the project that are not known, as far as the limits go. The folder of the file
+// comes first.
+fn unknown_files(ctx: ImportContext) Vector<String> {
+  files: Vector<String> = []
+  folders := [path.dirname(ctx.file), ctx.project_root]
+  seen: Dict<String, Bool> = Dict.new()
+  next := 0
+
+  for next < folders.len() and seen.len() < max_folders and files.len() < max_files {
+    folder := folders[next]
+    next = .inc()
+
+    if seen.has(folder) or folder != ctx.project_root and !ctx.is_in_project(folder) {
+      continue
+    }
+
+    seen[folder] = true
+    entries := fs.list_dir(folder).unwrap_or([])
+
+    // Imports in another project start at its own root.
+    if folder != ctx.project_root and entries.any(fn(e) { e.name == project_file }) {
+      continue
+    }
+
+    for entry in entries {
+      at := path.join(folder, entry.name)
+
+      case entry.kind {
+        .Dir => if has_module_name([entry.name]) and !skipped_folders.contains(entry.name) {
+          folders = .append(at)
+        },
+        .File => if path.extension(entry.name) == ".tw" and !ctx.store.parsed.has(at) {
+          files = .append(at)
+        },
+        .Other => {},
+      }
+    }
+  }
+
+  files
+}
+
+project_file := "twinkle.toml"
+
+skipped_folders := ["node_modules", "target"]
+
+// ── The order ───────────────────────────────────────────────────────
+type Rank = .{ is_imported: Bool, uses: Int, is_sibling: Bool, is_std: Bool }
+
+// A module that the file or many others import comes first, then one of the same folder.
+fn best_first(ctx: ImportContext, candidates: Vector<Candidate>, own: cache.ParsedModule) Vector<
+  Candidate,
+> {
+  imported := uses_in(own.module).map(fn(decl) { ctx.module_of(decl) })
+  uses := ctx.count_uses(candidates)
+  ranked := collect c in candidates {
+    rank := Rank.{
+      is_imported: imported.contains(c.from.path),
+      uses: uses[c.from.path].unwrap_or(0),
+      is_sibling: path.dirname(c.from.path) == path.dirname(ctx.file),
+      is_std: is_std(c.from.path),
+    }
+    (rank, c)
+  }
+  sorted := ranked.sort_by(fn(a, b) {
+    (rank_a, first) := a
+    (rank_b, second) := b
+    cond {
+      rank_a.is_imported != rank_b.is_imported => before_if(rank_a.is_imported),
+      rank_a.uses != rank_b.uses => rank_b.uses.compare(rank_a.uses),
+      rank_a.is_sibling != rank_b.is_sibling => before_if(rank_a.is_sibling),
+      rank_a.is_std != rank_b.is_std => before_if(rank_b.is_std),
+      _ => first.from.path.compare(second.from.path),
+    }
+  })
+  found: Vector<Candidate> = []
+
+  for (_, c) in sorted {
+    if found.len() == max_offered {
+      break
+    }
+
+    if !ctx.is_in_nested_project(c.from.path) {
+      found = .append(c)
+    }
+  }
+
+  found
+}
+
+fn before_if(condition: Bool) Order {
+  if condition {
+    .Lt
+  } else {
+    .Gt
+  }
+}
+
+// How many modules of the project import each candidate.
+fn count_uses(ctx: ImportContext, candidates: Vector<Candidate>) Dict<String, Int> {
+  counts: Dict<String, Int> = Dict.new()
+
+  if candidates.len() < 2 {
+    return counts
+  }
+
+  stems: Dict<String, Bool> = Dict.new()
+
+  for c in candidates {
+    stems[path.stem(c.from.path)] = true
+  }
+
+  for file in ctx.store.parsed.keys() {
+    if !ctx.is_in_project(file) {
+      continue
+    }
+
+    module := case ctx.store.latest_parsed(file) {
+      .Some(parsed) => parsed.module,
+      .None => continue,
+    }
+
+    for decl in uses_in(module) {
+      if decl.path.len() > 0 and stems.has(decl.path[decl.path.len() - 1]) {
+        to := imports.module_of_use(decl, file, ctx.project_root)
+        counts[to] = counts[to].unwrap_or(0) + 1
+      }
+    }
+  }
+
+  counts
+}
+
+fn is_in_nested_project(ctx: ImportContext, file: String) Bool {
+  folder := path.dirname(file)
+
+  for !is_std(file) and folder.len() > ctx.project_root.len() {
+    if fs.exists(path.join(folder, project_file)) {
+      return true
+    }
+
+    folder = path.dirname(folder)
+  }
+
+  false
+}

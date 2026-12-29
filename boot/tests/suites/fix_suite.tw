@@ -101,11 +101,8 @@ pub fn suite() runner.Suite {
           .Some(j) => j,
           .None => return assert.fail("expected data"),
         }
-        diag_json := json.object([
-          json.kv("message", .Str("non-exhaustive match")),
-          json.kv("data", data),
-        ])
-        actions := code_action.fix_actions("file:///a.tw", index, [diag_json])
+        diag_json := json.object([json.kv("message", .Str("non-exhaustive match"))])
+        actions := code_action.fix_actions("file:///a.tw", index, [.{ shown: diag_json, data }])
         try assert.equal(actions.len(), 1)
         title := try json.decode(actions[0], json.field("title", json.string()))
         try assert.equal(title, "add missing arms: .Circle, .UnitSquare")

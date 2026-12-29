@@ -209,6 +209,11 @@ pub fn make_canonical_roots(project_root: String) CanonicalRoots {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
+/// The canonical path of the module that `decl` in `file` names, whether or not it exists.
+pub fn module_of_use(decl: UseDecl, file: String, project_root: String) String {
+  path.normalize(resolve_import_path(decl, file, project_root, loader.resolve_stdlib_root()))
+}
+
 /// Resolve a UseDecl to a file path based on its kind.
 fn resolve_import_path(
   decl: UseDecl,
@@ -229,7 +234,7 @@ pub fn canonical_module_path(path_str: String, roots: CanonicalRoots) String {
 
 /// Compute the effective module alias from a UseDecl.
 /// Uses explicit `as alias` if present, otherwise the last path segment.
-fn module_alias(decl: UseDecl) String {
+pub fn module_alias(decl: UseDecl) String {
   fallback := if decl.path.len() > 0 {
     decl.path[decl.path.len() - 1]
   } else {
@@ -239,7 +244,7 @@ fn module_alias(decl: UseDecl) String {
 }
 
 /// Format an import path for error messages.
-fn format_import_path(decl: UseDecl) String {
+pub fn format_import_path(decl: UseDecl) String {
   joined := decl.path.join(".")
 
   cond {

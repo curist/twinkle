@@ -29,6 +29,8 @@ pub type Diagnostic = .{
   message: String,
   stage: String,
   data: Json?,
+  // There is none if the file could not even be found.
+  kind: DiagKind?,
 }
 
 pub type DocumentInput = .{ uri: String, text: String, version: Int? }
@@ -204,6 +206,7 @@ fn convert_analysis_diags(diags: Vector<analyze.AnalysisDiag>) Vector<Diagnostic
       message: message_with_help(d.kind),
       stage: d.stage,
       data: d.data,
+      kind: .Some(d.kind),
     }
   }
 }
@@ -342,7 +345,7 @@ fn group_diagnostics(diagnostics: Vector<Diagnostic>, open_documents: Vector<Doc
 }
 
 fn synthetic_diagnostic(uri: String, version: Int?, stage: String, message: String) Diagnostic {
-  .{ uri, version, span: .None, severity: .Error, message, stage, data: .None }
+  .{ uri, version, span: .None, severity: .Error, message, stage, data: .None, kind: .None }
 }
 
 pub fn convert_diagnostics(input: DocumentInput, stage: String, diagnostics: Vector<DiagKind>) Vector<
@@ -357,6 +360,7 @@ pub fn convert_diagnostics(input: DocumentInput, stage: String, diagnostics: Vec
       message: message_with_help(d),
       stage,
       data: .None,
+      kind: .Some(d),
     }
   }
 }

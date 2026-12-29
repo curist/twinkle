@@ -11,6 +11,7 @@ use compiler.fmt.formatter
 use compiler.imports
 use compiler.lexer
 use compiler.parser
+use compiler.query.analyze.{fixes_to_json}
 use compiler.query.cache as query_cache
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
@@ -19,6 +20,7 @@ use compiler.query.document_highlight as query_document_highlight
 use compiler.query.document_symbols as query_document_symbols
 use compiler.query.folding_range as query_folding_range
 use compiler.query.hover as query_hover
+use compiler.query.import_fixes.{ImportContext}
 use compiler.query.inlay_hints as query_inlay_hints
 use compiler.query.progress.{ProgressSink}
 use compiler.query.references as query_references
@@ -766,12 +768,29 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     return state.empty_array_response_step(req)
   }
 
-  found := state.diagnostics_for_actions(doc, action_params)
-  shown := collect d in found {
-    lsp_diagnostics.diagnostic_to_json(doc.index, d)
+  fixable := collect d in state.diagnostics_for_actions(doc, action_params) {
+    data := case d.data {
+      .Some(found) => found,
+      .None => case state.import_fixes(doc, d) {
+        .Some(found) => found,
+        .None => continue,
+      },
+    }
+    lsp_code_action.Fixable.{ shown: lsp_diagnostics.diagnostic_to_json(doc.index, d), data }
   }
-  actions := lsp_code_action.fix_actions(doc.uri, doc.index, shown)
+  actions := lsp_code_action.fix_actions(doc.uri, doc.index, fixable)
   .{ state, outgoing: [req.id.success_response(json.array(actions))] }
+}
+
+// They need a search, so they are not made before someone asks.
+fn import_fixes(state: State, doc: document_store.Document, d: query_diagnostics.Diagnostic) json.Json? {
+  root := project_root_for_document(doc.identity.path)
+  ctx := ImportContext.{
+    store: state.query_cache,
+    file: imports.canonical_module_path(doc.identity.path, imports.make_canonical_roots(root)),
+    project_root: root,
+  }
+  fixes_to_json(ctx.import_fixes(try d.kind))
 }
 
 // The diagnostics at the range of the request, and those that the client names. The innermost

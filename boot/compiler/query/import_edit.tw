@@ -1,0 +1,160 @@
+//! Edits that add an import to a file, at the place and in the form that the formatter keeps.
+
+use compiler.ast.{ImportItem, Item, Module, UseDecl, item_span}
+use compiler.fmt.formatter
+use compiler.fmt.printer.{import_group, import_sort_key}
+use compiler.imports
+use compiler.lexer
+use compiler.parser
+use lib.source.report.{FixEdit}
+use lib.text.lines
+
+/// Add `items` to a selective import that the file has.
+pub fn extend_import(decl: UseDecl, items: Vector<ImportItem>, source: String) FixEdit {
+  known := decl.items.unwrap_or([])
+  written := source.slice(decl.span.start, decl.span.end)
+
+  // Printing the statement again would lose a comment in it.
+  if known.len() > 0 and written.contains("//") {
+    (_, _, last) := known[known.len() - 1].parts()
+    names := items.map(item_text).join(", ")
+    return .{ start: last.end, end: last.end, replacement: ", ${names}" }
+  }
+
+  decl.items = .Some(known.concat(items))
+  .{
+    start: decl.span.start,
+    end: decl.span.end,
+    replacement: lines.with_newlines(import_text(decl), lines.newline_of(source)),
+  }
+}
+
+/// Add an import on lines of its own.
+pub fn insert_import(module: Module, decl: UseDecl, source: String) FixEdit {
+  newline := lines.newline_of(source)
+  text := lines.with_newlines(import_text(decl), newline)
+  uses := first_imports(module)
+
+  if uses.len() == 0 {
+    return first_import(module, text, source, newline)
+  }
+
+  key := import_sort_key(decl)
+  after: UseDecl? = .None
+
+  for other in uses {
+    if import_sort_key(other).compare(key) != .Gt {
+      after = .Some(other)
+    }
+  }
+
+  case after {
+    .Some(other) => {
+      gap := if import_group(other) == import_group(decl) {
+        newline
+      } else {
+        "${newline}${newline}"
+      }
+      insertion(end_with_comment(source, other.span.end), "${gap}${text}")
+    },
+    .None => {
+      gap := if import_group(uses[0]) == import_group(decl) {
+        newline
+      } else {
+        "${newline}${newline}"
+      }
+      insertion(uses[0].span.start, "${text}${gap}")
+    },
+  }
+}
+
+fn insertion(at: Int, text: String) FixEdit {
+  .{ start: at, end: at, replacement: text }
+}
+
+fn item_text(item: ImportItem) String {
+  (name, alias, _) := item.parts()
+  case alias {
+    .Some(a) => "${name} as ${a}",
+    .None => name,
+  }
+}
+
+// The statement as the formatter prints it.
+fn import_text(decl: UseDecl) String {
+  items := decl.items
+    .map(fn(found) {
+      ".{${found.map(item_text).join(", ")}}"
+    })
+    .unwrap_or("")
+  text := "use ${imports.format_import_path(decl)}${items}"
+  lexed := lexer.lex(text, 0)
+  parsed := parser.parse_tokens(text, 0, lexed.value, lexed.diagnostics)
+
+  case formatter.format(parsed.value, lexed.value, text) {
+    .Ok(formatted) => formatted.trim_end(),
+    .Err(_) => text,
+  }
+}
+
+// The imports that are sorted together with the first one.
+fn first_imports(module: Module) Vector<UseDecl> {
+  found: Vector<UseDecl> = []
+
+  for item in module.items {
+    case item {
+      .Use(decl) => found = .append(decl),
+      _ => if found.len() > 0 {
+        break
+      },
+    }
+  }
+
+  found
+}
+
+// The end of a statement, or of the comment after it on its line.
+fn end_with_comment(source: String, end: Int) Int {
+  rest := lines.line_end(source, end)
+
+  if source.slice(end, rest).trim_start().starts_with("//") {
+    rest
+  } else {
+    end
+  }
+}
+
+// Below the comment on the module, and above any other, which is about what follows it.
+fn first_import(module: Module, text: String, source: String, newline: String) FixEdit {
+  end := module.items.get(0).map(first_byte).unwrap_or(source.len())
+  at := 0
+  has_doc := false
+
+  for at < end {
+    line := source.slice(at, lines.line_end(source, at)).trim()
+
+    if !line.starts_with("//!") {
+      break
+    }
+
+    has_doc = true
+    at = lines.next_line(source, at)
+  }
+
+  if !has_doc {
+    return insertion(0, "${text}${newline}${newline}")
+  }
+
+  // The comment is usually followed by an empty line, which then separates it from the import.
+  rest := source.slice(at, source.len())
+  below := rest.trim_start()
+  .{
+    start: at,
+    end: at + rest.len() - below.len(),
+    replacement: "${newline}${text}${newline}${newline}",
+  }
+}
+
+fn first_byte(item: Item) Int {
+  item_span(item).start
+}

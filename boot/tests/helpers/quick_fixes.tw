@@ -9,8 +9,13 @@ pub type Offered = .{ title: String, is_preferred: Bool, text: String }
 
 root := "file:///quick_fixes"
 
+/// The URI of a file of a project that is nowhere on disk. A URI stays as it is.
 pub fn uri_of(file: String) String {
-  "${root}/${file}"
+  if file.starts_with("file://") {
+    file
+  } else {
+    "${root}/${file}"
+  }
 }
 
 pub fn position(line: Int, character: Int) json.Json {

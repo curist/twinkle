@@ -2,6 +2,8 @@ use @std.testing.assert
 use @std.testing as runner
 
 use lib.json
+use lib.lsp.server_core
+use tests.helpers.disk_project
 use tests.helpers.quick_fixes
 use tests.helpers.quick_fixes.{Offered}
 
@@ -209,7 +211,9 @@ fn test_range_and_kinds() Void!String {
   state := quick_fixes.server_with([("main.tw", text)])
   count := fn(line: Int, character: Int, context: Vector<json.Field>) {
     at := quick_fixes.position(line, character)
-    quick_fixes.request(state, "main.tw", at, at, context).map(fn(actions) { actions.len() })
+    quick_fixes
+      .request(state, quick_fixes.uri_of("main.tw"), at, at, context)
+      .map(fn(actions) { actions.len() })
   }
   try assert.equal(try count(1, 20, []), 1)
   try assert.equal(try count(2, 0, []), 0)
@@ -269,6 +273,348 @@ fn test_no_fix() Void!String {
   assert.equal((try quick_fixes.offered(state, "main.tw", text, "\"a")).len(), 0)
 }
 
+// ── Imports ─────────────────────────────────────────────────────────
+library := "${shapes}pub type Point = .{ x: Int, y: Int }\n\npub type Pair<T> = .{ a: T, b: T }\n\npub fn area(s: Shape) Float {\n  1.0\n}\n\npub limit := 3\n\nfn hidden() Int {\n  1\n}\n\ntype Inner = .{ x: Int }\n"
+
+fn titles(found: Vector<Offered>) Vector<String> {
+  found.map(fn(a) { a.title })
+}
+
+// What is offered at `at` in the first file. Each of it must make the file compile.
+fn imports_at(files: Vector<(String, String)>, at: String) Vector<Offered>!String {
+  (main, text) := files[0]
+  found := try quick_fixes.offered(quick_fixes.server_with(files), main, text, at)
+
+  for action in found {
+    files[0] = (main, action.text)
+    left := quick_fixes.messages(files)
+
+    if left.len() > 0 {
+      return .Err("${action.title}: ${left}: ${action.text}")
+    }
+
+    try assert.equal(action.is_preferred, found.len() == 1)
+  }
+
+  .Ok(found)
+}
+
+// The only thing that is offered, in a project where `lib.shapes` is in use.
+fn imported(text: String, at: String) Offered!String {
+  only(
+    try imports_at(
+      [
+        ("main.tw", text),
+        ("lib/shapes.tw", library),
+        ("other.tw", "use lib.shapes\nx := shapes.limit\n"),
+      ],
+      at,
+    ),
+  )
+}
+
+fn test_what_can_be_imported() Void!String {
+  for (text, at, title, import) in [
+    ("x := area(.Dot)\n", "area", "import `area` from `lib.shapes`", "use lib.shapes.{area}"),
+    (
+      "x := [1].map(fn(n) { n + limit })\n",
+      "limit",
+      "import `limit` from `lib.shapes`",
+      "use lib.shapes.{limit}",
+    ),
+    (
+      "x := limit.to_string()\n",
+      "limit",
+      "import `limit` from `lib.shapes`",
+      "use lib.shapes.{limit}",
+    ),
+    ("fn f(s: Shape) {}\n", "Shape", "import `Shape` from `lib.shapes`", "use lib.shapes.{Shape}"),
+    (
+      "fn f(s: Vector<Shape?>) {}\n",
+      "Shape",
+      "import `Shape` from `lib.shapes`",
+      "use lib.shapes.{Shape}",
+    ),
+    ("fn f(p: Pair<Int>) {}\n", "Pair", "import `Pair` from `lib.shapes`", "use lib.shapes.{Pair}"),
+    (
+      "x := Point.{ x: 1, y: 2 }\n",
+      "Point",
+      "import `Point` from `lib.shapes`",
+      "use lib.shapes.{Point}",
+    ),
+    (
+      "x := Shape.Circle(1.0)\n",
+      "Shape",
+      "import `Shape` from `lib.shapes`",
+      "use lib.shapes.{Shape}",
+    ),
+    ("x := shapes.area(.Dot)\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := shapes.Shape.Dot\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("fn f(s: shapes.Shape) {}\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := shapes.Point.{ x: 1, y: 2 }\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := path.join(\"a\", \"b\")\n", "path", "import `@std.path`", "use @std.path"),
+    (
+      "x := \"🙂\${area(.Dot)}\"\n",
+      "area",
+      "import `area` from `lib.shapes`",
+      "use lib.shapes.{area}",
+    ),
+  ] {
+    action := try imported(text, at)
+    try assert.equal(action.title, title)
+    try assert.equal(action.text, "${import}\n\n${text}")
+    try assert.equal(
+      try quick_fixes.formatted(action.text),
+      "${import}\n\n${try quick_fixes.formatted(text)}",
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_variant_without_type() Void!String {
+  for (text, at) in [
+    ("x := .Circle(1.0)\n", ".Circle"),
+    ("x := Circle(1.0)\n", "Circle"),
+    ("x := .Dot\n", ".Dot"),
+  ] {
+    action := try imported(text, at)
+    variant := if text.contains("Circle") {
+      "Circle"
+    } else {
+      "Dot"
+    }
+    try assert.equal(action.title, "use `Shape.${variant}` from `lib.shapes`")
+    try assert.str_contains(action.text, "use lib.shapes.{Shape}\n\nx := Shape.${variant}")
+  }
+
+  // No import for a type that the file can name.
+  for (text, qualified) in [
+    ("type Own = { Dot, Line }\n\nx := .Dot\n", "x := Own.Dot"),
+    ("use lib.shapes\n\ny := shapes.limit\nx := .Dot\n", "x := shapes.Shape.Dot"),
+    ("use lib.shapes.{Shape as S}\n\ny := [S.Dot]\nx := .Dot\n", "x := S.Dot"),
+  ] {
+    action := try imported(text, ".Dot\n")
+    try assert.is_true(action.text.ends_with("${qualified}\n"))
+    try assert.equal(action.text.split("use ").len(), text.split("use ").len())
+  }
+
+  .Ok({})
+}
+
+fn test_not_offered() Void!String {
+  for (text, at) in [
+    // Private, or nowhere.
+    ("x := hidden()\n", "hidden"),
+    ("fn f(i: Inner) {}\n", "Inner"),
+    ("x := shapes.hidden()\n", "shapes"),
+    ("x := nowhere(1)\n", "nowhere"),
+    // Something else has the name.
+    (
+      "use @std.path as shapes\nx := shapes.join(\"a\", \"b\")\nfn f(s: shapes.Shape) {}\n",
+      "shapes.Shape",
+    ),
+    ("use @std.path as limit\nx := limit.join(\"a\", \"b\")\ny := limit\n", "limit\n"),
+    ("type Shape = { Square }\nx := .Dot\ny := Shape.Square\n", ".Dot"),
+    // Not of the kind that is needed.
+    ("x := Point.Dot\n", "Point"),
+    ("x := Shape.{ x: 1 }\n", "Shape"),
+    ("fn f(s: Shape<Int>) {}\n", "Shape"),
+    ("fn f(p: Pair) {}\n", "Pair"),
+    ("x := Shape.Circle\n", "Shape"),
+    // An import cannot get another value.
+    ("limit = 4\n", "limit"),
+    ("limit.x = 4\n", "limit"),
+    ("a := 1\n(a, limit) = (1, 2)\n", "limit"),
+    // The prelude.
+    ("x := .None\n", ".None"),
+  ] {
+    found := try quick_fixes.offered(
+      quick_fixes.server_with([("main.tw", text), ("lib/shapes.tw", library)]),
+      "main.tw",
+      text,
+      at,
+    )
+
+    if found.len() > 0 {
+      return .Err("${titles(found)} for ${text}")
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_place() Void!String {
+  code := "\nx := area(.Dot)\n"
+
+  // Among other imports, which make the file use what they import.
+  for (before, after) in [
+    ("//! About this file.\n", "//! About this file.\n\nuse lib.shapes.{area}\n"),
+    (
+      "//! About this file.\n\n/// About `f`.\nfn f() {}\n",
+      "//! About this file.\n\nuse lib.shapes.{area}\n\n/// About `f`.\nfn f() {}\n",
+    ),
+    ("/// About `f`.\nfn f() {}\n", "use lib.shapes.{area}\n\n/// About `f`.\nfn f() {}\n"),
+    (
+      "use @std.path // note\n\np := path.stem(\"a\")\n",
+      "use @std.path // note\n\nuse lib.shapes.{area}\n\np := path.stem(\"a\")\n",
+    ),
+    (
+      "use lib.a\nuse lib.z\n\np := a.v + z.v\n",
+      "use lib.a\nuse lib.shapes.{area}\nuse lib.z\n\np := a.v + z.v\n",
+    ),
+    (
+      "use @std.path\n\nuse .other\n\np := path.stem(other.t)\n",
+      "use @std.path\n\nuse lib.shapes.{area}\n\nuse .other\n\np := path.stem(other.t)\n",
+    ),
+    ("use .other\n\np := other.t\n", "use lib.shapes.{area}\n\nuse .other\n\np := other.t\n"),
+    ("use lib.z\n\np := z.v\n", "use lib.shapes.{area}\nuse lib.z\n\np := z.v\n"),
+    // The same module.
+    ("use lib.shapes.{limit}\n\np := limit\n", "use lib.shapes.{area, limit}\n\np := limit\n"),
+    (
+      "use lib.shapes\n\np := shapes.limit\n",
+      "use lib.shapes\nuse lib.shapes.{area}\n\np := shapes.limit\n",
+    ),
+    (
+      "use lib.shapes.{\n  limit, // note\n}\n\np := limit\n",
+      "use lib.shapes.{\n  limit, area, // note\n}\n\np := limit\n",
+    ),
+    (
+      "use lib.shapes.{limit}\nuse .other\n\np := limit + other.t.len()\n",
+      "use lib.shapes.{area, limit}\nuse .other\n\np := limit + other.t.len()\n",
+    ),
+  ] {
+    for newline in ["\n", "\r\n"] {
+      text := "${before}${code}".split("\n").join(newline)
+      found := try imports_at(
+        [
+          ("main.tw", text),
+          ("lib/shapes.tw", library),
+          ("lib/a.tw", "pub v := 1\n"),
+          ("lib/z.tw", "pub v := 1\n"),
+          ("other.tw", "pub t := \"a\"\n"),
+        ],
+        "area(.Dot)",
+      )
+      expected := "${after}${code}"
+      try assert.equal((try only(found)).text, expected.split("\n").join(newline))
+    }
+  }
+
+  .Ok({})
+}
+
+fn test_long_import() Void!String {
+  names := collect i in 0..12 {
+    "function_${10 + i}"
+  }
+  exported := names
+    .map(fn(n) {
+      "pub fn ${n}() Int { 1 }\n"
+    })
+    .join("")
+  sum := names
+    .map(fn(n) {
+      "${n}()"
+    })
+    .join(" + ")
+  text := "use many.{${names.drop_last().join(", ")}}\n\nx := [${sum}]\n"
+  found := try imports_at([("main.tw", text), ("many.tw", exported)], "function_21")
+  done := (try only(found)).text
+  before_code := done.split("\n\n")[0]
+  try assert.str_contains(before_code, "function_21,\n}")
+  assert.equal(try quick_fixes.formatted("${before_code}\n"), "${before_code}\n")
+}
+
+// Files, given by their place below the root of a project, which only its `twinkle.toml` tells.
+fn in_project(files: Vector<(String, String)>) Vector<(String, String)>!String {
+  toml := ("twinkle.toml", "[project]\nname = \"p\"\n")
+  dir := try disk_project.write_files("quick_fixes_root", [toml])
+  .Ok(
+    files.map(fn(f) {
+      ("file://${dir}/${f._0}", f._1)
+    }),
+  )
+}
+
+// `use .sibling`, or the path from the root, as other files have it.
+fn test_path_style() Void!String {
+  for (style, expected) in [
+    ("use .b\nx := b.v\n", "use .shapes.{area}\n"),
+    ("use lib.b\nx := b.v\n", "use lib.shapes.{area}\n"),
+  ] {
+    text := "fn f() Float { area(.Dot) }\n"
+    files := [
+      ("lib/main.tw", text),
+      ("lib/shapes.tw", library),
+      ("lib/a.tw", style),
+      ("lib/b.tw", "pub v := 1\n"),
+    ]
+    try assert.str_contains(
+      (try only(try imports_at(try in_project(files), "area"))).text,
+      expected,
+    )
+
+    // The file itself matters more.
+    files[2] = ("lib/a.tw", "use lib.b\nx := b.v\n")
+    files[0] = ("lib/main.tw", "${style}${text}")
+    try assert.str_contains(
+      (try only(try imports_at(try in_project(files), "area"))).text,
+      expected,
+    )
+  }
+
+  .Ok({})
+}
+
+fn test_order() Void!String {
+  exporter := "pub fn stem(a: String) String { a }\n"
+  files := [
+    ("app/main.tw", "x := stem(\"a\")\n"),
+    ("app/near.tw", exporter),
+    ("lib/rare.tw", exporter),
+    ("lib/popular.tw", exporter),
+    ("a.tw", "use lib.popular\nx := popular.stem(\"\")\n"),
+    ("b.tw", "use lib.popular\nuse lib.rare\nx := popular.stem(rare.stem(\"\"))\n"),
+  ]
+  try assert.equal(
+    titles(try imports_at(try in_project(files), "stem")),
+    [
+      "import `stem` from `lib.popular`",
+      "import `stem` from `lib.rare`",
+      "import `stem` from `app.near`",
+      "import `stem` from `@std.path`",
+    ],
+  )
+
+  // The list stays short.
+  for i in 0..9 {
+    files = .append(("lib/m${i}.tw", exporter))
+  }
+
+  assert.equal((try imports_at(try in_project(files), "stem")).len(), 5)
+}
+
+// Files that no program uses yet are found too, but not those of another project.
+fn test_files_on_disk() Void!String {
+  dir := try disk_project.write_files(
+    "quick_fixes",
+    [
+      ("twinkle.toml", "[project]\nname = \"a\"\n"),
+      ("main.tw", "x := helper(1)\n"),
+      ("lib/deep/tools.tw", "pub fn helper(n: Int) Int { n }\n"),
+      ("lib/broken.tw", "pub fn helper(n: Int) Int { n \n"),
+      ("nested/twinkle.toml", "[project]\nname = \"b\"\n"),
+      ("nested/tools.tw", "pub fn helper(n: Int) Int { n }\n"),
+    ],
+  )
+  uri := "file://${dir}/main.tw"
+  text := "x := helper(1)\n"
+  state := quick_fixes.settle(quick_fixes.open(server_core.initial_state(), uri, text))
+  action := try only(try quick_fixes.offered(state, uri, text, "helper"))
+  assert.equal(action.text, "use lib.deep.tools.{helper}\n\nx := helper(1)\n")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lsp quick fixes")
@@ -285,4 +631,12 @@ pub fn suite() runner.Suite {
     .test("missing arms: UTF-16 positions and CRLF", test_positions)
     .test("only for the text that was checked", test_only_for_the_checked_text)
     .test("the range and the kinds that the client asks for", test_range_and_kinds)
+    .test("import: functions, values, types and modules", test_what_can_be_imported)
+    .test("import: the type of a variant", test_variant_without_type)
+    .test("import: nothing that would not compile", test_not_offered)
+    .test("import: where it goes", test_place)
+    .test("import: more names than fit on a line", test_long_import)
+    .test("import: a sibling as other files import it", test_path_style)
+    .test("import: the most likely first", test_order)
+    .test("import: files that are not in use", test_files_on_disk)
 }
