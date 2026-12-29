@@ -21,9 +21,8 @@ is Twinkle's persistent `Vector`". For that, **Clojure** (persistent vectors —
 32-way trie) and **Racket** (treelists — an immutable RRB tree) run the
 write-heavy subset (Sieve, Bounce, NBody) using the *same broad representation
 family* as Twinkle's `Vector<T>`: indexed persistent collections with functional
-update. They are the fair yardstick for those benchmarks — and after the MutVec
-work Twinkle's persistent path now *leads* that yardstick (see the results
-snapshot below).
+update. They are the fair yardstick for those benchmarks, and Twinkle's vectors
+are well ahead of it (see the results snapshot below).
 
 ## Running
 
@@ -87,54 +86,51 @@ lang   bench   iters   ms   checksum   us_per_op
 
 ## Representative results (µs/op)
 
-A single-session snapshot (2026-09-03, arm64 macOS; `us_per_op`, lower is
-better). Absolute numbers are noisy across runs and machines — read the **ratios
-and tiers**, not the digits. This is a gap-finder, not a leaderboard.
+A single-session snapshot (2026-12-29, arm64 macOS, quiet machine; median
+`us_per_op` of five runs of the suite, lower is better). Absolute numbers differ
+between machines — read the **ratios and tiers**, not the digits. This is a
+gap-finder, not a leaderboard.
 
-| bench | twinkle | node | go | racket | clojure | what it tells us |
+| bench | twinkle | node | go | luajit | racket | what it tells us |
 |---|---|---|---|---|---|---|
-| sieve | **15** | 20 | 6 | 636 (`_mut` 20) | 719 (`_mut` 430) | persistent `Vector<Bool>` beats Node and both peers' native escape hatches |
-| bounce | 10 830 | 3 508 | 2 894 | 60 867 | 115 440 | persistent beats peer-persistent 5–11×; behind Node/Go on native |
-| bounce_mut | 3 762 | — | — | 16 079 | 261 459 | Twinkle `@std.buffer` reaches the Node/Go native tier |
-| nbody | 4 322 | 848 | 651 | 17 942 | 18 592 | float-codegen bound (not persistence) |
-| nbody_mut | 2 631 | — | — | 13 575 | 37 156 | Buffer helps ~1.7×; residual gap is float codegen |
-| mandelbrot | 138 701 | 16 929 | 23 383 | — | — | pure-float loop; the float-codegen gap in isolation |
-| list | 11 | 5 | 10 | — | — | GC-struct allocation is competitive |
-| json | 1 168 | 535 | 517 | — | — | recursive-descent parse (string/`Byte`) |
-| queens / permute / towers / storage | 6 040 / 58 004 / 40 169 / 36 022 | 1 914 / 7 973 / 7 114 / 21 901 | 707 / 3 587 / 3 134 / 21 978 | — | — | recursion + GC throughput |
+| list | **4.7** | 5.8 | 9.6 | 32 | — | GC-struct allocation is competitive |
+| storage | **16 364** | 20 534 | 21 899 | 80 978 | — | nested vectors and GC throughput |
+| bubble | 1 896 | 1 934 | **1 243** | 5 413 | — | array writes in place, also through a helper |
+| mandelbrot | 17 213 | **16 932** | 23 243 | 18 278 | — | pure-float loop |
+| sieve | 20 | 18 | **6** | 14 | 624 (`_mut` 21) | mostly warm-up, see below |
+| permute | 10 614 | 7 913 | 3 610 | **3 265** | — | a record made in each call |
+| queens | 3 593 | 1 931 | **654** | 1 891 | — | recursion with guard vectors |
+| nbody | 1 656 | 812 | **649** | 1 453 | 18 008 | float fields of records in a vector |
+| json | 1 094 | 535 | **518** | 4 100 | — | recursive-descent parse (string/`Byte`) |
+| bounce | 11 760 | 3 550 | **2 862** | 6 278 | 60 079 | records in a vector that change in each step |
+| towers | 37 913 | 7 029 | **3 079** | 14 813 | — | stacks in a record; the largest gap |
+| bounce_mut | 3 672 | — | — | — | 15 863 | `@std.buffer` is near the Node/Go tier |
+| nbody_mut | 958 | — | — | — | 13 779 | the same |
+| permute_mut | 4 515 | — | — | — | — | the same |
 
-Reproduce with `make awfy`. The write-heavy headline: MutVec closed the
-persistence tax on integer/bool kernels, so the persistent peers are now the ones
-behind and the remaining Node/Go distance is compute/float codegen, not `set_at`.
+Reproduce with `make awfy`. Clojure was not installed for this snapshot.
 
-## The honest-baseline caveat (largely closed for write-heavy kernels)
+`sieve` runs for less than a millisecond in the suite, so most of its time is
+code that V8 has not optimized yet, and it varies from run to run. With many
+more iterations it settles at about 13 µs.
+
+## The honest-baseline caveat
 
 Node and Go use **native, mutable** stdlib arrays. Twinkle values are immutable;
-array/record updates go through **persistent GC structures** (`Vector.set_at` /
-the `arr[i] = v` rebinding sugar). Historically this cost a large gap on the
-array-write-heavy benchmarks (**Sieve, Bounce, NBody**) — that gap was "the point
-of the exercise."
+array/record updates go through GC structures (`Vector.set_at` / the
+`arr[i] = v` rebinding sugar). A vector that has a single owner is updated in
+place, which a check at run time decides, see
+[`docs/plans/runtime-uniqueness.md`](../../../docs/plans/runtime-uniqueness.md).
+Vectors of `Int`, `Float`, `Bool` and `Byte` are flat arrays.
 
-**That gap has largely closed on the write-heavy integer/bool kernels.** The
-compiler's sound-uniqueness / MutVec work now stores owned, locally-born
-`Vector<Int>` / `Vector<Bool>` regions as unboxed mutable arrays and freezes them
-back, so `set_at`/`arr[i]=v` in these loops no longer copies a trie per step. On
-a representative run (below):
+So there is little left of the cost of persistence where a loop writes numbers to
+a vector: **Bubble** is level with Node, and **Sieve** is close to it.
+Racket's persistent lists are 5 to 30 times slower than Twinkle's vectors on the
+same programs.
 
-- **Sieve** (persistent `Vector<Bool>`) runs at **~15 µs/op** — it now *beats
-  Node* (~20 µs), and beats both Clojure's and Racket's *native-array* escape
-  hatches (Racket `sieve_mut` ~20 µs, Clojure ~430 µs). Only Go (~6 µs) is ahead.
-  There is no persistence tax left to escape here; Twinkle no longer ships a
-  Sieve `*_mut` variant.
-- **Bounce** (persistent ball `Vector`) runs at **~10.8 ms/op** — **5–11× faster
-  than the persistent peers** (Racket ~61 ms, Clojure ~115 ms), though still
-  ~3–3.7× behind Node/Go's native arrays.
-
-So the write-heavy gaps are no longer "the cost of persistence." The persistent
-peers (Clojure/Racket) are now the ones far behind, and the remaining distance to
-Node/Go is compute/codegen, not `set_at`. The allocation/recursion benchmarks
-(**List, Storage, Json**) remain a GC-throughput signal, and the pure-float loops
-(**Mandelbrot, NBody**) are float-codegen bound — a different lever entirely.
+What remains behind Node and Go are programs that make a new record for each small
+change: **Towers**, **Bounce** and **Permute**, and to a lesser degree **NBody**.
+Records are never updated in place; a trial of that is described in the same plan.
 
 ## The unlocked / native tier (`*_mut`)
 
@@ -149,43 +145,25 @@ path:
 | Clojure | Java primitive arrays (`boolean-array` / `long-array` / `double-array`) |
 | Racket | mutable `vector` and unboxed `flvector` |
 
-What the numbers show now that persistent storage is fast:
+What the numbers show:
 
-- **Sieve no longer needs an escape hatch — dropped for Twinkle.** The
-  `@std.buffer` version was *slower* than the persistent `Vector<Bool>` (~21 µs vs
-  ~15 µs): one byte-per-flag linear-memory buffer with per-access `get_u8`/
-  `set_byte` calls loses to the unboxed persistent leaves. Buffer bought nothing,
-  so `sieve_mut` was removed from the Twinkle suite. (Clojure/Racket keep their
-  `sieve_mut` rows as the native-array comparison anchor — which Twinkle's
-  *persistent* sieve beats.)
-- **Bounce still gains from Buffer.** `bounce` ~10.8 ms → `bounce_mut` ~3.8 ms
-  (~2.9×), reaching Node/Go's native tier (~2.9–3.5 ms). Kept.
-- **NBody still gains modestly.** `nbody` ~4.3 ms → `nbody_mut` ~2.6 ms (~1.7×).
-  NBody is *compute*-bound — the residual ~3× gap to Node is float codegen and
-  per-access `get_f64`/`set_f64` overhead, not persistence. Kept.
-- **Permute now gets the recursive aggregate ABI automatically.** Ordinary
-  immutable `permute` measured 4.35 ms/op versus 4.92 ms/op for the manual Buffer
-  oracle. The compiler decomposes `PState` into a private MutVec handle and scalar
-  count, propagates flat storage through recursion and helper calls, and emits no
-  freeze because only the count escapes. `permute_mut` remains a checksum and
-  performance oracle, not a recommended source style.
+- **Sieve does not need an escape hatch.** The `@std.buffer` version was *slower*
+  than the plain `Vector<Bool>`, so `sieve_mut` was removed from the Twinkle
+  suite. Clojure and Racket keep theirs as the native-array comparison.
+- **Bounce, Permute and NBody gain from Buffer**, by about 3.2×, 2.4× and 1.7×.
+  They need not make a record for each change, which is probably most of the gain.
+  These rows are a performance oracle, not a recommended source style.
 - **Clojure's idiomatic array ports do *not* beat its persistent vectors**
   (`bounce_mut` is actually slower). Reaching the native league needs aggressive
   primitive-type discipline (`*unchecked-math*`, `^long`/`^double`, no boxing
   across closures) that ordinary array code doesn't get for free — a reminder that
   "drop to arrays" is not automatically fast.
 
-Takeaway for Twinkle: the persistent `Vector` is now *faster* than peer
-persistent collections on write-heavy integer/bool kernels, and `@std.buffer` is
-no longer a general workaround for the persistence tax — it earns its place only
-where it still wins (Bounce's native-tier reach, NBody's compute loop) or where
-GC arrays fundamentally can't go. Buffer's durable value — FFI, `SharedArrayBuffer`
-/ cross-Worker transport, truly-contiguous hottest-loop codecs — and the forward
-work to make `Vector<Byte>` ↔ `Buffer` crossings cheap are tracked in
+Takeaway for Twinkle: `@std.buffer` is not needed for loops that write numbers to
+a vector. It earns its place where it avoids records in the hottest loops, and
+where GC arrays cannot go: FFI, `SharedArrayBuffer` / cross-Worker transport. How
+it relates to `Vector<Byte>` is tracked in
 [`docs/plans/vector-byte-buffer-interop.md`](../../../docs/plans/vector-byte-buffer-interop.md).
-The open default-path compiler lever is typed/specialized `Vector` reads for the
-sort/`order_by` read-wall; float codegen is the lever for the compute-bound
-cases.
 
 ## Floating point determinism
 
@@ -212,11 +190,11 @@ the amount of timed work.
 
 | bench | size | warmup | iters | expected | exercises |
 |---|---|---|---|---|---|
-| bubble | 2000 | 2 | 10 | 2657177200 | bubble sort factored as `fn bubble(arr: Vector<Int>) Vector<Int>` — the array arrives as a **parameter**. Param-sourced thaw now keeps it flat through the helper (census: the `bubble` site selects a `$mv` sibling), so the body runs on `mutvec_get/set` and freezes once at the exit; without it the loop stays on the persistent trie. Deterministic fill `(i*i*48271+i*12345+67)%size` + position-weighted checksum `Σ i·arr[i]`, both JS-safe |
-| bubble_direct | 2000 | 2 | 10 | 2657177200 | flat-MutVec floor for `bubble`: the identical sort inlined over a locally-born `Vector<Int>`, so the in-place optimization fires (`mutvec_get_i64`/`set_i64`). Twinkle-only, mirroring `sieve_direct`; the ratio to `bubble` is the boundary penalty (~86× at this size) |
+| bubble | 2000 | 2 | 10 | 2657177200 | bubble sort factored as `fn bubble(arr: Vector<Int>) Vector<Int>`, so the array arrives as a **parameter**. Deterministic fill `(i*i*48271+i*12345+67)%size` + position-weighted checksum `Σ i·arr[i]`, both JS-safe |
+| bubble_direct | 2000 | 2 | 10 | 2657177200 | the identical sort inlined over a local `Vector<Int>`. Twinkle-only; it should take as long as `bubble`, as the helper must not cost anything |
 | mandelbrot | 500 | 10 | 20 | 191 | pure `Float` loops, no heap |
 | sieve | 5000 | 10 | 40 | 669 | boolean array, index writes via `.set_at` (persistent `Vector<Bool>`) |
-| sieve_direct | 5000 | 10 | 40 | 669 | same as `sieve` but with `flags[k] = false` rebinding sugar — confirms the sugar gets the same unboxed-MutVec treatment (Twinkle-only) |
+| sieve_direct | 5000 | 10 | 40 | 669 | same as `sieve` but with `flags[k] = false` rebinding sugar — the sugar should cost the same (Twinkle-only) |
 | queens | 1000 | 10 | 40 | 1000 | recursion + boolean guard arrays |
 | permute | 300 | 10 | 20 | 8660 | recursion + int array swaps |
 | permute_mut | 300 | 10 | 20 | 8660 | unlocked tier: recursive Buffer swaps with a separately threaded scalar count (Twinkle only) |
@@ -226,7 +204,7 @@ the amount of timed work.
 | storage | 120 | 10 | 20 | 27881 | GC-throughput nested-vector tree + LCG |
 | nbody | 20000 | 5 | 20 | -16908926 | 5-body `Float` sim over `Vector<Body>` |
 | json | 1000 | 20 | 100 | 25280 | hand-written recursive-descent parser (string/`Byte`) |
-| sieve_mut | 5000 | 10 | 40 | 669 | unlocked tier: native mutable storage — **Clojure/Racket only** (Twinkle's `@std.buffer` version was dropped: its persistent `sieve` is faster) |
+| sieve_mut | 5000 | 10 | 40 | 669 | unlocked tier: native mutable storage — **Clojure/Racket only** (Twinkle's `@std.buffer` version was dropped: plain `sieve` is faster) |
 | bounce_mut | 400 | 10 | 20 | 47174 | unlocked tier: native mutable storage (Twinkle `@std.buffer`) |
 | nbody_mut | 20000 | 5 | 20 | -16908926 | unlocked tier: native mutable storage (Twinkle `@std.buffer`) |
 
@@ -234,7 +212,7 @@ The `*_mut` variants exist only where a persistent or aggregate-threaded baselin
 has a useful unlocked comparison — Node/Go/LuaJIT already use mutable arrays or
 tables, so their base rows are the native-tier reference. Twinkle emits
 `permute_mut`, `bounce_mut`, and `nbody_mut` (where Buffer wins), but not
-`sieve_mut` (where its persistent path already wins); Clojure and Racket retain
+`sieve_mut` (where the plain vector is faster); Clojure and Racket retain
 their write-heavy unlocked rows.
 
 Determinism note: Bounce and Storage share AWFY's exact linear-congruential
