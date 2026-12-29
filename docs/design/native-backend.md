@@ -538,7 +538,7 @@ Details that need care:
 | | |
 | --- | --- |
 | Float to string | Must give the digits of JavaScript: the shortest that read back as the same number, and its rules for exponents. Trying `%.*e` with growing precision is correct and slow; Ryu is fast |
-| `Math` | The last digit of `sin` or `pow` can differ between V8 and the system's library. Either accept and document that, or bring our own functions, which gives the same result on all systems |
+| `Math` | The last digit of `sin` or `pow` can differ between V8 and the system's library. That is accepted, and `docs/API.md` has to say so. Tests compare such results with a tolerance, and everything else exactly. A program that needs the same digits everywhere could get functions of our own later |
 | `f64` remainder, `parse_float` | `rt.core` has the first. The second needs JavaScript's rules for what a number looks like |
 | Secrets of dicts | From the system's generator, at start, as in [dict-hash.md](dict-hash.md) |
 | `run_wasm` | Has no native form, and does not need one, see [`twk run`](#twk-run) |
@@ -605,7 +605,9 @@ cases.
 ### Declaring
 
 `extern` blocks name a JavaScript object today. C needs more: which library, which header, and which
-types. The form is open. A sketch:
+types. So it gets a declaration of its own. One for both would promise that the two sides are alike, but they are not: C has
+sizes of numbers, pointers, and memory that somebody must free, and JavaScript has promises and `null`. The words can still be
+the same, and an `extern type` means the same in both. The exact form is open. A sketch:
 
 ```text
 extern "c" sqlite3 from "sqlite3.h" {
@@ -614,6 +616,11 @@ extern "c" sqlite3 from "sqlite3.h" {
   fn sqlite3_close(db: Db) CInt
 }
 ```
+
+A program that reaches a C function cannot be built for Wasm, and one that reaches a function of JavaScript cannot be built natively.
+The compiler says so and names the declaration. The functions of the standard library exist on both sides, so
+most programs never see the difference. If a library wants to serve both targets, it needs a way to choose a module for each. That can wait
+until there is such a library.
 
 What to link belongs in `twinkle.toml`: libraries, frameworks, search paths, and C files of the project.
 
@@ -901,7 +908,23 @@ Sizes are relative to each other.
 | 6 | **`twk` without Deno**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
 
-After stage 2 the order of 3, 4 and 5 is free. If C libraries are what we look forward to most, 3 can come first.
+### When it is complete
+
+The native backend is complete when every program that uses no JavaScript of its own gives the same output as on Wasm, traps
+included, on macOS and Linux. A list of what does not work yet shows how far away that is.
+
+After stage 2:
+
+1. The speed jobs that are built already are measured, and stay or go.
+2. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
+   comes before tasks.
+3. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
+   something that Wasm cannot do.
+4. `twk` without Deno, then releases.
+
+Robustness is work of its own and not a by-product: a clear error for a stack overflow and for everything that is not supported, and programs that
+run for hours without growing. More speed can go on beside all of this.
+
 Callbacks, structs, generated bindings, threads and layouts come after stage 6, or when a program needs them.
 
 ### The first stage
@@ -967,6 +990,9 @@ Decided:
 - Wasm remains, for the browser and JavaScript.
 - The native `twk` does not run Wasm, see [`twk run`](#twk-run).
 - Tail calls are promised, see [the specification](../spec.md#79-calls-that-give-up-the-frame).
+- C functions have a declaration of their own, apart from the `extern` for JavaScript, see [Declaring](#declaring).
+- Functions such as `sin` and `pow` may differ in the last digit between the targets. Nothing else may: arithmetic,
+  `sqrt`, rounding, and the way from text to `Float` and back give the same bits everywhere.
 
 Recommended, to be confirmed before the stage that needs them:
 
@@ -988,9 +1014,8 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. How are C functions declared, and does the same `extern` serve JavaScript and C?
-3. May `Math` differ in the last digit between the targets?
-4. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
+2. What comes first after the speed jobs, tasks or C libraries?
+3. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
 
 ## All ideas in one table
 
