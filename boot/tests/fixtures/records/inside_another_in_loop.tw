@@ -1,0 +1,26 @@
+// The record in `h.p` is changed before the loop, and only one field of it is known then. Each round
+// puts another record there.
+type P = .{ x: Int, y: Int }
+
+type H = .{ p: P, n: Int }
+
+fn g(n: Int) P {
+  if n > 9 {
+    g(n - 1)
+  } else {
+    .{ x: n, y: 7 }
+  }
+}
+
+fn f(n: Int) Int {
+  h := H.{ p: g(1), n: 1 }
+  h.p.x = 5
+  q := P.{ x: n, y: 2 }
+  for i in 0..n {
+    h = .{ p: q, n: h.n + i }
+  }
+  h.n + h.p.y
+}
+
+println(f(4))
+println(f(0))
