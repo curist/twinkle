@@ -961,16 +961,16 @@ included, on macOS and Linux. A list of what does not work yet shows how far awa
 
 After stage 2:
 
-1. The speed jobs that are built already are measured, and stay or go.
-2. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
+1. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
    comes before tasks.
-3. More speed, from [the ideas below](#all-ideas-in-one-table) and [the papers](#papers-that-fit), as long as measurements show clear gains.
-4. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
+2. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
    something that Wasm cannot do.
-5. `twk` without Deno, then releases.
+3. `twk` without Deno, then releases.
+
+More speed waits in [a list](../plans/native-speed.md) and can go on beside all of this.
 
 Robustness is work of its own and not a by-product: a clear error for a stack overflow and for everything that is not supported, and programs that
-run for hours without growing. Later ideas for speed can go on beside all of this.
+run for hours without growing.
 
 Callbacks, structs, generated bindings, threads and layouts come after stage 6, or when a program needs them.
 
@@ -1066,41 +1066,11 @@ Open, and yours to decide:
 
 ## All ideas in one table
 
-So that nothing gets lost. "Both" means that the Wasm backend could gain too.
+So that nothing gets lost. **Ideas for speed and memory** have a list of their own, with what is open: [native-speed.md](../plans/native-speed.md). "Both" means that the Wasm backend could gain too.
 
 | Idea | Gain | Effort | Needs | Both |
 | --- | --- | --- | --- | --- |
-| Objects that never leave a function are not made | Large. Without it, slower than V8 in places | L | Nothing | Yes |
-| Let clang remove objects through `malloc` | Large for short-lived records, a loss for all others | S | Measured in stage 1, not worth it as a whole | |
-| Small objects on the stack | Unknown | L | Knowing what callees keep | |
-| Remove repeated reads, casts and checks (dropped: no gain) | None | M | Stage 1 | Yes |
-| Bounds checks that a comparison before has done already, see [papers](#papers-that-fit) | At most a tenth, together with the row above | M | Removal of repeated checks | Yes |
-| Constants as static data | Start-up, less marking | S | Stage 1 | |
-| Vectors and dicts of constants made at compile time | Start-up, for programs with large tables | M | Static data. Dicts need hashes without secrets, or an index made at start | Partly |
 | Compare records by content only | Allows records without identity | S | Changes a documented rule, and `==` of an object with itself is no longer free | Yes |
-| `memcpy` and vector instructions for bytes | Large for strings | S | Stage 1 | |
-| Measure choices made for V8 again | Unknown | S | Stage 1 | |
-| Profile-guided optimization of `twk` | Medium | S | Stage 2 | |
-| One check for several allocations, see [papers](#papers-that-fit) | Small to medium. In the C of the compiler up to half of the places where objects are made could share a check | S | The collector, connected | |
-| Sticky marks | Large with a large heap | M | Stage 2 | |
-| Fetch objects ahead while marking, through a small queue as in OCaml (`runtime/major_gc.c`) | Marking objects at random places waits mostly for memory. No help for chains | S | The collector, connected | |
-| Marking on several threads | Medium with a large heap | M | Stage 2 | |
-| Marking in small steps | Short pauses | L | Sticky marks | |
-| `Int` of 63 bits without a box | Medium in generic code | M | Plain pointers | |
-| References of 32 bits | Up to half the memory | M | Macros; excludes the row above | |
-| Short strings in one object | Medium | M | | Perhaps |
-| Closures with typed captures | Medium for closures over numbers | M | | Yes |
-| Smaller fields | Memory | S | | Partly |
-| Tag of an enum in the header | Memory | S | | |
-| Records side by side in vectors | Very large for `nbody`, `bounce` | XL | Changes to generic code | |
-| Exact roots with a shadow stack | Allows moving | M | | |
-| Ownership marks in the nodes of dict trees | Up to 15% for `lint`, a few percent for the compiler | M | Nothing | Yes |
-| `drop_last` in place for vectors of references | Small | S | Nothing | Yes |
-| A bit for sharing in every header | Large for `permute`, small for the compiler | M | Stage 2 | |
-| A small count with counting down for variables | Small, see measurement A | M | The bit | Perhaps |
-| Moving values out of containers and records for updates | Perhaps large for `towers`, `bounce`, `nbody` | L | The bit | Perhaps |
-| Exact reference counts | Small for ownership, see measurement A | XL | Replaces most of the collector | |
-| Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`) | No deep stack for functions that build a list or tree | M | New objects that are filled in later, also for the collector | Yes |
 | Large stack in place of the stack-safety transformation | Simplicity | S | Stage 4 | |
 | C: numbers, strings, handles | Opens C libraries | M | Stage 2 | |
 | C: callbacks | Most user interfaces | M | Handles that keep objects alive | |
