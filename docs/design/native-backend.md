@@ -739,6 +739,22 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 
 Each such function needs a test against the version in `Instr`.
 
+### Papers that fit
+
+From [a collection of papers on optimizations](https://github.com/FedericoBruzzone/papers-on-compiler-optimizations). Most of it is work that clang does for us, above all register allocation
+and scheduling, or is about loops over dense arrays, which our vectors are not. What remains, and what our language makes simpler:
+
+| Paper | For us |
+| --- | --- |
+| [Allocation folding based on dominance](https://doi.org/10.1145/2602988.2602994) (Clifford and others, 2014), done in V8 | Objects that are made one after the other share one check for room. We often make them in groups: a string and its bytes, an array and what refers to it. A group is complete before the next call of the collector, which its walk over new objects needs anyway |
+| [Global value numbers and redundant computations](https://doi.org/10.1145/73560.73562) (Rosen and others, 1988), [Global code motion, global value numbering](https://doi.org/10.1145/207110.207154) (Click, 1995) | The usual way to remove repeated reads, casts and checks. In most languages the hard part is what a write or a call may have changed. Fields of our records never change, so a read is like an addition |
+| [Partial redundancy elimination for access path expressions](https://doi.org/10.1002/spe.371) (Hosking and others, 2001) | The same for chains such as `a.b.c`, for Java. The authors report mixed success, partly because of aliasing and exact exceptions. We have no aliasing here, but traps have to stay in order too |
+| [ABCD: eliminating array bounds checks on demand](https://doi.org/10.1145/349299.349342) (Bodík and others, 2000) | Which checks follow from comparisons before. Fits `for i in 0..xs.len()`. The length of a value never changes, which is what the method has to prove elsewhere |
+| [An automatic object inlining optimization](https://doi.org/10.1145/358438.349344) (Dolby and Chien, 2000) | A record stored inside another one. Identity is what limits it in other languages, and ours is only visible with NaN |
+| [With-loop fusion](https://doi.org/10.1007/11964681_11) (Grelck and others, 2006) | `map` after `filter` without the vector between them, for immutable arrays |
+
+Not in the collection, and more important for us: partial escape analysis (Stadler and others, 2014) for objects that are never made, and the papers on Immix.
+
 ### Choices made for V8
 
 Some code is the way it is because V8 was measured. These need to be measured again, and may need a setting for the target:
@@ -954,13 +970,14 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Let clang remove objects through `malloc` | Large for short-lived records, a loss for all others | S | Measured in stage 1, not worth it as a whole | |
 | Small objects on the stack | Unknown | L | Knowing what callees keep | |
 | Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
+| Bounds checks that a comparison before has done already, see [papers](#papers-that-fit) | At most a tenth, together with the row above | M | Removal of repeated checks | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |
 | Vectors and dicts of constants made at compile time | Start-up, for programs with large tables | M | Static data. Dicts need hashes without secrets, or an index made at start | Partly |
 | Compare records by content only | Allows records without identity | S | Changes a documented rule, and `==` of an object with itself is no longer free | Yes |
 | `memcpy` and vector instructions for bytes | Large for strings | S | Stage 1 | |
 | Measure choices made for V8 again | Unknown | S | Stage 1 | |
 | Profile-guided optimization of `twk` | Medium | S | Stage 2 | |
-| One check for several allocations | Small to medium | S | Stage 1 | |
+| One check for several allocations, see [papers](#papers-that-fit) | Small to medium. In the C of the compiler up to half of the places where objects are made could share a check | S | The collector, connected | |
 | Sticky marks | Large with a large heap | M | Stage 2 | |
 | Marking on several threads | Medium with a large heap | M | Stage 2 | |
 | Marking in small steps | Short pauses | L | Sticky marks | |
