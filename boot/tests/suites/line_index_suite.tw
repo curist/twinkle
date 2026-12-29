@@ -7,13 +7,13 @@ pub fn suite() runner.Suite {
   runner
     .suite("line index")
     .test(
-      "new records line starts",
+      "a line starts after each line break",
       fn() {
         idx := line_index.new("one\ntwo\nthree")
-        try assert.equal(idx.line_starts.len(), 3)
-        try assert.equal(idx.line_starts[0], 0)
-        try assert.equal(idx.line_starts[1], 4)
-        try assert.equal(idx.line_starts[2], 8)
+        starts := collect line in 0..4 {
+          idx.position_to_byte_offset(.{ line, character: 0 }, .Utf8)
+        }
+        try assert.equal(starts, [.Some(0), .Some(4), .Some(8), .None])
         .Ok({})
       },
     )

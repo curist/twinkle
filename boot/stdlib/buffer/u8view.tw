@@ -1,7 +1,12 @@
 //! Element-indexed byte window over a linear-memory buffer. Elements are raw
 //! byte values in the Int domain (0..255). See i64view.tw.
 
-pub type U8View = .{ ptr: Int, byte_off: Int, count: Int }
+pub opaque type U8View = .{ ptr: Int, byte_off: Int, count: Int }
+
+/// The `count` elements that start `byte_off` bytes after the address `ptr`, for `@std.buffer`.
+pub fn new(ptr: Int, byte_off: Int, count: Int) U8View {
+  .{ ptr, byte_off, count }
+}
 
 type IterState = .{ v: U8View, i: Int }
 

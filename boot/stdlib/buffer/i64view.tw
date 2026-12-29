@@ -3,7 +3,12 @@
 //! `@std.buffer` — the dependency is one-directional. Satisfies `IndexRead<Int>`
 //! via `at` + `len`, and `Sliceable` via `slice`.
 
-pub type I64View = .{ ptr: Int, byte_off: Int, count: Int }
+pub opaque type I64View = .{ ptr: Int, byte_off: Int, count: Int }
+
+/// The `count` elements that start `byte_off` bytes after the address `ptr`, for `@std.buffer`.
+pub fn new(ptr: Int, byte_off: Int, count: Int) I64View {
+  .{ ptr, byte_off, count }
+}
 
 type IterState = .{ v: I64View, i: Int }
 

@@ -15,7 +15,7 @@ use .buffer.f64view as f64view_mod
 use .buffer.i64view as i64view_mod
 use .buffer.u8view as u8view_mod
 
-pub type Buffer = .{ ptr: Int, size: Int }
+pub opaque type Buffer = .{ ptr: Int, size: Int }
 
 pub type U8View = u8view_mod.U8View
 
@@ -53,6 +53,24 @@ pub fn free(b: Buffer) {
 /// Byte length.
 pub fn len(b: Buffer) Int {
   b.size
+}
+
+/// Where the region starts in linear memory, to give it to a host function. It is of no use after
+/// `free`.
+pub fn address(b: Buffer) Int {
+  b.ptr
+}
+
+/// The first `n` bytes of the same region. Nothing is copied, so both share the memory: a write
+/// through one is seen in the other, and only one of them may be freed, which frees all of it.
+/// Traps if `n` is negative or more than `len`.
+pub fn truncate(b: Buffer, n: Int) Buffer {
+  if n < 0 or n > b.size {
+    error("Buffer.truncate: ${n} is not between 0 and ${b.size}")
+  }
+
+  b.size = n
+  b
 }
 
 /// Copy the bytes out into an owned `Vector<Byte>`.
@@ -118,15 +136,15 @@ pub fn set_f64(b: Buffer, off: Int, v: Float) {
 
 /// Element-indexed byte view over `[byte_off, byte_off + count)`.
 pub fn view_u8(b: Buffer, byte_off: Int, count: Int) U8View {
-  .{ ptr: b.ptr, byte_off, count }
+  u8view_mod.new(b.ptr, byte_off, count)
 }
 
 /// Element-indexed i64 view; `count` is in elements, `byte_off` in bytes.
 pub fn view_i64(b: Buffer, byte_off: Int, count: Int) I64View {
-  .{ ptr: b.ptr, byte_off, count }
+  i64view_mod.new(b.ptr, byte_off, count)
 }
 
 /// Element-indexed f64 view; `count` is in elements, `byte_off` in bytes.
 pub fn view_f64(b: Buffer, byte_off: Int, count: Int) F64View {
-  .{ ptr: b.ptr, byte_off, count }
+  f64view_mod.new(b.ptr, byte_off, count)
 }

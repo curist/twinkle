@@ -75,7 +75,7 @@ pub fn read_buffer(path: String) Buffer!FsError {
   }
 
   buf := buffer.new(size)
-  twinkle_runtime.read_buffer_take(buf.ptr)
+  twinkle_runtime.read_buffer_take(buf.address())
   .Ok(buf)
 }
 
@@ -91,7 +91,7 @@ pub fn write_bytes(path: String, bytes: Vector<Byte>) Void!FsError {
 
 /// Write bytes directly from a linear-memory Buffer.
 pub fn write_buffer(path: String, buf: Buffer) Void!FsError {
-  done(twinkle_runtime.write_buffer_raw(path, buf.ptr, buf.size))
+  done(twinkle_runtime.write_buffer_raw(path, buf.address(), buf.len()))
 }
 
 /// Create a directory and any missing parents.

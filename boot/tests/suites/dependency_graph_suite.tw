@@ -3,16 +3,6 @@ use @std.testing as runner
 
 use lib.graph.dependency as graph
 
-fn get_vec(d: Dict<String, Vector<String>>, key: String) Vector<String> {
-  case d[key] {
-    .Some(v) => v,
-    .None => {
-      empty: Vector<String> = []
-      empty
-    },
-  }
-}
-
 fn unwrap_sorted(result: Result<Vector<String>, graph.GraphError>) Result<Vector<String>, String> {
   case result {
     .Ok(v) => .Ok(v),
@@ -26,102 +16,58 @@ pub fn suite() runner.Suite {
   runner
     .suite("dependency graph")
     .test(
-      "empty graph has no forward or reverse entries",
+      "an empty graph knows no dependents",
       fn() {
-        g := graph.empty()
-        try assert.equal(g.forward.len(), 0)
-        try assert.equal(g.reverse.len(), 0)
-        .Ok({})
+        assert.equal(graph.empty().reverse_dependents_closure("a"), ["a"])
       },
     )
     .test(
-      "set_dependencies adds forward entries",
+      "set_dependencies goes both ways",
       fn() {
         g := graph.empty().set_dependencies("a", ["b", "c"])
-        fwd := get_vec(g.forward, "a")
-        try assert.equal(fwd.len(), 2)
-        try assert.vec_contains(fwd, "b")
-        try assert.vec_contains(fwd, "c")
+        try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["b", "c", "a"])
+        try assert.equal(g.reverse_dependents_closure("b"), ["a", "b"])
+        try assert.equal(g.reverse_dependents_closure("c"), ["a", "c"])
         .Ok({})
       },
     )
     .test(
-      "set_dependencies adds reverse entries",
-      fn() {
-        g := graph.empty().set_dependencies("a", ["b", "c"])
-        rev_b := get_vec(g.reverse, "b")
-        rev_c := get_vec(g.reverse, "c")
-        try assert.vec_contains(rev_b, "a")
-        try assert.vec_contains(rev_c, "a")
-        .Ok({})
-      },
-    )
-    .test(
-      "set_dependencies updates removes old deps",
+      "set_dependencies replaces the old ones",
       fn() {
         g := graph.empty().set_dependencies("a", ["b", "c"]).set_dependencies("a", ["c", "d"])
-        fwd := get_vec(g.forward, "a")
-        try assert.equal(fwd.len(), 2)
-        try assert.vec_contains(fwd, "c")
-        try assert.vec_contains(fwd, "d")
-
-        // b should no longer have a as reverse dependent
-        rev_b := get_vec(g.reverse, "b")
-        try assert.equal(rev_b.len(), 0)
-
-        // d should have a as reverse dependent
-        rev_d := get_vec(g.reverse, "d")
-        try assert.vec_contains(rev_d, "a")
+        try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["c", "d", "a"])
+        try assert.equal(g.reverse_dependents_closure("b"), ["b"])
+        try assert.equal(g.reverse_dependents_closure("d"), ["a", "d"])
         .Ok({})
       },
     )
     .test(
-      "set_dependencies with empty deps removes forward entry",
+      "set_dependencies without any removes the old ones",
       fn() {
         g := graph.empty().set_dependencies("a", ["b"]).set_dependencies("a", [])
-        try assert.is_none(g.forward["a"])
-        rev_b := get_vec(g.reverse, "b")
-        try assert.equal(rev_b.len(), 0)
+        try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["a"])
+        try assert.equal(g.reverse_dependents_closure("b"), ["b"])
         .Ok({})
       },
     )
     .test(
-      "set_dependencies deduplicates deps",
+      "a dependency counts once",
       fn() {
         g := graph.empty().set_dependencies("a", ["b", "b", "c", "b"])
-        fwd := get_vec(g.forward, "a")
-        try assert.equal(fwd.len(), 2)
-        try assert.vec_contains(fwd, "b")
-        try assert.vec_contains(fwd, "c")
 
-        // reverse should have exactly one entry for a
-        rev_b := get_vec(g.reverse, "b")
-        try assert.equal(rev_b.len(), 1)
+        for same in [g, g.set_dependencies("a", ["b", "c"])] {
+          try assert.equal(try unwrap_sorted(same.topo_sort(["a"])), ["b", "c", "a"])
+          try assert.equal(same.set_dependencies("a", []).reverse_dependents_closure("b"), ["b"])
+        }
+
         .Ok({})
       },
     )
     .test(
-      "set_dependencies idempotent re-registration",
-      fn() {
-        g := graph.empty().set_dependencies("a", ["b", "c"]).set_dependencies("a", ["b", "c"])
-        fwd := get_vec(g.forward, "a")
-        try assert.equal(fwd.len(), 2)
-        rev_b := get_vec(g.reverse, "b")
-        try assert.equal(rev_b.len(), 1)
-        rev_c := get_vec(g.reverse, "c")
-        try assert.equal(rev_c.len(), 1)
-        .Ok({})
-      },
-    )
-    .test(
-      "multiple modules with shared dependency",
+      "modules with a shared dependency",
       fn() {
         g := graph.empty().set_dependencies("a", ["shared"]).set_dependencies("b", ["shared"])
-        rev := get_vec(g.reverse, "shared")
-        try assert.equal(rev.len(), 2)
-        try assert.vec_contains(rev, "a")
-        try assert.vec_contains(rev, "b")
-        .Ok({})
+        assert.equal(g.reverse_dependents_closure("shared"), ["a", "b", "shared"])
       },
     )
     .test(

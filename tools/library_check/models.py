@@ -897,6 +897,8 @@ for name, code, args, result, model in [
     ('buffer.from_bytes', B % 'b_.to_bytes()', [Bytes], Bytes, lambda a: a),
     ('free', '{ for i in 0..50 { b_ := buffer.new(100000)\n b_.set_i64(99992, i)\n b_.free() }\n c_ := buffer.from_bytes(a)\n r_ := c_.to_bytes()\n c_.free()\n r_ }',
      [Bytes], Bytes, lambda a: a),
+    ('address', B % 'b_.address() - b_.truncate(1).address()', [Room], Int, lambda a: 0),
+    ('truncate', B % 'b_.truncate(b).to_bytes()', [Bytes, Index], Bytes, lambda a, n: need(0 <= n <= len(a)) or a[:n]),
     ('len', B % 'b_.len()', [Bytes], Int, len), ('to_bytes', B % 'b_.to_bytes()', [Bytes], Bytes, lambda a: a),
     ('to_string', B.replace('from_bytes(a)', 'from_bytes(a.utf8_bytes())') % 'b_.to_string(1, b_.len() - 1)',
      [variant(Text, lambda r, e: 'a' + some_text(r))], Text, lambda a: a[1:]),

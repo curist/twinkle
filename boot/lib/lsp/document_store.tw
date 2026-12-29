@@ -16,7 +16,7 @@ pub type Document = .{
   index: line_index.LineIndex,
 }
 
-pub type Store = .{ docs: Dict<String, Document> }
+pub opaque type Store = .{ docs: Dict<String, Document> }
 
 pub fn empty() Store {
   .{ docs: Dict.new() }
@@ -66,6 +66,15 @@ pub fn get(store: Store, uri: String) Document? {
   store.docs[uri]
 }
 
+/// All documents, in the order in which they were opened.
+pub fn documents(store: Store) Vector<Document> {
+  store.docs.values()
+}
+
+pub fn is_empty(store: Store) Bool {
+  store.docs.len() == 0
+}
+
 pub fn overlay_documents(store: Store) Vector<overlay.OverlayDocument> {
   collect doc in store.docs.values() {
     overlay.OverlayDocument.{ identity: doc.identity, text: doc.text, version: doc.version }
@@ -80,13 +89,8 @@ fn make_document(uri: String, text: String, version: Int?) Document {
   .{ uri, identity: id, text, version, index: line_index.new(text) }
 }
 
-fn put(store: Store, doc: Document) Store {
-  docs: Dict<String, Document> = Dict.new()
-
-  for uri, existing in store.docs {
-    docs[uri] = existing
-  }
-
-  docs[doc.uri] = doc
-  .{ docs }
+/// Add a document, or replace the one with the same URI.
+pub fn put(store: Store, doc: Document) Store {
+  store.docs[doc.uri] = doc
+  store
 }

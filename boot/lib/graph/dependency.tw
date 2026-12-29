@@ -2,7 +2,7 @@
 //!
 //! Reference: src/query/graph.rs
 
-pub type DependencyGraph = .{
+pub opaque type DependencyGraph = .{
   forward: Dict<String, Vector<String>>,
   reverse: Dict<String, Vector<String>>,
 }

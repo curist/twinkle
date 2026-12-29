@@ -73,12 +73,11 @@ fn reserve_wasm_buf(buf: WasmBuf, extra: Int) WasmBuf {
 }
 
 fn wasm_buf_to_buffer(buf: WasmBuf) Buffer {
-  .{ ptr: buf.buf.ptr, size: buf.len }
+  buf.buf.truncate(buf.len)
 }
 
 fn wasm_buf_to_bytes(buf: WasmBuf) Vector<Byte> {
-  written := buf.buf
-  written.size = buf.len
+  written := buf.buf.truncate(buf.len)
   out := written.to_bytes()
   written.free()
   out

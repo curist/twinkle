@@ -8,7 +8,7 @@ pub type Position = .{ line: Int, character: Int }
 
 pub type TextRange = .{ start: Position, end: Position }
 
-pub type LineIndex = .{ source: String, line_starts: Vector<Int> }
+pub opaque type LineIndex = .{ source: String, line_starts: Vector<Int> }
 
 pub fn new(source: String) LineIndex {
   starts: Vector<Int> = [0]

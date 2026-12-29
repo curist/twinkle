@@ -91,7 +91,8 @@ pub fn suite() runner.Suite {
         try assert.equal(doc.text, "aaa\nXcc")
 
         // Line index should be rebuilt — only 2 lines now
-        try assert.equal(doc.index.line_starts.len(), 2)
+        end := doc.index.byte_offset_to_position(doc.text.len(), .Utf8)
+        try assert.equal((end.line, end.character), (1, 3))
         .Ok({})
       },
     )

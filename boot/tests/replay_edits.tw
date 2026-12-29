@@ -123,7 +123,7 @@ fn change(client: Client, uri: String, text: String, version: Int) Client {
 
 /// Saving a file starts the analysis of the whole workspace.
 fn save(client: Client) Client {
-  open_files := client.server.documents.docs.keys()
+  open_files := client.server.documents.documents().map(fn(d) { d.uri })
 
   if open_files.len() == 0 {
     return client
@@ -279,7 +279,7 @@ fn hover_then(last: LastCheck, root: String, path: String, offset: Int) Hover? {
 type HoverNow = .{ client: Client, hover: Hover? }
 
 fn hover_now(client: Client, uri: String, offset: Int) HoverNow {
-  index := client.server.documents.docs[uri].unwrap().index
+  index := client.server.documents.get(uri).unwrap().index
   at := index.byte_offset_to_position(offset, .Utf16)
   params := json.object([
     json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
@@ -359,7 +359,7 @@ type LastAnswer = .{ client: Client, problem: (String, String)? }
 /// Compare a hover on the name `token` of a file without a check with the last check.
 fn compare_with_last(client: Client, last: LastCheck, root: String, uri: String, token: Token) LastAnswer {
   old := last.checked.parsed.source
-  new := client.server.documents.docs[uri].unwrap().text
+  new := client.server.documents.get(uri).unwrap().text
   path := module_path(root, uri)
   asked := client.hover_now(uri, token.span.start)
   now := asked.hover
@@ -455,12 +455,12 @@ for step, n in steps {
     }
   }
 
-  open_files := kept.server.documents.docs.keys()
+  open_files := kept.server.documents.documents().map(fn(d) { d.uri })
 
   // While one types, an editor asks before the workspace is analyzed.
   for uri in open_files {
     if next_random(random, 4) == 0 {
-      found := places(kept.server.documents.docs[uri].unwrap().text)
+      found := places(kept.server.documents.get(uri).unwrap().text)
 
       if found.len() > 0 {
         place := found[next_random(random, found.len())]
@@ -474,7 +474,7 @@ for step, n in steps {
   new := Client.{ server: server_core.initial_state(), shown: Dict.new() }
 
   for uri in open_files {
-    new = .open(uri, kept.server.documents.docs[uri].unwrap().text)
+    new = .open(uri, kept.server.documents.get(uri).unwrap().text)
   }
 
   new = .save()
@@ -520,7 +520,7 @@ for step, n in steps {
         .Some(found) => found,
         .None => continue,
       }
-      names := names_in(kept.server.documents.docs[uri].unwrap().text)
+      names := names_in(kept.server.documents.get(uri).unwrap().text)
 
       if names.len() == 0 {
         continue
@@ -551,7 +551,7 @@ for step, n in steps {
       continue
     }
 
-    text := kept.server.documents.docs[uri].unwrap().text
+    text := kept.server.documents.get(uri).unwrap().text
     found := places(text)
     questions: Vector<(String, Place)> = whole_file.map(fn(method) {
       (method, Place.{ line: 0, character: 0, name: "" })

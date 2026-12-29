@@ -977,9 +977,9 @@ use @std.buffer.{Buffer, U8View, I64View, F64View} // type names for annotations
 
 The constructors are module-qualified (`buffer.new`, not `Buffer.new`).
 
-**`Buffer` type:** `pub type Buffer = .{ ptr: Int, size: Int }` — a GC record
-whose `ptr` is the linear-memory offset and `size` is the allocation size in
-bytes. Both fields are public but raw; treat them as opaque outside `@std.buffer`.
+**Types:** `opaque Buffer` is a small GC record that knows where its region of linear
+memory starts and how many bytes it has. Its views are `opaque U8View`,
+`opaque I64View` and `opaque F64View`.
 
 **Lifetime:**
 
@@ -989,6 +989,8 @@ bytes. Both fields are public but raw; treat them as opaque outside `@std.buffer
 | `buffer.from_bytes(bytes)` | `fn(bytes: Vector<Byte>) Buffer` | Allocate and copy a byte vector into linear memory |
 | `buf.free()` | `fn(b: Buffer) Void` | Release the region. Double-free corrupts allocator bookkeeping |
 | `buf.len()` | `fn(b: Buffer) Int` | Byte length of the region |
+| `buf.address()` | `fn(b: Buffer) Int` | Where the region starts in linear memory, to give it to a host function |
+| `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and **only one of the two may be freed**. Traps if `n` is negative or more than `len` |
 | `buf.to_bytes()` | `fn(b: Buffer) Vector<Byte>` | Copy the bytes back out into an owned `Vector<Byte>` |
 | `buf.to_string(off, len)` | `fn(b: Buffer, off: Int, len: Int) String` | Decode `len` bytes at `off` directly into a `String`, skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation. **Caller guarantees the range is in-bounds and holds valid UTF-8** |
 

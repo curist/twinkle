@@ -301,7 +301,7 @@ fn handle_did_close(state: State, note: protocol.Notification) Step {
       // Closing an unsaved overlay shifts the rest of the workspace back to
       // disk-backed analysis, so refresh the remaining open docs. With nothing
       // open there is nothing to analyze, so just clear the dirty flag.
-      if state.documents.docs.values().len() == 0 {
+      if state.documents.is_empty() {
         state.full_dirty = false
         .{ state, outgoing: [cleared] }
       } else {
@@ -357,7 +357,7 @@ fn editor_snapshot(state: State, doc: document_store.Document) semantic.Semantic
 fn snapshot_of_text(state: State, doc: document_store.Document, text: String) semantic.SemanticSnapshot {
   state = .note_changed_document_source(doc.uri, text)
   doc.text = text
-  state.documents.docs[doc.identity.uri] = doc
+  state.documents = .put(doc)
   state.editor_snapshot(doc)
 }
 
@@ -412,7 +412,7 @@ request_cancelled := -32800
 request_failed := -32803
 
 fn workspace_input(state: State, doc: document_store.Document) query_diagnostics.WorkspaceInput {
-  open_docs := state.documents.docs.values()
+  open_docs := state.documents.documents()
   overlay_docs := collect d in open_docs {
     query_diagnostics.DocumentInput.{ uri: d.uri, text: d.text, version: d.version }
   }
@@ -525,7 +525,7 @@ fn handle_references(state: State, req: protocol.Request) Step {
   // Populate the cache from all open documents so cross-module refs work.
   // Each open doc may be a separate import-graph root; snapshotting each one
   // ensures every reachable module is in the cache.
-  for open_doc in state.documents.docs.values() {
+  for open_doc in state.documents.documents() {
     ws := state.workspace_snapshot(open_doc)
     state.query_cache = ws.cache
   }
@@ -584,7 +584,7 @@ fn prepare_rename_snapshot(state: State, doc: document_store.Document) RenameWar
 // whole configured project graph even when the module holding a reference is
 // not open. Returns the state with the warmed cache and the snapshot for `doc`.
 fn warm_rename_workspace(state: State, doc: document_store.Document) RenameWarm {
-  open_docs := state.documents.docs.values()
+  open_docs := state.documents.documents()
   overlay_docs := collect d in open_docs {
     query_diagnostics.DocumentInput.{ uri: d.uri, text: d.text, version: d.version }
   }
@@ -645,7 +645,7 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   }
 
   input := state.workspace_input(doc)
-  entries := analysis_entry_uris(input.project_root, state.documents.docs.values())
+  entries := analysis_entry_uris(input.project_root, state.documents.documents())
 
   // Most renames are locals/type parameters/module aliases. Those are confined
   // to this document, so answer them from the same lightweight snapshot as
@@ -830,7 +830,7 @@ fn request_failed_step(state: State, req: protocol.Request, message: String) Ste
 
 fn move_origin(state: State, doc: document_store.Document) lsp_move_type.Origin {
   input := state.workspace_input(doc)
-  entries := analysis_entry_uris(input.project_root, state.documents.docs.values())
+  entries := analysis_entry_uris(input.project_root, state.documents.documents())
   roots := imports.make_canonical_roots(input.project_root)
   .{
     uri: doc.uri,
@@ -1049,7 +1049,7 @@ fn handle_workspace_symbol(state: State, req: protocol.Request) Step {
   }
 
   // We need at least one open document to anchor workspace analysis.
-  open_docs := state.documents.docs.values()
+  open_docs := state.documents.documents()
 
   if open_docs.len() == 0 {
     return state.empty_array_response_step(req)
@@ -1291,7 +1291,7 @@ pub fn take_over_checks(state: State, outdated: State) State {
   state.query_cache = outdated.query_cache
 
   // It does not know what has changed meanwhile.
-  for doc in state.documents.docs.values() {
+  for doc in state.documents.documents() {
     state = .note_changed_document_source(doc.uri, doc.text)
   }
 
@@ -1300,7 +1300,7 @@ pub fn take_over_checks(state: State, outdated: State) State {
 }
 
 fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outdated: fn() Bool) Step {
-  open_docs := state.documents.docs.values()
+  open_docs := state.documents.documents()
   overlay_docs := collect doc in open_docs {
     query_diagnostics.DocumentInput.{ uri: doc.uri, text: doc.text, version: doc.version }
   }
@@ -1455,7 +1455,7 @@ fn mark_published(
 }
 
 fn document_by_identity_uri(store: document_store.Store, identity_uri: String) document_store.Document? {
-  for doc in store.docs.values() {
+  for doc in store.documents() {
     if doc.identity.uri == identity_uri {
       return .Some(doc)
     }
