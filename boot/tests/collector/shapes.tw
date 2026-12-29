@@ -3,8 +3,12 @@
 use @std.testing.assert as assert
 
 use collector.blocks
+use collector.check
 use collector.heap
-use tests.collector.model.{World, no_references, world}
+use collector.mark
+use collector.object
+use collector.raw
+use tests.collector.model.{World, check_soundness, no_references, world}
 use tests.collector.types
 
 // Each object leads to the next one, and the last to the first.
@@ -104,6 +108,60 @@ fn test_holes() Result<World, String> {
   w.collect_with([])
 }
 
+// Each of these is what a program leaves behind that does not keep its promise, in small objects, in
+// arrays and in large ones.
+fn test_broken_objects() Result<World, String> {
+  w := world(1 << 20, 1 << 20, 8)
+  h := w.heap
+  w = try w.make_many(types.pair, 0, 200)
+  w = try w.make_many(types.array_of_references, 5000, 1)
+  w = try w.make_many(types.array_of_references, 10, 1)
+  large := w.roots[200]
+  array := w.roots[201]
+
+  // The object that dies, in a line of its own.
+  dead := w.roots[100]
+  w = try w.collect_with(w.roots.filter(fn(at) { at < dead - 256 or at > dead + 256 }))
+
+  // One that is new. It is longer than a line, so it does not go where the dead one was.
+  w = try w.make(types.array_of_references, 20, no_references)
+  new := w.latest
+  mark.begin(h)
+  try check_soundness(h)
+
+  for (at, old, new) in [
+    // Old bytes in place of a reference.
+    (w.roots[0] + 8, 0, dead),
+    (new + 8, 0, dead),
+    (array + 8 * 10, 0, dead),
+    (large + 8 * 5000, 0, dead),
+    (w.roots[0] + 8, 0, w.roots[1] + 8),
+    (w.roots[0] + 24, 0, w.roots[1] + 4),
+    (w.roots[0] + 24, 0, heap.end(h)),
+    (w.roots[0] + 24, 0, large + heap.block_size()),
+    // In place of a header.
+    (w.roots[1], object.header(types.pair, 0), 0),
+    (w.roots[1], object.header(types.pair, 0), object.header(types.count(), 0)),
+    (w.roots[1], object.header(types.pair, 0), object.header(types.array_of_bytes, 25)),
+    (
+      large,
+      object.header(types.array_of_references, 5000),
+      object.header(types.array_of_numbers, 1 << 20),
+    ),
+  ] {
+    try assert.equal(raw.load64(at), old)
+    raw.store64(at, new)
+    found := check.broken_object(h, types.count())
+    if found == 0 or found > at {
+      return .Err("${new} at ${at} is not noticed: ${found}")
+    }
+    raw.store64(at, old)
+    try check_soundness(h)
+  }
+  mark.trace(h)
+  .Ok(w)
+}
+
 pub fn test() Result<String, String> {
   out := ""
   for (name, test) in [
@@ -113,6 +171,7 @@ pub fn test() Result<String, String> {
     ("full", test_full),
     ("borders", test_borders),
     ("holes", test_holes),
+    ("broken objects", test_broken_objects),
   ] {
     done := try test().map_err(fn(message) {
       "${name}: ${message}"

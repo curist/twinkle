@@ -27,7 +27,7 @@ ERRORS = [
     ('raw_memory', 'load an address of 32 bits', FAULT),
     ('raw_memory', 'store at an address of 32 bits', FAULT),
     ('raw_memory', 'stop', 'the collector stopped, reason 7'),
-    ('limit', 'the collector stopped, reason 1'),
+    ('limit', 'out of memory'),
 ]
 SEEDS_IN_ONE_RUN = 10
 

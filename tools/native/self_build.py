@@ -3,37 +3,45 @@
 Wasm and the same C. The largest program there is, and it needs most of the runtime.
 
     tools/native/self_build.py [--keep FOLDER] [CLANG_OPTION ...]
+    tools/native/self_build.py --every 3000000       looks for mistakes with the collector: collects at
+                                                     every so many allocations, and checks all objects
+    TW_HEAP_MB=20000 tools/native/self_build.py -DTW_NEVER_FREE
+                                                     without the collector, which takes 9 GB
 
-Other options go to build.sh, such as -O0. Prints time and the largest memory of both.
+Other options go to build.sh, such as -O0. Prints time and the largest memory of both, and what the
+collector says about its work.
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 
-from check import HERE, ROOT
+from check import HERE, ROOT, often
 
 ENTRY = 'boot/main.tw'
 
 
-def run(command, executable=None):
-    """Seconds, and the largest memory in MB. Ends everything if the command fails."""
+def run(command, executable=None, environment={}):
+    """Seconds, the largest memory in MB, and the line of the collector. Ends everything if the command
+    fails."""
     # Tasks and `run_wasm` have no version in C, and building does not need them. The program
-    # traps if it does. The heap is only address space until it is used.
-    env = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_C_MISSING_HOSTS_TRAP': '1'}
-    env.setdefault('TW_HEAP_MB', '20000')
+    # traps if it does.
+    env = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_C_MISSING_HOSTS_TRAP': '1', 'TW_GC_STATS': '1', **environment}
     start = time.time()
     with tempfile.TemporaryFile('w+') as log:
         p = subprocess.Popen(command, executable=executable, cwd=ROOT, env=env, stdout=log, stderr=log)
         _, status, usage = os.wait4(p.pid, 0)
         code = p.returncode = os.waitstatus_to_exitcode(status)
+        log.seek(0)
+        text = log.read()
         if code:
-            log.seek(0)
-            sys.exit(f'FAILED with {code}: {" ".join(command)}\n{log.read()[-3000:]}')
+            sys.exit(f'FAILED with {code}: {" ".join(command)}\n{text[-3000:]}')
+        collections = re.search('^collections: .*', text, re.M)
     unit = 1 << 20 if sys.platform == 'darwin' else 1 << 10
-    return time.time() - start, usage.ru_maxrss / unit
+    return time.time() - start, usage.ru_maxrss / unit, collections[0] if collections else ''
 
 
 def same(a, b):
@@ -45,7 +53,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--keep', help='a folder for all files')
+    p.add_argument('--every', type=int, help='collect at every so many allocations')
     args, options = p.parse_known_args()
+    environment = often(args.every) if args.every else {}
     failed = False
     with tempfile.TemporaryDirectory() as temporary:
         folder = os.path.abspath(args.keep or temporary)
@@ -57,12 +67,12 @@ def main():
             if kind == 'c':
                 run([f'{HERE}/build.sh', f'{folder}/v8.c', '-o', native, *options])
             # The arguments of a program start with its own file, as with `twk run`.
-            measured.append((f'{kind}, native', run([ENTRY, 'build', ENTRY, '-o', f'{folder}/native.{kind}'], native)))
+            measured.append((f'{kind}, native', run([ENTRY, 'build', ENTRY, '-o', f'{folder}/native.{kind}'], native, environment)))
             equal = same(f'{folder}/v8.{kind}', f'{folder}/native.{kind}')
             failed |= not equal
             print(f'{"ok" if equal else "FAILED":7}the {kind} of the compiler is {"" if equal else "not "}the same', flush=True)
-    for name, (seconds, memory) in measured:
-        print(f'       {name:14}{seconds:6.2f} s{memory:8.0f} MB')
+    for name, (seconds, memory, collections) in measured:
+        print(f'       {name:14}{seconds:6.2f} s{memory:8.0f} MB   {collections}'.rstrip())
     return 1 if failed else 0
 
 

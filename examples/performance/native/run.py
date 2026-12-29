@@ -32,6 +32,9 @@ SIDES = {
     "twk": ("true", "{twk} run {src}"),
     # The one place for the C backend.
     "native": (NATIVE_BUILD, "{out}"),
+    # Without the collector. All memory that a program needs was used before the start, so that the
+    # system takes no time for it.
+    "never_free": (f"{NATIVE_BUILD} -DTW_NEVER_FREE", "env TW_TOUCH_MB=5000 {out}"),
     "no_checks": (f"{NATIVE_BUILD} -DTW_NO_CHECKS", "{out}"),
     "malloc": (f"{NATIVE_BUILD} -DTW_ALLOC_MALLOC", "{out}"),
 }

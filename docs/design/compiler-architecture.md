@@ -50,7 +50,7 @@ boot/main.tw + boot/compiler/* + boot/lib/*
 Runtime / library inputs:
 
 ```text
-boot/prelude/*.tw + boot/stdlib/*.tw
+boot/prelude/*.tw + boot/stdlib/*.tw + boot/collector/*.tw (native programs only)
   └─ generated into boot/lib/module/core_lib.tw for bootstrap loading
 
 boot/compiler/codegen/runtime/* + bridge/runtime helpers

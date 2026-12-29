@@ -1,4 +1,7 @@
 // A million frames, which `twk run` has room for.
+//
+// The whole stack is searched in each collection, so there can only be a few.
+// collect every 60013
 type List = { Nil, Cons(Int, List) }
 
 fn count(n: Int) Int {

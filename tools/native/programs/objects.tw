@@ -1,3 +1,4 @@
+// collect every 7
 // Records, enums, options, results, tuples, closures, generic code, strings, bytes, dicts.
 type Point = .{ x: Int, y: Float, name: String }
 

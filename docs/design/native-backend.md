@@ -358,8 +358,18 @@ The collector is written in Twinkle and compiled to C with the program. That is 
 - The runtime stays in one language.
 
 **The trial was a success.** Marking, and finding free lines, exist in `boot/collector` as ordinary Twinkle, tested on Wasm and natively, there also on a heap of more than 4 GB.
-Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/native/collector_bench.py`). It is not connected to the
-memory of running programs yet.
+Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/native/collector_bench.py`).
+
+**How it gets into a program.** The compiler carries the sources of the collector like those of the prelude. For a C file it compiles and links them as a module of its own
+(`boot/compiler/native_collector.tw`) and writes the functions into the C of the program. So Wasm programs know nothing of it, and no optimization can move a part of it into
+the program, where the check below would not look. Only `tools/native/twinkle_heap.c` calls it. That is another file for clang, which therefore has to finish every object before
+the next call for memory.
+
+- **Types and globals:** the emitter writes a table with the size of each type and the places of its references, and a list of the globals with a reference. Clang fills in
+  the numbers with `sizeof` and `offsetof`, so they cannot differ from what the program does.
+- **Stack and registers:** a few lines of assembly store the registers that a function has to leave as they were. Then every word from there to the start of the program is
+  looked at.
+- **Without it:** `-DTW_NEVER_FREE` builds a program that never uses memory again, to compare.
 
 - **Raw memory** is a module of the runtime, `twinkle_raw`, that the library reaches with `extern`. A program that tries gets an error. Natively each function is one plain
   load or store.
@@ -375,7 +385,7 @@ they are functions.
 One trap: clang may turn the loop that marks the lines of an object into a call of `memset`, which costs up to 1.8 times for small objects. It did that to the version in C, but not to ours. The
 benchmark shows it if a later clang does.
 
-In C remain: asking the system for memory, finding the stacks, saving registers, and the fast path of allocation, which the emitter writes in line.
+In C remain: asking the system for memory, finding the stacks, saving registers, the order of the steps of a collection, and the fast path of allocation, which is in line.
 
 **Addresses.** An `Int` has 64 bits, so an address fits in the source. Only the functions behind `Buffer` cut it to 32 bits, because linear memory
 on Wasm has such addresses. So raw memory gets functions of its own, and [`Buffer`](#buffers) stays as it is:
@@ -396,7 +406,7 @@ is not a quick way out either.
 
 ### Later
 
-- Give memory back to the system; a limit and a clear message when it is reached.
+- Give memory back to the system. (There is a limit, half of the memory of the machine or `TW_HEAP_MB`, and a message when a program holds more.)
 - Marking on several threads. Possible with a stopped program.
 - Marking in small steps, for programs that need short pauses, such as a user interface. Needs a second kind of
   barrier.
@@ -739,6 +749,16 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 
 Each such function needs a test against the version in `Instr`.
 
+**Vector instructions are an advantage over Wasm here, and not only a gap that we could close there.**
+Wasm loads its 128-bit vectors from linear memory only. The bytes of our strings are in an array of
+the garbage collector, which it reads one element at a time. So `memcmp` and `memchr` have no
+counterpart there without another place for strings. In C they are one call. In a loop on its own
+they took a half to two thirds of the time for 8 bytes, and were 14 to 15 times as fast for 1024. What
+programs gain is not measured. First `==` and the order of strings, then searching.
+
+Clang also uses vector instructions for simple loops by itself. Ours run over tries with leaves of
+32 elements, so they would have to go leaf by leaf for that.
+
 ### Papers that fit
 
 From [a collection of papers on optimizations](https://github.com/FedericoBruzzone/papers-on-compiler-optimizations). Most of it is work that clang does for us, above all register allocation
@@ -837,8 +857,10 @@ Two backends for the same module are the best test we can have: **every program 
 1. Fixtures and the boot suite, compiled natively.
 2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
 3. The compiler, built natively, must write exactly the same Wasm for itself as the Deno version does. This exercises almost everything at once.
-4. A collector mode that collects at every allocation, or every n-th, and fills freed memory with a pattern. Without it, missed roots show up
-   as rare crashes far from the cause.
+4. Modes of the collector, chosen when a program starts (`tools/native/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
+   all objects before marking. Without them, missed roots show up as rare crashes far from the cause. The check looks at **all objects since the last collection, also
+   those that are dead by now**: each was complete when the next one was made, and what it refers to was alive then. So a missing reference shows at the next collection, and does
+   not depend on whether anybody uses it. `tools/native/connection_check.py` makes mistakes in the connection on purpose, and all have to be noticed.
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.

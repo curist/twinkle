@@ -1,0 +1,268 @@
+// Memory for the objects of a program. Finding out what is alive is Twinkle: boot/collector, which
+// the program's own C file contains. Here is what only C can do: reserve the memory, find the
+// references that the program holds, and the way there from an allocation.
+//
+// These variables of the environment are for the program that runs:
+//   TW_HEAP_MB=N         the most memory for objects. Otherwise half of what the machine has
+//   TW_GC_STATS=1        prints the number of collections and their time at the end
+// and these find mistakes, with the collector:
+//   TW_GC_EVERY=N        collects at every N-th allocation, so also at every one
+//   TW_GC_EVERY=range    collects whenever a range for new objects is full
+//   TW_GC_FILL=1         after a collection, writes over all memory that is free
+//   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals
+// With TW_NEVER_FREE:
+//   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
+//                        system takes for memory that is used for the first time
+#include "twinkle.h"
+
+#include <sys/sysctl.h>
+#include <time.h>
+
+#ifndef TW_ALLOC_MALLOC
+
+struct tw_heap tw_heap;
+static size_t heap_size;
+
+// More than this is moved to disk and back, or leaves nothing for other programs.
+static size_t default_size(void) {
+  uint64_t memory = 0;
+  size_t length = sizeof memory;
+  if (sysctlbyname("hw.memsize", &memory, &length, 0, 0) || !memory) memory = (uint64_t)8 << 30;
+#ifdef TW_COLLECTOR
+  return memory / 2;
+#else
+  return memory;
+#endif
+}
+
+static void choose_size(void) {
+  char *limit = getenv("TW_HEAP_MB");
+  if (!limit) {
+    heap_size = default_size();
+    return;
+  }
+  char *end;
+  long long mb = strtoll(limit, &end, 10);
+  if (end == limit || *end || mb <= 0 || mb > 1 << 26) tw_trap("TW_HEAP_MB has to be a number of megabytes");
+  heap_size = (size_t)mb << 20;
+}
+
+_Noreturn void tw_out_of_memory(void) {
+  char message[200];
+#ifdef TW_COLLECTOR
+  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit)",
+           heap_size >> 20);
+#else
+  snprintf(message, sizeof message, "out of memory: the program used up %zu MB, and never frees any (TW_HEAP_MB sets another limit)",
+           heap_size >> 20);
+#endif
+  tw_trap(message);
+}
+#endif
+
+#if defined(TW_ALLOC_MALLOC)
+
+void tw_start_heap(void) {}
+void tw_end_heap(void) {}
+_Noreturn void tw_out_of_memory(void) { tw_trap("out of memory (this program never frees any)"); }
+
+#elif defined(TW_NEVER_FREE)
+
+void tw_start_heap(void) {
+  choose_size();
+  tw_heap.next = tw_reserve(heap_size);
+  if (!tw_heap.next) tw_trap("no address space for objects");
+  tw_heap.limit = tw_heap.next + heap_size;
+  char *touch = getenv("TW_TOUCH_MB");
+  if (touch) memset(tw_heap.next, 1, (size_t)atoll(touch) << 20);
+}
+void tw_end_heap(void) {}
+void *tw_allocate_slowly(size_t size) { tw_out_of_memory(); }
+
+#else
+
+// boot/collector/program.tw. An address is an `Int` there.
+void tw_collector_create(int64_t heap, int64_t size, int64_t types, int64_t least_allowance);
+int64_t tw_collector_allocate(int64_t heap, int64_t size);
+void tw_collector_begin(int64_t heap);
+void tw_collector_add_root(int64_t heap, int64_t reference);
+void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
+void tw_collector_trace(int64_t heap);
+int64_t tw_collector_sweep(int64_t heap);
+void tw_collector_know_new_objects(int64_t heap);
+int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
+int64_t tw_collector_broken_object(int64_t heap, int64_t type_count);
+int64_t tw_collector_unknown_object(int64_t heap);
+void tw_collector_fill_dead(int64_t heap);
+#define HEAP ((int64_t)&tw_heap)
+
+// The first collection comes after so many bytes, and later ones never after less.
+#ifndef TW_LEAST_ALLOWANCE
+#define TW_LEAST_ALLOWANCE ((int64_t)32 << 20)
+#endif
+
+static struct {
+  uint64_t every;
+  bool every_range, fill, check, stats;
+} options;
+
+static struct {
+  uint64_t collections, ns, longest_ns, most_used;
+} stats;
+
+// ── What the program holds ────────────────────────────────────────────────────────────────
+
+// The stack from this frame to the start of the program. Clang may keep only an address in the
+// middle of an object, or the one behind it, which `add_words` knows.
+static __attribute__((noinline)) void add_stack(void) {
+  char *here = __builtin_frame_address(0);
+  tw_collector_add_words(HEAP, (int64_t)here, (int64_t)tw_stack_end);
+}
+
+// Registers that a function has to leave as they were can hold a reference of any caller. After
+// this they are in the frame of this function, which `add_stack` looks at. All other registers were
+// saved by whoever called the allocation.
+static __attribute__((noinline)) void add_registers_and_stack(void) {
+  uint64_t registers[20];
+#if defined(__aarch64__)
+  __asm__ volatile(
+      "stp x19, x20, [%0]\n stp x21, x22, [%0, #16]\n stp x23, x24, [%0, #32]\n"
+      "stp x25, x26, [%0, #48]\n stp x27, x28, [%0, #64]\n stp x29, x30, [%0, #80]\n"
+      "stp d8, d9, [%0, #96]\n stp d10, d11, [%0, #112]\n stp d12, d13, [%0, #128]\n"
+      "stp d14, d15, [%0, #144]\n"
+      : : "r"(registers) : "memory");
+#elif defined(__x86_64__)
+  __asm__ volatile(
+      "movq %%rbx, (%0)\n movq %%rbp, 8(%0)\n movq %%r12, 16(%0)\n movq %%r13, 24(%0)\n"
+      "movq %%r14, 32(%0)\n movq %%r15, 40(%0)\n"
+      : : "r"(registers) : "memory");
+#else
+#error "which registers does a function have to save here?"
+#endif
+  add_stack();
+  // The array is in use until here.
+  __asm__ volatile("" : : "r"(registers) : "memory");
+}
+
+// ── Collections ───────────────────────────────────────────────────────────────────────────
+
+static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+_Noreturn static void mistake(const char *what, int64_t at) {
+  fflush(stdout);
+  fprintf(stderr, "error: collection %llu found a mistake: %s\n", stats.collections + 1, what);
+  if (at) {
+    uint64_t *words = (uint64_t *)at;
+    uint32_t type = words[0] & 0xFFFFFF;
+    fprintf(stderr, "  the object at %p, header %llx, %s\n", (void *)at, words[0],
+            type < tw_type_count ? tw_type_names[type] : "no type of the program");
+    for (int i = 1; i <= 8; i++) {
+      fprintf(stderr, "  %3d  %016llx%s\n", 8 * i, words[i],
+              tw_collector_is_sound_reference(HEAP, (int64_t)words[i]) ? "" : "  no reference");
+    }
+  }
+  // Not 1, which is for an error of the program, so that nobody takes one for the other.
+  tw_exit(70);
+}
+
+static void check_before(void) {
+  tw_collector_know_new_objects(HEAP);
+  int64_t broken = tw_collector_broken_object(HEAP, tw_type_count);
+  if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
+  for (uint32_t i = 0; i < tw_global_count; i++) {
+    if (!tw_collector_is_sound_reference(HEAP, (int64_t)*tw_globals[i])) {
+      mistake("a global refers to an object that was freed", 0);
+    }
+  }
+}
+
+static __attribute__((noinline)) void collect(void) {
+  uint64_t start = now();
+  tw_collector_begin(HEAP);
+  if (options.check) check_before();
+  for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(HEAP, (int64_t)*tw_globals[i]);
+  add_registers_and_stack();
+  tw_collector_trace(HEAP);
+  if (options.check) {
+    int64_t unknown = tw_collector_unknown_object(HEAP);
+    if (unknown) mistake("something was marked that is no object", unknown);
+  }
+  uint64_t used = (uint64_t)tw_collector_sweep(HEAP);
+  if (options.fill) tw_collector_fill_dead(HEAP);
+
+  uint64_t ns = now() - start;
+  stats.collections++;
+  stats.ns += ns;
+  if (ns > stats.longest_ns) stats.longest_ns = ns;
+  if (used > stats.most_used) stats.most_used = used;
+}
+
+// ── Allocation ────────────────────────────────────────────────────────────────────────────
+
+static void *allocate_from_range(size_t size) {
+  char *p = tw_heap.next;
+  if (size > (size_t)(tw_heap.limit - p)) return 0;
+  tw_heap.next = p + size;
+  return p;
+}
+
+// With TW_GC_EVERY=N, the program sees an empty range, so that each allocation comes here. This is
+// where the range really ends.
+static char *limit_of_range;
+static uint64_t allocations;
+
+static void *allocate_and_count(size_t size) {
+  tw_heap.limit = limit_of_range;
+  void *at = 0;
+  if (++allocations % options.every) {
+    at = allocate_from_range(size);
+    if (!at) at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+  }
+  if (!at) {
+    collect();
+    at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+  }
+  limit_of_range = tw_heap.limit;
+  tw_heap.limit = tw_heap.next;
+  return at;
+}
+
+void *tw_allocate_slowly(size_t size) {
+  if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
+  void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);
+  if (!at) {
+    collect();
+    at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+  }
+  return at;
+}
+
+// ── Start and end ─────────────────────────────────────────────────────────────────────────
+
+static bool is_on(const char *name) {
+  char *value = getenv(name);
+  return value && *value && strcmp(value, "0");
+}
+
+void tw_start_heap(void) {
+  choose_size();
+  options.fill = is_on("TW_GC_FILL");
+  options.check = is_on("TW_GC_CHECK");
+  options.stats = is_on("TW_GC_STATS");
+  if (is_on("TW_GC_EVERY")) {
+    char *every = getenv("TW_GC_EVERY"), *end;
+    options.every_range = !strcmp(every, "range");
+    options.every = options.every_range ? 0 : strtoull(every, &end, 10);
+    if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
+  }
+  _Static_assert(sizeof tw_heap == 8 * 19, "the size that boot/collector/heap.tw says");
+  tw_collector_create(HEAP, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+}
+
+void tw_end_heap(void) {
+  if (!options.stats) return;
+  fprintf(stderr, "collections: %llu, all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB\n",
+          stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
+          (double)stats.most_used / 0x1p20);
+}
+#endif

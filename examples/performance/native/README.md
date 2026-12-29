@@ -28,7 +28,8 @@ other order every second time. It needs Python 3, Deno, `target/twk` and macOS, 
 |---|---|
 | `v8` | The program as Wasm, on the runtime of `twk run` and the V8 of Deno, but without the compiler in the same process |
 | `twk` | `twk run`. Memory and start-up include the compiler |
-| `native` | The program as C, compiled with clang at `-O2` by `tools/native/build.sh` |
+| `native` | The program as C, compiled with clang at `-O2` by `tools/native/build.sh`, with the collector |
+| `never_free` | `native` without the collector. It uses 5 GB before it starts, so that the time does not include what the system needs for fresh memory. The difference to `native` is what collections cost, and what is lost or won because objects lie elsewhere |
 | `no_checks` | `native` without the checks that Wasm makes: the most that removing repeated ones could gain |
 | `malloc` | `native` with `malloc` in place of our allocation, to see whether clang removes records that live for a short time |
 
@@ -51,9 +52,8 @@ records      v8  +-  native  +-  native/v8  lowest..highest
 
 - **Time** is for one operation: an update, a call, a byte of the text, see below. A program runs every case for some
   rounds to warm up and then for the rounds that count, and prints the median of these. The table has the median
-  over the runs of the program. `--time mean` takes the mean of the rounds instead. **V8 collects garbage in few
-  of the rounds, so that cost is often seen in the mean only.** A native program that never frees memory has no such rounds, but
-  pays for fresh memory in every one.
+  over the runs of the program. `--time mean` takes the mean of the rounds instead. **V8 and our own collector collect in
+  few of the rounds, so that cost is often seen in the mean only.** Compare both.
 - **`+-`** is half the distance between the fastest and the slowest run.
 - **`native/v8`** is the median of the ratios of runs that followed each other. Below 1, native is faster.
   A difference means something if `lowest..highest` does not include 1, and if it is larger than what the
@@ -104,7 +104,7 @@ function with vectors in another form can make an earlier one slower. Compare nu
   a generator in `harness.tw`. A program with a `Dict` also imports `random_i64`, because the runtime chooses the secrets of its
   hash function at the start. To see the imports:
   `target/twk build x.tw -o x.wat && grep '(import' x.wat`.
-- **Little memory**: a native program without a collector keeps everything it ever allocated. All rounds of a program together should
+- **Little memory**: a side that never frees keeps everything it ever allocated. All rounds of a program together should
   allocate less than 4 GB. `--allocations` prints this for V8, as optimized and with its simple compiler only. The second number tells what
   a compiler needs that removes no objects. Take it with a grain of salt: headers have other sizes natively.
 - **Nothing to compute beforehand**: sizes and seeds go through `harness.hidden`, whose result depends on the clock as far as

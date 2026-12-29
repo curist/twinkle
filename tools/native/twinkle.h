@@ -3,9 +3,11 @@
 //
 // The program can be compiled with
 //   -DTW_NO_CHECKS     null, bounds and casts are not checked. Only to measure what checks cost
-//   -DTW_ALLOC_MALLOC  each object comes from malloc
+//   -DTW_NEVER_FREE    without the collector: no memory is ever used again
+//   -DTW_ALLOC_MALLOC  each object comes from malloc, and none is ever freed
 //   -DTW_COUNT         prints the number and the size of the allocations at the end
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
+// What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
 #include <stdbool.h>
@@ -172,9 +174,29 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
-// Objects lie one after the other in a large range of addresses, and nothing is ever freed.
-extern char *tw_next;
-extern char *tw_limit;
+// **What the collector needs from all code here, in twinkle_host.h and in the C of the program.** Any
+// allocation can start a collection. At that point:
+//
+// - Every object is complete: it has its header, and each reference in it has a value. An array that
+//   gets its elements one by one, with allocations in between, has to be cleared first.
+// - Whoever needs an object later has a reference to it, or an address inside of it, in a local
+//   variable. A pointer to the elements of an array is one. Memory from malloc is not looked at.
+//
+// Objects never move, so pointers into them stay valid.
+#if !defined(TW_NEVER_FREE) && !defined(TW_ALLOC_MALLOC)
+#define TW_COLLECTOR
+#endif
+
+// New objects lie one after the other between these addresses. This is the start of the state of the
+// collector, see boot/collector/heap.tw.
+struct tw_heap {
+  char *next, *limit;
+  uint64_t rest[17];
+};
+extern struct tw_heap tw_heap;
+// More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
+// that is not complete.
+__attribute__((cold, noinline)) void *tw_allocate_slowly(size_t size);
 _Noreturn void tw_out_of_memory(void);
 
 #ifdef TW_COUNT
@@ -192,9 +214,12 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   char *p = malloc(size);
   if (TW_UNLIKELY(!p)) tw_out_of_memory();
 #else
-  char *p = tw_next;
-  if (TW_UNLIKELY(size > (size_t)(tw_limit - p))) tw_out_of_memory();
-  tw_next = p + size;
+  char *p = tw_heap.next;
+  if (TW_LIKELY(size <= (size_t)(tw_heap.limit - p))) {
+    tw_heap.next = p + size;
+  } else {
+    p = tw_allocate_slowly(size);
+  }
 #endif
   tw_ref r = (tw_ref)p;
   r->header = header;
@@ -208,6 +233,7 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
 #define TW_NEW_ARRAY(T, n)                                                                     \
   ({                                                                                           \
     int32_t n_ = (n);                                                                          \
+    if (TW_UNLIKELY(n_ < 0)) tw_trap("requested new array is too large");                      \
     tw_allocate(TW_ARRAY_SIZE(T, n_), TW_HEADER(ID_##T, n_));                                  \
   })
 #define TW_INIT_AT(T, r, i, v) ((void)(((struct T *)(r))->at[i] = (v)))
@@ -372,9 +398,24 @@ extern char *tw_open_file;
 extern size_t tw_open_size;
 extern bool tw_input_ended;
 
-// Defined by the program.
+// Defined by the program. The ids of types are below `tw_type_count`, and none is 0.
 extern const char *const tw_type_names[];
 extern const uint32_t tw_type_count;
+#ifdef TW_COLLECTOR
+// boot/collector/object.tw describes the table. Behind it are the offsets.
+struct tw_type {
+  uint32_t size, element, references, offsets;
+};
+extern const struct tw_type *const tw_types;
+extern tw_ref *const tw_globals[];
+extern const uint32_t tw_global_count;
+#endif
+
+// Between twinkle.c and twinkle_heap.c.
+void tw_start_heap(void);
+void tw_end_heap(void);
+char *tw_reserve(size_t size);
+extern char *tw_stack_end;
 
 // Prepares memory and stack and runs `program`. Never returns.
 int tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void));

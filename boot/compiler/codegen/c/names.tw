@@ -1,5 +1,7 @@
 //! Names of the module as C identifiers.
 
+use compiler.codegen.runtime.raw as raw_memory
+
 type Names = .{ of: Dict<String, String>, taken: Dict<String, Bool> }
 
 /// A C identifier for each of `syms`, all different, that looks as much like it as possible.
@@ -45,4 +47,10 @@ pub fn identifier(sym: String) String {
   } else {
     "${out}${sym.slice(start, sym.len())}"
   }
+}
+
+/// Whether it is one of the functions for raw memory. `twinkle.h` has them with the same names, for
+/// real addresses, so the versions of the module are not written.
+pub fn is_raw(name: String) Bool {
+  name.starts_with("${raw_memory.namespace}__")
 }

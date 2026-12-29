@@ -1,0 +1,18 @@
+//! The collector for native programs, compiled from the sources that the compiler has in itself.
+//!
+//! It is a module of its own, linked without the program. So a program for Wasm knows nothing of
+//! it, and no optimization can move a part of it into the program.
+
+use compiler.codegen.codegen.{Runtime}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.module_compiler
+use lib.module.loader
+
+/// The linked collector, with the functions of `boot/collector/program.tw` as its exports.
+pub fn link_collector(runtime: Runtime) LinkedModule {
+  entry := loader.resolve_module_path(loader.resolve_collector_root(), ["program"])
+  case module_compiler.compile_entry_lib(entry) {
+    .Ok(a) => runtime.link_program_with(a.opt, a.env, a.builtins, []),
+    .Err(_) => error("the collector in boot/collector does not compile"),
+  }
+}

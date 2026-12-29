@@ -1,0 +1,49 @@
+// The host functions that make objects. They are written in C by hand, and return arrays, strings
+// and results in several parts.
+use @std.fs
+use @std.proc
+
+// Folders of the repository, and one that does not exist.
+for folder in ["boot/collector", "boot/prelude/signatures", "no/such/folder"] {
+  case fs.list_dir(folder) {
+    .Ok(entries) => {
+      names := entries
+        .map(fn(e) {
+          "${e.name}"
+        })
+        .sort()
+      println("${folder}: ${names.join(" ")}")
+    },
+    .Err(.NotFound) => println("${folder}: not found"),
+    .Err(_) => println("${folder}: another error"),
+  }
+}
+
+for file in ["twinkle.toml", "boot/prelude/int.tw", "no/such/file", "boot"] {
+  text := case fs.read_text(file) {
+    .Ok(text) => "${text.len()} ${text.lines().len()}",
+    .Err(.NotFound) => "not found",
+    .Err(_) => "another error",
+  }
+  bytes := case fs.read_bytes(file) {
+    .Ok(bytes) => "${bytes.len()} ${bytes.fold(0, fn(sum, b) { sum + b.to_int() })}",
+    .Err(_) => "an error",
+  }
+  exists := fs.exists(file)
+  println("${file}: ${text}, ${bytes}, ${exists}")
+}
+
+case fs.write_text("no/such/folder/file", "text") {
+  .Ok(_) => println("written"),
+  .Err(.NotFound) => println("cannot be written"),
+  .Err(_) => println("another error"),
+}
+println(proc.args().len())
+println(proc.cwd().ends_with(proc.cwd().split("/").last().unwrap_or("")))
+println(proc.env("NO_SUCH_VARIABLE_HERE").is_none())
+println(proc.env("PATH").unwrap_or("").len() > 0)
+
+numbers := collect i in 1..60 {
+  "${i.to_float() / 7.0} ${Float.from_string("${i}.25e${i % 9}").unwrap_or(0.0)}"
+}
+println(numbers.join("\n"))

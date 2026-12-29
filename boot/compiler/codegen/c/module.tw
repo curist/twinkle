@@ -5,29 +5,35 @@
 //! - `values`: C types of values, fields and signatures
 //! - `signatures`: the parameters of each function, so that calls can give up the frame
 //! - `body`, `instructions`: function bodies
+//! - `collector`: its functions, and what it has to know about the program
 //! - `host`: the host functions that exist in C
 //! - `names`, `literals`: identifiers and constants
 
 use compiler.codegen.c.body.{empty_body, start_label}
+use compiler.codegen.c.collector.{
+  collector_functions, collector_names, exported, root_lines, type_table_lines,
+}
 use compiler.codegen.c.expr.{local_name}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.instructions.{Context, Global, unsupported_instr}
 use compiler.codegen.c.literals.{string_lines}
-use compiler.codegen.c.names.{c_names, identifier}
+use compiler.codegen.c.names.{c_names, identifier, is_raw}
 use compiler.codegen.c.signatures.{Signature, places, signatures}
 use compiler.codegen.c.values.{
   Types, convention, field_name, function_type, parameter_types, result_type, type_of_letter,
   types_of,
 }
 use compiler.codegen.linker.{LinkedModule}
-use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
 
-/// The C program for `linked`, or what it needs that has no version in C. With
+/// The C program for `linked` with the `collector` that frees its memory, or what it needs that has no version in C. With
 /// `missing_hosts_trap`, a call of a host function without one ends the program instead, for
 /// looking at programs that cannot run natively yet.
-pub fn emit_c(linked: LinkedModule, missing_hosts_trap: Bool) Result<String, Vector<String>> {
+pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap: Bool) Result<
+  String,
+  Vector<String>,
+> {
   problems := unsupported(linked, missing_hosts_trap)
   if problems.len() > 0 {
     return .Err(problems)
@@ -56,7 +62,8 @@ pub fn emit_c(linked: LinkedModule, missing_hosts_trap: Bool) Result<String, Vec
   for part, i in parts {
     lines = .append("\n#if TW_PART(${i})").concat(part).append("#endif")
   }
-  .Ok("${lines.concat(in_first_part(main_lines(ctx, linked))).join("\n")}\n")
+  last := collector_lines(ctx, linked, collector).concat(main_lines(ctx, linked))
+  .Ok("${lines.concat(in_first_part(last)).join("\n")}\n")
 }
 
 // How many lines of functions are compiled together. Clang can work on several parts at a
@@ -112,11 +119,6 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
     problems = .append("no libraries, only programs")
   }
   problems
-}
-
-// The functions for raw memory. `twinkle.h` has them with the same names, for real addresses.
-fn is_raw(name: String) Bool {
-  name.starts_with("${raw_memory.namespace}__")
 }
 
 fn module_context(ts: Types, linked: LinkedModule) Context {
@@ -277,6 +279,10 @@ fn global_lines(ctx: Context, linked: LinkedModule) Vector<String> {
 
 // ── Functions ──────────────────────────────────────────────────────────
 fn head(ctx: Context, f: FuncDef) String {
+  "TW_LOCAL ${head_without_linkage(ctx, f)}"
+}
+
+fn head_without_linkage(ctx: Context, f: FuncDef) String {
   sig := ctx.signatures.func_signature(f.name)
   params := collect i in 0..sig.params.len() {
     "${type_of_letter(sig.params.slice(i, i + 1))} unused${i}"
@@ -289,10 +295,14 @@ fn head(ctx: Context, f: FuncDef) String {
   } else {
     params.join(", ")
   }
-  "TW_LOCAL ${convention(sig.results)}${result_type(sig.results)} ${ctx.name_of(f.name)}(${list})"
+  "${convention(sig.results)}${result_type(sig.results)} ${ctx.name_of(f.name)}(${list})"
 }
 
 fn function_lines(ctx: Context, f: FuncDef) Vector<String> {
+  function_with_head(ctx, head(ctx, f), f)
+}
+
+fn function_with_head(ctx: Context, head: String, f: FuncDef) Vector<String> {
   ctx.name = f.name
   ctx.signature = ctx.signatures.func_signature(f.name)
   ctx.locals = f.params.concat(f.locals)
@@ -302,11 +312,50 @@ fn function_lines(ctx: Context, f: FuncDef) Vector<String> {
   } else {
     []
   }
-  ["", "${head(ctx, f)} {"]
+  ["", "${head} {"]
     .concat(start)
     .concat(ctx.local_lines(f.params.len()))
     .concat(body.lines)
     .append("}")
+}
+
+// ── The collector ──────────────────────────────────────────────────────
+fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModule) Vector<String> {
+  ctx := module_context(types_of(collector.types), collector)
+  for name, c_name in collector_names(collector) {
+    if !is_raw(name) {
+      ctx.names[name] = c_name
+    }
+  }
+  public := exported(collector).values()
+  funcs := collector_functions(collector)
+  heads: Dict<String, String> = Dict.new()
+  for f in funcs {
+    linkage := if public.contains(f.name) {
+      ""
+    } else {
+      "static "
+    }
+    heads[f.name] = "${linkage}${head_without_linkage(ctx, f)}"
+  }
+  bodies := collect f in funcs {
+    function_with_head(ctx, heads[f.name].unwrap_or(""), f).join("\n")
+  }
+  roots := collect g in linked.globals {
+    if program.types.letter(g.ty) != "r" {
+      continue
+    }
+    program.name_of(g.name)
+  }
+  ["", "#ifdef TW_COLLECTOR"]
+    .concat(collect text in heads.values() {
+      "${text};"
+    })
+    .concat(bodies)
+    .append("")
+    .concat(type_table_lines(program.types, linked.types))
+    .concat(root_lines(roots))
+    .append("#endif")
 }
 
 // ── The program ────────────────────────────────────────────────────────

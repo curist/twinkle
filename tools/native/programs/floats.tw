@@ -1,3 +1,4 @@
+// collect every 23
 // Arithmetic, comparisons, conversions and the text of floats.
 infinity := 1.0 / 0.0
 nan := infinity - infinity

@@ -179,6 +179,26 @@ pub wrong_results: Vector<Mistake> = [
     "heap.set_first_empty(h, heap.start(h))",
     "",
   ),
+  // The search for mistakes
+  in_shapes("look only at old objects", "check.tw", "find.note_starts(h, at)", ""),
+  in_shapes(
+    "take the inside of an object for its start",
+    "check.tw",
+    "_ => bits.has(bits.origin(h, heap.starts(h)), reference)",
+    "_ => find.object_at(h, reference) != 0",
+  ),
+  in_shapes(
+    "believe the end of an object",
+    "check.tw",
+    "object.room(types, header) > limit - at",
+    "false",
+  ),
+  in_shapes(
+    "write over what is alive",
+    "check.tw",
+    "at = next + object.room(heap.types(h), raw.load64(next))",
+    "at = next + 8",
+  ),
 ]
 
 // ── What the compiler rejects ──────────────────────────────────────────

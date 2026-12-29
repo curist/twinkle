@@ -12,8 +12,8 @@ TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
-BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*')
-CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib -name '*.tw')
+BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
+CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw')
 
 help:
 	@printf 'Twinkle development targets:\n'
@@ -63,11 +63,20 @@ library-check:
 	python3 tools/library_check/run.py $(LIBRARY_CHECK_FLAGS)
 
 # Programs as native ones, through C, with the target/twk that exists. One after the other, since
-# the last ones need much memory.
+# the last ones need much memory. Most look for mistakes with the collector as well, by collecting
+# far more often than usual (tools/native/twinkle_heap.c). Longer versions:
+#   tools/native/benchmark_check.py --every 1009
+#   tools/native/self_build.py --every 500000
+#   tools/native/collector_check.py --seeds 5000
+#   the line with run.py and TW_GC_EVERY=1, --seconds 1000 --limit 100, NATIVE_BUILD=-O0
 native-test:
 	python3 tools/native/check.py
+	python3 tools/native/limit_check.py
 	python3 tools/native/library_check.py $(LIBRARY_CHECK_FLAGS)
 	python3 tools/native/collector_check.py
+	python3 tools/native/connection_check.py
+	python3 tools/native/benchmark_check.py
+	TW_GC_EVERY=7 TW_GC_CHECK=1 TW_GC_FILL=1 python3 tools/program_fuzz/run.py --compiler tools/native/twk --seconds 40
 	python3 tools/native/self_build.py
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.

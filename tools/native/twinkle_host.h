@@ -1,6 +1,9 @@
 // The host functions, in C. They do what tools/js_runtime/runtime.mjs does for Wasm, and
 // boot/compiler/codegen/c/host.tw lists them for the compiler. The program includes this file
 // after its types, because strings, arrays and results of files are types of the program.
+//
+// Any `tw_new_...` can start a collection. What code that makes objects has to do is in twinkle.h,
+// under Allocation.
 #pragma once
 
 #include <dirent.h>
@@ -37,16 +40,23 @@ static tw_ref tw_new_string(const char *text, size_t length) {
 }
 static tw_ref tw_new_text(const char *text) { return tw_new_string(text, strlen(text)); }
 
+// Memory for the time of a call. It must not hold references: nobody looks for them there.
+static void *tw_buffer(void *old, size_t size) {
+  void *p = realloc(old, size ? size : 1);
+  if (!p) tw_trap("the system has no more memory");
+  return p;
+}
 // A copy that ends with a zero. Freed by the caller.
 static char *tw_c_string(tw_ref s) {
   size_t length = tw_string_length(s);
-  char *out = malloc(length + 1);
+  char *out = tw_buffer(0, length + 1);
   if (length) memcpy(out, tw_string_bytes(s), length);
   out[length] = 0;
   return out;
 }
 
-static tw_ref tw_new_array(int32_t length) { return TW_NEW_ARRAY(rt_types__Array, length); }
+// All null, because the elements are often made after the array.
+static tw_ref tw_new_array(int32_t length) { return TW_ARRAY_ZERO(rt_types__Array, length); }
 static void tw_put(tw_ref array, int32_t i, tw_ref v) {
   ((struct rt_types__Array *)array)->at[i] = v;
 }
@@ -296,10 +306,10 @@ static int tw_read_whole(tw_ref path, char **bytes, size_t *length) {
   if (fd < 0) return errno;
   struct stat info;
   size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
-  char *out = malloc(room);
+  char *out = tw_buffer(0, room);
   size_t have = 0;
   for (;;) {
-    if (have == room) out = realloc(out, room *= 2);
+    if (have == room) out = tw_buffer(out, room *= 2);
     ssize_t n = read(fd, out + have, room - have);
     if (n < 0 && errno == EINTR) continue;
     if (n < 0) {
@@ -411,20 +421,21 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
   char *name = tw_c_string(path);
   DIR *folder = opendir(name);
   if (!folder) {
-    tw_ref r = tw_new_array(1);
-    tw_put(r, 0, tw_failure(errno));
+    int error = errno;
     free(name);
+    tw_ref r = tw_new_array(1);
+    tw_put(r, 0, tw_failure(error));
     return r;
   }
   size_t count = 0, room = 16;
-  char **entries = malloc(room * sizeof *entries);
+  char **entries = tw_buffer(0, room * sizeof *entries);
   for (struct dirent *e; (e = readdir(folder));) {
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-    if (count == room) entries = realloc(entries, (room *= 2) * sizeof *entries);
+    if (count == room) entries = tw_buffer(entries, (room *= 2) * sizeof *entries);
     struct stat info;
     bool known = !fstatat(dirfd(folder), e->d_name, &info, 0);
     char kind = !known ? 'o' : S_ISREG(info.st_mode) ? 'f' : S_ISDIR(info.st_mode) ? 'd' : 'o';
-    asprintf(&entries[count++], "%c%s", kind, e->d_name);
+    if (asprintf(&entries[count++], "%c%s", kind, e->d_name) < 0) tw_trap("the system has no more memory");
   }
   closedir(folder);
   free(name);
@@ -468,7 +479,7 @@ static tw_ref tw_read_input(int64_t most, int timeout_ms) {
   if (most > 1 << 24) most = 1 << 24;
   struct pollfd input = {.fd = 0, .events = POLLIN};
   if (timeout_ms >= 0 && poll(&input, 1, timeout_ms) <= 0) return tw_new_bytes("", 0);
-  char *bytes = malloc((size_t)most);
+  char *bytes = tw_buffer(0, (size_t)most);
   ssize_t n;
   while ((n = read(0, bytes, (size_t)most)) < 0 && errno == EINTR) {}
   if (n == 0) tw_input_ended = true;

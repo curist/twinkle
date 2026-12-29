@@ -1,0 +1,75 @@
+// Takes memory in different ways, for tools/native/limit_check.py, which gives the program little of it.
+use @std.proc
+
+type List = { Nil, Cons(Int, List) }
+
+fn list(n: Int) List {
+  out := List.Nil
+  for i in 0..n {
+    out = .Cons(i, out)
+  }
+  out
+}
+
+fn length(l: List) Int {
+  case l {
+    .Nil => 0,
+    .Cons(_, rest) => 1 + length(rest),
+  }
+}
+
+fn deep(n: Int, before: List) Int {
+  if n == 0 {
+    return 0
+  }
+  l := list(100)
+  sum := deep(n - 1, l)
+  if sum % 2 == 0 {
+    sum + length(l)
+  } else {
+    sum * 3 + length(before)
+  }
+}
+
+case proc.args()[1] {
+  // More and more small objects.
+  "small" => println(length(list(1 << 40))),
+  // Larger ones, which get ranges of their own.
+  "medium" => {
+    held: Vector<Vector<Int>> = []
+    for i in 0..1 << 40 {
+      held = .append(Vector.make(100, i))
+    }
+    println(held.len())
+  },
+  // A string that doubles until it is larger than all memory.
+  "large" => {
+    text := "0123456789"
+    for _ in 0..40 {
+      text = "${text}${text}"
+    }
+    println(text.len())
+  },
+  // Only frames lead to the objects.
+  "deep" => println(deep(1 << 40, .Nil)),
+  // Makes far more than there is room for, but holds little.
+  "garbage" => {
+    sum := 0
+    for i in 0..400 {
+      sum = sum + length(list(10000 + i))
+    }
+    println(sum)
+  },
+  // Holds a third of the memory, and replaces it all the time. The first vector stays alive as well,
+  // because its address is still in the frame, in a place that nobody uses again.
+  "a third" => {
+    held := collect _ in 0..13 {
+      list(50000)
+    }
+    for i in 0..200 {
+      held[i % 13] = list(50000 + i)
+    }
+    println(held.map(length).fold(0, fn(a, b) { a + b }))
+  },
+  other => error("no such case: ${other}"),
+}

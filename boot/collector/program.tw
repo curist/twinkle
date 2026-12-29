@@ -1,0 +1,60 @@
+//! What a native program calls, from `tools/native/twinkle_heap.c`. The compiler writes these
+//! functions and those they need into the C of the program, as `tw_collector_create` and so on. It
+//! compiles them on their own, so nothing of the collector can end up inside of a function of the
+//! program, where `collector_check` would not look.
+
+use .allocate as allocation
+use .check
+use .heap
+use .mark
+use .raw.{Address}
+use .sweep as sweeping
+
+pub fn create(h: Address, size: Int, types: Address, least_allowance: Int) {
+  heap.create(h, size, types, least_allowance)
+}
+
+pub fn allocate(h: Address, size: Int) Address {
+  allocation.allocate(h, size)
+}
+
+pub fn begin(h: Address) {
+  mark.begin(h)
+}
+
+pub fn add_root(h: Address, reference: Int) {
+  mark.add_root(h, reference)
+}
+
+pub fn add_words(h: Address, from: Address, to: Address) {
+  mark.add_words(h, from, to)
+}
+
+pub fn trace(h: Address) {
+  mark.trace(h)
+}
+
+pub fn sweep(h: Address) Int {
+  sweeping.sweep(h)
+}
+
+// ── Finding mistakes ───────────────────────────────────────────────────
+pub fn know_new_objects(h: Address) {
+  check.know_new_objects(h)
+}
+
+pub fn is_sound_reference(h: Address, reference: Int) Bool {
+  check.is_sound_reference(h, reference)
+}
+
+pub fn broken_object(h: Address, type_count: Int) Address {
+  check.broken_object(h, type_count)
+}
+
+pub fn unknown_object(h: Address) Address {
+  check.unknown_object(h)
+}
+
+pub fn fill_dead(h: Address) {
+  check.fill_dead(h)
+}

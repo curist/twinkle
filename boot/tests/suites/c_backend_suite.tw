@@ -4,6 +4,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.c.body.{empty_body}
+use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
@@ -11,8 +12,10 @@ use compiler.codegen.c.module.{emit_c}
 use compiler.codegen.c.names.{c_names}
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
+use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
+use compiler.native_collector.{link_collector}
 use tests.helpers.programs
 
 fn program(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<FuncDef>) LinkedModule {
@@ -39,7 +42,7 @@ fn func(name: String, params: Vector<ValType>, results: Vector<ValType>, body: V
 }
 
 fn c_of(linked: LinkedModule) Result<String, String> {
-  emit_c(linked, false).map_err(fn(problems) { problems.join("\n") })
+  emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
 }
 
 // The lines of the function `name`, without those of its declaration.
@@ -432,7 +435,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     [imp],
     [func("f", [], [], [.Block("b", .None, [.I32Const(0), .CallIndirect("T", 0)])])],
   )
-  case emit_c(linked, false) {
+  case emit_c(linked, no_collector(), false) {
     .Ok(_) => try assert.fail("accepted"),
     .Err(problems) => try assert.equal(
       problems,
@@ -440,7 +443,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     ),
   }
   linked.funcs = []
-  case emit_c(linked, true) {
+  case emit_c(linked, no_collector(), true) {
     .Ok(c) => assert.is_true(c.contains("tw_trap(\"no host function console.log in C\")")),
     .Err(problems) => .Err(problems.join("\n")),
   }
@@ -477,6 +480,66 @@ fn test_raw_memory() Result<Void, String> {
   assert.is_false(c.contains("twinkle_raw__load64(int64_t"))
 }
 
+// What the collector reads: for each type its size and its references, and the globals with one.
+fn test_the_collector_knows_all_references() Result<Void, String> {
+  field := fn(name: String, ty: ValType) FieldDef {
+    .{ name: .Some(name), mutable: true, ty }
+  }
+  linked := program(
+    [
+      .Struct(
+        "Pair",
+        [field("a", ref("Pair", true)), field("n", .I64), field("b", .Anyref)],
+        .None,
+        true,
+      ),
+      .Array("Numbers", field("e", .I64)),
+      .Array("Pairs", field("e", ref("Pair", true))),
+      .FuncType("T", [], []),
+    ],
+    [],
+    [],
+  )
+  linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
+  c := try c_of(linked)
+  for expected in [
+    "= {sizeof(struct Pair), 0, 2, TW_OFFSETS(0)},",
+    "offsetof(struct Pair, f_a),",
+    "offsetof(struct Pair, f_b),",
+    "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
+    "= {sizeof(struct Pairs), sizeof(((struct Pairs *)0)->at[0]), 1, 0},",
+    "&held,",
+    "tw_global_count = 1;",
+  ] {
+    if !c.contains(expected) {
+      return .Err("no `${expected}` in:\n${c}")
+    }
+  }
+
+  // No type has the id 0, which stands for no object. Numbers in globals are no references.
+  try assert.is_false(c.contains("[0] = {"))
+  try assert.is_false(c.contains("&g,"))
+  assert.is_false(c.contains("offsetof(struct Pair, f_n)"))
+}
+
+// Only C calls the collector, through these names, so no part of it ends up in the program.
+fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
+  artifacts := try programs.compile_source("println(\"hello\")\n")
+  linked := programs.link(artifacts)
+  try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
+  c := try emit_c(linked, link_collector(codegen.runtime()), false).map_err(fn(problems) { problems.join(
+    "\n",
+  ) })
+  for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
+    // A declaration and the function itself.
+    uses := c.split("tw_collector_${name}(").len() - 1
+    if uses != 2 {
+      return .Err("${uses} uses of ${name}")
+    }
+  }
+  .Ok({})
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("C backend")
@@ -497,5 +560,7 @@ pub fn suite() runner.Suite {
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("host functions have types", test_host_functions_have_types)
     .test("raw memory", test_raw_memory)
+    .test("the collector knows all references", test_the_collector_knows_all_references)
+    .test("the collector is in native programs only", test_the_collector_is_in_native_programs_only)
     .test("a program", test_a_program)
 }

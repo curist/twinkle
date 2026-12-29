@@ -1,0 +1,151 @@
+//! What the collector needs in the C of a program: its own functions, what each type of object
+//! refers to, and where the globals are.
+//!
+//! The collector (`boot/collector`) is a module of its own that was compiled and linked without the
+//! program. Its functions come into the same file as those of the program, but only
+//! `tools/native/twinkle_heap.c` calls them, by the names that it exports.
+
+use compiler.codegen.c.names.{identifier, is_raw}
+use compiler.codegen.c.values.{Types, field_name}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.linker_dce.{nothing_reached}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
+
+/// The collector for programs that are only looked at as text.
+pub fn no_collector() LinkedModule {
+  .{
+    types: [],
+    imports: [],
+    funcs: [],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+    extern_meta: [],
+    export_meta: [],
+    debug_files: [],
+  }
+}
+
+/// The functions of the collector that its exports lead to. Not the one that prepares its
+/// files: there is nothing to prepare, see `collector_check`. Raw memory is in `twinkle.h`.
+pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
+  by_name: Dict<String, FuncDef> = Dict.new()
+  for f in collector.funcs {
+    by_name[f.name] = f
+  }
+  reached := nothing_reached()
+  for _, sym in exported(collector) {
+    reached = .add(sym)
+  }
+  next := 0
+  for next < reached.queue.len() {
+    name := reached.queue[next]
+    next = .inc()
+    if is_raw(name) {
+      continue
+    }
+    case by_name[name] {
+      .Some(f) => reached = .add_targets(f.body),
+      .None => {},
+    }
+  }
+  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_raw(f.name) })
+}
+
+/// The C names of the functions of the collector. A program that contains the collector as well, as
+/// its tests do, has other names for its own functions.
+pub fn collector_names(collector: LinkedModule) Dict<String, String> {
+  names: Dict<String, String> = Dict.new()
+  for f in collector.funcs {
+    names[f.name] = "tw_internal_${identifier(f.name)}"
+  }
+  for name, sym in exported(collector) {
+    names[sym] = "tw_collector_${name}"
+  }
+  names
+}
+
+/// The functions that other C files call, by the name in Twinkle.
+pub fn exported(collector: LinkedModule) Dict<String, String> {
+  found: Dict<String, String> = Dict.new()
+  for e in collector.exports {
+    if e.wasm_name != "__twinkle_start" {
+      found[e.wasm_name] = e.func_sym
+    }
+  }
+  found
+}
+
+/// The table that `boot/collector/object.tw` describes. Clang fills in the sizes and the places of
+/// the fields, so they cannot differ from what the program does.
+pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  entries: Vector<String> = []
+  offsets: Vector<String> = []
+  for td in types {
+    sym := type_def_name(td)
+    if is_object(td) and ts.ids.same_of(sym) == sym {
+      struct := "struct ${ts.struct_name(sym)}"
+      entry := case td {
+        .Array(_, field) => {
+          references := if ts.letter(field.ty) == "r" {
+            1
+          } else {
+            0
+          }
+          "sizeof(${struct}), sizeof(((${struct} *)0)->at[0]), ${references}, 0"
+        },
+        _ => {
+          references := collect f, i in ts.fields_of(sym) {
+            if ts.letter(f.ty) != "r" {
+              continue
+            }
+            "offsetof(${struct}, ${field_name(f, i)})"
+          }
+          first := offsets.len()
+          offsets = .concat(references)
+          "sizeof(${struct}), 0, ${references.len()}, TW_OFFSETS(${first})"
+        },
+      }
+      entries = .append("    [${ts.ids.first_id(sym)}] = {${entry}},")
+    }
+  }
+
+  // C has no empty arrays, and a program can have no types.
+  type_count := entries.len() + 1
+  [
+    "#define TW_OFFSETS(n) (${type_count} * sizeof(struct tw_type) + (n) * sizeof(uint32_t))",
+    "static const struct { struct tw_type types[${type_count}]; uint32_t offsets[${offsets.len() + 1}]; } tw_type_table = {",
+    "  {",
+  ]
+    .concat(entries)
+    .append("  }, {")
+    .concat(collect o in offsets {
+      "    ${o},"
+    })
+    .append("  }};")
+    .append("const struct tw_type *const tw_types = tw_type_table.types;")
+}
+
+fn is_object(td: TypeDef) Bool {
+  case td {
+    .FuncType(_, _, _) => false,
+    _ => true,
+  }
+}
+
+/// The globals with a reference, by their C names.
+pub fn root_lines(names: Vector<String>) Vector<String> {
+  list := collect name in names {
+    "  &${name},"
+  }
+  ["tw_ref *const tw_globals[] = {"]
+    .concat(list)
+    .append("  0};")
+    .append("const uint32_t tw_global_count = ${names.len()};")
+}

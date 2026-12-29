@@ -1,11 +1,11 @@
-// The part of the runtime that is the same for all programs: memory, stack, start and end.
+// The part of the runtime that is the same for all programs: stack, linear memory, errors, start and
+// end. The memory for objects is in twinkle_heap.c.
 #include "twinkle.h"
 
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
-#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -20,8 +20,6 @@
 #define STACK_SIZE ((size_t)1 << 30)
 #define ALTERNATE_STACK_SIZE ((size_t)64 << 10)
 
-char *tw_next;
-char *tw_limit;
 char *tw_memory;
 uint64_t tw_memory_size;
 int tw_argc;
@@ -31,8 +29,8 @@ char *tw_open_file;
 size_t tw_open_size;
 bool tw_input_ended;
 static uint64_t most_memory;
-static char *heap;
 static char *stack;
+char *tw_stack_end;
 static void (*program)(void);
 #ifdef TW_COUNT
 uint64_t tw_allocations;
@@ -44,6 +42,7 @@ _Noreturn void tw_exit(int code) {
 #ifdef TW_COUNT
   fprintf(stderr, "allocations: %llu, bytes: %llu\n", tw_allocations, tw_allocated);
 #endif
+  tw_end_heap();
   fflush(stderr);
   _exit(code & 255);
 }
@@ -55,10 +54,6 @@ _Noreturn void tw_trap(const char *message) {
   abort();
 #endif
   tw_exit(1);
-}
-
-_Noreturn void tw_out_of_memory(void) {
-  tw_trap("out of memory (this program never frees any)");
 }
 
 #ifdef TW_DEBUG
@@ -82,18 +77,21 @@ int32_t tw_memory_grow(int32_t pages) {
   return (int32_t)before;
 }
 
-static char *reserve(size_t size) {
+char *tw_reserve(size_t size) {
   void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
   return p == MAP_FAILED ? 0 : p;
 }
 
 int64_t twinkle_raw__reserve(int64_t n) {
-  char *at = reserve((size_t)n);
+  char *at = tw_reserve((size_t)n);
   if (!at) tw_trap("no address space for the collector");
   return (int64_t)at;
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {
+  // See the end of boot/collector/heap.tw.
+  if (reason == 1) tw_out_of_memory();
+  if (reason == 2) tw_trap("internal: the collector found something that is no object");
   fflush(stdout);
   fprintf(stderr, "error: the collector stopped, reason %lld\n", reason);
   tw_exit(1);
@@ -116,10 +114,11 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
 }
 
 static void *run(void *_) {
-#ifndef TW_ASAN
   pthread_t self = pthread_self();
-  stack = (char *)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
-  sigaltstack(&(stack_t){.ss_sp = reserve(ALTERNATE_STACK_SIZE), .ss_size = ALTERNATE_STACK_SIZE}, 0);
+  tw_stack_end = pthread_get_stackaddr_np(self);
+#ifndef TW_ASAN
+  stack = tw_stack_end - pthread_get_stacksize_np(self);
+  sigaltstack(&(stack_t){.ss_sp = tw_reserve(ALTERNATE_STACK_SIZE), .ss_size = ALTERNATE_STACK_SIZE}, 0);
   struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
   sigaction(SIGSEGV, &action, 0);
   sigaction(SIGBUS, &action, 0);
@@ -128,34 +127,15 @@ static void *run(void *_) {
   tw_exit(0);
 }
 
-// The memory of the machine: more would only be moved to disk and back.
-static size_t heap_size(void) {
-  char *limit = getenv("TW_HEAP_MB");
-  if (limit) return (size_t)atoll(limit) << 20;
-  uint64_t size = 0;
-  size_t length = sizeof size;
-  if (sysctlbyname("hw.memsize", &size, &length, 0, 0) || !size) size = (uint64_t)8 << 30;
-  return size;
-}
-
 int tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*run_program)(void)) {
   tw_argc = argc;
   tw_argv = argv;
   tw_start_time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
   program = run_program;
   setvbuf(stdout, 0, _IOFBF, 1 << 16);
-#ifndef TW_ALLOC_MALLOC
-  size_t size = heap_size();
-  heap = reserve(size);
-  if (!heap) tw_trap("no address space for objects");
-  tw_next = heap;
-  tw_limit = heap + size;
-  // To measure without the time that the system takes for pages that are touched first.
-  char *touch = getenv("TW_TOUCH_MB");
-  if (touch) memset(heap, 1, (size_t)atoll(touch) << 20);
-#endif
+  tw_start_heap();
   if (most_pages) {
-    tw_memory = reserve((size_t)1 << 32);
+    tw_memory = tw_reserve((size_t)1 << 32);
     if (!tw_memory) tw_trap("no address space for the linear memory");
     most_memory = most_pages;
     tw_memory_size = (uint64_t)memory_pages << 16;

@@ -5,6 +5,7 @@ use @std.testing.assert as assert
 
 use collector.allocate
 use collector.bits
+use collector.check
 use collector.find
 use collector.heap
 use collector.heap.{Heap}
@@ -313,8 +314,17 @@ pub fn collect_and_check(w: World) Result<World, String> {
   mark.add_root(h, 0)
   mark.add_root(h, 2 * at_random(3, 1000) + 1)
   try w.check_search(p, numbers)
+  if w.is_checked() {
+    try check_soundness(h)
+  }
   mark.trace(h)
+  if w.is_checked() {
+    try assert.equal(check.unknown_object(h), 0)
+  }
   used := sweep.sweep(h)
+  if w.is_checked() {
+    check.fill_dead(h)
+  }
 
   alive := w.alive(known)
   try w.check_tables(alive, used)
@@ -326,6 +336,21 @@ pub fn collect_and_check(w: World) Result<World, String> {
 pub fn collect_with(w: World, roots: Vector<Int>) Result<World, String> {
   w.roots = roots
   w.collect_and_check()
+}
+
+// With some seeds the collector also looks for mistakes itself. There are none, and it must not make
+// any. Not with all seeds, since it notes the new objects, which a collection does only if it has to.
+fn is_checked(w: World) Bool {
+  w.seed % 3 == 0
+}
+
+/// The collector finds nothing wrong with the objects that were made.
+pub fn check_soundness(h: Heap) Result<Void, String> {
+  check.know_new_objects(h)
+  case check.broken_object(h, types.count()) {
+    0 => .Ok({}),
+    at => .Err("the object at ${at} is broken"),
+  }
 }
 
 fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, String> {

@@ -4,7 +4,13 @@ them, and the exit code.
 
     tools/native/check.py                      the programs of tools/native/programs
     tools/native/check.py FILE_OR_FOLDER ...   others
-    tools/native/check.py --builds O0,O2,check with these builds (default: all three)
+    tools/native/check.py --builds O0,O2,types,check
+                                               with these builds (default: all four)
+
+`check` has the sanitizers of clang, and no collector. The others run a second time with a collection
+at every allocation, where memory is filled after it was freed and all objects are checked
+(tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
+line `// collect every N`.
 
 A program that needs a host function without a version in C is counted, and not compared.
 """
@@ -19,19 +25,36 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-BUILDS = {'O0': ['-O0'], 'O2': ['-O2'], 'check': ['--check']}
+BUILDS = {
+    'O0': ['-O0'],
+    'O2': ['-O2'],
+    # With the collector, and a check of the type of each object at each access.
+    'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
+    'check': ['--check'],
+}
 
 
-def outcome(command, limit=300):
+def often(every):
+    """The environment for a program that has to find mistakes with the collector."""
+    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}
+
+
+def outcome(command, environment={}, limit=300):
     """Prints, message of the error, exit code."""
     try:
         p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=limit,
-                           env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '6000'})
+                           env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '6000', **environment})
     except subprocess.TimeoutExpired:
         return b'', f'no end after {limit} s', None
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
     error = re.search(r'^error: (.*)$', err, re.M)
     return p.stdout, error[1] if error else None, p.returncode
+
+
+def every(path):
+    with open(path, encoding='utf-8') as f:
+        found = re.search(r'^// collect every (\d+)$', f.read(), re.M)
+    return int(found[1]) if found else 1
 
 
 def judge(path, args, folder):
@@ -50,11 +73,14 @@ def judge(path, args, folder):
         if p.returncode:
             problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
             continue
-        got = outcome([exe])
-        if got != want:
+        modes = {'': {}}
+        if build != 'check':
+            modes[' with collections'] = often(every(path))
+        for mode, environment in modes.items():
+            got = outcome([exe], environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
                 if a != b:
-                    problems.append(f'{build}: {name}\n    native {str(a)[-600:]}\n    wanted {str(b)[-600:]}')
+                    problems.append(f'{build}{mode}: {name}\n    native {str(a)[-600:]}\n    wanted {str(b)[-600:]}')
         os.remove(exe)
     return [], problems
 
@@ -63,8 +89,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('paths', nargs='*', default=[f'{HERE}/programs'])
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--builds', default='O0,O2,check')
-    p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--builds', default=','.join(BUILDS))
+    p.add_argument('--jobs', type=int, default=os.cpu_count())
     args = p.parse_args()
     args.builds = args.builds.split(',')
     files = []

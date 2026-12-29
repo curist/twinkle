@@ -1,0 +1,84 @@
+// Loops that read and write arrays at places before and behind the counter, and make objects in
+// between. Clang then keeps other addresses than the start of the array, and a collection has to
+// find the array all the same.
+type Item = .{ id: Int, name: String }
+
+fn items(n: Int) Vector<Item> {
+  collect i in 0..n {
+    Item.{ id: i, name: "item ${i}" }
+  }
+}
+
+// The vector is needed for the last time in the loop.
+fn neighbours(n: Int) String {
+  xs := items(n)
+  out := ""
+  for i in 3..n {
+    out = .concat("${xs[i - 3].name} ${xs[i - 1].id};")
+  }
+  out
+}
+
+fn backwards(n: Int) String {
+  xs := items(n)
+  out := ""
+  i := n
+  for i > 0 {
+    i = i - 1
+    out = "${xs[i].name}${out.slice(0, out.len().min(40))}"
+  }
+  out
+}
+
+fn numbers(n: Int) Vector<String> {
+  xs := collect i in 0..n {
+    i * i
+  }
+  out: Vector<String> = []
+  for i in 2..n {
+    xs[i - 2] = xs[i] - xs[i - 1]
+    out = .append("${xs[i - 2]}")
+  }
+  out
+}
+
+fn bytes(text: String) String {
+  data := text.utf8_bytes()
+  out := ""
+  for i in 5..data.len() {
+    out = "${out.slice(0, out.len().min(20))}${data[i - 5].to_int() + data[i].to_int()} "
+  }
+  out
+}
+
+// Two vectors, where the second one gets what is made from the first.
+fn shifted(n: Int, by: Int) Vector<Item> {
+  from := items(n)
+  to := items(n)
+  for i in by..n {
+    to[i - by] = .{ id: from[i].id - from[i - by].id, name: "${from[i].name}/${to[i].name}" }
+  }
+  to
+}
+
+fn floats(n: Int) Float {
+  xs := collect i in 0..n {
+    i.to_float() / 3.0
+  }
+  words: Vector<String> = []
+  sum := 0.0
+  for i in 1..n {
+    words = .append("${xs[i] - xs[i - 1]}")
+    sum = sum + xs[n - i]
+  }
+  sum + words.len().to_float()
+}
+
+println(neighbours(70))
+println(backwards(70))
+println(numbers(70).join(" "))
+println(bytes("The quick brown fox jumps over the lazy dog, again and again and again."))
+for item in shifted(40, 7) {
+  println("${item.id} ${item.name}")
+}
+println(floats(70))

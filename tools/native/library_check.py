@@ -3,6 +3,9 @@
 
 There, each case runs in a task, which survives an error. Native programs have no tasks yet. So
 here an error ends the program, and it is started again after the case that failed.
+
+The programs look for mistakes with the collector: they collect at every 7th allocation, or as TW_GC_EVERY says
+(tools/native/twinkle_heap.c). NATIVE_BUILD has options for build.sh, such as -O0.
 """
 import os
 import re
@@ -12,6 +15,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'library_check'))
 import run
+
+from check import often
 
 GUARDED = '''fn guarded(id: String, f: fn() String) {
   case Task.spawn(f).try_await() {
@@ -41,7 +46,7 @@ def run_natively(compiler, entries, folder):
     assert GUARDED in text
     with open(f'{path}.tw', 'w', encoding='utf-8') as f:
         f.write('use @std.proc\n' + text.replace(GUARDED, DIRECT).replace('use @std.proc\n', ''))
-    env = {**os.environ, 'NO_COLOR': '1', 'TWK': compiler}
+    env = {**often(7), **os.environ, 'NO_COLOR': '1', 'TWK': compiler}
     build = [f'{HERE}/build.sh', f'{path}.tw', '-o', path, *os.environ.get('NATIVE_BUILD', '').split()]
     p = subprocess.run(build, capture_output=True, text=True, errors='replace', env=env)
     if p.returncode:
@@ -69,7 +74,7 @@ def run_natively(compiler, entries, folder):
         if case is None:
             raise SystemExit(f'{path}.tw does not start: {p.stderr[:600]}')
         # Only an error of the program counts as one, not a crash or a finding of a sanitizer.
-        fine = p.returncode == 1 and p.stderr.startswith('error: ') and 'memory' not in p.stderr
+        fine = p.returncode == 1 and p.stderr.startswith('error: ') and not re.search('memory|internal', p.stderr)
         got[case] = 'TRAP' if fine else f'CRASH {p.returncode} {p.stderr[:600]}'
 
 

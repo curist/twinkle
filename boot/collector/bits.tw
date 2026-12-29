@@ -54,6 +54,22 @@ pub fn last(origin: Address, first: Address, at: Address) Address {
   0
 }
 
+/// The first address with a bit from `at` on, or `end`. Both are multiples of 8.
+pub fn next(origin: Address, at: Address, end: Address) Address {
+  for at < end {
+    bits := raw.load64(word_of(origin, at))
+    if (bits & bit_of(at)) != 0 {
+      return at
+    }
+    at = if bits == 0 {
+      (at & -512) + 512
+    } else {
+      at + 8
+    }
+  }
+  end
+}
+
 /// Takes all bits away.
 pub fn clear(h: Heap, table: Address) {
   raw.clear(table, (heap.end(h) - heap.start(h)) / 64)

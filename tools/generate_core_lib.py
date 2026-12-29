@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate boot/lib/module/core_lib.tw from boot/prelude and boot/stdlib sources."""
+"""Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
+boot/collector."""
 
 import os
 import sys
@@ -103,7 +104,11 @@ def main():
     stdlib_files = collect_tw_files(
         str(project_root / "boot" / "stdlib"), "stdlib", VIRTUAL_ROOT
     )
-    all_files = sorted(prelude_files + stdlib_files, key=lambda f: f[0])
+    # Only the C backend uses it. No import of a program leads there.
+    collector_files = collect_tw_files(
+        str(project_root / "boot" / "collector"), "collector", VIRTUAL_ROOT
+    )
+    all_files = sorted(prelude_files + stdlib_files + collector_files, key=lambda f: f[0])
     dir_index = build_dir_index(all_files, VIRTUAL_ROOT)
 
     buf = []

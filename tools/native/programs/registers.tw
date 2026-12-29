@@ -1,0 +1,42 @@
+// More objects in use at once than fit in registers, and nothing refers to them but the variables of a
+// function. Clang keeps some of them only in registers while other objects are made.
+type Box = .{ n: Int }
+
+fn box(n: Int) Box {
+  Box.{ n }
+}
+
+fn turn(rounds: Int) Int {
+  a := box(1)
+  b := box(2)
+  c := box(3)
+  d := box(4)
+  e := box(5)
+  f := box(6)
+  g := box(7)
+  h := box(8)
+  i := box(9)
+  j := box(10)
+  text := ""
+  for k in 0..rounds {
+    // Each one gets the object of another, and one a new object.
+    first := a
+    a = b
+    b = c
+    c = d
+    d = e
+    e = f
+    f = g
+    g = h
+    h = i
+    i = j
+    j = box(first.n + k)
+    text = "${k}${text.slice(0, text.len().min(9))}"
+  }
+  a.n
+    + 3 * b.n + 5 * c.n + 7 * d.n + 11 * e.n + 13 * f.n + 17 * g.n + 19 * h.n + 23 * i.n + 29 * j.n
+    + text.len()
+}
+
+println(turn(1))
+println(turn(500))

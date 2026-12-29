@@ -38,9 +38,9 @@ fn before(h: Heap, at: Address) Address {
   bits.last(bits.origin(h, heap.starts(h)), heap.block_of(at), at)
 }
 
-// Puts the new objects of a range into the table. Nobody did that when they were made, because
-// it is only needed for the few ranges that the stack leads to, and once for each.
-fn note_starts(h: Heap, range: Address) {
+/// Puts the new objects of the range that starts at `range` into the table. Nobody did that when they
+/// were made, because it is only needed for the few ranges that the stack leads to, and once for each.
+pub fn note_starts(h: Heap, range: Address) {
   starts := bits.origin(h, heap.starts(h))
   end := lines.end_of_range(h, range)
   at := range

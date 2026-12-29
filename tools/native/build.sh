@@ -9,8 +9,10 @@
 #   tools/native/build.sh prog.tw -o prog --whole    a large program at once and not in parts:
 #                                                    slower to build, with more inlining
 #
-# Useful options for clang: -g, and -DTW_NO_CHECKS, -DTW_ALLOC_MALLOC and -DTW_COUNT, which
-# twinkle.h describes. TWK and CC choose the compilers.
+# Useful options for clang: -g, and -DTW_NEVER_FREE (without the collector), -DTW_NO_CHECKS,
+# -DTW_ALLOC_MALLOC and -DTW_COUNT, which twinkle.h describes. TWK and CC choose the compilers.
+# twinkle_heap.c has what can be chosen when the program runs: a limit for its memory, and ways to
+# find mistakes with the collector.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -19,7 +21,8 @@ source="" out="" whole="" flags=() level="-O2"
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
-    # The allocator of the system lets the sanitizer see the end of each object.
+    # The allocator of the system lets the sanitizer see the end of each object. Without the
+    # collector, which does not know that memory.
     --check) level="-O1"
       flags+=(-g -DTW_DEBUG -DTW_ALLOC_MALLOC -fsanitize=address,undefined -fno-sanitize-recover=all) ;;
     --whole) whole=yes ;;
@@ -30,7 +33,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$source" ] || [ -z "$out" ]; then
-  sed -n '2,14s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,16s/^# \{0,1\}//p' "$0" >&2
   exit 2
 fi
 
@@ -44,13 +47,14 @@ fi
 # read through different struct types.
 clang=("${CC:-clang}" -std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off
   -fno-strict-aliasing -I "$here")
+runtime=("$here/twinkle.c" "$here/twinkle_heap.c")
 parts="$(sed -n '2s,^// parts: ,,p' "$c")"
 if [ "${parts:-1}" -gt 1 ] && [ -z "$whole" ]; then
   objects="$(mktemp -d)"
   trap 'rm -rf "$objects"' EXIT
   seq 0 $((parts - 1)) | xargs -P "${JOBS:-8}" -I @part@ \
     "${clang[@]}" -DTW_ONLY=@part@ -c "$c" -o "$objects/@part@.o"
-  "${clang[@]}" "$here/twinkle.c" "$objects"/*.o -o "$out"
+  "${clang[@]}" "${runtime[@]}" "$objects"/*.o -o "$out"
 else
-  "${clang[@]}" "$c" "$here/twinkle.c" -o "$out"
+  "${clang[@]}" "$c" "${runtime[@]}" -o "$out"
 fi

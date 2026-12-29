@@ -113,15 +113,15 @@ pub fn plan_dependencies_with_exists(
   norm_stdlib := canonical_module_path(stdlib_root, roots)
   norm_prelude := canonical_module_path(prelude_root, roots)
   is_prelude := norm_file.starts_with(norm_prelude)
-  is_internal := is_prelude
-    or norm_file.starts_with(norm_stdlib)
-    or norm_file.starts_with(roots.collector_root)
+  in_library := is_prelude or norm_file.starts_with(norm_stdlib)
+  is_internal := in_library or norm_file.starts_with(roots.collector_root)
 
   // Auto-inject prelude modules only for user modules. Internal stdlib/prelude
   // implementations already resolve against builtin/prelude signatures; adding
   // source-level prelude edges there creates cycles such as prelude Vector ->
-  // stdlib View -> prelude Vector.
-  if is_internal {
+  // stdlib View -> prelude Vector. Nothing in the library uses the collector, which is
+  // compiled without a user module, so it brings the prelude itself.
+  if in_library {
     return .Ok(DependencyPlan.{ dependencies: deps, is_internal })
   }
 
