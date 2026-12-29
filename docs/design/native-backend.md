@@ -732,6 +732,29 @@ us today has to be replaced:
 An object that lives only as long as the function but is passed to calls could be on the stack. That needs to know that
 no callee keeps it, and the collector must recognize such objects. Later, if at all.
 
+### Optimizations that were measured
+
+Measured on 2026-12-30 on a quiet M4, each alone against the commit it starts from, then those that stay together. A number below 1 is
+less time.
+
+| Optimization | Benchmark programs | The compiler building itself | Decision |
+|---|---|---|---|
+| Records in variables ([plan](../plans/short-lived-records.md)) | Small records on V8 0.78, `storage` 0.93. Natively 0.32 to 0.79 for most | On V8 1.03 to 1.05 alone, as the pass takes time | Stays |
+| Append and drop the last element of owned boxed vectors in place ([vector tails](vector-tails.md)) | A stack takes 0.37 of the time on V8, `pop` alone 1.13 | On V8 0.97 | Stays |
+| `memcmp` and `memchr` for strings | Natively 0.05 to 0.6 where strings are compared or searched | Not visible | Stays |
+| Repeated reads, casts and checks | 0.95 to 1.05 on both sides, average 1.00 | 1.04 on V8, 1.00 for the native code | Dropped. Branch `repeated-reads` |
+| One check for room for several objects | `continuations` 0.65, `rays_and_spheres` 0.83, but `bounce` 1.20 | 1.01 | Dropped. Branch `shared-allocation-checks` |
+| **Together, those that stay** | Native programs take 0.69 of the time of V8 today, 0.84 before | 0.96 on V8, 0.96 natively | |
+
+What was learnt:
+- **Fewer instructions are not less time.** The removed reads and null checks were hits in the first cache or branches that never go the other way.
+  The processor does them beside the real work.
+- **Hiding addresses from clang has a price.** Shared checks need it, so that a collection finds every object. The addresses then take
+  registers.
+- `int_write_in_order` takes twice the time natively (1.9 ns instead of 0.9) although its loop has half the instructions. Each step needs
+  what the step before has stored, and the M4 passes that on faster in the longer loop.
+- Slower on V8: adding pieces to a string by 11%, comparing short strings by up to 19%. The cause was not looked for.
+
 ### What clang cannot know
 
 Clang optimizes arithmetic, loops, registers and inlining. It does not know our rules:
@@ -745,7 +768,7 @@ Clang optimizes arithmetic, loops, registers and inlining. It does not know our 
 | Two objects made one after the other | One check for room for both |
 | Null checks | Most are decided by the types |
 
-A pass over the `LinkedModule` that removes repeated reads, casts and checks is the most valuable one. What it does for the Wasm backend
+**Built, measured and dropped**, see [above](#optimizations-that-were-measured). What was expected of it: a pass over the `LinkedModule` that removes repeated reads, casts and checks is the most valuable one. What it does for the Wasm backend
 is to be measured too: V8 may do much of it already, but code that it has not optimized would profit.
 
 ### Runtime functions in C
@@ -1039,7 +1062,7 @@ So that nothing gets lost. "Both" means that the Wasm backend could gain too.
 | Objects that never leave a function are not made | Large. Without it, slower than V8 in places | L | Nothing | Yes |
 | Let clang remove objects through `malloc` | Large for short-lived records, a loss for all others | S | Measured in stage 1, not worth it as a whole | |
 | Small objects on the stack | Unknown | L | Knowing what callees keep | |
-| Remove repeated reads, casts and checks | Large | M | Stage 1 | Yes |
+| Remove repeated reads, casts and checks (dropped: no gain) | None | M | Stage 1 | Yes |
 | Bounds checks that a comparison before has done already, see [papers](#papers-that-fit) | At most a tenth, together with the row above | M | Removal of repeated checks | Yes |
 | Constants as static data | Start-up, less marking | S | Stage 1 | |
 | Vectors and dicts of constants made at compile time | Start-up, for programs with large tables | M | Static data. Dicts need hashes without secrets, or an index made at start | Partly |

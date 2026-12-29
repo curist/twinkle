@@ -10,7 +10,7 @@ Where we start (Apple M4):
 | On V8 | 3.65 s, on several threads | 1.2 GB |
 | Native, nothing is freed | 2.9 s, on one thread | 9.0 GB |
 
-**Now:** the bytes are the same, in 4.55 s with 2.3 GB, measured next to 4.33 s and 1.3 GB on V8 while other programs were running. To be measured again on a quiet machine. See [below](#where-the-time-and-the-memory-go).
+**Now:** the bytes are the same, in 3.9 s with 2.3 GB on a quiet machine, next to 3.5 s and 1.3 GB on V8. The collector of the step before took 4.6 s. With records in variables and vectors that shrink in place, both described in the [design](../design/native-backend.md#optimizations-that-were-measured), it is 3.7 s with 2.0 GB. See [below](#where-the-time-and-the-memory-go).
 
 Files, printing and time already work natively. Of the host functions that the compiler uses, only tasks, channels and `run_wasm` are missing, and `build` and `check` do not call them.
 
