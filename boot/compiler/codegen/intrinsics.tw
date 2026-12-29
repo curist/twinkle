@@ -474,25 +474,55 @@ fn utf8_validate_multibyte(n: Int) Vector<Instr> {
   append_instrs(instrs, [.LocalGet(2), .I32Const(n), .I32Add, .LocalSet(2)])
 }
 
+// The bytes that are validated one by one before the next look at a group.
+one_by_one := 64
+
+// Goes on from the place in local 2 while the next eight bytes are ASCII, and leaves in local 3 the
+// place up to which the bytes are then taken one by one. Most text is ASCII for long runs. For one
+// that is not, a look at a group for each `one_by_one` bytes costs next to nothing.
+fn skip_ascii() Vector<Instr> {
+  any: Vector<Instr> = [.LocalGet(0), .LocalGet(2), .ArrayGetU(t_BYTES)]
+  for k in 1..8 {
+    any = append_instrs(
+      any,
+      [.LocalGet(0), .LocalGet(2), .I32Const(k), .I32Add, .ArrayGetU(t_BYTES), .I32Or],
+    )
+  }
+  group := [Instr.LocalGet(2), .I32Const(7), .I32Add, .LocalGet(1), .I32GeU, .BrIf("ascii_end")]
+    .concat(any)
+    .concat([
+      .I32Const(0x80),
+      .I32GeU,
+      .BrIf("ascii_end"),
+      .LocalGet(2),
+      .I32Const(8),
+      .I32Add,
+      .LocalSet(2),
+      .Br("ascii"),
+    ])
+  [
+    .Block("ascii_end", .None, [.Loop("ascii", .None, group)]),
+    .LocalGet(2),
+    .I32Const(one_by_one),
+    .I32Add,
+    .LocalTee(3),
+    .LocalGet(1),
+    .I32GtU,
+    .If(.None, [.LocalGet(1), .LocalSet(3)], []),
+  ]
+}
+
+// string_from_utf8_helper(bytes) -> string: the string has the array itself, null if it is not
+// UTF-8. Nobody may write to the array from now on. `concat` does not, as the array ends where the
+// string ends.
 fn string_from_utf8_helper_fn() FuncDef {
   none_body: Vector<Instr> = [.RefNull(.Named(t_STRING))]
-  copy: Vector<Instr> = [
-    .LocalGet(1),
-    .ArrayNewDefault(t_BYTES),
-    .LocalSet(3),
-    .LocalGet(3),
-    .I32Const(0),
-    .LocalGet(0),
-    .I32Const(0),
-    .LocalGet(1),
-    .ArrayCopy(t_BYTES, t_BYTES),
-  ]
-  some_body := copy.concat(string_from([.LocalGet(3), .RefAsNonNull], [.LocalGet(1)]))
+  some_body := string_from([.LocalGet(0), .RefAsNonNull], [.LocalGet(1)])
   .{
     name: "string_from_utf8_helper",
     params: [bytes_NULL],
     results: [string_NULL],
-    locals: [.I32, .I32, bytes_NULL, .I32, .I32, .I32],
+    locals: [.I32, .I32, .I32, .I32, .I32, .I32],
     body: [
       .LocalGet(0),
       .ArrayLen,
@@ -506,93 +536,101 @@ fn string_from_utf8_helper_fn() FuncDef {
         .None,
         [
           .Loop(
-            "utf8_validate_continue",
+            "utf8_validate_run",
             .None,
-            [
-              .LocalGet(2),
-              .LocalGet(1),
-              .I32GeU,
-              .BrIf("utf8_validate_break"),
-              .LocalGet(0),
-              .LocalGet(2),
-              .ArrayGetU(t_BYTES),
-              .LocalSet(4),
-              .LocalGet(4),
-              .I32Const(0x80),
-              .I32LtU,
-              .If(
-                .None,
-                [.LocalGet(2), .I32Const(1), .I32Add, .LocalSet(2)],
-                [
-                  .LocalGet(4),
-                  .I32Const(0xC0),
-                  .I32GeU,
-                  .LocalGet(4),
-                  .I32Const(0xDF),
-                  .I32LeU,
-                  .I32And,
-                  .If(
-                    .None,
-                    [
-                      .LocalGet(4),
-                      .I32Const(0xC2),
-                      .I32LtU,
-                      .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
-                      .LocalGet(2),
-                      .I32Const(1),
-                      .I32Add,
-                      .LocalGet(1),
-                      .I32GeU,
-                      .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
-                      .LocalGet(0),
-                      .LocalGet(2),
-                      .I32Const(1),
-                      .I32Add,
-                      .ArrayGetU(t_BYTES),
-                      .LocalSet(6),
-                      .LocalGet(6),
-                      .I32Const(0xC0),
-                      .I32And,
-                      .I32Const(0x80),
-                      .I32Ne,
-                      .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
-                      .LocalGet(2),
-                      .I32Const(2),
-                      .I32Add,
-                      .LocalSet(2),
-                    ],
-                    [
-                      .LocalGet(4),
-                      .I32Const(0xE0),
-                      .I32GeU,
-                      .LocalGet(4),
-                      .I32Const(0xEF),
-                      .I32LeU,
-                      .I32And,
-                      .If(
-                        .None,
-                        utf8_validate_multibyte(3),
-                        [
-                          .LocalGet(4),
-                          .I32Const(0xF0),
-                          .I32GeU,
-                          .LocalGet(4),
-                          .I32Const(0xF4),
-                          .I32LeU,
-                          .I32And,
-                          .If(
-                            .None,
-                            utf8_validate_multibyte(4),
-                            [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")],
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
+            [Instr.LocalGet(2), .LocalGet(1), .I32GeU, .BrIf("utf8_validate_break")]
+              .concat(skip_ascii())
+              .append(
+                .Loop(
+                  "utf8_validate_continue",
+                  .None,
+                  [
+                    .LocalGet(2),
+                    .LocalGet(3),
+                    .I32GeU,
+                    .BrIf("utf8_validate_run"),
+                    .LocalGet(0),
+                    .LocalGet(2),
+                    .ArrayGetU(t_BYTES),
+                    .LocalSet(4),
+                    .LocalGet(4),
+                    .I32Const(0x80),
+                    .I32LtU,
+                    .If(
+                      .None,
+                      [.LocalGet(2), .I32Const(1), .I32Add, .LocalSet(2)],
+                      [
+                        .LocalGet(4),
+                        .I32Const(0xC0),
+                        .I32GeU,
+                        .LocalGet(4),
+                        .I32Const(0xDF),
+                        .I32LeU,
+                        .I32And,
+                        .If(
+                          .None,
+                          [
+                            .LocalGet(4),
+                            .I32Const(0xC2),
+                            .I32LtU,
+                            .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
+                            .LocalGet(2),
+                            .I32Const(1),
+                            .I32Add,
+                            .LocalGet(1),
+                            .I32GeU,
+                            .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
+                            .LocalGet(0),
+                            .LocalGet(2),
+                            .I32Const(1),
+                            .I32Add,
+                            .ArrayGetU(t_BYTES),
+                            .LocalSet(6),
+                            .LocalGet(6),
+                            .I32Const(0xC0),
+                            .I32And,
+                            .I32Const(0x80),
+                            .I32Ne,
+                            .If(.None, [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")], []),
+                            .LocalGet(2),
+                            .I32Const(2),
+                            .I32Add,
+                            .LocalSet(2),
+                          ],
+                          [
+                            .LocalGet(4),
+                            .I32Const(0xE0),
+                            .I32GeU,
+                            .LocalGet(4),
+                            .I32Const(0xEF),
+                            .I32LeU,
+                            .I32And,
+                            .If(
+                              .None,
+                              utf8_validate_multibyte(3),
+                              [
+                                .LocalGet(4),
+                                .I32Const(0xF0),
+                                .I32GeU,
+                                .LocalGet(4),
+                                .I32Const(0xF4),
+                                .I32LeU,
+                                .I32And,
+                                .If(
+                                  .None,
+                                  utf8_validate_multibyte(4),
+                                  [.I32Const(0), .LocalSet(5), .Br("utf8_validate_break")],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    .Br("utf8_validate_continue"),
+                  ],
+                ),
               ),
-              .Br("utf8_validate_continue"),
-            ],
           ),
         ],
       ),

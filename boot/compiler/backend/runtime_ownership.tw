@@ -279,6 +279,8 @@ fn call_ids(b: BuiltinRegistry) CallIds {
     }
   }
   readers[b.id("dict$len").id] = true
+
+  // `String.from_utf8` is not one of these: its string keeps the array of the vector.
   readers[b.id("buf_store_bytes").id] = true
   key_suffixes := [""].concat(raw_keys().map(fn(k) { k.suffix }))
   for op in ["get", "get_unsafe", "has"] {

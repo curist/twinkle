@@ -13,7 +13,10 @@
 //! append in place, and doubles it when it is full. What lies in the room means nothing, so
 //! no operation may take the length of the tail for the length of a vector without a root.
 //! An array belongs to one header: a shared vector is never appended to in place, nor does
-//! a shorter version of it get a header for the same array.
+//! a shorter version of it get a header for the same array. The one thing that may have it as
+//! well is a string made from the vector (`String.from_utf8`), which nobody owns from then on.
+//! The other way around, `utf8_bytes` copies: the new vector is owned at once, and next to
+//! anything that is done with bytes one by one the copy costs little.
 //!
 //! These vectors never have the boxed form, so every operation on vectors exists for them
 //! too. The ones that cut and join trees are copies of the boxed ones (`retype`).

@@ -16,7 +16,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
-from modes import OUT, V8_FLAGS, modes
+from modes import OUT, RUNTIME, V8_FLAGS, modes
 
 MODES = modes(sys.argv[1], sys.argv[2])
 seeds = range(int(sys.argv[3]), int(sys.argv[4]))
@@ -50,8 +50,8 @@ fn same(xs: Vector<ELEM>) Vector<ELEM> { xs }
 given := host.bytes(100)
 """
 DRIVER = """import { readFileSync, writeFileSync } from 'node:fs';
-import { compile, loadLib } from '../../tools/js_runtime/index.mjs';
-const [source, calls] = process.argv.slice(2);
+const [source, calls, runtime] = process.argv.slice(2);
+const { compile, loadLib } = await import(runtime);
 const plain = (v) => {
   if (typeof v === 'bigint') return Number(v);
   if (v instanceof Uint8Array || Array.isArray(v)) return Array.from(v, plain);
@@ -189,7 +189,8 @@ def one(seed):
         json.dump(arguments, f)
     problems = []
     for mode, (compiler, env) in MODES.items():
-        p = subprocess.run(['deno', 'run', f'--v8-flags={V8_FLAGS}', '-A', driver, path, calls],
+        p = subprocess.run(['deno', 'run', f'--v8-flags={V8_FLAGS}', '-A', driver, path, calls,
+                            os.path.join(os.path.dirname(os.path.abspath(env.get('RUNTIME', RUNTIME))), 'index.mjs')],
                            env={**os.environ, 'BOOT_WASM': compiler, **env}, capture_output=True, text=True,
                            timeout=600)
         got = [json.loads(line) for line in p.stdout.splitlines()]
