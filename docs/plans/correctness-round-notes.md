@@ -36,30 +36,8 @@ Most of these were wrong or lost silently in 0.20.0.
 - A task keeps its turn until it waits. Loops that poll must call `Task.yield()`.
 - Generated modules need the JS runtime of the same version.
 
-## Changed after 0.21.1
+## Changed after 0.22.0
 
-- A very long function no longer turns off the optimizer for the whole program.
-- Compile time no longer explodes with the number of loops in a function: 250 of them add about a second,
-  where they took almost a minute.
-- Passing a value of a recursive type to a function with a bound, as in `same(Tree.Node(Box.{ v: 1 }, []))`,
-  ended in "compiler stack exhausted" if `Box<T>` had its own `eq` and the literal had no other type.
-- A `to_string` or `compare` whose bounds lead back to the same type satisfies its contract, as `eq` did.
-- `twk fmt` writes LF everywhere, also for a file with CRLF, where comments kept their `\r`. `twk lint --fix`
-  keeps the line ends of the file.
-- `twk fmt` takes the comment above an `extern` declaration along into the block that it merges it into.
-- `twk fmt` needed two runs for an empty line before the only value of a closure or `case` arm.
-- `xs =` with `.append(x)` on the next line is the same as on one line. It was an error, but `twk fmt` joined it.
-- A `"..."` string cannot go on in the next line. After a `\` at the end of the line it silently did.
-- The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
-  hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with
-  the error `ContentModified`, so that an editor keeps what it shows.
-- Completion after a dot knows code that was never saved or checked.
-- Repairing an error in a module no longer checks the modules that import it again, unless it now looks
-  different to them.
-- Diagnostics could get lost until the next edit, because the timer for them ended a little early.
-- An edit ends a check that is running, and the next check goes on with what that one has found. A request
-  that the client cancels while it waits is not worked on.
-- `(a, b) = expr` rebinds existing variables from a tuple, so also `(a, b) = (b, a)`.
 - An export of a library can call host functions without `sync: true` in engines with JSPI. It ended in
   "trying to suspend without WebAssembly.promising". If such a function returns a Promise, the error names it.
 - Tasks that an export of a library starts run after it has returned. They never ran. An export that would
@@ -86,6 +64,31 @@ Most of these were wrong or lost silently in 0.20.0.
 - "Remove unused import" in the editor removes only the name it says. If a `use` has several unused
   names, a second action removes all of them.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
+
+## Changed after 0.21.1
+
+- A very long function no longer turns off the optimizer for the whole program.
+- Compile time no longer explodes with the number of loops in a function: 250 of them add about a second,
+  where they took almost a minute.
+- Passing a value of a recursive type to a function with a bound, as in `same(Tree.Node(Box.{ v: 1 }, []))`,
+  ended in "compiler stack exhausted" if `Box<T>` had its own `eq` and the literal had no other type.
+- A `to_string` or `compare` whose bounds lead back to the same type satisfies its contract, as `eq` did.
+- `twk fmt` writes LF everywhere, also for a file with CRLF, where comments kept their `\r`. `twk lint --fix`
+  keeps the line ends of the file.
+- `twk fmt` takes the comment above an `extern` declaration along into the block that it merges it into.
+- `twk fmt` needed two runs for an empty line before the only value of a closure or `case` arm.
+- `xs =` with `.append(x)` on the next line is the same as on one line. It was an error, but `twk fmt` joined it.
+- A `"..."` string cannot go on in the next line. After a `\` at the end of the line it silently did.
+- The language server shows type errors a moment after an edit, and not only after a save. Colors, inlay
+  hints, the outline and folding follow edits too. While the text cannot be checked, the server answers with
+  the error `ContentModified`, so that an editor keeps what it shows.
+- Completion after a dot knows code that was never saved or checked.
+- Repairing an error in a module no longer checks the modules that import it again, unless it now looks
+  different to them.
+- Diagnostics could get lost until the next edit, because the timer for them ended a little early.
+- An edit ends a check that is running, and the next check goes on with what that one has found. A request
+  that the client cancels while it waits is not worked on.
+- `(a, b) = expr` rebinds existing variables from a tuple, so also `(a, b) = (b, a)`.
 
 ## Changed after 0.21.0
 
