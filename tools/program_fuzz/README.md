@@ -29,6 +29,7 @@ python3 tools/program_fuzz/run.py --help
 | `vector_flows` | the same vectors passed through another module: generic functions, cells, dicts, tasks, old versions beside updated ones | the same statements in Python |
 | `large_vectors` | slices, joins, updates and pushes and pops of vectors with up to some ten thousand elements, whose old versions are kept and used again, in many programs mostly by appending to them | lists in Python |
 | `vector_versions` | vectors of strings, records, options and vectors whose versions go apart by an element at a time, in variables, record fields, tuples, helpers, closures, a list and loops, near the lengths at which the tail is full or the tree gets another level | lists in Python |
+| `decided` | conditions that the compiler can decide, in long chains, with branches, loops and matches that are never reached or never left | the same statements in Python |
 | `index_writes` | generic functions that assign through `IndexRead` and `IndexWrite`, with vectors and with a type that logs each call | a model; a function with concrete types |
 | `captures` | closures that capture vectors, records and closures, and update what they captured; several reads of one vector in a row, after branches and in `defer` | the same statements in Python |
 | `dicts` | dicts from empty to some thousand entries under several names, in records, vectors, enums, cells, closures, tasks and other dicts, updated in turn, also while a loop goes over them | the same operations on dicts in Python that are never changed |
