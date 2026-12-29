@@ -204,4 +204,19 @@ for n in [1025, 1040, 1056] {
     expect(is_grown(old, n) and xs[5] == "written", 25)
   }
 }
+
+// Vectors that become empty may all be one object. Nobody owns that, so it stays empty.
+fn emptied(xs: Vector<String>) Vector<String> {
+  for xs.len() > 0 {
+    xs = .drop_last()
+  }
+  xs.drop_last()
+}
+
+one := ["a"]
+none := emptied(one)
+filled := emptied(none).append("b").append("c")
+expect(filled.len() == 2 and filled[0] == "b" and filled[1] == "c", 26)
+expect(none.len() == 0 and emptied(one).len() == 0 and emptied([]).len() == 0, 27)
+expect(one.len() == 1 and one[0] == "a", 28)
 proc.exit(0)
