@@ -99,10 +99,16 @@ pub fn suite() runner.Suite {
             .{
               span: s(2, 9),
               scrutinee_ty: MonoType.Bool,
-              missing: [.{ name: "True", arity: 0 }, .{ name: "False", arity: 0 }],
-              gives_value: false,
-              comma_at: .None,
-              insert_at: 9,
+              missing: .{
+                variants: [.{ name: "true", arity: 0 }, .{ name: "false", arity: 0 }],
+                gives_value: false,
+                qualifier: "",
+                start: 2,
+                open: 7,
+                close: 8,
+                arm_starts: [],
+                comma_at: .None,
+              },
             },
           ),
         )

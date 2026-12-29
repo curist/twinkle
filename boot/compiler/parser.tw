@@ -1949,13 +1949,14 @@ fn parse_case_expr(c: Cursor) ExprParse {
     diagnostics_out = .append(diag.error(c.span(), "expected '{' after case expression"))
     expr := new_expr(
       c,
-      .Case(scrutinee, [], .{ brace: c.span().start, comma_at: .None }),
+      .Case(scrutinee, [], .{ open: c.span().start, brace: c.span().start, comma_at: .None }),
       c.span_through(start_pos),
     )
 
     return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
   }
 
+  open := c.span().start
   c = .advance()
   arms: Vector<CaseArm> = []
   comma_at: Int? = .None
@@ -2001,7 +2002,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
   if c.kind() == .RBrace {
     expr := new_expr(
       c,
-      .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
+      .Case(scrutinee, arms, .{ open, brace: c.span().start, comma_at }),
       c.span_through(start_pos),
     )
 
@@ -2011,7 +2012,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
   diagnostics_out = .append(diag.error(c.span(), "expected '}' to close case expression"))
   expr := new_expr(
     c,
-    .Case(scrutinee, arms, .{ brace: c.span().start, comma_at }),
+    .Case(scrutinee, arms, .{ open, brace: c.span().start, comma_at }),
     c.span_from(start_pos),
   )
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }

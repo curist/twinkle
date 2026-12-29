@@ -35,10 +35,15 @@ pub type DidSaveTextDocumentParams = .{ text_document: TextDocumentIdentifier }
 
 pub type CompletionParams = .{ text_document: TextDocumentIdentifier, position: Position }
 
+/// A diagnostic as the client gives it back.
+pub type ContextDiagnostic = .{ range: TextRange, message: String }
+
 pub type CodeActionParams = .{
   text_document: TextDocumentIdentifier,
-  range: json.Json,
-  context_diagnostics: Vector<json.Json>,
+  range: TextRange,
+  context_diagnostics: Vector<ContextDiagnostic>,
+  // The kinds of actions that the client wants, if not all.
+  only: Vector<String>?,
 }
 
 pub type SemanticTokensParams = .{ text_document: TextDocumentIdentifier }
@@ -124,10 +129,22 @@ pub fn decode_completion(params: json.Json?) Result<CompletionParams, String> {
 pub fn decode_code_action(params: json.Json?) Result<CodeActionParams, String> {
   value := try required_params(params)
   text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  range := try value.decode(json.field("range", json.raw()))
+  range := try value.decode(json.field("range", range_decoder()))
   context := try value.decode(json.field("context", json.raw()))
-  context_diagnostics := try context.decode(json.field("diagnostics", json.raw().list()))
-  .Ok(.{ text_document, range, context_diagnostics })
+  context_diagnostics := try context.decode(
+    json.field("diagnostics", context_diagnostic_decoder().list()),
+  )
+  only := try context.decode(json.optional_field("only", json.string().list()))
+  .Ok(.{ text_document, range, context_diagnostics, only })
+}
+
+/// Whether the client wants actions of this kind. A kind stands for all that are below it, as
+/// `source` for `source.organizeImports`, and an empty one for all.
+pub fn wants_kind(params: CodeActionParams, kind: String) Bool {
+  case params.only {
+    .Some(kinds) => kinds.any(fn(k) { k == "" or k == kind or kind.starts_with("${k}.") }),
+    .None => true,
+  }
 }
 
 pub fn decode_document_symbol(params: json.Json?) Result<DocumentSymbolParams, String> {
@@ -250,6 +267,16 @@ fn content_change_decoder() json.Decoder<TextDocumentContentChangeEvent> {
       text := try value.decode(json.field("text", json.string()))
       range := try value.decode(json.optional_field("range", range_decoder()))
       .Ok(.{ text, range })
+    },
+  }
+}
+
+fn context_diagnostic_decoder() json.Decoder<ContextDiagnostic> {
+  .{
+    run: fn(value: json.Json) Result<ContextDiagnostic, String> {
+      range := try value.decode(json.field("range", range_decoder()))
+      message := try value.decode(json.field("message", json.string()))
+      .Ok(.{ range, message })
     },
   }
 }

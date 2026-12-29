@@ -5,7 +5,8 @@
 
 use @std.date
 
-use lib.source.diagnostics.{DiagKind, MissingVariant, error_with_help, has_errors}
+use lib.source.diagnostics.{DiagKind, error_with_help, has_errors}
+use lib.source.missing_arms.{MissingVariant}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
 use lib.source.span.{Span}
@@ -5432,10 +5433,16 @@ fn check_exhaustiveness(
               .{
                 span: s,
                 scrutinee_ty: zonk(scrut_ty, ctx.subst),
-                missing,
-                gives_value: zonk(result, ctx.subst) != .Void,
-                comma_at: end.comma_at,
-                insert_at: end.brace,
+                missing: .{
+                  variants: missing,
+                  gives_value: zonk(result, ctx.subst) != .Void,
+                  qualifier: arms_qualifier(arms, scrut_ty, ctx),
+                  start: s.start,
+                  open: end.open,
+                  close: end.brace,
+                  arm_starts: arms.map(fn(arm) { arm.span.start }),
+                  comma_at: end.comma_at,
+                },
               },
             ),
           ),
@@ -5445,6 +5452,23 @@ fn check_exhaustiveness(
       }
     },
   }
+}
+
+// What the last arm that names a variant has before it, as `Shape` in `Shape.Circle(r)`.
+fn arms_qualifier(arms: Vector<CaseArm>, scrut_ty: MonoType, ctx: InferCtx) String {
+  qualifier := ""
+
+  for arm in arms {
+    case arm.pattern.kind {
+      .Variant(_, _) => qualifier = "",
+      .QualifiedVariant(path, _, _) => if qualifier_matches_scrutinee(path, scrut_ty, ctx) {
+        qualifier = path.join(".")
+      },
+      _ => {},
+    }
+  }
+
+  qualifier
 }
 
 fn get_variant_specs(scrut_ty: MonoType, ctx: InferCtx) Vector<MissingVariant>? {

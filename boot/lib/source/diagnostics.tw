@@ -6,8 +6,9 @@
 
 use compiler.mono_type.{MonoType, ty_to_string}
 
+use .missing_arms.{MissingArms}
 use .registry
-use .report.{FixEdit, SuggestedFix}
+use .report.{SuggestedFix}
 use .span.{Span}
 
 // ── Severity ─────────────────────────────────────────────────────────
@@ -17,10 +18,6 @@ pub type Severity = { Error, Warning, Hint, Info }
 // ── Shared payload type ───────────────────────────────────────────────
 /// Used where the message is already a string.
 pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String> }
-
-/// A variant missing from a non-exhaustive match, with its payload arity so a
-/// fix can render placeholder bindings (`.Foo(value0, value1)`).
-pub type MissingVariant = .{ name: String, arity: Int }
 
 pub type MissingImportReason = {
   NotThere,
@@ -39,16 +36,7 @@ pub type ErrorDiag = {
   UndefinedType(.{ span: Span, name: String }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
-  MissingVariants(
-    .{
-      span: Span,
-      scrutinee_ty: MonoType,
-      missing: Vector<MissingVariant>,
-      gives_value: Bool,
-      comma_at: Int?,
-      insert_at: Int,
-    },
-  ),
+  MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
   InfiniteType(.{ span: Span }),
   NoField(.{ span: Span, name: String, ty: MonoType }),
@@ -228,7 +216,7 @@ pub fn message(kind: DiagKind) String {
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
       .TypeArityMismatch(d) => "${d.name} expects ${d.expected} type argument(s), got ${d.found}",
-      .MissingVariants(d) => "non-exhaustive match on `${ty_to_string(d.scrutinee_ty)}`, missing: ${d.missing
+      .MissingVariants(d) => "non-exhaustive match on `${ty_to_string(d.scrutinee_ty)}`, missing: ${d.missing.variants
         .map(fn(v) { v.name })
         .join(", ")}",
       .DuplicateField(d) => "duplicate field: ${d.name}",
@@ -399,75 +387,12 @@ pub fn unknown_type_help(named: String) Vector<String> {
   }
 }
 
-/// Render a single case arm with placeholder bindings for its payload.
-/// Arity 0 → `  .Foo => {},`; arity N → `  .Bar(value0, value1) => {},`.
-/// Where the arms give a value, `{}` does not fit, but `error(...)` fits every type.
-/// Fixed 2-space indent; `twk fmt` normalizes afterward.
-pub fn missing_arm_text(name: String, arity: Int, gives_value: Bool) String {
-  // `true` and `false` are not variants.
-  label := if name == "true" or name == "false" {
-    name
-  } else {
-    ".${name}"
-  }
-  body := if gives_value {
-    "error(\"TODO: handle ${label}\")"
-  } else {
-    "{}"
-  }
-  binders := collect i in range(arity) {
-    "value${i.to_string()}"
-  }
-  payload := if arity == 0 {
-    ""
-  } else {
-    "(${binders.join(", ")})"
-  }
-  "  ${label}${payload} => ${body},\n"
-}
-
-/// Structured, machine-applicable fixes for a diagnostic. Pure projection of the
-/// payload — the single source of truth consumed by both the terminal renderer
-/// (via fix_preview_lines) and the LSP data channel (via serialization).
-pub fn fixes(kind: DiagKind) Vector<SuggestedFix> {
+/// Machine-applicable fixes for a diagnostic of the file with the text `source`.
+pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
-    .Error(e) => case e {
-      .MissingVariants(d) => {
-        arms := collect v in d.missing {
-          missing_arm_text(v.name, v.arity, d.gives_value)
-        }
-        edits := [FixEdit.{ start: d.insert_at, end: d.insert_at, replacement: arms.join("") }]
-
-        case d.comma_at {
-          .Some(at) => edits = [FixEdit.{ start: at, end: at, replacement: "," }].concat(edits),
-          .None => {},
-        }
-
-        [SuggestedFix.{ title: "add missing arms", edits }]
-      },
-      _ => [],
-    },
-    .Warning(_) => [],
+    .Error(.MissingVariants(d)) => [d.missing.fix(source)],
+    _ => [],
   }
-}
-
-/// Human-readable preview lines for a fix, for terminal `= help:` rendering.
-/// Title line followed by each replacement line (trailing newline trimmed). A comma that
-/// only separates the replacement from the code before it is left out.
-pub fn fix_preview_lines(fix: SuggestedFix) Vector<String> {
-  lines: Vector<String> = [fix.title.concat(":")]
-
-  for edit in fix.edits {
-    for piece in edit.replacement.split("\n") {
-      trimmed := piece.trim()
-
-      if trimmed != "" and trimmed != "," {
-        lines = .append("    ${trimmed}")
-      }
-    }
-  }
-
-  lines
 }
 
 pub fn format_diagnostics(reg: registry.FileRegistry, diags: Vector<DiagKind>) String {

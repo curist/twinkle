@@ -1,0 +1,234 @@
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.json
+use tests.helpers.quick_fixes
+use tests.helpers.quick_fixes.{Offered}
+
+shapes := "pub type Shape = { Circle(Float), Rect(Float, Float), Dot }\n\n"
+
+fn only(found: Vector<Offered>) Offered!String {
+  if found.len() == 1 {
+    .Ok(found[0])
+  } else {
+    .Err("expected one action, got ${found.map(fn(a) { a.title })}")
+  }
+}
+
+// The text without errors after the only action at `at`.
+fn fixed(text: String, at: String) String!String {
+  state := quick_fixes.server_with([("main.tw", text)])
+  action := try only(try quick_fixes.offered(state, "main.tw", text, at))
+  try assert.is_true(action.is_preferred)
+  left := quick_fixes.messages([("main.tw", action.text)])
+
+  if left.len() > 0 {
+    return .Err("${left}: ${action.text}")
+  }
+
+  .Ok(action.text)
+}
+
+// `body` is the code after the type, and `expected` the same with all arms.
+fn assert_arms(body: String, expected: String) Void!String {
+  assert.equal(try fixed("${shapes}${body}", "case"), "${shapes}${expected}")
+}
+
+fn test_layouts() Void!String {
+  todo_dot := "error(\"TODO: handle .Dot\")"
+  todo_rect := "error(\"TODO: handle .Rect\")"
+  arms := "    .Circle(r) => r,\n    .Rect(value0, value1) => ${todo_rect},\n    .Dot => ${todo_dot},\n"
+  whole := "fn f(s: Shape) Float {\n  case s {\n${arms}  }\n}\n"
+
+  // One arm on each line, with and without the last comma, and all on one line.
+  for body in [
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r,\n  }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r\n  }\n}\n",
+    "fn f(s: Shape) Float {\n  case s { .Circle(r) => r }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {.Circle(r) => r,}\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r,\n\n  }\n}\n",
+  ] {
+    try assert_arms(body, whole)
+    try assert.equal(try quick_fixes.formatted("${shapes}${whole}"), "${shapes}${whole}")
+  }
+
+  // Empty.
+  for body in ["case s {}", "case s { }", "case s {\n  }", "case s {\n\n  }"] {
+    try assert_arms(
+      "fn f(s: Shape) Float {\n  ${body}\n}\n",
+      "fn f(s: Shape) Float {\n  case s {\n    .Circle(value0) => error(\"TODO: handle .Circle\"),\n    .Rect(value0, value1) => ${todo_rect},\n    .Dot => ${todo_dot},\n  }\n}\n",
+    )
+  }
+
+  // Comments stay with the arm that they are about.
+  try assert_arms(
+    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\") // no comma\n    // more\n  }\n}\n",
+    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\"), // no comma\n    // more\n    .Rect(value0, value1) => {},\n    .Dot => {},\n  }\n}\n",
+  )
+
+  // Several arms on one line.
+  assert_arms(
+    "fn f(s: Shape) Int {\n  1 + case s { .Circle(_) => 1, .Rect(_, _) => 2 }\n}\n",
+    "fn f(s: Shape) Int {\n  1 + case s {\n    .Circle(_) => 1,\n    .Rect(_, _) => 2,\n    .Dot => ${todo_dot},\n  }\n}\n",
+  )
+}
+
+fn test_after_string_lines() Void!String {
+  assert_arms(
+    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n  }\n}\n",
+    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n    ,\n    .Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }\n}\n",
+  )
+}
+
+// A line of a `\\` string ends where the line does.
+fn test_in_a_string() Void!String {
+  try assert_arms(
+    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\" }}>\n}\n",
+    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\", .Rect(value0, value1) => error(\"TODO: handle .Rect\"), .Dot => error(\"TODO: handle .Dot\") }}>\n}\n",
+  )
+  assert_arms(
+    "fn f(s: Shape) String {\n  \"é\${case s { .Circle(_) => \"c\" }}>\"\n}\n",
+    "fn f(s: Shape) String {\n  \"é\${case s {\n    .Circle(_) => \"c\",\n    .Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }}>\"\n}\n",
+  )
+}
+
+fn test_long_arm() Void!String {
+  name := "AVariantWithSuchALongNameThatTheFormatterBreaksItsLine"
+  types := "type Long = { ${name}(Int, Int), Short }\n\n"
+  text := "${types}fn f(l: Long) Int {\n  case l {\n    .Short => 1,\n  }\n}\n"
+  done := try fixed(text, "case")
+  try assert.str_contains(done, "=> error(\n      \"TODO: handle .${name}\",\n    ),\n  }")
+  assert.equal(try quick_fixes.formatted(done), done)
+}
+
+fn test_qualified() Void!String {
+  try assert_arms(
+    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n  }\n}\n",
+    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n    Shape.Circle(value0) => error(\"TODO: handle .Circle\"),\n    Shape.Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n  }\n}\n",
+  )
+  main := "use shapes\n\nfn f(s: shapes.Shape) {\n  case s {\n    shapes.Shape.Dot => {},\n  }\n}\n"
+  files := [("main.tw", main), ("shapes.tw", shapes)]
+  action := try only(
+    try quick_fixes.offered(quick_fixes.server_with(files), "main.tw", main, "case"),
+  )
+  try assert.str_contains(
+    action.text,
+    "    shapes.Shape.Dot => {},\n    shapes.Shape.Circle(value0) => {},\n    shapes.Shape.Rect(value0, value1) => {},\n  }",
+  )
+  files[0] = ("main.tw", action.text)
+  assert.equal(quick_fixes.messages(files), [])
+}
+
+fn test_builtin_and_generic() Void!String {
+  for (params, body, added) in [
+    ("b: Bool", "case b { true => 1 }", "    false => error(\"TODO: handle false\"),\n"),
+    ("o: Int?", "case o { .Some(v) => v }", "    .None => error("),
+    ("o: Int?", "case o { Option.None => 1 }", "    Option.Some(value0) => error("),
+    ("r: Int!String", "case r { .Ok(v) => v }", "    .Err(value0) => error("),
+    ("o: Shape?", "case o { .None => 1 }", "    .Some(value0) => error("),
+    ("t: Tree<Int>", "case t { .Leaf => 1 }", "    .Node(value0, value1, value2) => error("),
+  ] {
+    text := "${shapes}type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }\n\nfn f(${params}) Int {\n  ${body}\n}\n"
+    done := try fixed(text, "case")
+    try assert.str_contains(done, added)
+    try assert.equal(try quick_fixes.formatted(done), done)
+  }
+
+  .Ok({})
+}
+
+fn test_nested() Void!String {
+  text := "${shapes}fn f(s: Shape, b: Bool) Int {\n  case s {\n    .Circle(_) => case b { true => 1 },\n    .Rect(_, _) => 2,\n  }\n}\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  found := try quick_fixes.offered(state, "main.tw", text, "case b")
+  try assert.equal(
+    found.map(fn(a) { a.title }),
+    ["add missing arms: false", "add missing arms: .Dot"],
+  )
+  try assert.str_contains(
+    found[0].text,
+    "    .Circle(_) => case b {\n      true => 1,\n      false => error(\"TODO: handle false\"),\n    },\n    .Rect(_, _) => 2,\n  }",
+  )
+
+  // One after the other.
+  done := try fixed(found[0].text, "case s")
+  assert.equal(try quick_fixes.formatted(done), done)
+}
+
+fn test_positions() Void!String {
+  before := "// 🙂 ü\r\ntype T = { A, B }\r\nfn g(s: String, t: T) Int {\r\n  "
+  text := "${before}g(\"🙂é\", .A) + case t { .A => 1 }\r\n}\r\n"
+  assert.equal(
+    try fixed(text, "case"),
+    "${before}g(\"🙂é\", .A) + case t {\r\n    .A => 1,\r\n    .B => error(\"TODO: handle .B\"),\r\n  }\r\n}\r\n",
+  )
+}
+
+fn test_only_for_the_checked_text() Void!String {
+  text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\n"
+  longer := "// a new line\n${text}"
+  state := quick_fixes.server_with([("main.tw", text)])
+  changed := quick_fixes.change(state, "main.tw", longer)
+  try assert.equal((try quick_fixes.offered(changed, "main.tw", longer, "case")).len(), 0)
+
+  // An edit of another file can change what is missing.
+  other := quick_fixes.open(state, "other.tw", "x := 1\n")
+  try assert.equal((try quick_fixes.offered(other, "main.tw", text, "case")).len(), 0)
+  action := try only(
+    try quick_fixes.offered(quick_fixes.settle(changed), "main.tw", longer, "case"),
+  )
+  assert.str_contains(action.text, "// a new line\ntype T")
+}
+
+fn test_range_and_kinds() Void!String {
+  text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\nx := 1\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  count := fn(line: Int, character: Int, context: Vector<json.Field>) {
+    at := quick_fixes.position(line, character)
+    quick_fixes.request(state, "main.tw", at, at, context).map(fn(actions) { actions.len() })
+  }
+  try assert.equal(try count(1, 20, []), 1)
+  try assert.equal(try count(2, 0, []), 0)
+  only := fn(kinds: Vector<String>) {
+    count(1, 20, [json.kv("only", json.array(kinds.map(fn(k) { json.Json.Str(k) })))])
+  }
+  try assert.equal(try only(["quickfix"]), 1)
+  try assert.equal(try only([""]), 1)
+  try assert.equal(try only(["refactor", "source.organizeImports"]), 0)
+  try assert.equal(try only(["quickfix.other"]), 0)
+  try assert.equal(try only([]), 0)
+
+  // An editor can ask for what is on the line of the cursor, with a range beside it.
+  range := json.object([
+    json.kv("start", quick_fixes.position(1, 17)),
+    json.kv("end", quick_fixes.position(1, 35)),
+  ])
+  named := json.object([json.kv("range", range), json.kv("message", .Str("non-exhaustive match"))])
+  try assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([]))]), 0)
+  assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([named]))]), 1)
+}
+
+// Nothing is offered for an error that has no fix.
+fn test_no_fix() Void!String {
+  text := "x: Int = \"a\"\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  try assert.equal(quick_fixes.messages([("main.tw", text)]), ["type mismatch"])
+  assert.equal((try quick_fixes.offered(state, "main.tw", text, "\"a")).len(), 0)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp quick fixes")
+    .test("offers nothing without a fix", test_no_fix)
+    .test("missing arms: layouts of the case", test_layouts)
+    .test("missing arms: after an arm that ends in a line of a string", test_after_string_lines)
+    .test("missing arms: inside of a string", test_in_a_string)
+    .test("missing arms: a line that is too long", test_long_arm)
+    .test("missing arms: qualified as the other arms", test_qualified)
+    .test("missing arms: builtin and generic types", test_builtin_and_generic)
+    .test("missing arms: nested", test_nested)
+    .test("missing arms: UTF-16 positions and CRLF", test_positions)
+    .test("only for the text that was checked", test_only_for_the_checked_text)
+    .test("the range and the kinds that the client asks for", test_range_and_kinds)
+}

@@ -311,11 +311,11 @@ fn test_deep_nesting() Result<Void, String> {
 fn apply_fix(source: String) Result<String, String> {
   found := diagnostics(source)
 
-  if found.len() != 1 or found[0].fixes().len() != 1 {
+  if found.len() != 1 or found[0].fixes(source).len() != 1 {
     return .Err("expected one error with a fix: ${source}")
   }
 
-  edits := found[0].fixes()[0].edits.sort_by(fn(a, b) { b.start.compare(a.start) })
+  edits := found[0].fixes(source)[0].edits.sort_by(fn(a, b) { b.start.compare(a.start) })
 
   for edit in edits {
     source = .slice(0, edit.start).concat(edit.replacement).concat(

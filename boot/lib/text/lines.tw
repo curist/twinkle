@@ -1,0 +1,62 @@
+//! The lines and blanks around a byte offset of a source text.
+
+fn is_blank(b: Byte) Bool {
+  b == ' ' or b == '\t' or b == '\r' or b == '\n'
+}
+
+/// How the lines of the text end.
+pub fn newline_of(source: String) String {
+  if source.contains("\r\n") {
+    "\r\n"
+  } else {
+    "\n"
+  }
+}
+
+pub fn line_start(source: String, offset: Int) Int {
+  for offset > 0 and source[offset - 1] != '\n' {
+    offset = .dec()
+  }
+
+  offset
+}
+
+/// The end of the line, without its line break.
+pub fn line_end(source: String, offset: Int) Int {
+  for offset < source.len() and source[offset] != '\n' and source[offset] != '\r' {
+    offset = .inc()
+  }
+
+  offset
+}
+
+/// The blanks before `offset` that its line starts with.
+pub fn indent_at(source: String, offset: Int) String {
+  start := line_start(source, offset)
+  end := start
+
+  for end < offset and is_blank(source[end]) {
+    end = .inc()
+  }
+
+  source.slice(start, end)
+}
+
+/// Whether nothing but blanks is before `offset` on its line.
+pub fn starts_line(source: String, offset: Int) Bool {
+  line_start(source, offset) + indent_at(source, offset).len() == offset
+}
+
+/// The end of what comes before `offset`, without the blanks between.
+pub fn content_end(source: String, offset: Int) Int {
+  for offset > 0 and is_blank(source[offset - 1]) {
+    offset = .dec()
+  }
+
+  offset
+}
+
+/// Whether `offset` is on a line of a `\\` string, also inside of an interpolation.
+pub fn is_in_line_string(source: String, offset: Int) Bool {
+  source.slice(line_start(source, offset), offset).trim_start().starts_with("\\\\")
+}

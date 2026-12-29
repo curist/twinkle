@@ -1,0 +1,170 @@
+//! The arms that a `case` lacks: how they are written, and how to add them to the source.
+
+use lib.text.lines
+
+use .report.{FixEdit, SuggestedFix}
+
+/// A variant without an arm, with the number of its payloads.
+pub type MissingVariant = .{ name: String, arity: Int }
+
+/// What a `case` lacks and where it is. All places are byte offsets.
+pub type MissingArms = .{
+  variants: Vector<MissingVariant>,
+  // Where the arms give a value, `{}` does not fit, but `error(...)` fits every type.
+  gives_value: Bool,
+  // What the other arms have before the variant, as `Shape` in `Shape.Circle(r)`, or nothing.
+  qualifier: String,
+  // The start of the expression, and the braces.
+  start: Int,
+  open: Int,
+  close: Int,
+  arm_starts: Vector<Int>,
+  // Where a comma has to go first, if there is none after the last arm.
+  comma_at: Int?,
+}
+
+// The formatter breaks longer lines.
+line_width := 100
+
+// The title names no more variants than this.
+max_named := 3
+
+/// The missing arms as they are written if there is enough room, with names for the payloads.
+pub fn texts(missing: MissingArms) Vector<String> {
+  collect v in missing.variants {
+    "${missing.pattern(v)} => ${missing.body(v)}"
+  }
+}
+
+pub fn title(missing: MissingArms) String {
+  labels := missing.variants.map(label)
+
+  if labels.len() <= max_named {
+    "add missing arms: ${labels.join(", ")}"
+  } else {
+    "add missing arms: ${labels.slice(0, max_named).join(", ")} and ${labels.len() - max_named} more"
+  }
+}
+
+/// The edit that adds all of them after the other arms, laid out as the formatter does it. A
+/// `case` on one line is broken into lines for that.
+pub fn fix(missing: MissingArms, source: String) SuggestedFix {
+  .{
+    title: missing.title(),
+    edits: if lines.is_in_line_string(source, missing.start) {
+      missing.edits_on_the_line(source)
+    } else {
+      missing.edits_on_new_lines(source)
+    },
+  }
+}
+
+// `true` and `false` are not variants.
+fn label(v: MissingVariant) String {
+  if v.name == "true" or v.name == "false" {
+    v.name
+  } else {
+    ".${v.name}"
+  }
+}
+
+fn pattern(missing: MissingArms, v: MissingVariant) String {
+  name := if v.label() == v.name {
+    v.name
+  } else {
+    "${missing.qualifier}${v.label()}"
+  }
+
+  if v.arity == 0 {
+    return name
+  }
+
+  payloads := collect i in 0..v.arity {
+    "value${i}"
+  }
+  "${name}(${payloads.join(", ")})"
+}
+
+fn body(missing: MissingArms, v: MissingVariant) String {
+  if missing.gives_value {
+    "error(${todo(v)})"
+  } else {
+    "{}"
+  }
+}
+
+fn todo(v: MissingVariant) String {
+  "\"TODO: handle ${v.label()}\""
+}
+
+fn edits_on_new_lines(missing: MissingArms, source: String) Vector<FixEdit> {
+  newline := lines.newline_of(source)
+  starts := missing.arm_starts
+  outer := if lines.starts_line(source, missing.close) {
+    lines.indent_at(source, missing.close)
+  } else {
+    lines.indent_at(source, missing.start)
+  }
+  inner := if starts.len() > 0 and lines.starts_line(source, starts[starts.len() - 1]) {
+    lines.indent_at(source, starts[starts.len() - 1])
+  } else {
+    "${outer}  "
+  }
+  edits: Vector<FixEdit> = []
+
+  if !source.slice(missing.open, missing.close).contains("\n") {
+    edits = collect start in starts {
+      .{ start: lines.content_end(source, start), end: start, replacement: "${newline}${inner}" }
+    }
+  }
+
+  // After a line of a `\\` string, a comma would be a part of it.
+  comma := case missing.comma_at {
+    .Some(at) => if lines.is_in_line_string(source, at) {
+      "${newline}${inner},"
+    } else {
+      ","
+    },
+    .None => "",
+  }
+  arms := collect v in missing.variants {
+    missing.arm_lines(v, inner, newline)
+  }
+  end := lines.content_end(source, missing.close)
+  added := "${newline}${arms.join(newline)}${newline}${outer}"
+
+  case missing.comma_at {
+    // There is a comment after the last arm.
+    .Some(at) => if at != end {
+      return edits.concat([
+        .{ start: at, end: at, replacement: comma },
+        .{ start: end, end: missing.close, replacement: added },
+      ])
+    },
+    .None => {},
+  }
+
+  edits.append(.{ start: end, end: missing.close, replacement: "${comma}${added}" })
+}
+
+// A line of a `\\` string ends the string, so nothing in it can be broken into lines.
+fn edits_on_the_line(missing: MissingArms, source: String) Vector<FixEdit> {
+  before := if missing.comma_at.is_some() {
+    ", "
+  } else {
+    " "
+  }
+  added := "${before}${missing.texts().join(", ")} "
+  [.{ start: lines.content_end(source, missing.close), end: missing.close, replacement: added }]
+}
+
+fn arm_lines(missing: MissingArms, v: MissingVariant, indent: String, newline: String) String {
+  head := "${indent}${missing.pattern(v)} => "
+  line := "${head}${missing.body(v)}"
+
+  if missing.gives_value and line.len() > line_width {
+    "${head}error(${newline}${indent}  ${todo(v)},${newline}${indent}),"
+  } else {
+    "${line},"
+  }
+}

@@ -1,0 +1,206 @@
+//! Quick fixes as an editor gets them: the files are opened in a server, and the edits of the
+//! answer applied to the text.
+
+use lib.json
+use lib.lsp.server_core
+use lib.text.line_index
+
+pub type Offered = .{ title: String, is_preferred: Bool, text: String }
+
+root := "file:///quick_fixes"
+
+pub fn uri_of(file: String) String {
+  "${root}/${file}"
+}
+
+pub fn position(line: Int, character: Int) json.Json {
+  json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))])
+}
+
+pub fn notify(state: server_core.State, method: String, params: json.Json) server_core.Step {
+  state.handle_message(.Notification(.{ method, params: .Some(params) }))
+}
+
+pub fn open(state: server_core.State, file: String, text: String) server_core.State {
+  notify(
+    state,
+    "textDocument/didOpen",
+    json.object([
+      json.kv(
+        "textDocument",
+        json.object([
+          json.kv("uri", .Str(uri_of(file))),
+          json.kv("languageId", .Str("twinkle")),
+          json.kv("version", .Int(1)),
+          json.kv("text", .Str(text)),
+        ]),
+      ),
+    ]),
+  ).state
+}
+
+/// Replace the whole text, without a check after it.
+pub fn change(state: server_core.State, file: String, text: String) server_core.State {
+  notify(
+    state,
+    "textDocument/didChange",
+    json.object([
+      json.kv(
+        "textDocument",
+        json.object([json.kv("uri", .Str(uri_of(file))), json.kv("version", .Int(2))]),
+      ),
+      json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])])),
+    ]),
+  ).state
+}
+
+/// Run all checks that are due, as if the user paused.
+pub fn settle(state: server_core.State) server_core.State {
+  for state.diagnostics_pending {
+    state.diagnostics_deadline_ms = 0.0
+    state = .publish_due_diagnostics().state
+  }
+
+  state
+}
+
+/// A server that has checked these files, given by name and text.
+pub fn server_with(files: Vector<(String, String)>) server_core.State {
+  state := server_core.initial_state()
+
+  for (file, text) in files {
+    state = open(state, file, text)
+  }
+
+  settle(state)
+}
+
+pub fn result_of(step: server_core.Step) json.Json!String {
+  if step.outgoing.len() != 1 {
+    return .Err("expected one answer")
+  }
+
+  step.outgoing[0].decode(json.field("result", json.raw()))
+}
+
+/// The answer to a request for actions at a range, with more fields for its context.
+pub fn request(
+  state: server_core.State,
+  file: String,
+  start: json.Json,
+  end: json.Json,
+  context: Vector<json.Field>,
+) Vector<json.Json>!String {
+  params := json.object([
+    json.kv("textDocument", json.object([json.kv("uri", .Str(uri_of(file)))])),
+    json.kv("range", json.object([json.kv("start", start), json.kv("end", end)])),
+    json.kv("context", json.object([json.kv("diagnostics", json.array([]))].concat(context))),
+  ])
+  step := state.handle_message(
+    .Request(.{ id: .IntId(1), method: "textDocument/codeAction", params: .Some(params) }),
+  )
+  (try result_of(step)).decode(json.raw().list())
+}
+
+/// What is offered with the cursor at the start of `at` in the file, whose text is `text`.
+pub fn offered(state: server_core.State, file: String, text: String, at: String) Vector<Offered>!String {
+  offset := try text.index_of(at).ok_or("`${at}` is not in the text")
+  p := line_index.new(text).byte_offset_to_position(offset, .Utf16)
+  cursor := position(p.line, p.character)
+  actions := try request(state, file, cursor, cursor, [])
+  found: Vector<Offered> = []
+
+  for action in actions {
+    found = .append(
+      .{
+        title: try action.decode(json.field("title", json.string())),
+        is_preferred: try action.decode(json.optional_field("isPreferred", json.bool()))
+          == .Some(true),
+        text: try edited(action, file, text),
+      },
+    )
+  }
+
+  .Ok(found)
+}
+
+type Edit = .{ start: Int, end: Int, new_text: String }
+
+// The text after the edits of an action, which must be for this file and must not overlap.
+fn edited(action: json.Json, file: String, text: String) String!String {
+  edit := try action.decode(json.field("edit", json.raw()))
+  changes := try edit.decode(json.field("changes", json.raw()))
+  listed := try changes.decode(json.field(uri_of(file), json.raw().list()))
+  edits: Vector<Edit> = []
+
+  for item in listed {
+    range := try item.decode(json.field("range", json.raw()))
+    edits = .append(
+      .{
+        start: try offset_of(range, "start", text),
+        end: try offset_of(range, "end", text),
+        new_text: try item.decode(json.field("newText", json.string())),
+      },
+    )
+  }
+
+  out := ""
+  at := 0
+
+  for e in edits.sort_by(fn(a, b) { a.start.compare(b.start) }) {
+    if e.start < at or e.end < e.start {
+      return .Err("the edits overlap")
+    }
+
+    out = .concat(text.slice(at, e.start)).concat(e.new_text)
+    at = e.end
+  }
+
+  .Ok(out.concat(text.slice(at, text.len())))
+}
+
+fn offset_of(range: json.Json, side: String, text: String) Int!String {
+  p := try range.decode(json.field(side, json.raw()))
+  line := try p.decode(json.field("line", json.int()))
+  character := try p.decode(json.field("character", json.int()))
+  line_index
+    .new(text)
+    .position_to_byte_offset(.{ line, character }, .Utf16)
+    .ok_or("the edit has a position outside of the text")
+}
+
+/// The messages of the diagnostics that a server with these files shows for the first of them.
+pub fn messages(files: Vector<(String, String)>) Vector<String> {
+  state := server_with(files)
+  (file, _) := files[0]
+  state.last_published[uri_of(file)]
+    .map(fn(p) {
+      p.diagnostics.map(fn(d) { d.message })
+    })
+    .unwrap_or(["not checked"])
+}
+
+/// The text as the server formats it.
+pub fn formatted(text: String) String!String {
+  state := open(server_core.initial_state(), "formatted.tw", text)
+  step := state.handle_message(
+    .Request(
+      .{
+        id: .IntId(1),
+        method: "textDocument/formatting",
+        params: .Some(
+          json.object([
+            json.kv("textDocument", json.object([json.kv("uri", .Str(uri_of("formatted.tw")))])),
+          ]),
+        ),
+      },
+    ),
+  )
+  edits := try (try result_of(step)).decode(json.raw().list())
+
+  if edits.len() == 0 {
+    .Ok(text)
+  } else {
+    edits[0].decode(json.field("newText", json.string()))
+  }
+}

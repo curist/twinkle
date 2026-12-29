@@ -46,7 +46,7 @@ pub fn clear_diagnostics(uri: String, version: Int?) json.Json {
   )
 }
 
-fn diagnostic_to_json(index: line_index.LineIndex, d: query_diagnostics.Diagnostic) json.Json {
+pub fn diagnostic_to_json(index: line_index.LineIndex, d: query_diagnostics.Diagnostic) json.Json {
   fields: Vector<json.Field> = [
     json.kv("range", range_to_json(diagnostic_range(index, d))),
     json.kv("severity", .Int(severity_to_lsp(d.severity))),

@@ -212,7 +212,8 @@ pub type CaseArm = .{ pattern: Pattern, expr: Expr, span: Span }
 
 // Where another arm can be added. The span of a `case` in parentheses includes those.
 pub type CaseEnd = .{
-  // The start of the closing brace.
+  // The start of each brace.
+  open: Int,
   brace: Int,
   // Where a comma has to go first, if there is none after the last arm.
   comma_at: Int?,

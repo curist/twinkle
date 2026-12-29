@@ -1,7 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.mono_type as mono_type
+use compiler.mono_type.{MonoType}
 use compiler.query.analyze
 use lib.json
 use lib.lsp.code_action as code_action
@@ -15,24 +15,27 @@ fn s(start: Int, end: Int) span.Span {
   span.new(0, start, end)
 }
 
+source := "case s {\n  .Dot => {}\n}\n"
+
 fn missing_variants_kind() DiagKind {
   DiagKind.Error(
     .MissingVariants(
       .{
-        span: s(0, 30),
-        scrutinee_ty: compiler_mono_type_int(),
-        missing: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
-        gives_value: false,
-        comma_at: .None,
-        insert_at: 29,
+        span: s(0, 24),
+        scrutinee_ty: MonoType.Int,
+        missing: .{
+          variants: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
+          gives_value: false,
+          qualifier: "",
+          start: 0,
+          open: 7,
+          close: 22,
+          arm_starts: [11],
+          comma_at: .Some(21),
+        },
       },
     ),
   )
-}
-
-// Use Int as a stand-in scrutinee type; fixes() never inspects scrutinee_ty.
-fn compiler_mono_type_int() mono_type.MonoType {
-  mono_type.MonoType.Int
 }
 
 pub fn suite() runner.Suite {
@@ -41,49 +44,22 @@ pub fn suite() runner.Suite {
     .test(
       "fixes: missing variants produces one fix with arm-text edits",
       fn() {
-        fixes := diag.fixes(missing_variants_kind())
+        fixes := diag.fixes(missing_variants_kind(), source)
         try assert.equal(fixes.len(), 1)
         fix := fixes[0]
-        try assert.equal(fix.title, "add missing arms")
+        try assert.equal(fix.title, "add missing arms: .Circle, .UnitSquare")
         try assert.equal(fix.edits.len(), 1)
         edit := fix.edits[0]
-        try assert.equal(edit.start, 29)
-        try assert.equal(edit.end, 29)
-        try assert.equal(edit.replacement, "  .Circle(value0) => {},\n  .UnitSquare => {},\n")
-        .Ok({})
-      },
-    )
-    .test(
-      "fixes: arms that give a value, after an arm without a comma",
-      fn() {
-        kind := DiagKind.Error(
-          .MissingVariants(
-            .{
-              span: s(0, 30),
-              scrutinee_ty: compiler_mono_type_int(),
-              missing: [.{ name: "Circle", arity: 1 }, .{ name: "false", arity: 0 }],
-              gives_value: true,
-              comma_at: .Some(27),
-              insert_at: 29,
-            },
-          ),
-        )
-        fix := diag.fixes(kind)[0]
-        try assert.equal(fix.edits.len(), 2)
-        try assert.equal(fix.edits[0].start, 27)
-        try assert.equal(fix.edits[0].replacement, ",")
-        try assert.equal(
-          fix.edits[1].replacement,
-          "  .Circle(value0) => error(\"TODO: handle .Circle\"),\n  false => error(\"TODO: handle false\"),\n",
-        )
-        try assert.equal(diag.fix_preview_lines(fix).len(), 3)
+        try assert.equal(edit.start, 21)
+        try assert.equal(edit.end, 22)
+        try assert.equal(edit.replacement, ",\n  .Circle(value0) => {},\n  .UnitSquare => {},\n")
         .Ok({})
       },
     )
     .test(
       "fixes_to_json: serializes fixes into the data.fixes shape",
       fn() {
-        data := analyze.fixes_to_json(diag.fixes(missing_variants_kind()))
+        data := analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source))
         json_data := case data {
           .Some(j) => j,
           .None => return assert.fail("expected Some(data)"),
@@ -91,10 +67,10 @@ pub fn suite() runner.Suite {
         fixes := try json.decode(json_data, json.field("fixes", json.list(json.raw())))
         try assert.equal(fixes.len(), 1)
         title := try json.decode(fixes[0], json.field("title", json.string()))
-        try assert.equal(title, "add missing arms")
+        try assert.equal(title, "add missing arms: .Circle, .UnitSquare")
         edits := try json.decode(fixes[0], json.field("edits", json.list(json.raw())))
         start := try json.decode(edits[0], json.field("start", json.int()))
-        try assert.equal(start, 29)
+        try assert.equal(start, 21)
         .Ok({})
       },
     )
@@ -119,8 +95,8 @@ pub fn suite() runner.Suite {
     .test(
       "fix_actions: builds a quickfix from data.fixes",
       fn() {
-        index := line_index.new("case s {\n  .Circle(r) => 1,\n}\n")
-        data := case analyze.fixes_to_json(diag.fixes(missing_variants_kind())) {
+        index := line_index.new(source)
+        data := case analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source)) {
           .Some(j) => j,
           .None => return assert.fail("expected data"),
         }
@@ -131,7 +107,7 @@ pub fn suite() runner.Suite {
         actions := code_action.fix_actions("file:///a.tw", index, [diag_json])
         try assert.equal(actions.len(), 1)
         title := try json.decode(actions[0], json.field("title", json.string()))
-        try assert.equal(title, "add missing arms")
+        try assert.equal(title, "add missing arms: .Circle, .UnitSquare")
         kind := try json.decode(actions[0], json.field("kind", json.string()))
         try assert.equal(kind, "quickfix")
         .Ok({})

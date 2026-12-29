@@ -75,7 +75,14 @@ pub type State = .{
   diagnostics_tier: DiagTier,
   parse_dirty_uris: Dict<String, Bool>,
   full_dirty: Bool,
-  last_published: Dict<String, String>,
+  last_published: Dict<String, PublishedDiagnostics>,
+}
+
+/// The diagnostics that the client has for a file, and the text that they are about.
+pub type PublishedDiagnostics = .{
+  signature: String,
+  text: String,
+  diagnostics: Vector<query_diagnostics.Diagnostic>,
 }
 
 pub type Step = .{ state: State, outgoing: Vector<json.Json> }
@@ -754,8 +761,59 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     .Some(d) => d,
     .None => return state.empty_array_response_step(req),
   }
-  actions := lsp_code_action.fix_actions(doc.uri, doc.index, action_params.context_diagnostics)
+
+  if !action_params.wants_kind(lsp_code_action.quick_fix) {
+    return state.empty_array_response_step(req)
+  }
+
+  found := state.diagnostics_for_actions(doc, action_params)
+  shown := collect d in found {
+    lsp_diagnostics.diagnostic_to_json(doc.index, d)
+  }
+  actions := lsp_code_action.fix_actions(doc.uri, doc.index, shown)
   .{ state, outgoing: [req.id.success_response(json.array(actions))] }
+}
+
+// The diagnostics at the range of the request, and those that the client names. The innermost
+// comes first. There are none while a check is pending, because their edits fit the checked text
+// only, and depend on what the other files have. The client asks again when it gets new ones.
+fn diagnostics_for_actions(
+  state: State,
+  doc: document_store.Document,
+  action_params: params.CodeActionParams,
+) Vector<query_diagnostics.Diagnostic> {
+  known := case state.last_published[doc.identity.uri] {
+    .Some(published) => published,
+    .None => return [],
+  }
+
+  if state.diagnostics_pending or known.text != doc.text {
+    return []
+  }
+
+  offsets := fn(range: params.TextRange) {
+    (
+      position_offset(doc.index, range.start).unwrap_or(0),
+      position_offset(doc.index, range.end).unwrap_or(doc.text.len()),
+    )
+  }
+  named := collect d in action_params.context_diagnostics {
+    (offsets(d.range), d.message)
+  }
+  (start, end) := offsets(action_params.range)
+  found := collect d in known.diagnostics {
+    s := case d.span {
+      .Some(s) => s,
+      .None => continue,
+    }
+
+    if !(s.start <= end and start <= s.end or named.contains(((s.start, s.end), d.message))) {
+      continue
+    }
+
+    (s.end - s.start, d)
+  }
+  found.sort_by(fn(a, b) { a._0.compare(b._0) }).map(fn(sized) { sized._1 })
 }
 
 fn handle_signature_help(state: State, req: protocol.Request) Step {
@@ -1279,7 +1337,7 @@ fn should_publish_diagnostics(
   sig := diagnostics_signature(doc.version, diags)
 
   case state.last_published[doc.identity.uri] {
-    .Some(prev) => prev != sig,
+    .Some(prev) => prev.signature != sig,
     .None => true,
   }
 }
@@ -1289,7 +1347,11 @@ fn mark_published(
   doc: document_store.Document,
   diags: Vector<query_diagnostics.Diagnostic>,
 ) State {
-  state.last_published[doc.identity.uri] = diagnostics_signature(doc.version, diags)
+  state.last_published[doc.identity.uri] = .{
+    signature: diagnostics_signature(doc.version, diags),
+    text: doc.text,
+    diagnostics: diags,
+  }
   state
 }
 

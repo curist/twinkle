@@ -117,19 +117,15 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       .None,
     ),
     .MissingVariants(d) => {
-      help: Vector<String> = []
-
-      for fix in diag.fixes(.Error(.MissingVariants(d))) {
-        for line in diag.fix_preview_lines(fix) {
-          help = .append(line)
-        }
+      arms := collect text in d.missing.texts() {
+        "    ${text},"
       }
 
       .{
         severity: .Error,
         title: "non-exhaustive match on `${fmt_ty(d.scrutinee_ty, ctx)}`",
         labels: [primary(d.span, .Some("missing variants"))],
-        help_lines: help,
+        help_lines: ["add missing arms:"].concat(arms),
       }
     },
     .DuplicateField(d) => .{
