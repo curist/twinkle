@@ -141,6 +141,21 @@ If a host function returns a Promise during such a call, the export throws an er
 function. The host function has run by then. Fetch what an export needs before calling it, and pass
 it as an argument.
 
+### Tasks in a library
+
+`loadLib` waits until the tasks that the top-level code starts have ended. If one of them waits on a
+channel that only an export would fill, that is a deadlock, so start such a task in an export.
+
+An export may start tasks too. They run after it has returned and the host has finished its own work of
+that moment, and need no further call. A task may sleep, use channels, and wait for host functions that
+return Promises. The export itself may use tasks and channels as long as it need not wait: it can send
+to a channel that has room, or await a task that has ended. Otherwise it throws an error that says so.
+Tasks that it started before run all the same.
+
+A task that waits for an export to wake it is not a deadlock. If a task fails and nobody has awaited it
+when no other task can go on, its error becomes an unhandled rejection, as with a Promise that nobody
+handles: Node.js and Deno end the process, and browsers report it.
+
 ## Boundary types
 
 Extern parameter/return types are limited to `Int`, `Float`, `Bool`, `String`,

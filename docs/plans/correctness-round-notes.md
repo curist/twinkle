@@ -62,6 +62,9 @@ Most of these were wrong or lost silently in 0.20.0.
 - `(a, b) = expr` rebinds existing variables from a tuple, so also `(a, b) = (b, a)`.
 - An export of a library can call host functions without `sync: true` in engines with JSPI. It ended in
   "trying to suspend without WebAssembly.promising". If such a function returns a Promise, the error names it.
+- Tasks that an export of a library starts run after it has returned. They never ran. An export that would
+  have to wait itself, as for a task that has not ended, gets an error that says so.
+- `time.sleep` works in the top-level code and the tasks of a library.
 
 ## Changed after 0.21.0
 
@@ -99,8 +102,6 @@ Most of these were wrong or lost silently in 0.20.0.
 
 ## Left to look into
 
-- A task that an export of a library starts never runs: nothing starts the scheduler again after the
-  library is loaded. This is not new.
 - `npm run build` in a bundle from `twk build --web` fails, because Vite's default target has no top-level
   `await`, which the generated `main.mjs` uses. `npm run dev` works.
 - The held tasks and "Noted for later" in the plan.

@@ -63,7 +63,8 @@ A function marked `sync` that returns a Promise all the same stops the program w
 In a library from `twk build --lib`, top-level code can wait for a Promise while `loadLib` loads
 it. An export cannot, because it returns its result directly: if a host function returns a
 Promise during a call of an export, the export throws an error that names the function. A
-function that returns an ordinary value needs no mark for this.
+function that returns an ordinary value needs no mark for this. An export may start tasks, which
+can wait: they run after it has returned.
 
 ```js
 import { loadLib } from "@twinkle-lang/twinkle";

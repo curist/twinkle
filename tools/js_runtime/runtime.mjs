@@ -293,8 +293,8 @@ function importListFromExternMeta(externMeta) {
  * a host function that returns a Promise. An export gives its result directly, so it runs on
  * the stack of its caller, where a Suspending import traps before the host function is called.
  *
- * So an extern of a library is a small Wasm function that calls either the Suspending import or
- * a plain one. It must be Wasm: with a JS function in between, the stack could not be suspended.
+ * So an import of a library that may suspend is a small Wasm function that calls either the
+ * Suspending import or a plain one, which throws if it would have to wait. It must be Wasm: with a JS function in between, the stack could not be suspended.
  * `inExport` decides. It is set for exactly as long as an export runs, which nothing can
  * interrupt but calls that the host makes itself. While other code of the library is suspended
  * it is not set for that code.
@@ -304,11 +304,13 @@ function makeLibraryCalls(wasmBytes) {
   let layout;
   return {
     inExport: false,
-    callsHost: false, // whether the library has externs
+    callsHost: false, // whether the library has externs, or other imports that may suspend
+    scheduler: null, // of its tasks, if it has any
 
     // The same function for calls from outside.
     asExport(fn) {
-      if (!this.callsHost) return fn;
+      const { scheduler } = this;
+      if (!this.callsHost && !scheduler) return fn;
       return (...args) => {
         // The host calls an export while another one waits for it.
         if (this.inExport) return fn(...args);
@@ -320,11 +322,17 @@ function makeLibraryCalls(wasmBytes) {
         } finally {
           set_flag(0);
           this.inExport = false;
+          // Tasks that the export started or woke run when the host has finished its own work.
+          scheduler?.schedule();
         }
       };
     },
 
-    // Sets the import of each extern `{ module, name, plain, suspending }`.
+    cannotWait(what) {
+      return new Error(`${what} has to wait, but ${CALLED_THROUGH_EXPORT}`);
+    },
+
+    // Sets each import `{ module, name, plain, suspending }` that the program has.
     addExterns(externs, hostImports) {
       // One that several modules declare comes several times.
       externs = [...new Map(externs.map((e) => [`${e.module}.${e.name}`, e])).values()];
@@ -338,9 +346,12 @@ function makeLibraryCalls(wasmBytes) {
           .map((i) => i.type);
         wanted.push(...types.map((type) => ({ extern, type })));
       }
+      if (wanted.length === 0) return;
+      this.callsHost = true;
       const switches = makeSwitches(layout.types, flag, wanted);
       for (const extern of externs) {
         const own = switches.filter((_, i) => wanted[i].extern === extern);
+        if (own.length === 0) continue;
         // An engine reads the imports one by one, in the order in which the module has them.
         let next = 0;
         Object.defineProperty(hostImports[extern.module] ??= {}, extern.name, {
@@ -351,6 +362,10 @@ function makeLibraryCalls(wasmBytes) {
     },
   };
 }
+
+const CALLED_THROUGH_EXPORT =
+  "it was called through an export of a library, which returns its own result directly " +
+  "and so cannot wait. Only top-level code and tasks can.";
 
 // `inExport` as a global that Wasm code can read. Setting it through a Wasm function is much
 // faster than through WebAssembly.Global.
@@ -513,6 +528,7 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
     return result;
   };
 
+  // Also for externs marked `sync`: the error for a Promise depends on who called.
   if (library && found.length > 0) library.callsHost = true;
   const libraryExterns = [];
   for (const { module, name, fn, recv, args, sync } of found) {
@@ -526,8 +542,7 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
       Promise.resolve(promise).catch(() => {});
       throw new Error(
         `Extern ${module}.${name} returned a Promise, but ` + (library?.inExport
-          ? `it was called through an export of a library, which returns its own result ` +
-            `directly and so cannot wait. Only top-level code, and tasks that it starts, can.`
+          ? CALLED_THROUGH_EXPORT
           : sync
           ? `the host declared it with "sync: true". Leave that out for a function that returns a Promise.`
           : `JSPI is not available. ` +
@@ -1053,7 +1068,7 @@ function makeTaskUnavailableImports() {
  * neither start another task nor conclude that no task has work left, so
  * schedule() does nothing while a turn is held.
  */
-function createTaskScheduler(bridge) {
+function createTaskScheduler(bridge, library = null) {
   const TOP = 0;
   // Upper bound on how long continuous Task.yield()ing may withhold the host
   // event loop. suspend_yield normally re-schedules via a microtask (cheap), but
@@ -1077,6 +1092,7 @@ function createTaskScheduler(bridge) {
     promisingTaskRun: null,
     settled: false,
     topLevelDone: false,
+    loaded: false, // the library is loaded, and its exports may start and wake tasks
     doneResolve: null,
     doneReject: null,
     lastYieldMacrotask: 0, // Date.now() of the last forced macrotask yield hop
@@ -1112,6 +1128,17 @@ function createTaskScheduler(bridge) {
 
   function checkQuiescence() {
     if (s.pumping || s.runnable.length > 0 || s.pendingHost > 0) return;
+    if (s.loaded) {
+      // Tasks that are blocked are no deadlock, because an export may still wake them. A failure
+      // that would end a program has nobody to go to but the host as a whole.
+      for (const t of s.tasks.values()) {
+        if (t.state === "failed" && !t.awaited) {
+          t.awaited = true;
+          Promise.reject(asError(t.error));
+        }
+      }
+      return;
+    }
     // Nothing runnable and no task-host work outstanding. A top-level pseudo-task
     // parked on a channel is counted here too, so `ch.recv()` with no possible
     // sender reports a deadlock instead of hanging behind the top-level special
@@ -1172,6 +1199,7 @@ function createTaskScheduler(bridge) {
       let p;
       try {
         p = s.promisingTaskRun(rec.closure);
+        rec.closure = null; // a library may run for long, and its tasks stay listed
       } catch (e) {
         onFail(entry.id, e);
         return;
@@ -1247,14 +1275,30 @@ function createTaskScheduler(bridge) {
     return id;
   }
 
-  // suspend_await(targetId) -> anyref
-  async function suspendAwait(targetId) {
+  // The task if it has ended, otherwise null.
+  function endedTask(what, targetId) {
     const tid = Number(targetId);
     const target = s.tasks.get(tid);
-    if (!target) throw new Error("Task.await: invalid task id " + tid);
+    if (!target) throw new Error(what + ": invalid task id " + tid);
+    if (target.state !== "done" && target.state !== "failed") return null;
     target.awaited = true;
-    if (target.state === "done") return target.result;
-    if (target.state === "failed") throw asError(target.error);
+    return target;
+  }
+
+  function resultOf(ended) {
+    if (ended.state === "failed") throw asError(ended.error);
+    return ended.result;
+  }
+
+  const tryResultOf = (ended) =>
+    ended.state === "failed" ? tryFailResult(ended.error) : { kind: "ok", value: ended.result };
+
+  // suspend_await(targetId) -> anyref
+  async function suspendAwait(targetId) {
+    const ended = endedTask("Task.await", targetId);
+    if (ended) return resultOf(ended);
+    const target = s.tasks.get(Number(targetId));
+    target.awaited = true;
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
@@ -1271,12 +1315,10 @@ function createTaskScheduler(bridge) {
   // Marking the target `awaited` suppresses the unawaited-failure drain so a
   // recovered task is not also surfaced as the program's failure.
   async function suspendTryAwait(targetId) {
-    const tid = Number(targetId);
-    const target = s.tasks.get(tid);
-    if (!target) throw new Error("Task.try_await: invalid task id " + tid);
+    const ended = endedTask("Task.try_await", targetId);
+    if (ended) return tryResultOf(ended);
+    const target = s.tasks.get(Number(targetId));
     target.awaited = true;
-    if (target.state === "done") return { kind: "ok", value: target.result };
-    if (target.state === "failed") return tryFailResult(target.error);
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
@@ -1392,8 +1434,8 @@ function createTaskScheduler(bridge) {
     return id;
   }
 
-  function channelSend(id, value) {
-    const ch = requireChannel(id);
+  // The answer to a send that need not wait, otherwise undefined.
+  function sendAtOnce(ch, value) {
     if (ch.closed) return false;
 
     const receiver = ch.recvQ.shift();
@@ -1406,6 +1448,13 @@ function createTaskScheduler(bridge) {
       ch.buffer.push(value);
       return true;
     }
+    return undefined;
+  }
+
+  function channelSend(id, value) {
+    const ch = requireChannel(id);
+    const sent = sendAtOnce(ch, value);
+    if (sent !== undefined) return sent;
 
     const caller = s.current;
     s.blockedOnChannel++;
@@ -1416,9 +1465,8 @@ function createTaskScheduler(bridge) {
     return p;
   }
 
-  function channelRecv(id) {
-    const ch = requireChannel(id);
-
+  // The answer to a receive that need not wait, otherwise undefined.
+  function recvAtOnce(ch) {
     if (ch.buffer.length > 0) {
       const value = ch.buffer.shift();
       const sender = ch.sendQ.shift();
@@ -1440,6 +1488,13 @@ function createTaskScheduler(bridge) {
     }
 
     if (ch.closed) return { kind: "closed" };
+    return undefined;
+  }
+
+  function channelRecv(id) {
+    const ch = requireChannel(id);
+    const received = recvAtOnce(ch);
+    if (received !== undefined) return received;
 
     const caller = s.current;
     s.blockedOnChannel++;
@@ -1476,6 +1531,33 @@ function createTaskScheduler(bridge) {
     return result.value;
   }
 
+  // The operations that may suspend, for an export of a library, which cannot.
+  s.plainImports = {
+    suspend_await(id) {
+      const ended = endedTask("Task.await", id);
+      if (ended) return resultOf(ended);
+      throw library.cannotWait("Task.await");
+    },
+    suspend_try_await(id) {
+      const ended = endedTask("Task.try_await", id);
+      if (ended) return tryResultOf(ended);
+      throw library.cannotWait("Task.try_await");
+    },
+    suspend_yield() {
+      throw library.cannotWait("Task.yield");
+    },
+    channel_send(id, value) {
+      const sent = sendAtOnce(requireChannel(id), value);
+      if (sent !== undefined) return sent;
+      throw library.cannotWait("Channel.send");
+    },
+    channel_recv(id) {
+      const received = recvAtOnce(requireChannel(id));
+      if (received !== undefined) return received;
+      throw library.cannotWait("Channel.recv");
+    },
+  };
+
   s.imports = {
     task_create: taskCreate,
     suspend_await: new WebAssembly.Suspending(suspendAwait),
@@ -1495,6 +1577,7 @@ function createTaskScheduler(bridge) {
 
   s.wrapHostSuspending = (op) => new WebAssembly.Suspending(wrapHostSuspending(op));
 
+  s.schedule = schedule;
   s.onTopLevelComplete = () => onComplete(TOP, undefined);
   s.onTopLevelFail = (e) => onFail(TOP, e);
   return s;
@@ -1575,7 +1658,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   let scheduler = null;
   if (needsTasks || taskNeedUnknown) {
     if (jspi) {
-      scheduler = createTaskScheduler(b);
+      scheduler = createTaskScheduler(b, library);
       runtime.scheduler = scheduler;
       hostImports.task = scheduler.imports;
     } else {
@@ -1592,6 +1675,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
 
   autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   checkHostAbi(mainModule, externMeta);
+  if (library) provideLibraryWaits(library, hostImports, jspi, scheduler);
 
   return {
     mainModule,
@@ -1606,6 +1690,37 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
     needsTasks,
     scheduler,
   };
+}
+
+const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, Number(ms) > 0 ? Number(ms) : 0));
+
+// How an import that may suspend is made from a function that returns a Promise. With tasks,
+// others run in the meantime.
+const suspendingWith = (scheduler) => (op) =>
+  scheduler ? scheduler.wrapHostSuspending(op) : new WebAssembly.Suspending(op);
+
+// The operations of the runtime itself that wait: in a library, exports use them too.
+function provideLibraryWaits(library, hostImports, jspi, scheduler) {
+  const rt = hostImports.twinkle_runtime;
+  const unavailable = rt.sleep;
+  rt.sleep = (ms) => {
+    if (library.inExport) throw library.cannotWait("sleep");
+    return unavailable(ms);
+  };
+  if (!jspi) {
+    library.callsHost = true;
+    return;
+  }
+  const waits = [
+    { module: "twinkle_runtime", name: "sleep", plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) },
+  ];
+  if (scheduler) {
+    library.scheduler = scheduler;
+    for (const [name, plain] of Object.entries(scheduler.plainImports)) {
+      waits.push({ module: "task", name, plain, suspending: scheduler.imports[name] });
+    }
+  }
+  library.addExterns(waits, hostImports);
 }
 
 // ---------------------------------------------------------------------------
@@ -1995,18 +2110,16 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
   runtime.instance = instance;
   const runsTasks = !!scheduler && (needsTasks || typeof instance.exports.__task_run === "function");
 
-  if (instance.exports.__twinkle_start) {
-    if (runsTasks) {
-      scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
-      const start = WebAssembly.promising(instance.exports.__twinkle_start);
-      scheduler.current = 0;
-      start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
-      await scheduler.done;
-    } else if (hasJspi) {
-      await WebAssembly.promising(instance.exports.__twinkle_start)();
-    } else {
-      instance.exports.__twinkle_start();
-    }
+  const start = instance.exports.__twinkle_start;
+  if (runsTasks) {
+    scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
+    scheduler.current = 0;
+    (start ? WebAssembly.promising(start)() : Promise.resolve())
+      .then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
+    await scheduler.done;
+    scheduler.loaded = true;
+  } else if (start) {
+    await (hasJspi ? WebAssembly.promising(start)() : start());
   }
 
   return libraryExports(instance, exportMeta, b, callbackRegistry, library);
@@ -2016,9 +2129,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
   const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, { jspi: hasJspi });
 
   if (hasJspi) {
-    const suspendHost = scheduler
-      ? (op) => scheduler.wrapHostSuspending(op)
-      : (op) => new WebAssembly.Suspending(op);
+    const suspendHost = suspendingWith(scheduler);
 
     // sleep, the stdin reads, and run_wasm are twinkle_runtime imports whose
     // synchronous stubs were installed by makeHostImports. autoBridgeExternImports
@@ -2029,9 +2140,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     // for sleep), so bypassing the extern bridge's marshalling is correct.
     const rt = hostImports.twinkle_runtime;
 
-    rt.sleep = suspendHost(
-      (ms) => new Promise((resolve) => setTimeout(resolve, Number(ms) > 0 ? Number(ms) : 0)),
-    );
+    rt.sleep = suspendHost(sleepFor);
 
     // Wrap stdin reads as suspending imports so the event loop stays free while
     // Twinkle waits for LSP input. Keep chunk and timeout reads on the same

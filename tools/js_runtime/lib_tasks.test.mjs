@@ -1,0 +1,241 @@
+// Tasks that the exports of a library start, and what exports may do with tasks and channels.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { compile, loadLib } from "./index.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+const load = async (source, host = {}) =>
+  loadLib(await compile({ source }, { lib: true }), { imports: { host } });
+const pause = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+const soon = async (value) => { await pause(); return value; };
+
+async function until(condition) {
+  for (let i = 0; i < 400 && !condition(); i++) await pause();
+  assert.ok(condition(), "the tasks did not get that far");
+}
+
+// Runs a script in a process of its own that loads `source` as `lib`.
+function inProcess(source, script) {
+  const program = `
+import { compile, loadLib } from "./tools/js_runtime/index.mjs";
+const log = (...args) => console.log(...args);
+const lib = await loadLib(await compile({ source: ${JSON.stringify(source)} }, { lib: true }), { imports: { host: { log } } });
+${script}
+`;
+  return new Promise((resolve) => {
+    execFile(process.execPath, ["--input-type=module", "-e", program],
+      { cwd: join(here, "../.."), timeout: 10_000 },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  });
+}
+
+const LOG = "extern host fn log(s: String) Void\n";
+
+test("tasks that exports start run in order after the export returned", async () => {
+  const log = [];
+  const lib = await load(`${LOG}
+pub fn start(name: String) String {
+  Task.spawn(fn() {
+    host.log("\${name}1")
+    Task.yield()
+    host.log("\${name}2")
+    Task.spawn(fn() { host.log("\${name}3") })
+  })
+  host.log("\${name}0")
+  name
+}
+`, { log: (s) => { log.push(s); } });
+  assert.equal(lib.start("a"), "a");
+  assert.equal(lib.start("b"), "b");
+  assert.deepEqual(log, ["a0", "b0"]);
+  await until(() => log.length === 8);
+  assert.deepEqual(log, ["a0", "b0", "a1", "b1", "a2", "b2", "a3", "b3"]);
+  lib.start("c");
+  await until(() => log.length === 12);
+  assert.deepEqual(log.slice(8), ["c0", "c1", "c2", "c3"]);
+});
+
+test("a task of an export waits for time, the host, tasks and channels", async () => {
+  const log = [];
+  let lib;
+  lib = await load(`use @std.time
+extern host {
+  fn log(s: String) Void
+  fn get(n: Int) Int
+  fn now(n: Int) Int
+}
+replies: Channel<Int> = Channel.new()
+pub fn start(n: Int) Int {
+  Task.spawn(fn() {
+    time.sleep(1)
+    other := Task.spawn(fn() { host.get(n + 1) })
+    replies.send(host.get(n) + other.await())
+  })
+  Task.spawn(fn() {
+    case replies.recv() { .Some(v) => host.log("got \${v}"), .None => {} }
+  })
+  host.now(n)
+}
+pub fn plain(n: Int) Int { host.now(n) }
+`, {
+    log: (s) => { log.push(s); },
+    now: (n) => n * 10n,
+    // The host calls exports while tasks run and while they wait.
+    get: async (n) => {
+      log.push(lib.plain(n));
+      const got = await soon(n);
+      log.push(lib.plain(n));
+      return got;
+    },
+  });
+  assert.equal(lib.start(1), 10n);
+  await until(() => log.includes("got 3"));
+  assert.deepEqual(log.slice().sort(), [10n, 10n, 20n, 20n, "got 3"]);
+});
+
+test("a host function that a task calls can start more tasks through an export", async () => {
+  const log = [];
+  let lib;
+  lib = await loadLib(await compile({ source: `
+extern host {
+  fn log(s: String) Void
+  fn more(n: Int) Void
+}
+pub fn start(n: Int) Void {
+  Task.spawn(fn() {
+    host.log("begin \${n}")
+    if n > 0 { host.more(n - 1) }
+    host.log("end \${n}")
+  })
+  {}
+}
+` }, { lib: true }), { imports: { host: {
+    log: { sync: true, fn: (s) => { log.push(s); } },
+    more: { sync: true, fn: (n) => { lib.start(n); log.push("started"); } },
+  } } });
+  lib.start(1);
+  await until(() => log.length === 5);
+  // The task keeps its turn while the host starts another one.
+  assert.deepEqual(log, ["begin 1", "started", "end 1", "begin 0", "end 0"]);
+});
+
+test("exports exchange values with tasks through a channel", async () => {
+  const log = [];
+  const lib = await load(`${LOG}
+jobs: Channel<Int> = Channel.bounded(2)
+pub fn worker() Void {
+  Task.spawn(fn() { for job in jobs { host.log("job \${job}") }; host.log("closed") })
+  {}
+}
+pub fn put(n: Int) Bool { jobs.send(n).is_ok() }
+pub fn take() Int { case jobs.recv() { .Some(n) => n, .None => -1 } }
+pub fn stop() Void { jobs.close() }
+`, { log: (s) => { log.push(s); } });
+  // An operation that has its answer at once needs no waiting.
+  assert.equal(lib.put(1), true);
+  assert.equal(lib.take(), 1n);
+  assert.throws(() => lib.take(), /Channel\.recv has to wait, but .* export/);
+  assert.equal(lib.put(2), true);
+  assert.equal(lib.put(3), true);
+  assert.throws(() => lib.put(4), /Channel\.send has to wait, but .* export/);
+  lib.worker();
+  await until(() => log.length === 2);
+  // The worker waits for a job in the meantime, which is no deadlock.
+  await pause();
+  assert.equal(lib.put(5), true);
+  await until(() => log.length === 3);
+  lib.stop();
+  await until(() => log.length === 4);
+  assert.deepEqual(log, ["job 2", "job 3", "job 5", "closed"]);
+  assert.equal(lib.put(6), false);
+  assert.equal(lib.take(), -1n);
+});
+
+test("an export that has to wait throws and leaves the tasks as they are", async () => {
+  const log = [];
+  const lib = await load(`use @std.time
+${LOG}
+tasks: Channel<Task<Int>> = Channel.bounded(1)
+pub fn await_it() Int { Task.spawn(fn() { host.log("ran"); 1 }).await() }
+pub fn try_it() Int { Task.spawn(fn() { host.log("ran"); 1 }).try_await().unwrap_or(0) }
+pub fn nap() Void { time.sleep(1) }
+pub fn turn() Void { Task.yield() }
+pub fn start() Void { tasks.send(Task.spawn(fn() { host.log("ran"); 7 })); {} }
+pub fn finish() Int { case tasks.recv() { .Some(t) => t.await(), .None => 0 } }
+`, { log: (s) => { log.push(s); } });
+  assert.throws(() => lib.await_it(), /Task\.await has to wait, but .* export/);
+  assert.throws(() => lib.try_it(), /Task\.try_await has to wait, but .* export/);
+  assert.throws(() => lib.nap(), /sleep has to wait, but .* export/);
+  assert.throws(() => lib.turn(), /Task\.yield has to wait, but .* export/);
+  // The tasks that they started run all the same.
+  await until(() => log.length === 2);
+  lib.start();
+  await until(() => log.length === 3);
+  assert.equal(lib.finish(), 7n);
+});
+
+test("top-level code of a library sleeps", async () => {
+  const lib = await load(`use @std.time
+time.sleep(1)
+pub fn one() Int { 1 }
+`);
+  assert.equal(lib.one(), 1n);
+});
+
+const FAILING = `${LOG}
+pub fn start() Int {
+  Task.spawn(fn() { error("lost") })
+  Task.spawn(fn() { host.log("other") })
+  1
+}
+pub fn caught() Void {
+  t := Task.spawn(fn() Int { error("found") })
+  Task.spawn(fn() { case t.try_await() { .Ok(_) => {}, .Err(e) => host.log(e) } })
+  {}
+}
+`;
+
+test("a task of an export that fails without an await is an unhandled rejection", async () => {
+  const ended = await inProcess(FAILING, "console.log(lib.start());");
+  assert.equal(ended.code, 1);
+  assert.equal(ended.stdout, "1n\nother\n");
+  assert.match(ended.stderr, /lost/);
+
+  const kept = await inProcess(FAILING, `
+process.on("unhandledRejection", (e) => console.log("host got", e.twinkleMessage));
+lib.start();
+await new Promise((resolve) => setTimeout(resolve, 20));
+lib.caught();
+`);
+  assert.equal(kept.stdout, "other\nhost got lost\nfound\n");
+  assert.equal(kept.code, 0);
+});
+
+test("a process ends when the tasks of a library have nothing to do", async () => {
+  const ended = await inProcess(`${LOG}
+jobs: Channel<Int> = Channel.new()
+pub fn worker() Void { Task.spawn(fn() { for job in jobs { host.log("job \${job}") } }); {} }
+pub fn put(n: Int) Void { Task.spawn(fn() { jobs.send(n) }); {} }
+`, "lib.worker(); lib.put(1);");
+  assert.deepEqual(ended, { code: 0, stdout: "job 1\n", stderr: "" });
+});
+
+test("without JSPI an export that starts a task gives a clear error", async () => {
+  const program = `
+for (const name of ["Suspending", "promising"]) Object.defineProperty(WebAssembly, name, { value: undefined, configurable: true });
+const { compile, loadLib } = await import("./tools/js_runtime/index.mjs");
+const lib = await loadLib(await compile({ source: "use @std.time\\npub fn start() Void { Task.spawn(fn() { 1 }); {} }\\npub fn one() Int { 1 }\\npub fn nap() Void { time.sleep(1) }\\n" }, { lib: true }));
+console.log(lib.one());
+for (const f of [lib.start, lib.nap]) { try { f(); } catch (e) { console.log(e.message); } }
+`;
+  const { stdout } = await new Promise((resolve) => {
+    execFile(process.execPath, ["--input-type=module", "-e", program], { cwd: join(here, "../..") },
+      (error, out, err) => resolve({ stdout: out + err }));
+  });
+  assert.match(stdout, /^1n\nTask concurrency requires a JSPI-capable runtime.*\n.*sleep has to wait, but .* export/);
+});
