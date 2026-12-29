@@ -1,0 +1,104 @@
+//! Counts the records that small programs make when they run.
+
+use @std.proc
+use @std.testing.assert as assert
+
+use compiler.anf.{AnfExpr, AnfModule, AnfOp}
+use compiler.core_ir.{FuncId}
+use compiler.opt.analysis.{Step, followed_by, map_bodies}
+use lib.source.span
+
+use .programs
+
+// `NaN` is unlike itself, `Odd` says so of the number 13.
+types :=
+  \\use @std.proc
+  \\type P = .{ x: Int, y: Int }
+  \\type F = .{ x: Float, n: Int }
+  \\type Q = .{ p: P, n: Int }
+  \\type V = .{ items: Vector<Int>, n: Int }
+  \\type G = .{ x: Float, items: Vector<Int> }
+  \\made := Cell.new(0)
+  \\fn note(n: Int) Void {
+  \\  if n > 0 { note(n - 1) }
+  \\  made.set(made.get() + 1)
+  \\}
+  \\fn keep<T>(xs: Vector<T>, x: T, n: Int) Vector<T> {
+  \\  if n > 0 { keep(xs, x, n - 1) } else { xs.append(x) }
+  \\}
+  \\
+  \\
+
+// The code with a call of `note` before every record that it makes.
+fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
+  steps: Vector<Step> = []
+  for true {
+    case expr {
+      .Let(local, op, sp, rest) => {
+        is_record := case op {
+          .ARecord(_, _) => true,
+          .ARecordUpdate(_, _, _, _) => true,
+          _ => false,
+        }
+        if is_record {
+          call := AnfOp.ACall(.AGlobalFunc(note), [.ALitInt(0)])
+          steps = .append(.{ local: .{ id: next }, op: call, span: span.unknown() })
+          next = next + 1
+        }
+        numbers := Cell.new(next)
+        whole := map_bodies(
+          op,
+          fn(b) {
+            (b2, after) := noted(b, note, numbers.get())
+            numbers.set(after)
+            b2
+          },
+        )
+        next = numbers.get()
+        steps = .append(.{ local, op: whole, span: sp })
+        expr = rest
+      },
+      _ => break,
+    }
+  }
+  (followed_by(steps, expr), next)
+}
+
+fn with_notes(module: AnfModule) AnfModule {
+  note := module.functions.find(fn(f) { f.name == "note" }).unwrap().func_id
+  for f, i in module.functions {
+    first := 100000
+    (body, next) := noted(f.body, note, first)
+    for id in first..next {
+      module.functions[i].op_result_mono[id] = .Void
+    }
+    module.functions[i].body = body
+  }
+  module
+}
+
+// How many records are made by `f(n)`, which is defined in `src`.
+fn made(src: String, n: Int) Result<Int, String> {
+  program := "${types}${src}\nnote(1)\nmade.set(0)\nf(${n})\nproc.exit(made.get())\n"
+  artifacts := try programs.compile_source(program)
+  artifacts.opt = with_notes(artifacts.opt)
+  .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""))
+}
+
+/// `src` defines `f`, and `f(n)` makes `want` records.
+pub type Case = .{ says: String, src: String, n: Int, want: Int }
+
+pub fn c(says: String, src: String, n: Int, want: Int) Case {
+  .{ says, src, n, want }
+}
+
+pub fn check(cases: Vector<Case>) Result<Void, String> {
+  wrong: Vector<String> = []
+  for x in cases {
+    got := try made(x.src, x.n)
+    if got != x.want {
+      wrong = .append("${x.says}: ${got} records, not ${x.want}")
+    }
+  }
+  assert.equal(wrong.join("\n"), "")
+}

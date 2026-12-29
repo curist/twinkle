@@ -1,97 +1,11 @@
 //! How many records a program makes when it runs. What programs with such records print is tested
 //! by `fixtures/records` and by the random programs of `tools/program_fuzz`.
 
-use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.anf.{AnfExpr, AnfModule, AnfOp}
-use compiler.core_ir.{FuncId}
-use compiler.opt.analysis.{Step, followed_by, map_bodies}
-use lib.source.span
 use tests.helpers.codegen_harness
-use tests.helpers.programs
-
-// `NaN` is unlike itself, `Odd` says so of the number 13.
-types :=
-  \\use @std.proc
-  \\type P = .{ x: Int, y: Int }
-  \\type F = .{ x: Float, n: Int }
-  \\type Q = .{ p: P, n: Int }
-  \\type V = .{ items: Vector<Int>, n: Int }
-  \\type G = .{ x: Float, items: Vector<Int> }
-  \\made := Cell.new(0)
-  \\fn note(n: Int) Void {
-  \\  if n > 0 { note(n - 1) }
-  \\  made.set(made.get() + 1)
-  \\}
-  \\fn keep<T>(xs: Vector<T>, x: T, n: Int) Vector<T> {
-  \\  if n > 0 { keep(xs, x, n - 1) } else { xs.append(x) }
-  \\}
-  \\
-  \\
-
-// The code with a call of `note` before every record that it makes.
-fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
-  steps: Vector<Step> = []
-  for true {
-    case expr {
-      .Let(local, op, sp, rest) => {
-        is_record := case op {
-          .ARecord(_, _) => true,
-          .ARecordUpdate(_, _, _, _) => true,
-          _ => false,
-        }
-        if is_record {
-          call := AnfOp.ACall(.AGlobalFunc(note), [.ALitInt(0)])
-          steps = .append(.{ local: .{ id: next }, op: call, span: span.unknown() })
-          next = next + 1
-        }
-        numbers := Cell.new(next)
-        whole := map_bodies(
-          op,
-          fn(b) {
-            (b2, after) := noted(b, note, numbers.get())
-            numbers.set(after)
-            b2
-          },
-        )
-        next = numbers.get()
-        steps = .append(.{ local, op: whole, span: sp })
-        expr = rest
-      },
-      _ => break,
-    }
-  }
-  (followed_by(steps, expr), next)
-}
-
-fn with_notes(module: AnfModule) AnfModule {
-  note := module.functions.find(fn(f) { f.name == "note" }).unwrap().func_id
-  for f, i in module.functions {
-    first := 100000
-    (body, next) := noted(f.body, note, first)
-    for id in first..next {
-      module.functions[i].op_result_mono[id] = .Void
-    }
-    module.functions[i].body = body
-  }
-  module
-}
-
-// How many records are made by `f(n)`, which is defined in `src`.
-fn made(src: String, n: Int) Result<Int, String> {
-  program := "${types}${src}\nnote(1)\nmade.set(0)\nf(${n})\nproc.exit(made.get())\n"
-  artifacts := try programs.compile_source(program)
-  artifacts.opt = with_notes(artifacts.opt)
-  .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""))
-}
-
-type Case = .{ says: String, src: String, n: Int, want: Int }
-
-fn c(says: String, src: String, n: Int, want: Int) Case {
-  .{ says, src, n, want }
-}
+use tests.helpers.record_counts.{Case, c, check}
 
 straight: Vector<Case> = [
   c("no field, no object", "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  p.x + p.y\n}", 3, 0),
@@ -318,17 +232,6 @@ whole: Vector<Case> = [
   ),
 ]
 
-fn check(cases: Vector<Case>) Result<Void, String> {
-  wrong: Vector<String> = []
-  for x in cases {
-    got := try made(x.src, x.n)
-    if got != x.want {
-      wrong = .append("${x.says}: ${got} records, not ${x.want}")
-    }
-  }
-  assert.equal(wrong.join("\n"), "")
-}
-
 // Both loops only count, there is nothing left of the range.
 fn test_ranges() Result<Void, String> {
   wat := try codegen_harness.user_func_wat(
@@ -493,8 +396,9 @@ fn test_uses_in_other_arms() Result<Void, String> {
   src :=
     \\type V = .{ items: Vector<Int>, n: Int }
     \\fn add(v: V, i: Int) V {
+    \\  if i < 0 { return add(v, 1) }
     \\  v.items = .append(i)
-    \\  if i < 0 { add(v, 1) } else { v }
+    \\  v
     \\}
     \\fn f(v: V, k: Int) V {
     \\  case k {

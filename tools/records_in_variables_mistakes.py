@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that the tests notice mistakes in the compiler pass that keeps records in variables.
 
-    python3 tools/records_in_variables_mistakes.py [--compiler TWK] [NAME ...]
+    python3 tools/records_in_variables_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
 Each mistake is one change in a copy of the compiler: in the pass itself, in what it asks about a
 function, in the simplifier that runs after it, or in the two places of the backend that had to
@@ -12,6 +12,8 @@ Some change a program's output, others only make it create too many records or c
 mistake here needs random programs to be noticed. `tools/program_fuzz/record_mistakes.py` checks
 that random programs notice such mistakes too.
 
+`record_parameters_mistakes.py` does the same for the second versions of functions.
+
 One change is not here, because it changes no result: versions of different records can become one
 where ways meet. That only reads more fields.
 """
@@ -21,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,21 +35,7 @@ REGION = 'compiler/codegen/mutvec_region.tw'
 
 # Printed when the compiler has been compiled and the suites start.
 STARTED = 'the suites start'
-ENTRY = f'''use @std.testing as testing
-
-use .suites.dict_ownership_suite
-use .suites.fixture_output_suite
-use .suites.mutvec_region_suite
-use .suites.records_in_variables_suite
-
-println("{STARTED}")
-testing.run_all([
-  records_in_variables_suite.suite(),
-  mutvec_region_suite.suite(),
-  dict_ownership_suite.suite(),
-  fixture_output_suite.suite(),
-])
-'''
+SUITES = ['records_in_variables_suite', 'mutvec_region_suite', 'dict_ownership_suite', 'fixture_output_suite']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -112,58 +101,71 @@ MISTAKES = [
 ]
 
 
-def run(compiler, boot):
-    """Whether the suites pass, and what they say."""
-    done = subprocess.run([compiler, 'run', boot / 'tests/records_in_variables_only.tw'],
-                          capture_output=True, text=True, cwd=boot.parent, timeout=600)
-    return done.returncode == 0, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout + done.stderr)
-
-
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('names', nargs='*', metavar='NAME')
-    p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
-    args = p.parse_args()
-    compiler = args.compiler.resolve()
-    sources = {file: (ROOT / 'boot' / file).read_text() for file in (PASS, FACTS, BRANCHES, OWNERSHIP, REGION)}
-
-    wrong = [f'{sources[file].count(old)} times in {file}, not once: {name}'
-             for name, file, old, _ in MISTAKES if sources[file].count(old) != 1]
-    if wrong:
-        print('\n'.join(wrong))
-        return 1
-    chosen = [m for m in MISTAKES if not args.names or any(n in m[0] for n in args.names)]
-    if not chosen:
-        print('no mistake has such a name')
-        return 1
-
-    missed = 0
+def run(compiler, suites, change=None):
+    """Whether the suites pass in a copy of the compiler with one change, and what they say."""
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(ROOT / 'twinkle.toml', folder)
         boot = Path(folder) / 'boot'
         shutil.copytree(ROOT / 'boot', boot)
-        (boot / 'tests/records_in_variables_only.tw').write_text(ENTRY)
-        passes, said = run(compiler, boot)
-        if not passes:
-            print(f'the suites fail without a mistake:\n{said}')
-            return 1
-        for name, file, old, new in chosen:
-            (boot / file).write_text(sources[file].replace(old, new))
-            passes, said = run(compiler, boot)
-            (boot / file).write_text(sources[file])
-            by = re.findall(r'^ *x (.*::.*)', said, re.M)
-            if passes:
-                noticed = None
-            elif by:
-                noticed = by[0] + (f' and {len(by) - 1} more' if by[1:] else '')
-            elif STARTED in said:
-                # The changed compiler stops at a program of a test, or makes one that stops the run.
-                noticed = 'a test stops the run'
-            else:
-                noticed = None
-            # If the suites did not start, the compiler has rejected the mistake, which says nothing about the tests.
-            if noticed:
-                print(f'ok      {name}: {noticed}', flush=True)
+        lines = ['use @std.testing as testing', *(f'use .suites.{s}' for s in suites),
+                 f'println("{STARTED}")', f'testing.run_all([{", ".join(f"{s}.suite()" for s in suites)}])']
+        entry = boot / 'tests/mistakes_only.tw'
+        entry.write_text('\n'.join(lines) + '\n')
+        if change:
+            file, old, new = change
+            (boot / file).write_text((ROOT / 'boot' / file).read_text().replace(old, new))
+        try:
+            done = subprocess.run([compiler, 'run', entry], capture_output=True, text=True, errors='replace',
+                                  cwd=folder, timeout=600)
+        except subprocess.TimeoutExpired:
+            return False, f'{STARTED}\n  x a test::does not end'
+    return done.returncode == 0, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout + done.stderr)
+
+
+def noticed(passes, said):
+    """What noticed the mistake, or None."""
+    # If the suites did not start, the compiler has rejected the mistake, which says nothing about the tests.
+    if passes or STARTED not in said:
+        return None
+    by = re.findall(r'^ *x (.*::.*)', said, re.M)
+    if by:
+        return by[0] + (f' and {len(by) - 1} more' if by[1:] else '')
+    # The changed compiler stops at a program of a test, or makes one that stops the run.
+    return 'a test stops the run'
+
+
+def main(doc, mistakes, suites):
+    p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('names', nargs='*', metavar='NAME')
+    p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
+    p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
+    args = p.parse_args()
+    compiler = args.compiler.resolve()
+
+    wrong = []
+    for name, file, old, _ in mistakes:
+        count = (ROOT / 'boot' / file).read_text().count(old)
+        if count != 1:
+            wrong.append(f'{count} times in {file}, not once: {name}')
+    if wrong:
+        print('\n'.join(wrong))
+        return 1
+    chosen = [m for m in mistakes if not args.names or any(n in m[0] for n in args.names)]
+    if not chosen:
+        print('no mistake has such a name')
+        return 1
+    passes, said = run(compiler, suites)
+    if not passes:
+        print(f'the suites fail without a mistake:\n{said}')
+        return 1
+    print('ok      without a mistake', flush=True)
+
+    missed = 0
+    with ThreadPoolExecutor(args.jobs) as pool:
+        for (name, *_), (passes, said) in zip(chosen, pool.map(lambda m: run(compiler, suites, m[1:]), chosen)):
+            by = noticed(passes, said)
+            if by:
+                print(f'ok      {name}: {by}', flush=True)
             else:
                 missed += 1
                 print(f'MISSED  {name}' + ('' if passes else f', the suites did not run:\n{said[-1500:]}'), flush=True)
@@ -171,4 +173,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(__doc__, MISTAKES, SUITES))

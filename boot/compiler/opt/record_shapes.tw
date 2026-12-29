@@ -1,0 +1,29 @@
+//! How the second version of a function takes its parameters, see `record_parameters.tw`.
+
+use compiler.core_ir.{FuncId}
+
+/// `Fields` takes the fields of a record in place of the record, each in the shape said for it.
+/// The number names that record among all of the function that are taken this way.
+pub type Shape = { Whole, Fields(Int, Vector<Shape>) }
+
+pub type Version = .{ func_id: FuncId, shapes: Vector<Shape> }
+
+/// What a call of a function by itself hands over for a record that its second version takes by
+/// fields: one that is made for the call, at least on some ways, one that the function was given, or
+/// one that exists.
+pub type Handed = { New, Given(Int), Existing }
+
+/// `by_fields` says of each argument whether there is no need to make it.
+pub type OwnCall = .{ by_fields: Vector<Bool>, handed: Dict<Int, Handed> }
+
+/// The records that `keep` is true of are still taken by fields.
+pub fn narrowed(s: Shape, keep: fn(Int) Bool) Shape {
+  case s {
+    .Whole => .Whole,
+    .Fields(id, parts) => if keep(id) {
+      .Fields(id, parts.map(fn(p) { p.narrowed(keep) }))
+    } else {
+      .Whole
+    },
+  }
+}

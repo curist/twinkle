@@ -1781,3 +1781,69 @@ m 8
 -11 1200
 4 0 48 48 4 0 8
 [8, 5, 10, 11] [0, 0, 0, 0]
+== records/through_calls.tw
+true 1
+true 2 true true true [true, true] true true true true true 1 1
+false true false 1 1
+(1.5 1) (NaN 0) 1 true
+1.5 NaN NaN false true NaN
+[true] true
+10
+4 9 1.5
+2-1 y-x
+1.5 5 3 1.5
+[1, 1] None 1 1 []
+left 0 3 p1
+left 1 1 p
+Ok(4)
+left 0 45 q21
+left 1 15 q2
+left 2 5 q
+Ok(65)
+[1]
+5
+19.5
+true 2
+true 4 true true true [true, true, true, true] true true true true true 2 2
+false true false 2 2
+(NaN 1) (NaN 1) 2 true
+4.5 NaN NaN false true NaN
+[false, true] true
+11
+9 20 1
+1-2 x-y
+1.5 7 4 1.5
+[2, 2, 1] Some(s2) 2 21 [[2]]
+left 0 18 p21
+left 1 6 p2
+left 2 2 p
+Ok(26)
+left 1 45 q32
+left 2 15 q3
+left 3 5 q
+Err(q32 at 1)
+[2, 3]
+26
+21.5
+true 3
+true 6 true true true [true, true] true true true true true 3 3
+false true false 3 3
+(NaN 1) (NaN 2) 3 true
+11.5 NaN NaN false true NaN
+[false, false, true] true
+21
+22 49 2
+2-1 y-x
+1.5 8 4 1.5
+[3, 3, 2, 1] Some(s2) 3 321 [[3, 3]]
+left 1 27 p32
+left 2 9 p3
+left 3 3 p
+Err(p32 at 1)
+left 2 45 q43
+left 3 15 q4
+left 4 5 q
+Err(q43 at 2)
+[3, 8, 6]
+108
+23.5
