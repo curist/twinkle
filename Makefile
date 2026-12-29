@@ -62,22 +62,10 @@ LIBRARY_CHECK_FLAGS ?= --cases 15
 library-check:
 	python3 tools/library_check/run.py $(LIBRARY_CHECK_FLAGS)
 
-# Programs as native ones, through C, with the target/twk that exists. One after the other, since
-# the last ones need much memory. Most look for mistakes with the collector as well, by collecting
-# far more often than usual (tools/native/twinkle_heap.c). Longer versions:
-#   tools/native/benchmark_check.py --every 1009
-#   tools/native/self_build.py --every 500000
-#   tools/native/collector_check.py --seeds 5000
-#   the line with run.py and TW_GC_EVERY=1, --seconds 1000 --limit 100, NATIVE_BUILD=-O0
+# Programs as native ones, through C, with the target/twk that exists. Some parts only:
+#   tools/native/run_all.py connection limits
 native-test:
-	python3 tools/native/check.py
-	python3 tools/native/limit_check.py
-	python3 tools/native/library_check.py $(LIBRARY_CHECK_FLAGS)
-	python3 tools/native/collector_check.py
-	python3 tools/native/connection_check.py
-	python3 tools/native/benchmark_check.py
-	TW_GC_EVERY=7 TW_GC_CHECK=1 TW_GC_FILL=1 python3 tools/program_fuzz/run.py --compiler tools/native/twk --seconds 40
-	python3 tools/native/self_build.py
+	python3 tools/native/run_all.py
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.

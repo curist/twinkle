@@ -49,7 +49,7 @@ def main():
     p.add_argument('--first', type=int, default=1)
     p.add_argument('--seeds', type=int, default=200)
     p.add_argument('--steps', type=int, default=6000)
-    p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--jobs', type=int, default=6)
     p.add_argument('--keep', help='a folder for the C and the programs')
     args = p.parse_args()
     failed = 0
@@ -72,24 +72,31 @@ def main():
             report('the C of the tests', 'cannot be written')
             return 1
         builds = args.builds.split(',')
-        exes = [build(f'{folder}/run.c', f'{folder}/run_{b}', BUILDS[b]) for b in builds]
+        exes = list(pool.map(lambda b: build(f'{folder}/run.c', f'{folder}/run_{b}', BUILDS[b]), builds))
 
-        for name, exe in zip(builds, exes):
-            tests = [('raw_memory', 'everything'), ('shapes',), ('high_memory', '1')] + [('room', str(seed)) for seed in range(1, 6)]
-            for test in tests:
-                code, out = run([exe, *test], 300)
-                report(f'{name} {" ".join(test)}', code != 0 and out)
-            for *test, message in ERRORS:
-                if name == 'check' and message == FAULT:
-                    continue
-                code, out = run([exe, *test], 60)
-                report(f'{name} {" ".join(test)}', 'no error' if code == 0 else message not in out and out)
+        def fixed(name, exe, test, message=None):
+            """What is wrong with a test that has to pass, or to end with `message`."""
+            code, out = run([exe, *test], 300)
+            if message:
+                return f'{name} {" ".join(test)}', 'no error' if code == 0 else message not in out and out
+            return f'{name} {" ".join(test)}', code != 0 and out
 
-            firsts = range(args.first, args.first + args.seeds, SEEDS_IN_ONE_RUN)
-            count = [min(SEEDS_IN_ONE_RUN, args.first + args.seeds - f) for f in firsts]
-            results = pool.map(lambda f, n: run([exe, 'sequences', str(f), str(n), str(args.steps)], 600), firsts, count)
-            problems = [out for code, out in results if code != 0]
-            report(f'{name} {args.seeds} random programs from seed {args.first}', '\n'.join(problems))
+        def seeds(name, exe, first):
+            code, out = run([exe, 'sequences', str(first), str(min(SEEDS_IN_ONE_RUN, end - first)), str(args.steps)], 600)
+            return out if code != 0 else ''
+
+        end = args.first + args.seeds
+        # The longest first.
+        passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',)]
+        tests = [pool.submit(fixed, name, exe, test) for test in passing for name, exe in zip(builds, exes)]
+        tests += [pool.submit(fixed, name, exe, test, message) for name, exe in zip(builds, exes)
+                  for *test, message in ERRORS if not (name == 'check' and message == FAULT)]
+        sequences = {name: [pool.submit(seeds, name, exe, first) for first in range(args.first, end, SEEDS_IN_ONE_RUN)]
+                     for name, exe in zip(builds, exes)}
+        for test in tests:
+            report(*test.result())
+        for name, parts in sequences.items():
+            report(f'{name} {args.seeds} random programs from seed {args.first}', '\n'.join(filter(None, (x.result() for x in parts))))
 
         # Without optimization, since clang takes longer than the test.
         def mistake(line):

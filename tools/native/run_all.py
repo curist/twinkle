@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
+the same time.
+
+    tools/native/run_all.py [--jobs N] [PART ...]
+
+The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
+by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
+
+    tools/native/benchmark_check.py --every 1009
+    tools/native/self_build.py --every 500000
+    tools/native/collector_check.py --seeds 5000
+    TW_GC_EVERY=1 TW_GC_CHECK=1 TW_GC_FILL=1 NATIVE_BUILD=-O0 \\
+        tools/program_fuzz/run.py --compiler tools/native/twk --seconds 1000 --limit 100
+"""
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from check import HERE, ROOT, often
+
+# The longest first, so that none of them is left alone at the end. The number of random programs is
+# fixed, and not their time, so that a busy machine does not test less.
+TOGETHER = {
+    'programs': ([f'{HERE}/check.py'], {}),
+    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15'))], {}),
+    'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6', '--limit', '100'],
+               often(7)),
+    'collector': ([f'{HERE}/collector_check.py'], {}),
+    'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
+    'connection': ([f'{HERE}/connection_check.py'], {}),
+    'limits': ([f'{HERE}/limit_check.py'], {}),
+}
+# On its own: it prints times that should mean something, and needs much memory.
+ALONE = {'self_build': ([f'{HERE}/self_build.py'], {})}
+
+
+def run(command, environment):
+    start = time.time()
+    p = subprocess.run([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       errors='replace', cwd=ROOT, env={**os.environ, **environment})
+    return p.returncode, p.stdout, time.time() - start
+
+
+def main():
+    parts = {**TOGETHER, **ALONE}
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
+    p.add_argument('--jobs', type=int, default=3, help='parts at a time. Each uses several cores')
+    args = p.parse_args()
+    for name in args.parts:
+        if name not in parts:
+            p.error(f'no part {name}')
+    chosen = args.parts or list(parts)
+    failed, start = [], time.time()
+
+    def report(name, result):
+        code, output, seconds = result
+        print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s\n{output.rstrip()}\n', flush=True)
+        if code:
+            failed.append(name)
+
+    with ThreadPoolExecutor(args.jobs) as pool:
+        running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
+        for done in as_completed(running):
+            report(running[done], done.result())
+    for name in ALONE:
+        if name in chosen:
+            report(name, run(*ALONE[name]))
+    print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'all parts ok'))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

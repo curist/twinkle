@@ -5,13 +5,14 @@ nobody knows whether check.py would find anything.
 
     tools/native/connection_check.py [--builds O0,O2]
 
-Prints for each mistake the runs that notice it. `often` only collects often, and prints something else
+The programs without a mistake have to pass in the same runs. Prints for each mistake the runs that notice it. `often` only collects often, and prints something else
 or crashes. `fill` also writes over memory that was freed, and `check` checks all objects.
 """
 import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,10 @@ from concurrent.futures import ThreadPoolExecutor
 from check import BUILDS, HERE, ROOT, every, outcome
 
 RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h']
+# Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
+# the time of the processor, so it does not depend on what else the machine does.
+# Programs without a mistake need at most a third of it.
+CPU_SECONDS = 20
 MODES = {
     'often': {},
     'fill': {'TW_GC_FILL': '1'},
@@ -70,6 +75,9 @@ MISTAKES = [
 ]
 
 
+NO_MISTAKE = 'no mistake'
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
@@ -79,14 +87,14 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         programs = {}
-        for program in {m[1] for m in MISTAKES}:
+        for program in sorted({m[1] for m in MISTAKES}):
             path = f'{HERE}/programs/{program}.tw'
             subprocess.run([args.twk, 'build', path, '-o', f'{folder}/{program}.c'], check=True, stdout=subprocess.DEVNULL)
             programs[program] = (open(f'{folder}/{program}.c').read(), outcome([args.twk, 'run', path]), every(path))
 
         def noticed(mistake, number, build):
             """The runs that notice the mistake with their messages, or a reason why there are none."""
-            _, program, file, pattern, replacement, *_ = mistake
+            name, program, file, pattern, replacement, *_ = mistake
             c, want, n = programs[program]
             here = f'{folder}/{number}_{build}'
             os.makedirs(here)
@@ -95,35 +103,43 @@ def main():
             with open(f'{here}/program.c', 'w') as f:
                 f.write(c)
             path = f'{here}/{"program.c" if file == "c" else file}'
-            text, count = re.subn(pattern, replacement, open(path).read())
-            if count != 1:
-                return {}, f'the text to change is there {count} times'
-            with open(path, 'w') as f:
-                f.write(text)
+            if name != NO_MISTAKE:
+                text, count = re.subn(pattern, replacement, open(path).read())
+                if count != 1:
+                    return {}, f'the text to change is there {count} times'
+                with open(path, 'w') as f:
+                    f.write(text)
             built = subprocess.run([f'{here}/build.sh', f'{here}/program.c', '-o', f'{here}/program', *BUILDS[build]],
                                    capture_output=True, text=True)
             if built.returncode:
                 return {}, built.stderr[:1000]
-            found = {}
-            for mode, environment in MODES.items():
+
+            def run(mode):
                 # The check ends the program at the first mistake, so it has time for every allocation.
                 # Some mistakes last only until the next one.
-                often = 1 if mode == 'check' else n
-                got = outcome([f'{here}/program'], {'TW_GC_EVERY': str(often), **environment}, limit=20)
-                # A run that takes too long says nothing.
-                if got != want and got[2] is not None:
-                    found[mode] = got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')
-            return found, 'nobody notices it'
+                often = 1 if mode == 'check' and name != NO_MISTAKE else n
+                return outcome(['/bin/sh', '-c', f'ulimit -t {CPU_SECONDS}; exec "$0"', f'{here}/program'], {'TW_GC_EVERY': str(often), **MODES[mode]})
+
+            with ThreadPoolExecutor(len(MODES)) as modes:
+                outcomes = dict(zip(MODES, modes.map(run, MODES)))
+            # A run that takes too long says nothing about a mistake.
+            return {mode: got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')
+                    for mode, got in outcomes.items()
+                    if got != want and (got[2] != -signal.SIGXCPU or name == NO_MISTAKE)}, 'nobody notices it'
 
         failed = 0
-        for build in args.builds.split(','):
-            mistakes = [(i, m) for i, m in enumerate(MISTAKES) if len(m) == 5 or m[5] == build]
-            results = pool.map(lambda m: noticed(m[1], m[0], build), mistakes)
-            for (_, mistake), (found, reason) in zip(mistakes, results):
-                failed += not found
-                print(f'{"ok" if found else "FAILED":7}{build} {mistake[0]}' + ('' if found else f': {reason}'))
-                for mode, message in found.items():
-                    print(f'         {mode:6} {message}', flush=True)
+        runs = [(m, i, build) for build in args.builds.split(',') for i, m in enumerate(MISTAKES)
+                if len(m) == 5 or m[5] == build]
+        runs += [((NO_MISTAKE, program, 'c', '', ''), program, build) for build in args.builds.split(',') for program in programs]
+        for (mistake, _, build), (found, reason) in zip(runs, pool.map(lambda r: noticed(*r), runs)):
+            if mistake[0] == NO_MISTAKE:
+                fine, note = not found, f' in {mistake[1]}'
+            else:
+                fine, note = bool(found), '' if found else f': {reason}'
+            failed += not fine
+            print(f'{"ok" if fine else "FAILED":7}{build} {mistake[0]}{note}')
+            for mode, message in found.items():
+                print(f'         {mode:6} {message}', flush=True)
     print(f'{failed} failed')
     return 1 if failed else 0
 
