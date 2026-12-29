@@ -1,6 +1,6 @@
 # Records that are never made
 
-**Status:** step 1 is built, measured and stays, see [what it brings](../design/native-backend.md#optimizations-that-were-measured). Being built: more helpers put in place, and loops through calls.
+**Status:** steps 1 and 2 and small helpers with branches are built, measured and stay, see [what they bring](../design/native-backend.md#optimizations-that-were-measured). Next: count what step 3 and functions with a single call could save.
 
 A record that is made, read field by field and dropped should cost nothing. V8 removes many of them, clang removes none,
 and today our own optimizer keeps even one that never leaves its function. That includes the `Range` of `for i in 0..n`.
@@ -69,6 +69,10 @@ What remains is the last row: if that path runs often, the record is made there 
 **Limits:** small functions, one second version for each, and the function has to read a field of the parameter.
 [C] reports 10% on average for its programs, and code that grows by a few percent.
 
+**As built:** the strict rule. Making the record at the end of the recursion was built too and taken out: hardly any function gained, and
+it was easy to get wrong who else has the record. Of the functions in the compiler that call themselves with a record, most pass one that
+exists already, such as a part of a tree. So the step is for programs like `permute`, and costs next to nothing for others.
+
 ## Step 3: results, only if measured
 
 Returning the fields instead of a record is decided by the function alone [R], if each path makes the record or gets it from such a call. In the study
@@ -79,7 +83,8 @@ Functions that end in each other's calls have to agree, or `return f(x)` grows t
 
 Step 1 sees only what our inliner has put in place, and that leaves out every helper with a `case`, a loop or an early `return`.
 
-- First small helpers with `case` or an early `return`, which becomes a jump to the end of the copied body.
+- **Built:** small helpers with `case` or an early `return`, where a copy saves a record. What follows the return moves into the branch that
+  goes on, so that no jump is needed. A helper where several ways go on to the same code stays a call.
 - Then functions with a single call, whatever they contain, up to a size limit. MLton does the general form of this,
   [Contification using dominators](https://doi.org/10.1145/507635.507639), for whole programs like ours, in about 2% of the time of a compile.
 - This needs a jump out of a block in the IR. [Compiling without continuations](https://doi.org/10.1145/3062341.3062380) warns that later passes must keep

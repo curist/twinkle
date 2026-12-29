@@ -745,12 +745,19 @@ less time.
 | Repeated reads, casts and checks | Alone, small records on V8 0.88. On top of records in variables 0.95 to 1.06, average 1.00 on both sides | 1.04 on V8, 1.00 for the native code | Dropped. Branch `repeated-reads` |
 | One check for room for several objects | `continuations` 0.65, `rays_and_spheres` 0.83, but `bounce` 1.20 | 1.01 | Dropped. Branch `shared-allocation-checks` |
 | The limit of free memory apart from the pointer to it | `list` 0.68, `vec3_math` 0.50, `nested_particles` 0.55 natively | 0.94 natively | Stays |
-| **Together, those that stay** | Native programs take 0.67 of the time of V8 today, 0.84 before | 0.96 on V8, 0.88 natively: 3.43 s, next to 3.54 s of V8 today | |
+| Small helpers with a match or an early return in place of their calls | All of them: no gain, as V8 and clang do that themselves. Only where it saves a record: such a loop takes 0.31 natively and 0.22 on V8, all others the same | All of them: 1.04. Only where it saves a record: 1.01 | Stays, where it saves a record |
+| A second version of a function that takes the fields of a record | `permute` 0.62 natively, 0.65 on V8, all others the same | 1.00, after one look rules out most functions. 1.01 and 1.05 before | Stays |
+| The same for a record that is only needed at the end of a recursion | Nothing | One function gained | Taken out |
+| **Together, those that stay** | Native programs take 0.67 of the time that V8 took before all of this, and 0.72 of what it takes with the same improvements | 0.99 on V8. Natively 3.54 s, the same as V8 | |
 
 What was learnt:
 - **A load must not overlap a recent store in part.** Clang loaded the pointer to free memory and its limit, which were next to each
   other, with one instruction, right after the pointer alone had been stored. That took 0.9 ns for every object. With another word
   between the two, making a small object went from 1.8 ns to 0.9. V8 needs 1.1.
+- **Look for the case that a change is for.** No benchmark had a helper with an early return that takes a record, so the pass for
+  these seemed to bring nothing. `records.tw` has two such loops now.
+- **Ask first whether a function can gain at all.** Most of the time of second versions went into functions that pass records which exist
+  already.
 - **Fewer instructions are not less time.** Probably the removed reads and null checks were hits in the first cache and branches that never
   go the other way, which the processor does beside the real work.
 - **Hiding addresses from clang has a price.** Shared checks need it, so that a collection finds every object. The addresses then take
