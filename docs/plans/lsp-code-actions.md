@@ -55,8 +55,11 @@ Out of scope:
 other arms in the order of the declaration, qualified as those are, and laid out as `twk fmt` does it. A
 `case` on one line is broken into lines, except inside of a `\\` string.
 
-Not offered: for tuples and nested patterns, since the checker does not say what is missing there, and
-for arms that give a value where the file has its own `error`, as nothing else fits every type.
+The patterns come from `boot/compiler/case_coverage.tw`, so they nest: `.Some(.Circle(value0))`, or
+`(.None, _)` for a tuple.
+
+Not offered: if more is missing than the checker lists, and for arms that give a value where the file has
+its own `error`, as nothing else fits every type.
 
 ### A2 — Import for an Unknown Name (done)
 

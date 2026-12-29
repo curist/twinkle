@@ -76,6 +76,11 @@ Most of these were wrong or lost silently in 0.20.0.
   offered.
 - Removing an unused name from `use @std.path.{..}`, in the editor or with `twk lint --fix`, wrote
   `use @std.std.path.{..}`. Removing a whole import no longer leaves an empty line.
+- A `case` must take every value of nested patterns too. `case s { .None => 1, .Some(.Unit) => 2 }` on a
+  `Shape?` was accepted and trapped, and so was a `case` on an `Int`, `String` or `Byte` without `_`.
+  The error names what is missing, such as `.Some(.Circle(_))`, and the quick fix adds it.
+- A `case` on a tuple needs no `_` arm if the others take all values, and a variant with a payload of
+  type `Never` needs no arm.
 - A `Float` literal inside of a pattern, as in `.Some(0.5)`, matched every number. It is an error now, as
   a `case` on a `Float` was already.
 - The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.

@@ -34,6 +34,7 @@ python3 tools/program_fuzz/run.py --help
 | `function_values` | functions of every kind as values, sent through each place that a value can take | a model |
 | `options` | options and results of random types that functions take, return, leave early with and keep in records, vectors, cells and closures, called directly, last, as values and through variables of the program | the same functions in Python |
 | `iterators` | loops and `collect` over iterators and chains of them, with states and values of several types, left early, used again, and with step functions that print or fail | an iterator in Python whose state cannot change |
+| `patterns` | `case` with nested patterns over enums, generic and recursive ones, options, results, tuples and literals, and the same with an arm missing | the patterns in Python; the ones with a missing arm must be rejected |
 
 ## A failure
 

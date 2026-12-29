@@ -24,10 +24,13 @@ fn missing_variants_kind() DiagKind {
         span: s(0, 24),
         scrutinee_ty: MonoType.Int,
         missing: .{
-          variants: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
+          patterns: [
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+          ],
+          has_more: false,
           gives_value: false,
           has_error: true,
-          qualifier: "",
           start: 0,
           open: 7,
           close: 22,

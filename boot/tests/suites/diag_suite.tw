@@ -100,10 +100,10 @@ pub fn suite() runner.Suite {
               span: s(2, 9),
               scrutinee_ty: MonoType.Bool,
               missing: .{
-                variants: [.{ name: "true", arity: 0 }, .{ name: "false", arity: 0 }],
+                patterns: [.Bool(true), .Bool(false)],
+                has_more: false,
                 gives_value: false,
                 has_error: true,
-                qualifier: "",
                 start: 2,
                 open: 7,
                 close: 8,

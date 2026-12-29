@@ -216,8 +216,8 @@ pub fn message(kind: DiagKind) String {
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
       .TypeArityMismatch(d) => "${d.name} expects ${d.expected} type argument(s), got ${d.found}",
-      .MissingVariants(d) => "non-exhaustive match on `${ty_to_string(d.scrutinee_ty)}`, missing: ${d.missing.variants
-        .map(fn(v) { v.name })
+      .MissingVariants(d) => "non-exhaustive match on `${ty_to_string(d.scrutinee_ty)}`, missing: ${d.missing
+        .labels()
         .join(", ")}",
       .DuplicateField(d) => "duplicate field: ${d.name}",
       .InfiniteType(_) => "infinite type (occurs check)",

@@ -4,18 +4,30 @@ use lib.text.lines
 
 use .report.{FixEdit, SuggestedFix}
 
-/// A variant without an arm, with the number of its payloads.
-pub type MissingVariant = .{ name: String, arity: Int }
+/// Values that no arm takes.
+pub type MissingPattern = {
+  Any,
+  Variant(MissingVariant),
+  Bool(Bool),
+  Tuple(Vector<MissingPattern>),
+}
+
+pub type MissingVariant = .{
+  // What other arms have before it, as `Shape` in `Shape.Circle(r)`, or nothing.
+  qualifier: String,
+  name: String,
+  payloads: Vector<MissingPattern>,
+}
 
 /// What a `case` lacks and where it is. All places are byte offsets.
 pub type MissingArms = .{
-  variants: Vector<MissingVariant>,
+  patterns: Vector<MissingPattern>,
+  // Whether these are only a part of what is missing.
+  has_more: Bool,
   // Where the arms give a value, `{}` does not fit, but `error(...)` fits every type.
   gives_value: Bool,
   // Whether `error` is the function of the prelude there. A file can have its own.
   has_error: Bool,
-  // What the other arms have before the variant, as `Shape` in `Shape.Circle(r)`, or nothing.
-  qualifier: String,
   // The start of the expression, and the braces.
   start: Int,
   open: Int,
@@ -33,26 +45,32 @@ max_named := 3
 
 /// The missing arms as they are written if there is enough room, with names for the payloads.
 pub fn texts(missing: MissingArms) Vector<String> {
-  collect v in missing.variants {
-    "${missing.pattern(v)} => ${missing.body(v)}"
+  collect p in missing.patterns {
+    "${p.pattern()} => ${missing.body(p)}"
   }
 }
 
 pub fn title(missing: MissingArms) String {
-  labels := missing.variants.map(label)
+  "add missing arms: ${missing.shown()}"
+}
 
-  if labels.len() <= max_named {
-    "add missing arms: ${labels.join(", ")}"
-  } else {
-    "add missing arms: ${labels.slice(0, max_named).join(", ")} and ${labels.len() - max_named} more"
+/// The first of the missing arms, and how many there are besides.
+pub fn shown(missing: MissingArms) String {
+  labels := missing.labels()
+  named := labels.slice(0, labels.len().min(max_named)).join(", ")
+
+  cond {
+    missing.has_more => "${named} and more",
+    labels.len() > max_named => "${named} and ${labels.len() - max_named} more",
+    _ => named,
   }
 }
 
 /// The edit that adds all of them after the other arms, laid out as the formatter does it. A
 /// `case` on one line is broken into lines for that. There is none if nothing can stand for the
-/// values that the arms give.
+/// values that the arms give, or if they would not be all.
 pub fn fix(missing: MissingArms, source: String) SuggestedFix? {
-  if missing.gives_value and !missing.has_error {
+  if missing.has_more or missing.gives_value and !missing.has_error {
     return .None
   }
 
@@ -68,42 +86,92 @@ pub fn fix(missing: MissingArms, source: String) SuggestedFix? {
   )
 }
 
-// `true` and `false` are not variants.
-fn label(v: MissingVariant) String {
-  if v.name == "true" or v.name == "false" {
-    v.name
-  } else {
-    ".${v.name}"
+/// An example for each of the missing arms, as in `.Some(.Circle(_))`.
+pub fn labels(missing: MissingArms) Vector<String> {
+  missing.patterns.map(label)
+}
+
+// The payloads of a variant say nothing if all of them are missing.
+fn label(p: MissingPattern) String {
+  case p {
+    .Variant(v) => if v.payloads.all(is_any) {
+      ".${v.name}"
+    } else {
+      p.example()
+    },
+    _ => p.example(),
   }
 }
 
-fn pattern(missing: MissingArms, v: MissingVariant) String {
-  name := if v.label() == v.name {
-    v.name
-  } else {
-    "${missing.qualifier}${v.label()}"
-  }
-
-  if v.arity == 0 {
-    return name
-  }
-
-  payloads := collect i in 0..v.arity {
-    "value${i}"
-  }
-  "${name}(${payloads.join(", ")})"
+fn is_any(p: MissingPattern) Bool {
+  p == .Any
 }
 
-fn body(missing: MissingArms, v: MissingVariant) String {
+fn example(p: MissingPattern) String {
+  case p {
+    .Any => "_",
+    .Bool(value) => "${value}",
+    .Tuple(elements) => "(${elements.map(example).join(", ")})",
+    .Variant(v) => if v.payloads.len() == 0 {
+      ".${v.name}"
+    } else {
+      ".${v.name}(${v.payloads.map(example).join(", ")})"
+    },
+  }
+}
+
+// With names for the payloads that can be anything.
+fn pattern(p: MissingPattern) String {
+  p.named(0).text
+}
+
+type Named = .{ text: String, next: Int }
+
+// `next` is the number of the next payload without a name.
+fn named(p: MissingPattern, next: Int) Named {
+  case p {
+    .Any => .{ text: "_", next },
+    .Bool(value) => .{ text: "${value}", next },
+    .Tuple(elements) => {
+      texts := collect element in elements {
+        r := element.named(next)
+        next = r.next
+        r.text
+      }
+      .{ text: "(${texts.join(", ")})", next }
+    },
+    .Variant(v) => {
+      name := "${v.qualifier}.${v.name}"
+
+      if v.payloads.len() == 0 {
+        return .{ text: name, next }
+      }
+
+      texts := collect payload in v.payloads {
+        if payload.is_any() {
+          next = .inc()
+          "value${next - 1}"
+        } else {
+          r := payload.named(next)
+          next = r.next
+          r.text
+        }
+      }
+      .{ text: "${name}(${texts.join(", ")})", next }
+    },
+  }
+}
+
+fn body(missing: MissingArms, p: MissingPattern) String {
   cond {
     !missing.gives_value => "{}",
-    missing.has_error => "error(${v.todo()})",
+    missing.has_error => "error(${p.todo()})",
     _ => "...",
   }
 }
 
-fn todo(v: MissingVariant) String {
-  "\"TODO: handle ${v.label()}\""
+fn todo(p: MissingPattern) String {
+  "\"TODO: handle ${p.label()}\""
 }
 
 fn edits_on_new_lines(missing: MissingArms, source: String) Vector<FixEdit> {
@@ -136,8 +204,8 @@ fn edits_on_new_lines(missing: MissingArms, source: String) Vector<FixEdit> {
     },
     .None => "",
   }
-  arms := collect v in missing.variants {
-    missing.arm_lines(v, inner, newline)
+  arms := collect p in missing.patterns {
+    missing.arm_lines(p, inner, newline)
   }
   end := lines.content_end(source, missing.close)
   added := "${newline}${arms.join(newline)}${newline}${outer}"
@@ -167,12 +235,12 @@ fn edits_on_the_line(missing: MissingArms, source: String) Vector<FixEdit> {
   [.{ start: lines.content_end(source, missing.close), end: missing.close, replacement: added }]
 }
 
-fn arm_lines(missing: MissingArms, v: MissingVariant, indent: String, newline: String) String {
-  head := "${indent}${missing.pattern(v)} => "
-  line := "${head}${missing.body(v)}"
+fn arm_lines(missing: MissingArms, p: MissingPattern, indent: String, newline: String) String {
+  head := "${indent}${p.pattern()} => "
+  line := "${head}${missing.body(p)}"
 
   if missing.gives_value and line.len() > line_width {
-    "${head}error(${newline}${indent}  ${v.todo()},${newline}${indent}),"
+    "${head}error(${newline}${indent}  ${p.todo()},${newline}${indent}),"
   } else {
     "${line},"
   }

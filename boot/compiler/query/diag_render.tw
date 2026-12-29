@@ -121,10 +121,14 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
         "    ${text},"
       }
 
+      if d.missing.has_more {
+        arms = .append("    ...")
+      }
+
       .{
         severity: .Error,
         title: "non-exhaustive match on `${fmt_ty(d.scrutinee_ty, ctx)}`",
-        labels: [primary(d.span, .Some("missing variants"))],
+        labels: [primary(d.span, .Some("missing: ${d.missing.shown()}"))],
         help_lines: ["add missing arms:"].concat(arms),
       }
     },

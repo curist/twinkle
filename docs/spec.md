@@ -147,8 +147,8 @@ case s {
 
 Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
-Variant names are `PascalCase`. A `case` on an enum must be exhaustive unless it
-uses a `_ => ...` catch-all.
+Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
+in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
 
 ### Integer tags (field-less enums)
 
@@ -1133,9 +1133,31 @@ if x > 0 { a } else { b }     // expression
 
 ### `case`
 
-On enums: exhaustive or `_ =>`. On primitives (`Int`, `Bool`, `String`, `Byte`):
-must include `_`. Arm bodies are normally expressions; terminal control flow may
-be written without an extra block:
+The arms must take every value, or it is a compile-time error that names an example of what is
+missing. This also holds for a `case` whose value is not used. Patterns nest, and what counts is all
+arms together:
+
+```tw
+type Shape = { Circle(Float), Unit }
+
+fn describe(s: Shape?, big: Bool) String {
+  case (s, big) {
+    (.Some(.Circle(_)), true) => "a big circle",
+    (.Some(.Circle(_)), false) => "a circle",
+    (.Some(.Unit), _) => "a unit",
+    (.None, _) => "nothing",
+  }
+}
+```
+
+Without the arm for `(.None, _)`, or with only `.Some(.Circle(_))` for `.Some`, this is an error.
+Enums, `Bool` and tuples can be complete without a `_` arm. `Int`, `String` and `Byte` have too many
+values for that, so they need `_` or a name, also inside of other patterns. A `Float` can be bound but
+not compared with a literal. A variant with a payload of type `Never` needs no arm. If the patterns
+combine in too many ways to check, the compiler says so and asks for a `_` arm.
+
+Arm bodies are normally expressions; terminal control flow may be written without an
+extra block:
 
 ```tw fragment
 case opt {
@@ -1410,7 +1432,7 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). `(a, b) :=` bindings and `for`/`collect` element binders
+  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings and `for`/`collect` element binders
   also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
   values — see "Tuple rebinding". Function-parameter tuple patterns are not supported.

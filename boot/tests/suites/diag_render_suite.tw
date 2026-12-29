@@ -123,10 +123,10 @@ pub fn suite() runner.Suite {
               span: s(5, 20),
               scrutinee_ty: MonoType.Bool,
               missing: .{
-                variants: [.{ name: "true", arity: 0 }, .{ name: "false", arity: 0 }],
+                patterns: [.Bool(true), .Bool(false)],
+                has_more: false,
                 gives_value: false,
                 has_error: true,
-                qualifier: "",
                 start: 5,
                 open: 12,
                 close: 19,
@@ -148,7 +148,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(r.labels[0].is_primary)
 
         case r.labels[0].label {
-          .Some(text) => try assert.equal(text, "missing variants"),
+          .Some(text) => try assert.equal(text, "missing: true, false"),
           .None => return assert.fail("expected label"),
         }
 
@@ -167,10 +167,13 @@ pub fn suite() runner.Suite {
               span: s(0, 30),
               scrutinee_ty: MonoType.Int,
               missing: .{
-                variants: [.{ name: "Circle", arity: 1 }, .{ name: "UnitSquare", arity: 0 }],
+                patterns: [
+                  .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
+                  .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+                ],
+                has_more: false,
                 gives_value: false,
                 has_error: true,
-                qualifier: "",
                 start: 5,
                 open: 12,
                 close: 19,
