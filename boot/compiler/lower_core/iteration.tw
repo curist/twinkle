@@ -25,9 +25,6 @@ type IterSetup = .{
   elem_ty: MonoType,
   kind: IterableLoweringKind,
   idx_user_local: LocalId?,
-  index_source: LocalId,
-  index_source_ty: MonoType,
-  dict_keys_local: LocalId?,
   iter_core: CoreExpr,
   body_core: CoreExpr,
 }
@@ -63,39 +60,24 @@ fn setup_indexed_iter(
 
   // An iterable that goes by `IntoIterator<E>` is driven through `iter()`: wrap it
   // in an `IntoIterator.iter` contract call typed `Iterator<E>` so the dispatch
-  // below routes it to the iterator loop. Other iterables keep their direct
-  // expression and take the indexed/Range/Dict paths.
+  // below routes it to the iterator loop. A set is gone through like the dict it is made
+  // of. Other iterables keep their direct expression and take the indexed/Range/Dict paths.
   is_into_iter := case kind {
     .IntoIteratorContract => true,
     _ => false,
   }
   iter_core_expr := if is_into_iter {
-    CoreExpr.{
+    set_as_dict(ar.expr, elem_ty, ctx, s).unwrap_or(.{
       kind: .ContractCall(.IntoIterator, "iter", ar.expr, []),
       ty: builtin_refs.iterator_type(ctx.env, elem_ty),
       span: s,
-    }
+    })
   } else {
     ar.expr
   }
   arr_lo := ctx.alloc_anon_local()
   arr_local := arr_lo.local
   ctx = arr_lo.ctx
-  index_source := arr_local
-  index_source_ty := ar.expr.ty
-  dict_keys_local: LocalId? = .None
-
-  case ar.expr.ty {
-    .Dict(key_ty, _) => {
-      klo := ctx.alloc_anon_local()
-      ctx = klo.ctx
-      dict_keys_local = .Some(klo.local)
-      index_source = klo.local
-      index_source_ty = .Vector(key_ty)
-    },
-    _ => {},
-  }
-
   len_lo := ctx.alloc_anon_local()
   len_local := len_lo.local
   ctx = len_lo.ctx
@@ -145,11 +127,21 @@ fn setup_indexed_iter(
     elem_ty,
     kind,
     idx_user_local,
-    index_source,
-    index_source_ty,
-    dict_keys_local,
     iter_core: iter_core_expr,
     body_core: body_r.expr,
+  }
+}
+
+// The dict in a set, whose keys are the elements.
+fn set_as_dict(e: CoreExpr, elem_ty: MonoType, ctx: LowerCtx, s: Span) CoreExpr? {
+  case e.ty {
+    .Named(tid, _) => if builtin_refs.is_set_type(ctx.env, tid) {
+      entries := FieldId.{ id: find_field_index(ctx.env, tid, "entries") }
+      .Some(record_get_expr(e, entries, .Dict(elem_ty, .Void), s))
+    } else {
+      .None
+    },
+    _ => .None,
   }
 }
 
@@ -445,10 +437,144 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
   .{ expr: result, ctx }
 }
 
+// The loop reads the entries where the dict has them. That array stays as it is, also if the body
+// updates the dict (see `codegen/runtime/flat_dict.tw`). `place` is where the key of an entry is
+// in it, and the value is next to it. If the body does not use the value, there may be only keys:
+//
+//   Let(d, dict,
+//     Let(distance, 2, or dict$key_distance(d) without values,
+//       Let(entries, dict$entries(d, whether the body uses the value),
+//         Let(end, dict$entry_count(d) * distance,
+//           Let(place, -distance,
+//             Loop(place = place + distance;
+//               If(place >= end, Break,
+//                 If(dict$is_entry(entries, place),
+//                   Let(key, dict$entry_key(entries, place),
+//                     Let(value, dict$entry_value(entries, place), body)),
+//                   ()))))))))
+//
+// It moves on before the body, so a `continue` there needs nothing else. The second variable of a loop
+// over a set is the number of the element, which is counted.
+fn build_dict_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
+  ctx := setup.ctx
+  entries_lo := ctx.alloc_anon_local()
+  step_lo := entries_lo.ctx.alloc_anon_local()
+  ctx = step_lo.ctx
+  value_ty := case setup.iter_core.ty {
+    .Dict(_, v) => v,
+    _ => unexpected(s, "expected a dict for a loop over a dict"),
+  }
+  dict := local_expr(setup.arr_local, setup.iter_core.ty, s)
+  entries := local_expr(entries_lo.local, .Anyref_, s)
+  place := local_expr(setup.idx_local, .Int, s)
+  binop := fn(op: BinOp, a: CoreExpr, b: CoreExpr, ty: MonoType) CoreExpr {
+    .{ kind: .BinOp(op, a, b), ty, span: s }
+  }
+  let_in := fn(local: LocalId, value: CoreExpr, rest: CoreExpr) CoreExpr {
+    .{ kind: .Let(local, value, rest), ty: .Void, span: s }
+  }
+  call := fn(name: String, args: Vector<CoreExpr>, ty: MonoType) CoreExpr { global_func_call(
+    ctx.builtins.id(name),
+    args,
+    ty,
+    s,
+  ) }
+
+  // Reading a key or a value takes time, so only what the body uses is read.
+  body := inner_action
+  with_values := false
+  counter: LocalId? = .None
+  case setup.idx_user_local {
+    .Some(second) => if uses_local(body, second) {
+      case setup.kind {
+        .IntoIteratorContract => {
+          counter_lo := ctx.alloc_anon_local()
+          counted_lo := counter_lo.ctx.alloc_anon_local()
+          ctx = counted_lo.ctx
+          counter = .Some(counter_lo.local)
+          count := local_expr(counter_lo.local, .Int, s)
+          count_on := CoreExpr.{
+            kind: .Assign(counter_lo.local, binop(.Add, count, int_expr(1, s), .Int)),
+            ty: .Void,
+            span: s,
+          }
+          body = let_in(second, count, let_in(counted_lo.local, count_on, body))
+        },
+        _ => {
+          with_values = true
+          body = let_in(second, call("dict$entry_value", [entries, place], value_ty), body)
+        },
+      }
+    },
+    .None => {},
+  }
+  if uses_local(body, setup.elem_local) {
+    body = let_in(setup.elem_local, call("dict$entry_key", [entries, place], setup.elem_ty), body)
+  }
+  at_entry := CoreExpr.{
+    kind: .If(call("dict$is_entry", [entries, place], .Bool), body, void_expr(s)),
+    ty: .Void,
+    span: s,
+  }
+  at_place := CoreExpr.{
+    kind: .If(
+      binop(.Ge, place, local_expr(setup.len_local, .Int, s), .Bool),
+      .{ kind: .Break(.None), ty: .Void, span: s },
+      at_entry,
+    ),
+    ty: .Void,
+    span: s,
+  }
+  distance_lo := ctx.alloc_anon_local()
+  ctx = distance_lo.ctx
+  distance := local_expr(distance_lo.local, .Int, s)
+  step := CoreExpr.{
+    kind: .Assign(setup.idx_local, binop(.Add, place, distance, .Int)),
+    ty: .Void,
+    span: s,
+  }
+  loop := CoreExpr.{ kind: .Loop(let_in(step_lo.local, step, at_place)), ty: .Void, span: s }
+  loop = case counter {
+    .Some(local) => let_in(local, int_expr(0, s), loop),
+    .None => loop,
+  }
+  before_first := binop(.Sub, int_expr(0, s), distance, .Int)
+  from_start := let_in(setup.idx_local, before_first, loop)
+  end := binop(.Mul, call("dict$entry_count", [dict], .Int), distance, .Int)
+  with_end := let_in(setup.len_local, end, from_start)
+  entries_of := call(
+    "dict$entries",
+    [dict, .{ kind: .LitBool(with_values), ty: .Bool, span: s }],
+    .Anyref_,
+  )
+  with_entries := let_in(entries_lo.local, entries_of, with_end)
+  distance_of := if with_values {
+    int_expr(2, s)
+  } else {
+    call("dict$key_distance", [dict], .Int)
+  }
+  with_distance := let_in(distance_lo.local, distance_of, with_entries)
+  .{ expr: let_in(setup.arr_local, setup.iter_core, with_distance), ctx }
+}
+
+fn uses_local(expr: CoreExpr, local: LocalId) Bool {
+  case expr.kind {
+    .Local(id) => id == local,
+    .Assign(id, value) => id == local or uses_local(value, local),
+    .MakeClosure(_, captured) => captured.contains(local),
+    _ => fold_children(expr, false, fn(found, child) { found or uses_local(child, local) }),
+  }
+}
+
 fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   int_ty := MonoType.Int
   void_ty := MonoType.Void
   ctx := setup.ctx
+
+  case setup.iter_core.ty {
+    .Dict(_, _) => return setup.build_dict_loop(inner_action, s),
+    _ => {},
+  }
 
   // The checker already classified the iteration mode. `Range` / `Iterator`
   // route to their dedicated loop builders; an `IntoIterator` iterable was
@@ -491,38 +617,10 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
     span: s,
   }
   body_or_idx := case setup.idx_user_local {
-    .Some(user_idx) => case setup.dict_keys_local {
-      .Some(_) => {
-        // Dict iteration: user_idx = dict_get_unsafe(dict, key)
-        val_ty := case setup.iter_core.ty {
-          .Dict(_, v) => v,
-          _ => int_ty,
-        }
-        dict_local_expr := CoreExpr.{
-          kind: .Local(setup.arr_local),
-          ty: setup.iter_core.ty,
-          span: s,
-        }
-        key_local_expr := CoreExpr.{ kind: .Local(setup.elem_local), ty: setup.elem_ty, span: s }
-        get_unsafe_call := CoreExpr.{
-          kind: .Call(
-            .{ kind: .GlobalFunc(ctx.builtins.id("dict$get_unsafe")), ty: void_ty, span: s },
-            [dict_local_expr, key_local_expr],
-          ),
-          ty: val_ty,
-          span: s,
-        }
-        CoreExpr.{ kind: .Let(user_idx, get_unsafe_call, action_then_inc), ty: void_ty, span: s }
-      },
-      .None => CoreExpr.{
-        kind: .Let(
-          user_idx,
-          .{ kind: .Local(setup.idx_local), ty: int_ty, span: s },
-          action_then_inc,
-        ),
-        ty: void_ty,
-        span: s,
-      },
+    .Some(user_idx) => CoreExpr.{
+      kind: .Let(user_idx, .{ kind: .Local(setup.idx_local), ty: int_ty, span: s }, action_then_inc),
+      ty: void_ty,
+      span: s,
     },
     .None => action_then_inc,
   }
@@ -534,7 +632,7 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
     .IndexReadContract => true,
     _ => false,
   }
-  source_expr := CoreExpr.{ kind: .Local(setup.index_source), ty: setup.index_source_ty, span: s }
+  source_expr := local_expr(setup.arr_local, setup.iter_core.ty, s)
   idx_local_expr := CoreExpr.{ kind: .Local(setup.idx_local), ty: int_ty, span: s }
   elem_value := if is_contract_iter {
     CoreExpr.{
@@ -600,50 +698,6 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
       }
       len_init := CoreExpr.{ kind: .Let(setup.len_local, len_call, idx_init), ty: void_ty, span: s }
       .{ kind: .Let(setup.arr_local, setup.iter_core, len_init), ty: void_ty, span: s }
-    },
-    .Dict(key_ty, _) => case setup.dict_keys_local {
-      .Some(keys_local) => {
-        keys_ty := MonoType.Vector(key_ty)
-        keys_call := CoreExpr.{
-          kind: .Call(
-            .{ kind: .GlobalFunc(ctx.builtins.method_id("Dict", "keys")), ty: void_ty, span: s },
-            [CoreExpr.{ kind: CoreExprKind.Local(setup.arr_local), ty: iter_ty, span: s }],
-          ),
-          ty: keys_ty,
-          span: s,
-        }
-        len_call := CoreExpr.{
-          kind: .Call(
-            .{ kind: .GlobalFunc(ctx.builtins.method_id("Vector", "len")), ty: void_ty, span: s },
-            [CoreExpr.{ kind: CoreExprKind.Local(keys_local), ty: keys_ty, span: s }],
-          ),
-          ty: int_ty,
-          span: s,
-        }
-        len_init := CoreExpr.{
-          kind: .Let(setup.len_local, len_call, idx_init),
-          ty: void_ty,
-          span: s,
-        }
-        keys_init := CoreExpr.{ kind: .Let(keys_local, keys_call, len_init), ty: void_ty, span: s }
-        .{ kind: .Let(setup.arr_local, setup.iter_core, keys_init), ty: void_ty, span: s }
-      },
-      .None => {
-        len_call := CoreExpr.{
-          kind: .Call(
-            .{ kind: .GlobalFunc(ctx.builtins.method_id("Vector", "len")), ty: void_ty, span: s },
-            [CoreExpr.{ kind: CoreExprKind.Local(setup.arr_local), ty: iter_ty, span: s }],
-          ),
-          ty: int_ty,
-          span: s,
-        }
-        len_init := CoreExpr.{
-          kind: .Let(setup.len_local, len_call, idx_init),
-          ty: void_ty,
-          span: s,
-        }
-        .{ kind: .Let(setup.arr_local, setup.iter_core, len_init), ty: void_ty, span: s }
-      },
     },
     _ => {
       len_call := CoreExpr.{

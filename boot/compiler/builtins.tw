@@ -470,6 +470,12 @@ fn builtin_abi(name: String) AbiContract {
     "dict$remove_owned" => abi([dict_n(), .Anyref], [dict_()]),
     "dict$retire" => abi([dict_n()], []),
     "dict$keys" => abi([dict_n()], [pvec_()]),
+    "dict$entries" => abi([dict_n(), .I32], [arr_()]),
+    "dict$entry_count" => abi([dict_n()], [.I32]),
+    "dict$key_distance" => abi([dict_n()], [.I32]),
+    "dict$is_entry" => abi([arr_n(), .I64], [.I32]),
+    "dict$entry_key" => abi([arr_n(), .I64], [.Anyref]),
+    "dict$entry_value" => abi([arr_n(), .I64], [.Anyref]),
     "dict$get" => abi([dict_n(), .Anyref], [.Anyref]),
     "dict$len" => abi([dict_n()], [.I32]),
     "dict$has" => abi([dict_n(), .Anyref], [.I32]),
@@ -830,6 +836,13 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .append(rt("buf_load_bytes", "rt.buf", "buf_load_bytes", .None))
     .append(rt("buf_store_bytes", "rt.buf", "buf_store_bytes", .None))
     .concat(raw_key_defs())
+    // What a loop over a dict reads, see `codegen/runtime/flat_dict.tw`.
+    .append(rt("dict$entries", "rt.dict", "entries", .None))
+    .append(rt("dict$entry_count", "rt.dict", "entry_count", .None))
+    .append(rt("dict$key_distance", "rt.dict", "key_distance", .None))
+    .append(intr("dict$is_entry", .None))
+    .append(intr("dict$entry_key", .None))
+    .append(intr("dict$entry_value", .None))
 }
 
 // ── Full registry ──

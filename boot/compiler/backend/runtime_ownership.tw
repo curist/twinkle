@@ -280,6 +280,11 @@ fn call_ids(b: BuiltinRegistry) CallIds {
   }
   readers[b.id("dict$len").id] = true
 
+  // An update in place leaves alone what a loop still reads, see `flat_dict.tw`.
+  readers[b.id("dict$entries").id] = true
+  readers[b.id("dict$entry_count").id] = true
+  readers[b.id("dict$key_distance").id] = true
+
   // `String.from_utf8` is not one of these: its string keeps the array of the vector.
   readers[b.id("buf_store_bytes").id] = true
   key_suffixes := [""].concat(raw_keys().map(fn(k) { k.suffix }))

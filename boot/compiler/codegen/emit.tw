@@ -2654,6 +2654,9 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   t[b.method_id("Vector", "make").id] = .VectorMake
   t[b.method_id("Dict", "get").id] = .DictGet
   t[b.id("dict$get_unsafe").id] = .DictGetUnsafe
+  t[b.id("dict$is_entry").id] = .DictIsEntry
+  t[b.id("dict$entry_key").id] = .DictEntryKey
+  t[b.id("dict$entry_value").id] = .DictEntryValue
   for k in raw_keys() {
     t[b.id("dict$get${k.suffix}").id] = .DictGet
     t[b.id("dict$get_unsafe${k.suffix}").id] = .DictGetUnsafe
@@ -2739,6 +2742,21 @@ fn emit_intrinsic_call(
     .VectorMake => emit_intrinsic_vector_make(args, result_idx, result_vt, result_mono, ctx, buf),
     .DictGet => emit_intrinsic_dict_get(args, result_idx, result_mono, ctx, buf),
     .DictGetUnsafe => emit_intrinsic_dict_get_unsafe(args, result_idx, result_mono, ctx, buf),
+    .DictIsEntry => emit_entry_field(args, 0, ctx, buf).concat([
+      .RefIsNull,
+      .I32Eqz,
+      .LocalSet(result_idx),
+    ]),
+    .DictEntryKey => store_whole(
+      ctx,
+      result_idx,
+      emit_erased_container_egress(result_mono, ctx.backend, emit_entry_field(args, 0, ctx, buf)),
+    ),
+    .DictEntryValue => store_whole(
+      ctx,
+      result_idx,
+      emit_erased_container_egress(result_mono, ctx.backend, emit_entry_field(args, 1, ctx, buf)),
+    ),
     .StringGet => emit_intrinsic_string_get(args, result_idx, result_mono, ctx, buf),
     .StringSlice => emit_intrinsic_string_slice(args, result_idx, ctx, buf),
     .StringCharCodeAt => emit_intrinsic_char_code_at(args, result_idx, ctx, buf),
@@ -3122,6 +3140,20 @@ fn emit_intrinsic_dict_get_unsafe(
     array_emit.emit_dict_get(args[0], args[1], ctx, buf, array_fns()),
   )
   store_whole(ctx, result_idx, value)
+}
+
+// ── Entries of a dict in a loop ───────────────────────────────────────
+// The key (`offset` 0) or the value (1) of the entry whose place is the second argument, in the array
+// of the entries. The place is below the end that the loop checks.
+fn emit_entry_field(args: Vector<PreparedAtom>, offset: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  buf = emit_atom(args[0], ctx, buf).append(.RefCast(false, .Named("rt_types__Array")))
+  buf = emit_atom(args[1], ctx, buf).append(.I32WrapI64)
+  if offset != 0 {
+    buf = .append(.I32Const(offset)).append(.I32Add)
+  }
+  buf.append(.ArrayGet("rt_types__Array"))
 }
 
 // ── string_get: s.get(i) → Option<Byte> ───────────────────────────────

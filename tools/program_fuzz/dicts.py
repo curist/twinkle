@@ -88,6 +88,28 @@ if v % 5 == 0 { d = .remove(k) }
 }
 d
 }
+fn across(d: D, c: Int) D {
+seen: D = Dict.new()
+left := Set.from_vector(d.keys())
+for k in d {
+seen[k] = (num(k) % 9 + 9) % 9
+d = .remove(key(num(k) + c))
+steps := 0
+for j, v in d {
+if steps == 3 { break }
+steps = steps + 1
+if v % 7 == 1 { d[j] = v + 1 }
+}
+}
+for k, v in seen { d[k] = d[k].unwrap_or(v) + 1 }
+h := 0
+for k, i in left {
+h = (h * 3 + i * seen[k].unwrap_or(-1)) % 1000
+left = .remove(k).remove(key(num(k) + 1)).insert(key(num(k) + 2))
+}
+d[key(h % 40)] = h + left.len()
+d
+}
 fn rec(d: D, k: Int) Int {
 if k <= 0 { return d.len() }
 e := d
@@ -193,6 +215,24 @@ class Case:
                 e.pop(k, None)
         return e
 
+    def across(self, d, c):
+        now, left = dict(d), dict(d)
+        for k in d:
+            now.pop(self.key(k + c), None)
+            for j, v in list(now.items())[:3]:
+                if v % 7 == 1:
+                    now[j] = v + 1
+        for k in d:
+            now[k] = now.get(k, k % 9) + 1
+        h = 0
+        for i, k in enumerate(d):
+            h = (h * 3 + i * (k % 9)) % 1000
+            left.pop(k, None)
+            left.pop(self.key(k + 1), None)
+            left[self.key(k + 2)] = None
+        now[self.key(h % 40)] = h + len(left)
+        return now
+
     def rec(self, d, k):
         if k <= 0:
             return len(d)
@@ -216,7 +256,7 @@ class Case:
         k, v, c = self.number(), self.small(), r.choice([1, 3, 12, 60])
         forms = ['var'] * 6 + ['ra', 'rb', 'nd', 'nra', 'cell', 'vec', 'enum', 'nest', 'fn', 'top']
         if depth:
-            forms += ['put', 'set', 'remove', 'fill', 'cut', 'queue', 'same', 'either', 'both', 'mixed', 'through',
+            forms += ['put', 'set', 'remove', 'fill', 'cut', 'queue', 'same', 'either', 'both', 'mixed', 'through', 'across',
                       'value', 'add', 'if', 'pick', 'call', 'closure', 'task', 'sent', 'tuple', 'enumnew', 'mk']
         f = r.choice(forms)
         if f == 'var':
@@ -278,6 +318,8 @@ class Case:
             return f'add({t}, key({kt}), {v})', add
         if f == 'through':
             return f'through({t}, {v})', lambda s: self.through(d(s), v)
+        if f == 'across':
+            return f'across({t}, {v})', lambda s: self.across(d(s), v)
         if f == 'call':
             return (f'call(fn(x) {{ x.set(key({v}), x.len()) }}, {t})',
                     lambda s: put(d(s), key(v), len(d(s))))

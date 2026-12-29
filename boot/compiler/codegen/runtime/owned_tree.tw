@@ -12,7 +12,7 @@
 
 use compiler.codegen.runtime.expr.{
   Expr, assign, at, calc, call, choose, count_up, give, int, is_present, local, next, put_at, seq,
-  when,
+  twice, when,
 }
 use compiler.codegen.runtime.key_form.{KeyForm}
 use compiler.codegen.wasm_ir.{FuncDef, ValType}
@@ -358,9 +358,64 @@ fn collision_take_fn() FuncDef {
   }
 }
 
+// node_entries(node?, entries): puts key and value of each entry below the node where the order has
+// the key.
+fn node_entries_fn() FuncDef {
+  // L2=children, L3=i, L4=child, L5=place
+  child_is := fn(t: String) Expr {
+    [.LocalGet(4), .RefTest(false, .Named(t))]
+  }
+  entry := fn(i: Int) Expr {
+    [.LocalGet(4), .RefCast(false, .Named(t_ENTRY)), .StructGet(t_ENTRY, i)]
+  }
+  put_entry := seq([
+    assign(5, twice(entry(he_ORDER_INDEX))),
+    put_at(local(1), local(5), entry(he_KEY)),
+    put_at(local(1), next(local(5)), entry(he_VALUE)),
+  ])
+
+  // A list is gone through like a node.
+  in_node := call("node_entries", [[.LocalGet(4), .RefCast(false, .Named(t_NODE))], local(1)])
+  in_list := call(
+    "node_entries",
+    [
+      new_node(
+        int(0),
+        [
+          .LocalGet(4),
+          .RefCast(false, .Named(t_COLLISION)),
+          .StructGet(t_COLLISION, hc_ENTRIES),
+          .RefAsNonNull,
+        ],
+        int(0),
+      ),
+      local(1),
+    ],
+  )
+  each := child_is(t_ENTRY).append(
+    .If(.None, put_entry, child_is(t_NODE).append(.If(.None, in_node, in_list))),
+  )
+  .{
+    name: "node_entries",
+    params: [node_null(), .Ref(false, .Named(t_ENTRIES))],
+    results: [],
+    locals: [.Ref(true, .Named(t_ENTRIES)), .I32, .Anyref, .I32],
+    body: seq([
+      when([.LocalGet(0), .RefIsNull], [.Return]),
+      assign(2, field(0, hn_ENTRIES)),
+      count_up(
+        3,
+        1,
+        [.LocalGet(2), .RefAsNonNull, .ArrayLen],
+        seq([assign(4, at([.LocalGet(2), .RefAsNonNull], local(3))), each]),
+      ),
+    ]),
+  }
+}
+
 /// The functions for all forms of keys.
 pub fn list_fns() Vector<FuncDef> {
-  [collision_take_fn()]
+  [collision_take_fn(), node_entries_fn()]
 }
 
 /// The functions for one form of keys.

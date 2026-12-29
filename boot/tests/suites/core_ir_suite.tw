@@ -1445,7 +1445,8 @@ pub fn suite() runner.Suite {
         body := lr.module.functions[0].body
         try assert.ok(has_loop(body), "expected Loop in dict for-in")
         reg := make_builtin_registry()
-        try assert.ok(has_func_id(body, reg.id("dict$keys").id), "expected dict$keys call")
+        try assert.ok(has_func_id(body, reg.id("dict$entries").id), "expected dict$entries call")
+        try assert.ok(!has_func_id(body, reg.id("dict$keys").id), "expected no vector of the keys")
         .Ok({})
       },
     )
@@ -1467,7 +1468,8 @@ pub fn suite() runner.Suite {
         lr := try lower_src(src)
         body := lr.module.functions[0].body
         reg := make_builtin_registry()
-        try assert.ok(has_func_id(body, reg.id("dict$keys").id), "expected dict$keys call")
+        try assert.ok(has_func_id(body, reg.id("dict$entries").id), "expected dict$entries call")
+        try assert.ok(!has_func_id(body, reg.id("dict$keys").id), "expected no vector of the keys")
         .Ok({})
       },
     )

@@ -19,6 +19,11 @@
 //! update that keeps the dict it is given shares nodes with it, so it retires that dict. Turning a tree
 //! into a flat dict and closing the gaps in the order copy everything.
 //!
+//! A loop reads the array of the entries itself. It does not hold the dict, which would make it shared.
+//! It gets the array lent by `entries`: the dict takes another one before it changes or removes an entry.
+//! New entries go behind the last one that the loop reads, and all else that happens to a dict makes new
+//! arrays. So the loop goes over the dict as it was, and the body can update it in place.
+//!
 //! A key that is a plain number becomes an object only for a new entry. See `key_form.tw`.
 //!
 //! `with_flat_dicts` puts these operations around those for trees.
@@ -67,6 +72,11 @@ copied_per_update := 16
 first_room := 4
 own_HEADER := 1
 own_ORDER := 2
+// Only next to `own_HEADER`, in a flat dict: a loop may still read the array of the entries. Before an
+// entry in it is changed or removed the dict takes another array (`keep_lent`), so that happens at most
+// once for each loop that begins. Nothing says when a loop is over, so it is also the case for the
+// first such update after it.
+own_LENT := 4
 
 fn dict_null() ValType {
   .Ref(true, .Named(t_DICT))
@@ -153,6 +163,10 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     fill_slot_fn(),
     refill_slot_fn(),
     rebuild_fn(),
+    leave_lent_fn(),
+    entries_fn(),
+    entry_count_fn(),
+    key_distance_fn(),
     copy_fn(),
     to_tree_fn(),
     to_flat_fn(),
@@ -224,6 +238,11 @@ fn set_field(d: Int, i: Int, value: Expr) Expr {
 
 fn add_to_field(d: Int, i: Int, n: Int) Expr {
   set_field(d, i, calc(field(d, i), int(n), .I32Add))
+}
+
+// Before a change of an entry of the flat dict in the local `d`, which belongs to the caller.
+fn keep_lent(d: Int) Expr {
+  when(calc(field(d, pd_OWN), int(own_LENT), .I32And), call("leave_lent", [local(d)]))
 }
 
 fn is_flat(d: Int) Expr {
@@ -425,6 +444,29 @@ fn rebuild_fn() FuncDef {
       [.If(.None, move_kept, move_all)],
       set_field(0, pd_ENTRIES, local(3)),
       set_field(0, pd_SLOTS, local(4)),
+      set_field(0, pd_OWN, int(own_HEADER)),
+    ]),
+  }
+}
+
+// leave_lent(dict): gives a flat dict an array of its own for the entries, and leaves the one it had to
+// the loops that read it.
+fn leave_lent_fn() FuncDef {
+  // L1=entries
+  .{
+    name: "leave_lent",
+    params: [dict_null()],
+    results: [],
+    locals: [entries_null()],
+    body: seq([
+      assign(1, field(0, pd_ENTRIES).concat([.ArrayLen, .ArrayNewDefault(t_ENTRIES)])),
+      [.LocalGet(1), .RefAsNonNull, .I32Const(0)],
+      field(0, pd_ENTRIES).append(.RefAsNonNull),
+      int(0),
+      twice(entry_count(0)),
+      [.ArrayCopy(t_ENTRIES, t_ENTRIES)],
+      set_field(0, pd_ENTRIES, local(1)),
+      set_field(0, pd_OWN, int(own_HEADER)),
     ]),
   }
 }
@@ -612,6 +654,51 @@ fn order_array_fn() FuncDef {
   }
 }
 
+// entries(dict, values) -> array: what a loop reads. It never changes, whatever happens to the dict.
+// It has the key and the value of each entry in turn, null for a removed one. A flat dict
+// lends out its own array, and a tree puts its entries into a new one. If `values` is 0 a tree
+// gives the keys alone, as it has them in order.
+fn entries_fn() FuncDef {
+  // L2=entries
+  entries: Expr = [.LocalGet(2), .RefAsNonNull]
+  .{
+    name: "entries",
+    params: [dict_null(), .I32],
+    results: [.Ref(false, .Named(t_ENTRIES))],
+    locals: [entries_null()],
+    body: seq([
+      when(
+        is_flat(0),
+        seq([
+          when(field(0, pd_OWN), set_field(0, pd_OWN, int(own_HEADER + own_LENT))),
+          give(field(0, pd_ENTRIES).append(.RefAsNonNull)),
+        ]),
+      ),
+      when([.LocalGet(1), .I32Eqz], give(call("order_array_tree", [local(0)]))),
+      assign(2, twice(entry_count(0)).append(.ArrayNewDefault(t_ENTRIES))),
+      call("node_entries", [field(0, pd_ROOT), entries]),
+      entries,
+    ]),
+  }
+}
+
+// entry_count(dict) -> i32: the entries, with the removed ones. The array of `entries` can be longer.
+fn entry_count_fn() FuncDef {
+  .{ name: "entry_count", params: [dict_null()], results: [.I32], locals: [], body: entry_count(0) }
+}
+
+// key_distance(dict) -> i32: how far a key is from the next one in the array of `entries` without
+// `values`.
+fn key_distance_fn() FuncDef {
+  .{
+    name: "key_distance",
+    params: [dict_null()],
+    results: [.I32],
+    locals: [],
+    body: choose(is_flat(0), .I32, int(2), int(1)),
+  }
+}
+
 // The place of the key in local 1, whose hash is given, in the flat dict in local 0.
 fn find_at(key: KeyForm, hash: Expr) Expr {
   call("find${key.suffix}", [[.LocalGet(0), .RefAsNonNull], hash, local(1)])
@@ -693,11 +780,12 @@ fn put_fn(key: KeyForm) FuncDef {
       assign(4, find_at(key, local(3))),
       when(
         calc(local(4), int(0), .I32GeS),
-        put_at(entries, next(local(4)), local(2)).append(.Return),
+        seq([keep_lent(0), put_at(entries, next(local(4)), local(2)), [.Return]]),
       ),
       assign(4, entry_count(0)),
       assign(5, room(0)),
       when(calc(local(4), local(5), .I32Eq), make_room),
+      // Loops that read the array end before this place.
       put_at(entries, twice(local(4)), key.object(local(1))),
       put_at(entries, next(twice(local(4))), local(2)),
       field(0, pd_REMOVED),
@@ -740,6 +828,7 @@ fn take_fn(key: KeyForm) FuncDef {
       add_to_field(0, pd_UPDATES, 1),
       assign(2, find_key(key)),
       when(calc(local(2), int(0), .I32LtS), [.Return]),
+      keep_lent(0),
       put_at(entries, local(2), [.RefNull(.None_)]),
       put_at(entries, next(local(2)), [.RefNull(.None_)]),
       add_to_field(0, pd_SIZE, -1),

@@ -2496,6 +2496,48 @@ Decided against, with the self-build as the measure:
 - **Tables of up to 8 entries without an index.** Twice as fast for many tiny dicts, 5 to 25% slower lookups in all others, no difference for the compiler.
 - **Copying shared dicts of up to 16, 24 or 32 entries.** Slower than the tree in a loop that makes many versions of one dict.
 
+### Loops over the entries
+
+A loop used to copy the keys into a vector and look every key up again. Now it reads the array of the entries where it is, in the order of the
+keys, and skips the removed ones. It hashes and compares nothing, and it reads only what the body uses. A loop over a `Set` does the same with
+the dict in the set. The lowering is in `lower_core/iteration.tw`, for all forms of the loop and for `collect`.
+
+The loop goes over the dict as it was when it began, so the array may not change below it. The loop holds the array only, not the dict, so it does
+not count as a second reference: that would make the first update in the body copy the whole dict, or turn it into a tree. Instead
+the array is lent (`own_LENT` in the header):
+
+| The body | What happens to the array that the loop reads |
+| --- | --- |
+| changes a value or removes a key | The dict first takes a copy of the array, without the index. After that it is on its own, so this happens at most once for each loop that begins |
+| adds a key | It is written behind the last entry that the loop reads |
+| makes the table grow, closes gaps, or changes between table and tree | These always make new arrays |
+| updates a dict that is shared | It is only read, for the copy or for the tree |
+
+Nothing says when a loop is over, so the first change after a loop copies the array too. This is the price: a loop that leaves at
+its first entry, followed by a change, costs time for all entries. A count of running loops would avoid it, but has to be right on `break`, `return`
+and in tasks, and without any copy at all (which is wrong, but shows what is to gain) the compiler was not faster.
+
+A tree has the values in its nodes. If the body uses them, the entries are put into a new array in one walk over the nodes, each at its place in the
+order. For the keys alone the order is copied, as before.
+
+In ns for each entry, medians and quartiles of 7 alternating runs on an M-series Mac with a load of 4 to 9:
+
+| 5,000 entries | `Int`: before | now | `String`: before | now |
+| --- | --- | --- | --- | --- |
+| `for k in d` | 2.7 (2.5 to 3.0) | 0.7 (0.7 to 0.8) | 15.5 (15.3 to 17.3) | 1.1 (1.0 to 1.1) |
+| `for _, v in d` | 6.0 (5.8 to 6.2) | 0.9 (0.9 to 1.0) | 27.3 (26.2 to 32.2) | 1.0 (1.0 to 1.0) |
+| `for k, v in d` | 6.0 (5.9 to 6.1) | 1.2 (1.2 to 1.2) | 27.2 (26.0 to 29.5) | 1.7 (1.7 to 1.9) |
+| `for x in set` | 4.2 (4.1 to 5.1) | 0.4 (0.4 to 0.4) | 20.1 (17.9 to 21.1) | 0.4 (0.4 to 0.4) |
+| `d.values()` | 17.8 (17.7 to 17.9) | 5.1 (4.7 to 5.1) | 42.5 (41.2 to 58.2) | 5.0 (4.7 to 5.1) |
+| `for k, v in d { d[k] = v + 1 }` | 40 (39 to 45) | 12 (11 to 12) | 86 (72 to 90) | 20 (18 to 20) |
+| `for _, v in d`, a tree | 17.1 (16.7 to 17.5) | 3.7 (3.6 to 3.9) | 46 (39 to 48) | 3.7 (3.6 to 3.7) |
+| left at the first entry, then a change | 1.5 (1.4 to 1.5) | **2.8** (2.7 to 4.9) | 10.8 (10.2 to 14.4) | 3.0 (2.8 to 5.4) |
+
+With 100,000 `Int` keys the last case goes from 1.3 to 5.3, and loops that update the dict need more memory at their peak, because the array of
+the entries is larger than a vector of keys. The compiler builds itself with 2% fewer instructions, `lint` and `fmt` did not change.
+
+`==` on dicts and `Set.iter()` still go over the keys as before.
+
 ### Trees in place
 
 After a dict was shared it is a tree, and until it has had as many updates as entries each update copied a path, even if the older version
@@ -2516,7 +2558,7 @@ header, and `retire` clears that mark. So it is enough that no other operation l
 - A shared dict that is given up is not marked. The new header starts with a copied root, and the marks in the nodes that it takes over are out of reach,
   because a node only counts as owned if all nodes above it are.
 - The order of the keys has a mark of its own in the header. A new version whose keys are the same shares the order and does not get it.
-- Changing between table and tree and closing gaps in the order copy all nodes. Loops, `keys` and `==` hold no nodes while the dict can change.
+- Changing between table and tree and closing gaps in the order copy all nodes. Loops, `keys` and `==` hold no nodes while the dict can change: a loop reads an array of its own.
 - An entry that is left alone in a list of keys with one hash may be shared, so its mark is cleared.
 
 The pass in `backend/runtime_ownership.tw` did not change.

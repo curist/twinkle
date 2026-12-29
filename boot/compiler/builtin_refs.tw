@@ -120,6 +120,10 @@ pub fn is_iterator_type(env: ResolvedEnv, tid: TypeId) Bool {
   type_id_of(env, "Iterator") == .Some(tid)
 }
 
+pub fn is_set_type(env: ResolvedEnv, tid: TypeId) Bool {
+  type_id_of(env, "Set") == .Some(tid)
+}
+
 /// What an iterator over values of type `value` gives in each step.
 pub fn iter_item_type(env: ResolvedEnv, value: MonoType) MonoType {
   .Named(require_type_id(env, "IterItem"), [value])
