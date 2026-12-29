@@ -99,8 +99,10 @@ study showed what that costs where the record exists already. It also keeps the 
 Each is measured alone, on both backends, and dropped if the gain is lost in the noise:
 
 - The programs with small records in `examples/performance/native` get clearly faster natively. No AWFY program and not the self-build is more than 2% slower.
-- A compile takes at most 3% longer for each step. The compiler and what it writes may grow by up to 5% with helpers and loops through calls.
+- A compile takes at most 3% longer for each step. The compiler and what it writes may grow with helpers and loops through calls, if the gain is worth it. The growth is reported.
 - For loops through calls, the table "What it costs" of the study has no row above 1.05x.
+
+Records within one function go to main as soon as they pass, since Wasm gains too. So that step is built on a branch from main.
 
 **Style must not decide the speed:** the same program as a loop, a recursion, with a helper, with a record field and with a closure is part of the
 measurement. Helpers depend on what the inliner puts in place, so its limits may have to change with step 1.
