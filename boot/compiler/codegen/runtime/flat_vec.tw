@@ -28,7 +28,7 @@
 use compiler.codegen.runtime.arr.{concat_with, exact_push_fn, sort_numbers_between}
 use compiler.codegen.runtime.owned_vec.{
   Family, add_functions, doubled, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT,
-  pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN, vi_SIZES,
+  pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null,
 }
 use compiler.codegen.runtime.retype.{retyped}
 use compiler.codegen.runtime.string_layout.{t_BYTES}
@@ -175,7 +175,7 @@ fn reshaping_fns(funcs: Vector<FuncDef>, f: Family, always_copy: Bool) Vector<Fu
   }
   copies.concat([
     push_fn(f),
-    is_even_fn(f),
+    f.is_even_fn(),
     push_leaf_fn(f),
     push_owned_fn(f, always_copy),
     concat_fn(f),
@@ -646,57 +646,6 @@ fn push_fn(f: Family) FuncDef {
         ),
       )
       .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(1), .Call("push${f.suffix}_tree")]),
-  }
-}
-
-// is_even(vec) -> bool: whether every leaf of a tree is full and at the place that the
-// digits of its index tell. Trees that were cut or joined mostly are not.
-fn is_even_fn(f: Family) FuncDef {
-  // L1=elements in the tree, L2=node, L3=level
-  last_child: Vector<Instr> = [
-    .LocalGet(2),
-    .RefAsNonNull,
-    .StructGet(t_NODE, vi_CHILDREN),
-    .LocalGet(1),
-    .I32Const(1),
-    .I32Sub,
-    .LocalGet(3),
-    .I32ShrU,
-    .I32Const(31),
-    .I32And,
-    .ArrayGet(t_CHILDREN),
-    .RefCast(true, .Named(t_NODE)),
-    .LocalSet(2),
-  ]
-  answer_no: Instr = .If(.None, [.I32Const(0), .Return], [])
-
-  // Without a table of sizes, all children of a node but the last are full.
-  down := ins([
-    .LocalGet(2),
-    .RefAsNonNull,
-    .StructGet(t_NODE, vi_SIZES),
-    .RefIsNull,
-    .I32Eqz,
-    answer_no,
-    .LocalGet(3),
-    .I32Const(5),
-    .I32LeS,
-    .If(.None, [.I32Const(1), .Return], []),
-  ])
-    .concat(last_child)
-    .concat([.LocalGet(3), .I32Const(5), .I32Sub, .LocalSet(3), .Br("down")])
-  .{
-    name: "is_even${f.suffix}",
-    params: [f.vec_null()],
-    results: [.I32],
-    locals: [.I32, .Ref(true, .Named(t_NODE)), .I32],
-    body: field(f, pv_LEN)
-      .concat(field(f, pv_TAIL))
-      .concat([.ArrayLen, .I32Sub, .LocalSet(1), .LocalGet(1), .I32Const(31), .I32And, answer_no])
-      .concat(field(f, pv_ROOT))
-      .append(.LocalSet(2))
-      .concat(field(f, pv_SHIFT))
-      .concat([.LocalSet(3), .Loop("down", .None, down), .Unreachable]),
   }
 }
 

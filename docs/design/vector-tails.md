@@ -20,7 +20,7 @@ This is for vectors whose elements are references. `Vector<Int>`, `Float`, `Bool
 arrays while they have one owner and grow in place, see
 [runtime-uniqueness.md](../plans/runtime-uniqueness.md).
 
-## Append
+## Append with other versions
 
 The header of a vector holds the length of its tail. An append looks at the slot after its last
 element:
@@ -36,7 +36,9 @@ Only the state of the vector decides. There is no analysis, and it does not matt
 is written.
 
 **Why no version changes.** Only an owner writes to a slot that has an element, and an array that two
-versions share has no owner. An append writes each slot at most once, and only a slot behind the last element of every version. No operation reads at or behind its own `tail_len`.
+versions share has no owner. An append without an owner fills only a slot that is behind the last
+element of every version, and no such slot becomes free again. No operation reads at or behind its
+own `tail_len`.
 
 **Why the old header gets the new array.** Without that, many appends to the same full vector would
 each make an array with room that nobody uses. With it the first makes the room, and the second finds
@@ -45,6 +47,46 @@ that change cannot be seen.
 
 **Growth.** The first element gets an array of one slot, since many vectors never have a second. The
 next has 4 slots, and then the size doubles up to 32.
+
+## Growing and shrinking with one owner
+
+A vector that nothing else leads to can own its tail and parts of its tree, see
+[runtime-uniqueness.md](../plans/runtime-uniqueness.md). The header has a mark for the tail and one
+for the root, and each node a bit for each child. The compiler takes the marks away where the vector gets
+a second name, or goes where the compiler does not follow it, such as into a container or a closure. As long as the marks are there, `append`
+and `drop_last` work in place, so a vector can be used as a stack without copies:
+
+| Operation on an owned tail | What it does |
+| --- | --- |
+| `append`, a slot is left | stores the element and raises both lengths in the header |
+| `append` at the end of the array, below 32 slots | moves to a longer array, in the same header |
+| `append` to 32 elements | hangs the full tail into the tree, in the nodes that are owned, and starts a new one |
+| `drop_last` | sets the slot to null and lowers both lengths. The array and its room stay |
+| `drop_last` of the only element in the tail | takes the last leaf out of the tree and makes it the tail |
+
+**The free slots of an owned array are null.** So nothing keeps the removed element alive. It also
+means that a vector can lose its owner at any time: an append that then looks for a free slot finds
+exactly those behind the last element.
+
+**Without an owner** `drop_last` copies the elements that stay into an array of exactly their number,
+and that new array is owned by the result. The next steps work in place, until the vector is shared
+again. The old array is not touched. It still has the removed element, which the old
+version needs. Lowering the length without a copy would keep the removed element alive in the new
+version, and the next append would find its slot taken and copy anyway.
+
+**Between the tail and the tree** each node has its own answer. An owned node is changed, any other on
+the way to the last leaf is copied, and the copy is owned by its parent. The copies do not own
+their other children, since the old version has these as well. A leaf that comes out of the tree is
+used as it is if every link to it is owned, and is copied if not.
+
+This is only for even trees, where the digits of an index tell the way. The others go the way without an
+owner here, about once in 32 steps, and only the new tail is owned. `concat` and `slice` make uneven trees,
+and so do `collect` and appends without an owner from the 33rd leaf on, since they join trees in a way that
+splits a full node into two halves. An owner that grows by `append` keeps its tree even.
+
+**Which vectors take part.** Asking for the owner costs a little, so the compiler does it only for types
+of vectors that the program also writes to or shortens. A vector that only ever grows appends as
+described above.
 
 ## Elements that are null
 
@@ -67,18 +109,18 @@ is a small number. A host object is never null, since the check for that is at t
 | --- | --- |
 | `set` | a copy without the elements of longer versions, and with at most four free slots |
 | `slice` that keeps the end, `concat` whose second part is a tree | the same array and `tail_len`. It is one more version |
-| `drop_last`, and `slice` that cuts the end | an exact copy |
+| `drop_last` without an owner, and `slice` that cuts the end | an exact copy |
 | `concat` with a short second part, loops that append, `collect`, literals, `Vector.make`, conversions | an array of exactly the length |
 | a tail that becomes a leaf | without room, since a leaf has as many elements as slots. The source gets the exact array too, so it is copied only once |
 
-`drop_last` could share the array and only lower `tail_len`. It would then keep the removed element
-alive, and the next append would find its slot taken and copy anyway. So it copies, like before.
+`slice(0, n - 1)` and what is made of it, such as `take`, do not work in place. `pop` ends in `drop_last`,
+but its result goes into a tuple, so the shorter vector has no owner afterwards and the next `pop` copies the tail again.
 
-A write in place needs a vector that owns its tail. Appending gives that up, for the source and the
-result.
+The append of a vector without an owner gives no owner to the result, since the source may have the same array.
 
 ## Memory
 
+- A vector with one owner keeps its room when it gets shorter, up to 32 slots, also when it is empty.
 - A tail that has grown has up to 15 unused slots of 8 bytes. 200,000 vectors of 17 elements that were
   built through a helper take 73 MB instead of 49.
 - An old version keeps the elements of longer versions alive that are in the same array, up to 31.

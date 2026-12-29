@@ -14,8 +14,10 @@ ELEMENTS = {
     'Bool': ('n % 3 == 0', 'if x { 1 } else { 0 }', lambda n: int(n % 3 == 0)),
     'Byte': ('Byte.from_int(n % 256).unwrap_or(0)', 'x.to_int()', lambda n: n % 256),
     'String': ('"${n}"', 'x.len()', lambda n: len(str(n))),
+    'Item': ('Item.{ n }', 'x.n', lambda n: n),
 }
-HEAD = '''type X = TYPE
+HEAD = '''type Item = .{ n: Int }
+type X = TYPE
 fn make(n: Int) X { MAKE }
 fn read(x: X) Int { READ }
 fn sum(v: Vector<X>) Int {
@@ -35,6 +37,18 @@ v
 }
 fn shrink(v: Vector<X>, n: Int) Vector<X> {
 for i in 0..n { v = .drop_last() }
+v
+}
+fn stack(v: Vector<X>, from: Int, n: Int, up: Int, down: Int) Vector<X> {
+old := v
+for i in 0..n {
+if i % (up + down) < up { v = .append(make(from + i)) } else { v = .drop_last() }
+if i % 50 == 20 {
+println("${sum(old)}")
+old = v
+}
+}
+println("${sum(old)}")
 v
 }
 fn fill(v: Vector<X>, a: Int, b: Int, from: Int) Vector<X> {
@@ -91,7 +105,7 @@ class Case:
             # Cuts the tree and keeps the last elements where they are.
             i = r.randint(1, n - 33)
             return f'{name}.slice({i}, {n})', v[i:]
-        k = r.choice(['slice', 'slice', 'concat', 'concat', 'grow', 'shrink', 'fill', 'set', 'swap', 'same'])
+        k = r.choice(['slice', 'slice', 'concat', 'concat', 'grow', 'shrink', 'stack', 'stack', 'fill', 'set', 'swap', 'same'])
         a = self.number()
         if k == 'concat':
             other, w = r.choice(self.versions) if r.random() < .7 else self.fresh(self.most // 3)
@@ -103,6 +117,19 @@ class Case:
         if k == 'shrink':
             m = r.randint(0, min(n, 70))
             return f'shrink({name}, {m})', v[:n - m]
+        if k == 'stack' and n <= 5000:
+            m, up, down = self.size(150), r.choice([1, 2, 40, 70]), r.choice([1, 2, 40, 70])
+            w, old = list(v), list(v)
+            for i in range(m):
+                if i % (up + down) < up:
+                    w.append(self.make(a + i))
+                else:
+                    w = w[:-1]
+                if i % 50 == 20:
+                    self.printed.append(f'{checksum(old)}\n')
+                    old = list(w)
+            self.printed.append(f'{checksum(old)}\n')
+            return f'stack({name}, {a}, {m}, {up}, {down})', w
         i, j = sorted((r.randint(0, n), r.randint(0, n)))
         if k == 'fill':
             return f'fill({name}, {i}, {j}, {a})', v[:i] + [self.make(a + q) for q in range(i, j)] + v[j:]

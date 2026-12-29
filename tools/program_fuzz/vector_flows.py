@@ -1,4 +1,4 @@
-"""Vectors of Int, Float, Bool and Byte that move between functions and modules.
+"""Vectors of Int, Float, Bool, Byte and String that move between functions and modules.
 
 They pass through generic functions, records, enums, closures, cells, dicts and tasks of another
 module, and keep old versions beside updated ones. The same statements are emitted in Python
@@ -14,6 +14,7 @@ EL = {
     'Float': ('Int.to_float(n)', 'Float.to_int(x)', lambda n: n),
     'Bool': ('n % 2 == 1', 'if x { 1 } else { 0 }', lambda n: n % 2),
     'Byte': ('case Byte.from_int(n % 256) { .Some(b) => b, .None => error("b") }', 'x.to_int()', lambda n: n % 256),
+    'String': ('"${n}"', 'Int.from_string(x).unwrap()', lambda n: n),
 }
 LIB = '''pub type X = %s
 pub fn e(n: Int) %s { %s }
@@ -39,6 +40,10 @@ pub fn grow<T>(v: Vector<T>, x: T, c: Int) Vector<T> {
   for i in 0..c { v = .append(x) }
   v
 }
+pub fn stack<T>(v: Vector<T>, x: T, c: Int) Vector<T> {
+  for i in 0..c { v = if i %% 3 < 2 { v.append(x) } else { v.drop_last() } }
+  v
+}
 pub fn fill<T>(v: Vector<T>, x: T) Vector<T> {
   for i in 0..v.len() { v[i] = x }
   v
@@ -59,7 +64,7 @@ pub fn setg(r: R) R {
   r
 }
 '''
-USE = '''use .lib.{e, n, h, rep, pick, grow, fill, rcur, two, setg, mkr, rr, gv, gr, gs, X, R, N, G, E, M}
+USE = '''use .lib.{e, n, h, rep, pick, grow, stack, fill, rcur, two, setg, mkr, rr, gv, gr, gs, X, R, N, G, E, M}
 '''
 PY = '''
 def e(n): return I(n)
@@ -78,6 +83,12 @@ def h(v):
 def rep(x,c): return [x]*c
 def pick(c,a,b): return a if c else b
 def grow(v,x,c): return list(v)+[x]*c
+def stack(v,x,c):
+  v=list(v)
+  for i in range(c):
+    if i%3<2: v.append(x)
+    else: v.pop()
+  return v
 def fill(v,x): return [x]*len(v)
 def rcur(v,d):
   if d==0: return v
@@ -250,8 +261,8 @@ class S:
         r = self.r
         vv = self.of(sc, 'v')
         mv = [x for x in vv if not x.startswith('q')]
-        k = r.choice(['new', 'new', 'asg', 'set', 'set', 'app', 'app', 'dep', 'rec', 'rup', 'rset', 'rapp', 'nest', 'nset', 'clo', 'iclo', 'tup', 'dtup', 'for', 'for', 'if', 'if', 'caseo', 'enum', 'itr', 'cell', 'dict', 'vv', 'task', 'ret', 'chain', 'swap', 'pr', 'gen', 'brk', 'vvset', 'optst'])
-        if not mv and k in ('asg', 'set', 'app', 'dep', 'chain', 'swap', 'itr'):
+        k = r.choice(['new', 'new', 'asg', 'set', 'set', 'app', 'app', 'stk', 'dep', 'rec', 'rup', 'rset', 'rapp', 'nest', 'nset', 'clo', 'iclo', 'tup', 'dtup', 'for', 'for', 'if', 'if', 'caseo', 'enum', 'itr', 'cell', 'dict', 'vv', 'task', 'ret', 'chain', 'swap', 'pr', 'gen', 'brk', 'vvset', 'optst'])
+        if not mv and k in ('asg', 'set', 'app', 'stk', 'dep', 'chain', 'swap', 'itr'):
             k = 'new'
         J = lambda t, p: ([t], [ind + p])
         if k == 'new':
@@ -272,6 +283,19 @@ class S:
             q = r.choice(mv)
             x, y = self.i(sc)
             return J(f'{q} = .append(e({x}))', f'{q}=ap({q},e({y}))')
+        if k == 'stk':
+            q = r.choice(mv)
+            x, y = self.i(sc)
+            m = r.choice([2, 5, 34])
+            if r.random() < .3:
+                return J(f'{q} = stack({q}, e({x}), {m})', f'{q}=stack({q},e({y}),{m})')
+            i = self.nm('i')
+            w = self.nm('v')
+            sc[w] = 'v'
+            return ([f'{w} := {q}', f'for {i} in 0..{m} {{', f'{q} = .append(e({i} + {x})).append(e({i}))', f'if {i} == 1 {{ {w} = {q} }}', '}',
+                     f'for {q}.len() > {w}.len() {{ {q} = .drop_last() }}'],
+                    [ind + f'{w}={q}', ind + f'for {i} in range({m}):', ind + f' {q}=ap(ap({q},e({i}+{y})),e({i}))', ind + f' if {i}==1: {w}={q}',
+                     ind + f'{q}={q}[:len({w})]'])
         if k == 'dep':
             q = r.choice(mv)
             w = self.nm('v')
@@ -470,7 +494,7 @@ class S:
 
 
 def generate(seed):
-    ty = list(EL)[seed % 4]
+    ty = list(EL)[seed % len(EL)]
     mk, rd, image = EL[ty]
     text, model = S(seed, ty).prog()
     printed = []

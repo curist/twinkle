@@ -74,6 +74,61 @@ test("an old version keeps the later elements in its array until it is gone", as
   assert.deepEqual(await alive(), []);
 });
 
+// Here nothing but the function has the vector, so that it changes in place.
+test("a vector that is used as a stack keeps only what is on it", async () => {
+  const source = (call) => `
+extern host {
+  type Node
+  fn node(n: Int) Node
+  fn check(at: Int) Void
+}
+// The code that waits has no element in a variable of its own.
+fn add(xs: Vector<Node>, from: Int, n: Int) Vector<Node> {
+  for i in from..from + n { xs = .append(host.node(i)) }
+  xs
+}
+fn run(size: Int, versions: Bool) Int {
+  xs := add([], 0, size)
+  old := if versions { xs } else { [] }
+  for i in 0..size {
+    xs = .drop_last()
+    if i % 13 == 0 or xs.len() % 32 < 2 { host.check(xs.len()) }
+  }
+  xs = add(xs, 1000, 1)
+  xs = add(xs, 1001, 40)
+  for _ in 0..40 { xs = .drop_last() }
+  host.check(xs.len())
+  xs.len() + old.len()
+}
+if ${call} == 0 { error("the vector is gone") }
+`;
+  for (const [size, versions] of [[70, false], [40, false], [20, false], [70, true]]) {
+    const refs = new Map();
+    const seen = [];
+    const node = (n) => {
+      const made = { n };
+      refs.set(Number(n), new WeakRef(made));
+      return made;
+    };
+    const check = async (length) => {
+      for (let i = 0; i < 2; i++) {
+        await new Promise((done) => setImmediate(done));
+        gc();
+      }
+      seen.push([Number(length), [...refs].filter(([, ref]) => ref.deref()).map(([n]) => n)]);
+    };
+    // Code at the top level can wait for the host.
+    const bytes = await compile({ source: source(`run(${size}, ${versions})`) }, { lib: true });
+    await loadLib(bytes, { imports: { host: { node: { fn: node, sync: true }, check: { fn: check } } } });
+    const last = seen.pop();
+    const all = [...Array(size).keys()];
+    for (const [length, alive] of seen) {
+      assert.deepEqual(alive, versions ? all : all.slice(0, length), `${size} down to ${length}`);
+    }
+    assert.deepEqual(last[1], versions ? [...all, 1000] : [1000]);
+  }
+});
+
 test("a list from the host may have null where a Void is", async () => {
   const source = `
 pub fn versions(xs: Vector<Void>) Vector<Int> {
