@@ -334,6 +334,19 @@ fn set_prelude_function_origins(
   env
 }
 
+// `Set` has no declaration that could say `opaque`. Only the module of its methods uses its field.
+fn hide_set_fields(env: ResolvedEnv, prelude_dir: String, canonical_roots: imports.CanonicalRoots) ResolvedEnv {
+  case env.type_index["Set"] {
+    .Some(i) => {
+      env.types[i].opaque_in = .Some(
+        imports.canonical_module_path(path.join(prelude_dir, "set.tw"), canonical_roots),
+      )
+      env
+    },
+    .None => env,
+  }
+}
+
 fn bind_public_free_builtins(env: ResolvedEnv) ResolvedEnv {
   for name in [
     // Public print/error sinks bind to the generic prelude wrappers in
@@ -424,6 +437,7 @@ pub fn builtin_env() ResolvedEnv {
   // the builtin environment so internal/prelude modules can link through the
   // same imported-function identity model as user modules.
   env = set_prelude_function_origins(env, prelude_groups, prelude_dir, canonical_roots)
+  env = hide_set_fields(env, prelude_dir, canonical_roots)
 
   // Register methods derived from signature groups and prelude modules.
   env = register_methods_from_groups(env, groups)

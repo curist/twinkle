@@ -22,7 +22,8 @@ in Twinkle itself.
 - **Records and enums:** Nominal records, exhaustive pattern matching, and generics form the core data model.
 - **Persistent collections:** `Vector` and `Dict` are ordinary values with ergonomic update and method syntax.
 - **Typed control flow:** `Option`, `Result`, `try`, loops, early returns, and `case` expressions work together.
-- **Module-defined APIs:** Functions can be called as methods, and contracts support interpolation, equality, and ordering.
+- **Module-defined APIs:** Functions can be called as methods, and contracts support interpolation, equality, ordering, indexing, and `for` loops.
+- **Opaque types:** `pub opaque type` exports a type and keeps its fields or variants private to its module.
 
 ## Quick Example
 
@@ -77,7 +78,7 @@ case complete_named(todos, "build") {
 
 - **[Language Specification](docs/spec.md):** complete language reference
 - **[API Reference](docs/API.md):** built-in and standard-library APIs
-- **[Contracts Reference](docs/contracts.md):** `Stringify`, `Eq`, and `Ord`
+- **[Contracts Reference](docs/contracts.md):** `Stringify`, `Eq`, `Ord`, and the contracts for indexing, slicing, and `for`
 - **[Contract Design Notes](docs/design/contracts.md):** rationale and design details
 - **[Grammar](docs/grammar.ebnf):** formal EBNF grammar
 - **[Examples](examples/):** sample Twinkle programs

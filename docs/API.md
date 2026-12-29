@@ -526,7 +526,7 @@ Qualified forms (`Dict.values`, etc.) also work.
 
 ## Set\<K\>
 
-Persistent set backed by a `Dict<K, Void>`. Elements must be `Int`, `String`, or
+`opaque Set<K>` is a persistent set that uses a `Dict<K, Void>`. Elements must be `Int`, `String`, or
 `Byte` (the same key constraint as `Dict`). Insertion order of first insertion is
 preserved, so `to_vector` and iteration are deterministic. No import needed.
 

@@ -5796,10 +5796,7 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
       case zonked_base {
         .Named(tid, type_args) => {
           case br.ctx.hidden_member(tid, field_name, lhs.name_span) {
-            .Some(err) => {
-              rr := br.ctx.synth(rhs, br.diags.append(err))
-              return .{ ty: .Void, ctx: rr.ctx, diags: rr.diags }
-            },
+            .Some(err) => return .{ ty: .Void, ctx: br.ctx, diags: br.diags.append(err) },
             .None => {},
           }
 

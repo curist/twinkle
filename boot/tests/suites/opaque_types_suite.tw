@@ -616,6 +616,31 @@ fn test_cycle() Void!String {
   .Ok({})
 }
 
+// `Set` has no declaration in a source file.
+fn test_set() Void!String {
+  for (source, action) in [
+    ("x := Set.from_vector([1]).entries", "use field `entries`"),
+    ("s := Set.from_vector([1])\ns.entries = Dict.new()", "use field `entries`"),
+    ("s: Set<Int> = .{ entries: Dict.new() }", literal),
+    ("s: Set<Int> = Set.{ entries: Dict.new() }", literal),
+  ] {
+    try assert.equal(
+      (source, errors(source)),
+      (source, ["`Set` is opaque: only module `set` can ${action}"]),
+    )
+  }
+
+  runs(
+    "set",
+    \\s := Set.from_vector([1, 2]).insert(3)
+    \\sum := 0
+    \\for x in s { sum = sum + x }
+    \\if sum != 6 or s != Set.from_vector([3, 2, 1]) or !s.contains(2) { error("set") }
+    \\
+    ,
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("opaque types")
@@ -816,6 +841,7 @@ pub fn suite() runner.Suite {
     .test("missing arms do not name variants", test_missing_arms_do_not_name_variants)
     .test("a name that does not exist is another error", test_names_that_do_not_exist)
     .test("the error names functions of the module", test_message)
+    .test("a set is opaque", test_set)
     .test("wrong declarations have their own errors", test_wrong_declarations)
     .test("`opaque` stays a name", test_opaque_as_a_name)
     .test("the formatter keeps `opaque`", test_format)
