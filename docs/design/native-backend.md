@@ -918,12 +918,13 @@ After stage 2:
 1. The speed jobs that are built already are measured, and stay or go.
 2. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
    comes before tasks.
-3. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
+3. More speed, from [the ideas below](#all-ideas-in-one-table) and [the papers](#papers-that-fit), as long as measurements show clear gains.
+4. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
    something that Wasm cannot do.
-4. `twk` without Deno, then releases.
+5. `twk` without Deno, then releases.
 
 Robustness is work of its own and not a by-product: a clear error for a stack overflow and for everything that is not supported, and programs that
-run for hours without growing. More speed can go on beside all of this.
+run for hours without growing. Later ideas for speed can go on beside all of this.
 
 Callbacks, structs, generated bindings, threads and layouts come after stage 6, or when a program needs them.
 
