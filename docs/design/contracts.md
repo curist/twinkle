@@ -231,28 +231,28 @@ The explicit bound keeps generic APIs honest and exportable.
 The current builtin contract reference lives in [../contracts.md](../contracts.md).
 
 The language should add new contracts only when they correspond to canonical,
-widely useful behavior. Planned contracts — specified in
-[../plans/access-contracts.md](../plans/archive/access-contracts.md) — give Twinkle a
-single general access pattern over `Vector`/`String`/`View`/`Stack`:
+widely useful behavior. Next to the value contracts `Stringify`, `Eq` and `Ord`, the access
+contracts give a single general access pattern over `Vector`, `String`, `View` and
+user-defined collections:
 
 * `IndexRead<E>` — `len` + indexed read
-* `IntoIterator<E>` — backs `for x in`
+* `IntoIterator<E>` — iteration through `iter`
 * `IndexWrite<E>` — indexed set / append
-* `Sliceable` — Self-returning sub-window (Self-only; fits the current model)
+* `Sliceable` — Self-returning sub-window
 
-The `<E>`-carrying ones require the parameterized-contract extension below.
+The ones with an `<E>` are parameterized, as described below.
 
 ---
 
-## Parameterized Contracts (planned)
+## Parameterized Contracts
 
-The three current contracts (`Stringify`, `Eq`, `Ord`) are **Self-only**: their
-required methods mention only `Self`, `Int`, `Bool`, etc. That is why they need no
-notion of an associated element type.
+`Stringify`, `Eq`, `Ord` and `Sliceable` are **Self-only**: their required methods
+mention only `Self`, `Int`, `Bool`, etc. That is why they need no notion of an
+associated element type.
 
 General access (`IndexRead`, `IntoIterator`, `IndexWrite`) needs to name the
 **element type a container yields**, which is determined by the container but is
-not `Self`. Rather than adding associated types (a non-goal), Twinkle plans the
+not `Self`. Rather than adding associated types (a non-goal), Twinkle has the
 smallest sufficient extension:
 
 * A contract may take **type parameters** — `IndexRead<E>`.
@@ -275,21 +275,9 @@ Full design and the contract definitions live in
 
 Contracts may also back selected language surface forms.
 
-### Current syntax-backed contracts
-
-Some language surface forms are typechecked through contracts, such as string
-interpolation and comparison operators. The current mapping is listed in
+String interpolation, comparison operators, indexing, slicing and loops are
+typechecked through contracts. The current mapping is listed in
 [../contracts.md](../contracts.md).
-
-### Future syntax-backed contracts
-
-If Twinkle later generalizes more surface syntax, contracts provide a natural
-vocabulary:
-
-* `for x in value` could require `IntoIterator<E>`
-* slicing syntax could require `Sliceable`
-
-(both specified in [../plans/access-contracts.md](../plans/archive/access-contracts.md))
 
 Contracts therefore serve two roles:
 
@@ -323,55 +311,75 @@ builtin generic types.
 
 ## User-Defined Contracts
 
-User-defined contract declarations are a plausible extension of this model, but
-are not required by the core design.
+**Decision (2026-12-29): programs cannot declare contracts, and this stays so until a program
+needs it.** What the builtin contracts give should be open to every type, though: see
+[Equal treatment of user types](#equal-treatment-of-user-types).
 
-If Twinkle later adds them, they should remain subject to the same limits as
-builtin contracts:
+### Why not
 
-* satisfied through inherent methods,
-* static only,
-* no separate impl blocks,
-* no dynamic dispatch,
-* no retroactive conformance.
+The reasons are not the cost of compiling or the work in the compiler. A proof is a method
+lookup and a unification, whoever declared the contract, and most of the machinery is
+generic already. Twinkle stays simple because it has no `impl` blocks, no instance search and
+no dynamic dispatch, and contracts of programs could keep to that.
 
-Possible future syntax:
+The reason is that no program was found that is better with them. The best candidate was the
+JSON that the language server writes. In a sketch, plain functions with a small builder were
+simpler than an `Encode` contract:
 
-```tw
-contract Parseable {
-  fn parse(self, input: String) Result<Self, String>
-}
-```
+* Many values cannot encode themselves. A symbol needs the line index of its file, and a method
+  `encode(self, out)` has no place for that.
+* The types belong to other modules, which would have to know about LSP. Otherwise a second set
+  of types is needed, and conversions into it.
 
-### Important limitation
+This is one case, and a hard one for contracts. It says little about types that belong to the
+program and need no context.
 
-Because satisfaction is tied to inherent methods, a user can make **their own
-types** satisfy an existing contract, but cannot retroactively make a foreign or
-builtin type satisfy that contract outside the type's defining module.
+So the line is: **records of functions where the caller chooses the behavior, contracts where
+syntax needs one obvious answer.**
 
-This is a deliberate tradeoff. It preserves canonical, local, predictable
-conformance and avoids coherence problems.
+### What would reopen this
+
+A program whose generic code needs several operations of the types of its caller, where passing
+functions gets painful.
 
 ### Open questions
 
-User-defined contracts are deferred until real programs need them. These
-questions should be answered before they are built:
+These need an answer before contracts of programs are built:
 
-* **Builtin types cannot join.** Under the limitation above, a user-declared
-  `ToJson` could be satisfied by the user's own records, but not by `Int`,
-  `String` or `Vector<T>`, so most containers of plain data would be excluded
-  too. One option is to let the module that declares a contract also supply it
-  for builtin types. That relaxes "no retroactive conformance", so it needs rules
-  that keep conformance unique and independent of imports.
-* **Requirements without a receiver.** The `Parseable` sketch takes a `self`, so
-  a value is needed before one can be parsed. The useful form is a function
-  selected by the type alone, such as `T.parse(input)`. Contracts are currently
-  described only in terms of methods on a receiver.
-* **Accidental conformance.** A type satisfies a contract by having methods with
-  the right names and shapes, whether or not its author meant it to. This is
-  tolerable for a few well-known builtin contracts, but riskier once any module
-  can declare one. The design should either accept this explicitly or say how a
-  type states its intent without an `impl` block.
+* **Builtin types cannot join.** The user's own records could satisfy a `ToJson`, but not
+  `Int`, `String` or `Vector<T>`. Letting the module of a contract supply it for other types
+  relaxes "no retroactive conformance". Roc avoids the question for serialization: the builtin
+  types have one method that takes the format as an argument, and each format is a type with
+  methods of its own.
+* **Generic requirements.** That approach needs a contract method with a type parameter of its
+  own, as in `encode<F: Format>(self, out: F) F`. Contracts cannot express this today.
+* **Equal method names.** If two bounds of a type parameter require a method of the same name,
+  the first one is taken. No two builtin contracts do, but this would have to be an error.
+* **Requirements without a receiver.** Parsing needs a function selected by the type alone, such
+  as `T.parse(input)`. Contracts are described only in terms of methods on a receiver.
+* **Accidental conformance.** A type satisfies a contract by having methods with the right names
+  and shapes, whether or not its author meant it to, and private methods count. Roc accepts the
+  same for its named sets of methods.
+
+### Other languages
+
+* **Gleam** has nothing of the kind and passes functions.
+* **Roc** is the closest: a type joins by having the methods, and programs can name a set of them.
+* **Swift** declares conformance explicitly, also for types and protocols of other modules. Two
+  libraries can then conflict, which it now warns about.
+* **OCaml** passes modules explicitly, so nothing is searched and nothing conflicts. Its operators
+  do not extend to the types of a program. Records of functions are the small form of this.
+
+## Equal treatment of user types
+
+A type that satisfies a builtin contract gets what the contract backs, whoever defined the type.
+`for x in c`, `c[i]`, `c[i] = v` and `c[a..b]` on a value of a user-defined type use its `at` and
+`len`, `iter`, `set_at` and `slice`, as they do in a generic function that takes it. No type has a
+rule because of its name, except for those that do not go by a contract: `Range`, `Iterator`, and
+`Vector`, `String` and `Dict` with their direct reads and writes.
+
+The builtin contracts stay a list in the compiler. A declaration syntax that only the prelude may
+use would give programs nothing.
 
 ---
 

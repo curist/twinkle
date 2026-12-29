@@ -42,6 +42,7 @@ use .suites.checker_suite
 use .suites.codegen_emit_suite
 use .suites.codegen_integration_suite
 use .suites.contract_method_suite
+use .suites.contract_syntax_suite
 use .suites.core_fold_suite
 use .suites.core_ir_suite
 use .suites.cyclic_alias_suite
@@ -279,6 +280,7 @@ runner.run_all([
   iterator_loops_suite.suite(),
   short_forms_suite.suite(),
   contract_method_suite.suite(),
+  contract_syntax_suite.suite(),
   index_write_suite.suite(),
   fixture_output_suite.suite(),
   function_value_suite.suite(),

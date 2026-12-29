@@ -78,6 +78,65 @@ fn test_errors_of_the_program() Result<Void, String> {
   .Ok({})
 }
 
+// Loops and `c[i]` use the methods of a type of another module without naming them, private ones
+// too, so an edit of those shows where they are used.
+fn test_errors_of_syntax_on_other_types() Result<Void, String> {
+  entry := "file:///tmp/syntax-main.tw"
+  lib := "file:///tmp/syntax_lib.tw"
+  bag :=
+    \\pub type Bag<T> = .{ xs: Vector<T> }
+    \\fn len<T>(b: Bag<T>) Int { b.xs.len() }
+    \\fn at<T>(b: Bag<T>, i: Int) T { b.xs[i] }
+    \\
+  hashing := bag.replace("{ b.xs[i] }", "{ Set.from_vector(b.xs).to_vector()[i] }")
+  ordered := bag.replace("at<T>", "at<T: Ord>")
+  renamed := bag.replace("at<T>", "nth<T>")
+  read := fn(x: String) {
+    "use syntax_lib as l\nb := l.Bag.{ xs: [${x}] }\nprintln(b[0])\n"
+  }
+  loop := fn(x: String) {
+    "use syntax_lib as l\nfor x in l.Bag.{ xs: [${x}] } { println(x) }\n"
+  }
+  store := cache.empty()
+
+  for (main_text, lib_text, expected), i in [
+    (read("1.5"), bag, []),
+    (read("1.5"), renamed, [(entry, "`Bag<Float>` has no `at`")]),
+    (read("1.5"), bag, []),
+    (read("1.5"), hashing, [(entry, "cannot be an element of a `Set`")]),
+    (read("true"), ordered, [(entry, "type Bool does not satisfy Ord")]),
+    (loop("true"), ordered, [(entry, "type Bool does not satisfy Ord")]),
+    (loop("true"), bag, []),
+    (loop("1.5"), hashing, [(entry, "cannot be an element of a `Set`")]),
+    (loop("1"), hashing, []),
+    (loop("1"), renamed, [(entry, "not iterable")]),
+  ] {
+    result := diagnostics.analyze_workspace(
+      store,
+      .{
+        entry_uri: entry,
+        project_root: "/tmp",
+        open_documents: [doc(entry, main_text, i + 1), doc(lib, lib_text, i + 1)],
+      },
+    )
+    store = result.cache
+    found := collect d in result.diagnostics {
+      if d.severity != .Error {
+        continue
+      }
+
+      (d.uri, d.message)
+    }
+
+    if found.len() != expected.len()
+      or found.any(fn(e) { !expected.any(fn(x) { x._0 == e._0 and e._1.contains(x._1) }) }) {
+      return .Err("step ${i}: ${found}, not ${expected}")
+    }
+  }
+
+  .Ok({})
+}
+
 fn checked_again(
   first: diagnostics.WorkspaceAnalysisResult,
   second: diagnostics.WorkspaceAnalysisResult,
@@ -191,6 +250,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("query diagnostics")
     .test("errors of the program", test_errors_of_the_program)
+    .test("errors of syntax on types of other modules", test_errors_of_syntax_on_other_types)
     .test("modules checked again after an edit", test_modules_checked_again)
     .test("the position of an error of the program", test_position_of_an_error_of_the_program)
     .test(

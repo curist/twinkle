@@ -953,6 +953,24 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "hover in a loop over a type of the program shows the types of its elements",
+      fn() {
+        bag :=
+          \\type Bag<T> = .{ xs: Vector<T> }
+          \\fn len<T>(b: Bag<T>) Int { b.xs.len() }
+          \\fn at<T>(b: Bag<T>, i: Int) T { b.xs[i] }
+          \\type Once = .{ n: Float }
+          \\fn iter(o: Once) Iterator<Float> { Iterator.unfold(o.n, fn(_) { UnfoldStep.Done }) }
+          \\
+        check_marked_hovers(
+          bag.concat(
+            "b := Bag.{ xs: [\"a\"] }\nfor §x§, §i§ in b {}\nys := collect §y§ in Once.{ n: 1.5 } { §y§ }\n§z§ := b[0]\n",
+          ),
+          [.Some("String"), .Some("Int"), .Some("Float"), .Some("Float"), .Some("String")],
+        )
+      },
+    )
+    .test(
       "hover on a variant pattern highlights the name of the variant",
       fn() {
         check_marked_hovers(

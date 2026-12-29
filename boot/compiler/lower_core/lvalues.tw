@@ -12,8 +12,8 @@
 //!     b := g()
 //!     w = set(w, a, set(row, b, set(row[b], 0, x)))
 //!
-//! In generic code, `c[i]` may call the `at` of a user's type, and `c[i] = x` its `set_at`.
-//! A part of the target that `at` returns is therefore also kept in a local.
+//! `c[i]` may call the `at` of a type of the program, and `c[i] = x` its `set_at`. A part of
+//! the target that `at` returns is therefore also kept in a local.
 //!
 //! What an index applies to is read before it, so `w[a]` fails before `g` runs. A
 //! variable in the target that may change while a later index runs is copied first.
@@ -213,9 +213,10 @@ fn bind_base(out: TargetBindings, base: Expr, lower_expr_fn: fn(LowerCtx, Expr) 
 
   // The `at` of a contract can be a function of the program, so it runs once.
   case base.kind {
-    .Index(collection, _) => case out.ctx.expr_type(collection) {
-      .Var(_) => out.bind_read(base, lower_expr_fn),
-      _ => out,
+    .Index(collection, _) => if out.ctx.expr_type(collection).has_contract_syntax() {
+      out.bind_read(base, lower_expr_fn)
+    } else {
+      out
     },
     _ => out,
   }
@@ -336,9 +337,12 @@ fn replace_at(ctx: LowerCtx, old: CoreExpr, index: CoreExpr, value: CoreExpr, s:
   }
   ty := old.ty
   kind := case ty {
-    .Var(_) => CoreExprKind.ContractCall(.IndexWrite, "set_at", old, [index, value]),
     .Dict(_, _) => builtin(ctx.builtins.method_id("Dict", "set")),
-    _ => builtin(ctx.builtins.id("vector$set_unsafe")),
+    _ => if ty.has_contract_syntax() {
+      CoreExprKind.ContractCall(.IndexWrite, "set_at", old, [index, value])
+    } else {
+      builtin(ctx.builtins.id("vector$set_unsafe"))
+    },
   }
   .{ kind, ty, span: s }
 }

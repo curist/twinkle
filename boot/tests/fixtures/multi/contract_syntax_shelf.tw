@@ -1,0 +1,37 @@
+// `Shelf` and `Queue` give their elements through private methods.
+pub type Shelf<T> = .{ books: Vector<T>, writes: Int }
+
+pub fn shelf<T>(books: Vector<T>) Shelf<T> {
+  .{ books, writes: 0 }
+}
+
+fn len<T>(s: Shelf<T>) Int {
+  s.books.len()
+}
+
+fn at<T>(s: Shelf<T>, i: Int) T {
+  s.books[i]
+}
+
+fn set_at<T>(s: Shelf<T>, i: Int, v: T) Shelf<T> {
+  .{ books: s.books.set_at(i, v), writes: s.writes + 1 }
+}
+
+fn append<T>(s: Shelf<T>, v: T) Shelf<T> {
+  .{ books: s.books.append(v), writes: s.writes }
+}
+
+pub type Queue = .{ first: Int, last: Int }
+
+fn iter(q: Queue) Iterator<Int> {
+  Iterator.unfold(
+    q.first,
+    fn(i) {
+      if i <= q.last {
+        UnfoldStep.Yield(i, i + 1)
+      } else {
+        .Done
+      }
+    },
+  )
+}

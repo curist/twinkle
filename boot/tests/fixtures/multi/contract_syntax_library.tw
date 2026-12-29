@@ -1,0 +1,8 @@
+// Passes on types that the entry does not import.
+use .contract_syntax_shelf.{Queue, Shelf, shelf}
+
+pub type Library = .{ shelf: Shelf<Shelf<Int>>, queue: Queue }
+
+pub fn library() Library {
+  .{ shelf: shelf([shelf([1, 2]), shelf([3])]), queue: .{ first: 4, last: 6 } }
+}

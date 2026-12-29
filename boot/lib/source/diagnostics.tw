@@ -40,9 +40,9 @@ pub type ErrorDiag = {
   DuplicateField(.{ span: Span, name: String, first: Span }),
   InfiniteType(.{ span: Span }),
   NoField(.{ span: Span, name: String, ty: MonoType }),
-  NotIterable(.{ span: Span, ty: MonoType }),
+  NotIterable(.{ span: Span, ty: MonoType, help_lines: Vector<String> }),
   // `missing_bound` is the contract that a type parameter would need.
-  NotIndexable(.{ span: Span, ty: MonoType, missing_bound: String? }),
+  NotIndexable(.{ span: Span, ty: MonoType, missing_bound: String?, help_lines: Vector<String> }),
   NoMethod(.{ span: Span, ty: MonoType, name: String }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String }),
@@ -58,7 +58,6 @@ pub type ErrorDiag = {
   ByteOutOfRange(.{ span: Span, value: Int }),
   InvalidScrutinee(.{ span: Span, ty: MonoType }),
   QualifierMismatch(.{ span: Span, qualifier: String, scrutinee_type: String }),
-  IteratorNoIndex(.{ span: Span }),
   PublicRebind(.{ span: Span, name: String }),
   // The variable is bound outside of the function or `defer` that the assignment is in.
   CapturedRebind(.{ span: Span, name: String, in_defer: Bool }),
@@ -164,7 +163,6 @@ pub fn span(kind: DiagKind) Span {
       .ByteOutOfRange(d) => d.span,
       .InvalidScrutinee(d) => d.span,
       .QualifierMismatch(d) => d.span,
-      .IteratorNoIndex(d) => d.span,
       .PublicRebind(d) => d.span,
       .CapturedRebind(d) => d.span,
       .ImportedRebind(d) => d.span,
@@ -243,7 +241,6 @@ pub fn message(kind: DiagKind) String {
       .ByteOutOfRange(d) => "integer literal ${d.value.to_string()} is out of range for Byte (0..255)",
       .InvalidScrutinee(d) => "cannot match on ${ty_to_string(d.ty)}: case scrutinee must be a sum type or primitive (Int, Bool, String)",
       .QualifierMismatch(d) => "qualifier ${d.qualifier} does not match scrutinee type ${d.scrutinee_type}",
-      .IteratorNoIndex(_) => "Iterator<T> does not support indexed bindings",
       .PublicRebind(d) => "cannot rebind public binding '${d.name}'",
       .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
       .ImportedRebind(d) => imported_rebind_title(d.name),
@@ -299,6 +296,8 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
   case kind {
     .Error(e) => case e {
       .ParseError(d) => d.help_lines,
+      .NotIterable(d) => d.help_lines,
+      .NotIndexable(d) => d.help_lines,
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .MissingImport(d) => missing_import_help(d.name, d.reason),
       .CannotSynthesize(d) => unknown_type_help(d.named),

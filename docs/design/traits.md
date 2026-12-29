@@ -82,36 +82,31 @@ All adapter logic is explicit in user code.
 
 ## `for` Over Collections
 
-The `for` syntax works with a closed set of built-in collection types. There is
-no "Iterable" trait that user types can implement.
+There is no "Iterable" trait. `for` has loops of its own for `Vector<T>`, `String`, `Range`,
+`Dict<K, V>` and `Iterator<T>`. For any other type it uses the access
+[contracts](contracts.md), which a type satisfies by having the methods:
 
-Supported types (see spec §12 for the authoritative list):
+* `len` and `at` (`IndexRead<E>`): the loop goes by index.
+* `iter` (`IntoIterator<E>`): the loop goes through the iterator. `Set<K>` and `Channel<T>` work
+  this way.
 
-* `Vector<T>` — lowered to an indexed loop over length
-* `String` — indexed loop over UTF-8 bytes (`str[i]` yields `Byte`)
-* `Range` — lowered to an integer loop over bounds
-* `Dict<K, V>` — lowered to iteration over key–value pairs
-* `Set<K>` — iteration in first-insertion order
-* `Iterator<T>` — lowered to repeated `next` calls
-* `Channel<T>` — drains received values until the channel is closed
-
-The compiler performs type-directed lowering. Any other type in `for x in coll`
-is a compile-time error. The exact IR is described in `docs/internals/ir.md`.
-
-To iterate over a custom type, users write a helper that returns a built-in
-collection or iterator:
+A type that satisfies neither is a compile-time error. Spec §12 has the authoritative list.
 
 ```tw
-fn tree_preorder_iter<T>(t: Tree<T>) Iterator<T> { ... }
+fn iter<T>(t: Tree<T>) Iterator<T> { ... }
 
-for x in tree_preorder_iter(t) {
+for x in tree {
   // ...
 }
 ```
 
-This is still the current model. If Twinkle later adopts an `IntoIterator`
-contract hook, it should remain grounded in inherent methods rather than a
-separate trait implementation system.
+Where the caller should choose the order, write functions that return an iterator instead:
+
+```tw
+for x in tree.in_postorder() {
+  // ...
+}
+```
 
 ---
 
@@ -181,7 +176,7 @@ fn sum_array(xs: Vector<Int>) Int {
 }
 ```
 
-Or use `Iterator<T>` for generic versions.
+For generic versions, use a bound such as `C: IndexRead<Int>`, or take an `Iterator<T>`.
 
 ---
 

@@ -177,20 +177,19 @@ fn in_loop(
       found = r.in_expr(found, expr, depth)
       ty := r.type_of(expr)
 
-      case ty {
-        // Without a collection there is no loop.
-        .Never => return found,
-        .Var(_) => {
-          reads := case r.checked.iterable_lowering[expr.id].map(fn(info) { info.kind }) {
-            .Some(.IntoIteratorContract) => ["iter"],
-            _ => ["at", "len"],
-          }
+      // Without a collection there is no loop.
+      if ty == .Never {
+        return found
+      }
 
-          for name in reads {
-            found = .uses_method(ty, name, span)
-          }
-        },
-        _ => {},
+      reads := case r.checked.iterable_lowering[expr.id].map(fn(info) { info.kind }) {
+        .Some(.IntoIteratorContract) => ["iter"],
+        .Some(.IndexReadContract) => ["at", "len"],
+        _ => [],
+      }
+
+      for name in reads {
+        found = .uses_method(ty, name, span)
       }
     },
     .None => {},
@@ -255,13 +254,12 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
         _ => "at",
       }
 
-      case r.type_of(base) {
-        .Var(_) => found.uses_method(r.type_of(base), name, expr.span),
-        ty => if name == "slice" {
-          found.uses_method(ty, name, expr.span)
-        } else {
-          found
-        },
+      ty := r.type_of(base)
+
+      if name == "slice" or ty.has_contract_syntax() {
+        found.uses_method(ty, name, expr.span)
+      } else {
+        found
       }
     },
     .StringInterp(parts) => parts.fold(
@@ -391,9 +389,10 @@ fn in_target(r: Reader, found: Found, target: Expr, depth: Int) Found {
     .Index(base, index) => {
       found = r.in_expr(r.in_expr(found, index, depth), base, depth)
 
-      case r.type_of(base) {
-        .Var(_) => found = .uses_method(r.type_of(base), "set_at", target.span),
-        _ => {},
+      ty := r.type_of(base)
+
+      if ty.has_contract_syntax() {
+        found = .uses_method(ty, "set_at", target.span)
       }
 
       r.in_target(found, base, depth)

@@ -90,7 +90,7 @@ pub fn lower_index(
 ) ExprOut {
   // `c[a..b]` — a range literal in index position is a `Sliceable` slice. Lower
   // it to a `Sliceable.slice` contract call uniformly (concrete receivers and
-  // `Sliceable`-bounded type vars alike); monomorphization resolves it to the
+  // type parameters alike); monomorphization resolves it to the
   // satisfier's `slice` (`vector$slice` / `string$slice` / `view$slice`) via the
   // method table. The checker (`synth_slice`) has already validated the receiver.
   case idx_expr.kind {
@@ -113,10 +113,10 @@ pub fn lower_index(
   br := lower_expr_fn(ctx, base_expr)
   ir := lower_expr_fn(br.ctx, idx_expr)
 
-  // `c[i]` over an `IndexRead<E>` bound is recorded as a contract call by the
-  // checker; lower it to `IndexRead.at(c, i)` so monomorphization resolves it
-  // to the satisfier's `at`. Concrete receivers (Vector/String/Dict) carry no
-  // such record and keep the direct `Index` op.
+  // `c[i]` by `IndexRead<E>` is recorded as a contract call by the checker; lower
+  // it to `IndexRead.at(c, i)` so monomorphization resolves it to the satisfier's
+  // `at`. `Vector`, `String` and `Dict` carry no such record and keep the direct
+  // `Index` op.
   case ir.ctx.method_calls[index_expr.id] {
     .Some(info) => case info.contract {
       .Some(contract) => return .{

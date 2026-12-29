@@ -1061,6 +1061,69 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "refuses to take away what `c[i]`, `c[i] = v` and loops use in another file",
+      fn() {
+        bag :=
+          \\pub type Bag = .{ n: Int }
+          \\fn «len»(b: Bag) Int { 1 }
+          \\fn «at»(b: Bag, i: Int) Int { b.n }
+          \\fn «set_at»(b: Bag, i: Int, v: Int) Bag { .{ n: v } }
+          \\fn append(b: Bag, v: Int) Bag { b }
+          \\pub type Once = .{ n: Int }
+          \\fn «iter»(o: Once) Iterator<Int> { Iterator.unfold(0, fn(_) { UnfoldStep.Done }) }
+          \\
+        only := fn(name: String) {
+          bag.replace("«", "").replace("»", "").replace("fn ${name}(", "fn «${name}»(")
+        }
+        use_in_main := fn(name: String, text: String) {
+          [("a", only(name)), ("main", "use .a\n${text}\n")]
+        }
+        try assert_refused(
+          use_in_main("at", "x := a.Bag.{ n: 1 }[0]"),
+          "nth",
+          "Can't rename `at` to `nth`: `main.tw` would have an error: not indexable",
+        )
+        try assert_refused(
+          use_in_main("len", "for x in a.Bag.{ n: 1 } {}"),
+          "size",
+          "Can't rename `len` to `size`: `main.tw` would have an error: not iterable",
+        )
+        try assert_refused(
+          use_in_main("set_at", "b := a.Bag.{ n: 1 }\nb[0] = 2"),
+          "put",
+          "Can't rename `set_at` to `put`: `main.tw` would have an error: not indexable",
+        )
+        assert_refused(
+          use_in_main("iter", "x := collect n in a.Once.{ n: 1 } { n }"),
+          "all",
+          "Can't rename `iter` to `all`: `main.tw` would have an error: not iterable",
+        )
+      },
+    )
+    .test(
+      "refuses to change what a loop goes by",
+      fn() {
+        bag := fn(name: String) {
+          \\pub type Bag = .{ n: Int }
+          \\fn len(b: Bag) Int { 1 }
+          \\fn «${name}»(b: Bag, i: Int) Int { b.n }
+          \\fn iter(b: Bag) Iterator<Int> { Iterator.unfold(0, fn(_) { UnfoldStep.Done }) }
+          \\
+        }
+        loop := ("main", "use .a\n\nfor x in a.Bag.{ n: 1 } {}\n")
+        try assert_refused(
+          [("a", bag("at")), loop],
+          "nth",
+          "Can't rename `at` to `nth`: the loop in `main.tw`, line 3, would use `iter` instead of `at`",
+        )
+        assert_refused(
+          [("a", bag("nth")), loop],
+          "at",
+          "Can't rename `nth` to `at`: the loop in `main.tw`, line 3, would use `at` instead of `iter`",
+        )
+      },
+    )
+    .test(
       "refuses a name that a local hides in another file",
       fn() {
         assert_refused(

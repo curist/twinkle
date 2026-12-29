@@ -635,6 +635,22 @@ pub fn remove_function_binding(env: ResolvedEnv, name: String) ResolvedEnv {
   env
 }
 
+/// Whether a type comes with the language, so that a program cannot give it methods.
+pub fn is_library_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_origins[tid.id] {
+    .Some(origin) => origin.starts_with("@std.") or origin.contains("/__twinkle_core/"),
+    .None => {
+      for i in env.own_types {
+        if env.types[i].id == tid {
+          return false
+        }
+      }
+
+      true
+    },
+  }
+}
+
 /// The module of a function that another module declares without `pub`. The compiler may call
 /// it for a contract, but the source of this module cannot name it.
 pub fn private_elsewhere(env: ResolvedEnv, sig: FunctionSig) String? {

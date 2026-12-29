@@ -121,11 +121,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("unknown field"),
     ),
-    .NotIterable(d) => simple_error(
-      "cannot iterate over `${fmt_ty(d.ty, ctx)}`",
-      d.span,
-      .Some("not iterable"),
-    ),
+    .NotIterable(d) => .{
+      severity: .Error,
+      title: "cannot iterate over `${fmt_ty(d.ty, ctx)}`",
+      labels: [primary(d.span, .Some("not iterable"))],
+      help_lines: d.help_lines,
+    },
     .NotIndexable(d) => {
       message := "cannot index into `${fmt_ty(d.ty, ctx)}`"
 
@@ -135,7 +136,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
           d.span,
           .Some("missing bound `${bound}`"),
         ),
-        .None => simple_error(message, d.span, .Some("not indexable")),
+        .None => .{
+          severity: .Error,
+          title: message,
+          labels: [primary(d.span, .Some("not indexable"))],
+          help_lines: d.help_lines,
+        },
       }
     },
     .NoMethod(d) => simple_error(
@@ -211,11 +217,6 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       "qualifier `${d.qualifier}` does not match scrutinee type `${d.scrutinee_type}`",
       d.span,
       .None,
-    ),
-    .IteratorNoIndex(d) => simple_error(
-      "Iterator<T> does not support indexed loop bindings",
-      d.span,
-      .Some("use `for x in iter` instead of `for x, i in iter`"),
     ),
     .PublicRebind(d) => .{
       severity: .Error,

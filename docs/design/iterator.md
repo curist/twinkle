@@ -1,8 +1,9 @@
 # Iterator Design
 
-Twinkle supports iteration over a closed set of built-in types (`Vector`,
-`String`, `Range`, `Dict`, `Set`, `Channel`) with type-directed lowering, plus a
-general-purpose `Iterator<T>` type for user-defined and streaming iteration.
+Twinkle iterates directly over some built-in types (`Vector`, `String`, `Range`,
+`Dict`) with type-directed lowering, over any type with `len` and `at` by index
+(`IndexRead`), and over any type with an `iter` method (`IntoIterator`, as `Set` and
+`Channel`). `iter` returns the general-purpose `Iterator<T>`, which also serves streaming.
 
 `Iterator<T>` is:
 

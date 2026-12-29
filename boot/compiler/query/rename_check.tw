@@ -6,8 +6,8 @@
 //! before. So whatever can hide, capture or clash is found, also what nobody thought of here.
 //! Rules only find the clashes that change no use and are no error.
 
-use compiler.ast.{Module, item_span}
-use compiler.contracts.{BuiltinContract}
+use compiler.ast.{Module, expr_starts, item_span}
+use compiler.contracts.{is_method_of_contract}
 use compiler.imports
 use compiler.lexer
 use compiler.query.cache
@@ -473,7 +473,7 @@ pub fn check_names(r: Rename, store: cache.Store, edits: Vector<RenameEdit>) Che
     .None => {},
   }
 
-  provides := r.is_contract_method(store)
+  provides := r.is_contract_method(store) or r.becomes_contract_method(store)
   is_type := r.target.kind == .Type or r.target.kind == .TypeParameter
   is_known_type := is_type
     and store
@@ -522,6 +522,13 @@ pub fn check_names(r: Rename, store: cache.Store, edits: Vector<RenameEdit>) Che
   case r.first_new_error(files, before.errors, after.errors) {
     .Some(text) => return refused(store, prefix.concat(text)),
     .None => {},
+  }
+
+  if provides {
+    case r.changed_loop(store, after.cache) {
+      .Some(text) => return refused(store, prefix.concat(text)),
+      .None => {},
+    }
   }
 
   accepted(store)
@@ -938,20 +945,46 @@ fn own_method(r: Rename, store: cache.Store) OwnMethod? {
 // Whether the symbol can be what makes a type work with syntax, as `to_string` does with
 // interpolation. Such uses do not have its name.
 fn is_contract_method(r: Rename, store: cache.Store) Bool {
-  all: Vector<BuiltinContract> = [
-    .Stringify,
-    .Eq,
-    .Ord,
-    .IndexRead,
-    .IndexWrite,
-    .IntoIterator,
-    .Sliceable,
-  ]
+  r.own_method(store).map(fn(method) { is_method_of_contract(method.name) }).unwrap_or(false)
+}
 
-  case r.own_method(store) {
-    .Some(method) => all.any(fn(contract) {
-      contract.methods().any(fn(m) { m.method_name == method.name })
-    }),
-    .None => false,
+// Whether the new name can make a type work with syntax. That needs no use of the name either.
+fn becomes_contract_method(r: Rename, store: cache.Store) Bool {
+  is_method_of_contract(r.new_name) and r.own_method(store).is_some()
+}
+
+// A loop over a type with `at` and `iter` goes by `at`. If a rename changes which of them there
+// are, the loop still works but can do something else, and neither a name nor an error shows it.
+fn changed_loop(r: Rename, before: cache.Store, after: cache.Store) String? {
+  for path in before.parsed.keys() {
+    old := case before.typed_of_parsed(path) {
+      .Some(typed) => typed.iterable_lowering,
+      .None => continue,
+    }
+    new := case after.typed_of_parsed(path) {
+      .Some(typed) => typed.iterable_lowering,
+      .None => continue,
+    }
+
+    // The ids of the expressions follow their order, but an edit can add expressions.
+    new_ids := new.keys().sort()
+
+    for id, i in old.keys().sort() {
+      kinds := (
+        old[id].map(fn(info) { info.kind }),
+        new_ids.get(i).and_then(fn(n) { new[n] }).map(fn(info) { info.kind }),
+      )
+      change := case kinds {
+        (.Some(.IndexReadContract), .Some(.IntoIteratorContract)) => "`iter` instead of `at`",
+        (.Some(.IntoIteratorContract), .Some(.IndexReadContract)) => "`at` instead of `iter`",
+        _ => continue,
+      }
+      parsed := try before.latest_parsed(path)
+      start := expr_starts(parsed.module)[id].unwrap_or(0)
+      line := line_of(parsed.source, start)
+      return .Some("the loop in `${r.shown_path(path)}`, line ${line}, would use ${change}")
+    }
   }
+
+  .None
 }

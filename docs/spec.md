@@ -480,9 +480,9 @@ reached, so if an index itself rebinds the target, that rebinding is overwritten
 
 A slice is a new value and not a part of the target: `xs[1..3][0] = x` is an error.
 
-If the type of `c` is a generic parameter, `c[i] = x` needs the bound `IndexWrite<E>`
-(§10) and means `c = c.set_at(i, x)`, under the same rules. A target that goes through
-an element also reads that element, and the shorthand below reads the assigned part, so
+If the type of `c` is a user-defined type or a generic parameter, `c[i] = x` needs
+`IndexWrite<E>` (§10) and means `c = c.set_at(i, x)`, under the same rules. A target that goes
+through an element also reads that element, and the shorthand below reads the assigned part, so
 these need `IndexRead<E>` as well:
 
 ```tw
@@ -966,8 +966,10 @@ fn first<C: IndexRead<E>, E>(c: C) E? {
 
 Builtin types satisfy the relevant access contracts: `Vector`, `String`, and
 `View<C>` are `Sliceable` and satisfy `IndexRead`; `Vector` satisfies `IndexWrite`;
-`Set` and `View<C>` satisfy `IntoIterator`. `Vector`/`String`/`Dict`/`Set`/`Range`
-iterate via `for` (§12) without a contract. `Dict` is indexed by key, so it satisfies
+`Set`, `Channel` and `View<C>` satisfy `IntoIterator`. `Vector`, `String`, `Dict`, `Range` and
+`Iterator` iterate via `for` (§12) without a contract. A user-defined type with the methods
+gets the syntax too: `c[i]`, `c[i] = v`, `c[a..b]` and `for x in c` work on its values as they
+do on a type parameter with the bound. `Dict` is indexed by key, so it satisfies
 neither `IndexRead` nor `IndexWrite`.
 
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
@@ -1202,30 +1204,30 @@ index) — see §13.7 ("Binding-position destructuring") for the binder syntax
 and the irrefutability rule.
 
 <a id="iterable-collections"></a>**Iterable collections.** `for x in coll` (and
-`collect`, below) support exactly these types, each with dedicated type-directed
-lowering:
+`collect`, below) support these types, with type-directed lowering:
 
 * `Vector<T>` — indexed loop over the length.
 * `String` — indexed loop over UTF-8 bytes (`str[i]` yields `Byte`).
 * `Range` — integer loop over the bounds.
 * `Dict<K,V>` — iteration over key–value pairs.
-* `Set<K>` — iteration via `iter()` (insertion order).
 * `Iterator<T>` — the values that repeated `Iterator.next` calls give (see [docs/design/iterator.md](design/iterator.md)).
-* `Channel<T>` — drains received values until the channel is closed (§15).
-* A generic type parameter bounded by an **access contract** — `IndexRead<E>` (by
-  index) or `IntoIterator<E>` (by `iter()`).
+* Any type that satisfies an **access contract** (§10.1), and any type parameter with such
+  a bound. With `IndexRead<E>` the loop calls `len()` once and then `at(i)` for each index,
+  otherwise it goes through the `iter()` of `IntoIterator<E>`. Library types are iterated
+  this way too: `Set<K>` in insertion order, `Channel<T>` until the channel is closed (§15),
+  `View<C>` and the views of `@std.buffer`.
 
-Any other value in `for x in coll` is a compile-time error. Types that are not
-directly iterable (e.g. `View<C>` and `@std.buffer` element views) iterate through
-an explicit `iter()`: `for x in value.iter()`.
+Any other value in `for x in coll` is a compile-time error.
 
-**Indexed form.** `i: Int` starts at 0 and increments each iteration. It is
-supported for `Vector<T>`, `String`, `Range`, `Dict<K,V>`, `Set<K>`, and
-`Iterator<T>`.
+`coll` is evaluated once, before the first iteration: if the body rebinds a variable that
+`coll` names, the loop goes on over the old value.
 
-**User extensions.** To iterate a custom type, either return a supported built-in
-collection (`Vector<T>`, `Range`) from a helper, or return `Iterator<T>` via
-`Iterator.unfold` (see [docs/design/iterator.md](design/iterator.md)).
+**Indexed form.** `i: Int` starts at 0 and increments each iteration. For `Dict<K,V>`, the
+second name is the value of the key instead.
+
+**User extensions.** To make a custom type iterable, give it `len` and `at`, or an `iter` that
+returns an `Iterator<T>` via `Iterator.unfold` (see [docs/design/iterator.md](design/iterator.md)).
+For more than one way to iterate, write functions that return an `Iterator<T>`.
 
 ### `collect` comprehension
 

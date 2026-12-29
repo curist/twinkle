@@ -1659,24 +1659,6 @@ fn contract_return_type(
   }
 }
 
-fn contract_requirement_summary(req: ContractMethodRequirement) String {
-  ret_name := case req.ret {
-    .String => "String",
-    .Bool => "Bool",
-    .Order => "Order",
-    .Int => "Int",
-    .Receiver => "Self",
-    .Elem => "Elem",
-    .IteratorElem => "Iterator<Elem>",
-  }
-
-  if req.arg_shapes.len() == 0 {
-    return "${req.method_name}(self) -> ${ret_name}"
-  }
-
-  "${req.method_name}(self, ...) -> ${ret_name}"
-}
-
 fn lookup_scoped_type_param(scope: Vector<ResolvedTypeParam>, name: String) ResolvedTypeParam? {
   for tp in scope {
     if tp.name == name {
@@ -1736,29 +1718,6 @@ type ScopedContractMatch = .{
   contract: BuiltinContract,
   req: ContractMethodRequirement,
   type_args: Vector<MonoType>,
-}
-
-// A type variable's in-scope bound for a specific contract: the contract itself
-// plus its declared type arguments (e.g. `[E]` for `C: IndexRead<E>`). Unlike
-// `lookup_scoped_contract_method`, this keys on contract identity rather than a
-// method name, so contract-backed decisions (indexing, iteration) do not depend
-// on which method names a contract happens to expose.
-type ScopedContractBound = .{ contract: BuiltinContract, type_args: Vector<MonoType> }
-
-fn lookup_scoped_contract_bound(
-  base_ty: MonoType,
-  contract: BuiltinContract,
-  scope: Vector<ResolvedTypeParam>,
-) ScopedContractBound? {
-  name := case base_ty {
-    .Var(n) => n,
-    _ => return .None,
-  }
-
-  case scoped_bound_for_contract(name, contract, scope) {
-    .Some(type_args) => .Some(.{ contract, type_args }),
-    .None => .None,
-  }
 }
 
 fn lookup_scoped_contract_method(
@@ -1835,20 +1794,21 @@ fn silent_unify(ctx: InferCtx, a: MonoType, b: MonoType) InferCtx? {
   .Some(u.ctx)
 }
 
-fn prove_contract_method(
+// A method with the parameters and the result that a contract requires, with its type parameters
+// instantiated. Its bounds are not proved yet.
+type FittingMethod = .{ sig: FunctionSig, type_args: Vector<MonoType>, ctx: InferCtx }
+
+fn fit_contract_method(
   ty: MonoType,
   contract: BuiltinContract,
   req: ContractMethodRequirement,
   ctx: InferCtx,
-  active: Dict<String, Bool>,
   elem_hint: MonoType?,
-) Result<InferCtx, String> {
+) Result<FittingMethod, String> {
   fn_name := try resolve_method_func_name(ty, req.method_name, ctx.env).ok_or(
-    "missing ${contract_requirement_summary(req)}",
+    "missing ${req.requirement_text()}",
   )
-  sig := try ctx.env
-    .lookup_registered_function(fn_name)
-    .ok_or("missing ${contract_requirement_summary(req)}")
+  sig := try ctx.env.lookup_registered_function(fn_name).ok_or("missing ${req.requirement_text()}")
   inst := instantiate_declared(sig, ctx)
   expected_param_count := req.receiver_param_count + req.arg_shapes.len()
 
@@ -1911,11 +1871,27 @@ fn prove_contract_method(
       )}",
     )
 
-  // The hint of a bound ties the satisfier's own element type to the outer one. A satisfier
-  // like `View<C2>`, whose `at` returns the `E2` of its bound `C2: IndexRead<E2>`, tells it
-  // only that way.
-  cur_ctx := recv_ctx
-  left := bound_proofs(sig.type_params, inst.type_args)
+  .Ok(.{ sig, type_args: inst.type_args, ctx: recv_ctx })
+}
+
+fn prove_contract_method(
+  ty: MonoType,
+  contract: BuiltinContract,
+  req: ContractMethodRequirement,
+  ctx: InferCtx,
+  active: Dict<String, Bool>,
+  elem_hint: MonoType?,
+) Result<InferCtx, String> {
+  method := try fit_contract_method(ty, contract, req, ctx, elem_hint)
+  method.prove_method_bounds(active)
+}
+
+// The hint of a bound ties the satisfier's own element type to the outer one. A satisfier like
+// `View<C2>`, whose `at` returns the `E2` of its bound `C2: IndexRead<E2>`, tells it only that
+// way.
+fn prove_method_bounds(method: FittingMethod, active: Dict<String, Bool>) Result<InferCtx, String> {
+  cur_ctx := method.ctx
+  left := bound_proofs(method.sig.type_params, method.type_args)
 
   for left.len() > 0 {
     i := cur_ctx.next_proof(left)
@@ -2246,6 +2222,25 @@ fn satisfies_contract(ty: MonoType, contract: BuiltinContract, ctx: InferCtx) Re
   String,
 > {
   prove_contract(ty, contract, ctx, Dict.new(), .None)
+}
+
+// The type `E` for which `ty` satisfies `contract`, as in `IndexRead<E>`.
+type ElementProof = .{ elem_ty: MonoType, ctx: InferCtx }
+
+// What syntax such as `c[i]` on a value of type `ty` works with, unless `ty` has a rule of its
+// own as `Vector` does. It is the same for a type parameter with the bound and for a type with
+// the methods.
+fn element_by_contract(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) ElementProof? {
+  if !ty.has_contract_syntax() {
+    return .None
+  }
+
+  elem := ctx.fresh_meta()
+
+  case satisfies_contract_with_elem(ty, contract, .Some(elem.ty), elem.ctx) {
+    .Ok(proved) => .Some(.{ elem_ty: zonk(elem.ty, proved.subst), ctx: proved }),
+    .Err(_) => .None,
+  }
 }
 
 // Like `satisfies_contract`, but for a parameterized bound (`C: IndexRead<E>`):
@@ -5451,7 +5446,6 @@ fn check_for(for_stmt: ForStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
         for_stmt.pattern,
         for_stmt.element_pattern,
         for_stmt.index,
-        "for-loop",
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -5477,20 +5471,21 @@ fn bind_iterable_vars(
   pattern: String?,
   element_pattern: Pattern?,
   index: String?,
-  index_err_label: String,
   diags: Vector<DiagKind>,
 ) IterBindResult {
   ir := ctx.synth(iter_expr, diags)
   cur_ctx := ir.ctx
   cur_diags := ir.diags
   info := iterable_binding_info_of(ir.ty, iter_expr.span, cur_ctx, cur_diags)
+  cur_ctx = info.ctx
   cur_diags = info.diags
 
-  // Record the single iteration decision (element type + lowering mode) for this
-  // iterable. Lowering consumes it directly instead of re-deriving the mode from
-  // the receiver's `Var(_)` shape or a separate `method_calls` entry.
-  index_ty := info.secondary_ty.unwrap_or(.Int)
-  cur_ctx.iterable_lowering[iter_expr.id] = .{ elem_ty: info.elem_ty, index_ty, kind: info.kind }
+  // Lowering uses this decision instead of deriving it again from the type.
+  cur_ctx.iterable_lowering[iter_expr.id] = .{
+    elem_ty: info.elem_ty,
+    index_ty: info.index_ty,
+    kind: info.kind,
+  }
 
   case element_pattern {
     .Some(pat) => if pattern_is_irrefutable(pat) {
@@ -5515,15 +5510,7 @@ fn bind_iterable_vars(
     },
   }
 
-  case index {
-    .Some(idx_name) => if info.secondary_allowed {
-      cur_ctx = .bind_local(idx_name, index_ty)
-    } else {
-      cur_diags = .append(.Error(.IteratorNoIndex(.{ span: iter_expr.span })))
-    },
-    .None => {},
-  }
-
+  cur_ctx = .bind_optional(index, info.index_ty)
   .{ ctx: cur_ctx, diags: cur_diags, elem_ty: info.elem_ty }
 }
 
@@ -5538,132 +5525,64 @@ fn check_optional_condition(cond_e: Expr?, ctx: InferCtx, diags: Vector<DiagKind
   }
 }
 
+// What a loop over a value binds: `index_ty` is the type of the second variable.
 type IterableBindingInfo = .{
   elem_ty: MonoType,
-  secondary_ty: MonoType?,
-  secondary_allowed: Bool,
+  index_ty: MonoType,
   kind: IterableLoweringKind,
+  ctx: InferCtx,
   diags: Vector<DiagKind>,
-}
-
-fn single_arg_named_iterable_info(
-  args: Vector<MonoType>,
-  kind: IterableLoweringKind,
-  s: Span,
-  zonked: MonoType,
-  diags: Vector<DiagKind>,
-) IterableBindingInfo {
-  if args.len() > 0 {
-    .{ elem_ty: args[0], secondary_ty: .Some(MonoType.Int), secondary_allowed: true, kind, diags }
-  } else {
-    .{
-      elem_ty: MonoType.Int,
-      secondary_ty: .Some(MonoType.Int),
-      secondary_allowed: true,
-      kind,
-      diags: diags.append(.Error(.NotIterable(.{ span: s, ty: zonked }))),
-    }
-  }
-}
-
-// Which access contract makes a type variable iterable: `IndexRead` (by index)
-// takes precedence over `IntoIterator` (by `iter()`). `.None` means neither.
-fn iterable_var_match(ty: MonoType, scope: Vector<ResolvedTypeParam>) ScopedContractBound? {
-  case lookup_scoped_contract_bound(ty, .IndexRead, scope) {
-    .Some(m) => .Some(m),
-    .None => lookup_scoped_contract_bound(ty, .IntoIterator, scope),
-  }
 }
 
 fn iterable_binding_info_of(ty: MonoType, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) IterableBindingInfo {
   zonked := ctx.literal_as_int(expand_alias(zonk(ty, ctx.subst), ctx.env, 0))
 
   case zonked {
-    .Vector(elem) => .{
-      elem_ty: elem,
-      secondary_ty: .Some(MonoType.Int),
-      secondary_allowed: true,
-      kind: .ConcreteIndexed,
-      diags,
-    },
-    .String => .{
-      elem_ty: MonoType.Byte,
-      secondary_ty: .Some(MonoType.Int),
-      secondary_allowed: true,
-      kind: .ConcreteIndexed,
-      diags,
-    },
-    .Never => .{
-      elem_ty: .Never,
-      secondary_ty: .Some(.Never),
-      secondary_allowed: true,
-      kind: .ConcreteIndexed,
-      diags,
-    },
-    .Dict(k, v) => .{
-      elem_ty: k,
-      secondary_ty: .Some(v),
-      secondary_allowed: true,
-      kind: .Dict,
-      diags,
-    },
-    // A type variable iterates via an in-scope access contract: `IndexRead<E>`
-    // (preferred — by index, no allocation) or, failing that, `IntoIterator<E>`
-    // (driven through `iter()`). The element is the matching bound's declared `E`.
-    .Var(_) => case iterable_var_match(zonked, ctx.type_var_scope) {
-      .Some(m) => {
-        elem_ty := if m.type_args.len() > 0 {
-          m.type_args[0]
-        } else {
-          zonked
-        }
-        kind: IterableLoweringKind = case m.contract {
-          .IntoIterator => .IntoIteratorContract,
-          _ => .IndexReadContract,
-        }
-        .{ elem_ty, secondary_ty: .Some(MonoType.Int), secondary_allowed: true, kind, diags }
-      },
-      .None => .{
-        elem_ty: MonoType.Int,
-        secondary_ty: .Some(MonoType.Int),
-        secondary_allowed: true,
-        kind: .ConcreteIndexed,
-        diags: diags.append(.Error(.NotIterable(.{ span: s, ty: zonked }))),
-      },
-    },
+    .Vector(elem_ty) => .{ elem_ty, index_ty: .Int, kind: .ConcreteIndexed, ctx, diags },
+    .String => .{ elem_ty: .Byte, index_ty: .Int, kind: .ConcreteIndexed, ctx, diags },
+    .Never => .{ elem_ty: .Never, index_ty: .Never, kind: .ConcreteIndexed, ctx, diags },
+    .Dict(k, v) => .{ elem_ty: k, index_ty: v, kind: .Dict, ctx, diags },
     .Named(tid, args) => case type_def_name(ctx.env, tid) {
-      .Some("Range") => .{
-        elem_ty: MonoType.Int,
-        secondary_ty: .Some(MonoType.Int),
-        secondary_allowed: true,
-        kind: .Range,
-        diags,
-      },
-      .Some("Iterator") => single_arg_named_iterable_info(args, .Iterator, s, zonked, diags),
-      .Some("Set") => single_arg_named_iterable_info(args, .IntoIteratorContract, s, zonked, diags),
-      .Some("Channel") => single_arg_named_iterable_info(
-        args,
-        .IntoIteratorContract,
-        s,
-        zonked,
-        diags,
-      ),
-      _ => .{
-        elem_ty: MonoType.Int,
-        secondary_ty: .Some(MonoType.Int),
-        secondary_allowed: true,
-        kind: .ConcreteIndexed,
-        diags: diags.append(.Error(.NotIterable(.{ span: s, ty: zonked }))),
-      },
+      .Some("Range") => .{ elem_ty: .Int, index_ty: .Int, kind: .Range, ctx, diags },
+      .Some("Iterator") => .{ elem_ty: args[0], index_ty: .Int, kind: .Iterator, ctx, diags },
+      _ => ctx.iterable_by_contract(zonked, s, diags),
     },
-    _ => .{
-      elem_ty: MonoType.Int,
-      secondary_ty: .Some(MonoType.Int),
-      secondary_allowed: true,
-      kind: .ConcreteIndexed,
-      diags: diags.append(.Error(.NotIterable(.{ span: s, ty: zonked }))),
-    },
+    _ => ctx.iterable_by_contract(zonked, s, diags),
   }
+}
+
+// `IndexRead` goes by index and creates no iterator, so it comes before `IntoIterator`.
+fn iterable_by_contract(ctx: InferCtx, ty: MonoType, s: Span, diags: Vector<DiagKind>) IterableBindingInfo {
+  case ctx.element_by_contract(ty, .IndexRead) {
+    .Some(found) => return .{
+      elem_ty: found.elem_ty,
+      index_ty: .Int,
+      kind: .IndexReadContract,
+      ctx: found.ctx,
+      diags,
+    },
+    .None => {},
+  }
+
+  case ctx.element_by_contract(ty, .IntoIterator) {
+    .Some(found) => return .{
+      elem_ty: found.elem_ty,
+      index_ty: .Int,
+      kind: .IntoIteratorContract,
+      ctx: found.ctx,
+      diags,
+    },
+    .None => {},
+  }
+
+  help_lines := ctx.contract_help(ty, "`for` goes over a type", [.IndexRead, .IntoIterator])
+  r := ctx.failed(s, .Error(.NotIterable(.{ span: s, ty, help_lines })), diags)
+  elem_ty := case ty {
+    // The value has an error of its own, and an open element would only add others.
+    .MetaVar(_) => .Int,
+    _ => r.ty,
+  }
+  .{ elem_ty, index_ty: .Int, kind: .ConcreteIndexed, ctx: r.ctx, diags: r.diags }
 }
 
 fn synth_collect(ce: CollectExpr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
@@ -5677,7 +5596,6 @@ fn synth_collect(ce: CollectExpr, s: Span, ctx: InferCtx, diags: Vector<DiagKind
         ce.pattern,
         ce.element_pattern,
         ce.index,
-        "collect",
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -5721,7 +5639,6 @@ fn check_collect(
         ce.pattern,
         ce.element_pattern,
         ce.index,
-        "collect",
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -5802,15 +5719,22 @@ fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
 }
 
 // Assigning to a part of `base` also rebinds the variable that `base` starts from and replaces
-// each element that `base` goes through, so a type parameter on the way needs `IndexWrite`.
-fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vector<DiagKind> {
+// each element that `base` goes through, so what is indexed on the way has to be writable too.
+fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) CheckOut {
   case base.kind {
-    .Ident(name) => case ctx.refused_rebinding(name, base.span) {
-      .Some(refused) => diags.append(refused),
-      .None => diags,
+    .Ident(name) => {
+      case ctx.refused_rebinding(name, base.span) {
+        .Some(refused) => diags = .append(refused),
+        .None => {},
+      }
+
+      .{ ctx, diags }
     },
     .Field(inner, _) => case ctx.module_value(base) {
-      .Some((name, _)) => diags.append(.Error(.ImportedRebind(.{ span: base.span, name }))),
+      .Some((name, _)) => .{
+        ctx,
+        diags: diags.append(.Error(.ImportedRebind(.{ span: base.span, name }))),
+      },
       .None => ctx.check_rebuilt_parts(inner, diags),
     },
     .Index(inner, index) => {
@@ -5818,26 +5742,41 @@ fn check_rebuilt_parts(ctx: InferCtx, base: Expr, diags: Vector<DiagKind>) Vecto
 
       // A slice is a new value and not a part that can be replaced.
       case index.kind {
-        .Binary(.Range, _, _) => return out.append(
-          .Error(.InvalidAssignTarget(.{ span: base.span })),
-        ),
+        .Binary(.Range, _, _) => {
+          out.diags = .append(.Error(.InvalidAssignTarget(.{ span: base.span })))
+          return out
+        },
         _ => {},
       }
 
-      ty := case ctx.type_map[inner.id] {
-        .Some(found) => expand_alias(zonk(found, ctx.subst), ctx.env, 0),
+      ty := case out.ctx.type_map[inner.id] {
+        .Some(found) => expand_alias(zonk(found, out.ctx.subst), out.ctx.env, 0),
         .None => return out,
       }
 
-      case ty {
-        .Var(_) => case lookup_scoped_contract_bound(ty, .IndexWrite, ctx.type_var_scope) {
-          .Some(_) => out,
-          .None => out.append(not_indexable(ty, .IndexWrite, inner.span)),
+      if !ty.has_contract_syntax() {
+        return out
+      }
+
+      case out.ctx.element_by_contract(ty, .IndexWrite) {
+        // What is read there is written back, so both methods need the same element type.
+        .Some(written) => {
+          read := written.ctx.type_map[base.id].unwrap_or(written.elem_ty)
+
+          if written.ctx.is_from_failed(read) {
+            return .{ ctx: written.ctx, diags: out.diags }
+          }
+
+          u := written.ctx.unify(read, written.elem_ty, base.span, out.diags)
+          .{ ctx: u.ctx, diags: u.diags }
         },
-        _ => out,
+        .None => {
+          out.diags = .append(out.ctx.not_indexable(ty, .IndexWrite, inner.span))
+          out
+        },
       }
     },
-    _ => diags,
+    _ => .{ ctx, diags },
   }
 }
 
@@ -5886,7 +5825,9 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
       }
 
       br := ctx.synth(base, diags)
-      br.diags = br.ctx.check_rebuilt_parts(base, br.diags)
+      rebuilt := br.ctx.check_rebuilt_parts(base, br.diags)
+      br.ctx = rebuilt.ctx
+      br.diags = rebuilt.diags
       zonked_base := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
 
       case zonked_base {
@@ -5939,7 +5880,9 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
     },
     .Index(base, idx) => {
       br := ctx.synth(base, diags)
-      br.diags = br.ctx.check_rebuilt_parts(base, br.diags)
+      rebuilt := br.ctx.check_rebuilt_parts(base, br.diags)
+      br.ctx = rebuilt.ctx
+      br.diags = rebuilt.diags
       zonked_base := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
 
       case zonked_base {
@@ -5958,17 +5901,17 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
           rr := ir.ctx.synth(rhs, ir.diags)
           .{ ty: .Never, ctx: rr.ctx, diags: rr.diags }
         },
-        _ => case lookup_scoped_contract_bound(zonked_base, .IndexWrite, br.ctx.type_var_scope) {
-          // `c[i] = v` on a type parameter calls the contract's `set_at(c, i, v)`.
-          .Some(bound) => {
-            ir := br.ctx.check_expr(idx, MonoType.Int, br.diags)
-            rr := ir.ctx.check_expr(rhs, bound.type_args[0], ir.diags)
+        _ => case br.ctx.element_by_contract(zonked_base, .IndexWrite) {
+          // `c[i] = v` calls `set_at(c, i, v)`.
+          .Some(written) => {
+            ir := written.ctx.check_expr(idx, MonoType.Int, br.diags)
+            rr := ir.ctx.check_expr(rhs, written.elem_ty, ir.diags)
             .{ ty: MonoType.Void, ctx: rr.ctx, diags: rr.diags }
           },
           .None => .{
             ty: MonoType.Void,
             ctx: br.ctx,
-            diags: br.diags.append(not_indexable(zonked_base, .IndexWrite, base.span)),
+            diags: br.diags.append(br.ctx.not_indexable(zonked_base, .IndexWrite, base.span)),
           },
         },
       }
@@ -7074,12 +7017,106 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
 
 // The error that a value of type `ty` cannot be indexed. Indexing a type parameter takes a
 // bound, so the message names the missing one.
-fn not_indexable(ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
+fn not_indexable(ctx: InferCtx, ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
   missing_bound: String? = case ty {
     .Var(_) => .Some(contract_name(contract)),
     _ => .None,
   }
-  .Error(.NotIndexable(.{ span, ty, missing_bound }))
+  syntax := case contract {
+    .IndexWrite => "`c[i] = v`",
+    .Sliceable => "`c[a..b]`",
+    _ => "`c[i]`",
+  }
+  help_lines := ctx.contract_help(ty, "${syntax} works on a type", [contract])
+  .Error(.NotIndexable(.{ span, ty, missing_bound, help_lines }))
+}
+
+// How the program can make syntax work on its type `ty`, which satisfies none of `contracts`.
+fn contract_help(
+  ctx: InferCtx,
+  ty: MonoType,
+  what_works: String,
+  contracts: Vector<BuiltinContract>,
+) Vector<String> {
+  tid := case ty {
+    .Named(tid, _) => tid,
+    _ => return [],
+  }
+
+  if ctx.env.is_library_type(tid) {
+    return []
+  }
+
+  ways := collect contract in contracts {
+    methods := collect req in contract.methods() {
+      "`${req.requirement_text()}`"
+    }
+    methods.join(" and ")
+  }
+  lines := ["${what_works} with ${ways.join(", or with ")}"]
+
+  for contract in contracts {
+    // A type often has a `len` for other reasons.
+    is_meant := contracts.len() == 1
+      or contract
+        .elem_method()
+        .and_then(fn(name) { resolve_method_func_name(ty, name, ctx.env) })
+        .is_some()
+
+    if is_meant {
+      lines = .concat(ctx.contract_problems(ty, contract))
+    }
+  }
+
+  lines
+}
+
+// What keeps the methods that `ty` has from satisfying `contract`.
+fn contract_problems(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vector<String> {
+  owner := ctx.type_name(ty)
+  elem := ctx.fresh_meta()
+  ctx = elem.ctx
+  missing: Vector<String> = []
+  problems: Vector<String> = []
+
+  for req in contract.methods() {
+    name := req.method_name
+    sig := case resolve_method_func_name(ty, name, ctx.env).and_then(fn(fn_name) { ctx.env.lookup_registered_function(
+      fn_name,
+    ) }) {
+      .Some(found) => found,
+      .None => {
+        missing = .append("`${owner}` has no `${name}`")
+        continue
+      },
+    }
+
+    case fit_contract_method(ty, contract, req, ctx, .Some(elem.ty)) {
+      .Ok(method) => case method.prove_method_bounds(Dict.new()) {
+        .Ok(proved) => ctx = proved,
+        .Err(reason) => problems = .append(
+          if ctx.is_undecided(ty) {
+            "a part of the type is not known here, and `${name}` needs it: add a type annotation"
+          } else {
+            "`${name}` cannot be used on `${owner}`: ${reason}"
+          },
+        ),
+      },
+      .Err(_) => {
+        params := sig.params.map(fn(p) { ctx.type_name(p) }).join(", ")
+        ret := ctx.type_name(sig.ret.unwrap_or(.Void))
+        problems = .append(
+          "the `${name}` of `${owner}` does not fit: it is `${name}(${params}) ${ret}`",
+        )
+      },
+    }
+  }
+
+  if missing.len() == contract.methods().len() {
+    []
+  } else {
+    missing.concat(problems)
+  }
 }
 
 fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
@@ -7104,7 +7141,7 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
   }
 
   ir := br.ctx.synth(idx, br.diags)
-  zonked_base := ir.ctx.literal_as_int(zonk(br.ty, ir.ctx.subst))
+  zonked_base := ir.ctx.literal_as_int(expand_alias(zonk(br.ty, ir.ctx.subst), ir.ctx.env, 0))
 
   case zonked_base {
     .Vector(elem) => {
@@ -7119,30 +7156,21 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
       u := ir.ctx.unify(ir.ty, MonoType.Int, idx.span, ir.diags)
       .{ ty: MonoType.Byte, ctx: u.ctx, diags: u.diags }
     },
-    // A type variable bounded `IndexRead<E>`: `c[i]` desugars to the contract's
-    // `at(c, i)`. Record the contract call so lowering emits a ContractCall, and
-    // type the result as the bound's declared element `E`.
-    .Var(_) => case lookup_scoped_contract_bound(zonked_base, .IndexRead, ir.ctx.type_var_scope) {
-      .Some(m) => {
-        elem_ty := if m.type_args.len() > 0 {
-          m.type_args[0]
-        } else {
-          zonked_base
-        }
-        u := ir.ctx.unify(ir.ty, MonoType.Int, idx.span, ir.diags)
-        result_ctx := u.ctx
-        result_ctx.method_calls[expr_id] = MethodCallInfo.{
+    .Never => .{ ty: .Never, ctx: ir.ctx, diags: ir.diags },
+    _ => case ir.ctx.element_by_contract(zonked_base, .IndexRead) {
+      // `c[i]` calls `at(c, i)`. Lowering goes by the recorded call.
+      .Some(read) => {
+        read.ctx.method_calls[expr_id] = MethodCallInfo.{
           func_name: "",
           has_receiver: true,
-          contract: .Some(m.contract),
+          contract: .Some(.IndexRead),
           method_name: "at",
         }
-        .{ ty: elem_ty, ctx: result_ctx, diags: u.diags }
+        u := read.ctx.unify(ir.ty, MonoType.Int, idx.span, ir.diags)
+        .{ ty: read.elem_ty, ctx: u.ctx, diags: u.diags }
       },
-      .None => ir.ctx.failed(s, not_indexable(zonked_base, .IndexRead, s), ir.diags),
+      .None => ir.ctx.failed(s, ir.ctx.not_indexable(zonked_base, .IndexRead, s), ir.diags),
     },
-    .Never => .{ ty: .Never, ctx: ir.ctx, diags: ir.diags },
-    _ => ir.ctx.failed(s, not_indexable(zonked_base, .IndexRead, s), ir.diags),
   }
 }
 
@@ -7150,8 +7178,7 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
 // the receiver type `Self` (a subvector / substring / sub-window). Lowering emits
 // a `Sliceable.slice` contract call uniformly (see `lower_index`), which
 // monomorphization resolves to the satisfier's `slice` via the method table — so
-// here we only validate the receiver actually exposes a `slice` satisfier: a
-// concrete type with an inherent `slice` method, or a `Sliceable`-bounded type var.
+// here we only validate that the receiver satisfies `Sliceable`.
 fn synth_slice(
   base: Expr,
   lo: Expr,
@@ -7162,7 +7189,7 @@ fn synth_slice(
   diags: Vector<DiagKind>,
 ) SynthOut {
   br := ctx.synth(base, diags)
-  zonked_base := br.ctx.literal_as_int(zonk(br.ty, br.ctx.subst))
+  zonked_base := br.ctx.literal_as_int(expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0))
 
   lor := br.ctx.check_expr(lo, MonoType.Int, br.diags)
   hir := lor.ctx.check_expr(hi, MonoType.Int, lor.diags)
@@ -7170,14 +7197,19 @@ fn synth_slice(
   cur_diags := hir.diags
 
   sliceable := case zonked_base {
-    .Var(_) => case lookup_scoped_contract_bound(zonked_base, .Sliceable, cur_ctx.type_var_scope) {
-      .Some(_) => true,
-      .None => false,
-    },
+    .Vector(_) => true,
+    .String => true,
     .Never => true,
-    _ => case resolve_method_func_name(zonked_base, "slice", cur_ctx.env) {
-      .Some(_) => true,
-      .None => false,
+    _ => if zonked_base.has_contract_syntax() {
+      case satisfies_contract(zonked_base, .Sliceable, cur_ctx) {
+        .Ok(proved) => {
+          cur_ctx = proved
+          true
+        },
+        .Err(_) => false,
+      }
+    } else {
+      false
     },
   }
 
@@ -7187,7 +7219,7 @@ fn synth_slice(
     .{
       ty: zonked_base,
       ctx: cur_ctx,
-      diags: cur_diags.append(not_indexable(zonked_base, .Sliceable, s)),
+      diags: cur_diags.append(cur_ctx.not_indexable(zonked_base, .Sliceable, s)),
     }
   }
 }

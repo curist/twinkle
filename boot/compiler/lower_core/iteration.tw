@@ -48,9 +48,8 @@ fn setup_indexed_iter(
   ctx = ar.ctx
 
   // The checker recorded the iteration decision (element type + lowering mode)
-  // for this iterable; consume it directly. The element type is the only source
-  // of `E` for a generic contract-bound iterable, whose receiver is just
-  // `Var(C)`. Fall back to structural element inference / a concrete indexed loop
+  // for this iterable; consume it directly. Where a contract gives the elements,
+  // the type of the iterable does not tell theirs. Fall back to structural element inference / a concrete indexed loop
   // only if the record is somehow absent.
   lowering_info := ctx.iterable_lowering[iter_expr.id]
   elem_ty := case lowering_info {
@@ -62,7 +61,7 @@ fn setup_indexed_iter(
     .None => .ConcreteIndexed,
   }
 
-  // An `IntoIterator<E>` iterable is driven through `iter()`: wrap the receiver
+  // An iterable that goes by `IntoIterator<E>` is driven through `iter()`: wrap it
   // in an `IntoIterator.iter` contract call typed `Iterator<E>` so the dispatch
   // below routes it to the iterator loop. Other iterables keep their direct
   // expression and take the indexed/Range/Dict paths.
@@ -528,9 +527,9 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
     .None => action_then_inc,
   }
 
-  // A generic `IndexRead<E>` bound: element and length access go through the
-  // contract (`at`/`len`), which monomorphizes to the satisfier's direct ops.
-  // Concrete collections keep the direct `Index`/builtin.
+  // By `IndexRead<E>`, element and length access go through the contract
+  // (`at`/`len`), which monomorphizes to the satisfier's direct ops. Builtin
+  // collections keep the direct `Index`/builtin.
   is_contract_iter := case setup.kind {
     .IndexReadContract => true,
     _ => false,
@@ -575,26 +574,26 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
     span: s,
   }
   iter_ty := setup.iter_core.ty
+
+  if is_contract_iter {
+    len_call := CoreExpr.{
+      kind: .ContractCall(.IndexRead, "len", local_expr(setup.arr_local, iter_ty, s), []),
+      ty: int_ty,
+      span: s,
+    }
+    len_init := CoreExpr.{ kind: .Let(setup.len_local, len_call, idx_init), ty: void_ty, span: s }
+    return .{
+      expr: .{ kind: .Let(setup.arr_local, setup.iter_core, len_init), ty: void_ty, span: s },
+      ctx,
+    }
+  }
+
   result: CoreExpr = case iter_ty {
     .String => {
       len_call := CoreExpr.{
         kind: .Call(
           .{ kind: .GlobalFunc(ctx.builtins.method_id("String", "len")), ty: void_ty, span: s },
           [CoreExpr.{ kind: CoreExprKind.Local(setup.arr_local), ty: iter_ty, span: s }],
-        ),
-        ty: int_ty,
-        span: s,
-      }
-      len_init := CoreExpr.{ kind: .Let(setup.len_local, len_call, idx_init), ty: void_ty, span: s }
-      .{ kind: .Let(setup.arr_local, setup.iter_core, len_init), ty: void_ty, span: s }
-    },
-    .Var(_) => {
-      len_call := CoreExpr.{
-        kind: .ContractCall(
-          .IndexRead,
-          "len",
-          CoreExpr.{ kind: CoreExprKind.Local(setup.arr_local), ty: iter_ty, span: s },
-          [],
         ),
         ty: int_ty,
         span: s,

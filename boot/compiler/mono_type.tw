@@ -50,6 +50,18 @@ pub fn method_table_key(receiver_ty: MonoType, method_name: String) String? {
   }
 }
 
+/// Whether loops, `c[i]`, `c[i] = v` and `c[a..b]` on a value of type `ty` call the methods of a
+/// contract. The other types that have such syntax have rules of their own. `Range` and `Iterator`
+/// have them only for loops, and satisfy none of the contracts.
+pub fn has_contract_syntax(ty: MonoType) Bool {
+  case ty {
+    .Var(_) => true,
+    .Named(_, _) => true,
+    .ExternRef(_) => true,
+    _ => false,
+  }
+}
+
 pub fn mentions_never(ty: MonoType) Bool {
   case ty {
     .Never => true,

@@ -253,7 +253,6 @@ fn kind_to_message(kind: DiagKind) String {
       .ByteOutOfRange(_) => "byte literal out of range",
       .InvalidScrutinee(_) => "invalid case scrutinee",
       .QualifierMismatch(d) => "qualifier `${d.qualifier}` mismatch",
-      .IteratorNoIndex(_) => "iterator does not support indexed bindings",
       .PublicRebind(d) => "cannot rebind public binding `${d.name}`",
       .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
       .ImportedRebind(d) => imported_rebind_title(d.name),

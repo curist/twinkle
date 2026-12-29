@@ -878,8 +878,8 @@ share the one backing. A `View` itself satisfies `IndexRead<E>`. Requires
 `Option` (a reduction), or an `Iterator` — it never silently materializes a
 `Vector` of transformed elements. To transform or collect, opt in explicitly:
 `v.iter().map(f).filter(g).to_vector()` (lazy, via `Iterator`) or `v.to_vector()`
-(eager). Iterate with `for x in v.iter()`, mirroring the buffer views
-(`@std.buffer`). The only `Vector`-returning members are the explicit
+(eager). Iterate with `for x in v`, as over the buffer views
+(`@std.buffer`), and read an element with `v[i]`. The only `Vector`-returning members are the explicit
 materializer `to_vector` and the structural windowers `chunks` / `windows`
 (which yield sub-`View`s, not copied elements).
 
@@ -896,7 +896,7 @@ materializer `to_vector` and the structural windowers `chunks` / `windows`
 | `.sub(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)` (O(1), shares backing; total — endpoints clamp into `[0, len()]`, so out-of-range or reversed args yield a valid/empty window) |
 | `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Alias for `.sub`; the `Sliceable` satisfier backing `v[a..b]` |
 | `.to_vector()` | `fn<C: IndexRead<E>, E>(v: View<C>) Vector<E>` | Materialize the window into an owned `Vector` |
-| `.iter()` | `fn<C: IndexRead<E>, E>(v: View<C>) Iterator<E>` | Zero-copy iterator over the window; backs `for x in v.iter()` and lazy `iter()`-driven transformation chains |
+| `.iter()` | `fn<C: IndexRead<E>, E>(v: View<C>) Iterator<E>` | Zero-copy iterator over the window, for lazy `iter()`-driven transformation chains |
 | `.fold(init, f)` | `fn<C: IndexRead<E>, E, B>(v: View<C>, init: B, f: fn(B, E) B) B` | Left-fold over the window |
 | `.take(n)` | `fn<C>(v: View<C>, n: Int) View<C>` | First `n` elements (O(1), shares backing; clamps like `sub`) |
 | `.drop(n)` | `fn<C>(v: View<C>, n: Int) View<C>` | Skip first `n` elements (O(1), shares backing; clamps like `sub`) |
@@ -1021,7 +1021,7 @@ Each view type (`U8View`, `I64View`, `F64View`) exposes the same interface:
 | `v.at(i)` | `Int` / `Int` / `Float` | Element at index `i` (unchecked) |
 | `v.set(i, x)` | — | Write element at index `i` in place (unchecked) |
 | `v.slice(lo, hi)` | same view type | Sub-window `[lo, hi)` — O(1), shares backing, endpoints clamped |
-| `v.iter()` | `Iterator<Int>` / `Iterator<Int>` / `Iterator<Float>` | Iterate elements for `for x in v.iter()` |
+| `v.iter()` | `Iterator<Int>` / `Iterator<Int>` / `Iterator<Float>` | Iterate elements; `for x in v` works without it |
 
 `U8View` elements are raw byte values in the `Int` domain (0–255), avoiding the
 `Byte.from_int` round-trip in hot loops. `I64View` elements are `Int`; `F64View`
@@ -1040,7 +1040,7 @@ for i < 8 {
   i = i + 1
 }
 total := 0
-for x in v.iter() { total = total + x }
+for x in v { total = total + x }
 println("${total}")   // 280
 buf.free()
 ```

@@ -6,6 +6,16 @@
 
 pub type BuiltinContract = { Stringify, Eq, Ord, IndexRead, IndexWrite, IntoIterator, Sliceable }
 
+all_contracts: Vector<BuiltinContract> = [
+  .Stringify,
+  .Eq,
+  .Ord,
+  .IndexRead,
+  .IndexWrite,
+  .IntoIterator,
+  .Sliceable,
+]
+
 /// The return shape of a contract method requirement.
 /// Kept separate from MonoType to avoid a dependency cycle with the resolver.
 /// `Receiver` = Self; `Elem` = the receiver-determined element type (functional
@@ -101,6 +111,27 @@ pub fn methods(contract: BuiltinContract) Vector<ContractMethodRequirement> {
   contract.spec().methods
 }
 
+/// A requirement as it is written in the documentation, as `at(self, Int) E`.
+pub fn requirement_text(req: ContractMethodRequirement) String {
+  params := collect shape in req.arg_shapes {
+    case shape {
+      .Receiver => "Self",
+      .Int => "Int",
+      .Elem => "E",
+    }
+  }
+  ret := case req.ret {
+    .String => "String",
+    .Bool => "Bool",
+    .Order => "Order",
+    .Int => "Int",
+    .Receiver => "Self",
+    .Elem => "E",
+    .IteratorElem => "Iterator<E>",
+  }
+  "${req.method_name}(${["self"].concat(params).join(", ")}) ${ret}"
+}
+
 /// The method of a contract whose type tells the element type `E`, as in `C: IndexRead<E>`.
 pub fn elem_method(contract: BuiltinContract) String? {
   for req in contract.methods() {
@@ -110,6 +141,13 @@ pub fn elem_method(contract: BuiltinContract) String? {
   }
 
   .None
+}
+
+/// Whether a method called `name` can make a type satisfy a contract.
+pub fn is_method_of_contract(name: String) Bool {
+  all_contracts.any(fn(contract) {
+    contract.methods().any(fn(req) { req.method_name == name })
+  })
 }
 
 /// Number of type arguments a builtin contract takes when written as a bound.
