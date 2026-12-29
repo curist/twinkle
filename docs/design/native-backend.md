@@ -742,17 +742,17 @@ less time.
 | Records in variables ([plan](../plans/short-lived-records.md)) | Small records on V8 0.78, `storage` 0.93. Natively 0.32 to 0.79 for most | On V8 1.03 to 1.05 alone, as the pass takes time | Stays |
 | Append and drop the last element of owned boxed vectors in place ([vector tails](vector-tails.md)) | A stack takes 0.37 of the time on V8, `pop` alone 1.13 | On V8 0.97 | Stays |
 | `memcmp` and `memchr` for strings | Natively 0.05 to 0.6 where strings are compared or searched | Not visible | Stays |
-| Repeated reads, casts and checks | 0.95 to 1.05 on both sides, average 1.00 | 1.04 on V8, 1.00 for the native code | Dropped. Branch `repeated-reads` |
+| Repeated reads, casts and checks | Alone, small records on V8 0.88. On top of records in variables 0.95 to 1.06, average 1.00 on both sides | 1.04 on V8, 1.00 for the native code | Dropped. Branch `repeated-reads` |
 | One check for room for several objects | `continuations` 0.65, `rays_and_spheres` 0.83, but `bounce` 1.20 | 1.01 | Dropped. Branch `shared-allocation-checks` |
 | **Together, those that stay** | Native programs take 0.69 of the time of V8 today, 0.84 before | 0.96 on V8, 0.96 natively | |
 
 What was learnt:
-- **Fewer instructions are not less time.** The removed reads and null checks were hits in the first cache or branches that never go the other way.
-  The processor does them beside the real work.
+- **Fewer instructions are not less time.** Probably the removed reads and null checks were hits in the first cache and branches that never
+  go the other way, which the processor does beside the real work.
 - **Hiding addresses from clang has a price.** Shared checks need it, so that a collection finds every object. The addresses then take
   registers.
 - `int_write_in_order` takes twice the time natively (1.9 ns instead of 0.9) although its loop has half the instructions. Each step needs
-  what the step before has stored, and the M4 passes that on faster in the longer loop.
+  what the step before has stored, and the M4 seems to pass that on faster in the longer loop.
 - Slower on V8: adding pieces to a string by 11%, comparing short strings by up to 19%. The cause was not looked for.
 
 ### What clang cannot know
