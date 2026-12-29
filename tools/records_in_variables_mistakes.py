@@ -4,8 +4,8 @@
     python3 tools/records_in_variables_mistakes.py [--compiler TWK] [NAME ...]
 
 Each mistake is one change in a copy of the compiler: in the pass itself, in what it asks about a
-function, or in the two places of the backend that had to change with it. One of the suites below has
-to fail with it. The text to change has to be in its file exactly once, so that a mistake can not
+function, in the simplifier that runs after it, or in the two places of the backend that had to
+change with it. One of the suites below has to fail with it. The text to change has to be in its file exactly once, so that a mistake can not
 stop being made without notice. NAME chooses the mistakes whose name contains it.
 
 Some change a program's output, others only make it create too many records or copy vectors. No
@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PASS = 'compiler/opt/records_in_variables.tw'
 FACTS = 'compiler/opt/record_facts.tw'
+BRANCHES = 'compiler/opt/branch_simp.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 REGION = 'compiler/codegen/mutvec_region.tw'
 
@@ -82,6 +83,16 @@ MISTAKES = [
      'if w.facts.updated.has(l.id) and w.facts.assigned.has(l.id) {', 'if false {'),
     ('variables of a pattern live for ever', PASS,
      'w.depths[bound] = w.depth + 1', 'w.depths[bound] = 0'),
+    # Branches that a literal in a field decides
+    ('code that is never reached stays', BRANCHES,
+     'if !r.goes_on {', 'if false {'),
+    ('a loop that nothing leaves ends', BRANCHES,
+     'goes_on: r.breaks, breaks: false', 'goes_on: true, breaks: false'),
+    ('a loop with a break in a branch never ends', BRANCHES,
+     'breaks: then_r.breaks or else_r.breaks,', 'breaks: false,'),
+    ('one decided branch in each round', BRANCHES,
+     '            changed = true\n            continue\n',
+     '            return .{ expr: bind_all(bindings, rest), changed: true, goes_on: true, breaks: true, never }\n'),
     # What is worth a walk, and until where a record is used
     ('pass over records that are results of branches', PASS,
      'last := is_result(local, rest, is_last)\n            ctx', 'last := true\n            ctx'),
@@ -110,7 +121,7 @@ def main():
     p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
     args = p.parse_args()
     compiler = args.compiler.resolve()
-    sources = {file: (ROOT / 'boot' / file).read_text() for file in (PASS, FACTS, OWNERSHIP, REGION)}
+    sources = {file: (ROOT / 'boot' / file).read_text() for file in (PASS, FACTS, BRANCHES, OWNERSHIP, REGION)}
 
     wrong = [f'{sources[file].count(old)} times in {file}, not once: {name}'
              for name, file, old, _ in MISTAKES if sources[file].count(old) != 1]

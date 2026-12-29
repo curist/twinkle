@@ -44,15 +44,11 @@ pub fn branch_simplify(expr: AnfExpr, types: Dict<Int, MonoType>) SimpResult {
               else_e
             }
 
-            // What is spliced is simplified in the next round.
+            // What is spliced is simplified in this round too. The number of rounds has a limit, and
+            // no code may stay after the last one that reads what is gone.
             rest = splice_branch(selected, local, body, types)
-            return .{
-              expr: bind_all(bindings, rest),
-              changed: true,
-              goes_on: true,
-              breaks: true,
-              never,
-            }
+            changed = true
+            continue
           },
           _ => {},
         }
