@@ -1625,10 +1625,8 @@ it never changes its argument.
 largest array. A vector that is finished and stored keeps its room. Builders cut to
 the exact length, as before (since the eighth step, only builders of strings and boxed elements do). Sharing a vector does not cut its room: the measured memory did not ask for it.
 
-**Boxed vectors.** Not built in this step. Later they got room in another way, without an owner, see
-[vector-tails.md](../design/vector-tails.md). They are always trees. Appending to an owned one could write into a
-tail with room for 32 elements instead of copying the tail each time, which is the same idea on a
-smaller scale. `drop_last` would have to clear the slot, since the elements are references.
+**Boxed vectors.** Not built in this step. They are always trees, and have room in the array of the tail only. How they
+use it, with one owner and without, is in [vector-tails.md](../design/vector-tails.md).
 
 **Builder regions.** A builder is a flat array with room, and finishing it copies the array to the exact length.
 With this step an owned vector of unboxed elements is the same thing, so for those a region is no longer needed
@@ -2710,8 +2708,9 @@ The compiler building itself takes about 5% less time and instructions than the 
 - Putting the second element directly into the new array instead of storing it afterwards. 3% for `storage`, but rounds without an append then took 1.3x to 1.7x.
 - Asking for the own array of an unboxed vector before the loop. 1 to 2 ns for every loop that appends nothing.
 
-**Not done: room at the end of boxed leaves,** so that a plain `append` to an owned vector copies nothing, as unboxed ones do. By the times of unboxed
-vectors that would bring 30 records from about 500 to an estimated 80 to 90 ns, still more than in variables, and does nothing for a shared base. It would help appends outside of loops. It
+**Room at the end of boxed leaves,** so that a plain `append` to an owned vector copies nothing, as unboxed ones do, is not part of this.
+Vectors have it now, see [vector-tails.md](../design/vector-tails.md), but these loops were not measured again with it. By the times of unboxed
+vectors it would bring 30 records from about 500 to an estimated 80 to 90 ns, still more than in variables, and does nothing for a shared base. It would help appends outside of loops. It
 touches everything that takes the length of a last leaf for the number of its elements.
 
 ## Not built: small records travel as their fields

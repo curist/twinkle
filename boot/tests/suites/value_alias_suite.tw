@@ -28,7 +28,11 @@ fn test_end_of_grown_vectors() Result<Void, String> {
 
 // The code of a function with this body.
 fn code_of(body: String) Result<String, String> {
-  src := "type R = .{ xs: Vector<Int>, n: Int }\nfn f(xs: Vector<Int>, r: R) Int {\n  ${body}\n}\nprintln(f([1], R.{ xs: [2], n: 3 }))\n"
+  code_with("Int", "[1]", "", body)
+}
+
+fn code_with(elem: String, some: String, more: String, body: String) Result<String, String> {
+  src := "type R = .{ xs: Vector<${elem}>, n: Int }\n${more}fn f(xs: Vector<${elem}>, r: R) Int {\n  ${body}\n}\nprintln(f(${some}, R.{ xs: ${some}, n: 3 }))\n"
   codegen_harness.user_func_wat(src, "f")
 }
 
@@ -50,6 +54,42 @@ fn test_where_length_changes_in_place() Result<Void, String> {
     try assert.is_true((try code_of(body)).contains("call $rt_arr__retire"))
   }
   .Ok({})
+}
+
+// The same for vectors of references.
+fn test_where_boxed_length_changes_in_place() Result<Void, String> {
+  code := fn(body: String) Result<String, String> { code_with("String", "[\"a\"]", "", body) }
+  for form in [
+    ("xs = .drop_last()  xs.len()", "drop_last_owned"),
+    ("xs = .drop_last().append(\"b\")  xs.len()", "push_owned"),
+    ("r.xs = r.xs.drop_last()  r.xs.len()", "drop_last_owned"),
+    ("xs[0] = \"b\"  xs = .append(\"c\")  xs.len()", "push_owned"),
+  ] {
+    (body, op) := form
+    text := try code(body)
+    try assert.is_true(text.contains("call $rt_arr__${op}\n"))
+    try assert.is_false(text.contains("call $rt_arr__retire"))
+  }
+  for body in [
+    "ys := xs.drop_last()  ys.len() + xs.len()",
+    "ys := r.xs.drop_last()  ys.len() + r.xs.len()",
+    "xs = .drop_last()  ys := xs.append(\"b\")  ys.len() + xs.len()",
+  ] {
+    try assert.is_true((try code(body)).contains("call $rt_arr__retire"))
+  }
+
+  // An element that is given away as well does not matter for the vector that gets it.
+  nested := try code_with(
+    "Vector<Int>",
+    "[[1]]",
+    "",
+    "xs = .drop_last()  ys := r.xs[0]  ys[0] = 2  xs = .append(ys)  xs.len() + ys.len()",
+  )
+  try assert.is_true(nested.contains("call $rt_arr__push_owned\n"))
+
+  // Only a vector that some update could own is worth asking.
+  only_grows := try code("xs = .append(\"b\")  xs.len()")
+  assert.is_false(only_grows.contains("_owned") or only_grows.contains("retire"))
 }
 
 // The function itself fills a new vector, or goes on from one, however the loop is written.
@@ -246,6 +286,7 @@ pub fn suite() runner.Suite {
       "a vector changes its length in place only where it has no other name",
       test_where_length_changes_in_place,
     )
+    .test("the same for a vector of references", test_where_boxed_length_changes_in_place)
     .test(
       "a vector kept in another value keeps its content and its versions",
       fn() Result<Void, String> { assert_fixture_runs("vector_containers") },

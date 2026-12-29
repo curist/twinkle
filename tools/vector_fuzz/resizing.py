@@ -33,6 +33,8 @@ ELEMENTS = {
               lambda i: i),
     'Byte': ('fn elem(i: Int) Byte { Byte.from_int(i % 256).unwrap() }\nfn num(x: Byte) Int { x.to_int() }\n',
              lambda i: i % 256),
+    'String': ('fn elem(i: Int) String { "${i}" }\nfn num(x: String) Int { Int.from_string(x).unwrap() }\n', lambda i: i),
+    'Int?': ('fn elem(i: Int) Int? { .Some(i) }\nfn num(x: Int?) Int { x.unwrap() }\n', lambda i: i),
 }
 
 
@@ -55,7 +57,7 @@ def program(r, ty):
             vs[v] = [elem(i + k) for i in range(n)]
         for _ in range(r.randrange(15, 40)):
             v, x, y = r.choice(NAMES), r.choice(NAMES), r.choice(NAMES)
-            c = r.randrange(10)
+            c = r.randrange(13)
             if c < 5:
                 for _ in range(r.randrange(1, 4)):
                     i = r.choice([0, len(vs[v]) - 1, r.randrange(len(vs[v]))])
@@ -77,6 +79,18 @@ def program(r, ty):
             elif c == 8 and len(vs[x]) > 1:
                 src += f'  {v} = {x}.drop_last()\n'
                 vs[v] = vs[x][:-1]
+            elif c > 9:
+                # Used as a stack: goes down and up again a few times.
+                for _ in range(r.randrange(1, 5)):
+                    down, up = min(len(vs[v]) - 1, r.choice([1, 2, 31, 32, 33, 70])), r.choice([1, 2, 31, 33, 70])
+                    w = r.randrange(9999)
+                    src += f'  for _ in 0..{down} {{ {v} = .drop_last() }}\n'
+                    vs[v] = vs[v][:len(vs[v]) - down]
+                    if r.random() < .3:
+                        src += f'  {x} = {v}\n'
+                        vs[x] = vs[v]
+                    src += f'  for i in 0..{up} {{ if {v}.len() > 0 {{ {v} = .append(elem(i + {w})) }} }}\n'
+                    vs[v] = vs[v] + [elem(i + w) for i in range(up)]
             else:
                 src += f'  for i in 0..40 {{ {v} = .append(elem(i)) }}\n'
                 vs[v] = vs[v] + [elem(i) for i in range(40)]
@@ -86,7 +100,7 @@ def program(r, ty):
 
 
 def one(seed):
-    src, want = program(random.Random(seed), list(ELEMENTS)[seed % 4])
+    src, want = program(random.Random(seed), list(ELEMENTS)[seed % len(ELEMENTS)])
     path = f'{OUT}/resizing_{seed}.tw'
     with open(path, 'w') as f:
         f.write(src)

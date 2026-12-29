@@ -32,6 +32,7 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
@@ -258,7 +259,8 @@ fn without_dicts(m: WasmModule) WasmModule {
 // These passes look at one module at a time.
 fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   copies := always_copies()
-  vectors := flat_vec.with_flat_storage(owned_vec.with_ownership(modules, copies), copies)
+  boxed := owned_tail.with_owned_tails(owned_vec.with_ownership(modules, copies), copies)
+  vectors := flat_vec.with_flat_storage(boxed, copies)
   flat_dict.with_flat_dicts(vectors, copies)
 }
 

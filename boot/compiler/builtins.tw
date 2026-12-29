@@ -460,6 +460,8 @@ fn builtin_abi(name: String) AbiContract {
     "vector$retire" => abi([pvec_n()], []),
     "vector$retire_appended" => abi([pvec_n()], []),
     "vector$set_owned" => abi([pvec_n(), .I32, .Anyref], [pvec_()]),
+    "vector$append_owned" => abi([pvec_n(), .Anyref], [pvec_()]),
+    "vector$drop_last_owned" => abi([pvec_n()], [pvec_()]),
     "vector$builder_new" => abi([], [arr_()]),
     "vector$builder_push" => abi([arr_n(), .Anyref], []),
     "vector$builder_freeze" => abi([arr_n()], [pvec_()]),
@@ -843,6 +845,7 @@ pub fn builtin_specs() Vector<BuiltinSpec> {
     .append(intr("dict$is_entry", .None))
     .append(intr("dict$entry_key", .None))
     .append(intr("dict$entry_value", .None))
+    .concat(resize_rt_defs(""))
 }
 
 // ── Full registry ──

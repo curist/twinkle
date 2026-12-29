@@ -1,0 +1,124 @@
+//! Times vectors of references that are used as a stack, with and without old versions that stay
+//! in use.
+//!
+//! Each row is `form length<TAB>ms<TAB>checksum`, one row per repetition. `length` is how many
+//! elements the stack has at most. Every row does about the same number of steps.
+//! `form` as the only argument runs just that one.
+
+use @std.date
+use @std.proc
+
+type Item = .{ n: Int, next: Int }
+
+// Three pushes and two pops, until the stack is full, then pops only.
+fn push_pop(items: Vector<Item>, n: Int) Int {
+  xs: Vector<Item> = []
+  sum := 0
+  i := 0
+  for xs.len() < n {
+    xs = .append(items[i % items.len()])
+    xs = .append(items[(i + 1) % items.len()])
+    xs = .append(items[(i + 2) % items.len()])
+    sum = sum + xs[xs.len() - 1].n
+    xs = .drop_last()
+    sum = sum + xs[xs.len() - 1].n
+    xs = .drop_last()
+    i = .inc()
+  }
+  for xs.len() > 0 {
+    sum = sum + xs[xs.len() - 1].next
+    xs = .drop_last()
+  }
+  sum % 1000003
+}
+
+// The same with strings and the function that gives the last element as well.
+fn popped(words: Vector<String>, n: Int) Int {
+  xs: Vector<String> = []
+  sum := 0
+  i := 0
+  for xs.len() < n {
+    xs = .append(words[i % words.len()]).append(words[(i + 1) % words.len()])
+    case xs.pop() {
+      .Some((word, rest)) => {
+        sum = sum + word.len()
+        xs = rest
+      },
+      .None => {},
+    }
+    i = .inc()
+  }
+  sum % 1000003
+}
+
+// The top changes between two lengths, over the end of a leaf each time.
+fn at_edge(items: Vector<Item>, n: Int) Int {
+  xs := collect i in 0..n / 32 * 32 {
+    items[i % items.len()]
+  }
+  sum := 0
+  for i in 0..n {
+    xs = .append(items[i % items.len()])
+    sum = sum + xs[xs.len() - 1].n
+    xs = .drop_last()
+    xs = .drop_last()
+    xs = .append(items[(i + 7) % items.len()])
+  }
+  (sum + xs[xs.len() - 1].n) % 1000003
+}
+
+// Every `every` steps the present version is kept, and the oldest kept one is forgotten.
+fn with_versions(items: Vector<Item>, n: Int, every: Int) Int {
+  xs: Vector<Item> = []
+  none: Vector<Item> = []
+  kept := Vector.make(8, none)
+  sum := 0
+  i := 0
+  for xs.len() < n {
+    xs = .append(items[i % items.len()])
+    xs = .append(items[(i + 1) % items.len()])
+    xs = .append(items[(i + 2) % items.len()])
+    xs = .drop_last()
+    xs = .drop_last()
+    if i % every == 0 {
+      slot := i / every % 8
+      sum = sum + kept[slot].len()
+      kept[slot] = xs
+    }
+    i = .inc()
+  }
+  for old in kept {
+    sum = sum + old.len()
+  }
+  sum % 1000003
+}
+
+fn report(form: String, n: Int, steps: Int, run: fn(Int) Int) Void {
+  only := proc.args().get(1)
+  if only.unwrap_or(form) != form {
+    return
+  }
+  for _ in 0..5 {
+    start := date.now()
+    sum := 0
+    for _ in 0..steps / n {
+      sum = (sum + run(n)) % 1000003
+    }
+    println("${form} ${n}\t${date.now() - start}\t${sum}")
+  }
+}
+
+items := collect i in 0..64 {
+  Item.{ n: i * 7 % 101, next: i }
+}
+words := collect i in 0..64 {
+  "word ${i}"
+}
+
+for n in [16, 1000, 100000] {
+  report("push_pop", n, 1000000, fn(n) { push_pop(items, n) })
+  report("popped", n, 1000000, fn(n) { popped(words, n) })
+  report("at_edge", n.max(32), 1000000, fn(n) { at_edge(items, n) })
+  report("versions_64", n, 1000000, fn(n) { with_versions(items, n, 64) })
+  report("versions_4", n, 1000000, fn(n) { with_versions(items, n, 4) })
+}

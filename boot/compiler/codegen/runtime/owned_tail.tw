@@ -1,0 +1,580 @@
+//! `append` and `drop_last` on boxed vectors that the caller gives up.
+//!
+//! A vector that owns its tail (`own_TAIL`, see `owned_vec.tw`) is the only one that leads to the
+//! array of it. Such a vector is made longer or shorter in place: the element is stored or its slot
+//! is cleared, and the header gets the new lengths. It stays the owner.
+//!
+//! The array of a tail that is not owned may be the array of other versions, which can also be longer
+//! ones. `drop_last` leaves it alone then, slots too, and copies what remains into an array that the
+//! result owns. Only versions that still use the array keep the dropped element. An append without an
+//! owner is the one that shares arrays (`push` in `rt.arr`), except where it has to make
+//! an array that nobody else gets.
+//!
+//! **What must hold for `push`:** the slots of a tail after its last element are null. It takes
+//! such a slot for free, also after the owner gave up the array. So an owner clears what it drops.
+//!
+//! A full tail becomes a leaf of the tree, and the last leaf becomes the tail again when the tail has no
+//! element left. In an even tree both are done in the nodes that are owned; the others on the way
+//! are copied, which makes them owned the next time. The leaf changes hands together with its
+//! array: it is owned as a tail if every link to it was, and the other way around. Uneven trees
+//! have tables of sizes to update, which `push` and `drop_last` do without an owner.
+
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.owned_vec.{
+  add_functions, family_boxed, ins, is_even_fn, own_ROOT, own_TAIL, pv_LEN, pv_ROOT, pv_SHIFT,
+  pv_TAIL, t_CHILDREN, t_NODE, vi_CHILDREN, vi_OWN,
+}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType, WasmModule}
+
+leaf_LEN := 32
+
+// The nodes of a tree with a larger shift always have a table of sizes.
+largest_even_SHIFT := 25
+
+t_LEAF := "rt_types__Array"
+
+t_VEC := "rt_types__PVec"
+
+// Where the `own` word of a boxed vector is.
+pv_OWNED := pv_TAIL_LEN + 1
+
+/// Completes modules that went through `with_ownership` with the resizing of boxed vectors.
+pub fn with_owned_tails(modules: Vector<WasmModule>, always_copy: Bool) Vector<WasmModule> {
+  added := if always_copy {
+    [never_in_place("push", [.Anyref]), never_in_place("drop_last", [])]
+  } else {
+    [
+      is_even_fn(family_boxed()),
+      new_node_fn(),
+      push_owned_fn(),
+      push_to_full_fn(),
+      push_leaf_fn(),
+      drop_last_owned_fn(),
+      drop_last_copying_fn(),
+      pull_leaf_fn(),
+    ]
+  }
+  collect m in modules {
+    if m.namespace == "rt.arr" {
+      add_functions(m, added)
+    } else {
+      m
+    }
+  }
+}
+
+fn vec_ref() ValType {
+  .Ref(false, .Named(t_VEC))
+}
+
+fn vec_null() ValType {
+  .Ref(true, .Named(t_VEC))
+}
+
+fn node_null() ValType {
+  .Ref(true, .Named(t_NODE))
+}
+
+// A field of the vector in local 0.
+fn field(i: Int) Vector<Instr> {
+  [.LocalGet(0), .RefAsNonNull, .StructGet(t_VEC, i)]
+}
+
+fn set_field(i: Int, value: Vector<Instr>) Vector<Instr> {
+  ins([.LocalGet(0), .RefAsNonNull]).concat(value).append(.StructSet(t_VEC, i))
+}
+
+fn plus(value: Vector<Instr>, n: Int) Vector<Instr> {
+  value.concat([.I32Const(n), .I32Add])
+}
+
+fn owns(part: Int) Vector<Instr> {
+  field(pv_OWNED).concat([.I32Const(part), .I32And])
+}
+
+fn never_in_place(name: String, others: Vector<ValType>) FuncDef {
+  args: Vector<Instr> = [.LocalGet(0), .RefAsNonNull]
+  for _, i in others {
+    args = .append(.LocalGet(i + 1))
+  }
+  .{
+    name: "${name}_owned",
+    params: [vec_null()].concat(others),
+    results: [vec_ref()],
+    locals: [],
+    body: args.append(.Call(name)),
+  }
+}
+
+// Stores the element in local 1 at the end of the owned tail, which has a slot for it, and
+// returns the vector. The length of the tail is in the local `n`.
+fn store_last(n: Int) Vector<Instr> {
+  field(pv_TAIL)
+    .concat([.LocalGet(n), .LocalGet(1), .ArraySet(t_LEAF)])
+    .concat(set_field(pv_TAIL_LEN, plus([.LocalGet(n)], 1)))
+    .concat(set_field(pv_LEN, plus(field(pv_LEN), 1)))
+    .concat([.LocalGet(0), .RefAsNonNull, .Return])
+}
+
+// Clears the last slot of the owned tail and returns the vector. The length of the tail is in
+// the local `n`, that of the vector in the local `len`.
+fn clear_last(n: Int, len: Int) Vector<Instr> {
+  before: Vector<Instr> = plus([.LocalGet(n)], -1)
+  field(pv_TAIL)
+    .concat(before)
+    .concat([.RefNull(.None_), .ArraySet(t_LEAF)])
+    .concat(set_field(pv_TAIL_LEN, before))
+    .concat(set_field(pv_LEN, plus([.LocalGet(len)], -1)))
+    .concat([.LocalGet(0), .RefAsNonNull, .Return])
+}
+
+// Marks the tail of the vector in the local `made` as its own and returns it. It is a new vector,
+// with a tail that nothing else has.
+fn return_owner(made: Int) Vector<Instr> {
+  [
+    .LocalGet(made),
+    .RefAsNonNull,
+    .I32Const(own_TAIL),
+    .StructSet(t_VEC, pv_OWNED),
+    .LocalGet(made),
+    .RefAsNonNull,
+    .Return,
+  ]
+}
+
+// push_owned(vec, elem) -> vec: the caller gives up `vec`.
+fn push_owned_fn() FuncDef {
+  // L2=length of the tail
+  has_slot := ins([.LocalGet(2)]).concat(field(pv_TAIL)).concat([.ArrayLen, .I32LtU])
+  in_place := has_slot.concat([
+    .If(.None, store_last(2), []),
+    .LocalGet(0),
+    .LocalGet(1),
+    .Call("push_to_full"),
+    .Return,
+  ])
+
+  // Nothing shares the first element.
+  first: Vector<Instr> = [
+    .I32Const(1),
+    .I32Const(0),
+    .RefNull(.Named(t_NODE)),
+    .LocalGet(1),
+    .ArrayNewFixed(t_LEAF, 1),
+    .I32Const(1),
+    .I32Const(own_TAIL),
+    .StructNew(t_VEC),
+    .Return,
+  ]
+  .{
+    name: "push_owned",
+    params: [vec_null(), .Anyref],
+    results: [vec_ref()],
+    locals: [.I32],
+    body: field(pv_TAIL_LEN)
+      .append(.LocalSet(2))
+      .concat(owns(own_TAIL))
+      .append(.If(.None, in_place, []))
+      .concat(field(pv_LEN))
+      .concat([.I32Eqz, .If(.None, first, [])])
+      .concat([.LocalGet(2), .I32Const(leaf_LEN), .I32Eq])
+      .append(.If(.None, [.LocalGet(0), .LocalGet(1), .Call("push_leaf"), .Return], []))
+      .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(1), .Call("push")]),
+  }
+}
+
+// push_to_full(vec, elem) -> vec: the array of the tail is owned and has no free slot.
+fn push_to_full_fn() FuncDef {
+  // L2=length of the tail
+  longer := field(pv_TAIL).concat([.LocalGet(2), .Call("more_tail_room")])
+  .{
+    name: "push_to_full",
+    params: [vec_null(), .Anyref],
+    results: [vec_ref()],
+    locals: [.I32],
+    body: field(pv_TAIL_LEN)
+      .concat([.LocalTee(2), .I32Const(leaf_LEN), .I32Eq])
+      .append(.If(.None, [.LocalGet(0), .LocalGet(1), .Call("push_leaf"), .Return], []))
+      .concat(set_field(pv_TAIL, longer))
+      .concat(store_last(2)),
+  }
+}
+
+// new_node() -> node without children.
+fn new_node_fn() FuncDef {
+  .{
+    name: "new_node",
+    params: [],
+    results: [.Ref(false, .Named(t_NODE))],
+    locals: [],
+    body: [
+      .RefNull(.Eq),
+      .I32Const(leaf_LEN),
+      .ArrayNew(t_CHILDREN),
+      .RefNull(.Named("rt_types__I32Array")),
+      .I32Const(0),
+      .StructNew(t_NODE),
+    ],
+  }
+}
+
+// ── A step down in a tree, for functions that keep these in locals ──
+type Way = .{ node: Int, level: Int, slot: Int, child: Int }
+
+// The slot below `node` that leads to the element with the index `i`, and what is in it.
+fn look_down(w: Way, i: Vector<Instr>) Vector<Instr> {
+  i.concat([
+    .LocalGet(w.level),
+    .I32ShrU,
+    .I32Const(31),
+    .I32And,
+    .LocalSet(w.slot),
+    .LocalGet(w.node),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_CHILDREN),
+    .LocalGet(w.slot),
+    .ArrayGet(t_CHILDREN),
+  ])
+}
+
+fn put_down(w: Way, value: Vector<Instr>) Vector<Instr> {
+  ins([.LocalGet(w.node), .RefAsNonNull, .StructGet(t_NODE, vi_CHILDREN), .LocalGet(w.slot)])
+    .concat(value)
+    .append(.ArraySet(t_CHILDREN))
+}
+
+fn owns_child(w: Way) Vector<Instr> {
+  [
+    .LocalGet(w.node),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_OWN),
+    .LocalGet(w.slot),
+    .I32ShrU,
+    .I32Const(1),
+    .I32And,
+  ]
+}
+
+// Sets whether `node` owns what is in the slot: `bit` is 0 or 1.
+fn set_owns_child(w: Way, bit: Vector<Instr>) Vector<Instr> {
+  ins([
+    .LocalGet(w.node),
+    .RefAsNonNull,
+    .LocalGet(w.node),
+    .RefAsNonNull,
+    .StructGet(t_NODE, vi_OWN),
+    .I32Const(1),
+    .LocalGet(w.slot),
+    .I32Shl,
+    .I32Const(-1),
+    .I32Xor,
+    .I32And,
+  ])
+    .concat(bit)
+    .concat([.LocalGet(w.slot), .I32Shl, .I32Or, .StructSet(t_NODE, vi_OWN)])
+}
+
+fn go_down(w: Way) Vector<Instr> {
+  [
+    .LocalGet(w.child),
+    .LocalSet(w.node),
+    .LocalGet(w.level),
+    .I32Const(5),
+    .I32Sub,
+    .LocalSet(w.level),
+    .Br("down"),
+  ]
+}
+
+// push_leaf(vec, elem) -> vec: the caller gives up `vec`. Its full tail becomes the last leaf of
+// the tree, and `elem` starts a new one.
+fn push_leaf_fn() FuncDef {
+  // L2=other vector, L3=elements in the tree, L4=root, L5=shift, L6..L9=the way down
+  w := Way.{ node: 6, level: 7, slot: 8, child: 9 }
+  without_owner := ins([.LocalGet(0), .RefAsNonNull, .LocalGet(1), .Call("push"), .LocalSet(2)]).concat(
+    return_owner(2),
+  )
+  is_uneven := field(pv_SHIFT)
+    .concat([.I32Const(largest_even_SHIFT), .I32GeU, .LocalGet(0)])
+    .concat([.Call("is_even"), .I32Eqz, .I32Or])
+  new_child: Vector<Instr> = ins([.Call("new_node"), .LocalSet(w.child)])
+    .concat(w.put_down([.LocalGet(w.child)]))
+    .concat(w.set_owns_child([.I32Const(1)]))
+  own_child: Vector<Instr> = ins([
+    .LocalGet(w.child),
+    .RefAsNonNull,
+    .Call("copy_node"),
+    .LocalSet(w.child),
+  ])
+    .concat(w.put_down([.LocalGet(w.child)]))
+    .concat(w.set_owns_child([.I32Const(1)]))
+
+  // A new root above the old one, which holds as much as it can.
+  higher: Vector<Instr> = ins([
+    .Call("new_node"),
+    .LocalSet(w.node),
+    .I32Const(0),
+    .LocalSet(w.slot),
+  ])
+    .concat(w.put_down([.LocalGet(4)]))
+    .concat(w.set_owns_child(owns(own_ROOT).concat([.I32Const(1), .I32ShrU])))
+    .concat([.LocalGet(w.node), .LocalSet(4), .LocalGet(5), .I32Const(5), .I32Add, .LocalSet(5)])
+  own_root: Vector<Instr> = [.LocalGet(4), .RefAsNonNull, .Call("copy_node"), .LocalSet(4)]
+  is_full: Vector<Instr> = [.LocalGet(3), .I32Const(32), .LocalGet(5), .I32Shl, .I32Eq]
+  old_root := ins([.If(.None, without_owner, [])])
+    .concat(field(pv_SHIFT))
+    .append(.LocalSet(5))
+    .concat(is_full)
+    .append(.If(.None, higher, owns(own_ROOT).append(.If(.None, [], own_root))))
+  first_root: Vector<Instr> = [.Call("new_node"), .LocalSet(4), .I32Const(5), .LocalSet(5)]
+  down := w
+    .look_down([.LocalGet(3)])
+    .append(.LocalSet(10))
+    .concat([.LocalGet(w.level), .I32Const(5), .I32Eq, .BrIf("above_leaf")])
+    .concat([.LocalGet(10), .RefCast(true, .Named(t_NODE)), .LocalTee(w.child), .RefIsNull])
+    .append(.If(.None, new_child, w.owns_child().append(.If(.None, [], own_child))))
+    .concat(w.go_down())
+  .{
+    name: "push_leaf",
+    params: [vec_null(), .Anyref],
+    results: [vec_ref()],
+    locals: [
+      vec_null(),
+      .I32,
+      node_null(),
+      .I32,
+      node_null(),
+      .I32,
+      .I32,
+      node_null(),
+      .Ref(true, .Eq),
+    ],
+    body: field(pv_LEN)
+      .concat([.I32Const(leaf_LEN), .I32Sub, .LocalSet(3)])
+      .concat(field(pv_ROOT))
+      .concat([.LocalTee(4), .RefIsNull])
+      .append(.If(.None, first_root, is_uneven.concat(old_root)))
+      .concat([.LocalGet(4), .LocalSet(w.node), .LocalGet(5), .LocalSet(w.level)])
+      .append(.Block("above_leaf", .None, [.Loop("down", .None, down)]))
+      .concat(w.put_down(field(pv_TAIL)))
+      .concat(w.set_owns_child(owns(own_TAIL)))
+      .concat(plus(field(pv_LEN), 1))
+      .concat([
+        .LocalGet(5),
+        .LocalGet(4),
+        .LocalGet(1),
+        .ArrayNewFixed(t_LEAF, 1),
+        .I32Const(1),
+        .I32Const(own_ROOT + own_TAIL),
+        .StructNew(t_VEC),
+      ]),
+  }
+}
+
+// Whether only the tail changes when the last element goes. The lengths of the tail and of the
+// vector are in the locals 1 and 2.
+//
+// Without a tree the tail has any element at all. With one it has another element, and the vector
+// stays longer than 32: a shorter one has no tree. Only a tree that was cut or joined can come down to
+// that length with elements left in both, and then they have to be put together.
+fn only_tail_changes() Vector<Instr> {
+  [
+    .LocalGet(1),
+    .LocalGet(1),
+    .LocalGet(2),
+    .I32Ne,
+    .I32GtU,
+    .LocalGet(1),
+    .LocalGet(2),
+    .I32Eq,
+    .LocalGet(2),
+    .I32Const(leaf_LEN + 1),
+    .I32GtU,
+    .I32Or,
+    .I32And,
+  ]
+}
+
+// drop_last_owned(vec) -> vec: the caller gives up `vec`.
+fn drop_last_owned_fn() FuncDef {
+  // L1=length of the tail, L2=length
+  .{
+    name: "drop_last_owned",
+    params: [vec_null()],
+    results: [vec_ref()],
+    locals: [.I32, .I32],
+    body: field(pv_TAIL_LEN)
+      .append(.LocalSet(1))
+      .concat(field(pv_LEN))
+      .append(.LocalSet(2))
+      .concat(owns(own_TAIL))
+      .concat(only_tail_changes())
+      .concat([.I32And, .If(.None, clear_last(1, 2), [])])
+      .concat([.LocalGet(0), .Call("drop_last_copying")]),
+  }
+}
+
+// drop_last_copying(vec) -> vec: `drop_last_owned` where the tail is not owned, or not the only part
+// that changes.
+fn drop_last_copying_fn() FuncDef {
+  // L1=length of the tail, L2=length, L3=other vector
+  before_last := plus([.LocalGet(1)], -1)
+  to_none: Vector<Instr> = [.LocalGet(0), .Call("drop_last"), .Return]
+  copy := plus([.LocalGet(2)], -1)
+    .concat(field(pv_SHIFT))
+    .concat(field(pv_ROOT))
+    .concat(field(pv_TAIL))
+    .concat(before_last)
+    .concat(before_last)
+    .append(.Call("longer_leaf"))
+    .concat(before_last)
+    .concat(owns(own_ROOT))
+    .concat([.I32Const(own_TAIL), .I32Or, .StructNew(t_VEC), .Return])
+  last_of_tail: Vector<Instr> = [
+    .LocalGet(0),
+    .Call("is_even"),
+    .If(.None, [.LocalGet(0), .Call("pull_leaf"), .Return], []),
+  ]
+  .{
+    name: "drop_last_copying",
+    params: [vec_null()],
+    results: [vec_ref()],
+    locals: [.I32, .I32, vec_null()],
+    body: field(pv_TAIL_LEN)
+      .append(.LocalSet(1))
+      .concat(field(pv_LEN))
+      .concat([.LocalTee(2), .I32Const(1), .I32LeU, .If(.None, to_none, [])])
+      .concat(only_tail_changes())
+      .append(.If(.None, copy, []))
+      .concat([.LocalGet(1), .I32Const(1), .I32Eq, .If(.None, last_of_tail, [])])
+      .concat([.LocalGet(0), .Call("drop_last"), .LocalSet(3)])
+      .concat(return_owner(3)),
+  }
+}
+
+// pull_leaf(vec) -> vec: `drop_last_owned` for an even tree with one element after it. The last
+// leaf of the tree becomes the tail. Nodes that have no other leaf go away with it, and are not copied.
+fn pull_leaf_fn() FuncDef {
+  // L1=elements that stay in the tree, L2=root, L3=whether all links so far are owned,
+  // L4=whether `node` stays, L5..L8=the way down, L9=what is in the slot, L10=leaf, L11=shift,
+  // L12=whether the tree loses a level
+  w := Way.{ node: 5, level: 6, slot: 7, child: 8 }
+  elements_below := ins([.LocalGet(1), .I32Const(1), .LocalGet(w.level), .I32Shl]).concat([
+    .I32Const(1),
+    .I32Sub,
+    .I32And,
+  ])
+  leaves: Vector<Instr> = w
+    .put_down([.RefNull(.Eq)])
+    .concat(w.set_owns_child([.I32Const(0)]))
+    .concat([.I32Const(0), .LocalSet(4)])
+  own_child: Vector<Instr> = ins([
+    .LocalGet(9),
+    .RefCast(false, .Named(t_NODE)),
+    .Call("copy_node"),
+    .LocalTee(w.child),
+    .LocalSet(9),
+  ])
+    .concat(w.put_down([.LocalGet(9)]))
+    .concat(w.set_owns_child([.I32Const(1)]))
+    .concat([.I32Const(1), .LocalSet(3)])
+  stays := elements_below.append(.If(.None, [.LocalGet(3), .If(.None, [], own_child)], leaves))
+  down := w
+    .look_down([.LocalGet(1)])
+    .append(.LocalSet(9))
+    .concat(w.owns_child())
+    .concat([.LocalGet(3), .I32And, .LocalSet(3)])
+    .concat([.LocalGet(4), .If(.None, stays, [])])
+    .concat([.LocalGet(w.level), .I32Const(5), .I32Eq, .BrIf("at_leaf")])
+    .concat([.LocalGet(9), .RefCast(true, .Named(t_NODE)), .LocalSet(w.child)])
+    .concat(w.go_down())
+  own_root: Vector<Instr> = [
+    .LocalGet(2),
+    .RefAsNonNull,
+    .Call("copy_node"),
+    .LocalSet(2),
+    .I32Const(1),
+    .LocalSet(3),
+  ]
+  leaf_as_tail: Vector<Instr> = [
+    .LocalGet(9),
+    .RefCast(false, .Named(t_LEAF)),
+    .LocalSet(10),
+    .LocalGet(3),
+    .If(
+      .None,
+      [],
+      [
+        .LocalGet(10),
+        .RefAsNonNull,
+        .I32Const(leaf_LEN),
+        .I32Const(leaf_LEN),
+        .Call("longer_leaf"),
+        .LocalSet(10),
+      ],
+    ),
+  ]
+  vector := fn(shift: Vector<Instr>, root: Vector<Instr>, own_root: Vector<Instr>) Vector<Instr> {
+    plus(field(pv_LEN), -1)
+      .concat(shift)
+      .concat(root)
+      .concat([.LocalGet(10), .RefAsNonNull, .I32Const(leaf_LEN)])
+      .concat(own_root)
+      .concat([.I32Const(own_TAIL), .I32Or, .StructNew(t_VEC), .Return])
+  }
+  no_tree := vector([.I32Const(0)], [.RefNull(.Named(t_NODE))], [.I32Const(0)])
+
+  // The other child of the root is all that stays.
+  lower := vector(
+    [.LocalGet(11), .I32Const(5), .I32Sub],
+    [
+      .LocalGet(2),
+      .RefAsNonNull,
+      .StructGet(t_NODE, vi_CHILDREN),
+      .I32Const(0),
+      .ArrayGet(t_CHILDREN),
+      .RefCast(true, .Named(t_NODE)),
+    ],
+    owns(own_ROOT)
+      .concat([.LocalGet(2), .RefAsNonNull, .StructGet(t_NODE, vi_OWN)])
+      .concat([.I32Const(1), .I32And, .I32Const(1), .I32Shl, .I32And]),
+  )
+  .{
+    name: "pull_leaf",
+    params: [vec_null()],
+    results: [vec_ref()],
+    locals: [
+      .I32,
+      node_null(),
+      .I32,
+      .I32,
+      node_null(),
+      .I32,
+      .I32,
+      node_null(),
+      .Ref(true, .Eq),
+      .Ref(true, .Named(t_LEAF)),
+      .I32,
+      .I32,
+    ],
+    body: field(pv_LEN)
+      .concat([.I32Const(leaf_LEN + 1), .I32Sub, .LocalSet(1)])
+      .concat(field(pv_ROOT))
+      .append(.LocalSet(2))
+      .concat(field(pv_SHIFT))
+      .concat([.LocalTee(11), .LocalSet(w.level)])
+      .concat(owns(own_ROOT))
+      .concat([.I32Const(1), .I32ShrU, .LocalSet(3)])
+      .concat([.LocalGet(1), .I32Const(1), .LocalGet(11), .I32Shl, .I32Eq])
+      .concat([.LocalGet(11), .I32Const(5), .I32GtU, .I32And, .LocalSet(12)])
+      .concat([.LocalGet(1), .I32Const(0), .I32Ne, .LocalGet(12), .I32Eqz, .I32And, .LocalSet(4)])
+      .concat([.LocalGet(4), .LocalGet(3), .I32Eqz, .I32And, .If(.None, own_root, [])])
+      .concat([.LocalGet(2), .LocalSet(w.node)])
+      .append(.Block("at_leaf", .None, [.Loop("down", .None, down)]))
+      .concat(leaf_as_tail)
+      .concat([.LocalGet(1), .I32Eqz, .If(.None, no_tree, [])])
+      .concat([.LocalGet(12), .If(.None, lower, [])])
+      .concat(vector([.LocalGet(11)], [.LocalGet(2)], [.I32Const(own_ROOT)]))
+      .append(.Unreachable),
+  }
+}
