@@ -324,13 +324,13 @@ fn test_updated_on_some_ways() Result<Void, String> {
 }
 
 // Neither way of the `if` needs `v` afterwards. That the other arms of the match read it is no reason
-// to make the new record of the second way.
+// to make the new record of the second way. `add` needs a record, so that the first way makes one.
 fn test_not_made_for_other_arms() Result<Void, String> {
   src :=
     \\type V = .{ a: Int, b: Int }
     \\fn add(v: V, i: Int) Int {
     \\  for v.a < 9 { v.a = v.a + i }
-    \\  if i < 0 { add(v, 1) } else { v.a }
+    \\  if i < 0 { add(v, 1) } else { [v].len() * v.a }
     \\}
     \\fn f(v: V, k: Int, n: Int) Int {
     \\  case k {
