@@ -753,6 +753,11 @@ and scheduling, or is about loops over dense arrays, which our vectors are not. 
 | [An automatic object inlining optimization](https://doi.org/10.1145/358438.349344) (Dolby and Chien, 2000) | A record stored inside another one. Identity is what limits it in other languages, and ours is only visible with NaN |
 | [With-loop fusion](https://doi.org/10.1007/11964681_11) (Grelck and others, 2006) | `map` after `filter` without the vector between them, for immutable arrays |
 
+From compilers of languages close to ours:
+
+- **MoonBit**, the part for Wasm GC (`moonbit-compiler`): small passes for objects that are never made. A record that is only read field by field becomes variables (`pass_stackalloc.ml`), and so does a record that a loop carries from round to round, if its fields never change (`pass_unbox_loop_params.ml`). A local function that is only called at the end becomes a jump (`pass_contification.ml`). Together a cheap first version of our own pass. The licence asks that works based on the code use the same licence, so we take ideas and no code. The native backend is not in the public source.
+- **Koka** (Apache licence) compiles to C. `ParcReuse.hs` finds a dead object whose memory the next one can take, and `ParcReuseSpec.hs` writes only the fields that differ. Both rest on exact counts, which we decided against. `CTail.hs` turns recursion into a loop when the result goes straight into a new object, without being asked, unlike OCaml.
+
 Not in the collection, and more important for us: partial escape analysis (Stadler and others, 2014) for objects that are never made, and the papers on Immix.
 
 ### Choices made for V8
