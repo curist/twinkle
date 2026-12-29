@@ -10,7 +10,18 @@
 //! the block back into the address-ordered list, coalescing with adjacent free
 //! neighbours.
 
-use compiler.codegen.wasm_ir.{ExportDef, FuncDef, GlobalDef, MemoryDef, MemoryExportDef, WasmModule}
+use compiler.codegen.runtime.byte_copy.{bytes_from_mem_fn, bytes_to_mem_fn}
+use compiler.codegen.runtime.owned_vec.{pv_LEN, pv_ROOT, pv_TAIL}
+use compiler.codegen.runtime.string_layout.{bytes_REF}
+use compiler.codegen.wasm_ir.{
+  ExportDef, FuncDef, GlobalDef, MemoryDef, MemoryExportDef, ValType, WasmModule,
+}
+
+t_VEC := "rt_types__PVecByte"
+
+vec_NULL := ValType.Ref(true, .Named(t_VEC))
+
+vec_REF := ValType.Ref(false, .Named(t_VEC))
 
 pub fn module() WasmModule {
   .{
@@ -28,6 +39,10 @@ pub fn module() WasmModule {
       store_i64_fn(),
       load_f64_fn(),
       store_f64_fn(),
+      bytes_from_mem_fn(),
+      bytes_to_mem_fn(),
+      load_bytes_fn(),
+      store_bytes_fn(),
     ],
     globals: [
       GlobalDef.{ name: "buf_heap_ptr", mutable: true, ty: .I32, init: [.I32Const(8)] },
@@ -46,6 +61,9 @@ pub fn module() WasmModule {
       ExportDef.{ wasm_name: "buf_store_i64", func_sym: "buf_store_i64" },
       ExportDef.{ wasm_name: "buf_load_f64", func_sym: "buf_load_f64" },
       ExportDef.{ wasm_name: "buf_store_f64", func_sym: "buf_store_f64" },
+      ExportDef.{ wasm_name: "bytes_from_mem", func_sym: "bytes_from_mem" },
+      ExportDef.{ wasm_name: "buf_load_bytes", func_sym: "buf_load_bytes" },
+      ExportDef.{ wasm_name: "buf_store_bytes", func_sym: "buf_store_bytes" },
     ],
     memory_exports: [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }],
     memories: [MemoryDef.{ name: "heap", min_pages: 16, max_pages: .None }],
@@ -462,5 +480,41 @@ fn store_f64_fn() FuncDef {
     results: [],
     locals: [],
     body: [.LocalGet(0), .LocalGet(1), .I32Add, .LocalGet(2), .F64Store(0, 0)],
+  }
+}
+
+// buf_load_bytes(ptr, len) -> vec: a vector of its own array.
+fn load_bytes_fn() FuncDef {
+  .{
+    name: "buf_load_bytes",
+    params: [.I32, .I32],
+    results: [vec_REF],
+    locals: [],
+    body: [.LocalGet(0), .LocalGet(1), .Call("bytes_from_mem"), .Call("rt_arr__adopt_byte")],
+  }
+}
+
+// buf_store_bytes(vec, ptr) — writes all bytes of a vector from ptr on.
+fn store_bytes_fn() FuncDef {
+  .{
+    name: "buf_store_bytes",
+    params: [vec_NULL, .I32],
+    results: [],
+    locals: [],
+    body: [
+      // A flat vector has all of them at the start of its tail.
+      .LocalGet(0),
+      .StructGet(t_VEC, pv_ROOT),
+      .RefIsNull,
+      .If(
+        .Some(bytes_REF),
+        [.LocalGet(0), .StructGet(t_VEC, pv_TAIL)],
+        [.LocalGet(0), .Call("rt_arr__leaf_of_byte")],
+      ),
+      .LocalGet(0),
+      .StructGet(t_VEC, pv_LEN),
+      .LocalGet(1),
+      .Call("bytes_to_mem"),
+    ],
   }
 }

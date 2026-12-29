@@ -549,6 +549,15 @@ function makeHostImports(b, runtime) {
     buf_store_f64: (ptr, off, v) => {
       new DataView(ensureHostBuffer(hostBufOffset(ptr, off) + 8).bytes.buffer).setFloat64(hostBufOffset(ptr, off), v, true);
     },
+    buf_load_bytes: (ptr, len) => {
+      const start = Number(ptr);
+      const end = start + Number(len);
+      return makeByteArray(b, ensureHostBuffer(end).bytes.subarray(start, end));
+    },
+    buf_store_bytes: (bytesRef, ptr) => {
+      const bytes = decodeByteArray(b, bytesRef);
+      ensureHostBuffer(Number(ptr) + bytes.length).bytes.set(bytes, Number(ptr));
+    },
 
     // --- Process ---
     args: () => makeStringArray(b, runtime.programArgs),

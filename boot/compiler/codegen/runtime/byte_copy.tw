@@ -1,0 +1,107 @@
+//! Copies between linear memory and arrays of bytes. No instruction does that, so all of it goes
+//! through these two functions: buffers in `rt.buf`, and the staging memory of the JS bridge.
+//!
+//! They move eight bytes with one access to the memory and the rest one by one. A vector
+//! instruction would move sixteen, but the array still takes one byte at a time, which is what
+//! costs. Eight accesses to the memory in one round are slower in V8 than one with shifts.
+
+use compiler.codegen.runtime.string_layout.{bytes_NULL, bytes_REF, t_BYTES}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+
+/// bytes_from_mem(ptr, len) -> bytes: a new array of exactly `len` bytes.
+pub fn bytes_from_mem_fn() FuncDef {
+  // L2=i, L3=bytes, L4=word
+  word: Vector<Instr> = [.LocalGet(4)]
+  group := in_memory(0, 2).concat([.I64Load(0, 0), .LocalSet(4)])
+  for k in 0..8 {
+    group = .concat([.LocalGet(3)]).concat(offset(2, k)).concat(word)
+    if k > 0 {
+      group = .concat([.I64Const(8 * k), .I64ShrU])
+    }
+    group = .append(.I32WrapI64).append(.ArraySet(t_BYTES))
+  }
+  one := [Instr.LocalGet(3), .LocalGet(2)]
+    .concat(in_memory(0, 2))
+    .concat([.I32Load8U(0, 0), .ArraySet(t_BYTES)])
+  .{
+    name: "bytes_from_mem",
+    params: [.I32, .I32],
+    results: [bytes_REF],
+    locals: [.I32, bytes_REF, .I64],
+    body: [Instr.LocalGet(1), .ArrayNewDefault(t_BYTES), .LocalSet(3)]
+      .concat(in_groups(2, 1, group, one))
+      .append(.LocalGet(3)),
+  }
+}
+
+/// bytes_to_mem(bytes, len, ptr): the first `len` bytes of an array that is at least as long.
+pub fn bytes_to_mem_fn() FuncDef {
+  // L3=i
+  byte := fn(k: Int) Vector<Instr> {
+    [Instr.LocalGet(0)].concat(offset(3, k)).append(.ArrayGetU(t_BYTES))
+  }
+  group := in_memory(2, 3).concat(byte(0)).append(.I64ExtendI32U)
+  for k in 1..8 {
+    group = .concat(byte(k)).concat([.I64ExtendI32U, .I64Const(8 * k), .I64Shl, .I64Or])
+  }
+  .{
+    name: "bytes_to_mem",
+    params: [bytes_NULL, .I32, .I32],
+    results: [],
+    locals: [.I32],
+    body: in_groups(
+      3,
+      1,
+      group.append(.I64Store(0, 0)),
+      in_memory(2, 3).concat(byte(0)).append(.I32Store8(0, 0)),
+    ),
+  }
+}
+
+// The address `ptr + i`.
+fn in_memory(ptr: Int, i: Int) Vector<Instr> {
+  [.LocalGet(ptr), .LocalGet(i), .I32Add]
+}
+
+fn offset(i: Int, k: Int) Vector<Instr> {
+  if k == 0 {
+    [.LocalGet(i)]
+  } else {
+    [.LocalGet(i), .I32Const(k), .I32Add]
+  }
+}
+
+// Runs `group` for each eight indices below the local `len`, and `one` for each of the rest, with
+// the index in the local `i`, which starts at 0.
+fn in_groups(i: Int, len: Int, group: Vector<Instr>, one: Vector<Instr>) Vector<Instr> {
+  next_group: Vector<Instr> = [
+    .LocalGet(i),
+    .I32Const(8),
+    .I32Add,
+    .LocalSet(i),
+    .LocalGet(i),
+    .LocalGet(len),
+    .I32Const(7),
+    .I32Sub,
+    .I32LtS,
+    .BrIf("groups"),
+  ]
+  next: Vector<Instr> = [.LocalGet(i), .I32Const(1), .I32Add, .LocalSet(i), .Br("rest")]
+  [
+    .LocalGet(len),
+    .I32Const(8),
+    .I32GeU,
+    .If(.None, [.Loop("groups", .None, group.concat(next_group))], []),
+    .Block(
+      "end",
+      .None,
+      [
+        .Loop(
+          "rest",
+          .None,
+          [Instr.LocalGet(i), .LocalGet(len), .I32GeU, .BrIf("end")].concat(one).concat(next),
+        ),
+      ],
+    ),
+  ]
+}

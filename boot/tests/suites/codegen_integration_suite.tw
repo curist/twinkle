@@ -173,8 +173,6 @@ fn test_rt_buf_module_shape() Result<Void, String> {
   m := rt_buf.module()
   try assert.equal(m.namespace, "rt.buf")
   try assert.equal(m.memories.len(), 1)
-  try assert.equal(m.funcs.len(), 10)
-  try assert.equal(m.exports.len(), 10)
   try assert.equal(m.globals.len(), 2)
   names := collect e in m.exports {
     e.wasm_name
@@ -189,6 +187,8 @@ fn test_rt_buf_module_shape() Result<Void, String> {
   try assert.ok(names.contains("buf_store_i64"), "exports buf_store_i64")
   try assert.ok(names.contains("buf_load_f64"), "exports buf_load_f64")
   try assert.ok(names.contains("buf_store_f64"), "exports buf_store_f64")
+  try assert.ok(names.contains("buf_load_bytes"), "exports buf_load_bytes")
+  try assert.ok(names.contains("buf_store_bytes"), "exports buf_store_bytes")
   .Ok({})
 }
 

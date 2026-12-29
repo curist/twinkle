@@ -465,4 +465,10 @@ pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
     .add_function(
       builtin_sig("__buf_store_f64", [], ["base", "i", "v"], [.Int, .Int, .Float], .Some(.Void)),
     )
+    .add_function(
+      builtin_sig("__buf_load_bytes", [], ["ptr", "len"], [.Int, .Int], .Some(.Vector(.Byte))),
+    )
+    .add_function(
+      builtin_sig("__buf_store_bytes", [], ["bytes", "ptr"], [.Vector(.Byte), .Int], .Some(.Void)),
+    )
 }

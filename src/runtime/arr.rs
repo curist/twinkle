@@ -60,6 +60,22 @@ pub fn make() -> ModuleIR {
         ],
     });
 
+    // The memory of buffers belongs to the host; see src/codegen/prelude.rs.
+    m.imports.push(ImportDef {
+        module: "twinkle_runtime".into(),
+        name: "buf_load_bytes".into(),
+        as_sym: "host_buf_load_bytes".into(),
+        params: vec![ValType::I64, ValType::I64],
+        results: vec![ref_bytes()],
+    });
+    m.imports.push(ImportDef {
+        module: "twinkle_runtime".into(),
+        name: "buf_store_bytes".into(),
+        as_sym: "host_buf_store_bytes".into(),
+        params: vec![ref_bytes_null(), ValType::I64],
+        results: vec![],
+    });
+
     let funcs = vec![
         tailoff_fn(),
         vi_nav_fn(),
@@ -108,6 +124,8 @@ pub fn make() -> ModuleIR {
         to_array_fn(),
         to_bytes_fn(),
         from_bytes_fn(),
+        buf_load_bytes_fn(),
+        buf_store_bytes_fn(),
         from_read_file_result_fn(),
         make_empty_fn(),
     ];
@@ -5319,6 +5337,38 @@ fn from_bytes_fn() -> FuncDef {
         results: vec![ref_pvec()],
         locals: vec![ref_array_null(), ValType::I32, ValType::I32],
         body,
+    }
+}
+
+/// buf_load_bytes(ptr, len) -> vec
+fn buf_load_bytes_fn() -> FuncDef {
+    FuncDef {
+        name: "buf_load_bytes".into(),
+        params: vec![ValType::I64, ValType::I64],
+        results: vec![ref_pvec()],
+        locals: vec![],
+        body: vec![
+            Instr::LocalGet(0),
+            Instr::LocalGet(1),
+            Instr::Call("host_buf_load_bytes".into()),
+            Instr::Call("from_bytes".into()),
+        ],
+    }
+}
+
+/// buf_store_bytes(vec, ptr)
+fn buf_store_bytes_fn() -> FuncDef {
+    FuncDef {
+        name: "buf_store_bytes".into(),
+        params: vec![ref_pvec_null(), ValType::I64],
+        results: vec![],
+        locals: vec![],
+        body: vec![
+            Instr::LocalGet(0),
+            Instr::Call("to_bytes".into()),
+            Instr::LocalGet(1),
+            Instr::Call("host_buf_store_bytes".into()),
+        ],
     }
 }
 

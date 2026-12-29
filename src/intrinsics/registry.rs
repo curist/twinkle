@@ -557,6 +557,8 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
     spec!(BUF_STORE_I64, "__buf_store_i64", Runtime, false, false),
     spec!(BUF_LOAD_F64, "__buf_load_f64", Runtime, false, false),
     spec!(BUF_STORE_F64, "__buf_store_f64", Runtime, false, false),
+    spec!(BUF_LOAD_BYTES, "__buf_load_bytes", Runtime, false, false),
+    spec!(BUF_STORE_BYTES, "__buf_store_bytes", Runtime, false, false),
 ];
 
 pub fn all_specs() -> &'static [IntrinsicSpec] {
@@ -641,6 +643,8 @@ const COMMON_BOOTSTRAP_FUNC_NAMES: &[(&str, FuncId)] = &[
     ("__buf_store_i64", prelude_ids::BUF_STORE_I64),
     ("__buf_load_f64", prelude_ids::BUF_LOAD_F64),
     ("__buf_store_f64", prelude_ids::BUF_STORE_F64),
+    ("__buf_load_bytes", prelude_ids::BUF_LOAD_BYTES),
+    ("__buf_store_bytes", prelude_ids::BUF_STORE_BYTES),
 ];
 
 const LEGACY_BOOTSTRAP_FUNC_NAMES: &[(&str, FuncId)] = &[

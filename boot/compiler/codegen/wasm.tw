@@ -77,10 +77,10 @@ fn wasm_buf_to_buffer(buf: WasmBuf) Buffer {
 }
 
 fn wasm_buf_to_bytes(buf: WasmBuf) Vector<Byte> {
-  out := collect i in 0..buf.len {
-    buf.buf.get_u8(i)
-  }
-  buf.buf.free()
+  written := buf.buf
+  written.size = buf.len
+  out := written.to_bytes()
+  written.free()
   out
 }
 

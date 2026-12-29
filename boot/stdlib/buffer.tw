@@ -38,18 +38,10 @@ pub fn new(nbytes: Int) Buffer {
   .{ ptr: __buf_alloc(nbytes), size: nbytes }
 }
 
-/// Allocate and copy a byte vector into linear memory (a copy bridge — see the
-/// gather-trap caveat in the design doc).
+/// Allocate and copy a byte vector into linear memory.
 pub fn from_bytes(bytes: Vector<Byte>) Buffer {
   b := new(bytes.len())
-  i := 0
-  n := bytes.len()
-
-  for i < n {
-    b.set_u8(i, bytes[i])
-    i = i + 1
-  }
-
+  __buf_store_bytes(bytes, b.ptr)
   b
 }
 
@@ -65,20 +57,11 @@ pub fn len(b: Buffer) Int {
 
 /// Copy the bytes out into an owned `Vector<Byte>`.
 pub fn to_bytes(b: Buffer) Vector<Byte> {
-  out: Vector<Byte> = []
-  i := 0
-
-  for i < b.size {
-    out = .append(b.get_u8(i))
-    i = i + 1
-  }
-
-  out
+  __buf_load_bytes(b.ptr, b.size)
 }
 
 /// Decode `len` bytes starting at byte offset `off` directly into a `String`,
-/// skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation
-/// that `String.from_utf8` pays. The bytes must be valid UTF-8 and in-bounds.
+/// skipping the UTF-8 validation that `String.from_utf8` pays. The bytes must be valid UTF-8 and in-bounds.
 pub fn to_string(b: Buffer, off: Int, len: Int) String {
   String.from_mem(b.ptr + off, len)
 }

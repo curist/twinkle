@@ -421,6 +421,22 @@ fn runtime_entry(func_id: FuncId, twinkle_name: &'static str) -> Option<PreludeE
             vec![ValType::I64, ValType::I64, ValType::F64],
             vec![],
         )),
+        id if id == prelude_ids::BUF_LOAD_BYTES => Some(PreludeEntry::runtime(
+            twinkle_name,
+            "rt.arr",
+            "buf_load_bytes",
+            "rt_arr__buf_load_bytes",
+            vec![ValType::I64, ValType::I64],
+            vec![ref_pvec()],
+        )),
+        id if id == prelude_ids::BUF_STORE_BYTES => Some(PreludeEntry::runtime(
+            twinkle_name,
+            "rt.arr",
+            "buf_store_bytes",
+            "rt_arr__buf_store_bytes",
+            vec![ref_pvec_null(), ValType::I64],
+            vec![],
+        )),
         _ => None,
     }
 }

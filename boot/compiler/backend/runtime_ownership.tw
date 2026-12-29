@@ -279,6 +279,7 @@ fn call_ids(b: BuiltinRegistry) CallIds {
     }
   }
   readers[b.id("dict$len").id] = true
+  readers[b.id("buf_store_bytes").id] = true
   key_suffixes := [""].concat(raw_keys().map(fn(k) { k.suffix }))
   for op in ["get", "get_unsafe", "has"] {
     for suffix in key_suffixes {
