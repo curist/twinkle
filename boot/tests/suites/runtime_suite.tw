@@ -1402,58 +1402,6 @@ fn test_rt_dict_get_returns_null_on_miss() Result<Void, String> {
   .Ok({})
 }
 
-fn test_rt_dict_set_cow() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "set").ok_or("missing set func")
-  try assert.equal(f.params.len(), 3)
-
-  // Should create new PDict via StructNew and call node_set
-  found_pdict := false
-  found_node_set := false
-
-  for instr in f.body {
-    case instr {
-      .StructNew(name) => if name == "rt_types__PDict" {
-        found_pdict = true
-      },
-      .Call(name) => if name == "node_set" {
-        found_node_set = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found_pdict, "set should create new PDict")
-  try assert.ok(found_node_set, "set should call node_set")
-  .Ok({})
-}
-
-fn test_rt_dict_remove_two_pass() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "remove").ok_or("missing remove func")
-  try assert.equal(f.params.len(), 2)
-
-  // Should call node_remove and create new PDict
-  found_node_remove := false
-  found_pdict := false
-
-  for instr in f.body {
-    case instr {
-      .Call(name) => if name == "node_remove" {
-        found_node_remove = true
-      },
-      .StructNew(name) => if name == "rt_types__PDict" {
-        found_pdict = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found_node_remove, "remove should call node_remove")
-  try assert.ok(found_pdict, "remove should create new PDict")
-  .Ok({})
-}
-
 fn test_rt_dict_node_get_collision_path() Result<Void, String> {
   m := rt_dict.module()
   f := try find_func(m.funcs, "node_get").ok_or("missing node_get func")
@@ -1471,26 +1419,6 @@ fn test_rt_dict_node_get_collision_path() Result<Void, String> {
   }
 
   try assert.ok(found, "node_get should call collision_get for collision path")
-  .Ok({})
-}
-
-fn test_rt_dict_node_set_collision_path() Result<Void, String> {
-  m := rt_dict.module()
-  f := try find_func(m.funcs, "node_set").ok_or("missing node_set func")
-
-  // node_set must call collision_set for full-hash collision handling
-  found := false
-
-  for instr in f.body {
-    case instr {
-      .Call(sym) => if sym == "collision_set" {
-        found = true
-      },
-      _ => {},
-    }
-  }
-
-  try assert.ok(found, "node_set should call collision_set for collision path")
   .Ok({})
 }
 
@@ -1514,8 +1442,7 @@ fn test_rt_dict_emits_wat() Result<Void, String> {
   m := rt_dict.module()
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(func $make"), "WAT should contain make func")
-  try assert.ok(contains(wat, "(func $set"), "WAT should contain set func")
-  try assert.ok(contains(wat, "(func $remove"), "WAT should contain remove func")
+  try assert.ok(contains(wat, "(func $node_get"), "WAT should contain node_get func")
   try assert.ok(contains(wat, "core_eq"), "WAT should reference core_eq")
   .Ok({})
 }
@@ -1587,10 +1514,7 @@ pub fn suite() runner.Suite {
     .test("rt.dict: keys returns pdict.order via StructGet", test_rt_dict_keys_loop)
     .test("rt.dict: has calls core_eq in scan", test_rt_dict_has_calls_core_eq)
     .test("rt.dict: get returns null on miss", test_rt_dict_get_returns_null_on_miss)
-    .test("rt.dict: set is COW with DictEntry", test_rt_dict_set_cow)
-    .test("rt.dict: remove uses two-pass scan+copy", test_rt_dict_remove_two_pass)
     .test("rt.dict: emits valid WAT", test_rt_dict_emits_wat)
     .test("rt.dict: node_get calls collision_get", test_rt_dict_node_get_collision_path)
-    .test("rt.dict: node_set calls collision_set", test_rt_dict_node_set_collision_path)
     .test("rt.dict: hash_key returns i64", test_rt_dict_hash_key_i64)
 }

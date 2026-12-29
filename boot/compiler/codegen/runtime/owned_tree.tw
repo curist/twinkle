@@ -1,0 +1,369 @@
+//! Updates of the tree of a dict, in place as far as nothing else leads to it.
+//!
+//! A node has one bit for each part of the hash that can lead to a child. It is set if the node
+//! holds the only reference to that child, which is another node or an entry, whose value can change. A part of the tree is
+//! written in place only if every link to it from the header of the dict is owned, so it is enough
+//! to clear the header to protect all that is below. `flat_dict.tw` says when that happens.
+//!
+//! Every node starts out owning nothing. A bit is only set for a child that was made by the same
+//! call. Lists of entries with one hash (`HamtCollision`) are always copied.
+//!
+//! The operations of `dict.tw` know nothing about the bits. The nodes that they make own nothing.
+
+use compiler.codegen.runtime.expr.{
+  Expr, assign, at, calc, call, choose, count_up, give, int, is_present, local, next, put_at, seq,
+  when,
+}
+use compiler.codegen.runtime.key_form.{KeyForm}
+use compiler.codegen.wasm_ir.{FuncDef, ValType}
+
+t_NODE := "rt_types__HamtNode"
+t_ENTRY := "rt_types__HamtEntry"
+t_COLLISION := "rt_types__HamtCollision"
+t_ENTRIES := "rt_types__Array"
+hn_BITMAP := 0
+hn_ENTRIES := 1
+hn_OWN := 2
+hc_HASH := 1
+hc_ENTRIES := 2
+he_HASH := 0
+he_KEY := 1
+he_VALUE := 2
+he_ORDER_INDEX := 3
+
+// Where the parts of a hash end. Entries that still meet there are kept in a list.
+last_level := 12
+
+fn node_null() ValType {
+  .Ref(true, .Named(t_NODE))
+}
+
+fn field(node: Int, i: Int) Expr {
+  [.LocalGet(node), .RefAsNonNull, .StructGet(t_NODE, i)]
+}
+
+fn set_field(node: Int, i: Int, value: Expr) Expr {
+  seq([[.LocalGet(node), .RefAsNonNull], value, [.StructSet(t_NODE, i)]])
+}
+
+fn new_node(bitmap: Expr, entries: Expr, own: Expr) Expr {
+  seq([bitmap, entries, own, [.StructNew(t_NODE)]])
+}
+
+// The bit of a node on `level` for what has this hash.
+fn bit_of(hash: Expr, level: Expr) Expr {
+  part := seq([hash, calc(level, int(5), .I32Mul), [.I64ExtendI32U, .I64ShrU, .I32WrapI64]])
+
+  // The shift takes the lowest five bits.
+  calc(int(1), part, .I32Shl)
+}
+
+// Where the child with this bit is among the entries of the node in local 0.
+fn position_of(bit: Expr) Expr {
+  calc(field(0, hn_BITMAP), calc(bit, int(1), .I32Sub), .I32And).append(.I32Popcnt)
+}
+
+// Whether the child with the bit in the local `bit` may be changed in place: the local `owned` says
+// so for the node in local 0, and the mark of that node for the child.
+fn is_owned_child(owned: Int, bit: Int) Expr {
+  marked := calc(calc(field(0, hn_OWN), local(bit), .I32And), int(0), .I32Ne)
+  calc(local(owned), marked, .I32And)
+}
+
+// node_put(node?, owned, hash, level, key, value) -> node: the node with the entry. If it is
+// `owned`, that is the same one, otherwise a new one. Sets `was_replace` if there was an entry for
+// the key, otherwise the new one gets `dict_order_index`.
+fn node_put_fn(key: KeyForm) FuncDef {
+  // L6=bit, L7=position, L8=entries, L9=child, L10=new child
+  name := "node_put${key.suffix}"
+  hash := local(2)
+  level := local(3)
+  bit := local(6)
+  entries: Expr = [.LocalGet(8), .RefAsNonNull]
+  entry := fn(i: Int) Expr {
+    [.LocalGet(9), .RefCast(false, .Named(t_ENTRY)), .StructGet(t_ENTRY, i)]
+  }
+  child_is := fn(t: String) Expr {
+    [.LocalGet(9), .RefTest(false, .Named(t))]
+  }
+  new_entry := seq([
+    hash,
+    key.object(local(4)),
+    local(5),
+    [.GlobalGet("dict_order_index"), .StructNew(t_ENTRY)],
+  ])
+  with_bit := calc(field(0, hn_BITMAP), bit, .I32Or)
+
+  add := seq([
+    assign(8, call("arr_insert_at", [entries, local(7), new_entry])),
+    when(
+      local(1),
+      seq([
+        set_field(0, hn_BITMAP, with_bit),
+        set_field(0, hn_ENTRIES, entries),
+        set_field(0, hn_OWN, calc(field(0, hn_OWN), bit, .I32Or)),
+        give([.LocalGet(0), .RefAsNonNull]),
+      ]),
+    ),
+    give(new_node(with_bit, entries, bit)),
+  ])
+  go_down := assign(
+    10,
+    call(
+      name,
+      [
+        [.LocalGet(9), .RefCast(false, .Named(t_NODE))],
+        is_owned_child(1, 6),
+        hash,
+        next(level),
+        local(4),
+        local(5),
+      ],
+    ),
+  )
+  replace := seq([
+    [.I32Const(1), .GlobalSet("was_replace")],
+    when(
+      is_owned_child(1, 6),
+      seq([
+        [.LocalGet(9), .RefCast(false, .Named(t_ENTRY)), .LocalGet(5)],
+        [.StructSet(t_ENTRY, he_VALUE)],
+        give([.LocalGet(0), .RefAsNonNull]),
+      ]),
+    ),
+    assign(10, seq([hash, entry(he_KEY), local(5), entry(he_ORDER_INDEX), [.StructNew(t_ENTRY)]])),
+  ])
+
+  // Both go into a new node, which may have to do the same.
+  split := assign(
+    10,
+    call(
+      name,
+      [
+        new_node(
+          bit_of(entry(he_HASH), next(level)),
+          [.LocalGet(9), .ArrayNewFixed(t_ENTRIES, 1)],
+          int(0),
+        ),
+        int(1),
+        hash,
+        next(level),
+        local(4),
+        local(5),
+      ],
+    ),
+  )
+  collide := assign(
+    10,
+    seq([
+      int(0),
+      hash,
+      [.LocalGet(9)],
+      new_entry,
+      [.ArrayNewFixed(t_ENTRIES, 2), .StructNew(t_COLLISION)],
+    ]),
+  )
+  same_hash := calc(entry(he_HASH), hash, .I64Eq)
+  can_split := calc(same_hash.append(.I32Eqz), calc(level, int(last_level), .I32LtU), .I32And)
+  at_entry := can_split.append(
+    .If(
+      .None,
+      split,
+      choose(same_hash, .I32, key.equal(local(4), entry(he_KEY)), int(0)).append(
+        .If(.None, replace, collide),
+      ),
+    ),
+  )
+  in_list := assign(
+    10,
+    call(
+      "collision_set",
+      [[.LocalGet(9), .RefCast(true, .Named(t_COLLISION))], hash, key.object(local(4)), local(5)],
+    ),
+  )
+  change := child_is(t_NODE).append(
+    .If(.None, go_down, child_is(t_ENTRY).append(.If(.None, at_entry, in_list))),
+  )
+  .{
+    name,
+    params: [node_null(), .I32, .I64, .I32, key.ty, .Anyref],
+    results: [.Ref(false, .Named(t_NODE))],
+    locals: [.I32, .I32, .Ref(true, .Named(t_ENTRIES)), .Anyref, .Ref(true, .Eq)],
+    body: seq([
+      assign(6, bit_of(hash, level)),
+      when(
+        [.LocalGet(0), .RefIsNull],
+        give(new_node(bit, seq([new_entry, [.ArrayNewFixed(t_ENTRIES, 1)]]), bit)),
+      ),
+      assign(8, field(0, hn_ENTRIES)),
+      assign(7, position_of(bit)),
+      when(calc(field(0, hn_BITMAP), bit, .I32And).append(.I32Eqz), add),
+      assign(9, at(entries, local(7))),
+      change,
+      when(
+        local(1),
+        seq([
+          put_at(entries, local(7), local(10)),
+          set_field(0, hn_OWN, calc(field(0, hn_OWN), bit, .I32Or)),
+          give([.LocalGet(0), .RefAsNonNull]),
+        ]),
+      ),
+      new_node(field(0, hn_BITMAP), call("arr_replace_at", [entries, local(7), local(10)]), bit),
+    ]),
+  }
+}
+
+// node_take(node?, owned, hash, level, key) -> node?: the node without the entry of the key, null if
+// nothing is left. If it is `owned`, that is the same one, otherwise a new one. Sets
+// `dict_removed_index` if there was an entry, otherwise the result is the same node.
+fn node_take_fn(key: KeyForm) FuncDef {
+  // L5=bit, L6=position, L7=entries, L8=child, L9=what is left of it
+  name := "node_take${key.suffix}"
+  hash := local(2)
+  level := local(3)
+  bit := local(5)
+  entries: Expr = [.LocalGet(7), .RefAsNonNull]
+  entry := fn(i: Int) Expr {
+    [.LocalGet(8), .RefCast(false, .Named(t_ENTRY)), .StructGet(t_ENTRY, i)]
+  }
+  child_is := fn(t: String) Expr {
+    [.LocalGet(8), .RefTest(false, .Named(t))]
+  }
+  without_bit := fn(i: Int) Expr { calc(field(0, i), calc(bit, int(-1), .I32Xor), .I32And) }
+  unchanged := give([.LocalGet(0)])
+
+  // `bits` for a node that is changed in place, `own` for a new one.
+  replace := fn(bits: Expr, own: Expr) Expr {
+    seq([
+      when(
+        local(1),
+        seq([put_at(entries, local(6), local(9)), set_field(0, hn_OWN, bits), unchanged]),
+      ),
+      give(
+        new_node(field(0, hn_BITMAP), call("arr_replace_at", [entries, local(6), local(9)]), own),
+      ),
+    ])
+  }
+  from_node := seq([
+    assign(
+      9,
+      call(
+        name,
+        [
+          [.LocalGet(8), .RefCast(false, .Named(t_NODE))],
+          is_owned_child(1, 5),
+          hash,
+          next(level),
+          local(4),
+        ],
+      ),
+    ),
+    // Nothing was removed, or it was in place.
+    when([.LocalGet(8), .RefCast(true, .Eq), .LocalGet(9), .RefEq], unchanged),
+    when(is_present(local(9)), replace(calc(field(0, hn_OWN), bit, .I32Or), bit)),
+  ])
+  is_it := choose(
+    calc(entry(he_HASH), hash, .I64Eq),
+    .I32,
+    key.equal(local(4), entry(he_KEY)),
+    int(0),
+  )
+  from_entry := is_it.append(
+    .If(.None, entry(he_ORDER_INDEX).append(.GlobalSet("dict_removed_index")), unchanged),
+  )
+
+  // If one entry is left, others may hold it too.
+  from_list := seq([
+    assign(
+      9,
+      call(
+        "collision_take",
+        [[.LocalGet(8), .RefCast(false, .Named(t_COLLISION))], key.object(local(4))],
+      ),
+    ),
+    when([.GlobalGet("dict_removed_index"), .I32Const(0), .I32LtS], unchanged),
+    replace(without_bit(hn_OWN), int(0)),
+  ])
+  .{
+    name,
+    params: [node_null(), .I32, .I64, .I32, key.ty],
+    results: [node_null()],
+    locals: [.I32, .I32, .Ref(true, .Named(t_ENTRIES)), .Anyref, .Ref(true, .Eq)],
+    body: seq([
+      when([.LocalGet(0), .RefIsNull], unchanged),
+      assign(5, bit_of(hash, level)),
+      when(calc(field(0, hn_BITMAP), bit, .I32And).append(.I32Eqz), unchanged),
+      assign(6, position_of(bit)),
+      assign(7, field(0, hn_ENTRIES)),
+      assign(8, at(entries, local(6))),
+      child_is(t_NODE).append(
+        .If(.None, from_node, child_is(t_ENTRY).append(.If(.None, from_entry, from_list))),
+      ),
+      // The child is gone.
+      when(calc(entries.append(.ArrayLen), int(1), .I32Eq), give([.RefNull(.Named(t_NODE))])),
+      assign(7, call("arr_remove_at", [entries, local(6)])),
+      when(
+        local(1),
+        seq([
+          set_field(0, hn_BITMAP, without_bit(hn_BITMAP)),
+          set_field(0, hn_ENTRIES, entries),
+          set_field(0, hn_OWN, without_bit(hn_OWN)),
+          unchanged,
+        ]),
+      ),
+      new_node(without_bit(hn_BITMAP), entries, int(0)),
+    ]),
+  }
+}
+
+// collision_take(list, key) -> list or entry: a list without the entry of the key, or the other
+// entry if there were two. Sets `dict_removed_index` if there was one for the key.
+fn collision_take_fn() FuncDef {
+  // L2=entries, L3=i, L4=entry
+  entries: Expr = [.LocalGet(2), .RefAsNonNull]
+  entry := fn(i: Int) Expr {
+    [.LocalGet(4), .RefCast(false, .Named(t_ENTRY)), .StructGet(t_ENTRY, i)]
+  }
+  drop := seq([
+    entry(he_ORDER_INDEX),
+    [.GlobalSet("dict_removed_index")],
+    assign(2, call("arr_remove_at", [entries, local(3)])),
+    when(
+      calc(entries.append(.ArrayLen), int(1), .I32Eq),
+      give(at(entries, int(0)).append(.RefCast(false, .Eq))),
+    ),
+    int(0),
+    [.LocalGet(0), .StructGet(t_COLLISION, hc_HASH)],
+    entries,
+    [.StructNew(t_COLLISION), .Return],
+  ])
+  .{
+    name: "collision_take",
+    params: [.Ref(false, .Named(t_COLLISION)), .Anyref],
+    results: [.Ref(false, .Eq)],
+    locals: [.Ref(true, .Named(t_ENTRIES)), .I32, .Anyref],
+    body: seq([
+      assign(2, [.LocalGet(0), .StructGet(t_COLLISION, hc_ENTRIES)]),
+      count_up(
+        3,
+        1,
+        entries.append(.ArrayLen),
+        seq([
+          assign(4, at(entries, local(3))),
+          when(call("core_eq", [entry(he_KEY), local(1)]), drop),
+        ]),
+      ),
+      [.LocalGet(0)],
+    ]),
+  }
+}
+
+/// The functions for all forms of keys.
+pub fn list_fns() Vector<FuncDef> {
+  [collision_take_fn()]
+}
+
+/// The functions for one form of keys.
+pub fn tree_fns(key: KeyForm) Vector<FuncDef> {
+  [node_put_fn(key), node_take_fn(key)]
+}

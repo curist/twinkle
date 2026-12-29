@@ -52,28 +52,53 @@ fn put_in_pair(p: Pair, k: Int) Pair {
   p
 }
 
+// The same entries as in `numbers`, in a tree whose nodes were changed in place since an older
+// version was dropped.
+fn tree(n: Int) Ints {
+  d := numbers(n)
+  older: Vector<Ints> = []
+  for i in 0..6 {
+    older = [d]
+    d[0] = older.len() + i
+  }
+  for i in 0..n / 3 {
+    d[i * 21] = i * 3
+    d[-1 - i] = i
+    d = .remove(-1 - i)
+  }
+  if n == 0 {
+    d = .remove(0)
+  } else {
+    d[0] = 0
+  }
+  d
+}
+
 // Runs `store`, which keeps the dict that it is given and returns how to get it back. Then
 // changes the dict in each way, and expects that what was kept is still the same.
 fn keeps(store: fn(Ints) fn() Ints) Result<Void, String> {
   for n in sizes {
-    d := numbers(n)
-    wanted := entries(d)
-    kept := store(d)
-    d[-1] = 1
-    d[0] = 50
-    d = .remove(7)
-    for i in 0..40 {
-      d[1000003 + i] = i
-    }
-    try assert.equal(entries(kept()), wanted)
+    for start in [numbers, tree] {
+      d := start(n)
+      wanted := entries(d)
+      try assert.equal(wanted, entries(numbers(n)))
+      kept := store(d)
+      d[-1] = 1
+      d[0] = 50
+      d = .remove(7)
+      for i in 0..40 {
+        d[1000003 + i] = i
+      }
+      try assert.equal(entries(kept()), wanted)
 
-    // And the other way around.
-    now := entries(d)
-    again := kept()
-    again[-1] = 2
-    again = .remove(0)
-    try assert.equal(entries(d), now)
-    try assert.equal(entries(kept()), wanted)
+      // And the other way around.
+      now := entries(d)
+      again := kept()
+      again[-1] = 2
+      again = .remove(0)
+      try assert.equal(entries(d), now)
+      try assert.equal(entries(kept()), wanted)
+    }
   }
   .Ok({})
 }

@@ -1,0 +1,199 @@
+// Many versions of one dict. A random one is taken, changed a few times and kept, while the others
+// have to stay as they are. Among the keys are some with one hash and some whose hashes begin with
+// the same bits, so that they are far down in a tree. The program checks itself.
+use @std.proc
+
+use .hooks
+
+type Version<K> = .{
+  dict: Dict<K, Int>,
+  // What it should hold: the value of each key by its number, -1 without one, and the numbers of
+  // the keys in the order in which they were added.
+  values: Vector<Int>,
+  order: Vector<Int>,
+}
+
+type Box<K> = .{ version: Version<K>, changes: Int }
+
+state := Cell.new(12345)
+
+fn random(n: Int) Int {
+  x := state.get() * 1103515245 + 12345 & (1 << 40) - 1
+  state.set(x)
+  (x >> 12) % n
+}
+
+fn check(ok: Bool, at: Int) {
+  if !ok {
+    proc.exit(at)
+  }
+}
+
+fn put<K>(v: Version<K>, keys: Vector<K>, i: Int, value: Int) Version<K> {
+  v.dict[keys[i]] = value
+  if v.values[i] < 0 {
+    v.order = .append(i)
+  }
+  v.values[i] = value
+  v
+}
+
+fn take<K>(v: Version<K>, keys: Vector<K>, i: Int) Version<K> {
+  v.dict = .remove(keys[i])
+  if v.values[i] >= 0 {
+    v.order = .filter(fn(j) { j != i })
+  }
+  v.values[i] = -1
+  v
+}
+
+fn change<K>(v: Version<K>, keys: Vector<K>, removals: Int) Version<K> {
+  i := random(keys.len())
+  if random(100) < removals {
+    v.take(keys, i)
+  } else {
+    v.put(keys, i, random(1000000))
+  }
+}
+
+fn check_version<K>(v: Version<K>, keys: Vector<K>, at: Int) {
+  check(v.dict.len() == v.order.len(), at)
+  check(
+    v.dict.keys()
+      == collect i in v.order {
+        keys[i]
+      },
+    at + 1,
+  )
+  for k, i in keys {
+    wanted: Int? = if v.values[i] < 0 {
+      .None
+    } else {
+      .Some(v.values[i])
+    }
+    check(v.dict[k] == wanted, at + 2)
+    check(v.dict.has(k) == v.values[i] >= 0, at + 3)
+  }
+  n := 0
+  for k, value in v.dict {
+    i := v.order[n]
+    check(k == keys[i] and value == v.values[i], at + 4)
+    n = .inc()
+  }
+}
+
+fn test<K>(keys: Vector<K>, rounds: Int, at: Int) {
+  first := Version.{ dict: Dict.new(), values: Vector.make(keys.len(), -1), order: [] }
+  for i in 0..keys.len() * 3 / 4 {
+    first = .put(keys, i, i)
+  }
+  versions := Vector.make(6, first)
+  for round in 0..rounds {
+    from := random(versions.len())
+    to := random(versions.len())
+    changes := [1, 1, 2, 3, 5, 10, 40][random(7)]
+
+    // Some rounds only add, some mostly remove.
+    removals := [0, 10, 50, 90][random(4)]
+    v := versions[from]
+    if random(3) == 0 {
+      b := Box.{ version: v, changes }
+      for _ in 0..b.changes {
+        b.version = .change(keys, removals)
+      }
+      v = b.version
+    } else {
+      middle := v
+      stop := random(changes)
+      for i in 0..changes {
+        if i == stop {
+          middle = v
+        }
+        v = .change(keys, removals)
+      }
+      versions[random(versions.len())] = middle
+    }
+    if round % 4 == 0 {
+      changes_of_each := collect k, n in v.dict {
+        // The loop goes on over what the dict was.
+        v = if n % 2 == 0 {
+          v.change(keys, removals)
+        } else {
+          v
+        }
+        k
+      }
+      check(changes_of_each.len() > 0 or v.dict.len() < keys.len(), at)
+    }
+    versions[to] = v
+    if round % 8 == 0 {
+      for w in versions {
+        check_version(w, keys, at + 1)
+      }
+    }
+  }
+  for w in versions {
+    check_version(w, keys, at + 1)
+  }
+}
+
+// Large in both halves, so that the hash depends on `i` with all secrets.
+fn number(i: Int) Int {
+  part := fn(n: Int) Int { 1 << 31 | n & (1 << 31) - 1 }
+  part(i * 40503) << 32 | part(i * 977 + 7)
+}
+
+// Numbers whose hashes agree in the lowest 15 bits, the first three levels of a tree.
+fn with_one_beginning(n: Int) Vector<Int> {
+  found: Vector<Int> = []
+  i := 2000
+  for found.len() < n {
+    if (hooks.hash_int(number(i)) & 32767) == 1234 {
+      found = .append(number(i))
+    }
+    i = .inc()
+  }
+  found
+}
+
+fn numbers(n: Int) Vector<Int> {
+  collect i in 0..n {
+    number(i)
+  }
+}
+
+beginnings := with_one_beginning(12)
+
+// Below 2^32 all have one hash if the first secret for numbers is zero.
+few := collect i in 0..12 {
+  i
+}
+
+// Pairs whose halves have changed places. They have one hash if the first two secrets are equal.
+twins := collect i in 0..12 {
+  n := number(1000000 + i / 2)
+  if i % 2 == 0 {
+    n
+  } else {
+    n << 32 | n >> 32 & (1 << 32) - 1
+  }
+}
+
+special := few.concat(beginnings).concat(twins)
+test(special, 1500, 10)
+test(special.concat(numbers(120)), 800, 20)
+test(special.concat(numbers(1500)), 60, 30)
+test(
+  collect i in 0..150 {
+    "key${i}"
+  },
+  800,
+  40,
+)
+test(
+  collect i in 0..60 {
+    Byte.from_int(i * 3).unwrap_or('a')
+  },
+  800,
+  50,
+)

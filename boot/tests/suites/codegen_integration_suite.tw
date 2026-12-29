@@ -250,7 +250,7 @@ fn test_link_runtime_emits_valid_wat() Result<Void, String> {
       try assert.str_contains(wat, "rt_core__print")
       try assert.str_contains(wat, "rt_str__len")
       try assert.str_contains(wat, "rt_arr__make")
-      try assert.str_contains(wat, "rt_dict__set")
+      try assert.str_contains(wat, "rt_dict__get")
 
       // Should contain qualified type names
       try assert.str_contains(wat, "rt_types__Array")

@@ -1,0 +1,86 @@
+//! Short ways to write instructions, for functions of the runtime.
+
+use compiler.codegen.wasm_ir.{Instr, ValType}
+
+t_ENTRIES := "rt_types__Array"
+
+// Expressions are lists of instructions that leave one value.
+pub type Expr = Vector<Instr>
+
+pub fn seq(parts: Vector<Expr>) Expr {
+  out: Expr = []
+  for p in parts {
+    out = .concat(p)
+  }
+  out
+}
+
+pub fn local(i: Int) Expr {
+  [.LocalGet(i)]
+}
+
+pub fn int(n: Int) Expr {
+  [.I32Const(n)]
+}
+
+pub fn calc(a: Expr, b: Expr, op: Instr) Expr {
+  a.concat(b).append(op)
+}
+
+pub fn assign(i: Int, value: Expr) Expr {
+  value.append(.LocalSet(i))
+}
+
+pub fn when(condition: Expr, body: Expr) Expr {
+  condition.append(.If(.None, body, []))
+}
+
+pub fn choose(condition: Expr, ty: ValType, yes: Expr, no: Expr) Expr {
+  condition.append(.If(.Some(ty), yes, no))
+}
+
+pub fn call(name: String, args: Vector<Expr>) Expr {
+  seq(args).append(.Call(name))
+}
+
+pub fn give(value: Expr) Expr {
+  value.append(.Return)
+}
+
+pub fn twice(n: Expr) Expr {
+  calc(n, int(1), .I32Shl)
+}
+
+pub fn at(array: Expr, i: Expr) Expr {
+  seq([array, i, [.ArrayGet(t_ENTRIES)]])
+}
+
+pub fn put_at(array: Expr, i: Expr, value: Expr) Expr {
+  seq([array, i, value, [.ArraySet(t_ENTRIES)]])
+}
+
+pub fn next(i: Expr) Expr {
+  calc(i, int(1), .I32Add)
+}
+
+pub fn is_present(key: Expr) Expr {
+  key.concat([.RefIsNull, .I32Eqz])
+}
+
+// Runs `body` with the local `i` counting up from 0 by `step` while it is below `end`.
+pub fn count_up(i: Int, step: Int, end: Expr, body: Expr) Expr {
+  again: Expr = [
+    .Loop(
+      "next",
+      .None,
+      seq([
+        calc(local(i), end, .I32GeS),
+        [.BrIf("done")],
+        body,
+        assign(i, calc(local(i), int(step), .I32Add)),
+        [.Br("next")],
+      ]),
+    ),
+  ]
+  seq([assign(i, int(0)), [.Block("done", .None, again)]])
+}

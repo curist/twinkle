@@ -2474,7 +2474,7 @@ A dict is updated in place under the same rules as a vector: a mark in its heade
 clears the mark. That is the case for a dict in a variable or in a field of a record, also through functions. A dict that is stored in a
 vector, an enum, a cell, a closure or another dict is marked as shared, and its next update makes a new one.
 
-A tree gains little from updates in place, because its nodes hold the hash and are found through several arrays. So a dict that nobody shares is
+A tree is slower to update and to read, also in place, because its nodes hold the hash and are found through several arrays. So a dict that nobody shares is
 a flat table (`codegen/runtime/flat_dict.tw`): keys and values in one array, in the order in which they were added, and an index of
 hashes. The tree is what older versions share.
 
@@ -2495,6 +2495,55 @@ Decided against, with the self-build as the measure:
 - **Leaving out marks that an earlier one in the same function makes unnecessary.** No difference.
 - **Tables of up to 8 entries without an index.** Twice as fast for many tiny dicts, 5 to 25% slower lookups in all others, no difference for the compiler.
 - **Copying shared dicts of up to 16, 24 or 32 entries.** Slower than the tree in a loop that makes many versions of one dict.
+
+### Trees in place
+
+After a dict was shared it is a tree, and until it has had as many updates as entries each update copied a path, even if the older version
+was long gone. Now the nodes have marks like those of vectors (`codegen/runtime/owned_tree.tw`): one bit for each part of the hash that can lead
+to a child. The first update after a version was kept copies one path and marks it, later ones write into what is marked.
+
+| Update | In a tree with one owner |
+| --- | --- |
+| Value of a key | Written into the entry if that is marked, otherwise a new entry |
+| New key | The parents stay. The array of the last node is still made anew, because it has no room, and the key is appended to the order |
+| Removed key | The same, and the key is cleared in the order in place |
+| Among keys with one hash | The list is copied, its parents stay |
+
+What makes it sound is that the mark in the header of a tree now also says that nothing else leads to its root. Every update starts from the
+header, and `retire` clears that mark. So it is enough that no other operation leaves a marked header above shared nodes:
+
+- `set` and `remove`, which keep the dict they are given, retire it first. The new dict has a root of its own.
+- A shared dict that is given up is not marked. The new header starts with a copied root, and the marks in the nodes that it takes over are out of reach,
+  because a node only counts as owned if all nodes above it are.
+- The order of the keys has a mark of its own in the header. A new version whose keys are the same shares the order and does not get it.
+- Changing between table and tree and closing gaps in the order copy all nodes. Loops, `keys` and `==` hold no nodes while the dict can change.
+- An entry that is left alone in a list of keys with one hash may be shared, so its mark is cleared.
+
+The pass in `backend/runtime_ownership.tw` did not change.
+
+Against the commit before, in ms, median and quartiles of alternating runs on an M-series Mac with a load of 3 to 28:
+
+| | Before | Now | Pairs |
+| --- | --- | --- | --- |
+| `twk lint` on the compiler | 849 (843 to 860) | 806 (798 to 814), **-5%** | 60 |
+| The compiler building itself | 3,392 (3,355 to 3,524) | 3,368 (3,342 to 3,574), no clear difference | 14 |
+| `twk fmt` | 1,002 (988 to 1,044) | 990 (983 to 1,043), no difference | 14 |
+
+`lint` allocates 21% less and the build 6% less. Peak memory is the same. The compiler is no larger, a program that uses dicts grows by about 3 KB.
+AWFY is unchanged.
+
+One update of a tree with 10,000 entries, in ns:
+
+| A version is kept | `Int`: value | new key | remove | `String`: value | new key | remove |
+| --- | --- | --- | --- | --- | --- | --- |
+| never | 121 to 36 | 145 to 73 | 274 to 123 | 135 to 59 | 165 to 94 | 317 to 151 |
+| after every 100 | 118 to 61 | 146 to 87 | 281 to 137 | 135 to 84 | 174 to 106 | 321 to 167 |
+| after every 10 | 121 to 82 | 147 to 111 | 282 to 175 | 131 to 108 | 165 to 127 | 306 to 203 |
+| after every 3 | 122 to 93 | 149 to 123 | 286 to 228 | 136 to 118 | 167 to 139 | 308 to 252 |
+| after each | 122 to 117 | 149 to 148 | 282 to 278 | 139 to 141 | 169 to 166 | 309 to 296 |
+
+Reads measured up to 17% slower in one build, but the same with unrelated code in front of the program: it is where the code lies. One
+case did not go away in six such layouts: `has` in a table of 100 `String` keys, 11.3 to 12.1 ns, although its code is the same instruction for instruction.
 
 
 ## Collecting boxed elements

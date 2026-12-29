@@ -13,15 +13,27 @@
 //! sequence of updates copies more than a constant number of entries per update, and no
 //! early copy of a dict makes it slow for good.
 //!
-//! A key that is a plain number becomes an object only for a new entry, or for an update of a
-//! tree, which makes several objects anyway. See `key_form.tw`.
+//! Versions share the nodes of a tree and the vector with the order of its keys. If the header is
+//! owned it alone leads to the root of its tree, and another mark says so for the order. An update by
+//! the owner happens in place as far as there are marks, also in the nodes, see `owned_tree.tw`. An
+//! update that keeps the dict it is given shares nodes with it, so it retires that dict. Turning a tree
+//! into a flat dict and closing the gaps in the order copy everything.
+//!
+//! A key that is a plain number becomes an object only for a new entry. See `key_form.tw`.
 //!
 //! `with_flat_dicts` puts these operations around those for trees.
 
+use compiler.codegen.runtime.expr.{
+  Expr, assign, at, calc, call, choose, count_up, give, int, is_present, local, next, put_at, seq,
+  twice, when,
+}
 use compiler.codegen.runtime.key_form.{KeyForm, object_keys, raw_key_forms}
+use compiler.codegen.runtime.owned_tree.{list_fns, tree_fns}
 use compiler.codegen.runtime.owned_vec.{add_functions}
 use compiler.codegen.runtime.string_layout.{t_STRING}
-use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, Instr, TypeDef, ValType, WasmModule}
+use compiler.codegen.wasm_ir.{
+  FieldDef, FuncDef, GlobalDef, ImportDef, Instr, TypeDef, ValType, WasmModule,
+}
 
 t_DICT := "rt_types__PDict"
 t_NODE := "rt_types__HamtNode"
@@ -37,7 +49,9 @@ pd_ROOT := 1
 pd_ORDER := 2
 // Entries that were removed but still take a place in the order.
 pd_REMOVED := 3
-// 1 if the reference that an update is given is the only one to this header.
+// `own_HEADER` if the reference that an update is given is the only one to this header, and the header
+// has the only one to its arrays or to the root of its tree. Also `own_ORDER` if it has the only one
+// to the order of a tree. What is below has marks of its own, see `owned_tree.tw` and `owned_vec.tw`.
 pd_OWN := 4
 // Flat: updates since the last copy. Tree: updates by a single owner.
 pd_UPDATES := 5
@@ -51,6 +65,8 @@ small := 8
 // An update in place pays for copying so many entries later.
 copied_per_update := 16
 first_room := 4
+own_HEADER := 1
+own_ORDER := 2
 
 fn dict_null() ValType {
   .Ref(true, .Named(t_DICT))
@@ -92,6 +108,10 @@ fn add_fields(t: TypeDef) TypeDef {
       ]
       .Struct("PDict", fields.concat(added), sup, is_final)
     },
+    .Struct("HamtNode", fields, sup, is_final) => {
+      own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
+      .Struct("HamtNode", fields.append(own), sup, is_final)
+    },
     _ => t,
   }
 }
@@ -99,18 +119,17 @@ fn add_fields(t: TypeDef) TypeDef {
 fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
   objects := object_keys("key_eq")
   replacements := [make_fn(), has_fn(objects), get_fn(objects)]
-  wrappers := [order_array_fn(), set_fn(objects), remove_fn(objects)]
   kept := m.funcs.filter(fn(f) { !replacements.any(fn(r) { r.name == f.name }) })
   m.funcs = collect f in kept {
     f.body = init_fields(f.body)
-    if wrappers.any(fn(w) { w.name == f.name }) {
-      f.name = tree_name(f.name)
+    if f.name == "order_array" {
+      f.name = "order_array_tree"
     }
     f
   }
 
   // The exports of these names stay valid.
-  m.funcs = .concat(replacements).concat(wrappers)
+  m.funcs = .concat(replacements).append(order_array_fn())
   m.globals = .concat(
     [
       GlobalDef.{
@@ -128,6 +147,8 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     ],
   )
   added := [
+    set_fn(objects),
+    remove_fn(objects),
     key_eq_fn(),
     fill_slot_fn(),
     refill_slot_fn(),
@@ -137,8 +158,17 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     to_flat_fn(),
     independent_fn(),
     retire_fn(),
-  ]
+  ].concat(list_fns())
   added = .concat(updating_fns(objects, always_copy))
+  m.imports = .append(
+    ImportDef.{
+      module: "rt.arr",
+      name: "set_owned",
+      as_sym: "arr_set_owned",
+      params: [.Ref(true, .Named(t_ORDER)), .I32, .Anyref],
+      results: [.Ref(false, .Named(t_ORDER))],
+    },
+  )
   for key in raw_key_forms() {
     added = .concat([has_fn(key), get_fn(key), set_fn(key), remove_fn(key)]).concat(
       updating_fns(key, always_copy),
@@ -155,14 +185,12 @@ fn updating_fns(key: KeyForm, always_copy: Bool) Vector<FuncDef> {
     take_fn(key),
     set_owned_fn(key, always_copy),
     remove_owned_fn(key, always_copy),
-  ]
+    tree_set_fn(key),
+    tree_remove_fn(key),
+  ].concat(tree_fns(key))
 }
 
-fn tree_name(name: String) String {
-  "${name}_tree"
-}
-
-// The operations on trees make a header from the first four fields.
+// The operations on trees make a header from the first four fields, and nodes that own nothing.
 fn init_fields(body: Vector<Instr>) Vector<Instr> {
   out: Vector<Instr> = []
   for instr in body {
@@ -174,6 +202,7 @@ fn init_fields(body: Vector<Instr>) Vector<Instr> {
         .RefNull(.Named(t_ENTRIES)),
         instr,
       ]),
+      .StructNew("rt_types__HamtNode") => out.concat([.I32Const(0), instr]),
       .If(ty, a, b) => out.append(.If(ty, init_fields(a), init_fields(b))),
       .Block(label, ty, a) => out.append(.Block(label, ty, init_fields(a))),
       .Loop(label, ty, a) => out.append(.Loop(label, ty, init_fields(a))),
@@ -184,49 +213,6 @@ fn init_fields(body: Vector<Instr>) Vector<Instr> {
 }
 
 // ── Building blocks ─────────────────────────────────────────────────
-// Expressions are lists of instructions that leave one value.
-type Expr = Vector<Instr>
-
-fn seq(parts: Vector<Expr>) Expr {
-  out: Expr = []
-  for p in parts {
-    out = .concat(p)
-  }
-  out
-}
-
-fn local(i: Int) Expr {
-  [.LocalGet(i)]
-}
-
-fn int(n: Int) Expr {
-  [.I32Const(n)]
-}
-
-fn calc(a: Expr, b: Expr, op: Instr) Expr {
-  a.concat(b).append(op)
-}
-
-fn assign(i: Int, value: Expr) Expr {
-  value.append(.LocalSet(i))
-}
-
-fn when(condition: Expr, body: Expr) Expr {
-  condition.append(.If(.None, body, []))
-}
-
-fn choose(condition: Expr, ty: ValType, yes: Expr, no: Expr) Expr {
-  condition.append(.If(.Some(ty), yes, no))
-}
-
-fn call(name: String, args: Vector<Expr>) Expr {
-  seq(args).append(.Call(name))
-}
-
-fn give(value: Expr) Expr {
-  value.append(.Return)
-}
-
 // Field `i` of the dict in the local `d`.
 fn field(d: Int, i: Int) Expr {
   [.LocalGet(d), .RefAsNonNull, .StructGet(t_DICT, i)]
@@ -254,26 +240,6 @@ fn room(d: Int) Expr {
   calc(field(d, pd_ENTRIES).append(.ArrayLen), int(1), .I32ShrU)
 }
 
-fn twice(n: Expr) Expr {
-  calc(n, int(1), .I32Shl)
-}
-
-fn at(array: Expr, i: Expr) Expr {
-  seq([array, i, [.ArrayGet(t_ENTRIES)]])
-}
-
-fn put_at(array: Expr, i: Expr, value: Expr) Expr {
-  seq([array, i, value, [.ArraySet(t_ENTRIES)]])
-}
-
-fn next(i: Expr) Expr {
-  calc(i, int(1), .I32Add)
-}
-
-fn is_present(key: Expr) Expr {
-  key.concat([.RefIsNull, .I32Eqz])
-}
-
 // The bits of a hash that the index uses. The tree starts with the others.
 fn tag_of(hash: Expr) Expr {
   hash.concat([.I64Const(32), .I64ShrU, .I32WrapI64])
@@ -281,24 +247,6 @@ fn tag_of(hash: Expr) Expr {
 
 fn entry_of_slot(slot: Expr) Expr {
   calc(slot.append(.I32WrapI64), int(1), .I32Sub)
-}
-
-// Runs `body` with the local `i` counting up from 0 by `step` while it is below `end`.
-fn count_up(i: Int, step: Int, end: Expr, body: Expr) Expr {
-  again: Expr = [
-    .Loop(
-      "next",
-      .None,
-      seq([
-        calc(local(i), end, .I32GeS),
-        [.BrIf("done")],
-        body,
-        assign(i, calc(local(i), int(step), .I32Add)),
-        [.Br("next")],
-      ]),
-    ),
-  ]
-  seq([assign(i, int(0)), [.Block("done", .None, again)]])
 }
 
 // ── Finding ─────────────────────────────────────────────────────────
@@ -659,7 +607,7 @@ fn order_array_fn() FuncDef {
         ),
         [.LocalGet(1), .RefAsNonNull],
       ]),
-      call(tree_name("order_array"), [local(0)]),
+      call("order_array_tree", [local(0)]),
     ),
   }
 }
@@ -851,6 +799,140 @@ fn on_independent(copy: Int, change: Expr, tree: Expr) Expr {
   ])
 }
 
+// The updates of a tree get the marks of the header if the caller gives up the dict, and 0 if it
+// keeps the dict, in the local `own`. Then the dict in local 0 stays as it is, and the result is a
+// new one. Otherwise it is the same.
+fn changed_tree(own: Int, result: Int, change: Expr) Expr {
+  copy := seq([
+    field(0, pd_SIZE),
+    field(0, pd_ROOT),
+    field(0, pd_ORDER),
+    field(0, pd_REMOVED),
+    int(0),
+    int(0),
+    [.RefNull(.Named(t_SLOTS)), .RefNull(.Named(t_ENTRIES)), .StructNew(t_DICT)],
+  ])
+  is_paid := calc(field(result, pd_UPDATES), field(result, pd_SIZE), .I32GeS)
+  seq([
+    assign(result, choose(local(own), dict_null(), local(0), copy)),
+    change,
+    // The updates of a tree count as long as it has a single owner.
+    when(
+      local(own),
+      seq([
+        add_to_field(result, pd_UPDATES, 1),
+        when(is_paid, call("to_flat", [[.LocalGet(result), .RefAsNonNull]])),
+      ]),
+    ),
+    [.LocalGet(result), .RefAsNonNull],
+  ])
+}
+
+// tree_set(dict, key, value, own) -> dict
+fn tree_set_fn(key: KeyForm) FuncDef {
+  // L4=root, L5=result
+  add := seq([
+    set_field(
+      5,
+      pd_ORDER,
+      call("arr_push", [field(0, pd_ORDER).append(.RefAsNonNull), key.object(local(1))]),
+    ),
+    add_to_field(5, pd_SIZE, 1),
+    set_field(5, pd_OWN, int(own_HEADER + own_ORDER)),
+  ])
+  .{
+    name: "tree_set${key.suffix}",
+    params: [dict_null(), key.ty, .Anyref, .I32],
+    results: [dict_ref()],
+    locals: [.Ref(true, .Named(t_NODE)), dict_null()],
+    body: seq([
+      [.I32Const(0), .GlobalSet("was_replace")],
+      call("arr_len", [field(0, pd_ORDER)]).append(.GlobalSet("dict_order_index")),
+      assign(
+        4,
+        call(
+          "node_put${key.suffix}",
+          [
+            field(0, pd_ROOT),
+            calc(local(3), int(own_HEADER), .I32And),
+            key.hash(local(1)),
+            int(0),
+            local(1),
+            local(2),
+          ],
+        ),
+      ),
+      changed_tree(
+        3,
+        5,
+        seq([
+          set_field(5, pd_ROOT, local(4)),
+          set_field(5, pd_OWN, calc(local(3), int(own_HEADER), .I32Or)),
+          when([.GlobalGet("was_replace"), .I32Eqz], add),
+        ]),
+      ),
+    ]),
+  }
+}
+
+// tree_remove(dict, key, own) -> dict: the same one if it does not have the key.
+fn tree_remove_fn(key: KeyForm) FuncDef {
+  // L3=root, L4=result, L5=without gaps
+  order := choose(
+    calc(local(2), int(own_ORDER), .I32And),
+    .Ref(false, .Named(t_ORDER)),
+    call(
+      "arr_set_owned",
+      [field(0, pd_ORDER), [.GlobalGet("dict_removed_index")], [.RefNull(.None_)]],
+    ),
+    call("arr_set", [field(0, pd_ORDER), [.GlobalGet("dict_removed_index")], [.RefNull(.None_)]]),
+  )
+  close_gaps := seq([
+    assign(5, call("compact", [local(4)])),
+    set_field(4, pd_ROOT, field(5, pd_ROOT)),
+    set_field(4, pd_ORDER, field(5, pd_ORDER)),
+    set_field(4, pd_REMOVED, int(0)),
+  ])
+  .{
+    name: "tree_remove${key.suffix}",
+    params: [dict_null(), key.ty, .I32],
+    results: [dict_ref()],
+    locals: [.Ref(true, .Named(t_NODE)), dict_null(), dict_null()],
+    body: seq([
+      [.I32Const(-1), .GlobalSet("dict_removed_index")],
+      assign(
+        3,
+        call(
+          "node_take${key.suffix}",
+          [
+            field(0, pd_ROOT),
+            calc(local(2), int(own_HEADER), .I32And),
+            key.hash(local(1)),
+            int(0),
+            local(1),
+          ],
+        ),
+      ),
+      when(
+        [.GlobalGet("dict_removed_index"), .I32Const(0), .I32LtS],
+        give([.LocalGet(0), .RefAsNonNull]),
+      ),
+      changed_tree(
+        2,
+        4,
+        seq([
+          set_field(4, pd_ROOT, local(3)),
+          set_field(4, pd_ORDER, order),
+          set_field(4, pd_OWN, int(own_HEADER + own_ORDER)),
+          add_to_field(4, pd_SIZE, -1),
+          add_to_field(4, pd_REMOVED, 1),
+          when(calc(field(4, pd_REMOVED), field(4, pd_SIZE), .I32GeS), close_gaps),
+        ]),
+      ),
+    ]),
+  }
+}
+
 // set(dict, key, value) -> dict: a new one. The caller keeps `dict`.
 fn set_fn(key: KeyForm) FuncDef {
   // L3=copy
@@ -862,7 +944,10 @@ fn set_fn(key: KeyForm) FuncDef {
     body: on_independent(
       3,
       call("put${key.suffix}", [[.LocalGet(3), .RefAsNonNull], local(1), local(2)]),
-      call(tree_name("set"), [local(0), key.object(local(1)), local(2)]),
+      seq([
+        call("retire", [local(0)]),
+        call("tree_set${key.suffix}", [local(0), local(1), local(2), int(0)]),
+      ]),
     ),
   }
 }
@@ -883,7 +968,10 @@ fn remove_fn(key: KeyForm) FuncDef {
       on_independent(
         2,
         call("take${key.suffix}", [[.LocalGet(2), .RefAsNonNull], local(1)]),
-        call(tree_name("remove"), [local(0), key.object(local(1))]),
+        seq([
+          call("retire", [local(0)]),
+          call("tree_remove${key.suffix}", [local(0), local(1), int(0)]),
+        ]),
       ),
     ),
   }
@@ -901,55 +989,31 @@ fn retire_fn() FuncDef {
 }
 
 // The body of an operation whose caller gives up the dict in local 0. In a flat dict that is
-// owned it does `change`. Otherwise it is an operation that keeps the dict, `kept` for a flat one
-// and `tree` for a tree. Its result, if it is another one, belongs to the caller.
-fn owning(result: Int, kept: Expr, tree: Expr, change: Expr, always_copy: Bool) Expr {
-  same: Expr = [.LocalGet(0), .RefAsNonNull]
-  is_new := calc(local(result), local(0), .RefEq).append(.I32Eqz)
-  take_over := seq([
-    when(is_new, set_field(result, pd_OWN, int(1))),
-    give([.LocalGet(result), .RefAsNonNull]),
-  ])
-  shared := seq([assign(result, choose(is_flat(0), dict_ref(), kept, tree)), take_over])
-  if always_copy {
-    return shared.append(.Unreachable)
+// owned it does `change`. Otherwise it is `kept`, which keeps the dict, for a flat one, and `tree`,
+// which gets the marks of the header, for a tree. The result belongs to the caller.
+fn owning(change: Expr, kept: Expr, tree: fn(Expr) Expr, always_copy: Bool) Expr {
+  own := if always_copy {
+    int(0)
+  } else {
+    field(0, pd_OWN)
   }
-
-  // The updates of a tree count as long as it has a single owner.
-  owned_tree := seq([
-    assign(result, tree),
-    when(
-      is_new,
-      seq([
-        set_field(result, pd_UPDATES, next(field(0, pd_UPDATES))),
-        when(
-          calc(field(result, pd_UPDATES), field(result, pd_SIZE), .I32GeS),
-          call("to_flat", [[.LocalGet(result), .RefAsNonNull]]),
-        ),
-      ]),
-    ),
-    take_over,
-  ])
-  seq([
-    when(field(0, pd_OWN), when(is_flat(0), change.concat(give(same))).concat(owned_tree)),
-    shared,
-    [.Unreachable],
-  ])
+  in_place := change.concat(give([.LocalGet(0), .RefAsNonNull]))
+  when(is_flat(0), when(own, in_place).concat(give(kept))).concat(tree(own))
 }
 
 // set_owned(dict, key, value) -> dict: the caller gives up `dict`.
 fn set_owned_fn(key: KeyForm, always_copy: Bool) FuncDef {
-  // L3=result
   .{
     name: "set_owned${key.suffix}",
     params: [dict_null(), key.ty, .Anyref],
     results: [dict_ref()],
-    locals: [dict_null()],
+    locals: [],
     body: owning(
-      3,
-      call("set${key.suffix}", [local(0), local(1), local(2)]),
-      call(tree_name("set"), [local(0), key.object(local(1)), local(2)]),
       call("put${key.suffix}", [[.LocalGet(0), .RefAsNonNull], local(1), local(2)]),
+      call("set${key.suffix}", [local(0), local(1), local(2)]),
+      fn(own) {
+        call("tree_set${key.suffix}", [local(0), local(1), local(2), own])
+      },
       always_copy,
     ),
   }
@@ -957,17 +1021,17 @@ fn set_owned_fn(key: KeyForm, always_copy: Bool) FuncDef {
 
 // remove_owned(dict, key) -> dict: the caller gives up `dict`.
 fn remove_owned_fn(key: KeyForm, always_copy: Bool) FuncDef {
-  // L2=result
   .{
     name: "remove_owned${key.suffix}",
     params: [dict_null(), key.ty],
     results: [dict_ref()],
-    locals: [dict_null()],
+    locals: [],
     body: owning(
-      2,
-      call("remove${key.suffix}", [local(0), local(1)]),
-      call(tree_name("remove"), [local(0), key.object(local(1))]),
       call("take${key.suffix}", [[.LocalGet(0), .RefAsNonNull], local(1)]),
+      call("remove${key.suffix}", [local(0), local(1)]),
+      fn(own) {
+        call("tree_remove${key.suffix}", [local(0), local(1), own])
+      },
       always_copy,
     ),
   }
