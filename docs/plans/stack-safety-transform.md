@@ -36,8 +36,9 @@ documented fallback for shapes this transform cannot reach.
 
 Defunctionalize recursion: a recursive function becomes a loop that carries its own
 call frames on the heap. Only **non-tail** recursive calls (work pending after
-return) consume host stack — `return_call` / `return_call_ref` already make tail
-calls safe — so only those are reified. **ANF** is the right level: it has named
+return) consume host stack — `return_call` / `return_call_ref` already make the tail
+calls of [spec §7.9](../spec.md#79-calls-that-give-up-the-frame) safe — so only those are
+reified. **ANF** is the right level: it has named
 every intermediate as a `let`-binding, so "what is live across this call" and "what
 is the continuation" are syntactic.
 

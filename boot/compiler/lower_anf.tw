@@ -747,32 +747,28 @@ fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowe
   }
 }
 
-// `return operand`. An operand without a value still has effects, as in
-// `return log(x)`, so it runs before a bare return. Monomorphization can produce one
-// from `return f(x)` in a generic function.
+// `return operand`. The operation that ends the operand is returned directly, without a
+// copy of its result between, so that the emitter can see a call there as the last step.
+// That is also why an operand without a value, as in `return log(x)`, or one that never
+// completes is named like any other: `return log(x)` gives up the frame of the function,
+// while `log(x)` and a bare `return` after it do not.
 fn lower_return_operand(operand: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
-  has_value := operand.ty != .Void
-  r := if has_value {
-    atomize(operand, state, accum)
-  } else {
-    lower_expr(operand, state, accum)
-  }
+  r := lower_expr(operand, state, accum)
 
   if r.ends {
-    return r.cut()
+    r = .cut()
+    case r.exit {
+      .Atom(last) => r.exit = .Return(.Some(last)),
+      _ => {},
+    }
+    return r
   }
 
-  exited(
-    .Return(
-      if has_value {
-        .Some(r.atom)
-      } else {
-        .None
-      },
-    ),
-    r.state,
-    r.accum,
-  )
+  result: Atom? = case r.atom {
+    .ALitVoid => .None,
+    atom => .Some(atom),
+  }
+  exited(.Return(result), r.state, r.accum)
 }
 
 fn lower_let_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {

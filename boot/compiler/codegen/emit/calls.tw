@@ -13,11 +13,10 @@ use compiler.codegen.emit.runtime_abi.{
 }
 use compiler.codegen.emit.split_values.{store_parts, store_whole}
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
-use compiler.codegen.wasm_layout.{travels_in_parts, val_type_of_mono}
+use compiler.codegen.wasm_layout.{val_type_of_mono}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, from_array_call, to_array_call}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ResolvedEnv}
 
 pub type CallEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
@@ -135,19 +134,6 @@ fn extern_result_conv(return_ty: MonoType?) ExternResultConv {
     .Some(.Result(.Vector(.Byte), .String)) => .ConvFromReadFileResult,
     .Some(.Result(.String, .String)) => .ConvFromReadFileStringResult,
     _ => .ConvNone,
-  }
-}
-
-/// Whether something has to happen with the result after the call returns, which rules out a
-/// tail call.
-pub fn converts_extern_result(return_ty: MonoType?, env: ResolvedEnv) Bool {
-  case extern_result_conv(return_ty) {
-    // The host gives an object, never the parts of one.
-    .ConvNone => case return_ty {
-      .Some(ty) => travels_in_parts(ty, env),
-      .None => false,
-    },
-    _ => true,
   }
 }
 

@@ -103,16 +103,6 @@ fn extern_boundary_val_type(ty: MonoType, env: ResolvedEnv) ValType {
   }
 }
 
-// Returns true when an extern param type requires PVec→Array conversion.
-// Mirrors extern_param_needs_to_array in calls.tw — kept in sync manually.
-fn extern_param_needs_to_array(ty: MonoType) Bool {
-  case ty {
-    .Vector(.Byte) => true,
-    .Vector(.String) => true,
-    _ => false,
-  }
-}
-
 // ── Module emission ────────────────────────────────────────────────────
 /// The symbol of an extern in the module of the program. The linker puts a prefix before it.
 pub fn extern_symbol(fid: Int, ext: ExternImport) String {
@@ -1528,7 +1518,12 @@ fn emit_return_coerce(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: Vect
   Instr,
 > {
   ret_mono := current_return_mono(ctx, exp.mono)
-  emit_atom_for_expected(atom, expected(ret_mono, ctx.env), ctx, buf)
+
+  case ret_mono {
+    .Void => buf,
+    .Never => buf,
+    _ => emit_atom_for_expected(atom, expected(ret_mono, ctx.env), ctx, buf),
+  }
 }
 
 fn emit_atom_for_expected(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: Vector<Instr>) Vector<
@@ -1639,42 +1634,17 @@ fn emit_tail_let(
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
+    case try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, true, ctx, buf) {
+      .Some(result) => return result,
+      .None => {},
+    }
+
     case result_mono {
       .Never => {
         buf = emit_op(cur_local, cur_op, .None, result_mono, ctx, buf)
         return buf.append(.Unreachable)
       },
-      .Void => {
-        // Other calls without a result keep their caller, with a `return` too.
-        if ctx.self_tail_calls_only
-          and ends_in_self_call(.Let(cur_local, cur_op, cur_sp, cur_body), ctx) {
-          case try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, true, ctx, buf) {
-            .Some(out) => return out,
-            .None => {},
-          }
-        }
-
-        buf = emit_op(cur_local, cur_op, .Some(entry.val_type), result_mono, ctx, buf)
-
-        case cur_body {
-          .Let(next_local, next_op, next_sp, next_body) => {
-            cur_local = next_local
-            cur_op = next_op
-            cur_sp = next_sp
-            cur_body = next_body
-          },
-          _ => return emit_tail_expr(cur_body, exp, ctx, buf),
-        }
-      },
       _ => {
-        // Check for tail-call patterns before normal emission
-        tail_emitted := try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, true, ctx, buf)
-
-        case tail_emitted {
-          .Some(result) => return result,
-          .None => {},
-        }
-
         buf = emit_op(cur_local, cur_op, .Some(entry.val_type), result_mono, ctx, buf)
 
         case cur_body {
@@ -1715,7 +1685,7 @@ fn ends_in_self_call(expr: PreparedExpr, ctx: EmitCtx) Bool {
 
 fn op_ends_in_self_call(op: PreparedOp, ctx: EmitCtx) Bool {
   case op {
-    .ACall(callee, _) => calls_current_func(callee, ctx),
+    .ACall(_, _) => op_is_self_call(op, ctx),
     .AIf(_, then_e, else_e) => ends_in_self_call(then_e, ctx) or ends_in_self_call(else_e, ctx),
     .AMatch(_, arms) => arms.any(fn(arm) { ends_in_self_call(arm.body, ctx) }),
     _ => false,
@@ -1846,6 +1816,7 @@ fn try_emit_tail_if_spine(
 //    → if with tail-position branches
 // 3. Let(slot, AMatch(scrut, arms), Return(Some(ASlot(slot))))
 //    → match with tail-position arms
+// The slot stands there also if the operation has no value, see `lower_return_operand`.
 // The emitted code always leaves the function, so nothing may follow it. Wasm
 // validation does not infer that from branches: the end of an `if` or `block` counts
 // as reachable even when every path inside returns. Each such construct is therefore
@@ -1875,13 +1846,19 @@ fn try_emit_tail_op(
     return .None
   }
 
+  // A function with another result type cannot be the last of a chain of calls that never
+  // return, so it stays in the stack trace of `return error("...")`.
+  if result_mono == .Never and current_return_mono(ctx, result_mono) != .Never {
+    return .None
+  }
+
   case body {
     .Return(_) => ctx.self_tail_calls_only = false,
     _ => {},
   }
 
   case op {
-    .ACall(callee, _) => if ctx.self_tail_calls_only and !calls_current_func(callee, ctx) {
+    .ACall(_, _) => if ctx.self_tail_calls_only and !op_is_self_call(op, ctx) {
       return .None
     },
     _ => {},
@@ -1889,26 +1866,11 @@ fn try_emit_tail_op(
 
   case op {
     .ACall(.AGlobalFunc(fid), args) => {
-      // Direct tail call — only for non-builtin, non-vector-marshaled functions.
-      // Extern imports that need Array↔PVec conversion cannot be tail-called
-      // because the conversion instruction must run after the call returns.
-      is_extern_with_conv := case ctx.extern_imports[fid.id] {
-        .Some(ext) => {
-          has_vec_param := false
-
-          for ty in ext.param_tys {
-            if extern_param_needs_to_array(ty) {
-              has_vec_param = true
-            }
-          }
-
-          has_vec_param or call_emit.converts_extern_result(ext.return_ty, ctx.env)
-        },
-        .None => false,
-      }
-
+      // Builtins and externs are left out. No chain of calls through them can grow, so
+      // their caller may as well stay in the stack trace of an error. The results of many
+      // are converted after the call, too.
       case bi.entry(ctx.builtins, fid) {
-        .None => if is_extern_with_conv {
+        .None => if ctx.extern_imports.has(fid.id) {
           .None
         } else {
           .Some(
@@ -1935,15 +1897,27 @@ fn try_emit_tail_op(
       }
     },
     .ACall(.ASlot(sid), args) => {
-      // Closure tail call — use typed funcref path
-      closure_emit.emit_closure_tail_call(
-        sid,
+      callee := lookup_slot(ctx, sid)
+      emit_closure_tail_call(
+        .LocalGet(callee.index),
+        callee.mono,
         args,
-        lookup_slot(ctx, local).index,
+        local,
         result_mono,
         ctx,
         buf,
-        closure_emit.ClosureEmitFns.{ emit_atom, emit_atom_for_expected, atom_mono },
+      )
+    },
+    .ACall(.AGlobalLocal(gid), args) => {
+      callee := try ctx.registry.module_globals[gid.id]
+      emit_closure_tail_call(
+        .GlobalGet(callee.sym),
+        callee.mono,
+        args,
+        local,
+        result_mono,
+        ctx,
+        buf,
       )
     },
     .AIf(cond_e, then_e, else_e) => case try_emit_tail_if_spine(
@@ -1989,9 +1963,11 @@ fn try_emit_tail_op(
   }
 }
 
-fn calls_current_func(callee: PreparedAtom, ctx: EmitCtx) Bool {
-  case callee {
-    .AGlobalFunc(fid) => ctx.current_func_id.map(fn(own) { own.id == fid.id }).unwrap_or(false),
+fn op_is_self_call(op: PreparedOp, ctx: EmitCtx) Bool {
+  case op {
+    .ACall(.AGlobalFunc(fid), _) => ctx.current_func_id
+      .map(fn(own) { own.id == fid.id })
+      .unwrap_or(false),
     _ => false,
   }
 }
@@ -2044,33 +2020,17 @@ fn emit_let(
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
+    case try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, false, ctx, buf) {
+      .Some(result) => return result,
+      .None => {},
+    }
+
     case result_mono {
       .Never => {
         buf = emit_op(cur_local, cur_op, .None, result_mono, ctx, buf)
         return buf.append(.Unreachable)
       },
-      .Void => {
-        buf = emit_op(cur_local, cur_op, .Some(entry.val_type), result_mono, ctx, buf)
-
-        case cur_body {
-          .Let(next_local, next_op, next_sp, next_body) => {
-            cur_local = next_local
-            cur_op = next_op
-            cur_sp = next_sp
-            cur_body = next_body
-          },
-          _ => return emit_expr(cur_body, exp, ctx, buf),
-        }
-      },
       _ => {
-        // Check for tail-call patterns before normal emission
-        tail_result := try_emit_tail_op(cur_op, cur_body, cur_local, result_mono, false, ctx, buf)
-
-        case tail_result {
-          .Some(result) => return result,
-          .None => {},
-        }
-
         buf = emit_op(cur_local, cur_op, .Some(entry.val_type), result_mono, ctx, buf)
 
         case cur_body {
@@ -4503,6 +4463,28 @@ fn emit_global_closure_call(
     sym,
     args,
     result_idx,
+    result_mono,
+    ctx,
+    buf,
+    closure_emit.ClosureEmitFns.{ emit_atom, emit_atom_for_expected, atom_mono },
+  )
+}
+
+// `load` puts the function value on the stack.
+fn emit_closure_tail_call(
+  load: Instr,
+  callee_mono: MonoType,
+  args: Vector<PreparedAtom>,
+  result: SlotId,
+  result_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr>? {
+  closure_emit.emit_closure_tail_call(
+    load,
+    callee_mono,
+    args,
+    lookup_slot(ctx, result).index,
     result_mono,
     ctx,
     buf,

@@ -603,6 +603,50 @@ options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
 * A constructor needs its type name: `Option.Some`, not `.Some`.
 * A variant without a payload is a value of its enum and not a function.
 
+### 7.9 Calls That Give Up the Frame
+
+A call normally keeps the function that makes it on the stack until the result is there, so
+a very deep recursion overflows the stack. Two kinds of calls do not:
+
+* **`return f(x)`** gives up the frame of the function it is in. `f` may be a name, a method
+  or a function value, and it makes no difference whether there is a result.
+* **A call of the function itself** gives up the frame also without `return`, if it is the
+  last expression of the function.
+
+Both hold inside the branches of `if`, `case` and `cond` too: in `return if c { f(x) } else
+{ g(x) }` as well as in `if c { return f(x) }`. So functions that call each other this way
+can go on for any number of steps:
+
+```tw
+fn is_even(n: Int) Bool {
+  if n == 0 { return true }
+  return is_odd(n - 1)
+}
+
+fn is_odd(n: Int) Bool {
+  if n == 0 { return false }
+  return is_even(n - 1)
+}
+
+is_even(100000000)   // true
+
+fn count_down(n: Int) {
+  if n > 0 { count_down(n - 1) }
+}
+```
+
+The frame stays if something is left to do after the call, or if the call leaves Twinkle:
+
+* A `defer` is still to run (§12).
+* The call is the operand of `try`, as in `return try f(x)`.
+* `f` is an extern function or built into the runtime.
+* `f` never returns (`Never`), and it is a function value or the function around the call
+  has another result type.
+
+A call of *another* function as the last expression, without `return`, keeps the frame on
+purpose: the function then shows up in the trace of an error (§6). A function that gave up
+its frame is missing there, and the trace goes on with its caller.
+
 ---
 
 ## 8. Modules & Imports

@@ -256,10 +256,9 @@ fn test_non_tail_call_no_return_call() Result<Void, String> {
   .Ok({})
 }
 
-fn test_tail_call_void_result_no_return_call() Result<Void, String> {
+fn test_tail_call_without_result() Result<Void, String> {
   // fn fire(n: Int) Void { fire(n) }
-  // Void-returning calls have extra boxing (i32.const 0 + ref.i31 + local.set)
-  // so they should NOT be tail-called (result adaptation needed)
+  // The slot of the call holds a unit value, which nothing needs after the last step.
   func_id := fid(0x102)
   slots: Dict<Int, SlotInfo> = Dict.new()
   slots[0] = SlotInfo.{
@@ -288,7 +287,7 @@ fn test_tail_call_void_result_no_return_call() Result<Void, String> {
   reg := empty_registry()
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
-  try assert.is_false(wat.contains("return_call"))
+  try assert.ok(wat.contains("return_call $"), "expected return_call")
   .Ok({})
 }
 
@@ -895,10 +894,7 @@ pub fn suite() runner.Suite {
     )
     .test("tail-position direct call emits return_call", test_tail_call_emits_return_call)
     .test("non-tail call does not emit return_call", test_non_tail_call_no_return_call)
-    .test(
-      "void-result tail call does not emit return_call",
-      test_tail_call_void_result_no_return_call,
-    )
+    .test("tail call without a result emits return_call", test_tail_call_without_result)
     .test("tail call in if branches emits return_call", test_tail_call_in_if_branches)
     .test("tail call in case arms emits return_call", test_tail_call_in_case_arms)
     .test("tail call in br-table match emits return_call", test_tail_call_in_br_table_match)

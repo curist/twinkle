@@ -3,13 +3,11 @@
 use compiler.ast as ast
 use compiler.ast.{Expr, punned_value}
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{
-  CoreExpr, CoreExprKind, FieldId, FieldInit, FuncId, GlobalId, MatchArm, VariantId,
-}
+use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm, VariantId}
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
-use compiler.lower_core.helpers.{extract_type_name_expr, variant_pattern}
+use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
 }
@@ -296,14 +294,16 @@ fn lower_method_value(
     [receiver_local],
     s,
     fn(args, ret) {
-      kind := case contract {
-        .Some(c) => CoreExprKind.ContractCall(c, method_name, self, args),
+      call := case contract {
+        .Some(c) => CoreExpr.{ kind: .ContractCall(c, method_name, self, args), ty: ret, span: s },
         .None => {
           callee := CoreExpr.{ kind: .GlobalFunc(target_fid.unwrap()), ty: .Void, span: s }
-          return ctx.call_expr(callee, [self].concat(args), ret, s)
+          ctx.call_expr(callee, [self].concat(args), ret, s)
         },
       }
-      .{ kind, ty: ret, span: s }
+
+      // The program does not show this function, so it takes no frame of its own.
+      return_expr(.Some(call), s)
     },
   )
   .{ expr: .{ kind: .Let(receiver_local, receiver, closure.expr), ty, span: s }, ctx: closure.ctx }

@@ -165,6 +165,7 @@ use .suites.render_suite
 use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
 use .suites.resolver_suite
+use .suites.return_call_suite
 use .suites.return_through_function_value_suite
 use .suites.rewrite_suite
 use .suites.runtime_suite
@@ -286,6 +287,7 @@ runner.run_all([
   index_write_suite.suite(),
   fixture_output_suite.suite(),
   function_value_suite.suite(),
+  return_call_suite.suite(),
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),
   checker_suite.suite(),

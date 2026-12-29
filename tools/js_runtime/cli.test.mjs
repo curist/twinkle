@@ -93,6 +93,32 @@ test("twk run renders a full source snippet for a trap in user code (file presen
   }
 });
 
+test("a trace shows the caller of a plain call, not of a returned one", () => {
+  // `return f(x)` gives up the frame of the function it is in. A plain call as the last
+  // expression keeps it, just so that the function shows up here.
+  const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
+  try {
+    const trapPath = join(root, "trap.tw");
+    writeFileSync(
+      trapPath,
+      'fn fails(n: Int) Void {\n  if n > 0 { error("kaboom") }\n  println("unreached")\n}\n' +
+        "fn returned(n: Int) Void { return fails(n) }\n" +
+        "fn plain(n: Int) Void { returned(n) }\n" +
+        "plain(1)\n",
+    );
+    const { status, stderr } = spawnSync("node", [entry, "run", trapPath], {
+      encoding: "utf8",
+      env: { ...process.env, RENDERER_WASM: buildRenderer(root), NO_COLOR: "1" },
+    });
+
+    assert.notEqual(status, 0);
+    const frames = [...stderr.matchAll(/^\s*at (\S+)/gm)].map((m) => m[1]);
+    assert.deepEqual(frames, ["fails", "plain", "<script>"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("twk run points the caret at the user's error() call site (not the prelude shim)", () => {
   // `error(...)` traps through the prelude `error` frame (an @std/... logical
   // path with no on-disk file), but its caller is user code. Phase 4.1 makes
