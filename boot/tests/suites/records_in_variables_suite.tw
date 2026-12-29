@@ -181,6 +181,12 @@ loops: Vector<Case> = [
     0,
   ),
   c(
+    "a record inside is another one after a round, and some of its fields are not read",
+    "type H = .{ p: P, n: Int }\nfn g(n: Int) P { if n > 9 { g(n - 1) } else { .{ x: n, y: 7 } } }\nfn f(n: Int) Int {\n  h := H.{ p: g(1), n: 1 }\n  h.p.x = 5\n  q := P.{ x: n, y: 2 }\n  for i in 0..n {\n    h = .{ p: q, n: h.n + i }\n  }\n  h.n + h.p.y\n}",
+    40,
+    3,
+  ),
+  c(
     "carried and then needed",
     "fn f(n: Int) Vector<P> {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n { p.x = p.x + i }\n  keep([], p, 1)\n}",
     9,

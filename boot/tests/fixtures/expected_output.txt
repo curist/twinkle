@@ -1633,3 +1633,6 @@ total 314275
 == iterators/recursive_types.tw
 39 16 32
 0 2
+== records/inside_another_in_loop.tw
+9
+8

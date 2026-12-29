@@ -16,7 +16,9 @@ fn output_of_modules(name: &str, modules: &[(&str, &str)]) -> String {
     let dir = std::env::temp_dir().join(format!("twinkle-output-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (module, source) in modules {
-        std::fs::write(dir.join(module).with_extension("tw"), source).unwrap();
+        let file = dir.join(module).with_extension("tw");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
     }
     let program = dir.join(modules[0].0).with_extension("tw");
     let wasm = dir.join("program.wasm");
@@ -1015,5 +1017,43 @@ fn the_closures_of_a_large_module_are_not_taken_for_builtin_functions() {
     assert_eq!(
         output_of("many-closures", &source),
         "2 [0, 1, 4, 9] bc\n20100"
+    );
+}
+
+/// A value has the methods of its type, also if the import only names the function that makes it.
+/// Here both types come from a module with the same last name.
+#[test]
+fn a_value_has_its_methods_without_an_import_of_its_type() {
+    let main = r#"
+use .one.parts.{first}
+use .two.parts.{Second, second}
+
+s: Second = second(20)
+println("${first(1).shown()} ${s.shown()} ${first(2).more().shown()}")
+"#;
+    let one = r#"
+pub type First = .{ n: Int }
+
+pub fn first(n: Int) First { .{ n } }
+
+pub fn more(f: First) First { .{ n: f.n + 1 } }
+
+pub fn shown(f: First) String { "first ${f.n}" }
+"#;
+    let two = r#"
+pub type Second = .{ n: Int }
+
+pub fn unused(n: Int) Int { n }
+
+pub fn second(n: Int) Second { .{ n } }
+
+pub fn shown(s: Second) String { "second ${s.n}" }
+"#;
+    assert_eq!(
+        output_of_modules(
+            "methods-of-unnamed-types",
+            &[("main", main), ("one/parts", one), ("two/parts", two)]
+        ),
+        "first 1 second 20 first 3"
     );
 }
