@@ -3,6 +3,7 @@ use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp}
 use compiler.core_ir.{FuncId, LocalId, Param}
+use compiler.opt.analysis.{bound_locals}
 use compiler.opt.defer_elim.{eliminate_defers}
 use lib.source.span
 
@@ -810,6 +811,63 @@ fn test_shared_closure_gets_a_copy_per_creator() Result<Void, String> {
   .Ok({})
 }
 
+// ── Test: the copies at several exits bind locals of their own ─────
+fn test_copies_bind_own_locals() Result<Void, String> {
+  // let 0 = defer { let 1 = init(1)
+  //                 let 2 = match 1 { x3 => let 4 = call(F9, [3]); void }; void }
+  // let 5 = if true { return } else { void }
+  // atom(void)
+  arm: AnfExpr = .Let(
+    lid(4),
+    .ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(3))]),
+    span.unknown(),
+    .Atom(.ALitVoid),
+  )
+  deferred: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(1)),
+    span.unknown(),
+    .Let(
+      lid(2),
+      .AMatch(.ALocal(lid(1)), [.{ pattern: .Var(lid(3)), body: arm }]),
+      span.unknown(),
+      .Atom(.ALitVoid),
+    ),
+  )
+  func := make_func(
+    .Let(
+      lid(0),
+      .ADefer(deferred),
+      span.unknown(),
+      .Let(
+        lid(5),
+        .AIf(.ALitBool(true), .Return(.None), .Atom(.ALitVoid)),
+        span.unknown(),
+        .Atom(.ALitVoid),
+      ),
+    ),
+  )
+  func.op_result_mono[3] = .Int
+  result := eliminate_defers([func])[0]
+  bound := bound_locals(result.body, [])
+  try assert.equal(bound.len(), 9)
+  try assert.equal(Set.from_vector(bound).len(), 9)
+
+  // Uses and types follow the new names.
+  typed := bound.filter(fn(id) { result.op_result_mono[id] == .Some(.Int) })
+  try assert.equal(typed.len(), 2)
+  case let_op(result.body) {
+    .AIf(_, .Let(first, _, _, .Let(_, .AMatch(on, arms), _, .Return(.None))), _) => {
+      try assert.is_true(on == .ALocal(first))
+      case (arms[0].pattern, let_op(arms[0].body)) {
+        (.Var(x), .ACall(_, args)) => assert.is_true(args[0] == .ALocal(x)),
+        _ => .Err("expected the call in the arm"),
+      }
+    },
+    _ => .Err("expected the deferred match in front of the return"),
+  }
+}
+
 // ── Suite ──────────────────────────────────────────────────────────
 pub fn suite() runner.Suite {
   s := runner.suite("Opt: Defer Elimination")
@@ -825,6 +883,7 @@ pub fn suite() runner.Suite {
   s = .test("capture semantics snapshot", test_capture_semantics)
   s = .test("deferred closures capture the snapshot", test_deferred_closure_renames_captures)
   s = .test("a shared closure is copied per creator", test_shared_closure_gets_a_copy_per_creator)
+  s = .test("copies at several exits bind own locals", test_copies_bind_own_locals)
   s = .test("fn defer not at loop iteration end", test_fn_defer_not_at_loop_iteration_end)
   s = .test("defer in if branch block-scoped", test_defer_in_if_branch_block_scoped)
   s = .test("break fires only loop defers", test_break_fires_only_loop_defers)

@@ -13,7 +13,7 @@ use compiler.anf_analysis.{collect_free_locals}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{is_loop, map_bodies, next_local_id}
+use compiler.opt.analysis.{bound_locals, is_loop, map_bodies, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
@@ -273,23 +273,6 @@ fn fresh(inl: Inliner, ty: MonoType?) Int {
     .None => {},
   }
   id
-}
-
-fn bound_locals(expr: AnfExpr, out: Vector<Int>) Vector<Int> {
-  for true {
-    case expr {
-      .Let(local, op, _, rest) => {
-        out = .append(local.id)
-        case op {
-          .AIf(_, a, b) => out = bound_locals(b, bound_locals(a, out)),
-          _ => {},
-        }
-        expr = rest
-      },
-      _ => return out,
-    }
-  }
-  out
 }
 
 fn value_of(expr: AnfExpr) Atom? {

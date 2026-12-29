@@ -265,8 +265,8 @@ fn forget_set(flow: Flow, sid: SlotId, op: PreparedOp) Flow {
   flow.set_unknown(sid.id)
 }
 
-// The variables from outside that the bodies of `op` may change. Those made inside have no use
-// after it.
+// The variables from outside that the bodies of `op` may change. Those that the bodies bind have
+// no use after it: every slot is bound in one place, which the backend verifier checks.
 fn set_in_bodies(op: PreparedOp, out: Vector<Int>) Vector<Int> {
   for body in sub_bodies(op) {
     for true {

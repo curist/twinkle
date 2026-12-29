@@ -314,6 +314,25 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a slot that a branch binds again is rejected",
+      fn() {
+        again: AnfExpr = .Let(lid(10), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(10))))
+        body: AnfExpr = .Let(
+          lid(10),
+          .AInit(.ALitInt(0)),
+          span.unknown(),
+          .Let(
+            lid(11),
+            .AIf(.ALitBool(true), again, .Atom(.ALitInt(2))),
+            span.unknown(),
+            .Atom(.ALocal(lid(10))),
+          ),
+        )
+        types := mk_mono_map([10, 11], [MonoType.Int, .Int])
+        verify_err(prepared_module([], body, types, .Int), "S0 is bound in more than one place")
+      },
+    )
+    .test(
       "void function returning value is rejected",
       fn() {
         body: AnfExpr = .Return(.Some(.ALitInt(1)))

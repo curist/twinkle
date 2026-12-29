@@ -106,10 +106,140 @@ fn covered_cases() Vector<Case> {
   ]
 }
 
+// ── What the accesses give ──────────────────────────────────────────
+// Programs that check their own results: `expect(n, got, want)` ends with `n` if they differ.
+fn assert_results(elem: String, code: String) Result<Void, String> {
+  (make, read) := if elem == "Float" {
+    ("Int.to_float(i)", "Float.to_int(x)")
+  } else {
+    ("i", "x")
+  }
+  header :=
+    \\use @std.proc
+    \\type R = .{ id: Int, items: Vector<Elem> }
+    \\fn el(i: Int) Elem { MAKE }
+    \\fn num(x: Elem) Int { READ }
+    \\fn from(first: Int, count: Int) Vector<Elem> { collect i in 0..count { el(first + i) } }
+    \\fn expect(n: Int, got: Vector<Int>, want: Vector<Int>) Void { if got != want { proc.exit(n) } }
+    \\fn grown(v: Vector<Elem>, n: Int) Int {
+    \\  if n > 0 { return grown(v, n - 1) }
+    \\  v = .append(el(1))
+    \\  v.len()
+    \\}
+    \\
+  src := header
+    .replace("Elem", elem)
+    .replace("MAKE", make)
+    .replace("READ", read)
+    .concat(code)
+    .concat("\nproc.exit(0)\n")
+  assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
+// Code between the binding of `v` and two reads of it, that reads a field of the same type from
+// another record. `picked` is the first element of `w` then, for `c` from 0 to 2.
+type Between = .{ name: String, code: String, picked: Vector<Int> }
+
+fn codes_between() Vector<Between> {
+  [
+    .{
+      name: "an if",
+      code: "w := R.{ id: 1, items: (if c % 2 == 0 { r.items } else { b.items }) }",
+      picked: [1, 20, 1],
+    },
+    .{
+      name: "a case",
+      code: "w := R.{ id: 1, items: (case o { .Some(q) => if q.id == 1 { q.items } else { r.items }, .None => b.items }) }",
+      picked: [1, 40, 1],
+    },
+    .{
+      name: "a loop",
+      code: "w := b  for i in 0..2 { w = R.{ id: i, items: r.items }  if i == c { break } }",
+      picked: [1, 1, 1],
+    },
+    .{
+      name: "nested bodies",
+      code: "w := b  for i in 0..2 { case o { .Some(q) => if q.id != 1 { w = R.{ id: i, items: r.items } }, .None => {} } }",
+      picked: [1, 20, 1],
+    },
+  ]
+}
+
+// `grown` and the last use of `xs` make the program give up `b.items` and `r.items`.
+fn assert_reads_after(elem: String, c: Between) Result<Void, String> {
+  f :=
+    \\fn f(xs: Vector<Elem>, b: R, o: R?, c: Int) Vector<Int> {
+    \\  r := R.{ id: 1, items: xs }
+    \\  n := grown(b.items, 1)
+    \\  v := b.items
+    \\  BETWEEN
+    \\  xs = .append(el(3))
+    \\  [n, num(v[2]), num(v[0]), v.len(), num(w.items[0]), num(r.items[1]), num(xs[0]), xs.len()]
+    \\}
+    \\
+  calls := collect picked, i in c.picked {
+    "expect(${i + 1}, f(from(1, 3), .{ id: 5, items: from(20, 4) }, .Some(.{ id: ${i}, items: from(40, 5) }), ${i}), [5, 22, 20, 4, ${picked}, 2, 1, 4])"
+  }
+  assert_results(elem, f.replace("Elem", elem).replace("BETWEEN", c.code).concat(calls.join("\n")))
+}
+
+// The deferred reads are at every exit, and what is known about the vector differs there.
+fn assert_deferred_reads(elem: String) Result<Void, String> {
+  code :=
+    \\seen: Cell<Vector<Int>> = Cell.new([])
+    \\fn see(a: Elem, b: Elem) Void { seen.update(fn(s) { s.append(num(a)).append(num(b)) }) }
+    \\fn field(r: R, stop: Bool) Int {
+    \\  defer see(r.items[0], r.items[1])
+    \\  if stop { return 1 }
+    \\  w := r.items
+    \\  seen.set([w.len()])
+    \\  w.len()
+    \\}
+    \\fn in_loop(v: Vector<Elem>, w: Vector<Elem>, c: Int) Int {
+    \\  defer see(v[0], v[1])
+    \\  for i in 0..3 {
+    \\    defer see(w[i], w[i + 1])
+    \\    if i == c + 1 { continue }
+    \\    if i == c { return num(v[2]) }
+    \\  }
+    \\  0
+    \\}
+    \\fn matched(r: R, o: R?) Int {
+    \\  defer { case o { .Some(q) => see(q.items[1], q.items[2]), .None => see(r.items[0], r.items[1]) } }
+    \\  if r.id == 0 { return 1 }
+    \\  w := r.items
+    \\  x := o.unwrap_or(r).items
+    \\  seen.set([w.len(), x.len()])
+    \\  2
+    \\}
+    \\r := R.{ id: 0, items: from(4, 3) }
+    \\q := R.{ id: 1, items: from(7, 4) }
+    \\expect(1, [field(r, true)].concat(seen.get()), [1, 4, 5])
+    \\expect(2, [field(r, false)].concat(seen.get()), [3, 3, 4, 5])
+    \\seen.set([])
+    \\expect(3, [in_loop(r.items, q.items, 1)].concat(seen.get()), [6, 7, 8, 8, 9, 4, 5])
+    \\seen.set([])
+    \\expect(4, [in_loop(r.items, q.items, 7)].concat(seen.get()), [0, 7, 8, 8, 9, 9, 10, 4, 5])
+    \\seen.set([])
+    \\expect(5, [matched(r, .Some(q))].concat(seen.get()), [1, 8, 9])
+    \\expect(6, [matched(q, .Some(r))].concat(seen.get()), [2, 4, 3, 5, 6])
+    \\expect(7, [matched(q, .None)].concat(seen.get()), [2, 4, 4, 7, 8])
+  assert_results(elem, code.replace("Elem", elem))
+}
+
 pub fn suite() runner.Suite {
   s := runner.suite("access runs")
   for c in covered_cases() {
     s = .test(c.name, fn() { assert_covered(c.src, c.accesses, c.accesses) })
+  }
+  for elem in ["Int", "Float"] {
+    for c in codes_between() {
+      s = .test(
+        "reads of ${elem} after ${c.name} that reads another field",
+        fn() { assert_reads_after(elem, c) },
+      )
+    }
+    s = .test("deferred reads of ${elem}", fn() { assert_deferred_reads(elem) })
   }
   s
     .test(

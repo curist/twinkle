@@ -153,20 +153,25 @@ Rewrite rules:
 - `Break`/`Continue`: prepends only loop defers (LIFO)
 - Terminal `Atom`: prepends scope-appropriate defers depending on context
 
+**Own locals per copy**: every copy of a deferred expression binds fresh locals. Codegen keeps
+what it knows about an operation by the slot of its result, so no slot may be bound in two
+places. The backend verifier rejects a function where one is.
+
 **Capture-by-value**: at registration time, free locals in the deferred expression are
 snapshot-bound to fresh locals (`let snap = init(src)`). The deferred body is remapped
 to use the snapshots, ensuring it observes values at declaration time, not execution
 time. A closure created by the deferred expression is a function of its own whose body
 names what it captures, so the same snapshots are renamed there and in the closures
-nested in it. When several specializations of a function create the same closure, each
-capture list gets its own copy. Fresh locals start above `analysis.tw`'s `next_local_id`
+nested in it. When several specializations of a function or several exits create the same
+closure, each capture list gets its own copy. Fresh locals start above `analysis.tw`'s `next_local_id`
 of every function, because a snapshot can be named in more than one.
 
 ## Support modules
 
 ### analysis.tw — Fresh local minting
 
-`next_local_id(func)`, which `defer_elim` uses to mint fresh locals for snapshot captures.
+`next_local_id(func)`, which `defer_elim` uses to mint fresh locals for snapshot captures and
+copies, and `bound_locals(expr)`, the locals that a copy has to rename.
 
 ### Peephole decision: why these stay ANF-local
 

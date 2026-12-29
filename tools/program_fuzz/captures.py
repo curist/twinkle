@@ -1,8 +1,9 @@
 """Closures that capture vectors, records, other closures and values that change afterwards.
 
 Closures come from functions of another module or are written in place, go through records,
-vectors, cells, generic functions and tasks, and update their captured vectors. The same
-statements are emitted in Python and run there."""
+vectors, cells, generic functions and tasks, and update their captured vectors. Some code reads
+one vector several times in a row, after a branch that reads others and at the exits of
+functions that defer such reads. The same statements are emitted in Python and run there."""
 import random
 import re
 from functools import reduce
@@ -31,6 +32,8 @@ pub fn mk3(v: Vector<X>) fn(Int) Int { fn(i: Int) Int { v := v.append(e(i))
  v[0] = e(i + 1)
  k := fn() Int { n(v[0]) + n(v[v.len() - 1]) + v.len() }
  k() } }
+pub fn longer(v: Vector<X>) Int { if v.len() < 5 { return longer(v.append(e(1))) }
+ v.len() }
 pub fn col(k: Int) Vector<X> { collect i in 0..k { e(i + 1) } }
 pub fn mr(k: Int) R { R.{ id: k, items: collect i in 0..k { e(i * 3) } } }
 pub fn ap<A, B>(f: fn(A) B, a: A) B { f(a) }
@@ -138,8 +141,78 @@ class G:
         snap = ','.join((f'{x}={x}' for x in sc))
         return (f'fn({p}: Int) Int {{\n{t}\n{ind}}}', [f"{ind}def {fn}({p}{(',' + snap if snap else '')}):"] + b, fn)
 
+    def reads(self, v, m):
+        """Several reads of the vector `v`, whose model is `m`."""
+        js = [self.r.randrange(3) for _ in range(self.r.randrange(2, 4))]
+        return (' + '.join([f'{v}.len()'] + [f'L.n({v}[{j}]) * {k + 2}' for k, j in enumerate(js)]),
+                '+'.join([f'len({m})'] + [f'{m}[{j}]*{k + 2}' for k, j in enumerate(js)]))
+
+    def grouped(self, sc, ind):
+        """The field of a record, a branch that reads this field of others, one of which has a vector
+        that changes afterwards, and then several reads of the first."""
+        a, b, v = self.pick(sc, 'r'), self.pick(sc, 'r'), self.pick(sc, 'v')
+        l, o, x, y, z = (self.nm(p) for p in 'irvri')
+        i, j = self.i(sc)
+        text, model = self.reads(x, x)
+        n = self.r.randrange(9)
+        sc.update({l: 'i', o: 'r', x: 'v', y: 'r', z: 'i'})
+        return ([f'{l} := L.longer({a}.items)',
+                 f'{o} := R.{{ id: 1, items: {v} }}',
+                 f'{x} := {a}.items',
+                 f'{y} := R.{{ id: 1, items: (if {i} % 2 == 0 {{ {o}.items }} else {{ {b}.items }}) }}',
+                 f'{v} = {v}.append(L.e({n}))',
+                 f'{z} := {text}'],
+                [f'{ind}{l}=max(len({a}),5)', f'{ind}{o}={v}', f'{ind}{x}={a}',
+                 f'{ind}{y}={o} if ({j})%2==0 else {b}', f'{ind}{v}={v}+[E({n})]', f'{ind}{z}={model}'])
+
+    def deferred(self, sc, ind):
+        """Reads at the exits of the block from here on, which is a `try` in the model."""
+        q = self.nm('q')
+        r, v = self.pick(sc, 'r'), self.pick(sc, 'v')
+        source, model = (f'{r}.items', r) if self.r.randrange(3) else (v, v)
+        text, value = self.reads(source, q)
+        return (f'defer println("d ${{{text}}}")', [f'{ind}{q}={model}', f'{ind}try:'],
+                [f'{ind}finally: out(f"d {{{value}}}")'])
+
+    def leaving(self, name):
+        """A function with several exits and deferred reads."""
+        sc = {'a0': 'v', 'r0': 'r', 'd0': 'i'}
+        T, P, ends, ind = ([], [], [], ' ')
+        for _ in range(self.r.randrange(4, 9)):
+            k = self.r.randrange(6)
+            if k == 0 and len(ends) < 3 or not ends:
+                t, p, end = self.deferred(sc, ind)
+                T.append(t)
+                P += p
+                ends.insert(0, end)
+                ind += ' '
+            elif k == 1:
+                (a, b), (c, e) = self.i(sc), self.i(sc)
+                T.append(f'if {a} % 2 == 0 {{ return {c} }}')
+                P.append(f'{ind}if ({b})%2==0: return {e}')
+            elif k == 2:
+                x = self.nm('i')
+                (a, b), (c, e) = self.i(sc), self.i(sc)
+                t, p, end = self.deferred(sc, ind + ' ')
+                T.append(f'for {x} in 0..3 {{ {t}\n if {a} % 3 == {x} {{ {self.r.choice(["continue", "break"])} }}\n if {x} == 1 {{ return {c} }} }}')
+                leave = 'continue' if 'continue' in T[-1] else 'break'
+                P += [f'{ind}for {x} in range(3):'] + p + [f'{ind}  if ({b})%3=={x}: {leave}',
+                                                           f'{ind}  if {x}==1: return {e}'] + end
+            else:
+                t, p = self.stmt(sc, 1, ind)
+                T += t
+                P += p
+        a, b = self.i(sc)
+        P.append(f'{ind}return {b}')
+        for end in ends:
+            P += end
+        return ([f'fn {name}(a0: Vector<X>, r0: R, d0: Int) Int {{'] + T + [a, '}'],
+                [f'def {name}(a0,r0,d0):'] + P)
+
     def stmt(self, sc, d, ind):
-        k = self.r.randrange(17)
+        k = self.r.randrange(19)
+        if k > 16 and self.pick(sc, 'r') and self.pick(sc, 'v'):
+            return self.grouped(sc, ind)
         if k < 3:
             a, b = self.vec(sc)
             x = self.nm('v')
@@ -246,6 +319,14 @@ class G:
             for a, b in (('L.col(4)', 'col(4)'), ('[L.e(2), L.e(3), L.e(9)]', '[E(2),E(3),E(9)]')):
                 T.append(f'println("${{{f}({a}, L.mr(5), 2)}}")')
                 P.append(f'out({f}({b},mr(5),2))')
+        if self.r.random() < .5:
+            f = self.nm('leave')
+            t, p = self.leaving(f)
+            T += t
+            P += p
+            for d in range(2):
+                T.append(f'println("${{{f}(L.col(4), L.mr(5), {d})}}")')
+                P.append(f'out({f}(col(4),mr(5),{d}))')
         return ('\n'.join(T).replace('L.', 'l.') + '\n', '\n'.join(P))
 
 

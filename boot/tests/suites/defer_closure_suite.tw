@@ -205,6 +205,41 @@ fn test_exits() Result<Void, String> {
   )
 }
 
+// What the deferred block itself binds, for closures and patterns in it, at every exit.
+fn test_own_bindings_at_several_exits() Result<Void, String> {
+  assert_logs(
+    \\fn f(p: P, o: Int?) Int {
+    \\  defer {
+    \\    k := p.items[0] * 10
+    \\    c := Cell.new(k)
+    \\    add := fn(n: Int) { c.set(c.get() + n + k) }
+    \\    case o {
+    \\      .Some(v) => {
+    \\        add(v)
+    \\        run_int(fn() { fn() { v + k }() })
+    \\      },
+    \\      .None => { for x in p.items { add(x) } },
+    \\    }
+    \\    note(c.get().to_string())
+    \\  }
+    \\  if p.x == 0 { return 1 }
+    \\  n := try_int(o)
+    \\  for i in 0..3 { if i == n { return 2 } }
+    \\  p.items = []
+    \\  3
+    \\}
+    \\fn try_int(o: Int?) Int { o.unwrap_or(9) }
+    \\expect(f(.{ x: 0, items: [1, 2] }, .Some(5)) == 1, 1)
+    \\expect_log("15 25 ", 2)
+    \\expect(f(.{ x: 1, items: [1, 2] }, .Some(2)) == 2, 3)
+    \\expect_log("12 22 ", 4)
+    \\expect(f(.{ x: 1, items: [1, 2] }, .None) == 3, 5)
+    \\expect_log("33 ", 6)
+    \\
+    ,
+  )
+}
+
 fn test_recursion_and_top_level() Result<Void, String> {
   assert_logs(
     \\fn rec(n: Int) Int {
@@ -578,6 +613,7 @@ pub fn suite() runner.Suite {
     .test("captured parameters, locals and generics", test_capture_kinds)
     .test("rebinding after the defer", test_rebinding_after_defer)
     .test("return, try, break and continue", test_exits)
+    .test("own bindings at several exits", test_own_bindings_at_several_exits)
     .test("recursion and top-level blocks", test_recursion_and_top_level)
     .test("defer inside a deferred block", test_defer_inside_defer)
     .test("closures nested in the deferred closure", test_nested_closures)

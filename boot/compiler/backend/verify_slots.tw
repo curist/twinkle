@@ -1,7 +1,9 @@
 //! Backend verifier slot/table invariants.
 
 use compiler.backend.facts as facts
-use compiler.backend.prepared_ir.{CaptureParam, PreparedFunc, SlotId, SlotInfo, SlotRole}
+use compiler.backend.prepared_ir.{
+  CaptureParam, PreparedExpr, PreparedFunc, SlotId, SlotInfo, SlotRole, pattern_slots, sub_bodies,
+}
 use compiler.backend.verify_common.{
   expected_wasm_type, fail_func, fail_slot, mono_name, repr_name, slot_role_eq, slot_role_name,
   val_type_name,
@@ -48,7 +50,56 @@ pub fn verify_prepared_func_slots(
     try verify_slot_metadata(pf, info, env)
   }
 
+  try verify_bound_once(pf)
   verify_capture_alignment(pf, closure_captures)
+}
+
+// A slot gets its first value in one place: as a parameter, from a `Let` or from a pattern. The
+// emitter and the passes before it keep what they know about an operation by the slot of its
+// result, and count on slots bound in a body to have no use after it.
+fn verify_bound_once(pf: PreparedFunc) Void!String {
+  bound: Dict<Int, Bool> = Dict.new()
+  for sid in pf.captures.concat(pf.params) {
+    bound[sid.id] = true
+  }
+  case bound_twice(pf.body, bound) {
+    .Err(sid) => fail_func(pf, "slot S${sid.id} is bound in more than one place"),
+    .Ok(_) => .Ok({}),
+  }
+}
+
+fn bound_twice(expr: PreparedExpr, bound: Dict<Int, Bool>) Result<Dict<Int, Bool>, SlotId> {
+  for true {
+    case expr {
+      .Let(sid, op, _, rest) => {
+        bound = try with_bound(bound, sid)
+        case op {
+          .AMatch(_, arms) => {
+            for arm in arms {
+              for p in pattern_slots(arm.pattern) {
+                bound = try with_bound(bound, p)
+              }
+            }
+          },
+          _ => {},
+        }
+        for body in sub_bodies(op) {
+          bound = try bound_twice(body, bound)
+        }
+        expr = rest
+      },
+      _ => return .Ok(bound),
+    }
+  }
+  .Ok(bound)
+}
+
+fn with_bound(bound: Dict<Int, Bool>, sid: SlotId) Result<Dict<Int, Bool>, SlotId> {
+  if bound.has(sid.id) {
+    return .Err(sid)
+  }
+  bound[sid.id] = true
+  .Ok(bound)
 }
 
 fn verify_slot_membership(

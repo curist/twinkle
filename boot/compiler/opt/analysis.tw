@@ -49,6 +49,38 @@ fn max_local_in_pattern(pat: CorePattern, m: Int) Int {
   }
 }
 
+/// The locals that `expr` and the bodies in it bind, added to `out`.
+pub fn bound_locals(expr: AnfExpr, out: Vector<Int>) Vector<Int> {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        out = .append(local.id)
+        out = case op {
+          .AIf(_, a, b) => bound_locals(b, bound_locals(a, out)),
+          .AMatch(_, arms) => arms.fold(
+            out,
+            fn(acc, arm) { bound_locals(arm.body, bound_by_pattern(arm.pattern, acc)) },
+          ),
+          .ALoop(body) => bound_locals(body, out),
+          .ADefer(body) => bound_locals(body, out),
+          _ => out,
+        }
+        expr = rest
+      },
+      _ => return out,
+    }
+  }
+  out
+}
+
+fn bound_by_pattern(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
+  case pattern {
+    .Var(local) => out.append(local.id),
+    .Variant(_, _, fields) => fields.fold(out, fn(acc, f) { bound_by_pattern(f, acc) }),
+    _ => out,
+  }
+}
+
 fn max_local_in_atom(a: Atom, m: Int) Int {
   case a {
     .ALocal(id) => if id.id > m {

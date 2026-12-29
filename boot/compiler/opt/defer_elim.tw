@@ -21,9 +21,9 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{closure_sites, collect_free_locals}
-use compiler.core_ir.{FuncId, LocalId}
+use compiler.core_ir.{CorePattern, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{next_local_id}
+use compiler.opt.analysis.{bound_locals, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use lib.source.span
 
@@ -96,11 +96,12 @@ fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
   out
 }
 
-// Locals and closures to replace in one function body. A module variable in `globals` becomes
-// the local given there.
+// Locals and closures to replace in one function body. A closure is found by its `version_key`,
+// with the captures as they are called afterwards: a function may create one closure in several
+// places. A module variable in `globals` becomes the local given there.
 pub type Renames = .{
   locals: Dict<Int, Int>,
-  closures: Dict<Int, FuncId>,
+  closures: Dict<String, FuncId>,
   globals: Dict<Int, LocalId>,
 }
 
@@ -150,7 +151,7 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
   for next < queue.len() {
     item := queue[next]
     next = .inc()
-    closures: Dict<Int, FuncId> = Dict.new()
+    closures: Dict<String, FuncId> = Dict.new()
 
     for site in closure_sites(item.source.body) {
       fid := site.func_id.id
@@ -186,7 +187,7 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
 
       case versions[key] {
         .Some(version) => if version.id != fid {
-          closures[fid] = version
+          closures[key] = version
         },
         .None => {},
       }
@@ -366,24 +367,24 @@ fn elim(
     // ── Return: prepend all defers (LIFO) ──────────────────────
     .Return(v) => {
       all := fn_defers.concat(loop_defers)
-      prepend_defers(all, .Return(v))
+      prepend_defers(all, .Return(v), next, type_map, snap_types)
     },
     // ── Break: prepend loop_defers (LIFO) ──────────────────────
-    .Break(v) => prepend_defers(loop_defers, .Break(v)),
+    .Break(v) => prepend_defers(loop_defers, .Break(v), next, type_map, snap_types),
     // ── Continue: prepend loop_defers (LIFO) ───────────────────
-    .Continue => prepend_defers(loop_defers, .Continue),
+    .Continue => prepend_defers(loop_defers, .Continue, next, type_map, snap_types),
     // ── Terminal Atom ──────────────────────────────────────────
     .Atom(a) => case branch_start {
       .Some(n) => {
         // Block-scoped: fire only defers registered since entering this branch.
         branch_local := loop_defers.slice(n, loop_defers.len())
-        prepend_defers(branch_local, .Atom(a))
+        prepend_defers(branch_local, .Atom(a), next, type_map, snap_types)
       },
       .None => if in_loop {
-        prepend_defers(loop_defers, .Atom(a))
+        prepend_defers(loop_defers, .Atom(a), next, type_map, snap_types)
       } else {
         all := fn_defers.concat(loop_defers)
-        prepend_defers(all, .Atom(a))
+        prepend_defers(all, .Atom(a), next, type_map, snap_types)
       },
     },
   }
@@ -448,8 +449,38 @@ fn elim_op(
 
 // ── prepend_defers: insert deferred exprs in LIFO order ────────────
 // Defers are in declaration order; fold so last-declared fires first.
-fn prepend_defers(defers: Vector<AnfExpr>, tail: AnfExpr) AnfExpr {
-  defers.fold(tail, fn(acc, d) { splice_defer_before(d, acc) })
+fn prepend_defers(
+  defers: Vector<AnfExpr>,
+  tail: AnfExpr,
+  next: Cell<Int>,
+  type_map: Dict<Int, MonoType>,
+  snap_types: Cell<Dict<Int, MonoType>>,
+) AnfExpr {
+  defers.fold(
+    tail,
+    fn(acc, d) { splice_defer_before(with_own_locals(d, next, type_map, snap_types), acc) },
+  )
+}
+
+// A deferred expression is copied to every exit. Each copy binds locals of its own, because
+// later passes keep what they know about a binding by its local.
+fn with_own_locals(
+  deferred: AnfExpr,
+  next: Cell<Int>,
+  type_map: Dict<Int, MonoType>,
+  snap_types: Cell<Dict<Int, MonoType>>,
+) AnfExpr {
+  copies := collect id in bound_locals(deferred, []) {
+    own := next.get()
+    next.set(own + 1)
+    SnapshotBinding.{ src: .{ id }, snap: .{ id: own } }
+  }
+  register_snapshot_types(copies, type_map, snap_types)
+  locals: Dict<Int, Int> = Dict.new()
+  for c in copies {
+    locals[c.src.id] = c.snap.id
+  }
+  remap_expr(deferred, .{ locals, closures: Dict.new(), globals: Dict.new() })
 }
 
 // Walk the let-chain of deferred and replace its terminal Atom with
@@ -494,12 +525,13 @@ fn register_snapshot_types(
   snap_types: Cell<Dict<Int, MonoType>>,
 ) Void {
   for s in snapshots {
-    case type_map[s.src.id] {
-      .Some(ty) => {
-        st := snap_types.get()
-        st[s.snap.id] = ty
-        snap_types.set(st)
-      },
+    // A local that this pass made has its type among the others from here.
+    ty := type_map[s.src.id].or_some(snap_types.get()[s.src.id])
+    case ty {
+      .Some(t) => snap_types.update(fn(types) {
+        types[s.snap.id] = t
+        types
+      }),
       .None => {},
     }
   }
@@ -523,6 +555,18 @@ fn prepend_snapshots(snapshots: Vector<SnapshotBinding>, tail: AnfExpr) AnfExpr 
 // ── Remap: substitute locals in deferred body ──────────────────────
 fn remap_local(id: Int, remap: Dict<Int, Int>) Int {
   remap[id].unwrap_or(id)
+}
+
+fn remap_pattern(pattern: CorePattern, renames: Renames) CorePattern {
+  case pattern {
+    .Var(local) => .Var(.{ id: remap_local(local.id, renames.locals) }),
+    .Variant(tid, vid, fields) => .Variant(
+      tid,
+      vid,
+      fields.map(fn(f) { remap_pattern(f, renames) }),
+    ),
+    _ => pattern,
+  }
 }
 
 fn remap_atom(atom: Atom, renames: Renames) Atom {
@@ -569,7 +613,10 @@ pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
     .AMatch(scrutinee, arms) => .AMatch(
       remap_atom(scrutinee, renames),
       collect arm in arms {
-        AnfMatchArm.{ pattern: arm.pattern, body: remap_expr(arm.body, renames) }
+        AnfMatchArm.{
+          pattern: remap_pattern(arm.pattern, renames),
+          body: remap_expr(arm.body, renames),
+        }
       },
     ),
     .ALoop(body) => .ALoop(remap_expr(body, renames)),
@@ -584,7 +631,12 @@ pub fn remap_op(op: AnfOp, renames: Renames) AnfOp {
       new_vars := collect v in free_vars {
         LocalId.{ id: remap_local(v.id, renames.locals) }
       }
-      .AMakeClosure(renames.closures[func_id.id].unwrap_or(func_id), new_vars)
+      version := if renames.closures.len() > 0 {
+        renames.closures[version_key(func_id.id, new_vars.map(fn(v) { v.id }))]
+      } else {
+        .None
+      }
+      .AMakeClosure(version.unwrap_or(func_id), new_vars)
     },
     .ARecord(type_id, fields) => .ARecord(
       type_id,
