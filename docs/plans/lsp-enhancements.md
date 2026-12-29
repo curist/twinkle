@@ -18,7 +18,7 @@ Implemented today:
 * hover
 * go to definition
 * completion
-* code actions for unused imports
+* quick fixes: remove an unused import, add missing `case` arms, import an unknown name
 * whole-document formatting (`textDocument/formatting`)
 * document symbols (`textDocument/documentSymbol`)
 * signature help (`textDocument/signatureHelp`)

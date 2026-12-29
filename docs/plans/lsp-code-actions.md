@@ -9,40 +9,39 @@ for common diagnostics and patterns.
 
 ## Current Baseline
 
-Implemented:
+Done:
 
-* `textDocument/codeAction` handler registered and functional.
-* `codeActionProvider: true` in server capabilities.
-* TextEdit / WorkspaceEdit / CodeAction JSON builders in
-  `boot/lib/lsp/code_action.tw`.
-* Unused import removal fully implemented as reference: diagnostic carries
-  structured `data` (kind, span, replacement text), handler extracts data,
-  generates edits, includes bulk "remove all" action.
-* Diagnostic `data: json.Json?` field propagated from analyzer through
-  diagnostics pipeline to LSP client.
-* `byte_range_to_lsp_range` for span-to-LSP-range conversion.
+* Remove an unused import.
+* A1: add the missing arms of a `case`.
+* A2: import an unknown name.
 
-Reference implementation path:
-`analyze.tw` (attach data to diagnostic) -> `diagnostics.tw` (propagate) ->
-`server_core.tw` (handle_code_action) -> `code_action.tw` (build edits)
+How it works:
+
+* The analysis attaches edits that need no search to the diagnostic, as `data.fixes`
+  (`analyze.fixes_to_json`). Edits for imports need one, so they are made on request, from the kind of
+  the diagnostic.
+* The server keeps what it published last for each file, with the text it is about. An action comes from
+  that, not from the `data` that the client sends back, which can be about an older text. While a check
+  is pending there are no actions. Checks run shortly after an edit, and editors ask again when they get
+  new diagnostics.
+* The request's range and `context.only` count. A diagnostic that the client names in its context counts
+  too, because some editors ask for a whole line with a range that is only the cursor.
+* An action is `isPreferred` if its diagnostic has no other.
 
 ---
 
 ## Scope
 
-In scope:
+In scope and left:
 
-* A1: Add missing case arms (exhaustiveness quick-fix)
-* A2: Auto-import for unresolved names
 * A3: Add type annotations to function signature
-
 * A4: Add type annotations to top-level function declarations
 * A5: Remove redundant type annotations from closures
+* Rewrites of `twk lint --fix` in the editor
 
 Out of scope:
 
 * Extract variable / extract function refactorings
-* Rename symbol
 * Advanced refactoring (move module, change signature)
 * Code action resolve (lazy edit computation)
 
@@ -50,63 +49,39 @@ Out of scope:
 
 ## Milestones
 
-### A1 — Add Missing Case Arms
+### A1 — Add Missing Case Arms (done)
 
-Priority: high. Infrastructure is ready — `MissingVariants` diagnostic already
-carries the scrutinee type and missing variant names.
+`boot/lib/source/missing_arms.tw` has the arms, also for the help that the CLI prints. They follow the
+other arms in the order of the declaration, qualified as those are, and laid out as `twk fmt` does it. A
+`case` on one line is broken into lines, except inside of a `\\` string.
 
-**Diagnostic data attachment** (`analyze.tw`):
-* In the `MissingVariants` diagnostic path, attach JSON data:
-  `{ kind: "missing_variants", case_end: <byte>, missing: [...] }`
-* `case_end` points to the closing `}` of the case expression — new arms
-  insert before it.
+Not offered: for tuples and nested patterns, since the checker does not say what is missing there, and
+for arms that give a value where the file has its own `error`, as nothing else fits every type.
 
-**Code action builder** (`code_action.tw`):
-* New `missing_case_arm_actions()` function, parallel to
-  `unused_import_actions()`.
-* For each diagnostic with `data.kind == "missing_variants"`, generate a
-  TextEdit inserting the missing arms (e.g. `  .Foo => {},\n`).
-* Single action: "Add missing case arms" that inserts all missing variants.
+### A2 — Import for an Unknown Name (done)
 
-**Handler integration** (`server_core.tw`):
-* `handle_code_action()` calls both `unused_import_actions()` and
-  `missing_case_arm_actions()`, concatenating results.
+`boot/compiler/query/import_fixes.tw` finds the modules, `import_edit.tw` makes the edit. Known are the
+modules of the last check. The library, and a limited number of files of the project that no program
+uses, are read on request, and parsed if they have the name.
 
-**Challenges:**
-* Indentation: need to infer the case arm indentation from context (or use a
-  fixed 2-space indent and let `twk fmt` fix it).
-* Variant payloads: `Some(T)` needs a placeholder binding
-  (`Some(value) => {},`). The `MissingVariants` data currently only has names,
-  not arity — may need to look up variant definitions for payload placeholders.
+* A bare name gives `use m.{name}`, `m.name` gives `use m`, `.Circle` gives `use m.{Shape}` and
+  `Shape.Circle`, or only the latter if the file can name the type.
+* An import of the same module is extended. Otherwise a line goes where the formatter keeps it.
+* `use .sibling` or the full path: as the file does it, otherwise as most of the project does.
+* The order: modules that the file imports, then by how many import them, then the same folder.
 
-### A2 — Auto-Import for Unresolved Names
+Not offered: functions of `extern` blocks, private names, names that the file has already, targets of an
+assignment, and internal modules of the library.
 
-Priority: medium. Builds on the module discovery from the completion work.
+### Lint rewrites in the editor
 
-**Diagnostic data attachment** (`analyze.tw`):
-* For unresolved-name errors, attach JSON data:
-  `{ kind: "unresolved_name", name: "foo" }`
+The server does not run the lint rules, so there is no diagnostic to attach their edits to. It would
+take:
 
-**Import candidate search** (new query or extension of `completion.tw`):
-* Given an unresolved name, search:
-  * Exported functions/types from known project modules (already resolved
-    during workspace analysis — available in the module graph)
-  * Stdlib module exports (parse signature files or use cached resolved envs)
-* Return candidate import paths: `[{ path: "lib.json", alias: "json" }, ...]`
-
-**Code action builder** (`code_action.tw`):
-* For each candidate, generate a TextEdit inserting a `use` statement at the
-  top of the file (after existing `use` declarations).
-* Title: `Import "foo" from lib.json` or `Add "use lib.json"`.
-* One code action per candidate when ambiguous.
-
-**Challenges:**
-* Multi-module workspace: need to search exports across all analyzed modules,
-  not just the current file's resolved env.
-* Selective vs full import: `use lib.json.{decode}` vs `use lib.json` —
-  start with full module import (simpler).
-* Insert position: find the last `use` statement span and insert after it, or
-  insert at file start if no imports exist.
+* a decision whether to show findings as hints in every file, and how to turn that off;
+* `lint_mode` for the open files and not only for the entry. The result of the type check would have to
+  depend on it in the cache, because the checker collects a part of the findings;
+* a measurement of what the rules add to a check after an edit.
 
 ### A3 — Add Type Annotations to Function Signature
 
@@ -226,78 +201,19 @@ xs.map(fn(x) { x + 1 })
 
 ---
 
-## Architecture
-
-All code actions follow the same pattern established by unused imports:
-
-```
-Compiler diagnostic (with structured `data` JSON)
-  -> LSP diagnostic published to client
-  -> Client sends textDocument/codeAction with context diagnostics
-  -> Handler extracts `data.kind` and dispatches to builder
-  -> Builder returns CodeAction JSON with TextEdit(s)
-```
-
-For non-diagnostic actions (A3), the handler inspects the request range
-against the AST instead of relying on diagnostic data.
-
-### Files to modify:
-
-| File | Changes |
-|------|---------|
-| `boot/compiler/query/analyze.tw` | Attach `data` to MissingVariants and unresolved-name diagnostics |
-| `boot/lib/lsp/code_action.tw` | New builder functions per action type |
-| `boot/lib/lsp/server_core.tw` | Dispatch to new builders in `handle_code_action()` |
-
-### Files to read (no changes expected):
-
-| File | Purpose |
-|------|---------|
-| `boot/compiler/query/completion.tw` | Module discovery for auto-import candidates |
-| `boot/lib/source/diagnostics.tw` | MissingVariants diagnostic structure |
-| `boot/compiler/unused_imports.tw` | Reference pattern for diagnostic data |
-
----
-
 ## Test Plan
 
-Tests follow the same didOpen -> didChange -> request pattern as completion
-tests.
+Tests go through the protocol, see `boot/tests/suites/lsp_quick_fix_suite.tw` and its helper
+`boot/tests/helpers/quick_fixes.tw`: the edits are applied, and the result must type check.
 
-* A1: Source with non-exhaustive case -> codeAction request -> verify TextEdit
-  inserts missing arms
-* A2: Source with unresolved name that exists in a known module -> codeAction
-  request -> verify TextEdit inserts `use` statement
-* A3: Source with unannotated function -> codeAction request at function
-  position -> verify TextEdit inserts param and return type annotations
-* A4: Source with top-level function missing type annotations -> verify
-  hint diagnostic is emitted and quick-fix inserts correct annotations
-* A5: Source with closure whose annotations match expected context type ->
-  verify hint diagnostic and quick-fix removes the redundant annotations
-
-Testing infrastructure note: the existing `open_then_complete` pattern in
-`lsp_completion_suite.tw` can be adapted to an `open_then_code_action` helper
-that sends a `textDocument/codeAction` request instead of completion.
-
----
-
-## Risks and Mitigations
-
-* **Edit position accuracy:** Byte offsets must correctly map to LSP ranges.
-  Mitigated by reusing `byte_range_to_lsp_range` (proven in unused imports).
-* **Indentation mismatch:** Generated code may not match user's style.
-  Mitigated by keeping edits minimal and relying on `twk fmt` for cleanup.
-* **Stale snapshot:** Code actions use the same stale-fallback as completion.
-  Mitigated by the existing `completion_snapshot` pattern.
+* A3: unannotated function -> action at the function position inserts param and return type annotations
+* A4: top-level function missing type annotations -> hint diagnostic, and a quick fix for it
+* A5: closure whose annotations match the expected type -> hint diagnostic, and a quick fix for it
 
 ---
 
 ## Exit Criteria
 
-* A1 (missing case arms) generates correct, applicable edits for sum types
-  and Option/Result
-* A2 (auto-import) suggests correct `use` statements for at least
-  project-local modules
 * A3 (type annotations) inserts correct inferred types for function params
   and return type
 * A4 (top-level annotation hints) emits diagnostics for incompletely

@@ -15,8 +15,9 @@ Historical tooling roadmap context is archived in
 Available today:
 
 * `twk fmt <file>` and `twk fmt --check <file>` for canonical source formatting.
-* `twk lsp` with diagnostics, hover, go to definition, completion, unused-import
-  code actions, and whole-document formatting.
+* `twk lsp` with diagnostics, hover, go to definition, completion, quick
+  fixes (unused imports, missing `case` arms, imports for unknown names), and whole-document
+  formatting.
 * `twk check`, `twk parse`, `twk ir`, `twk build`, and `twk run` in the boot CLI.
 * `twk new <name>` and `twk init [name]` scaffold convention-based projects.
 * Twinkle-native boot test suite under `boot/tests/`.
@@ -29,7 +30,7 @@ Available today:
 |------|----------|--------|---------|
 | Project configuration | High | In Progress | This document |
 | LSP enhancements | High | Planned | [lsp-enhancements.md](lsp-enhancements.md) |
-| Additional LSP code actions | Medium | Planned | [lsp-code-actions.md](lsp-code-actions.md) |
+| Additional LSP code actions | Medium | In Progress | [lsp-code-actions.md](lsp-code-actions.md) |
 | Whole-project formatter UX | Medium | Planned | This document |
 | Linter | Medium | Planned | This document |
 | Test runner UX | Medium | In Progress | This document |

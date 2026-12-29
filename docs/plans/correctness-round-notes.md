@@ -71,6 +71,12 @@ Most of these were wrong or lost silently in 0.20.0.
 - `time.sleep` works in the top-level code and the tasks of a library.
 - `npm run build` works in a project from `twk build --web`. It failed on a top-level `await`. The built page
   works under any path, and there is `npm run preview`. Build again to get the new `main.mjs`.
+- The editor offers quick fixes: add the missing arms of a `case`, and import an unknown function, value,
+  type, variant or module from the project or the standard library. They fit the current text, or are not
+  offered.
+- Removing an unused name from `use @std.path.{..}`, in the editor or with `twk lint --fix`, wrote
+  `use @std.std.path.{..}`. Removing a whole import no longer leaves an empty line.
+- The help for a `case` without all arms no longer suggests `error(..)` where the file has another `error`.
 
 ## Changed after 0.21.0
 

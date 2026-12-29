@@ -138,6 +138,10 @@ twk lsp      # start, communicate via stdin/stdout
 3. Go-to-definition
 4. Completion (field names, function names in scope)
 
+Quick fixes (`textDocument/codeAction`) add the missing arms of a `case`, import an unknown name and
+remove an unused import. They are only offered for the text that was last checked, see
+[lsp-code-actions.md](../plans/lsp-code-actions.md).
+
 ### Architecture requirements
 
 1. **Query-friendly pipeline** — re-run only affected stages on change
