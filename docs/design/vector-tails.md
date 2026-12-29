@@ -79,7 +79,7 @@ result.
 
 ## Memory
 
-- A tail that has grown has up to 15 unused slots of 4 bytes. 200,000 vectors of 17 elements that were
+- A tail that has grown has up to 15 unused slots of 8 bytes. 200,000 vectors of 17 elements that were
   built through a helper take 73 MB instead of 49.
 - An old version keeps the elements of longer versions alive that are in the same array, up to 31.
   They are let go when the old version is. A program that keeps a short old version and drops a
