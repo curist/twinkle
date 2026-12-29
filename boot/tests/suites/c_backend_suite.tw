@@ -461,6 +461,22 @@ fn test_a_program() Result<Void, String> {
   assert.is_true(c.contains("int main("))
 }
 
+// `twinkle.h` has the functions for raw memory, for real addresses. The ones for Wasm are left out.
+fn test_raw_memory() Result<Void, String> {
+  c := try c_of(
+    program(
+      [],
+      [],
+      [
+        func("twinkle_raw__load64", [.I64], [.I64], [.LocalGet(0)]),
+        func("f", [.I64], [.I64], [.LocalGet(0), .Call("twinkle_raw__load64")]),
+      ],
+    ),
+  )
+  try assert.is_true(c.contains("= twinkle_raw__load64(p0);"))
+  assert.is_false(c.contains("twinkle_raw__load64(int64_t"))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("C backend")
@@ -480,5 +496,6 @@ pub fn suite() runner.Suite {
     .test("names", test_names)
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("host functions have types", test_host_functions_have_types)
+    .test("raw memory", test_raw_memory)
     .test("a program", test_a_program)
 }

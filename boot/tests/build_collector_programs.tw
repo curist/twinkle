@@ -1,0 +1,27 @@
+//! Writes the C of the programs in `boot/tests/collector`, for `tools/native/collector_check.py`.
+//! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
+//!
+//! Run: target/twk run boot/tests/build_collector_programs.tw -- FOLDER NAME ...
+
+use @std.fs
+use @std.path
+use @std.proc
+
+use compiler.pipeline
+use tests.helpers.collector_programs
+
+folder := proc.args()[1]
+for name in proc.args().slice(2, proc.args().len()) {
+  artifacts := case collector_programs.compile(name, []) {
+    .Ok(artifacts) => artifacts,
+    .Err(message) => error(message),
+  }
+  text := case pipeline.emit_c(artifacts, false) {
+    .Ok(text) => text,
+    .Err(problems) => error(problems.join("\n")),
+  }
+  case fs.write_text(path.join(folder, "${name}.c"), text) {
+    .Ok(_) => {},
+    .Err(_) => error("cannot write to ${folder}"),
+  }
+}

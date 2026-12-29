@@ -15,6 +15,7 @@
 
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
+use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
   ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
@@ -72,7 +73,7 @@ fn retain_final_exports(ns: String) Bool {
   // Keeping them in the final flat module creates duplicate public export
   // names like `len` across rt.str / rt.arr / rt.dict.
   // codegen.intrinsics exports are also internal-only helpers.
-  !ns.starts_with("rt.") and ns != "codegen.intrinsics"
+  !ns.starts_with("rt.") and ns != "codegen.intrinsics" and ns != raw_memory.namespace
 }
 
 // ── Rename map helpers ─────────────────────────────────────────────────

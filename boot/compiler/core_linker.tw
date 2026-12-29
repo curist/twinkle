@@ -9,12 +9,14 @@
 //!
 //! Reference: src/module/mod.rs (link, remap_func_id, remap_expr_func_ids)
 
+use compiler.codegen.collector_check
 use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, CoreModule, CorePattern, ExternImport, FieldInit, FuncId,
   FunctionDef, GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, Param,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedContractRef, ResolvedEnv, ResolvedTypeParam}
+use lib.module.loader
 use lib.source.span.{Span}
 
 use .core_linker.dce.{build_reachability_index, collect_func_refs_indexed, compute_reachable}
@@ -148,6 +150,8 @@ pub fn link(
   entry_func_ids: Vector<Int> = []
   linked_lib_exports: Vector<LibExport> = []
 
+  collector_root := loader.resolve_collector_root()
+
   // Accumulate method table entries from all modules during linking.
   pre_dce_method_table: Dict<String, FuncId> = Dict.new()
   pre_dce_method_names: Dict<String, String> = Dict.new()
@@ -280,14 +284,20 @@ pub fn link(
       }
     }
 
-    // Remap and collect functions.
+    // Remap and collect functions. Those of the collector are known by their names from here on,
+    // see `codegen/collector_check.tw`.
+    in_collector := m.path.starts_with(collector_root)
     for f in m.core.functions {
       remapped_id := remap_func_id(f.func_id, remap)
       remapped_func := remap_function_types(f, type_remap)
       all_functions = .append(
         .{
           func_id: remapped_id,
-          name: remapped_func.name,
+          name: if in_collector and !f.is_init {
+            "${collector_check.name_prefix}${remapped_func.name}"
+          } else {
+            remapped_func.name
+          },
           is_init: remapped_func.is_init,
           type_params: remapped_func.type_params,
           params: remapped_func.params,

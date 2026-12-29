@@ -20,6 +20,7 @@ use compiler.codegen.c.values.{
   types_of,
 }
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
 
@@ -34,7 +35,8 @@ pub fn emit_c(linked: LinkedModule, missing_hosts_trap: Bool) Result<String, Vec
 
   ts := types_of(linked.types)
   ctx := module_context(ts, linked)
-  parts := parts_of(collect f in linked.funcs {
+  written := linked.funcs.filter(fn(f) { !is_raw(f.name) })
+  parts := parts_of(collect f in written {
     function_lines(ctx, f)
   })
   lines := [
@@ -48,7 +50,7 @@ pub fn emit_c(linked: LinkedModule, missing_hosts_trap: Bool) Result<String, Vec
     .concat(stub_lines(ts, linked.imports))
     .concat(data_lines(ctx, linked))
     .concat(global_lines(ctx, linked))
-    .concat(collect f in linked.funcs {
+    .concat(collect f in written {
       "${head(ctx, f)};"
     })
   for part, i in parts {
@@ -112,6 +114,11 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems
 }
 
+// The functions for raw memory. `twinkle.h` has them with the same names, for real addresses.
+fn is_raw(name: String) Bool {
+  name.starts_with("${raw_memory.namespace}__")
+}
+
 fn module_context(ts: Types, linked: LinkedModule) Context {
   names := c_names(
     linked.funcs
@@ -138,6 +145,9 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
     ctx.func_results[imp.as_sym] = imp.results
   }
   for f in linked.funcs {
+    if is_raw(f.name) {
+      ctx.names[f.name] = f.name
+    }
     ctx.func_params[f.name] = f.params
     ctx.func_results[f.name] = f.results
   }

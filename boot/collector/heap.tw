@@ -1,0 +1,117 @@
+//! A heap and the state of its collector, all of it in raw memory.
+//!
+//! The objects are in one range of addresses, which consists of blocks of 32 KB, and those of
+//! lines of 128 bytes. A line is free if no object that is alive has a byte in it. Beside the
+//! heap there is a byte for each line, which is 1 if it is used, and 32 bits for each block, the
+//! number of its free lines.
+//!
+//! The collector cannot use variables of a file or records, so the state is a list of words, and
+//! a `Heap` is where that starts. Each word has a function here.
+
+use .object
+use .raw
+use .raw.{Address}
+
+pub type Heap = Address
+
+pub fn line_size() Int {
+  128
+}
+
+pub fn block_size() Int {
+  32768
+}
+
+/// The number of the line that an address is in, counted from the address 0.
+pub fn line_of(at: Address) Int {
+  at >> 7
+}
+
+pub fn lines_in_block() Int {
+  block_size() / line_size()
+}
+
+fn word(heap: Heap, n: Int) Address {
+  heap + 8 * n
+}
+
+fn words() Int {
+  8
+}
+
+/// Where the first block starts.
+pub fn start(heap: Heap) Address {
+  raw.load64(word(heap, 0))
+}
+
+/// Where the last block ends.
+pub fn end(heap: Heap) Address {
+  raw.load64(word(heap, 1))
+}
+
+/// The table of types, see `object`.
+pub fn types(heap: Heap) Address {
+  raw.load64(word(heap, 2))
+}
+
+/// The mark of what is alive after the latest collection.
+pub fn mark(heap: Heap) Int {
+  raw.load64(word(heap, 3))
+}
+
+pub fn set_mark(heap: Heap, mark: Int) {
+  raw.store64(word(heap, 3), mark)
+}
+
+/// The bytes of all lines.
+pub fn lines(heap: Heap) Address {
+  raw.load64(word(heap, 4))
+}
+
+/// The numbers of free lines of all blocks.
+pub fn blocks(heap: Heap) Address {
+  raw.load64(word(heap, 5))
+}
+
+/// The bottom of the stack of objects that are marked while what they lead to is not. It grows
+/// up.
+pub fn stack(heap: Heap) Address {
+  raw.load64(word(heap, 6))
+}
+
+/// Where the next object on this stack goes.
+pub fn stack_top(heap: Heap) Address {
+  raw.load64(word(heap, 7))
+}
+
+pub fn set_stack_top(heap: Heap, top: Address) {
+  raw.store64(word(heap, 7), top)
+}
+
+pub fn line_count(heap: Heap) Int {
+  (end(heap) - start(heap)) / line_size()
+}
+
+/// A heap of at least `size` bytes without objects.
+pub fn create(size: Int, types: Address) Heap {
+  blocks := (size + block_size() - 1) / block_size()
+  size = blocks * block_size()
+
+  // One block more, so that the first one can start at a multiple of its size.
+  start := raw.reserve(size + block_size()) + block_size() - 1 & -block_size()
+
+  heap := raw.reserve(8 * words())
+  raw.store64(word(heap, 0), start)
+  raw.store64(word(heap, 1), start + size)
+  raw.store64(word(heap, 2), types)
+  raw.store64(word(heap, 3), object.first_mark())
+  raw.store64(word(heap, 4), raw.reserve(blocks * lines_in_block()))
+  raw.store64(word(heap, 5), raw.reserve(blocks * 4))
+
+  // Every object is on the stack at most once, and the smallest is a header. So the stack has
+  // always room, and nobody has to look.
+  stack := raw.reserve(size / object.header_size() * 8)
+  raw.store64(word(heap, 6), stack)
+  raw.store64(word(heap, 7), stack)
+  heap
+}

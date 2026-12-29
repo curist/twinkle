@@ -36,7 +36,7 @@ pub type ImportError = .{ message: String, span: Span }
 
 pub type DependencyPlan = .{ dependencies: Vector<PlannedDep>, is_internal: Bool }
 
-pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String }
+pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String, collector_root: String }
 
 // ── Public API ──────────────────────────────────────────────────────
 /// Scan a module's imports and produce a dependency plan.
@@ -108,12 +108,14 @@ pub fn plan_dependencies_with_exists(
 
   deps = with_distinct_aliases(deps)
 
-  // Determine if this file is internal (stdlib or prelude)
+  // Determine if this file is internal (stdlib, prelude or collector)
   norm_file := canonical_module_path(file_path, roots)
   norm_stdlib := canonical_module_path(stdlib_root, roots)
   norm_prelude := canonical_module_path(prelude_root, roots)
   is_prelude := norm_file.starts_with(norm_prelude)
-  is_internal := is_prelude or norm_file.starts_with(norm_stdlib)
+  is_internal := is_prelude
+    or norm_file.starts_with(norm_stdlib)
+    or norm_file.starts_with(roots.collector_root)
 
   // Auto-inject prelude modules only for user modules. Internal stdlib/prelude
   // implementations already resolve against builtin/prelude signatures; adding
@@ -205,7 +207,8 @@ pub fn duplicate_modules(deps: Vector<PlannedDep>) Vector<diag.DiagKind> {
 pub fn make_canonical_roots(project_root: String) CanonicalRoots {
   prelude_root := path.normalize(loader.resolve_prelude_root())
   stdlib_root := path.normalize(loader.resolve_stdlib_root())
-  .{ prelude_root, stdlib_root }
+  collector_root := path.normalize(loader.resolve_collector_root())
+  .{ prelude_root, stdlib_root, collector_root }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────

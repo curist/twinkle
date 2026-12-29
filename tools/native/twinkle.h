@@ -332,6 +332,31 @@ TW_INLINE char *tw_address(int32_t address, uint32_t offset, uint32_t size) {
     (void)0;                                                                                   \
   })
 
+// ── Raw memory ────────────────────────────────────────────────────────────────────────────
+
+// Memory by its address, for the collector and other code of the library: the functions of
+// boot/compiler/codegen/runtime/raw.tw for a native program. Nothing is checked.
+#define TW_RAW_ACCESS(bits)                                                                    \
+  TW_INLINE int64_t twinkle_raw__load##bits(int64_t at) {                                      \
+    uint##bits##_t n;                                                                          \
+    memcpy(&n, (const void *)at, sizeof n);                                                    \
+    return (int64_t)n;                                                                         \
+  }                                                                                            \
+  TW_INLINE void twinkle_raw__store##bits(int64_t at, int64_t value) {                         \
+    uint##bits##_t n = (uint##bits##_t)value;                                                  \
+    memcpy((void *)at, &n, sizeof n);                                                          \
+  }
+TW_RAW_ACCESS(8)
+TW_RAW_ACCESS(32)
+TW_RAW_ACCESS(64)
+TW_INLINE void twinkle_raw__copy(int64_t to, int64_t from, int64_t n) {
+  memcpy((void *)to, (const void *)from, (size_t)n);
+}
+TW_INLINE void twinkle_raw__clear(int64_t at, int64_t n) { memset((void *)at, 0, (size_t)n); }
+// Address space for `n` bytes that are 0. It takes memory only where it is written to.
+int64_t twinkle_raw__reserve(int64_t n);
+_Noreturn void twinkle_raw__stop(int64_t reason);
+
 // ── The program ───────────────────────────────────────────────────────────────────────────
 
 // The results of a function with several, named after their C types. The program defines the

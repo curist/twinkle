@@ -42,6 +42,7 @@ use .suites.checker_coverage_suite
 use .suites.checker_suite
 use .suites.codegen_emit_suite
 use .suites.codegen_integration_suite
+use .suites.collector_suite
 use .suites.contract_method_suite
 use .suites.contract_syntax_suite
 use .suites.core_fold_suite
@@ -458,4 +459,5 @@ runner.run_all([
   extern_option_suite.suite(),
   stale_results_suite.suite(),
   opaque_types_suite.suite(),
+  collector_suite.suite(),
 ])

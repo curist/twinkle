@@ -22,6 +22,7 @@ use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
+use compiler.codegen.collector_check.{check_collector}
 use compiler.codegen.emit.{emit_module, extern_symbol}
 use compiler.codegen.intrinsics as cg_intrinsics
 use compiler.codegen.linker.{LinkedModule, link_reachable}
@@ -33,6 +34,7 @@ use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
 use compiler.codegen.runtime.owned_vec
+use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.share_locals.{share_locals}
@@ -81,6 +83,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     rt_buf.module(),
     rt_core.module(records, true),
     cg_intrinsics.module(),
+    raw_memory.module(),
   ]
 }
 
@@ -135,6 +138,19 @@ pub fn link_program(
 
 /// Like `link_program`, with a runtime that programs share.
 pub fn link_program_with(
+  runtime: Runtime,
+  anf: AnfModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  debug_files: Vector<DebugFile>,
+) LinkedModule {
+  linked := runtime.link_unverified(anf, env, builtins, debug_files)
+  verify_linked(linked)
+  linked
+}
+
+/// Like `link_program_with`, for tests of what the last checks find.
+pub fn link_unverified(
   runtime: Runtime,
   anf: AnfModule,
   env: ResolvedEnv,
@@ -213,6 +229,7 @@ pub fn runtime() Runtime {
       rt_arr.module(),
       rt_dict.module(),
       rt_buf.module(),
+      raw_memory.module(),
     ]),
     intrinsics: complete([cg_intrinsics.module()])[0],
   }
@@ -317,7 +334,6 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
   }
 
   result.imports = with_host_abi(result)
-  verify_stack(result)
   result
 }
 
@@ -344,7 +360,7 @@ fn with_host_abi(linked: LinkedModule) Vector<ImportDef> {
 }
 
 // Skipped at the basic verify level, so that `twk wat` can show a rejected module.
-fn verify_stack(linked: LinkedModule) Void {
+fn verify_linked(linked: LinkedModule) Void {
   case verify_level_from_env() {
     .Basic => return,
     .Full => {},
@@ -359,6 +375,11 @@ fn verify_stack(linked: LinkedModule) Void {
 
   if timings_enabled() {
     log_time("stack_check", date.now() - t0)
+  }
+
+  case check_collector(linked) {
+    .Ok(_) => {},
+    .Err(msg) => error(internal_error_message("check of the collector", msg)),
   }
 }
 

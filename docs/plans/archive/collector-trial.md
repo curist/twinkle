@@ -1,6 +1,8 @@
 # Trial: a collector written in Twinkle
 
-Stage 1b of [the native backend](../design/native-backend.md#written-in-twinkle). It answers one question before the collector is
+Done: yes, it can. The result is in [the design](../../design/native-backend.md#written-in-twinkle).
+
+Stage 1b of [the native backend](../../design/native-backend.md#written-in-twinkle). It answers one question before the collector is
 written: **can Twinkle code do this work, about as fast as C, without ever making an object?**
 
 ## What is built

@@ -87,6 +87,18 @@ static char *reserve(size_t size) {
   return p == MAP_FAILED ? 0 : p;
 }
 
+int64_t twinkle_raw__reserve(int64_t n) {
+  char *at = reserve((size_t)n);
+  if (!at) tw_trap("no address space for the collector");
+  return (int64_t)at;
+}
+
+_Noreturn void twinkle_raw__stop(int64_t reason) {
+  fflush(stdout);
+  fprintf(stderr, "error: the collector stopped, reason %lld\n", reason);
+  tw_exit(1);
+}
+
 // The stack has a page below it that cannot be touched.
 static void on_fault(int signal, siginfo_t *info, void *context) {
   char *at = info->si_addr;

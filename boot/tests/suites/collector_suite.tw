@@ -1,0 +1,287 @@
+// The collector for native programs, on Wasm. `tools/native/collector_check.py` runs the same
+// programs natively.
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.codegen
+use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+use tests.helpers.programs
+
+fn run(name: String, arg: String, edits: Vector<Edit>) Result<Int, String> {
+  artifacts := try collector_programs.compile(name, edits)
+  .Ok(proc.run_wasm(programs.emit_wasm(artifacts), [name, arg], ""))
+}
+
+fn test_raw_memory() Result<Void, String> {
+  assert.equal(try run("raw_memory", "everything", []), 0)
+}
+
+// ── Raw memory is only for the library ─────────────────────────────────
+fn rejected(source: String, reason: String) Result<Void, String> {
+  case programs.compile_source(source) {
+    .Ok(_) => .Err("the program compiles:\n${source}"),
+    .Err(message) => assert.is_true(message.contains(reason)),
+  }
+}
+
+fn test_not_for_programs() Result<Void, String> {
+  reason := "`twinkle_raw` is only for the library"
+  try rejected("extern twinkle_raw fn load64(at: Int) Int\nprintln(twinkle_raw.load64(8))", reason)
+  try rejected("pub extern twinkle_raw {\n  fn store8(at: Int, value: Int)\n}", reason)
+  try rejected("println(twinkle_raw.load64(8))", "twinkle_raw")
+  try rejected("use collector.raw", "Cannot resolve module")
+  try rejected("use @std.collector.raw", "Cannot resolve module")
+  try rejected("use @collector.raw", "Cannot resolve module")
+  rejected("use @std.raw", "Cannot resolve module")
+}
+
+fn test_not_for_programs_with_import_cycles() Result<Void, String> {
+  // The program of a test is at the root of the library here, but is not a part of it.
+  in_program := Edit.{
+    file: "tests/collector/raw_memory.tw",
+    from: "use collector.raw\n",
+    to: "use collector.raw\nextern twinkle_raw fn load8(at: Int) Int\n",
+  }
+  case collector_programs.compile("raw_memory", [in_program]) {
+    .Ok(_) => .Err("the program compiles"),
+    .Err(message) => assert.is_true(message.contains("is only for the library")),
+  }
+}
+
+// ── Marking and sweeping ───────────────────────────────────────────────
+fn test_model() Result<Void, String> {
+  assert.equal(try run("shapes", "", []), 0)
+}
+
+// Mistakes that somebody could make in `file`, and that the model has to find.
+fn mistake(file: String, from: String, to: String) Result<Void, String> {
+  code := try run("shapes", "", [.{ file: "collector/${file}", from, to }])
+  if code == 0 {
+    .Err("nobody notices `${to}` in place of `${from}`")
+  } else {
+    .Ok({})
+  }
+}
+
+fn test_cut_addresses() Result<Void, String> {
+  for name in [
+    "load an address of 32 bits",
+    "store at an address of 32 bits",
+    "load from null",
+    "copy to itself",
+    "stop",
+  ] {
+    if try run("raw_memory", name, []) == 0 {
+      return .Err("no error: ${name}")
+    }
+  }
+  try mistake("mark.tw", "at := raw.load64(top)", "at := raw.load32(top)")
+  mistake("mark.tw", "raw.store64(top, reference)", "raw.store32(top, reference)")
+}
+
+fn test_missed_references() Result<Void, String> {
+  // The last field of a record, the last element of an array, arrays at all.
+  try mistake("mark.tw", "for offset < end", "for offset < end - 4")
+  try mistake("mark.tw", "for slot < end", "for slot < end - 8")
+  mistake("mark.tw", "object.references(entry) != 0", "object.references(entry) == 2")
+}
+
+fn test_wrong_marks() Result<Void, String> {
+  // The marks of the last collection still count, numbers are taken for objects.
+  try mistake("mark.tw", "object.other_mark(heap.mark(h))", "heap.mark(h)")
+  mistake("object.tw", "and (reference & 1) == 0", "")
+}
+
+fn test_wrong_lines() Result<Void, String> {
+  try mistake("mark.tw", "at + size - 1", "at + size")
+  try mistake("mark.tw", "for line <= last", "for line < last")
+  try mistake("mark.tw", "raw.clear(heap.lines(h), heap.line_count(h))", "")
+  mistake("sweep.tw", "line % 8 == 0 and", "")
+}
+
+// ── The check against allocation ───────────────────────────────────────
+
+// More functions for `mark.tw`, each with something that a collector must not do.
+helpers :=
+  \\type Extent = .{ first: Address, last: Address }
+  \\fn range_of(at: Address, size: Int) Extent {
+  \\  if size > 64 {
+  \\    .{ first: at, last: at + size }
+  \\  } else {
+  \\    .{ first: at, last: at + 8 }
+  \\  }
+  \\}
+  \\fn apply(f: fn(Int) Int, x: Int) Int {
+  \\  if x > 5 {
+  \\    f(apply(f, x - 5))
+  \\  } else {
+  \\    f(x)
+  \\  }
+  \\}
+  \\fn step() Int {
+  \\  8
+  \\}
+  \\eight := step()
+  \\
+
+// What the check says about the collector with one change to `mark.tw`.
+fn found(from: String, to: String) Result<String, String> {
+  before := "// Marks the object"
+  artifacts := try collector_programs.compile(
+    "shapes",
+    [
+      .{ file: "collector/mark.tw", from, to },
+      .{ file: "collector/mark.tw", from: before, to: "${helpers}${before}" },
+    ],
+  )
+  linked := codegen.runtime().link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, [])
+  case check_collector(linked) {
+    .Ok(_) => .Err("nothing is found with `${to}`"),
+    .Err(message) => .Ok(message),
+  }
+}
+
+fn finds(from: String, to: String, expected: Vector<String>) Result<Void, String> {
+  message := try found(from, to)
+  for part in expected {
+    if !message.contains(part) {
+      return .Err("`${part}` is not in: ${message}")
+    }
+  }
+  .Ok({})
+}
+
+next_slot := "slot = slot + 8"
+
+fn test_finds_records() Result<Void, String> {
+  finds(
+    next_slot,
+    "slot = range_of(slot, slot & 127).last",
+    ["collector.trace makes an object (struct.new", "Extent"],
+  )
+}
+
+fn test_finds_closures() Result<Void, String> {
+  finds(next_slot, "slot = apply(fn(x) { x + mark }, slot)", ["makes an object (struct.new"])
+}
+
+fn test_finds_messages() Result<Void, String> {
+  try finds(
+    next_slot,
+    "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
+    ["collector.trace -> ", "global.get user__$str_"],
+  )
+  finds(next_slot, "println(slot)\nslot = slot + 8", ["collector.trace -> ", "makes an object"])
+}
+
+fn test_finds_variables() Result<Void, String> {
+  finds(
+    next_slot,
+    "slot = slot + eight",
+    ["collector.trace reads a variable that is not in raw memory"],
+  )
+}
+
+// A program of `collector.a`, which calls `b`, which has `body`.
+fn check_body(body: Vector<Instr>) Result<Void, String> {
+  func := fn(name: String, body: Vector<Instr>) FuncDef {
+    .{ name, params: [], results: [], locals: [], body }
+  }
+  check_collector(.{
+    types: [],
+    imports: [
+      .{ module: "console", name: "log", as_sym: "user__$extern_9_log", params: [], results: [] },
+    ],
+    funcs: [
+      func("user__$f1_main", [.StructNew("t"), .Call("user__$f2_collector.a")]),
+      func("user__$f2_collector.a", [.Loop("l", .None, [.Call("user__$f3_b")])]),
+      func("user__$f3_b", body),
+    ],
+    globals: [
+      .{ name: "variable", mutable: true, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "constant", mutable: false, ty: .I64, init: [.I64Const(0)] },
+    ],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+    extern_meta: [],
+    export_meta: [],
+    debug_files: [],
+  })
+}
+
+fn test_all_instructions() Result<Void, String> {
+  forbidden: Vector<(Instr, String)> = [
+    (.StructNew("t"), "makes an object (struct.new t)"),
+    (.ArrayNew("t"), "makes an object (array.new t)"),
+    (.ArrayNewDefault("t"), "makes an object (array.new_default t)"),
+    (.ArrayNewFixed("t", 2), "makes an object (array.new_fixed t)"),
+    (.ArrayNewData("t", "d"), "makes an object (array.new_data t)"),
+    (.CallRef("f"), "calls a function value (call_ref)"),
+    (.ReturnCallRef("f"), "calls a function value (return_call_ref)"),
+    (.CallIndirect("f", 0), "calls a function value (call_indirect)"),
+    (.GlobalGet("variable"), "reads a variable that is not in raw memory (global.get variable)"),
+    (.Call("user__$extern_9_log"), "-> user__$extern_9_log calls the host"),
+    (.ReturnCall("user__$extern_9_log"), "-> user__$extern_9_log calls the host"),
+  ]
+  for (instr, expected) in forbidden {
+    // Wherever it is.
+    for body in [
+      [Instr.Nop, instr],
+      [.Block("b", .None, [instr])],
+      [.Loop("l", .None, [instr])],
+      [.If(.None, [instr], [])],
+      [.If(.None, [], [.Block("b", .None, [instr])])],
+    ] {
+      message := case check_body(body) {
+        .Ok(_) => return .Err("nothing is found: ${expected}"),
+        .Err(message) => message,
+      }
+      if !message.starts_with("collector.a -> b") or !message.ends_with(expected) {
+        return .Err("`${expected}` is not in: ${message}")
+      }
+    }
+  }
+  check_body([.GlobalGet("constant"), .I64Load(0, 0), .Call("user__$f3_b"), .Return])
+}
+
+fn test_finds_nothing() Result<Void, String> {
+  artifacts := try collector_programs.compile("shapes", [])
+  linked := programs.link(artifacts)
+
+  // The names say what the check looks at, so it must not be empty.
+  marked := linked.funcs.filter(fn(f) { f.name.contains("_collector.") })
+  try assert.is_true(marked.any(fn(f) { f.name.ends_with("_collector.trace") }))
+  try assert.is_true(marked.any(fn(f) { f.name.ends_with("_collector.sweep") }))
+  check_collector(linked)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("collector")
+    .test("raw memory loads, stores, copies and clears", test_raw_memory)
+    .test("programs cannot reach raw memory", test_not_for_programs)
+    .test(
+      "files beside the library cannot declare it either",
+      test_not_for_programs_with_import_cycles,
+    )
+    .test("random heaps agree with the model", test_model)
+    .test("an address of 32 bits ends the program", test_cut_addresses)
+    .test("a missed reference is noticed", test_missed_references)
+    .test("wrong marks are noticed", test_wrong_marks)
+    .test("wrong lines are noticed", test_wrong_lines)
+    .test("the check finds nothing in the collector", test_finds_nothing)
+    .test("the check knows all instructions", test_all_instructions)
+    .test("the check finds records", test_finds_records)
+    .test("the check finds closures", test_finds_closures)
+    .test("the check finds messages", test_finds_messages)
+    .test("the check finds variables of a file", test_finds_variables)
+}

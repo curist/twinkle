@@ -339,6 +339,10 @@ nothing in it is marked. Since it does not have to move anything, it fits conser
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
 
+**To be settled first in stage 2: marks and conservative roots.** The trial has the marks in the header, with two values that alternate. A dead object keeps its old mark, which
+is the current one again two collections later. That does no harm with exact roots, but an old address on the stack could then lead to a dead object that looks marked. Conservative
+roots also need to know whether an address is the start of an object. A table beside the heap can answer both.
+
 **The barrier is cheap for us.** Old objects can only refer to newer ones after a write to an existing
 object. The language has no such writes, except in `Cell`. The runtime has a few more: vectors updated in
 place, room in tails, dicts. These are few places, all in the runtime or the emitter. Updating records in
@@ -350,18 +354,27 @@ The collector is written in Twinkle and compiled to C with the program. That is 
 
 - **It can be tested on Wasm.** Finding what is alive, freeing lines and choosing blocks only need a piece of memory. They can run against random
   heaps and a simple model before any native program needs them.
-- It goes through clang like the rest, so there is no reason for it to be slower than C. To be measured.
+- It goes through clang like the rest and is as fast as C, see below.
 - What it needs, raw memory, is also needed for [calling C](#calling-c).
 - The runtime stays in one language.
 
-A marking loop in ordinary Twinkle with `@std.buffer` already compiles to code that makes no objects. What is missing:
+**The trial was a success.** Marking, and finding free lines, exist in `boot/collector` as ordinary Twinkle, tested on Wasm and natively, there also on a heap of more than 4 GB.
+Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/native/collector_bench.py`). It is not connected to the
+memory of running programs yet.
 
-- **Raw memory**: load, store, copy and clear at an address. Only the library may call these functions, like those behind `Buffer` today.
-- **A check that the collector does not allocate.** From the functions that are marked as part of it, the compiler follows all calls in the
-  `LinkedModule` and rejects instructions that make an object, and calls through function values. Without this check a harmless edit can break the collector,
-  for example by a record that is no longer kept in variables.
-- **State in raw memory**, since functions cannot rebind variables of a file. One struct for all of it, so that several heaps stay possible.
-- Errors end the program through a function that does not need a string object.
+- **Raw memory** is a module of the runtime, `twinkle_raw`, that the library reaches with `extern`. A program that tries gets an error. Natively each function is one plain
+  load or store.
+- **The check against allocation** (`boot/compiler/codegen/collector_check.tw`) looks at the finished program, after all optimizations. It follows every call from a function in
+  `boot/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
+  there. So a harmless edit cannot break the collector unnoticed.
+- **State is in raw memory**, with a named function for each word.
+- Errors end the program with a number, since a message would be an object.
+
+What is awkward in the language: no distinct type over `Int` that costs nothing, so an address and a heap can be mixed up; and constants of a file cannot be used, so
+they are functions.
+
+One trap: clang may turn the loop that marks the lines of an object into a call of `memset`, which costs up to 1.8 times for small objects. It did that to the version in C, but not to ours. The
+benchmark shows it if a later clang does.
 
 In C remain: asking the system for memory, finding the stacks, saving registers, and the fast path of allocation, which the emitter writes in line.
 
@@ -379,8 +392,8 @@ Code that loses the upper half of an address must not go unnoticed:
 - On macOS with arm64, code, stack and heap lie above 4 GB and nothing can be mapped below. An address that was cut off ends the program at once.
   On other systems the heap can be reserved at a high address.
 
-**Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C, made to be copied into other projects, with the same design: blocks with lines, conservative
-for stacks, sticky marks. Its own list still has macOS and arm64 as open. It serves as the measure for ours, and as the way out if ours gets stuck.
+**Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
+is not a quick way out either.
 
 ### Later
 
@@ -815,7 +828,7 @@ a good comparison: the same `.wasm`, with our host functions added, in a contain
 | --- | --- |
 | Slower than V8 where much is allocated | The first stage measures the best case, before a collector is written |
 | Objects stay that V8 removes today | Compare the number of allocations with V8, not only the time. See [Objects that are never made](#objects-that-are-never-made) |
-| The collector in Twinkle is too slow, or the compiler gets in its way | A trial before it is written, see [Stages](#stages). Whippet, or C, as the way out |
+| The collector in Twinkle is too slow, or the compiler gets in its way | The [trial](#written-in-twinkle) says no. C as the way out |
 | The collector misses a reference, memory is corrupted | Collect at every allocation in tests, from its first day |
 | Undefined behavior in C, wrong results only at `-O2` | The table under [Where C differs](#where-c-differs), sanitizers, both levels in tests |
 | Building takes too long | Many files, a runtime compiled before, `-O0` for daily work |
@@ -832,7 +845,7 @@ Sizes are relative to each other.
 | --- | --- | --- | --- | --- |
 | 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
 | 1 | **Experiment**, done, see [the results](#what-the-first-stage-showed). C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
-| 1b | **Trial for the collector.** Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
+| 1b | **Trial for the collector**, done, see [the result](#written-in-twinkle). Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
@@ -916,8 +929,8 @@ Recommended, to be confirmed before the stage that needs them:
 | Tail calls | `musttail` between functions with the same parameters, by padding where a cycle needs it, also through function values. No trampoline is needed | 1, done |
 | References | Plain pointers with a low bit for `i31`, behind macros | 1 |
 | Moving objects | Never | 2 |
-| Collector | Our own, [in Twinkle](#written-in-twinkle), blocks with lines, conservative for stacks | 2, after the trial |
-| Raw memory | Separate from `Buffer`, 64-bit addresses, only for the library | 1b |
+| Collector | Our own, [in Twinkle](#written-in-twinkle), blocks with lines, conservative for stacks | 2, the trial is done |
+| Raw memory | Separate from `Buffer`, 64-bit addresses, only for the library | 1b, done |
 | Knowing the owner | A hint in the header beside the tracing collector, no exact counts, see [measurement A](#result-of-a) | 2 |
 | Linear memory | Reserve 4 GB, keep 32-bit addresses | 2 |
 | Tasks | A stack for each | 4 |

@@ -1,0 +1,72 @@
+//! Compiles programs that use the collector in `boot/collector`.
+//!
+//! No import leads to it. Here, the files are put where the library is, and the program as well:
+//! at the root `/__twinkle_core`, so that `use collector.mark` finds them. The compiler has no
+//! option for it, so nothing that a user writes can do the same.
+
+use @std.fs
+use @std.path
+
+use commands.common.{format_compile_error}
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.builtins.{make_builtin_registry}
+use compiler.module_compiler
+use compiler.query.analyze
+use lib.module.core_lib
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+/// A change to a file of the collector or to the program: the first `from` becomes `to`.
+pub type Edit = .{ file: String, from: String, to: String }
+
+/// The program `boot/tests/collector/<name>.tw`, with the collector it uses.
+pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, String> {
+  sources := overlay.empty()
+  for folder in ["collector", "tests/collector"] {
+    for entry in try fs
+      .list_dir("boot/${folder}")
+      .map_err(fn(_) {
+        "no folder boot/${folder}"
+      }) {
+      sources = .put(try document("${folder}/${entry.name}", edits))
+    }
+  }
+
+  id := identity.from_path(path.join(core_lib.root, "tests/collector/${name}.tw"))
+  base := analyze.with_base_env(programs.prelude)
+  state := analyze.new_state(base.env, base.store, sources, core_lib.root)
+  result := analyze.analyze_module(id, base.env, state)
+  if !result.ok {
+    return .Err(
+      format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env })),
+    )
+  }
+
+  module_compiler
+    .compile_analyzed_graph(
+      id.path,
+      result.env,
+      result.state,
+      make_builtin_registry(),
+      false,
+      result.diagnostics,
+      .{ enabled: false, modules_start: 0.0 },
+    )
+    .map(fn(done) { done.artifacts })
+}
+
+fn document(file: String, edits: Vector<Edit>) Result<overlay.OverlayDocument, String> {
+  text := try fs
+    .read_text("boot/${file}")
+    .map_err(fn(_) {
+      "cannot read boot/${file}"
+    })
+  for edit in edits {
+    if edit.file == file {
+      at := try text.index_of(edit.from).ok_or("boot/${file} has no `${edit.from}` to replace")
+      text = "${text.slice(0, at)}${edit.to}${text.slice(at + edit.from.len(), text.len())}"
+    }
+  }
+  .Ok(.{ identity: identity.from_path(path.join(core_lib.root, file)), text, version: .None })
+}

@@ -53,6 +53,12 @@ pub fn resolve_prelude_root() String {
   path.join(core_lib.root, "prelude")
 }
 
+/// Return the root of the collector for native programs. No import leads there, neither from
+/// programs nor from the stdlib.
+pub fn resolve_collector_root() String {
+  path.join(core_lib.root, "collector")
+}
+
 /// Resolve a stdlib import path from a given stdlib root.
 /// Strips leading "std" segment if present.
 /// e.g. stdlib_root + ["std", "path"] -> stdlib_root/path.tw

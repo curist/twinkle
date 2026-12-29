@@ -1,0 +1,95 @@
+// Collections of heaps of many shapes, compared with the model.
+use @std.testing.assert as assert
+
+use collector.heap
+use collector.raw
+use tests.collector.model.{
+  Object, array_of_references, collect_and_check, random, random_objects, report, same_objects,
+  small_world,
+}
+
+fn test_random(seed: Int) Result<String, String> {
+  count := 1 + random(seed, 0, 0, 1500)
+  w := small_world(random_objects(seed, count))
+  w.fill(fn(i, k) { w.random_reference(seed, i, k) })
+  out := ""
+
+  for round in 1..6 {
+    roots := collect r in 0..random(seed, round, 1, 100) {
+      w.random_reference(seed * 7 + round, r, 0)
+    }
+    done := try collect_and_check(w, roots)
+    out = "${out}\n  ${done.what}"
+    w = done.world
+    for o, i in w.objects {
+      for slot, k in o.reference_slots() {
+        if random(seed, i, k * round, 2) == 0 {
+          raw.store64(slot, w.random_reference(seed + 5 * round, i, k))
+        }
+      }
+    }
+  }
+  .Ok(out)
+}
+
+// Each object leads to the next one, and the last to the first.
+fn test_chain() Result<String, String> {
+  w := small_world(same_objects(100000, 3))
+  w.fill(fn(i, _) { w.objects[(i + 1) % w.objects.len()].at })
+  done := try collect_and_check(w, [w.objects[50000].at])
+  .Ok(done.what)
+}
+
+// An array that leads to every second object, and nowhere else.
+fn test_wide_array() Result<String, String> {
+  objects := same_objects(20000, 4)
+  wide := Object.{ at: 20000 * 32, type_id: array_of_references, length: 10000 }
+  w := small_world(objects.append(wide))
+  w.fill(fn(i, k) {
+    if i == 20000 {
+      w.objects[2 * k].at
+    } else {
+      0
+    }
+  })
+  done := try collect_and_check(w, [w.objects[20000].at])
+  .Ok(done.what)
+}
+
+// All lead to the same two, one of them to itself.
+fn test_shared() Result<String, String> {
+  w := small_world(same_objects(1000, 4))
+  w.fill(fn(i, k) { w.objects[k].at })
+  done := try collect_and_check(
+    w,
+    collect o in w.objects.slice(500, 520) {
+      o.at
+    },
+  )
+  .Ok(done.what)
+}
+
+fn test_nothing_alive() Result<String, String> {
+  w := small_world(same_objects(1000, 4))
+  w.fill(fn(i, k) { w.objects[(i + k) % 1000].at })
+  done := try collect_and_check(w, [0, 1, -1])
+  .Ok(done.what)
+}
+
+// Up to the last byte of the heap.
+fn test_full() Result<String, String> {
+  w := small_world(same_objects(32768 / 32 * 3, 4))
+  w.fill(fn(i, k) { w.objects[(2 * i + k) % w.objects.len()].at })
+  try assert.equal(w.objects.last().unwrap().at + 32, heap.end(w.heap))
+  done := try collect_and_check(w, [w.objects[1].at])
+  .Ok(done.what)
+}
+
+report("chain", test_chain())
+report("wide array", test_wide_array())
+report("shared", test_shared())
+report("nothing alive", test_nothing_alive())
+report("full", test_full())
+for seed in 1..25 {
+  report("random ${seed}", test_random(seed))
+}

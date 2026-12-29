@@ -11,6 +11,7 @@ use @std.proc
 
 use compiler.base_env.{add_internal_builtins, builtin_env, reserved_stdlib_type_origin}
 use compiler.checker
+use compiler.codegen.runtime.raw as raw_memory
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
@@ -479,7 +480,10 @@ fn acts_on_load(state: AnalysisState, members: Vector<String>) Bool {
   })
 }
 
-fn reserved_stdlib_shadow_diags(parsed: cache.ParsedModule, canonical: String) Vector<diag.DiagKind> {
+// Names that a module may not declare, since they belong to the library.
+fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_internal: Bool) Vector<
+  diag.DiagKind,
+> {
   diags: Vector<diag.DiagKind> = []
 
   for item in parsed.module.items {
@@ -489,6 +493,12 @@ fn reserved_stdlib_shadow_diags(parsed: cache.ParsedModule, canonical: String) V
       },
       .ExternType(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
         diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
+      },
+      // These functions read and write any address.
+      .ExternFunction(decl) => if !is_internal and decl.module == raw_memory.namespace {
+        diags = .append(
+          diag.error(decl.span, "`${raw_memory.namespace}` is only for the library of Twinkle"),
+        )
       },
       _ => {},
     }
@@ -507,10 +517,10 @@ fn resolve_and_check_local(
   prior_diagnostics: Vector<AnalysisDiag>,
   dep_plan: DependencyPlan,
 ) LocalCheck!AnalysisError {
-  shadow_diags := reserved_stdlib_shadow_diags(parsed, canonical)
-  if shadow_diags.len() > 0 {
+  reserved_diags := reserved_name_diags(parsed, canonical, dep_plan.is_internal)
+  if reserved_diags.len() > 0 {
     state.cache = .clear_resolved_and_later(canonical)
-    diags := wrap_diags(source, "resolve", shadow_diags, type_name_snapshot(env))
+    diags := wrap_diags(source, "resolve", reserved_diags, type_name_snapshot(env))
 
     return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
   }
@@ -1809,10 +1819,10 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
   // shadow reserved stdlib surface names and leave opaque builtins in the group
   // interface.
   for lm in loaded_members {
-    shadow_diags := reserved_stdlib_shadow_diags(lm.parsed, lm.canonical)
+    reserved_diags := reserved_name_diags(lm.parsed, lm.canonical, lm.dep_plan.is_internal)
 
-    if shadow_diags.len() > 0 {
-      diags := wrap_diags(lm.source, "resolve", shadow_diags, type_name_snapshot(base))
+    if reserved_diags.len() > 0 {
+      diags := wrap_diags(lm.source, "resolve", reserved_diags, type_name_snapshot(base))
       return cur.clear_group_artifacts(members).failed_component(members, diags)
     }
   }

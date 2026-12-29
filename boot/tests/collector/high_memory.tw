@@ -1,0 +1,44 @@
+// A heap of 5 GB with objects at both ends and around a multiple of 4 GB, and references between
+// all of them. Little of that memory is touched. Only for native programs.
+use @std.testing.assert as assert
+
+use collector.heap
+use tests.collector.model.{
+  Object, array_of_references, collect_and_check, moved, random_objects, report, world, write_types,
+}
+
+mb := 1 << 20
+
+gb := 1 << 30
+
+fn test_far_references(seed: Int) Result<String, String> {
+  h := heap.create(5 * gb + 256 * mb, write_types())
+  start := heap.start(h)
+
+  // The addresses before and after this one have different upper halves.
+  border := (start / (4 * gb) + 1) * 4 * gb
+  if border < start + 8 * mb {
+    border = border + 4 * gb
+  }
+
+  low := moved(random_objects(seed, 300), start)
+  across := Object.{ at: border - 80, type_id: array_of_references, length: 20 }
+  middle := moved(random_objects(seed + 1, 300), border + 4096)
+  high := moved(random_objects(seed + 2, 300), heap.end(h) - 8 * mb)
+  w := world(h, low.append(across).concat(middle).concat(high))
+  try assert.is_true(w.objects.last().unwrap().at - w.objects[0].at > 5 * gb)
+
+  w.fill(fn(i, k) { w.random_reference(seed, i, k) })
+  out := ""
+  for round in 1..3 {
+    roots := collect r in 0..4 {
+      w.random_reference(seed + round, r, 0)
+    }
+    done := try collect_and_check(w, roots.append(across.at))
+    out = "${out}\n  ${done.what}"
+    w = done.world
+  }
+  .Ok(out)
+}
+
+report("far references", test_far_references(1))

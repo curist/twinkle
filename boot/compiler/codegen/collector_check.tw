@@ -1,0 +1,131 @@
+//! The collector must not need the collector.
+//!
+//! It runs when there is no room for another object, and maybe before the variables of files
+//! have their values. A harmless edit of `boot/collector` can break that, for example a record that
+//! an optimization no longer keeps in variables. So the finished program is checked: this
+//! follows the calls from every function of the collector and looks at each instruction.
+
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use lib.debug.demangle.{demangle_frame_name}
+
+/// What the linker puts before the names of all functions in `boot/collector`. No name in a
+/// program has a dot.
+pub name_prefix := "collector."
+
+type Program = .{ funcs: Dict<String, FuncDef>, mutable_globals: Dict<String, Bool> }
+
+/// The first function that the collector can reach and that does what it must not, with the
+/// instruction and the calls that lead there.
+pub fn check_collector(linked: LinkedModule) Result<Void, String> {
+  queue: Vector<String> = []
+
+  // How each function was found: the one that calls it, or nothing for the collector itself.
+  caller: Dict<String, String?> = Dict.new()
+  for f in linked.funcs {
+    if f.name.contains("_${name_prefix}") {
+      queue = .append(f.name)
+      caller[f.name] = .None
+    }
+  }
+  if queue.len() == 0 {
+    return .Ok({})
+  }
+
+  program := Program.{ funcs: Dict.new(), mutable_globals: Dict.new() }
+  for f in linked.funcs {
+    program.funcs[f.name] = f
+  }
+  for g in linked.globals {
+    if g.mutable {
+      program.mutable_globals[g.name] = true
+    }
+  }
+
+  next := 0
+  for next < queue.len() {
+    name := queue[next]
+    next = .inc()
+    if name.starts_with("${raw_memory.namespace}__") {
+      continue
+    }
+    f := case program.funcs[name] {
+      .Some(f) => f,
+      .None => return .Err("${way(caller, name)} calls the host"),
+    }
+    case program.forbidden(f.body) {
+      .Some(what) => return .Err("${way(caller, name)} ${what}"),
+      .None => {},
+    }
+    for called in calls(f.body, []) {
+      if !caller.has(called) {
+        caller[called] = .Some(name)
+        queue = .append(called)
+      }
+    }
+  }
+  .Ok({})
+}
+
+// The calls from the collector to `name`.
+fn way(caller: Dict<String, String?>, name: String) String {
+  names := [demangle_frame_name(name)]
+  at := name
+  for true {
+    case caller[at] {
+      .Some(.Some(from)) => {
+        names = [demangle_frame_name(from)].concat(names)
+        at = from
+      },
+      _ => break,
+    }
+  }
+  names.join(" -> ")
+}
+
+fn calls(body: Vector<Instr>, found: Vector<String>) Vector<String> {
+  for instr in body {
+    found = case instr {
+      .Call(sym) => found.append(sym),
+      .ReturnCall(sym) => found.append(sym),
+      .If(_, yes, no) => calls(no, calls(yes, found)),
+      .Block(_, _, inner) => calls(inner, found),
+      .Loop(_, _, inner) => calls(inner, found),
+      _ => found,
+    }
+  }
+  found
+}
+
+fn forbidden(p: Program, body: Vector<Instr>) String? {
+  for instr in body {
+    found: String? = case instr {
+      .StructNew(sym) => makes("struct.new", sym),
+      .ArrayNew(sym) => makes("array.new", sym),
+      .ArrayNewDefault(sym) => makes("array.new_default", sym),
+      .ArrayNewFixed(sym, _) => makes("array.new_fixed", sym),
+      .ArrayNewData(sym, _) => makes("array.new_data", sym),
+      .CallRef(_) => .Some("calls a function value (call_ref)"),
+      .ReturnCallRef(_) => .Some("calls a function value (return_call_ref)"),
+      .CallIndirect(_, _) => .Some("calls a function value (call_indirect)"),
+      .GlobalGet(sym) => if p.mutable_globals.has(sym) {
+        .Some("reads a variable that is not in raw memory (global.get ${sym})")
+      } else {
+        .None
+      },
+      .If(_, yes, no) => p.forbidden(yes).or_some(p.forbidden(no)),
+      .Block(_, _, inner) => p.forbidden(inner),
+      .Loop(_, _, inner) => p.forbidden(inner),
+      _ => .None,
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+
+fn makes(instr: String, sym: String) String? {
+  .Some("makes an object (${instr} ${sym})")
+}

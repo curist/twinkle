@@ -1,0 +1,77 @@
+// Raw memory by itself. The argument names what to do. All but `everything` end with an error.
+use @std.proc
+use @std.testing.assert as assert
+
+use collector.raw
+
+fn everything() Result<Void, String> {
+  at := raw.reserve(4096)
+  other := raw.reserve(4096)
+  try assert.is_true(at != other)
+  try assert.equal(at % 8, 0)
+
+  // An address needs more than 32 bits, on both targets.
+  try assert.is_true(at > 0xFFFFFFFF)
+
+  // New memory is 0, up to its end.
+  try assert.equal(raw.load64(at), 0)
+  try assert.equal(raw.load64(at + 4088), 0)
+
+  // Little-endian, and nothing beside the bytes changes.
+  raw.store64(at + 8, 0x1122334455667788)
+  try assert.equal(raw.load8(at + 8), 0x88)
+  try assert.equal(raw.load8(at + 15), 0x11)
+  try assert.equal(raw.load32(at + 8), 0x55667788)
+  try assert.equal(raw.load32(at + 12), 0x11223344)
+  try assert.equal(raw.load64(at), 0)
+  try assert.equal(raw.load64(at + 16), 0)
+
+  // No load has a sign but that of 64 bits, and a store leaves out what does not fit.
+  raw.store64(at, -1)
+  try assert.equal(raw.load64(at), -1)
+  try assert.equal(raw.load32(at), 0xFFFFFFFF)
+  try assert.equal(raw.load8(at), 0xFF)
+  raw.store32(at, 0x1234567890)
+  try assert.equal(raw.load64(at), 0xFFFFFFFF34567890 | 0)
+  raw.store8(at, 0x1FE)
+  try assert.equal(raw.load64(at), 0xFFFFFFFF345678FE | 0)
+
+  // At any place.
+  raw.store64(at + 33, 0x0102030405060708)
+  try assert.equal(raw.load64(at + 33), 0x0102030405060708)
+  try assert.equal(raw.load32(at + 35), 0x03040506)
+
+  for i in 0..100 {
+    raw.store8(other + i, i + 1)
+  }
+  raw.copy(at + 101, other + 1, 97)
+  try assert.equal(raw.load8(at + 100), 0)
+  for i in 0..97 {
+    try assert.equal(raw.load8(at + 101 + i), i + 2)
+  }
+  try assert.equal(raw.load8(at + 198), 0)
+
+  raw.clear(other + 1, 97)
+  try assert.equal(raw.load8(other), 1)
+  for i in 1..98 {
+    try assert.equal(raw.load8(other + i), 0)
+  }
+  try assert.equal(raw.load8(other + 98), 99)
+  raw.copy(at, other, 0)
+  raw.clear(at, 0)
+  assert.equal(raw.load8(at), 0xFE)
+}
+
+at := raw.reserve(64)
+case proc.args()[1] {
+  "everything" => case everything() {
+    .Ok(_) => println("ok"),
+    .Err(message) => error(message),
+  },
+  "load an address of 32 bits" => println(raw.load64(at & 0xFFFFFFFF)),
+  "store at an address of 32 bits" => raw.store64(at & 0xFFFFFFFF, 1),
+  "load from null" => println(raw.load64(0)),
+  "copy to itself" => raw.copy(at, at + 8, 16),
+  "stop" => raw.stop(7),
+  other => error("no case ${other}"),
+}

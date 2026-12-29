@@ -15,7 +15,7 @@ pub fn sanitize_name(name: String) String {
   (collect b in name {
     c := b.to_int()
 
-    if c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95 {
+    if c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95 or b == '.' {
       case String.from_char_code(c) {
         .Some(ch) => ch,
         .None => "_",
