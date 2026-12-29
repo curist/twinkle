@@ -37,6 +37,7 @@ python3 tools/program_fuzz/run.py --help
 | `iterators` | loops and `collect` over iterators and chains of them, with states and values of several types, left early, used again, and with step functions that print or fail | an iterator in Python whose state cannot change |
 | `patterns` | `case` with nested patterns over enums, generic and recursive ones, options, results, tuples and literals, and the same with an arm missing | the patterns in Python; the ones with a missing arm must be rejected |
 | `records` | small records made in straight code, branches, loops and recursions, read field by field, updated, compared, kept on some paths only; fields made from variables that change later, or that take each other's place; NaN and types with an own `eq` | the same statements in Python, where a record is one object as long as nothing makes it anew |
+| `small_helpers` | many small functions with branches, `return`, `try`, `defer` and errors, called in loops, by each other and leading back to their caller; `x = f(x)` with records, vectors and dicts whose old versions are kept; records with NaN | the same functions in Python |
 
 ## A failure
 
@@ -112,7 +113,7 @@ into the compiler itself, and checks that its suites notice them.
 
 `object_counts.py` compares two compilers by the number of objects that the programs make when they
 run. A program can print the right thing and still make a record too often, or copy a vector that
-could have been updated in place:
+could have been updated in place. Times and random numbers are the same in every run:
 
 ```bash
 python3 tools/program_fuzz/object_counts.py old/boot.wasm target/boot.wasm records --count 100

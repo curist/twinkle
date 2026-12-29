@@ -5,41 +5,18 @@
 
 Each mistake is one change in a copy of the compiler: in the operations of the runtime
 (`owned_tail.tw`), or in the pass that decides who gives a vector up (`runtime_ownership.tw`). One of
-the suites below has to fail with it. The text to change has to be in its file exactly once, so that a
-mistake can not stop being made without notice. NAME chooses the mistakes whose name contains it.
-
-The suites are compiled by the compiler as it is. What they compile themselves gets the mistake, so a
-failure is always one of a program in a test.
-
-A mistake can make a program endless. A run gets several times the processor time that the suites
-need without a mistake, and running out of it counts as noticed. Waiting for other programs does
-not use it up.
+the suites below has to fail with it. NAME chooses the mistakes whose name contains it. See
+`compiler_mistakes.py`.
 """
-import argparse
-import re
-import resource
-import shutil
-import signal
-import subprocess
 import sys
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+import compiler_mistakes
+
 TAILS = 'compiler/codegen/runtime/owned_tail.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 
-# Printed when the compiler has been compiled and the suites start.
-STARTED = 'the suites start'
-ENTRY = f'''use @std.testing as testing
-
-use .suites.value_alias_suite
-use .suites.vector_versions_suite
-
-println("{STARTED}")
-testing.run_all([vector_versions_suite.suite(), value_alias_suite.suite()])
-'''
+SUITES = ['vector_versions', 'value_alias']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -100,78 +77,5 @@ MISTAKES = [
      '.Escape => retires = add_retire(retires, e.key, u.target),', '.Escape => {},'),
 ]
 
-
-def run(compiler, sources, seconds=None, change=None):
-    """Runs the suites in a copy of the compiler with one change. Returns the exit code, negative for a
-    signal, and what they say. They get `seconds` of processor time."""
-    with tempfile.TemporaryDirectory() as folder:
-        shutil.copy(ROOT / 'twinkle.toml', folder)
-        boot = Path(folder) / 'boot'
-        shutil.copytree(ROOT / 'boot', boot)
-        entry = boot / 'tests/boxed_tails_only.tw'
-        entry.write_text(ENTRY)
-        if change:
-            file, old, new = change
-            (boot / file).write_text(sources[file].replace(old, new))
-        # The shell becomes the compiler, so the limit is that of the one process that does it all.
-        limited = ['sh', '-c', f'ulimit -t {seconds or "unlimited"} && exec "$@"', 'sh', compiler, 'run', entry]
-        done = subprocess.run(limited, capture_output=True, text=True, errors='replace', cwd=folder)
-    return done.returncode, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout + done.stderr)
-
-
-def judge(code, said):
-    """What noticed the mistake, or None."""
-    # If the suites did not start, the compiler has rejected the mistake, which says nothing about the tests.
-    if code == 0 or STARTED not in said:
-        return None
-    by = re.findall(r'^ *x (.*::.*)', said, re.M)
-    if by:
-        return by[0] + (f' and {len(by) - 1} more' if by[1:] else '')
-    if -code in (signal.SIGXCPU, signal.SIGKILL):
-        return 'a test does not end'
-    # The changed compiler stops at a program of a test, or makes one that stops the run.
-    return 'a test stops the run'
-
-
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('names', nargs='*', metavar='NAME')
-    p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
-    p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
-    args = p.parse_args()
-    compiler = args.compiler.resolve()
-    sources = {file: (ROOT / 'boot' / file).read_text() for file in (TAILS, OWNERSHIP)}
-
-    wrong = [f'{sources[file].count(old)} times in {file}, not once: {name}'
-             for name, file, old, _ in MISTAKES if sources[file].count(old) != 1]
-    if wrong:
-        print('\n'.join(wrong))
-        return 1
-    chosen = [m for m in MISTAKES if not args.names or any(n in m[0] for n in args.names)]
-    if not chosen:
-        print('no mistake has such a name')
-        return 1
-
-    code, said = run(compiler, sources)
-    if code or STARTED not in said:
-        print(f'the suites fail without a mistake:\n{said[-3000:]}')
-        return 1
-    used = resource.getrusage(resource.RUSAGE_CHILDREN)
-    seconds = 30 + 5 * int(used.ru_utime + used.ru_stime)
-    print(f'ok      without a mistake; each mistake gets {seconds} s of processor time', flush=True)
-
-    missed = 0
-    with ThreadPoolExecutor(args.jobs) as pool:
-        runs = pool.map(lambda m: run(compiler, sources, seconds, m[1:]), chosen)
-        for (name, *_), (code, said) in zip(chosen, runs):
-            noticed = judge(code, said)
-            if noticed:
-                print(f'ok      {name}: {noticed}', flush=True)
-            else:
-                missed += 1
-                print(f'MISSED  {name}' + (f', the suites did not run:\n{said[-1500:]}' if code else ''), flush=True)
-    return 1 if missed else 0
-
-
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))

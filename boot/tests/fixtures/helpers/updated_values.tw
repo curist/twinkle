@@ -1,0 +1,173 @@
+// `x = f(x)` with helpers that give `x` back changed, unchanged or as another value, depending on
+// the way through them. What the caller keeps under another name does not change.
+type P = .{ x: Float, n: Int }
+
+type Box = .{ items: Vector<Int>, p: P }
+
+fn nan() Float {
+  0.0 / 0.0
+}
+
+// The same record on one way, and on the others one that is not equal to it, because of the NaN.
+fn moved(p: P, n: Int) P {
+  if n == 0 {
+    return p
+  }
+  if n == 1 {
+    return .{ x: p.x, n: p.n }
+  }
+  p.n = p.n + n
+  p
+}
+
+fn chosen(a: P, b: P, n: Int) P {
+  case n % 3 {
+    0 => a,
+    1 => b,
+    _ => .{ x: b.x, n: a.n },
+  }
+}
+
+fn put(xs: Vector<Int>, i: Int, x: Int) Vector<Int> {
+  if i >= xs.len() {
+    return xs.append(x)
+  }
+  if x < 0 {
+    return []
+  }
+  if x == 0 {
+    return xs
+  }
+  xs[i] = x
+  xs
+}
+
+fn named(xs: Vector<String>, i: Int) Vector<String> {
+  case i {
+    0 => return xs,
+    1 => xs = .append("one"),
+    _ => {
+      xs[0] = "first ${i}"
+      if i > 3 {
+        return xs.drop_last()
+      }
+    },
+  }
+  xs
+}
+
+fn counted(d: Dict<String, Int>, key: String) Dict<String, Int> {
+  n := case d[key] {
+    .Some(n) => n,
+    .None => {
+      d[key] = 1
+      return d
+    },
+  }
+  if n > 2 {
+    return d.remove(key)
+  }
+  d[key] = n + 1
+  d
+}
+
+fn filled(b: Box, i: Int) Box {
+  if i % 2 == 0 {
+    b.items = put(b.items, i, i)
+    return b
+  }
+  b.p = moved(b.p, i % 3)
+  b
+}
+
+// The two trade places, so that a parameter has to keep its value while the other is changed.
+fn traded(a: Int, b: Int) Int {
+  if a > b {
+    a = a - b
+    return a * 10 + b
+  }
+  b = b - a
+  b * 10 + a
+}
+
+fn records() Void {
+  p := P.{ x: nan(), n: 1 }
+  q := P.{ x: nan(), n: 9 }
+  for i in 0..5 {
+    before := p
+    p = moved(p, i % 4)
+    c := chosen(p, q, i)
+    println("${i} ${p == before} ${p.n} ${c == p} ${c == q} ${c.n} ${before.n}")
+  }
+}
+
+fn vectors(xs: Vector<Int>, names: Vector<String>) Void {
+  first := xs
+  kept: Vector<Vector<Int>> = []
+  kept_names: Vector<Vector<String>> = []
+  for i in 0..7 {
+    xs = put(xs, i, 3 - i)
+    if i % 2 == 0 {
+      kept = .append(xs)
+    }
+    names = named(names, i)
+    kept_names = .append(names)
+  }
+  println("${first} ${xs} ${kept}")
+  println("${names} ${kept_names}")
+}
+
+fn dicts() Void {
+  d: Dict<String, Int> = Dict.new()
+  kept: Vector<Dict<String, Int>> = []
+  for i in 0..9 {
+    if i == 4 {
+      kept = .append(d)
+    }
+    d = counted(d, "k${i % 2}")
+  }
+  println("${d} ${kept}")
+}
+
+fn boxes() Void {
+  b := Box.{ items: [5, 5], p: .{ x: 1.5, n: 0 } }
+  old := b
+  for i in 0..8 {
+    b = filled(b, i)
+    if i == 3 {
+      old = b
+    }
+  }
+  println("${b.items} ${b.p.n} ${old.items} ${old.p.n}")
+}
+
+fn numbers() Void {
+  a := 7
+  b := 3
+  for _ in 0..4 {
+    a = traded(a, b)
+    b = traded(b, a % 10)
+    println("${a} ${b}")
+  }
+}
+
+records()
+vectors([1, 2, 3], ["zero", "a", "b", "c"])
+dicts()
+boxes()
+numbers()
+
+// The result has another use than the update, or the helper gets the variable twice.
+fn used_twice() Void {
+  p := P.{ x: 1.5, n: 0 }
+  n := 7
+  for i in 0..4 {
+    q := moved(p, i)
+    p = q
+    n = traded(n, n - i)
+    n = traded(n, n)
+    println("${q.n} ${p.n} ${n}")
+  }
+}
+
+used_twice()

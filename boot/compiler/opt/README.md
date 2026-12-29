@@ -21,7 +21,9 @@ growable regions of `codegen/mutvec_region.tw` and `codegen/builder_region.tw`
    propagation, constant folding, branch simplification — repeated until no pass
    reports a change (or the round cap is hit).
 3. **`inline_helpers`** (`inline.tw`) copies small helpers to where a loop calls them, and the
-   loop of step 2 runs again on the functions that changed.
+   loop of step 2 runs again on the functions that changed. A helper may branch and return early.
+   `value_at_end.tw` first moves what follows such a branch into the way that goes on, so
+   that no jump is needed. A helper where several ways go on beside one that returns stays a call.
 
 `module_vars.tw` runs before the optimizer, on the whole module: it keeps module variables in local
 ones, for good or during a loop, so that the other passes and the backend see what they see in a

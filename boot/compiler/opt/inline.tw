@@ -2,24 +2,37 @@
 //! one everywhere, so that what is
 //! known about the loop's own variables also holds for what the helper does with them.
 //!
-//! A helper is a function whose body is short and runs straight through: no loop, match,
-//! closure, deferred code or early exit. Leaving a call as it is is always correct.
+//! A helper is a function whose body is short and has no loop and no closure. It may branch. If
+//! it returns early, `value_at_end.tw` first moves what follows into the other branches. Leaving
+//! a call as it is is always correct.
 //!
 //! `x = f(x, ...)` works on `x` itself: the helper's parameter does not become a variable of
-//! its own, because the value it starts with is not used again.
+//! its own, because the value it starts with is not used again. Each way through the helper
+//! then assigns `x`, unless its value is `x` already.
+//!
+//! A helper never goes into its own copy, so a recursion is not unrolled. The calls that a helper
+//! makes keep what is on the stack as it was: a call that is the last thing the helper does
+//! has the frame of the function around it below, and had the helper's caller there before. If
+//! the call of the helper is the last thing itself, codegen sees that through the branches.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, Binding}
-use compiler.anf_analysis.{collect_free_locals}
-use compiler.core_ir.{LocalId}
+use compiler.anf_analysis.{collect_assigned_locals, collect_free_locals, collect_func_refs}
+use compiler.core_ir.{LocalId, Param}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bound_locals, is_loop, map_bodies, next_local_id}
-use compiler.opt.branch_simp.{splice_branch}
+use compiler.opt.analysis.{bodies, bound_locals, is_loop, map_bodies, next_local_id}
+use compiler.opt.branch_simp.{never_there, splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
-use compiler.opt.use_count.{count_uses}
+use compiler.opt.use_count.{count_uses, count_uses_into}
+use compiler.opt.value_at_end.{value_at_end}
 use lib.source.span.{Span}
 
-// The most operations in a helper, and the most that one function may gain.
+// The most operations in a helper, and the most that one function may gain. The branches and
+// arms of a helper all count, as all of them are copied.
+//
+// A function may gain as much again by helpers with branches and what these call. With one limit for
+// both, a large function would use it up in its first branches, and leave the calls of helpers that
+// run straight through further down as they are.
 helper_SIZE := 16
 
 // The most operations in a helper on an unboxed vector that is put in place outside of loops too,
@@ -31,26 +44,69 @@ added_SIZE := 256
 // Helpers may call helpers.
 max_NESTING := 3
 
+/// A function to put in place: its value is at the end of each way through it. `size` is its
+/// number of operations.
+pub type Helper = .{
+  func: AnfFunctionDef,
+  size: Int,
+  branches: Bool,
+  assigned: Dict<Int, Bool>,
+  tiny: Bool,
+}
+
 type Inliner = .{
-  helpers: Dict<Int, AnfFunctionDef>,
-  uses: Dict<Int, Int>,
+  helpers: Dict<Int, Helper>,
+  // The types of the parameters, which are not in `types`.
+  params: Dict<Int, MonoType>,
+  uses: Cell<Dict<Int, Int>>,
   next: Cell<Int>,
   room: Cell<Int>,
+  room_for_branches: Cell<Int>,
   types: Cell<Dict<Int, MonoType>>,
 }
 
+// Where a piece of code is. `within` are the functions whose code it is: the one being optimized,
+// and the helpers that lead here. `in_branches` says if one of these helpers has branches.
+type Place = .{ in_loop: Bool, within: Vector<Int>, in_branches: Bool }
+
 /// The helpers among `functions`, by function id.
-pub fn find_helpers(functions: Vector<AnfFunctionDef>) Dict<Int, AnfFunctionDef> {
-  out: Dict<Int, AnfFunctionDef> = Dict.new()
+pub fn find_helpers(functions: Vector<AnfFunctionDef>) Dict<Int, Helper> {
+  out: Dict<Int, Helper> = Dict.new()
   for f in functions {
-    if f.is_init or f.return_ty == .Never {
-      continue
-    }
-    if room_after(f.body, helper_SIZE, true) >= 0 and is_closed(f) {
-      out[f.func_id.id] = f
+    case as_helper(f) {
+      .Some(h) => out[f.func_id.id] = h,
+      .None => {},
     }
   }
   out
+}
+
+fn as_helper(f: AnfFunctionDef) Helper? {
+  left := room_after(f.body, helper_SIZE)
+  if left < 0 or f.is_init or f.return_ty == .Never or !is_closed(f) {
+    return .None
+  }
+  if collect_func_refs(f.body, true, Dict.new()).has(f.func_id.id) {
+    return .None
+  }
+  size := helper_SIZE - left
+  on_flat_vector := f.params.any(fn(p) { elem_family_of(p.ty).is_some() })
+  .Some(
+    .{
+      func: try value_at_end(f),
+      size,
+      branches: has_branches(f.body),
+      assigned: collect_assigned_locals(f.body),
+      tiny: on_flat_vector and size <= tiny_SIZE,
+    },
+  )
+}
+
+fn has_branches(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, rest) => bodies(op).len() > 0 or has_branches(rest),
+    _ => false,
+  }
 }
 
 fn is_closed(f: AnfFunctionDef) Bool {
@@ -61,17 +117,20 @@ fn is_closed(f: AnfFunctionDef) Bool {
   collect_free_locals(f.body, declared).len() == 0
 }
 
-// What is left of `room` operations after `expr`, or less than zero if it is too long or does
-// not run straight through.
-fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
+// What is left of `room` operations after `expr`, or less than zero if it is too long or has
+// something that a helper must not have.
+fn room_after(expr: AnfExpr, room: Int) Int {
   for room >= 0 {
     case expr {
       .Let(_, op, _, rest) => {
         room = case op {
-          .AIf(_, a, b) => room_after(b, room_after(a, room - 1, false), false),
-          .AMatch(_, _) => -1,
+          .AIf(_, a, b) => room_after(b, room_after(a, room - 1)),
+          // Each arm is a test.
+          .AMatch(_, arms) => arms.fold(room, fn(left, arm) { room_after(arm.body, left - 1) }),
           .ALoop(_) => -1,
           .ADefer(_) => -1,
+          // Only gives a value another name. An early return leaves some of these behind.
+          .AInit(_) => room,
           .AMakeClosure(_, _) => -1,
           .AGlobalSet(_, _) => -1,
           _ => room - 1,
@@ -79,11 +138,7 @@ fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
         expr = rest
       },
       .Atom(_) => return room,
-      .Return(.Some(_)) => return if at_end {
-        room
-      } else {
-        -1
-      },
+      .Return(_) => return room,
       _ => return -1,
     }
   }
@@ -91,29 +146,35 @@ fn room_after(expr: AnfExpr, room: Int, at_end: Bool) Int {
 }
 
 /// `func` with the helpers that its loops call and the tiny ones put in place, or `.None` if there are none.
-pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, AnfFunctionDef>) AnfFunctionDef? {
+pub fn inline_helpers(func: AnfFunctionDef, helpers: Dict<Int, Helper>) AnfFunctionDef? {
   if !calls_helper(func.body, helpers, false) {
     return .None
   }
+  params: Dict<Int, MonoType> = Dict.new()
+  for p in func.params {
+    params[p.local.id] = p.ty
+  }
   inl := Inliner.{
     helpers,
-    uses: count_uses(func.body),
+    params,
+    uses: Cell.new(count_uses(func.body)),
     next: Cell.new(next_local_id(func)),
     room: Cell.new(added_SIZE),
+    room_for_branches: Cell.new(added_SIZE),
     types: Cell.new(func.op_result_mono),
   }
-  func.body = inl.walk(func.body, false, 0)
+  at := Place.{ in_loop: false, within: [func.func_id.id], in_branches: false }
+  func.body = inl.walk(func.body, at)
   func.op_result_mono = inl.types.get()
   .Some(func)
 }
 
-fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp, in_loop: Bool) AnfFunctionDef? {
+fn helper_of(helpers: Dict<Int, Helper>, op: AnfOp, in_loop: Bool) Helper? {
   case op {
     .ACall(.AGlobalFunc(fid), _) => {
-      f := try helpers[fid.id]
-      on_flat_vector := f.params.any(fn(p) { elem_family_of(p.ty).is_some() })
-      if in_loop or on_flat_vector and room_after(f.body, tiny_SIZE, true) >= 0 {
-        .Some(f)
+      h := try helpers[fid.id]
+      if in_loop or h.tiny {
+        .Some(h)
       } else {
         .None
       }
@@ -122,7 +183,7 @@ fn helper_of(helpers: Dict<Int, AnfFunctionDef>, op: AnfOp, in_loop: Bool) AnfFu
   }
 }
 
-fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool) Bool {
+fn calls_helper(expr: AnfExpr, helpers: Dict<Int, Helper>, in_loop: Bool) Bool {
   for true {
     case expr {
       .Let(_, op, _, rest) => {
@@ -144,16 +205,16 @@ fn calls_helper(expr: AnfExpr, helpers: Dict<Int, AnfFunctionDef>, in_loop: Bool
 }
 
 // A statement of a body: one that stays, or a call that the helper takes the place of.
-type Step = { Keep(Binding), Place(AnfFunctionDef, Binding) }
+type Step = { Keep(Binding), Copy(Helper, Binding) }
 
-fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
+fn walk(inl: Inliner, expr: AnfExpr, at: Place) AnfExpr {
   steps: Vector<Step> = []
   rest := expr
 
   for true {
     case rest {
       .Let(local, op, sp, body) => {
-        steps = .append(inl.step(.{ local, op, sp }, in_loop, nesting))
+        steps = .append(inl.step(.{ local, op, sp }, at))
         rest = body
       },
       _ => break,
@@ -164,34 +225,33 @@ fn walk(inl: Inliner, expr: AnfExpr, in_loop: Bool, nesting: Int) AnfExpr {
   for i in 0..steps.len() {
     rest = case steps[steps.len() - 1 - i] {
       .Keep(b) => .Let(b.local, b.op, b.sp, rest),
-      .Place(f, b) => inl.put_in_place(f, call_args(b.op), b.local, b.sp, rest, in_loop, nesting),
+      .Copy(h, b) => inl.put_in_place(h, call_args(b.op), b.local, b.sp, rest, at),
     }
   }
 
   rest
 }
 
-fn step(inl: Inliner, b: Binding, in_loop: Bool, nesting: Int) Step {
-  helper: AnfFunctionDef? = if nesting < max_NESTING {
-    helper_of(inl.helpers, b.op, in_loop)
-  } else {
-    .None
-  }
+fn step(inl: Inliner, b: Binding, at: Place) Step {
+  case helper_of(inl.helpers, b.op, at.in_loop) {
+    .Some(h) => {
+      room := if h.branches or at.in_branches {
+        inl.room_for_branches
+      } else {
+        inl.room
+      }
+      left := room.get() - h.size
 
-  case helper {
-    .Some(f) => {
-      left := room_after(f.body, inl.room.get(), true)
-
-      if left >= 0 {
-        inl.room.set(left)
-        return .Place(f, b)
+      if left >= 0 and at.within.len() <= max_NESTING and !at.within.contains(h.func.func_id.id) {
+        room.set(left)
+        return .Copy(h, b)
       }
     },
     .None => {},
   }
 
-  within := in_loop or is_loop(b.op)
-  b.op = map_bodies(b.op, fn(body) { inl.walk(body, within, nesting) })
+  at.in_loop = at.in_loop or is_loop(b.op)
+  b.op = map_bodies(b.op, fn(body) { inl.walk(body, at) })
   .Keep(b)
 }
 
@@ -204,38 +264,38 @@ fn call_args(op: AnfOp) Vector<Atom> {
 
 fn put_in_place(
   inl: Inliner,
-  f: AnfFunctionDef,
+  h: Helper,
   args: Vector<Atom>,
   result: LocalId,
   sp: Span,
   rest: AnfExpr,
-  in_loop: Bool,
-  nesting: Int,
+  at: Place,
 ) AnfExpr {
+  f := h.func
   target := inl.updated_by(args, result, rest)
   names: Dict<Int, Int> = Dict.new()
   for id in bound_locals(f.body, []) {
     names[id] = inl.fresh(f.op_result_mono[id])
   }
   for p, i in f.params {
-    is_target := target.map(fn(x) { args[i] == .ALocal(x) }).unwrap_or(false)
-    names[p.local.id] = if is_target {
-      target.unwrap().id
-    } else {
-      inl.fresh(.Some(p.ty))
+    names[p.local.id] = case inl.variable_for(p, args[i], h, target) {
+      .Some(x) => x.id,
+      .None => inl.fresh(.Some(p.ty)),
     }
   }
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
-  updated := case (target, value_of(body)) {
-    (.Some(x), .Some(a)) => a == .ALocal(x),
-    _ => false,
-  }
-  body = inl.walk(body, in_loop, nesting + 1)
-  body = if updated {
-    followed_by(body, without_assign(rest))
+
+  // If there is only one way and it ends with another value, the assignment after the call does.
+  stores := target.map(fn(x) { h.branches or value_of(body) == .Some(.ALocal(x)) }).unwrap_or(false)
+  inl.uses.set(count_uses_into(body, inl.uses.get()))
+  at.within = .append(f.func_id.id)
+  at.in_branches = at.in_branches or h.branches
+  body = inl.walk(body, at)
+  body = if stores {
+    followed_by(inl.stored_in(body, target.unwrap(), sp), without_assign(rest), inl.types.get())
   } else {
-    splice_branch(without_return(body), result, rest, inl.types.get())
+    splice_branch(body, result, rest, inl.types.get())
   }
   for p, i in f.params {
     param := LocalId.{ id: names[p.local.id].unwrap_or(-1) }
@@ -246,13 +306,27 @@ fn put_in_place(
   body
 }
 
+// The variable of the caller that can stand for a parameter: the one that the helper updates, or
+// any that has the argument, if the helper does not assign the parameter.
+fn variable_for(inl: Inliner, p: Param, arg: Atom, h: Helper, target: LocalId?) LocalId? {
+  case arg {
+    .ALocal(x) => if target == .Some(x)
+      or !h.assigned.has(p.local.id) and inl.type_of(x) == .Some(p.ty) {
+      .Some(x)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
 // The variable `x` in `x = f(x, ...)`, if `x` is passed once and the result goes nowhere else.
 fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) LocalId? {
   case rest {
     .Let(_, .AAssign(x, .ALocal(from)), _, _) => {
       once := args.filter(fn(a) { a == .ALocal(x) }).len() == 1
-      same_type := inl.types.get()[x.id] == inl.types.get()[result.id]
-      if from.id == result.id and once and same_type and inl.uses[result.id] == .Some(1) {
+      same_type := inl.type_of(x) == inl.type_of(result)
+      if from.id == result.id and once and same_type and inl.uses.get()[result.id] == .Some(1) {
         .Some(x)
       } else {
         .None
@@ -260,6 +334,10 @@ fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) 
     },
     _ => .None,
   }
+}
+
+fn type_of(inl: Inliner, local: LocalId) MonoType? {
+  inl.types.get()[local.id].or_some(inl.params[local.id])
 }
 
 fn fresh(inl: Inliner, ty: MonoType?) Int {
@@ -270,15 +348,36 @@ fn fresh(inl: Inliner, ty: MonoType?) Int {
       types[id] = t
       types
     }),
-    .None => {},
+    // The type of a variable from a pattern is not known. There can be one of a variable that had this
+    // number and was removed.
+    .None => if inl.types.get().has(id) {
+      inl.types.update(fn(types) { types.remove(id) })
+    },
   }
   id
+}
+
+// `body`, with its value assigned to `x` at the end of each way instead.
+fn stored_in(inl: Inliner, body: AnfExpr, x: LocalId, sp: Span) AnfExpr {
+  case body {
+    .Let(local, op, op_sp, rest) => if rest == .Atom(.ALocal(local)) and bodies(op).len() > 0 {
+      done := LocalId.{ id: inl.fresh(.Some(.Void)) }
+      .Let(done, map_bodies(op, fn(b) { inl.stored_in(b, x, sp) }), op_sp, .Atom(.ALitVoid))
+    } else {
+      .Let(local, op, op_sp, inl.stored_in(rest, x, sp))
+    },
+    .Atom(a) => cond {
+      never_there(a, inl.types.get()) => body,
+      a == .ALocal(x) => .Atom(.ALitVoid),
+      _ => .Let(.{ id: inl.fresh(.Some(.Void)) }, .AAssign(x, a), sp, .Atom(.ALitVoid)),
+    },
+    _ => body,
+  }
 }
 
 fn value_of(expr: AnfExpr) Atom? {
   case expr {
     .Let(_, _, _, rest) => value_of(rest),
-    .Return(a) => a,
     .Atom(a) => .Some(a),
     _ => .None,
   }
@@ -293,17 +392,14 @@ fn without_assign(rest: AnfExpr) AnfExpr {
 }
 
 // `body` without its value, then `rest`.
-fn followed_by(body: AnfExpr, rest: AnfExpr) AnfExpr {
+fn followed_by(body: AnfExpr, rest: AnfExpr, types: Dict<Int, MonoType>) AnfExpr {
   case body {
-    .Let(local, op, sp, after) => .Let(local, op, sp, followed_by(after, rest)),
-    _ => rest,
-  }
-}
-
-fn without_return(expr: AnfExpr) AnfExpr {
-  case expr {
-    .Let(local, op, sp, rest) => .Let(local, op, sp, without_return(rest)),
-    .Return(.Some(a)) => .Atom(a),
-    _ => expr,
+    .Let(local, op, sp, after) => .Let(local, op, sp, followed_by(after, rest, types)),
+    .Atom(a) => if never_there(a, types) {
+      body
+    } else {
+      rest
+    },
+    _ => body,
   }
 }
