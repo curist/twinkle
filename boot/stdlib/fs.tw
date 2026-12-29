@@ -9,8 +9,8 @@ extern twinkle_runtime {
   fn mkdirp(path: String) String
   fn exists(path: String) Bool
   fn read_dir(path: String) Vector<String>
-  fn read_buffer_len_raw(path: String) Int
-  fn read_buffer_raw(path: String, ptr: Int, len: Int) Int
+  fn read_buffer_open(path: String) Int
+  fn read_buffer_take(ptr: Int) Void
   fn write_buffer_raw(path: String, ptr: Int, len: Int) String
 }
 
@@ -58,13 +58,11 @@ pub fn read_text(path: String) String!FsError {
 
 /// Read raw file bytes directly into a linear-memory Buffer.
 ///
-/// NOTE: the host reads the file twice — once for its length (to size the
-/// Buffer) and once to fill it — so there is a TOCTOU window where the file can
-/// change size between the two calls (the length check below turns that into an
-/// error rather than corruption). A future single-call host op that allocates,
-/// fills, and returns the length would remove both the double read and the race.
+/// The host reads the file once: `read_buffer_open` keeps the content and gives its
+/// length, and `read_buffer_take` puts it into the Buffer made for it. So the length
+/// is right even when the file changes meanwhile.
 pub fn read_buffer(path: String) Buffer!FsError {
-  size := twinkle_runtime.read_buffer_len_raw(path)
+  size := twinkle_runtime.read_buffer_open(path)
 
   if size < 0 {
     return .Err(
@@ -77,13 +75,7 @@ pub fn read_buffer(path: String) Buffer!FsError {
   }
 
   buf := buffer.new(size)
-  read := twinkle_runtime.read_buffer_raw(path, buf.ptr, buf.size)
-
-  if read != size {
-    buf.free()
-    return .Err(FsError.Other("read_buffer failed for '${path}'"))
-  }
-
+  twinkle_runtime.read_buffer_take(buf.ptr)
   .Ok(buf)
 }
 

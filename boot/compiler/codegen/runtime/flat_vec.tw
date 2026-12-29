@@ -28,6 +28,7 @@ use compiler.codegen.runtime.owned_vec.{
   pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN, vi_SIZES,
 }
 use compiler.codegen.runtime.retype.{retyped}
+use compiler.codegen.runtime.string_layout.{t_BYTES}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
 
 leaf_LEN := 32
@@ -57,7 +58,7 @@ pub fn with_flat_storage(modules: Vector<WasmModule>, always_copy: Bool) Vector<
       for f in flat_families() {
         m = add_flat(m, f, always_copy)
       }
-      m.funcs = .map(with_typed_index).map(with_typed_file)
+      m.funcs = .map(with_typed_index)
     }
     if m.namespace == "rt.dict" {
       m = add_functions(
@@ -1207,25 +1208,6 @@ fn read_ints(body: Vector<Instr>, ints: Family) Vector<Instr> {
   out
 }
 
-// The host gives the content of a file as an array of boxed bytes.
-fn with_typed_file(g: FuncDef) FuncDef {
-  if g.name == "from_read_file_result" {
-    g.body = make_typed_file(g.body)
-  }
-  g
-}
-
-fn make_typed_file(body: Vector<Instr>) Vector<Instr> {
-  collect instr in body {
-    typed: Instr = case instr {
-      .Call("from_array") => .Call("from_array_byte"),
-      .If(t, a, b) => .If(t, make_typed_file(a), make_typed_file(b)),
-      _ => instr,
-    }
-    typed
-  }
-}
-
 // keys(dict) -> vec, in rt.dict. The order of a dict holds null for a removed key.
 fn keys_fn(f: Family) FuncDef {
   // L1=order, L2=i, L3=count, L4=keys, L5=key
@@ -1348,7 +1330,18 @@ t_HOST_ARRAY := "rt_types__Array"
 // it may go straight into a container, where no compiled code could retire it.
 // owned_from_array(data) -> vec: the same for a vector that compiled code gets first, as a
 // result or an argument.
+// Bytes come as the vector stores them, in an array that the host does not use again.
 fn from_array_fn(f: Family, name: String, own: Int) FuncDef {
+  if f.leaf == t_BYTES {
+    return .{
+      name: "${name}${f.suffix}",
+      params: [.Ref(false, .Named(f.leaf))],
+      results: [vec_ref(f)],
+      locals: [],
+      body: flat_of_all(f, [.LocalGet(0)], own),
+    }
+  }
+
   // L1=elements, L2=i
   each := ins([
     .LocalGet(1),
@@ -1371,7 +1364,16 @@ fn from_array_fn(f: Family, name: String, own: Int) FuncDef {
   }
 }
 
+// to_array(vec) -> data: what the host reads. For bytes that is the array of the vector itself.
 fn to_array_fn(f: Family) FuncDef {
+  if f.leaf == t_BYTES {
+    leaf := leaf_of_fn(f)
+    leaf.name = "to_array${f.suffix}"
+    leaf.body = [.LocalGet(0), .Call("leaf_of${f.suffix}")]
+    leaf.locals = []
+    return leaf
+  }
+
   // L1=elements, L2=i, L3=array
   each := ins([
     .LocalGet(3),

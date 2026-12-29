@@ -77,6 +77,13 @@ fn funcs() Vector<FuncDef> {
       body: [.LocalGet(0), get_LENGTH],
     },
     .{
+      name: "bytes_len",
+      params: [bytes_NULL],
+      results: [.I32],
+      locals: [],
+      body: [.LocalGet(0), .ArrayLen],
+    },
+    .{
       name: "array_new",
       params: [.I32],
       results: [array_ref()],
@@ -156,6 +163,44 @@ fn funcs() Vector<FuncDef> {
   ]
 }
 
+// A new byte array in the local `bytes` with the first `len` bytes of linear memory.
+fn bytes_from_memory(len: Int, i: Int, bytes: Int) Vector<Instr> {
+  [
+    .I32Const(0),
+    .LocalGet(len),
+    .ArrayNew(t_BYTES),
+    .LocalSet(bytes),
+    .I32Const(0),
+    .LocalSet(i),
+    .Block(
+      "break",
+      .None,
+      [
+        .Loop(
+          "loop",
+          .None,
+          [
+            .LocalGet(i),
+            .LocalGet(len),
+            .I32GeU,
+            .BrIf("break"),
+            .LocalGet(bytes),
+            .LocalGet(i),
+            .LocalGet(i),
+            .I32Load8U(0, 0),
+            .ArraySet(t_BYTES),
+            .LocalGet(i),
+            .I32Const(1),
+            .I32Add,
+            .LocalSet(i),
+            .Br("loop"),
+          ],
+        ),
+      ],
+    ),
+  ]
+}
+
 // Bulk transfer: create GC String from linear memory[0..len]
 // params: (0) len: i32
 // locals: (1) i: i32, (2) bytes: ref ArrayByte
@@ -165,40 +210,7 @@ fn bulk_string_new_fn() FuncDef {
     params: [.I32],
     results: [string_REF],
     locals: [.I32, bytes_REF],
-    body: [
-      Instr.I32Const(0),
-      .LocalGet(0),
-      .ArrayNew(t_BYTES),
-      .LocalSet(2),
-      .I32Const(0),
-      .LocalSet(1),
-      .Block(
-        "break",
-        .None,
-        [
-          .Loop(
-            "loop",
-            .None,
-            [
-              .LocalGet(1),
-              .LocalGet(0),
-              .I32GeU,
-              .BrIf("break"),
-              .LocalGet(2),
-              .LocalGet(1),
-              .LocalGet(1),
-              .I32Load8U(0, 0),
-              .ArraySet(t_BYTES),
-              .LocalGet(1),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(1),
-              .Br("loop"),
-            ],
-          ),
-        ],
-      ),
-    ].concat(string_from([.LocalGet(2)], [.LocalGet(0)])),
+    body: bytes_from_memory(0, 1, 2).concat(string_from([.LocalGet(2)], [.LocalGet(0)])),
   }
 }
 
@@ -245,61 +257,26 @@ fn bulk_string_read_fn() FuncDef {
   }
 }
 
-// Bulk transfer: create GC Array of i31refs from linear memory[0..len]
+// Bulk transfer: create a byte array from linear memory[0..len]
 // params: (0) len: i32
-// locals: (1) i: i32, (2) arr: ref Array
+// locals: (1) i: i32, (2) bytes: ref ArrayByte
 fn bulk_bytes_new_fn() FuncDef {
   .{
     name: "bulk_bytes_new",
     params: [.I32],
-    results: [array_ref()],
-    locals: [.I32, array_ref()],
-    body: [
-      .RefNull(.Any),
-      .LocalGet(0),
-      .ArrayNew("Array"),
-      .LocalSet(2),
-      .I32Const(0),
-      .LocalSet(1),
-      .Block(
-        "break",
-        .None,
-        [
-          .Loop(
-            "loop",
-            .None,
-            [
-              .LocalGet(1),
-              .LocalGet(0),
-              .I32GeU,
-              .BrIf("break"),
-              .LocalGet(2),
-              .LocalGet(1),
-              .LocalGet(1),
-              .I32Load8U(0, 0),
-              .RefI31,
-              .ArraySet("Array"),
-              .LocalGet(1),
-              .I32Const(1),
-              .I32Add,
-              .LocalSet(1),
-              .Br("loop"),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(2),
-    ],
+    results: [bytes_REF],
+    locals: [.I32, bytes_REF],
+    body: bytes_from_memory(0, 1, 2).append(.LocalGet(2)),
   }
 }
 
-// Bulk transfer: extract i31ref values from GC Array to linear memory, return length
-// params: (0) arr: ref null Array
+// Bulk transfer: copy a byte array to linear memory[0..], return its length
+// params: (0) bytes: ref null ArrayByte
 // locals: (1) len: i32, (2) i: i32
 fn bulk_bytes_read_fn() FuncDef {
   .{
     name: "bulk_bytes_read",
-    params: [array_null()],
+    params: [bytes_NULL],
     results: [.I32],
     locals: [.I32, .I32],
     body: [
@@ -323,9 +300,7 @@ fn bulk_bytes_read_fn() FuncDef {
               .LocalGet(2),
               .LocalGet(0),
               .LocalGet(2),
-              .ArrayGet("Array"),
-              .RefCast(false, .I31),
-              .I31GetS,
+              .ArrayGetU(t_BYTES),
               .I32Store8(0, 0),
               .LocalGet(2),
               .I32Const(1),

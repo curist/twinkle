@@ -39,7 +39,7 @@ use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.share_locals.{share_locals}
 use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
-use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, MemoryExportDef, WasmModule}
+use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, ImportDef, MemoryExportDef, WasmModule}
 use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layouts}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
@@ -317,8 +317,31 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     result.memory_exports = [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }]
   }
 
+  result.imports = with_host_abi(result)
   verify_stack(result)
   result
+}
+
+// The form in which values cross between a program and the JS runtime. It counts up when a
+// program and a runtime from before and after a change would misread each other's values.
+host_ABI := "abi_2"
+
+// Adds an import that is never called. A runtime that does not know this form says that the
+// program needs a newer one, and a runtime that misses it knows that the program is older. A
+// module that exchanges nothing but numbers with its host stays without imports.
+fn with_host_abi(linked: LinkedModule) Vector<ImportDef> {
+  exchanges := linked.imports.len() > 0
+    or linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") })
+  if !exchanges {
+    return linked.imports
+  }
+  linked.imports.append(.{
+    module: "twinkle_runtime",
+    name: host_ABI,
+    as_sym: "twinkle_runtime__${host_ABI}",
+    params: [],
+    results: [],
+  })
 }
 
 // Skipped at the basic verify level, so that `twk wat` can show a rejected module.

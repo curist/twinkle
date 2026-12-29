@@ -251,7 +251,6 @@ fn ensure_boundary_imports(reg: WasmTypeRegistry) WasmTypeRegistry {
   arr_ref := ValType.Ref(false, HeapType.Named("rt_types__Array"))
   pvec_ref := ValType.Ref(false, HeapType.Named("rt_types__PVec"))
   pvec_null := ValType.Ref(true, HeapType.Named("rt_types__PVec"))
-  variant_null := ValType.Ref(true, HeapType.Named("rt_types__Variant"))
   boundary_imports := [
     ImportDef.{
       module: "rt.arr",
@@ -266,13 +265,6 @@ fn ensure_boundary_imports(reg: WasmTypeRegistry) WasmTypeRegistry {
       as_sym: "rt_arr__to_array",
       params: [pvec_null],
       results: [arr_ref],
-    },
-    ImportDef.{
-      module: "rt.arr",
-      name: "from_read_file_result",
-      as_sym: "rt_arr__from_read_file_result",
-      params: [variant_null],
-      results: [variant_null],
     },
   ]
 

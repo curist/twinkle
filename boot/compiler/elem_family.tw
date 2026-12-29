@@ -55,7 +55,7 @@ fn family_float() ElemFamily {
 
 // Byte reads into an i32 (packed array.get_u), same elem_wasm as bool; the two
 // are told apart downstream via mono_key ("vec_byte"), see candidate_typed_vec_family.
-fn family_byte() ElemFamily {
+pub fn family_byte() ElemFamily {
   .{
     mono_key: "vec_byte",
     suffix: "_byte",
@@ -166,8 +166,18 @@ pub fn elem_family_of(mono: MonoType) ElemFamily? {
   .None
 }
 
-/// The runtime functions between a vector of type `mono` and the array of boxed elements
-/// that a host takes and gives.
+/// The array that a host takes and gives for a vector of an unboxed family. Bytes are packed
+/// as they are in the vector, so that crossing makes nothing for each byte.
+pub fn host_array_type(f: ElemFamily) String {
+  if f.suffix == "_byte" {
+    "rt_types__ArrayByte"
+  } else {
+    "rt_types__Array"
+  }
+}
+
+/// The runtime functions between a vector of type `mono` and the array that a host takes and
+/// gives.
 pub fn to_array_call(mono: MonoType) String {
   "rt_arr__to_array${elem_family_of(mono).map(fn(f) { f.suffix }).unwrap_or("")}"
 }

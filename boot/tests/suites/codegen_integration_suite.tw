@@ -1271,27 +1271,25 @@ fn test_converted_extern_results_are_not_tail_calls() Result<Void, String> {
   .Ok({})
 }
 
-fn test_extern_vector_byte_import_uses_array_type() Result<Void, String> {
+fn test_extern_vector_byte_import_uses_packed_bytes() Result<Void, String> {
   // extern twinkle_runtime { fn echo_bytes(xs: Vector<Byte>) Vector<Byte> }
-  // The host boundary must declare the import as $Array (not $PVec) for both
-  // param and result. The call site must wrap the arg with rt_arr__to_array and
+  // The host boundary must declare the import as $ArrayByte (not $PVec) for both
+  // param and result. The call site must wrap the arg with rt_arr__to_array_byte and
   // unwrap the result with rt_arr__owned_from_array_byte.
   src := "extern twinkle_runtime {\n  fn echo_bytes(xs: Vector<Byte>) Vector<Byte>\n}\nfn go(xs: Vector<Byte>) Vector<Byte> { twinkle_runtime.echo_bytes(xs) }\ngo([1, 2, 3])\n"
   wat := try assert_codegen_src_compiles(src, "extern Vector<Byte> marshaling")
 
-  // The import functype that takes/returns $Array must exist. Since all echo_bytes
-  // traffic goes through a single functype, find the pattern
-  // "(func (param (ref null $rt_types__Array)) (result (ref null $rt_types__Array)))".
-  // This confirms the extern import signature uses $Array, not $PVec.
+  // The import functype that takes/returns $ArrayByte must exist. This confirms the
+  // extern import signature uses packed bytes, not $PVec.
   try assert.str_contains(
     wat,
-    "(func (param (ref null $rt_types__Array)) (result (ref null $rt_types__Array)))",
+    "(func (param (ref null $rt_types__ArrayByte)) (result (ref null $rt_types__ArrayByte)))",
   )
 
-  // Call site must wrap the PVec arg to Array before the call
-  try assert.str_contains(wat, "call $rt_arr__to_array")
+  // Call site must convert the PVec arg before the call
+  try assert.str_contains(wat, "call $rt_arr__to_array_byte")
 
-  // Call site must unwrap the Array result to PVec after the call
+  // Call site must convert the result to a PVec after the call
   try assert.str_contains(wat, "call $rt_arr__owned_from_array_byte")
 
   .Ok({})
@@ -1584,7 +1582,7 @@ pub fn suite() runner.Suite {
     )
     .test(
       "extern Vector<Byte> import uses $Array at boundary and wraps call site",
-      test_extern_vector_byte_import_uses_array_type,
+      test_extern_vector_byte_import_uses_packed_bytes,
     )
     .test(
       "extern fn with omitted return type compiles as Void",

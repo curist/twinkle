@@ -407,7 +407,6 @@ pub fn module() WasmModule {
     family_boxed().pvec_builder_freeze_fn(),
     from_array_fn(),
     to_array_fn(),
-    from_read_file_result_fn(),
     make_empty_fn(),
   ]
     .concat(family_boxed().mutvec_fns())
@@ -6807,59 +6806,6 @@ fn to_array_fn() FuncDef {
       ),
       .LocalGet(2),
       .RefAsNonNull,
-    ],
-  }
-}
-
-// from_read_file_result(v: Variant?) -> Variant?
-// Host read_file returns Result<Array, String>; rewrite Ok(Array) to Ok(PVec).
-fn from_read_file_result_fn() FuncDef {
-  ta := t_ARRAY
-  tv := t_VARIANT
-  variant_ref := ValType.Ref(true, .Named(tv))
-
-  // p0=v, L1=payload
-  .{
-    name: "from_read_file_result",
-    params: [variant_ref],
-    results: [variant_ref],
-    locals: [arr_null()],
-    body: [
-      .LocalGet(0),
-      .RefAsNonNull,
-      .StructGet(tv, 0),
-      .I32Const(1),
-      .I32Eq,
-      .If(
-        .Some(variant_ref),
-        [
-          .LocalGet(0),
-          .RefAsNonNull,
-          .StructGet(tv, 1),
-          .I32Eqz,
-          .If(
-            .Some(variant_ref),
-            [
-              .LocalGet(0),
-              .RefAsNonNull,
-              .StructGet(tv, 2),
-              .LocalSet(1),
-              .I32Const(1),
-              .I32Const(0),
-              .LocalGet(1),
-              .RefAsNonNull,
-              .I32Const(0),
-              .ArrayGet(ta),
-              .RefCast(false, .Named(ta)),
-              .Call("from_array"),
-              .ArrayNewFixed(ta, 1),
-              .StructNew(tv),
-            ],
-            [.LocalGet(0)],
-          ),
-        ],
-        [.LocalGet(0)],
-      ),
     ],
   }
 }

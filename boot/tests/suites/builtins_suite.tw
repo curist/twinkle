@@ -191,9 +191,6 @@ pub fn suite() runner.Suite {
         _ := reg.id("vector$set_owned")
         _ := reg.id("vector$retire")
 
-        // host ops
-        _ := reg.id("host_read_file")
-        _ := reg.id("host_exit")
         .Ok({})
       },
     )
@@ -259,7 +256,7 @@ pub fn suite() runner.Suite {
       "only builtins that switch tasks count as waiting",
       fn() {
         waiting := collect entry in make_builtin_registry().entries {
-          if !entry.may_wait() or entry.name.starts_with("host_") {
+          if !entry.may_wait() {
             continue
           }
 

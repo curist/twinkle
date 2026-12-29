@@ -23,7 +23,7 @@ use crate::ir::lower::prelude as prelude_ids;
 use crate::runtime::types::{
     T_ARRAY, T_BOXED_FLOAT, T_BOXED_INT, T_BYTES, T_CHANNEL, T_CLOSURE, T_CLOSURE_ENV,
     T_CLOSURE_FUNC, T_ITER_STATE, T_PVEC, T_STRING, T_TASK, T_VARIANT, ref_array, ref_array_null,
-    ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string,
+    ref_bytes, ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string,
     ref_string_null, string_bytes, string_len, string_of_stack,
 };
 use crate::types::env::TypeEnv;
@@ -903,13 +903,17 @@ fn is_option_extern_ref(ty: &MonoType) -> bool {
 }
 
 /// Returns true when the MonoType must cross the extern boundary as a flat
-/// $Array (i.e., requires PVec↔Array marshaling at the call site).
+/// array (i.e., requires marshaling from and to $PVec at the call site).
 fn is_extern_vector_boundary(ty: &MonoType) -> bool {
     matches!(ty, MonoType::Vector(e) if matches!(e.as_ref(), MonoType::Byte | MonoType::String))
 }
 
+fn is_byte_vector(ty: &MonoType) -> bool {
+    matches!(ty, MonoType::Vector(e) if matches!(e.as_ref(), MonoType::Byte))
+}
+
 /// Returns true when the extern return type is the readfile shape
-/// Result<Vector<Byte>, String>, which arrives from the host as a raw $Array.
+/// Result<Vector<Byte>, String>.
 fn is_extern_readfile_return(ty: &MonoType) -> bool {
     matches!(
         ty,
@@ -922,13 +926,15 @@ fn is_extern_readfile_return(ty: &MonoType) -> bool {
 }
 
 /// Map a param/result MonoType to the Wasm ValType used at the extern import
-/// declaration boundary. Vector<Byte> and Vector<String> cross as flat $Array;
-/// the read_file shape (Result<Vector<Byte>, String>) crosses as a Variant
-/// (the host returns the Result with an $Array payload, and
+/// declaration boundary. Vector<Byte> crosses as packed bytes, Vector<String> as a
+/// flat $Array; the read_file shape (Result<Vector<Byte>, String>) crosses as a
+/// Variant (the host returns the Result with packed bytes as the payload, and
 /// rt_arr__from_read_file_result rewrites the payload to a $PVec). The call site
 /// inserts the rt.arr conversions.
 fn extern_boundary_valtype(ty: &MonoType, type_env: &TypeEnv) -> ValType {
-    if is_extern_vector_boundary(ty) {
+    if is_byte_vector(ty) {
+        ref_bytes_null()
+    } else if is_extern_vector_boundary(ty) {
         ValType::Ref {
             nullable: true,
             heap: HeapType::Named(T_ARRAY.to_string()),
@@ -949,12 +955,15 @@ enum ExternReturnConv {
     None,
     /// Emit `call $rt_arr__from_array` — host returned flat $Array, convert to $PVec.
     FromArray,
+    /// Emit `call $rt_arr__from_bytes` — host returned packed bytes, convert to $PVec.
+    FromBytes,
     /// Emit `ref.cast $rt_types__Variant` + `call $rt_arr__from_read_file_result`.
     FromReadFileResult,
 }
 
 fn extern_return_conv(return_ty: Option<&MonoType>) -> ExternReturnConv {
     match return_ty {
+        Some(ty) if is_byte_vector(ty) => ExternReturnConv::FromBytes,
         Some(ty) if is_extern_vector_boundary(ty) => ExternReturnConv::FromArray,
         Some(ty) if is_extern_readfile_return(ty) => ExternReturnConv::FromReadFileResult,
         _ => ExternReturnConv::None,
@@ -4715,8 +4724,13 @@ fn emit_extern_import_call(
         if needs_to_array {
             // Push as PVec (the Twinkle internal representation)
             instrs.extend(emit_atom(arg, Some(&ref_pvec_null()), ctx));
-            ensure_rt_arr_to_array_import(ctx);
-            instrs.push(Instr::Call("rt_arr__to_array".to_string()));
+            if param_mono.is_some_and(is_byte_vector) {
+                ensure_rt_arr_bytes_imports(ctx);
+                instrs.push(Instr::Call("rt_arr__to_bytes".to_string()));
+            } else {
+                ensure_rt_arr_to_array_import(ctx);
+                instrs.push(Instr::Call("rt_arr__to_array".to_string()));
+            }
         } else {
             // Use internal ABI type for the parameter
             let param_wasm_ty = param_mono
@@ -4737,6 +4751,12 @@ fn emit_extern_import_call(
             instrs.push(Instr::RefAsNonNull);
             ensure_rt_arr_from_array_import(ctx);
             instrs.push(Instr::Call("rt_arr__from_array".to_string()));
+            instrs.extend(emit_coerce_stack(&ref_pvec(), bind_ty));
+        }
+        ExternReturnConv::FromBytes => {
+            instrs.push(Instr::RefAsNonNull);
+            ensure_rt_arr_bytes_imports(ctx);
+            instrs.push(Instr::Call("rt_arr__from_bytes".to_string()));
             instrs.extend(emit_coerce_stack(&ref_pvec(), bind_ty));
         }
         ExternReturnConv::FromReadFileResult => {
@@ -8058,6 +8078,23 @@ fn ensure_rt_arr_to_array_import(ctx: &mut EmitCtx<'_>) {
         as_sym: "rt_arr__to_array".to_string(),
         params: vec![ref_pvec_null()],
         results: vec![ref_array()],
+    });
+}
+
+fn ensure_rt_arr_bytes_imports(ctx: &mut EmitCtx<'_>) {
+    ctx.add_import(ImportDef {
+        module: "rt.arr".to_string(),
+        name: "to_bytes".to_string(),
+        as_sym: "rt_arr__to_bytes".to_string(),
+        params: vec![ref_pvec_null()],
+        results: vec![ref_bytes()],
+    });
+    ctx.add_import(ImportDef {
+        module: "rt.arr".to_string(),
+        name: "from_bytes".to_string(),
+        as_sym: "rt_arr__from_bytes".to_string(),
+        params: vec![ref_bytes()],
+        results: vec![ref_pvec()],
     });
 }
 

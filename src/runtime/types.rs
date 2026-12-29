@@ -65,6 +65,13 @@ pub fn string_of_stack(count: u32) -> [Instr; 3] {
 }
 
 /// Ref-to-Bytes (nullable)
+pub fn ref_bytes() -> ValType {
+    ValType::Ref {
+        nullable: false,
+        heap: HeapType::Named(T_BYTES.into()),
+    }
+}
+
 pub fn ref_bytes_null() -> ValType {
     ValType::Ref {
         nullable: true,

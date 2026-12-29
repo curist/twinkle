@@ -366,7 +366,7 @@ pub fn suite() runner.Suite {
           span.unknown(),
           .Let(
             lid(11),
-            .ACall(.AGlobalFunc(fid(99)), [.ALocal(lid(10))]),
+            .ACall(.AGlobalFunc(fid(9999)), [.ALocal(lid(10))]),
             span.unknown(),
             .Atom(.ALocal(lid(11))),
           ),

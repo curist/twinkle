@@ -8,9 +8,8 @@ use compiler.codegen.emit.coercions.{adapt_runtime_result, emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx, Expected, Form, lookup_func_sym}
 use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.runtime_abi.{
-  emit_builder_arg_shim, emit_host_arg_shim, emit_host_result_shim, host_read_file_result_helper_sym,
-  host_read_file_string_result_helper_sym, is_builder_buffer_arg, is_builder_seed,
-  is_builder_void_push, is_host_vector_arg,
+  emit_builder_arg_shim, host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
+  is_builder_buffer_arg, is_builder_seed, is_builder_void_push,
 }
 use compiler.codegen.emit.split_values.{store_parts, store_whole}
 use compiler.codegen.wasm_ir.{AbiContract, Instr, ValType}
@@ -167,7 +166,7 @@ fn emit_direct_call(
 
   case ctx.extern_imports[fid.id] {
     .Some(ext) => {
-      // Extern import: marshal Vector<Byte>/Vector<String> args through $Array
+      // Extern import: marshal Vector<Byte>/Vector<String> args through a flat array
       for a, i in args {
         out = fns.emit_atom(a, ctx, out)
 
@@ -198,21 +197,18 @@ fn emit_direct_call(
       conv := extern_result_conv(ext.return_ty)
 
       out = case conv {
-        // The extern import returns (ref null $Array); rt_arr__from_array expects
+        // The extern import returns a nullable array; the conversion expects
         // non-null, so insert ref.as_non_null to satisfy the type system.
         .ConvFromArray => out
           .append(.RefAsNonNull)
           .append(.Call(from_array_call(ext.return_ty.unwrap_or(.Void)))),
-        // read_file: rt_arr__from_read_file_result rewrites the $Array payload to
-        // a $PVec (still a Variant), then host_read_file_result_helper builds the
-        // typed Result<Vector<Byte>, String> struct. Mirrors the magic path.
+        // read_file: host_read_file_result_helper builds the typed
+        // Result<Vector<Byte>, String> struct from the bytes in payload[0].
         .ConvFromReadFileResult => out
           .append(.RefCast(true, .Named("rt_types__Variant")))
-          .append(.Call("rt_arr__from_read_file_result"))
           .append(.Call(host_read_file_result_helper_sym)),
-        // read_file_string: the host returns an erased Variant whose payload[0]
-        // is already a String (no $Array→$PVec rewrite needed); the helper
-        // builds the typed Result<String, String> struct.
+        // read_file_string: the host returns an erased Variant whose payload[0] is
+        // already a String; the helper builds the typed Result<String, String> struct.
         .ConvFromReadFileStringResult => out
           .append(.RefCast(true, .Named("rt_types__Variant")))
           .append(.Call(host_read_file_string_result_helper_sym)),
@@ -368,16 +364,8 @@ fn emit_runtime_arg(
     return emit_builder_arg_shim(entry_name, index, out)
   }
 
-  // Host boundary: host_write_bytes is surface-typed as Vector<Byte> / PVec,
-  // but the raw host ABI takes a flat Array. The explicit shim performs the
-  // PVec -> Array conversion, so the generic ABI coercion must not run first or
-  // it will insert an invalid PVec-as-Array ref.cast before rt_arr__to_array.
-  if is_host_vector_arg(entry_name, index) {
-    return emit_host_arg_shim(entry_name, index, out)
-  }
-
   // Coercion: adapt actual physical type to expected ABI param type via canonical path.
-  out2 := case param_vt {
+  case param_vt {
     .Some(expected_vt) => emit_coerce_stack(
       fns.atom_val_type(a, ctx),
       expected_vt,
@@ -387,9 +375,6 @@ fn emit_runtime_arg(
     ),
     .None => out,
   }
-
-  // ABI shims: representation reshaping for specific runtime/host surfaces.
-  emit_host_arg_shim(entry_name, index, out2)
 }
 
 fn is_vector_write(entry_name: String) Bool {
@@ -478,9 +463,6 @@ fn emit_runtime_call(
   if entry_name == "dict$get_by_hash" {
     return fns.store_option_of_value(ctx, result_idx, .Optional(.Int), out)
   }
-
-  // ABI shim: reshape host results back into PVec representation.
-  out = emit_host_result_shim(entry_name, out)
 
   // Some runtime calls return void or never return at all.
   case result_mono {

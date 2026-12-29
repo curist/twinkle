@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn extern_vec_boundary_call_site_marshals_pvec_to_array() {
+    fn extern_byte_vector_crosses_as_packed_bytes() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let stamp = SystemTime::now()
@@ -494,12 +494,12 @@ mod tests {
             .unwrap_or_else(|e| panic!("build_wat failed for extern vec boundary: {e}"));
         let _ = fs::remove_file(&path);
 
-        // Import must declare $Array (not $PVec) for both param and result
+        // Import must declare packed bytes (not $PVec) for both param and result
         assert!(
             wat.contains(
-                "(func (param (ref null $rt_types__Array)) (result (ref null $rt_types__Array)))"
+                "(func (param (ref null $rt_types__Bytes)) (result (ref null $rt_types__Bytes)))"
             ),
-            "extern import functype must use $Array for Vector<Byte> param/result:\n{wat}"
+            "extern import functype must use packed bytes for Vector<Byte> param/result:\n{wat}"
         );
 
         // Find the call symbol for the echo_bytes import (e.g. $user__func_169).
@@ -519,7 +519,7 @@ mod tests {
             .unwrap_or_else(|| panic!("could not find echo_bytes import line in WAT:\n{wat}"));
 
         // Find the function block that calls the echo_bytes import symbol and verify
-        // it also contains PVec↔Array marshalling — in the same function, not just
+        // it also contains marshalling from and to $PVec — in the same function, not just
         // anywhere in the module (which would include rt.arr internal functions).
         let func_blocks = split_wat_func_blocks(&wat);
         let call_needle = format!("call {echo_sym}");
@@ -528,12 +528,12 @@ mod tests {
             .unwrap_or_else(|| panic!("no function block calls {echo_sym} in WAT:\n{wat}"));
 
         assert!(
-            caller.contains("rt_arr__to_array"),
-            "function calling echo_bytes must emit rt_arr__to_array before the call:\n{caller}"
+            caller.contains("rt_arr__to_bytes"),
+            "function calling echo_bytes must emit rt_arr__to_bytes before the call:\n{caller}"
         );
         assert!(
-            caller.contains("rt_arr__from_array"),
-            "function calling echo_bytes must emit rt_arr__from_array after the call:\n{caller}"
+            caller.contains("rt_arr__from_bytes"),
+            "function calling echo_bytes must emit rt_arr__from_bytes after the call:\n{caller}"
         );
 
         wat::parse_str(&wat).expect("extern vec boundary WAT should assemble");

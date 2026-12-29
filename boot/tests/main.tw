@@ -30,6 +30,7 @@ use .suites.builtin_vectors_suite
 use .suites.builtins_canonical_suite
 use .suites.builtins_suite
 use .suites.bundle_suite
+use .suites.byte_conversions_suite
 use .suites.byte_literal_suite
 use .suites.byte_suite
 use .suites.channel_suite
@@ -295,6 +296,7 @@ runner.run_all([
   dce_funcs_suite.suite(),
   builtins_suite.suite(),
   bundle_suite.suite(),
+  byte_conversions_suite.suite(),
   builtin_identity_collision_suite.suite(),
   wasm_ir_suite.suite(),
   wasm_layout_suite.suite(),

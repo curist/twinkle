@@ -114,8 +114,9 @@ function makeStringArray(b, strings) {
   return arr;
 }
 
+// A Vector<Byte> crosses as the packed array of its bytes, of exactly its length. The
+// guest keeps an array that it is given, so each one is made for a single call.
 function makeByteArray(b, bytes) {
-  if (bytes.length === 0) return b.array_new(0);
   const mem = ensureMemory(b, bytes.length);
   mem.set(bytes);
   return b.bulk_bytes_new(bytes.length);
@@ -131,7 +132,7 @@ function decodeStringArray(b, arrRef) {
 }
 
 function decodeByteArray(b, arrRef) {
-  const len = b.array_len(arrRef);
+  const len = b.bytes_len(arrRef);
   if (len === 0) return new Uint8Array(0);
   ensureMemory(b, len);
   b.bulk_bytes_read(arrRef);
@@ -246,6 +247,30 @@ function readExportMeta(wasmModule) {
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
+  }
+}
+
+// The compiler counts this up (host_ABI in boot/compiler/codegen/codegen.tw) when values
+// start to cross in another form. A program for a later form fails in bridgeExternImports,
+// because this runtime has no import of that name.
+const HOST_ABI = "abi_2";
+
+// Refuses a program from before this form. Without a list of imports there is no telling.
+function checkHostAbi(wasmModule, externMeta) {
+  let importList;
+  try {
+    importList = WebAssembly.Module.imports(wasmModule);
+  } catch {
+    return;
+  }
+  const ofRuntime = importList.filter((i) => i.module === "twinkle_runtime").map((i) => i.name);
+  if (ofRuntime.some((name) => name.startsWith("abi_"))) return;
+  if (ofRuntime.length > 0 || Object.keys(externMeta).length > 0 ||
+      WebAssembly.Module.exports(wasmModule).some((e) => e.name.startsWith("__lib_"))) {
+    throw new Error(
+      "An older version of the compiler made this program, which exchanges values with this " +
+      "Twinkle runtime in another form: build the program again.",
+    );
   }
 }
 
@@ -454,6 +479,10 @@ function makeHostImports(b, runtime) {
   // the OS / process / filesystem / stdin surface declared in stdlib via
   // `extern twinkle_runtime { … }`. See docs/internals/host-abi.md.
   const twinkle_runtime = {
+    // The form in which values cross. Programs import it and never call it; see
+    // checkHostAbi.
+    [HOST_ABI]: () => {},
+
     // --- Console I/O ---
     print: (s) => write(runtime.stdout, decodeString(b, s)),
     println: (s) => write(runtime.stdout, decodeString(b, s) + "\n"),
@@ -630,42 +659,34 @@ function makeHostImports(b, runtime) {
         return makeStringArray(b, [fsFailure(e)]);
       }
     },
-    // Modules built before read_dir existed import this one.
-    list_dir: (pathRef) => {
-      const dirPath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      return makeStringArray(b, runtime.host.listDir(dirPath));
-    },
     exists: (pathRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return runtime.host.exists(filePath) ? 1 : 0;
     },
 
     // --- Buffer (linear-memory) file I/O ---
-    read_buffer_len_raw: (pathRef) => {
+    // read_buffer_open reads the file and gives its length, or a negative number for a
+    // failure. read_buffer_take puts the content where the program made room for it. The
+    // program calls them one right after the other.
+    read_buffer_open: (pathRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       try {
-        return BigInt(runtime.host.readFile(filePath).length);
+        runtime.openFile = runtime.host.readFile(filePath);
+        return BigInt(runtime.openFile.length);
       } catch (e) {
         const failure = fsFailure(e);
         return failure === "not-found" ? -1n : failure === "permission-denied" ? -2n : -3n;
       }
     },
-    read_buffer_raw: (pathRef, ptr, len) => {
-      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      try {
-        const bytes = runtime.host.readFile(filePath);
-        const start = Number(ptr);
-        const size = Number(len);
-        if (bytes.length > size) return -1n;
-        const memory = runtime.instance?.exports?.memory;
-        if (memory) {
-          new Uint8Array(memory.buffer, start, bytes.length).set(bytes);
-        } else {
-          ensureHostBuffer(start + bytes.length).bytes.set(bytes, start);
-        }
-        return BigInt(bytes.length);
-      } catch {
-        return -1n;
+    read_buffer_take: (ptr) => {
+      const bytes = runtime.openFile;
+      runtime.openFile = undefined;
+      const start = Number(ptr);
+      const memory = runtime.instance?.exports?.memory;
+      if (memory) {
+        new Uint8Array(memory.buffer, start, bytes.length).set(bytes);
+      } else {
+        ensureHostBuffer(start + bytes.length).bytes.set(bytes, start);
       }
     },
     write_buffer_raw: (pathRef, ptr, len) => {
@@ -1374,6 +1395,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false } = {}) {
   provideCallbackImports(hostImports, exportMeta, b, callbackRegistry);
 
   autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler);
+  checkHostAbi(mainModule, externMeta);
 
   return {
     mainModule,
@@ -1621,10 +1643,11 @@ function recId(desc) {
 // produce. Extended for dict/rec in later tasks.
 function guestToJs(ref, desc, b, instance) {
   if (desc.kind === "vec") {
+    // A Vector<Byte> goes through linear memory in bulk rather than element by element.
+    if (desc.elem === "byte") {
+      return decodeByteArray(b, instance.exports.__lib_vec_to_array_byte(ref));
+    }
     const flat = instance.exports.__lib_vec_to_array(ref);
-    // A Vector<Byte> round-trips through linear memory in bulk rather than one
-    // i31 unbox per element.
-    if (desc.elem === "byte") return decodeByteArray(b, flat);
     const n = b.array_len(flat);
     const out = new Array(n);
     for (let i = 0; i < n; i++) {

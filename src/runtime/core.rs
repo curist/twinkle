@@ -40,6 +40,15 @@ pub fn make() -> ModuleIR {
         params: vec![ref_string_null()],
         results: vec![],
     });
+    // Never called. It tells the JS runtime in which form this module exchanges values with it;
+    // see `host_ABI` in boot/compiler/codegen/codegen.tw.
+    m.imports.push(ImportDef {
+        module: "twinkle_runtime".into(),
+        name: "abi_2".into(),
+        as_sym: "host_abi_2".into(),
+        params: vec![],
+        results: vec![],
+    });
     m.imports.push(ImportDef {
         module: "rt.str".into(),
         name: "eq".into(),

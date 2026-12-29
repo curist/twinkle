@@ -6,8 +6,8 @@ use compiler.codegen.emit.runtime_abi.{
   host_read_file_result_helper_sym, host_read_file_string_result_helper_sym,
 }
 use compiler.codegen.emit.variants.{new_variant}
+use compiler.codegen.runtime.string_layout.{t_BYTES}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
 
 // The first value of the payload that the host returned.
@@ -25,9 +25,11 @@ fn host_payload(ty: String) Vector<Instr> {
 pub fn emit_host_read_file_result_helper(ctx: BackendContext) FuncDef {
   result_mono := MonoType.Result(MonoType.Vector(MonoType.Byte), MonoType.String)
   result_layout := get_sum_layout_backend(result_mono, ctx)
-  vec := elem_family_of(.Vector(.Byte)).map(fn(f) { f.pvec_type }).unwrap_or("rt_types__PVec")
   variant_ref := ValType.Ref(true, .Named("rt_types__Variant"))
-  ok_body := new_variant(result_layout, 0, host_payload(vec))
+
+  // The vector goes straight into the result, so nobody may own it.
+  file := host_payload(t_BYTES).append(.RefAsNonNull).append(.Call("rt_arr__from_array_byte"))
+  ok_body := new_variant(result_layout, 0, file)
   err_body := new_variant(result_layout, 1, host_payload("rt_types__String"))
   .{
     name: host_read_file_result_helper_sym,
@@ -46,7 +48,7 @@ pub fn emit_host_read_file_result_helper(ctx: BackendContext) FuncDef {
 
 // Convert the erased rt_types__Variant the host returns for read_file_string
 // into the typed Result<String, String> struct boot uses. payload[0] is already
-// a String in both arms, so (unlike read_file) no $Array→$PVec rewrite is needed.
+// a String in both arms, so (unlike read_file) it goes into the struct as it is.
 pub fn emit_host_read_file_string_result_helper(ctx: BackendContext) FuncDef {
   result_mono := MonoType.Result(MonoType.String, MonoType.String)
   result_layout := get_sum_layout_backend(result_mono, ctx)

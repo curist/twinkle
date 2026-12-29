@@ -106,6 +106,8 @@ pub fn make() -> ModuleIR {
         builder_freeze_fn(),
         from_array_fn(),
         to_array_fn(),
+        to_bytes_fn(),
+        from_bytes_fn(),
         from_read_file_result_fn(),
         make_empty_fn(),
     ];
@@ -5205,6 +5207,121 @@ fn to_array_fn() -> FuncDef {
     }
 }
 
+/// Runs `each` with local `i` counting up while it is below local `len`.
+fn for_each_index(len: u32, i: u32, each: Vec<Instr>) -> Vec<Instr> {
+    let mut body = vec![
+        Instr::LocalGet(i),
+        Instr::LocalGet(len),
+        Instr::I32GeU,
+        Instr::BrIf("each_end".into()),
+    ];
+    body.extend(each);
+    body.extend([
+        Instr::LocalGet(i),
+        Instr::I32Const(1),
+        Instr::I32Add,
+        Instr::LocalSet(i),
+        Instr::Br("each_loop".into()),
+    ]);
+    vec![
+        Instr::I32Const(0),
+        Instr::LocalSet(i),
+        Instr::Block {
+            label: "each_end".into(),
+            result: None,
+            body: vec![Instr::Loop {
+                label: "each_loop".into(),
+                result: None,
+                body,
+            }],
+        },
+    ]
+}
+
+/// to_bytes(vec) -> bytes: a `Vector<Byte>` in the packed form in which it goes to a host.
+fn to_bytes_fn() -> FuncDef {
+    // L1=elements, L2=len, L3=i, L4=bytes
+    let mut body = vec![
+        Instr::LocalGet(0),
+        Instr::Call("to_array".into()),
+        Instr::LocalSet(1),
+        Instr::LocalGet(1),
+        Instr::ArrayLen,
+        Instr::LocalSet(2),
+        Instr::LocalGet(2),
+        Instr::ArrayNewDefault(T_BYTES.into()),
+        Instr::LocalSet(4),
+    ];
+    body.extend(for_each_index(
+        2,
+        3,
+        vec![
+            Instr::LocalGet(4),
+            Instr::LocalGet(3),
+            Instr::LocalGet(1),
+            Instr::LocalGet(3),
+            Instr::ArrayGet(T_ARRAY.into()),
+            Instr::RefCast {
+                nullable: false,
+                heap: HeapType::I31,
+            },
+            Instr::I31GetU,
+            Instr::ArraySet(T_BYTES.into()),
+        ],
+    ));
+    body.extend([Instr::LocalGet(4), Instr::RefAsNonNull]);
+    FuncDef {
+        name: "to_bytes".into(),
+        params: vec![ref_pvec_null()],
+        results: vec![ref_bytes()],
+        locals: vec![
+            ref_array_null(),
+            ValType::I32,
+            ValType::I32,
+            ref_bytes_null(),
+        ],
+        body,
+    }
+}
+
+/// from_bytes(bytes) -> vec: a `Vector<Byte>` from the packed form in which a host gives it.
+fn from_bytes_fn() -> FuncDef {
+    // L1=elements, L2=len, L3=i
+    let mut body = vec![
+        Instr::LocalGet(0),
+        Instr::ArrayLen,
+        Instr::LocalSet(2),
+        Instr::LocalGet(2),
+        Instr::ArrayNewDefault(T_ARRAY.into()),
+        Instr::LocalSet(1),
+    ];
+    body.extend(for_each_index(
+        2,
+        3,
+        vec![
+            Instr::LocalGet(1),
+            Instr::LocalGet(3),
+            Instr::LocalGet(0),
+            Instr::LocalGet(3),
+            Instr::ArrayGetU(T_BYTES.into()),
+            Instr::RefI31,
+            Instr::ArraySet(T_ARRAY.into()),
+        ],
+    ));
+    body.extend([
+        Instr::LocalGet(1),
+        Instr::RefAsNonNull,
+        Instr::Call("from_array".into()),
+    ]);
+    FuncDef {
+        name: "from_bytes".into(),
+        params: vec![ref_bytes()],
+        results: vec![ref_pvec()],
+        locals: vec![ref_array_null(), ValType::I32, ValType::I32],
+        body,
+    }
+}
+
 fn from_read_file_result_fn() -> FuncDef {
     let variant_ref = ValType::Ref {
         nullable: true,
@@ -5244,9 +5361,9 @@ fn from_read_file_result_fn() -> FuncDef {
                             Instr::ArrayGet(T_ARRAY.into()),
                             Instr::RefCast {
                                 nullable: false,
-                                heap: HeapType::Named(T_ARRAY.into()),
+                                heap: HeapType::Named(T_BYTES.into()),
                             },
-                            Instr::Call("from_array".into()),
+                            Instr::Call("from_bytes".into()),
                             Instr::ArrayNewFixed(T_ARRAY.into(), 1),
                             Instr::StructNew(T_VARIANT.into()),
                         ],

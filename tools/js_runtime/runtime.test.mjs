@@ -544,3 +544,69 @@ test("Float.from_string rejects strings with trailing junk", async () => {
 
   assert.equal(stdout, "none\n");
 });
+
+test("loadLib passes bytes of any length alone, in records, vectors and dicts", async () => {
+  const lib = await loadLib(await compile({ source: `
+pub type Part = .{ name: String, bytes: Vector<Byte>, rows: Vector<Vector<Byte>> }
+fn mark(v: Vector<Byte>) Vector<Byte> {
+  w := v.append("!"[0])
+  w[0] = "?"[0]
+  w
+}
+pub fn part(p: Part) Part { .{ name: p.name, bytes: mark(p.bytes), rows: p.rows.map(mark) } }
+pub fn all(p: Part) Vector<Vector<Byte>> { p.rows.append(p.bytes) }
+pub fn dict(d: Dict<String, Vector<Byte>>) Dict<String, Vector<Byte>> { d["b"] = mark(d["a"].unwrap())  d }
+pub fn text(bytes: Vector<Byte>) String { String.from_utf8(bytes).unwrap_or("invalid") }
+pub fn bytes(text: String) Vector<Byte> { text.utf8_bytes() }
+pub fn join(v: Vector<Byte>, w: Vector<Byte>) Vector<Byte> { v.concat(w) }
+` }, { lib: true }));
+  const marked = (v) => Uint8Array.from([63, ...v.slice(1), ...(v.length ? [33] : [])]);
+  for (const n of [0, 1, 7, 8, 9, 31, 32, 33, 200, 70003]) {
+    const v = Uint8Array.from({ length: n }, (_, i) => (i * 37 + (i >> 8)) & 0xff);
+    const w = v.slice().reverse();
+    const p = { name: "p", bytes: v, rows: [w, v] };
+    assert.deepEqual(lib.part(p), { name: "p", bytes: marked(v), rows: [marked(w), marked(v)] });
+    assert.deepEqual(lib.all(p), [w, v, v]);
+    assert.deepEqual(lib.dict({ a: v }), { a: v, b: marked(v) });
+    assert.deepEqual(lib.join(v, w), Uint8Array.from([...v, ...w]));
+    const text = "héllo wörld, ".repeat(n).slice(0, n);
+    assert.equal(lib.text(new TextEncoder().encode(text)), text);
+    assert.deepEqual(lib.bytes(text), new Uint8Array(new TextEncoder().encode(text)));
+  }
+  assert.equal(lib.text(Uint8Array.of(97, 0xff)), "invalid");
+});
+
+// A module that only has the imports [module, name] and the exports of the first of them.
+function importing(names, exported = []) {
+  const text = (s) => [s.length, ...new TextEncoder().encode(s)];
+  const section = (id, items) => {
+    const body = [items.length, ...items.flat()];
+    return items.length ? [id, body.length, ...body] : [];
+  };
+  return Uint8Array.from([
+    0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0,
+    ...section(2, names.map(([m, n]) => [...text(m), ...text(n), 0, 0])),
+    ...section(7, exported.map((n) => [...text(n), 0, 0])),
+  ]);
+}
+
+test("a program from before the current form of values says what to do", async () => {
+  const load = (wasm) => run(wasm);
+  await assert.rejects(
+    () => load(importing([["twinkle_runtime", "stdin_eof"]])),
+    /older version of the compiler made this program.*build the program again/,
+  );
+  await assert.rejects(
+    () => load(importing([["twinkle_runtime", "abi_3"], ["twinkle_runtime", "stdin_eof"]])),
+    /does not have twinkle_runtime\.abi_3.*update the @twinkle-lang\/twinkle package/,
+  );
+  assert.equal(await load(importing([["twinkle_runtime", "abi_2"], ["twinkle_runtime", "stdin_eof"]])), 0);
+});
+
+test("only a module that exchanges values with its host names their form", async () => {
+  const names = (wasm) => WebAssembly.Module.imports(new WebAssembly.Module(wasm)).map((i) => i.name);
+  const lib = (source) => compile({ source }, { lib: true });
+  assert.deepEqual(names(await lib("pub fn twice(n: Int) Int { n * 2 }")), []);
+  assert.deepEqual(names(await lib("pub fn size(v: Vector<Byte>) Int { v.len() }")), ["abi_2"]);
+  assert.ok(names(await compile({ source: 'println("hi")' })).includes("abi_2"));
+});

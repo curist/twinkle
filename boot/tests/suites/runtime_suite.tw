@@ -967,13 +967,9 @@ fn test_boxed_mutvec_runtime() Result<Void, String> {
 fn test_rt_arr_has_bridge_helpers() Result<Void, String> {
   m := rt_arr.module()
 
-  // Bridge helpers: from_array, to_array, from_read_file_result
+  // Bridge helpers: from_array, to_array
   try assert.ok(find_func(m.funcs, "from_array") != .None, "should have from_array")
   try assert.ok(find_func(m.funcs, "to_array") != .None, "should have to_array")
-  try assert.ok(
-    find_func(m.funcs, "from_read_file_result") != .None,
-    "should have from_read_file_result",
-  )
   .Ok({})
 }
 

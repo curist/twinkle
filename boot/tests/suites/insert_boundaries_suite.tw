@@ -282,10 +282,10 @@ pub fn suite() runner.Suite {
     .test(
       "user call produces no boundaries",
       fn() {
-        // fn f(x: Int) Int { let t0 = call(user_fn#99, [x]); t0 }
+        // fn f(x: Int) Int { let t0 = call(user_fn#9999, [x]); t0 }
         body: AnfExpr = .Let(
           lid(10),
-          .ACall(.AGlobalFunc(fid(99)), [.ALocal(lid(0))]),
+          .ACall(.AGlobalFunc(fid(9999)), [.ALocal(lid(0))]),
           span.unknown(),
           .Atom(.ALocal(lid(10))),
         )

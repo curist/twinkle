@@ -278,3 +278,67 @@ println(x > 0.0)
   await runSource(source, { imports: { probe: { record } }, stdout: { write() {} } });
   assert.deepEqual(log.slice(0, 2), ["one", "two"]);
 });
+
+const byteLengths = [0, 1, 7, 8, 9, 31, 32, 33, 200, 1057, 70003];
+const pattern = (n, seed = 0) => Uint8Array.from({ length: n }, (_, i) => (i * 37 + (i >> 8) + seed) & 0xff);
+
+// The same bytes as vectors that the program keeps in different ways, sent to `host.take`; the
+// one that comes back is changed, so that it must be the program's own.
+const bytesSource = `extern host {
+  fn size(k: Int) Int
+  fn take(form: Int, bytes: Vector<Byte>) Void
+  fn turned(bytes: Vector<Byte>) Vector<Byte>
+}
+fn byte(n: Int) Byte { Byte.from_int(n % 256).unwrap() }
+fn forms(n: Int) Vector<Vector<Byte>> {
+  filled := collect i in 0..n { byte(i * 37 + i / 256) }
+  room: Vector<Byte> = []
+  for b in filled { room = .append(b) }
+  short := room.append(byte(255)).drop_last()
+  if n == 0 { return [filled, room, short] }
+  tree := room.append(byte(1)).drop_last()
+  kept := tree
+  tree[n / 2] = byte(1)
+  tree[n / 2] = kept[n / 2]
+  [filled, room, short, tree, [byte(255)].concat(tree).slice(1, n + 1)]
+}
+for k in 0..${byteLengths.length} {
+  n := host.size(k)
+  for v, form in forms(n) {
+    host.take(form, v)
+    back := host.turned(v)
+    first := back
+    back = .append(byte(1))
+    back[0] = byte(2)
+    host.take(form, v)
+    host.take(-1, first)
+  }
+}
+`;
+
+for (const [name, wrap] of [["sync", (fn) => fn], ["async", (fn) => async (...args) => fn(...args)]]) {
+  test(`byte vectors cross in both directions (${name} externs)`, async () => {
+    let size = 0;
+    const takes = [];
+    const shared = new Uint8Array(70003);
+    await runSource(bytesSource, {
+      imports: { host: {
+        size: (k) => { size = byteLengths[Number(k)]; return size; },
+        take: wrap((form, bytes) => {
+          assert.ok(bytes instanceof Uint8Array && bytes.buffer.byteLength === bytes.length);
+          assert.deepEqual(bytes, form < 0n ? pattern(size).reverse() : pattern(size));
+          takes.push(bytes);
+        }),
+        // The host uses its memory again right after the call.
+        turned: wrap((bytes) => {
+          const view = shared.subarray(0, bytes.length);
+          view.set(bytes.reverse());
+          return view;
+        }),
+      } },
+    });
+    // What the host got stays as it was.
+    assert.equal(takes.length, 3 * (3 + 5 * (byteLengths.length - 1)));
+    assert.deepEqual(takes[takes.length - 2], pattern(70003));
+  });
+}
