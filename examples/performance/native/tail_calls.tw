@@ -1,0 +1,212 @@
+// Calls that give up the frame: `return f(x)`. Each step is one call.
+use .harness
+use .harness.{Benchmark}
+
+/// Two functions with the same parameters call each other.
+fn is_even(n: Int, state: Int) Int {
+  if n == 0 {
+    return state
+  }
+  return is_odd(n - 1, state * 3 + n)
+}
+
+fn is_odd(n: Int, state: Int) Int {
+  if n == 0 {
+    return -state
+  }
+  return is_even(n - 1, state ^ n >> 1)
+}
+
+/// Collatz: the functions of the cycle have two, three and four parameters.
+fn next_number(n: Int, sum: Int) Int {
+  if n == 0 {
+    return sum
+  }
+  return follow(n, n - 1, sum)
+}
+
+fn follow(value: Int, left: Int, sum: Int) Int {
+  if value == 1 {
+    return next_number(left, sum)
+  }
+  if value.is_even() {
+    return follow(value / 2, left, sum + 1)
+  }
+  return climb(value, 3, left, sum)
+}
+
+fn climb(value: Int, factor: Int, left: Int, sum: Int) Int {
+  return follow(value * factor + 1, left, sum + 1)
+}
+
+/// How many calls `next_number` makes for the numbers up to `n`.
+fn collatz_calls(n: Int) Int {
+  calls := 1
+  for start in 1..n + 1 {
+    value := start
+    calls = calls + 2
+    for value != 1 {
+      if value.is_even() {
+        value = value / 2
+        calls = .inc()
+      } else {
+        value = value * 3 + 1
+        calls = calls + 2
+      }
+    }
+  }
+  calls
+}
+
+type Totals = .{ words: Int, numbers: Int, value: Int }
+
+/// A scanner where every state is a function. The parameters are of different types too.
+fn scan(text: String, at: Int, totals: Totals) Totals {
+  if at >= text.len() {
+    return totals
+  }
+  b := text[at]
+  if b.is_digit() {
+    return scan_number(text, at, 0, totals)
+  }
+  if b.is_alpha() {
+    return scan_word(text, at + 1, totals)
+  }
+  return scan(text, at + 1, totals)
+}
+
+fn scan_number(text: String, at: Int, value: Int, totals: Totals) Totals {
+  if at < text.len() and text[at].is_digit() {
+    return scan_number(text, at + 1, value * 10 + text[at].to_int() - 48, totals)
+  }
+  totals.numbers = .inc()
+  totals.value = harness.mix(totals.value, value)
+  return scan(text, at, totals)
+}
+
+fn scan_word(text: String, at: Int, totals: Totals) Totals {
+  if at < text.len() and text[at].is_alpha() {
+    return scan_word(text, at + 1, totals)
+  }
+  totals.words = .inc()
+  return scan(text, at, totals)
+}
+
+type Instruction = fn(Int, Int) Int
+
+/// An interpreter whose instructions are function values. The state decides which one is next.
+fn dispatch(left: Int, state: Int) Int {
+  if left == 0 {
+    return state
+  }
+  instruction := instructions[state >> 3 & 3]
+  return instruction(left - 1, state)
+}
+
+fn add(left: Int, state: Int) Int {
+  return dispatch(left, state + left)
+}
+
+fn multiply(left: Int, state: Int) Int {
+  return dispatch(left, state * 3 + 1)
+}
+
+fn shift(left: Int, state: Int) Int {
+  return dispatch(left, state ^ state >> 5 + left)
+}
+
+fn subtract(left: Int, state: Int) Int {
+  return dispatch(left, state * 5 - left * 7)
+}
+
+instructions: Vector<Instruction> = [add, multiply, shift, subtract]
+
+type Player = .{ play: fn(Int, Int, Player, Player) Int }
+
+/// The next function is a field of a record that is passed along.
+fn bounce(left: Int, state: Int, there: Player, back: Player) Int {
+  if left == 0 {
+    return state
+  }
+  return there.play(left - 1, state * 5 + left, back, there)
+}
+
+type Tree = { Leaf(Int), Node(Tree, Tree) }
+
+fn build(depth: Int, seed: Int) Tree {
+  if depth == 0 {
+    .Leaf(seed % 1000)
+  } else {
+    .Node(build(depth - 1, seed * 7 + 1), build(depth - 1, seed * 5 + 3))
+  }
+}
+
+/// Continuations: what is left to do is a function value.
+fn sum_tree(tree: Tree, done: fn(Int) Int) Int {
+  case tree {
+    .Leaf(n) => return done(n),
+    .Node(left, right) => return left.sum_tree(fn(a) {
+      return right.sum_tree(fn(b) {
+        return done(a * 3 + b)
+      })
+    }),
+  }
+}
+
+text := harness
+  .random_ints(harness.hidden(12), 4000, 100000)
+  .map(fn(n) {
+    if n % 3 == 0 {
+      "${n} "
+    } else {
+      "word${n}, "
+    }
+  })
+  .join("")
+
+tree := build(14, harness.hidden(1))
+
+harness.run_all([
+  Benchmark.{ name: "same_parameters", size: 5000000, ops: 5000000, run: fn(n) { is_even(n, 1) } },
+  Benchmark.{
+    name: "different_parameters",
+    size: 15000,
+    ops: collatz_calls(15000),
+    run: fn(n) { next_number(n, 0) },
+  },
+  Benchmark.{
+    name: "scanner_states",
+    size: 25,
+    ops: 25 * text.len(),
+    run: fn(n) {
+      totals := Totals.{ words: 0, numbers: 0, value: 0 }
+      for _ in 0..n {
+        totals = scan(text, 0, totals)
+      }
+      harness.mix(totals.value, totals.words * 1000 + totals.numbers)
+    },
+  },
+  // A step is one instruction, and two calls.
+  Benchmark.{ name: "interpreter", size: 1000000, ops: 1000000, run: fn(n) { dispatch(n, 1) } },
+  Benchmark.{
+    name: "function_in_record",
+    size: 1000000,
+    ops: 1000000,
+    run: fn(n) {
+      quiet := Player.{
+        play: fn(left, state, there, back) {
+          return bounce(left, state >> 1, there, back)
+        },
+      }
+      bounce(n, 1, .{ play: bounce }, quiet)
+    },
+  },
+  Benchmark.{
+    name: "continuations",
+    size: 14,
+    ops: 32767,
+    run: fn(_) {
+      tree.sum_tree(fn(n) { n })
+    },
+  },
+])

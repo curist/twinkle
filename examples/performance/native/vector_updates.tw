@@ -1,0 +1,133 @@
+// Updates of vectors, with a single owner and with old versions that are kept.
+use .harness
+use .harness.{Benchmark}
+
+length := 1000
+
+never := 1000000000
+
+/// The same work for every number of versions: `every` tells after how many updates one is kept.
+fn set_numbers(start: Vector<Int>, places: Vector<Int>, every: Int) Int {
+  xs := start
+  versions: Vector<Vector<Int>> = []
+  for place, i in places {
+    xs[place] = xs[place] + i
+    if i % every == every - 1 {
+      versions = .append(xs)
+    }
+  }
+  sum := xs.sum()
+  for version, i in versions {
+    sum = harness.mix(sum, version[places[i]])
+  }
+  sum
+}
+
+fn append_numbers(count: Int, every: Int) Int {
+  sum := 0
+  for start in 0..count / length {
+    xs: Vector<Int> = []
+    versions: Vector<Vector<Int>> = []
+    for i in 0..length {
+      xs = .append(start + i)
+      if i % every == every - 1 {
+        versions = .append(xs)
+      }
+    }
+    sum = harness.mix(sum, xs.sum())
+    for version in versions {
+      sum = harness.mix(sum, version.len() + version[version.len() / 2])
+    }
+  }
+  sum
+}
+
+fn drop_numbers(full: Vector<Int>, count: Int, every: Int) Int {
+  sum := 0
+  for _ in 0..count / full.len() {
+    xs := full
+    versions: Vector<Vector<Int>> = []
+    for i in 0..full.len() {
+      sum = sum + (xs[xs.len() - 1] ^ i)
+      xs = .drop_last()
+      if i % every == every - 1 {
+        versions = .append(xs)
+      }
+    }
+    for version in versions {
+      sum = harness.mix(sum, version.len())
+    }
+  }
+  sum
+}
+
+fn set_strings(start: Vector<String>, places: Vector<Int>, every: Int) Int {
+  xs := start
+  versions: Vector<Vector<String>> = []
+  for place, i in places {
+    xs[place] = xs[i % xs.len()]
+    if i % every == every - 1 {
+      versions = .append(xs)
+    }
+  }
+  sum := 0
+  for x in xs {
+    sum = harness.mix(sum, x.len())
+  }
+  for version, i in versions {
+    sum = harness.mix(sum, version[places[i]].len())
+  }
+  sum
+}
+
+numbers := harness.random_ints(harness.hidden(1), length, 1000)
+strings := numbers.map(fn(n) { "x".repeat(n % 20) })
+places := harness.random_ints(harness.hidden(2), 100000, length)
+
+fn set_case(name: String, size: Int, every: Int) Benchmark {
+  .{ name, size, ops: size, run: fn(n) { set_numbers(numbers, places[0..n], every) } }
+}
+
+fn append_case(name: String, size: Int, every: Int) Benchmark {
+  .{ name, size, ops: size, run: fn(n) { append_numbers(n, every) } }
+}
+
+fn drop_case(name: String, size: Int, every: Int) Benchmark {
+  .{ name, size, ops: size, run: fn(n) { drop_numbers(numbers, n, every) } }
+}
+
+fn set_strings_case(name: String, size: Int, every: Int) Benchmark {
+  .{ name, size, ops: size, run: fn(n) { set_strings(strings, places[0..n], every) } }
+}
+
+harness.run_all([
+  Benchmark.{
+    name: "set_owned",
+    size: 100000,
+    ops: 100000,
+    run: fn(n) {
+      set_numbers(
+        collect x in numbers {
+          x + 1
+        },
+        places[0..n],
+        never,
+      )
+    },
+  },
+  // One owner after the first update, but the vector that it starts from is used again.
+  set_case("set_shared_once", 100000, never),
+  set_case("set_keep_100", 50000, 100),
+  set_case("set_keep_10", 20000, 10),
+  set_case("set_keep_1", 5000, 1),
+  append_case("append_owned", 100000, never),
+  append_case("append_keep_100", 50000, 100),
+  append_case("append_keep_10", 20000, 10),
+  append_case("append_keep_1", 10000, 1),
+  drop_case("drop_last_owned", 50000, never),
+  drop_case("drop_last_keep_10", 20000, 10),
+  drop_case("drop_last_keep_1", 10000, 1),
+  set_strings_case("set_strings_owned", 50000, never),
+  set_strings_case("set_strings_keep_10", 20000, 10),
+  set_strings_case("set_strings_keep_1", 5000, 1),
+])

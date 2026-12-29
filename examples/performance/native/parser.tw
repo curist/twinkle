@@ -1,0 +1,286 @@
+// A small language: split the text into tokens, parse them into a tree, evaluate the tree.
+use .harness
+use .harness.{Benchmark}
+
+type Token = { Number(Int), Name(String), Symbol(Byte), End }
+
+type Operator = { Add, Sub, Mul, Less }
+
+type Expr = {
+  Literal(Int),
+  Variable(String),
+  Binary(Operator, Expr, Expr),
+  Choice(Expr, Expr, Expr),
+}
+
+type Statement = .{ name: String, value: Expr }
+
+type Parsed<T> = .{ value: T, next: Int }
+
+type Env = Dict<String, Int>
+
+symbols := "+-*<=();?:".utf8_bytes()
+
+fn is_name_byte(b: Byte) Bool {
+  b.is_alnum() or b == '_'
+}
+
+fn tokenize(source: String) Result<Vector<Token>, String> {
+  tokens: Vector<Token> = []
+  i := 0
+  for i < source.len() {
+    b := source[i]
+    cond {
+      b.is_space() => {
+        i = .inc()
+      },
+      b.is_digit() => {
+        n := 0
+        for i < source.len() and source[i].is_digit() {
+          n = n * 10 + (source[i].to_int() - 48)
+          i = .inc()
+        }
+        tokens = .append(.Number(n))
+      },
+      b.is_alpha() => {
+        start := i
+        for i < source.len() and is_name_byte(source[i]) {
+          i = .inc()
+        }
+        tokens = .append(.Name(source[start..i]))
+      },
+      symbols.contains(b) => {
+        tokens = .append(.Symbol(b))
+        i = .inc()
+      },
+      _ => return .Err("unexpected character at ${i}"),
+    }
+  }
+  .Ok(tokens.append(.End))
+}
+
+fn is_symbol(tokens: Vector<Token>, at: Int, symbol: Byte) Bool {
+  case tokens[at] {
+    .Symbol(b) => b == symbol,
+    _ => false,
+  }
+}
+
+fn expect(tokens: Vector<Token>, at: Int, symbol: Byte) Result<Int, String> {
+  if is_symbol(tokens, at, symbol) {
+    .Ok(at + 1)
+  } else {
+    .Err("expected the byte ${symbol} at token ${at}")
+  }
+}
+
+fn parse_atom(tokens: Vector<Token>, at: Int) Result<Parsed<Expr>, String> {
+  case tokens[at] {
+    .Number(n) => .Ok(.{ value: .Literal(n), next: at + 1 }),
+    .Name(name) => .Ok(.{ value: .Variable(name), next: at + 1 }),
+    .Symbol('(') => {
+      inner := try parse_choice(tokens, at + 1)
+      next := try expect(tokens, inner.next, ')')
+      .Ok(.{ value: inner.value, next })
+    },
+    _ => .Err("expected an expression at token ${at}"),
+  }
+}
+
+fn operator_at(tokens: Vector<Token>, at: Int) (Operator, Int)? {
+  case tokens[at] {
+    .Symbol('<') => .Some((.Less, 1)),
+    .Symbol('+') => .Some((.Add, 2)),
+    .Symbol('-') => .Some((.Sub, 2)),
+    .Symbol('*') => .Some((.Mul, 3)),
+    _ => .None,
+  }
+}
+
+/// Operators that bind at least as strongly as `level`.
+fn parse_binary(tokens: Vector<Token>, at: Int, level: Int) Result<Parsed<Expr>, String> {
+  left := try parse_atom(tokens, at)
+  for true {
+    case operator_at(tokens, left.next) {
+      .Some((operator, strength)) => {
+        if strength < level {
+          return .Ok(left)
+        }
+        right := try parse_binary(tokens, left.next + 1, strength + 1)
+        left = .{ value: .Binary(operator, left.value, right.value), next: right.next }
+      },
+      .None => return .Ok(left),
+    }
+  }
+  .Ok(left)
+}
+
+fn parse_choice(tokens: Vector<Token>, at: Int) Result<Parsed<Expr>, String> {
+  condition := try parse_binary(tokens, at, 1)
+  if !is_symbol(tokens, condition.next, '?') {
+    return .Ok(condition)
+  }
+  yes := try parse_choice(tokens, condition.next + 1)
+  colon := try expect(tokens, yes.next, ':')
+  no := try parse_choice(tokens, colon)
+  .Ok(.{ value: .Choice(condition.value, yes.value, no.value), next: no.next })
+}
+
+fn parse_program(tokens: Vector<Token>) Result<Vector<Statement>, String> {
+  statements: Vector<Statement> = []
+  at := 0
+  for true {
+    case tokens[at] {
+      .End => return .Ok(statements),
+      .Name(name) => {
+        start := try expect(tokens, at + 1, '=')
+        value := try parse_choice(tokens, start)
+        at = try expect(tokens, value.next, ';')
+        statements = .append(.{ name, value: value.value })
+      },
+      _ => return .Err("expected a name at token ${at}"),
+    }
+  }
+  .Ok(statements)
+}
+
+fn evaluate(e: Expr, env: Env) Result<Int, String> {
+  case e {
+    .Literal(n) => .Ok(n),
+    .Variable(name) => env.get(name).ok_or("unknown name ${name}"),
+    .Binary(operator, left, right) => {
+      a := try left.evaluate(env)
+      b := try right.evaluate(env)
+      .Ok(
+        case operator {
+          .Add => a + b & 0xffffff,
+          .Sub => a - b,
+          .Mul => a * b & 0xffffff,
+          .Less => if a < b {
+            1
+          } else {
+            0
+          },
+        },
+      )
+    },
+    .Choice(condition, yes, no) => if try condition.evaluate(env) != 0 {
+      yes.evaluate(env)
+    } else {
+      no.evaluate(env)
+    },
+  }
+}
+
+fn run_program(statements: Vector<Statement>) Result<Env, String> {
+  env: Env = Dict.new()
+  for s in statements {
+    env[s.name] = try s.value.evaluate(env)
+  }
+  .Ok(env)
+}
+
+/// Write an expression that only uses names from `v0` to the one before `known`.
+fn write_expression(seed: Int, depth: Int, known: Int) (String, Int) {
+  seed = harness.next_random(seed)
+  kind := seed / 64 % 7
+  if depth == 0 or kind == 0 {
+    return if known > 0 and seed / 1024 % 2 == 0 {
+      ("v${seed / 4096 % known}", seed)
+    } else {
+      ("${seed / 4096 % 1000}", seed)
+    }
+  }
+  (left, after_left) := write_expression(seed, depth - 1, known)
+  (right, after_right) := write_expression(after_left, depth - 1, known)
+  text := case kind {
+    1 => "${left} + ${right}",
+    2 => "${left} - ${right}",
+    3 => "${left} * ${right}",
+    4 => "(${left} + ${right})",
+    5 => "(${left} < ${right} ? ${right} : ${left})",
+    _ => "(${left} - ${right}) * 3",
+  }
+  (text, after_right)
+}
+
+fn write_program(seed: Int, count: Int) String {
+  source := ""
+  for i in 0..count {
+    (text, next) := write_expression(seed, 4, i.min(200))
+    seed = next
+    source = "${source}v${i % 200} = ${text};\n"
+  }
+  source
+}
+
+fn checksum(result: Result<Env, String>) Int {
+  sum := 0
+  for name, value in result.unwrap() {
+    sum = harness.mix(sum, value + name.len())
+  }
+  sum
+}
+
+fn token_checksum(tokens: Vector<Token>) Int {
+  sum := 0
+  for token in tokens {
+    sum = harness.mix(
+      sum,
+      case token {
+        .Number(n) => n,
+        .Name(name) => name.len(),
+        .Symbol(b) => b.to_int(),
+        .End => 1,
+      },
+    )
+  }
+  sum
+}
+
+fn count_nodes(e: Expr) Int {
+  case e {
+    .Literal(_) => 1,
+    .Variable(name) => name.len(),
+    .Binary(_, left, right) => 1 + left.count_nodes() + right.count_nodes(),
+    .Choice(condition, yes, no) => 1
+      + condition.count_nodes() + yes.count_nodes() + no.count_nodes(),
+  }
+}
+
+source := write_program(harness.hidden(11), 400)
+
+tokens := tokenize(source).unwrap()
+
+statements := parse_program(tokens).unwrap()
+
+/// The time is for one byte of the text in all cases.
+fn case_of(name: String, times: Int, run: fn() Int) Benchmark {
+  .{
+    name,
+    size: times,
+    ops: times * source.len(),
+    run: fn(n) {
+      sum := 0
+      for _ in 0..n {
+        sum = harness.mix(sum, run())
+      }
+      sum
+    },
+  }
+}
+
+harness.run_all([
+  case_of("tokenize", 2, fn() { token_checksum(tokenize(source).unwrap()) }),
+  case_of(
+    "parse",
+    4,
+    fn() { parse_program(tokens).unwrap().map(fn(s) { s.value.count_nodes() }).sum() },
+  ),
+  case_of("evaluate", 10, fn() { checksum(run_program(statements)) }),
+  case_of(
+    "all_steps",
+    1,
+    fn() { checksum(run_program(parse_program(tokenize(source).unwrap()).unwrap())) },
+  ),
+])

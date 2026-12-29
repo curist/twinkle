@@ -1,0 +1,98 @@
+// Updates of dicts, with a single owner and with old versions that are kept. The same for every type of key.
+use .harness
+use .harness.{Benchmark}
+
+never := 1000000000
+
+fn checksum<K>(d: Dict<K, Int>, versions: Vector<Dict<K, Int>>, keys: Vector<K>) Int {
+  sum := d.len()
+  for _, value in d {
+    sum = harness.mix(sum, value)
+  }
+  for version, i in versions {
+    sum = harness.mix(sum, version.len() + version.get(keys[i % keys.len()]).unwrap_or(7))
+  }
+  sum
+}
+
+/// Give new values to keys that are there.
+fn set_existing<K>(start: Dict<K, Int>, keys: Vector<K>, places: Vector<Int>, every: Int) Int {
+  d := start
+  versions: Vector<Dict<K, Int>> = []
+  for place, i in places {
+    d[keys[place]] = i
+    if i % every == every - 1 {
+      versions = .append(d)
+    }
+  }
+  checksum(d, versions, keys)
+}
+
+/// Fill an empty dict.
+fn insert_all<K>(keys: Vector<K>, repeat: Int, every: Int) Int {
+  sum := 0
+  for r in 0..repeat {
+    d: Dict<K, Int> = Dict.new()
+    versions: Vector<Dict<K, Int>> = []
+    for key, i in keys {
+      d[key] = i + r
+      if i % every == every - 1 {
+        versions = .append(d)
+      }
+    }
+    sum = harness.mix(sum, checksum(d, versions, keys))
+  }
+  sum
+}
+
+/// Remove nearly all keys of a full dict, in random order.
+fn remove_all<K>(full: Dict<K, Int>, keys: Vector<K>, order: Vector<Int>, repeat: Int, every: Int) Int {
+  sum := 0
+  for _ in 0..repeat {
+    d := full
+    versions: Vector<Dict<K, Int>> = []
+    for place, i in order {
+      d = .remove(keys[place])
+      if i % every == every - 1 {
+        versions = .append(d)
+      }
+    }
+    sum = harness.mix(sum, checksum(d, versions, keys))
+  }
+  sum
+}
+
+pub fn cases<K>(keys: Vector<K>) Vector<Benchmark> {
+  count := keys.len()
+  places := harness.random_ints(harness.hidden(3), 100000, count)
+  order := harness.shuffled(harness.hidden(4), count)[10..count]
+  full: Dict<K, Int> = Dict.new()
+  for key, i in keys {
+    full[key] = i
+  }
+
+  set_case := fn(name: String, size: Int, every: Int) Benchmark {
+    .{ name, size, ops: size, run: fn(n) { set_existing(full, keys, places[0..n], every) } }
+  }
+  insert_case := fn(name: String, size: Int, every: Int) Benchmark {
+    .{ name, size, ops: size * count, run: fn(n) { insert_all(keys, n, every) } }
+  }
+  remove_case := fn(name: String, size: Int, every: Int) Benchmark {
+    .{ name, size, ops: size * order.len(), run: fn(n) { remove_all(full, keys, order, n, every) } }
+  }
+
+  [
+    set_case("set_owned", 50000, never),
+    set_case("set_keep_100", 20000, 100),
+    set_case("set_keep_10", 10000, 10),
+    set_case("set_keep_1", 4000, 1),
+    insert_case("insert_owned", 20, never),
+    insert_case("insert_keep_100", 10, 100),
+    insert_case("insert_keep_10", 5, 10),
+    insert_case("insert_keep_1", 3, 1),
+    remove_case("remove_owned", 10, never),
+    remove_case("remove_keep_100", 5, 100),
+    remove_case("remove_keep_10", 5, 10),
+    remove_case("remove_keep_1", 3, 1),
+  ]
+}

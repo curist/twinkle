@@ -1,0 +1,212 @@
+// Small records that live for a short time: arguments, results, and records in records.
+use .harness
+use .harness.{Benchmark}
+
+type Vec2 = .{ x: Float, y: Float }
+
+type Vec3 = .{ x: Float, y: Float, z: Float }
+
+type Ray = .{ origin: Vec3, direction: Vec3 }
+
+type Sphere = .{ center: Vec3, radius: Float }
+
+type Hit = .{ distance: Float, point: Vec3, normal: Vec3 }
+
+type Particle = .{ position: Vec3, velocity: Vec3, age: Int }
+
+type Bounds = .{ low: Int, high: Int, sum: Int }
+
+type Counter = .{ steps: Int, state: Int }
+
+fn rotate(v: Vec2, by: Vec2) Vec2 {
+  .{ x: v.x * by.x - v.y * by.y, y: v.x * by.y + v.y * by.x }
+}
+
+fn add(a: Vec3, b: Vec3) Vec3 {
+  .{ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+fn sub(a: Vec3, b: Vec3) Vec3 {
+  .{ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+fn scale(a: Vec3, by: Float) Vec3 {
+  .{ x: a.x * by, y: a.y * by, z: a.z * by }
+}
+
+fn dot(a: Vec3, b: Vec3) Float {
+  a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn cross(a: Vec3, b: Vec3) Vec3 {
+  .{ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+fn normalize(a: Vec3) Vec3 {
+  a.scale(1.0 / a.dot(a).sqrt())
+}
+
+fn to_checksum(x: Float) Int {
+  (x * 1000000.0).round().to_int()
+}
+
+/// Turn a point around, one small step after the other.
+fn rotations(n: Int) Int {
+  step := Vec2.{ x: 0.8, y: 0.6 }
+  v := Vec2.{ x: 1.0, y: 0.0 }
+  sum := 0.0
+  for _ in 0..n {
+    v = .rotate(step)
+    sum = sum + v.x
+  }
+  to_checksum(sum)
+}
+
+/// Build a coordinate system around many directions.
+fn vectors(n: Int) Int {
+  up := Vec3.{ x: 0.0, y: 1.0, z: 0.0 }
+  total := Vec3.{ x: 0.0, y: 0.0, z: 0.0 }
+  for i in 0..n {
+    forward := Vec3.{ x: (i % 17).to_float(), y: (i % 5).to_float(), z: 1.0 }.normalize()
+    right := up.cross(forward).normalize()
+    above := forward.cross(right)
+    total = .add(right.add(above).scale(0.5))
+  }
+  to_checksum(total.x + total.y + total.z)
+}
+
+fn intersect(sphere: Sphere, ray: Ray) Hit? {
+  to_center := sphere.center.sub(ray.origin)
+  along := to_center.dot(ray.direction)
+  inside := along * along - to_center.dot(to_center) + sphere.radius * sphere.radius
+  if inside < 0.0 or along < 0.0 {
+    return .None
+  }
+  distance := along - inside.sqrt()
+  point := ray.origin.add(ray.direction.scale(distance))
+  .Some(.{ distance, point, normal: point.sub(sphere.center).normalize() })
+}
+
+fn nearest(spheres: Vector<Sphere>, ray: Ray) Hit? {
+  best: Hit? = .None
+  for sphere in spheres {
+    case sphere.intersect(ray) {
+      .Some(hit) => if best.map(fn(b) { hit.distance < b.distance }).unwrap_or(true) {
+        best = .Some(hit)
+      },
+      .None => {},
+    }
+  }
+  best
+}
+
+/// Look at some spheres through every point of a square picture.
+fn rays(width: Int) Int {
+  spheres := collect i in 0..5 {
+    Sphere.{
+      center: .{ x: i.to_float() - 2.0, y: (i % 2).to_float() - 0.5, z: 5.0 + i.to_float() },
+      radius: 0.9,
+    }
+  }
+  light := Vec3.{ x: 1.0, y: 1.0, z: -1.0 }.normalize()
+  size := width.to_float()
+  sum := 0.0
+  for row in 0..width {
+    for column in 0..width {
+      direction := Vec3.{
+        x: column.to_float() / size - 0.5,
+        y: row.to_float() / size - 0.5,
+        z: 1.0,
+      }
+      ray := Ray.{ origin: .{ x: 0.0, y: 0.0, z: 0.0 }, direction: direction.normalize() }
+      case nearest(spheres, ray) {
+        .Some(hit) => {
+          sum = sum + hit.normal.dot(light).max(0.0)
+        },
+        .None => {},
+      }
+    }
+  }
+  to_checksum(sum)
+}
+
+fn move_particle(p: Particle, time: Float) Particle {
+  p.velocity.y = p.velocity.y - 9.81 * time
+  p.position = .add(p.velocity.scale(time))
+  if p.position.y < 0.0 {
+    p.position.y = -p.position.y
+    p.velocity.y = -p.velocity.y * 0.9
+  }
+  p.age = .inc()
+  p
+}
+
+/// Records in records, where a field deep inside changes.
+fn particles(steps: Int) Int {
+  all := collect i in 0..50 {
+    Particle.{
+      position: .{ x: i.to_float(), y: 10.0, z: 0.0 },
+      velocity: .{ x: 1.0, y: i.to_float(), z: 0.5 },
+      age: 0,
+    }
+  }
+  for _ in 0..steps {
+    for p, i in all {
+      all[i] = p.move_particle(0.01)
+    }
+  }
+  sum := 0.0
+  for p in all {
+    sum = sum + p.position.x + p.position.y + p.position.z + p.age.to_float()
+  }
+  to_checksum(sum)
+}
+
+fn join(a: Bounds, b: Bounds) Bounds {
+  .{ low: a.low.min(b.low), high: a.high.max(b.high), sum: a.sum + b.sum }
+}
+
+/// A record as the result of a recursion that branches.
+fn bounds(xs: Vector<Int>, from: Int, to: Int) Bounds {
+  if to - from == 1 {
+    x := xs[from]
+    return .{ low: x, high: x, sum: x }
+  }
+  middle := (from + to) / 2
+  bounds(xs, from, middle).join(bounds(xs, middle, to))
+}
+
+/// A record that goes through all calls of a recursion and comes out changed.
+fn walk(c: Counter, depth: Int) Counter {
+  if depth == 0 {
+    return .{ steps: c.steps + 1, state: harness.next_random(c.state) }
+  }
+  c.walk(depth - 1).walk(depth - 1)
+}
+
+numbers := harness.random_ints(harness.hidden(5), 65536, 1000000)
+
+harness.run_all([
+  Benchmark.{ name: "rotate_vec2", size: 500000, ops: 500000, run: rotations },
+  Benchmark.{ name: "vec3_math", size: 80000, ops: 80000, run: vectors },
+  Benchmark.{ name: "rays_and_spheres", size: 200, ops: 200 * 200, run: rays },
+  Benchmark.{ name: "nested_particles", size: 400, ops: 400 * 50, run: particles },
+  Benchmark.{
+    name: "bounds_recursion",
+    size: numbers.len(),
+    ops: numbers.len(),
+    run: fn(n) {
+      b := bounds(numbers, 0, n)
+      harness.mix(b.sum, b.high - b.low)
+    },
+  },
+  Benchmark.{
+    name: "record_through_recursion",
+    size: 16,
+    ops: 65536,
+    run: fn(depth) {
+      c := Counter.{ steps: 0, state: 1 }.walk(depth)
+      harness.mix(c.state, c.steps)
+    },
+  },
+])

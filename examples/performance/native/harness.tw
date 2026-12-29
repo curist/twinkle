@@ -1,0 +1,99 @@
+use @std.date
+
+/// One thing to measure. `run` gets `size`, does the work and returns a checksum that depends on all of it.
+/// `ops` is how many operations that is, so that the time can be given for one operation.
+pub type Benchmark = .{ name: String, size: Int, ops: Int, run: fn(Int) Int }
+
+/// Rounds that run first and are not measured. V8 compiles a function again when it has run for a while.
+/// A native program never frees memory, so more rounds, or longer ones, need more memory.
+warmup_rounds := 30
+
+measured_rounds := 20
+
+/// Give back `n` in a way that no compiler can look through, or it could do the work while compiling.
+/// The clock would have to be past the year 2286 for another result.
+pub fn hidden(n: Int) Int {
+  if date.now() > 10000000000000.0 {
+    return n + 1
+  }
+  n
+}
+
+/// The next number of a simple generator, from 0 to 2^31 - 1.
+pub fn next_random(seed: Int) Int {
+  mixed := seed * 6364136223846793005 + 1442695040888963407
+  (mixed ^ mixed >> 29) & 0x7fffffff
+}
+
+/// `count` numbers from 0 to `limit - 1`.
+pub fn random_ints(seed: Int, count: Int, limit: Int) Vector<Int> {
+  state := seed
+  collect _ in 0..count {
+    state = next_random(state)
+    state % limit
+  }
+}
+
+/// The numbers from 0 to `count - 1` in random order.
+pub fn shuffled(seed: Int, count: Int) Vector<Int> {
+  xs := collect i in 0..count {
+    i
+  }
+  state := seed
+  for i in 1..count {
+    state = next_random(state)
+    j := state % (i + 1)
+    x := xs[i]
+    xs[i] = xs[j]
+    xs[j] = x
+  }
+  xs
+}
+
+/// Add one more value to a checksum, so that order matters.
+pub fn mix(checksum: Int, value: Int) Int {
+  checksum * 31 + value & 0xffffffffffff
+}
+
+/// The value at `part` (from 0.0 to 1.0) of the sorted times.
+fn quantile(sorted: Vector<Float>, part: Float) Float {
+  sorted[((sorted.len() - 1).to_float() * part).round().to_int()]
+}
+
+fn run_one(b: Benchmark) {
+  checksum := b.run(hidden(b.size))
+  times: Vector<Float> = []
+  for round in 1..warmup_rounds + measured_rounds {
+    size := hidden(b.size)
+    start := date.now()
+    result := b.run(size)
+    elapsed := date.now() - start
+    if result != checksum {
+      error("${b.name}: checksum ${result} in round ${round}, ${checksum} before")
+    }
+    if round >= warmup_rounds {
+      times = .append(elapsed * 1000000.0 / b.ops.to_float())
+    }
+  }
+
+  half := times.len() / 2
+  early := quantile(times[0..half].sort(), 0.5)
+  late := quantile(times[half..times.len()].sort(), 0.5)
+  sorted := times.sort()
+  columns := [
+    quantile(sorted, 0.5).to_fixed(3),
+    quantile(sorted, 0.25).to_fixed(3),
+    quantile(sorted, 0.75).to_fixed(3),
+    sorted[0].to_fixed(3),
+    (sorted.fold(0.0, fn(sum, t) { sum + t }) / sorted.len().to_float()).to_fixed(3),
+    (late / early).to_fixed(3),
+  ]
+  println("bench\t${b.name}\t${b.ops}\t${times.len()}\t${columns.join("\t")}\t${checksum}")
+}
+
+pub fn run_all(benches: Vector<Benchmark>) {
+  println("#\tcase\tops\trounds\tmedian_ns\tq1_ns\tq3_ns\tmin_ns\tmean_ns\tlate/early\tchecksum")
+  for b in benches {
+    b.run_one()
+  }
+}
