@@ -108,6 +108,24 @@ TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
 #define TW_FIELD(T, r, field) (TW_OBJECT(T, r)->field)
 #define TW_SET_FIELD(T, r, field, v) ((void)(TW_OBJECT(T, r)->field = (v)))
 
+// Fields that can change while other threads read the object (boot/compiler/codegen/c/shared_fields.tw). Each value that
+// such a field ever has is right for a reader. Who gives it a new object stores that with release, so that nobody sees the
+// address before the content. A reader only follows the address, and every processor keeps that order, so an
+// ordinary load does, which clang can take out of loops. The thread sanitizer wants to be told.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TW_TSAN
+#endif
+#endif
+#ifdef TW_TSAN
+#define TW_SHARED_FIELD(T, r, field) __atomic_load_n(&TW_OBJECT(T, r)->field, __ATOMIC_CONSUME)
+#define TW_SET_SHARED_NUMBER(T, r, field, v) __atomic_store_n(&TW_OBJECT(T, r)->field, v, __ATOMIC_RELAXED)
+#else
+#define TW_SHARED_FIELD TW_FIELD
+#define TW_SET_SHARED_NUMBER TW_SET_FIELD
+#endif
+#define TW_PUBLISH_IN_FIELD(T, r, field, v) __atomic_store_n(&TW_OBJECT(T, r)->field, v, __ATOMIC_RELEASE)
+
 #define TW_AT(T, r, i)                                                                         \
   ({                                                                                           \
     tw_ref r_ = (r);                                                                           \

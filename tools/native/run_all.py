@@ -38,6 +38,7 @@ TOGETHER = {
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
+    'forms': ([f'{HERE}/forms_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),

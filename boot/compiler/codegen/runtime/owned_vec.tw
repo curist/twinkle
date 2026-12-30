@@ -369,13 +369,7 @@ fn retire_appended_fn(f: Family) FuncDef {
     results: [],
     locals: [],
     body: ins(if has_flat_form {
-      [
-        .LocalGet(0),
-        .RefAsNonNull,
-        .StructGet(f.vec, pv_ROOT),
-        .RefIsNull,
-        .If(.None, [.Return], []),
-      ]
+      [.LocalGet(0), .RefAsNonNull, .StructGet(f.vec, pv_SHIFT), .I32Eqz, .If(.None, [.Return], [])]
     } else {
       []
     }).concat([
