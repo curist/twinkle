@@ -190,7 +190,10 @@ fn program_options(req: Request) Vector<String> {
   } else {
     ["-O2"]
   }
-  ["-std=gnu23"]
+
+  // Zig describes the program for debuggers by itself, which makes an object many times larger. What comes
+  // later wins, so a `-g` among the options of the program still does the same.
+  ["-std=gnu23", "-g0"]
     .concat(level)
     .concat(req.c_options)
     .concat(always)

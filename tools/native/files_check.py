@@ -101,6 +101,11 @@ def main():
             before = write(*options)
             names, of, program = build('first', store)
             report(f'{kind}, a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
+            if options:
+                # Nobody asked for it, and with it objects are several times larger. Zig adds it by itself.
+                objects = [open(f'{store}/{name}', 'rb').read() for name in os.listdir(store) if name.endswith('.o')]
+                described = sum(b'debug_info' in o for o in objects)
+                report(f'{kind}, objects have nothing for debuggers', '' if objects and not described else f'{described} of {len(objects)} have')
             names, _, again = build('again', store)
             report(f'{kind}, the same program again', f'compiles {names}' if names else '' if again == program else 'other bytes')
 

@@ -18,7 +18,7 @@ use lib.native.toolchain.{Toolchain}
 
 // It runs once, at the end of a program, so only its size matters. It gets no option of the program, so
 // all programs share its objects, which take more work than those of a small program.
-options_for_RENDERER := ["-Oz", "-DTW_RENDERER"]
+options_for_RENDERER := ["-Oz", "-g0", "-DTW_RENDERER"]
 
 /// What a build has done.
 pub type Report = .{
