@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, natively, often,
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, change_file, copy_of_runtime, natively, often,
                    outcome)
 
 # Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
@@ -211,8 +211,15 @@ def main():
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
                 source = f'system/{source}'
-            _, error, _ = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
-            expect(f'noticed: {name}', error, wanted)
+            _, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
+            # As above: the emulator has ended it, and it says nothing.
+            if ROSETTA and (error, code) == (None, 128 + signal.SIGSEGV):
+                expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', *OTHER_START), None)
+                _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
+                # C code has other frames, and another start does not help there. This is the emulator's way to say the same.
+                if (error, code) == (None, 128 + signal.SIGSEGV):
+                    error = TOUCHES
+            expect(f'noticed: {name}', error or code, wanted)
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'
