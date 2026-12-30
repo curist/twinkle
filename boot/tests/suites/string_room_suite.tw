@@ -5,7 +5,6 @@
 use @std.buffer
 use @std.testing.assert as assert
 use @std.testing as runner
-use @std.time
 
 // A string with the bytes that it must have.
 type Text = .{ s: String, bytes: Vector<Byte> }
@@ -206,169 +205,6 @@ fn test_host_reads_only_the_string() Result<Void, String> {
   assert.equal(Int.from_string(one), .Some(1))
 }
 
-type Record = .{ text: String, count: Int }
-
-fn recursive(s: String, n: Int) String {
-  if n == 0 {
-    s
-  } else {
-    r := recursive(s.concat("ab"), n - 1)
-    r
-  }
-}
-
-fn maybe(s: String, i: Int) String? {
-  if i < 0 {
-    .None
-  } else {
-    .Some(s.concat("ab"))
-  }
-}
-
-// Each appends twice `n` bytes to `s`, in a way of its own.
-fn forms() Vector<(String, fn(String, Int) String)> {
-  [
-    (
-      "a loop",
-      fn(s, n) {
-        for _ in 0..n {
-          s = .concat("ab")
-        }
-        s
-      },
-    ),
-    (
-      "a loop that reads it",
-      fn(s, n) {
-        sum := 0
-        for i in 0..n {
-          s = .concat("ab")
-          sum = sum + s[i].to_int()
-        }
-        s.concat(sum.to_string().slice(0, 0))
-      },
-    ),
-    (
-      "two strings of a loop in turn",
-      fn(s, n) {
-        t := ""
-        for _ in 0..n {
-          t = s.concat("a")
-          s = t.concat("b")
-        }
-        s
-      },
-    ),
-    (
-      "a record",
-      fn(s, n) {
-        r := Record.{ text: s, count: 0 }
-        for _ in 0..n {
-          r.text = .concat("ab")
-          r.count = .inc()
-        }
-        r.text
-      },
-    ),
-    (
-      "a cell",
-      fn(s, n) {
-        c := Cell.new(s)
-        for _ in 0..n {
-          c.set("${c.get()}ab")
-        }
-        c.get()
-      },
-    ),
-    (
-      "a dict",
-      fn(s, n) {
-        d := Dict.new()
-        d["k"] = s
-        for _ in 0..n {
-          d["k"] = d.get("k").unwrap_or("").concat("ab")
-        }
-        d.get("k").unwrap_or("")
-      },
-    ),
-    (
-      "a vector",
-      fn(s, n) {
-        v := ["", s]
-        for _ in 0..n {
-          v[1] = .concat("ab")
-        }
-        v[1]
-      },
-    ),
-    ("recursion", fn(s, n) { recursive(s, n) }),
-    (
-      "fold",
-      fn(s, n) {
-        Vector.make(n, 0).fold(s, fn(t, _) { t.concat("ab") })
-      },
-    ),
-    (
-      "an option",
-      fn(s, n) {
-        for i in 0..n {
-          s = maybe(s, i).unwrap_or("")
-        }
-        s
-      },
-    ),
-    (
-      "a tuple",
-      fn(s, n) {
-        p := (s, 0)
-        for _ in 0..n {
-          (t, i) := p
-          p = (t.concat("ab"), i + 1)
-        }
-        (text, _) := p
-        text
-      },
-    ),
-  ]
-}
-
-fn milliseconds(f: fn() String) Float {
-  start := time.now()
-  _ := f()
-  time.now() - start
-}
-
-// Two hundred appends to a long string, against twenty copies of it: what is put in front of a
-// string always makes one. An append that copies would take ten times as long as those.
-fn test_appends_do_not_copy() Result<Void, String> {
-  long := letters(1000, 0).s.repeat(8000)
-  for form in forms() {
-    (name, append) := form
-    try assert.equal(append("start ", 40).len(), 86)
-    result := ""
-    fast := false
-
-    // Another try if the machine was busy, or if a collection came during the appends, which can take as
-    // long as the copies. Each try makes more copies than the last one, or a collection could come at
-    // the same place each time. Appends that copy are too slow in all of them.
-    for more in 0..20 {
-      copies := milliseconds(fn() {
-        s := ""
-        for _ in 0..20 + more {
-          s = "<".concat(long)
-        }
-        s
-      })
-      if milliseconds(fn() { append(long, 200) }) < copies {
-        fast = true
-        break
-      }
-    }
-    try assert.ok(fast, "${name} copies the string for each append")
-  }
-  .Ok
-}
-
 pub fn suite() runner.Suite {
   runner
     .suite("strings that share their bytes")
@@ -378,5 +214,4 @@ pub fn suite() runner.Suite {
     .test("comparing, slicing and dict keys see only the string", test_uses_of_strings_that_share)
     .test("tasks and closures", test_strings_of_tasks_and_closures)
     .test("the host reads only the string", test_host_reads_only_the_string)
-    .test("appends do not copy the string", test_appends_do_not_copy)
 }

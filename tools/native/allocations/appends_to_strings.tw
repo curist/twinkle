@@ -1,0 +1,139 @@
+// Appends to a string, each in a way of its own. The string has room, so an append makes a string that
+// shares the bytes. If one of these ways copied them, it would make one more object for each append.
+use @std.proc
+
+type Record = .{ text: String, count: Int }
+
+fn recursive(s: String, n: Int) String {
+  if n == 0 {
+    s
+  } else {
+    r := recursive(s.concat("ab"), n - 1)
+    r
+  }
+}
+
+fn maybe(s: String, i: Int) String? {
+  if i < 0 {
+    .None
+  } else {
+    .Some(s.concat("ab"))
+  }
+}
+
+// Each appends twice `n` bytes to `s`, in a way of its own.
+fn forms() Vector<(String, fn(String, Int) String)> {
+  [
+    (
+      "a loop",
+      fn(s, n) {
+        for _ in 0..n {
+          s = .concat("ab")
+        }
+        s
+      },
+    ),
+    (
+      "a loop that reads it",
+      fn(s, n) {
+        sum := 0
+        for i in 0..n {
+          s = .concat("ab")
+          sum = sum + s[i].to_int()
+        }
+        s.concat(sum.to_string().slice(0, 0))
+      },
+    ),
+    (
+      "two strings of a loop in turn",
+      fn(s, n) {
+        t := ""
+        for _ in 0..n {
+          t = s.concat("a")
+          s = t.concat("b")
+        }
+        s
+      },
+    ),
+    (
+      "a record",
+      fn(s, n) {
+        r := Record.{ text: s, count: 0 }
+        for _ in 0..n {
+          r.text = .concat("ab")
+          r.count = .inc()
+        }
+        r.text
+      },
+    ),
+    (
+      "a cell",
+      fn(s, n) {
+        c := Cell.new(s)
+        for _ in 0..n {
+          c.set("${c.get()}ab")
+        }
+        c.get()
+      },
+    ),
+    (
+      "a dict",
+      fn(s, n) {
+        d := Dict.new()
+        d["k"] = s
+        for _ in 0..n {
+          d["k"] = d.get("k").unwrap_or("").concat("ab")
+        }
+        d.get("k").unwrap_or("")
+      },
+    ),
+    (
+      "a vector",
+      fn(s, n) {
+        v := ["", s]
+        for _ in 0..n {
+          v[1] = .concat("ab")
+        }
+        v[1]
+      },
+    ),
+    ("recursion", fn(s, n) { recursive(s, n) }),
+    (
+      "fold",
+      fn(s, n) {
+        Vector.make(n, 0).fold(s, fn(t, _) { t.concat("ab") })
+      },
+    ),
+    (
+      "an option",
+      fn(s, n) {
+        for i in 0..n {
+          s = maybe(s, i).unwrap_or("")
+        }
+        s
+      },
+    ),
+    (
+      "a tuple",
+      fn(s, n) {
+        p := (s, 0)
+        for _ in 0..n {
+          (t, i) := p
+          p = (t.concat("ab"), i + 1)
+        }
+        (text, _) := p
+        text
+      },
+    ),
+  ]
+}
+
+n := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+for form in forms() {
+  (name, append) := form
+  s := append("start ", n)
+  println("${name}: ${s.len()} ${s.slice(0, 10)} ${s.slice(s.len() - 4, s.len())}")
+}
