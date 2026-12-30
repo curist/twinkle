@@ -21,11 +21,18 @@ use tests.helpers.collector_programs.{Edit}
 
 folder := proc.args()[1]
 
-fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
+// Writing takes longer than trying them: each mistake is in another place, so the whole program is compiled for each. What
+// does not depend on the mistake is made once or left out.
+
+// The same for all of them. The mistakes are in the program, which has a collector as well.
+collector := collector_in_c()
+
+fn write(name: String, edits: Vector<Edit>, has_traces: Bool) Result<Void, String> {
   artifacts := try collector_programs.compile("run", edits)
+  artifacts.strip_debug = !has_traces
   files := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
   write_c_files(
-    files.append(collector_in_c()),
+    files.append(collector),
     outside.none,
     path.join(folder, name),
     !artifacts.strip_debug,
@@ -37,7 +44,7 @@ fn write_mistakes() Result<Void, String> {
     case m.noticed {
       .ByTest(args, message) => {
         name := "mistake_${i}"
-        try write(name, m.edits).map_err(fn(message) {
+        try write(name, m.edits, false).map_err(fn(message) {
           "${m.name}: ${message}"
         })
         println("${name}\t${args.join(" ")}\t${message}\t${m.name}")
@@ -51,7 +58,7 @@ fn write_mistakes() Result<Void, String> {
 result := if proc.args().contains("mistakes") {
   write_mistakes()
 } else {
-  write("run", [])
+  write("run", [], true)
 }
 case result {
   .Ok(_) => {},

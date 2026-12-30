@@ -21,9 +21,15 @@
 #define SWITCH "blr %[f]"
 #define FIRST "x0"
 #define SECOND "x1"
-#define OTHERS "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30", "v0", "v1", "v2", "v3", \
+#define OTHERS "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30" X18, "v0", "v1", "v2", "v3", \
   "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"
 #define FUNCTION "x9"
+// Belongs to the system on macOS, and on Linux to whoever wants it.
+#ifdef __APPLE__
+#define X18
+#else
+#define X18 , "x18"
+#endif
 #else
 #define EACH(X) X(rbx) X(r12) X(r13) X(r14) X(r15)
 #define EACH_FLOAT(X)
