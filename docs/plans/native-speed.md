@@ -132,6 +132,8 @@ faster format did not help. So copying between heaps is not enough for the compi
 
 ## Compile time
 
-- [ ] Reuse results for modules that did not change. Only about a third of a build is reading and checking the source, so this is the large step
-  towards builds as fast as OCaml's
-- [ ] C output in parts, so that clang only compiles what changed
+- [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
+  the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
+  4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
+  dependency: an old result is used and nothing looks wrong. So a check that compares with a full build comes first
+- [x] C output in files that stay the same, so that clang only compiles what changed: 2.9 s instead of 18 s after a typical commit
