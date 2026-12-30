@@ -12,13 +12,12 @@ import argparse
 import os
 import platform
 import re
-import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, every, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, every, jobs, natively, outcome, read_c, write_c
 
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
@@ -186,7 +185,7 @@ def main():
             # A run that takes too long says nothing about a mistake.
             return {mode: got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')
                     for mode, got in outcomes.items()
-                    if got != want and (got[2] != -signal.SIGXCPU or name == NO_MISTAKE)}, 'nobody notices it'
+                    if got != want and (ended(got[2]) or name == NO_MISTAKE)}, 'nobody notices it'
 
         failed = 0
         runs = [(m, i, build) for build in args.builds.split(',') for i, m in enumerate(MISTAKES)

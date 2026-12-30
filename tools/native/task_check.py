@@ -15,10 +15,11 @@ import sys
 import tempfile
 import threading
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, natively, often, outcome
+from check import BUILDS, HERE, ROOT, copy_of_runtime, ended, natively, often, outcome
 
 # So long that only a program that waits for something that never comes reaches it.
 FAR_AWAY = 1200
+NO_END = 'no end'
 # So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
 MANY = [
@@ -91,13 +92,16 @@ CONVERSATIONS = [
 def converse(command, steps, limit=FAR_AWAY):
     """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    timer = threading.Timer(limit, p.kill)
+    at_the_limit = []
+    timer = threading.Timer(limit, lambda: (at_the_limit.append(True), p.kill()))
     timer.start()
     printed = b''
     try:
         for awaited, line in steps:
             while not printed.endswith(awaited.encode()):
                 byte = p.stdout.read(1)
+                if not byte and at_the_limit:
+                    return NO_END
                 if not byte:
                     return f'ended early: {printed}'
                 printed += byte
@@ -111,6 +115,8 @@ def converse(command, steps, limit=FAR_AWAY):
     finally:
         timer.cancel()
         p.kill()
+    if at_the_limit:
+        return NO_END
     return printed.decode().replace('\n', ' ').strip() + (f' (exit code {p.returncode})' if p.returncode else '')
 
 
@@ -210,7 +216,7 @@ def main():
             printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
             fine = b' 0 wrong' not in printed if 'switching' in source else printed != b'end\n' if 'stacks' in source else \
                 printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
-            expect(f'noticed: {name}', fine or (code, error), True)
+            expect(f'noticed: {name}', fine and ended(code) or (code, error), True)
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'
@@ -226,8 +232,8 @@ def main():
         case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
         problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
         expect('the text to change is there', problem, None)
-        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2'], f'{folder}/two_readers'), case]), steps, 60)
-        expect('noticed: two readers get the same input', printed != want, True)
+        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2', '-DTW_CHECK_WAITS'], f'{folder}/two_readers'), case]), steps, 60)
+        expect('noticed: two readers get the same input', printed not in (want, NO_END) or printed, True)
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:

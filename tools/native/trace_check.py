@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -282,7 +282,10 @@ class Check:
             return [f'the mistake "{name}": {reason}']
         exe = self.native(f'{TRACES}/{program}', f'mistake_{number}', OPTIONS[build], f'{copy}/build.sh', environment)
         for case in cases.split('|'):
-            if shown(natively([exe, case])) != self.wanted(program, case):
+            got = shown(natively([exe, case]))
+            if not ended(got[2]):
+                return [f'the mistake "{name}": the program has no end']
+            if got != self.wanted(program, case):
                 return []
         return [f'nobody notices the mistake "{name}"']
 

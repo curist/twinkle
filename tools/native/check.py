@@ -120,6 +120,12 @@ def not_killed(code):
         raise RuntimeError('the system killed a program, probably for lack of memory: try a smaller JOBS or TW_HEAP_MB')
 
 
+def ended(code):
+    """Whether a program ended by itself. One that reaches a limit has not shown any mistake: it has to say what is
+    wrong, and right away."""
+    return code not in (None, -signal.SIGXCPU, 128 + signal.SIGXCPU)
+
+
 def outcome(command, environment={}, limit=300):
     """Prints, message of the error, exit code."""
     try:
