@@ -3,11 +3,18 @@
 **Status:** design, not implemented.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
-There are two parts:
+It consists of small modules that ship with `twk`:
 
-1. **`@std.http`**, a small server and client that ship with `twk`.
-2. **A proof app** in `examples/web/`, with a router and an HTML library in ordinary
-   Twinkle. If it needs a private hook into the server, the core is wrong.
+| Module | What it is | What it knows of the others |
+|---|---|---|
+| `@std.http` | Request, response, and a server | JSON |
+| `@std.http.client` | Calls to other servers | The types of `@std.http` |
+| `@std.http.router` | A list of routes that becomes a `Handler` | The types of `@std.http` |
+| `@std.html` | HTML as values | Nothing; it renders to a `String` |
+| `@std.json` | JSON values, parsing and decoding | Nothing |
+
+A proof app in `examples/web/` uses all of them. None may need a private hook into another:
+anybody can write a router or an HTML library of their own that fits as well.
 
 ## Why
 
@@ -28,7 +35,8 @@ on a connection. The rules below exclude all three.
 
 * There is no current request, shared context, container, or implicit scope.
 * Handlers return a `Response`. Only the server touches the socket.
-* The core is plain data and plain functions.
+* Every module is plain data and plain functions, useful without the rest. See
+  [stdlib.md](stdlib.md) for the rule behind this.
 
 ## Goals and non-goals
 
@@ -92,9 +100,9 @@ passes the types on:
 | `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
 | `@std.http.request`, `@std.http.response` | The two types with their methods |
 | `@std.http.client` | Calling other servers |
+| `@std.http.router` | Routes |
 
-Methods work wherever a value is, so most programs import only `@std.http`, and the client
-if they need it.
+Methods work wherever a value is, so a small program imports only `@std.http`.
 
 ### Helpers
 
@@ -312,25 +320,7 @@ of what those routes share. Do not pass one record with everything to every hand
 signature would no longer say what it uses. The file that starts the server builds
 dependencies, passes them on, and closes them.
 
-## The proof app: `examples/web/`
-
-Six things, each with a test that calls the handler directly:
-
-1. an HTML page that lists users;
-2. a JSON endpoint with an ID in the path, with a 404 for an unknown one;
-3. a form that adds a user and redirects, and shows an error for an empty name;
-4. an SSE stream that sends the seconds since the start, every second (Twinkle has no
-   wall clock);
-5. deleting a user by the ID in the path, for an admin with a bearer token only. This one
-   uses path parameters and a provided `Admin` together;
-6. a page that shows data from another HTTP service, with a 502 if that fails or is too slow.
-   The example starts a second small server for this, so it needs no internet.
-
-Users live in a `Cell` behind a capability record. A few tests go through a real socket:
-simultaneous slow and fast requests, a trap that becomes a 500, a body that is too large, a
-client that leaves a stream, and shutdown.
-
-### Router
+## Routes: `@std.http.router`
 
 A list of routes that becomes a `Handler`:
 
@@ -354,7 +344,7 @@ from outside, so preflight never reaches the 405.
 Matching on path segments with `case`, as Gleam does, would be nicer, but `case` has no
 vector patterns. That is a separate language question.
 
-### HTML
+## HTML: `@std.html`
 
 One `Html` type, functions for elements, and methods for attributes:
 
@@ -378,6 +368,24 @@ fn page(users: Vector<User>) Html {
   those without a value. On anything but an element they trap, as that is a bug.
 * Void elements such as `br` and `input` take no children.
 * Nesting is not checked, and there is no CSS DSL.
+
+## The proof app: `examples/web/`
+
+Six things, each with a test that calls the handler directly:
+
+1. an HTML page that lists users;
+2. a JSON endpoint with an ID in the path, with a 404 for an unknown one;
+3. a form that adds a user and redirects, and shows an error for an empty name;
+4. an SSE stream that sends the seconds since the start, every second (Twinkle has no
+   wall clock);
+5. deleting a user by the ID in the path, for an admin with a bearer token only. This one
+   uses path parameters and a provided `Admin` together;
+6. a page that shows data from another HTTP service, with a 502 if that fails or is too slow.
+   The example starts a second small server for this, so it needs no internet.
+
+Users live in a `Cell` behind a capability record. A few tests go through a real socket:
+simultaneous slow and fast requests, a trap that becomes a 500, a body that is too large, a
+client that leaves a stream, and shutdown.
 
 ## Left to the builder
 
