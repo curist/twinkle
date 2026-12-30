@@ -1,0 +1,21 @@
+use @std.fs
+use @std.path
+use shapes.{Shape, area}
+type P = .{x:Int,y:Int}
+fn with_x(p: P, x: Int) P { P.{ x: x, y: p.y } } // a comment
+fn limit() Int { 10 }
+fn kind(n:Int)String{
+if n==1 {"one"} else if n==2 {"two"} else if n==3 { "three" } else {"many"}}
+p:=P.{x:1,y:2}
+q := with_x(p,3)
+xs := [1,2,3]
+xs1 := xs.append(4)
+xs2 := xs1.append(limit())
+i := 0
+for i < 3 { i = i + 1 }
+println("${xs2}".to_string())
+println(kind(q.x).concat("a\n").concat("b\n"))
+println(area(Shape.Circle(1.0)).to_string())
+
+
+println(path.join("a",    "ü"))

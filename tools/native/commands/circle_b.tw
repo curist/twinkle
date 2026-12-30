@@ -1,0 +1,2 @@
+use circle_a
+pub fn b(n: Int) Int { circle_a.a(n) }

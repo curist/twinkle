@@ -36,7 +36,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         suite = f'{folder}/suite'
         subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/main.tw', '-o', suite], check=True, cwd=ROOT,
-                       env={**clean, 'TWK': args.twk, 'TWINKLE_C_MISSING_HOSTS_TRAP': '1'})
+                       env={**clean, 'TWK': args.twk})
         for mode, environment in {'': {}, f', a collection every {args.every}': {**often(args.every), 'TW_GC_WORK_MB': '5000'}}.items():
             # Not a variable of the environment, because a container gets only some of them.
             command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', suite, '--verbose']

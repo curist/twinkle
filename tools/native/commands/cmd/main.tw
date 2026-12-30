@@ -1,0 +1,7 @@
+use shapes
+use shapes.{Shape}
+
+for s in [Shape.Circle(1.5), Shape.Square(2.0)] {
+  println("${s.name()}: ${s.area()}")
+}
+println(shapes.total([]))
