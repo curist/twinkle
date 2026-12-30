@@ -5,6 +5,7 @@
 
 use @std.date
 use @std.fs
+use @std.json
 use @std.path
 
 use compiler.fmt.formatter
@@ -30,7 +31,6 @@ use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
 use compiler.query.workspace_symbols as query_workspace_symbols
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action as lsp_code_action

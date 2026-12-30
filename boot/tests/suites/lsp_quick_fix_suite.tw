@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use tests.helpers.disk_project
 use tests.helpers.quick_fixes

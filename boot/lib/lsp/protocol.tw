@@ -1,6 +1,6 @@
 //! Minimal JSON-RPC/LSP protocol envelope helpers.
 
-use lib.json
+use @std.json
 
 pub type RequestId = { IntId(Int), StringId(String), NullId }
 

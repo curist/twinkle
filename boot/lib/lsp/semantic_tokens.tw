@@ -3,8 +3,9 @@
 //! Converts internal SemanticToken results into the LSP delta-encoded
 //! integer array format and builds the capability/legend JSON.
 
+use @std.json
+
 use compiler.query.semantic_tokens as query_semantic_tokens
-use lib.json
 use lib.text.line_index
 
 /// Build the semanticTokensProvider capability object for initialize.

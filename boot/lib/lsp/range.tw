@@ -2,7 +2,8 @@
 //!
 //! Used by diagnostics, hover, definition, and code action adapters.
 
-use lib.json
+use @std.json
+
 use lib.text.line_index
 
 pub fn range_to_json(range: line_index.TextRange) json.Json {

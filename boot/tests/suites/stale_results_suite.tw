@@ -1,6 +1,8 @@
 //! What an editor sees after an edit must be what a check from scratch finds.
 
 use @std.fs
+use @std.json
+use @std.json.{Json}
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -10,8 +12,6 @@ use compiler.query.diagnostics
 use compiler.query.hover
 use compiler.query.semantic
 use compiler.query.signature_help
-use lib.json
-use lib.json.{Json}
 use lib.lsp.server_core
 use tests.helpers.own_folder
 
@@ -223,9 +223,9 @@ fn run_check(c: Client) Client {
         json.field(
           "params",
           json.map2(
-            fn(file: String, messages: Vector<String>) { c.errors.set(file, messages.join("; ")) },
             json.field("uri", json.string()),
             json.field("diagnostics", json.list(json.field("message", json.string()))),
+            fn(file: String, messages: Vector<String>) { c.errors.set(file, messages.join("; ")) },
           ),
         ),
       )

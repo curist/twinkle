@@ -1,7 +1,8 @@
 //! LSP documentSymbol response adapter.
 
+use @std.json
+
 use compiler.query.document_symbols.{DocumentSymbol}
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

@@ -1,6 +1,6 @@
 //! What the client can do, as far as an answer of the server depends on it.
 
-use lib.json
+use @std.json
 
 pub type ClientCapabilities = .{
   // It shows the progress of long work.

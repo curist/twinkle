@@ -3,7 +3,8 @@
 //! Builds CodeAction, TextEdit, and WorkspaceEdit JSON objects for the
 //! textDocument/codeAction response.
 
-use lib.json
+use @std.json
+
 use lib.source.report.{FixEdit, SuggestedFix}
 use lib.text.line_index
 
@@ -63,7 +64,7 @@ pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector
         text_edit(byte_range_to_lsp_range(index, e.start, e.end), e.replacement)
       }
       edit := workspace_edit(uri, text_edits)
-      key := "${fix.title}\n${edit.stringify()}"
+      key := "${fix.title}\n${edit.to_string()}"
 
       if text_edits.len() == 0 or seen.has(key) {
         continue

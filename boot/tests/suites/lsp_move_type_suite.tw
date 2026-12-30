@@ -1,10 +1,10 @@
 //! The code action "Move `Position` to its own file", through the protocol: the edit is applied to
 //! the files, and the result must be a program without errors.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use lib.text.line_index
 use tests.helpers.disk_project

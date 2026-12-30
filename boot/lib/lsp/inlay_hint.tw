@@ -2,8 +2,9 @@
 //!
 //! Converts internal InlayHint results into LSP InlayHint[] JSON.
 
+use @std.json
+
 use compiler.query.inlay_hints as query_inlay_hints
-use lib.json
 use lib.text.line_index
 
 use .range.{position_to_json}

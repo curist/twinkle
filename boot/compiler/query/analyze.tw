@@ -6,6 +6,7 @@
 
 use @std.date
 use @std.fs
+use @std.json
 use @std.path
 use @std.proc
 
@@ -34,7 +35,6 @@ use compiler.resolver.{
 use compiler.signature_needs
 use compiler.unused_imports
 use compiler.unused_values
-use lib.json
 use lib.module.core_lib
 use lib.query.keys
 use lib.source.diagnostics as diag

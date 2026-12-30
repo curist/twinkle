@@ -14,12 +14,12 @@
 use @std.date
 use @std.io.stdin
 use @std.io.stdout
+use @std.json
 use @std.proc
 use @std.time
 
 use compiler.query.progress
 use lib.argparse.app.{ParseResult}
-use lib.json
 use lib.lsp.framing
 use lib.lsp.inbox
 use lib.lsp.protocol
@@ -313,7 +313,7 @@ fn progress_sink(links: Links, reports_progress: Bool) progress.ProgressSink {
 
 // Header and text in one piece.
 fn write_message(out: json.Json) {
-  stdout.write_text(framing.encode_message(out.stringify()))
+  stdout.write_text(framing.encode_message(out.to_string()))
 }
 
 fn begin_progress(count: Int) String {

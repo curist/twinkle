@@ -3,8 +3,9 @@
 //! Converts internal FoldingRange list into an LSP FoldingRange JSON array.
 //! Only emits ranges that span more than one line.
 
+use @std.json
+
 use compiler.query.folding_range as query
-use lib.json
 use lib.text.line_index
 
 pub fn folding_range_response(results: Vector<query.FoldingRange>, index: line_index.LineIndex) json.Json {

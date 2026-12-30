@@ -60,7 +60,7 @@ NATIVE = [
                               ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),
 ]
 # In the repository itself, which none of them changes.
-LARGE = [['fmt', '--check'], ['ir', 'boot/lib/json.tw', '--opt']]
+LARGE = [['fmt', '--check'], ['ir', 'boot/stdlib/json.tw', '--opt']]
 # These need more memory than a container has.
 LARGEST = [['check'], ['lint'], ['lint', 'boot/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']

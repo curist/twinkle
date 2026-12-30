@@ -4,8 +4,9 @@
 //! protocol edge that translates them into LSP ranges and publishDiagnostics
 //! notifications.
 
+use @std.json
+
 use compiler.query.diagnostics as query_diagnostics
-use lib.json
 use lib.lsp.protocol
 use lib.source.diagnostics as diag
 use lib.text.line_index

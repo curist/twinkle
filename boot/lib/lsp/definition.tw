@@ -2,8 +2,9 @@
 //!
 //! Converts internal DefinitionResult into an LSP Location JSON response.
 
+use @std.json
+
 use compiler.query.definition as query_definition
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

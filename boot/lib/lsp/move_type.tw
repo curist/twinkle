@@ -5,6 +5,7 @@
 //! cannot ask again gets the edit at once.
 
 use @std.fs
+use @std.json
 
 use compiler.ast.{Module}
 use compiler.lexer
@@ -14,7 +15,6 @@ use compiler.query.edit_check.{Program}
 use compiler.query.move_type.plan as planning
 use compiler.query.move_type.plan.{Source}
 use compiler.query.move_type.{Move, move_type}
-use lib.json
 use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action.{code_action, text_edit}
 use lib.lsp.range as lsp_range

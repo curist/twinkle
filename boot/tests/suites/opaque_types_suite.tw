@@ -1,9 +1,9 @@
 //! `pub opaque type`: only the module that declares the type can use its fields or variants.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project

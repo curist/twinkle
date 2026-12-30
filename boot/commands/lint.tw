@@ -5,6 +5,7 @@
 //! applies all rewrites, `--fix-<rule>` applies one. build/check never run this.
 
 use @std.fs
+use @std.json
 use @std.path
 use @std.proc
 
@@ -17,7 +18,6 @@ use compiler.query.cache as query_cache
 use compiler.query.progress as query_progress
 use lib.argparse.app.{ParseResult}
 use lib.argparse.style
-use lib.json
 use lib.module.loader
 use lib.project.context
 use lib.source.identity

@@ -1,7 +1,8 @@
 //! LSP rendering for rename: builds a `WorkspaceEdit` from the edits of a rename.
 
+use @std.json
+
 use compiler.query.edit_check.{FileEdit}
-use lib.json
 use lib.lsp.range as lsp_range
 use lib.text.line_index
 

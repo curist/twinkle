@@ -1,7 +1,8 @@
 //! Quick fixes as an editor gets them: the files are opened in a server, and the edits of the
 //! answer applied to the text.
 
-use lib.json
+use @std.json
+
 use lib.lsp.server_core
 use lib.text.line_index
 

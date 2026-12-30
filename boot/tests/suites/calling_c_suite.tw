@@ -1,11 +1,11 @@
 //! Blocks `extern "c"`: what may be declared, and what the rest of the program sees. Whether a declaration fits the
 //! header, and the calls themselves, are tested in tools/native/calls_check.py.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
 use compiler.parser
-use lib.json
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project
 use tests.helpers.quick_fixes

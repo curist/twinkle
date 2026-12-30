@@ -102,7 +102,6 @@ use .suites.iterator_loops_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lib_export_suite
-use .suites.stdlib_json_suite
 use .suites.line_index_suite
 use .suites.lines_and_statements_suite
 use .suites.linker_suite
@@ -213,6 +212,7 @@ use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
+use .suites.stdlib_json_suite
 use .suites.stdlib_math_suite
 use .suites.stdlib_net_suite
 use .suites.stdlib_path_suite

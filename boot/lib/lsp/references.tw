@@ -2,8 +2,9 @@
 //!
 //! Converts internal ReferenceLocation list into an LSP Location JSON array.
 
+use @std.json
+
 use compiler.query.references as query_references
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

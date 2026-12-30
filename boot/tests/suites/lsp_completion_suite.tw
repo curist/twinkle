@@ -1,6 +1,6 @@
+use @std.json
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.protocol
 use lib.lsp.server_core
 

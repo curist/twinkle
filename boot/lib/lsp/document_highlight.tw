@@ -3,8 +3,9 @@
 //! Converts internal DocumentHighlight list into an LSP DocumentHighlight JSON
 //! array.
 
+use @std.json
+
 use compiler.query.document_highlight as query
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

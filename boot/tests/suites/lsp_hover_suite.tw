@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol

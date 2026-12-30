@@ -8,11 +8,12 @@
 //! used by module_compiler for builds. Single-document analysis (no imports)
 //! remains self-contained here.
 
+use @std.json.{Json}
+
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
-use lib.json.{Json}
 use lib.query.keys
 use lib.source.diagnostics.{
   DiagKind, Severity, captured_rebind_title, has_errors, imported_rebind_title, missing_import_title,

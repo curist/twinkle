@@ -1,7 +1,8 @@
 //! LSP signatureHelp response adapter.
 
+use @std.json
+
 use compiler.query.signature_help.{SignatureHelpResult}
-use lib.json
 
 pub fn signature_help_response(result: SignatureHelpResult) json.Json {
   param_infos := json.array(collect label in result.param_labels {

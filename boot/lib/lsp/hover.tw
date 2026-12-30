@@ -2,8 +2,9 @@
 //!
 //! Converts internal HoverResult into LSP Hover JSON responses.
 
+use @std.json
+
 use compiler.query.hover as query_hover
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

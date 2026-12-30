@@ -2,8 +2,9 @@
 //!
 //! Returns a flat SymbolInformation[] array (not hierarchical DocumentSymbol).
 
+use @std.json
+
 use compiler.query.workspace_symbols.{WorkspaceSymbol}
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}

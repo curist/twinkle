@@ -2,7 +2,8 @@
 //!
 //! Converts internal CompletionItem records into LSP CompletionItem JSON.
 
-use lib.json
+use @std.json
+
 use lib.lsp.kinds.{CompletionKind}
 
 pub type CompletionItem = .{

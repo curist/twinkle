@@ -10,6 +10,8 @@
 //! check the file.
 
 use @std.fs
+use @std.json
+use @std.json.{Json}
 use @std.proc
 
 use compiler.imports
@@ -18,8 +20,6 @@ use compiler.query.cache.{Checked, Store}
 use compiler.query.hover as query_hover
 use compiler.query.semantic
 use compiler.tokens.{Token}
-use lib.json
-use lib.json.{Json}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
 use lib.source.diagnostics.{has_errors}
@@ -48,15 +48,15 @@ fn number(text: String) Int {
 
 fn step_decoder() json.Decoder<ReplayStep> {
   op := json.map3(
-    fn(kind: String, file: String, text: String) { Op.{ kind, file, text } },
     json.field("kind", json.string()),
     json.field("file", json.string()),
     json.field("text", json.string()),
+    fn(kind: String, file: String, text: String) { Op.{ kind, file, text } },
   )
   json.map2(
-    fn(name: String, ops: Vector<Op>) { ReplayStep.{ name, ops } },
     json.field("name", json.string()),
     json.field("ops", op.list()),
+    fn(name: String, ops: Vector<Op>) { ReplayStep.{ name, ops } },
   )
 }
 
@@ -300,9 +300,9 @@ fn hover_now(client: Client, uri: String, offset: Int) HoverNow {
 
   offset_of := fn(end: String) {
     position := json.map2(
-      fn(line: Int, character: Int) { line_index.Position.{ line, character } },
       json.field("line", json.int()),
       json.field("character", json.int()),
+      fn(line: Int, character: Int) { line_index.Position.{ line, character } },
     )
     found := result.decode(json.field("range", json.field(end, position))).ok().unwrap()
     index.position_to_byte_offset(found, .Utf16).unwrap()
