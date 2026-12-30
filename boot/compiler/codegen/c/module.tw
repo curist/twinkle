@@ -373,7 +373,7 @@ fn written_body(ctx: Context, f: FuncDef) (Vector<String>, Vector<RawLine>) {
 // ── Traces ─────────────────────────────────────────────────────────────
 
 // Changes whenever something in the source moves, so nothing else is in this file: the positions of all functions,
-// and the tables that `twk call-table` adds to the files `tables`.
+// and the tables that `lib.native.build` adds to the files `tables`.
 fn position_lines(
   ctx: Context,
   written: Dict<String, Written>,

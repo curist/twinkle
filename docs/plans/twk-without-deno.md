@@ -4,8 +4,7 @@
 the machine it builds native programs. The design is in [native-backend.md](../design/native-backend.md), the boundaries to other parts in
 [native-boundaries.md](native-boundaries.md).
 
-**Status:** steps 1 to 5 are built. What is left are the [open questions](#open-questions), and the two parts for which there is a place in `boot/lib/native`:
-tables for traces, when that branch is merged, and C libraries.
+**Status:** steps 1 to 5 are built, with traces. What is left are the [open questions](#open-questions), and C libraries, for which there is a place in `boot/lib/native`.
 
 ## What was missing
 
@@ -72,7 +71,7 @@ same code works on both sides:
   a library.
 - **Options.** `--system x86_64-linux-musl` for another system (`--target` chooses an entry of the project already), `--c-options "-O0 -g"` for clang, `--verbose` says what was compiled.
 - **The C compiler,** in the order of `build.sh`: `CC`, `zig cc`, `clang`. If there is none, an error that names all three.
-- **The runtime** (`tools/native/twinkle*.c` and `.h`) is embedded like the library, by the same generator, and so in both versions. The files are about 130 KB, or 35 KB compressed. boot.wasm has 7.7 MB, or 2.8 compressed. New files
+- **The runtime** (`tools/native/twinkle*.c` and `.h`) is embedded like the library, by the same generator, and so in both versions. The files are about 140 KB, or 39 KB compressed. New files
   beside `twinkle.h` come along without being listed. `TWINKLE_C_RUNTIME` names a folder that is taken instead, for work on the runtime.
 - **What clang reads** is in a folder of this build alone, which `twk` writes from memory. Nobody else can change it between the hash and the compiler. Clang runs in that folder and gets only relative paths,
   so its name is in no object.
@@ -84,18 +83,20 @@ same code works on both sides:
   goes in between, it is compiled. Nothing is locked.
 - **One code path** for both versions: all of it is Twinkle, on top of step 3.
 
-**Places for others:**
+**Traces.** Files with positions take three steps: assembly from clang, a table of the calls, which `twk` adds in the same process, then the object. The version of the tables is in the key of these files only.
+The program that shows errors is 880 KB of C, too much to embed, and a build of the compiler would need the result of another one. So its sources in Twinkle are embedded, 53 KB or 16 KB compressed, and become C on each
+build (`boot/compiler/native_renderer.tw`). Its objects are in the store like all others. `--strip-debug` leaves all of it out.
 
-- **Traces.** On that branch some files take three steps: assembly from clang, a table added by `twk call-table`, then the object. Here a file has a list of what happens to it, and that list belongs to the key. The table is made
-  in the same process, and needs no second `twk`. The renderer for traces is a folder of C, 870 KB, which would be too much to embed. Proposal: embed its few sources in Twinkle, compile them when they are needed, and keep the
-  objects in the store like all others.
+**What embedding costs:** boot.wasm is 6.4 MB, or 2.2 MB compressed. That is 320 KB more than without this plan, or 95 KB compressed. More than half of it are the files of the runtime and the sources of that program.
+
+**A place for others:**
+
 - **C libraries.** The build takes a list of further C files and a list of link options, empty so far. For a file from outside, the text that counts is what comes out of the preprocessor, because nobody knows which headers it reads.
 
 ### 5. `build.sh`
 
 It becomes a thin caller of `twk`: it sets the runtime folder and the store of the repository, and turns `--check` into options. So the tests of the native backend all go through the new code. `twk build --native` therefore also takes a folder of
-`--c-files`, and a single file of C, as the script does. What the traces branch changes in the script moves into `twk` when that branch is merged.
-An option for clang cannot have a space in it any more, which nothing needed so far.
+`--c-files`, and a single file of C, as the script does. An option for clang cannot have a space in it any more, which nothing needed so far.
 
 ## Tests
 
@@ -110,4 +111,6 @@ An option for clang cannot have a space in it any more, which nothing needed so 
 
 1. `twk run` and `twk test` natively, as proposed in step 2?
 2. Is one store for the whole user right, or one in `target/` of each project?
-3. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?
+3. Making the C of the program that shows errors takes 1.4 billion instructions of the native `twk` on each build. A small program without traces takes 0.9 in total, and the compiler 65. The C could stay in the store, under a hash of the
+   compiler itself. Proposal: do that when small programs are built often, as with `twk run` in question 1.
+4. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?
