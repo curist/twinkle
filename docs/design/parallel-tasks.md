@@ -177,7 +177,7 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 
 ### How it is built
 
-- A program that starts tasks (it calls `Task.spawn`, or takes it as a value) is compiled with `Switches.Anywhere` (`anf.tw`), any other with `.AtWaits`. All that differs asks for this, with a `case`. Wasm programs are always `.AtWaits`.
+- A program that starts tasks (also through a value: that is a closure with the call inside) is compiled with `Switches.Anywhere` (`anf.tw`), any other with `.AtWaits`. All that differs asks for this, with a `case`. Wasm programs are always `.AtWaits`.
 - What is shared says so where it is defined: `writes` of `FieldDef` and `GlobalDef` in `wasm_ir.tw`. The C for it are the macros in `twinkle_shared.h`.
 - Taking room is another version of the function that appends, only for these programs (`runtime/shared_room.tw`). It looks at the tail once, and the new tail is complete before a header has it.
 - The memory for buffers is behind a lock (`runtime/locked_memory.tw`), which waits by trying again, as the one who has it never waits. A task that fails in there gives it back.
