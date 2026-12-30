@@ -1,0 +1,220 @@
+//! `@std.http.router`: which route answers, and what happens if there is none.
+
+use @std.http.params
+use @std.http.params.{Params}
+use @std.http.request
+use @std.http.router
+use @std.http
+use @std.http.{Handler, Method, Request, Response}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+fn named(name: String) fn(Params) Handler {
+  fn(params) {
+    fn(req) {
+      http.text("${name} ${params.get("id").unwrap_or("-")} ${req.method}")
+    }
+  }
+}
+
+fn app() Handler {
+  router.new([
+    router.get("/", named("home")),
+    router.get("/users", named("list")),
+    router.post("/users", named("add")),
+    router.get("/users/new", named("new")),
+    router.get("/users/:id", named("show")),
+    router.put("/users/:id", named("put")),
+    router.patch("/users/:id", named("patch")),
+    router.delete("/users/:id", named("delete")),
+    router.get("/users/:id/", named("slash")),
+    router.route(.Other("PURGE"), "/cache", named("purge")),
+    router.route(.Head, "/big", named("head only")),
+    router.get("/big", named("big")),
+    router.get("/a b/é", named("letters")),
+  ])
+}
+
+fn show(res: Response) String {
+  allow := case res.header("Allow") {
+    .Some(methods) => " [${methods}]",
+    .None => "",
+  }
+  "${res.status.to_int()} ${res.body_text().unwrap()}${allow}"
+}
+
+fn ask(method: Method, target: String) String {
+  show(app()(request.new(method, target)))
+}
+
+// A provider as in docs/design/web.md: it takes a handler with one more argument, and gives back an ordinary one.
+fn with_user(next: fn(String, Request) Response) Handler {
+  fn(req) {
+    case req.header("User") {
+      .Some(user) => next(user, req),
+      .None => http.empty(.Unauthorized),
+    }
+  }
+}
+
+fn mistake(make: fn() Handler) String {
+  case Task.spawn(fn() { show(make()(request.new(.Get, "/"))) }).try_await() {
+    .Ok(answer) => "no mistake: ${answer}",
+    .Err(message) => message,
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http.router")
+    .test(
+      "the route of a path and a method",
+      fn() {
+        cases: Vector<(Method, String, String)> = [
+          (.Get, "/", "200 home - GET"),
+          (.Get, "/users", "200 list - GET"),
+          (.Post, "/users", "200 add - POST"),
+          (.Get, "/users/7", "200 show 7 GET"),
+          (.Put, "/users/7", "200 put 7 PUT"),
+          (.Patch, "/users/7", "200 patch 7 PATCH"),
+          (.Delete, "/users/7", "200 delete 7 DELETE"),
+          (.Other("PURGE"), "/cache", "200 purge - PURGE"),
+          (.Get, "/users/7?id=8", "200 show 7 GET"),
+        ]
+        for (method, target, wanted) in cases {
+          try assert.equal(ask(method, target), wanted)
+        }
+        .Ok
+      },
+    )
+    .test(
+      "the first route that fits wins",
+      fn() {
+        try assert.equal(ask(.Get, "/users/new"), "200 new - GET")
+
+        // This path has a route with this method only further down.
+        try assert.equal(ask(.Delete, "/users/new"), "200 delete new DELETE")
+        .Ok
+      },
+    )
+    .test(
+      "a path without a route",
+      fn() {
+        for target in ["/x", "/users/7/x", "//", "/users//", "/users/", "/USERS", "/users/7//"] {
+          try assert.equal(ask(.Get, target), "404 404 Not Found")
+        }
+        try assert.equal(show(router.new([])(request.new(.Get, "/"))), "404 404 Not Found")
+        .Ok
+      },
+    )
+    .test(
+      "a slash at the end is part of the path",
+      fn() {
+        try assert.equal(ask(.Get, "/users/7/"), "200 slash 7 GET")
+        .Ok
+      },
+    )
+    .test(
+      "a path with other methods",
+      fn() {
+        try assert.equal(ask(.Delete, "/users"), "405 405 Method Not Allowed [GET, HEAD, POST]")
+        try assert.equal(
+          ask(.Post, "/users/7"),
+          "405 405 Method Not Allowed [GET, HEAD, PUT, PATCH, DELETE]",
+        )
+        try assert.equal(ask(.Options, "/big"), "405 405 Method Not Allowed [HEAD, GET]")
+        try assert.equal(ask(.Get, "/cache"), "405 405 Method Not Allowed [PURGE]")
+        try assert.equal(
+          ask(.Post, "/users/new"),
+          "405 405 Method Not Allowed [GET, HEAD, PUT, PATCH, DELETE]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "HEAD falls back to GET",
+      fn() {
+        try assert.equal(ask(.Head, "/users/7"), "200 show 7 HEAD")
+        try assert.equal(ask(.Head, "/big"), "200 head only - HEAD")
+        try assert.equal(ask(.Head, "/cache"), "405 405 Method Not Allowed [PURGE]")
+        .Ok
+      },
+    )
+    .test(
+      "parameters and names are decoded",
+      fn() {
+        try assert.equal(ask(.Get, "/users/a%2Fb%20c"), "200 show a/b c GET")
+        try assert.equal(ask(.Get, "/a%20b/%C3%A9"), "200 letters - GET")
+        try assert.equal(ask(.Get, "/users/%"), "400 400 Bad Request")
+        try assert.equal(ask(.Options, "*"), "400 400 Bad Request")
+        .Ok
+      },
+    )
+    .test(
+      "several parameters",
+      fn() {
+        both := router.new([
+          router.get(
+            "/:a/x/:b",
+            fn(p) {
+              fn(_) {
+                http.text("${p.get("a")} ${p.get("b")} ${p.get("c")}")
+              }
+            },
+          ),
+        ])
+        try assert.equal(show(both(request.new(.Get, "/1/x/2"))), "200 Some(1) Some(2) None")
+        .Ok
+      },
+    )
+    .test(
+      "middleware fits around one route",
+      fn() {
+        guarded := router.new([
+          router.get(
+            "/notes/:id",
+            fn(p) {
+              with_user(fn(user, _) {
+                http.text("${user} ${p.get("id").unwrap()}")
+              })
+            },
+          ),
+        ])
+        req := request.new(.Get, "/notes/3")
+        try assert.equal(show(guarded(req)), "401 ")
+        req.headers = [.{ name: "User", value: "ada" }]
+        try assert.equal(show(guarded(req)), "200 ada 3")
+        .Ok
+      },
+    )
+    .test(
+      "parameters for tests of what takes them",
+      fn() {
+        given := params.from([("id", "7"), ("name", "x")])
+        try assert.equal(given.get("id"), .Some("7"))
+        try assert.equal(given.get("other"), .None)
+        try assert.equal(show(named("n")(given)(request.new(.Get, "/"))), "200 n 7 GET")
+        .Ok
+      },
+    )
+    .test(
+      "a wrong pattern is found when the app is built",
+      fn() {
+        for (pattern, wanted) in [
+          ("users", "has to begin with `/`"),
+          ("", "has to begin with `/`"),
+          ("/:", "a parameter without a name"),
+          ("/a/:/b", "a parameter without a name"),
+          ("/:id/x/:id", "two parameters `id`"),
+        ] {
+          try assert.str_contains(
+            mistake(fn() {
+              router.new([router.get(pattern, named("x"))])
+            }),
+            wanted,
+          )
+        }
+        .Ok
+      },
+    )
+}

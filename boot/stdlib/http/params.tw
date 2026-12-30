@@ -1,0 +1,17 @@
+//! The parts of a path that a route leaves open, by their names. A module of its own, since `get` of the router makes a route.
+
+pub opaque type Params = .{ values: Dict<String, String> }
+
+/// Parameters without a router, for tests: `params.from([("id", "7")])`.
+pub fn from(pairs: Vector<(String, String)>) Params {
+  values: Dict<String, String> = Dict.new()
+  for (name, value) in pairs {
+    values[name] = value
+  }
+  .{ values }
+}
+
+/// For the route `/users/:id` and the path `/users/a%20b`, `get("id")` is "a b". `.None` if the route has no such name.
+pub fn get(p: Params, name: String) String? {
+  p.values[name]
+}
