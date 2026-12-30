@@ -107,12 +107,12 @@ type Cell<T>
 fn Cell.new<T>(initial: T) Cell<T>
 fn Cell.get<T>(cell: Cell<T>) T
 fn Cell.set<T>(cell: Cell<T>, value: T) Void
-fn Cell.update<T>(cell: Cell<T>, f: fn(T) T) Void
+fn Cell.update<T>(cell: Cell<T>, f: fn(T) T) T
 ```
 
 * `Cell<T>` is mutable and aliasable.
 * The payload `T` is still an ordinary immutable value.
-* `Cell.set` and `Cell.update` are side effects.
+* `Cell.set` and `Cell.update` are side effects. `Cell.update` also returns the value that it stored.
 * Update sugar (`x.y = ...`, `arr[i] = ...`) never mutates a cell implicitly.
 
 ```tw

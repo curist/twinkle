@@ -11,7 +11,7 @@ header: String =
   \\type Log<T> = .{ xs: Vector<T>, writes: Int }
   \\type Box<C> = .{ items: C, n: Int }
   \\trace: Cell<Vector<String>> = Cell.new([])
-  \\fn note(what: String) Void { trace.update(fn(t) { t.append(what) }) }
+  \\fn note(what: String) Void { _ := trace.update(fn(t) { t.append(what) }) }
   \\fn traced(n: Int) Int {
   \\  note(n.to_string())
   \\  n

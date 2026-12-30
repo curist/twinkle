@@ -12,11 +12,11 @@ held: Cell<Kept> = Cell.new(.Nothing)
 log: Cell<String> = Cell.new("")
 
 fn note(s: String) Void {
-  log.update(fn(old) { old.concat(s).concat(" ") })
+  _ := log.update(fn(old) { old.concat(s).concat(" ") })
 }
 
 fn keep(v: Vector<Int>) Void {
-  kept.update(fn(old) { old.append(v) })
+  _ := kept.update(fn(old) { old.append(v) })
 }
 
 fn keep_state(s: State) Void {

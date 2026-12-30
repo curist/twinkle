@@ -5791,7 +5791,7 @@ fn emit_cell_update_intrinsic(
         ));
 
         instrs.push(Instr::StructSet(cell_sym, 0));
-        instrs.extend(emit_void_value(Some(bind_ty)));
+        instrs.extend(emit_cell_get_intrinsic(&args[..1], bind_ty, ctx));
         return instrs;
     }
 
@@ -5812,7 +5812,7 @@ fn emit_cell_update_intrinsic(
     instrs.push(Instr::CallRef(T_CLOSURE_FUNC.to_string()));
 
     instrs.push(Instr::ArraySet(T_ARRAY.to_string()));
-    instrs.extend(emit_void_value(Some(bind_ty)));
+    instrs.extend(emit_cell_get_intrinsic(&args[..1], bind_ty, ctx));
     instrs
 }
 

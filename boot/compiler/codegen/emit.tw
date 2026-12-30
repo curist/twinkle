@@ -2878,7 +2878,7 @@ fn emit_intrinsic_call(
     .CellNew => emit_intrinsic_cell_new(args, result_idx, result_mono, ctx, buf),
     .CellGet => emit_intrinsic_cell_get(args, result_idx, result_mono, ctx, buf),
     .CellSet => emit_intrinsic_cell_set(args, result_idx, ctx, buf),
-    .CellUpdate => emit_intrinsic_cell_update(args, result_idx, ctx, buf),
+    .CellUpdate => emit_intrinsic_cell_update(args, result_idx, result_mono, ctx, buf),
     .RangeFrom => emit_intrinsic_range_from(args, result_idx, result_mono, ctx, buf),
     .Range => emit_intrinsic_range(args, result_idx, result_mono, ctx, buf),
     .RangeStep => emit_intrinsic_range_step(args, result_idx, result_mono, ctx, buf),
@@ -3538,10 +3538,11 @@ fn emit_intrinsic_cell_set(
 fn emit_intrinsic_cell_update(
   args: Vector<PreparedAtom>,
   result_idx: Int,
+  result_mono: MonoType,
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // cell_update(cell, fn(T) T) — apply function to cell value, store result
+  // cell_update(cell, fn(T) T) — apply function to cell value, store and return result
   cell_mono := require_typed_record_atom(args[0], ctx, "emit_intrinsic_cell_update")
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
@@ -3565,11 +3566,7 @@ fn emit_intrinsic_cell_update(
   } else {
     buf10
   }
-  buf11
-    .append(.StructSet(sym, 0))
-    .append(.I32Const(0))
-    .append(.RefI31)
-    .append(.LocalSet(result_idx)) // return void
+  emit_intrinsic_cell_get([args[0]], result_idx, result_mono, ctx, buf11.append(.StructSet(sym, 0)))
 }
 
 // ── Task intrinsics (stackful, JSPI backend) ─────────────────────────

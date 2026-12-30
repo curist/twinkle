@@ -1973,13 +1973,13 @@ impl<'a> EmitCtx<'a> {
                             args: vec![args[0].clone()],
                         })
                     }
-                    id if id == ids::CELL_GET => match self.infer_atom_mono(args.first()?)? {
+                    id if id == ids::CELL_GET || id == ids::CELL_UPDATE => match self.infer_atom_mono(args.first()?)? {
                         MonoType::Named { type_id, args } if type_id == CELL_TYPE_ID => {
                             args.into_iter().next()
                         }
                         _ => None,
                     },
-                    id if id == ids::CELL_SET || id == ids::CELL_UPDATE => Some(MonoType::Void),
+                    id if id == ids::CELL_SET => Some(MonoType::Void),
                     id if id == ids::BYTE_TO_INT => Some(MonoType::Int),
                     id if id == ids::FLOAT_BITS => Some(MonoType::Int),
                     id if id == ids::INT_TO_FLOAT => Some(MonoType::Float),

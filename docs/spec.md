@@ -723,7 +723,7 @@ annotation. It makes no difference what else is annotated:
 
 ```tw
 names: Cell<Vector<String>> = Cell.new([])   // an error without the type
-fn add(name: String) Void { names.update(fn(all) { all.append(name) }) }
+fn add(name: String) Void { _ := names.update(fn(all) { all.append(name) }) }
 add("ada")
 println("${names.get()[0].len()}")
 ```
@@ -1498,7 +1498,8 @@ of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2)
 If multiple names refer to the same cell, an update through one is visible through
 all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
 change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
-rebuild-and-rebind. Its operations (`Cell.new`/`get`/`set`/`update`) are in
+rebuild-and-rebind. `update` returns the value that it stored. The operations
+(`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
 
 ### 13.7 Tuples
