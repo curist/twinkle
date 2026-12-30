@@ -18,7 +18,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, IN_ORDER, LIMIT, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -93,8 +93,8 @@ MISTAKES = [
 def shown(command, colors=False, environment={}, feed=None):
     """What the program prints, all of what it writes for errors, and its exit code."""
     environment = {'TW_HEAP_MB': '2000', **os.environ, 'NO_COLOR': '' if colors else '1', **environment}
-    p = subprocess.run(limited(command, 120), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=2400)
-    not_killed(p.returncode)
+    p = subprocess.run(limited(command, LIMIT), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=20 * LIMIT)
+    not_killed(p.returncode, command)
     return p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace'), p.returncode
 
 

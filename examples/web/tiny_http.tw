@@ -172,7 +172,7 @@ pub fn serve(l: Listener, app: Handler) Void {
   for true {
     case l.accept() {
       .Some(conn) => Task.spawn(fn() {
-        serve_connection(over_net(conn), app)
+        over_net(conn).serve_connection(app)
         conn.close()
       }),
       .None => break,
@@ -196,7 +196,7 @@ pub fn serve_connection(conn: Connection, app: Handler) Void {
         }
       },
       .Bad(status) => {
-        refuse(conn, status)
+        conn.refuse(status)
         return
       },
       .More => case conn.read(patience_MS) {
@@ -208,7 +208,7 @@ pub fn serve_connection(conn: Connection, app: Handler) Void {
         },
         .Err(.Timeout) => {
           if !bytes.is_empty() {
-            refuse(conn, .RequestTimeout)
+            conn.refuse(.RequestTimeout)
           }
           return
         },
@@ -238,7 +238,7 @@ fn answer_of(app: Handler, req: Request) Response {
 
 fn refuse(conn: Connection, status: Status) Void {
   case conn.write(text(status, "${status}\n").render(false)) {
-    .Ok(_) => read_the_rest(conn),
+    .Ok(_) => conn.read_the_rest(),
     .Err(_) => {},
   }
 }

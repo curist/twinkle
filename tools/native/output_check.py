@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, limited, natively, not_killed
+from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, LIMIT, limited, natively, not_killed
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'No space left on device'
@@ -144,9 +144,9 @@ def main():
             script = SHELL % PLACES[place].replace('"$@"', '"$@" "$d/effect"')
             here = '/dev/full' if native and LINUX else full
             whole = ['sh', '-c', f'full=$1; shift; {script}', 'sh', here, *command, case]
-            run = subprocess.run(natively(limited(whole, 100)) if native else limited(whole, 100), capture_output=True, text=True,
+            run = subprocess.run(natively(limited(whole, LIMIT)) if native else limited(whole, LIMIT), capture_output=True, text=True,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '500'}, stdin=subprocess.DEVNULL)
-            not_killed(run.returncode)
+            not_killed(run.returncode, whole)
             code, *rest = run.stdout.split('\n')
             effect = rest[:1] == ['effect']
             error = re.search(r'^error: (.*)$', run.stdout, re.M)
