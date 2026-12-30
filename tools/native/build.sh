@@ -81,9 +81,10 @@ else
 fi
 # Floats: no `a * b + c` in one step, which would round differently. Aliasing: objects are
 # read through different struct types. Whether `char` has a sign depends on the system otherwise.
-# The last one keeps the place of this folder out of what is compiled.
+# The last two keep the place of this folder, and the temporary one where clang runs, out of what is compiled.
+# Zig writes the second into each program for Linux, also without -g.
 options=(-std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off -fno-strict-aliasing
-  -fsigned-char -ffile-prefix-map="$here"=.)
+  -fsigned-char -ffile-prefix-map="$here"=. -fdebug-compilation-dir=.)
 clang=("${cc[@]}" "${options[@]}" -I "$here")
 
 out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
@@ -151,7 +152,9 @@ if [ -s "$temporary/missing" ]; then
       name="${*: -2:1}" key="${*: -1}"
       "${@:1:$#-2}" -c "$name" -o "$objects/$key.new" || exit 255
       mv "$objects/$key.new" "$objects/$key"
-      ln -f "$objects/$key" "$store/$key"' bash "${clang[@]}"
+      # Another build can make the same file now, and `ln -f` fails if it does so between its two steps.
+      ln "$objects/$key" "$objects/$key.new"
+      mv -f "$objects/$key.new" "$store/$key"' bash "${clang[@]}"
   # Keeps what was used last. Folders are of builds that run, or of some that somebody ended. Other builds do the same
   # at the same time, so what is listed can be gone already. That is no error of this build.
   {

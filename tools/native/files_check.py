@@ -134,7 +134,9 @@ def main():
         report('another option', '' if len(names) == of else f'compiles {len(names)} of {of}')
         runtime = f'{folder}/runtime'
         copy_of_runtime(runtime)
-        names, of, copied = build('copy', store, script=f'{runtime}/build.sh')
+        # With the same C library for Linux: the one that zig makes in another cache has other bytes.
+        cache = os.environ.get('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
+        names, of, copied = build('copy', store, script=f'{runtime}/build.sh', ZIG_GLOBAL_CACHE_DIR=cache)
         report('the runtime in another folder', f'compiles {names}' if names else '' if copied == program else 'other bytes')
         with open(f'{runtime}/twinkle_host.h', 'a') as f:
             f.write('// Nothing.\n')
@@ -152,6 +154,8 @@ def main():
         # Stands for clang and does something else at the first file that it compiles.
         def clang(name, act):
             real = 'zig cc' if shutil.which('zig') else 'clang'
+            if os.environ.get('NATIVE_TARGET'):
+                real += f' -target {os.environ["NATIVE_TARGET"]}'
             path = f'{folder}/{name}'
             with open(path, 'w') as f:
                 f.write(f'#!/usr/bin/env bash\nif [[ " $* " == *" -c "* ]] && mkdir "{path}.once" 2>/dev/null; then\n'
