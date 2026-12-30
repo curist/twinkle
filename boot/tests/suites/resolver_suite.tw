@@ -800,6 +800,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver
@@ -1225,6 +1226,7 @@ pub fn suite() runner.Suite {
           def: .None,
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env = .add_type(e1, "Foo")
@@ -1234,6 +1236,7 @@ pub fn suite() runner.Suite {
           def: .None,
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env = .add_type(e2, "Bar")
@@ -1253,6 +1256,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("geom.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver.empty_env().register_type_entry(entry, "geom.Support")
@@ -1734,6 +1738,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         sig := resolver.FunctionSig.{
@@ -1773,6 +1778,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         outer_entry := resolver.TypeEntry.{
@@ -1792,6 +1798,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         sig := resolver.FunctionSig.{
@@ -1839,6 +1846,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         wrapper_entry := resolver.TypeEntry.{
@@ -1858,6 +1866,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         parsed := parser.parse("pub type Wrapper = .{ inner: Int }", 0)
@@ -1927,6 +1936,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         make_sig := resolver.FunctionSig.{
@@ -2019,6 +2029,7 @@ pub fn suite() runner.Suite {
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         sig := resolver.FunctionSig.{

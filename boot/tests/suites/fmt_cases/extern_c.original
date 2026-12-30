@@ -1,0 +1,15 @@
+extern "c"   lib  from "lib.h"  {
+      type Db   from "struct db"
+  type Plain
+  // About open.
+  /// Opens it.
+  fn open(path:String,out db:Db?,out:CInt)Int from   "db_open" // behind
+  fn close( db : Db )
+
+  fn a_function_with_many_parameters(first: String, second: String, third: Int, out fourth: Int) Int from "other_name"
+}
+pub extern "c" lib from "lib.h" { fn g(from: Int) }
+extern "c" lib from "other.h" { fn h() String? }
+extern "c" lib from "other.h" { fn i() }
+extern "c" empty from "sys/none.h" {}
+extern js fn f(out: Int)

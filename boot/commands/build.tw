@@ -11,6 +11,7 @@ use @std.path
 use @std.proc
 
 use commands.c_files.{write_c_files}
+use commands.c_libraries.{can_be_wasm, outside_of}
 use commands.common.{
   format_analysis_diags_with_env, format_compile_error, fs_error_message, print_new_warnings,
   unique_analysis_diags,
@@ -22,6 +23,7 @@ use lib.argparse.app.{ParseResult}
 use lib.module.core_lib
 use lib.module.loader
 use lib.native.command as native
+use lib.native.outside.{Outside}
 use lib.native.request.{Written}
 use lib.project.bundle
 use lib.project.context
@@ -198,8 +200,7 @@ fn build_from_c(file: String, parsed: ParseResult) Bool {
       eprintln("error: ${message}")
       false
     },
-    (.Some(out), .Ok((program, traced))) => ensure_parent(out)
-      and native.build_program(program, traced, out, parsed),
+    (.Some(out), .Ok(source)) => ensure_parent(out) and source.build_program(out, parsed),
   }
 }
 
@@ -345,7 +346,8 @@ fn build_to(
   ok := case out {
     .CFiles(folder) => write_c(artifacts, folder),
     .Program(out) => ensure_parent(out) and build_native(artifacts, out, parsed),
-    .File(out) => ensure_parent(out)
+    .File(out) => can_be_wasm(artifacts)
+      and ensure_parent(out)
       and if path.extension(out) == ".wasm" {
         write_wasm(artifacts, out)
       } else {
@@ -387,6 +389,10 @@ fn build_lib_bundles(
   }
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
+
+  if !can_be_wasm(artifacts) {
+    return .{ ok: false, seen_diags }
+  }
 
   bundle_root := context.bundle_dir(root, name)
   raw_path := path.join(bundle_root, "${name}.lib.wasm")
@@ -587,12 +593,13 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
   }
 }
 
-// The C of a program. It has to be one that needs nothing without a version in C.
+// The C of a program, and what it needs besides. It has to be a program that needs nothing without a version in C.
 // TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions that do not exist in C end the
 // program.
-fn c_of(artifacts: PipelineArtifacts) Vector<CFile>? {
+fn c_of(artifacts: PipelineArtifacts) (Vector<CFile>, Outside)? {
+  outside := try outside_of(artifacts)
   case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
-    .Ok(files) => .Some(files),
+    .Ok(files) => .Some((files, outside)),
     .Err(problems) => {
       for problem in problems {
         eprintln("error: the C backend has ${problem}")
@@ -604,9 +611,10 @@ fn c_of(artifacts: PipelineArtifacts) Vector<CFile>? {
 
 fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) Bool {
   case c_of(artifacts) {
-    .Some(files) => {
+    .Some((files, outside)) => {
       own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
-      native.build_program(.Files(own), !artifacts.strip_debug, out, parsed)
+      source := native.Source.{ program: .Files(own), traced: !artifacts.strip_debug, outside }
+      source.build_program(out, parsed)
     },
     .None => false,
   }
@@ -614,7 +622,7 @@ fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) 
 
 fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
   case c_of(artifacts) {
-    .Some(files) => case write_c_files(files, folder, !artifacts.strip_debug) {
+    .Some((files, outside)) => case write_c_files(files, outside, folder, !artifacts.strip_debug) {
       .Ok(_) => {
         println("C output: ${folder}")
         true

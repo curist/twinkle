@@ -13,7 +13,7 @@
 
 // Goes up when code from the compiler and this folder change together. Each program has the number that its compiler
 // knows, from boot/compiler/codegen/c/module.tw, and clang refuses it if it is not this one.
-#define TW_RUNTIME_VERSION 1
+#define TW_RUNTIME_VERSION 2
 
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
@@ -547,14 +547,15 @@ TW_INLINE void tw_need_room(void) {
 
 // What a `Task` or a `Channel` of the program refers to, and what these need. The compiler does not know these types, but
 // it puts them into the table of types, before its own.
-enum { TW_TASK = 1, TW_FAILURE, TW_BYTES, TW_CHANNEL, TW_VALUES, TW_LAST_OF_TASKS = TW_VALUES };
-#define TW_TASK_TYPE_NAMES "task", "failure", "bytes", "channel", "values"
+enum { TW_TASK = 1, TW_FAILURE, TW_BYTES, TW_CHANNEL, TW_VALUES, TW_LAST_OF_TASKS = TW_VALUES, TW_POINTER };
+#define TW_TASK_TYPE_NAMES "task", "failure", "bytes", "channel", "values", "pointer"
 #define TW_TASK_TYPES                                                                                       \
   [TW_TASK] = {sizeof(struct tw_task), 0, 2, TW_OFFSETS(0)},                                                \
   [TW_FAILURE] = {sizeof(struct tw_failure), 0, 1, TW_OFFSETS(2)},                                          \
   [TW_BYTES] = {sizeof(struct tw_bytes), 1, 0, 0},                                                          \
   [TW_CHANNEL] = {sizeof(struct tw_channel), 0, 1, TW_OFFSETS(3)},                                          \
-  [TW_VALUES] = {sizeof(struct tw_values), sizeof(tw_ref), 1, 0}
+  [TW_VALUES] = {sizeof(struct tw_values), sizeof(tw_ref), 1, 0},                                           \
+  [TW_POINTER] = {sizeof(struct tw_pointer), 0, 0, 0}
 #define TW_TASK_OFFSETS                                                                                     \
   offsetof(struct tw_task, result), offsetof(struct tw_task, failure), offsetof(struct tw_failure, message), \
       offsetof(struct tw_channel, values)
@@ -592,6 +593,11 @@ struct tw_channel {
 struct tw_values {
   uint64_t header;
   tw_ref at[];
+};
+// An address that a C library gave to the program, see twinkle_calls.h. The collector does not follow it.
+struct tw_pointer {
+  uint64_t header;
+  void *at;
 };
 
 tw_ref tw_task_create(tw_ref function);

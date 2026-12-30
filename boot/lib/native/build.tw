@@ -8,7 +8,9 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use compiler.codegen.c.c_calls.{is_file_of_calls}
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
+use lib.native.declarations
 use lib.native.request.{Request, Traces, Written}
 use lib.native.runtime
 use lib.native.store
@@ -38,6 +40,8 @@ type Kind = {
   Renderer,
   // Functions of a program with traces: clang writes assembly, which gets a table of its calls.
   Traced,
+  // Functions around those of C libraries, where an error is one of a declaration in the program.
+  Calls,
 }
 
 // One file that becomes one object.
@@ -57,6 +61,8 @@ type Build = .{
   folder: String,
   common: String,
   jobs: Int,
+  // Where headers of the project are, or "".
+  project: String,
   // Whether the program is for a debugger.
   debugger: Bool,
   // The version of the tables for traces, "" without them.
@@ -114,7 +120,7 @@ fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: St
     ),
   )
 
-  b := Build.{ tools, kept, folder, common, jobs, debugger, tables }
+  b := Build.{ tools, kept, folder, common, jobs, project: req.project, debugger, tables }
   b.build_with(req, files, headers)
 }
 
@@ -141,7 +147,7 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   Report,
   String,
 > {
-  for kind in [Kind.Plain, .Renderer, .Traced] {
+  for kind in [Kind.Plain, .Renderer, .Traced, .Calls] {
     try b.make_folder("objects/${kind.folder_of()}")
     try b.make_folder(kind.folder_of())
   }
@@ -155,7 +161,15 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
     .Files(own) => sources = own.concat(sources),
     .ByHand(file) => by_hand = [file].concat(by_hand),
   }
-  units := sources.map(fn(f) { b.unit(b.kind_of(f.text), f) })
+  units: Vector<Unit> = []
+  for f in sources {
+    units = .append(
+      case b.kind_of(f) {
+        .Calls => try b.preprocessed_calls(f),
+        kind => b.unit(kind, f),
+      },
+    )
+  }
   case req.traces {
     .Some(traces) => units = .concat(b.renderer_of(traces).map(fn(f) { b.unit(.Renderer, f) })),
     .None => {},
@@ -259,15 +273,16 @@ fn folder_of(kind: Kind) String {
     .Plain => "plain",
     .Renderer => "renderer",
     .Traced => "traced",
+    .Calls => "calls",
   }
 }
 
 // The compiler writes such a line in front of each function with positions.
-fn kind_of(b: Build, text: String) Kind {
-  if b.tables != "" and text.contains("\n#line 1 \"${file_prefix}") {
-    .Traced
-  } else {
-    .Plain
+fn kind_of(b: Build, f: Written) Kind {
+  cond {
+    is_file_of_calls(f.name, f.text) => .Calls,
+    b.tables != "" and f.text.contains("\n#line 1 \"${file_prefix}") => .Traced,
+    _ => .Plain,
   }
 }
 
@@ -276,6 +291,7 @@ fn options_for(b: Build, kind: Kind) Vector<String> {
   case kind {
     .Plain => b.tools.options,
     .Renderer => b.tools.always.concat(options_for_RENDERER),
+    .Calls => b.tools.options.concat(declarations.options),
     // Clang says in the assembly which line each call comes from. What debuggers read only gets into the program
     // for one, and without the checksums of version 5, since there is no file for each function. Zig adds a -c to
     // -S, and clang warns of that. Outlining makes functions of
@@ -330,26 +346,52 @@ fn shown_name(u: Unit) String {
   }
 }
 
-// C by hand can include what nobody here knows of. So the text that counts is what clang makes of it. Not
-// as `.i`, since zig takes no processor for such a file.
 fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
   name := "${folder_of(.Plain)}/by_hand_${number}_${path.basename(file)}"
-  done := try b.run_compiler(b.tools.options, ["-E", toolchain.absolute(file), "-o", name])
+  done := try b.preprocess(.Plain, toolchain.absolute(file), name)
   if done.exit_code != 0 {
     return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
   }
+  b.preprocessed_unit(.Plain, name)
+}
+
+// These include headers of libraries and of the project.
+fn preprocessed_calls(b: Build, f: Written) Result<Unit, String> {
+  try b.make_folder("written")
+  source := "written/${f.name}"
+  try b.write(source, f.text)
+  name := "${folder_of(.Calls)}/${f.name}"
+  done := try b.preprocess(.Calls, source, name)
+  if done.exit_code != 0 {
+    return .Err(b.declaration_errors(f.name, done.stderr))
+  }
+  b.preprocessed_unit(.Calls, name)
+}
+
+// C that includes what nobody here knows of. So the text that counts is what clang makes of it. Not as
+// `.i`, since zig takes no processor for such a file.
+fn preprocess(b: Build, kind: Kind, file: String, name: String) Result<proc.Finished, String> {
+  folders := if b.project == "" {
+    []
+  } else {
+    ["-iquote", b.project]
+  }
+  b.run_compiler(b.options_for(kind), folders.concat(["-E", file, "-o", name]))
+}
+
+fn preprocessed_unit(b: Build, kind: Kind, name: String) Result<Unit, String> {
   hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
-    "cannot read what the C compiler made of '${file}'"
+    "cannot read what the C compiler made of ${path.basename(name)}"
   })
-  .Ok(
-    .{
-      kind: .Plain,
-      name,
-      text: .None,
-      size: 0,
-      key: store.key([b.common, b.steps(.Plain), name, hash]),
-    },
-  )
+  .Ok(.{ kind, name, text: .None, size: 0, key: store.key([b.common, b.steps(kind), name, hash]) })
+}
+
+fn declaration_errors(b: Build, name: String, said: String) String {
+  line_of := fn(file: String, line: Int) {
+    text := fs.read_text(path.join(b.project, file)).unwrap_or("")
+    text.split("\n").get(line - 1).unwrap_or("")
+  }
+  declarations.explain(said, line_of).unwrap_or("the C compiler does not accept ${name}:\n${said}")
 }
 
 fn run_compiler(b: Build, options: Vector<String>, words: Vector<String>) Result<
@@ -447,7 +489,12 @@ fn compile(b: Build, u: Unit, options: Vector<String>, words: Vector<String>) Re
   if done.exit_code == 0 {
     .Ok(done.stderr)
   } else {
-    .Err("the C compiler does not accept ${u.shown_name()}:\n${done.stderr}")
+    .Err(
+      case u.kind {
+        .Calls => b.declaration_errors(u.shown_name(), done.stderr),
+        _ => "the C compiler does not accept ${u.shown_name()}:\n${done.stderr}",
+      },
+    )
   }
 }
 
@@ -475,8 +522,10 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
   }
   words := units
     .map(fn(u) { object_of(u.name) })
-    .concat(["-o", out, "-lm"])
+    .concat(["-o", out])
+    // A library can need functions from those after it.
     .concat(req.link_options)
+    .concat(["-lm"])
     .concat(names)
   done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {

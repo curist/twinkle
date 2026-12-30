@@ -1,0 +1,5 @@
+extern "c" c from "native/small.h" {
+  fn small_number(from: Int) Int
+}
+
+println(c.small_number(41))

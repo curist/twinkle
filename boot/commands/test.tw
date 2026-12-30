@@ -10,6 +10,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use commands.c_libraries.{can_be_wasm}
 use commands.common.{format_compile_error, print_warnings}
 use commands.wasm_only.{exit_unless_wasm_runs}
 use compiler.pipeline
@@ -99,6 +100,9 @@ fn run_test_entry(file: String, reporting_args: Vector<String>) Bool {
   }
 
   print_warnings(artifacts.warnings)
+  if !can_be_wasm(artifacts) {
+    return false
+  }
   wasm_bytes := pipeline.emit_wasm(artifacts)
   proc.run_wasm(wasm_bytes, [file].concat(reporting_args), "") == 0
 }

@@ -9,13 +9,16 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.native.build
+use lib.native.command
+use lib.native.declarations
+use lib.native.outside
 use lib.native.request
 use lib.native.request.{Request, Traces, Written}
 use lib.native.store
 
 compiler :=
   \\#!/bin/sh
-  \\here=$(dirname "$0")
+  \\here=$(dirname "$0") words=$*
   \\case "$*" in
   \\  *--version*) touch left_behind.o; cat "$here/version"; exit ;;
   \\  *-dumpmachine*) cat "$here/system"; exit ;;
@@ -27,6 +30,7 @@ compiler :=
   \\    -E) what=read file=$2; shift ;;
   \\    -o) out=$2; shift ;;
   \\    -target) shift ;;
+  \\    -iquote) project=$2; shift ;;
   \\    -*) ;;
   \\    *) files="$files $1" ;;
   \\  esac
@@ -34,16 +38,21 @@ compiler :=
   \\done
   \\if [ "$what" = compile ]; then
   \\  echo "$file" >> "$here/log"
+  \\  echo "$words" >> "$here/compiled"
   \\  echo half > "$out"
   \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
+  \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
   \\  if grep -q SLOW "$file"; then sleep 0.05; fi
   \\  { echo "[$file]"; cat "$file"; } > "$out"
   \\elif [ "$what" = translate ]; then
   \\  { cat "$here/assembly"; cat "$file"; } > "$out"
   \\elif [ "$what" = read ]; then
-  \\  cat "$file" "$(dirname "$file")"/*.h > "$out"
+  \\  if grep -q MISSING "$file"; then echo "main.tw:2:10: fatal error: no such header" >&2; exit 1; fi
+  \\  [ -n "$project" ] || project=$(dirname "$file")
+  \\  cat "$file" "$project"/*.h > "$out"
   \\else
+  \\  echo "$words" >> "$here/linked"
   \\  cat $files > "$out"
   \\fi
   \\
@@ -106,6 +115,11 @@ own := [
   Written.{ name: "b.c", text: "function b" },
 ]
 
+// Functions around those of a C library.
+fn calls(text: String) Written {
+  .{ name: "calls_lib.c", text: "// ${text}\n#include \"twinkle_strict.h\"\n" }
+}
+
 fn ask(p: Place, files: Vector<Written>) Request {
   req := request.make(.Files(files), p.at("out"))
   req.env = fn(name) { p.variables[name] }
@@ -165,6 +179,36 @@ fn test(name: String, run: fn() Result<Void, String>) runner.Test {
 
 fn count_kept(p: Place) Int {
   fs.list_dir(p.at("store")).unwrap_or([]).len()
+}
+
+fn test_explain() Result<Void, String> {
+  line_of := fn(file: String, line: Int) {
+    "${file}, line ${line}"
+  }
+  said := [
+    "In file included from calls/calls_lib.c:3:",
+    "things.tw:12:7: error: first [-Wone]",
+    "lib/lib.h:4:5: note: declared here",
+    "things.tw:12:9: note: in generated code",
+    "things.tw:12:20: error: first [-Wone]",
+    "lib/lib.h:4:5: note: said again",
+    "things.tw:3:1: warning: about generated code",
+    "a:b/other.tw:1:1: fatal error: second: with a colon",
+    "lib/lib.h:9:1: error: unknown type",
+    "3 errors generated.",
+  ].join("\n")
+  wanted := [
+    "the declaration does not fit the header: first [-Wone]",
+    "  --> things.tw:12",
+    "   | things.tw, line 12",
+    "   = lib/lib.h:4:5: note: declared here",
+    "error: the declaration does not fit the header: second: with a colon",
+    "  --> a:b/other.tw:1",
+    "   | a:b/other.tw, line 1",
+    "error: lib/lib.h:9:1: unknown type",
+  ].join("\n")
+  try assert.equal(declarations.explain(said, line_of), .Some(wanted))
+  assert.equal(declarations.explain("clang: it crashed\n", line_of), .None)
 }
 
 pub fn suite() runner.Suite {
@@ -397,6 +441,97 @@ pub fn suite() runner.Suite {
             alone := p.ask([])
             alone.program = .ByHand(p.at("lib/hand.c"))
             assert.equal(try p.compiled(alone), [])
+          })
+        },
+      ),
+      test(
+        "calls of C are compiled again when a header of the project changes",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("lib/lib.h", "1")
+            req := p.ask(own.append(calls("some")))
+            req.project = p.at("lib")
+            req.link_options = ["-lone", "-ltwo"]
+            try assert.equal((try p.compiled(req)).len(), 5)
+            try assert.equal(try p.compiled(req), [])
+            try p.write("lib/lib.h", "2")
+            try assert.equal(try p.compiled(req), ["calls_lib.c"])
+            assert.str_contains(p.read("bin/linked"), " -lone -ltwo -lm")
+          })
+        },
+      ),
+      test(
+        "what C libraries need concerns no other file",
+        fn() {
+          in_new_place(fn(p) {
+            traces := Traces.{
+              version: "1",
+              compiler: "1",
+              renderer: fn() {
+                [Written.{ name: "program.c", text: "shows errors" }]
+              },
+            }
+            try p.write("lib/hand.c", "by hand")
+            try p.write("lib/lib.h", "1")
+            with_c := p.ask(own.append(calls("some")))
+            with_c.traces = .Some(traces)
+            with_c.project = p.at("lib")
+            with_c.more_c = [p.at("lib/hand.c")]
+            with_c.link_options = ["-lone"]
+            _ := try p.compiled(with_c)
+            for word in ["-lone", "-iquote", "lib"] {
+              try assert.is_false(p.read("bin/compiled").contains(" ${word}"))
+            }
+
+            // So a program without any takes the same objects.
+            without := p.ask(own)
+            without.traces = .Some(traces)
+            assert.equal(try p.compiled(without), [])
+          })
+        },
+      ),
+      test(
+        "a mistake in a declaration is shown in the program",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("lib/main.tw", "first\n  second\nthird\n")
+            try p.write("lib/lib.h", "")
+            for (text, message) in [
+              ("MISSING", "no such header"),
+              ("UNFITTING", "too few arguments"),
+            ] {
+              req := p.ask(own.append(calls(text)))
+              req.project = p.at("lib")
+              case build.build(req) {
+                .Ok(_) => return .Err("${text} is accepted"),
+                .Err(said) => try assert.equal(
+                  said,
+                  "the declaration does not fit the header: ${message}\n  --> main.tw:2\n   |   second",
+                ),
+              }
+            }
+            .Ok
+          })
+        },
+      ),
+      test("errors of clang about declarations", test_explain),
+      test(
+        "a folder with C says what else belongs to the program",
+        fn() {
+          in_new_place(fn(p) {
+            made := outside.Outside.{
+              project: "/a b/c",
+              files: ["x y.c", "d/z.c"],
+              libraries: ["m"],
+            }
+            try assert.is_true(outside.read(made.write()) == made)
+            try assert.equal(outside.none.write(), "")
+            try assert.is_true(outside.read("") == outside.none)
+            try p.write("c/files.txt", "a.c\n")
+            try p.write("c/a.c", "")
+            try assert.is_true((try command.read_c(p.at("c"))).outside == outside.none)
+            try p.write("c/outside.txt", made.write())
+            assert.is_true((try command.read_c(p.at("c"))).outside == made)
           })
         },
       ),

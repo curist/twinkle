@@ -25,8 +25,8 @@ pub type TypeIds = .{
 }
 
 // The ids below are not for types of the program. 0 is not the type of any object, and the others are for
-// tasks and channels, see `TW_TASK` in `tools/native/twinkle.h`.
-first_of_program: Int = 6
+// tasks, channels and pointers of C, see `TW_TASK` in `tools/native/twinkle.h`.
+first_of_program: Int = 7
 
 pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   defs: Dict<String, TypeDef> = Dict.new()

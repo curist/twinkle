@@ -1,0 +1,39 @@
+numbers
+[-127, 127, 1, 255]
+[-32767, 32767, 1, 65535]
+[-2147483647, 2147483647, 1, 4294967295]
+[-9223372036854775806, 9223372036854775807]
+[-9223372036854775806, 9223372036854775807]
+[-9223372036854775806, 1, 9223372036854775807]
+[2.5, 0.1, -2.25]
+[false, true, false, true]
+42
+text
+[0, 7, 4]
+[1000, 3]
+[grüße, unsigned, abc, abc]
+Some(bc)
+None
+None
+owned
+pointers
+7
+7
+[false, true, false]
+41
+9900
+out
+0
+5
+14 false
+3 2
+(-7, name, 2.5, true)
+[Some(some), None]
+70
+buffer
+285
+-1 1
+as values
+[11, 20]
+in tasks
+[task 0, task 1, task 2, task 3, task 4, task 5, task 6, task 7, task 8, task 9, task 10, task 11, task 12, task 13, task 14, task 15, task 16, task 17, task 18, task 19]

@@ -1,0 +1,68 @@
+//! The words of `extern "c"` that are names everywhere else: `from` and `out`.
+
+use compiler.ast.{CName}
+use compiler.cursor.{Cursor}
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+
+/// A name in C or a header, if there is one, and what comes after it.
+pub type FromParse = .{ value: CName?, cursor: Cursor, diagnostics: Vector<DiagKind> }
+
+/// Whether this is `from` before a string.
+pub fn is_from(c: Cursor) Bool {
+  c.kind() == .Ident
+    and c.text() == "from" and (c.at(1).kind() == .StringLit or c.at(1).kind() == .StringStart)
+}
+
+/// Whether this is `out` before the name of a parameter. A parameter called `out` has its type there.
+pub fn is_out(c: Cursor) Bool {
+  c.kind() == .Ident and c.text() == "out" and c.at(1).kind() == .Ident
+}
+
+/// Reads `from "…"`, if it is there. `is_valid` tells whether the text can be what `what` says.
+pub fn parse_from(c: Cursor, what: String, is_valid: fn(String) Bool) FromParse {
+  if !is_from(c) {
+    return .{ value: .None, cursor: c, diagnostics: [] }
+  }
+  c = .advance()
+  span := c.span()
+  if c.kind() == .StringStart {
+    for c.kind() != .StringEnd and c.kind() != .Eof {
+      c = .advance()
+    }
+    return .{
+      value: .None,
+      cursor: c.advance(),
+      diagnostics: [diag.error(span, "${what} cannot contain `\${..}`")],
+    }
+  }
+
+  text := c.text()
+  diagnostics := if is_valid(text) {
+    []
+  } else {
+    [diag.error(span, "\"${text}\" is not ${what}")]
+  }
+  .{ value: .Some(.{ text, span }), cursor: c.advance(), diagnostics }
+}
+
+fn is_word_byte(b: Byte) Bool {
+  b.is_alnum() or b == '_'
+}
+
+/// A function or a macro of C.
+pub fn is_function_name(text: String) Bool {
+  text != "" and !text[0].is_digit() and text.utf8_bytes().all(is_word_byte)
+}
+
+/// A type that a pointer can lead to, like `sqlite3`, `struct point` or `const char *`.
+pub fn is_type_name(text: String) Bool {
+  text != ""
+    and (text[0].is_alpha() or text[0] == '_')
+    and text.utf8_bytes().all(fn(b) { is_word_byte(b) or b == ' ' or b == '*' })
+}
+
+/// A header as `#include` finds it.
+pub fn is_header(text: String) Bool {
+  text != "" and text.utf8_bytes().all(fn(b) { b >= ' ' and b != '"' and b != '\\' })
+}

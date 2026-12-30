@@ -126,6 +126,7 @@ fn env_with_record_and_sum() ResolvedEnv {
     ),
     span: .{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   sum := TypeEntry.{
@@ -140,6 +141,7 @@ fn env_with_record_and_sum() ResolvedEnv {
     ),
     span: .{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   resolver.empty_env().add_type(rec, "Holder").add_type(sum, "Box")

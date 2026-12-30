@@ -14,6 +14,7 @@
 //!      tables and globals lead to (`link_reachable`)
 
 use compiler.artifacts.{DebugFile}
+use compiler.c_functions.{CFunction}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
 use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.codegen.wasm_ir.{
@@ -36,6 +37,8 @@ pub type LinkedModule = .{
   start: String?,
   extern_meta: Vector<ExternMeta>,
   export_meta: Vector<ExportMeta>,
+  // The functions of C among the imports, by their symbol. Set by link_program.
+  c_functions: Dict<String, CFunction>,
   // File table for the twinkle.debug section, set by link_program.
   debug_files: Vector<DebugFile>,
 }
@@ -620,6 +623,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       // Populated by link_program from the source extern_imports (post-DCE).
       extern_meta: [],
       export_meta: [],
+      c_functions: Dict.new(),
       debug_files: [],
     },
   )

@@ -53,6 +53,8 @@ NATIVE = [
                       ['build', 'cmd/other.tw', '--native', '--c-options', '-O0 -DTW_COUNT', '--verbose'], ['build', '--native', '--target', 'other']]),
     ('build from C', [['build', 'cmd/main.tw', '--c-files', 'c'], ['build', 'c', '--native', '-o', 'app', '--verbose'],
                       ['build', 'c/program.c', '--native', '-o', 'half'], ['build', 'c', '--native'], ['build', 'cmd', '--native', '-o', 'app']]),
+    ('build native with C', [['build', 'with_c/main.tw', '--native', '-o', 'app', '--verbose'], ['build', 'with_c/main.tw', '--c-files', 'c'],
+                             ['build', 'c', '--native', '-o', 'app', '--verbose'], ['build', 'with_c/unlike.tw', '--native'], ['build', 'with_c/main.tw']]),
     ('build native, errors', [['build', 'wrong.tw', '--native'], ['build', 'cmd/main.tw', '--native', '-o', 'cmd'], ['build', '--native', '--lib'],
                               ['build', 'cmd/main.tw', '--native', '--c-files', 'c'], ['build', 'cmd/main.tw', '--system', 'x'],
                               ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),

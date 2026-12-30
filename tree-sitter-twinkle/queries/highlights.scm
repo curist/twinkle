@@ -129,6 +129,31 @@
 (extern_type_signature
   name: (identifier) @type.definition)
 
+(extern_c_block
+  module: (identifier) @module)
+
+(extern_c_block
+  "from" @keyword.import)
+
+(extern_c_signature
+  name: (identifier) @function)
+
+(extern_c_signature
+  "from" @keyword.import)
+
+(extern_c_type_signature
+  name: (identifier) @type.definition)
+
+(extern_c_type_signature
+  "from" @keyword.import)
+
+(extern_c_parameter
+  name: (identifier) @variable.parameter)
+
+(extern_c_parameter
+  "out" @keyword.modifier
+  name: (identifier))
+
 ; Parameters
 (parameter
   name: (identifier) @variable.parameter)

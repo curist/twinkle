@@ -689,7 +689,7 @@ cases.
 `extern` blocks name a JavaScript object today. C needs more: which library, which header, and which
 types. So it gets a declaration of its own. One for both would promise that the two sides are alike, but they are not: C has
 sizes of numbers, pointers, and memory that somebody must free, and JavaScript has promises and `null`. The words can still be
-the same, and an `extern type` means the same in both. The exact form is [proposed here](calling-c.md). The first sketch:
+the same, and an `extern type` means the same in both. What is built looks a little different, see [Calling C](calling-c.md). The first sketch:
 
 ```text
 extern "c" sqlite3 from "sqlite3.h" {
@@ -948,6 +948,8 @@ and ordering functions by use come for nothing except build time.
   has the number of the runtime that its compiler expects, and clang refuses another one.
 - **Options:** `--system x86_64-linux-musl` for another system, `--c-options "-O0 -g"` for clang, and `--verbose` says which files were compiled. An option for clang cannot have a space in it.
 - **From C:** a folder that `twk build prog.tw --c-files DIR` has written, or one file of C written by hand, can take the place of `prog.tw`.
+
+- **Functions of C:** the libraries and files in the section `[c]` of `twinkle.toml` become a part of the program, see [Calling C](calling-c.md).
 
 Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
 Several compilers run at once (`TWINKLE_JOBS`, 8 without it), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.

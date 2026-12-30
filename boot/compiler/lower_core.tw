@@ -351,7 +351,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
     }
 
     case sig.extern_module {
-      .Some(wasm_module) => {
+      .Some(from) => {
+        wasm_module := from.name
         r := ctx.alloc_func_id()
         ctx = r.ctx
         ctx.func_table[sig.name] = r.func_id
@@ -369,6 +370,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
           wasm_name,
           param_tys: sig.params.map(stored_type),
           return_ty: sig.ret.map(result_type),
+          c: from.c,
         }
         continue
       },

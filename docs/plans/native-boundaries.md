@@ -55,7 +55,7 @@ The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
 - Generated code around it sees an ordinary call that may collect and may switch tasks.
 - C never gets the address of an object. It gets numbers, copies, raw memory or a handle.
 
-The syntax is not decided. The author sees a proposal first.
+The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/c/c_calls.tw`, one line each, where `tw_outside_begin` and `tw_outside_end` belong.
 
 ## Who changes what
 
@@ -95,7 +95,8 @@ Each of these does several things that different parts change. Code is moved and
 `twk build --native` makes a program with nothing but a C compiler. All of it is in `boot/lib/native`. `tools/native/build.sh` only calls it, with the runtime of this folder.
 
 - **A step between C and object,** goes into `make_object`, as the tables for traces do, in `build.tw`. Its options and version belong to the key in the store.
-- **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them.
+- **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them. With `--c-files` they are in `outside.txt` (`outside.tw`).
+- **C that includes headers which `twk` does not know,** such as the calls of C libraries, goes through the preprocessor first, and the key has what comes out. `project` in the request is where such headers are.
 - **A new file `twinkle*.c` or `.h`** in `tools/native` is taken along without a list.
 - **`TW_RUNTIME_VERSION`** in `twinkle.h`, and the same number in `codegen/c/module.tw`, go up when both sides change together. Clang then refuses to mix versions.
 

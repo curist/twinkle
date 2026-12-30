@@ -11,9 +11,11 @@ use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
 use .ast.{
-  ExternFunctionDecl, FunctionDecl, ImportItem, Module, TypeDecl, TypeExpr, TypeParam, TypePath,
-  VariantDecl, type_param_names,
+  CDecl, ExternFunctionDecl, FunctionDecl, ImportItem, Module, TypeDecl, TypeExpr, TypeParam,
+  TypePath, VariantDecl, type_param_names,
 }
+use .c_functions
+use .c_functions.{CFunction, CPointer}
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
 use .mono_type.{
   MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, record_type_number,
@@ -138,6 +140,9 @@ pub type ResolvedTypeDef = {
 
 type ResolvedTypeParamsResult = .{ params: Vector<ResolvedTypeParam>, diags: Vector<diag.DiagKind> }
 
+/// Where an extern function comes from. `c` is set if that is C.
+pub type ExternModule = .{ name: String, c: CFunction? }
+
 pub type FunctionSig = .{
   name: String,
   type_params: Vector<ResolvedTypeParam>,
@@ -145,7 +150,8 @@ pub type FunctionSig = .{
   params: Vector<MonoType>,
   ret: MonoType?,
   doc: String?,
-  extern_module: String?,
+  // Set for an extern function.
+  extern_module: ExternModule?,
   is_pub: Bool,
   // Found by `signature_needs` once the module is checked.
   needs: Vector<Need>,
@@ -185,6 +191,8 @@ pub type TypeEntry = .{
   def: ResolvedTypeDef?,
   span: Span,
   is_extern: Bool,
+  // Set for an extern type that is a pointer of C.
+  c_pointer: CPointer?,
   // The module that declares the type, if the type is opaque: the only one that can use its fields
   // or variants.
   opaque_in: String?,
@@ -1207,7 +1215,7 @@ fn register_imported_functions(
     // instead of being prefixed with the import alias.
     qualified_name := case exported.sig.extern_module {
       .Some(ext_mod) => {
-        cur.extern_namespaces[ext_mod] = true
+        cur.extern_namespaces[ext_mod.name] = true
         exported.name
       },
       .None => qualify_name(alias, exported.name),
@@ -1775,6 +1783,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
             def: .None,
             span: decl.span,
             is_extern: false,
+            c_pointer: .None,
             opaque_in: .None,
           },
           decl.name,
@@ -1798,6 +1807,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
                         def: .None,
                         span: variant.span,
                         is_extern: false,
+                        c_pointer: .None,
                         opaque_in: .None,
                       },
                       display_name,
@@ -1852,7 +1862,19 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         ids = assigned.registry
         tid := assigned.id
         cur = .add_type(
-          .{ id: tid, arity: 0, def: .None, span: decl.span, is_extern: true, opaque_in: .None },
+          .{
+            id: tid,
+            arity: 0,
+            def: .None,
+            span: decl.span,
+            is_extern: true,
+            c_pointer: decl.c.map(fn(c) { CPointer.{
+              name: c.from.map(fn(from) { from.text }).unwrap_or(decl.name),
+              header: c.header,
+              span: decl.name_span,
+            } }),
+            opaque_in: .None,
+          },
           decl.name,
         )
         cur.extern_namespaces[decl.module] = true
@@ -2549,7 +2571,78 @@ fn is_extern_safe_type(ty: MonoType, allow_void: Bool) Bool {
   }
 }
 
+// The pointer of C that a type is, if it is one.
+fn c_pointer_of(env: ResolvedEnv, tid: TypeId) CPointer? {
+  (try env.lookup_type_by_id(tid)).c_pointer
+}
+
+fn is_of_c(env: ResolvedEnv, ty: MonoType) Bool {
+  case ty {
+    .ExternRef(tid) => env.c_pointer_of(tid).is_some(),
+    .Optional(inner) => env.is_of_c(inner),
+    _ => false,
+  }
+}
+
+fn only_for_c(span: Span) diag.DiagKind {
+  diag.error_with_help(
+    span,
+    "this is a pointer of C, and JavaScript has no value of it",
+    ["only functions in a block `extern \"c\"` can take or give it"],
+  )
+}
+
+fn is_buffer(env: ResolvedEnv, tid: TypeId) Bool {
+  env.is_library_type(tid)
+    and env.type_origins[tid.id]
+      .map(fn(origin) { origin.ends_with("/buffer.tw::Buffer") })
+      .unwrap_or(false)
+}
+
+fn resolve_c_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl, c: CDecl) ResolveResult {
+  found := c_functions.declared(
+    decl,
+    c,
+    .{
+      resolve: fn(written) {
+        r := env.resolve_type_expr(written, [])
+        (r.ty, r.diagnostics)
+      },
+      pointer: fn(tid) { env.c_pointer_of(tid) },
+      is_buffer: fn(tid) { env.is_buffer(tid) },
+      tuple: fn(parts) {
+        .Named(env.lookup_type("Tuple${parts.len()}").unwrap().id, parts)
+      },
+      show: fn(ty) { env.ty_to_string_env(ty) },
+    },
+  )
+  names := collect param in decl.params {
+    param.name
+  }
+  new_env := env.add_function(.{
+    name: found.c.name,
+    type_params: [],
+    param_names: found.param_names,
+    params: found.params,
+    ret: found.ret,
+    doc: .None,
+    extern_module: .Some(.{ name: decl.module, c: .Some(found.c) }),
+    is_pub: decl.is_pub,
+    needs: [],
+  })
+  new_env.extern_namespaces[decl.module] = true
+  .{
+    env: new_env,
+    diagnostics: check_dup_names(names, "parameter", decl.span).concat(found.diagnostics),
+  }
+}
+
 fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) ResolveResult {
+  case decl.c {
+    .Some(c) => return env.resolve_c_function_decl(decl, c),
+    .None => {},
+  }
+
   diags: Vector<diag.DiagKind> = []
   param_names := collect param in decl.params {
     param.name
@@ -2562,7 +2655,10 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
         diags = .concat(r.diagnostics)
 
         case r.ty {
-          .Some(ty) => if !is_extern_safe_type(ty, false) {
+          .Some(ty) => if env.is_of_c(ty) {
+            diags = .append(only_for_c(ty_expr.span))
+            .ErrorType
+          } else if !is_extern_safe_type(ty, false) {
             diags = .append(.Error(.ExternBoundaryType(.{ span: ty_expr.span })))
             .ErrorType
           } else {
@@ -2584,7 +2680,9 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
 
       case r.ty {
         .Some(ty) => {
-          if !is_extern_safe_type(ty, true) {
+          if env.is_of_c(ty) {
+            diags = .append(only_for_c(ty_expr.span))
+          } else if !is_extern_safe_type(ty, true) {
             diags = .append(.Error(.ExternBoundaryType(.{ span: ty_expr.span })))
           }
 
@@ -2603,7 +2701,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
     params: param_types,
     ret: ret_ty,
     doc: .None,
-    extern_module: .Some(decl.module),
+    extern_module: .Some(.{ name: decl.module, c: .None }),
     is_pub: decl.is_pub,
     needs: [],
   })

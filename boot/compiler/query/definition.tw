@@ -389,6 +389,9 @@ fn find_type_in_module(snap: SemanticSnapshot, module_path: String, name: String
       .Type(decl) => if decl.name == name {
         return .Some(.{ uri: identity.from_path(module_path).uri, span: type_name_span(decl) })
       },
+      .ExternType(decl) => if decl.name == name {
+        return .Some(.{ uri: identity.from_path(module_path).uri, span: decl.name_span })
+      },
       _ => {},
     }
   }

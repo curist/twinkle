@@ -8,9 +8,19 @@ use compiler.native_renderer.{renderer_in_c}
 use lib.argparse.app.{ParseResult}
 use lib.module.core_lib
 use lib.native.build
+use lib.native.outside
+use lib.native.outside.{Outside}
 use lib.native.request
 use lib.native.request.{Program, Traces, Written}
 use lib.native.toolchain
+
+/// What a program is built from.
+pub type Source = .{
+  program: Program,
+  /// Whether its C is made for traces.
+  traced: Bool,
+  outside: Outside,
+}
 
 /// The name of a program without -o: beside the source, without the extension.
 pub fn default_program(file: String) String {
@@ -22,10 +32,10 @@ pub fn is_c(file: String) Bool {
   path.extension(file) == ".c" or fs.list_dir(file).is_ok()
 }
 
-/// The C behind such a path, and whether it is for a program with traces.
-pub fn read_c(file: String) Result<(Program, Bool), String> {
+/// The C behind such a path.
+pub fn read_c(file: String) Result<Source, String> {
   if path.extension(file) == ".c" {
-    return .Ok((.ByHand(file), false))
+    return .Ok(.{ program: .ByHand(file), traced: false, outside: outside.none })
   }
 
   list := fs.read_text(path.join(file, "files.txt")).unwrap_or("")
@@ -50,7 +60,8 @@ pub fn read_c(file: String) Result<(Program, Bool), String> {
       "${file} comes from another version of twk: its tables are ${tables}, and these are ${version}",
     )
   }
-  .Ok((.Files(files), tables != ""))
+  others := outside.read(fs.read_text(path.join(file, "outside.txt")).unwrap_or(""))
+  .Ok(.{ program: .Files(files), traced: tables != "", outside: others })
 }
 
 fn traces() Traces {
@@ -63,10 +74,15 @@ fn traces() Traces {
   }
 }
 
-/// Builds and says so. False if it does not work. `traced` says what the C is made for.
-pub fn build_program(program: Program, traced: Bool, out: String, parsed: ParseResult) Bool {
-  req := request.make(program, out)
-  if traced and !parsed.has_flag("strip-debug") {
+/// Builds and says so. False if it does not work.
+pub fn build_program(source: Source, out: String, parsed: ParseResult) Bool {
+  req := request.make(source.program, out)
+  req.project = source.outside.project
+  req.more_c = source.outside.files.map(fn(file) { path.join(req.project, file) })
+  req.link_options = source.outside.libraries.map(fn(name) {
+    "-l${name}"
+  })
+  if source.traced and !parsed.has_flag("strip-debug") {
     req.traces = .Some(traces())
   }
   req.system = parsed.get_option("system").unwrap_or("")

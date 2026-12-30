@@ -36,6 +36,7 @@ fn program(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<Fun
     start: .None,
     extern_meta: [],
     export_meta: [],
+    c_functions: Dict.new(),
     debug_files: [],
   }
 }

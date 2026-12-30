@@ -4,15 +4,16 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr, ExprKind,
-  ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, ImportTypeItem,
-  ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern, PatternKind, RecordEntry,
-  RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr, TypeParam, TypePath, UnOp,
-  UseDecl, VariantDecl,
+  BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt,
+  Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
+  ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
+  PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
+  TypeParam, TypePath, UnOp, UseDecl, VariantDecl,
 }
 use .cursor
 use .cursor.{Cursor}
 use .lexer
+use .parser.extern_c.{is_from, is_function_name, is_header, is_out, is_type_name, parse_from}
 use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
 use .parser.semicolons
 use .tokens.{Token, TokenKind}
@@ -555,13 +556,32 @@ fn parse_pattern_list(c: Cursor, end_kind: TokenKind, error_msg: String) Pattern
 }
 
 fn parse_param_list(c: Cursor, end_kind: TokenKind, error_msg: String) ParamListParse {
+  parsed := parse_params_with_out(c, end_kind, error_msg, false)
+  .{ value: parsed.value, cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+}
+
+// `outs` has the places of the parameters with `out`, which only functions of C can have.
+type OutParamsParse = .{
+  value: Vector<Param>,
+  outs: Vector<Int>,
+  cursor: Cursor,
+  diagnostics: Vector<DiagKind>,
+}
+
+fn parse_params_with_out(c: Cursor, end_kind: TokenKind, error_msg: String, allows_out: Bool) OutParamsParse {
   diagnostics_out: Vector<DiagKind> = []
   params: Vector<Param> = []
+  outs: Vector<Int> = []
 
   for c.pos < c.tokens.len() and c.kind() != end_kind {
     // Stop at '{' when expecting ')' — the user likely forgot the closing paren
     if c.kind() == .LBrace and end_kind == .RParen {
       break
+    }
+
+    if allows_out and is_out(c) {
+      outs = .append(params.len())
+      c = .advance()
     }
 
     parsed := parse_param(c)
@@ -587,7 +607,7 @@ fn parse_param_list(c: Cursor, end_kind: TokenKind, error_msg: String) ParamList
     }
   }
 
-  .{ value: params, cursor: c, diagnostics: diagnostics_out }
+  .{ value: params, outs, cursor: c, diagnostics: diagnostics_out }
 }
 
 fn parse_type_record_fields(c: Cursor) RecordFieldsParse {
@@ -1368,6 +1388,10 @@ fn parse_extern(c: Cursor) ItemsParse {
   extern_span := c.span()
   c = .advance()
 
+  if c.kind() == .StringLit {
+    return parse_extern_c(c, is_pub, start_span)
+  }
+
   if c.kind() != .Ident {
     diagnostics_out = .append(diag.error(extern_span, "expected module name after 'extern'"))
     recovered := recover_to_next_item(c)
@@ -1383,29 +1407,7 @@ fn parse_extern(c: Cursor) ItemsParse {
   c = .advance()
 
   if c.kind() == .LBrace {
-    c = .advance()
-    items: Vector<Item> = []
-
-    for c.kind() != .RBrace and c.kind() != .Eof {
-      parsed := parse_extern_block_item(c, is_pub, module_name, start_span)
-      diagnostics_out = .concat(parsed.diagnostics)
-      items = .append(parsed.value)
-      c = parsed.cursor
-    }
-
-    end_span := c.span()
-
-    if c.kind() == .RBrace {
-      c = .advance()
-    } else {
-      diagnostics_out = .append(diag.error(c.span(), "expected '}' after extern block"))
-    }
-
-    if items.len() == 0 {
-      items = .append(.ErrorItem(start_span.merge(end_span)))
-    }
-
-    return .{ value: items, cursor: c, diagnostics: diagnostics_out }
+    return parse_extern_block(c, is_pub, module_name, .None, start_span)
   }
 
   // Standalone: extern mod type Name  or  extern mod fn ...
@@ -1415,33 +1417,127 @@ fn parse_extern(c: Cursor) ItemsParse {
   }
 
   if c.kind() == .Type {
-    parsed := parse_extern_type_decl(c, is_pub, module_name, start_span)
+    parsed := parse_extern_type_decl(c, is_pub, module_name, .None, start_span)
     diagnostics_out = .concat(parsed.diagnostics)
 
     return .{ value: [parsed.value], cursor: parsed.cursor, diagnostics: diagnostics_out }
   }
 
-  parsed := parse_extern_sig(c, is_pub, module_name, start_span)
+  parsed := parse_extern_sig(c, is_pub, module_name, .None, start_span)
   diagnostics_out = .concat(parsed.diagnostics)
   .{ value: [parsed.value], cursor: parsed.cursor, diagnostics: diagnostics_out }
 }
 
-fn parse_extern_block_item(c: Cursor, is_pub: Bool, module_name: String, start_span: Span) ItemParse {
+// `extern "c" name from "header.h" { … }`, from the string on.
+fn parse_extern_c(c: Cursor, is_pub: Bool, start_span: Span) ItemsParse {
+  failed := fn(at: Cursor, problem: DiagKind) ItemsParse {
+    .{ value: [.ErrorItem(start_span)], cursor: recover_to_next_item(at), diagnostics: [problem] }
+  }
+
+  if c.text() != "c" {
+    problem := diag.error_with_help(
+      c.span(),
+      "there is no \"${c.text()}\" to declare functions of",
+      [
+        "write `extern \"c\" name from \"header.h\" { .. }` for C, or `extern name { .. }` for JavaScript",
+      ],
+    )
+    return failed(c.advance(), problem)
+  }
+  c = .advance()
+
+  if c.kind() != .Ident {
+    return failed(c, diag.error(c.span(), "expected a name after `extern \"c\"`"))
+  }
+  module_name := c.text()
+  c = .advance()
+  header := parse_from(c, "the name of a header", is_header)
+  c = header.cursor
+
+  parsed := case header.value {
+    .Some(found) => if c.kind() == .LBrace {
+      parse_extern_block(c, is_pub, module_name, .Some(found), start_span)
+    } else {
+      failed(c, diag.error(c.span(), "expected `{` after the header"))
+    },
+    .None => {
+      missing := diag.error_with_help(
+        c.span(),
+        "expected the header with the functions",
+        ["write `extern \"c\" ${module_name} from \"header.h\" { .. }`"],
+      )
+      failed(c, missing)
+    },
+  }
+
+  if header.diagnostics.len() > 0 {
+    parsed.diagnostics = header.diagnostics
+  }
+  parsed
+}
+
+fn parse_extern_block(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  items: Vector<Item> = []
+  c = .advance()
+
+  for c.kind() != .RBrace and c.kind() != .Eof {
+    parsed := parse_extern_block_item(c, is_pub, module_name, header, start_span)
+    diagnostics_out = .concat(parsed.diagnostics)
+    items = .append(parsed.value)
+    c = parsed.cursor
+  }
+
+  end_span := c.span()
+
+  if c.kind() == .RBrace {
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' after extern block"))
+  }
+
+  if items.len() == 0 {
+    items = .append(.ErrorItem(start_span.merge(end_span)))
+  }
+
+  .{ value: items, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_extern_block_item(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemParse {
   if c.is_opaque_before(.Type) {
     err := opaque_extern(c.span())
-    parsed := parse_extern_type_decl(c.advance(), is_pub, module_name, start_span)
+    parsed := parse_extern_type_decl(c.advance(), is_pub, module_name, header, start_span)
     parsed.diagnostics = [err].concat(parsed.diagnostics)
     return parsed
   }
 
   if c.kind() == .Type {
-    return parse_extern_type_decl(c, is_pub, module_name, start_span)
+    return parse_extern_type_decl(c, is_pub, module_name, header, start_span)
   }
 
-  parse_extern_sig(c, is_pub, module_name, start_span)
+  parse_extern_sig(c, is_pub, module_name, header, start_span)
 }
 
-fn parse_extern_type_decl(c: Cursor, is_pub: Bool, module_name: String, start_span: Span) ItemParse {
+// `header` is that of the block for C, if it is one.
+fn parse_extern_type_decl(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemParse {
   diagnostics_out: Vector<DiagKind> = []
   start_pos := c.pos
   type_span := c.span()
@@ -1462,13 +1558,32 @@ fn parse_extern_type_decl(c: Cursor, is_pub: Bool, module_name: String, start_sp
   }
 
   name := c.text()
-  end_span := c.span()
+  name_span := c.span()
   c = .advance()
-  decl := ExternTypeDecl.{ is_pub, module: module_name, name, span: start_span.merge(end_span) }
+  c_decl: CDecl? = .None
+
+  case header {
+    .Some(header) => {
+      parsed_from := parse_from(c, "the name of a type in C", is_type_name)
+      diagnostics_out = .concat(parsed_from.diagnostics)
+      c = parsed_from.cursor
+      c_decl = .Some(.{ header, from: parsed_from.value, outs: [] })
+    },
+    .None => {},
+  }
+
+  decl := ExternTypeDecl.{
+    is_pub,
+    module: module_name,
+    name,
+    name_span,
+    c: c_decl,
+    span: start_span.merge(c.at(-1).span()),
+  }
   .{ value: .ExternType(decl), cursor: c, diagnostics: diagnostics_out }
 }
 
-fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Span) ItemParse {
+fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, header: CName?, start_span: Span) ItemParse {
   diagnostics_out: Vector<DiagKind> = []
   start_pos := c.pos
 
@@ -1520,10 +1635,11 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Sp
   }
 
   c = .advance()
-  parsed_params := parse_param_list(
+  parsed_params := parse_params_with_out(
     c,
     TokenKind.RParen,
     "expected ',' or ')' in extern function parameter list",
+    header.is_some(),
   )
   params := parsed_params.value
   diagnostics_out = .concat(parsed_params.diagnostics)
@@ -1538,12 +1654,24 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Sp
   return_type: TypeExpr? = .None
 
   if c.kind() != .Eof
-    and c.kind() != .Fn and c.kind() != .RBrace and c.kind() != .Pub and c.kind() != .Extern
-    and !c.preceded_by_newline() {
+    and !(header.is_some() and is_from(c)) and c.kind() != .Fn and c.kind() != .RBrace
+    and c.kind() != .Pub and c.kind() != .Extern and !c.preceded_by_newline() {
     parsed_ret := parse_type_expr(c)
     diagnostics_out = .concat(parsed_ret.diagnostics)
     return_type = .Some(parsed_ret.value)
     c = parsed_ret.cursor
+  }
+
+  c_decl: CDecl? = .None
+
+  case header {
+    .Some(header) => {
+      parsed_from := parse_from(c, "the name of a function in C", is_function_name)
+      diagnostics_out = .concat(parsed_from.diagnostics)
+      c = parsed_from.cursor
+      c_decl = .Some(.{ header, from: parsed_from.value, outs: parsed_params.outs })
+    },
+    .None => {},
   }
 
   decl := ExternFunctionDecl.{
@@ -1553,6 +1681,7 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, start_span: Sp
     name_span,
     params,
     return_type,
+    c: c_decl,
     span: start_span.merge(c.at(-1).span()),
   }
   .{ value: .ExternFunction(decl), cursor: c, diagnostics: diagnostics_out }

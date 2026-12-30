@@ -1,0 +1,86 @@
+// Each kind of value into C and back. The numbers are the largest and smallest that fit.
+use @std.buffer
+
+use things
+
+println("numbers")
+println([c.next_int8(-128), c.next_int8(126), c.next_uint8(0), c.next_uint8(254)])
+println([c.next_short(-32768), c.next_short(32766), c.next_ushort(0), c.next_ushort(65534)])
+println([c.next_int(-2147483648), c.next_int(2147483646), c.next_uint(0), c.next_uint(4294967294)])
+println([c.next_long(-9223372036854775807), c.next_ulong(9223372036854775806)])
+println([c.next_long_long(-9223372036854775807), c.next_ulong_long(9223372036854775806)])
+println([c.next_int64(-9223372036854775807), c.next_uint64(0), c.next_size(9223372036854775806)])
+println([c.half_float(5.0), c.half(0.2), c.half(-4.5)])
+println([c.not_bool(true), c.not_bool(false), c.flag_as_int(0), c.flag_as_int(1)])
+println(c.twice(21))
+
+println("text")
+println([c.length_of(""), c.length_of("grüße"), c.unsigned_length_of("four")])
+println([c.length_or_null(.None), c.length_or_null(.Some("abc"))])
+println([c.greeting(), c.unsigned_greeting(), c.longer("ab", "abc"), c.longer("abc", "ab")])
+println(c.after_first("abc"))
+println(c.after_first(""))
+println(c.nothing())
+owned := c.new_text("xowned")
+println(c.text_of(owned))
+c.free_text(owned)
+
+println("pointers")
+counter := c.counter_new(3)
+println(counter.add(4))
+println(counter.value())
+println([c.is_null(.Some(counter)), c.is_null(.None), c.counter_none().is_some()])
+println(c.named_one().named_value())
+counters := collect i in 0..100 {
+  c.counter_new(i)
+}
+total := 0
+for one, i in counters {
+  total = total + one.add(i)
+  one.counter_free()
+}
+println(total)
+counter.counter_free()
+
+println("out")
+(code, opened) := c.open_counter("good")
+println(code)
+case opened {
+  .Some(found) => {
+    println(found.value())
+    found.counter_free()
+  },
+  .None => println("none"),
+}
+(bad, missing) := c.open_counter("bad")
+println("${bad} ${missing.is_some()}")
+(quotient, rest) := c.divide(17, 5)
+println("${quotient} ${rest}")
+println(c.all_out("a name"))
+println([c.maybe_text(true), c.maybe_text(false)])
+println(c.last_out(7))
+
+println("buffer")
+numbers := buffer.new(80)
+defer numbers.free()
+for i in 0..10 {
+  numbers.set_i64(i * 8, i * i)
+}
+println(c.sum(numbers, 10))
+c.fill(numbers, 255, 8)
+println("${numbers.get_i64(0)} ${numbers.get_i64(8)}")
+
+println("as values")
+functions := [c.next_int, c.twice]
+println(functions.map(fn(f) { f(10) }))
+
+println("in tasks")
+tasks := collect i in 0..20 {
+  Task.spawn(fn() String {
+    c.do_nothing()
+    Task.yield()
+    c.longer("task ${i}", "t")
+  })
+}
+println(tasks.map(fn(t) { t.await() }))
+c.leave(7)

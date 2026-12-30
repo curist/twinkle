@@ -10,6 +10,7 @@
 
 use @std.proc
 
+use commands.c_libraries.{can_be_wasm}
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
@@ -95,6 +96,9 @@ pub fn run_wat_command(parsed: ParseResult) {
   }
   print_warnings(artifacts.warnings)
 
+  if !can_be_wasm(artifacts) {
+    proc.exit(1)
+  }
   wat := pipeline.emit_wat(artifacts)
   needle := case parsed.get_option("func") {
     .Some(n) => n,

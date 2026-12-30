@@ -7,6 +7,7 @@
 //! like comments and names of parameters. What is left out must be looked up in the module itself:
 //! positions, and the comment at the top of the module.
 
+use compiler.c_functions
 use compiler.contracts.{spec}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{
@@ -89,6 +90,12 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
   h = mix_word(h, t.entry.arity)
   h = mix_flag(h, t.entry.is_extern)
   h = mix_text(h, t.entry.opaque_in)
+  h = mix_text(
+    h,
+    t.entry.c_pointer.map(fn(p) {
+      "${p.header.text}::${p.name}"
+    }),
+  )
   h = mix_text(h, t.origin)
 
   case t.entry.def {
@@ -135,7 +142,8 @@ fn mix_sig(h: Int, sig: FunctionSig) Int {
   }
 
   h = mix_text(h, sig.doc)
-  h = mix_text(h, sig.extern_module)
+  h = mix_text(h, sig.extern_module.map(fn(from) { from.name }))
+  h = mix_text(h, sig.extern_module.and_then(fn(from) { from.c }).map(c_functions.key))
   mix_flag(h, sig.is_pub)
 }
 

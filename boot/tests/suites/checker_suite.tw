@@ -85,6 +85,7 @@ fn test_env() resolver.ResolvedEnv {
     ),
     span: span.Span.{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   env = .add_type(iter_entry, "Iterator")
@@ -105,6 +106,7 @@ fn test_env() resolver.ResolvedEnv {
     ),
     span: span.Span.{ file_id: 0, start: 0, end: 0 },
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   env = .add_type(range_entry, "Range")
@@ -1605,6 +1607,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver
@@ -1672,6 +1675,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver
@@ -2196,6 +2200,7 @@ pub fn suite() runner.Suite {
           ),
           span: span.Span.{ file_id: 0, start: 0, end: 0 },
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         len_sig := resolver.FunctionSig.{

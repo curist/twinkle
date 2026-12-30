@@ -1,0 +1,139 @@
+//! What a program with functions of C needs besides its own code: the permission and the libraries in
+//! `twinkle.toml`, and a target that has C at all.
+
+use @std.fs
+use @std.path
+
+use commands.common.{format_analysis_diags_with_env}
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.c_functions.{CFunction}
+use compiler.codegen.codegen
+use compiler.query.analyze.{AnalysisDiag, empty_type_names}
+use lib.native.outside
+use lib.native.outside.{Outside}
+use lib.native.toolchain
+use lib.project.config
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.identity
+
+// The functions of C that the program declares. Some may only be called from what nobody calls.
+fn declared(artifacts: PipelineArtifacts) Vector<CFunction> {
+  found: Vector<CFunction> = []
+  for _, ext in artifacts.opt.extern_imports {
+    case ext.c {
+      .Some(c) => found = .append(c),
+      .None => {},
+    }
+  }
+  found
+}
+
+// Those that a run can reach, which only the linker knows.
+fn reached(artifacts: PipelineArtifacts) Vector<CFunction> {
+  if declared(artifacts).len() == 0 {
+    []
+  } else {
+    codegen.link_program(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files).c_functions.values()
+  }
+}
+
+// The first of `functions` for each header, since one error for a header is enough.
+fn first_of_each(functions: Vector<CFunction>) Vector<CFunction> {
+  by_header: Dict<String, CFunction> = Dict.new()
+  for c in functions {
+    first := by_header.get(c.header.text).unwrap_or(c)
+    if c.span.file_id == first.span.file_id and c.span.start <= first.span.start {
+      by_header[c.header.text] = c
+    }
+  }
+  by_header.values()
+}
+
+fn report(
+  artifacts: PipelineArtifacts,
+  functions: Vector<CFunction>,
+  problem: fn(CFunction) DiagKind,
+) {
+  diagnostics := collect c in first_of_each(functions) {
+    file := artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id }).unwrap()
+    AnalysisDiag.{
+      identity: identity.from_path(path.join(artifacts.project_root, file.path)),
+      version: .None,
+      kind: problem(c),
+      stage: "build",
+      data: .None,
+      type_names: empty_type_names(),
+    }
+  }
+  eprintln(format_analysis_diags_with_env(.Some(artifacts.env), diagnostics))
+}
+
+/// Whether the program can run as Wasm. Otherwise this prints why not.
+pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
+  functions := reached(artifacts)
+  if functions.len() == 0 {
+    return true
+  }
+  report(
+    artifacts,
+    functions,
+    fn(c) {
+      diag.error_with_help(
+        c.span,
+        "the program uses `${c.name}`, a function of C, which only a native program can call",
+        ["`twk build FILE --native` makes one. `run`, `test` and other builds make Wasm"],
+      )
+    },
+  )
+  false
+}
+
+/// What the program needs from outside. None if this has printed an error.
+pub fn outside_of(artifacts: PipelineArtifacts) Outside? {
+  functions := declared(artifacts)
+  if functions.len() == 0 {
+    return .Some(outside.none)
+  }
+  c := case config.load(artifacts.project_root) {
+    .Ok(cfg) => cfg.c,
+    .Err(message) => {
+      eprintln("error: ${message}")
+      return .None
+    },
+  }
+  case c {
+    .Some(c) => {
+      for file in c.files {
+        whole := path.join(artifacts.project_root, file)
+        if !fs.exists(whole) {
+          eprintln("error: there is no ${whole}, which twinkle.toml lists in the section [c]")
+          return .None
+        }
+      }
+      .Some(
+        .{
+          project: toolchain.absolute(artifacts.project_root),
+          files: c.files,
+          libraries: c.libraries,
+        },
+      )
+    },
+    .None => {
+      report(
+        artifacts,
+        functions,
+        fn(c) {
+          diag.error_with_help(
+            c.span,
+            "this project does not say that it uses C",
+            [
+              "add a section `[c]` to ${path.join(artifacts.project_root, "twinkle.toml")}, with `libraries = [..]` or `files = [..]` if there is something to link",
+            ],
+          )
+        },
+      )
+      .None
+    },
+  }
+}

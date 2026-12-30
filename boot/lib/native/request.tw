@@ -36,6 +36,8 @@ pub type Request = .{
   c_options: Vector<String>,
   /// More files of C, by their paths, for libraries that are linked in.
   more_c: Vector<String>,
+  /// Where headers of the project are looked up, by its path. "" for a program without functions of C.
+  project: String,
   /// For the linker, such as `-lsqlite3`.
   link_options: Vector<String>,
   /// The value of a variable of the environment, if there is one.
@@ -50,6 +52,7 @@ pub fn make(program: Program, out: String) Request {
     system: "",
     c_options: [],
     more_c: [],
+    project: "",
     link_options: [],
     env: proc.env,
   }

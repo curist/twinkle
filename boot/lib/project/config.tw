@@ -2,8 +2,9 @@
 //!
 //! This is intentionally not a full TOML parser. It understands only the small
 //! shape the tooling needs: an optional `name`, a `[project]` section with
-//! `name`/`entries`, and a `[test]` section with `entries`. A legacy top-level
-//! `name = "..."` (the original root-marker form) is still accepted.
+//! `name`/`entries`, a `[test]` section with `entries`, a `[lib]` section, and a `[c]` section with
+//! `libraries` and `files`. A legacy top-level `name = "..."` (the original root-marker form) is
+//! still accepted.
 
 use @std.fs
 use @std.path
@@ -15,11 +16,15 @@ pub type Config = .{
   project_entries: Vector<String>,
   test_entries: Vector<String>,
   lib_entries: Vector<String>,
+  c: CLibraries?,
 }
+
+/// The section `[c]`, which a project needs to call functions of C. `files` are C files of the project.
+pub type CLibraries = .{ libraries: Vector<String>, files: Vector<String> }
 
 /// The defaults used for a missing or empty `twinkle.toml`.
 pub fn empty() Config {
-  .{ name: .None, project_entries: [], test_entries: [], lib_entries: [] }
+  .{ name: .None, project_entries: [], test_entries: [], lib_entries: [], c: .None }
 }
 
 /// Load and validate the project config rooted at `project_root`.
@@ -104,10 +109,15 @@ pub fn parse(content: String) Result<Config, String> {
         return .Err("malformed section header: ${line}")
       }
       name := line.substring(1, line.len() - 1).trim()
-      if name != "project" and name != "test" and name != "lib" {
+      if name != "project" and name != "test" and name != "lib" and name != "c" {
         return .Err("unknown section: [${name}]")
       }
       section = name
+
+      // An empty section counts: a program can call the C library without linking anything.
+      if name == "c" {
+        cfg.c = .Some(cfg.c.unwrap_or(.{ libraries: [], files: [] }))
+      }
       continue
     }
 
@@ -164,6 +174,17 @@ fn apply_entry(cfg: Config, section: String, key: String, value: String) Result<
       return .Ok(cfg)
     }
     return .Err("unknown key in [lib]: ${key}")
+  }
+
+  if section == "c" {
+    c := cfg.c.unwrap()
+    case key {
+      "libraries" => c.libraries = try parse_string_array(value),
+      "files" => c.files = try parse_string_array(value),
+      _ => return .Err("unknown key in [c]: ${key}"),
+    }
+    cfg.c = .Some(c)
+    return .Ok(cfg)
   }
 
   .Err("unknown section: ${section}")
@@ -226,7 +247,30 @@ pub fn validate(cfg: Config) Result<Void, String> {
   for entry in cfg.lib_entries {
     try validate_entry(entry)
   }
+  case cfg.c {
+    .Some(c) => {
+      for file in c.files {
+        if !file.ends_with(".c") {
+          return .Err("a file in [c] must be a .c file: ${file}")
+        }
+        try validate_local(file)
+      }
+      for name in c.libraries {
+        ok := name != "" and !name.starts_with("-") and name.utf8_bytes().all(is_library_byte)
+        if !ok {
+          return .Err(
+            "a library in [c] is a name as after `-l`, without folder or ending: \"${name}\"",
+          )
+        }
+      }
+    },
+    .None => {},
+  }
   .Ok
+}
+
+fn is_library_byte(b: Byte) Bool {
+  b.is_alnum() or b == '_' or b == '-' or b == '+' or b == '.'
 }
 
 fn validate_entry(entry: String) Result<Void, String> {
@@ -234,6 +278,10 @@ fn validate_entry(entry: String) Result<Void, String> {
   if !is_tw {
     return .Err("entry must be a .tw file: ${entry}")
   }
+  validate_local(entry)
+}
+
+fn validate_local(entry: String) Result<Void, String> {
   if entry.starts_with("/") {
     return .Err("entry must be project-local, not absolute: ${entry}")
   }

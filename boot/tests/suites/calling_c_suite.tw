@@ -1,0 +1,230 @@
+//! Blocks `extern "c"`: what may be declared, and what the rest of the program sees. Whether a declaration fits the
+//! header, and the calls themselves, are tested in tools/native/calls_check.py.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parser
+use lib.json
+use tests.helpers.codegen_harness
+use tests.helpers.disk_project
+use tests.helpers.quick_fixes
+
+fn in_block(line: String) String {
+  "use @std.buffer.{Buffer}\nuse shapes.{Color}\n\nextern js { type Js }\nextern \"c\" c from \"lib.h\" {\n  type Db from \"db\"\n  ${line}\n}\n_used := (Color.Red, fn(_: Buffer, _: Js) { 1 })\n"
+}
+
+fn shapes() (String, String) {
+  ("shapes.tw", "pub type Color = { Red, Green }\n")
+}
+
+// The first line of each message for a program.
+fn errors(main: String) Vector<String> {
+  collect message in quick_fixes.messages([("main.tw", main), shapes()]) {
+    message.split("\n")[0]
+  }
+}
+
+fn test_declarations() Void!String {
+  for (line, wanted) in [
+    ("fn f(a: Int, b: Float, c: Bool, d: String, e: Buffer, g: Db)", []),
+    ("fn f(a: String?, b: Db?) String?", []),
+    ("fn f() Db?", []),
+    ("fn f() Never", []),
+    ("fn f(a: CInt8, b: CUInt8, c: CShort, d: CUShort, e: CInt, g: CUInt, h: CLong)", []),
+    ("fn f(a: CULong, b: CLongLong, c: CULongLong, d: CUInt64, e: CSize, g: CFloat)", []),
+    ("fn f(out a: Int, out b: Float, out c: Bool, out d: CInt)", []),
+    ("fn f(out a: Db?, out b: String, out c: String?) Int", []),
+    ("fn f() CInt", ["`CInt` is only for parameters"]),
+    ("fn f(a: CInt?)", ["undefined type: CInt"]),
+    ("fn f(a: Vector<Int>)", ["a `Vector<Int>` has no form in C"]),
+    ("fn f() Vector<Int>", ["a `Vector<Int>` has no form in C"]),
+    ("fn f(a: Color)", ["a `Color` has no form in C"]),
+    ("fn f(a: Int?)", ["a `Int?` has no form in C"]),
+    ("fn f(a: fn(Int) Int)", ["a `fn(Int) Int` has no form in C"]),
+    ("fn f(a: Void)", ["a `Void` has no form in C"]),
+    ("fn f(a: Js)", ["`Js` is a type of JavaScript, and C has no value of it"]),
+    ("fn f(a: Js?)", ["`Js?` is a type of JavaScript, and C has no value of it"]),
+    ("fn f(out a: Buffer)", ["C cannot give a `Buffer`"]),
+    ("fn f() Buffer", ["C cannot give a `Buffer`"]),
+    (
+      "fn f(out a: Int, out b: Int, out c: Int, out d: Int) Int",
+      ["`f` has 5 results, and a tuple has at most 4 parts"],
+    ),
+    ("fn f(a: Int, out a: Int)", ["duplicate parameter: a"]),
+    ("fn f(a: Int) Int from \"a b\"", ["\"a b\" is not the name of a function in C"]),
+    ("type T from \"a;b\"", ["\"a;b\" is not the name of a type in C"]),
+  ] {
+    try assert.equal((line, errors(in_block(line))), (line, wanted))
+  }
+  .Ok
+}
+
+fn test_only_in_a_block_of_c() Void!String {
+  for (source, wanted) in [
+    ("extern js fn f(a: CInt)\n", ["undefined type: CInt"]),
+    ("x: CInt = 1\n", ["undefined type: CInt"]),
+    (
+      "extern \"c\" c from \"lib.h\" { type Db }\nextern js fn f(a: Db)\n",
+      ["this is a pointer of C, and JavaScript has no value of it"],
+    ),
+    (
+      "extern \"c\" c from \"lib.h\" { type Db }\nextern js fn f() Db?\n",
+      ["this is a pointer of C, and JavaScript has no value of it"],
+    ),
+  ] {
+    try assert.equal((source, errors(source)), (source, wanted))
+  }
+  .Ok
+}
+
+fn test_what_calls_see() Void!String {
+  try assert.equal(
+    errors(
+      \\extern "c" c from "lib.h" {
+      \\  type Db
+      \\  fn open(path: String, out db: Db?, flags: CInt) Int
+      \\  fn divide(a: CInt, b: CInt, out quotient: CInt, out rest: CInt)
+      \\  fn size(out n: CSize)
+      \\  fn close(db: Db)
+      \\}
+      \\pair: (Int, Db?) = c.open("a", 1)
+      \\two: (Int, Int) = c.divide(7, 2)
+      \\one: Int = c.size()
+      \\(_, db) := pair
+      \\db.unwrap().close()
+      \\_used := (two, one)
+      \\
+      ,
+    ),
+    [],
+  )
+  .Ok
+}
+
+// `from` and `out` mean something only in a block of C, and before a string or a name.
+fn test_words_stay_names() Void!String {
+  try assert.equal(
+    errors(
+      \\extern "c" from from "lib.h" {
+      \\  fn out(out: Int, from: Int) Int from "both"
+      \\  fn from(out out: Int, out from: Int)
+      \\}
+      \\extern out { fn from(from: Int, out: Int) Int }
+      \\type Place = .{ from: Int, out: Int }
+      \\fn move(from: Int, out: Int) Place { .{ from, out } }
+      \\from2 := move(1, 2).from
+      \\out2 := move(1, 2).out
+      \\_used := (from2, out2, out.from(1, 2), (from.out(1, 2), from.from()))
+      \\
+      ,
+    ),
+    [],
+  )
+  .Ok
+}
+
+fn test_syntax() Void!String {
+  for (source, wanted) in [
+    ("extern \"c\" c { }\n", "expected the header"),
+    ("extern \"c\" c from \"\" { }\n", "is not"),
+    ("extern \"c\" c from \"a\\\"b\" { }\n", "is not"),
+    ("extern \"c\" c from \"lib.h\" fn f()\n", "{"),
+    ("extern \"rust\" c from \"lib.h\" { }\n", "there is no \"rust\""),
+    ("extern js { fn f(out a: Int) }\n", ""),
+    ("extern js { fn f() Int from \"g\" }\n", ""),
+    ("x := 1\nextern \"c\" c from \"${"$"}{x}\" { }\n", "cannot contain"),
+  ] {
+    found := parser.parse(source, 0).diagnostics
+    if found.len() == 0 {
+      return .Err("no error for ${source}")
+    }
+    message := errors(source).join("\n")
+    if !message.contains(wanted) {
+      return .Err("${source}: ${message}")
+    }
+  }
+  .Ok
+}
+
+fn test_run_refuses() Void!String {
+  root := try disk_project.write_files(
+    "calling_c",
+    [
+      ("twinkle.toml", "[c]\n"),
+      (
+        "main.tw",
+        "extern \"c\" m from \"math.h\" { fn cos(x: Float) Float }\nprintln(m.cos(0.0))\n",
+      ),
+    ],
+  )
+
+  // The pipeline itself compiles it, since C is a target as well. The commands refuse, see calls_check.py.
+  linked := try codegen_harness.codegen_path("${root}/main.tw")
+  try assert.is_true(linked.contains("(import \"c\" \"cos\""))
+  .Ok
+}
+
+sqlite :=
+  \\extern "c" sqlite from "sqlite3.h" {
+  \\  type Db from "sqlite3"
+  \\  fn open(path: String, out db: Db?, flags: CInt) Int from "sqlite3_open"
+  \\}
+  \\(code, db) := sqlite.open("a", 1)
+  \\fn opened(d: Db?) Bool { d.is_some() }
+  \\println("${"$"}{code} ${"$"}{opened(db)}")
+  \\
+
+// What an editor asks about the place where `at` starts.
+fn ask(method: String, at: String) json.Json!String {
+  state := quick_fixes.server_with([("main.tw", sqlite)])
+  before := sqlite.slice(0, try sqlite.index_of(at).ok_or("no ${at}"))
+  lines := before.split("\n")
+  character := lines[lines.len() - 1].len() + 1
+  step := state.handle_message(
+    .Request(
+      .{
+        id: .IntId(1),
+        method,
+        params: .Some(
+          json.object([
+            json.kv(
+              "textDocument",
+              json.object([json.kv("uri", .Str(quick_fixes.uri_of("main.tw")))]),
+            ),
+            json.kv("position", quick_fixes.position(lines.len() - 1, character)),
+          ]),
+        ),
+      },
+    ),
+  )
+  quick_fixes.result_of(step)
+}
+
+fn test_hover() Void!String {
+  shown := try (try ask("textDocument/hover", "open(\"a\"")).decode(
+    json.field("contents", json.field("value", json.string())),
+  )
+  try assert.equal(shown, "```twinkle\nfn open(path: String, flags: Int) (Int, Db?)\n```")
+  .Ok
+}
+
+fn test_definition() Void!String {
+  line := json.field("range", json.field("start", json.field("line", json.int())))
+  try assert.equal(try (try ask("textDocument/definition", "open(\"a\"")).decode(line), 2)
+  try assert.equal(try (try ask("textDocument/definition", "Db?) Bool")).decode(line), 1)
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("calling C")
+    .test("what may be declared", test_declarations)
+    .test("sizes and pointers stay in blocks of C", test_only_in_a_block_of_c)
+    .test("calls see an ordinary signature", test_what_calls_see)
+    .test("`from` and `out` stay names", test_words_stay_names)
+    .test("syntax errors", test_syntax)
+    .test("a C function is an import of its own module", test_run_refuses)
+    .test("hover shows what a call gives", test_hover)
+    .test("definitions are in the block", test_definition)
+}

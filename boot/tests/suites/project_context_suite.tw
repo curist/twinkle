@@ -6,11 +6,11 @@ use lib.project.config
 use lib.project.context
 
 fn cfg_with(name: String?, project: Vector<String>, test: Vector<String>) config.Config {
-  config.Config.{ name, project_entries: project, test_entries: test, lib_entries: [] }
+  config.Config.{ name, project_entries: project, test_entries: test, lib_entries: [], c: .None }
 }
 
 fn cfg_with_lib(name: String?, project: Vector<String>, test: Vector<String>, lib: Vector<String>) config.Config {
-  config.Config.{ name, project_entries: project, test_entries: test, lib_entries: lib }
+  config.Config.{ name, project_entries: project, test_entries: test, lib_entries: lib, c: .None }
 }
 
 fn fixture_root() String {

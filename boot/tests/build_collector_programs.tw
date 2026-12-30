@@ -13,6 +13,7 @@ use @std.proc
 
 use commands.c_files.{write_c_files}
 use compiler.pipeline
+use lib.native.outside
 use tests.helpers.collector_mistakes
 use tests.helpers.collector_programs
 use tests.helpers.collector_programs.{Edit}
@@ -22,7 +23,7 @@ folder := proc.args()[1]
 fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
   artifacts := try collector_programs.compile("run", edits)
   files := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
-  write_c_files(files, path.join(folder, name), !artifacts.strip_debug)
+  write_c_files(files, outside.none, path.join(folder, name), !artifacts.strip_debug)
 }
 
 fn write_mistakes() Result<Void, String> {
