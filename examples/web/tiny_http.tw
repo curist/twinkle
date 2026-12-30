@@ -4,7 +4,7 @@
 //! An app is a function from a request to a response, and `parse` one from bytes to a request. Neither knows of
 //! connections.
 
-use @std.net.{Conn, Listener}
+use @std.net.{Conn, Listener, NetError}
 
 use status.{Status}
 
@@ -154,12 +154,25 @@ pub fn render(res: Response, stays_open: Bool) Vector<Byte> {
 
 // ── The server ─────────────────────────────────────────────────────────
 
+/// What the server needs of a connection. `read` waits this many milliseconds at most.
+pub type Connection = .{
+  read: fn(Int) Vector<Byte>!NetError,
+  write: fn(Vector<Byte>) Void!NetError,
+}
+
+fn over_net(conn: Conn) Connection {
+  .{
+    read: fn(timeout_ms) { conn.read(65536, timeout_ms) },
+    write: fn(bytes) { conn.write(bytes, patience_MS) },
+  }
+}
+
 /// Answers until the listener is stopped, with a task for each connection.
 pub fn serve(l: Listener, app: Handler) Void {
   for true {
     case l.accept() {
       .Some(conn) => Task.spawn(fn() {
-        serve_connection(conn, app)
+        serve_connection(over_net(conn), app)
         conn.close()
       }),
       .None => break,
@@ -167,7 +180,8 @@ pub fn serve(l: Listener, app: Handler) Void {
   }
 }
 
-fn serve_connection(conn: Conn, app: Handler) Void {
+/// Answers all requests of one client.
+pub fn serve_connection(conn: Connection, app: Handler) Void {
   // What came and was not used yet. It can be the start of the next request.
   bytes: Vector<Byte> = []
 
@@ -177,7 +191,7 @@ fn serve_connection(conn: Conn, app: Handler) Void {
         bytes = .drop(used)
         stays_open := req.wants_more()
         answer := answer_of(app, req).render(stays_open)
-        if conn.write(answer, patience_MS).is_err() or !stays_open {
+        if conn.write(answer).is_err() or !stays_open {
           return
         }
       },
@@ -185,7 +199,7 @@ fn serve_connection(conn: Conn, app: Handler) Void {
         refuse(conn, status)
         return
       },
-      .More => case conn.read(65536, patience_MS) {
+      .More => case conn.read(patience_MS) {
         .Ok(more) => {
           if more.is_empty() {
             return
@@ -222,8 +236,8 @@ fn answer_of(app: Handler, req: Request) Response {
   }
 }
 
-fn refuse(conn: Conn, status: Status) Void {
-  case conn.write(text(status, "${status}\n").render(false), patience_MS) {
+fn refuse(conn: Connection, status: Status) Void {
+  case conn.write(text(status, "${status}\n").render(false)) {
     .Ok(_) => read_the_rest(conn),
     .Err(_) => {},
   }
@@ -231,9 +245,9 @@ fn refuse(conn: Conn, status: Status) Void {
 
 // To close a connection while the client still sends makes the system forget what the client did not get yet,
 // which is our answer. So first take what comes, for a while.
-fn read_the_rest(conn: Conn) Void {
+fn read_the_rest(conn: Connection) Void {
   for _ in 0..64 {
-    if conn.read(65536, 500).unwrap_or([]).is_empty() {
+    if conn.read(500).unwrap_or([]).is_empty() {
       return
     }
   }
