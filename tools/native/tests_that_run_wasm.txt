@@ -558,3 +558,4 @@ collector::random programs agree with the model
 collector::the memory that a program needs has a limit
 collector::a program that holds too much ends
 collector::mistakes in the collector are noticed
+collector::empty blocks give their memory to others

@@ -27,7 +27,7 @@ mixes: Vector<Mix> = [
 ]
 
 fn memory(w: World) Int {
-  heap.end(w.heap) - heap.start(w.heap)
+  heap.memory(w.heap)
 }
 
 fn run(mix: Mix, seed: Int) Result<World, String> {

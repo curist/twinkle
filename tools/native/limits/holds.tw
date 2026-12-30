@@ -1,4 +1,5 @@
 // Takes memory in different ways, for tools/native/limit_check.py, which gives the program little of it.
+use @std.fs
 use @std.proc
 
 type List = { Nil, Cons(Int, List) }
@@ -29,6 +30,26 @@ fn deep(n: Int, before: List) Int {
   } else {
     sum * 3 + length(before)
   }
+}
+
+// A few small objects are alive wherever small ones were, and then a string needs several megabytes in
+// one piece. The rest is enough for that, but not in a row. There is also room for the string of the round
+// before, which stays alive if its address is still somewhere in the frame. That depends on the processor.
+fn scattered() Int {
+  held: Vector<List> = []
+  sum := 0
+  for round in 0..6 {
+    for i in 0..120 {
+      sum = sum + length(list(16000 + i + round))
+      held = .append(list(1))
+    }
+    text := "0123456789"
+    for _ in 0..19 {
+      text = "${text}${text}"
+    }
+    sum = sum + text.len()
+  }
+  sum + held.len()
 }
 
 case proc.args()[1] {
@@ -70,6 +91,12 @@ case proc.args()[1] {
       held[i % 13] = list(50000 + i)
     }
     println(held.map(length).fold(0, fn(a, b) { a + b }))
+  },
+  "scattered" => println(scattered()),
+  // The same, and then what Linux says about the memory of the program.
+  "scattered, with its memory" => {
+    println(scattered())
+    println(fs.read_text("/proc/self/status").unwrap_or("nothing"))
   },
   other => error("no such case: ${other}"),
 }

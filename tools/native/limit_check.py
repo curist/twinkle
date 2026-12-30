@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Programs that get little memory. One that holds too much has to end with a message, and one that
-does not has to go on. Also the limits of the tests themselves: a program that never ends is stopped
+does not has to go on, wherever its objects lie. Also the limits of the tests themselves: a program that never ends is stopped
 after the same amount of work however busy the machine is, and TW_GC_WORK_MB bounds collections.
 
     tools/native/limit_check.py [--builds O0,O2]
@@ -18,6 +18,7 @@ from check import BUILDS, HERE, ROOT, natively, outcome
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import run as program_fuzz  # noqa: E402
 
+LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'out of memory: the program holds too much for 64 MB (TW_HEAP_MB sets another limit)'
 NEVER_FREED = 'out of memory: the program used up 64 MB, and never frees any (TW_HEAP_MB sets another limit)'
 NO_NUMBER = 'TW_HEAP_MB has to be a number of megabytes'
@@ -29,10 +30,30 @@ CASES = [
     ('deep', '64', None, FULL),
     ('garbage', '64', '4079800', None),
     ('a third', '64', '652509', None),
+    ('scattered', '48', '43022640', None),
     ('garbage', '0', None, NO_NUMBER),
     ('garbage', '64MB', None, NO_NUMBER),
     ('garbage', '99999999999999', None, NO_NUMBER),
 ]
+
+
+# What the program of `scattered` may take from the system: the limit and a quarter more, for the tables of
+# the collector, the stack and the program itself.
+MOST_MB = 60
+
+
+def largest_memory(exe):
+    """In MB, of a program with 48 MB for its objects, which uses far more addresses."""
+    environment = {**os.environ, 'TW_HEAP_MB': '48'}
+    if not LINUX:
+        p = subprocess.Popen([exe, 'scattered'], stdout=subprocess.DEVNULL, env=environment)
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+        return usage.ru_maxrss / (1 << 20)
+    # The program may run in a container, so nobody here can ask the system.
+    p = subprocess.run(natively([exe, 'scattered, with its memory']), capture_output=True, text=True, env=environment)
+    found = re.search(r'^VmHWM:\s*(\d+) kB', p.stdout, re.M)
+    return int(found[1]) / 1024 if found else 0
 
 
 def main():
@@ -72,6 +93,8 @@ def main():
             exe = build(name, BUILDS[name])
             for case in CASES:
                 check(name, exe, *case)
+            memory = largest_memory(exe)
+            expect(f'{name} the limit holds for the memory and not only for the count: {memory:.0f} MB', 24 < memory < MOST_MB)
             counts = []
             for work in ({}, {'TW_GC_WORK_MB': '1'}, {'TW_GC_WORK_MB': '1'}):
                 got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,

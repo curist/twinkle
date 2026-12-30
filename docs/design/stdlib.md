@@ -13,6 +13,24 @@ separate installation step — the stdlib is versioned with the compiler.
 
 ---
 
+## What Belongs Here
+
+**Small primitives that compose come first.** A module is a good fit if
+
+* it is plain data and plain functions, with what it needs in its arguments;
+* it is the same on every backend, with the part that touches the host as small as possible;
+* it is useful alone, and knows of other modules only through their public types;
+* somebody could replace it with their own without touching the rest.
+
+A module that meets this can ship without much worry. There is one tier, `@std`, and no
+separate place for experiments: Twinkle has no compatibility promise yet, so a module may
+change or go. An unused module adds nothing to a compiled program.
+
+Things that take over the structure of a program, such as frameworks and containers, do not
+belong here. Neither do bindings to one product, such as a database driver.
+
+---
+
 ## Design Decisions
 
 * **Embedded at build time.** Stdlib `.tw` sources are compiled to `ModuleIR`
@@ -113,7 +131,10 @@ These mirror `print`/`println` but target stderr.
 
 | Module       | Purpose |
 |--------------|---------|
-| `@std.json`  | JSON parse and encode |
+| `@std.json`  | JSON parse and encode, from `boot/lib/json.tw` |
+| `@std.net`   | TCP connections, see [web.md](web.md) |
+| `@std.http`  | HTTP server, client and router, see [web.md](web.md) |
+| `@std.html`  | HTML as values, see [web.md](web.md) |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
 | `@std.io`    | Buffered stdout/stderr writes |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |

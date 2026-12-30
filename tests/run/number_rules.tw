@@ -212,6 +212,16 @@ fn greatest_common_divisors() Void {
   expect("gcd(0, -5)", int(0).gcd(-5), 5)
 }
 
+// Processors differ in the sign of a NaN that they calculate.
+fn bits_of_nan() Void {
+  plain := 9221120237041090560
+  zero := int(0).to_float()
+  expect("0.0 / 0.0", (zero / zero).bits(), plain)
+  expect("-(0.0 / 0.0)", (-(zero / zero)).bits(), plain)
+  expect("constant 0.0 / 0.0", (0.0 / 0.0).bits(), plain)
+  expect("-0.0", (-zero).bits(), smallest())
+}
+
 overflow_wraps()
 constant_overflow_wraps()
 integers_from_text()
@@ -221,4 +231,5 @@ constant_division_truncates()
 float_literals()
 float_remainder()
 constant_float_remainder()
+bits_of_nan()
 println("ok")

@@ -401,12 +401,43 @@ Code that loses the upper half of an address must not go unnoticed:
 - On macOS with arm64, code, stack and heap lie above 4 GB and nothing can be mapped below. An address that was cut off ends the program at once.
   On other systems the heap can be reserved at a high address.
 
+### Memory and its limit
+
+A program has a limit for the memory of its objects: half of the memory of the machine, or `TW_HEAP_MB`. **Addresses and memory are two things.** The heap reserves many times more addresses than the limit,
+which costs nothing, and the limit counts only blocks that have memory (`boot/collector/memory.tw`).
+
+- A block gets memory when it is used for the first time. When it is empty it keeps it, because the next object can have it, and new memory costs the system time.
+- When new blocks would need more than the limit leaves, empty blocks somewhere else give their memory back. As many as it takes and no more, the last ones in the heap first. A program that
+  stays below its limit never gives anything back.
+- Before that, an object goes to empty blocks that have memory.
+- When there is no memory for another block, an object of up to a block goes into a hole between others that is long enough. Below the limit it gets an empty block, because that is faster.
+
+Why this is needed: objects never move, so a few that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
+still found no row of them that was long enough.
+
+**How memory goes back.** Fresh memory is mapped over the old one (`mmap` with `MAP_FIXED`). That means the same on macOS and Linux: the bytes are 0, and the memory is gone at once. `madvise` differs in both. Neighbors
+stay one mapping on Linux, so its limit for the number of mappings is not in the way.
+
+**How many addresses.** Sixteen for each byte of the limit. The worst program for a heap that takes the first row that fits needs about as many times its memory as the number of blocks of the largest object has
+bits. A program that was made to be bad needed three times its memory. With 47 bits for addresses this is enough for limits of several terabytes. The tables beside the heap are reserved for all addresses, but have
+memory only up to the last block that was ever used, about a twentieth of what these blocks have. The limit does not count that.
+
+**What was looked at instead:**
+
+- **A range of its own for large objects.** It still needs more addresses than memory and a way to give memory back, since objects of different sizes leave gaps there too. And
+  what a large object leaves behind could not be used for small ones without a detour through the system, also far below the limit.
+- **Giving back all empty blocks after each collection.** The program touches most of them again soon, and pays for that each time.
+- **Holes first for medium objects**, also below the limit. In the compiler this takes more instructions, and the program does not get by with less memory.
+
+**What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
+a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that.
+
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
 
 ### Later
 
-- Give memory back to the system. (There is a limit, half of the memory of the machine or `TW_HEAP_MB`, and a message when a program holds more.)
+- Give memory back to other programs. Empty blocks do it only when the program itself needs it elsewhere, see [Memory and its limit](#memory-and-its-limit).
 - Marking on several threads. Possible with a stopped program.
 - Marking in small steps, for programs that need short pauses, such as a user interface. Needs a second kind of
   barrier.
@@ -592,17 +623,50 @@ and a handler on another stack turn an overflow into our own message, which `try
 
 ### Several threads
 
-Values cannot change, so it is tempting to share them between threads. **The runtime does change them**, though:
-the `own` word, vectors updated in place, and room in tails that versions share. None of that is safe with threads. Ways out,
-for much later:
+**The goal is what Go does.** Tasks and channels were made with goroutines in mind. The language does not promise that tasks run on several cores, and on Wasm they
+take turns on one. The native backend shall run them truly at the same time. It is a part of the backend, not only an idea for more speed, and it gets
+a design of its own before anything is built.
 
-1. A heap for each thread, and channels that copy. Simple, and like the compile workers planned for Wasm.
-2. Share, but take ownership away from everything a value reaches when it is sent, so that it is **frozen**. From then on every thread reads it without a lock,
-   and what a thread makes itself is still updated in place without atomic operations. Tails with
-   room need an atomic operation or an exact copy, dicts must not change their form, a `Cell` cannot be sent,
-   and the collector has to know all threads.
+Values cannot change, so tasks can share them. **The runtime does change them**, though:
+the `own` word, vectors updated in place, and room in tails that versions share. None of that is safe with threads. Two ways out:
 
-The first needs a collector without global state. Keeping its state in one struct from the beginning costs little.
+1. A heap for each thread, and channels that copy. Simple, but a large value is copied each time, and tasks could not move to another core.
+2. Share, but take ownership away from everything a value reaches when another task gets it, so that it is **frozen**. From then on every thread reads it without a lock,
+   and what a task makes itself is still updated in place without atomic operations. Tails with
+   room need an atomic operation or an exact copy, dicts must not change their form,
+   and the collector has to stop all threads and search their stacks.
+
+The second fits the goal. What has to be found out first: what freezing costs for a large value, and how it knows that a part is frozen already.
+
+**What it means for the language.** The specification promises that a task runs without interruption between two points where it waits. This is what makes a
+`Cell` that two tasks share safe today, and it cannot stay with several cores. Agreed with the author on December 30:
+
+- **A `Cell` works like an atom in Clojure.** `get` and `set` read and write one whole value. `update` reads the value, calls the function, and stores the result only if the
+  value is still the same (one compare-and-swap), or else tries again. There is no lock, so no deadlock. Hence the function may run more than once, and
+  must not do anything but calculate. The specification has to say so. On Wasm it never has to run twice.
+- `c.set(c.get() + 1)` can lose an update, since it is two steps. That is something for the linter.
+- **No transactions over several cells** (STM). What belongs together goes into one record in one `Cell`, or to a task that owns it and gets requests through a channel.
+- A `Cell` that only one task has costs what it does today. It becomes a shared one when another task gets it, and from then on what is stored in it is frozen.
+- **A `Buffer` stays as it is**: memory without protection. Its documentation has to warn about tasks that use one at the same time. Getting and giving back its
+  memory has to be safe, though.
+
+### What others do
+
+Read in the sources of Lua 5.5 and Go, December 2026.
+
+| | How | For us |
+| --- | --- | --- |
+| Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. A program holds only the number of a task or channel, so the collector cannot tell who still has it. It would have to be a real object |
+| Lua: `coroutine.close` | Ends a coroutine that waits, and reports an error while cleaning up | A model for ending a task from outside |
+| Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. It needs channels as real objects too |
+| Go: a system call that blocks | Others go on on another thread | For calls of C libraries that take long |
+| Go: `runnext` | Whoever was just woken runs next | Not while tasks take turns: the order would differ from Wasm |
+| Go: a turn ends after 10 ms | A signal interrupts it | Matters with several cores, for the collector as well |
+| Go: `select` | Waits for several channels at once, and so makes time limits simple | Missing in the language. A proposal comes after the main parts |
+| Go: a stack starts with 2 KB and moves when it grows | The compiler knows each pointer on it | Not possible, clang does not tell |
+
+Papers, not read yet: [Dynamic partial deadlock detection and recovery via garbage collection](https://doi.org/10.1145/3676641.3715990) (2025, by an author of Go's search),
+[Semantics of asynchronous JavaScript](https://doi.org/10.1145/3170472.3133846) (2017), [Revisiting coroutines](https://doi.org/10.1145/1462166.1462167) (2009).
 
 ## Calling C
 
@@ -945,16 +1009,19 @@ they were, and how to switch between stacks. One exception could not be avoided:
 | Default size of the heap | A container can have far less memory than the machine, and is stopped without a message if it takes more | Half of what the machine has, or half of the limit of the container or service. No POSIX call tells that limit, so it is read from files (cgroup v2 and v1), which are not there on macOS |
 | Errors of files | The texts of macOS, glibc and musl differ, and all of them from those on Wasm | The code, text and full path that programs see on Wasm. Paths are resolved first, as there: `""` is the current folder, and `missing/..` exists |
 | Order of a folder | The system's own, different on each | By name |
-| NaN | x86-64 sets the sign of a NaN that it calculates, arm64 does not, and clang gives one without if it calculates ahead | `Float.bits` gives the one without a sign everywhere, also if somebody made the one with a sign by hand. A NaN with other bits keeps them. Wasm leaves the sign open |
+| NaN | x86-64 sets the sign of a NaN that it calculates, arm64 does not, and clang gives one without if it calculates ahead | The compiler removes the sign in `Float.bits`, for Wasm too, which leaves it open. A NaN with other bits keeps them |
 | `char` | Has no sign on Linux with arm64 | `-fsigned-char` |
 | `memcmp` | One byte after the other in musl | A function of our own for strings |
 | Standard output | musl ignores a wish for a larger buffer | We bring the buffer |
 | `sin`, `pow` and others | Last digit | Accepted, see [Host functions](#host-functions) |
 
-**Address space.** A program reserves more than it uses, for the heap, the stack and buffers. Linux allows that by default. If it is told to promise only the
+**Address space.** A program reserves far more than it uses, for the heap, the stack and buffers. For the heap it is about seventeen times its limit, see [Memory and its limit](#memory-and-its-limit). Linux allows that by default. If it is told to promise only the
 memory that it has (`vm.overcommit_memory=2`), or if there is a limit for the address space (`ulimit -v`), the program ends at the start with a message.
-A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack. Each task that waits needs a stack as well. If the system gives no more, the program ends with a message that says so. On Linux
+A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack, and the message says so. Each task that waits needs a stack as well. If the system gives no more, the program ends with a message that says so. On Linux
 the number of mappings has a limit too (`vm.max_map_count`), and each stack takes two.
+
+**Large pages of memory.** Only whole pages can go back to the system. Pages are smaller than a block of the collector on all systems but some Linux machines with arm64, which have pages of 64 KB. There a block that goes back alone keeps
+its memory, so the program may take somewhat more than its limit.
 
 **A program for Linux is one file** that needs no library of the system, because musl is linked into it. So it runs on every distribution, and in an empty container. A program with
 glibc would need that version or a newer one on the other machine. What speaks for glibc, a fast `malloc`, does not matter here, since objects have a heap
@@ -996,7 +1063,7 @@ programs are for `make fuzz` and the nightly tests, which print the seed of a fa
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
 runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
-what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. The
+what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but

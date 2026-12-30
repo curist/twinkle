@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """What depends on the system and its processor (tools/native/twinkle_system.h, twinkle_processor.h), and has no counterpart on Wasm to
 compare with: the size of the heap if nobody sets it, which respects the limit of a container; the end of a
-program that runs out of stack or address space; the registers that the collector sees; and the bits of NaN.
+program that runs out of stack or address space; the registers that the collector sees; memory that goes
+back to the system; and the bits of NaN.
 
     tools/native/system_check.py [--builds O0,O2]
 """
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, natively, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, natively, outcome
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 UNLIMITED_V1 = '9223372036854771712'
@@ -41,6 +43,17 @@ GROUPS = [
                                     'sys/fs/cgroup/memory/memory.limit_in_bytes': '5\n'}, 'none'),
 ]
 NAN = 0x7FF8000000000000
+# Mistakes in the function that gives memory back: a name, a text in twinkle.c, what comes in its place, and
+# what the test has to say.
+GIVEN_BACK_MISTAKES = [
+    ('it stays', 'if (mmap((void *)first, (size_t)(last - first), PROT_READ | PROT_WRITE,\n'
+     '           MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {',
+     'if (!memset((void *)first, 0, (size_t)(last - first))) {', 'there is memory'),
+    ('the start of a part is left out', 'memset((void *)at, 0, (size_t)(first - at));', '', 'wrong byte'),
+    ('the end of a part is left out', 'memset((void *)last, 0, (size_t)(end - last));', '', 'wrong byte'),
+    ('the page before goes as well', 'mmap((void *)first, (size_t)(last - first)',
+     'mmap((void *)(first - page), (size_t)(last - first + page)', 'wrong byte'),
+]
 
 
 def output(command):
@@ -92,6 +105,22 @@ def main():
         registers = build('system/registers.c', 'registers', ['-O2', '-DTW_NEVER_FREE'])
         expect('registers that the collector does not see', output([registers]).split(), ['end'])
 
+        given_back = build('system/given_back.c', 'given_back', ['-O2', '-DTW_NEVER_FREE'])
+        expect('memory that is given back', output([given_back]), 'end\n')
+        for i, (name, text, instead, message) in enumerate(GIVEN_BACK_MISTAKES):
+            copy = f'{folder}/mistake_{i}'
+            os.makedirs(f'{copy}/system')
+            for file in [*RUNTIME, 'system/given_back.c']:
+                shutil.copy(f'{HERE}/{file}', f'{copy}/{file}')
+            with open(f'{copy}/twinkle.c') as f:
+                source = f.read()
+            expect(f'the place of the mistake: {name}', source.count(text), 1)
+            with open(f'{copy}/twinkle.c', 'w') as f:
+                f.write(source.replace(text, instead))
+            subprocess.run([f'{copy}/build.sh', f'{copy}/system/given_back.c', '-o', f'{copy}/exe', '-O2', '-DTW_NEVER_FREE'],
+                           check=True, env={**os.environ, 'TWK': args.twk})
+            expect(f'mistake: {name}', message in output([f'{copy}/exe']), True)
+
         for build_name in args.builds.split(','):
             nan = build('system/nan.tw', f'nan_{build_name}', BUILDS[build_name])
             expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
@@ -101,7 +130,7 @@ def main():
             if LINUX:
                 little = ['sh', '-c', 'ulimit -v 1000000; exec "$0"', nan]
                 expect(f'{build_name} too little address space', outcome(natively(little), {'TW_HEAP_MB': '2000'}),
-                       (b'', 'no address space for the collector', 1))
+                       (b'', 'no address space for the collector (a smaller TW_HEAP_MB needs less)', 1))
 
         environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
         run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})

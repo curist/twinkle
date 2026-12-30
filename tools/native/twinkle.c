@@ -87,14 +87,33 @@ char *tw_reserve(size_t size) {
 
 int64_t twinkle_raw__reserve(int64_t n) {
   char *at = tw_reserve((size_t)n);
-  if (!at) tw_die("no address space for the collector");
+  if (!at) tw_die("no address space for the collector (a smaller TW_HEAP_MB needs less)");
   return (int64_t)at;
+}
+
+// Fresh memory in the same place does the same on every system, while the ways to say that some is not
+// needed any more differ. Only whole pages can go back. No system has pages larger than a block of the
+// collector but Linux on some machines with arm64, where the rest of a page keeps its memory.
+void twinkle_raw__give_back(int64_t at, int64_t size) {
+  int64_t page = sysconf(_SC_PAGESIZE), end = at + size;
+  int64_t first = (at + page - 1) & -page, last = end & -page;
+  if (first >= last) {
+    memset((void *)at, 0, (size_t)size);
+    return;
+  }
+  memset((void *)at, 0, (size_t)(first - at));
+  memset((void *)last, 0, (size_t)(end - last));
+  if (mmap((void *)first, (size_t)(last - first), PROT_READ | PROT_WRITE,
+           MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
+    tw_die("the system does not take memory back");
+  }
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {
   // See the end of boot/collector/heap.tw.
   if (reason == 1) tw_out_of_memory();
   if (reason == 2) tw_die("internal: the collector found something that is no object");
+  if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
   fflush(stdout);
   fprintf(stderr, "error: the collector stopped, reason %" PRId64 "\n", reason);
   tw_exit(1);

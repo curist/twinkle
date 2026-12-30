@@ -43,7 +43,10 @@ Twinkle is as fast as C with both. The header has 8 free bits now.
 6. Done, but for the decision about sticky marks. **Less time and memory for collections**: smaller lines, a queue while marking, and a rule for when to collect that depends on the
    square root of what is alive.
 
-Not in this stage: sticky marks, tasks, marking on several threads, giving memory back to the system, C libraries. The table of marks is chosen so that sticky marks fit later.
+7. Done. **A limit for memory and not for addresses**, so that a program does not run out of memory while much of it is empty. See
+   [the design](../design/native-backend.md#memory-and-its-limit).
+
+Not in this stage: sticky marks, tasks, marking on several threads, C libraries. The table of marks is chosen so that sticky marks fit later.
 
 ## Where the time and the memory go
 

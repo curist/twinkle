@@ -7912,9 +7912,17 @@ fn emit_float_from_string_helper() -> FuncDef {
 
 fn emit_float_bits_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
     // Float.bits(f: Float) -> Int  (IEEE 754 bit pattern)
-    // Float is f64, Int is i64
-    let mut instrs = emit_atom(&args[0], Some(&ValType::F64), ctx);
-    instrs.push(Instr::I64ReinterpretF64);
+    // Float is f64, Int is i64. The sign of a NaN that a calculation gives is up to the
+    // processor. Here it never has one.
+    const PLAIN_NAN: i64 = 0x7FF8_0000_0000_0000;
+    let mut instrs = vec![Instr::I64Const(PLAIN_NAN)];
+    for _ in 0..2 {
+        instrs.extend(emit_atom(&args[0], Some(&ValType::F64), ctx));
+        instrs.push(Instr::I64ReinterpretF64);
+    }
+    instrs.push(Instr::I64Const(PLAIN_NAN | i64::MIN));
+    instrs.push(Instr::I64Eq);
+    instrs.push(Instr::Select);
     instrs
 }
 

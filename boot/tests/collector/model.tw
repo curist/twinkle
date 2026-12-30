@@ -5,6 +5,7 @@ use @std.testing.assert as assert
 
 use collector.allocate
 use collector.bits
+use collector.blocks
 use collector.check
 use collector.find
 use collector.heap
@@ -22,7 +23,8 @@ pub type Object = .{ at: Address, type_id: Int, length: Int, references: Vector<
 
 /// `objects` are all that were alive in the last collection or are newer. The program holds the
 /// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
-/// `old_words` that keep something alive by chance.
+/// `old_words` that keep something alive by chance. `given_back` counts the blocks that lost their
+/// memory.
 pub type World = .{
   heap: Heap,
   words: Address,
@@ -35,6 +37,7 @@ pub type World = .{
   allocated: Int,
   most_alive: Int,
   collections: Int,
+  given_back: Int,
 }
 
 /// A number from 0 to `n - 1` that depends on nothing but the arguments.
@@ -47,10 +50,16 @@ pub fn random(seed: Int, a: Int, b: Int, n: Int) Int {
 
 most_words := 1000
 
-/// A heap for `size` bytes, with a collection after `allowance` bytes or more.
+/// A heap for `size` bytes, with a collection after `allowance` bytes or more. It has as many addresses,
+/// so its blocks always lie next to each other.
 pub fn world(size: Int, allowance: Int, seed: Int) World {
+  world_in(size, size, allowance, seed)
+}
+
+/// The same with so many `addresses` for `size` bytes of memory.
+pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
   h := raw.reserve(heap.state_size())
-  heap.create(h, size, types.write_table(), allowance)
+  heap.create(h, addresses, size, types.write_table(), allowance)
   .{
     heap: h,
     words: raw.reserve(8 * most_words),
@@ -63,6 +72,7 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
     allocated: 0,
     most_alive: 0,
     collections: 0,
+    given_back: 0,
   }
 }
 
@@ -99,6 +109,71 @@ fn take(h: Heap, size: Int) Address {
   allocate.allocate(h, size)
 }
 
+/// The bytes that new blocks can have, without a collection.
+pub fn available(w: World) Int {
+  h := w.heap
+  empty := 0
+  block := blocks.next_empty(h, heap.start(h))
+  for block < heap.end(h) {
+    empty = empty + heap.block_size()
+    block = blocks.next_empty(h, block + heap.block_size())
+  }
+  heap.most_memory(h) - heap.memory(h) + empty
+}
+
+// The blocks that were in use once and have no memory now.
+fn without_memory(w: World) Dict<Address, Bool> {
+  h := w.heap
+  found: Dict<Address, Bool> = Dict.new()
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if !blocks.has_memory(h, block) {
+      found[block] = true
+    }
+    block = block + heap.block_size()
+  }
+  found
+}
+
+// The state counts the memory of all blocks, and within the limit. Blocks without memory hold nothing,
+// and nobody has touched them since they gave it back. `before` are those that had none before the
+// last object was made.
+fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
+  h := w.heap
+  now := w.without_memory()
+  counted := heap.end(h) - heap.start(h) - now.len() * heap.block_size()
+  if heap.memory(h) != counted or counted > heap.most_memory(h) {
+    return .Err(
+      "the blocks have ${counted} bytes of at most ${heap.most_memory(h)}, but ${heap.memory(h)} are counted",
+    )
+  }
+  given_back := 0
+  for block, _ in now {
+    if !before.has(block) {
+      given_back = .inc()
+    }
+    for k in 0..6 {
+      last := heap.block_size() / 8 - 1
+      word := case k {
+        0 => 0,
+        1 => last,
+        _ => random(w.seed, block + w.allocated, k, last),
+      }
+      if raw.load64(block + 8 * word) != 0 {
+        return .Err("somebody wrote to ${block + 8 * word}, which has no memory")
+      }
+    }
+    if lines.used_in_block(h, block) != 0 {
+      return .Err("the lines of the block at ${block} are used, but it has no memory")
+    }
+  }
+  if given_back > 0 and counted != heap.most_memory(h) {
+    return .Err("more memory was given back than the limit asks for")
+  }
+  w.given_back = w.given_back + given_back
+  .Ok(w)
+}
+
 /// Makes an object, `latest`, with what `reference` says for each of its references. There may be
 /// a collection before.
 pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<World, String> {
@@ -106,12 +181,21 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   size := types.room(type_id, length)
   is_due := heap.taken(h) >= heap.allowance(h)
   taken := heap.taken(h)
+
+  // In a large heap only collections look at this, since it takes long.
+  is_watched := heap.most_memory(h) <= 1 << 22
+  without := if is_watched {
+    w.without_memory()
+  } else {
+    Dict.new()
+  }
   at := take(h, size)
   if at != 0 and is_due and heap.taken(h) > taken {
     return .Err("the collection does not come when it is due")
   }
   if at == 0 {
-    if !is_due and size.max(heap.block_size()) <= heap.reserved_end(h) - heap.end(h) {
+    new := heap.blocks_for(size) * heap.block_size()
+    if !is_due and new <= w.available() and new <= heap.reserved_end(h) - heap.end(h) {
       return .Err("a collection without a reason")
     }
     w = try w.collect_and_check()
@@ -119,6 +203,9 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   }
   if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
     return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
+  }
+  if is_watched and heap.taken(h) != taken {
+    w = try w.check_memory(without)
   }
 
   raw.store64(at, object.header(type_id, length))
@@ -275,6 +362,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
   at_random := fn(k: Int, n: Int) Int { random(w.seed, -w.collections, k, n) }
   p := try w.places()
   numbers := w.questions(p)
+  without := w.without_memory()
 
   // Whether an address is asked for before others in the same place makes no difference.
   mark.begin(h)
@@ -332,8 +420,11 @@ pub fn collect_and_check(w: World) Result<World, String> {
   }
 
   alive := w.alive(known)
-  try w.check_tables(alive, used)
+  try w.check_tables(alive, without, used)
   try w.check_contents(alive)
+  given_back := w.given_back
+  w = try w.check_memory(without)
+  try assert.equal(w.given_back, given_back)
   .Ok(w.without_dead(p, alive))
 }
 
@@ -362,7 +453,10 @@ fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
 }
 
-fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, String> {
+fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Bool>, used: Int) Result<
+  Void,
+  String,
+> {
   h := w.heap
   start := heap.start(h)
   starts := bits.origin(h, heap.starts(h))
@@ -402,16 +496,22 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, used: Int) Result<Void, St
     return .Err("${marked} are marked, but ${alive.len()} are alive")
   }
 
-  for line in 0..(heap.end(h) - start) / heap.line_size() {
-    is_used := lines.is_used(h, start + heap.line_size() * line)
-    if is_used != used_lines.has(line) {
-      return .Err("line ${line}: used should be ${used_lines.has(line)}, but is ${is_used}")
-    }
-  }
   for block in 0..(heap.end(h) - start) / heap.block_size() {
     expected := case large[block] {
       .Some(n) => (1 << 31) + n,
-      .None => lines_in_block() - in_block[block].unwrap_or(0),
+      .None => if without.has(start + block * heap.block_size()) {
+        lines_in_block() + 1
+      } else {
+        lines_in_block() - in_block[block].unwrap_or(0)
+      },
+    }
+    if !without.has(start + block * heap.block_size()) {
+      for line in block * lines_in_block()..(block + 1) * lines_in_block() {
+        is_used := lines.is_used(h, start + heap.line_size() * line)
+        if is_used != used_lines.has(line) {
+          return .Err("line ${line}: used should be ${used_lines.has(line)}, but is ${is_used}")
+        }
+      }
     }
     found := raw.load32(heap.blocks(h) + 4 * block)
     if found != expected {
@@ -471,5 +571,5 @@ fn without_dead(w: World, p: Places, alive: Dict<Address, Bool>) World {
 
 pub fn describe(w: World) String {
   size := heap.end(w.heap) - heap.start(w.heap)
-  "${w.collections} collections, ${w.allocated} bytes in a heap of ${size}, at most ${w.most_alive} alive"
+  "${w.collections} collections, ${w.allocated} bytes in a heap of ${size}, at most ${w.most_alive} alive, ${w.given_back} blocks given back"
 }

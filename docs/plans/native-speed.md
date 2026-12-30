@@ -36,6 +36,19 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
   marking, and checks of files and programs by macOS. Files in a folder shared with the Mac are slow and say nothing.
   Fresh memory matters to us already: on macOS the benchmarks took 0.85 instead of 0.98 of the time of V8 when it was touched beforehand.
 
+## Less memory in the compiler
+
+When the compiler builds itself, it needs about twice the memory that it needs on V8, and more than a hundred bytes that are alive for each byte of source. Small programs need little.
+Collecting more often is not the way, since that costs time everywhere.
+
+| | Idea | Why |
+| --- | --- | --- |
+| [ ] | **Count first** what is alive at the end of each stage, by type | Nobody knows yet whether old stages or many small objects are the reason |
+| [ ] | Let go of a stage when the next one has what it needs | An early stage may still be reachable from a record that is passed on |
+| [ ] | One function at a time through the last stages, down to its code | OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
+| [ ] | A `Span` in one number, and not an object with three | Each expression has two. File, start and length fit into 64 bits. Zig keeps such positions as small numbers and finds the line only for a message |
+| [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
+
 ## Fewer objects
 
 | | Idea | What it could bring | Size | Both |
@@ -89,7 +102,9 @@ Exact reference counts are not on the list: [measurement A](../design/native-bac
 
 ## Several cores
 
-For much later, after Linux and tasks. A `Task` alone does not help: tasks take turns on one core, and the compiler hardly ever waits.
+Tasks on several cores are a goal of the native backend, see [Several threads](../design/native-backend.md#several-threads). Here is what the collector and the compiler could gain from it.
+
+Today a `Task` alone does not help: tasks take turns on one core, and the compiler hardly ever waits.
 The rows are in the order in which to try them.
 
 | | Idea | What it could bring | Size | Needs |

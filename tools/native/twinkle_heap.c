@@ -1,5 +1,5 @@
 // Memory for the objects of a program. Finding out what is alive is Twinkle: boot/collector, which
-// the program's own C file contains. Here is what only C can do: reserve the memory, find the
+// the program's own C file contains. Here is what only C can do: reserve addresses, find the
 // references that the program holds, and the way there from an allocation.
 //
 // These variables of the environment are for the program that runs:
@@ -82,7 +82,7 @@ void *tw_allocate_slowly(size_t size) { tw_out_of_memory(); }
 #else
 
 // boot/collector/program.tw. An address is an `Int` there.
-void tw_collector_create(int64_t heap, int64_t size, int64_t types, int64_t least_allowance);
+void tw_collector_create(int64_t heap, int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
 int64_t tw_collector_allocate(int64_t heap, int64_t size);
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
@@ -100,6 +100,11 @@ void tw_collector_fill_dead(int64_t heap);
 #ifndef TW_LEAST_ALLOWANCE
 #define TW_LEAST_ALLOWANCE ((int64_t)32 << 20)
 #endif
+
+// The heap has so many times more addresses than memory, so that a large object finds enough of them in a
+// row although objects never move. Unused ones cost nothing. The worst program for this way to choose a
+// place needs about as many times more as the largest object has bits in its number of blocks.
+#define ADDRESSES_PER_BYTE 16
 
 static struct {
   uint64_t every, work;
@@ -262,8 +267,8 @@ void tw_start_heap(void) {
     options.work = strtoull(text, &end, 10) << 20;
     if (*end || !options.work) tw_trap("TW_GC_WORK_MB has to be a number of megabytes");
   }
-  _Static_assert(sizeof tw_heap == 8 * 37, "the size that boot/collector/heap.tw says");
-  tw_collector_create(HEAP, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+  _Static_assert(sizeof tw_heap == 8 * 41, "the size that boot/collector/heap.tw says");
+  tw_collector_create(HEAP, ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
 }
 
 void tw_end_heap(void) {

@@ -9,7 +9,7 @@ use collector.heap
 use collector.mark
 use collector.object
 use collector.raw
-use tests.collector.model.{World, check_soundness, no_references, world}
+use tests.collector.model.{World, check_soundness, no_references, world, world_in}
 use tests.collector.types
 
 // Each object leads to the next one, and the last to the first.
@@ -136,6 +136,78 @@ fn test_short_holes() Result<World, String> {
   w.collect_with(w.roots)
 }
 
+// Each block has a few objects that are alive, and there is no memory for another one. Larger objects
+// fit between them.
+fn test_long_holes() Result<World, String> {
+  size := 4 * heap.block_size()
+  w := world(size, 1 << 20, 12)
+  w.old_words = false
+
+  // How many of 784 bytes come first. Then there are only small ones.
+  for longer in [3 * 31, 1] {
+    w = try w.make_many(types.pair, 0, size / 32)
+
+    // The first hole of each block has something in the middle, so it is too short.
+    keep := collect at in w.roots {
+      if at % 1024 != 32 and at % heap.block_size() != 544 {
+        continue
+      }
+      at
+    }
+    w = try w.collect_with(keep)
+    collections := w.collections
+    if longer > 1 {
+      // Small ones get the first block, and each hole of the others has room for one of these.
+      w = try w.make_many(types.pair, 0, 1)
+    }
+    w = try w.make_many(types.array_of_bytes, 776, longer)
+
+    // They have the first block now, or the others. No other hole is lost.
+    left := if longer > 1 {
+      1
+    } else {
+      3
+    }
+    w = try w.make_many(types.pair, 0, left * (31 * 29 + 2 * 13) - 1)
+    try assert.equal(w.collections, collections)
+    w = try w.collect_with([])
+  }
+  .Ok(w)
+}
+
+// One object is alive in every fourth block, so there is no long row, but most of the memory is empty.
+// A large object needs more of it than any row has.
+fn test_scattered() Result<World, String> {
+  size := 64 * heap.block_size()
+  quarter := heap.block_size() / 4
+  w := world_in(8 * size, size, 2 * size, 13)
+  w.old_words = false
+  for _ in 0..8 {
+    w = try w.make_many(types.array_of_bytes, quarter - 8, w.available() / quarter)
+    keep := collect at, i in w.roots {
+      if i % 16 != 5 {
+        continue
+      }
+      at
+    }
+    w = try w.collect_with(keep)
+    collections := w.collections
+    empty := w.available()
+    try assert.is_true(empty >= size / 2)
+    w = try w.make_many(types.array_of_bytes, empty - 8, 1)
+    try assert.equal(w.collections, collections)
+    try assert.equal(w.available(), 0)
+    w = try w.collect_with(w.roots)
+
+    // The next round has small objects where the large one was. After some rounds nobody needs more
+    // addresses, although the large one finds no place where the last one was.
+    w = try w.collect_with([])
+    try assert.is_true(heap.end(w.heap) - heap.start(w.heap) <= 4 * size)
+  }
+  try assert.is_true(w.given_back > 0)
+  .Ok(w)
+}
+
 // A chain whose stack is empty at each step, so all objects are found by the last one in the queue,
 // and the last one leads to many.
 fn test_late_references() Result<World, String> {
@@ -244,6 +316,8 @@ pub fn test() Result<String, String> {
     ("borders", test_borders),
     ("holes", test_holes),
     ("short holes", test_short_holes),
+    ("long holes", test_long_holes),
+    ("scattered objects", test_scattered),
     ("many references at the end", test_late_references),
     ("allowance", test_allowance),
     ("broken objects", test_broken_objects),

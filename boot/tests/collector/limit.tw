@@ -1,11 +1,46 @@
 //! A program that holds more than its heap has room for.
 
 use collector.heap
-use tests.collector.model.{no_references, world}
+use tests.collector.model.{world, world_in}
 use tests.collector.types
 
-/// Has to end the program, when all blocks are full.
-pub fn test() Result<String, String> {
+/// Has to end the program.
+pub fn test(name: String) Result<String, String> {
+  case name {
+    "memory" => test_memory(),
+    "large" => test_large(),
+    "addresses" => test_addresses(),
+    _ => .Err("no case ${name}"),
+  }
+}
+
+// One object of a block more than the heap may have, although there are addresses.
+fn test_large() Result<String, String> {
+  size := 4 * heap.block_size()
+  w := try world_in(16 * size, size, size, 1).make_many(types.array_of_bytes, size - 8, 1)
+  w = try w.collect_with([])
+  w = try w.make_many(types.array_of_bytes, size, 1)
+  .Ok("there was room for one that is too large")
+}
+
+// Half of the memory is empty, but an object lies in every second block, and there is no address left.
+fn test_addresses() Result<String, String> {
+  size := 8 * heap.block_size()
+  w := try world(size, 2 * size, 1).make_many(types.array_of_bytes, heap.block_size() - 8, 8)
+  keep := collect at, i in w.roots {
+    if i % 2 == 0 {
+      continue
+    }
+    at
+  }
+  w.old_words = false
+  w = try w.collect_with(keep)
+  w = try w.make_many(types.array_of_bytes, heap.block_size(), 1)
+  .Ok("there was a place for a large object")
+}
+
+// All blocks are full.
+fn test_memory() Result<String, String> {
   size := 4 * heap.block_size()
   w := try world(size, size, 1).make_many(types.pair, 0, size / 32)
   w = try w.make_many(types.pair, 0, 1)

@@ -85,6 +85,10 @@ use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
+// The bits of the NaN that calculations give, and of the same one with the sign.
+plain_nan := 0x7FF8000000000000
+plain_nan_with_sign := -0x0008000000000000
+
 // ── Extern boundary helpers ────────────────────────────────────────────
 // Map a MonoType to its Wasm ValType at an extern import boundary.
 // Vector<Byte> crosses the boundary as a packed $ArrayByte and Vector<String> as a
@@ -2796,7 +2800,12 @@ fn emit_intrinsic_call(
     },
     .FloatBits => {
       buf2 := emit_atom(args[0], ctx, buf)
-      buf2.append(.I64ReinterpretF64).append(.LocalSet(result_idx))
+
+      // The sign of a NaN that a calculation gives is up to the processor. Here it never has one.
+      buf2 = .append(.I64ReinterpretF64).append(.LocalSet(result_idx))
+      buf2 = .append(.I64Const(plain_nan)).append(.LocalGet(result_idx))
+      buf2 = .append(.LocalGet(result_idx)).append(.I64Const(plain_nan_with_sign)).append(.I64Eq)
+      buf2.append(.Select).append(.LocalSet(result_idx))
     },
     .FloatSqrt => {
       buf2 := emit_atom(args[0], ctx, buf)

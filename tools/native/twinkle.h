@@ -202,7 +202,7 @@ struct tw_heap {
   char *next;
   uint64_t between; // so that clang does not load `next` and `limit` as a pair, which is slow
   char *limit;
-  uint64_t rest[34];
+  uint64_t rest[38];
 };
 extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
@@ -336,9 +336,7 @@ TW_INLINE int64_t tw_trunc(double x) {
 TW_INLINE int64_t tw_bits(double x) {
   int64_t n;
   memcpy(&n, &x, 8);
-  // A NaN that a calculation gives has the sign set on x86-64, and not on arm64 or if clang calculates
-  // ahead. Here it never has. A NaN with other bits as well keeps all of them.
-  return n == (int64_t)0xFFF8000000000000 ? 0x7FF8000000000000 : n;
+  return n;
 }
 TW_INLINE double tw_from_bits(int64_t n) {
   double x;
@@ -398,6 +396,8 @@ TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcount
 TW_INLINE void twinkle_raw__fetch(int64_t at) { __builtin_prefetch((const void *)at); }
 // Address space for `n` bytes that are 0. It takes memory only where it is written to.
 int64_t twinkle_raw__reserve(int64_t n);
+// The bytes are 0 again and take no memory until they are written to.
+void twinkle_raw__give_back(int64_t at, int64_t size);
 _Noreturn void twinkle_raw__stop(int64_t reason);
 
 // ── The program ───────────────────────────────────────────────────────────────────────────
