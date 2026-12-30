@@ -144,16 +144,18 @@ class Dropped(Code):
         }[k]
 
         def do(e, deferred):
+            # What the value changes on its way is seen by a closure that is made after it.
+            before = [value(e)] if k in (1, 4) else None
             inside = e.captured()
 
-            def once(x, inside=inside):
+            def once(x):
                 with self.called():
                     run(inside.inner(**{q: x}))
             if k == 1:
-                for x in value(e):
+                for x in before[0]:
                     once(x)
             elif k == 4:
-                once(value(e))
+                once(before[0])
             else:
                 for _ in range(n):
                     once(value(e))
