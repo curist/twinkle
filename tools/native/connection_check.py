@@ -46,7 +46,7 @@ MISTAKES = [
     ('a global is left out', 'collections', 'c',
      r'(tw_globals\[\] = \{\n)  &\w+,', r'\1'),
     ('a global of the program is left out', 'globals', 'c',
-     r'(tw_globals\[\] = \{[^}]*?)  &user__global_local_0,', r'\1'),
+     r'(tw_globals\[\] = \{[^}]*?)  &global_user___tools_native_programs_globals__first,', r'\1'),
     ('an offset in the table of types is wrong', 'collections', 'c',
      r'offsetof\(struct rt_types__PVec, f_tail\)', 'offsetof(struct rt_types__PVec, f_root)'),
     ('an offset leads to a number', 'collections', 'c',

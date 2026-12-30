@@ -16,7 +16,7 @@ use compiler.codegen.c.collector.{
 }
 use compiler.codegen.c.expr.{local_name}
 use compiler.codegen.c.host.{has_c_version}
-use compiler.codegen.c.instructions.{Context, Global, unsupported_instr}
+use compiler.codegen.c.instructions.{Context, Global, data_symbol, global_symbol, unsupported_instr}
 use compiler.codegen.c.literals.{string_lines}
 use compiler.codegen.c.names.{c_names, identifier}
 use compiler.codegen.c.signatures.{Signature, places, signatures}
@@ -132,8 +132,8 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
   names := c_names(
     linked.funcs
       .map(fn(f) { f.name })
-      .concat(linked.globals.map(fn(g) { g.name }))
-      .concat(linked.data.map(fn(d) { d.name })),
+      .concat(linked.globals.map(fn(g) { global_symbol(g.name) }))
+      .concat(linked.data.map(fn(d) { data_symbol(d.name) })),
   )
   ctx := Context.{
     types: ts,
@@ -266,21 +266,21 @@ fn stub_lines(ts: Types, imports: Vector<ImportDef>) Vector<String> {
 fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   lines: Vector<String> = []
   for d in linked.data {
-    lines = .append("TW_LOCAL const char ${ctx.name_of(d.name)}[] =")
+    lines = .append("TW_LOCAL const char ${ctx.name_of(data_symbol(d.name))}[] =")
     for l in string_lines(d.bytes) {
       lines = .append("  ${l}")
     }
     lines = .append("  ;")
   }
   declarations := collect d in linked.data {
-    "TW_LOCAL extern const char ${ctx.name_of(d.name)}[];"
+    "TW_LOCAL extern const char ${ctx.name_of(data_symbol(d.name))}[];"
   }
   ["", "#if TW_PART(0)"].concat(lines).append("#else").concat(declarations).append("#endif")
 }
 
 fn global_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   collect g in linked.globals {
-    "TW_SHARED ${ctx.types.c_type(g.ty)} ${ctx.name_of(g.name)};"
+    "TW_SHARED ${ctx.types.c_type(g.ty)} ${ctx.name_of(global_symbol(g.name))};"
   }
 }
 
@@ -352,7 +352,7 @@ fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModu
     if program.types.letter(g.ty) != "r" {
       continue
     }
-    program.name_of(g.name)
+    program.name_of(global_symbol(g.name))
   }
   ["", "#ifdef TW_COLLECTOR"]
     .concat(collect text in heads.values() {
@@ -372,7 +372,7 @@ fn main_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   b := empty_body()
   for g in linked.globals {
     b = ctx.instrs(g.init, b)
-    b = .drop_operands(1).line("${ctx.name_of(g.name)} = ${b.peek(0).expr.text()};")
+    b = .drop_operands(1).line("${ctx.name_of(global_symbol(g.name))} = ${b.peek(0).expr.text()};")
   }
   first := case linked.start {
     .Some(sym) => [sym],

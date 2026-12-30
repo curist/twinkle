@@ -308,6 +308,7 @@ pub fn second_version(
     return .None
   }
   func.func_id = version.func_id
+  func.name = parts_version(func.name)
   func.params = params
   .Some(
     .{
@@ -342,6 +343,10 @@ fn given_by(w: Walk, all: Vector<Param>, version: Version) (Walk, Vector<Param>)
   (w, params)
 }
 
+fn parts_version(name: String) String {
+  "${name}.parts"
+}
+
 /// The function as `id`, which returns the fields of the record that `func` returns, and takes its
 /// parameters as `version` does, if there is one. There is no such function if that record may be
 /// made or may be one that existed before.
@@ -368,6 +373,7 @@ pub fn returning_fields(
       (given, params) := w.given_by(func.params, v)
       w = given
       func.params = params
+      func.name = parts_version(func.name)
     },
     .None => {},
   }
@@ -376,6 +382,7 @@ pub fn returning_fields(
     return .None
   }
   func.func_id = id
+  func.name = "${func.name}.fields"
   func.return_ty = ty
   .Some(done.finished(func, body, first))
 }

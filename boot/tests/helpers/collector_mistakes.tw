@@ -438,7 +438,7 @@ fn vector_in(file: String, name: String, from: String) Mistake {
   .{
     name: "a vector in ${name}",
     edits: [edit(file, from, "${vector}${from}")],
-    noticed: .ByCompiler(["collector.${name} makes an object"]),
+    noticed: .ByCompiler(["${name} makes an object"]),
   }
 }
 
@@ -448,7 +448,7 @@ pub forbidden: Vector<Mistake> = [
     "a record in trace",
     // Only a function that stays a call needs the record whole.
     "slot = last_of(range_of(slot, slot & 127), slot & 3)",
-    ["collector.trace makes an object (struct.new", "Extent"],
+    ["trace makes an object (struct.new", "Extent"],
   ),
   in_trace(
     "a closure",
@@ -458,24 +458,20 @@ pub forbidden: Vector<Mistake> = [
   in_trace(
     "a message",
     "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
-    ["collector.trace -> ", "global.get user__$str_"],
+    ["trace -> ", "global.get user__$str~"],
   ),
-  in_trace(
-    "something printed",
-    "println(slot)\nslot = slot + 8",
-    ["collector.trace -> ", "makes an object"],
-  ),
+  in_trace("something printed", "println(slot)\nslot = slot + 8", ["trace -> ", "makes an object"]),
   in_trace(
     "a variable of a file",
     "slot = slot + eight",
-    ["collector.trace reads a variable that is not in raw memory"],
+    ["trace reads a variable that is not in raw memory"],
   ),
   rejected(
     "a vector in reach",
     "mark.tw",
     "raw.store64(top, reference)",
     "raw.store64(top, reference)\n  steps := [top, 8]\n  top = steps.fold(0, fn(sum, step) { sum + step }) - 8",
-    ["collector.reach makes an object"],
+    ["reach makes an object"],
   ),
   vector_in("allocate.tw", "allocate", "at := cond {"),
   vector_in("allocate.tw", "small", "at := next_hole(h)"),

@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::intrinsics::registry;
-use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, FunctionDef, MatchArm};
+use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, FunctionDef, LocalId, MatchArm};
 use crate::ir::equality::EqualityFunctions;
 use crate::types::ty::{MonoType, method_receiver_type_id};
 
@@ -1289,7 +1289,97 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
 
     module.functions = rewritten;
     module.functions.extend(rewritten_new);
+    let defined = module.functions.iter().map(|f| f.func_id).collect();
+    let mut values = BodilessValues::default();
+    for func in &mut module.functions {
+        values.replace(&mut func.body, &defined, &mut fresh_func_id);
+    }
+    module.functions.extend(values.written);
     module
+}
+
+/// Builtins and extern functions that are used as values.
+///
+/// A closure needs a compiled function to call, with the types of the place where it is used.
+/// These functions have none, so one that calls them is written for each type.
+#[derive(Default)]
+struct BodilessValues {
+    by_type: HashMap<(FuncId, MonoType), FuncId>,
+    written: Vec<FunctionDef>,
+}
+
+impl BodilessValues {
+    fn replace(
+        &mut self,
+        expr: &mut CoreExpr,
+        defined: &HashSet<FuncId>,
+        fresh_id: &mut dyn FnMut() -> FuncId,
+    ) {
+        // What is called directly is no value.
+        if let CoreExprKind::Call { callee, args } = &mut expr.kind
+            && matches!(callee.kind, CoreExprKind::GlobalFunc(_))
+        {
+            for arg in args {
+                self.replace(arg, defined, fresh_id);
+            }
+            return;
+        }
+        if let CoreExprKind::GlobalFunc(id) = &mut expr.kind {
+            if let MonoType::Function { params, ret } = &expr.ty
+                && !defined.contains(id)
+                && !has_unresolved_type_vars(&expr.ty)
+            {
+                let key = (*id, expr.ty.clone());
+                let written = &mut self.written;
+                *id = *self.by_type.entry(key).or_insert_with(|| {
+                    let func_id = fresh_id();
+                    written.push(calling(func_id, *id, params, ret, &expr.ty, expr.span));
+                    func_id
+                });
+            }
+            return;
+        }
+        expr.for_each_child_mut(&mut |child| self.replace(child, defined, fresh_id));
+    }
+}
+
+/// The function `func_id`, which calls `target` with its own arguments.
+fn calling(
+    func_id: FuncId,
+    target: FuncId,
+    params: &[MonoType],
+    ret: &MonoType,
+    ty: &MonoType,
+    span: crate::syntax::span::Span,
+) -> FunctionDef {
+    let locals: Vec<LocalId> = (0..params.len() as u32).map(LocalId).collect();
+    let args = locals
+        .iter()
+        .zip(params)
+        .map(|(local, ty)| CoreExpr {
+            kind: CoreExprKind::Local(*local),
+            ty: ty.clone(),
+            span,
+        })
+        .collect();
+    let callee = Box::new(CoreExpr {
+        kind: CoreExprKind::GlobalFunc(target),
+        ty: ty.clone(),
+        span,
+    });
+    FunctionDef {
+        func_id,
+        name: format!("value_of_{}__{}", target.0, type_key(ty)),
+        params: locals,
+        param_tys: params.to_vec(),
+        body: CoreExpr {
+            kind: CoreExprKind::Call { callee, args },
+            ty: ret.clone(),
+            span,
+        },
+        return_ty: ret.clone(),
+        eq_method_of: None,
+    }
 }
 
 // ─── Unit tests ───────────────────────────────────────────────────────────────

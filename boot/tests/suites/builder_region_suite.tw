@@ -122,7 +122,7 @@ fn fu1_candidate() detect.RegionCandidate {
 
 fn find_func(anf: AnfModule, name: String) AnfFunctionDef {
   for f in anf.functions {
-    if f.name == name {
+    if f.name == "${programs.module}::${name}" {
       return f
     }
   }
@@ -322,7 +322,7 @@ pub fn suite() runner.Suite {
               candidates_for(
                 "fn m(base: Vector<Int>) Void {\n  ${seed}\n  i := 0\n  for true { ${exit}  ${after}  i = i + 1 }\n  println(\"\${acc.len()}\")\n}\nm([])\n",
               )
-                .filter(fn(c) { c.func == "m" })
+                .filter(fn(c) { c.func == "${programs.module}::m" })
                 .map(fn(c) { c.reason })
             }
             try assert.equal(reasons(""), [""])
@@ -757,7 +757,7 @@ pub fn suite() runner.Suite {
             )
             certified := fn(m: AnfModule) Int { detect
               .detect_candidates(m, a.builtins)
-              .filter(fn(c) { c.func == "m" and c.structural_ok })
+              .filter(fn(c) { c.func == "${programs.module}::m" and c.structural_ok })
               .len() }
             try assert.is_true(certified(a.opt) > 0)
             try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)

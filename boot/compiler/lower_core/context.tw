@@ -7,6 +7,7 @@ use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, Loc
 use compiler.internal_error.{unexpected_program_message}
 use compiler.mono_type.{MonoType, result_type}
 use compiler.resolver.{FunctionOrigin, ResolvedEnv}
+use compiler.symbol_names.{unnamed_function}
 use lib.source.span.{Span}
 
 /// Where a named function finds a variable whose own global may be out of date. While
@@ -32,6 +33,9 @@ pub type LowerCtx = .{
   evaluated: Dict<Int, LocalId>,
   next_global: Int,
   current_fn_return_type: MonoType?,
+  // The function that is being lowered, and how many functions without a name it has so far.
+  current_fn: String,
+  unnamed_functions: Int,
   method_calls: Dict<Int, MethodCallInfo>,
   interpolations: Dict<Int, MethodCallInfo>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
@@ -49,6 +53,8 @@ pub type ExprOut = .{ expr: CoreExpr, ctx: LowerCtx }
 pub type LocalOut = .{ local: LocalId, ctx: LowerCtx }
 
 pub type FuncIdOut = .{ func_id: FuncId, ctx: LowerCtx }
+
+pub type UnnamedFunction = .{ func_id: FuncId, name: String, ctx: LowerCtx }
 
 pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
   func_table: Dict<String, FuncId> = Dict.new()
@@ -75,6 +81,8 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     stale_guards: Dict.new(),
     evaluated: Dict.new(),
     next_global: 0,
+    current_fn: "",
+    unnamed_functions: 0,
     current_fn_return_type: .None,
     method_calls: check_result.method_calls,
     interpolations: check_result.interpolations,
@@ -107,6 +115,22 @@ pub fn alloc_anon_local(ctx: LowerCtx) LocalOut {
   id := LocalId.{ id: ctx.next_local }
   ctx.next_local = .inc()
   .{ local: id, ctx }
+}
+
+/// Start with the function `name`, or with the code outside of functions.
+pub fn enter_function(ctx: LowerCtx, name: String) LowerCtx {
+  ctx.current_fn = name
+  ctx.unnamed_functions = 0
+  ctx
+}
+
+/// A function without a name in the current one: its id, and the name by which the output
+/// knows it.
+pub fn alloc_unnamed_function(ctx: LowerCtx) UnnamedFunction {
+  ctx.unnamed_functions = .inc()
+  name := unnamed_function(ctx.current_fn, ctx.unnamed_functions)
+  fid := ctx.alloc_func_id()
+  .{ func_id: fid.func_id, name, ctx: fid.ctx }
 }
 
 pub fn alloc_func_id(ctx: LowerCtx) FuncIdOut {

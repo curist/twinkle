@@ -464,37 +464,7 @@ fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
   }
 }
 
-// ── collect_init_binding_locals ─────────────────────────────────────
-// Collect locals introduced by AInit bindings. In $init these correspond to
-// source-level module bindings; other let-bound locals are compiler temporaries
-// whose ids can collide numerically with locals from other functions.
-pub fn collect_init_binding_locals(expr: AnfExpr) Dict<Int, Bool> {
-  out: Dict<Int, Bool> = Dict.new()
-  stack: Vector<AnfExpr> = [expr]
-
-  for stack.len() > 0 {
-    cur_expr := stack[stack.len() - 1]
-    stack = .drop_last()
-    done := false
-
-    for !done {
-      case cur_expr {
-        .Let(local, op, _, body) => {
-          if is_init_op(op) {
-            out = set_add(out, local.id)
-          }
-          stack = push_init_op_exprs(op, stack)
-          cur_expr = body
-        },
-        _ => done = true,
-      }
-    }
-  }
-
-  out
-}
-
-fn push_init_op_exprs(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
+fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
   out := stack
 
   case op {
@@ -518,49 +488,6 @@ fn push_init_op_exprs(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
   out
 }
 
-fn collect_init_binding_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case expr {
-    .Let(local, op, _, body) => {
-      result := if is_init_op(op) {
-        set_add(out, local.id)
-      } else {
-        out
-      }
-      result = collect_init_binding_op(op, result)
-      collect_init_binding_expr(body, result)
-    },
-    _ => out,
-  }
-}
-
-fn collect_init_binding_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case op {
-    .AIf(_, then_e, else_e) => {
-      result := collect_init_binding_expr(then_e, out)
-      collect_init_binding_expr(else_e, result)
-    },
-    .AMatch(_, arms) => {
-      result := out
-
-      for arm in arms {
-        result = collect_init_binding_expr(arm.body, result)
-      }
-
-      result
-    },
-    .ALoop(body) => collect_init_binding_expr(body, out),
-    .ADefer(body) => collect_init_binding_expr(body, out),
-    _ => out,
-  }
-}
-
-fn is_init_op(op: AnfOp) Bool {
-  case op {
-    .AInit(_) => true,
-    _ => false,
-  }
-}
-
 // ── collect_assigned_locals ─────────────────────────────────────────
 pub fn collect_assigned_locals(expr: AnfExpr) Dict<Int, Bool> {
   out: Dict<Int, Bool> = Dict.new()
@@ -578,7 +505,7 @@ pub fn collect_assigned_locals(expr: AnfExpr) Dict<Int, Bool> {
             .AAssign(local, _) => out = set_add(out, local.id),
             _ => {},
           }
-          stack = push_init_op_exprs(op, stack)
+          stack = push_bodies(op, stack)
           cur_expr = body
         },
         _ => done = true,
@@ -606,7 +533,7 @@ pub fn collect_global_stores(expr: AnfExpr) Vector<Int> {
             .AGlobalSet(gid, _) => out = .append(gid.id),
             _ => {},
           }
-          stack = push_init_op_exprs(op, stack)
+          stack = push_bodies(op, stack)
           cur_expr = body
         },
         _ => done = true,

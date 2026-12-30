@@ -23,7 +23,7 @@ use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.builder_region
 use compiler.codegen.collector_check.{check_collector}
-use compiler.codegen.emit.{emit_module, extern_symbol}
+use compiler.codegen.emit.{emit_module, function_symbol}
 use compiler.codegen.intrinsics as cg_intrinsics
 use compiler.codegen.linker.{LinkedModule, link_reachable}
 use compiler.codegen.mutvec_region
@@ -300,6 +300,9 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
           .MissingExport(mod, name) => {
             msg = "${msg}\n  missing export: ${mod}.${name}"
           },
+          .DuplicateSymbol(name) => {
+            msg = "${msg}\n  two things have the name ${name}"
+          },
         }
       }
 
@@ -415,7 +418,7 @@ fn collect_extern_meta(anf: AnfModule, imports: Vector<ImportDef>) Vector<Extern
   result: Vector<ExternMeta> = []
 
   for fid, ext in anf.extern_imports {
-    sym := extern_symbol(fid, ext)
+    sym := function_symbol(ext.name)
 
     if !imports.any(fn(imp) { imp.as_sym.ends_with(sym) }) {
       continue

@@ -1,0 +1,110 @@
+//! Compiles a project before and after an edit, and tells what the edit changed in the output.
+
+use @std.path
+
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.builtins.{make_builtin_registry}
+use compiler.module_compiler
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+/// `store` has what a later build can use again.
+pub type Build = .{ store: cache.Store, artifacts: PipelineArtifacts, wat: String }
+
+/// Name and text of each file. The first one is the program. `#{` in a text stands for `${`, which
+/// a literal cannot contain.
+pub type Files = Vector<(String, String)>
+
+folder := "/edited"
+
+pub fn build(files: Files) Result<Build, String> {
+  build_in(folder, files)
+}
+
+/// Build a project whose folder is `root`. The name of a file can lead out of it.
+pub fn build_in(root: String, files: Files) Result<Build, String> {
+  build_from(programs.prelude, root, files)
+}
+
+/// Build `files` with what an earlier build found.
+pub fn build_after(known: cache.Store, files: Files) Result<Build, String> {
+  build_from(known, folder, files)
+}
+
+fn build_from(known: cache.Store, root: String, files: Files) Result<Build, String> {
+  ov := overlay.empty()
+
+  for (name, written) in files {
+    text := written.replace("#{", "$".concat("{"))
+    ov = .put(
+      overlay.OverlayDocument.{ identity: identity.from_path(at(root, name)), text, version: .None },
+    )
+  }
+
+  base := analyze.with_base_env(known)
+  state := analyze.new_state(base.env, base.store, ov, root)
+  entry := at(root, files[0]._0)
+  found := analyze.analyze_module(identity.from_path(entry), base.env, state)
+
+  if !found.ok {
+    return .Err("the files have errors")
+  }
+
+  done := try module_compiler.compile_analyzed_graph(
+    entry,
+    found.env,
+    found.state,
+    make_builtin_registry(),
+    false,
+    found.diagnostics,
+    .{ enabled: false, modules_start: 0.0 },
+  )
+  .Ok(.{ store: done.store, artifacts: done.artifacts, wat: programs.emit_wat(done.artifacts) })
+}
+
+fn at(root: String, name: String) String {
+  path.normalize("${root}/${name}")
+}
+
+/// The functions that the edit changed, in the order of their names: `+` stands for a new one, `-`
+/// for one that is gone, and `~` for one with another text.
+pub fn changed_functions(before: Build, after: Build) Vector<String> {
+  old := functions(before.wat)
+  new := functions(after.wat)
+  out: Vector<String> = []
+
+  for name, text in new {
+    case old[name] {
+      .Some(earlier) => if earlier != text {
+        out = .append("~${name}")
+      },
+      .None => out = .append("+${name}"),
+    }
+  }
+
+  for name in old.keys() {
+    if !new.has(name) {
+      out = .append("-${name}")
+    }
+  }
+
+  out.sort()
+}
+
+/// The text of each function, by its name without what the linker puts before those of a program.
+pub fn functions(wat: String) Dict<String, String> {
+  out: Dict<String, String> = Dict.new()
+
+  for part, i in wat.split("\n  (func $") {
+    if i > 0 {
+      name := part.split(" ")[0]
+      short := name.strip_prefix("user__$").unwrap_or(name)
+      out[short] = part.split("\n  )")[0]
+    }
+  }
+
+  out
+}

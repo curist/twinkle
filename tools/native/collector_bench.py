@@ -72,7 +72,7 @@ def main():
         folder = args.keep or temporary
         subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
         c = open(f'{folder}/run.c').read()
-        names = [f'-D{f.upper()}=' + re.search(rf'\b(user___f\d+_collector_{f})\(', c)[1] for f in FUNCTIONS]
+        names = [f'-D{f.upper()}=' + re.search(rf'\b(user____collector_\w+__{f})\(', c)[1] for f in FUNCTIONS]
 
         def build(name):
             subprocess.run([f'{HERE}/build.sh', f'{HERE}/{name}.c', '-o', f'{folder}/{name}', *options,

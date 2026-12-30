@@ -375,8 +375,7 @@ fn test_functype_deduplication() Result<Void, String> {
     FuncDef.{ name: "f2", params: [.I64], results: [.I64], locals: [], body: [Instr.LocalGet(0)] },
   ])
   wat := emit_wat_unlinked_for_test(m)
-  try assert.ok(contains(wat, "$functype_0"), "should have functype_0")
-  try assert.ok(!contains(wat, "$functype_1"), "should NOT have functype_1 (deduped)")
+  try assert.equal(wat.split("\n  (type $functype:").len() - 1, 1)
   .Ok({})
 }
 

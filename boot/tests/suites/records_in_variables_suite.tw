@@ -5,6 +5,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 use tests.helpers.record_counts.{Case, c, check}
 
 straight: Vector<Case> = [
@@ -353,7 +354,7 @@ fn test_not_made_for_other_arms() Result<Void, String> {
     \\
 
   wat := try codegen_harness.user_func_wat(src, "f")
-  assert.equal(wat.split("struct.new $user__$V").len() - 1, 1)
+  assert.equal(wat.split("struct.new $user__$${programs.module}::V").len() - 1, 1)
 }
 
 // The record that one of the ways gives away is stored in `c` once more where the ways meet, but `c`

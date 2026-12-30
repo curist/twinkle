@@ -73,10 +73,9 @@ def functions(wasm, source):
         sys.exit(f'{path} does not compile: {wat[-400:]}{err}')
     found = {}
     for part in re.split(r'\n(?=  \(func )', wat):
-        # Functions, types and locals are numbered over the whole program.
-        name = re.match(r'  \(func \$user__\$f\d+_(\w+?)(?:_v\d+)? ', part)
+        name = re.match(r'  \(func \$user__\$[^\s:$]+::(\w+) ', part)
         if name:
-            found[name[1]] = re.sub(r'(?<=\$)(f)\d+(?=_)|(functype_|str_|_v|\$t)\d+', 'N', part)
+            found[name[1]] = part
     return found
 
 

@@ -33,6 +33,7 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
+use compiler.symbol_names
 use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
@@ -166,6 +167,23 @@ pub fn compile_analyzed_graph(
   compile_warnings := warnings_in(analysis_diagnostics)
 
   // Phase 2: Lower each analyzed module to Core IR.
+  abs_root := abspath(state.project_root)
+  abs_std := abspath(state.canonical_roots.stdlib_root)
+  abs_prel := abspath(state.canonical_roots.prelude_root)
+  abs_coll := abspath(state.canonical_roots.collector_root)
+  module_names: Dict<String, String> = Dict.new()
+
+  for path in state.module_order {
+    module_names[path] = symbol_names.module_name(
+      abspath(path),
+      abs_root,
+      abs_std,
+      abs_prel,
+      abs_coll,
+    )
+  }
+
+  program := core_linker.program_env(state.shared_env, module_names).with_stored_types()
   compiled_modules: Vector<CompiledModule> = []
   cur_cache := state.cache
   lower_total_ms := 0.0
@@ -218,7 +236,7 @@ pub fn compile_analyzed_graph(
     lib_exports: Vector<LibExport> = []
 
     if lib_build and module_path == canonical_entry {
-      selected := select_lib_exports(parsed.module, typed, lowered, module_path, env)
+      selected := select_lib_exports(parsed.module, typed, lowered, module_path, env, program)
       lib_exports = selected.exports
       compile_warnings = .concat(selected.warnings)
     }
@@ -226,6 +244,7 @@ pub fn compile_analyzed_graph(
     compiled_modules = .append(
       .{
         path: module_path,
+        name: module_names[module_path].unwrap(),
         core: lowered.module,
         func_table: lowered.func_table,
         external_refs,
@@ -233,7 +252,7 @@ pub fn compile_analyzed_graph(
         builtin_count: builtins.next_id,
         value_exports,
         value_refs,
-        defined_global_count: lowered.next_global_local_id,
+        global_names: lowered.global_names,
         lib_exports,
       },
     )
@@ -286,8 +305,7 @@ pub fn compile_analyzed_graph(
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
   t0 := date.now()
-  env = .with_stored_types()
-  core := core_linker.link(compiled_modules, canonical_entry, env, builtins.next_id)
+  core := core_linker.link(compiled_modules, canonical_entry, program, builtins.next_id)
   t1 := date.now()
 
   if timing.enabled {
@@ -311,16 +329,14 @@ pub fn compile_analyzed_graph(
   nesting.verify(anf)
 
   held := hold_module_variables(anf, builtins)
-  opt := dce_funcs.sweep_dead_functions(optimize_with_records(optimize_module(held), env, builtins))
+  opt := dce_funcs.sweep_dead_functions(
+    optimize_with_records(optimize_module(held), program, builtins),
+  )
   t4 := date.now()
 
   if timing.enabled {
     eprintln("[time] optimize: ${t4 - t3}ms")
   }
-
-  abs_root := abspath(state.project_root)
-  abs_std := abspath(state.canonical_roots.stdlib_root)
-  abs_prel := abspath(state.canonical_roots.prelude_root)
 
   debug_files: Vector<DebugFile> = collect r in cur_cache.file_records_list() {
     // The store can know modules of other programs.
@@ -328,18 +344,19 @@ pub fn compile_analyzed_graph(
       continue
     }
 
-    rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel) {
+    rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel, abs_coll) {
       .Project(p) => p,
       .Std(p) => "@std/${p}",
       .Prelude(p) => "@std/${p}",
-      .Extern(b) => "@extern/${b}",
+      .Collector(p) => "@collector/${p}",
+      .Extern(p) => "@extern/${p}",
     }
     .{ file_id: r.file_id, path: rel, source: r.source }
   }
   .Ok(
     .{
       artifacts: .{
-        env,
+        env: program,
         builtins,
         core,
         mono,
@@ -371,13 +388,15 @@ pub type LibSelection = .{ exports: Vector<LibExport>, warnings: Vector<analyze.
 /// Pick the eligible `pub` lib-export surface of an entry module: every
 /// all-primitive `pub fn` and every primitive `pub` value global. Ineligible
 /// members (generic, or using non-primitive types) come back as warnings rather
-/// than exports. Shared by the project lib build and `compile_source_lib`.
+/// than exports. Shared by the project lib build and `compile_source_lib`. `env` is the
+/// environment of the module, and `program` that of the whole program.
 pub fn select_lib_exports(
   module: Module,
   typed: CheckResult,
   lowered: LowerResult,
   module_path: String,
   env: ResolvedEnv,
+  program: ResolvedEnv,
 ) LibSelection {
   exports: Vector<LibExport> = []
   warnings: Vector<analyze.AnalysisDiag> = []
@@ -419,7 +438,7 @@ pub fn select_lib_exports(
         unsupported := ""
 
         for ty in sig.params {
-          case lib_type(stored_type(ty), env) {
+          case lib_type(stored_type(ty), program) {
             .Some(p) => params = .append(p),
             .None => if unsupported == "" {
               unsupported = "${ty_to_string(ty)} parameters are not yet supported in lib exports"
@@ -431,7 +450,7 @@ pub fn select_lib_exports(
           .Some(t) => t,
           .None => MonoType.Void,
         }
-        ret := case lib_type(result_type(ret_ty), env) {
+        ret := case lib_type(result_type(ret_ty), program) {
           .Some(p) => p,
           .None => {
             if unsupported == "" {
@@ -485,7 +504,7 @@ pub fn select_lib_exports(
               continue
             },
           }
-          prim := case lib_type(ty, env) {
+          prim := case lib_type(ty, program) {
             .Some(p) => p,
             .None => {
               warnings = .append(
@@ -626,7 +645,7 @@ fn classify_record(ty: MonoType, env: ResolvedEnv) LibType? {
         }
       }
 
-      .Some(.Rec(info.name, nominal_struct_sym(info.name, ty), lib_fields))
+      .Some(.Rec(info.name, nominal_struct_sym(ty, env), lib_fields))
     },
     .None => .None,
   }

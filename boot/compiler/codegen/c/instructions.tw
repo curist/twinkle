@@ -290,12 +290,21 @@ fn array_new_fixed(ctx: Context, b: Body, sym: String, n: Int) Body {
   b
 }
 
+/// Functions, globals and constant data can have the same name, which C does not allow.
+pub fn global_symbol(name: String) String {
+  "global ${name}"
+}
+
+pub fn data_symbol(name: String) String {
+  "data ${name}"
+}
+
 fn array_new_data(ctx: Context, b: Body, sym: String, data: String) Body {
   size := case ctx.data_sizes[data] {
     .Some(n) => n,
     .None => error("C backend: unknown data ${data}"),
   }
-  constant := [ctx.struct_type(sym), .Name(ctx.name_of(data)), number(size)]
+  constant := [ctx.struct_type(sym), .Name(ctx.name_of(data_symbol(data))), number(size)]
   made := call("TW_ARRAY_DATA", constant.concat(b.expressions(2)))
   ctx.stored(b, 2, made, .Ref(false, .Named(sym)))
 }
@@ -549,13 +558,15 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     },
     .GlobalGet(sym) => case ctx.globals[sym] {
       .Some(g) => if g.mutable {
-        b.push_stored(ts, .Name(ctx.name_of(sym)), g.ty)
+        b.push_stored(ts, .Name(ctx.name_of(global_symbol(sym))), g.ty)
       } else {
-        b.push(.{ expr: .Name(ctx.name_of(sym)), ty: g.ty })
+        b.push(.{ expr: .Name(ctx.name_of(global_symbol(sym))), ty: g.ty })
       },
       .None => error("C backend: unknown global ${sym}"),
     },
-    .GlobalSet(sym) => b.drop_operands(1).line("${ctx.name_of(sym)} = ${b.peek(0).expr.text()};"),
+    .GlobalSet(sym) => b
+      .drop_operands(1)
+      .line("${ctx.name_of(global_symbol(sym))} = ${b.peek(0).expr.text()};"),
     // Constants
     .I32Const(v) => b.push(.{ expr: .Literal(int32(v)), ty: .I32 }),
     .I64Const(v) => b.push(.{ expr: .Literal(int64(v)), ty: .I64 }),

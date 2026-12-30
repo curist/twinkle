@@ -517,8 +517,8 @@ fn run_fixture(name: String, bodies: Dict<String, Vector<Instr>>) Result<Int, St
 // that, since such an element looks like a free slot.
 fn null_elements() Result<Int, String> {
   bodies: Dict<String, Vector<Instr>> = Dict.new()
-  bodies["_nothing"] = [.RefNull(.None_)]
-  bodies["_is_null"] = [.LocalGet(0), .RefIsNull]
+  bodies["::nothing"] = [.RefNull(.None_)]
+  bodies["::is_null"] = [.LocalGet(0), .RefIsNull]
   run_fixture("null_elements", bodies)
 }
 
@@ -527,9 +527,9 @@ fn shared_tails() Result<Int, String> {
     [.LocalGet(local), .RefAsNonNull, .StructGet("rt_types__PVec", pv_TAIL)]
   }
   bodies: Dict<String, Vector<Instr>> = Dict.new()
-  bodies["_same_array"] = tail_of(0).concat(tail_of(1)).append(.RefEq)
-  bodies["_slots"] = tail_of(0).concat([.ArrayLen, .I64ExtendI32U])
-  bodies["_is_null_at"] = tail_of(0).concat([
+  bodies["::same_array"] = tail_of(0).concat(tail_of(1)).append(.RefEq)
+  bodies["::slots"] = tail_of(0).concat([.ArrayLen, .I64ExtendI32U])
+  bodies["::is_null_at"] = tail_of(0).concat([
     .LocalGet(1),
     .I32WrapI64,
     .ArrayGet("rt_types__Array"),
@@ -545,16 +545,16 @@ fn owned_tails() Result<Int, String> {
     vec.append(.StructGet("rt_types__PVec", i))
   }
   bodies: Dict<String, Vector<Instr>> = Dict.new()
-  bodies["_owns_tail"] = field(pv_TAIL_LEN + 1).concat([.I32Const(own_TAIL), .I32And])
-  bodies["_slots"] = field(pv_TAIL).concat([.ArrayLen, .I64ExtendI32U])
-  bodies["_used"] = field(pv_TAIL_LEN).append(.I64ExtendI32U)
-  bodies["_is_null_at"] = field(pv_TAIL).concat([
+  bodies["::owns_tail"] = field(pv_TAIL_LEN + 1).concat([.I32Const(own_TAIL), .I32And])
+  bodies["::slots"] = field(pv_TAIL).concat([.ArrayLen, .I64ExtendI32U])
+  bodies["::used"] = field(pv_TAIL_LEN).append(.I64ExtendI32U)
+  bodies["::is_null_at"] = field(pv_TAIL).concat([
     .LocalGet(1),
     .I32WrapI64,
     .ArrayGet("rt_types__Array"),
     .RefIsNull,
   ])
-  bodies["_owned_leaves"] = field(pv_ROOT).concat([
+  bodies["::owned_leaves"] = field(pv_ROOT).concat([
     .RefIsNull,
     .If(
       .Some(.I64),

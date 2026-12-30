@@ -93,8 +93,8 @@ fn test_operands_keep_their_value() Result<Void, String> {
     [
       "int64_t t0 = p0;",
       "p0 = 7;",
-      "int64_t t1 = g;",
-      "g = 8;",
+      "int64_t t1 = global_g;",
+      "global_g = 8;",
       "return TW_MUL64(TW_ADD64(t0, p1), t1);",
     ],
   )
@@ -115,7 +115,7 @@ fn test_traps_come_in_order() Result<Void, String> {
       ],
     ),
   )
-  assert.equal(body_of(c, "f"), ["int64_t t0 = tw_div64(p0, p1);", "g = 1;", "return t0;"])
+  assert.equal(body_of(c, "f"), ["int64_t t0 = tw_div64(p0, p1);", "global_g = 1;", "return t0;"])
 }
 
 fn test_jumps() Result<Void, String> {
@@ -272,7 +272,7 @@ fn test_several_results() Result<Void, String> {
     ),
   )
   try assert.equal(body_of(c, "two"), ["return (tw_results_li){1, 2};"])
-  try assert.equal(body_of(c, "use"), ["tw_results_li t0 = two();", "g = t0.r0;"])
+  try assert.equal(body_of(c, "use"), ["tw_results_li t0 = two();", "global_g = t0.r0;"])
   assert.is_true(c.contains("TW_LOCAL TW_RESULTS tw_results_li two(void);"))
 }
 
@@ -570,7 +570,7 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
     "offsetof(struct Pair, f_b),",
     "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
     "= {sizeof(struct Pairs), sizeof(((struct Pairs *)0)->at[0]), 1, 0},",
-    "&held,",
+    "&global_held,",
     "tw_global_count = 1;",
   ] {
     if !c.contains(expected) {
@@ -580,7 +580,7 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
 
   // No type has the id 0, which stands for no object. Numbers in globals are no references.
   try assert.is_false(c.contains("[0] = {"))
-  try assert.is_false(c.contains("&g,"))
+  try assert.is_false(c.contains("&global_g,"))
   assert.is_false(c.contains("offsetof(struct Pair, f_n)"))
 }
 

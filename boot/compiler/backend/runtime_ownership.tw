@@ -42,6 +42,7 @@ use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
+use compiler.symbol_names.{applied, constant}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
 use lib.source.span.{Span}
@@ -59,7 +60,7 @@ type Shape = {
 }
 
 // `at` is the first node of the field, counted from the first of the record.
-type TrackedField = .{ field: FieldId, mono: MonoType, shape: Shape, at: Int }
+type TrackedField = .{ field: FieldId, name: String, mono: MonoType, shape: Shape, at: Int }
 
 // Records in records can lead to very many vectors and dicts. Fields beyond this number are not
 // followed, what is stored in them is retired.
@@ -101,6 +102,7 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
               and nodes.len() + field_shape.node_count() <= followed_in_record {
               tracked_field := TrackedField.{
                 field: .{ id: i },
+                name: f.name,
                 mono: field_ty,
                 shape: field_shape,
                 at: nodes.len(),
@@ -1450,13 +1452,13 @@ fn leaf_count(s: Shape) Int {
 
 fn field_path(f: TrackedField) String {
   case f.shape {
-    .Rec(_, fields, _) => "${f.field.id}(${fields.map(field_path).join(" ")})",
-    _ => "${f.field.id}",
+    .Rec(_, fields, _) => "${f.name}<${fields.map(field_path).join("|")}>",
+    _ => f.name,
   }
 }
 
 // The functions that retire some of the fields of a record, made when first needed.
-type RetireFuncs = .{ by_key: Dict<String, FuncId>, funcs: Vector<PreparedFunc>, next_id: Int }
+type RetireFuncs = .{ by_name: Dict<String, FuncId>, funcs: Vector<PreparedFunc>, next_id: Int }
 
 fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
   paths := collect t in targets {
@@ -1467,9 +1469,11 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
       path
     }
   }
-  key := "${record.type_key()} ${paths.join(" ")}"
+
+  // The paths can be very many.
+  name := applied(constant("retire", paths.join(" ")), [record], ctx.shapes.env)
   made := ctx.retire_funcs.get()
-  case made.by_key.get(key) {
+  case made.by_name.get(name) {
     .Some(fid) => return fid,
     .None => {},
   }
@@ -1479,7 +1483,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     ctx,
     pf: .{
       func_id: fid,
-      name: "retire_fields",
+      name,
       is_init: false,
       captures: [],
       params: [],
@@ -1517,7 +1521,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
     i = .dec()
   }
-  made.by_key[key] = fid
+  made.by_name[name] = fid
   made.funcs = .append(pf)
   made.next_id = .inc()
   ctx.retire_funcs.set(made)
@@ -1699,7 +1703,7 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   for fid in prepared.anf.extern_imports.keys() {
     next_id = .max(fid + 1)
   }
-  retire_funcs := Cell.new(RetireFuncs.{ by_key: Dict.new(), funcs: [], next_id })
+  retire_funcs := Cell.new(RetireFuncs.{ by_name: Dict.new(), funcs: [], next_id })
   ctx := Ctx.{
     builtins,
     shapes,

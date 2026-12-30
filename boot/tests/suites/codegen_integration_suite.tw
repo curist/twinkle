@@ -112,7 +112,7 @@ fn test_generic_io_stringifies_before_sink() Result<Void, String> {
 
 fn test_phase3_string_get_fixture() Result<Void, String> {
   wat := try assert_codegen_path_compiles("tests/run/string_get.tw", "phase 3 string.get fixture")
-  try assert.str_contains(wat, "Option_opt_i32b")
+  try assert.str_contains(wat, "$Option<Byte>")
   .Ok({})
 }
 
@@ -164,7 +164,7 @@ fn test_phase3_large_string_index_fixture() Result<Void, String> {
     "tests/run/string_large_index_semantics.tw",
     "phase 3 large string index fixture",
   )
-  try assert.str_contains(wat, "Option_opt_i32b")
+  try assert.str_contains(wat, "$Option<Byte>")
   .Ok({})
 }
 
@@ -234,6 +234,7 @@ fn test_link_runtime_resolves_imports() Result<Void, String> {
     },
     .Err(errors) => case errors[0] {
       .MissingExport(m, n) => return assert.fail("link failed: missing ${m}.${n}"),
+      .DuplicateSymbol(n) => return assert.fail("link failed: two things are called ${n}"),
     },
   }
 
@@ -425,7 +426,7 @@ fn test_closure_first_class_function_arg() Result<Void, String> {
     "fn double(n: Int) Int { n * 2 }\nfn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nprintln(Int.to_string(apply(double, 5)))\n",
     "first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   .Ok({})
 }
@@ -455,8 +456,8 @@ fn test_iterator_unfold_wraps_named_step_as_closure() Result<Void, String> {
     "fn step(i: Int) UnfoldStep<Int, Int> { if i >= 3 { UnfoldStep.Done } else { UnfoldStep.Yield(i, i + 1) } }\nit := Iterator.unfold(0, step)\nprintln(Int.to_string(it.take(2).to_vector().len()))\n",
     "iterator unfold named step",
   )
-  try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $user__$closure_")
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   .Ok({})
 }
 
@@ -465,7 +466,7 @@ fn test_cell_update_wraps_named_function_as_closure() Result<Void, String> {
     "fn inc(x: Int) Int { x + 1 }\nc := Cell.new(1)\nc.update(inc)\nprintln(Int.to_string(c.get()))\n",
     "cell update named function",
   )
-  try assert.str_contains(wat, "$tramp_")
+  try assert.str_contains(wat, "$user__$any$")
   try assert.str_contains(wat, "struct.get $rt_types__Closure 0")
   .Ok({})
 }
@@ -475,7 +476,7 @@ fn test_builtin_first_class_function_arg() Result<Void, String> {
     "fn apply(f: fn(Int) String, x: Int) String { f(x) }\nprintln(apply(Int.to_string, 5))\n",
     "builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "call $rt_str__from_i64")
   .Ok({})
 }
@@ -485,7 +486,7 @@ fn test_byte_to_string_builtin_first_class_function_arg() Result<Void, String> {
     "fn apply(f: fn(Byte) String, x: Byte) String { f(x) }\ncase Byte.from_int(42) {\n  .Some(b) => println(apply(Byte.to_string, b)),\n  .None => println(\"none\"),\n}\n",
     "Byte.to_string builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "i64.extend_i32_u")
   try assert.str_contains(wat, "call $rt_str__from_i64")
   .Ok({})
@@ -496,7 +497,7 @@ fn test_cell_update_builtin_first_class_function_arg() Result<Void, String> {
     "fn inc(x: Int) Int { x + 1 }\nfn apply_update(f: fn(Cell<Int>, fn(Int) Int) Int, c: Cell<Int>, g: fn(Int) Int) Int { f(c, g) }\nc := Cell.new(1)\napply_update(Cell.update, c, inc)\nprintln(Int.to_string(c.get()))\n",
     "cell update builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   try assert.str_contains(wat, "struct.set $user__$Cell_i64 0")
   .Ok({})
@@ -507,7 +508,7 @@ fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> 
     "fn step(i: Int) UnfoldStep<Int, Int> { if i >= 3 { UnfoldStep.Done } else { UnfoldStep.Yield(i, i + 1) } }\nfn apply_unfold(f: fn(Int, fn(Int) UnfoldStep<Int, Int>) Iterator<Int>, seed: Int, g: fn(Int) UnfoldStep<Int, Int>) Iterator<Int> { f(seed, g) }\nit := apply_unfold(Iterator.unfold, 0, step)\nprintln(Int.to_string(it.take(2).to_vector().len()))\n",
     "iterator unfold builtin first-class function arg",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "struct.new $user__$Iterator_i64")
   .Ok({})
 }
@@ -519,8 +520,8 @@ fn test_builtin_stored_in_variable_then_called() Result<Void, String> {
     "f: fn(Int) String = Int.to_string\nfn show(n: Int) String { f(n) }\nprintln(show(42))\n",
     "builtin stored in variable then called",
   )
-  try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   .Ok({})
 }
 
@@ -531,8 +532,8 @@ fn test_builtin_returned_from_function_then_called() Result<Void, String> {
     "fn get_converter() fn(Int) String { Int.to_string }\nf := get_converter()\nprintln(f(42))\n",
     "builtin returned from function then called",
   )
-  try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   .Ok({})
 }
 
@@ -543,8 +544,8 @@ fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
     "type Wrapper = .{ f: fn(Int) String }\nw := Wrapper.{ f: Int.to_string }\nprintln(w.f(42))\n",
     "builtin stored in record field then called",
   )
-  try assert.str_contains(wat, "$tramp_")
-  try assert.str_contains(wat, "struct.new $user__$closure_fn")
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   .Ok({})
 }
 
@@ -553,7 +554,7 @@ fn test_user_function_stored_in_record_field_then_called() Result<Void, String> 
     "fn double(n: Int) Int { n * 2 }\ntype Wrapper = .{ f: fn(Int) Int }\nw := Wrapper.{ f: double }\nprintln(Int.to_string(w.f(21)))\n",
     "user function stored in record field then called",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   .Ok({})
 }
@@ -563,7 +564,7 @@ fn test_user_function_returned_from_function_then_called() Result<Void, String> 
     "fn double(n: Int) Int { n * 2 }\nfn get_double() fn(Int) Int { double }\nf := get_double()\nprintln(Int.to_string(f(21)))\n",
     "user function returned from function then called",
   )
-  try assert.str_contains(wat, "struct.new $user__$closure_")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   .Ok({})
 }
@@ -1217,7 +1218,7 @@ fn test_structural_option_produces_typed_sum_struct() Result<Void, String> {
 
   for t in linked.types {
     case t {
-      .Struct(name, _, _, _) => if name.starts_with("user__$Option_") {
+      .Struct(name, _, _, _) => if name.starts_with("user__$Option<") {
         found_option = true
       },
       _ => {},
@@ -1246,7 +1247,7 @@ fn test_dict_index_makes_no_option() Result<Void, String> {
         found_get_option = true
       }
 
-      if instr_has_struct_new(f.body, "user__$Option_opt_i64") {
+      if instr_has_struct_new(f.body, "user__$Option<Int>") {
         found_option_struct = true
       }
     }
@@ -1267,8 +1268,14 @@ fn test_converted_extern_results_are_not_tail_calls() Result<Void, String> {
       "extern host { fn read(p: String) ${ty} }\nfn load(p: String) ${ty} {\n  if p.len() > 9 { return load(\"\") }\n  return host.read(p)\n}\nload(\"a\")\n",
       "load",
     )
-    try assert.ok(wat.contains("return_call $user__$f"), "a call of `load` should be a tail call")
-    try assert.ok(!wat.contains("return_call $user__$extern"), "the result of type ${ty} is lost")
+    try assert.ok(
+      wat.contains("return_call $user__$${programs.module}::load"),
+      "a call of `load` should be a tail call",
+    )
+    try assert.ok(
+      !wat.contains("return_call $user__$${programs.module}::extern:"),
+      "the result of type ${ty} is lost",
+    )
   }
   .Ok({})
 }

@@ -84,6 +84,7 @@ fn test_cross_round_chain() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -118,6 +119,7 @@ fn test_branch_simp_then_dead_elim() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -130,53 +132,30 @@ fn test_branch_simp_then_dead_elim() Result<Void, String> {
   }
 }
 
-// ── Test: pinned locals not eliminated ──────────────────────────────
-// $init defines local 0 (x = 42), another function references local 0 as free
-// Dead let should NOT eliminate x even though it seems "unused" within $init
-fn test_pinned_locals_preserved() Result<Void, String> {
-  // $init: let x = 42; Atom(Void)
-  init_body: AnfExpr = .Let(lid(0), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
+// ── Test: locals belong to one function ─────────────────────────────
+// Another function has a variable with the same number, as closures do for their captures.
+fn test_same_number_in_another_function() Result<Void, String> {
+  // $init: let x = 42; let y = x; Atom(y)
+  init_body: AnfExpr = .Let(
+    lid(0),
+    .AInit(.ALitInt(42)),
+    span.unknown(),
+    .Let(lid(1), .AInit(.ALocal(lid(0))), span.unknown(), .Atom(.ALocal(lid(1)))),
+  )
   init_func := make_init_func(100, init_body)
-
-  // other func: body references local 0 (free variable from $init)
-  other_body: AnfExpr = .Atom(.ALocal(lid(0)))
-  other_func := make_func(101, "other", other_body)
+  other_func := make_func(101, "other", .Atom(.ALocal(lid(0))))
   module: AnfModule = .{
     functions: [init_func, other_func],
     init_func_id: .Some(fid(100)),
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
-  result := optimize_module(module)
-  init_optimized := result.functions[0].body
 
-  // Local 0 should still be bound (pinned, not eliminated)
-  case init_optimized {
-    .Let(local, .AInit(.ALitInt(42)), _, _) => assert.equal(local.id, 0),
-    _ => .Err("expected pinned local 0 to be preserved"),
-  }
-}
-
-// ── Test: no init_func_id means no pinning ──────────────────────────
-fn test_no_init_no_pinning() Result<Void, String> {
-  // let x = 42; Atom(Void) — x is unused and should be eliminated
-  body: AnfExpr = .Let(lid(0), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
-  func := make_func(1, "test", body)
-  module: AnfModule = .{
-    functions: [func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    lib_exports: [],
-  }
-  result := optimize_module(module)
-  optimized := result.functions[0].body
-
-  // Dead let should remove unused local 0
-  case optimized {
-    .Atom(.ALitVoid) => assert.is_true(true),
-    _ => .Err("expected dead let to eliminate unused local"),
+  case optimize_module(module).functions[0].body {
+    .Atom(.ALitInt(n)) => assert.equal(n, 42),
+    _ => .Err("expected the value without variables"),
   }
 }
 
@@ -204,6 +183,7 @@ fn test_multiple_functions_optimized() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -236,6 +216,7 @@ fn test_already_optimal() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -244,38 +225,6 @@ fn test_already_optimal() Result<Void, String> {
   case optimized {
     .Let(_, .ACall(_, _), _, .Atom(.ALocal(_))) => assert.is_true(true),
     _ => .Err("expected no change for non-optimizable code"),
-  }
-}
-
-// ── Test: copy prop with pinned skips pinned local ──────────────────
-fn test_copy_prop_respects_pinned() Result<Void, String> {
-  // $init: let x = 42; let y = AInit(ALocal(x)); Atom(y)
-  // If x is pinned, copy prop should NOT inline x into y
-  init_body: AnfExpr = .Let(
-    lid(0),
-    .AInit(.ALitInt(42)),
-    span.unknown(),
-    .Let(lid(1), .AInit(.ALocal(lid(0))), span.unknown(), .Atom(.ALocal(lid(1)))),
-  )
-  init_func := make_init_func(100, init_body)
-
-  // other func references local 0 as free
-  other_body: AnfExpr = .Atom(.ALocal(lid(0)))
-  other_func := make_func(101, "other", other_body)
-  module: AnfModule = .{
-    functions: [init_func, other_func],
-    init_func_id: .Some(fid(100)),
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    lib_exports: [],
-  }
-  result := optimize_module(module)
-  init_optimized := result.functions[0].body
-
-  // Local 0 should remain as a Let binding (pinned)
-  case init_optimized {
-    .Let(local, .AInit(.ALitInt(42)), _, _) => assert.equal(local.id, 0),
-    _ => .Err("expected pinned local 0 preserved in init"),
   }
 }
 
@@ -310,6 +259,7 @@ fn test_nested_multi_round() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -353,6 +303,7 @@ fn test_long_function() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   result := optimize_module(module)
@@ -377,11 +328,12 @@ pub fn suite() runner.Suite {
   s := runner.suite("Opt: Pipeline")
   s = .test("cross-round const-fold chain", test_cross_round_chain)
   s = .test("branch simp then dead elim", test_branch_simp_then_dead_elim)
-  s = .test("pinned locals preserved", test_pinned_locals_preserved)
-  s = .test("no init = no pinning", test_no_init_no_pinning)
+  s = .test(
+    "a local with the same number in another function",
+    test_same_number_in_another_function,
+  )
   s = .test("multiple functions optimized", test_multiple_functions_optimized)
   s = .test("already optimal unchanged", test_already_optimal)
-  s = .test("copy prop respects pinned", test_copy_prop_respects_pinned)
   s = .test("nested multi-round fold", test_nested_multi_round)
   s = .test("long function", test_long_function)
   s

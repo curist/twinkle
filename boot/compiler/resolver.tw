@@ -196,7 +196,7 @@ pub type ResolvedEnv = .{
   // The module that is resolved in this environment, where that matters.
   module_path: String,
   // Where the types that the module declares are in `types`.
-  own_types: Range,
+  own_types: Vector<Int>,
   types: Vector<TypeEntry>,
   type_names: Vector<String>,
   type_bindings: Dict<String, TypeId>,
@@ -217,7 +217,7 @@ pub type ResolvedEnv = .{
 pub fn empty_env() ResolvedEnv {
   .{
     module_path: "",
-    own_types: 0..0,
+    own_types: [],
     types: [],
     type_names: [],
     type_bindings: Dict.new(),
@@ -1570,7 +1570,10 @@ pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, pat
   p2 := p1.env.resolve_references(module, p1.diagnostics)
 
   // Pass 3: detect circular aliases
-  p3_diags := p2.env.detect_circular_aliases(0..p2.env.types.len(), p2.diagnostics)
+  all_types := collect i in 0..p2.env.types.len() {
+    i
+  }
+  p3_diags := p2.env.detect_circular_aliases(all_types, p2.diagnostics)
   .{ result: .{ env: p2.env, diagnostics: p3_diags }, ids: collected.ids }
 }
 
@@ -1738,6 +1741,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
   diags: Vector<diag.DiagKind> = []
   seen_types: Dict<String, Bool> = Dict.new()
   seen_fns: Dict<String, Bool> = Dict.new()
+
+  // Types that the environment knew by their names, before this module was read.
+  reserved: Vector<Int> = []
   ids.next_id = .max(env.next_available_type_id())
 
   for item in module.items {
@@ -1754,6 +1760,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         )
       } else if cur.unresolved_type_binding(decl.name) {
         seen_types[decl.name] = true
+        reserved = .append(cur.type_index[decl.name].unwrap())
       } else if cur.has_type(decl.name) {
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
@@ -1836,6 +1843,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         )
       } else if cur.unresolved_type_binding(decl.name) {
         seen_types[decl.name] = true
+        reserved = .append(cur.type_index[decl.name].unwrap())
       } else if cur.has_type(decl.name) {
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
@@ -1856,7 +1864,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
     }
   }
 
-  cur.own_types = env.types.len()..cur.types.len()
+  cur.own_types = reserved.concat(collect i in env.types.len()..cur.types.len() {
+    i
+  })
   .{ result: .{ env: cur, diagnostics: diags }, ids }
 }
 
@@ -3561,7 +3571,7 @@ fn add_name_index(name: String, names: Vector<String>, acc: TypeRefs) TypeRefs {
 
 // ── Pass 3: Circular Alias Detection ────────────────────────────────
 /// Report the aliases among the types at `indices` that stand for themselves.
-pub fn detect_circular_aliases(env: ResolvedEnv, indices: Range, diags: Vector<diag.DiagKind>) Vector<
+pub fn detect_circular_aliases(env: ResolvedEnv, indices: Vector<Int>, diags: Vector<diag.DiagKind>) Vector<
   diag.DiagKind,
 > {
   result := diags
