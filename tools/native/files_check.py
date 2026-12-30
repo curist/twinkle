@@ -4,7 +4,8 @@
     tools/native/files_check.py
 
 A program is edited step by step. After each step clang has to compile exactly the files whose text is new, and
-the program has to be the same, byte for byte, as one from an empty store. Then the ways in which a store could
+the program has to be the same, byte for byte, as one from an empty store. This happens with traces and without.
+A build of `twk` that makes the same tables must not compile anything again. Then the ways in which a store could
 break: other options or headers, two builds at once, a build that somebody ends, a store that is too large or
 that disappears. All of this counts files and measures no time.
 """
@@ -19,11 +20,21 @@ import tempfile
 from check import HERE, ROOT, copy_of_runtime, read_c
 
 ENTRY = 'examples/performance/native/awfy.tw'
-# A name, a file of examples/performance/awfy/twinkle with a text and what comes in its place, and the most files that
-# clang may compile then. `program` is one of them if a type, a global or a constant is new.
+
+
+def moved(text):
+    """The first function of `queens` becomes the last one."""
+    start, end = text.index('fn get_row_column('), text.index('// Returns true if')
+    return f'{text[:start]}{text[end:]}\n{text[start:end]}'
+
+
+# A name, a file of examples/performance/awfy/twinkle with a text and what comes in its place, or a function that
+# changes it, and the most files that clang may compile then. `program` is one of them if a type, a global or a constant
+# is new. With traces there is one more, which has the positions of all functions.
 EDITS = [
     ('a comment', 'nbody', 'fn ', '// Nothing.\nfn ', 0),
     ('the body of a function', 'bounce', '1309', '1307', 1),
+    ('a function in another place', 'queens', 'fn get_row_column(', moved, 0),
     ('a new function that nobody calls', 'queens', '\nfn ', '\nfn unused(n: Int) Int { n + 1 }\n\nfn ', 0),
     ('a new type', 'towers', '\npub fn run(', '\ntype Extra = .{ a: Int, b: Vector<Extra> }\n\n'
      'extra := Cell.new(Extra.{ a: 1, b: [] })\n\npub fn run(', 3),
@@ -72,40 +83,70 @@ def main():
             with open(f'{folder}/{name}/program', 'rb') as f:
                 return f.read()
 
-        def write():
+        def write(*options):
             """Always into the same folder, as somebody would who edits a program."""
-            subprocess.run([args.twk, 'build', f'{folder}/{ENTRY}', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([args.twk, 'build', f'{folder}/{ENTRY}', '--c-files', f'{folder}/c', *options],
+                           check=True, stdout=subprocess.DEVNULL)
             return read_c(f'{folder}/c')
 
         # ── Edits ──
-        store = empty()
-        before = write()
-        names, of, program = build('first', store)
-        report('a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
-        names, _, again = build('again', store)
-        report('the same program again', f'compiles {names}' if names else '' if again == program else 'other bytes')
+        for kind, options in ('without traces', ['--strip-debug']), ('with traces', []):
+            store = empty()
+            before = write(*options)
+            names, of, program = build('first', store)
+            report(f'{kind}, a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
+            names, _, again = build('again', store)
+            report(f'{kind}, the same program again', f'compiles {names}' if names else '' if again == program else 'other bytes')
 
-        for i, (name, file, old, new, most) in enumerate(EDITS):
-            path = f'{folder}/examples/performance/awfy/twinkle/{file}.tw'
-            with open(path) as f:
-                text = f.read()
-            if old not in text:
-                report(name, f'no {old!r} in {path}')
-                continue
+            for i, (name, file, old, new, most) in enumerate(EDITS):
+                path = f'{folder}/examples/performance/awfy/twinkle/{file}.tw'
+                with open(path) as f:
+                    text = f.read()
+                if old not in text:
+                    report(name, f'no {old!r} in {path}')
+                    continue
+                with open(path, 'w') as f:
+                    f.write(new(text) if callable(new) else text.replace(old, new, 1))
+                after = write(*options)
+                names, _, program = build(f'edit{i}', store)
+                changed = sorted(f for f in after if before.get(f) != after[f])
+                before = after
+                functions = [f for f in names if f != 'positions.c']
+                problem = ''
+                if sorted(names) != changed:
+                    problem = f'compiles {sorted(names)}, and new are {changed}'
+                elif len(functions) > most or most and not functions or not options and not most and not names:
+                    problem = f'compiles {names}'
+                elif build(f'whole{i}', empty())[2] != program:
+                    problem = 'other bytes than with an empty store'
+                report(f'{kind}, {name}', problem)
+            if options:
+                shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance', dirs_exist_ok=True)
+
+        # ── The compiler, which makes the tables of calls ──
+        def compiler(name, line=''):
+            """Another file than `twk` that does the same, after `line`."""
+            path = f'{folder}/{name}'
             with open(path, 'w') as f:
-                f.write(text.replace(old, new, 1))
-            after = write()
-            names, _, program = build(f'edit{i}', store)
-            changed = sorted(f for f in after if before.get(f) != after[f])
-            before = after
-            problem = ''
-            if sorted(names) != changed:
-                problem = f'compiles {sorted(names)}, and new are {changed}'
-            elif len(names) > most or most and not names:
-                problem = f'compiles {names}'
-            elif build(f'whole{i}', empty())[2] != program:
-                problem = 'other bytes than with an empty store'
-            report(name, problem)
+                f.write(f'#!/usr/bin/env bash\n{line}\nexec "{args.twk}" "$@"\n')
+            os.chmod(path, 0o755)
+            return path
+
+        names, _, again = build('rebuilt', store, TWK=compiler('rebuilt_twk'))
+        report('another build of the compiler', f'compiles {names}' if names else '' if again == program else 'other bytes')
+        with open(f'{folder}/c/traces.txt') as f:
+            version = f.read().strip()
+        with open(f'{folder}/c/traces.txt', 'w') as f:
+            f.write('later\n')
+        words, environment = command('wrong_version', store)
+        ended = subprocess.run(words, env=environment, capture_output=True, text=True)
+        report('C and tables from different compilers', '' if ended.returncode and 'later' in ended.stderr else f'no error: {ended.stderr}')
+        names, _, again = build('later', store, TWK=compiler('later_twk', 'set -- "${@/#later/' + version + '}"'))
+        with_tables = sorted(f for f, text in before.items() if '\n#line 1 "twinkle/' in text)
+        report('another version of the tables', f'compiles {names}, and tables are in {with_tables}' if sorted(names) != with_tables else
+               '' if again == program else 'other bytes')
+        with open(f'{folder}/c/traces.txt', 'w') as f:
+            f.write(f'{version}\n')
 
         # ── The folder with the C ──
         with open(f'{folder}/c/left_over.c', 'w') as f:
@@ -113,7 +154,7 @@ def main():
         names, _, again = build('left_over', store)
         report('a file of an earlier build', f'compiles {names}' if names else '' if again == program else 'other bytes')
         # Then all hashes are others, and the functions still have their places in the program.
-        texts = read_c(f'{folder}/c')
+        texts = {file: text for file, text in read_c(f'{folder}/c').items() if file.endswith('.c')}
         for file in texts:
             with open(f'{folder}/c/{file}', 'a') as f:
                 f.write('// A comment.\n')

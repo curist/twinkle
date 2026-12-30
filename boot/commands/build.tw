@@ -525,10 +525,16 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
 
 // C for clang, see `tools/native`. The program has to be one that needs nothing without a
 // version in C. TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions
-// that do not exist in C end the program.
+// that do not exist in C end the program. TWINKLE_C_PREFIX is for the names of the program that
+// becomes a part of all others, see `tools/native/twinkle_trace.c`.
 fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
-  case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
-    .Ok(files) => case write_c_files(files, folder) {
+  written := pipeline.emit_c(
+    artifacts,
+    proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some(),
+    proc.env("TWINKLE_C_PREFIX").unwrap_or(""),
+  )
+  case written {
+    .Ok(files) => case write_c_files(files, folder, !artifacts.strip_debug) {
       .Ok(_) => {
         println("C output: ${folder}")
         true

@@ -37,6 +37,7 @@ use .suites.byte_literal_suite
 use .suites.byte_suite
 use .suites.c_backend_suite
 use .suites.c_files_suite
+use .suites.call_table_suite
 use .suites.case_coverage_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
@@ -137,6 +138,7 @@ use .suites.module_names_suite
 use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
+use .suites.native_trace_suite
 use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
 use .suites.never_completes_suite
@@ -310,6 +312,7 @@ suites := [
   return_through_function_value_suite.suite(),
   stack_check_suite.suite(),
   checker_suite.suite(),
+  call_table_suite.suite(),
   case_coverage_suite.suite(),
   checker_coverage_suite.suite(),
   core_fold_suite.suite(),
@@ -376,6 +379,7 @@ suites := [
   debug_section_suite.suite(),
   stack_parse_suite.suite(),
   symbolicate_suite.suite(),
+  native_trace_suite.suite(),
   text_diff_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),

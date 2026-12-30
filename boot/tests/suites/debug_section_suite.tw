@@ -15,44 +15,16 @@ fn sample() DebugSection {
       func_idx: 5,
       body_start: 200,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 7,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
-        .{
-          offset: 19,
-          span: .{ file_id: 3, start: 19, end: 20 },
-          start_line: 3,
-          start_col: 1,
-          end_line: 3,
-          end_col: 2,
-        },
+        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
+        .{ offset: 7, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
+        .{ offset: 19, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
       ],
     },
     .{
       func_idx: 6,
       body_start: 260,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 3, start: 19, end: 20 },
-          start_line: 3,
-          start_col: 1,
-          end_line: 3,
-          end_col: 2,
-        },
+        .{ offset: 0, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
       ],
     },
   ]

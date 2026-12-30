@@ -1,0 +1,8 @@
+fn part(n: Int) Int {
+  12 / n
+}
+
+pub fn area(n: Int) Int {
+  p := part(n)
+  p + 1
+}

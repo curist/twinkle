@@ -1,0 +1,107 @@
+//! From a return address in a native program to lines of C, through all functions that clang put into
+//! each other.
+//!
+//! `compiler.codegen.c.call_table` writes a table for each file of assembly:
+//!
+//! - as numbers of 32 bits: the size of the table, the number of functions, and where the names start
+//! - for each function: its address and the place of its record, both seen from the start of the table
+//! - the records
+//! - the names, as keys of `native_positions` with 64 bits
+//!
+//! A record has the size of the function, the offset from which on its frame is there, the inlined calls, and
+//! the places that a call returns to. Each inlined call has the call that it is a part of (0 for none, the first
+//! one is 1), the line there, and the name of the function. Each place has its distance from the one before, the
+//! inlined call that it is in, and the line. These numbers have variable lengths.
+
+use lib.debug.native_positions.{read_number}
+use lib.debug.section
+
+/// A table with the address where it is in the program.
+pub type CallTable = .{ address: Int, bytes: Vector<Byte> }
+
+/// A line of the C function with this key.
+pub type Place = .{ function: Int, line: Int }
+
+type Function = .{ start: Int, record: Int }
+
+fn signed(n: Int) Int {
+  n << 32 >> 32
+}
+
+// The function that contains `address`.
+fn function_at(t: CallTable, address: Int) Function? {
+  from := address - t.address
+  best: Function? = .None
+  start := 0
+  for i in 0..read_number(t.bytes, 4, 4) {
+    at := signed(read_number(t.bytes, 12 + 8 * i, 4))
+    if at <= from and (best.is_none() or at > start) {
+      start = at
+      best = .Some(.{ start: at, record: read_number(t.bytes, 16 + 8 * i, 4) })
+    }
+  }
+  f := try best
+  size := section.read_uleb(t.bytes, f.record)
+  if from - f.start < size.value {
+    .Some(.{ start: f.start, record: size.pos })
+  } else {
+    .None
+  }
+}
+
+/// Whether the function at `address` has a frame of its own there, which it makes when it starts. Nothing
+/// if the function is not in the table.
+pub fn has_frame(t: CallTable, address: Int) Bool? {
+  f := try t.function_at(address)
+  frame := section.read_uleb(t.bytes, f.record).value
+  .Some(frame > 0 and address - t.address - f.start >= frame)
+}
+
+/// The calls that are active in the function that `address` returns to, the innermost first. Empty if no code of
+/// Twinkle has called anything there.
+pub fn places(t: CallTable, address: Int) Vector<Place> {
+  // A call that never comes back can be the last instruction. Then this is the address of the next function.
+  f := case t.function_at(address - 1) {
+    .Some(f) => f,
+    .None => return [],
+  }
+  bytes := t.bytes
+  inlined := section.read_uleb(bytes, section.read_uleb(bytes, f.record).pos)
+  calls := inlined.pos
+  for _ in 0..3 * inlined.value {
+    calls = section.read_uleb(bytes, calls).pos
+  }
+
+  returns := section.read_uleb(bytes, calls)
+  pos := returns.pos
+  offset := f.start + t.address
+  for _ in 0..returns.value {
+    distance := section.read_uleb(bytes, pos)
+    call := section.read_uleb(bytes, distance.pos)
+    line := section.read_uleb(bytes, call.pos)
+    pos = line.pos
+    offset = offset + distance.value
+    if offset == address {
+      return t.outwards(inlined.pos, call.value, line.value)
+    }
+  }
+  []
+}
+
+fn outwards(t: CallTable, inlined: Int, call: Int, line: Int) Vector<Place> {
+  names := read_number(t.bytes, 8, 4)
+  found: Vector<Place> = []
+  for call > 0 {
+    at := inlined
+    for _ in 0..3 * (call - 1) {
+      at = section.read_uleb(t.bytes, at).pos
+    }
+    outer := section.read_uleb(t.bytes, at)
+    outer_line := section.read_uleb(t.bytes, outer.pos)
+    name := section.read_uleb(t.bytes, outer_line.pos)
+    found = .append(.{ function: read_number(t.bytes, names + 8 * name.value, 8), line })
+    call = outer.value
+    line = outer_line.value
+  }
+  found
+}
