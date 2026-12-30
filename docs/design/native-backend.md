@@ -689,7 +689,7 @@ cases.
 `extern` blocks name a JavaScript object today. C needs more: which library, which header, and which
 types. So it gets a declaration of its own. One for both would promise that the two sides are alike, but they are not: C has
 sizes of numbers, pointers, and memory that somebody must free, and JavaScript has promises and `null`. The words can still be
-the same, and an `extern type` means the same in both. The exact form is open. A sketch:
+the same, and an `extern type` means the same in both. The exact form is [proposed here](calling-c.md). The first sketch:
 
 ```text
 extern "c" sqlite3 from "sqlite3.h" {

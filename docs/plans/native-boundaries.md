@@ -1,0 +1,94 @@
+# Boundaries between the parts of the native backend
+
+The remaining work goes on in parallel. Parts meet only at the boundaries below. Each boundary has a simple version for one thread, which lands first,
+so that both sides build and test without the other. The names are proposals until that version lands; the rules are what counts.
+
+## 1. The check: generated code and scheduler
+
+Generated code calls `tw_check()` in loops and in functions that call each other in a circle, and nothing in a program that never spawns.
+
+- **Generated code promises:** at a check, every reference that is still needed is on the stack or in a register, and no object is half made. It keeps
+  nothing across the check that another task may change.
+- **The runtime may** give the turn to another task, or hold the thread until a collection is over. It returns on the same stack, maybe on another thread.
+- **Simple version:** counts, and gives up the turn as `TW_TASK_SEED` says.
+
+Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
+
+## 2. Threads: collector, scheduler and C libraries
+
+| Call | Meaning |
+| --- | --- |
+| `tw_thread_begins`, `tw_thread_ends` | This thread runs Twinkle code from now on, or no longer |
+| `tw_stop_others`, `tw_go_on` | After the first, every other thread stands at a check, at an allocation or is outside |
+| `tw_outside_begin`, `tw_outside_end` | Around a call that may wait. The second one waits while a collection runs |
+
+- **While outside,** a thread touches no object. What the call reads or writes was copied, or is memory that is not on the heap.
+- **The collector** asks for all stacks through one function. It does not know what a task is.
+- **The scheduler** does not know how marking works.
+- **Simple version:** one thread, all six do nothing.
+
+Steps 6 and 7 meet here, and later blocking calls of C libraries.
+
+## 3. Traces: errors and everything that has a stack
+
+- When an error happens, only addresses are kept. Finding lines and printing come later, and never happen while an object is half made.
+- A stack is walked from a position that is handed over, never from "the current thread". So it works for a task that waits, for an overflow and in a callback.
+- Frames of C libraries are skipped and do not end the walk.
+
+The branch for traces delivers the calls. Tasks and C libraries only use them.
+
+## 4. C functions: compiler and runtime
+
+- Each `extern "c"` function gets one generated function that turns arguments and results into C and back. All that is special about C is in there.
+- Generated code around it sees an ordinary call that may collect and may switch tasks.
+- C never gets the address of an object. It gets numbers, copies, raw memory or a handle.
+
+The syntax is not decided. The author sees a proposal first.
+
+## Who changes what
+
+| Part | Its own files | Shared files it may touch |
+| --- | --- | --- |
+| Traces | `boot/lib/debug`, its own file in `tools/native` | `twinkle.c`, `c/module.tw` |
+| Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
+| Cells and shared things (step 5) | `boot/commands/lsp.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
+| Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
+| Scheduler (step 7) | `twinkle_tasks.c` | `twinkle.h` |
+| C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
+| `twk` without Deno | `boot/commands`, `twinkle_host.h` | |
+
+- A new thing gets a new file. A shared file gets only the lines that call it.
+- Whoever has to change a boundary says so first, and changes this file in the same commit.
+- Branches merge into `native-c-backend` one at a time, and the others take that in before they go on.
+
+### Files to split
+
+Each of these does several things that different parts change. Code is moved and not changed, and the C output stays the same, byte for byte.
+
+| File | Into |
+| --- | --- |
+| `codegen/c/instructions.tw` | Calls and tail calls (traces, C libraries), blocks and loops (checks), structs and arrays (shared fields), casts and tests. What is left hands each instruction to one of them |
+| `codegen/c/module.tw` | The order of the files, types and shapes, functions, start of the program with the collector |
+| `twinkle_tasks.c` | Stacks and overflow (traces), tasks and channels, the loop that gives turns (scheduler) |
+| `twinkle.h` | Traps, objects and allocation, numbers, memory, tasks. `twinkle.h` includes them |
+
+## Tests before the parts meet
+
+- The simple version on the other side is as unkind as it can be: it switches tasks or collects at every check, from a fixed seed.
+- Whoever builds a part also writes the whole programs that cannot run yet, and lists them as waiting for step 7. Step 7 is done when none waits.
+- Mistakes that need two cores at the same moment, in two parts, only show in step 7: long runs, the thread sanitizer, and Linux on both processors.
+
+## Building without a script
+
+`tools/native/build.sh` needs bash and about ten small tools. That is fine while we develop, but not for users. In the end one `twk` command builds a native program, and a C compiler is all that it needs:
+
+1. `twk` writes the C files itself, into a folder with a list of them. In progress.
+2. `twk` finds out which files changed, keeps the compiled ones, and starts the C compiler. This is a part of "`twk` without Deno".
+
+## Order
+
+1. In progress: traces, steps 2 and 3, C files that stay the same.
+2. When these are merged: the split below, in commits that only move code.
+3. The simple versions of boundaries 1 and 2, in one small commit.
+4. Then in parallel: step 4, step 5, step 6, C libraries once the syntax is decided, and `twk` without Deno.
+5. Step 7 after steps 4, 5 and 6. It joins them, and nothing before it can show that they fit together under real load.
