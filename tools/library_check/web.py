@@ -216,6 +216,9 @@ def html_rules(F):
     F(p + 'raw', 'html.raw(a).render()', [Text], Text, lambda s: s, uses=uses)
     F(p + 'fragment', 'html.fragment(a.map(html.text)).render()', [Texts], Text, lambda xs: ''.join(map(escaped, xs)), uses=uses)
     F(p + 'element', 'html.element(a, b.map(html.text)).render()', [Name, Texts], Text, lambda n, xs: an_element(n, list(map(escaped, xs))), uses=uses)
+    Break = texts(lambda r: r.choice(['', '\n', '\n\n', 'a']) + some_text(r))
+    F(p + 'element', '(html.pre([html.text(a)]).render(), html.textarea([html.raw(a)]).render())', [Break], Tup(Text, Text),
+      lambda s: (an_element('pre', [escaped(s)]), an_element('textarea', [s])), uses=uses)
     q = '@std.html.'
     F(q + 'render', 'html.div([html.p([html.text(a)]), html.br()]).render()', [Text], Text, lambda s: f'<div><p>{escaped(s)}</p><br></div>', uses=uses)
     F(q + 'render_document', 'html.html([html.text(a)]).render_document()', [Text], Text, lambda s: f'<!DOCTYPE html>\n<html>{escaped(s)}</html>', uses=uses)
@@ -426,6 +429,9 @@ SHOW_STEPS = r'''{
 def some_requests(r):
     def request():
         first = r.choice(['GET / HTTP/1.1', 'POST /a%20?b HTTP/1.1', 'PUT /x HTTP/1.0', 'GET / HTTP/1.1', 'OPTIONS * HTTP/1.1', 'GET / HTTP/2.0', '']) if r.random() < .5 else 'GET / HTTP/1.1'
+        if r.random() < .6:                                                          # head and body fit together
+            head, body = r.choice([('', ''), ('Content-Length: 3\r\n', 'abc'), *[('Transfer-Encoding: chunked\r\n', b) for b in BODIES[3:]]])
+            return f'{first}\r\nHost: h\r\n{head}\r\n{body}'
         lines = [r.choice(HEADS) for _ in range(r.randint(0, 2))] + ['Host: h\r\n'] * (r.random() < .7)
         r.shuffle(lines)
         return f'{first}\r\n{"".join(lines)}\r\n{r.choice(BODIES)}'
