@@ -165,14 +165,16 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 - **A cell in a cell** needs nothing more: both are atomic, each for itself. Freezing ends at a cell, as what it holds was frozen when it was stored. There is no step over both, so a reader can
   see the new inner value with the old outer one.
 - **A buffer in a cell:** the cell protects which buffer it is, not what is in it. A task that got the buffer keeps it when the cell gets another one, and if that one is freed, it uses memory that may belong to somebody else.
-- **`update` is built**, on both backends (`emit/cell_update.tw`), in programs with tasks. It compares after the call, and calls the function again if somebody else changed the cell. Before, updates of
-  other tasks were lost if the function waited (tried: 1 instead of 11). Wasm cannot compare the objects of the host, so a host function does that.
-- **A function for `update` that changes the same cell is an error** in programs with tasks. It would be called again for ever. Each task has a list of the cells that it is updating, innermost first. `set` and
-  `update` look at whether it is empty, which it nearly always is, and only else go through it. So the answer does not depend on how often something was tried, and a change by another task is
-  no error. The start of the list belongs to the task: in C it is in its state, on Wasm it is a global that the scheduler changes at a switch. A mark in the cell would be no simpler: it would have to name the task, and
-  several tasks can update one cell at the same time.
+- **`update` is built**, on both backends (`emit/cell_update.tw`). In programs with tasks it compares after the call, and calls the function again if somebody else changed the cell. Before, updates of
+  other tasks were lost if the function waited (tried: 1 instead of 11). Wasm cannot compare the objects of the host, so a host function does that. In a program without tasks nobody else can change the
+  cell, so nothing is compared.
+- **A function for `update` that changes the same cell is an error**, in every program. With tasks it would be called again for ever, and without them the inner change would be lost. There is a list of the
+  cells that are being updated, innermost first. `set` and `update` look at whether it is empty, which it nearly always is, and only else go through it. So the answer does not depend on how often something
+  was tried, and a change by another task is no error. With one update the list is just the cell, and only an update inside of another one makes an object. The start of the list belongs to the task: in C it is in
+  its state, on Wasm it is a global that the scheduler changes at a switch. A mark in the cell would be no simpler: it would have to name the task, and several tasks can update one cell at the same time.
+- **An error in a call of a library** leaves the cells that this call was updating. The host may catch it and go on, so the runtime for JavaScript puts the list back as it was before the call. That is the
+  same with and without tasks (`asExport` in `runtime.mjs`).
 - Two things nobody can notice: a function that waits for another task that changes the same cell is called for ever, and a function that sends or prints does so each time.
-- In a program without tasks nothing has changed: there the inner change is lost in silence. See the question under "Decisions".
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
 
 ### How it is built
@@ -469,12 +471,10 @@ Made by the author on December 30, 2026:
 
 Follow from these, and are done as recommended above:
 
-- A function for `update` that changes the same cell is an error in programs with tasks (December 31).
+- A function for `update` that changes the same cell is an error (December 31), in every program. It is the same mistake with and without tasks, and a program should not behave in another way
+  because a task was added somewhere.
 - Of the failures whose task is gone, only the one that was started first is kept.
 - The language server is made right in step 5, before there is a second thread. It is our own program that would break.
-
-**Open:** shall that also be an error in a program without tasks? There the change is lost in silence today. Proposal: yes. It is the same mistake, and a program should not behave in another way because a
-task was added somewhere. It costs one load and one jump for each `set`, only in programs that call `update` at all, and it changes what such Wasm programs do.
 
 ## What was read
 

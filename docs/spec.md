@@ -1788,6 +1788,20 @@ rebuild-and-rebind. `update` returns the value that it stored. The operations
 (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
 
+The function that `update` calls must not change the same cell, with `set` or with
+another `update`. That is a runtime error, also if the change is in a function that
+it calls, or in the update of another cell. Otherwise one of the two changes would
+be lost. The function may read the cell, which still has the old value, and may
+change other cells.
+
+```tw
+total := Cell.new(1)
+total.update(fn(n) {
+  total.set(5)      // runtime error: the function changes the cell that it is called for
+  n + 1
+})
+```
+
 ### 13.7 Tuples
 
 Tuples are **immutable** positional groupings for lightweight multi-return — the
