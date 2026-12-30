@@ -83,7 +83,7 @@ small-helpers-mistakes:
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.
-LIBRARY_CHECK_FLAGS ?= --cases 15
+LIBRARY_CHECK_FLAGS ?= --cases 15 --seed 1
 library-check:
 	python3 tools/library_check/run.py $(LIBRARY_CHECK_FLAGS)
 

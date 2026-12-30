@@ -118,7 +118,7 @@ def main():
                 # The check ends the program at the first mistake, so it has time for every allocation.
                 # Some mistakes last only until the next one.
                 often = 1 if mode == 'check' and name != NO_MISTAKE else n
-                return outcome(['/bin/sh', '-c', f'ulimit -t {CPU_SECONDS}; exec "$0"', f'{here}/program'], {'TW_GC_EVERY': str(often), **MODES[mode]})
+                return outcome([f'{here}/program'], {'TW_GC_EVERY': str(often), **MODES[mode]}, CPU_SECONDS)
 
             with ThreadPoolExecutor(len(MODES)) as modes:
                 outcomes = dict(zip(MODES, modes.map(run, MODES)))

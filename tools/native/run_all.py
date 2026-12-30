@@ -18,17 +18,20 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from check import HERE, ROOT, often
 
-# The longest first, so that none of them is left alone at the end. The number of random programs is
-# fixed, and not their time, so that a busy machine does not test less.
+# The longest first, so that none of them is left alone at the end. The same random programs each time,
+# and limits of processor time, so that the outcome does not depend on luck or on what else is running.
+# `make fuzz` and the nightly tests are there for new programs.
 TOGETHER = {
     'programs': ([f'{HERE}/check.py'], {}),
-    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15'))], {}),
-    'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6', '--limit', '100'],
+    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1'))], {}),
+    'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
+                '--seed', '1000000', '--limit', '100'],
                often(7)),
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
@@ -66,6 +69,9 @@ def main():
         if code:
             failed.append(name)
 
+    # Zig keeps every object file that it makes, and the programs here are new each time.
+    cache = tempfile.TemporaryDirectory(prefix='zig-cache-', ignore_cleanup_errors=True)
+    os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', cache.name)
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):

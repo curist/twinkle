@@ -8,6 +8,9 @@
 // and these find mistakes, with the collector:
 //   TW_GC_EVERY=N        collects at every N-th allocation, so also at every one
 //   TW_GC_EVERY=range    collects whenever a range for new objects is full
+//   TW_GC_WORK_MB=N      with TW_GC_EVERY=N: once the collections have gone through so much memory, there
+//                        are half as many from then on, and so on. So a program with a large heap ends
+//                        in a time that depends on the program, and not on its size times its length
 //   TW_GC_FILL=1         after a collection, writes over all memory that is free
 //   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals
 // With TW_NEVER_FREE:
@@ -102,7 +105,7 @@ void tw_collector_fill_dead(int64_t heap);
 #endif
 
 static struct {
-  uint64_t every;
+  uint64_t every, work;
   bool every_range, fill, check, stats;
 } options;
 
@@ -176,7 +179,8 @@ static void check_before(void) {
   }
 }
 
-static __attribute__((noinline)) void collect(void) {
+// Gives the bytes that are in use.
+static __attribute__((noinline)) uint64_t collect(void) {
   uint64_t start = now();
   tw_collector_begin(HEAP);
   if (options.check) check_before();
@@ -195,6 +199,7 @@ static __attribute__((noinline)) void collect(void) {
   stats.ns += ns;
   if (ns > stats.longest_ns) stats.longest_ns = ns;
   if (used > stats.most_used) stats.most_used = used;
+  return used;
 }
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
@@ -209,7 +214,7 @@ static void *allocate_from_range(size_t size) {
 // With TW_GC_EVERY=N, the program sees an empty range, so that each allocation comes here. This is
 // where the range really ends.
 static char *limit_of_range;
-static uint64_t allocations;
+static uint64_t allocations, work;
 
 static void *allocate_and_count(size_t size) {
   tw_heap.limit = limit_of_range;
@@ -219,7 +224,12 @@ static void *allocate_and_count(size_t size) {
     if (!at) at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
   }
   if (!at) {
-    collect();
+    // Even without any objects a collection has something to do.
+    work += collect() + (64 << 10);
+    if (options.work && work > options.work) {
+      options.every *= 2;
+      work = 0;
+    }
     at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
   }
   limit_of_range = tw_heap.limit;
@@ -254,6 +264,11 @@ void tw_start_heap(void) {
     options.every_range = !strcmp(every, "range");
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
+  }
+  if (is_on("TW_GC_WORK_MB")) {
+    char *text = getenv("TW_GC_WORK_MB"), *end;
+    options.work = strtoull(text, &end, 10) << 20;
+    if (*end || !options.work) tw_trap("TW_GC_WORK_MB has to be a number of megabytes");
   }
   _Static_assert(sizeof tw_heap == 8 * 37, "the size that boot/collector/heap.tw says");
   tw_collector_create(HEAP, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);

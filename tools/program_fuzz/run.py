@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import itertools
+import math
 import os
 import re
 import shutil
@@ -53,14 +54,20 @@ def write(program, folder):
 
 
 def outcome(compiler, path, limit):
-    p = subprocess.Popen([compiler, 'run', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    # Processor time, so that it makes no difference what else is running. The other limit is for programs
+    # that wait for something, and far away.
+    limited = ['/bin/sh', '-c', f'ulimit -t {math.ceil(limit)}; exec "$0" "$@"', compiler, 'run', path]
+    p = subprocess.Popen(limited, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, errors='replace', start_new_session=True)
     try:
-        out, err = p.communicate(timeout=limit)
+        out, err = p.communicate(timeout=20 * limit)
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
-        return Broken(f'no end after {limit} s')
+        return Broken(f'no end after {20 * limit} s')
+    # A shell in between gives 128 and the signal.
+    if p.returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        return Broken(f'no end after {limit} s of processor time')
     err = re.sub(r'\x1b\[[0-9;]*m', '', err)
     errors = tuple(re.findall(r'^error: (.*)$', err, re.M))
     rest = EXPECTED.sub('', err).strip()
@@ -117,7 +124,7 @@ def parse():
     p.add_argument('--count', type=int, help='seeds per generator (default: until the time is up)')
     p.add_argument('--seconds', type=float, help='time for all generators together (default: 60 without --count)')
     p.add_argument('--jobs', type=int, default=4, help='programs at a time (default: 4)')
-    p.add_argument('--limit', type=float, default=20, help='seconds one program may take (default: 20)')
+    p.add_argument('--limit', type=float, default=20, help='seconds of processor time that one program may take (default: 20)')
     p.add_argument('--compiler', default=f'{ROOT}/target/twk', help='default: target/twk')
     p.add_argument('--out', default=f'{ROOT}/target/program_fuzz', help='where failing programs are kept')
     p.add_argument('--write', action='store_true', help='only write the programs of the seeds, do not run them')

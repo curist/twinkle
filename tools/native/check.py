@@ -18,6 +18,7 @@ import argparse
 import collections
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,16 +37,24 @@ BUILDS = {
 
 def often(every):
     """The environment for a program that has to find mistakes with the collector."""
-    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}
+    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1', 'TW_GC_WORK_MB': '500'}
+
+
+def limited(command, seconds):
+    """The command with a limit of processor time, so that it makes no difference what else is running."""
+    return ['/bin/sh', '-c', f'ulimit -t {seconds}; exec "$0" "$@"', *command]
 
 
 def outcome(command, environment={}, limit=300):
     """Prints, message of the error, exit code."""
     try:
-        p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=limit,
+        # The timeout is for programs that wait for something, and far away.
+        p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * limit,
                            env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '6000', **environment})
     except subprocess.TimeoutExpired:
-        return b'', f'no end after {limit} s', None
+        return b'', f'no end after {20 * limit} s', None
+    if p.returncode == -signal.SIGXCPU:
+        return b'', f'no end after {limit} s of processor time', p.returncode
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
     error = re.search(r'^error: (.*)$', err, re.M)
     return p.stdout, error[1] if error else None, p.returncode

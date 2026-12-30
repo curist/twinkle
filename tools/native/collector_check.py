@@ -13,12 +13,13 @@ again.
 """
 import argparse
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT
+from check import BUILDS, HERE, ROOT, limited
 
 # What has to end with an error, and a part of the message. The sanitizer has a message of its own
 # for a bad address.
@@ -35,10 +36,12 @@ SEEDS_IN_ONE_RUN = 10
 def run(command, limit):
     """The exit code and the messages. The tests free no memory of their own, so it has a limit."""
     try:
-        p = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=limit,
+        p = subprocess.run(limited(command, limit), capture_output=True, text=True, errors='replace', timeout=20 * limit,
                            env={**os.environ, 'TW_HEAP_MB': '4000'})
     except subprocess.TimeoutExpired:
-        return None, f'no end after {limit} s'
+        return None, f'no end after {20 * limit} s'
+    if p.returncode == -signal.SIGXCPU:
+        return None, f'no end after {limit} s of processor time'
     return p.returncode, p.stdout + p.stderr
 
 

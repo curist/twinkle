@@ -88,7 +88,7 @@ def main():
                                    capture_output=True, text=True)
             if built.returncode:
                 return built.stderr[:1000]
-            return outcome(['/bin/sh', '-c', f'ulimit -t {CPU_SECONDS}; exec "$0"', f'{here}/program'])
+            return outcome([f'{here}/program'], {}, CPU_SECONDS)
 
         failed = 0
         for i, (name, old, new) in enumerate(NOT_BUILT):

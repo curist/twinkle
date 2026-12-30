@@ -11,6 +11,8 @@
 #
 # Useful options for clang: -g, and -DTW_NEVER_FREE (without the collector), -DTW_NO_CHECKS,
 # -DTW_ALLOC_MALLOC and -DTW_COUNT, which twinkle.h describes. TWK and CC choose the compilers.
+# Without CC it is `zig cc`, which is a clang with a linker and the C libraries of other systems, or
+# the clang of the system if there is no zig.
 # twinkle_heap.c has what can be chosen when the program runs: a limit for its memory, and ways to
 # find mistakes with the collector.
 set -euo pipefail
@@ -33,7 +35,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$source" ] || [ -z "$out" ]; then
-  sed -n '2,16s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,18s/^# \{0,1\}//p' "$0" >&2
   exit 2
 fi
 
@@ -43,9 +45,23 @@ if [ "${source##*.}" = tw ]; then
   log="$("$twk" build "$source" -o "$c" 2>&1)" || { printf '%s\n' "$log" >&2; exit 1; }
 fi
 
+if [ -n "${CC:-}" ]; then
+  cc=("$CC")
+# Zig accepts the address sanitizer and then checks nothing.
+elif command -v zig >/dev/null && [[ " ${flags[*]+"${flags[*]}"} " != *" -fsanitize="* ]]; then
+  # For any processor of this kind and not only the one here, and without the checks for
+  # undefined behaviour that zig adds to -O0.
+  cc=(zig cc -mcpu=baseline -fno-sanitize=undefined)
+  # Tests copy this script to other places, where zig may use its own folder.
+  if [ -d "$here/../../target" ]; then
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$here/../../target/zig-cache}"
+  fi
+else
+  cc=(clang)
+fi
 # Floats: no `a * b + c` in one step, which would round differently. Aliasing: objects are
 # read through different struct types.
-clang=("${CC:-clang}" -std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off
+clang=("${cc[@]}" -std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off
   -fno-strict-aliasing -I "$here")
 runtime=("$here/twinkle.c" "$here/twinkle_heap.c")
 parts="$(sed -n '2s,^// parts: ,,p' "$c")"

@@ -861,6 +861,30 @@ and ordering functions by use come for nothing except build time.
 `-o x.c` writes C, as `.wat` does for text. A native target runs clang on it. The part of the runtime that does not depend on
 the program can be compiled once and kept, except where inlining into the program matters.
 
+### Zig as the C compiler
+
+`tools/native/build.sh` uses `zig cc`, if there is a zig, and otherwise the clang of the system. It is a clang that comes in one
+download with a linker and the C libraries of other systems. So a user needs no tools from Apple, and one machine can build for others.
+
+Compared on 2026-12-30, zig 0.17.1 (clang 22) with Apple's clang 21, both `-O2`:
+
+| | |
+| --- | --- |
+| The compiler building itself | The same: 15.9 and 16.0 billion cycles |
+| Benchmark programs | 1.00 on average, single cases 0.90 to 1.10 |
+| Size of the compiler | 8.6 MB instead of 11.3 |
+| Building a small program | 1.05 s instead of 0.7 with `-O2`, 0.42 instead of 0.27 with `-O0` |
+
+What to know:
+
+- **The address sanitizer does nothing.** Zig accepts the option, and a program that uses freed memory then runs without a message. So builds with
+  sanitizers use the clang of the system.
+- `-O0` has checks for undefined behaviour of its own, which are switched off.
+- Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
+- Every object file stays in a cache, `target/zig-cache`. `make native-test` uses a cache that is removed at the end.
+
+`twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
+
 ### `twk run`
 
 **The native `twk` does not run Wasm**, neither for `twk run` nor for `twk test`. So it needs no Wasm engine, and `run_wasm` stays without a native form.
@@ -919,6 +943,10 @@ Two backends for the same module are the best test we can have: **every program 
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
 8. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
+
+**The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random
+programs each time, and forced collections get a bounded amount of work (`TW_GC_WORK_MB`), so that a program with a large heap does not take minutes. New random
+programs are for `make fuzz` and the nightly tests, which print the seed of a failure.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
 a good comparison: the same `.wasm`, with our host functions added, in a container.
