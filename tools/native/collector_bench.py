@@ -20,7 +20,11 @@ import tempfile
 
 from check import HERE, ROOT, read_c, write_c
 
-FUNCTIONS = ('create', 'allocate', 'begin', 'add_root', 'trace', 'sweep')
+# What the files in C call, by its module and name. HEAP_CREATE is `create` in heap.tw there.
+FUNCTIONS = ('allocate__allocate', 'allocate__close_ranges', 'mark__begin', 'mark__add_root', 'mark__trace', 'sweep__sweep',
+             *(f'heap__{f}' for f in ('create', 'new_thread', 'use_range', 'start', 'end', 'set_end', 'reserved_end', 'types', 'lines',
+                                      'ranges', 'starts', 'marks', 'swap_starts_and_marks', 'stack', 'stack_top', 'set_stack_top',
+                                      'queue', 'queue_length', 'memory', 'set_memory', 'most_memory')))
 
 
 def marking(exe, runs, rounds):
@@ -76,10 +80,11 @@ def main():
         declared = ''
         for f in FUNCTIONS:
             # Other files can only call it if it is not `static`.
-            head = re.compile(rf'(?m)^(?:static|TW_LOCAL) (.*\b(user____collector_\w+__{f}(?:_[0-9a-f]+)?)\(.*\)) \{{$')
+            head = re.compile(rf'(?m)^(?:static|TW_LOCAL) (.*\b(user____collector_{f}_[0-9a-f]+)\(.*\)) \{{$')
             text, name = head.search(''.join(c.values())).groups()
             c = {file: re.sub(rf'(?m)^static (?=.*\b{name}\()', 'TW_LOCAL ', text) for file, text in c.items()}
-            declared += f'TW_LOCAL {text};\n#define {f.upper()} {name}\n'
+            macro = f.upper().replace('__', '_')
+            declared += f'TW_LOCAL {text};\n#define {macro} {name}\n'
 
         def build(name):
             with open(f'{HERE}/{name}.c') as f:

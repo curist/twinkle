@@ -111,11 +111,12 @@ MISTAKES = [
      r'\n    seen_as->failure->asked = true;', ''),
     # Where new objects go belongs to the thread, and is in the state at the end of each stack.
     ('a task goes on with the room for objects that it had', 'tasks', 'twinkle_loop.c',
-     r'\n  t->stack->ranges = TW_STATE->ranges;', ''),
+     r'\n  t->stack->room = TW_STATE->room;', ''),
     ('the loop keeps the room for objects that a task has used', 'tasks', 'twinkle_loop.c',
-     r'\n  TW_STATE->ranges = t->stack->ranges;', ''),
+     r'\n  TW_STATE->room = t->stack->room;', ''),
     ('the collector closes the room for objects of another stack', 'tasks', 'twinkle_heap.c',
-     r'(\n  )(heap->ranges = &TW_STATE->ranges;)', r'\1if (!heap->ranges) \2'),
+     r'(static void close_ranges\(void\) \{\n)  struct tw_room \*room = &TW_STATE->room;',
+     r'\1  static struct tw_room *room;\n  if (!room) room = &TW_STATE->room;'),
     # The order of turns, and who has which stack.
     ('a stack is used again while its task waits', 'tasks', 'twinkle_loop.c',
      r'(\n  if \(t->state == ENDED\) finish\(t\);)', r'\1\n  else if (t != &tw_tasks.top) tw_give_back_stack(t->stack);'),

@@ -118,9 +118,9 @@ static void forget(struct task *t) {
 static void end_turn(void) {
   struct task *me = current;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(me->state == ENDED ? 0 : &me->sanitizer, TW_STATE->thread->loop_stack, TW_STATE->thread->loop_stack_size);
+  __sanitizer_start_switch_fiber(me->state == ENDED ? 0 : &me->sanitizer, TW_STATE->room.thread->loop_stack, TW_STATE->room.thread->loop_stack_size);
 #endif
-  tw_switch(&me->place, TW_STATE->thread->loop);
+  tw_switch(&me->place, TW_STATE->room.thread->loop);
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(me->sanitizer, 0, 0);
 #endif

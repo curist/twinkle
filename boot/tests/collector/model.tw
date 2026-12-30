@@ -9,7 +9,7 @@ use collector.blocks
 use collector.check
 use collector.find
 use collector.heap
-use collector.heap.{Heap}
+use collector.heap.{Heap, Thread}
 use collector.lines
 use collector.mark
 use collector.object
@@ -23,10 +23,12 @@ pub type Object = .{ at: Address, type_id: Int, length: Int, references: Vector<
 
 /// `objects` are all that were alive in the last collection or are newer. The program holds the
 /// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
-/// `old_words` that keep something alive by chance. `given_back` counts the blocks that lost their
+/// `old_words` that keep something alive by chance. Each object is made by any of the `threads`, which take
+/// turns here. `given_back` counts the blocks that lost their
 /// memory.
 pub type World = .{
   heap: Heap,
+  threads: Vector<Thread>,
   words: Address,
   old_words: Bool,
   objects: Dict<Address, Object>,
@@ -59,9 +61,9 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
 /// The same with so many `addresses` for `size` bytes of memory.
 pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
   h := heap.create(addresses, size, types.write_table(), allowance)
-  heap.use_ranges(h, raw.reserve(32))
   .{
     heap: h,
+    threads: [new_thread()],
     words: raw.reserve(8 * most_words),
     old_words: true,
     objects: Dict.new(),
@@ -74,6 +76,21 @@ pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
     collections: 0,
     given_back: 0,
   }
+}
+
+fn new_thread() Thread {
+  t := heap.new_thread()
+  words := raw.reserve(16)
+  heap.use_range(t, words, words + 8)
+  t
+}
+
+/// The same with `count` threads.
+pub fn with_threads(w: World, count: Int) World {
+  w.threads = collect _ in 0..count {
+    new_thread()
+  }
+  w
 }
 
 fn room(o: Object) Int {
@@ -100,13 +117,13 @@ fn written_words(words: Int) Vector<Int> {
 // ── The program ────────────────────────────────────────────────────────
 
 // What a program has in line, and the call if that is not enough.
-fn take(h: Heap, size: Int) Address {
-  at := heap.next(h)
-  if size <= heap.limit(h) - at {
-    heap.set_range(h, at + size, heap.limit(h))
+fn take(h: Heap, t: Thread, size: Int) Address {
+  at := heap.next(t)
+  if size <= heap.limit(t) - at {
+    heap.set_range(t, at + size, heap.limit(t))
     return at
   }
-  allocate.allocate(h, size)
+  allocate.allocate(h, t, size)
 }
 
 /// The bytes that new blocks can have, without a collection.
@@ -189,7 +206,8 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   } else {
     Dict.new()
   }
-  at := take(h, size)
+  thread := w.threads[random(w.seed, w.allocated, 1, w.threads.len())]
+  at := take(h, thread, size)
   if at != 0 and is_due and heap.taken(h) > taken {
     return .Err("the collection does not come when it is due")
   }
@@ -199,7 +217,7 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
       return .Err("a collection without a reason")
     }
     w = try w.collect_and_check()
-    at = take(h, size)
+    at = take(h, thread, size)
   }
   if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
     return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
@@ -365,6 +383,9 @@ pub fn collect_and_check(w: World) Result<World, String> {
   without := w.without_memory()
 
   // Whether an address is asked for before others in the same place makes no difference.
+  for t in w.threads {
+    allocate.close_ranges(t)
+  }
   mark.begin(h)
   if at_random(0, 2) == 0 {
     try w.check_search(p, numbers)

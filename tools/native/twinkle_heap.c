@@ -13,7 +13,7 @@
 // With TW_NEVER_FREE:
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
-#include "twinkle.h"
+#include "twinkle_threads.h"
 
 #ifndef TW_ALLOC_MALLOC
 
@@ -67,12 +67,12 @@ void *tw_allocate_slowly(size_t size) { tw_report_plainly(); }
 
 void tw_start_heap(void) {
   choose_size();
-  struct tw_ranges *ranges = &TW_STATE->ranges;
-  ranges->next = tw_reserve(heap_size);
-  if (!ranges->next) tw_trap("no address space for objects");
-  ranges->limit = ranges->next + heap_size;
+  struct tw_room *room = &TW_STATE->room;
+  room->next = tw_reserve(heap_size);
+  if (!room->next) tw_trap("no address space for objects");
+  room->limit = room->next + heap_size;
   char *touch = getenv("TW_TOUCH_MB");
-  if (touch) memset(ranges->next, 1, (size_t)atoll(touch) << 20);
+  if (touch) memset(room->next, 1, (size_t)atoll(touch) << 20);
 }
 void tw_end_heap(void) {}
 void *tw_allocate_slowly(size_t size) {
@@ -82,12 +82,8 @@ void *tw_allocate_slowly(size_t size) {
 
 #else
 
-// The state of the collector, which boot/collector/heap.tw makes. C only knows the first word: where the ranges are of
-// whoever makes an object.
-static struct {
-  struct tw_ranges *ranges;
-} *heap;
-#define HEAP ((int64_t)heap)
+// The state of the collector. Only boot/collector/heap.tw knows what is in it.
+static int64_t heap;
 
 // The first collection comes after so many bytes, and later ones never after less.
 #ifndef TW_LEAST_ALLOWANCE
@@ -108,13 +104,24 @@ static struct {
   uint64_t collections, ns, longest_ns, most_used;
 } stats;
 
+// ── Room for new objects ──────────────────────────────────────────────────────────────────
+
+// Where the end of the room is. With TW_GC_EVERY=N the program sees an empty one, so that each allocation comes here.
+static char **limit_of(struct tw_room *room) { return options.every ? &room->thread->limit : &room->limit; }
+
+static void close_ranges(void) {
+  struct tw_room *room = &TW_STATE->room;
+  tw_collector_close_ranges(room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room));
+  room->limit = room->next;
+}
+
 // ── What the program holds ────────────────────────────────────────────────────────────────
 
 // The stack from this frame to the start of the task that runs. Clang may keep only an address in the
 // middle of an object, or the one behind it, which `add_words` knows.
 static __attribute__((noinline)) void add_stack(void) {
   char *here = __builtin_frame_address(0);
-  tw_collector_add_words(HEAP, (int64_t)here, (int64_t)TW_STATE);
+  tw_collector_add_words(heap, (int64_t)here, (int64_t)TW_STATE);
 }
 
 // Registers that a function has to leave as they were can hold a reference of any caller. After
@@ -129,9 +136,9 @@ static __attribute__((noinline)) void add_registers_and_stack(void) {
 }
 
 // After `trace`, only what is alive is known.
-static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(HEAP, (int64_t)r); }
-static void add_reference(tw_ref r) { tw_collector_add_root(HEAP, (int64_t)r); }
-static void add_words(char *from, char *to) { tw_collector_add_words(HEAP, (int64_t)from, (int64_t)to); }
+static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(heap, (int64_t)r); }
+static void add_reference(tw_ref r) { tw_collector_add_root(heap, (int64_t)r); }
+static void add_words(char *from, char *to) { tw_collector_add_words(heap, (int64_t)from, (int64_t)to); }
 
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
@@ -145,7 +152,7 @@ _Noreturn static void mistake(const char *what, int64_t at) {
             type < tw_type_count && tw_type_names[type] ? tw_type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
       fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
-              tw_collector_is_sound_reference(HEAP, (int64_t)words[i]) ? "" : "  no reference");
+              tw_collector_is_sound_reference(heap, (int64_t)words[i]) ? "" : "  no reference");
     }
   }
   // Not 1, which is for an error of the program, so that nobody takes one for the other.
@@ -153,16 +160,16 @@ _Noreturn static void mistake(const char *what, int64_t at) {
 }
 
 static void check_reference(tw_ref r) {
-  if (!tw_collector_is_sound_reference(HEAP, (int64_t)r)) mistake("a task or a channel holds an object that was freed", 0);
+  if (!tw_collector_is_sound_reference(heap, (int64_t)r)) mistake("a task or a channel holds an object that was freed", 0);
 }
 static void check_no_words(char *from, char *to) {}
 
 static void check_before(void) {
-  tw_collector_know_new_objects(HEAP);
-  int64_t broken = tw_collector_broken_object(HEAP, tw_type_count);
+  tw_collector_know_new_objects(heap);
+  int64_t broken = tw_collector_broken_object(heap, tw_type_count);
   if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
   for (uint32_t i = 0; i < tw_global_count; i++) {
-    if (!tw_collector_is_sound_reference(HEAP, (int64_t)*tw_globals[i])) {
+    if (!tw_collector_is_sound_reference(heap, (int64_t)*tw_globals[i])) {
       mistake("a global refers to an object that was freed", 0);
     }
   }
@@ -172,19 +179,20 @@ static void check_before(void) {
 // Gives the bytes that are in use.
 static __attribute__((noinline)) uint64_t collect(void) {
   uint64_t start = tw_nanoseconds();
-  tw_collector_begin(HEAP);
+  close_ranges();
+  tw_collector_begin(heap);
   if (options.check) check_before();
-  for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(HEAP, (int64_t)*tw_globals[i]);
+  for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
   add_registers_and_stack();
   tw_each_task_root(add_reference, add_words);
-  tw_collector_trace(HEAP);
+  tw_collector_trace(heap);
   tw_forget_failures(is_marked);
   if (options.check) {
-    int64_t unknown = tw_collector_unknown_object(HEAP);
+    int64_t unknown = tw_collector_unknown_object(heap);
     if (unknown) mistake("something was marked that is no object", unknown);
   }
-  uint64_t used = (uint64_t)tw_collector_sweep(HEAP);
-  if (options.fill) tw_collector_fill_dead(HEAP);
+  uint64_t used = (uint64_t)tw_collector_sweep(heap);
+  if (options.fill) tw_collector_fill_dead(heap);
 
   uint64_t ns = tw_nanoseconds() - start;
   stats.collections++;
@@ -196,31 +204,28 @@ static __attribute__((noinline)) uint64_t collect(void) {
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
-static void *allocate_from_range(size_t size) {
-  char *p = heap->ranges->next;
-  if (size > (size_t)(heap->ranges->limit - p)) return 0;
-  heap->ranges->next = p + size;
-  return p;
+static void *allocate(size_t size) {
+  struct tw_room *room = &TW_STATE->room;
+  return (void *)tw_collector_allocate(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
 }
 
-// With TW_GC_EVERY=N, the program sees an empty range, so that each allocation comes here. This is
-// where the range really ends.
-static char *limit_of_range;
-static uint64_t allocations;
-
 static void *allocate_and_count(size_t size) {
-  heap->ranges->limit = limit_of_range;
+  static uint64_t allocations;
+  struct tw_room *room = &TW_STATE->room;
   void *at = 0;
   if (++allocations % options.every) {
-    at = allocate_from_range(size);
-    if (!at) at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+    if (size <= (size_t)(room->thread->limit - room->next)) {
+      at = room->next;
+      room->next += size;
+    } else {
+      at = allocate(size);
+    }
   }
   if (!at) {
     collect();
-    at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+    at = allocate(size);
   }
-  limit_of_range = heap->ranges->limit;
-  heap->ranges->limit = heap->ranges->next;
+  room->limit = room->next;
   return at;
 }
 
@@ -228,12 +233,11 @@ void *tw_allocate_slowly(size_t size) {
   // The renderer of the trace has used up its memory, and the one of the program is not for it.
   if (tw_report.message) tw_report_plainly();
   tw_need_room();
-  heap->ranges = &TW_STATE->ranges;
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
-  void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);
+  void *at = options.every_range ? 0 : allocate(size);
   if (!at) {
     collect();
-    at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
+    at = allocate(size);
   }
   return at;
 }
@@ -256,7 +260,8 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  heap = (void *)tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+  TW_STATE->room.thread->in_collector = tw_collector_new_thread();
 }
 
 void tw_end_heap(void) {

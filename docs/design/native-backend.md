@@ -1059,7 +1059,8 @@ Each such thing is written in one place, and the other side gets it from there. 
 | --- | --- | --- |
 | Types of the runtime: tasks, channels, pointers | `TW_TYPES_OF_RUNTIME` in `twinkle.h`, one line for each | The compiler does not know them. It counts the types of the program from 0, and `TW_ID` puts these behind. `twinkle_types.h` makes the names and the table for the collector from this list and the one of the program |
 | Places of fields, sizes | The structs | Clang works them out |
-| Memory for the state of the collector | `create` in `boot/collector/heap.tw`, which reserves it | The runtime gets the address |
+| State of the collector, and what a thread has in it | `boot/collector/heap.tw`, which reserves the memory for both | The runtime gets two addresses, and knows nothing about what is there. `collector_bench.c` calls the functions of `heap.tw` |
+| Where the free room for small objects is (`next` and `limit`) | `struct tw_room` in `twinkle.h`, as the code of programs uses it for each object | `twinkle_heap.c` says with each call where the two words are, see `use_range` in `heap.tw` |
 | Functions of the collector | `boot/collector/program.tw` | `twinkle.h` declares them for `twinkle_heap.c`. The C of the collector includes that too, so clang refuses other parameters |
 | Which compiler wrote the C in a folder | A hash of the code of the compiler, made when the library is embedded (`core_lib.sources`) | `--c-files` writes it into `version.txt`, and `twk build DIR --native` refuses any other |
 

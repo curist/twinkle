@@ -138,10 +138,10 @@ _Noreturn void tw_run_renderer(int argc, char **argv, uint32_t memory_pages, uin
 _Noreturn void tw_report_with_trace(void) {
   // Also if the program takes its objects from malloc.
   size_t size = (size_t)1 << 30;
-  struct tw_ranges *ranges = &TW_STATE->ranges;
-  ranges->next = tw_reserve(size);
-  if (!ranges->next) tw_report_plainly();
-  ranges->limit = ranges->next + size;
+  struct tw_room *room = &TW_STATE->room;
+  room->next = tw_reserve(size);
+  if (!room->next) tw_report_plainly();
+  room->limit = room->next + size;
   tw_start_renderer(0, 0);
   __builtin_unreachable();
 }

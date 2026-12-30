@@ -24,7 +24,7 @@ _Noreturn void tw_end_task(void) {
 
 static void start_task(void) {
 #ifdef TW_ASAN
-  __sanitizer_finish_switch_fiber(0, &TW_STATE->thread->loop_stack, &TW_STATE->thread->loop_stack_size);
+  __sanitizer_finish_switch_fiber(0, &TW_STATE->room.thread->loop_stack, &TW_STATE->room.thread->loop_stack_size);
 #endif
   if (current == &tw_tasks.top) {
     program();
@@ -64,17 +64,16 @@ static void give_turn(struct task *t) {
   t->state = READY;
   tw_turn_begins(t->stack);
   // The thread goes on there, with the room that it has for objects.
-  t->stack->thread = TW_STATE->thread;
-  t->stack->ranges = TW_STATE->ranges;
+  t->stack->room = TW_STATE->room;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(&TW_STATE->thread->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
+  __sanitizer_start_switch_fiber(&TW_STATE->room.thread->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
 #endif
-  tw_switch(&TW_STATE->thread->loop, t->place);
+  tw_switch(&TW_STATE->room.thread->loop, t->place);
 #ifdef TW_ASAN
-  __sanitizer_finish_switch_fiber(TW_STATE->thread->loop_sanitizer, 0, 0);
+  __sanitizer_finish_switch_fiber(TW_STATE->room.thread->loop_sanitizer, 0, 0);
 #endif
   tw_turn_ends();
-  TW_STATE->ranges = t->stack->ranges;
+  TW_STATE->room = t->stack->room;
   tw_tasks.latest = t->state == ENDED ? 0 : t;
   if (t->state == ENDED) finish(t);
 }
@@ -174,7 +173,7 @@ _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*c
     fputs("error: no address space for the stack\n", stderr);
     _exit(1);
   }
-  stack->thread = &first_thread;
+  stack->room.thread = &first_thread;
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
 #endif

@@ -145,13 +145,13 @@ static void start_last_function(void) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
-  TW_STATE->thread->last_function();
+  TW_STATE->room.thread->last_function();
 }
 
 _Noreturn void tw_run_on_new_stack(void (*f)(void)) {
-  TW_STATE->thread->last_function = f;
+  TW_STATE->room.thread->last_function = f;
   struct tw_state *stack = tw_get_stack();
-  *stack = (struct tw_state){.thread = TW_STATE->thread}; // that of a task that used it before
+  *stack = (struct tw_state){.room.thread = TW_STATE->room.thread}; // that of a task that used it before
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
 #endif

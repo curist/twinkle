@@ -6,7 +6,7 @@
 //! written, and still is. **So all of them have to be sound, also those that are dead by now.** That
 //! notices more than a look at what is alive after a collection, and before marking goes astray.
 //!
-//! In a collection the order is: `mark.begin`, `know_new_objects`, `broken_object`, the roots,
+//! In a collection the order is: `allocate.close_ranges`, `mark.begin`, `know_new_objects`, `broken_object`, the roots,
 //! `mark.trace`, `unknown_object`, `sweep.sweep`, `fill_dead`.
 
 use .bits

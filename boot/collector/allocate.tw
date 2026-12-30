@@ -1,6 +1,6 @@
 //! Memory for new objects.
 //!
-//! Most objects never come here: a program adds to `heap.next` as long as there is room before
+//! Most objects never come here: a program adds to `heap.next` of its thread as long as there is room before
 //! `heap.limit`. Then `allocate` looks for more:
 //!
 //! - a small object goes to the next hole, which is a range of free lines between used ones that
@@ -17,7 +17,7 @@
 
 use .blocks
 use .heap
-use .heap.{Heap}
+use .heap.{Heap, Thread}
 use .lines
 use .memory
 use .raw
@@ -25,11 +25,11 @@ use .raw.{Address}
 
 /// Where an object of `size` bytes can go, or 0 if there has to be a collection first. After a
 /// collection it never returns 0. It ends the program if there is no memory.
-pub fn allocate(h: Heap, size: Int) Address {
+pub fn allocate(h: Heap, t: Thread, size: Int) Address {
   is_medium := size > heap.most_small() and size <= heap.block_size()
-  if is_medium and size <= heap.medium_limit(h) - heap.medium_next(h) {
-    at := heap.medium_next(h)
-    heap.set_medium_range(h, at + size, heap.medium_limit(h))
+  if is_medium and size <= heap.medium_limit(t) - heap.medium_next(t) {
+    at := heap.medium_next(t)
+    heap.set_medium_range(t, at + size, heap.medium_limit(t))
     return at
   }
   if heap.taken(h) >= heap.allowance(h) {
@@ -38,8 +38,8 @@ pub fn allocate(h: Heap, size: Int) Address {
 
   at := cond {
     size > heap.block_size() => large(h, size),
-    is_medium => medium(h, size),
-    _ => small(h, size),
+    is_medium => medium(h, t, size),
+    _ => small(h, t, size),
   }
 
   // Another collection only helps if something was made since the last one.
@@ -49,12 +49,13 @@ pub fn allocate(h: Heap, size: Int) Address {
   at
 }
 
-/// Notes where the new objects end. After that there is no range for more.
-pub fn close_ranges(h: Heap) {
-  close_range(heap.next(h), heap.limit(h))
-  close_range(heap.medium_next(h), heap.medium_limit(h))
-  heap.set_range(h, 0, 0)
-  heap.set_medium_range(h, 0, 0)
+/// Notes where the new objects of a thread end. After that it has no range for more. Every thread needs this before a
+/// collection.
+pub fn close_ranges(t: Thread) {
+  close_range(heap.next(t), heap.limit(t))
+  close_range(heap.medium_next(t), heap.medium_limit(t))
+  heap.set_range(t, 0, 0)
+  heap.set_medium_range(t, 0, 0)
 }
 
 /// All free lines and empty blocks can be taken, and `allowance` bytes of them before the next
@@ -70,27 +71,27 @@ pub fn start_again(h: Heap, allowance: Int) {
 // ── Small, medium and large objects ────────────────────────────────────
 
 // These return 0 if there is no memory.
-fn small(h: Heap, size: Int) Address {
+fn small(h: Heap, t: Thread, size: Int) Address {
   at := next_hole(h)
   if at != 0 {
-    return first_of_range(h, at, heap.cursor(h), size)
+    return first_of_range(h, t, at, heap.cursor(h), size)
   }
   at = empty_blocks(h, 1)
   if at == 0 {
     return 0
   }
-  first_of_range(h, at, at + heap.block_size(), size)
+  first_of_range(h, t, at, at + heap.block_size(), size)
 }
 
 // The first object in the new range for small ones from `at` to `end`.
-fn first_of_range(h: Heap, at: Address, end: Address, size: Int) Address {
-  close_range(heap.next(h), heap.limit(h))
+fn first_of_range(h: Heap, t: Thread, at: Address, end: Address, size: Int) Address {
+  close_range(heap.next(t), heap.limit(t))
   take_range(h, at, end)
-  heap.set_range(h, at + size, end)
+  heap.set_range(t, at + size, end)
   at
 }
 
-fn medium(h: Heap, size: Int) Address {
+fn medium(h: Heap, t: Thread, size: Int) Address {
   at := empty_blocks(h, 1)
   end := at + heap.block_size()
   if at == 0 {
@@ -100,9 +101,9 @@ fn medium(h: Heap, size: Int) Address {
     }
     end = heap.medium_cursor(h)
   }
-  close_range(heap.medium_next(h), heap.medium_limit(h))
+  close_range(heap.medium_next(t), heap.medium_limit(t))
   take_range(h, at, end)
-  heap.set_medium_range(h, at + size, end)
+  heap.set_medium_range(t, at + size, end)
   at
 }
 

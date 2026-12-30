@@ -68,56 +68,13 @@ pub fn blocks_for(size: Int) Int {
 }
 
 // ── The state ──────────────────────────────────────────────────────────
-fn word(heap: Heap, n: Int) Address {
-  heap + 8 * n
+fn word(state: Address, n: Int) Address {
+  state + 8 * n
 }
 
 // So many words are here, each with its own number below this. Behind them is the queue.
 fn words() Int {
-  22
-}
-
-/// Where four words are: the next small object goes to the first, up to the third. The second and the
-/// fourth say the same for objects that are too large for a hole, which have a range of their own. A pair of
-/// zeros is no range.
-///
-/// They belong to the thread that makes objects and not to the heap, so a native program has them where the
-/// thread finds them fast (`tw_ranges` in `twinkle.h`), and sets this word before it calls the collector. The program
-/// has the code for small objects in line: it adds the size to the first word unless the result is more than
-/// the third. These two are not next to each other: clang would load both with one instruction, and the
-/// processor has to wait if half of what it loads was stored just before.
-fn ranges_in_use(heap: Heap) Address {
-  raw.load64(word(heap, 0))
-}
-
-pub fn use_ranges(heap: Heap, ranges: Address) {
-  raw.store64(word(heap, 0), ranges)
-}
-
-pub fn next(heap: Heap) Address {
-  raw.load64(ranges_in_use(heap))
-}
-
-pub fn limit(heap: Heap) Address {
-  raw.load64(ranges_in_use(heap) + 16)
-}
-
-pub fn set_range(heap: Heap, next: Address, limit: Address) {
-  raw.store64(ranges_in_use(heap), next)
-  raw.store64(ranges_in_use(heap) + 16, limit)
-}
-
-pub fn medium_next(heap: Heap) Address {
-  raw.load64(ranges_in_use(heap) + 8)
-}
-
-pub fn medium_limit(heap: Heap) Address {
-  raw.load64(ranges_in_use(heap) + 24)
-}
-
-pub fn set_medium_range(heap: Heap, next: Address, limit: Address) {
-  raw.store64(ranges_in_use(heap) + 8, next)
-  raw.store64(ranges_in_use(heap) + 24, limit)
+  21
 }
 
 /// Where the first block starts.
@@ -263,11 +220,11 @@ pub fn set_first_without_memory(heap: Heap, block: Address) {
 
 /// The same as `cursor` for medium objects.
 pub fn medium_cursor(heap: Heap) Address {
-  raw.load64(word(heap, 21))
+  raw.load64(word(heap, 0))
 }
 
 pub fn set_medium_cursor(heap: Heap, at: Address) {
-  raw.store64(word(heap, 21), at)
+  raw.store64(word(heap, 0), at)
 }
 
 /// Where objects wait in marking while they are fetched.
@@ -280,11 +237,58 @@ pub fn queue_length() Int {
   16
 }
 
+// ── Threads ────────────────────────────────────────────────────────────
+
+/// What a thread has that makes objects: ranges of free room, which nobody else uses. A pair of zeros is no
+/// range. As with the heap, each word has a function here.
+pub type Thread = Address
+
+/// A thread without any room.
+pub fn new_thread() Thread {
+  raw.reserve(8 * 4)
+}
+
+/// Says where the two words are for the range of small objects: the next one goes to what `next` holds, up to
+/// what `limit` holds. A program has them where it finds them fast, since it has the code for small objects in line, and
+/// a native one has others for each stack. So whoever calls the collector for a thread says each time where they are, and nothing
+/// here depends on how they lie there.
+pub fn use_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(word(thread, 0), next)
+  raw.store64(word(thread, 1), limit)
+}
+
+pub fn next(thread: Thread) Address {
+  raw.load64(raw.load64(word(thread, 0)))
+}
+
+pub fn limit(thread: Thread) Address {
+  raw.load64(raw.load64(word(thread, 1)))
+}
+
+pub fn set_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(raw.load64(word(thread, 0)), next)
+  raw.store64(raw.load64(word(thread, 1)), limit)
+}
+
+/// The same for objects that are too large for a hole.
+pub fn medium_next(thread: Thread) Address {
+  raw.load64(word(thread, 2))
+}
+
+pub fn medium_limit(thread: Thread) Address {
+  raw.load64(word(thread, 3))
+}
+
+pub fn set_medium_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(word(thread, 2), next)
+  raw.store64(word(thread, 3), limit)
+}
+
 // ── Making one ─────────────────────────────────────────────────────────
 
 /// Makes a heap without objects. Its blocks have up to `most_memory` bytes of memory or a little
 /// more, somewhere in `addresses` bytes. The program may take `least_allowance` bytes before a collection, which
-/// has to be more than 0. Before it makes an object it has to call `use_ranges`, with words that are 0 at first.
+/// has to be more than 0. To make objects it needs a `Thread`, see `new_thread`.
 ///
 /// The memory for the state comes from here as well, so nobody else has to know how large it is.
 pub fn create(addresses: Int, most_memory: Int, types: Address, least_allowance: Int) Heap {
@@ -318,7 +322,7 @@ pub fn create(addresses: Int, most_memory: Int, types: Address, least_allowance:
   raw.store64(word(heap, 15), least_allowance)
   raw.store64(word(heap, 19), most_memory)
   raw.store64(word(heap, 20), start)
-  raw.store64(word(heap, 21), start)
+  raw.store64(word(heap, 0), start)
   heap
 }
 

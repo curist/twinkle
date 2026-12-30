@@ -132,26 +132,26 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "end a range too late",
     "allocate.tw",
-    "heap.set_range(h, at + size, end)",
-    "heap.set_range(h, at + size, end + 8)",
+    "heap.set_range(t, at + size, end)",
+    "heap.set_range(t, at + size, end + 8)",
   ),
   in_sequences(
     "end a range too early",
     "allocate.tw",
-    "heap.set_range(h, at + size, end)",
-    "heap.set_range(h, at + size, end - 8)",
+    "heap.set_range(t, at + size, end)",
+    "heap.set_range(t, at + size, end - 8)",
   ),
   in_sequences("do not note the end of new objects", "allocate.tw", "raw.store64(next, 0)", ""),
   in_sequences(
     "leave a medium range without an end",
     "allocate.tw",
-    "close_range(heap.medium_next(h), heap.medium_limit(h))\n  take_range",
+    "close_range(heap.medium_next(t), heap.medium_limit(t))\n  take_range",
     "take_range",
   ),
   in_sequences(
     "leave a small range without an end",
     "allocate.tw",
-    "close_range(heap.next(h), heap.limit(h))\n  take_range",
+    "close_range(heap.next(t), heap.limit(t))\n  take_range",
     "take_range",
   ),
   in_sequences(

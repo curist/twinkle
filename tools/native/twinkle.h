@@ -259,16 +259,15 @@ struct tw_state {
   size_t open_size;
   struct task *task; // that runs here. Null for the loop that gives turns
   // Everything above belongs to the task, and the rest to the thread.
-  struct tw_thread *thread; // that runs here now, see twinkle_threads.h
   // Not 0 if the thread shall stop at its next check, see `tw_check`. Others write it.
   uint32_t asked;
-  // This goes along at a switch: new objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
-  struct tw_ranges {
+  // This goes along at a switch. New objects lie one after the other from `next` to `limit`. The two are not next to each other:
+  // clang would load both with one instruction, and the processor has to wait if half of what it loads was stored just before.
+  struct tw_room {
     char *next;
-    uint64_t medium_next;
+    struct tw_thread *thread; // whose it is, see twinkle_threads.h
     char *limit;
-    uint64_t medium_limit;
-  } ranges;
+  } room;
 } __attribute__((aligned(16)));
 #define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
 
@@ -344,10 +343,10 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   char *p = malloc(size);
   if (TW_UNLIKELY(!p)) tw_out_of_memory();
 #else
-  struct tw_ranges *ranges = &TW_STATE->ranges;
-  char *p = ranges->next;
-  if (TW_LIKELY(size <= (size_t)(ranges->limit - p))) {
-    ranges->next = p + size;
+  struct tw_room *room = &TW_STATE->room;
+  char *p = room->next;
+  if (TW_LIKELY(size <= (size_t)(room->limit - p))) {
+    room->next = p + size;
   } else {
     p = tw_allocate_slowly(size);
   }
@@ -552,7 +551,9 @@ extern const uint32_t tw_global_count;
 // The functions of boot/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
 // sees this as well, so clang refuses it if a function has other parameters.
 int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
-int64_t tw_collector_allocate(int64_t heap, int64_t size);
+int64_t tw_collector_new_thread(void);
+int64_t tw_collector_allocate(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
+void tw_collector_close_ranges(int64_t thread, int64_t next, int64_t limit);
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
 void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
