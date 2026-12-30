@@ -50,6 +50,7 @@ module.exports = grammar({
       $.extern_declaration,
       $.extern_type_declaration,
       $.extern_block,
+      $.extern_c_block,
     ),
 
     use_declaration: $ => seq(
@@ -207,6 +208,56 @@ module.exports = grammar({
     extern_type_signature: $ => seq(
       'type',
       field('name', $.identifier),
+    ),
+
+    // Functions of C: `extern "c" name from "header.h" { … }`. `from` and `out` are names
+    // everywhere else, also for a parameter `out` in here.
+    extern_c_block: $ => seq(
+      optional('pub'),
+      'extern',
+      field('language', $.string_literal),
+      field('module', $.identifier),
+      'from',
+      field('header', $.string_literal),
+      '{',
+      repeat(seq(
+        choice($.extern_c_signature, $.extern_c_type_signature),
+        optional($._line_break),
+      )),
+      '}',
+    ),
+
+    extern_c_signature: $ => prec.right(seq(
+      'fn',
+      field('name', $.identifier),
+      field('parameters', $.extern_c_parameter_list),
+      optional(field('return_type', $.extern_type)),
+      optional(seq('from', field('c_name', $.string_literal))),
+    )),
+
+    extern_c_type_signature: $ => seq(
+      'type',
+      field('name', $.identifier),
+      optional(seq('from', field('c_name', $.string_literal))),
+    ),
+
+    extern_c_parameter_list: $ => seq(
+      '(',
+      optional(seq(
+        $.extern_c_parameter,
+        repeat(seq(',', $.extern_c_parameter)),
+        optional(','),
+      )),
+      ')',
+    ),
+
+    extern_c_parameter: $ => seq(
+      choice(
+        seq(optional('out'), field('name', $.identifier)),
+        field('name', alias('out', $.identifier)),
+      ),
+      ':',
+      field('type', $.type),
     ),
 
     // Extern return types: like `type` but without function_type to avoid

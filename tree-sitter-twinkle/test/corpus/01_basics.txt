@@ -834,6 +834,73 @@ pub extern canvas {
         (primitive_type)))))
 
 ================================================================================
+Functions of C
+================================================================================
+
+pub extern "c" lib from "lib.h" {
+  type Db from "struct db"
+  fn open(path: String, out db: Db?, out: CInt) Int from "db_open"
+  fn close(db: Db)
+}
+extern out fn from(from: Int, out: Int)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (extern_c_block
+    language: (string_literal
+      (string_content))
+    module: (identifier)
+    header: (string_literal
+      (string_content))
+    (extern_c_type_signature
+      name: (identifier)
+      c_name: (string_literal
+        (string_content)))
+    (extern_c_signature
+      name: (identifier)
+      parameters: (extern_c_parameter_list
+        (extern_c_parameter
+          name: (identifier)
+          type: (type
+            (primitive_type)))
+        (extern_c_parameter
+          name: (identifier)
+          type: (type
+            (type_name
+              (identifier))))
+        (extern_c_parameter
+          name: (identifier)
+          type: (type
+            (type_name
+              (identifier)))))
+      return_type: (extern_type
+        (primitive_type))
+      c_name: (string_literal
+        (string_content)))
+    (extern_c_signature
+      name: (identifier)
+      parameters: (extern_c_parameter_list
+        (extern_c_parameter
+          name: (identifier)
+          type: (type
+            (type_name
+              (identifier)))))))
+  (extern_declaration
+    module: (identifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameters
+        (parameter
+          name: (identifier)
+          type: (type
+            (primitive_type)))
+        (parameter
+          name: (identifier)
+          type: (type
+            (primitive_type)))))))
+
+================================================================================
 Opaque types
 ================================================================================
 
