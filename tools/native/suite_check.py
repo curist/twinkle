@@ -21,7 +21,7 @@ from check import HERE, ROOT, limited, natively, not_killed, often
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
-RUNS_WASM = 'trap: no host function twinkle_runtime.run_wasm in C'
+RUNS_WASM = 'trap: a native program does not run Wasm'
 
 
 def main():

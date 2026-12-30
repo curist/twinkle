@@ -8,12 +8,12 @@ DENO_BIN    ?= deno
 # The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
 # suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
 DENO_V8_FLAGS := $(shell cat tools/deno_v8_flags)
-TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env tools/js_runtime/deno_main.mjs
+TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env --allow-run tools/js_runtime/deno_main.mjs
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
-CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw')
+CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json
 
 help:
 	@printf 'Twinkle development targets:\n'

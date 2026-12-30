@@ -14,8 +14,8 @@ use commands.test.{run_test_command}
 use commands.wat.{run_wat_command}
 use lib.argparse.app
 use lib.argparse.app.{ParseResult}
-use lib.argparse.argv.{normalize_argv}
 use lib.argparse.command
+use lib.module.core_lib
 
 fn file_command(name: String, help: String) {
   command.make(name, help).add_required_positional("file", "Path to the .tw source file")
@@ -148,7 +148,7 @@ fn file_detail(parsed: ParseResult, render: fn(String) String) String!String {
 fn twk_version() String {
   case proc.env("TWK_VERSION") {
     .Some(v) => v,
-    .None => "dev",
+    .None => core_lib.version,
   }
 }
 
@@ -249,7 +249,8 @@ fn run_command(parsed: ParseResult) {
   }
 }
 
-argv := normalize_argv(proc.args())
+// The path of the program comes first, whatever its name is.
+argv := ["twk"].concat(proc.args().drop_first())
 case cli.parse(argv) {
   .Ok(parsed) => run_command(parsed),
   .Err(err) => case err {

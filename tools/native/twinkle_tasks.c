@@ -18,6 +18,7 @@
 //                        what the scheduler still holds
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
 #include "twinkle.h"
+#include "twinkle_process.h"
 #include "twinkle_processor.h"
 
 #include <errno.h>
@@ -55,6 +56,8 @@ struct task {
   uint64_t number; // counts, for those with the same time
   bool pauses;     // only lets the outside have a turn, and goes on without waiting for the time
   bool can_read;
+  pid_t process; // that it waits for
+  int status;
 };
 
 // An error before it is an object. The memory is not that of the collector.
@@ -65,7 +68,7 @@ struct error {
   char message[];
 };
 
-static struct tw_queue ready, readers;
+static struct tw_queue ready, readers, parents;
 static struct task top;     // the top level of the program
 static struct task *current; // null while the loop runs
 static tw_ref (*call_function)(tw_ref);
@@ -476,6 +479,28 @@ bool tw_wait_for_input(int64_t ms) {
   return current->can_read;
 }
 
+// Only for one that runs, or has ended without anybody asking.
+int tw_wait_for_process(pid_t process) {
+  tw_need_room();
+  if (tw_process_has_ended(process, &current->status)) return current->status;
+  set_time(NEVER);
+  current->process = process;
+  add(&parents, current);
+  end_turn();
+  return current->status;
+}
+static bool wake_parents(void) {
+  bool any = false;
+  for (struct task *t = parents.first, *next; t; t = next) {
+    next = t->next;
+    if (!tw_process_has_ended(t->process, &t->status)) continue;
+    take_out(&parents, t);
+    wake(t);
+    any = true;
+  }
+  return any;
+}
+
 // Waits until something has happened outside and wakes one task for it: who waited longest. The next
 // one has to wait until those that are ready have had their turn, as in JavaScript.
 static void look_outside(void) {
@@ -490,9 +515,15 @@ static void look_outside(void) {
     // A little longer rather than a little shorter.
     uint64_t left = next > now ? (next - now + MS - 1) / MS : 0;
     int ms = next == NEVER ? -1 : left > INT32_MAX ? INT32_MAX : (int)left;
-    struct pollfd input = {.fd = 0, .events = POLLIN};
-    int found = reader || ms ? poll(&input, reader ? 1 : 0, ms) : 0;
-    if (found < 0 && errno == EINTR) continue;
+    struct pollfd fds[] = {{.fd = reader ? 0 : -1, .events = POLLIN},
+                           {.fd = parents.first ? tw_ended_processes() : -1, .events = POLLIN}};
+    int answers = reader || parents.first || ms ? poll(fds, 2, ms) : 0;
+    if (answers < 0 && errno == EINTR) continue;
+    bool found = fds[0].revents;
+    if (fds[1].revents) {
+      tw_forget_ended_processes();
+      if (wake_parents()) return;
+    }
 
     now = tw_nanoseconds();
     if (sleeper && !sleeper->pauses && sleeper->until > now) sleeper = 0;
@@ -559,7 +590,7 @@ _Noreturn void tw_run(void (*run_program)(void), tw_ref (*call)(tw_ref)) {
   for (;;) {
     if (ready.first && !outside_first) {
       give_turn(take(&ready));
-    } else if (sleeper_count || readers.first) {
+    } else if (sleeper_count || readers.first || parents.first) {
       outside_first = false;
       look_outside();
     } else {

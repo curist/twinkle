@@ -18,6 +18,7 @@ use commands.common.{
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
+use lib.module.core_lib
 use lib.module.loader
 use lib.project.bundle
 use lib.project.context
@@ -293,11 +294,11 @@ fn build_to(
 }
 
 // The compiler's own package version, used to pin `@twinkle-lang/twinkle` in
-// generated bundles. `dev` when unset (an unpublished build).
+// generated bundles.
 fn compiler_version() String {
   case proc.env("TWK_VERSION") {
     .Some(v) => v,
-    .None => "dev",
+    .None => core_lib.version,
   }
 }
 
