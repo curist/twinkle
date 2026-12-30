@@ -70,7 +70,7 @@ it works is in the [design](../design/parallel-tasks.md#4-collector).
 
 - `tools/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several
   threads too, which take turns, so its mistakes are found on Wasm.
-- One thread is not slower than before. Most programs need a little less, as the next hole is found with less work.
+- One thread is as fast as before: every benchmark needs less than 1% more instructions, and most of that is the start of the program. The holes of an own block need no lock.
 - **Still open:** whether making objects gets faster with more threads. `tools/native/shared_heap_bench.py` measures it, alone on the machine.
 - The runtime has no checks. So a hash or a copy of a huge value makes everybody wait for it.
 - A thread that is asked while the system runs another program holds up all others. Nothing here can help that.
