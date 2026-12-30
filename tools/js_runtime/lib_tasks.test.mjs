@@ -259,7 +259,10 @@ pub fn start() Int {
 pub fn more(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) } n }
 pub fn read() String {
   case kept.recv() {
-    .Some(t) => { kept.send(t) "\${t.await()} \${t.try_await()}" },
+    .Some(t) => {
+      kept.send(t)
+      "\${t.await()} \${t.try_await()}"
+    },
     .None => "closed",
   }
 }
@@ -271,7 +274,10 @@ pub fn quiet_twice() Bool {
 }
 pub fn failure() String {
   case failing.recv() {
-    .Some(t) => { failing.send(t); "\${t.try_await()} \${t.try_await()}" },
+    .Some(t) => {
+      failing.send(t)
+      "\${t.try_await()} \${t.try_await()}"
+    },
     .None => "closed",
   }
 }
