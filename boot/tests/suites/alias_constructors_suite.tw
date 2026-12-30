@@ -4,8 +4,9 @@ use @std.fs
 use @std.testing as runner
 
 use tests.helpers.codegen_harness
+use tests.helpers.own_folder
 
-root: String = "/tmp/twk_alias_constructors_test"
+root: String = own_folder.of("alias_constructors")
 
 types: String = [
   "pub type P = .{ n: Int }",

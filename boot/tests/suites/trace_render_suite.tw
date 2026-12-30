@@ -6,6 +6,7 @@ use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.debug.stack.{Frame}
 use lib.debug.trace
 use lib.source.report.{RenderConfig}
+use tests.helpers.own_folder
 
 fn write_fixture(path: String, content: String) Result<Void, String> {
   case fs.write_text(path, content) {
@@ -18,7 +19,7 @@ fn write_fixture(path: String, content: String) Result<Void, String> {
 // machine/session, matching lsp_definition_suite.tw's precedent. `rel_path`
 // mirrors a real project-relative path (as Task 3's producer now emits),
 // joined under `root` by `render_trace`/`build_disk_registry`.
-root: String = "/tmp/twk_m2_trace_render_root"
+root: String = own_folder.of("trace_render")
 
 rel_path: String = "src/a.tw"
 

@@ -16,6 +16,7 @@ use @std.io
 use @std.io.stdin
 use @std.io.stdout
 use @std.io.stderr
+use @std.net
 use @std.proc
 use @std.time
 
@@ -76,6 +77,25 @@ check("@std.io.is_terminal", !io.is_terminal(.Stdin) and !io.is_terminal(.Stdout
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
+l := net.listen("127.0.0.1", 0).unwrap()
+check("@std.net.listen", net.listen("127.0.0.1", l.port()).is_err())
+check("@std.net.port", l.port() > 0)
+near := net.connect("127.0.0.1", l.port(), 60000).unwrap()
+check("@std.net.connect", net.connect("127.0.0.1", 65536, 60000).is_err())
+far := l.accept().unwrap()
+check("@std.net.write", near.write(data, 60000).is_ok())
+near.close()
+check("@std.net.close", near.write(data, 60000).is_err())
+came: Vector<Byte> = []
+for true {
+  more := far.read(100, 60000).unwrap()
+  if more.len() == 0 { break }
+  came = .concat(more)
+}
+check("@std.net.read", came == data)
+l.stop()
+check("@std.net.accept", l.accept().is_none())
+check("@std.net.stop", net.connect("127.0.0.1", l.port(), 60000).is_err())
 got: Vector<Byte> = stdin.read_timeout(5, 5000)
 check("@std.io.stdin.read_timeout", got.len() > 0 and got.len() <= 5)
 small := true

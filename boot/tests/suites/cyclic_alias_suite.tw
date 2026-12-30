@@ -9,12 +9,13 @@ use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
+use tests.helpers.own_folder
 use tests.helpers.programs
 
 // A name and the source of each module.
 type Program = Vector<(String, String)>
 
-root: String = "/tmp/twk_cyclic_alias_test"
+root: String = own_folder.of("cyclic_alias")
 
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })

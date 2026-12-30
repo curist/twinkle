@@ -88,48 +88,35 @@ fn numbered(n: Int) Vector<Byte> {
 }
 
 pub fn suite() runner.Suite {
-  runner
-    .suite("stdlib net")
+  with_little_data()
     .test(
-      "a message cut at every position",
-      fn() {
-        message := "zwölf Bytes!".utf8_bytes()
-        for cut in 0..message.len() + 1 {
-          try with_pair(fn(a, b) {
-            a.write(message[0..cut], far).unwrap()
-
-            // Read before the rest is sent, so that the two parts cannot arrive as one.
-            first: Vector<Byte> = []
-            for first.len() < cut {
-              first = .concat(b.read(100, far).unwrap())
-            }
-            a.write(message[cut..message.len()], far).unwrap()
-            a.close()
-            try assert.equal(first, message[0..cut])
-            assert.equal(first.concat(read_all(b)), message)
-          })
-        }
-        .Ok
-      },
-    )
-    .test(
-      "a read gives no more than was asked for, and keeps the rest",
+      "each of several writes stays in one piece",
       fn() {
         with_pair(fn(a, b) {
-          a.write("abcdef".utf8_bytes(), far).unwrap()
-          a.close()
-          got: Vector<String> = []
+          // So much that no system takes one of them at once: each writer has to wait in the middle.
+          size := 16000000
+          writers := collect n in 0..3 {
+            Task.spawn(fn() { a.write(Vector.make(size, Byte.from_int(n).unwrap()), far) })
+          }
+          closer := Task.spawn(fn() {
+            results := writers.map(fn(w) { outcome(w.await()) })
+            a.close()
+            results
+          })
+
+          // Each byte is the number of its writer, and they came in their order.
+          total := 0
           for true {
-            more := b.read(1, far).unwrap()
+            more := b.read(65536, far).unwrap()
             if more.is_empty() {
               break
             }
-            got = .append(text(more))
+            try assert.equal(more[0].to_int(), total / size)
+            total = total + more.len()
+            try assert.equal(more[more.len() - 1].to_int(), (total - 1) / size)
           }
-          try assert.equal(got, ["a", "b", "c", "d", "e", "f"])
-
-          // The end stays the end.
-          assert.equal(b.read(1, far), .Ok([]))
+          try assert.equal(total, 3 * size)
+          assert.equal(closer.await(), ["ok", "ok", "ok"])
         })
       },
     )
@@ -212,54 +199,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "each of several writes stays in one piece",
-      fn() {
-        with_pair(fn(a, b) {
-          // So much that no system takes one of them at once: each writer has to wait in the middle.
-          size := 16000000
-          writers := collect n in 0..3 {
-            Task.spawn(fn() { a.write(Vector.make(size, Byte.from_int(n).unwrap()), far) })
-          }
-          closer := Task.spawn(fn() {
-            results := writers.map(fn(w) { outcome(w.await()) })
-            a.close()
-            results
-          })
-
-          // Each byte is the number of its writer, and they came in their order.
-          total := 0
-          for true {
-            more := b.read(65536, far).unwrap()
-            if more.is_empty() {
-              break
-            }
-            try assert.equal(more[0].to_int(), total / size)
-            total = total + more.len()
-            try assert.equal(more[more.len() - 1].to_int(), (total - 1) / size)
-          }
-          try assert.equal(total, 3 * size)
-          assert.equal(closer.await(), ["ok", "ok", "ok"])
-        })
-      },
-    )
-    .test(
-      "a peer that closes early ends reads and writes",
-      fn() {
-        with_pair(fn(a, b) {
-          b.close()
-          try assert.equal(a.read(10, far), .Ok([]))
-
-          // The system learns only from the answer to a first write that nobody is there.
-          result := outcome(a.write([1], far))
-          for result == "ok" {
-            time.sleep(1)
-            result = outcome(a.write([1], far))
-          }
-          assert.equal(result, "the connection is closed")
-        })
-      },
-    )
-    .test(
       "closing wakes a read, a write and an accept",
       fn() {
         l := listener()
@@ -287,6 +226,72 @@ pub fn suite() runner.Suite {
             try assert.equal(task.await(), "the connection is closed")
           }
           .Ok
+        })
+      },
+    )
+}
+
+/// Without the tests that send more than a system takes at once. So a collection at every allocation takes no time here.
+pub fn with_little_data() runner.Suite {
+  runner
+    .suite("stdlib net")
+    .test(
+      "a message cut at every position",
+      fn() {
+        message := "zwölf Bytes!".utf8_bytes()
+        for cut in 0..message.len() + 1 {
+          try with_pair(fn(a, b) {
+            a.write(message[0..cut], far).unwrap()
+
+            // Read before the rest is sent, so that the two parts cannot arrive as one.
+            first: Vector<Byte> = []
+            for first.len() < cut {
+              first = .concat(b.read(100, far).unwrap())
+            }
+            a.write(message[cut..message.len()], far).unwrap()
+            a.close()
+            try assert.equal(first, message[0..cut])
+            assert.equal(first.concat(read_all(b)), message)
+          })
+        }
+        .Ok
+      },
+    )
+    .test(
+      "a read gives no more than was asked for, and keeps the rest",
+      fn() {
+        with_pair(fn(a, b) {
+          a.write("abcdef".utf8_bytes(), far).unwrap()
+          a.close()
+          got: Vector<String> = []
+          for true {
+            more := b.read(1, far).unwrap()
+            if more.is_empty() {
+              break
+            }
+            got = .append(text(more))
+          }
+          try assert.equal(got, ["a", "b", "c", "d", "e", "f"])
+
+          // The end stays the end.
+          assert.equal(b.read(1, far), .Ok([]))
+        })
+      },
+    )
+    .test(
+      "a peer that closes early ends reads and writes",
+      fn() {
+        with_pair(fn(a, b) {
+          b.close()
+          try assert.equal(a.read(10, far), .Ok([]))
+
+          // The system learns only from the answer to a first write that nobody is there.
+          result := outcome(a.write([1], far))
+          for result == "ok" {
+            time.sleep(1)
+            result = outcome(a.write([1], far))
+          }
+          assert.equal(result, "the connection is closed")
         })
       },
     )

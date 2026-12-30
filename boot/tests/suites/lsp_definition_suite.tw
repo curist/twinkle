@@ -7,6 +7,7 @@ use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
 use lib.lsp.server_core
+use tests.helpers.own_folder
 use tests.helpers.programs
 
 fn state_with_doc(uri: String, text: String) server_core.State {
@@ -200,11 +201,11 @@ pub fn suite() runner.Suite {
     .test(
       "goto def on unopened disk import uses target file line index",
       fn() {
-        dep_uri := "file:///tmp/lsp_def_disk_dep.tw"
-        main_uri := "file:///tmp/lsp_def_disk_main.tw"
+        dep_uri := "file://${own_folder.of("lsp_def_disk_dep.tw")}"
+        main_uri := "file://${own_folder.of("lsp_def_disk_main.tw")}"
         dep := "// prelude line\n\npub fn answer() Int { 42 }\n"
 
-        case fs.write_text("/tmp/lsp_def_disk_dep.tw", dep) {
+        case fs.write_text(own_folder.of("lsp_def_disk_dep.tw"), dep) {
           .Ok(_) => {},
           .Err(_) => return .Err("failed to write disk dependency"),
         }

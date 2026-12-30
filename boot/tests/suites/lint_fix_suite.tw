@@ -12,12 +12,13 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.report
 use tests.helpers.codegen_harness
+use tests.helpers.own_folder
 use tests.helpers.programs
 
 // The name and the source of each module. The first one is the entry.
 type Program = Vector<(String, String)>
 
-root: String = "/tmp/twk_lint_fix_test"
+root: String = own_folder.of("lint_fix")
 
 fn path_of(name: String) String {
   "${root}/${name}.tw"

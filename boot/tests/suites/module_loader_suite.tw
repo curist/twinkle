@@ -4,6 +4,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.module.loader
+use tests.helpers.own_folder
 
 pub fn suite() runner.Suite {
   root := loader.find_project_root(".")
@@ -207,7 +208,7 @@ pub fn suite() runner.Suite {
     .test(
       "find_project_root falls back to start directory when no manifest found",
       fn() {
-        temp_dir := "/tmp/twk_m2_nomanifest_test"
+        temp_dir := own_folder.of("module_loader")
         case fs.mkdirp(temp_dir) {
           .Ok(_) => {},
           .Err(_) => return .Err("Failed to create temp directory"),

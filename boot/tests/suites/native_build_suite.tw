@@ -15,6 +15,7 @@ use lib.native.outside
 use lib.native.request
 use lib.native.request.{Request, Traces, Written}
 use lib.native.store
+use tests.helpers.own_folder
 
 compiler :=
   \\#!/bin/sh
@@ -92,7 +93,7 @@ fn sh(p: Place, script: String) Result<Void, String> {
 }
 
 fn in_new_place(act: fn(Place) Result<Void, String>) Result<Void, String> {
-  root := "/tmp/twk_native_build/${(math.random() * 1000000000000000.0).to_int().to_hex()}"
+  root := "${own_folder.of("native_build")}/${(math.random() * 1000000000000000.0).to_int().to_hex()}"
   p := Place.{ root, variables: Dict.new() }
   p.variables["CC"] = p.at("bin/cc")
   p.variables["TWINKLE_STORE"] = p.at("store")

@@ -6,6 +6,7 @@ use lib.debug.section
 use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.source.report
 use runtime_trace_renderer as renderer
+use tests.helpers.own_folder
 
 // ── Fixture helpers ─────────────────────────────────────────────────
 fn b(n: Int) Byte {
@@ -64,7 +65,7 @@ fn wrap_module(dbg_bytes: Vector<Byte>) Vector<Byte> {
 // any machine/session, matching lsp_definition_suite.tw's precedent. The
 // debug section stores the project-relative path `rel_path`; the renderer
 // safe-joins it under `root` to read the on-disk fixture.
-root: String = "/tmp/twk_m2_rttrace_suite_root"
+root: String = own_folder.of("runtime_trace_renderer")
 
 rel_path: String = "src/main.tw"
 

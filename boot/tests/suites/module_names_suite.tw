@@ -15,12 +15,13 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
 use tests.helpers.codegen_harness
+use tests.helpers.own_folder
 use tests.helpers.programs
 
 // A name and the source of each module.
 type Program = Vector<(String, String)>
 
-root: String = "/tmp/twk_module_names_test"
+root: String = own_folder.of("module_names")
 
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   try fs.mkdirp("${root}/p").map_err(fn(_) { "no directory for the test" })

@@ -371,7 +371,10 @@ _Noreturn void tw_exit_here(int code, const char *message) {
 }
 
 // The handler left the trace at the start of the stack.
+static volatile sig_atomic_t handles_fault;
 static _Noreturn void overflowed(void) {
+  // The system would not report the next fault, and the program would hang there.
+  if (handles_fault) tw_die("internal: the handler of an overflow has not returned");
   fail_with("stack overflow", strlen("stack overflow"), (const struct tw_trace *)tw_start_of_stack(TW_STATE));
 }
 
@@ -395,7 +398,7 @@ static void continue_with(ucontext_t *context, uintptr_t stack_pointer, void (*f
   NEXT_INSTRUCTION(context) = (uintptr_t)f;
 }
 
-static void on_fault(int signal, siginfo_t *info, void *context) {
+static void on_fault_in_program(int signal, siginfo_t *info, void *context) {
   // The handler has a stack of its own, without a state. Whom it interrupted is found from that one's stack pointer, which can be
   // in the guard already. That is in the same range.
   uintptr_t range = (uintptr_t)STACK_POINTER((ucontext_t *)context) & -TW_SPAN;
@@ -421,6 +424,12 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
   if (write(2, other, sizeof other - 1) < 0) {}
   // Runs into the same fault again, now without this handler.
   sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
+}
+
+static void on_fault(int signal, siginfo_t *info, void *context) {
+  handles_fault = 1;
+  on_fault_in_program(signal, info, context);
+  handles_fault = 0;
 }
 
 static void (*last_function)(void);

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The tests of the compiler (boot/tests/main.tw) as a native program.
 
-    tools/native/suite_check.py [--every N] [--write]
+    tools/native/suite_check.py [--write]
 
 Some tests run Wasm themselves, which a native program cannot do. Each of them is named in tests_that_run_wasm.txt, and
 has to stop at exactly that. So no other test can be left out without anybody noticing, and none stays in the
 list that does not have to. --write writes the list anew, for a look at what changed.
 
-The tests run a second time with a collection at every N-th allocation, where freed memory is filled and objects are checked
+The tests run a second time where each collection fills the memory that it freed and checks all objects
 (tools/native/twinkle_heap.c).
 """
 import argparse
@@ -16,18 +16,19 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, limited, natively, not_killed, often
+from check import HERE, ROOT, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
+IN_OWN_FOLDER = ['sh', '-c', 'export TWK_TEST_FOLDER=$(mktemp -d) && "$@"; code=$?; rm -rf "$TWK_TEST_FOLDER"; exit $code', 'sh']
 RUNS_WASM = 'trap: a native program does not run Wasm'
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--every', type=int, default=50021)
     p.add_argument('--write', action='store_true')
     args = p.parse_args()
     # The tests read some variables themselves.
@@ -37,12 +38,19 @@ def main():
         suite = f'{folder}/suite'
         subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/main.tw', '-o', suite], check=True, cwd=ROOT,
                        env={**clean, 'TWK': args.twk})
-        for mode, environment in {'': {}, f', a collection every {args.every}': often(args.every)}.items():
+        def run_with(environment):
             # Not a variable of the environment, because a container gets only some of them.
-            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', suite, '--verbose']
-            run = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
-                                 stdin=subprocess.DEVNULL, env={**clean, **environment})
-            not_killed(run.returncode)
+            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', *IN_OWN_FOLDER, suite, '--verbose']
+            done = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
+                                  stdin=subprocess.DEVNULL, env={**clean, **environment})
+            not_killed(done.returncode)
+            return done
+
+        # The tests make billions of objects, so there are thousands of collections without asking for more.
+        modes = {'': {}, ', each collection checked': {'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}}
+        with ThreadPoolExecutor(len(modes)) as pool:
+            runs = list(pool.map(run_with, modes.values()))
+        for mode, run in zip(modes, runs):
             total = re.search(r'^Ran (\d+) tests: (\d+) passed(?:, (\d+) failed)?$', run.stdout, re.M)
             if not total or run.returncode != 1 or run.stderr:
                 print(f'FAILED the tests do not come to their end{mode}: exit code {run.returncode}\n{run.stdout[-2000:]}\n{run.stderr[-2000:]}')

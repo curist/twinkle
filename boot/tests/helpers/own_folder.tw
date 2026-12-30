@@ -1,0 +1,13 @@
+//! Where tests write. Several runs at the same time need a folder for each, which TWK_TEST_FOLDER names.
+
+use @std.fs
+use @std.path
+use @std.proc
+
+/// A path for `name` in the folder of this run, which is there. Files of an earlier run may be there too, so each test
+/// needs its own name.
+pub fn of(name: String) String {
+  folder := proc.env("TWK_TEST_FOLDER").unwrap_or("/tmp/twk_tests")
+  fs.mkdirp(folder)
+  path.join(folder, name)
+}

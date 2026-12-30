@@ -13,6 +13,7 @@ use compiler.query.signature_help
 use lib.json
 use lib.json.{Json}
 use lib.lsp.server_core
+use tests.helpers.own_folder
 
 // `main` imports the module that is edited. `^` marks the place to ask about, if there is one.
 type Edit = .{ name: String, before: String, after: String, main: String }
@@ -155,7 +156,7 @@ fn check(edit: Edit) Result<Void, String> {
 /// A server, and the last errors that it published for each file.
 type Client = .{ server: server_core.State, errors: Dict<String, String> }
 
-folder := "/tmp/twk_stale_results"
+folder := own_folder.of("stale_results")
 
 fn uri(name: String) Json {
   .Str("file://${folder}/${name}")

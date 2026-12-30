@@ -141,6 +141,8 @@ def main():
         want = run('the tests on Wasm', [args.twk, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
+        little = run('the tests with little data on Wasm', [args.twk, 'run', SUITE, '--', 'little'])
+        expect('the tests with little data on Wasm', (b' passed' in little[0], *little[1:]), (True, None, 0))
 
         example = run('the small web server on Wasm', [args.twk, 'run', EXAMPLE])
         expect('the small web server on Wasm', (b' passed' in example[0], *example[1:]), (True, None, 0))
@@ -149,8 +151,13 @@ def main():
             suite, cases = build(SUITE, f'suite_{which}', BUILDS[which]), build(CASES, f'cases_{which}', [*BUILDS[which], *CHECKS])
             results = [(n := f'{which} the tests', run(n, natively([suite])), want)]
             if which != 'check':
-                for every in 1, 7, 1009:
-                    results.append((n := f'{which} the tests, a collection every {every}', run(n, natively([suite]), often(every)), want))
+                # At -O0 the collector takes many times as long.
+                for every in (7, 101) if which == 'O0' else (1, 7):
+                    results.append((n := f'{which} the tests with little data, a collection every {every}',
+                                    run(n, natively([suite, 'little']), often(every)), little))
+                # The others make millions of objects, and keep many of them.
+                if which == 'O2':
+                    results.append((n := f'{which} the tests, a collection every 20011', run(n, natively([suite]), often(20011)), want))
             server = build(EXAMPLE, f'example_{which}', BUILDS[which])
             results.append((n := f'{which} the small web server', run(n, natively([server])), example))
             if which != 'check':

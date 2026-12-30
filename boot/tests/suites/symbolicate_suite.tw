@@ -5,6 +5,7 @@ use @std.testing as runner
 use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.debug.stack.{Frame}
 use lib.debug.symbolicate
+use tests.helpers.own_folder
 
 // A debug section with two files (sparse ids 0 and 3) and two functions whose
 // line programs map body-relative offsets to source spans (with precomputed
@@ -44,7 +45,7 @@ fn frame_at(offset: Int) Frame {
 
 // Stable `/tmp` root (not the session scratchpad) so the fixture works on
 // any machine/session, matching lsp_definition_suite.tw's precedent.
-source_root: String = "/tmp/twk_m2_symbolicate_root"
+source_root: String = own_folder.of("symbolicate")
 
 pub fn suite() runner.Suite {
   runner
