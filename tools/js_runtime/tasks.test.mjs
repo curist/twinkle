@@ -122,7 +122,7 @@ case c.recv() {
 
 prints("a received task that nobody awaits still runs", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() { println("work"); 3 }))
+c.send(Task.spawn(fn() { println("work") 3 }))
 c.recv()
 println("end")
 `, "end\nwork\n");
@@ -279,7 +279,7 @@ println("unreachable")
 
 failsWith("a send that nobody receives is a deadlock", `
 c: Channel<Int> = Channel.bounded(1)
-Task.spawn(fn() { c.send(1); c.send(2) })
+Task.spawn(fn() { c.send(1) c.send(2) })
 println("end")
 `, DEADLOCK, "end\n");
 
@@ -312,7 +312,7 @@ case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 
 failsWith("of several tasks that failed, the one started first ends the program", `
 use @std.time
-Task.spawn(fn() { time.sleep(5); error("first") })
+Task.spawn(fn() { time.sleep(5) error("first") })
 Task.spawn(fn() { error("second") })
 t := Task.spawn(fn() Int { error("handled") })
 t.try_await()

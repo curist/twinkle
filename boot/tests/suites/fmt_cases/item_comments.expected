@@ -7,7 +7,7 @@ use b.z // z
 pub limit := 1
 
 // Before a value.
-pub other: Int = 2 // after a semicolon
+pub other: Int = 2 // two
 
 /// Doc of a type.
 type Id = Int

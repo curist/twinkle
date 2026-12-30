@@ -94,6 +94,7 @@ use .suites.last_hover_suite
 use .suites.lib_export_suite
 use .suites.lib_json_suite
 use .suites.line_index_suite
+use .suites.lines_and_statements_suite
 use .suites.linker_suite
 use .suites.lint_command_suite
 use .suites.lint_fix_suite
@@ -381,6 +382,7 @@ runner.run_all([
   lib_json_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
+  lines_and_statements_suite.suite(),
   loop_optimizations_suite.suite(),
   record_parameters_suite.suite(),
   record_results_suite.suite(),

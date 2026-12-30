@@ -1,3 +1,4 @@
+use @std.fs
 use @std.proc
 
 use commands.common.{format_compile_error}
@@ -12,6 +13,7 @@ use compiler.codegen.linker.{LinkedModule, link}
 use compiler.codegen.wasm_layout.{record_layouts}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.resolver.{ResolvedEnv}
+use lib.module.loader
 use tests.helpers.programs
 
 pub type CodegenInputs = .{ anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry }
@@ -104,4 +106,39 @@ pub fn user_func_wat(src: String, name: String) Result<String, String> {
   } else {
     .Err("missing user WAT function for ${name}")
   }
+}
+
+/// A program in `tests/run`, which the tests of stage0 run too, and what it has to print.
+pub type SharedProgram = .{ source: String, expected: String }
+
+pub fn shared_program(name: String) Result<SharedProgram, String> {
+  folder := "${loader.find_project_root("boot")}/../tests/run"
+  source := try fs.read_text("${folder}/${name}.tw").map_err(fn(_) { "no program" })
+  expected := try fs.read_text("${folder}/${name}.expected").map_err(fn(_) { "no output" })
+  .Ok(.{ source, expected })
+}
+
+/// Run the program. Each value that it prints has to be a string.
+pub fn check(program: SharedProgram) Result<Void, String> {
+  // It gathers what it would print, and exits with 1 if that is not its argument.
+  gathering :=
+    \\use @std.proc
+    \\said := Cell.new("")
+    \\fn say(x: String) Void { said.set(said.get().concat(x).concat("\n")) }
+    \\
+
+  check := "\nif proc.args()[0] != said.get() { println(said.get()) proc.exit(1) }\n"
+  source := program.source.replace("println(", "say(")
+  code := try run_with_args("${gathering}${source}${check}", [program.expected])
+
+  if code == 0 {
+    .Ok
+  } else {
+    .Err("the program printed something else")
+  }
+}
+
+pub fn check_shared_program(name: String) Result<Void, String> {
+  program := try shared_program(name)
+  program.check()
 }

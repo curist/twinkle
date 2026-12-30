@@ -147,7 +147,7 @@ fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
 }
 
 /// One binder of each kind, as the statements of a block that has `num: Int`.
-binders := "§name§ := (1, \"x\"); §noted§: §Int§ = 3; (§pa§, (§pb§, _)) := (2, (\"y\", 1.5)); §num§ = 2; (§num§, §name§) = (1, (2, \"z\")); for §el§, §ix§ in [\"a\"] {}; for (§fa§, §fb§), §fi§ in [(1, \"b\")] {}"
+binders := "§name§ := (1, \"x\")\n§noted§: §Int§ = 3\n(§pa§, (§pb§, _)) := (2, (\"y\", 1.5))\n§num§ = 2\n(§num§, §name§) = (1, (2, \"z\"))\nfor §el§, §ix§ in [\"a\"] {}\nfor (§fa§, §fb§), §fi§ in [(1, \"b\")] {}"
 
 /// What hovering on each of them shows.
 binder_types: Vector<String?> = [
@@ -1097,7 +1097,7 @@ pub fn suite() runner.Suite {
       "hover on a type annotation in nested code shows the type",
       fn() {
         try check_marked_hovers(
-          "type P = .{ x: Int }\nf := fn(p: §P§) §P§ {\n  if true { a: §P§? = .Some(p); b: Vector<§P§> = [] }\n  g := fn() §Int§ { 1 }\n  p\n}\n",
+          "type P = .{ x: Int }\nf := fn(p: §P§) §P§ {\n  if true { a: §P§? = .Some(p)\n    b: Vector<§P§> = [] }\n  g := fn() §Int§ { 1 }\n  p\n}\n",
           [
             .Some("type P = .{ x: Int }"),
             .Some("type P = .{ x: Int }"),
@@ -1195,7 +1195,7 @@ pub fn suite() runner.Suite {
       "hover on the names in a declaration shows what they declare",
       fn() {
         try check_marked_hovers(
-          "type §Pair§<§A§, §B§: Eq> = .{ §one§: §A§, §many§: Vector<§B§> }\ntype Shape<T> = { §Dot§, §Circle§(Float, §T§) }\ntype Level = { §Low§ = §1§, §High§ = 5 }\ntype §Num§ = §Int§\nfn §id§<§T§: Eq + Stringify>(§x§: §T§) §T§ { y: §T§ = x; y }\n",
+          "type §Pair§<§A§, §B§: Eq> = .{ §one§: §A§, §many§: Vector<§B§> }\ntype Shape<T> = { §Dot§, §Circle§(Float, §T§) }\ntype Level = { §Low§ = §1§, §High§ = 5 }\ntype §Num§ = §Int§\nfn §id§<§T§: Eq + Stringify>(§x§: §T§) §T§ { y: §T§ = x\n  y\n}\n",
           [
             .Some("type Pair<A, B: Eq> = .{ one: A, many: Vector<B> }"),
             .Some("A"),

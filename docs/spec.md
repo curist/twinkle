@@ -25,6 +25,70 @@ A contiguous leading `//!` block at the start of a file documents the module. A
 contiguous `///` block immediately before a function or type declaration
 documents that declaration. Plain `//` comments are never documentation comments.
 
+### Lines and statements
+
+Nothing stands between two statements. A statement ends where it cannot go on: at a line break, at
+the `}` of its block, at the end of the file, or on the same line where the next statement starts.
+The items of a module follow the same rule. `;` is not part of the language.
+
+```tw
+a := 1
+b := 2 c := 3                      // two statements; `twk fmt` gives each its own line
+f := fn(x: Int) { println(x) x + 1 }
+```
+
+**At a line break** a statement goes on in two cases. One is that the line is not finished: it ends
+with an operator, or a bracket is still open. The other is that the next line starts with something
+that only goes on with an expression:
+
+* an infix operator, and also `=` and `:=`;
+* `.lowercase`, a field or a method;
+* `else`.
+
+```tw
+total := 1 +
+  2
+sizes := ["a", "bc"]
+  .map(fn(s) { s.len() })
+  .filter(fn(n) { n > 1 })
+large := total > 2
+  and sizes.len() > 0
+```
+
+**A new statement** starts with everything else. Some of these would go on with the expression if
+they stood on its line:
+
+* `(` and `[`: a call, an index and the payload of a variant start on the line of what they belong
+  to. This also holds inside of brackets, where `(f`, a line break and `(3))` is an error.
+* `.Upper`, a variant, and `.{`, a record.
+
+```tw
+fn double(s: String) Result<Int, String> {
+  n := try Int.from_string(s).ok_or("not a number")
+  .Ok(n * 2)                       // not a part of the line above
+}
+
+none: Int? = .None
+(x, y) := (1, 2)                   // not the payload of `.None`
+```
+
+On one line these do belong to what stands before them, so `a (b)` is a call and `a -b` a
+subtraction. Start a new line there.
+
+**A line that starts with `-`** goes on with the line above, since `-` is also an infix operator. Put
+the value in parentheses if it is meant to stand alone. `twk lint` reports a difference that nobody
+uses (`unused-value`).
+
+```tw
+fn negated(a: Int) Int {
+  println("negated")
+  (-a)                             // `-a` would be subtracted from the line above
+}
+```
+
+**`return`** takes a value only from its own line; a line break after it ends the statement, as
+after `break`. Only a multiline string (§11) may start on the line after `return`.
+
 ---
 
 ## 2. Value Model
@@ -1482,14 +1546,12 @@ vs := collect (x, y), i in pairs { x + y + i } // destructured element + index
 
 ### Diverging branches
 
-Some paths do not complete normally: `return expr`, `break`, `continue`,
-`error("message")`, and infinite loops. The value of a `return` starts on the same line: a
-line break after `return` or `break` ends the statement. Only a multiline string (§11) may
-start on the line after `return`. `return`/`break`/`continue` are
-statements, accepted directly as `case`/`cond` arm bodies (branch positions);
-elsewhere use a block when a statement is needed in expression position. When
-type-checking a multi-branch expression, branches that do not complete normally do
-not contribute to its type:
+Some paths do not complete normally: `return expr`, `break`, `continue`, `error("message")`, and
+infinite loops. The value of a `return` starts on the same line (see [lines and
+statements](#lines-and-statements)). `return`/`break`/`continue` are statements, accepted
+directly as `case`/`cond` arm bodies (branch positions); elsewhere use a block when a statement
+is needed in expression position. When type-checking a multi-branch expression, branches that do
+not complete normally do not contribute to its type:
 
 ```tw fragment
 x := case opt {
@@ -2037,15 +2099,5 @@ ambiguity by first character.
 * `.{ ... }` on the same line → a record of the type named before it. After anything that
   is not a name, it starts a new statement.
 
-**Newline boundary:** a `(` or `[` that begins a new line is never postfix, nor is such a `(`
-the payload of a variant before it, and
-`.Foo`/`.{` beginning a new line starts a fresh prefix expression (variant literal,
-constructor path, or record literal) rather than continuing the previous line. This
-keeps statement boundaries unambiguous:
-
-```tw
-fn double(s: String) Result<Int, String> {
-  n := try Int.from_string(s).ok_or("not a number")
-  .Ok(n * 2)          // new statement, not postfix of the line above
-}
-```
+What these mean at the start of a line is part of the rule for [lines and
+statements](#lines-and-statements).

@@ -121,14 +121,14 @@ fn test_multiline_interpolations() Result<Void, String> {
     "xs.map(f).filter(g).len()",
     "if n == 1 { \"a\" } else { \"b\" }",
     "if a { b } else if c { d } else { e }",
-    "{ x := 1; x + 1 }",
-    "{ f(); }",
+    "{ x := 1 x + 1 }",
+    "{ f() g() }",
     "{ a }",
-    "case x { 1 => \"a\", _ => { y := 2; y } }",
+    "case x { 1 => \"a\", _ => { y := 2 y } }",
     "cond { a => 1, _ => 2 }",
     "fn(x: Int) { x }(1)",
-    "(fn(x: Int) { y := x; y })(1)",
-    "xs.map(fn(x) { y := x; y }).len()",
+    "(fn(x: Int) { y := x y })(1)",
+    "xs.map(fn(x) { y := x y }).len()",
     "collect x in xs { x }",
     ".{ a: 1, b }",
     "P.{ a: 1, b: if a { 1 } else { 2 } }.a",
@@ -225,8 +225,8 @@ pub fn suite() runner.Suite {
     .test(
       "drops all braces around the value of an arm at once",
       prints(
-        "y := case x {\n  1 => { { b } },\n  2 => { { { return b } } },\n  3 => { { f(); } },\n  4 => { { { return\n    \\\\a\n    \\\\b\n    } } },\n  _ => { { // why\n b } },\n}\n",
-        "y := case x {\n  1 => b,\n  2 => return b,\n  3 => {\n    f();\n  },\n  4 => return\n    \\\\a\n    \\\\b\n  ,\n  _ => {\n    // why\n    b\n  },\n}\n",
+        "y := case x {\n  1 => { { b } },\n  2 => { { { return b } } },\n  3 => { { f() {} } },\n  4 => { { { return\n    \\\\a\n    \\\\b\n    } } },\n  _ => { { // why\n b } },\n}\n",
+        "y := case x {\n  1 => b,\n  2 => return b,\n  3 => {\n    f()\n    {}\n  },\n  4 => return\n    \\\\a\n    \\\\b\n  ,\n  _ => {\n    // why\n    b\n  },\n}\n",
       ),
     )
     .test("keeps the programs of the repository", test_program_files)
@@ -247,7 +247,7 @@ pub fn suite() runner.Suite {
     .test(
       "a line does not continue the one before it",
       prints(
-        "fn f(a: Int) Int { b := a; -a }\nfn g(a: Int) Int { h(a); -a.abs() + 1 }\nfn h(a: Int) Int { for a > 3 {} -a }\nx := 1; -x\nreturn; -x\n",
+        "fn f(a: Int) Int {\n  b := a\n  (-a)\n}\nfn g(a: Int) Int {\n  h(a)\n  (-a.abs()) + 1\n}\nfn h(a: Int) Int { for a > 3 {} -a }\nx := 1\n(-x)\nreturn\n-x\n",
         "fn f(a: Int) Int {\n  b := a\n  (-a)\n}\n\nfn g(a: Int) Int {\n  h(a)\n  (-a.abs()) + 1\n}\n\nfn h(a: Int) Int {\n  for a > 3 {}\n  -a\n}\n\nx := 1\n(-x)\nreturn\n-x\n",
       ),
     )
@@ -294,7 +294,7 @@ pub fn suite() runner.Suite {
         "(if a { b } else { c })(3)",
         "(case a { _ => b })(3)",
       ] {
-        "x := 1; ${start}\nf(x); ${start}\nfn f() { x := 1; ${start} }\nfn g() { x(); ${start}; x = 1; ${start}; y }\n"
+        "x := 1\n${start}\nf(x)\n${start}\nfn f() {\n  x := 1\n  ${start}\n}\nfn g() {\n  x()\n  ${start}\n  x = 1\n  ${start}\n  y\n}\n"
       }),
     )
     .test(
@@ -305,10 +305,10 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
-      "keeps the semicolon that makes a block have no value",
+      "gives each statement its own line",
       prints(
-        "fn f() Void { 3; }\ng := fn(x: Int) { h(x); }\ny := case a { _ => { h(); } }\n",
-        "fn f() Void {\n  3;\n}\n\ng := fn(x: Int) { h(x); }\ny := case a {\n  _ => {\n    h();\n  },\n}\n",
+        "a := 1 b := a println(a) println(b) x.f\nf := fn(x) { log(x) x + 1 }\nfn g(a: Int) Int { b := a if b > 1 { h() } for a > 3 {} b }\nfn h() {} fn i() Int { 1 } type T = Int\n",
+        "a := 1\nb := a\nprintln(a)\nprintln(b)\nx.f\nf := fn(x) {\n  log(x)\n  x + 1\n}\n\nfn g(a: Int) Int {\n  b := a\n  if b > 1 {\n    h()\n  }\n  for a > 3 {}\n  b\n}\n\nfn h() {}\n\nfn i() Int {\n  1\n}\n\ntype T = Int\n",
       ),
     )
     .test(
@@ -351,8 +351,8 @@ pub fn suite() runner.Suite {
     .test(
       "keeps a payload of braces with something in it, or with others",
       prints(
-        "a := .Ok(.{})\nb := .Ok({}, 1)\nc := .Ok({ f(); })\nd := .Ok({}) // c\n",
-        "a := .Ok(.{})\nb := .Ok({}, 1)\nc := .Ok(\n  {\n    f();\n  },\n)\nd := .Ok // c\n",
+        "a := .Ok(.{})\nb := .Ok({}, 1)\nc := .Ok({ f() {} })\nd := .Ok({}) // c\n",
+        "a := .Ok(.{})\nb := .Ok({}, 1)\nc := .Ok(\n  {\n    f()\n    {}\n  },\n)\nd := .Ok // c\n",
       ),
     )
     .test(
@@ -380,14 +380,14 @@ pub fn suite() runner.Suite {
     .test(
       "keeps a payload where the next thing would be read as one",
       prints(
-        "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({})\n  .f()\nf := .Ok({})\n(x, y) := z\nf := x == .Ok({}); (x, y)\ng := .Ok({}); -x\nh := .Ok({}); (x).f()\nh := .Ok({}); [x]\nh := .Ok({})\n.Ok({})\n",
+        "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({})\n  .f()\nf := .Ok({})\n(x, y) := z\nf := x == .Ok({})\n(x, y)\ng := .Ok({})\n(-x)\nh := .Ok({})\n(x).f()\nh := .Ok({})\n[x]\nh := .Ok({})\n.Ok({})\n",
         "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({}).f()\nf := .Ok\n(x, y) := z\nf := x == .Ok\n(x, y)\ng := .Ok\n(-x)\nh := .Ok\nx.f()\nh := .Ok\n[x]\nh := .Ok\n.Ok\n",
       ),
     )
     .test(
       "keeps a variant apart from a parenthesis on the next line",
       prints(
-        "a := .None; (x, y) := z\nb := (.None)\n(x, y) := z\nc := f(.None)\n(x, y) := z\nfn f() {\n  a := .None; (x, y) := z\n  a := .Ok({}); (x, y)\n}\n",
+        "a := .None\n(x, y) := z\nb := (.None)\n(x, y) := z\nc := f(.None)\n(x, y) := z\nfn f() {\n  a := .None\n  (x, y) := z\n  a := .Ok({})\n  (x, y)\n}\n",
         "a := .None\n(x, y) := z\nb := .None\n(x, y) := z\nc := f(.None)\n(x, y) := z\n\nfn f() {\n  a := .None\n  (x, y) := z\n  a := .Ok\n  (x, y)\n}\n",
       ),
     )
@@ -395,37 +395,37 @@ pub fn suite() runner.Suite {
       "keeps the program with a payload of braces at any place",
       fn() {
         places := [
-          "x := @; $",
-          "x := (@); $",
-          "x := y == @; $",
-          "x := (y == @); $",
-          "x := (try @); $",
-          "x := !(@); $",
-          "x := f(@); $",
-          "x := f(1, (@)).g(@); $",
-          "x := [@, (@)]; $",
-          "x := .{ a: @, b: (@) }; $",
-          "x := P.{ a: @ }.a; $",
-          "x := .Some(@); $",
-          "x := if a { @ } else @; $",
-          "x := if a == @ { @ }; $",
-          "x := case @ { 1 => @, (1, 2) => (@), _ => { @ } }; $",
-          "x := cond { (a) => @, (b) => @, _ => @ }; $",
-          "x := collect a in @ { @ }; $",
-          "x := fn() { @ }; $",
-          "x := fn() { return @ }; $",
-          "x := fn() { @; $; @; $ }; $",
-          "x := (@).f; $",
-          "x := (@)(@); $",
-          "x := (@)[@]; $",
-          "x := @ + (@); $",
-          "x := \"\${@}\"; $",
-          "x = @; $",
-          "x.a = @; $",
-          "x[@] = @; $",
-          "@; $",
-          "defer f(@); $",
-          "for x in @ { x := @; $ }; $",
+          "x := @\n$",
+          "x := (@)\n$",
+          "x := y == @\n$",
+          "x := (y == @)\n$",
+          "x := (try @)\n$",
+          "x := !(@)\n$",
+          "x := f(@)\n$",
+          "x := f(1, (@)).g(@)\n$",
+          "x := [@, (@)]\n$",
+          "x := .{ a: @, b: (@) }\n$",
+          "x := P.{ a: @ }.a\n$",
+          "x := .Some(@)\n$",
+          "x := if a { @ } else @\n$",
+          "x := if a == @ { @ }\n$",
+          "x := case @ { 1 => @, (1, 2) => (@), _ => { @ } }\n$",
+          "x := cond { (a) => @, (b) => @, _ => @ }\n$",
+          "x := collect a in @ { @ }\n$",
+          "x := fn() { @ }\n$",
+          "x := fn() { return @ }\n$",
+          "x := fn() { @\n$\n@\n$ }\n$",
+          "x := (@).f\n$",
+          "x := (@)(@)\n$",
+          "x := (@)[@]\n$",
+          "x := @ + (@)\n$",
+          "x := \"\${@}\"\n$",
+          "x = @\n$",
+          "x.a = @\n$",
+          "x[@] = @\n$",
+          "@\n$",
+          "defer f(@)\n$",
+          "for x in @ { x := @\n$ }\n$",
         ]
         starts := [
           "x",

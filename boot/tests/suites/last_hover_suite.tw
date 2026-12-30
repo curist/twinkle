@@ -357,22 +357,16 @@ fn test_import_changes_behind_an_error() Result<Void, String> {
 }
 
 fn test_text_outside_ascii() Result<Void, String> {
-  c := client()
-    .open("main.tw", "s := \"é 😀\"; size := 1\nt := \"é\"; other := [size]\n")
-    .pause()
+  c := client().open("main.tw", "s := \"é 😀\" size := 1\nt := \"é\" other := [size]\n").pause()
   c = try c.edit(
     "main.tw",
-    "bad := \"😀\" }\n§s§ := \"é 😀\"; §size§ := 1\n§t§ := §\"è\"§; §other§ := [§size§]\n",
+    "bad := \"😀\" }\n§s§ := \"é 😀\" §size§ := 1\n§t§ := §\"è\"§ §other§ := [§size§]\n",
     ["String", "Int", "String", "nothing", "Vector<Int>", "Int"],
   )
 
   // Only a part of a character changes here.
-  c = client().open("main.tw", "s := \"é\"; size := 1\nt := 1\nbad := 1\n").pause()
-  c = try c.edit(
-    "main.tw",
-    "s := §\"è\"§; §size§ := 1\nt := 1\nbad := (\n",
-    ["nothing", "Int"],
-  )
+  c = client().open("main.tw", "s := \"é\" size := 1\nt := 1\nbad := 1\n").pause()
+  c = try c.edit("main.tw", "s := §\"è\"§ §size§ := 1\nt := 1\nbad := (\n", ["nothing", "Int"])
   .Ok
 }
 

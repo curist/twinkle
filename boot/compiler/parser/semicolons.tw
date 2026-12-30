@@ -1,0 +1,92 @@
+//! `;` is not part of the language. The parser never sees one: this module reports each `;` and
+//! takes it out, so that the rest of the text is read the way its author meant it.
+
+use compiler.tokens.{Token, TokenKind}
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span.{Span}
+
+/// `tokens` without `;`, and one error for each.
+pub type Separated = .{ tokens: Vector<Token>, diagnostics: Vector<DiagKind> }
+
+// An open bracket. `takes_commas` says whether commas separate what is in it.
+type Bracket = .{ takes_commas: Bool }
+
+fn not_used(at: Span) DiagKind {
+  diag.error_with_help(at, "`;` is not used in Twinkle", ["leave it out, or start a new line"])
+}
+
+fn is_closer(kind: TokenKind) Bool {
+  kind == .RParen or kind == .RBracket or kind == .RBrace
+}
+
+/// Between two items of a list, a `;` is read as the comma that belongs there. Anywhere else it is
+/// read as a line break. Neither leads to further errors.
+pub fn without_semicolons(tokens: Vector<Token>) Separated {
+  if !tokens.any(fn(t) { t.kind == .Semi }) {
+    return .{ tokens, diagnostics: [] }
+  }
+
+  out: Vector<Token> = []
+  diagnostics: Vector<DiagKind> = []
+  open: Vector<Bracket> = []
+  previous := TokenKind.Eof
+
+  // Whether the next `{` can only be the variants of a type.
+  declares_type := false
+  breaks_line := false
+
+  for token, i in tokens {
+    kind := token.kind
+
+    if kind == .Semi {
+      diagnostics = .append(not_used(token.span))
+      next := tokens.get(i + 1).map(fn(t) { t.kind }).unwrap_or(.Eof)
+      in_list := open.last().map(fn(b) { b.takes_commas }).unwrap_or(false)
+
+      if in_list and previous != .Comma and next != .Comma and next != .Semi and !is_closer(next) {
+        token.kind = .Comma
+        token.text = ","
+        out = .append(token)
+        previous = .Comma
+      } else {
+        breaks_line = true
+      }
+
+      continue
+    }
+
+    case kind {
+      .LParen => {
+        open = .append(.{ takes_commas: true })
+      },
+      .LBracket => {
+        open = .append(.{ takes_commas: true })
+      },
+      .LBrace => {
+        open = .append(.{ takes_commas: previous == .Dot or declares_type and previous == .Eq })
+        declares_type = false
+      },
+      .FatArrow => if open.len() > 0 {
+        // The arms of a `case` or `cond`.
+        open[open.len() - 1] = .{ takes_commas: true }
+      },
+      .Type => {
+        declares_type = true
+      },
+      _ => if is_closer(kind) {
+        open = .drop_last()
+      },
+    }
+
+    if breaks_line {
+      token.preceded_by_newline = true
+      breaks_line = false
+    }
+
+    out = .append(token)
+    previous = kind
+  }
+
+  .{ tokens: out, diagnostics }
+}

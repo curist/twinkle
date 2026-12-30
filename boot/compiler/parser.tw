@@ -14,6 +14,7 @@ use .cursor
 use .cursor.{Cursor}
 use .lexer
 use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
+use .parser.semicolons
 use .tokens.{Token, TokenKind}
 
 type Parse<T> = .{ value: T, cursor: Cursor, diagnostics: Vector<DiagKind> }
@@ -156,10 +157,6 @@ fn recover_to_next_item(c: Cursor) Cursor {
       if cur.preceded_by_newline() and (is_item_start(k) or starts_opaque_item(cur)) {
         return cur
       }
-
-      if k == .Semi {
-        return cur.advance()
-      }
     }
 
     case k {
@@ -272,7 +269,7 @@ fn parse_expr_in(c: Cursor, context: String) ExprParse {
 // Whether `return` or `break` stands without a value. A line break ends the statement.
 fn terminal_value_ends(c: Cursor) Bool {
   k := c.kind()
-  k == .Comma or k == .RBrace or k == .Semi or k == .Eof or c.preceded_by_newline()
+  k == .Comma or k == .RBrace or k == .Eof or c.preceded_by_newline()
 }
 
 fn stmt_span_for_arm(stmt: Stmt) Span {
@@ -2812,7 +2809,6 @@ fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
       or k == .RBracket
       or k == .RBrace
       or k == .Comma
-      or k == .Semi
       or k == .FatArrow
       or k == .CursorHole {
       break
@@ -3241,11 +3237,6 @@ fn parse_block(c: Cursor) BlockParse {
       break
     }
 
-    if k == .Semi {
-      c = .advance()
-      continue
-    }
-
     if is_stmt_leader(c) {
       parsed_stmt := parse_stmt(c)
       diagnostics_out = .concat(parsed_stmt.diagnostics)
@@ -3257,11 +3248,6 @@ fn parse_block(c: Cursor) BlockParse {
       }
 
       c = next_c
-
-      if c.kind() == .Semi {
-        c = .advance()
-      }
-
       continue
     }
 
@@ -3271,11 +3257,6 @@ fn parse_block(c: Cursor) BlockParse {
           diagnostics_out = .concat(sp.diagnostics)
           stmts = .append(sp.value)
           c = sp.cursor
-
-          if c.kind() == .Semi {
-            c = .advance()
-          }
-
           continue
         },
         .None => {},
@@ -3287,22 +3268,10 @@ fn parse_block(c: Cursor) BlockParse {
     expr := parsed_expr.value
     next_c := parsed_expr.cursor
 
-    if next_c.kind() == .Semi {
-      stmts = .append(.Expr(ExprStmt.{ expr, span: expr.span }))
-      c = next_c.advance()
-      continue
-    }
-
     if next_c.kind() == .RBrace {
       tail = .Some(expr)
       c = next_c
       break
-    }
-
-    if next_c.pos < next_c.tokens.len() and next_c.preceded_by_newline() {
-      stmts = .append(.Expr(ExprStmt.{ expr, span: expr.span }))
-      c = next_c
-      continue
     }
 
     stmts = .append(.Expr(ExprStmt.{ expr, span: expr.span }))
@@ -3329,19 +3298,6 @@ fn finish_top_level_stmt(
     c = .with_pos(start_pos + 1)
   }
 
-  if c.kind() == .Semi {
-    c = .advance()
-  }
-
-  // If we consumed to EOF or explicit item start boundary, return.
-  if c.kind() == .Eof {
-    return .{ value: .Stmt(stmt_value), cursor: c, diagnostics: diagnostics_out }
-  }
-
-  if c.pos < c.tokens.len() and c.preceded_by_newline() and is_item_start(c.kind()) {
-    return .{ value: .Stmt(stmt_value), cursor: c, diagnostics: diagnostics_out }
-  }
-
   .{ value: .Stmt(stmt_value), cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -3363,26 +3319,7 @@ fn parse_top_level_stmt(c: Cursor) ItemParse {
 fn parse_pub_top_level_stmt(c: Cursor) ItemParse {
   start_pos := c.pos
   parsed_stmt := parse_binding_stmt_with_pub(c, true)
-  diagnostics_out := parsed_stmt.diagnostics
-  c = parsed_stmt.cursor
-
-  if c.pos <= start_pos {
-    c = .with_pos(start_pos + 1)
-  }
-
-  if c.kind() == .Semi {
-    c = .advance()
-  }
-
-  if c.kind() == .Eof {
-    return .{ value: .Stmt(parsed_stmt.value), cursor: c, diagnostics: diagnostics_out }
-  }
-
-  if c.pos < c.tokens.len() and c.preceded_by_newline() and is_item_start(c.kind()) {
-    return .{ value: .Stmt(parsed_stmt.value), cursor: c, diagnostics: diagnostics_out }
-  }
-
-  .{ value: .Stmt(parsed_stmt.value), cursor: c, diagnostics: diagnostics_out }
+  finish_top_level_stmt(start_pos, parsed_stmt.value, parsed_stmt.cursor, parsed_stmt.diagnostics)
 }
 
 fn parse_item_at(c: Cursor) ItemParse {
@@ -3494,8 +3431,12 @@ pub fn parse_tokens(
   tokens: Vector<Token>,
   lex_diagnostics: Vector<DiagKind>,
 ) StageResult<Module> {
-  c := cursor.new(tokens)
-  state := ParseState.{ cursor: c, items: [], diagnostics: lex_diagnostics }
+  separated := semicolons.without_semicolons(tokens)
+  state := ParseState.{
+    cursor: cursor.new(separated.tokens),
+    items: [],
+    diagnostics: lex_diagnostics.concat(separated.diagnostics),
+  }
 
   for !state.cursor.is_eof() {
     state = .step()

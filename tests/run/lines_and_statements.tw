@@ -1,0 +1,82 @@
+// Where a statement ends. Stage0 and the boot compiler run this program.
+type P = .{ x: Int }
+
+// Several statements on one line, with nothing between them.
+a := 1 b := a + 1 println("${a}") println("${b}")
+c: Int = 3 c = c + 1 println("${c}")
+p := P.{ x: 5 } p.x = 6 println("${p.x}")
+fn one() Int { 1 } fn two() Int { t := 2 t } println("${one() + two()}")
+if a == 1 { println("yes") } println("after if")
+for i in 0..2 { println("${i}") } println("after for")
+next := fn(x: Int) { println("${x}") x + 1 }
+println("${next(1)}")
+fn deferred() Void { defer println("last") println("before last") }
+deferred()
+println(
+  case a {
+    1 => { d := a println("${d}") "${d + 10}" },
+    _ => "",
+  },
+)
+
+// A line that starts with an operator, `.lowercase` or `else` goes on with the one above.
+minus := 10
+  - 3
+println("${minus}")
+apart := 10
+(-3)
+println("${apart}")
+length := "four"
+  .len()
+println("${length}")
+if a == 2 {
+  println("two")
+}
+else {
+  println("not two")
+}
+
+// So does what comes after an unfinished line.
+sum := 1 +
+  2
+println("${sum}")
+
+// `(`, `[` and `.Upper` start a statement of their own.
+f := next
+(q, r) := (3, 4)
+println("${q + r}")
+xs := [1, 2]
+[3]
+println("${xs}")
+fn none(x: Int) Int? {
+  println("${x}")
+  .None
+}
+println("${none(8)}")
+
+// `return` and `break` take a value only from their own line.
+fn early(stop: Bool) Void {
+  if stop {
+    return
+    println("not reached")
+  }
+  println("reached")
+}
+early(true)
+early(false)
+for i in 0..3 {
+  if i == 1 {
+    break
+    println("not reached")
+  }
+  println("round ${i}")
+}
+fn text() String {
+  return
+    \\one
+    \\two
+}
+println(text())
+
+// `;` in a string or a comment is text; like this one.
+println("a; b")
