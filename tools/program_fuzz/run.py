@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
-GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
+GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks', 'turns',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
               'options', 'iterators', 'patterns', 'records',
               'dicts', 'small_helpers', 'decided', 'dropped']

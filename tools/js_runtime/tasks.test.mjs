@@ -331,3 +331,39 @@ test("a program of an older compiler ends with a clear error when it makes a tas
   );
   await assert.rejects(withinTimeLimit(run(wasm)), /compiled by an older version of Twinkle.* Compile it again/);
 });
+
+test("a cell of host objects loses no update either", async () => {
+  const nodes = ["a", "b", "c"].map((name) => ({ name }));
+  const { stdout, error } = await runProgram(
+    `
+extern host {
+  type Node
+  fn node(n: Int) Node
+  fn after(node: Node) Node
+  fn name(node: Node) String
+}
+c := Cell.new(host.node(0))
+started: Channel<Bool> = Channel.new()
+go_on: Channel<Bool> = Channel.new()
+calls := Cell.new(0)
+t := Task.spawn(fn() {
+  c.update(fn(node) {
+    if calls.update(fn(n) { n + 1 }) == 1 {
+      _ := started.send(true)
+      _ := go_on.recv()
+    }
+    host.after(node)
+  })
+})
+_ := started.recv()
+c.set(host.node(1))
+_ := go_on.send(true)
+println("\${host.name(t.await())} \${host.name(c.get())} \${calls.get()}")
+same := c.update(fn(node) { node })
+println(host.name(same))
+`,
+    { host: { node: (n) => nodes[n], after: (x) => nodes[nodes.indexOf(x) + 1], name: (x) => x.name } },
+  );
+  assert.equal(error, null);
+  assert.equal(stdout, "c c 2\nc\n");
+});

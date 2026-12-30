@@ -10,9 +10,10 @@
 // sources, since `poll` gets all of them each time. `kqueue` and `epoll` do not have that cost, and would
 // change nothing outside of this file.
 //
-// Nothing here is for one thread only: with several, all of it is theirs together.
+// Nothing here is for one thread only: with several, all of it is theirs together, and the lock of the scheduler is for it too.
 #include "twinkle_wait.h"
 #include "twinkle_process.h"
+#include "twinkle_turns.h"
 
 #include <poll.h>
 #undef errno
@@ -173,9 +174,11 @@ uint64_t tw_in_ms(int64_t ms) {
 }
 
 static bool look_outside(void);
+static bool pause_for_outside(void);
 
 static struct tw_wait new_wait(uint64_t until) {
   tw_look_outside = look_outside;
+  tw_pause = pause_for_outside;
   return (struct tw_wait){
       .who = tw_task_that_runs(), .since = tw_nanoseconds(), .until = until, .number = ++last_number, .outcome = TW_TOO_LATE};
 }
@@ -225,24 +228,33 @@ void tw_sleep(int64_t ms) {
   check_ends(&w);
 }
 
-void tw_yield(void) {
-  static uint64_t last_pause;
-  tw_need_room();
-  uint64_t now = tw_nanoseconds();
-  if (now - last_pause < 4 * MS) {
-    tw_wake(tw_task_that_runs());
-    tw_park();
-    return;
-  }
-  // Tasks that never stop to yield would keep the others from time and input.
-  last_pause = now;
-  struct tw_wait w = new_wait(now + MS);
+// Ends the turn, and lets the outside have the next one.
+static uint64_t last_pause;
+static void step_back(void) {
+  last_pause = tw_nanoseconds();
+  struct tw_wait w = new_wait(last_pause + MS);
   w.pauses = true;
   add_to_heap(&w);
   tw_outside_first = true;
   check_begins(&w);
   tw_park();
   check_ends(&w);
+}
+static bool pause_for_outside(void) {
+  if (!heap_count && !source_count) return false;
+  step_back();
+  return true;
+}
+
+void tw_yield(void) {
+  tw_need_room();
+  if (tw_nanoseconds() - last_pause < 4 * MS) {
+    tw_wake(tw_task_that_runs());
+    tw_park();
+  } else {
+    // Tasks that never stop to yield would keep the others from time and input.
+    step_back();
+  }
 }
 
 // False if nothing came in time. A negative time is no limit.
@@ -281,7 +293,14 @@ static void ask_the_system(void) {
       ms = left > INT32_MAX ? INT32_MAX : (int)left;
     }
     check_books();
-    int found = source_count || ms ? poll(asked, source_count, ms) : 0;
+    int found = 0;
+    if (ms) {
+      tw_nobody_runs(true);
+      found = poll(asked, source_count, ms);
+      tw_nobody_runs(false);
+    } else if (source_count) {
+      found = poll(asked, source_count, 0);
+    }
     if (found < 0 && tw_errno() != EINTR && tw_errno() != EAGAIN) tw_die("the system cannot wait for so many connections at once");
     // From the end, because a source that nobody wants to know more about leaves its place to the last one. Any
     // answer means that reading or writing will tell more, also an error.

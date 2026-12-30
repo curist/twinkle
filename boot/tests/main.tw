@@ -40,6 +40,7 @@ use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.case_coverage_suite
+use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.check_command_suite
@@ -178,9 +179,9 @@ use .suites.record_parameters_suite
 use .suites.record_results_suite
 use .suites.records_in_variables_suite
 use .suites.render_suite
+use .suites.repeated_calls_suite
 use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
-use .suites.repeated_calls_suite
 use .suites.resolver_suite
 use .suites.return_call_suite
 use .suites.return_through_function_value_suite
@@ -223,6 +224,7 @@ use .suites.strip_debug_suite
 use .suites.symbol_names_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
+use .suites.task_checks_suite
 use .suites.task_suite
 use .suites.text_diff_suite
 use .suites.top_level_capture_suite
@@ -270,6 +272,7 @@ suites := [
   values_in_parts_suite.suite(),
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
+  cell_update_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
   string_search_suite.suite(),
@@ -354,6 +357,7 @@ suites := [
   codegen_integration_suite.suite(),
   linker_suite.suite(),
   c_backend_suite.suite(),
+  task_checks_suite.suite(),
   calling_c_suite.suite(),
   c_files_suite.suite(),
   runtime_suite.suite(),

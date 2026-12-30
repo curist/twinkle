@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, limited, natively, not_killed
+from check import HERE, IN_ORDER, ROOT, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
@@ -36,7 +36,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         suite = f'{folder}/suite'
-        subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/main.tw', '-o', suite], check=True, cwd=ROOT,
+        subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/main.tw', '-o', suite, IN_ORDER], check=True, cwd=ROOT,
                        env={**clean, 'TWK': args.twk})
         def run_with(environment):
             # Not a variable of the environment, because a container gets only some of them.

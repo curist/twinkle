@@ -13,6 +13,7 @@
 //! - `values`: C types of values, fields and signatures
 //! - `signatures`: the parameters of each function, so that calls can give up the frame
 //! - `body`, `instructions`: function bodies
+//! - `checks`: where a program with tasks can be asked to stop
 //! - `uses`, `declarations`: what a file mentions, and the lines for it
 //! - `collector`: its functions, and what it has to know about the program
 //! - `host`: the host functions that exist in C
@@ -24,6 +25,7 @@
 use compiler.codegen.c.body.{empty_body, start_label}
 use compiler.codegen.c.c_calls.{call_files, call_name}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
+use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
   collector_functions, collector_names, exported, root_lines, type_list_lines,
 }
@@ -69,7 +71,11 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
     return .Err(problems)
   }
 
-  ctx := module_context(types_of(linked.types), linked, options.prefix)
+  types := types_of(linked.types)
+  if task_functions(linked).len() > 0 {
+    linked = with_checks(types, linked)
+  }
+  ctx := module_context(types, linked, options.prefix)
   traced := options.traced_from.is_some()
   written := functions(ctx, linked.funcs)
   of_program := program_uses(ctx, linked)
@@ -456,7 +462,7 @@ fn program_lines(ctx: Context, linked: LinkedModule, uses: Uses) Vector<String> 
   uses.data = Dict.new()
   uses.types = Dict.new()
 
-  roots := collect g in linked.globals {
+  roots := collect g in variables(linked) {
     if ctx.types.letter(g.ty) != "r" {
       continue
     }

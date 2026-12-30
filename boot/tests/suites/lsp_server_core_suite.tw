@@ -146,6 +146,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -185,6 +186,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -236,6 +238,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -304,6 +307,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -456,6 +460,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -503,6 +508,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -549,6 +555,20 @@ pub fn suite() runner.Suite {
         try assert.is_true(!step.state.full_dirty)
         try assert.equal(step.outgoing.len(), 1)
         try assert.is_true(!step.state.diagnostics_pending)
+
+        // Checks that have begun are about a file that is closed.
+        try assert.is_true(step.state.diagnostics_round != state.diagnostics_round)
+        .Ok
+      },
+    )
+    .test(
+      "a request to shut down during checks stays",
+      fn() {
+        state := server_core.initial_state()
+        checked := state.publish_due_diagnostics().state
+        state = .handle_message(.Request(.{ id: .IntId(1), method: "shutdown", params: .None })).state
+        try assert.is_true(state.shutdown_requested)
+        try assert.is_true(state.take_checks(checked).shutdown_requested)
         .Ok
       },
     )
@@ -661,6 +681,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -706,6 +727,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -751,6 +773,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: true,
           diagnostics_deadline_ms: 999999999999.0,
           last_published: Dict.new(),
@@ -809,6 +832,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),

@@ -617,7 +617,8 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 ## Tasks
 
-On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, in `tools/native/twinkle_tasks.c`, and each task has its own stack.
+On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `tools/native/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
+`twinkle_tasks.c` and `twinkle_loop.c` are its parts, and `twinkle_threads.h` has what belongs to a thread.
 The rules for the order of tasks, for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`; the programs in `tools/native/programs` and the `tasks`
 generator of `program_fuzz` check them.
 
@@ -642,7 +643,8 @@ generator of `program_fuzz` check them.
   only `twinkle.h` knows them. What stays is every task that has not ended, with its stack, also one that nobody can wake.
 - **An error that nobody asked for** is reported at the end, although its `Task` may be gone by then. A list keeps these errors. At a collection it loses those that somebody asked for, and of the tasks that
   nobody can reach all but the one that was started first, since only that one can still be reported.
-- **A task that never waits stops all others**, as on Wasm, and so does a C function that blocks.
+- **A turn ends after 10 ms** or a little later, if others wait: loops and circles of calls look again and again whether somebody asks for that ([Checks](parallel-tasks.md#checks)). On Wasm a task that never waits stops
+  all others. Natively only a C function that blocks does.
 
 How this was chosen, what others do and what is still open: [native-tasks.md](../plans/archive/native-tasks.md).
 

@@ -4031,8 +4031,17 @@ impl TypeChecker {
         // mode to surface the existing "needs context" diagnostics.
         let mut had_error = false;
         for arm in deferred_arms {
-            if self.synth_case_arm(arm, &scrut_ty, value_use).is_err() {
+            let Ok(arm_ty) = self.synth_case_arm(arm, &scrut_ty, value_use) else {
                 had_error = true;
+                continue;
+            };
+            let arm_ty = self.zonk(&arm_ty);
+            if arm_ty == MonoType::Never {
+                continue;
+            }
+            match &result_ty {
+                Some(current) => self.unify(&arm_ty, current, arm.span)?,
+                None => result_ty = Some(arm_ty),
             }
         }
 
@@ -4050,6 +4059,36 @@ impl TypeChecker {
             ExprKind::VariantLit { .. } => true,
             ExprKind::RecordLit { name: None, .. } => true,
             ExprKind::Block(block) => Self::block_needs_expected_type(block),
+            // The first branch gives the type to the second one, unless it goes elsewhere.
+            ExprKind::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } => {
+                Self::case_arm_needs_expected_type(then_branch)
+                    || Self::ends_with_jump(then_branch)
+                        && Self::case_arm_needs_expected_type(else_branch)
+            }
+            ExprKind::Cond { arms } => arms
+                .iter()
+                .find(|arm| !Self::ends_with_jump(&arm.body))
+                .is_some_and(|arm| Self::case_arm_needs_expected_type(&arm.body)),
+            // Its arms can be looked at in any order.
+            ExprKind::Case { arms, .. } => {
+                let mut stay = arms.iter().filter(|arm| !Self::ends_with_jump(&arm.body));
+                stay.clone().next().is_some()
+                    && stay.all(|arm| Self::case_arm_needs_expected_type(&arm.body))
+            }
+            _ => false,
+        }
+    }
+
+    fn ends_with_jump(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Block(block) => matches!(
+                block.stmts.last(),
+                Some(Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. })
+            ),
             _ => false,
         }
     }

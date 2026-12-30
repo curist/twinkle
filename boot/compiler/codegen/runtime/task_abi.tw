@@ -28,6 +28,9 @@ pub sym_channel_recv_is_value := "channel_recv_is_value"
 pub sym_channel_recv_value := "channel_recv_value"
 pub sym_channel_close := "channel_close"
 
+// Whether two references are the same object of the host, for `Cell.update`.
+pub sym_is_same_host_object := "is_same_host_object"
+
 // Import declarations for the abstract operations, in their current JSPI
 // binding. JS never touches a `Task<T>` GC struct: closures, boxed results and the
 // state of a task or channel are anyref, and only the host knows what that state is.
@@ -135,6 +138,13 @@ pub fn imports() Vector<ImportDef> {
       as_sym: sym_channel_close,
       params: [.Anyref],
       results: [],
+    },
+    ImportDef.{
+      module: host_module,
+      name: sym_is_same_host_object,
+      as_sym: sym_is_same_host_object,
+      params: [.Anyref, .Anyref],
+      results: [.I32],
     },
   ]
 }

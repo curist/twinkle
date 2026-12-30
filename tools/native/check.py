@@ -34,13 +34,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+# Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
+IN_ORDER = '-DTW_TASK_SEED'
 BUILDS = {
-    'O0': ['-O0'],
-    'O2': ['-O2'],
+    'O0': ['-O0', IN_ORDER],
+    'O2': ['-O2', IN_ORDER],
     # With the collector, and a check of the type of each object at each access.
-    'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
+    'types': ['-O1', IN_ORDER, '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
     # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
-    'check': ['--check', '--strip-debug'],
+    'check': ['--check', '--strip-debug', IN_ORDER],
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']

@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm, and so are steps 2 and 3. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 4. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -25,7 +25,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 
 ## Step 2: state of the thread
 
-Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `new_stack` in `twinkle_tasks.c` makes the stacks, and the tests are
+Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `tw_new_stack` in `twinkle_stacks.c` makes the stacks, and the tests are
 `tools/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
 
 - A stack ends 1 MB before the end of its range, because of large pages. That costs no memory, but one more instruction where the state is looked up.
@@ -40,20 +40,36 @@ Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-
 
 ## Step 4: checks
 
-- Counted loops in pieces, in the C backend. Look at what clang makes of them: the inner loop has to stay as it was.
-- Other loops, functions in a circle of calls. Nothing in a program that never spawns.
-- `TW_TASK_SEED`. A loop of each kind that never ends, and another task that has to get a turn with the seed.
+**Built** on one thread: `codegen/c/checks.tw` decides where they are, `counted_loops.tw` makes the pieces, `call_graph.tw` finds the circles, `twinkle_turns.c` ends turns. How it works is in the
+[design](../design/parallel-tasks.md#checks), and what it costs too.
+
+- The gate is met, but not by much: the benchmarks lose 4.9% of instructions in the mean. The compiler itself loses 1.9%, and its file is 1.4% larger.
+- A program without tasks has the same C as before.
+- `tools/native/turn_check.py` runs every kind of loop and circle, `tools/task_checks_mistakes.py` puts mistakes into the pass, `tools/native/turn_bench.py` counts the instructions.
+- The specification still says that control switches only at task points, and so does API.md. Both change with step 7, see the decisions.
+
+Not done, each only if a real program needs it:
+
+- `float_write_in_order` takes 3.7 times the instructions. Clang does several of its rounds at once if it knows that the loop runs as a whole, and does not see that with a loop around it. It did when the C read the length of the vector once for each piece.
+- Loops up to and with the end (`i <= n`) check in each round. In pieces, the number after the largest `Int` needs care.
+- Loops with more conditions than the end check in each round. Pieces cost more there, as such loops mostly have few rounds.
 
 ## Step 5: what is shared
 
-- `Cell`: atomic, `update` with compare and swap. On Wasm `update` compares after the call and tries again. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
-- Module variables: take ownership away when stored, in programs with tasks. `retire` writes only if needed.
+`tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds, and puts mistakes into the C.
+
+- `Cell.update`: **built**, see [the design](../design/parallel-tasks.md#cells). It compares and stores without a check in between, which is enough for one thread.
+- The language server: **built**. One task owns its state, see `boot/commands/lsp.tw`.
+- `Cell`: atomic, `update` with compare and swap. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
+- Module variables: take ownership away when stored, in programs with tasks. A loop at the top level keeps some in locals, where other tasks see an old value. `retire` writes only if needed.
 - `TW_TASK_CHECK`: the walk from the design.
 - `lsp.tw`: one task owns the state. A lint rule for `c.set(… c.get() …)`.
 - The memory of `Buffer` behind a lock.
 
 ## Step 6: collector
 
+- A stop uses the word of the check (`asked` in `tw_state`). `tw_stop_here` then has to tell a stop from the end of a turn. The slow way of an allocation has to look at the word too.
+- The runtime has no checks. So a hash or a copy of a huge value makes everybody wait for it.
 - A thread takes blocks, `close_ranges` for all threads, `taken` added up. Stop, outside, go on.
 - A test in C like `collector_bench.c` that uses it from several threads.
 

@@ -39,7 +39,7 @@ Steps 6 and 7 meet here, and later blocking calls of C libraries.
   After an overflow the handler runs on a stack of its own, where `TW_STATE` is not the one of the task: it starts from the context that was interrupted.
 - Frames of C libraries are skipped and do not end the walk.
 - A trace is a `struct tw_trace` on the stack of whoever makes it, and that of an overflow is at the start of the stack that ran out. So nothing about an error is shared between
-  threads until it ends the program. Two things exist once: `latest` in `twinkle_tasks.c`, the last task that had a turn, for deadlocks, which goes where the queues go;
+  threads until it ends the program. Two things exist once: `latest` in `tw_tasks` (`twinkle_scheduler.h`), the last task that had a turn, for deadlocks, which goes where the queues go;
   and `tw_report`, the error that ends the program. With several threads, the first one has to take it and the others have to stand still.
 
 The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
@@ -62,13 +62,13 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 | Part | Its own files | Shared files it may touch |
 | --- | --- | --- |
 | Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
-| Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
+| Checks (step 4) | `codegen/c/checks.tw`, `counted_loops.tw` and `call_graph.tw`, `twinkle_turns.c` | `c/module.tw`, `c/versions.tw`, `twinkle.h` for the check itself, `twinkle_loop.c` where turns begin and end |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
-| Scheduler (step 7) | `twinkle_tasks.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
+| Scheduler (step 7) | `twinkle_scheduler.h` with `twinkle_stacks.c`, `twinkle_tasks.c` and `twinkle_loop.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
 | Connections | `twinkle_net.c`, `twinkle_host_net.h` | `twinkle_host.h`, `codegen/c/host.tw`, `build.sh` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
-| `twk` without Deno | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_tasks.c`: waiting for a process |
+| `twk` without Deno | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_wait.c`: waiting for a process |
 
 - A new thing gets a new file. A shared file gets only the lines that call it.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
@@ -82,7 +82,7 @@ Each of these does several things that different parts change. Code is moved and
 | --- | --- |
 | `codegen/c/instructions.tw` | Calls and tail calls (traces, C libraries), blocks and loops (checks), structs and arrays (shared fields), casts and tests. What is left hands each instruction to one of them |
 | `codegen/c/module.tw` | The order of the files, types and shapes, functions, start of the program with the collector |
-| `twinkle_tasks.c` | Stacks and overflow (traces), tasks and channels, the loop that gives turns (scheduler) |
+| `twinkle_tasks.c` | **Done:** `twinkle_stacks.c` (stacks and overflow), `twinkle_tasks.c` (tasks, channels, errors), `twinkle_loop.c` (who has the next turn). `twinkle_scheduler.h` has what they share |
 | `twinkle.h` | Traps, objects and allocation, numbers, memory, tasks. `twinkle.h` includes them |
 
 ## Tests before the parts meet

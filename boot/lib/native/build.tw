@@ -531,7 +531,7 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
     .concat(["-o", out])
     // A library can need functions from those after it.
     .concat(req.link_options)
-    .concat(["-lm"])
+    .concat(["-lm", "-lpthread"])
     .concat(names)
   done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {

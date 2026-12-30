@@ -28,6 +28,7 @@ use compiler.codegen.emit.bridge_funcs.{
 }
 use compiler.codegen.emit.c_functions
 use compiler.codegen.emit.calls as call_emit
+use compiler.codegen.emit.cell_update as cell_update
 use compiler.codegen.emit.closures as closure_emit
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{
@@ -135,6 +136,8 @@ pub fn emit_module(
     prepared_funcs[pf.func_id.id] = pf
   }
 
+  uses_tasks := program_uses_tasks(prepared_funcs, builtins)
+
   // Base context (per-function state will be reset in emit_func)
   intrinsic_table := build_intrinsic_table(builtins)
   base_ctx := EmitCtx.{
@@ -142,6 +145,7 @@ pub fn emit_module(
     builtins,
     env,
     backend,
+    updates_beside_tasks: uses_tasks and program_updates_cells(prepared_funcs, builtins),
     local_map: Dict.new(),
     split_locals: Dict.new(),
     next_local: 0,
@@ -228,19 +232,26 @@ pub fn emit_module(
     .concat(singleton_globals)
     .concat(dense_table_globals)
 
+  type_defs: Vector<TypeDef> = reg.type_defs
+  update_exports: Vector<ExportDef> = []
+
+  if base_ctx.updates_beside_tasks {
+    funcs = .concat(cell_update.functions(type_defs))
+    globals = .concat(cell_update.globals())
+    type_defs = .concat(cell_update.types())
+    update_exports = cell_update.exports()
+  }
+
   // Start function
   start: String? = case anf.init_func_id {
     .Some(fid) => func_sym_map[fid.id],
     .None => .None,
   }
-  type_defs: Vector<TypeDef> = reg.type_defs
 
   // A program that uses any Task.* operation needs the universal task-body
   // entry point and the suspension-intrinsic host imports. Non-task programs
   // carry neither (and the linker's dead-import elimination further trims any
   // task intrinsic the program does not actually call).
-  uses_tasks := program_uses_tasks(prepared_funcs, builtins)
-
   if uses_tasks {
     funcs = .append(emit_task_run_func())
   }
@@ -252,7 +263,7 @@ pub fn emit_module(
   }
   lib_result := emit_lib_exports(anf, reg, func_sym_map, base_ctx)
   funcs = .concat(lib_result.funcs)
-  user_exports := task_exports.concat(lib_result.exports)
+  user_exports := task_exports.concat(update_exports).concat(lib_result.exports)
   extern_imports: Vector<ImportDef> = lib_result.imports
 
   for fid, ext in anf.extern_imports {
@@ -1256,6 +1267,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     builtins: base_ctx.builtins,
     env: base_ctx.env,
     backend: base_ctx.backend,
+    updates_beside_tasks: base_ctx.updates_beside_tasks,
     local_map,
     split_locals: splits,
     next_local: idx,
@@ -3510,6 +3522,11 @@ fn emit_intrinsic_cell_set(
   cell_mono := require_typed_record_atom(args[0], ctx, "emit_intrinsic_cell_set")
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
+
+  if ctx.updates_beside_tasks {
+    buf = .concat(cell_update.refuse_if_in_update(emit_atom(args[0], ctx, [])))
+  }
+
   buf2 := emit_atom(args[0], ctx, buf) // cell ref
   buf3 := emit_cell_value_arg(args[1], inner_mono, sym, ctx, buf2)
   buf3.append(.StructSet(sym, 0)).append(.I32Const(0)).append(.RefI31).append(.LocalSet(result_idx)) // return void
@@ -3526,6 +3543,18 @@ fn emit_intrinsic_cell_update(
   cell_mono := require_typed_record_atom(args[0], ctx, "emit_intrinsic_cell_update")
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
+
+  if ctx.updates_beside_tasks {
+    stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
+      .Call(cell_update.update_function(sym, inner_mono)),
+    )
+    result := if sym == "$Cell_anyref" {
+      emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
+    } else {
+      stored
+    }
+    return store_whole(ctx, result_idx, result)
+  }
 
   // For simplicity, use the universal closure path
   buf2 := emit_atom(args[0], ctx, buf) // cell ref for struct.set target
@@ -3782,6 +3811,14 @@ fn program_uses_tasks(prepared_funcs: Dict<Int, PreparedFunc>, builtins: Builtin
   ids[builtins.method_id("Channel", "send").id] = true
   ids[builtins.method_id("Channel", "recv").id] = true
   ids[builtins.method_id("Channel", "close").id] = true
+  program_calls_any(prepared_funcs, ids)
+}
+
+fn program_updates_cells(prepared_funcs: Dict<Int, PreparedFunc>, builtins: BuiltinRegistry) Bool {
+  program_calls_any(prepared_funcs, Dict.new().set(builtins.method_id("Cell", "update").id, true))
+}
+
+fn program_calls_any(prepared_funcs: Dict<Int, PreparedFunc>, ids: Dict<Int, Bool>) Bool {
   found := false
 
   for k, pf in prepared_funcs {
