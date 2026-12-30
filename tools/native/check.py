@@ -74,8 +74,11 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     os.makedirs(folder, exist_ok=True)
     for f in RUNTIME:
         shutil.copy(f'{HERE}/{f}', folder)
-    if not file:
-        return None
+    return change_file(folder, file, pattern, replacement) if file else None
+
+
+def change_file(folder, file, pattern, replacement):
+    """`pattern` in `file`, where it is once, becomes `replacement`. Gives a reason if that is not possible."""
     with open(f'{folder}/{file}') as f:
         text, count = re.subn(pattern, replacement, f.read())
     if count != 1:

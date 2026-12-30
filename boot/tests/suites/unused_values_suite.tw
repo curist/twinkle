@@ -5,7 +5,6 @@ use @std.testing as runner
 
 use commands.lint
 use compiler.query.analyze
-use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.programs
@@ -37,7 +36,7 @@ fn reported(source: String) Vector<Report>!String {
   text := "${declarations}${source}"
   id := identity.from_path("/tmp/unused_values/main.tw")
   documents := overlay.from_documents([.{ identity: id, text, version: .Some(1) }])
-  state := analyze.new_state(programs.base_env, cache.empty(), documents, "/tmp/unused_values")
+  state := analyze.new_state(programs.base_env, programs.prelude, documents, "/tmp/unused_values")
   state.lint_mode = true
   result := analyze.analyze_module(id, programs.base_env, state)
   errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
