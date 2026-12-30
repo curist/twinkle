@@ -178,7 +178,8 @@ def main():
                 call = next(n for n, line in enumerate(lines[case:], case + 1) if ' c.' in line or '(c.' in line)
                 ended = run(natively([f'{folder}/errors_{name}', which]))
                 calls = re.findall(r'^  at (.*):\d+\)$', ended.stderr, re.M)
-                want = [f'fail (errors.tw:{call}', f'<script> (errors.tw:{last}']
+                stripped = '--strip-debug' in BUILDS[name]
+                want = [] if stripped else [f'fail (errors.tw:{call}', f'<script> (errors.tw:{last}']
                 report(f'{name} trace of {which}', None if calls == want else f'{calls}, wanted {want}\n{ended.stderr}')
 
         def refused(case):
