@@ -1140,6 +1140,10 @@ when everything works natively, but when this holds, measured against the versio
 | Memory while the compiler builds itself | to measure | to measure | clearly less |
 | Abilities | | | programs that stand alone, C libraries, tasks on all cores |
 
+**Speed is a feature,** so it is tested like one. A change that makes a program slower needs a reason, just like one that breaks it. Time depends on what else runs, so the regular
+tests count instructions and objects, against numbers that are kept in the repository. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
+looked at by itself, in all its runs.
+
 The first two rows are where nothing is gained yet. V8 is as fast as clang's code on long runs, so better code alone will not get there: several cores and reuse will.
 They follow step 7 directly (see [native-speed.md](../plans/native-speed.md)) and are part of the goal, not something for later.
 

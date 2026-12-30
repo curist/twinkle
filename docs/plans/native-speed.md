@@ -47,6 +47,12 @@ tasks and channels, and calls to the host or to C. A function has an effect if i
 Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
 rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
 
+## Notice when something gets slower
+
+- [ ] A part of `run_all.py` that counts the instructions of the benchmarks and of the compiler building itself, and compares each with a number in the repository, as
+  `allocation_check.py` does for objects. More than a small margin fails, fewer asks for the new number. Find out first how much the counts differ between runs, and
+  whether they can be read on Linux and in a container
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
