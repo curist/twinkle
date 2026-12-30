@@ -5,6 +5,30 @@
 
 pub type TypeId = .{ id: Int }
 
+/// The type of a value that is only the fields of a record of type `id`: what a function returns
+/// that gives back a new record, see `opt/record_results.tw`. No object of the type exists, and no
+/// program can name it. The environment knows it as the record, so all that is asked about its
+/// fields gets the same answer.
+pub fn fields_type_id(id: TypeId) TypeId {
+  .{ id: -2 - id.id }
+}
+
+/// The number of the type of the record itself.
+pub fn record_type_number(id: TypeId) Int {
+  if id.id < -1 {
+    -2 - id.id
+  } else {
+    id.id
+  }
+}
+
+pub fn is_fields(ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => tid.id < -1,
+    _ => false,
+  }
+}
+
 pub type MonoType = {
   Int,
   Float,

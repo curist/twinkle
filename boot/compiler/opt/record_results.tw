@@ -1,0 +1,619 @@
+//! Lets a function that returns a new record return only its fields. Its callers make the record,
+//! if they need it at all. After
+//! [Constructed product result analysis for Haskell](https://doi.org/10.1017/S0956796803004751).
+//!
+//! **Which functions.** Every value that the function returns is a record that it makes for that,
+//! or the result of a call of such a function.
+//!   - A record that existed before is never taken apart to be returned. That would be work for
+//!     nothing, and the caller would make another one: a record with a NaN is equal to itself only.
+//!     For the same reason nothing in the function may need the record as an object.
+//!   - The fields are few values, where an option is the values that it travels as.
+//!   - Some caller only reads the result, or returns it and has such a caller itself. If all need
+//!     the whole record, they would only make it in more places.
+//!
+//! **There are two functions then.** The new one has the code and returns the fields. The old one
+//! calls it and makes the record. It is for function values and exports, for a `return` of the call
+//! in a function that returns records, and for callers that need the record anyway. Without any of
+//! these it is removed.
+//!
+//! **The stack.** `return f(x)` gives up the frame. A function that returns fields does so for calls
+//! of others that do. One that does not calls the old function there, which keeps one frame. That
+//! cannot add up: to get back to the caller, some function that returns fields would have to
+//! return the result of one that does not.
+//!
+//! **Why here.** This runs after helpers are put in place, which leaves fewer calls, and after
+//! `record_parameters.tw`, whose versions return records as well. It uses the walk of
+//! `records_in_variables.tw`, which tells whether a returned record is made on the way. The calls in
+//! all other functions are changed by the same walk later on: a result is a record that is not
+//! made, so all that is done for these is done for results too.
+//!
+//! **One look at each function** finds those that may fit, and what the callers do with the
+//! results. It follows no record into another one, and it may be wrong about a record, so the walk
+//! decides. If that finds that a record is made, what depends on this function is walked again.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom}
+use compiler.anf_analysis.{op_atoms}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.wasm_layout.{passed_types}
+use compiler.core_ir.{LocalId}
+use compiler.mono_type.{MonoType, fields_type_id}
+use compiler.opt.analysis.{Step, followed_by}
+use compiler.opt.record_parameters.{Added, next_func_id, returning}
+use compiler.opt.record_shapes.{Results, Version}
+use compiler.opt.records_in_variables.{returning_fields}
+use compiler.resolver.{ResolvedEnv}
+use compiler.type_util.{field_types}
+use lib.source.span
+
+// The most values that a function returns for the fields of a record.
+max_VALUES := 6
+
+/// The module with the functions that return fields at the end. `walks` is how often one was made.
+pub type Returning = .{ module: AnfModule, results: Results, walks: Int }
+
+/// `added` is the module with the second versions of functions.
+pub fn return_fields(added: Added, env: ResolvedEnv, builtins: BuiltinRegistry) Returning {
+  module := added.module
+  r := Returning.{
+    module,
+    results: .{ by_id: Dict.new(), read_in: Dict.new(), done: Dict.new() },
+    walks: 0,
+  }
+  places := may_fit(module, env)
+  if places.len() == 0 {
+    return r
+  }
+  looks: Dict<Int, Look> = Dict.new()
+  for f in module.functions {
+    k := look_at(f, places)
+    if k.sites.len() > 0 or places.has(f.func_id.id) {
+      looks[f.func_id.id] = k
+    }
+  }
+  versions: Dict<Int, Version> = Dict.new()
+  sources: Dict<Int, Int> = Dict.new()
+  for id, v in added.versions {
+    if places.has(id) {
+      // This was walked, so a record that it returns may be a variable that tells whether it is
+      // made. The function that it was made of has the same calls.
+      looks[v.func_id.id] = looks[id].unwrap()
+      versions[v.func_id.id] = v
+      sources[v.func_id.id] = id
+    }
+  }
+  c := Choice.{ looks, others: added.others, chosen: Dict.new() }
+  for id in places.keys() {
+    if looks[id].unwrap().fits {
+      c.chosen[id] = true
+    }
+  }
+  c = .settled()
+
+  next := next_func_id(module)
+  for id in c.chosen.keys() {
+    r.results.by_id[id] = .{ id: next }
+    next = .inc()
+  }
+  made: Dict<Int, AnfFunctionDef> = Dict.new()
+  for true {
+    wrong := false
+    for id in c.chosen.keys() {
+      if !made.has(id) {
+        source := sources[id].unwrap_or(id)
+        f := module.functions[places[source].unwrap()]
+        f.body = returning(f.body, source)
+        r.walks = .inc()
+        made_one := returning_fields(
+          f,
+          r.results.by_id[id].unwrap(),
+          versions[id],
+          env,
+          builtins,
+          added.versions,
+          r.results.by_id,
+        )
+        case made_one {
+          .Some(g) => made[id] = g,
+          .None => {
+            c.chosen = .remove(id)
+            wrong = true
+          },
+        }
+      }
+    }
+    if !wrong {
+      break
+    }
+    c = .settled()
+    left_out: Dict<Int, Bool> = Dict.new()
+    for id in r.results.by_id.keys() {
+      if !c.chosen.has(id) {
+        r.results.by_id = .remove(id)
+        left_out[id] = true
+      }
+    }
+    for id in made.keys() {
+      calls_one := looks[id].unwrap().sites.any(fn(s) { left_out.has(s.callee) })
+      if left_out.has(id) or calls_one {
+        made = .remove(id)
+      }
+    }
+  }
+
+  for id, g in made {
+    place := places[id].unwrap()
+    r.module.functions[place] = making_the_record(module.functions[place], g, env)
+    r.module.functions = .append(g)
+    r.results.done[id] = true
+    r.results.done[g.func_id.id] = true
+  }
+  for id, k in looks {
+    if !made.has(id) and k.sites.any(fn(s) { made.has(s.callee) and s.is_read() }) {
+      r.results.read_in[id] = true
+    }
+  }
+  r
+}
+
+// The functions that return a record with few values in its fields, with their places.
+fn may_fit(module: AnfModule, env: ResolvedEnv) Dict<Int, Int> {
+  known: Dict<Int, Bool> = Dict.new()
+  out: Dict<Int, Int> = Dict.new()
+  for f, i in module.functions {
+    case f.return_ty {
+      .Named(tid, args) => {
+        plain := args.len() == 0
+        fits := if plain and known.has(tid.id) {
+          known[tid.id].unwrap()
+        } else {
+          has_few_values(f.return_ty, env)
+        }
+        if plain {
+          known[tid.id] = fits
+        }
+        if fits and !f.is_init {
+          out[f.func_id.id] = i
+        }
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+fn has_few_values(ty: MonoType, env: ResolvedEnv) Bool {
+  types := case field_types(env, ty) {
+    .Some(ts) => ts,
+    .None => return false,
+  }
+  if types.len() == 0 or types.len() > max_VALUES {
+    return false
+  }
+  count := 0
+  for t in types {
+    count = count + passed_types(t, env).len()
+  }
+  count <= max_VALUES
+}
+
+// The function that calls `g` and makes the record of its fields.
+fn making_the_record(f: AnfFunctionDef, g: AnfFunctionDef, env: ResolvedEnv) AnfFunctionDef {
+  (tid, args) := case f.return_ty {
+    .Named(t, a) => (t, a),
+    _ => error("record results: not a record"),
+  }
+  next := 0
+  for p in f.params {
+    next = .max(p.local.id + 1)
+  }
+  given := LocalId.{ id: next }
+  types: Dict<Int, MonoType> = Dict.new()
+  types[given.id] = g.return_ty
+  passed := collect p in f.params {
+    Atom.ALocal(p.local)
+  }
+  call := AnfOp.ACall(.AGlobalFunc(g.func_id), passed)
+  steps: Vector<Step> = [.{ local: given, op: call, span: span.unknown() }]
+  atoms: Vector<FieldAtom> = []
+  for t, i in field_types(env, f.return_ty).unwrap() {
+    local := LocalId.{ id: next + 1 + i }
+    types[local.id] = t
+    steps = .append(
+      .{
+        local,
+        op: .ARecordGet(.ALocal(given), .{ id: i }, fields_type_id(tid)),
+        span: span.unknown(),
+      },
+    )
+    atoms = .append(.{ field: .{ id: i }, value: .ALocal(local) })
+  }
+  record := LocalId.{ id: next + 1 + atoms.len() }
+  types[record.id] = f.return_ty
+  steps = .append(.{ local: record, op: .ARecord(tid, atoms), span: span.unknown() })
+  f.op_result_mono = types
+  f.body = followed_by(steps, .Atom(.ALocal(record)))
+  f
+}
+
+// ── One look at a function ──────────────────────────────────────────
+// A place where a record comes from: a call of a function that may fit, or one that makes it, which
+// has the callee -1. `whole` tells whether something may need the record as an object. `is_copy` is
+// said of a site that stands for another one, see `gets_one_of`.
+type Site = .{ callee: Int, whole: Bool, returned: Bool, is_copy: Bool }
+
+// The code is followed in its order. A variable that is not in `held` has a value from elsewhere.
+type Look = .{
+  places: Dict<Int, Int>,
+  types: Dict<Int, MonoType>,
+  sites: Vector<Site>,
+  held: Held,
+  // The variables that were assigned so far, and the sites that were needed whole, in the order of
+  // the code.
+  assigned: Vector<Int>,
+  wholes: Vector<Int>,
+  // The variables in loops that were needed whole, with `since` at that place.
+  needed: Vector<(Int, Int)>,
+  loops: Vector<Exits>,
+  fits: Bool,
+}
+
+// Where the record in a variable may come from, and how many assignments there were when the
+// variable got it. `whole` has the sites whose record may be needed whole on the way here. Only a
+// function that may fit has to know these.
+type Held = .{ sites: Dict<Int, Vector<Int>>, since: Dict<Int, Int>, whole: Dict<Int, Bool> }
+
+// What the variables hold where a loop is left, and where a round ends.
+type Exits = .{ left: Vector<Held>, next: Vector<Held> }
+
+fn look_at(f: AnfFunctionDef, places: Dict<Int, Int>) Look {
+  k := Look.{
+    places,
+    types: f.op_result_mono,
+    sites: [],
+    held: .{ sites: Dict.new(), since: Dict.new(), whole: Dict.new() },
+    assigned: [],
+    wholes: [],
+    needed: [],
+    loops: [],
+    fits: places.has(f.func_id.id),
+  }
+  (k1, end) := k.look(f.body)
+  case end {
+    .Value(a) => k1.returns(a),
+    .Gone => k1,
+  }
+}
+
+// How a body ends. After `Gone` nothing follows.
+type End = { Value(Atom), Gone }
+
+fn look(k: Look, expr: AnfExpr) (Look, End) {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        k = .look_at_op(local, op)
+        expr = rest
+      },
+      .Atom(a) => return (k, .Value(a)),
+      .Return(.Some(a)) => return (k.returns(a), .Gone),
+      .Return(.None) => return (k, .Gone),
+      .Break(a) => {
+        k = .needs(a.unwrap_or(.ALitVoid))
+        k.loops[k.loops.len() - 1].left = .append(k.held)
+        return (k, .Gone)
+      },
+      .Continue => {
+        k.loops[k.loops.len() - 1].next = .append(k.held)
+        return (k, .Gone)
+      },
+    }
+  }
+  (k, .Gone)
+}
+
+fn look_at_op(k: Look, local: LocalId, op: AnfOp) Look {
+  case op {
+    .ARecord(_, fields) => {
+      for f in fields {
+        k = .needs(f.value)
+      }
+      k.comes_from(local, -1)
+    },
+    .ARecordUpdate(_, _, value, _) => k.needs(value).comes_from(local, -1),
+    .ARecordGet(_, _, _) => k,
+    .ACall(callee, args) => {
+      for a in args {
+        k = .needs(a)
+      }
+      case callee {
+        .AGlobalFunc(f) => if k.places.has(f.id) {
+          k.comes_from(local, f.id)
+        } else {
+          k
+        },
+        _ => k.needs(callee),
+      }
+    },
+    .AInit(a) => k.gets(local, k.sites_of(a)),
+    .AAssign(to, a) => {
+      sites := k.sites_of(a)
+      if sites.is_none() and !k.held.sites.has(to.id) {
+        return k
+      }
+      k.assigned = .append(to.id)
+      k.gets(to, sites)
+    },
+    .AIf(_, a, b) => k.look_at_ways(local, [a, b]),
+    .AMatch(s, arms) => k
+      .needs(s)
+      .look_at_ways(
+        local,
+        collect arm in arms {
+          arm.body
+        },
+      ),
+    .ALoop(body) => k.look_at_loop(body),
+    _ => op_atoms(op).fold(k, needs),
+  }
+}
+
+// Where the record that `a` holds may come from, if all of that is known. For a value of type
+// `Never` that is nowhere.
+fn sites_of(k: Look, a: Atom) Vector<Int>? {
+  case a {
+    .ALocal(l) => case k.held.sites[l.id] {
+      .Some(sites) => .Some(sites),
+      .None => if k.types[l.id] == .Some(.Never) {
+        .Some([])
+      } else {
+        .None
+      },
+    },
+    _ => .None,
+  }
+}
+
+fn comes_from(k: Look, local: LocalId, callee: Int) Look {
+  k.sites = .append(.{ callee, whole: false, returned: false, is_copy: false })
+  k.held.sites[local.id] = [k.sites.len() - 1]
+  k
+}
+
+fn gets(k: Look, local: LocalId, sites: Vector<Int>?) Look {
+  case sites {
+    .Some(s) => {
+      k.held.sites[local.id] = s
+      k.held.since[local.id] = k.assigned.len()
+    },
+    .None => if k.held.sites.has(local.id) {
+      k.held.sites = .remove(local.id)
+    },
+  }
+  k
+}
+
+fn needs(k: Look, a: Atom) Look {
+  case a {
+    .ALocal(l) => case k.held.sites[l.id] {
+      .Some(sites) => {
+        if k.loops.len() > 0 {
+          k.needed = .append((l.id, k.held.since[l.id].unwrap_or(0)))
+        }
+        k.needed_whole(sites)
+      },
+      .None => k,
+    },
+    _ => k,
+  }
+}
+
+fn needed_whole(k: Look, sites: Vector<Int>) Look {
+  for i in sites {
+    k.sites[i].whole = true
+    if k.fits and !k.held.whole.has(i) {
+      k.held.whole[i] = true
+      k.wholes = .append(i)
+    }
+  }
+  k
+}
+
+fn returns(k: Look, a: Atom) Look {
+  case k.sites_of(a) {
+    .Some(sites) => {
+      for i in sites {
+        k.sites[i].returned = true
+        k.fits = k.fits and !k.held.whole.has(i)
+      }
+    },
+    .None => k.fits = false,
+  }
+  k
+}
+
+fn together(a: Vector<Int>?, b: Vector<Int>?) Vector<Int>? {
+  case (a, b) {
+    (.Some(x), .Some(y)) => .Some(x.concat(y.filter(fn(i) { !x.contains(i) }))),
+    _ => .None,
+  }
+}
+
+fn look_at_ways(k: Look, local: LocalId, ways: Vector<AnfExpr>) Look {
+  before := k.held
+  first := k.assigned.len()
+  first_whole := k.wholes.len()
+  results: Vector<Vector<Int>?> = []
+  ends: Vector<Held> = []
+  for way in ways {
+    k.held = before
+    (k1, end) := k.look(way)
+    k = k1
+    case end {
+      .Value(a) => {
+        results = .append(k.sites_of(a))
+        ends = .append(k.held)
+      },
+      .Gone => {},
+    }
+  }
+  k.held = before
+  k = .with_wholes(first_whole, ends)
+  if ends.len() > 0 {
+    for i in first..k.assigned.len() {
+      x := k.assigned[i]
+      k = .gets_one_of(.{ id: x }, ends.map(fn(e) { e.sites[x] }), ends)
+    }
+  }
+  k.gets_one_of(local, results, ends)
+}
+
+// The variable has one of `values`, each at the end of its way. A record that was needed whole on
+// another way only was not needed on this one, so it is another site from here on.
+fn gets_one_of(k: Look, local: LocalId, values: Vector<Vector<Int>?>, ways: Vector<Held>) Look {
+  all: Vector<Int>? = .Some([])
+  for value, n in values {
+    of_way := case value {
+      .Some(sites) => sites,
+      .None => return k.gets(local, .None),
+    }
+    for site, i in of_way {
+      if k.held.whole.has(site) and !ways[n].whole.has(site) {
+        copy := Site.{ callee: k.sites[site].callee, whole: false, returned: false, is_copy: true }
+        k.sites = .append(copy)
+        of_way[i] = k.sites.len() - 1
+      }
+    }
+    all = together(all, .Some(of_way))
+  }
+  k.gets(local, all)
+}
+
+// Adds what was needed whole on one of the ways to here.
+fn with_wholes(k: Look, first: Int, ways: Vector<Held>) Look {
+  for n in first..k.wholes.len() {
+    i := k.wholes[n]
+    if ways.any(fn(w) { w.whole.has(i) }) {
+      k.held.whole[i] = true
+    }
+  }
+  k
+}
+
+fn look_at_loop(k: Look, body: AnfExpr) Look {
+  before := k.held
+  first := k.assigned.len()
+  first_whole := k.wholes.len()
+  k.loops = .append(.{ left: [], next: [] })
+  (k1, end) := k.look(body)
+  k = k1
+  exits := k.loops[k.loops.len() - 1]
+  k.loops = .drop_last()
+  case end {
+    .Value(_) => exits.next = .append(k.held),
+    .Gone => {},
+  }
+
+  // What a round needs of what it starts with, it needs of what the one before left.
+  k.held.whole = before.whole
+  for (x, since) in k.needed {
+    if since <= first {
+      for next in exits.next {
+        k = .needed_whole(next.sites[x].unwrap_or([]))
+      }
+    }
+  }
+  if k.loops.len() == 0 {
+    k.needed = []
+  }
+
+  needed := k.held.whole
+
+  // Where the loop is left, a variable that the round has not assigned has what it had before, or
+  // what a round left.
+  k.held = before
+  k.held.whole = needed
+  k = .with_wholes(first_whole, exits.left.concat(exits.next))
+  changed := k.assigned.slice(first, k.assigned.len())
+  for x in changed {
+    after: Vector<Int>? = .Some([])
+    for left in exits.left {
+      after = together(after, left.sites[x])
+      if left.since[x].unwrap_or(0) <= first {
+        after = exits.next.map(fn(next) { next.sites[x] }).fold(after, together)
+      }
+    }
+    k = .gets(.{ id: x }, after)
+  }
+  k
+}
+
+fn is_read(s: Site) Bool {
+  !s.whole and !s.returned and !s.is_copy
+}
+
+// ── Which functions fit together ────────────────────────────────────
+type Choice = .{
+  looks: Dict<Int, Look>,
+  // For both versions of a function the other one.
+  others: Dict<Int, Int>,
+  chosen: Dict<Int, Bool>,
+}
+
+fn settled(c: Choice) Choice {
+  c.with_known_results().with_readers()
+}
+
+fn is_chosen(c: Choice, id: Int) Bool {
+  c.chosen.has(id) and c.others[id].map(fn(o) { c.chosen.has(o) }).unwrap_or(true)
+}
+
+// Leaves out what returns the result of a function that is not chosen.
+fn with_known_results(c: Choice) Choice {
+  found := true
+  for found {
+    found = false
+    for id in c.chosen.keys() {
+      sites := c.looks[id].unwrap().sites
+      is_known := c.is_chosen(id)
+        and sites.all(fn(s) { !s.returned or s.callee < 0 or c.is_chosen(s.callee) })
+      if !is_known {
+        c.chosen = .remove(id)
+        found = true
+      }
+    }
+  }
+  c
+}
+
+// Leaves out what no caller only reads. A function inside of another one that uses variables of it is
+// never called directly, so none of these is left, and the two functions of `making_the_record` need
+// nothing but their parameters.
+fn with_readers(c: Choice) Choice {
+  open: Vector<Int> = []
+  for _, k in c.looks {
+    for s in k.sites {
+      if s.is_read() {
+        open = .append(s.callee)
+      }
+    }
+  }
+  read: Dict<Int, Bool> = Dict.new()
+  for open.len() > 0 {
+    id := open[open.len() - 1]
+    open = .drop_last()
+    if c.chosen.has(id) and !read.has(id) {
+      read[id] = true
+      for s in c.looks[id].unwrap().sites {
+        if s.returned {
+          open = .append(s.callee)
+        }
+      }
+      case c.others[id] {
+        .Some(other) => open = .append(other),
+        .None => {},
+      }
+    }
+  }
+  c.chosen = read
+  c
+}

@@ -1741,6 +1741,72 @@ top 1 2
 7 8 0.5
 10 45 0.5
 6 7 0.5
+== records/from_calls.tw
+chain 1: true true true false 3
+meeting 1: [true] true
+rounds 1: [false, true, false]
+existing 1: true false true false
+inside 1: true true false true true
+swapped 1: false true true false
+parts 1: 2 3 0
+tuples 1: false -1 true true true false
+states 1: [7] [7, 1] [7, 1, 1, 2] [1, 1] [7, 1, 1] [7, 1, 1, 9] 0 1 3 2
+sharing 1: [1, 2, 3] [1, 2, 3, 1] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 1: negative
+deferring 1: (3.5 1) [round 0, end of 1]
+closures 1: [(NaN 1), (NaN 3), (0.5 1)] true false true
+choose 1: b 2 0
+arms 1: (NaN 1) 1
+chain 2: true true true false 4
+meeting 2: [true, true] true
+rounds 2: [false, true, false, true]
+existing 2: true false true false
+inside 2: true true false true true
+swapped 2: true false false true
+parts 2: 3 0 1
+tuples 2: true 2 false true true true
+states 2: [7] [7, 1, 2] [7, 1, 2, 1, 2] [1, 1, 2] [7, 1, 2, 1] [7, 1, 2, 1, 9] 0 2 4 2
+sharing 2: [2, 2, 3] [1, 2, 3, 2] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 2: (NaN 2)
+deferring 2: (2.5 0) [round 0, end of 1, end of 2]
+closures 2: [(NaN 2), (NaN 5), (0.5 2)] true false true
+choose 2: a 1 0
+arms 2: (1.25 3) 1
+chain 3: true true true false 5
+meeting 3: [true] true
+rounds 3: [false, true, false, true, true]
+existing 3: true false true false
+inside 3: true true false true true
+swapped 3: false true true false
+parts 3: 3 1 1
+tuples 3: false -1 true true true false
+states 3: [7] [7, 1, 2, 3] [7, 1, 2, 3, 1, 2] [1, 1, 2, 3] [7, 1, 2, 3, 1] [7, 1, 2, 3, 1, 9] 0 3 5 2
+sharing 3: [3, 2, 3] [1, 2, 3, 3] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 3: (NaN 4)
+deferring 3: (1.5 40) [round 0, end of 1, end of 2, round 0, round 1, end of 3]
+closures 3: [(NaN 3), (NaN 7), (0.5 3)] true false true
+choose 3: b 2 0
+arms 3: (1.25 4) 3
+six 6
+six 6
+chain 4: true true true false 6
+six 6
+meeting 4: [true, true] true
+six 6
+rounds 4: [false, true, false, true, true, false]
+existing 4: true false true false
+inside 4: true true true true true
+swapped 4: true false false true
+parts 4: 3 2 1
+tuples 4: true 4 false true true true
+states 4: [7] [7, 1, 2, 3, 4] [7, 1, 2, 3, 4, 1, 2] [1, 1, 2, 3, 4] [7, 1, 2, 3, 4, 1] [7, 1, 2, 3, 4, 1, 9] 0 4 6 2
+sharing 4: [4, 2, 3] [1, 2, 3, 4] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+six 6
+early 4: (NaN 6)
+deferring 4: (1.5 40) [round 0, end of 1, end of 2, round 0, round 1, end of 3, round 0, round 1, end of 4]
+closures 4: [(NaN 4), (NaN 9), (0.5 4)] true false true
+choose 4: a 1 0
+arms 4: (1.25 5) 4
 == records/inside_another_in_loop.tw
 9
 8

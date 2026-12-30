@@ -23,7 +23,7 @@ use compiler.codegen.wasm_plan_types.{
   CaptureEntry, DenseTableEntry, FuncSigEntry, ModuleGlobalEntry, StringPoolEntry, WasmTypeRegistry,
 }
 use compiler.core_ir.{FuncId}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType, TypeId, is_fields}
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
 use compiler.type_util.{subst_type_params}
 
@@ -288,6 +288,10 @@ fn ensure_boundary_imports(reg: WasmTypeRegistry) WasmTypeRegistry {
 // ── Type registration ───────────────────────────────────────────────
 fn register_mono(reg: WasmTypeRegistry, ty: MonoType, ctx: BackendContext) WasmTypeRegistry {
   env := ctx.env
+  if is_fields(ty) {
+    // There is no struct for it.
+    return register_mono_dependencies(reg, ty, ctx)
+  }
   case ty {
     .Never => reg,
     .ErrorType => reg,

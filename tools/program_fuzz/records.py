@@ -229,6 +229,8 @@ class Var:
 class Scope(dict):
     """Name -> Var. `returns` is the type for `return`, or None at the top level."""
     returns, loop, blocks, itself, depth = None, False, True, None, 0
+    makes = False                                              # whether every way out returns a new record
+    partner = None                                             # a function that calls back, as its last step
     fields_only = ()                                           # record parameters that only `itself` uses whole
 
     def inner(self, **changes):
@@ -238,7 +240,7 @@ class Scope(dict):
 
     def closure(self, returns):
         """What a function inside captures cannot be assigned there."""
-        new = self.inner(returns=returns, loop=False, blocks=True, itself=None)
+        new = self.inner(returns=returns, loop=False, blocks=True, itself=None, makes=False)
         for name, v in new.items():
             new[name] = Var(v.type, v.whole, False)
         return new
@@ -251,6 +253,7 @@ class Code:
         self.r, self.types, self.names = r, Types(r), 0
         self.records = list(self.types.fields)
         self.functions = []                                    # (name, types of the parameters, result)
+        self.makers = []                                       # those that always return a new record
 
     def new(self, prefix):
         self.names += 1
@@ -364,7 +367,22 @@ class Code:
                 args.append(self.record(p, s, 1))
             else:
                 args.append(self.variable(p, s) or self.expr(p, s, 1))
-        return self.applied(name, args)
+        return self.applied(s.partner if s.partner and self.chance(.5) else name, args)
+
+    def made(self, t, s):
+        """A record of the type that no one else has: a new one, or that of a function which made it."""
+        makers = [m for m in self.makers if m[2] == t]
+        if s.itself and s.makes and self.chance(.4):
+            return self.itself(s)
+        if makers and self.chance(.5):
+            return self.asked(self.r.choice(makers), s)
+        return self.record(t, s)
+
+    def asked(self, function, s):
+        """A call with a small depth."""
+        name, params, _ = function
+        return self.applied(name, [(str(n := self.r.randrange(4)),) * 2 if p == 'Int' and not k else self.expr(p, s, 1)
+                                   for k, p in enumerate(params)])
 
     def literal(self, t):
         r, n = self.r, self.r.randrange(5)
@@ -446,7 +464,7 @@ class Code:
 
     # Statements
 
-    def value(self, t, s, ind, put, d=0):
+    def value(self, t, s, ind, put, d=0, makes=False):
         """A block that ends in a value, which may come from branches. `put` makes the statement of
         Python that takes the value."""
         k = self.r.randrange(10) if d < 2 else 9
@@ -454,7 +472,7 @@ class Code:
 
         def branch(scope):
             T, P = self.statements(scope, ind + ' ', self.r.randrange(2))
-            a, b = self.value(t, scope, ind + ' ', put, d + 1)
+            a, b = self.value(t, scope, ind + ' ', put, d + 1, makes)
             return T + a, P + b
         if k < 3:
             c = self.expr('Bool', s, 1)
@@ -476,7 +494,15 @@ class Code:
             (a, p), (b, q) = branch(inside), branch(s.inner())
             return ([f'case {text} {{', f'.Some({x}) => {{', *a, '},', '.None => {', *b, '},', '}'],
                     [f'{ind}{y} = {model}', f'{ind}if {y}:', f'{ind} {x} = {y}.v', *p, f'{ind}else:', *q])
-        if s.itself and t == s.itself[2] and self.chance(.5):
+        if makes:
+            a = self.made(t, s)
+            if self.chance(.35):
+                # It has a name first, and is looked at or changed.
+                r, inside = self.new('r'), s.inner()
+                inside[r] = Var(t, self.chance(.3))
+                T, P = self.statements(inside, ind, self.r.randrange(3))
+                return [f'{r}: {t} = {a[0]}', *T, r], [f'{ind}{r} = {a[1]}', *P, ind + put(r)]
+        elif s.itself and t == s.itself[2] and self.chance(.5):
             a = self.itself(s)
         else:
             a = self.variable(t, s) if self.chance(.4) else None
@@ -531,7 +557,7 @@ class Code:
 
     def statement(self, s, ind):
         forms = dict(let=5, scalar=2, update=5, deep=2, swap=3, assign=3, branch=4, loop=4 if s.depth < 3 else 0,
-                     show=2, stale=3, alias=2, twice=1, itself=3, same=2, keep=3, closure=2, leave=2, recursion=2 if s.itself else 0)
+                     show=2, stale=3, alias=2, twice=1, itself=3, same=2, keep=3, closure=2, leave=2, result=5 if self.makers else 0, recursion=2 if s.itself else 0)
         for _ in range(20):
             form = self.r.choices(list(forms), list(forms.values()))[0]
             if done := getattr(self, f'do_{form}')(s, ind):
@@ -806,9 +832,24 @@ class Code:
             if way != 'return':
                 return [f'if {c[0]} {{ {way} }}'], [f'{ind}if {c[1]}: {way}']
             inside = s.inner(blocks=False)
-            a = self.variable(s.returns, s) if self.chance(.5) else None
+            a = self.made(s.returns, inside) if s.makes else self.variable(s.returns, s) if self.chance(.5) else None
             a = a or self.expr(s.returns, inside, 1)
             return [f'if {c[0]} {{ return {a[0]} }}'], [f'{ind}if {c[1]}: return {a[1]}']
+
+    def do_result(self, s, ind):
+        """A new record from a function, of which often only the fields are used, or nothing."""
+        maker = self.r.choice(self.makers)
+        t, a = maker[2], self.asked(maker, s.inner(blocks=False))
+        names = [r for r in self.assignable(s, lambda have: have == t)]
+        if names and self.chance(.4):
+            r = self.r.choice(names)
+            return [f'{r} = {a[0]}'], [f'{ind}{r} = {a[1]}']
+        if self.chance(.1):
+            return [f'_ := {a[0]}'], [ind + a[1]]
+        r = self.new('r')
+        T, P = [self.declare(r, t, a, s, self.chance(.35))], [f'{ind}{r} = {a[1]}']
+        b, c = self.shown(s, .3, [r])
+        return T + [f'println("r {b}")'], P + [f'{ind}out("r", {c})']
 
     def do_recursion(self, s, ind):
         t = s.itself[2]
@@ -822,7 +863,7 @@ class Code:
         """Statements and a last value. A `defer` runs after that value is known."""
         def rest(ind):
             T, P = self.statements(s, ind, n)
-            a, b = self.value(t, s, ind, 'return {}'.format)
+            a, b = self.value(t, s, ind, 'return {}'.format, makes=s.makes)
             return T + a, P + b
         return self.deferring(s, ind, rest) if s and self.chance(.15) else rest(ind)
 
@@ -834,16 +875,20 @@ class Code:
             params[self.new('r' if t in self.records else 'v' if '<' in t else t[0].lower())] = t
         s = Scope()
         types = list(params.values())
+        makes = self.chance(.6)
+        if makes:
+            # A type of more values than travel as results is here now and then.
+            result = min(self.r.sample(self.records, 2), key=lambda t: len(self.types.fields[t]))
         recursive = self.chance(.6)
         fields_only = recursive and self.chance(.6)
         if recursive:
             params = {'n': 'Int', **params}
             types = ['Int'] + types
-            result = self.r.choice([result, types[1]])
+            result = result if makes else self.r.choice([result, types[1]])
         for p, t in params.items():
             s[p] = Var(t, not fields_only and self.chance(.6) or t not in self.records, p != 'n')
         s.fields_only = [p for p, t in params.items() if fields_only and t in self.records]
-        s.returns = result
+        s.returns, s.makes = result, makes
         T = [f'fn {name}({", ".join(f"{p}: {t}" for p, t in params.items())}) {result} {{']
         P = [f'def {name}({", ".join(params)}):', ' tick(5)']
         if recursive:
@@ -856,13 +901,29 @@ class Code:
                 t, p = self.statements(last, '  ', self.r.randrange(3))
                 if found := self.same_ones(last, 6):
                     t, p = t + found[0], p + [f'  {found[1][0]}']
-            a = self.variable(result, last) or self.expr(result, last, 1)
+            a = self.record(result, last, 1) if makes else self.variable(result, last) or self.expr(result, last, 1)
             T += ['if n <= 0 {', *t, f'return {a[0]}', '}']
             P += [' if n <= 0:', *p, f'  return {a[1]}']
             s.itself = name, types, result
+            if makes and self.chance(.4):
+                s.partner = self.new('f')
+            given = s.inner()
         t, p = self.body(s, result, ' ', self.r.choice([0, 1, 2, 3, 5]))
+        T, P = T + t + ['}'], P + p
         self.functions.append((name, types, result))
-        return T + t + ['}'], P + p
+        if makes:
+            self.makers.append((name, types, result))
+        if s.partner:
+            a, b = (self.record(result, given, 1) for _ in range(2))
+            c = self.expr('Bool', given.inner(blocks=False), 1)
+            back = self.applied(name, [('n - 1',) * 2] + [(x, x) for x in list(params)[1:]])
+            T += [T[0].replace(name, s.partner, 1), f'if n <= 0 {{ return {a[0]} }}', f'if {c[0]} {{ return {b[0]} }}',
+                  self.r.choice(['', 'return ']) + back[0], '}']
+            P += [P[0].replace(name, s.partner, 1), ' tick(5)', f' if n <= 0: return {a[1]}', f' if {c[1]}: return {b[1]}',
+                  f' return {back[1]}']
+            self.functions.append((s.partner, types, result))
+            self.makers.append((s.partner, types, result))
+        return T, P
 
     def program(self):
         """The texts of the files, and the model."""

@@ -5,7 +5,7 @@
 
 use compiler.contracts.{BuiltinContract}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ResolvedTypeParam}
+use compiler.resolver.{ResolvedEnv, ResolvedTypeParam}
 
 /// The types that `ty` is directly made of.
 pub fn type_parts(ty: MonoType) Vector<MonoType> {
@@ -229,5 +229,24 @@ pub fn contains_var(ty: MonoType) Bool {
     .Optional(inner) => contains_var(inner),
     .Result(ok, err) => contains_var(ok) or contains_var(err),
     _ => false,
+  }
+}
+
+/// The types of the fields of `ty`, if it is a record.
+pub fn field_types(env: ResolvedEnv, ty: MonoType) Vector<MonoType>? {
+  case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, params, fields)) => .Some(
+        collect f in fields {
+          if params.len() == 0 {
+            f.ty
+          } else {
+            subst_type_params(f.ty, params, args)
+          }
+        },
+      ),
+      _ => .None,
+    },
+    _ => .None,
   }
 }

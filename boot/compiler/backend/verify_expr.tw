@@ -280,13 +280,21 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
         try ctx.verify_atom_use(field.value, "record field")
       }
 
-      try ctx.require_result_repr(result_info, [.TypedRef(.Void)], "record literal result")
+      try ctx.require_result_repr(
+        result_info,
+        [.TypedRef(.Void), .SplitFields(.Void)],
+        "record literal result",
+      )
       try ctx.verify_record_field_payloads(result_info, fields, "record field")
       .Ok({})
     },
     .ARecordGet(target, fid, _) => {
       try ctx.verify_atom_use(target, "record get target")
-      try ctx.require_local_repr_if_local(target, [.TypedRef(.Void)], "record get target")
+      try ctx.require_local_repr_if_local(
+        target,
+        [.TypedRef(.Void), .SplitFields(.Void)],
+        "record get target",
+      )
       ctx.verify_record_get_result_repr(result_info, target, fid)
     },
     .ARecordUpdate(base, fid, value, _) => {
@@ -1551,6 +1559,10 @@ fn repr_matches_category(actual: ReprKind, expected: ReprKind) Bool {
       .SplitSum(_) => true,
       _ => false,
     },
+    .SplitFields(_) => case actual {
+      .SplitFields(_) => true,
+      _ => false,
+    },
     .TypedVec(_) => case actual {
       .TypedVec(_) => true,
       _ => false,
@@ -1647,6 +1659,7 @@ fn repr_is_typed_value(repr: ReprKind) Bool {
     .TypedRef(_) => true,
     .TypedSum(_) => true,
     .SplitSum(_) => true,
+    .SplitFields(_) => true,
     .ClosureRef => true,
     _ => false,
   }

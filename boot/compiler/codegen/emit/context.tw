@@ -23,9 +23,11 @@ pub type LocalEntry = .{
   split: SplitLocals?,
 }
 
-/// The locals of a value held in parts, in the order of `part_types`. `tag` is the first of
-/// them and `whole`, with the object or null, the last.
-pub type SplitLocals = .{ sum: WasmSumLayout, tag: Int, whole: Int }
+/// The locals of a value held in parts, whose types are `types`. For an enum these are its
+/// `part_types`: `tag` is the first of them and `whole`, with the object or null, the last. The
+/// fields of a record have neither tag nor object, so `tag` and `whole` are only the first and the
+/// last local, and `sum` has no variants.
+pub type SplitLocals = .{ sum: WasmSumLayout, types: Vector<ValType>, tag: Int, whole: Int }
 
 /// What a value looks like on the stack.
 pub type Form = {

@@ -41,10 +41,10 @@ use compiler.codegen.wasm_layout.{travels_in_parts}
 use compiler.core_ir.{CorePattern, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies, map_bodies}
-use compiler.opt.record_facts.{field_types}
 use compiler.opt.record_shapes.{Handed, OwnCall, Shape, Version}
 use compiler.opt.records_in_variables.{SecondVersion, second_version}
 use compiler.resolver.{ResolvedEnv}
+use compiler.type_util.{field_types}
 
 // The most operations in a function that gets a second version.
 max_SIZE := 400
@@ -97,7 +97,7 @@ pub fn add_second_versions(module: AnfModule, env: ResolvedEnv, builtins: Builti
   added
 }
 
-fn next_func_id(module: AnfModule) Int {
+pub fn next_func_id(module: AnfModule) Int {
   next := 0
   for f in module.functions {
     next = .max(f.func_id.id + 1)
@@ -612,7 +612,8 @@ pub fn without_frames(added: Added, f: AnfFunctionDef) AnfFunctionDef {
   f
 }
 
-fn returning(expr: AnfExpr, other: Int) AnfExpr {
+/// `expr` with a `return` where its last step is a call of the function `other`.
+pub fn returning(expr: AnfExpr, other: Int) AnfExpr {
   case expr {
     .Let(local, op, sp, .Atom(.ALocal(result))) => cond {
       result.id != local.id => expr,

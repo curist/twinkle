@@ -2,16 +2,21 @@
 
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFieldAtom}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
-use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.emit.context.{EmitCtx, Expected, SplitLocals, expected}
 use compiler.codegen.emit.defaults.{emit_default_value}
-use compiler.codegen.emit.layout_helpers.{find_field_index, record_layout_of_ctx}
+use compiler.codegen.emit.layout_helpers.{
+  find_field_index, get_sum_layout_ctx, record_layout_of_ctx,
+}
+use compiler.codegen.emit.split_values.{load_parts, load_whole, split_locals, store_parts}
 use compiler.codegen.wasm_ir.{Instr, ValType}
-use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.codegen.wasm_layout.{passed_types, travels_in_parts, val_type_of_mono}
 use compiler.core_ir.{FieldId}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.type_util.{field_types}
 
 pub type RecordEmitFns = .{
   emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
+  emit_atom_in_parts: fn(PreparedAtom, Expected, EmitCtx, Vector<Instr>) Vector<Instr>,
   atom_val_type: fn(PreparedAtom, EmitCtx) ValType,
   atom_mono: fn(PreparedAtom, EmitCtx) MonoType,
   require_typed_record_atom: fn(PreparedAtom, EmitCtx, String) MonoType,
@@ -54,6 +59,65 @@ pub fn emit_record_literal(
   }
 
   out.append(.StructNew(sym))
+}
+
+/// Stores what would be the fields of a record of type `ty` in the locals `split`.
+pub fn emit_fields(
+  split: SplitLocals,
+  fields: Vector<PreparedFieldAtom>,
+  ty: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: RecordEmitFns,
+) Vector<Instr> {
+  for field_ty, i in field_types(ctx.env, ty).unwrap() {
+    value := fields
+      .find_map(fn(f) {
+        if f.field.id == i {
+          Option.Some(f.value)
+        } else {
+          .None
+        }
+      })
+      .unwrap()
+    if travels_in_parts(field_ty, ctx.env) {
+      buf = fns.emit_atom_in_parts(value, expected(field_ty, ctx.env), ctx, buf)
+    } else {
+      buf = emit_coerce_stack(
+        fns.atom_val_type(value, ctx),
+        val_type_of_mono(field_ty, ctx.env),
+        fns.atom_mono(value, ctx),
+        ctx,
+        fns.emit_atom(value, ctx, buf),
+      )
+    }
+  }
+  store_parts(split, buf)
+}
+
+/// Copies one field of those in `split`, which have the type `ty`, to the local `result_idx`.
+pub fn emit_field_of_parts(
+  split: SplitLocals,
+  fid: FieldId,
+  ty: MonoType,
+  result_idx: Int,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  types := field_types(ctx.env, ty).unwrap()
+  first := split.tag
+  for i in 0..fid.id {
+    first = first + passed_types(types[i], ctx.env).len()
+  }
+  field_ty := types[fid.id]
+  if !travels_in_parts(field_ty, ctx.env) {
+    return buf.append(.LocalGet(first)).append(.LocalSet(result_idx))
+  }
+  from := split_locals(get_sum_layout_ctx(field_ty, ctx), first)
+  case ctx.split_locals[result_idx] {
+    .Some(to) => store_parts(to, load_parts(from, buf)),
+    .None => load_whole(from, ctx.registry, buf).append(.LocalSet(result_idx)),
+  }
 }
 
 pub fn emit_record_get(

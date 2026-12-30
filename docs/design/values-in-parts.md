@@ -51,6 +51,29 @@ itself, and what a function does with its value does not matter. So these always
 A small edit cannot change the form of a value. Exports of `twk build --lib` have no options
 or results in their types.
 
+## The fields of a new record
+
+A function that always returns a new record returns its fields, if there are few and some caller
+does nothing else but read them. `opt/record_results.tw` chooses these functions. For records the
+type cannot decide: most are stored or handed on, and a record that exists would be taken apart for
+nothing.
+
+It still does decide in the backend. The chosen function has a copy that returns a type of its
+own, the fields of the record (`fields_type_id` in `mono_type.tw`). A value of this type is in parts
+like an option, these are the parts of all fields, and there is no object part, since there is no
+object. So everything above holds for it: functions that end in calls of one another have the same
+results, and the slot verifier rejects such a value where an object has to be.
+
+- Only the result of a call has this type, for as long as it takes to read the fields. In the
+  caller they are a record that is not made, see `opt/records_in_variables.tw`, so it is made only
+  where it is needed, and once.
+- The function that returns the record is still there for function values, exports and callers that
+  need the record. It calls the other one, and it is removed if nobody calls it.
+- A record keeps being one object. One that existed before is never returned by its fields, because
+  a second object of it would be unlike the first if it holds a NaN.
+- A vector or dict in a field has no second name in the function that made it, so the caller can
+  update it in place.
+
 ## Checks
 
 - The slot verifier rejects a variable of such a type that is held whole, one of another type that
@@ -109,10 +132,11 @@ is only handed on or stored:
 
 ## Why other types stay whole
 
-**Records and tuples.** Most of them are stored soon after they are made. Returning small ones as
-their fields gained nothing in the compiler and lost where a record is only handed on, see
+**Records and tuples.** Most of them are stored soon after they are made. If all small ones travel as
+their fields, the compiler gains nothing, and programs lose where a record is only handed on, see
 [Not built: small records travel as their fields](../plans/runtime-uniqueness.md#not-built-small-records-travel-as-their-fields).
-They have as many parts as they have fields, too.
+They have as many parts as they have fields, too. Only new ones are returned by their fields, see
+above, and only functions that read the fields of a parameter take them (`opt/record_parameters.tw`).
 
 **Other enums.** Those without payloads are shared objects already. The ones with payloads are
 mostly trees such as syntax and types, which are stored. They would need a part for each payload

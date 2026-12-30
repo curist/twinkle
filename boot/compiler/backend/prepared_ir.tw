@@ -68,6 +68,9 @@ pub type ReprKind = {
   // type that `travels_in_parts` are held this way. The Wasm type of the slot is that of the
   // object, which is made where the value is needed whole.
   SplitSum(MonoType),
+  // The fields of a record, for a type that `is_fields`. The Wasm type of the slot is that of the
+  // record, but there is no object.
+  SplitFields(MonoType),
 }
 
 // SlotInfo is the complete backend record for one physical slot.

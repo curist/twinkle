@@ -10,7 +10,7 @@ use compiler.backend.verify_common.{
 }
 use compiler.codegen.wasm_layout.{travels_in_parts}
 use compiler.codegen.wasm_type_util.{val_type_eq}
-use compiler.mono_type.{mono_eq}
+use compiler.mono_type.{is_fields, mono_eq}
 use compiler.resolver.{ResolvedEnv}
 
 pub fn verify_prepared_func_slots(
@@ -200,6 +200,22 @@ fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String 
         "a captured value is held in parts",
       ),
       _ => {},
+    },
+    .SplitFields(mono) => cond {
+      !is_fields(mono) => return fail_slot(
+        pf,
+        info,
+        "${mono_name(mono)} is held by its fields, but it is a record",
+      ),
+      info.role != .Local => return fail_slot(
+        pf,
+        info,
+        "only a variable holds the fields of a result",
+      ),
+      _ => {},
+    },
+    .TypedRef(mono) => if is_fields(mono) {
+      return fail_slot(pf, info, "${mono_name(mono)} is held whole, but there is no such object")
     },
     .TypedSum(mono) => case info.role {
       .CaptureParam => {},

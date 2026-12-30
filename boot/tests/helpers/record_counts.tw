@@ -5,6 +5,7 @@ use @std.testing.assert as assert
 
 use compiler.anf.{AnfExpr, AnfModule, AnfOp}
 use compiler.core_ir.{FuncId}
+use compiler.mono_type.{record_type_number}
 use compiler.opt.analysis.{Step, followed_by, map_bodies}
 use lib.source.span
 
@@ -36,7 +37,8 @@ fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
     case expr {
       .Let(local, op, sp, rest) => {
         is_record := case op {
-          .ARecord(_, _) => true,
+          // The fields of one, which a function returns, are no object.
+          .ARecord(tid, _) => tid.id == record_type_number(tid),
           .ARecordUpdate(_, _, _, _) => true,
           _ => false,
         }

@@ -1,0 +1,325 @@
+// Records that functions return. A new one may only travel as its fields, and then nothing may show
+// that: a record is the same one under all its names, and `==` tells, because a NaN is unlike
+// itself. A record that existed before stays that one.
+type F = .{ x: Float, n: Int }
+
+fn to_string(f: F) String {
+  "(${f.x} ${f.n})"
+}
+
+type Pair<A, B> = .{ a: A, b: B }
+
+type Inside = .{ f: F, n: Int }
+
+type State = .{ items: Vector<Int>, seen: Dict<Int, String>, last: Int? }
+
+fn nan() Float {
+  0.0 / 0.0
+}
+
+fn same<T>(x: T, n: Int) T {
+  if n > 0 {
+    same(x, n - 1)
+  } else {
+    x
+  }
+}
+
+fn new(n: Int) F {
+  for n > 1000 {
+    n = n / 2
+  }
+  .{ x: nan(), n }
+}
+
+// Three functions hand it on, and each looks at it.
+fn first(n: Int) F {
+  f := new(n)
+  for f.n > 1000 {
+    println("never")
+  }
+  f
+}
+
+fn second(n: Int) F {
+  f := first(n + 1)
+  if f.n % 7 == 6 {
+    println("six ${f.n}")
+  }
+  f
+}
+
+fn third(n: Int) F {
+  return second(n + 1)
+}
+
+fn chain(n: Int) String {
+  f := third(n)
+  g := f
+  kept := same([f], 1)
+  h := kept[0]
+  "${f == g} ${f == h} ${g == same(h, 1)} ${f == third(n)} ${f.n}"
+}
+
+// Needed whole on one way, and again after the ways meet.
+fn meeting(n: Int) String {
+  f := third(n)
+  kept: Vector<F> = []
+  if n % 2 == 0 {
+    kept = same(kept.append(f), 1)
+  }
+  kept = same(kept.append(f), 1)
+  "${kept.map(fn(g) { g == f })} ${kept[0] == kept[kept.len() - 1]}"
+}
+
+// Every round keeps the same one, but for a new one now and then.
+fn rounds(n: Int) String {
+  f := first(n)
+  kept: Vector<F> = []
+  for i in 0..n {
+    if i % 3 == 2 {
+      f = second(i)
+    }
+    kept = same(kept.append(f), 1)
+  }
+  equal := collect g, i in kept {
+    i > 0 and g == kept[i - 1]
+  }
+  "${equal}"
+}
+
+// The record of the caller, which has to come back as the same one.
+fn unchanged(f: F, n: Int) F {
+  for n > 1000 {
+    n = n / 2
+  }
+  if n > 3 {
+    f.n = n
+  }
+  f
+}
+
+fn from_inside(i: Inside, n: Int) F {
+  for n > 1000 {
+    n = n / 2
+  }
+  if n == 1 {
+    return first(n)
+  }
+  i.f
+}
+
+fn existing(n: Int) String {
+  f := new(n)
+  i := Inside.{ f, n }
+  "${unchanged(f, 1) == f} ${unchanged(f, 5) == f} ${from_inside(i, 0) == f} ${from_inside(i, 1)
+    == f}"
+}
+
+// The record in the result is one record too.
+fn with_inside(n: Int) Inside {
+  for n > 1000 {
+    n = n / 2
+  }
+  f := F.{ x: nan(), n }
+  .{ f, n }
+}
+
+fn inside(n: Int) String {
+  i := with_inside(n)
+  f := i.f
+  j := i
+  j.n = 4
+  "${i.f == f} ${j.f == f} ${i == j} ${same(i, 1) == i} ${j == j}"
+}
+
+// Two results that take each other's place.
+fn swap(p: Pair<F, F>, n: Int) Pair<F, F> {
+  for n > 1000 {
+    n = n / 2
+  }
+  .{ a: p.b, b: p.a }
+}
+
+fn swapped(n: Int) String {
+  a := new(n)
+  b := new(n + 1)
+  p := Pair.{ a, b }
+  for i in 0..n {
+    p = swap(p, i)
+  }
+  "${p.a == a} ${p.a == b} ${p.b == a} ${p.b == b}"
+}
+
+fn parts_of(n: Int, by: Int) Pair<Int, Int> {
+  whole := 0
+  for n >= by {
+    n = n - by
+    whole = .inc()
+  }
+  .{ b: n, a: whole }
+}
+
+fn parts(n: Int) String {
+  p := parts_of(n + 10, 4)
+  "${p.a} ${p.b} ${parts_of(p.a, 2).b}"
+}
+
+fn tuple(f: F, n: Int) (F, Int?) {
+  for n > 1000 {
+    n = n / 2
+  }
+  if n % 2 == 0 {
+    (f, .Some(n))
+  } else {
+    (.{ x: f.x, n }, .None)
+  }
+}
+
+fn tuples(n: Int) String {
+  f := new(n)
+  (g, m) := tuple(f, n)
+  t := tuple(g, n + 1)
+  u := same(t, 1)
+  "${f == g} ${m.unwrap_or(-1)} ${t._0 == g} ${u == t} ${u._0 == t._0} ${t._1.is_none()}"
+}
+
+// The caller may only change a vector or a dict in place that nobody else has.
+fn grown(s: State, n: Int) State {
+  if n == 0 {
+    return .{ items: s.items, seen: s.seen, last: .None }
+  }
+  t := grown(s, n - 1)
+  items := t.items.append(n)
+  seen := t.seen
+  seen[n] = "${items.len()}"
+  .{ items, seen, last: .Some(n) }
+}
+
+fn states(n: Int) String {
+  s := State.{ items: [7], seen: Dict.new(), last: .None }
+  a := grown(s, n)
+  b := grown(a, 2)
+  items := a.items
+  items[0] = 1
+  c := grown(a, 1)
+  more := c.items.append(9)
+  "${s.items} ${a.items} ${b.items} ${items} ${c.items} ${more} ${s.seen.len()} ${a.seen.len()} ${b.seen[1].unwrap_or(
+    "-",
+  )} ${b.last.unwrap_or(0)}"
+}
+
+shared: Vector<Int> = [1, 2, 3]
+
+// Two fields with one vector, which is that of a global.
+fn both(n: Int) Pair<Vector<Int>, Vector<Int>> {
+  for n > 1000 {
+    n = n / 2
+  }
+  .{ a: shared, b: shared }
+}
+
+fn sharing(n: Int) String {
+  p := both(n)
+  a := p.a
+  a[0] = n
+  b := p.b
+  b = .append(n)
+  "${a} ${b} ${p.a} ${p.b} ${shared}"
+}
+
+fn early(n: Int) Result<F, String> {
+  f := try checked(n)
+  g := second(f.n)
+  if g.n > 6 {
+    return .Err("large ${g.n}")
+  }
+  .Ok(.{ x: f.x, n: g.n })
+}
+
+fn checked(n: Int) Result<F, String> {
+  if n < 0 {
+    .Err("negative")
+  } else {
+    .Ok(first(n))
+  }
+}
+
+log: Cell<Vector<String>> = Cell.new([])
+
+fn note(what: String) {
+  log.set(log.get().append(what))
+}
+
+fn deferring(n: Int) F {
+  f := F.{ x: 1.5, n }
+  defer note("end of ${n}")
+  if n == 2 {
+    return .{ x: 2.5, n: 0 }
+  }
+  for i in 0..n {
+    defer note("round ${i}")
+    if i == 1 {
+      f.n = 40
+      return f
+    }
+  }
+  f.x = 3.5
+  f
+}
+
+fn closures(n: Int) String {
+  makers := [new, fn(k) { second(k + n) }, fn(k) { .{ x: 0.5, n: k } }]
+  fs := collect m in makers {
+    m(n)
+  }
+  f := makers[0](n)
+  look := fn() { f == f }
+  "${fs} ${look()} ${fs[0] == f} ${fs[2] == makers[2](n)}"
+}
+
+fn choose<T>(a: T, b: T, n: Int) Pair<T, Int> {
+  if n <= 0 {
+    return .{ a, b: n }
+  }
+  choose(b, a, n - 1)
+}
+
+fn main_arm(n: Int) F {
+  for n > 1000 {
+    n = n / 2
+  }
+  case n {
+    0 => .{ x: 0.0, n: 1 },
+    1 => new(n),
+    9 => error("nine"),
+    _ => {
+      f := second(n)
+      f.x = 1.25
+      f
+    },
+  }
+}
+
+for n in 1..5 {
+  println("chain ${n}: ${chain(n)}")
+  println("meeting ${n}: ${meeting(n)}")
+  println("rounds ${n}: ${rounds(n + 2)}")
+  println("existing ${n}: ${existing(n)}")
+  println("inside ${n}: ${inside(n)}")
+  println("swapped ${n}: ${swapped(n)}")
+  println("parts ${n}: ${parts(n)}")
+  println("tuples ${n}: ${tuples(n)}")
+  println("states ${n}: ${states(n)}")
+  println("sharing ${n}: ${sharing(n)}")
+  println(case early(n * 2 - 3) {
+    .Ok(f) => "early ${n}: ${f}",
+    .Err(e) => "early ${n}: ${e}",
+  })
+  println("deferring ${n}: ${deferring(n)} ${log.get()}")
+  println("closures ${n}: ${closures(n)}")
+  println(
+    "choose ${n}: ${choose("a", "b", n).a} ${choose(1, 2, n).a} ${choose(new(n), new(n), n).b}",
+  )
+  println("arms ${n}: ${main_arm(n)} ${main_arm(n - 1).n}")
+}
