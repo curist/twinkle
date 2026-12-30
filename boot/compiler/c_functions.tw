@@ -249,8 +249,8 @@ fn describe(types: TypeFacts, written: TypeExpr, place: Place) Described {
     return .{ ty, value: .Truth, written: shown, diagnostics }
   }
 
-  value := case ty {
-    .Int => CValue.Integer("int64_t"),
+  value: CValue = case ty {
+    .Int => .Integer("int64_t"),
     .Float => .Decimal("double"),
     .Bool => .Truth,
     .String => .Text(false),
