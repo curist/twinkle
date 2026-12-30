@@ -1,0 +1,59 @@
+// Records with one field that say how they are compared and written, and what holds them.
+type Loud = .{ text: String }
+
+fn to_string(l: Loud) String {
+  "!".concat(l.text)
+}
+
+fn eq(a: Loud, b: Loud) Bool {
+  a.text.len() == b.text.len()
+}
+
+fn compare(a: Loud, b: Loud) Order {
+  b.text.compare(a.text)
+}
+
+// Has no rule of its own, but holds something that has.
+type Around = .{ inner: Loud }
+
+type Beside = .{ inner: Loud, n: Int }
+
+type Either = { One(Loud), Two(Around) }
+
+fn text<T: Stringify>(value: T) String {
+  "<${value}>"
+}
+
+fn least<T: Ord>(a: T, b: T) T {
+  if b < a {
+    b
+  } else {
+    a
+  }
+}
+
+fn same<T: Eq>(a: T, b: T) Bool {
+  equal := a.eq
+  a == b and equal(b)
+}
+
+a := Loud.{ text: "ab" }
+b := Loud.{ text: "xy" }
+c := Loud.{ text: "abc" }
+println("${a} ${[a, c]} ${Option.Some(b)} ${text(a)} ${text([b])} ${text((1, c))}")
+println("${a == b} ${a == c} ${a != b} ${same(a, b)} ${same(a, c)}")
+println("${a.text == b.text} ${same(a.text, b.text)} ${text(a.text)}")
+println("${a < b} ${a > b} ${least(a, b)} ${least(a.text, b.text)} ${[a, c, b].sort()}")
+println("${Around.{ inner: a } == .{ inner: b }} ${Around.{ inner: a } == .{ inner: c }}")
+println("${same(Around.{ inner: a }, .{ inner: b })} ${[Around.{ inner: a }] == [.{ inner: b }]}")
+println(
+  "${Beside.{ inner: a, n: 1 } == .{ inner: b, n: 1 }} ${same(
+    Beside.{ inner: a, n: 1 },
+    .{ inner: c, n: 1 },
+  )}",
+)
+println(
+  "${Either.One(a) == .One(b)} ${Either.Two(.{ inner: a }) == .Two(.{ inner: b })} ${Either.One(a)
+    == .One(c)}",
+)
+println("${[a, c] == [b, c]} ${[a.text] == [b.text]} ${[c].contains(b)} ${[c, a].contains(b)}")

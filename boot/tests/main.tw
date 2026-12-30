@@ -152,6 +152,7 @@ use .suites.number_rules_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
+use .suites.one_field_suite
 use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
@@ -178,9 +179,9 @@ use .suites.record_parameters_suite
 use .suites.record_results_suite
 use .suites.records_in_variables_suite
 use .suites.render_suite
+use .suites.repeated_calls_suite
 use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
-use .suites.repeated_calls_suite
 use .suites.resolver_suite
 use .suites.return_call_suite
 use .suites.return_through_function_value_suite
@@ -315,6 +316,7 @@ suites := [
   contract_syntax_suite.suite(),
   index_write_suite.suite(),
   fixture_output_suite.suite(),
+  one_field_suite.suite(),
   function_value_suite.suite(),
   return_call_suite.suite(),
   return_through_function_value_suite.suite(),

@@ -93,12 +93,12 @@ float_set_append_source :=
   \\
 
 record_escape_set_append_source :=
-  \\type Holder = .{ xs: Vector<Int> }
+  \\type Holder = .{ xs: Vector<Int>, n: Int }
   \\fn record_escape_set_append(n: Int) Int {
   \\  xs := collect i in range(n) { i }
   \\  xs[0] = 1
   \\  xs = xs.append(9)
-  \\  h := Holder.{ xs: xs }
+  \\  h := Holder.{ xs: xs, n: 1 }
   \\  h.xs[0] + h.xs[n]
   \\}
   \\println(record_escape_set_append(4).to_string())

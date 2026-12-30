@@ -720,6 +720,8 @@ function makeHostImports(b, runtime) {
     // The form in which values cross. Programs import it and never call it; see
     // checkHostAbi.
     [HOST_ABI]: () => {},
+    // A library imports this if an export has a record with one field, see heldDesc.
+    one_field_records: () => {},
 
     // --- Console I/O ---
     print: (s) => write(runtime.stdout, decodeString(b, s)),
@@ -1979,12 +1981,28 @@ function cbKey(desc) {
   return `${args}__${libNativeTag(desc.ret)}`;
 }
 
+// A record with one field is its field in the guest, and a record for the host. These go from one to
+// the other: the descriptor of what the guest has, the value for the guest, and the value for JS.
+function heldDesc(desc) {
+  return desc?.kind === "field" ? heldDesc(desc.of) : desc;
+}
+
+function fieldOf(value, desc) {
+  return desc?.kind === "field" ? fieldOf(value[desc.name], desc.of) : value;
+}
+
+function asRecord(value, desc) {
+  return desc?.kind === "field" ? { [desc.name]: asRecord(value, desc.of) } : value;
+}
+
 // `b` is the embedded bridge, used to marshal String (a guest GC ref) across the
 // boundary — the same path the extern "str" marshalling uses. `instance` and
 // `registry` are only needed for `fn`-typed (callback) args, where a JS callback
 // is registered and turned into a guest closure guest-side. `ids` is retained as
 // an optional collector for callers that want explicit lifetime management.
-function coerceLibArg(value, kind, b, instance, registry, ids) {
+function coerceLibArg(value, desc, b, instance, registry, ids) {
+  const kind = heldDesc(desc);
+  value = fieldOf(value, desc);
   if (kind && typeof kind === "object") {
     if (kind.kind === "fn") {
       const cbid = registry.add(value);
@@ -2005,6 +2023,9 @@ function coerceLibArg(value, kind, b, instance, registry, ids) {
 }
 
 function coerceLibReturn(value, kind, b, instance) {
+  if (kind?.kind === "field") {
+    return asRecord(coerceLibReturn(value, heldDesc(kind), b, instance), kind);
+  }
   if (kind && typeof kind === "object") {
     return guestToJs(value, kind, b, instance); // vec / dict / rec
   }
@@ -2028,6 +2049,7 @@ function boxedGuestToJs(ref, kind, b) {
     case "float": return b.boxed_float_get(ref);
     case "bool": return !!b.i31_get(ref);
     case "byte": return b.i31_get(ref);
+    case "void": return undefined;
     case "str": return decodeString(b, ref);
     default: return ref;
   }
@@ -2039,18 +2061,25 @@ function boxedJsToGuest(value, kind, b) {
     case "float": return b.boxed_float_new(Number(value));
     case "bool": return b.i31_new(value ? 1 : 0);
     case "byte": return b.i31_new(Number(value) & 0xff);
+    case "void": return b.i31_new(0);
     case "str": return encodeString(b, String(value));
     default: return value;
   }
 }
 
 function guestElemToJs(ref, desc, b, instance) {
+  if (desc?.kind === "field") {
+    return asRecord(guestElemToJs(ref, heldDesc(desc), b, instance), desc);
+  }
   return (desc && typeof desc === "object")
     ? guestToJs(ref, desc, b, instance)
     : boxedGuestToJs(ref, desc, b);
 }
 
 function jsElemToGuest(value, desc, b, instance, tracked = false) {
+  if (desc?.kind === "field") {
+    return jsElemToGuest(fieldOf(value, desc), heldDesc(desc), b, instance, tracked);
+  }
   return (desc && typeof desc === "object")
     ? jsToGuest(value, desc, b, instance, tracked)
     : boxedJsToGuest(value, desc, b);
@@ -2067,6 +2096,10 @@ function recId(desc) {
 // produce. Extended for dict/rec in later tasks.
 function guestToJs(ref, desc, b, instance) {
   if (desc.kind === "vec") {
+    if (desc.elem?.kind === "field") {
+      const held = guestToJs(ref, { kind: "vec", elem: heldDesc(desc.elem) }, b, instance);
+      return Array.from(held, (value) => asRecord(value, desc.elem));
+    }
     // A Vector<Byte> goes through linear memory in bulk rather than element by element.
     if (desc.elem === "byte") {
       return decodeByteArray(b, instance.exports.__lib_vec_to_array_byte(ref));
@@ -2114,7 +2147,7 @@ function guestToJs(ref, desc, b, instance) {
         b.array_set(argsArr, i, jsElemToGuest(jsArgs[i], argDescs[i], b, instance));
       }
       const resultRef = instance.exports.__lib_apply(closureRef, argsArr);
-      return desc.ret === "void" ? undefined : guestElemToJs(resultRef, desc.ret, b, instance);
+      return guestElemToJs(resultRef, desc.ret, b, instance);
     };
   }
   return ref;
@@ -2125,6 +2158,10 @@ function guestToJs(ref, desc, b, instance) {
 // fields (`tracked`), but not for what is in a vector or dict.
 function jsToGuest(value, desc, b, instance, tracked = false) {
   if (desc.kind === "vec") {
+    if (desc.elem?.kind === "field") {
+      const held = Array.from(value, (element) => fieldOf(element, desc.elem));
+      return jsToGuest(held, { kind: "vec", elem: heldDesc(desc.elem) }, b, instance, tracked);
+    }
     // A Vector<Byte> is bulk-copied through linear memory (childBytes can be
     // multi-MB); other element types box one ref per element.
     const flat = desc.elem === "byte"
@@ -2189,7 +2226,7 @@ function makeCallbackRegistry() {
 function provideCallbackImports(hostImports, exportMeta, b, registry) {
   const seen = new Set();
   for (const meta of exportMeta) {
-    for (const desc of meta.args ?? []) {
+    for (const desc of (meta.args ?? []).map(heldDesc)) {
       if (!desc || typeof desc !== "object" || desc.kind !== "fn") continue;
       const key = cbKey(desc);
       if (seen.has(key)) continue;

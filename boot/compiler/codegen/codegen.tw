@@ -49,7 +49,7 @@ use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layout
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
-use compiler.core_ir.{LibType}
+use compiler.core_ir.{LibExport, LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -344,7 +344,7 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     result.memory_exports = [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }]
   }
 
-  result.imports = with_host_abi(result)
+  result.imports = with_host_forms(result, anf.lib_exports)
   result
 }
 
@@ -352,22 +352,46 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
 // program and a runtime from before and after a change would misread each other's values.
 host_ABI := "abi_2"
 
-// Adds an import that is never called. A runtime that does not know this form says that the
-// program needs a newer one, and a runtime that misses it knows that the program is older. A
+// What a library imports beside that if an export has a record with one field. The runtime has to make and
+// read such a record itself.
+one_field_records := "one_field_records"
+
+// Adds imports that are never called. A runtime that does not know one of these forms says that the
+// program needs a newer one, and a runtime that misses the first knows that the program is older. A
 // module that exchanges nothing but numbers with its host stays without imports.
-fn with_host_abi(linked: LinkedModule) Vector<ImportDef> {
+fn with_host_forms(linked: LinkedModule, lib_exports: Vector<LibExport>) Vector<ImportDef> {
+  imports := linked.imports
   exchanges := linked.imports.len() > 0
     or linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") })
-  if !exchanges {
-    return linked.imports
+  if exchanges {
+    imports = .append(host_form(host_ABI))
   }
-  linked.imports.append(.{
-    module: "twinkle_runtime",
-    name: host_ABI,
-    as_sym: "twinkle_runtime__${host_ABI}",
-    params: [],
-    results: [],
-  })
+
+  if lib_exports.any(fn(e) { has_one_field(e.ret) or e.params.any(has_one_field) }) {
+    imports = .append(host_form(one_field_records))
+  }
+
+  imports
+}
+
+fn host_form(name: String) ImportDef {
+  .{ module: "twinkle_runtime", name, as_sym: "twinkle_runtime__${name}", params: [], results: [] }
+}
+
+fn has_one_field(t: LibType) Bool {
+  case t {
+    .OneField(_) => true,
+    .Vec(elem) => has_one_field(elem),
+    .Dct(key, value) => has_one_field(key) or has_one_field(value),
+    .Fn(params, ret) => has_one_field(ret) or params.any(has_one_field),
+    .Rec(_, _, fields) => fields.any(fn(f) { has_one_field(f.ty) }),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .Void => false,
+    .Str => false,
+  }
 }
 
 // Skipped at the basic verify level, so that `twk wat` can show a rejected module.
@@ -491,6 +515,7 @@ pub fn export_type_json(t: LibType) String {
         ",",
       )}]}"
     },
+    .OneField(f) => "{\"kind\":\"field\",\"name\":\"${f.name}\",\"of\":${export_type_json(f.ty)}}",
   }
 }
 

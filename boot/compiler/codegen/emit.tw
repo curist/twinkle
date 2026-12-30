@@ -396,6 +396,37 @@ fn lib_dict_imports() Vector<ImportDef> {
   ]
 }
 
+// The host makes and reads a record with one field by itself. Everything here is about what the program
+// has, and that is the field.
+fn as_held(exp: LibExport) LibExport {
+  exp.params = .map(held_type)
+  exp.ret = held_type(exp.ret)
+  exp
+}
+
+fn held_type(t: LibType) LibType {
+  case t {
+    .OneField(f) => held_type(f.ty),
+    .Vec(e) => .Vec(held_type(e)),
+    .Dct(k, v) => .Dct(held_type(k), held_type(v)),
+    .Fn(params, ret) => .Fn(params.map(held_type), held_type(ret)),
+    .Rec(name, sym, fields) => .Rec(
+      name,
+      sym,
+      collect f in fields {
+        f.ty = held_type(f.ty)
+        f
+      },
+    ),
+    .Int => t,
+    .Float => t,
+    .Bool => t,
+    .Byte => t,
+    .Void => t,
+    .Str => t,
+  }
+}
+
 fn emit_lib_exports(
   anf: AnfModule,
   reg: WasmTypeRegistry,
@@ -405,7 +436,9 @@ fn emit_lib_exports(
   funcs: Vector<FuncDef> = []
   exports: Vector<ExportDef> = []
 
-  for exp in anf.lib_exports {
+  lib_exports := anf.lib_exports.map(as_held)
+
+  for exp in lib_exports {
     case exp.target {
       .Function(fid) => {
         sym := lookup_func_sym(func_sym_map, fid)
@@ -462,7 +495,7 @@ fn emit_lib_exports(
   // closure (ref.func is legal guest-side).
   cb_sigs: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     for p in exp.params {
       case p {
         .Fn(_, _) => cb_sigs[cb_sig_key(p)] = p,
@@ -491,7 +524,7 @@ fn emit_lib_exports(
   // element-agnostically, so the host marshals the (boxed) elements per the
   // descriptor. Bytes cross packed, through functions of their own. Emitted once
   // when any export references a Vector anywhere.
-  if any_export_uses_vec(anf.lib_exports) {
+  if any_export_uses_vec(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_vec_to_array",
@@ -553,7 +586,7 @@ fn emit_lib_exports(
   // Generic straight-line Dict primitives (keys/get/new/set); the host drives the
   // insertion-order iteration and per-entry marshalling, so no wasm loop is
   // emitted. Keys/values are anyref (boxed), so one set serves every dict.
-  if any_export_uses_dict(anf.lib_exports) {
+  if any_export_uses_dict(lib_exports) {
     imports = .concat(lib_dict_imports())
     funcs = .append(
       FuncDef.{
@@ -616,7 +649,7 @@ fn emit_lib_exports(
   // one-level: read flattens the struct's fields into an array, make rebuilds.
   records: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     records = collect_records(exp.ret, records)
 
     for p in exp.params {
@@ -642,7 +675,7 @@ fn emit_lib_exports(
   // A returned closure is invoked by the host through its universal funcref
   // (field 0), so one generic apply helper (a copy of the universal-call path)
   // serves them all. Emitted when any export returns a fn (recursively).
-  if any_export_ret_uses_fn(anf.lib_exports) {
+  if any_export_ret_uses_fn(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_apply",
@@ -776,6 +809,7 @@ fn lib_boundary_val_type(t: LibType) ValType {
     ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Rec(_, sym, _) => .Ref(true, .Named(sym)),
+    .OneField(f) => lib_boundary_val_type(f.ty),
   }
 }
 
@@ -915,6 +949,9 @@ fn emit_unbox_lib_field(ty: LibType, backend: BackendContext, buf: Vector<Instr>
     .Vec(_) => emit_unbox_from_anyref(lib_type_to_mono(ty), backend, buf),
     .Dct(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Rec(_, csym, _) => buf.append(.RefCast(false, .Named(csym))),
+
+    // Any reference will do.
+    .Void => buf,
     _ => error("emit_unbox_lib_field: unexpected field type"),
   }
 }
@@ -1093,6 +1130,7 @@ fn lib_type_to_mono(t: LibType) MonoType {
     .Vec(e) => .Vector(lib_type_to_mono(e)),
     .Dct(k, v) => .Dict(lib_type_to_mono(k), lib_type_to_mono(v)),
     .Rec(_, _, _) => .Anyref_,
+    .OneField(f) => lib_type_to_mono(f.ty),
   }
 }
 

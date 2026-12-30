@@ -239,6 +239,19 @@ AnfOp =
 **A5 — MakeClosure:** Already atomic (only references locals and a FuncId).
 The hoisted lambda body is lowered to ANF independently.
 
+### Records with one field
+
+Right after the lowering, `one_field.replace` puts the field in place of every record that has just one:
+making the record becomes its value, reading the field the record itself, and an update the new
+value. All types change too, so no later pass knows that there was a record. In ANF the operands are
+evaluated already, so the order stays as it is. Which types these are depends on their
+definitions alone (`one_field_records`). Afterwards those types have no definition any more, so
+the compiler stops if a pass still meets one.
+
+What has to know the type of the source is decided before that, in monomorphization: which `to_string`,
+`compare`, `eq` or method a call means, and the name of each version of a function, which
+traces and `twk wat` show.
+
 ---
 
 ## Interpreter Semantics
