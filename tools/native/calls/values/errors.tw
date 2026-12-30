@@ -35,9 +35,10 @@ fn fail(which: String) {
 
 which := proc.args()[1]
 if which == "leaks" {
+  // If the copies stay, they need 600 megabytes more.
   // Texts whose call fails, or fails to give a result, and tasks that end with it.
   text := "x".repeat(1000000)
-  for _ in 0..2000 {
+  for _ in 0..600 {
     failed := Task.spawn(fn() { c.longer(text, "\u{0}") })
     failed.try_await()
     empty := Task.spawn(fn() { c.after_first_always("") })
@@ -48,7 +49,7 @@ if which == "leaks" {
     })
     null.try_await()
   }
-  println(c.peak_kilobytes() < 1000000)
+  println(c.peak_kilobytes() < 300000)
 } else {
   println("before")
   fail(which)

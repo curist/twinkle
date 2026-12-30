@@ -51,7 +51,7 @@ fn test_declarations() Void!String {
       "fn f(out a: Int, out b: Int, out c: Int, out d: Int) Int",
       ["`f` has 5 results, and a tuple has at most 4 parts"],
     ),
-    ("fn f(a: Int, out a: Int)", ["Duplicate parameter name 'a'"]),
+    ("fn f(a: Int, out a: Int)", ["duplicate parameter: a"]),
     ("fn f(a: Int) Int from \"a b\"", ["\"a b\" is not the name of a function in C"]),
     ("type T from \"a;b\"", ["\"a;b\" is not the name of a type in C"]),
   ] {
