@@ -334,10 +334,10 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
                     cell_ty(t.clone()),
                     MonoType::Function {
                         params: vec![t.clone()],
-                        ret: Box::new(t),
+                        ret: Box::new(t.clone()),
                     },
                 ],
-                ret: MonoType::Void,
+                ret: t,
                 abi_result: Some(IntrinsicAbiResult::Anyref),
             })
         }
@@ -995,7 +995,7 @@ fn builtin_doc(name: &str) -> Option<&'static str> {
         "Cell.new" => "Create a mutable cell containing a value.",
         "Cell.get" => "Read the current value in the cell.",
         "Cell.set" => "Replace the value in the cell.",
-        "Cell.update" => "Apply a function to the cell's value and store the result.",
+        "Cell.update" => "Apply a function to the cell's value, store the result and return it.",
 
         // Range
         "range" => "Create a range from 0 to `n` (exclusive).",

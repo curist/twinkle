@@ -493,7 +493,7 @@ fn test_byte_to_string_builtin_first_class_function_arg() Result<Void, String> {
 
 fn test_cell_update_builtin_first_class_function_arg() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
-    "fn inc(x: Int) Int { x + 1 }\nfn apply_update(f: fn(Cell<Int>, fn(Int) Int) Void, c: Cell<Int>, g: fn(Int) Int) Void { f(c, g) }\nc := Cell.new(1)\napply_update(Cell.update, c, inc)\nprintln(Int.to_string(c.get()))\n",
+    "fn inc(x: Int) Int { x + 1 }\nfn apply_update(f: fn(Cell<Int>, fn(Int) Int) Int, c: Cell<Int>, g: fn(Int) Int) Int { f(c, g) }\nc := Cell.new(1)\napply_update(Cell.update, c, inc)\nprintln(Int.to_string(c.get()))\n",
     "cell update builtin first-class function arg",
   )
   try assert.str_contains(wat, "struct.new $user__$closure_fn")

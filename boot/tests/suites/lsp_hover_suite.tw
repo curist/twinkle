@@ -648,8 +648,11 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Void")
-        try assert.str_contains(content, "Apply f to the current value and store the result.")
+        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Int")
+        try assert.str_contains(
+          content,
+          "Apply f to the current value, store the result and return it.",
+        )
         .Ok({})
       },
     )
@@ -660,8 +663,11 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", source)
         step := state.handle_message(hover_request(1, "file:///a.tw", 2, 6))
         content := try hover_content(step)
-        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Void")
-        try assert.str_contains(content, "Apply f to the current value and store the result.")
+        try assert.str_contains(content, "fn update(cell: Cell<Int>, f: fn(Int) Int) Int")
+        try assert.str_contains(
+          content,
+          "Apply f to the current value, store the result and return it.",
+        )
         .Ok({})
       },
     )

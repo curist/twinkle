@@ -145,7 +145,7 @@ class Gen:
         elif pos == 'rebind': st(f'{a}: {t} = {gx}', f'{a} = {fx}')
         elif pos == 'cell_new': st(f'{b}: Cell<{t}> = Cell.new({fx})', f'{a} := {b}.get()')
         elif pos == 'cell_set': st(f'{b}: Cell<{t}> = Cell.new({gx})', f'{b}.set({fx})', f'{a} := {b}.get()')
-        elif pos == 'cell_update': st(f'{b}: Cell<{t}> = Cell.new({gx})', f'{b}.update(fn(_) {{ {fx} }})', f'{a} := {b}.get()')
+        elif pos == 'cell_update': st(f'{b}: Cell<{t}> = Cell.new({gx})', f'{a} := {b}.update(fn(_) {{ {fx} }})')
         elif pos == 'literal': st(f'{b}: Vector<{t}> = [{gx}, {fx}]', f'{a} := {b}[1]')
         elif pos == 'append': st(f'{b}: Vector<{t}> = []', f'{b} = {b}.append({gx}).append({fx})', f'{a} := {b}[1]')
         elif pos == 'make': st(f'{b}: Vector<{t}> = Vector.make(3, {fx})', f'{a} := {b}[2]')

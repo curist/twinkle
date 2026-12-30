@@ -62,7 +62,7 @@ pub mod prelude {
     pub const CELL_NEW: FuncId = FuncId(17); // Cell.new(v: T) Cell<T>
     pub const CELL_GET: FuncId = FuncId(18); // Cell.get(c: Cell<T>) T
     pub const CELL_SET: FuncId = FuncId(19); // Cell.set(c: Cell<T>, v: T) Void
-    pub const CELL_UPDATE: FuncId = FuncId(20); // Cell.update(c: Cell<T>, f: fn(T) T) Void
+    pub const CELL_UPDATE: FuncId = FuncId(20); // Cell.update(c: Cell<T>, f: fn(T) T) T
 
     pub const DICT_GET: FuncId = FuncId(21); // dict_get(m, k) -> Option<V>
     pub const DICT_NEW: FuncId = FuncId(22); // Dict.new() -> Dict<K,V>

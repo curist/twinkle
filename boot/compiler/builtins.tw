@@ -505,7 +505,7 @@ fn builtin_abi(name: String) AbiContract {
     "cell$new" => abi([.Anyref], [cell_n()]),
     "cell$get" => abi([cell_n()], [.Anyref]),
     "cell$set" => abi([cell_n(), .Anyref], []),
-    "cell$update" => abi([cell_n(), closure_n()], []),
+    "cell$update" => abi([cell_n(), closure_n()], [.Anyref]),
     // String intrinsics
     "string$to_string" => abi([str_n()], [str_()]),
     "string$get" => abi([str_n(), .I64], [.Anyref]),
