@@ -8,12 +8,12 @@
 //! println(app(request.new(.Get, "/there")).body_text().unwrap())
 //! ```
 //!
-//! Each type has a module of its own with its methods: `@std.http.request`, `response`, `status`, `method` and `header`. A program that
+//! Each type has a module of its own with its methods: `@std.http.request`, `response`, `status`, `method` and `headers`. A program that
 //! only uses values needs none of them.
 
 use @std.json.{Json}
 
-use .http.header as header_mod
+use .http.headers as headers_mod
 use .http.method as method_mod
 use .http.request as request_mod
 use .http.response as response_mod
@@ -21,7 +21,7 @@ use .http.status as status_mod
 
 pub type Method = method_mod.Method
 
-pub type Header = header_mod.Header
+pub type Headers = headers_mod.Headers
 
 pub type Request = request_mod.Request
 
@@ -56,7 +56,7 @@ pub fn redirect(location: String) Response {
 
 /// A response without a body, such as 204.
 pub fn empty(status: Status) Response {
-  .{ status, headers: [], body: .Empty }
+  .{ status, headers: headers_mod.from([]), body: .Empty }
 }
 
 /// 200 with a body that `produce` sends in pieces, while the client already reads. It is done when it returns. If a `send` gives
@@ -66,5 +66,5 @@ pub fn stream(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Res
 }
 
 fn with_type(content_type: String, body: Body) Response {
-  .{ status: .Ok, headers: [.{ name: "Content-Type", value: content_type }], body }
+  .{ status: .Ok, headers: headers_mod.from([("Content-Type", content_type)]), body }
 }

@@ -18,25 +18,26 @@ fn named(name: String) fn(Params) Handler {
 }
 
 fn app() Handler {
-  router.new([
-    router.get("/", named("home")),
-    router.get("/users", named("list")),
-    router.post("/users", named("add")),
-    router.get("/users/new", named("new")),
-    router.get("/users/:id", named("show")),
-    router.put("/users/:id", named("put")),
-    router.patch("/users/:id", named("patch")),
-    router.delete("/users/:id", named("delete")),
-    router.get("/users/:id/", named("slash")),
-    router.route(.Other("PURGE"), "/cache", named("purge")),
-    router.route(.Head, "/big", named("head only")),
-    router.get("/big", named("big")),
-    router.get("/a b/é", named("letters")),
-  ])
+  router
+    .new()
+    .get("/", named("home"))
+    .get("/users", named("list"))
+    .post("/users", named("add"))
+    .get("/users/new", named("new"))
+    .get("/users/:id", named("show"))
+    .put("/users/:id", named("put"))
+    .patch("/users/:id", named("patch"))
+    .delete("/users/:id", named("delete"))
+    .get("/users/:id/", named("slash"))
+    .route(.Other("PURGE"), "/cache", named("purge"))
+    .route(.Head, "/big", named("head only"))
+    .get("/big", named("big"))
+    .get("/a b/é", named("letters"))
+    .handler()
 }
 
 fn show(res: Response) String {
-  allow := case res.header("Allow") {
+  allow := case res.headers.get("Allow") {
     .Some(methods) => " [${methods}]",
     .None => "",
   }
@@ -50,7 +51,7 @@ fn ask(method: Method, target: String) String {
 // A provider as in docs/design/web.md: it takes a handler with one more argument, and gives back an ordinary one.
 fn with_user(next: fn(String, Request) Response) Handler {
   fn(req) {
-    case req.header("User") {
+    case req.headers.get("User") {
       .Some(user) => next(user, req),
       .None => http.empty(.Unauthorized),
     }
@@ -103,7 +104,7 @@ pub fn suite() runner.Suite {
         for target in ["/x", "/users/7/x", "//", "/users//", "/users/", "/USERS", "/users/7//"] {
           try assert.equal(ask(.Get, target), "404 404 Not Found")
         }
-        try assert.equal(show(router.new([])(request.new(.Get, "/"))), "404 404 Not Found")
+        try assert.equal(show(router.new().handler()(request.new(.Get, "/"))), "404 404 Not Found")
         .Ok
       },
     )
@@ -153,16 +154,17 @@ pub fn suite() runner.Suite {
     .test(
       "several parameters",
       fn() {
-        both := router.new([
-          router.get(
+        both := router
+          .new()
+          .get(
             "/:a/x/:b",
             fn(p) {
               fn(_) {
                 http.text("${p.get("a")} ${p.get("b")} ${p.get("c")}")
               }
             },
-          ),
-        ])
+          )
+          .handler()
         try assert.equal(show(both(request.new(.Get, "/1/x/2"))), "200 Some(1) Some(2) None")
         .Ok
       },
@@ -170,29 +172,27 @@ pub fn suite() runner.Suite {
     .test(
       "middleware fits around one route",
       fn() {
-        guarded := router.new([
-          router.get(
+        guarded := router
+          .new()
+          .get(
             "/notes/:id",
             fn(p) {
               with_user(fn(user, _) {
                 http.text("${user} ${p.get("id").unwrap()}")
               })
             },
-          ),
-        ])
+          )
+          .handler()
         req := request.new(.Get, "/notes/3")
         try assert.equal(show(guarded(req)), "401 ")
-        req.headers = [.{ name: "User", value: "ada" }]
-        try assert.equal(show(guarded(req)), "200 ada 3")
+        try assert.equal(show(guarded(req.with_header("User", "ada"))), "200 ada 3")
         .Ok
       },
     )
     .test(
       "parameters for tests of what takes them",
       fn() {
-        given := params.from([("id", "7"), ("name", "x")])
-        try assert.equal(given.get("id"), .Some("7"))
-        try assert.equal(given.get("other"), .None)
+        given := params.from([("id", "7")])
         try assert.equal(show(named("n")(given)(request.new(.Get, "/"))), "200 n 7 GET")
         .Ok
       },
@@ -208,9 +208,7 @@ pub fn suite() runner.Suite {
           ("/:id/x/:id", "two parameters `id`"),
         ] {
           try assert.str_contains(
-            mistake(fn() {
-              router.new([router.get(pattern, named("x"))])
-            }),
+            mistake(fn() { router.new().get(pattern, named("x")).handler() }),
             wanted,
           )
         }

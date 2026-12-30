@@ -604,7 +604,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -789,6 +789,8 @@ type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 ```
 
+`"${e}"` is a text for messages, such as "file not found".
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `read_bytes` | `fn(path: String) Vector<Byte>!FsError` | Read raw file bytes |
@@ -805,21 +807,9 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 | `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
-### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
+### `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
 
-Shared and stream-specific terminal I/O helpers. Stdin reads may suspend cooperatively under a task-capable async runtime, but they remain I/O APIs rather than `Task` APIs.
-
-`@std.io`:
-
-```tw
-type Fd = { Stdin, Stdout, Stderr }
-```
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `is_terminal` | `fn(fd: Fd) Bool` | True when the selected standard stream is attached to a terminal |
-| `write_bytes` | `fn(fd: Fd, bytes: Vector<Byte>) Void` | Write raw bytes to stdout or stderr (`Stdin` traps) |
-| `write_text` | `fn(fd: Fd, text: String) Void` | Write UTF-8 text to stdout or stderr (`Stdin` traps) |
+The input and the two outputs of a program. Stdin reads may suspend cooperatively under a task-capable async runtime, but they remain I/O APIs rather than `Task` APIs.
 
 `@std.io.stdin`:
 
@@ -864,6 +854,8 @@ type Command = .{ words: Vector<String>, folder: String, env: Dict<String, Strin
 type Finished = .{ exit_code: Int, stdout: String, stderr: String }
 type RunError = { NotFound, PermissionDenied, Other(String) }
 ```
+
+`"${e}"` is a text for messages, such as "there is no such program".
 
 No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place
 of them, and `folder` is another working directory. `NotFound` means that there is no such program or no such folder. If a signal ended the
@@ -1047,10 +1039,11 @@ fn hello(name: String) Handler {
   fn(_) { http.text("hello ${name}") }
 }
 
-app := router.new([
-  router.get("/", fn(_) { hello("you") }),
-  router.get("/hello/:name", fn(params) { hello(params.get("name").unwrap()) }),
-])
+app := router
+  .new()
+  .get("/", fn(_) { hello("you") })
+  .get("/hello/:name", fn(params) { hello(params.get("name").unwrap()) })
+  .handler()
 
 res := app(request.new(.Get, "/hello/Ada%20L"))
 println("${res.status}: ${res.body_text().unwrap()}")   // 200 OK: hello Ada L
@@ -1059,10 +1052,10 @@ println(app(request.new(.Post, "/")).status)             // 405 Method Not Allow
 
 ```tw fragment
 pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
-pub type Header = .{ name: String, value: String }
-pub type Request = .{ method: Method, path: String, query: String, headers: Vector<Header>, body: Vector<Byte> }
+pub opaque type Headers
+pub type Request = .{ method: Method, path: String, query: String, headers: Headers, body: Vector<Byte> }
 pub type Body = { Empty, Bytes(Vector<Byte>), Stream(fn(Channel<Vector<Byte>>) Void) }
-pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
+pub type Response = .{ status: Status, headers: Headers, body: Body }
 pub type Handler = fn(Request) Response
 ```
 
@@ -1083,11 +1076,15 @@ import these.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `request.new(method, target)` | `fn(method: Method, target: String) Request` | A request without headers and body, for tests: `request.new(.Get, "/users?page=2")` |
-| `.header(name)` | `fn(req: Request, name: String) String?` | The first header of this name, in any case |
+| `.with_header(name, value)` / `.add_header(name, value)` | `fn(req: Request, name: String, value: String) Request` | Replace every header of that name, or add one beside them |
+| `.with_body(bytes)` | `fn(req: Request, body: Vector<Byte>) Request` | Replace the body |
+| `.with_json(value)` | `fn(req: Request, value: Json) Request` | The body and the `Content-Type` of a client that sends JSON |
+| `.with_form(pairs)` | `fn(req: Request, pairs: Vector<(String, String)>) Request` | The same for a page that sends a form: `.with_form([("name", "Ada")])` |
 | `.segments()` | `fn(req: Request) Vector<String>?` | The path, split at `/` and then decoded. `/` is `[]`, and `/a/` is `["a", ""]`. `.None` if it cannot be decoded. A segment can be `..` or contain a `/` |
 | `.param(name)` | `fn(req: Request, name: String) String?` | The first value of this name in the query, decoded |
+| `.params()` | `fn(req: Request) Params?` | The whole query, decoded. `.None` if a part of it cannot be decoded |
 | `.body_text()` | `fn(req: Request) String?` | The body as text, `.None` if it is not UTF-8 |
-| `.form()` | `fn(req: Request) Dict<String, String>?` | The body as a form of a page. The last value of a name wins. `.None` if it cannot be decoded |
+| `.form()` | `fn(req: Request) Params?` | The body as a form of a page. `.None` if it cannot be decoded |
 | `.body_json()` | `fn(req: Request) Result<Json, String>` | The body as JSON |
 
 `form` and `body_json` do not look at the header `Content-Type`.
@@ -1099,7 +1096,6 @@ import these.
 | `.with_status(status)` | `fn(res: Response, status: Status) Response` | Replace the status |
 | `.with_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Set a header, which replaces all of that name |
 | `.add_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Add a header, and keep others of that name |
-| `.header(name)` | `fn(res: Response, name: String) String?` | The first header of this name, in any case |
 | `.body_text()` | `fn(res: Response) String?` | The body as text. `.None` for a stream, or if it is not UTF-8 |
 | `.body_json()` | `fn(res: Response) Result<Json, String>` | The body as JSON. `.Err` for a stream |
 
@@ -1125,36 +1121,45 @@ numbers are, so `Status.Other(404) == .NotFound`.
 | `method.from_string(name)` | `fn(name: String) Method` | "GET" is `.Get`. Upper and lower case differ, so "get" is `.Other("get")` |
 | `.to_string()` | `fn(m: Method) String` | `.Get` is "GET". Two methods are equal if these are |
 
-### `@std.http.header`
+### `@std.http.headers`
 
-For lists of headers. Names are compared without regard to case.
+`opaque Headers` is a list of names with values. Names are compared without regard to case, and may occur several times. The order stays.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `header.first(headers, name)` | `fn(headers: Vector<Header>, name: String) String?` | The value of the first header of this name |
-| `header.all(headers, name)` | `fn(headers: Vector<Header>, name: String) Vector<String>` | The values of all of them |
-| `header.without(headers, name)` | `fn(headers: Vector<Header>, name: String) Vector<Header>` | The headers of all other names |
+| `headers.from(pairs)` | `fn(pairs: Vector<(String, String)>) Headers` | `headers.from([("Accept", "text/html")])` |
+| `.get(name)` | `fn(h: Headers, name: String) String?` | The first value of this name |
+| `.all(name)` | `fn(h: Headers, name: String) Vector<String>` | All of its values |
+| `.set(name, value)` | `fn(h: Headers, name: String, value: String) Headers` | Give the name this one value |
+| `.add(name, value)` | `fn(h: Headers, name: String, value: String) Headers` | Add one, and keep others of that name |
+| `.remove(name)` | `fn(h: Headers, name: String) Headers` | Without those of this name |
+| `.to_vector()` | `fn(h: Headers) Vector<(String, String)>` | Names and values as they were given |
+| `.to_string()` | `fn(h: Headers) String` | For logs: `Accept: text/html, Cookie: a` |
 
 ### `@std.http.router`
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `router.new(routes)` | `fn(routes: Vector<Route>) Handler` | The first route that fits path and method answers. Otherwise the answer is 404, or 405 with `Allow` if the path has routes for other methods, or 400 if it cannot be decoded |
-| `router.get(path, make)` / `router.post(path, make)` / `router.put(path, make)` / `router.patch(path, make)` / `router.delete(path, make)` | `fn(path: String, make: fn(Params) Handler) Route` | A route for this method. One for `GET` answers `HEAD` too |
-| `router.route(method, path, make)` | `fn(method: Method, path: String, make: fn(Params) Handler) Route` | The same for any method |
+| `router.new()` | `fn() Router` | Without any route |
+| `.get(path, make)` / `.post(path, make)` / `.put(path, make)` / `.patch(path, make)` / `.delete(path, make)` | `fn(r: Router, path: String, make: fn(Params) Handler) Router` | Add a route for this method. One for `GET` answers `HEAD` too |
+| `.route(method, path, make)` | `fn(r: Router, method: Method, path: String, make: fn(Params) Handler) Router` | The same for any method |
+| `.handler()` | `fn(r: Router) Handler` | The app. The first route that fits path and method answers. Otherwise the answer is 404, or 405 with `Allow` if the path has routes for other methods, or 400 if it cannot be decoded |
 
 - `/users/:id` fits `/users/7`, and neither `/users/` nor `/users/7/`. The parameter is decoded.
-- `opaque Route` has a function from the parameters to a handler, so any middleware fits around the handler.
+- A route has a function from the parameters to a handler, so any middleware fits around the handler.
 - A path that cannot be right traps when the app is built: one without `/` at the start, or with a name that is missing or there twice.
 
 ### `@std.http.params`
 
-`opaque Params` is what a route gets.
+`opaque Params` has names with their values, decoded: the open parts of a route, a query, or a form.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `.get(name)` | `fn(p: Params, name: String) String?` | The part of the path with this name, `.None` if the route has no such name |
-| `params.from(pairs)` | `fn(pairs: Vector<(String, String)>) Params` | Parameters without a router, for tests: `params.from([("id", "7")])` |
+| `.get(name)` | `fn(p: Params, name: String) String?` | The first value of this name |
+| `.all(name)` | `fn(p: Params, name: String) Vector<String>` | All of its values, for instance of checkboxes with one name |
+| `.to_vector()` | `fn(p: Params) Vector<(String, String)>` | Names and values in their order |
+| `.to_string()` | `fn(p: Params) String` | For logs: `id=7, tag=a` |
+| `params.from(pairs)` | `fn(pairs: Vector<(String, String)>) Params` | For tests: `params.from([("id", "7")])` |
 
 ### `@std.http.parser`
 
@@ -1208,8 +1213,7 @@ materializer `to_vector` and the structural windowers `chunks` / `windows`
 | `.last()` | `fn<C: IndexRead<E>, E>(v: View<C>) Option<E>` | Last element, or `.None` if empty |
 | `.drop_first()` | `fn<C>(v: View<C>) View<C>` | Drop the first element (O(1), shares backing; total) |
 | `.drop_last()` | `fn<C>(v: View<C>) View<C>` | Drop the last element (O(1), shares backing; total) |
-| `.sub(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)` (O(1), shares backing; total — endpoints clamp into `[0, len()]`, so out-of-range or reversed args yield a valid/empty window) |
-| `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Alias for `.sub`; the `Sliceable` satisfier backing `v[a..b]` |
+| `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)`, the same as `v[a..b]` (O(1), shares backing). Endpoints clamp into `[0, len()]`, so out-of-range or reversed ones give a smaller or an empty window |
 | `.to_vector()` | `fn<C: IndexRead<E>, E>(v: View<C>) Vector<E>` | Materialize the window into an owned `Vector` |
 | `.iter()` | `fn<C: IndexRead<E>, E>(v: View<C>) Iterator<E>` | Zero-copy iterator over the window, for lazy `iter()`-driven transformation chains |
 | `.fold(init, f)` | `fn<C: IndexRead<E>, E, B>(v: View<C>, init: B, f: fn(B, E) B) B` | Left-fold over the window |

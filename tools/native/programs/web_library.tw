@@ -49,39 +49,35 @@ fn add_note(req: Request) Response {
   }
 }
 
-app := router.new([
-  router.get(
+app := router
+  .new()
+  .get(
     "/",
     fn(_) {
       fn(_) { http.html(page().render_document()) }
     },
-  ),
-  router.get(
+  )
+  .get(
     "/notes/:id",
     fn(params) {
       fn(_) { show_note(params.get("id").unwrap()) }
     },
-  ),
-  router.post("/notes", fn(_) { add_note }),
-  router.post(
+  )
+  .post("/notes", fn(_) { add_note })
+  .post(
     "/form",
     fn(_) {
       fn(req) {
         http.text("${req.form()}")
       }
     },
-  ),
-])
+  )
+  .handler()
 
 fn answer(incoming: Incoming) {
   req := incoming.request
   res := app(req)
-  headers := res.headers
-    .map(fn(h) {
-      "${h.name}: ${h.value}"
-    })
-    .join(", ")
-  println("${req.method} ${req.path} -> ${res.status} [${headers}] ${res.body_text().unwrap()}")
+  println("${req.method} ${req.path} -> ${res.status} [${res.headers}] ${res.body_text().unwrap()}")
 }
 
 fn get(path: String) String {

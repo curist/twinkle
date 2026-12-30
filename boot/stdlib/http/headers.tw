@@ -43,8 +43,7 @@ pub fn to_vector(h: Headers) Vector<(String, String)> {
 
 /// For messages and logs. What goes over a connection is made by the server.
 pub fn to_string(h: Headers) String {
-  h
-    .pairs
+  h.pairs
     .map(fn(pair) {
       "${pair._0}: ${pair._1}"
     })

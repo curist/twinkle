@@ -3,15 +3,14 @@
 use @std.json
 use @std.json.{Json}
 
-use .header as headers
-use .header.{Header}
+use .headers.{Headers}
 use .status.{Status}
 
 /// `Stream` has a function that sends the pieces of a body, one after the other. Whoever writes the response makes the channel, starts the
 /// function, and closes the channel afterwards.
 pub type Body = { Empty, Bytes(Vector<Byte>), Stream(fn(Channel<Vector<Byte>>) Void) }
 
-pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
+pub type Response = .{ status: Status, headers: Headers, body: Body }
 
 /// Replace the status.
 pub fn with_status(res: Response, status: Status) Response {
@@ -21,19 +20,14 @@ pub fn with_status(res: Response, status: Status) Response {
 
 /// Set a header. It replaces all of that name.
 pub fn with_header(res: Response, name: String, value: String) Response {
-  res.headers = headers.without(res.headers, name)
-  res.add_header(name, value)
+  res.headers = .set(name, value)
+  res
 }
 
 /// Add a header, and keep others of that name, as `Set-Cookie` needs it.
 pub fn add_header(res: Response, name: String, value: String) Response {
-  res.headers = .append(.{ name, value })
+  res.headers = .add(name, value)
   res
-}
-
-/// The value of the first header of this name, in any case. For all of them, see `@std.http.header`.
-pub fn header(res: Response, name: String) String? {
-  headers.first(res.headers, name)
 }
 
 /// The body as text. `.None` if it is a stream or not UTF-8.

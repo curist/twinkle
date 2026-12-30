@@ -426,7 +426,7 @@ fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
   done := try cmd
     .run()
     .map_err(fn(why) {
-      "'${words[0]}' cannot be started: ${toolchain.why_not(why)}"
+      "'${words[0]}' cannot be started: ${why}"
     })
 
   // Linkers write full paths. This folder is gone when somebody reads them.

@@ -5,10 +5,11 @@
 //! use @std.http.request
 //! use @std.http.router
 //!
-//! app := router.new([
-//!   router.get("/", fn(_) { fn(_) { http.text("home") } }),
-//!   router.get("/users/:id", fn(params) { fn(_) { http.text("user ${params.get("id").unwrap()}") } }),
-//! ])
+//! app := router
+//!   .new()
+//!   .get("/", fn(_) { fn(_) { http.text("home") } })
+//!   .get("/users/:id", fn(params) { fn(_) { http.text("user ${params.get("id").unwrap()}") } })
+//!   .handler()
 //! println(app(request.new(.Get, "/users/7")).body_text().unwrap())
 //! ```
 //!
@@ -22,50 +23,59 @@ use .params as params_mod
 
 pub type Params = params_mod.Params
 
-/// A method, a path with names for its open parts, and what answers.
-pub opaque type Route = .{ method: Method, pattern: Vector<Part>, make: fn(Params) Handler }
+/// Routes, in the order in which they are tried.
+pub opaque type Router = .{ routes: Vector<Route> }
+
+// A method, a path with names for its open parts, and what answers.
+type Route = .{ method: Method, pattern: Vector<Part>, make: fn(Params) Handler }
 
 type Part = { Exact(String), Named(String) }
 
-/// The first route that fits path and method answers. A route for `GET` also answers `HEAD`, unless there is one for `HEAD`: whoever
+/// Without any route.
+pub fn new() Router {
+  .{ routes: [] }
+}
+
+/// The app: the first route that fits path and method answers. A route for `GET` also answers `HEAD`, unless there is one for `HEAD`: whoever
 /// writes the response leaves out the body.
 ///
 /// Otherwise the answer is 404, or 405 with the header `Allow` if the path has routes for other methods, or 400 for a path that cannot be
 /// decoded.
-pub fn new(routes: Vector<Route>) Handler {
+pub fn handler(r: Router) Handler {
   fn(req) {
     case req.segments() {
-      .Some(segments) => answer(routes, segments, req),
+      .Some(segments) => answer(r.routes, segments, req),
       .None => plain(.BadRequest),
     }
   }
 }
 
-pub fn get(path: String, make: fn(Params) Handler) Route {
-  route(.Get, path, make)
+pub fn get(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Get, path, make)
 }
 
-pub fn post(path: String, make: fn(Params) Handler) Route {
-  route(.Post, path, make)
+pub fn post(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Post, path, make)
 }
 
-pub fn put(path: String, make: fn(Params) Handler) Route {
-  route(.Put, path, make)
+pub fn put(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Put, path, make)
 }
 
-pub fn patch(path: String, make: fn(Params) Handler) Route {
-  route(.Patch, path, make)
+pub fn patch(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Patch, path, make)
 }
 
-pub fn delete(path: String, make: fn(Params) Handler) Route {
-  route(.Delete, path, make)
+pub fn delete(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Delete, path, make)
 }
 
 /// A route for any method. `/users/:id` fits `/users/7`, with "7" as `id`, and neither `/users/` nor `/users/7/`.
 ///
 /// The path is written without `%`: `/a b` fits `/a%20b`. One that cannot be right is an error, which shows when the program starts.
-pub fn route(method: Method, path: String, make: fn(Params) Handler) Route {
-  .{ method, pattern: pattern_of(path), make }
+pub fn route(r: Router, method: Method, path: String, make: fn(Params) Handler) Router {
+  r.routes = .append(.{ method, pattern: pattern_of(path), make })
+  r
 }
 
 fn pattern_of(path: String) Vector<Part> {

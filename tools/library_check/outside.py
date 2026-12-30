@@ -12,7 +12,6 @@ PROGRAM = r'''
 use @std.buffer
 use @std.date
 use @std.fs
-use @std.io
 use @std.io.stdin
 use @std.io.stdout
 use @std.io.stderr
@@ -73,7 +72,6 @@ passed := time.now() - t0
 check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
 check("@std.time.now", time.now() >= t0)
 check("@std.date.now", date.now() - d0 >= 29.0)
-check("@std.io.is_terminal", !io.is_terminal(.Stdin) and !io.is_terminal(.Stdout))
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
@@ -111,14 +109,11 @@ print("Io.print ${1}")
 println("")
 stdout.write_text("[${text}]")
 stdout.write_bytes([104, 105].map(fn(n) { Byte.from_int(n).unwrap() }))
-io.write_text(.Stdout, "[${text}]")
-io.write_bytes(.Stdout, "ho".utf8_bytes())
 println("|")
 eprint(1.5)
 eprintln([1, 2])
 stderr.write_text("\u{e9}")
 stderr.write_bytes("a".utf8_bytes())
-io.write_text(.Stderr, "b")
 proc.exit(7)
 '''
 
@@ -145,10 +140,10 @@ def check(compiler):
         yield 'I/O.print', 'Io.print 1\n' in out
         yield 'I/O.println', 'Io.print 1\n' in out
         rest = out.split('Io.print 1\n')[-1]
-        for name in ('stdout.write_text', 'stdout.write_bytes', 'write_text', 'write_bytes'):
-            yield f'@std.io.{name}', rest == f'[{TEXT}]hi[{TEXT}]ho|\n'
+        for name in ('stdout.write_text', 'stdout.write_bytes'):
+            yield f'@std.io.{name}', rest == f'[{TEXT}]hi|\n'
         for name in ('I/O.eprint', 'I/O.eprintln', '@std.io.stderr.write_text', '@std.io.stderr.write_bytes'):
-            yield name, p.stderr.decode() == '1.5[1, 2]\néab'
+            yield name, p.stderr.decode() == '1.5[1, 2]\néa'
         yield '@std.proc.exit', p.returncode == 7
         for name, want in [('out_text', TEXT.encode()), ('out_bytes', DATA), ('out_buffer', DATA)]:
             with open(f'{work}/{name}', 'rb') as f:

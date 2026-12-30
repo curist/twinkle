@@ -16,8 +16,6 @@
 //! It takes only what can be read in one way (RFC 9112). A proxy that reads the same bytes in another way could otherwise be made to let through a
 //! request that it did not see. So whatever is unclear is refused, and nothing after it is read.
 
-use .header as headers
-use .header.{Header}
 use .method
 use .request as request_mod
 use .request.{Request}
@@ -264,19 +262,19 @@ fn header_line(p: Parser, line: String, so_far: Incoming, used: Int) Move {
   }
   case header_of(line) {
     .Some(h) => {
-      so_far.request.headers = .append(h)
+      so_far.request.headers = .add(h._0, h._1)
       p.on(.Headers(so_far, used + line.len() + 2))
     },
     .None => refused(.BadRequest),
   }
 }
 
-fn header_of(line: String) Header? {
+fn header_of(line: String) (String, String)? {
   colon := try line.index_of(":")
   if !is_token(line[0..colon]) {
     return .None
   }
-  .Some(.{ name: line[0..colon], value: line[colon + 1..line.len()].trim() })
+  .Some((line[0..colon], line[colon + 1..line.len()].trim()))
 }
 
 fn is_token(s: String) Bool {
@@ -307,12 +305,12 @@ fn is_sign(b: Byte) Bool {
 
 fn end_of_head(p: Parser, so_far: Incoming) Move {
   given := so_far.request.headers
-  hosts := headers.all(given, "Host").len()
+  hosts := given.all("Host").len()
   if hosts > 1 or hosts == 0 and so_far.takes_chunks {
     return refused(.BadRequest)
   }
 
-  wishes := words(headers.all(given, "Connection"))
+  wishes := words(given.all("Connection"))
   so_far.stays_open = !wishes.contains("close")
   and (so_far.takes_chunks or wishes.contains("keep-alive"))
 
@@ -323,7 +321,7 @@ fn end_of_head(p: Parser, so_far: Incoming) Move {
 
   // HTTP/1.0 does not have this header.
   expected := if so_far.takes_chunks {
-    words(headers.all(given, "Expect"))
+    words(given.all("Expect"))
   } else {
     []
   }
@@ -339,8 +337,8 @@ fn end_of_head(p: Parser, so_far: Incoming) Move {
 
 // Where the body ends, if that is clear.
 fn body_of(p: Parser, so_far: Incoming) Move {
-  lengths := headers.all(so_far.request.headers, "Content-Length")
-  codings := headers.all(so_far.request.headers, "Transfer-Encoding")
+  lengths := so_far.request.headers.all("Content-Length")
+  codings := so_far.request.headers.all("Transfer-Encoding")
   cond {
     lengths.is_empty() and codings.is_empty() => p.on(.Body(so_far, 0)),
     codings.is_empty() and lengths.len() == 1 => case number(lengths[0], 10, p.limits.body) {

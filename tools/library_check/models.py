@@ -838,7 +838,7 @@ for name, code, args, result, model in [
 
 # ── @std.view, over a window that leaves out elements at both ends of its vector ──
 Window = Tup(*[variant(Int, lambda r, e: r.choice([0, 0, 1, 2, 5, 33]))] * 2)
-W = 'view.from(a).sub(b._0, a.len() - b._1)'
+W = 'view.from(a).slice(b._0, a.len() - b._1)'
 
 
 def window(f):
@@ -855,7 +855,7 @@ for name, code, args, result, model in [
     ('view.from', TV, [], Smalls, lambda a: a), ('len', '.len()', [], Int, len), ('is_empty', '.is_empty()', [], Bool, lambda a: not a),
     ('at', '.at(c)', [Index], Int, element), ('first', '.first()', [], OI, first), ('last', '.last()', [], OI, lambda a: first(a[::-1])),
     ('drop_first', '.drop_first()' + TV, [], Smalls, lambda a: a[1:]), ('drop_last', '.drop_last()' + TV, [], Smalls, lambda a: a[:-1]),
-    ('sub', '.sub(c, d)' + TV, [Index, Index], Smalls, clamped), ('slice', '.slice(c, d)' + TV, [Index, Index], Smalls, clamped),
+    ('slice', '.slice(c, d)' + TV, [Index, Index], Smalls, clamped),
     ('to_vector', TV, [], Smalls, lambda a: a), ('iter', '.iter()' + TV, [], Smalls, lambda a: a),
     ('fold', '.fold(1, fn(acc, x) { acc * 3 + x })', [], Int, lambda a: wrap(functools.reduce(lambda p, x: p * 3 + x, a, 1))),
     ('take', '.take(c)' + TV, [Index], Smalls, lambda a, n: a[:max(n, 0)]), ('drop', '.drop(c)' + TV, [Index], Smalls, lambda a, n: a[max(n, 0):]),
@@ -870,7 +870,7 @@ for name, code, args, result, model in [
     F(f'@std.view.{name}', W + code, [Smalls, Window] + args, result, window(model), uses=['view'])
 for name, model in [('chunks', chunks), ('windows', windows)]:
     F(f'@std.view.{name}', f'{W}.{name}(c).map(fn(v) {{ v.to_vector() }})', [Short, Window, Count], Lists, window(model), uses=['view'])
-F('@std.view.view.from', 'view.from(a).sub(b, c).to_vector()', [Text, Index, Index], Bytes,
+F('@std.view.view.from', 'view.from(a).slice(b, c).to_vector()', [Text, Index, Index], Bytes,
   lambda s, i, j: clamped(list(s.encode()), i, j), uses=['view'])
 
 # ── Tuples ──────────────────────────────────────────────────────────────────

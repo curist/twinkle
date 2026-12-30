@@ -66,13 +66,13 @@ blocks with an implicit receiver, and new syntax for HTML.
 
 ```tw fragment
 pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
-pub type Header = .{ name: String, value: String }
+pub opaque type Headers
 
 pub type Request = .{
   method: Method,
   path: String,              // as sent, without the query
   query: String,             // as sent, without the "?"
-  headers: Vector<Header>,
+  headers: Headers,
   body: Vector<Byte>,
 }
 
@@ -82,18 +82,18 @@ pub type Body = {
   Stream(fn(Channel<Vector<Byte>>) Void),
 }
 
-pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
+pub type Response = .{ status: Status, headers: Headers, body: Body }
 
 pub type Handler = fn(Request) Response
 ```
 
 * **A status is an enum** with a number behind it, see below.
-* **Headers are a list**, because `Set-Cookie` may occur several times. Names are compared
-  without regard to case. `String` has no function for that yet.
+* **Headers are a list with a type of its own**, because `Set-Cookie` may occur several times, and because a `Vector` could not have methods for
+  this: `req.headers.get("Host")`, `.all(name)`, `.set(name, value)`, `.add(name, value)`, `.remove(name)`. Names are compared without regard to case.
 * **Request bodies are read in full** before the handler runs, up to a limit. A larger body
   gets a 413 and the handler does not run. A body is therefore a value: reading it twice is
   fine.
-* The types are transparent, so that tests can write requests and inspect responses.
+* `Request` and `Response` are transparent, so that tests can inspect them, and have methods that change them in a chain.
 
 ### Status codes
 
@@ -116,7 +116,7 @@ pub fn eq(a: Status, b: Status) Bool    // by the number
 
 ### Modules
 
-`Request` and `Response` both want methods such as `.header(name)`, and a module can have
+`Request` and `Response` both want methods such as `.with_header(name, value)`, and a module can have
 only one function of a name. Each type therefore has a module of its own, and `@std.http`
 passes the types on:
 
@@ -124,10 +124,10 @@ passes the types on:
 |---|---|
 | `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
 | `@std.http.request`, `@std.http.response`, `@std.http.status` | The types with their methods |
-| `@std.http.method`, `@std.http.header` | The same for `Method`, and functions for lists of headers |
+| `@std.http.method`, `@std.http.headers` | The same for `Method` and `Headers` |
 | `@std.http.client` | Calling other servers |
 | `@std.http.router` | Routes |
-| `@std.http.params` | `Params`, apart from the router because `router.get` makes a route and `params.get` reads a parameter |
+| `@std.http.params` | `Params`: names with their values, from a route, a query or a form |
 | `@std.http.parser` | From bytes to requests, for the server |
 
 Methods work wherever a value is, so a small program imports only `@std.http`.
@@ -149,22 +149,25 @@ http.stream("text/event-stream", fn(out) { ... })
 | `.with_status(status)` | Replace the status |
 | `.with_header(name, value)` | Replace every header of that name |
 | `.add_header(name, value)` | Add one, keeping others of that name |
-| `.header(name) String?` | First value of a header |
 | `.body_text() String?` | Body as UTF-8; `.None` for a stream |
 | `.body_json() Result<Json, String>` | Body as JSON; `.Err` for a stream |
 
 | On `Request` | |
 |---|---|
-| `.header(name) String?` | First value of a header |
+| `.with_header(name, value)`, `.add_header(name, value)` | As on `Response` |
+| `.with_body(bytes)`, `.with_json(value)`, `.with_form(pairs)` | For tests: the body, with the `Content-Type` that belongs to it |
 | `.segments() Vector<String>?` | Path split at `/`, then percent-decoded; `.None` if malformed |
 | `.param(name) String?` | First value of a decoded query parameter |
+| `.params() Params?` | The whole query; `.None` if a part of it cannot be decoded |
 | `.body_text() String?` | Body as UTF-8 |
-| `.form() Dict<String, String>?` | URL-encoded form; the last value of a name wins |
+| `.form() Params?` | URL-encoded form |
 | `.body_json() Result<Json, String>` | Body as JSON |
 
 A method may not share the name of a field, hence `with_status` rather than `status`.
 
-`request.new(.Get, "/users?page=2")` makes a request for a test. `/` has the segments `[]`, and `/a/` has `["a", ""]`, so a `/` at the end makes another path.
+`Params` has `.get(name)` for the first value of a name, `.all(name)` for all, as the checkboxes of a form need it, and `.to_vector()`.
+
+`request.new(.Get, "/users?page=2")` makes a request for a test, and `request.new(.Post, "/users").with_form([("name", "Ada")])` one with a form. `/` has the segments `[]`, and `/a/` has `["a", ""]`, so a `/` at the end makes another path.
 Neither `form` nor `body_json` looks at `Content-Type`.
 
 ### Serving
@@ -202,7 +205,7 @@ A second signal ends the process at once.
 pub type Call = .{
   method: Method,
   url: String,
-  headers: Vector<Header>,
+  headers: Headers,
   body: Vector<Byte>,
   timeout_ms: Int,           // 30 seconds by default
   max_body: Int,             // 10 MiB by default
@@ -446,11 +449,12 @@ dependencies, passes them on, and closes them.
 A list of routes that becomes a `Handler`:
 
 ```tw fragment
-app := router.new([
-  router.get("/", fn(_) { home(users) }),
-  router.get("/api/users/:id", fn(params) { show_user(users, params) }),
-  router.delete("/api/users/:id", fn(params) { auth.with_admin(delete_user(users, params)) }),
-])
+app := router
+  .new()
+  .get("/", fn(_) { home(users) })
+  .get("/api/users/:id", fn(params) { show_user(users, params) })
+  .delete("/api/users/:id", fn(params) { auth.with_admin(delete_user(users, params)) })
+  .handler()
 ```
 
 A route takes a `fn(Params) Handler`, not a `fn(Params, Request) Response`. The parameters

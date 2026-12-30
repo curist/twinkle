@@ -227,9 +227,7 @@ Target = texts(lambda r: r.choice(['/', '/', '']) + ''.join(r.choice(URL) for _ 
 Query = texts(lambda r: ''.join(r.choice(['x', 'y', '=', '=', '&', '&', '+', '%20', '%', '%ff', 'é', '%78', '1']) for _ in range(r.randint(0, 14))))
 Known = texts(lambda r: r.choice(['x', 'y', 'X', 'Accept', 'accept', 'é', '', 'x y']))
 Lines = Vec(Tup(Known, Text), [0, 1, 2, 4], long=False)
-AS_HEADERS = '.map(fn(h) { http.Header.{ name: h._0, value: h._1 } })'
-SHOW_HEADERS = '.map(fn(h) { (h.name, h.value) })'
-HTTP = ['http', 'http.request', 'http.response', 'http.status', 'http.method', 'http.header', 'http.router', 'http.params', 'json']
+HTTP = ['http', 'http.request', 'http.response', 'http.status', 'http.method', 'http.headers', 'http.router', 'http.params', 'json']
 
 
 def decoded(s, plus=False):
@@ -254,7 +252,7 @@ def param(query, name):
 
 def form(body):
     found = [(decoded(k, True), decoded(v, True)) for k, v in pairs_of(body)]
-    return None if any(None in p for p in found) else (list(dict(found).items()),)
+    return None if any(None in p for p in found) else (found,)
 
 
 def segments(target):
@@ -286,7 +284,7 @@ def http_rules(F, js_number):
     def rule(key, *rest):
         F('@std.http' + key, *rest, uses=uses)
     Pairs, Texts0 = Vec(Tup(Text, Text)), Vec(Text)
-    shown = f'{{ r := %s\n (r.status.to_int(), r.headers{SHOW_HEADERS}, r.body_text()) }}'
+    shown = f'{{ r := %s\n (r.status.to_int(), r.headers.to_vector(), r.body_text()) }}'
     Shown = Tup(Int, Pairs, Opt(Text))
     rule('.http.text', shown % 'http.text(a)', [Text], Shown, lambda s: (200, [('Content-Type', 'text/plain; charset=utf-8')], (s,)))
     rule('.http.html', shown % 'http.html(a)', [Text], Shown, lambda s: (200, [('Content-Type', 'text/html; charset=utf-8')], (s,)))
@@ -299,22 +297,29 @@ def http_rules(F, js_number):
     new = 'request.new(.Get, a)'
     rule(q + '.request.new', f'{{ r := {new}\n (r.method.to_string(), r.path, r.query) }}', [Target], Tup(Text, Text, Text),
          lambda t: ('GET', *t.partition('?')[::2]))
-    rule(q + '.header', f'{{ r := request.new(.Get, "/")\n r.headers = a{AS_HEADERS}\n r.header(b) }}', [Lines, Known], Opt(Text), lambda hs, n: one(named(hs, n)))
+    a_request = 'request.new(.Get, "/").with_header("x", "1")'
+    for name, model in ('with_header', lambda n, v: without([('x', '1')], n) + [(n, v)]), ('add_header', lambda n, v: [('x', '1'), (n, v)]):
+        rule(f'{q}.{name}', f'{a_request}.{name}(a, b).headers.to_vector()', [Known, Text], Pairs, model)
+    rule(q + '.with_body', a_request + '.with_body(a).body', [Bytes], Bytes, lambda b: b)
+    rule(q + '.with_json', f'{{ r := {a_request}.with_json(.Str(a))\n (r.headers.to_vector(), r.body_text()) }}', [Text], Tup(Pairs, Opt(Text)),
+         lambda s: ([('x', '1'), ('Content-Type', 'application/json')], (write(s),)))
+    rule(q + '.with_form', f'{{ r := {a_request}.with_form(a)\n (r.headers.to_vector(), r.body_text()) }}', [Pairs], Tup(Pairs, Opt(Text)),
+         lambda ps: ([('x', '1'), ('Content-Type', 'application/x-www-form-urlencoded')], (urllib.parse.urlencode(ps, safe='*').replace('~', '%7E'),)))
     rule(q + '.segments', new + '.segments()', [Target], Opt(Texts0), segments)
+    rule(q + '.params', 'request.new(.Get, "/?${a}").params().map(fn(p) { p.to_vector() })', [Query], Opt(Pairs), form)
     rule(q + '.param', 'request.new(.Get, "/?${a}").param(b)', [Query, Known], Opt(Text), param)
     body = '{ r := request.new(.Post, "/")\n r.body = a\n r.%s }'
     rule(q + '.body_text', body % 'body_text()', [Bytes], Opt(Text), utf8)
     rule(q + '.body_json', (body % 'body_json().map(fn(v) { v.to_string() })').replace('body = a', 'body = a.utf8_bytes()'), [Json], result(Text),
          lambda s: ('err', '') if (v := json_read(s)) == BROKEN else ('ok', write(v)))
-    rule(q + '.form', (body % 'form().map(fn(d) { d.keys().map(fn(k) { (k, d[k].unwrap()) }) })').replace('body = a', 'body = a.utf8_bytes()'), [Query], Opt(Pairs), form)
+    rule(q + '.form', (body % 'form().map(fn(p) { p.to_vector() })').replace('body = a', 'body = a.utf8_bytes()'), [Query], Opt(Pairs), form)
 
     q = '.response'
-    with_headers = f'http.Response.{{ status: .Ok, headers: a{AS_HEADERS}, body: .Empty }}'
+    with_headers = f'http.Response.{{ status: .Ok, headers: headers.from(a), body: .Empty }}'
     rule(q + '.with_status', 'http.text("").with_status(.Other(a)).status.to_int()', [Int], Int, lambda n: n)
-    rule(q + '.with_header', f'{with_headers}.with_header(b, c).headers{SHOW_HEADERS}', [Lines, Known, Text], Pairs, lambda hs, n, v: without(hs, n) + [(n, v)])
-    rule(q + '.add_header', f'{with_headers}.add_header(b, c).headers{SHOW_HEADERS}', [Lines, Known, Text], Pairs, lambda hs, n, v: hs + [(n, v)])
-    rule(q + '.header', f'{with_headers}.header(b)', [Lines, Known], Opt(Text), lambda hs, n: one(named(hs, n)))
-    rule(q + '.body_text', 'http.Response.{ status: .Ok, headers: [], body: .Bytes(a) }.body_text()', [Bytes], Opt(Text), utf8)
+    rule(q + '.with_header', f'{with_headers}.with_header(b, c).headers.to_vector()', [Lines, Known, Text], Pairs, lambda hs, n, v: without(hs, n) + [(n, v)])
+    rule(q + '.add_header', f'{with_headers}.add_header(b, c).headers.to_vector()', [Lines, Known, Text], Pairs, lambda hs, n, v: hs + [(n, v)])
+    rule(q + '.body_text', 'http.Response.{ status: .Ok, headers: headers.from([]), body: .Bytes(a) }.body_text()', [Bytes], Opt(Text), utf8)
     rule(q + '.body_json', 'http.text(a).body_json().map(fn(v) { v.to_string() })', [Json], result(Text),
          lambda s: ('err', '') if (v := json_read(s)) == BROKEN else ('ok', write(v)))
 
@@ -331,22 +336,32 @@ def http_rules(F, js_number):
     rule('.method.method.from_string', '(method.from_string(a) == method.from_string(b), method.from_string(a) == .Get)', [Method, Method], Tup(Bool, Bool),
          lambda a, b: (a == b, a == 'GET'))
     rule('.method.to_string', 'method.from_string(a).to_string()', [Method], Text, lambda s: s)
-    rule('.header.header.first', f'header.first(a{AS_HEADERS}, b)', [Lines, Known], Opt(Text), lambda hs, n: one(named(hs, n)))
-    rule('.header.header.all', f'header.all(a{AS_HEADERS}, b)', [Lines, Known], Texts0, named)
-    rule('.header.header.without', f'header.without(a{AS_HEADERS}, b){SHOW_HEADERS}', [Lines, Known], Pairs, without)
+    q, of = '.headers', 'headers.from(a)'
+    rule(q + '.headers.from', of + '.to_vector()', [Lines], Pairs, lambda hs: hs)
+    rule(q + '.to_vector', of + '.to_vector()', [Lines], Pairs, lambda hs: hs)
+    rule(q + '.get', of + '.get(b)', [Lines, Known], Opt(Text), lambda hs, n: one(named(hs, n)))
+    rule(q + '.all', of + '.all(b)', [Lines, Known], Texts0, named)
+    rule(q + '.remove', of + '.remove(b).to_vector()', [Lines, Known], Pairs, without)
+    rule(q + '.set', of + '.set(b, c).to_vector()', [Lines, Known, Text], Pairs, lambda hs, n, v: without(hs, n) + [(n, v)])
+    rule(q + '.add', of + '.add(b, c).to_vector()', [Lines, Known, Text], Pairs, lambda hs, n, v: hs + [(n, v)])
+    rule(q + '.to_string', of + '.to_string()', [Lines], Text, lambda hs: ', '.join(f'{n}: {v}' for n, v in hs))
 
     q = '.router'
     routes = [('GET', '/'), ('GET', '/a'), ('POST', '/a'), ('GET', '/a/:x'), ('DELETE', '/:y/b'), ('PUT', '/a/b'), ('HEAD', '/:x/:y'), ('PATCH', '/ é/')]
     answers = 'fn(p) { fn(r) { http.text("%d ${p.get("x")} ${p.get("y")} ${r.method}") } }'
-    listed = ', '.join(f'router.{m.lower()}("{path}", {answers % i})' if m != 'HEAD' else f'router.route(.Head, "{path}", {answers % i})' for i, (m, path) in enumerate(routes))
-    asked = f'{{ r := router.new([{listed}])(request.new(method.from_string(a), b))\n (r.status.to_int(), r.body_text().unwrap(), r.header("Allow")) }}'
+    listed = ''.join(f'.{m.lower()}("{path}", {answers % i})' if m != 'HEAD' else f'.route(.Head, "{path}", {answers % i})' for i, (m, path) in enumerate(routes))
+    asked = f'{{ r := router.new(){listed}.handler()(request.new(method.from_string(a), b))\n (r.status.to_int(), r.body_text().unwrap(), r.headers.get("Allow")) }}'
     Path = texts(lambda r: '/' + '/'.join(r.choice(['a', 'b', 'c', '', '%20%C3%A9', 'a%2Fb', '%']) for _ in range(r.choice([0, 1, 1, 2, 2, 3]))))
-    for name in 'router.new', 'router.get', 'router.post', 'router.put', 'router.patch', 'router.delete', 'router.route':
+    for name in 'router.new', 'get', 'post', 'put', 'patch', 'delete', 'route', 'handler':
         rule(f'{q}.{name}', asked, [Method, Path], Tup(Int, Text, Opt(Text)), lambda m, path: routed(routes, m, path))
     Pattern = texts(lambda r: r.choice(['/', 'a', '', '/:', '/:a/:b', '/:a/:a', '/a/:', '/a:', ':a']))
-    rule(q + '.router.route', 'router.new([router.route(.Get, a, fn(_) { fn(_) { http.empty(.Ok) } })])(request.new(.Get, "/")).status.to_int()', [Pattern], Int, pattern_status)
-    F('@std.http.params.params.from', 'params.from(a).get(b)', [Lines, Known], Opt(Text), lambda ps, n: one([v for k, v in reversed(ps) if k == n]), uses=uses)
-    F('@std.http.params.get', 'params.from([("x", a)]).get(b)', [Text, Known], Opt(Text), lambda v, n: (v,) if n == 'x' else None, uses=uses)
+    rule(q + '.route', 'router.new().route(.Get, a, fn(_) { fn(_) { http.empty(.Ok) } }).handler()(request.new(.Get, "/")).status.to_int()', [Pattern], Int, pattern_status)
+    q, of = '.params', 'params.from(a)'
+    rule(q + '.params.from', of + '.to_vector()', [Lines], Pairs, lambda ps: ps)
+    rule(q + '.to_vector', of + '.to_vector()', [Lines], Pairs, lambda ps: ps)
+    rule(q + '.get', of + '.get(b)', [Lines, Known], Opt(Text), lambda ps, n: one([v for k, v in ps if k == n]))
+    rule(q + '.all', of + '.all(b)', [Lines, Known], Texts0, lambda ps, n: [v for k, v in ps if k == n])
+    rule(q + '.to_string', of + '.to_string()', [Lines], Text, lambda ps: ', '.join(f'{n}={v}' for n, v in ps))
     parser_rules(F)
 
 
@@ -404,7 +419,7 @@ SHOW_STEPS = r'''{
      .SendContinue(q) => p = q,
      .Complete(i, q) => {
        r := i.request
-       out = .append("${r.method}|${r.path}|${r.query}|${r.headers.map(fn(h) { "${h.name}=${h.value}" }).join(",")}|${r.body_text()}|${i.stays_open}|${i.takes_chunks}")
+       out = .append("${r.method}|${r.path}|${r.query}|${r.headers.to_vector().map(fn(h) { "${h._0}=${h._1}" }).join(",")}|${r.body_text()}|${i.stays_open}|${i.takes_chunks}")
        p = q
      },
      .Refused(s) => {

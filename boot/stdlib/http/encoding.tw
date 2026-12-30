@@ -26,6 +26,37 @@ pub fn decode_plus(s: String) String? {
   decode(s.replace("+", " "))
 }
 
+/// A query or a form of these names and values, as a browser writes it.
+pub fn encode_pairs(pairs: Vector<(String, String)>) String {
+  pairs
+    .map(fn(pair) {
+      "${encode_plus(pair._0)}=${encode_plus(pair._1)}"
+    })
+    .join("&")
+}
+
+fn encode_plus(s: String) String {
+  bytes := s
+    .utf8_bytes()
+    .flat_map(fn(b) {
+      cond {
+        b.is_alnum() or b == '*' or b == '-' or b == '.' or b == '_' => [b],
+        b == ' ' => ['+'],
+        _ => "%${b.to_int().to_hex().to_ascii_upper().pad_start(2, "0")}".utf8_bytes(),
+      }
+    })
+  String.from_utf8(bytes).unwrap()
+}
+
+/// All names and values of a query or a form, decoded. `.None` if one of them cannot be.
+pub fn decode_pairs(s: String) Vector<(String, String)>? {
+  out: Vector<(String, String)> = []
+  for (name, value) in pairs(s) {
+    out = .append((try decode_plus(name), try decode_plus(value)))
+  }
+  .Some(out)
+}
+
 /// Names and values as they are written in a query or a form, still encoded. A name without `=` has the value "".
 pub fn pairs(s: String) Vector<(String, String)> {
   s

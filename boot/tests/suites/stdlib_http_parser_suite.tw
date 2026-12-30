@@ -16,8 +16,9 @@ chunked := "${post}Transfer-Encoding: chunked\r\n\r\n"
 fn show(i: Incoming) String {
   req := i.request
   headers := req.headers
+    .to_vector()
     .map(fn(h) {
-      "${h.name}=${h.value}"
+      "${h._0}=${h._1}"
     })
     .join(",")
   open := if i.stays_open {
@@ -575,7 +576,10 @@ pub fn suite() runner.Suite {
         two := p.feed("2\r\n\r\n".utf8_bytes())
         for (q, wanted) in [(one, "1"), (two, "2"), (one, "1")] {
           case q.next() {
-            .Complete(incoming, _) => try assert.equal(incoming.request.header("X"), .Some(wanted)),
+            .Complete(incoming, _) => try assert.equal(
+              incoming.request.headers.get("X"),
+              .Some(wanted),
+            ),
             _ => return .Err("not complete"),
           }
         }
