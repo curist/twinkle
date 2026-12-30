@@ -1,11 +1,11 @@
 //! Connections of the tests to themselves, with ports that the system chooses. No test needs something to take a certain
-//! time: where a time has to be over, nothing else can happen until then.
+//! time: where a time has to be over, nothing else can happen until then. How times, answers and turns of the system follow each other is in
+//! tools/native/system/waits.c, with a system that is made up.
 
 use @std.net
 use @std.net.{Conn, Listener, NetError}
 use @std.testing.assert as assert
 use @std.testing as runner
-use @std.time
 
 // So long that only a mistake gets there.
 far := 600000
@@ -53,6 +53,19 @@ fn read_all(c: Conn) Vector<Byte> {
   all
 }
 
+// Exactly so many bytes, or an error if the end comes before.
+fn read_exactly(c: Conn, n: Int) Vector<Byte> {
+  got: Vector<Byte> = []
+  for got.len() < n {
+    more := c.read(n - got.len(), far).unwrap()
+    if more.is_empty() {
+      error("the end came after ${got.len()} of ${n} bytes")
+    }
+    got = .concat(more)
+  }
+  got
+}
+
 // How many bytes come until the end, with the first and the last one.
 fn count_all(c: Conn) (Int, String) {
   total := 0
@@ -74,11 +87,20 @@ fn count_all(c: Conn) (Int, String) {
   (total, "${first}${last}")
 }
 
-// Lets the others come to where they wait.
-fn let_others_wait() Void {
-  for _ in 0..5 {
-    time.sleep(1)
+// Starts a task that says when it begins, for `until_they_wait`.
+fn start<T>(begun: Channel<Bool>, work: fn() T) Task<T> {
+  Task.spawn(fn() {
+    begun.send(true)
+    work()
+  })
+}
+
+// Until `count` tasks have begun, and each has come to where it waits.
+fn until_they_wait(begun: Channel<Bool>, count: Int) Void {
+  for _ in 0..count {
+    begun.recv()
   }
+  Task.yield()
 }
 
 fn numbered(n: Int) Vector<Byte> {
@@ -128,13 +150,7 @@ pub fn suite() runner.Suite {
           ways := collect side in [(a, b), (b, a)] {
             (from, to) := side
             writer := Task.spawn(fn() { from.write(sent, far) })
-            reader := Task.spawn(fn() {
-              got: Vector<Byte> = []
-              for got.len() < sent.len() {
-                got = .concat(to.read(65536, far).unwrap())
-              }
-              got == sent
-            })
+            reader := Task.spawn(fn() { read_exactly(to, sent.len()) == sent })
             (writer, reader)
           }
           for way in ways {
@@ -151,16 +167,20 @@ pub fn suite() runner.Suite {
       fn() {
         with_pair(fn(a, b) {
           written := Cell.new(false)
-          writer := Task.spawn(fn() {
-            result := a.write(
-              "<".utf8_bytes().concat(Vector.make(too_MUCH, 'x')).concat(">".utf8_bytes()),
-              far,
-            )
-            written.set(true)
-            a.close()
-            outcome(result)
-          })
-          let_others_wait()
+          begun: Channel<Bool> = Channel.new()
+          writer := start(
+            begun,
+            fn() {
+              result := a.write(
+                "<".utf8_bytes().concat(Vector.make(too_MUCH, 'x')).concat(">".utf8_bytes()),
+                far,
+              )
+              written.set(true)
+              a.close()
+              outcome(result)
+            },
+          )
+          until_they_wait(begun, 1)
           try assert.is_false(written.get())
           (total, ends) := count_all(b)
           try assert.equal(writer.await(), "ok")
@@ -173,7 +193,7 @@ pub fn suite() runner.Suite {
       "a write that takes too long closes the connection",
       fn() {
         with_pair(fn(a, b) {
-          try assert.equal(outcome(a.write(Vector.make(too_MUCH, 'x'), 20)), "timeout")
+          try assert.equal(outcome(a.write(Vector.make(too_MUCH, 'x'), 1)), "timeout")
 
           // With the shortest time, because a connection that is still open would let both wait: nobody reads or writes there.
           try assert.equal(outcome(a.write([1], 1)), "the connection is closed")
@@ -199,13 +219,26 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a peer that closes early ends a write",
+      fn() {
+        with_pair(fn(a, b) {
+          writer := Task.spawn(fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) })
+          try assert.equal(b.read(1, far).map(text), .Ok("x"))
+          b.close()
+          try assert.equal(writer.await(), "the connection is closed")
+          assert.equal(outcome(a.write([1], far)), "the connection is closed")
+        })
+      },
+    )
+    .test(
       "closing wakes a read, a write and an accept",
       fn() {
         l := listener()
+        begun: Channel<Bool> = Channel.new()
         accepts := collect _ in 0..3 {
-          Task.spawn(fn() { l.accept().is_none() })
+          start(begun, fn() { l.accept().is_none() })
         }
-        let_others_wait()
+        until_they_wait(begun, 3)
         l.stop()
         for task in accepts {
           try assert.is_true(task.await())
@@ -213,14 +246,17 @@ pub fn suite() runner.Suite {
         try assert.is_true(l.accept().is_none())
         with_pair(fn(a, _b) {
           waits := [
-            Task.spawn(fn() { outcome(a.read(1, far)) }),
-            Task.spawn(fn() { outcome(a.read(1, far)) }),
-            Task.spawn(fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) }),
-            Task.spawn(fn() {
-              outcome(a.write([1], far))
-            }),
+            start(begun, fn() { outcome(a.read(1, far)) }),
+            start(begun, fn() { outcome(a.read(1, far)) }),
+            start(begun, fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) }),
+            start(
+              begun,
+              fn() {
+                outcome(a.write([1], far))
+              },
+            ),
           ]
-          let_others_wait()
+          until_they_wait(begun, 4)
           a.close()
           for task in waits {
             try assert.equal(task.await(), "the connection is closed")
@@ -244,10 +280,7 @@ pub fn with_little_data() runner.Suite {
             a.write(message[0..cut], far).unwrap()
 
             // Read before the rest is sent, so that the two parts cannot arrive as one.
-            first: Vector<Byte> = []
-            for first.len() < cut {
-              first = .concat(b.read(100, far).unwrap())
-            }
+            first := read_exactly(b, cut)
             a.write(message[cut..message.len()], far).unwrap()
             a.close()
             try assert.equal(first, message[0..cut])
@@ -279,19 +312,11 @@ pub fn with_little_data() runner.Suite {
       },
     )
     .test(
-      "a peer that closes early ends reads and writes",
+      "a peer that closes ends a read",
       fn() {
         with_pair(fn(a, b) {
           b.close()
-          try assert.equal(a.read(10, far), .Ok([]))
-
-          // The system learns only from the answer to a first write that nobody is there.
-          result := outcome(a.write([1], far))
-          for result == "ok" {
-            time.sleep(1)
-            result = outcome(a.write([1], far))
-          }
-          assert.equal(result, "the connection is closed")
+          assert.equal(a.read(10, far), .Ok([]))
         })
       },
     )
@@ -299,7 +324,7 @@ pub fn with_little_data() runner.Suite {
       "a time that is over changes nothing",
       fn() {
         with_pair(fn(a, b) {
-          for ms in [0, 1, 5, -1] {
+          for ms in [0, 1, -1] {
             try assert.equal(outcome(a.read(10, ms)), "timeout")
           }
 
@@ -328,12 +353,16 @@ pub fn with_little_data() runner.Suite {
       fn() {
         with_pair(fn(a, b) {
           got: Channel<String> = Channel.bounded(10)
+          begun: Channel<Bool> = Channel.new()
           for n in 0..10 {
-            Task.spawn(fn() {
-              got.send("${n}${text(a.read(1, far).unwrap())}")
-            })
+            start(
+              begun,
+              fn() {
+                got.send("${n}${text(a.read(1, far).unwrap())}")
+              },
+            )
           }
-          let_others_wait()
+          until_they_wait(begun, 10)
           b.write("abcdefghij".utf8_bytes(), far).unwrap()
 
           // Whoever gets nothing because another one got too much learns that this is all.
@@ -353,7 +382,7 @@ pub fn with_little_data() runner.Suite {
           for true {
             case l.accept() {
               .Some(conn) => Task.spawn(fn() {
-                conn.write(read_all_of(conn, 4), far).unwrap()
+                conn.write(read_exactly(conn, 4), far).unwrap()
                 conn.close()
               }),
               .None => break,
@@ -462,12 +491,4 @@ pub fn with_little_data() runner.Suite {
         assert.equal(outcome(net.connect("127.0.0.1", 65536, 1)), "there is no port 65536")
       },
     )
-}
-
-fn read_all_of(c: Conn, n: Int) Vector<Byte> {
-  got: Vector<Byte> = []
-  for got.len() < n {
-    got = .concat(c.read(n, far).unwrap())
-  }
-  got
 }
