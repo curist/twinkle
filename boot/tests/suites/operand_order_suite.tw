@@ -270,9 +270,11 @@ suspension_header: String =
   \\v := [1, 2, 3]
   \\fs := [1.5, 2.5]
   \\f := fn(a: Int) Int { a + 100 }
-  \\gate := Cell.new(false)
+  \\arrived: Channel<Int> = Channel.bounded(100)
+  \\gate: Channel<Int> = Channel.new()
   \\fn wait() Int {
-  \\  for !gate.get() { Task.yield() }
+  \\  arrived.send(0)
+  \\  gate.recv()
   \\  1
   \\}
   \\fn two(a: Int, b: Int) Int { a * 10 + b }
@@ -281,12 +283,12 @@ suspension_header: String =
   \\
 
 suspension_updates: String =
-  \\Task.yield()
+  \\for _ in 0..2 { arrived.recv() }
   \\n = 5
   \\for i in 0..3 { v[i] = 7 + i }
   \\fs[1] = 9.5
   \\f = fn(a: Int) Int { a + 900 }
-  \\gate.set(true)
+  \\gate.close()
   \\
 
 // Start `expression` in a task from a named function, rebind everything it reads while
@@ -344,10 +346,11 @@ fn test_suspension_in_top_level_code() Result<Void, String> {
   code := try codegen_harness.run_exit_code(
     suspension_header.concat(
       \\t := Task.spawn(fn() {
+      \\  arrived.recv()
       \\  n := 7
       \\  v := v
       \\  v[0] = 7
-      \\  gate.set(true)
+      \\  gate.close()
       \\  n
       \\})
       \\if two(n, wait()) != 11 { proc.exit(1) }

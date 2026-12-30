@@ -17,10 +17,9 @@ zig, and NATIVE_RUN a command that comes before each native program and runs it 
 folder know both, and JOBS, the most programs at a time. There is no `check` then, because zig has no
 sanitizer for addresses.
 
-A program that needs a host function without a version in C is counted, and not compared.
+A program that needs a host function without a version in C has failed, like any other that cannot be built.
 """
 import argparse
-import collections
 import os
 import platform
 import re
@@ -36,6 +35,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
+# Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
+# near it, however busy the machine is, and reaching it is always an error.
+LIMIT = 300
 BUILDS = {
     'O0': ['-O0', IN_ORDER],
     'O2': ['-O2', IN_ORDER],
@@ -160,9 +162,10 @@ EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 # Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a function,
 # and if the second `push` is the one that touches the guard of a stack, it ends the program without calling its handler. A real
 # processor goes on. Which `push` it is depends on where the stack begins and on what the program has on it already, so also on
-# the options of the build. So there a program that dies like this is built again with OTHER_START in twinkle_processor.h. A
-# mistake of ours shows with both.
+# the options of the build: no start is right for all. So there a program that dies exactly like this, without a word, is built
+# again with OTHER_START in twinkle_processor.h. A mistake of ours shows with both.
 ROSETTA = EMULATED and PROCESSOR == 'x86_64'
+ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
 OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
 
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
@@ -175,13 +178,12 @@ def every(path):
 
 
 def judge(path, args, folder):
-    """The reason why the program cannot run natively, or the differences."""
+    """What is wrong with the native programs."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
     p = subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
-        missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
-        return (missing or ['does not compile: ' + (p.stderr.strip().split('\n') or [''])[0][:200]]), []
+        return [f'does not compile\n{p.stderr.strip()[:3000]}']
     want = outcome([*WITH_FOLDER, args.twk, 'run', path, '--'])
     problems = []
     for build in args.builds:
@@ -199,7 +201,7 @@ def judge(path, args, folder):
                 if a != b:
                     problems.append(f'{build}{mode}: {difference(name, a, b)}')
         os.remove(exe)
-    return [], problems
+    return problems
 
 
 def main():
@@ -216,13 +218,9 @@ def main():
             files += sorted(os.path.join(d, f) for d, _, fs in os.walk(path) for f in fs if f.endswith('.tw'))
         else:
             files.append(path)
-    reasons, failed = collections.Counter(), 0
+    failed = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
-        for path, (missing, problems) in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
-            for reason in missing:
-                reasons[reason] += 1
-            if missing:
-                print(f'not run  {os.path.relpath(path, ROOT)}: {"; ".join(missing)}')
+        for path, problems in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
             if problems:
                 failed += 1
                 print(f'FAILED   {os.path.relpath(path, ROOT)}\n  ' + '\n  '.join(problems), flush=True)

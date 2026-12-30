@@ -85,23 +85,36 @@ DECLARATIONS = [
      'undeclared identifier|unknown type'),
     ('no such header', None, 'c.none()', 'file not found'),
 ]
-# A name, the file, what is there, what comes in its place, and the argument of errors.tw that notices it, or None for main.tw.
+# A name, the file, what is there, what comes in its place, the argument of errors.tw that notices it, or None for main.tw,
+# and what shows it: a line that is printed, or an error.
 MISTAKES = [
-    ('no copy of a text from C', 'twinkle_calls.h', r'size_t length = strlen\(text\);', 'size_t length = strlen(text) / 2;', None),
-    ('a number that does not fit', 'calls', r'tw_does_not_fit\(p0, "int8_t"[^;]*;', ';', 'int8 high'),
-    ('a zero in a text', 'twinkle_calls.h', r'length && memchr', '0 && memchr', 'zero'),
-    ('a large result', 'twinkle_calls.h', r'n > INT64_MAX', '0', 'large result'),
-    ('a large float', 'twinkle_calls.h', r'__builtin_isinf\(f\) &&', '0 &&', 'float'),
-    ('a null pointer', 'twinkle_calls.h', r'if \(!nullable\) tw_is_null\(function, value, type\);', '', 'null pointer'),
-    ('a null text', 'twinkle_calls.h', r'if \(!nullable\) \*problem = [^;]*;', '', 'null text'),
-    ('text that is not UTF-8', 'twinkle_calls.h', r'!tw_is_utf8\([^)]*\)[^)]*\)', '0', 'not utf8'),
-    ('copies that stay', 'calls', r'free\(\(void \*\)c\d+\);', '', 'leaks'),
+    ('no copy of a text from C', 'twinkle_calls.h', r'size_t length = strlen\(text\);', 'size_t length = strlen(text) / 2;', None,
+     None, 'c.greeting: the result is not UTF-8'),
+    ('a number that does not fit', 'calls', r'tw_does_not_fit\(p0, "int8_t"[^;]*;', ';', 'int8 high',
+     b'-127', None),
+    ('a zero in a text', 'twinkle_calls.h', r'length && memchr', '0 && memchr', 'zero',
+     b'1', None),
+    ('a large result', 'twinkle_calls.h', r'n > INT64_MAX', '0', 'large result',
+     b'-9223372036854775808', None),
+    ('a large float', 'twinkle_calls.h', r'__builtin_isinf\(f\) &&', '0 &&', 'float',
+     b'Infinity', None),
+    ('a null pointer', 'twinkle_calls.h', r'if \(!nullable\) tw_is_null\(function, value, type\);', '', 'null pointer',
+     None, 'the program touched memory that it does not have'),
+    ('a null text', 'twinkle_calls.h', r'if \(!nullable\) \*problem = [^;]*;', '', 'null text',
+     b'', None),
+    ('text that is not UTF-8', 'twinkle_calls.h', r'!tw_is_utf8\([^)]*\)[^)]*\)', '0', 'not utf8',
+     b'a\xff', None),
+    ('copies that stay', 'calls', r'free\(\(void \*\)c\d+\);', '', 'leaks',
+     b'false', None),
     # What somebody else would write into the memory after that.
     ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(\(void \*\)c0\);',
-     r'free(memset((void *)c0, 63, strlen(c0)));\n\1\2', None),
-    ('a bare address', 'twinkle_calls.h', r'struct tw_pointer \*p = [^;]*;\n  p->at = at;\n  return \(tw_ref\)p;', 'return (tw_ref)at;', None),
+     r'memset((void *)c0, 63, strlen(c0));\n\1\2', None,
+     '[grüße, unsigned, abc, ???]'.encode(), None),
+    ('a bare address', 'twinkle_calls.h', r'struct tw_pointer \*p = [^;]*;\n  p->at = at;\n  return \(tw_ref\)p;', 'return (tw_ref)at;', None,
+     None, 'the program touched memory that it does not have'),
     ('Bool from the low bits', 'twinkle_calls.h', r'tw_signed_truth\(int64_t n\) \{ return n != 0; \}',
-     'tw_signed_truth(int64_t n) { return (unsigned char)n != 0; }', None),
+     'tw_signed_truth(int64_t n) { return (unsigned char)n != 0; }', None,
+     b'[false, true, false, false]', None),
 ]
 
 
@@ -270,7 +283,7 @@ def main():
         report('a change in a header', problem or (None if b'\n63\n' in got[0] else str(got)))
 
         def mistake(case):
-            i, (name, file, pattern, instead, which) = case
+            i, (name, file, pattern, instead, which, line, error) = case
             runtime, program = f'{folder}/runtime_{i}', 'errors' if which else 'main'
             source = f'{folder}/mistake_{i}_c'
             shutil.copytree(f'{folder}/{program}_c', source)
@@ -292,7 +305,11 @@ def main():
             if problem:
                 return problem
             environment = often(1) if name == 'a bare address' else {}
-            return None if judge(which, exe, environment) else 'nobody notices'
+            got = outcome(natively([exe, *([which] if which else [])]), environment)
+            if not compare(got, wanted(which)):
+                return 'nobody notices'
+            # Another error, or a line that is not right for another reason, says nothing about this mistake.
+            return None if got[1] == error and (line is None or line in got[0].split(b'\n')) else f'shows {got}'
         for name in ('main', 'errors'):
             shutil.rmtree(f'{folder}/{name}_c')
             run([args.twk, 'build', f'{original}/{name}.tw', '--c-files', f'{folder}/{name}_c'])

@@ -277,16 +277,18 @@ fn test_diverging_assignment() Result<Void, String> {
 fn test_task_reads_the_current_value() Result<Void, String> {
   assert_checks_pass(
     \\y := 1
-    \\ready := Cell.new(false)
+    \\arrived: Channel<Int> = Channel.new()
+    \\ready: Channel<Int> = Channel.new()
     \\fn read_twice() Int {
     \\  before := y
-    \\  for !ready.get() { Task.yield() }
+    \\  arrived.send(0)
+    \\  ready.recv()
     \\  before * 10 + y
     \\}
     \\t := Task.spawn(read_twice)
-    \\Task.yield()
+    \\arrived.recv()
     \\y = 2
-    \\ready.set(true)
+    \\ready.close()
     \\expect(t.await() == 12, 1)
     \\
     ,

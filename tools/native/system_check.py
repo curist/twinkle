@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, OTHER_START, ROOT, ROSETTA, RUNTIME, copy_of_runtime, natively, outcome
+from check import BUILDS, HERE, OTHER_START, ROOT, ROSETTA, ROSETTA_ENDS_IT, RUNTIME, copy_of_runtime, natively, outcome
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 UNLIMITED_V1 = '9223372036854771712'
@@ -126,7 +126,7 @@ def main():
             expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
 
             endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
-            if ROSETTA and outcome(natively([endless]))[2] != 1:
+            if ROSETTA and outcome(natively([endless])) == ROSETTA_ENDS_IT:
                 other = f'{folder}/other_start_{build_name}'
                 expect(f'{build_name} another start of the stack', copy_of_runtime(other, 'twinkle_processor.h', *OTHER_START), None)
                 endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name], other)
