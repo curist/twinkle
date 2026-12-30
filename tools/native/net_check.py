@@ -48,8 +48,8 @@ NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 # only system where it is one. wait_check.py has all others.
 MISTAKES = [
     ('a write to nobody is a signal', 'suite', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', ''),
-    ('other programs get the sockets', 'names', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
-    ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_net.c', r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the sockets', 'names', 'twinkle_files.c', r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_files.c', r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
     ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),

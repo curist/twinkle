@@ -42,6 +42,21 @@ GROUPS = [
     ('a group for something else', {'proc/self/cgroup': '2:memory_other:/\n',
                                     'sys/fs/cgroup/memory/memory.limit_in_bytes': '5\n'}, 'none'),
 ]
+# The same for processors. All that the machine has are `None`.
+SHARES = [
+    ('no limit', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/cpu.max': 'max 100000\n'}, None),
+    ('no groups', {}, None),
+    ('one', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/cpu.max': '100000 100000\n'}, 1),
+    ('one and a half', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/cpu.max': '150000 100000\n'}, 2),
+    ('a small part of one', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/cpu.max': '1000 100000\n'}, 1),
+    ('more than there are', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/cpu.max': '900000000 100000\n'}, None),
+    ('a lower limit above it', {'proc/self/cgroup': '0::/a/b\n', 'sys/fs/cgroup/a/b/cpu.max': 'max 100000\n',
+                                'sys/fs/cgroup/a/cpu.max': '50000 50000\n'}, 1),
+    ('the older form', {'proc/self/cgroup': '3:cpu,cpuacct:/a\n2:memory:/b\n', 'sys/fs/cgroup/cpu/a/cpu.cfs_quota_us': '110000\n',
+                        'sys/fs/cgroup/cpu/a/cpu.cfs_period_us': '100000\n'}, 2),
+    ('the older form without a limit', {'proc/self/cgroup': '3:cpu:/\n', 'sys/fs/cgroup/cpu/cpu.cfs_quota_us': '-1\n',
+                                        'sys/fs/cgroup/cpu/cpu.cfs_period_us': '100000\n'}, None),
+]
 NAN = 0x7FF8000000000000
 # Mistakes in the function that gives memory back: a name, a text in twinkle.c, what comes in its place, and
 # what the test has to say.
@@ -58,6 +73,11 @@ GIVEN_BACK_MISTAKES = [
 
 def output(command):
     return subprocess.run(natively(command), capture_output=True, text=True, check=True).stdout
+
+
+def usable_processors():
+    """Without the limits of groups."""
+    return int(output(['nproc'] if LINUX else ['sysctl', '-n', 'hw.activecpu']))
 
 
 def usable_memory():
@@ -94,13 +114,19 @@ def main():
             return f'{folder}/{name}'
 
         limit = build('system/group_limit.c', 'group_limit', ['-O2', '-DTW_NEVER_FREE'])
-        for i, (name, files, want) in enumerate(GROUPS):
+        there = str(usable_processors())
+        cases = [*((f'memory with {name}', files, want, 'memory') for name, files, want in GROUPS),
+                 *((f'processors with {name}', files, there if want is None else str(min(want, int(there))), 'processors') for name, files, want in SHARES)]
+        for i, (name, files, want, what) in enumerate(cases):
+            os.makedirs(f'{folder}/{i}')
             for file, text in files.items():
                 path = f'{folder}/{i}/{file}'
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, 'w') as f:
                     f.write(text)
-            expect(f'memory with {name}', output([limit, f'{folder}/{i}']).strip(), want)
+            expect(name, output([limit, f'{folder}/{i}', what]).strip(), want)
+        if LINUX:
+            expect('processors that the process is kept on', output(['taskset', '-c', '0', limit, f'{folder}/none', 'processors']).strip(), '1')
 
         registers = build('system/registers.c', 'registers', ['-O2', '-DTW_NEVER_FREE'])
         expect('registers that the collector does not see', output([registers]).split(), ['end'])

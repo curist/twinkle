@@ -1,18 +1,117 @@
-// The loop that gives turns to tasks. Each task has a stack of its own, also the first one, which runs the top level of the
-// program, and so has the loop: a task that has to wait puts itself in a queue and switches to this loop, which switches to the
-// next task that can go on. So nobody runs on a stack when it is given back. Each stack has a `tw_state` at its end. That
-// is why the loop does not stay on the one that the system gave us.
+// The loops that give turns to tasks. Each thread has one. Each task has a stack of its own, also the first one, which runs the top level
+// of the program, and so has each loop: a task that has to wait puts itself in a queue and switches to the loop of its thread, which
+// switches to the next task that can go on. So nobody runs on a stack when it is given back. Each stack has a `tw_state` at its end.
+// That is why the loops do not stay on the stacks that the system gave us.
+//
+// **Threads.** The system's first one runs the first loop. Others start when a task could go on and no thread is idle, up to the
+// number of processors that the program may use, and stay until the program ends. A thread without anything to do is idle, and one that
+// gives back the lock while there is something to do calls it. Only one is called at a time: it calls the next one, if there is still
+// something left when it has taken a task. So tasks that only hand the turn to each other do not wake up everybody each time.
+//
+// With one thread, tasks have their turns in the order of `createTaskScheduler` in tools/js_runtime/runtime.mjs.
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
 #include "twinkle_wait.h"
 
 #include <unistd.h>
 
-struct tw_tasks tw_tasks;
+struct tw_tasks tw_tasks = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static struct tw_thread first_thread;
 // Set once, before the first task.
 static tw_ref (*call_function)(tw_ref);
 static void (*prepare)(void), (*program)(void);
+static uint32_t most_workers;
+
+#define ME (TW_STATE->room.thread)
+
+// ── The lock ──────────────────────────────────────────────────────────────────────────────
+
+#ifdef TW_COUNT_TURNS
+// How many turns there were, how often somebody took the lock and had to wait for it, and for how long.
+static uint64_t turn_count, lock_count, waits_for_lock, ns_for_lock;
+#define COUNT(name, n) __atomic_fetch_add(&name, n, __ATOMIC_RELAXED)
+static void take_lock(void) {
+  COUNT(lock_count, 1);
+  if (!pthread_mutex_trylock(&tw_tasks.lock)) return;
+  uint64_t before = tw_nanoseconds();
+  pthread_mutex_lock(&tw_tasks.lock);
+  COUNT(waits_for_lock, 1);
+  COUNT(ns_for_lock, tw_nanoseconds() - before);
+}
+#else
+#define COUNT(name, n) ((void)0)
+static void take_lock(void) { pthread_mutex_lock(&tw_tasks.lock); }
+#endif
+
+void tw_lock_tasks(void) {
+  tw_check_free();
+  take_lock();
+  ME->has_tasks = true;
+}
+
+static void give_lock(void) {
+#ifdef TW_CHECK_STOPS
+  if (!ME->has_tasks) tw_die("internal: a thread gives back the lock of the scheduler, and does not have it");
+#endif
+  ME->has_tasks = false;
+  pthread_mutex_unlock(&tw_tasks.lock);
+}
+
+#ifdef TW_CHECK_STOPS
+// With several threads a program can go on although somebody was forgotten, and only waits when nobody is left who does something. So
+// each time the lock is taken, what the numbers say has to be what is there.
+static void check_threads(void) {
+  uint32_t idle = 0;
+  for (const struct tw_thread *t = tw_tasks.idle; t; t = t->next_idle) idle++;
+  for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
+    pthread_mutex_lock(&t->bed);
+    if (t->rests && t->is_called && !t->was_woken) tw_wrong("a thread was called, and nobody woke it");
+    pthread_mutex_unlock(&t->bed);
+  }
+  // Those that were started and have not come yet are no workers.
+  if (tw_tasks.busy + idle != tw_tasks.worker_count) tw_wrong("the number of threads that have something to do is wrong");
+  if (tw_tasks.somebody_comes && !tw_tasks.busy) tw_wrong("nobody comes");
+}
+#else
+#define check_threads()
+#endif
+
+static void call(struct tw_thread *idle) {
+  pthread_mutex_lock(&idle->bed);
+  idle->is_called = true;
+#ifdef TW_CHECK_STOPS
+  idle->was_woken = true;
+#endif
+  pthread_cond_signal(&idle->called_up);
+  pthread_mutex_unlock(&idle->bed);
+}
+
+static void start_worker(void);
+
+void tw_unlock_tasks(void) {
+  struct tw_thread *idle = 0;
+  bool starts = false, all_work = false;
+  if (!tw_tasks.somebody_comes && most_workers > 1 && (tw_tasks.ready.first || (tw_outside && tw_outside->needs_somebody()))) {
+    if ((idle = tw_tasks.idle)) tw_tasks.idle = idle->next_idle;
+    else if (tw_tasks.worker_count < most_workers) starts = true;
+    else all_work = tw_tasks.ready.first;
+    if (idle || starts) {
+#ifdef TW_CHECK_STOPS
+      if (tw_tasks.somebody_comes) tw_wrong("two threads were called at once");
+#endif
+      tw_tasks.somebody_comes = true;
+      tw_tasks.busy++;
+      tw_tasks.worker_count += starts;
+    }
+  }
+  // Who waits for the system can take a turn as well, or has to ask it something else.
+  bool tells = tw_outside && tw_outside->must_be_told(all_work);
+  void (*tell)(void) = tells ? tw_outside->tell : 0;
+  give_lock();
+  if (idle) call(idle);
+  if (starts) start_worker();
+  if (tell) tell();
+}
 
 // ── Turns ─────────────────────────────────────────────────────────────────────────────────
 
@@ -24,7 +123,7 @@ _Noreturn void tw_end_task(void) {
 
 static void start_task(void) {
 #ifdef TW_ASAN
-  __sanitizer_finish_switch_fiber(0, &TW_STATE->room.thread->loop_stack, &TW_STATE->room.thread->loop_stack_size);
+  __sanitizer_finish_switch_fiber(0, &ME->loop_stack, &ME->loop_stack_size);
 #endif
   if (current == &tw_tasks.top) {
     program();
@@ -37,80 +136,152 @@ static void start_task(void) {
   tw_end_task();
 }
 
+// The task has ended. Nobody has the lock at the start, and this thread at the end.
 static void finish(struct task *t) {
-  tw_give_back_stack(t->stack);
+  struct tw_state *stack = t->stack;
+  bool keep = !tw_was_deep(stack);
   t->stack = t->place = 0;
-  if (t == &tw_tasks.top) return;
+  stack->task = 0;
+#ifdef TW_TSAN
+  __tsan_destroy_fiber(t->fiber);
+#endif
   if (t->error) tw_make_failure(t);
-  struct tw_task *seen_as = t->seen_as;
-  seen_as->runs = 0;
-  seen_as->failure = t->failure;
-  seen_as->result = t->value;
-  if (t->failure && !t->failure->asked) tw_add_unasked(t->failure, seen_as);
-  for (struct task *w; (w = take(&t->waiting));) {
-    w->value = t->value;
-    w->failure = t->failure;
-    wake(w);
+  tw_lock_tasks();
+  tw_turn_ends();
+  tw_tasks.latest = 0;
+  keep &= tw_tasks.kept_count < KEPT_STACKS;
+  if (keep) tw_tasks.kept_stacks[tw_tasks.kept_count++] = stack;
+  if (t != &tw_tasks.top) {
+    struct tw_task *seen_as = t->seen_as;
+    if (t->failure) t->failure->asked = t->asked;
+    seen_as->failure = t->failure;
+    seen_as->result = t->value;
+    seen_as->runs = 0;
+    if (t->failure && !t->asked) tw_add_unasked(t->failure, seen_as);
+    for (struct task *w; (w = take(&t->waiting));) {
+      w->value = t->value;
+      w->failure = t->failure;
+      wake(w);
+    }
+    forget(t);
+    free(t);
   }
-  forget(t);
-  free(t);
+  if (keep) return;
+  tw_unlock_tasks();
+  tw_drop_stack(stack);
+  tw_lock_tasks();
 }
 
+static void take_along(struct tw_state *from, struct tw_state *to) {
+  tw_take_along(from, to);
+#ifdef TW_CHECK_STOPS
+  if (to->room.thread != from->room.thread || to->room.next != from->room.next || to->room.limit != from->room.limit) {
+    tw_wrong("a stack is used without what belongs to its thread");
+  }
+#endif
+}
+
+// With the lock, before and after. In between others have it.
 static void give_turn(struct task *t) {
-  if (t->state == NOT_STARTED) {
-    t->stack = tw_get_stack();
+  struct tw_state *kept = 0;
+  bool starts = t->state == NOT_STARTED;
+#ifdef TW_CHECK_STOPS
+  check_threads();
+  if (!starts && (t->state != READY || !t->place)) tw_wrong("a task gets a turn before it has stopped");
+#endif
+  if (starts) {
+    if (tw_tasks.kept_count) {
+      kept = tw_tasks.kept_stacks[--tw_tasks.kept_count];
+#ifdef TW_CHECK_STOPS
+      if (kept->task) tw_wrong("a task gets the stack of another one that has not ended");
+#endif
+      kept->task = t;
+    } else {
+      tw_tasks.new_stacks++;
+    }
+  }
+  t->state = HAS_TURN;
+  tw_somebody_runs();
+  tw_unlock_tasks();
+  COUNT(turn_count, 1);
+
+  if (starts) {
+    t->stack = kept ? kept : tw_stack_from_system();
     t->stack->task = t;
     t->stack->cells_in_update = 0; // a task that failed left its own
+#ifdef TW_TSAN
+    t->fiber = __tsan_create_fiber(0);
+#endif
     t->place = tw_new_place((char *)t->stack, start_task);
   }
-  t->state = READY;
   tw_turn_begins(t->stack);
-  tw_take_along(TW_STATE, t->stack);
+  take_along(TW_STATE, t->stack);
   void *place = t->place;
   t->place = 0;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(&TW_STATE->room.thread->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
+  __sanitizer_start_switch_fiber(&ME->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
 #endif
-  tw_switch(&TW_STATE->room.thread->loop, place);
+#ifdef TW_TSAN
+  __tsan_switch_to_fiber(t->fiber, 0);
+#endif
+  tw_switch(&ME->loop, place);
 #ifdef TW_ASAN
-  __sanitizer_finish_switch_fiber(TW_STATE->room.thread->loop_sanitizer, 0, 0);
+  __sanitizer_finish_switch_fiber(ME->loop_sanitizer, 0, 0);
 #endif
+  if (t->state == ENDED) {
+    take_along(t->stack, TW_STATE);
+    finish(t);
+    return;
+  }
+#ifdef TW_TSAN
+  __tsan_mutex_pre_lock(&tw_tasks.lock, 0);
+  __tsan_mutex_post_lock(&tw_tasks.lock, 0, 0);
+#endif
+  take_along(t->stack, TW_STATE);
   tw_turn_ends();
-  tw_take_along(t->stack, TW_STATE);
-  tw_tasks.latest = t->state == ENDED ? 0 : t;
-  if (t->state == ENDED) finish(t);
+  tw_tasks.latest = t;
 }
 
 // ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
 
+const struct tw_outside *tw_outside;
 bool tw_outside_first;
-bool (*tw_look_outside)(void);
-bool (*tw_pause)(void);
 struct task *tw_task_that_runs(void) { return current; }
+bool tw_somebody_is_ready(void) { return tw_tasks.ready.first; }
+bool tw_has_other_threads(void) { return most_workers > 1; }
 void tw_park(void) {
   current->state = OUTSIDE;
   end_turn();
 }
 void tw_wake(struct task *t) { wake(t); }
+void tw_let_next_go(void) {
+  wake(current);
+  end_turn();
+}
 
 void tw_let_others_go(void) {
-  if (tw_pause && tw_pause()) return;
+  tw_lock_tasks();
+  if (tw_outside && tw_outside->pause()) return;
   if (tw_tasks.ready.first) {
-    wake(current);
-    end_turn();
+    tw_let_next_go();
   } else {
+    tw_unlock_tasks();
     tw_turn_begins(TW_STATE);
   }
 }
 
 void tw_end_tasks(void) {
+#ifdef TW_COUNT_TURNS
+  fprintf(stderr, "threads: %u, turns: %" PRIu64 ", lock taken: %" PRIu64 ", waited for it: %" PRIu64 " times, %.3f ms\n", tw_tasks.worker_count,
+          turn_count, lock_count, waits_for_lock, (double)ns_for_lock / 1e6);
+#endif
   char *on = getenv("TW_TASK_STATS");
   if (!on || !strcmp(on, "0")) return;
   fprintf(stderr, "stacks from the system: %" PRIu64 ", kept: %d; tasks: %u, failures: %zu\n", tw_tasks.new_stacks, tw_tasks.kept_count,
           tw_tasks.count, tw_tasks.unasked_count);
 }
 
-// ── The loop ──────────────────────────────────────────────────────────────────────────────
+// ── The end ───────────────────────────────────────────────────────────────────────────────
 
 // The error has the trace of whoever was the last to wait, if it was not the end of a task that left the others
 // without help.
@@ -120,8 +291,9 @@ static _Noreturn void deadlock(const char *message) {
   tw_end_with(message, strlen(message), &trace);
 }
 
-// Nobody can go on, and nothing from outside will change that.
+// Nobody can go on, and nothing from outside will change that. All other threads are idle, and nobody calls them any more.
 static _Noreturn void end(void) {
+  give_lock();
   bool channel = tw_tasks.top.state == IN_CHANNEL, task = tw_tasks.top.state == FOR_TASK;
   for (const struct task *t = tw_tasks.newest; t; t = t->older) {
     channel |= t->state == IN_CHANNEL;
@@ -139,6 +311,8 @@ static _Noreturn void end(void) {
   tw_exit(0);
 }
 
+// ── The loop ──────────────────────────────────────────────────────────────────────────────
+
 // The one that has been ready for longest, or any of some with a seed. But never the last one of several: that may have ended
 // its turn just now, for the sake of the others.
 static struct task *take_next(void) {
@@ -149,22 +323,117 @@ static struct task *take_next(void) {
   return t;
 }
 
+// Until somebody calls this thread. With the lock, before and after.
+static void be_idle(void) {
+  struct tw_thread *me = ME;
+  check_threads();
+  me->next_idle = tw_tasks.idle;
+  tw_tasks.idle = me;
+  tw_tasks.busy--;
+  tw_unlock_tasks();
+  tw_outside_begin();
+  tw_check_outside();
+  pthread_mutex_lock(&me->bed);
+#ifdef TW_CHECK_STOPS
+  me->rests = true;
+  me->was_woken = false;
+#endif
+  while (!me->is_called) pthread_cond_wait(&me->called_up, &me->bed);
+  me->is_called = false;
+#ifdef TW_CHECK_STOPS
+  me->rests = false;
+#endif
+  pthread_mutex_unlock(&me->bed);
+  tw_outside_end();
+  tw_lock_tasks();
+  tw_tasks.somebody_comes = false;
+}
+
+// With the lock.
 static _Noreturn void give_turns(void) {
+  for (;;) {
+    bool looks = tw_outside && tw_outside->needs_somebody();
+    if (tw_tasks.ready.first && !(looks && tw_outside_first)) {
+      give_turn(take_next());
+    } else if (tw_output_is_left()) {
+      // A program that waits shows what it has printed.
+      tw_unlock_tasks();
+      tw_flush_output();
+      tw_lock_tasks();
+    } else if (looks) {
+      tw_outside->look();
+    } else if (tw_tasks.busy == 1) {
+      end();
+    } else {
+      be_idle();
+    }
+  }
+}
+
+// This thread gives turns from now on. It gets the lock.
+static void begin(struct tw_thread *me) {
+  pthread_mutex_init(&me->bed, 0);
+  pthread_cond_init(&me->called_up, 0);
+#ifdef TW_TSAN
+  me->loop_fiber = __tsan_get_current_fiber();
+#endif
+  tw_thread_begins(me);
+  tw_handle_faults();
+  tw_lock_tasks();
+  me->next_worker = tw_tasks.workers;
+  tw_tasks.workers = me;
+}
+
+static _Noreturn void first_loop(void) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
   prepare();
-  tw_thread_begins(&first_thread);
   tw_prepare_turns();
-  tw_handle_faults();
+  most_workers = call_function ? tw_most_threads() : 1;
+  tw_tasks.worker_count = tw_tasks.busy = 1;
+  begin(&first_thread);
   add(&tw_tasks.ready, &tw_tasks.top);
-  for (;;) {
-    if (tw_tasks.ready.first && !tw_outside_first) {
-      give_turn(take_next());
-    } else if (!tw_look_outside || !tw_look_outside()) {
-      end();
-    }
-  }
+  give_turns();
+}
+
+// ── More threads ──────────────────────────────────────────────────────────────────────────
+
+struct beginning {
+  struct tw_thread *thread;
+  void *place;
+};
+
+static _Noreturn void other_loop(void) {
+#ifdef TW_ASAN
+  __sanitizer_finish_switch_fiber(0, 0, 0);
+#endif
+  begin(ME);
+  tw_tasks.somebody_comes = false;
+  give_turns();
+}
+
+static void *go_to_other_loop(void *data) {
+  struct beginning b = *(struct beginning *)data;
+  free(data);
+#ifdef TW_ASAN
+  __sanitizer_start_switch_fiber(0, tw_start_of_stack(b.thread->stack), TW_STACK_SIZE);
+#endif
+  void *never;
+  tw_switch(&never, b.place);
+  __builtin_unreachable();
+}
+
+static void start_worker(void) {
+  struct tw_thread *new = resized(0, sizeof *new);
+  *new = (struct tw_thread){0};
+  struct tw_state *stack = tw_new_stack();
+  if (!stack) tw_die("the system gives no address space for the stack of another thread");
+  stack->room.thread = new;
+  new->stack = stack;
+  struct beginning *b = resized(0, sizeof *b);
+  *b = (struct beginning){new, tw_new_place((char *)stack, other_loop)};
+  if (!tw_start_thread(go_to_other_loop, b, true)) tw_die("the system gives no more threads for the tasks");
 }
 
 _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*call)(tw_ref)) {
@@ -182,6 +451,6 @@ _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*c
   __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
 #endif
   void *never;
-  tw_switch(&never, tw_new_place((char *)stack, give_turns));
+  tw_switch(&never, tw_new_place((char *)stack, first_loop));
   __builtin_unreachable();
 }

@@ -338,6 +338,25 @@ static void someone_has_it_in_a_register(struct worker *w) {
   look_at_it((tw_ref)~hidden);
 }
 
+// Only the call that it waits for has an address in the object, which is on no stack and in no register.
+static __attribute__((noinline)) void hand_on(uint64_t hidden) { TW_STATE->room.thread->reads = (const char *)~hidden + 16; }
+static void someone_reads_outside(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    collect();
+    now(2);
+    return;
+  }
+  uint64_t hidden = new_and_hidden();
+  hand_on(hidden);
+  do_something_else(1);
+  tw_outside_begin();
+  now(1);
+  wait_for_step(2);
+  tw_outside_end();
+  look_at_it((tw_ref)~hidden);
+}
+
 // The first one collects. The third one runs until the second one, which was outside, wants to come back. That has to wait then.
 static void someone_comes_back(struct worker *w) {
   switch (w->number) {
@@ -445,6 +464,7 @@ static const struct {
     {"runs", 2, someone_runs},
     {"outside", 2, someone_is_outside},
     {"registers", 2, someone_has_it_in_a_register},
+    {"reads", 2, someone_reads_outside},
     {"back", 3, someone_comes_back},
     {"stack", 2, someone_changes_the_stack},
     {"turn", 2, a_turn_begins},
