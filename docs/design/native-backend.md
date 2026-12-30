@@ -1144,6 +1144,10 @@ when everything works natively, but when this holds, measured against the versio
 tests count instructions and objects, against numbers that are kept in the repository. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
 looked at by itself, in all its runs.
 
+An optimization is judged by two numbers that are kept apart: how much faster programs get, and what it costs the compiler, which has to run it on every build and is itself
+more code to compile. The compiler building itself shows only the sum of both, so an optimization that brings nothing there can still be a good one for other programs. The reverse
+also happens: the static ownership analysis made some programs faster and every build several times slower, and was removed.
+
 The first two rows are where nothing is gained yet. V8 is as fast as clang's code on long runs, so better code alone will not get there: several cores and reuse will.
 They follow step 7 directly (see [native-speed.md](../plans/native-speed.md)) and are part of the goal, not something for later.
 
