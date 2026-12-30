@@ -41,7 +41,7 @@ fn assert_fmt_case(name: String) fn() Result<Void, String> {
     try assert.equal(formatted, expected)
     reformatted := try format_ok(expected)
     try assert.equal(reformatted, expected)
-    .Ok({})
+    .Ok
   }
 }
 
@@ -78,7 +78,7 @@ fn test_crlf_cases() Result<Void, String> {
     try assert.is_false(formatted.contains("\r"))
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn formats_to(src: String, expected: String) fn() Result<Void, String> {

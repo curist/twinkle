@@ -173,7 +173,7 @@ fn contains(haystack: String, needle: String) Bool {
 fn test_empty_module() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(empty_module())
   try assert.ok(contains(wat, "(module"), "should contain (module")
-  .Ok({})
+  .Ok
 }
 
 fn test_struct_type_def() Result<Void, String> {
@@ -192,7 +192,7 @@ fn test_struct_type_def() Result<Void, String> {
   try assert.ok(contains(wat, "(type $Point (struct"), "should have struct type")
   try assert.ok(contains(wat, "(field $x (mut i64))"), "should have mutable field x")
   try assert.ok(contains(wat, "(field $y (mut i64))"), "should have mutable field y")
-  .Ok({})
+  .Ok
 }
 
 fn test_struct_type_with_supertype() Result<Void, String> {
@@ -206,7 +206,7 @@ fn test_struct_type_with_supertype() Result<Void, String> {
   ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(sub $Parent"), "should have sub Parent")
-  .Ok({})
+  .Ok
 }
 
 fn test_non_final_struct_without_supertype() Result<Void, String> {
@@ -215,14 +215,14 @@ fn test_non_final_struct_without_supertype() Result<Void, String> {
   ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(type $Base (sub (struct"), "non-final should have sub wrapper")
-  .Ok({})
+  .Ok
 }
 
 fn test_array_type_def() Result<Void, String> {
   m := mod_with_types([TypeDef.Array("MyArr", FieldDef.{ name: .None, mutable: true, ty: .Anyref })])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(type $MyArr (array (mut anyref)))"), "should have array type")
-  .Ok({})
+  .Ok
 }
 
 fn test_func_type_def() Result<Void, String> {
@@ -232,7 +232,7 @@ fn test_func_type_def() Result<Void, String> {
     contains(wat, "(type $MySig (func (param i64 i64) (result i64)))"),
     "should have functype",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_import_emission() Result<Void, String> {
@@ -250,7 +250,7 @@ fn test_import_emission() Result<Void, String> {
     contains(wat, "(import \"twinkle_runtime\" \"print\" (func $host_print"),
     "should have import",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_function_with_body() Result<Void, String> {
@@ -268,7 +268,7 @@ fn test_function_with_body() Result<Void, String> {
   try assert.ok(contains(wat, "local.get $p0"), "should get param 0")
   try assert.ok(contains(wat, "local.get $p1"), "should get param 1")
   try assert.ok(contains(wat, "i64.add"), "should have i64.add")
-  .Ok({})
+  .Ok
 }
 
 fn test_function_with_extra_locals() Result<Void, String> {
@@ -285,7 +285,7 @@ fn test_function_with_extra_locals() Result<Void, String> {
   try assert.ok(contains(wat, "(param $p0 i64)"), "param p0")
   try assert.ok(contains(wat, "(local $p1 i64)"), "local p1")
   try assert.ok(contains(wat, "(local $p2 anyref)"), "local p2")
-  .Ok({})
+  .Ok
 }
 
 fn test_global_emission() Result<Void, String> {
@@ -296,21 +296,21 @@ fn test_global_emission() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(global $g1 (mut i64) i64.const 42)"), "mutable global")
   try assert.ok(contains(wat, "(global $g2 i32 i32.const 0)"), "immutable global")
-  .Ok({})
+  .Ok
 }
 
 fn test_data_segment_passive() Result<Void, String> {
   m := mod_with_data([DataSegment.{ name: "d0", offset: [], bytes: [65, 66, 67] }])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(data $d0 \"\\41\\42\\43\")"), "passive data with hex bytes")
-  .Ok({})
+  .Ok
 }
 
 fn test_export_emission() Result<Void, String> {
   m := mod_with_exports([ExportDef.{ wasm_name: "main", func_sym: "f_main" }])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(export \"main\" (func $f_main))"), "should have export")
-  .Ok({})
+  .Ok
 }
 
 fn test_start_function() Result<Void, String> {
@@ -320,7 +320,7 @@ fn test_start_function() Result<Void, String> {
   )
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(start $init)"), "should have start")
-  .Ok({})
+  .Ok
 }
 
 fn test_if_block_loop_emission() Result<Void, String> {
@@ -357,7 +357,7 @@ fn test_if_block_loop_emission() Result<Void, String> {
   try assert.ok(contains(wat, "(then"), "should have then")
   try assert.ok(contains(wat, "(else"), "should have else")
   try assert.ok(contains(wat, "br $l0"), "should have br")
-  .Ok({})
+  .Ok
 }
 
 fn test_ref_func_declarative_elem() Result<Void, String> {
@@ -366,7 +366,7 @@ fn test_ref_func_declarative_elem() Result<Void, String> {
   ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(elem declare func $target)"), "should have declarative elem")
-  .Ok({})
+  .Ok
 }
 
 fn test_functype_deduplication() Result<Void, String> {
@@ -377,7 +377,7 @@ fn test_functype_deduplication() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "$functype_0"), "should have functype_0")
   try assert.ok(!contains(wat, "$functype_1"), "should NOT have functype_1 (deduped)")
-  .Ok({})
+  .Ok
 }
 
 fn test_ref_types_in_val_type() Result<Void, String> {
@@ -395,7 +395,7 @@ fn test_ref_types_in_val_type() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(ref null $Foo)"), "nullable ref")
   try assert.ok(contains(wat, "(ref eq)"), "non-nullable ref")
-  .Ok({})
+  .Ok
 }
 
 fn test_memory_instr_wat() Result<Void, String> {
@@ -411,7 +411,7 @@ fn test_memory_instr_wat() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(module)
   try assert.str_contains(wat, "i64.load offset=16 align=8")
   try assert.str_contains(wat, "memory.size")
-  .Ok({})
+  .Ok
 }
 
 fn test_struct_array_instructions() Result<Void, String> {
@@ -434,7 +434,7 @@ fn test_struct_array_instructions() Result<Void, String> {
   try assert.ok(contains(wat, "struct.new $Pt"), "struct.new")
   try assert.ok(contains(wat, "struct.get $Pt 0"), "struct.get")
   try assert.ok(contains(wat, "array.len"), "array.len")
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ───────────────────────────────────────────────────────────

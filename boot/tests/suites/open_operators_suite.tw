@@ -123,7 +123,7 @@ fn test_same_as_annotated() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A `Byte` gives an `Int`, and each operand is compiled with its own type.
@@ -162,7 +162,7 @@ fn test_values() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A closure takes its types from its uses.
@@ -206,7 +206,7 @@ fn test_closure_parameters() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The result of a function without an annotation comes from an operator that waits.
@@ -239,7 +239,7 @@ fn test_results() Result<Void, String> {
   )
 
   if found == ["type mismatch: expected String, found Int"] {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -260,7 +260,7 @@ fn assert_exit_codes(programs: Vector<(String, Int)>) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // They give an `Int` whatever the operands are, so a statement does not have to know more.
@@ -311,7 +311,7 @@ fn test_compared_short_forms() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The argument of the closure is a literal that waits for the type of `n`. The operand has the
@@ -335,7 +335,7 @@ fn test_literals_inside_operands() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

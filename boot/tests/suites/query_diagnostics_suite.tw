@@ -75,7 +75,7 @@ fn test_errors_of_the_program() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Loops and `c[i]` use the methods of a type of another module without naming them, private ones
@@ -134,7 +134,7 @@ fn test_errors_of_syntax_on_other_types() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn checked_again(
@@ -198,7 +198,7 @@ fn test_modules_checked_again() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A signature refers to an error in a body, which can move without a change of the signature.
@@ -258,7 +258,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := diagnostics.analyze_document(cache.empty(), input("x := 1\n"))
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -269,7 +269,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].stage, "parse")
         try assert.equal(result.diagnostics[0].uri, "file:///main.tw")
         try assert.equal(try result.diagnostics[0].version.ok_or("missing version"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "resolve")
         try assert.str_contains(result.diagnostics[0].message, "undefined type")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -319,7 +319,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "check")
         try assert.str_contains(result.diagnostics[0].message, "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -338,7 +338,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "check")
         try assert.str_contains(result.diagnostics[0].message, "no method")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -356,7 +356,7 @@ pub fn suite() runner.Suite {
           result := diagnostics.analyze_document(cache.empty(), input(src))
           try assert.equal(result.diagnostics.len(), 0)
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -367,7 +367,7 @@ pub fn suite() runner.Suite {
           input("fn f() Int? { Option.Nope(1) }\n"),
         )
         try assert.is_true(result.diagnostics.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
         try assert.is_some(result.resolved)
         try assert.is_some(result.typed)
         try assert.equal(try result.version.ok_or("missing version"), 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -400,7 +400,7 @@ pub fn suite() runner.Suite {
         try assert.is_some(result.resolved)
         try assert.is_none(result.typed)
         try assert.is_true(result.diagnostics.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -436,7 +436,7 @@ pub fn suite() runner.Suite {
         try assert.is_some(second.parsed)
         try assert.is_none(second.resolved)
         try assert.is_none(second.typed)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -449,7 +449,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try second.version.ok_or("missing version"), 2)
         sym := try second.symbol_at_position(4).ok_or("missing symbol")
         try assert.equal(sym.name, "answer")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -464,7 +464,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sym.name, "answer")
         syntax := try result.enclosing_syntax(55).ok_or("missing syntax")
         try assert.equal(syntax.kind, "let")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -475,7 +475,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].stage, "parse")
         try assert.equal(result.diagnostics[0].uri, "file:///main.tw")
         try assert.equal(try result.diagnostics[0].version.ok_or("missing version"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -484,7 +484,7 @@ pub fn suite() runner.Suite {
         // analyze_document flags this as a "check" type mismatch; parse-only must not.
         result := diagnostics.analyze_parse(cache.empty(), input("fn answer() String { 42 }"))
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -497,7 +497,7 @@ pub fn suite() runner.Suite {
         try assert.equal(stats.parse_hits, 1)
         try assert.equal(stats.resolve_hits, 1)
         try assert.equal(stats.typecheck_hits, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -517,7 +517,7 @@ pub fn suite() runner.Suite {
           },
         )
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -577,7 +577,7 @@ pub fn suite() runner.Suite {
 
         // The workspace entry shows relative to its project root.
         try assert.is_true(modules.has("twinkle-query-main.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -589,7 +589,7 @@ pub fn suite() runner.Suite {
           .{ entry_uri: entry, project_root: "/tmp", open_documents: [doc(entry, "x := 1\n", 1)] },
         )
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -609,7 +609,7 @@ pub fn suite() runner.Suite {
           },
         )
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -626,7 +626,7 @@ pub fn suite() runner.Suite {
           },
         )
         try assert.equal(result.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -658,7 +658,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(second.diagnostics.len(), 0)
         try assert.equal(checked_again(first, second), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -693,7 +693,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(stats.parse_hits > 0)
         try assert.is_true(stats.resolve_misses > 0)
         try assert.is_true(stats.typecheck_misses > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -728,7 +728,7 @@ pub fn suite() runner.Suite {
         try assert.equal(second.diagnostics.len(), 0)
 
         try assert.equal(checked_again(first, second), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -760,7 +760,7 @@ pub fn suite() runner.Suite {
           },
         )
         try assert.is_true(second.diagnostics.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -792,7 +792,7 @@ pub fn suite() runner.Suite {
           },
         )
         try assert.is_true(second.diagnostics.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -824,7 +824,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -847,7 +847,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].uri, dep)
         try assert.equal(result.diagnostics[0].stage, "check")
         try assert.equal(try result.diagnostics[0].version.ok_or("missing version"), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -866,7 +866,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].uri, entry)
         try assert.equal(result.diagnostics[0].stage, "import")
         try assert.str_contains(result.diagnostics[0].message, "Cannot resolve module")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -888,7 +888,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "import")
         try assert.str_contains(result.diagnostics[0].message, "initialization cycle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -927,7 +927,7 @@ pub fn suite() runner.Suite {
 
         // The importer (main) is left alone because dep's fingerprint didn't change
         try assert.equal(checked_again(first, second), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -958,7 +958,7 @@ pub fn suite() runner.Suite {
           try assert.equal(result.diagnostics[0].data.is_some(), fixable)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1000,7 +1000,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -52,7 +52,7 @@ fn test_deciding_operand() Result<Void, String> {
     try assert.equal(ran.get(), ran_all)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_mixed_operators() Result<Void, String> {

@@ -104,7 +104,7 @@ pub fn suite() runner.Suite {
           return .Err("builtin_env missing: ${missing[0]}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -118,7 +118,7 @@ pub fn suite() runner.Suite {
           try lookup_method(env, "Vector", "to_string").ok_or("missing Vector.to_string method"),
           internal,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
           )
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -164,7 +164,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         entry := try reg.entry(reg.id("vector$set_unsafe")).ok_or("missing vector$set_unsafe")
         try assert.is_none(entry.canonical_name)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -173,7 +173,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         entry := try reg.entry(reg.id("string$substring_raw")).ok_or("missing string$substring_raw")
         try assert.is_none(entry.canonical_name)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -182,7 +182,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         entry := try reg.entry(reg.id("vector$builder_new")).ok_or("missing vector$builder_new")
         try assert.is_none(entry.canonical_name)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,91 +191,91 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         entry := try reg.entry(reg.id("dict$get_unsafe")).ok_or("missing dict$get_unsafe")
         try assert.is_none(entry.canonical_name)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified String.len resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x := String.len(\"hi\")")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Vector.append resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x: Vector<Int> = Vector.append([], 1)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Dict.new resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x: Dict<String, Int> = Dict.new()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Int.to_string resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x := Int.to_string(42)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Int.from_string resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x := Int.from_string(\"42\")")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Float.from_string resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x := Float.from_string(\"3.14\")")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dot-method String.len resolves without errors",
       fn() {
         try resolve_ok_with_builtins("x := \"hi\".len()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dot-method Vector.append resolves without errors",
       fn() {
         try resolve_ok_with_builtins("v: Vector<Int> = []\nx := v.append(1)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dot-method Vector.map type-checks without errors",
       fn() {
         try check_ok_with_builtins("xs: Vector<Int> = [1, 2]\nys := xs.map(fn(x: Int) { x + 1 })")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dot-method Cell.get resolves without errors",
       fn() {
         try resolve_ok_with_builtins("c := Cell.new(0)\nx := c.get()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dot-method Iterator.unfold type-checks without errors",
       fn() {
         try check_ok_with_builtins("it := Iterator.unfold(0, fn(s) { .Yield(s, s + 1) })")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "module-qualified Option.map type-checks without errors",
       fn() {
         try check_ok_with_builtins("x := Option.map(.Some(1), fn(n: Int) { n + 1 })")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -284,7 +284,7 @@ pub fn suite() runner.Suite {
         try check_ok_with_builtins(
           "x: Result<Int, String> = Result.map(.Ok(1), fn(n: Int) { n + 1 })",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -293,28 +293,28 @@ pub fn suite() runner.Suite {
         try check_ok_with_builtins(
           "xs: Vector<String> = [\"b\", \"a\"]\nys := xs.sort_by(String.compare)",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "free function range_from resolves without errors",
       fn() {
         try resolve_ok_with_builtins("r := range_from(0, 10)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "free function range resolves without errors",
       fn() {
         try resolve_ok_with_builtins("r := range(5)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "free function range_step resolves without errors",
       fn() {
         try resolve_ok_with_builtins("r := range_step(0, 10, 2)")
-        .Ok({})
+        .Ok
       },
     )
 }

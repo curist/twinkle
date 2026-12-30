@@ -143,7 +143,7 @@ fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
     before = .concat(part)
   }
 
-  .Ok({})
+  .Ok
 }
 
 /// One binder of each kind, as the statements of a block that has `num: Int`.
@@ -179,7 +179,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -198,7 +198,7 @@ pub fn suite() runner.Suite {
           try assert.equal(content, "```twinkle\n${expected}\n```")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -210,7 +210,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nString\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -220,7 +220,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nBool\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -233,7 +233,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -244,7 +244,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 4))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nByte\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -255,7 +255,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 14))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nByte\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -270,7 +270,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -285,7 +285,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 9))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -294,7 +294,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", "x := 1\n")
         step := state.handle_message(hover_request(1, "file:///other.tw", 0, 0))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -305,7 +305,7 @@ pub fn suite() runner.Suite {
         // line 2 is empty
         step := state.handle_message(hover_request(1, "file:///a.tw", 2, 0))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -317,7 +317,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -330,7 +330,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 8))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\ntype Program = .{ source: String }\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -340,7 +340,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 4))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nfn make(x: Int) Int\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -350,7 +350,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 6))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\ntype Program = .{ source: String }\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -360,7 +360,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 1))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -371,7 +371,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 3, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nParseError.HelpRequested(String)\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -385,7 +385,7 @@ pub fn suite() runner.Suite {
         err_step := state.handle_message(hover_request(2, "file:///a.tw", 4, 5))
         err_content := try hover_content(err_step)
         try assert.equal(err_content, "```twinkle\nResult.Err(String)\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -401,7 +401,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 3, 12))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nfn inc(c: Counter) Counter\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -414,7 +414,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 5))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -433,7 +433,7 @@ pub fn suite() runner.Suite {
         )
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nmodule framing\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -452,7 +452,7 @@ pub fn suite() runner.Suite {
         )
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nfn add(a: Int, b: Int) Int\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -471,7 +471,7 @@ pub fn suite() runner.Suite {
         )
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\ntype Point = .{ x: Int }\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -488,7 +488,7 @@ pub fn suite() runner.Suite {
         step2 := state.handle_message(hover_request(2, "file:///a.tw", 3, 14))
         c2 := try hover_content(step2)
         try assert.equal(c1, c2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -501,7 +501,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 0, 7))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -514,7 +514,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 2))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -528,7 +528,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 2, 6))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -542,7 +542,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 3, 10))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -557,7 +557,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 10))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -572,7 +572,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn add_one(x: Int) Int")
         try assert.str_contains(content, "Add one to x.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -587,7 +587,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn add_one(x: Int) Int")
         try assert.str_contains(content, "Add one to x.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -602,7 +602,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "Color")
         try assert.str_contains(content, "RGB color value.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -614,7 +614,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn println<T: Stringify>(value: T) Void")
         try assert.str_contains(content, "Print a Stringify value to stdout followed by a newline.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -626,7 +626,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn range(end: Int) Range")
         try assert.str_contains(content, "Create a range from 0 to end (exclusive).")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -638,7 +638,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn len(xs: Vector<Int>) Int")
         try assert.str_contains(content, "Return the number of elements.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -653,7 +653,7 @@ pub fn suite() runner.Suite {
           content,
           "Apply f to the current value, store the result and return it.",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -668,7 +668,7 @@ pub fn suite() runner.Suite {
           content,
           "Apply f to the current value, store the result and return it.",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -680,7 +680,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "Option")
         try assert.str_contains(content, "Optional value: None or Some(T).")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -692,7 +692,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "fn from_string(s: String) Int?")
         try assert.str_contains(content, "Parse a string as an integer")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -706,7 +706,7 @@ pub fn suite() runner.Suite {
         none_step := state.handle_message(hover_request(2, "file:///a.tw", 4, 5))
         none_content := try hover_content(none_step)
         try assert.equal(none_content, "```twinkle\nOption.None\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -717,7 +717,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///variant-expr.tw", 1, 3))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nResult.Ok(Int)\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -728,7 +728,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///qualified-variant.tw", 1, 24))
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nColor.Rgb(Int, Int, Int)\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -747,7 +747,7 @@ pub fn suite() runner.Suite {
         )
         content := try hover_content(step)
         try assert.equal(content, "```twinkle\nColor.Rgb(Int)\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -761,7 +761,7 @@ pub fn suite() runner.Suite {
         binder_step := state.handle_message(hover_request(2, "file:///nested-pattern.tw", 3, 15))
         binder_content := try hover_content(binder_step)
         try assert.equal(binder_content, "```twinkle\nInt\n```")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -777,7 +777,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 4, 7))
         content := try hover_content(step)
         try assert.str_contains(content, "fn greet(t: Text) String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -793,7 +793,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "contract Stringify")
         try assert.str_contains(content, "to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -815,7 +815,7 @@ pub fn suite() runner.Suite {
         str_content := try hover_content(str_step)
         try assert.str_contains(str_content, "contract Stringify")
         try assert.str_contains(str_content, "to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -828,7 +828,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 7))
         content := try hover_content(step)
         try assert.str_contains(content, "fn check<T: Eq + Stringify>(a: T, b: T) Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -841,7 +841,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(hover_request(1, "file:///a.tw", 1, 7))
         content := try hover_content(step)
         try assert.str_contains(content, "fn first<C: IndexRead<E>, E>(c: C) E")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -857,7 +857,7 @@ pub fn suite() runner.Suite {
         content := try hover_content(step)
         try assert.str_contains(content, "contract Stringify")
         try assert.str_contains(content, "to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -873,7 +873,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(content, "fn to_string(value: Self) String")
         try assert.str_contains(content, "Contract method from")
         try assert.str_contains(content, "Stringify")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -889,7 +889,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(content, "fn eq(value: Self, other: Self) Bool")
         try assert.str_contains(content, "Contract method from")
         try assert.str_contains(content, "Eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -905,7 +905,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(content, "fn compare(value: Self, other: Self) Order")
         try assert.str_contains(content, "Contract method from")
         try assert.str_contains(content, "Ord")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -927,7 +927,7 @@ pub fn suite() runner.Suite {
           try check_marked_hovers("${before}${binders}${after}", binder_types)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1041,7 +1041,7 @@ pub fn suite() runner.Suite {
           try assert.equal(try highlighted_text(step, source), .Some(value.split(" ")[0]))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1067,7 +1067,7 @@ pub fn suite() runner.Suite {
             .Some("fn path() Int"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1080,7 +1080,7 @@ pub fn suite() runner.Suite {
             .Some("fn with(p: Pair<Int, String>, f: fn(Int) Bool) Bool"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1090,7 +1090,7 @@ pub fn suite() runner.Suite {
           "type Sizes = Dict<String, Float>\nfn run(d: Sizes) { for §k§, §v§ in d {} }\n",
           [.Some("String"), .Some("Float")],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1106,7 +1106,7 @@ pub fn suite() runner.Suite {
             .Some("Int"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1137,7 +1137,7 @@ pub fn suite() runner.Suite {
             .Some("String"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1173,7 +1173,7 @@ pub fn suite() runner.Suite {
             .Some("Bool"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1188,7 +1188,7 @@ pub fn suite() runner.Suite {
             .Some("Int"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1220,7 +1220,7 @@ pub fn suite() runner.Suite {
             .Some("T: Eq + Stringify"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1240,7 +1240,7 @@ pub fn suite() runner.Suite {
             .Some("fn len(xs: Vector<P>) Int"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1255,7 +1255,7 @@ pub fn suite() runner.Suite {
             .Some("Shape.Dot"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1291,7 +1291,7 @@ pub fn suite() runner.Suite {
             .None,
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1314,7 +1314,7 @@ pub fn suite() runner.Suite {
             .Some("Range"),
           ],
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1364,7 +1364,7 @@ pub fn suite() runner.Suite {
           before = .concat(part)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1382,7 +1382,7 @@ pub fn suite() runner.Suite {
           )
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1410,7 +1410,7 @@ pub fn suite() runner.Suite {
           try assert.equal(try hover_content(step), expected)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1422,7 +1422,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("hoverProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
 }

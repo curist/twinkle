@@ -39,7 +39,7 @@ fn assert_stops(name: String, limit: Int, at_most: Int, types_after: fn(Int) Vec
   rounds := rounds_until_stop(limit, at_most + 1, types_after)
 
   if rounds <= at_most {
-    .Ok({})
+    .Ok
   } else {
     .Err("${name}: no stop in ${at_most} rounds")
   }
@@ -52,7 +52,7 @@ fn assert_goes_on(name: String, limit: Int, rounds: Int, types_after: fn(Int) Ve
   stopped := rounds_until_stop(limit, rounds, types_after)
 
   if stopped == rounds {
-    .Ok({})
+    .Ok
   } else {
     .Err("${name}: stop after ${stopped} rounds")
   }

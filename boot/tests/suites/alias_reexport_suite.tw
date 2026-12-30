@@ -40,7 +40,7 @@ pub fn suite() runner.Suite {
       fn() {
         b: AliasBase = .{ tag: 5 }
         try assert.equal(b.base_label(), "base:5")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
       fn() {
         g: GAlias<Int, String, Bool> = .{ first: 9, second: "x", third: true }
         try assert.equal(g.gbase_first(), 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -56,7 +56,7 @@ pub fn suite() runner.Suite {
       fn() {
         c: AliasCarrier = .{ value: 21 }
         try assert.equal(c.doubled(), 42)
-        .Ok({})
+        .Ok
       },
     )
 }

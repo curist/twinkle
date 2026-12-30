@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
           2
         }
         try assert.equal(y, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         try assert.equal(classify(0), "zero")
         try assert.equal(classify(7), "small")
         try assert.equal(classify(100), "big")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -169,7 +169,7 @@ pub fn suite() runner.Suite {
         try assert.equal(describe(.Circle(3.0)), "circle")
         try assert.equal(describe(.Rect(2.0, 4.0)), "rect")
         try assert.equal(describe(.UnitSquare), "unit")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -184,7 +184,7 @@ pub fn suite() runner.Suite {
           .None => "nothing",
         }
         try assert.equal(msg, "got circle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -196,7 +196,7 @@ pub fn suite() runner.Suite {
           _ => "not circle",
         }
         try assert.equal(msg, "not circle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -204,7 +204,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := sum_until_negative([3, 5, 2, -1, 10])
         try assert.equal(result, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -212,7 +212,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := sum_until_negative([1, 2, 3])
         try assert.equal(result, 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -223,7 +223,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[0], 3)
         try assert.equal(result[1], 4)
         try assert.equal(result[2], 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -231,7 +231,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := collect_positives([-1, -2, -3])
         try assert.equal(result.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -239,7 +239,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(first_even([1, 3, 4, 6]), "even: 4")
         try assert.equal(first_even([1, 3, 5]), "none")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -252,7 +252,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(n, 128)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -265,7 +265,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -278,7 +278,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -291,7 +291,7 @@ pub fn suite() runner.Suite {
         try assert.equal(doubled[0], 0)
         try assert.equal(doubled[1], 2)
         try assert.equal(doubled[3], 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -304,7 +304,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(val, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -312,7 +312,7 @@ pub fn suite() runner.Suite {
       fn() {
         r := chain_div(100, 0, 2)
         try assert.err_eq(r, "div/0")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -320,7 +320,7 @@ pub fn suite() runner.Suite {
       fn() {
         r := chain_div(100, 5, 0)
         try assert.err_eq(r, "div/0")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -336,7 +336,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(pairs.get(), "0:a 1:b 2:c ")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -349,7 +349,7 @@ pub fn suite() runner.Suite {
         try assert.equal(indexed[0], "0-x")
         try assert.equal(indexed[1], "1-y")
         try assert.equal(indexed[2], "2-z")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -358,10 +358,10 @@ pub fn suite() runner.Suite {
         opt: Int? = .Some(42)
         x := case opt {
           .Some(v) => v,
-          .None => return .Ok({}),
+          .None => return .Ok,
         }
         try assert.equal(x, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -374,7 +374,7 @@ pub fn suite() runner.Suite {
           _ => "other",
         }
         try assert.equal(result, "A")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
           _ => "other",
         }
         try assert.equal(result, "other")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -400,7 +400,7 @@ pub fn suite() runner.Suite {
           _ => "?",
         }
         try assert.equal(result, "h")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -410,7 +410,7 @@ pub fn suite() runner.Suite {
         try assert.equal(dense_classify(2), 102)
         try assert.equal(dense_classify(4), 104)
         try assert.equal(dense_classify(5), -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -425,7 +425,7 @@ pub fn suite() runner.Suite {
         try assert.equal(dense_holes(6), -1)
         try assert.equal(dense_holes(0), -1)
         try assert.equal(dense_holes(8), -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -438,7 +438,7 @@ pub fn suite() runner.Suite {
 
         // A far-away value must not alias an in-range table index.
         try assert.equal(dense_grade(90 + 0x100000000), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -449,7 +449,7 @@ pub fn suite() runner.Suite {
         try assert.equal(dense_byte_rank(0x44), 4)
         try assert.equal(dense_byte_rank(0x45), 0)
         try assert.equal(dense_byte_rank(0x00), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -460,7 +460,7 @@ pub fn suite() runner.Suite {
         try assert.equal(dense_tail_label(13), 1013)
         try assert.equal(dense_tail_label(9), -1)
         try assert.equal(dense_tail_label(14), -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -470,7 +470,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sparse_classify(1000), 2)
         try assert.equal(sparse_classify(999999), 4)
         try assert.equal(sparse_classify(7), -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -484,7 +484,7 @@ pub fn suite() runner.Suite {
           _ => "big",
         }
         try assert.equal(result, "small")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -498,7 +498,7 @@ pub fn suite() runner.Suite {
           _ => "big",
         }
         try assert.equal(result, "big")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -511,7 +511,7 @@ pub fn suite() runner.Suite {
           _ => "default",
         }
         try assert.equal(result, "first")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -530,7 +530,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(out, "positive")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -549,7 +549,7 @@ pub fn suite() runner.Suite {
           _ => "big",
         }
         try assert.equal(result, "medium: 45")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -566,7 +566,7 @@ pub fn suite() runner.Suite {
           _ => "both small",
         }
         try assert.equal(result, "y big, x medium")
-        .Ok({})
+        .Ok
       },
     )
     .test(

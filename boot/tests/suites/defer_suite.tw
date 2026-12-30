@@ -12,7 +12,7 @@ pub fn suite() runner.Suite {
       "top-level defer fires after module initialization",
       fn() {
         try assert.equal(top_level_buf.get(), "body,deferred")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -21,7 +21,7 @@ pub fn suite() runner.Suite {
         buf := Cell.new("")
         run_basic(buf)
         try assert.equal(buf.get(), "c,b,a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -30,7 +30,7 @@ pub fn suite() runner.Suite {
         buf := Cell.new("")
         run_break(buf)
         try assert.equal(buf.get(), "loop done,after loop,fn done")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -39,7 +39,7 @@ pub fn suite() runner.Suite {
         buf := Cell.new("")
         run_capture(buf)
         try assert.equal(buf.get(), "deferred: 1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -51,7 +51,7 @@ pub fn suite() runner.Suite {
           buf.get(),
           "before 0,cleanup 0,before 1,after 1,cleanup 1,before 2,cleanup 2",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
         buf2 := Cell.new("")
         run_if_not_taken(buf2)
         try assert.equal(buf2.get(), "branch not taken: no defer")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         buf := Cell.new("")
         run_loop(buf)
         try assert.equal(buf.get(), "end 0,end 1,end 2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         result := run_return(buf)
         try assert.equal(result, 42)
         try assert.equal(buf.get(), "cleanup")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         buf := Cell.new("")
         run_return_loop_order(buf)
         try assert.equal(buf.get(), "inner,outer")
-        .Ok({})
+        .Ok
       },
     )
 }

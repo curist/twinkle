@@ -143,7 +143,7 @@ fn test_payloads() Result<Void, String> {
   try assert.equal(describe(.Flags(true, 9, false)), "flags true 9 false")
   try assert.equal(describe(.Text("hi")), "text hi")
   try assert.equal(describe(.All(1, 2.5, true, "s", [1, 2, 3])), "all 1 2.5 true s 3")
-  .Ok({})
+  .Ok
 }
 
 fn test_same_payload_types() Result<Void, String> {
@@ -154,7 +154,7 @@ fn test_same_payload_types() Result<Void, String> {
   try assert.is_false(Length.Meters(3) == Length.Feet(3))
   try assert.is_true([Length.Feet(3)] == [Length.Feet(3)])
   try assert.is_false([Length.Meters(3)] == [Length.Feet(3)])
-  .Ok({})
+  .Ok
 }
 
 fn test_recursion() Result<Void, String> {
@@ -163,7 +163,7 @@ fn test_recursion() Result<Void, String> {
   try assert.equal(eval(.Neg(.Neg(.Lit(5)))), 5)
   try assert.equal(eval(.Block([.Assign("abc", .Lit(1)), .Skip, .Eval(.Neg(.Lit(4))), .Skip])), -4)
   try assert.equal(eval(.Block([.Eval(.Lit(9)), .Assign("abc", .Lit(1))])), 4)
-  .Ok({})
+  .Ok
 }
 
 fn test_generics() Result<Void, String> {
@@ -176,7 +176,7 @@ fn test_generics() Result<Void, String> {
   try assert.equal(words.size(), 2)
   try assert.is_true(t.insert(3) == t.insert(3))
   try assert.is_false(t.insert(3) == t.insert(4))
-  .Ok({})
+  .Ok
 }
 
 fn test_nested_patterns() Result<Void, String> {
@@ -190,7 +190,7 @@ fn test_nested_patterns() Result<Void, String> {
   try assert.equal(deep(.Inner(left, 7)), 347)
   try assert.equal(deep(.Wrap(.Inner(left, 7))), 347)
   try assert.equal(deep(.Inner(.Tagged("x", right), 7)), 9)
-  .Ok({})
+  .Ok
 }
 
 fn test_equality() Result<Void, String> {
@@ -206,7 +206,7 @@ fn test_equality() Result<Void, String> {
   other: Expr = .Block([.Assign("x", .Add(.Lit(2), .Lit(1)))])
   try assert.is_true(e == same)
   try assert.is_false(e == other)
-  .Ok({})
+  .Ok
 }
 
 // Wasm cannot tell the types of each pair apart.
@@ -232,7 +232,7 @@ fn test_equality_of_enums_with_the_same_structs() Result<Void, String> {
   try assert.is_true([b1] == [b1])
   try assert.is_false([b1] == [b2])
   try assert.is_false([b1] == [b3])
-  .Ok({})
+  .Ok
 }
 
 fn test_containers_and_closures() Result<Void, String> {
@@ -266,7 +266,7 @@ fn test_containers_and_closures() Result<Void, String> {
     },
     4,
   )
-  .Ok({})
+  .Ok
 }
 
 // A variant that is read again after the match, and one that is matched in a loop.
@@ -286,7 +286,7 @@ fn test_reads_after_a_match() Result<Void, String> {
   }
   try assert.equal(total, 1016)
   try assert.is_true(l == .Feet(16))
-  .Ok({})
+  .Ok
 }
 
 fn sum_of(ty: MonoType) Result<WasmSumLayout, String> {
@@ -309,7 +309,7 @@ fn test_structs_of_variants() Result<Void, String> {
   try assert.equal(option.own_struct_variants().len(), 0)
   try assert.equal(option.variants[1].struct_sym, option.sym)
   try assert.equal(option.shared_payload_types().len(), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_group_holds_the_structs_of_one_enum() Result<Void, String> {
@@ -334,7 +334,7 @@ fn test_group_holds_the_structs_of_one_enum() Result<Void, String> {
       },
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn count(text: String, part: String) Int {
@@ -355,7 +355,7 @@ fn test_one_cast_per_arm() Result<Void, String> {
   try assert.equal(parts.len(), 2)
   body := parts[1].split("(func ")[0]
   try assert.equal(count(body, "ref.cast"), 2)
-  .Ok({})
+  .Ok
 }
 
 // Type ids start again with each program, so nothing that was found out about the types of one
@@ -381,7 +381,7 @@ fn test_programs_after_each_other() Result<Void, String> {
     try assert.is_true(try codegen_src(record) == alone[0])
     try assert.is_true(try codegen_src(sum) == alone[1])
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

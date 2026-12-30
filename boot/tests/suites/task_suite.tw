@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
       fn() {
         t := Task.spawn(fn() Int { 42 })
         try assert.equal(t.await(), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -40,7 +40,7 @@ pub fn suite() runner.Suite {
       fn() {
         t := Task.spawn(fn() String { "hello" })
         try assert.equal(t.await(), "hello")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
       fn() {
         t := Task.spawn(fn() Bool { true })
         try assert.is_true(t.await())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         // Float comparison: check it's close enough
         try assert.is_true(result > 3.13)
         try assert.is_true(result < 3.15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
         t := Task.spawn(fn() { c.set(1) })
         t.await()
         try assert.equal(c.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
         task := Task.spawn(fn() { set_task_log(log) })
         task.await()
         try assert.equal(log.get(), 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
         t2.await()
         t3.await()
         try assert.equal(c.get(), 111)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -122,7 +122,7 @@ pub fn suite() runner.Suite {
         r2 := t2.await()
         try assert.equal(r2, 20)
         try assert.equal(c.get(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -138,7 +138,7 @@ pub fn suite() runner.Suite {
         val_after := c.get()
         try assert.equal(val_before, 0)
         try assert.equal(val_after, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -148,7 +148,7 @@ pub fn suite() runner.Suite {
         y := 20
         t := Task.spawn(fn() Int { x + y })
         try assert.equal(t.await(), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -162,7 +162,7 @@ pub fn suite() runner.Suite {
         result := t.await()
         try assert.equal(result, "after")
         try assert.equal(c.get(), "after")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -173,7 +173,7 @@ pub fn suite() runner.Suite {
         r2 := t.await()
         try assert.equal(r1, 99)
         try assert.equal(r2, 99)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -186,7 +186,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.len(), 3)
         try assert.equal(result[0], 1)
         try assert.equal(result[2], 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -197,7 +197,7 @@ pub fn suite() runner.Suite {
         })
         result := t.await()
         try assert.is_some(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -217,7 +217,7 @@ pub fn suite() runner.Suite {
         t1.await()
         t2.await()
         try assert.equal(log.get(), "A1B1A2B2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -228,7 +228,7 @@ pub fn suite() runner.Suite {
           42
         })
         try assert.equal(t.await(), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -252,7 +252,7 @@ pub fn suite() runner.Suite {
         t1.await()
         t2.await()
         try assert.equal(log.get(), "1a2b3c")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -265,7 +265,7 @@ pub fn suite() runner.Suite {
           x + y
         })
         try assert.equal(t.await(), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
           c.get()
         })
         try assert.equal(t.await(), 11)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -292,7 +292,7 @@ pub fn suite() runner.Suite {
           r + 5
         })
         try assert.equal(t2.await(), 15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -313,7 +313,7 @@ pub fn suite() runner.Suite {
         })
         try assert.equal(t2.await(), 43)
         try assert.equal(log.get(), "ABC")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -333,7 +333,7 @@ pub fn suite() runner.Suite {
         t2.await()
         t3.await()
         try assert.equal(log.get(), "ABC")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -344,7 +344,7 @@ pub fn suite() runner.Suite {
           inner.await() * 6
         })
         try assert.equal(t.await(), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -360,7 +360,7 @@ pub fn suite() runner.Suite {
           sum.get()
         })
         try assert.equal(t.await(), 45)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -370,7 +370,7 @@ pub fn suite() runner.Suite {
         t := Task.spawn(fn() { yielding_helper(log) })
         t.await()
         try assert.equal(log.get(), "hH")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -382,7 +382,7 @@ pub fn suite() runner.Suite {
           acc.get()
         })
         try assert.equal(t.await(), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -398,7 +398,7 @@ pub fn suite() runner.Suite {
         })
         try assert.equal(t.await(), 10)
         try assert.equal(c.get(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -417,7 +417,7 @@ pub fn suite() runner.Suite {
 
         // The non-sleeping task runs while the sleeper is parked on the timer.
         try assert.equal(log.get(), "ranslept")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -426,7 +426,7 @@ pub fn suite() runner.Suite {
         t := Task.spawn(fn() Int { 21 * 2 })
         v := try t.try_await()
         try assert.equal(v, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -437,7 +437,7 @@ pub fn suite() runner.Suite {
         v := try good.try_await()
         try assert.equal(v, 1)
         try assert.err_contains(bad.try_await(), "boom")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -445,7 +445,7 @@ pub fn suite() runner.Suite {
       fn() {
         bad: Task<Void> = Task.spawn(fn() { error("kaboom") })
         try assert.err_contains(bad.try_await(), "kaboom")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -458,7 +458,7 @@ pub fn suite() runner.Suite {
           xs[2]
         })
         try assert.err_contains(bad.try_await(), "out of bounds")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -482,7 +482,7 @@ pub fn suite() runner.Suite {
         woke_during_loop := woke.get()
         sleeper.await()
         try assert.is_true(woke_during_loop)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -510,7 +510,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(e.try_await() == .Ok(.Err("no")))
         kept := [n.try_await(), .Ok(.Some(0.5))]
         try assert.is_true(kept == [.Ok(.None), .Ok(.Some(0.5))])
-        .Ok({})
+        .Ok
       },
     )
     .test(

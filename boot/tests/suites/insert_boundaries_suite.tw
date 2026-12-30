@@ -278,7 +278,7 @@ pub fn suite() runner.Suite {
         anf := mk_module([])
         result := insert_boundaries(anf, empty_registry(), empty_builtins(), empty_env())
         try assert.equal(result.functions.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -299,7 +299,7 @@ pub fn suite() runner.Suite {
         result_body := result.functions[0].body
         try assert.equal(count_wraps_expr(result_body), 0)
         try assert.equal(count_unwraps_expr(result_body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -353,7 +353,7 @@ pub fn suite() runner.Suite {
         wrap_ty := try first_wrap_mono(result_body).ok_or("no AWrapAnyref found")
 
         case wrap_ty {
-          .Int => .Ok({}),
+          .Int => .Ok,
           _ => .Err("expected wrap type Int"),
         }
       },
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
         unwrap_ty := try first_unwrap_mono(result_body).ok_or("no AUnwrapAnyref found")
 
         case unwrap_ty {
-          .Int => .Ok({}),
+          .Int => .Ok,
           _ => .Err("expected unwrap type Int"),
         }
       },
@@ -421,7 +421,7 @@ pub fn suite() runner.Suite {
         // String → anyref needs no wrap (subtype), anyref → String needs unwrap (ref.cast)
         try assert.equal(count_wraps_expr(result_body), 0)
         try assert.equal(count_unwraps_expr(result_body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -453,7 +453,7 @@ pub fn suite() runner.Suite {
         // Vector → anyref needs no wrap (subtype), anyref → Vector needs unwrap (ref.cast)
         try assert.equal(count_wraps_expr(result_body), 0)
         try assert.equal(count_unwraps_expr(result_body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -508,7 +508,7 @@ pub fn suite() runner.Suite {
         result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
         result_body := result.functions[0].body
         try assert.equal(count_unwraps_expr(result_body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -529,7 +529,7 @@ pub fn suite() runner.Suite {
         result_body := result.functions[0].body
         try assert.equal(count_wraps_expr(result_body), 0)
         try assert.equal(count_unwraps_expr(result_body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -560,7 +560,7 @@ pub fn suite() runner.Suite {
         result_body := result.functions[0].body
         try assert.equal(count_wraps_expr(result_body), 1)
         try assert.equal(count_unwraps_expr(result_body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -590,7 +590,7 @@ pub fn suite() runner.Suite {
 
         // i32 result to Int (i64) is a conversion, not an anyref boundary
         try assert.equal(count_unwraps_expr(result_body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -632,7 +632,7 @@ pub fn suite() runner.Suite {
 
         // Result is ref $Array, not anyref → no unwrap
         try assert.equal(count_unwraps_expr(result_body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -675,7 +675,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -706,7 +706,7 @@ pub fn suite() runner.Suite {
         }
 
         case result.functions[0].op_result_mono[12] {
-          .Some(.Anyref_) => .Ok({}),
+          .Some(.Anyref_) => .Ok,
           .Some(_) => assert.fail("expected raw result temp local 12 to be typed as Anyref_"),
           .None => assert.fail("missing raw result temp local 12"),
         }
@@ -776,7 +776,7 @@ pub fn suite() runner.Suite {
           .None => return assert.fail("missing entry for vector$set_unsafe"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -805,7 +805,7 @@ pub fn suite() runner.Suite {
         wrap_ty := try first_wrap_mono(result_body).ok_or("no AWrapAnyref found")
 
         case wrap_ty {
-          .Bool => .Ok({}),
+          .Bool => .Ok,
           _ => .Err("expected wrap type Bool"),
         }
       },
@@ -844,7 +844,7 @@ pub fn suite() runner.Suite {
           empty_env(),
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -868,7 +868,7 @@ pub fn suite() runner.Suite {
           empty_env(),
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -897,7 +897,7 @@ pub fn suite() runner.Suite {
           empty_env(),
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -933,7 +933,7 @@ pub fn suite() runner.Suite {
           empty_env(),
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -966,7 +966,7 @@ pub fn suite() runner.Suite {
           empty_env(),
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -999,7 +999,7 @@ pub fn suite() runner.Suite {
           env,
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1041,7 +1041,7 @@ pub fn suite() runner.Suite {
           env,
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1071,7 +1071,7 @@ pub fn suite() runner.Suite {
           env,
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1100,7 +1100,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(count_make_closures_expr(result.functions[0].body), 0)
         try assert.equal(count_wraps_expr(result.functions[0].body), 0)
-        .Ok({})
+        .Ok
       },
     )
 }

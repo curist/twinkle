@@ -483,7 +483,7 @@ fn test_operands_that_never_complete() Result<Void, String> {
     try assert.equal(try codegen_harness.run_exit_code("use @std.proc\n".concat(body)), 7)
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

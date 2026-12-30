@@ -65,7 +65,7 @@ fn assert_rejected(src: String, messages: Vector<String>) Result<Void, String> {
     try assert.err_contains(codegen_harness.codegen_src(src), message)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_loops() Result<Void, String> {
@@ -642,7 +642,7 @@ fn test_same_code_as_generic() Result<Void, String> {
     try assert.equal(plain.join("\n"), body_of(wat, "${way}_bound").join("\n"))
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

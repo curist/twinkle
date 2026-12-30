@@ -146,7 +146,7 @@ fn test_free_return_break_atoms() Result<Void, String> {
   fb := collect_free_locals(b, empty_set())
   try assert.is_true(set_has(fr, 7))
   try assert.is_true(set_has(fb, 8))
-  .Ok({})
+  .Ok
 }
 
 // ── collect_bound_locals ────────────────────────────────────────────

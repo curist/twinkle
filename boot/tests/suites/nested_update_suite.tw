@@ -245,7 +245,7 @@ fn assert_index_kept(start: String, update: String, expected: String) Result<Voi
   )
 
   if code == 0 {
-    .Ok({})
+    .Ok
   } else {
     .Err("${update}: exit code ${code}")
   }

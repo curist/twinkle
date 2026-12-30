@@ -42,7 +42,7 @@ fn test_same_code() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_same_errors() Result<Void, String> {

@@ -26,7 +26,7 @@ header: String =
 fn assert_runs(body: String, code: Int) Result<Void, String> {
   case codegen_harness.run_exit_code(header.concat(body)) {
     .Ok(got) => if got == code {
-      .Ok({})
+      .Ok
     } else {
       .Err("exit code ${got}, not ${code}: ${body}")
     },
@@ -49,7 +49,7 @@ fn assert_rejected(code: String, message: String) Result<Void, String> {
   }
 
   if found == [message] {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${message}: ${code}")
   }
@@ -222,7 +222,7 @@ fn test_inferred_type_arguments() Result<Void, String> {
     try assert_runs(code.concat("\n"), 6)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_variable_bound_again() Result<Void, String> {
@@ -244,7 +244,7 @@ fn test_variable_bound_again() Result<Void, String> {
     try assert_runs("g := ${first}\ng = ${closure}\nx := g(3)\nproc.exit(1)\n", 3)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_other_holders_bound_again() Result<Void, String> {
@@ -259,7 +259,7 @@ fn test_other_holders_bound_again() Result<Void, String> {
     try assert_runs(code.concat("\n"), 7)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The closures and containers that hold a function which never returns, with the type `V` that
@@ -353,7 +353,7 @@ fn test_type_does_not_depend_on_the_place() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A function that returns a function which never returns can be used at any type, whether
@@ -373,7 +373,7 @@ fn test_result_that_never_returns() Result<Void, String> {
     try assert_runs(uses.concat(make), 5)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Whether a call returns can depend on functions further down.
@@ -389,7 +389,7 @@ fn test_imported_values_that_never_return() Result<Void, String> {
   root := loader.find_project_root("boot")
 
   case codegen_harness.run_path_exit_code("${root}/tests/fixtures/multi/endless_main.tw") {
-    .Ok(5) => .Ok({}),
+    .Ok(5) => .Ok,
     .Ok(got) => .Err("exit code ${got}, not 5"),
     .Err(message) => .Err(message),
   }
@@ -478,7 +478,7 @@ fn test_loop_condition_that_never_completes() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A variable that only ever holds functions that never return can be used at any type.
@@ -490,7 +490,7 @@ fn test_variable_used_at_two_types() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_error_texts() Result<Void, String> {

@@ -64,7 +64,7 @@ fn assert_four(modules: Vector<(String, String)>) Result<Void, String> {
     })
 
   if got == 4 {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}: ${modules}")
   }
@@ -78,7 +78,7 @@ fn test_imported_alias() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_alias_in_a_cycle() Result<Void, String> {
@@ -92,7 +92,7 @@ fn test_alias_in_a_cycle() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_own_alias() Result<Void, String> {
@@ -103,7 +103,7 @@ fn test_own_alias() Result<Void, String> {
     ])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Another type with the last part of the name does not matter.

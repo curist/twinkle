@@ -6,7 +6,7 @@
 /// escape hatch for conditions the typed helpers below don't cover.
 pub fn ok(cond_e: Bool, msg: String) Result<Void, String> {
   if cond_e {
-    .Ok({})
+    .Ok
   } else {
     .Err(msg)
   }
@@ -20,7 +20,7 @@ pub fn fail(msg: String) Result<Void, String> {
 /// Pass when `actual` contains `expected_substring`.
 pub fn str_contains(actual: String, expected_substring: String) Result<Void, String> {
   if actual.contains(expected_substring) {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected \"${actual}\" to contain \"${expected_substring}\"")
   }
@@ -29,7 +29,7 @@ pub fn str_contains(actual: String, expected_substring: String) Result<Void, Str
 /// Pass when `actual` starts with `expected_prefix`.
 pub fn str_starts_with(actual: String, expected_prefix: String) Result<Void, String> {
   if actual.starts_with(expected_prefix) {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected \"${actual}\" to start with \"${expected_prefix}\"")
   }
@@ -38,7 +38,7 @@ pub fn str_starts_with(actual: String, expected_prefix: String) Result<Void, Str
 /// Pass when `actual` ends with `expected_suffix`.
 pub fn str_ends_with(actual: String, expected_suffix: String) Result<Void, String> {
   if actual.ends_with(expected_suffix) {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected \"${actual}\" to end with \"${expected_suffix}\"")
   }
@@ -48,7 +48,7 @@ pub fn str_ends_with(actual: String, expected_suffix: String) Result<Void, Strin
 /// (`Eq`) and printable (`Stringify`), so failures report both values.
 pub fn equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
   if actual == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected ${expected}, got ${actual}")
   }
@@ -57,7 +57,7 @@ pub fn equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
 /// Pass when `actual` is true.
 pub fn is_true(actual: Bool) Result<Void, String> {
   if actual {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected true, got false")
   }
@@ -66,7 +66,7 @@ pub fn is_true(actual: Bool) Result<Void, String> {
 /// Pass when `actual` is false.
 pub fn is_false(actual: Bool) Result<Void, String> {
   if !actual {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected false, got true")
   }
@@ -75,7 +75,7 @@ pub fn is_false(actual: Bool) Result<Void, String> {
 /// Pass when `opt` is `.Some(_)`.
 pub fn is_some<A>(opt: A?) Result<Void, String> {
   case opt {
-    .Some(_) => .Ok({}),
+    .Some(_) => .Ok,
     .None => .Err("expected Some, got None"),
   }
 }
@@ -84,14 +84,14 @@ pub fn is_some<A>(opt: A?) Result<Void, String> {
 pub fn is_none<A>(opt: A?) Result<Void, String> {
   case opt {
     .Some(_) => .Err("expected None, got Some"),
-    .None => .Ok({}),
+    .None => .Ok,
   }
 }
 
 /// Pass when `res` is `.Ok(_)`.
 pub fn is_ok<A, E>(res: Result<A, E>) Result<Void, String> {
   case res {
-    .Ok(_) => .Ok({}),
+    .Ok(_) => .Ok,
     .Err(_) => .Err("expected Ok, got Err"),
   }
 }
@@ -100,7 +100,7 @@ pub fn is_ok<A, E>(res: Result<A, E>) Result<Void, String> {
 pub fn is_err<A, E>(res: Result<A, E>) Result<Void, String> {
   case res {
     .Ok(_) => .Err("expected Err, got Ok"),
-    .Err(_) => .Ok({}),
+    .Err(_) => .Ok,
   }
 }
 
@@ -123,7 +123,7 @@ pub fn err_contains<A>(res: Result<A, String>, expected_substring: String) Resul
 /// Pass when `v` has exactly `expected_len` elements.
 pub fn vec_len<A>(v: Vector<A>, expected_len: Int) Result<Void, String> {
   if v.len() == expected_len {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected length ${expected_len}, got ${v.len()}")
   }
@@ -133,7 +133,7 @@ pub fn vec_len<A>(v: Vector<A>, expected_len: Int) Result<Void, String> {
 pub fn vec_contains(v: Vector<String>, item: String) Result<Void, String> {
   for s in v {
     if s == item {
-      return .Ok({})
+      return .Ok
     }
   }
 

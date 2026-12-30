@@ -167,7 +167,7 @@ pub fn suite() runner.Suite {
           ),
           1,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -179,7 +179,7 @@ pub fn suite() runner.Suite {
           ),
           1,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
           ),
           1,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -231,7 +231,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -243,7 +243,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -255,7 +255,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -267,7 +267,7 @@ pub fn suite() runner.Suite {
           ),
           1,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
           ),
           1,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -291,7 +291,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -303,7 +303,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -315,7 +315,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -327,7 +327,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -339,7 +339,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -351,7 +351,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -363,7 +363,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -375,7 +375,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -399,7 +399,7 @@ pub fn suite() runner.Suite {
           ),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -411,7 +411,7 @@ pub fn suite() runner.Suite {
         try assert.equal(producer_name(r.producer), "collect")
         try assert.equal(kind_count(r, "set"), 1)
         try assert.equal(kind_count(r, "push"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -422,7 +422,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(producer_name(r.producer), "make")
         try assert.equal(kind_count(r, "set"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -433,7 +433,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(kind_count(r, "set"), 1)
         try assert.equal(kind_count(r, "push"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -445,7 +445,7 @@ pub fn suite() runner.Suite {
         try assert.equal(kind_count(r, "set"), 1)
         try assert.equal(kind_count(r, "get"), 1)
         try assert.equal(kind_count(r, "len"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -458,7 +458,7 @@ pub fn suite() runner.Suite {
 
         // The boxed producer + set are fully replaced on the claimed handle.
         try assert.equal(rewritten_calls(src, "vector$set_unsafe"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -469,7 +469,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rewritten_calls(src, "vector$__mutvec_get_i64"), 1)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_len_i64"), 1)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_freeze_i64"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -486,7 +486,7 @@ pub fn suite() runner.Suite {
         // the boxed builder chain + set are fully replaced on the claimed handle
         try assert.equal(rewritten_calls(src, "vector$builder_freeze"), 0)
         try assert.equal(rewritten_calls(src, "vector$set_unsafe"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -506,7 +506,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rewritten_calls(src, "vector$__mutvec_set_i64"), 0)
         try assert.equal(rewritten_calls(src, "vector$builder_freeze"), 0)
         try assert.equal(rewritten_calls(src, "vector$set_unsafe"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -523,7 +523,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rewritten_calls(src, "vector$__mutvec_set_i64"), 0)
         try assert.equal(rewritten_calls(src, "vector$builder_freeze"), 0)
         try assert.equal(rewritten_calls(src, "vector$set_unsafe"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -540,7 +540,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rewritten_calls(src, "vector$__mutvec_set_i64"), 0)
         try assert.equal(rewritten_calls(src, "vector$builder_freeze"), 0)
         try assert.equal(rewritten_calls(src, "vector$set_unsafe"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -550,7 +550,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rewritten_calls(src, "vector$__mutvec_new_i64"), 0)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_push_i64"), 0)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_freeze_i64"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -562,7 +562,7 @@ pub fn suite() runner.Suite {
         try assert.equal(region_count(src), 1)
         r := sole_region(src)
         try assert.equal(r.escapes, false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -576,7 +576,7 @@ pub fn suite() runner.Suite {
 
         // The distinguishing property: a non-escaping handle is never materialized.
         try assert.equal(rewritten_calls(src, "vector$__mutvec_freeze_i64"), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -587,7 +587,7 @@ pub fn suite() runner.Suite {
         r := sole_region(src)
         try assert.equal(r.escapes, false)
         try assert.equal(producer_name(r.producer), "make")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -599,7 +599,7 @@ pub fn suite() runner.Suite {
         try assert.equal(region_count(src), 1)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_freeze_i64"), 1)
         try assert.equal(rewritten_calls(src, "vector$__mutvec_set_i64"), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -635,7 +635,7 @@ pub fn suite() runner.Suite {
 
         // escaping region materializes at the boundary; consumed by the rewrite.
         try assert.str_contains(txt, "\tfreeze\tyes\tyes\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -646,7 +646,7 @@ pub fn suite() runner.Suite {
         )
         try assert.str_contains(txt, "mutvec regions:")
         try assert.str_contains(txt, "\tscratch\tyes\tyes\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -656,7 +656,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Vector<Int> {\n  acc: Vector<Int> = []\n  for i in range(n) { acc = acc.append(i) }\n  acc\n}\nprintln(f(5).len().to_string())\n",
         )
         try assert.equal(txt, "")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -670,7 +670,7 @@ pub fn suite() runner.Suite {
           .Ok(a) => {
             full := ir.render_regions(a)
             try assert.is_true(full.contains("mutvec regions:"))
-            .Ok({})
+            .Ok
           },
           .Err(e) => error("compile failed: ${e}"),
         }
@@ -685,7 +685,7 @@ pub fn suite() runner.Suite {
           .Ok(a) => {
             full := ir.render_regions(a)
             try assert.is_false(full.contains("mutvec regions:"))
-            .Ok({})
+            .Ok
           },
           .Err(e) => error("compile failed: ${e}"),
         }
@@ -733,7 +733,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(mutvec_slots >= 1, "expected at least one live MutVec handle slot")
         try assert.ok(pvec_slots >= 1, "expected the freeze-result slot to be PVecI64")
-        .Ok({})
+        .Ok
       },
     )
 }

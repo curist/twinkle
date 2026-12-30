@@ -112,7 +112,7 @@ pub fn suite() runner.Suite {
         try assert.equal(greet.kind, 12) // Function
         add := try find_symbol(symbols, "add").ok_or("add not found")
         try assert.equal(add.kind, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
         try assert.equal(circle.container_name, "Shape")
         point := try find_symbol(symbols, "Point").ok_or("Point not found")
         try assert.equal(point.kind, 23) // Struct
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -141,7 +141,7 @@ pub fn suite() runner.Suite {
         symbols := try extract_symbols(step)
         try assert.equal(symbols.len(), 1)
         try assert.equal(symbols[0].name, "greet")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
         try assert.equal(widget_type.kind, 23)
         widget_fn := try find_symbol(symbols, "make_widget").ok_or("make_widget not found")
         try assert.equal(widget_fn.kind, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -178,7 +178,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(ws_symbol_request(1, "foo"))
         symbols := try extract_symbols(step)
         try assert.equal(symbols.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -190,7 +190,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("workspaceSymbolProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -201,7 +201,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(ws_symbol_request(1, "zzzzz"))
         symbols := try extract_symbols(step)
         try assert.equal(symbols.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
 }

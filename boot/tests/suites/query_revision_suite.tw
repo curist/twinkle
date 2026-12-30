@@ -15,7 +15,7 @@ pub fn suite() runner.Suite {
       fn() {
         store := cache.empty()
         try assert.equal(store.revision, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -25,7 +25,7 @@ pub fn suite() runner.Suite {
         hash := keys.hash_text("fn main() {}")
         store = .note_source_hash("/a.tw", hash)
         try assert.equal(store.revision, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -36,7 +36,7 @@ pub fn suite() runner.Suite {
         store = .note_source_hash("/a.tw", hash)
         store = .note_source_hash("/a.tw", hash)
         try assert.equal(store.revision, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
         store = .note_source_hash("/a.tw", h1)
         store = .note_source_hash("/a.tw", h2)
         try assert.equal(store.revision, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         store = .note_source_hash("/a.tw", ha)
         store = .note_source_hash("/b.tw", hb)
         try assert.equal(store.revision, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -75,7 +75,7 @@ pub fn suite() runner.Suite {
         parsed := make_parsed("x := 1")
         store = .put_parsed("/a.tw", key, parsed)
         try assert.equal(store.changed_at("/a.tw", .Parsed), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
         lookup := store.get_parsed("/a.tw", key)
         try assert.is_true(lookup.cache_hit)
         try assert.equal(lookup.store.verified_at("/a.tw", .Parsed), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
 
         // Entry should still be present (not eagerly removed)
         try assert.is_some(store.latest_resolved(main))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
 
         // Entry should still be present
         try assert.is_some(store.latest_typed(main))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -178,7 +178,7 @@ pub fn suite() runner.Suite {
 
         // main's resolved verified_at should be stale (< current revision)
         try assert.is_true(store.verified_at(main, .Resolved) < store.revision)
-        .Ok({})
+        .Ok
       },
     )
 }

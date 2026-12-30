@@ -64,7 +64,7 @@ fn verify_bound_once(pf: PreparedFunc) Void!String {
   }
   case bound_twice(pf.body, bound) {
     .Err(sid) => fail_func(pf, "slot S${sid.id} is bound in more than one place"),
-    .Ok(_) => .Ok({}),
+    .Ok(_) => .Ok,
   }
 }
 
@@ -180,7 +180,7 @@ fn verify_capture_alignment(pf: PreparedFunc, closure_captures: Dict<Int, Vector
     },
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Whether a value is in parts follows from its type. Otherwise a function and its callers
@@ -226,7 +226,7 @@ fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String 
     _ => {},
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn verify_slot_metadata(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String {
@@ -253,7 +253,7 @@ fn verify_slot_metadata(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void
         return fail_slot(pf, info, "DeadPlaceholder must use Anyref wasm_type")
       }
 
-      return .Ok({})
+      return .Ok
     },
     _ => {},
   }
@@ -282,5 +282,5 @@ fn verify_slot_metadata(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void
     )
   }
 
-  .Ok({})
+  .Ok
 }

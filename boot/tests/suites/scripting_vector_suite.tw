@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
         result := xs.position(fn(x) { x == 30 })
         try assert.is_some(result)
         try assert.equal(try result.ok_or("none"), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -19,7 +19,7 @@ pub fn suite() runner.Suite {
       fn() {
         xs: Vector<Int> = [1, 2, 3]
         try assert.is_none(xs.position(fn(x) { x > 10 }))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -29,7 +29,7 @@ pub fn suite() runner.Suite {
         result := xs.position(fn(x) { x == 10 })
         try assert.is_some(result)
         try assert.equal(try result.ok_or("none"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -37,7 +37,7 @@ pub fn suite() runner.Suite {
       fn() {
         xs: Vector<Int> = []
         try assert.is_none(xs.position(fn(x) { x == 1 }))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         result := xs.position(fn(s) { s.starts_with("b") })
         try assert.is_some(result)
         try assert.equal(try result.ok_or("none"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -64,7 +64,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[3], 20)
         try assert.equal(result[4], 3)
         try assert.equal(result[5], 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -81,7 +81,7 @@ pub fn suite() runner.Suite {
         try assert.equal(evens.len(), 2)
         try assert.equal(evens[0], 2)
         try assert.equal(evens[1], 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -92,7 +92,7 @@ pub fn suite() runner.Suite {
           [x, x]
         })
         try assert.equal(result.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -105,7 +105,7 @@ pub fn suite() runner.Suite {
         try assert.equal(parts[1], "world")
         try assert.equal(parts[2], "foo")
         try assert.equal(parts[3], "bar")
-        .Ok({})
+        .Ok
       },
     )
 }

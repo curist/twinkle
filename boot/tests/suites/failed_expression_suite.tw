@@ -38,7 +38,7 @@ fn assert_errors(body: String, expected: Vector<String>) Result<Void, String> {
     }).contains(false)
 
   if !mismatch {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected ${expected}, found ${found}: ${body}")
   }
@@ -49,7 +49,7 @@ fn assert_only(error: String, bodies: Vector<String>) Result<Void, String> {
     try assert_errors(body, [error])
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

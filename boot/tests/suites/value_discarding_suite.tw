@@ -33,7 +33,7 @@ fn assert_accepted(sources: Vector<String>) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn assert_rejected(sources: Vector<String>, expected: String) Result<Void, String> {
@@ -45,12 +45,12 @@ fn assert_rejected(sources: Vector<String>, expected: String) Result<Void, Strin
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_values() Result<Void, String> {
   case codegen_harness.run_path_exit_code("tests/run/value_discarding.tw") {
-    .Ok(0) => .Ok({}),
+    .Ok(0) => .Ok,
     .Ok(code) => .Err("exit code ${code}"),
     .Err(message) => .Err(message),
   }
@@ -199,7 +199,7 @@ fn test_help() Result<Void, String> {
     try assert.equal(found, [[expected]])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Nothing tells the type of a short form that is dropped, and nothing needs it.
@@ -265,7 +265,7 @@ fn test_lint() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The formatter neither adds nor removes what makes a value one that is dropped.
@@ -275,7 +275,7 @@ fn test_format() Result<Void, String> {
   parsed := parser.parse(source, 0)
   formatted := try formatter.format(parsed.value, lexed.value, source).map_err(diagnostics.message)
   try assert.equal(formatted, source)
-  .Ok({})
+  .Ok
 }
 
 // A task that ends in a value, and one that drops it.
@@ -302,7 +302,7 @@ fn test_tasks() Result<Void, String> {
     \\proc.exit(got * 100 + n.get())
     \\
   try assert.equal(try codegen_harness.run_exit_code(source), 115)
-  .Ok({})
+  .Ok
 }
 
 // The last step of `count` is still the call of itself, also where other arms drop a value. The call
@@ -332,7 +332,7 @@ fn test_tail_calls() Result<Void, String> {
     "short",
   )
   try assert.is_true(!wat.contains("return_call"))
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

@@ -56,7 +56,7 @@ fn test_one_after_the_other() Result<Void, String> {
 fn test_the_parameter_keeps_its_place() Result<Void, String> {
   body := use_once(1).concat(use_once(2))
   try assert_locals(two, body.concat(read(0)), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_branches() Result<Void, String> {

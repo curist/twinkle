@@ -85,7 +85,7 @@ pub fn suite() runner.Suite {
         try assert.ok(a != c, "Local vs Function must encode differently")
         try assert.ok(d != e, "Field vs Variant must encode differently")
         try assert.equal(a, occ.encode_symbol_key(.Local("m", 1)))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -102,7 +102,7 @@ pub fn suite() runner.Suite {
         outer := try idx.occurrence_at_offset(9).ok_or("expected an occurrence at offset 9")
         try assert.equal(outer.name, "values")
         try assert.ok(outer.kind == .Method, "offset 9 should resolve to the method")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -112,7 +112,7 @@ pub fn suite() runner.Suite {
 
         case idx.occurrence_at_offset(20) {
           .Some(_) => .Err("offset 20 should not resolve to any occurrence"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
 
         case idx.occurrence_for_expr(999) {
           .Some(_) => .Err("unknown expr id should not resolve"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -141,7 +141,7 @@ pub fn suite() runner.Suite {
 
         none := idx.occurrences_for_symbol(.Local("m", 999))
         try assert.equal(none.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -158,7 +158,7 @@ pub fn suite() runner.Suite {
 
         case idx.definition_for_occurrence(values_ref) {
           .Some(_) => .Err("values has no SymbolDef in this index"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )

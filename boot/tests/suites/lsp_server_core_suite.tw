@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(!try save.decode(json.field("includeText", json.bool())))
         info := try result.decode(json.field("serverInfo", json.raw()))
         try assert.equal(try info.decode(json.field("name", json.string())), "twinkle-lsp")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
         step := server_core.initial_state().handle_message(msg)
         try assert.is_true(step.state.initialized)
         try assert.equal(step.outgoing.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         out := try only_out(step)
 
         case try out.decode(json.field("result", json.raw())) {
-          .Null => .Ok({}),
+          .Null => .Ok,
           _ => assert.fail("expected null result"),
         }
       },
@@ -94,7 +94,7 @@ pub fn suite() runner.Suite {
         step := server_core.initial_state().handle_message(msg)
         try assert.is_true(step.state.should_exit)
         try assert.equal(step.outgoing.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -106,7 +106,7 @@ pub fn suite() runner.Suite {
         err := try out.decode(json.field("error", json.raw()))
         try assert.equal(try err.decode(json.field("code", json.int())), -32601)
         try assert.equal(try err.decode(json.field("message", json.string())), "method not found")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -133,7 +133,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try doc.version.ok_or("missing version"), 1)
         try assert.is_true(step.state.diagnostics_pending)
         try assert.equal(step.outgoing.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -171,7 +171,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try doc.version.ok_or("missing version"), 2)
         try assert.is_true(step.state.diagnostics_pending)
         try assert.equal(step.outgoing.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -222,7 +222,7 @@ pub fn suite() runner.Suite {
         try assert.equal(doc.text, "hello beautiful world")
         try assert.equal(try doc.version.ok_or("missing version"), 2)
         try assert.is_true(step.state.diagnostics_pending)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -288,7 +288,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(msg)
         doc := try step.state.documents.get("file:///a.tw").ok_or("missing document")
         try assert.equal(doc.text, "Xaaa\nccc")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -342,7 +342,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(try diagnostic_count(importer_out) > 0)
         dep_out := try published_for(step, "file:///tmp/dep.tw")
         try assert.equal(try diagnostic_count(dep_out), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -367,7 +367,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(step.state.should_exit)
         out := try published_for(step, "file:///tmp/missing_import.tw")
         try assert.is_true(try diagnostic_count(out) > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -440,7 +440,7 @@ pub fn suite() runner.Suite {
         try assert.equal(changed.text, "x := 3\n")
         try assert.equal(try changed.version.ok_or("missing version"), 3)
         try assert.is_false(change_step.state.should_exit)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -490,7 +490,7 @@ pub fn suite() runner.Suite {
         try assert.equal(step.outgoing.len(), 2)
         importer_out := try published_for(step, "file:///tmp/a.tw")
         try assert.equal(try diagnostic_count(importer_out), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -528,7 +528,7 @@ pub fn suite() runner.Suite {
         params_out := try out.decode(json.field("params", json.raw()))
         diagnostics := try params_out.decode(json.field("diagnostics", json.raw().list()))
         try assert.equal(diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -549,7 +549,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(!step.state.full_dirty)
         try assert.equal(step.outgoing.len(), 1)
         try assert.is_true(!step.state.diagnostics_pending)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -571,7 +571,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(msg)
         try assert.is_true(step.state.diagnostics_pending)
         case step.state.diagnostics_tier {
-          .Full => .Ok({}),
+          .Full => .Ok,
           _ => assert.fail("expected Full tier"),
         }
       },
@@ -584,7 +584,7 @@ pub fn suite() runner.Suite {
         try assert.equal(step.outgoing.len(), 0)
         try assert.is_false(step.state.should_exit)
         try assert.is_none(step.state.documents.get("file:///a.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -594,7 +594,7 @@ pub fn suite() runner.Suite {
         step := server_core.initial_state().handle_message(msg)
         try assert.equal(step.outgoing.len(), 0)
         try assert.is_false(step.state.should_exit)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -606,7 +606,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("codeActionProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -634,7 +634,7 @@ pub fn suite() runner.Suite {
         out := try only_out(step)
         result := try out.decode(json.field("result", json.raw().list()))
         try assert.equal(result.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -646,7 +646,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("documentFormattingProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -691,7 +691,7 @@ pub fn suite() runner.Suite {
           try edit.decode(json.field("newText", json.string())),
           "fn f() String {\n  \\\\one line\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -736,7 +736,7 @@ pub fn suite() runner.Suite {
           try edit.decode(json.field("newText", json.string())),
           "// a\nx := 1 // b\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -784,7 +784,7 @@ pub fn suite() runner.Suite {
           try edit.decode(json.field("newText", json.string())),
           "fn f() String {\n  \"\\u{0065}\"\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -880,7 +880,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found_unused)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -901,7 +901,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(try diagnostic_count(out) > 0)
         try assert.is_true(step.state.full_dirty)
         try assert.equal(step.state.parse_dirty_uris.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -920,7 +920,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(msg)
         try assert.is_true(step.state.diagnostics_pending)
         case step.state.diagnostics_tier {
-          .Full => .Ok({}),
+          .Full => .Ok,
           _ => assert.fail("expected Full tier"),
         }
       },
@@ -947,7 +947,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(step.state.full_dirty)
         try assert.is_true(step.state.parse_dirty_uris.has("file:///a.tw"))
         case step.state.diagnostics_tier {
-          .Parse => .Ok({}),
+          .Parse => .Ok,
           _ => assert.fail("expected Parse tier"),
         }
       },
@@ -972,7 +972,7 @@ pub fn suite() runner.Suite {
         full_step := full_state.publish_due_diagnostics()
         out := try published_for(full_step, "file:///a.tw")
         try assert.is_true(try diagnostic_count(out) > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -996,7 +996,7 @@ pub fn suite() runner.Suite {
         b := try published_for(step, "file:///b.tw")
         try assert.is_true(try diagnostic_count(a) > 0)
         try assert.is_true(try diagnostic_count(b) > 0)
-        .Ok({})
+        .Ok
       },
     )
 }

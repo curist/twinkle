@@ -9,8 +9,9 @@
 //   4. `make pull` + `make solve` to get the real answers, then record them in
 //      the `part_ input` expectations to lock in a regression.
 use @std.testing.assert as assert
-use lib.aoc
 use @std.testing as runner
+
+use lib.aoc
 
 fn parse(input: String) Vector<String> {
   aoc.lines(input)
@@ -75,7 +76,8 @@ pub fn suite() {
   dir := aoc.day_dir(2015, 2)
   sample := aoc.read_sample(dir)
 
-  runner.suite("2015 day02")
+  runner
+    .suite("2015 day02")
     .test("part1 sample", fn() { assert.equal(part1(sample), 58 + 43) })
     .test(
       "part2 sample",
@@ -89,7 +91,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part1(inp), 1586300),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -98,7 +100,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part2(inp), 3737498),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )

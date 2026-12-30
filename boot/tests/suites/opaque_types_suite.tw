@@ -105,7 +105,7 @@ fn refused(cases: Vector<(String, String, String)>) fn() Void!String {
       try assert.equal((source, errors(source)), (source, [hidden(type_name, action)]))
     }
 
-    .Ok({})
+    .Ok
   }
 }
 
@@ -117,7 +117,7 @@ fn runs(name: String, main: String) Void!String {
     [("twinkle.toml", ""), ("main.tw", main), ("shapes.tw", shapes), ("middle.tw", middle)],
   )
   try assert.equal(try codegen_harness.run_path_exit_code("${root}/main.tw"), 0)
-  .Ok({})
+  .Ok
 }
 
 // ── What stays possible ─────────────────────────────────────────────
@@ -176,13 +176,13 @@ fn test_missing_arms_do_not_name_variants() Void!String {
     try shows(offered[0].text, ["${missing} => "], [".Word", ".Number", ".End"])
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_names_that_do_not_exist() Void!String {
   try assert.equal(errors("x := shapes.box().sise"), ["no field `sise`"])
   try assert.equal(errors("x := Token.Wort(\"\")"), ["type `Token` has no variant `Wort`"])
-  .Ok({})
+  .Ok
 }
 
 fn test_message() Void!String {
@@ -195,7 +195,7 @@ fn test_message() Void!String {
       "${hidden("Box", "use field `size`")}\nhelp: use a function of `shapes` instead, such as `box`, `grow`, `width`",
     ],
   )
-  .Ok({})
+  .Ok
 }
 
 // ── Declarations ────────────────────────────────────────────────────
@@ -231,7 +231,7 @@ fn test_wrong_declarations() Void!String {
     try assert.equal((source, found), (source, [message]))
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_opaque_as_a_name() Void!String {
@@ -280,7 +280,7 @@ fn test_opaque_as_a_name() Void!String {
   )
   try assert.equal(try codegen_harness.run_path_exit_code("${root}/main.tw"), 0)
   try assert.equal(try codegen_harness.run_path_exit_code("${root}/function.tw"), 0)
-  .Ok({})
+  .Ok
 }
 
 fn test_format() Void!String {
@@ -298,7 +298,7 @@ fn test_format() Void!String {
     try quick_fixes.formatted("pub   opaque\ttype A=.{x:Int}\n"),
     "pub opaque type A = .{ x: Int }\n",
   )
-  .Ok({})
+  .Ok
 }
 
 // ── In the editor ───────────────────────────────────────────────────
@@ -372,7 +372,7 @@ fn shows(found: String, wanted: Vector<String>, unwanted: Vector<String>) Void!S
     try assert.ok(!found.contains(part), "`${part}` is in ${found}")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_completion() Void!String {
@@ -461,7 +461,7 @@ fn test_completion() Void!String {
     ["\"Word\"", "\"Number\""],
     [],
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_hover() Void!String {
@@ -481,7 +481,7 @@ fn test_hover() Void!String {
   try shows(try outside(method, "x: ^Open = shapes.open()"), ["type Open = .{"], ["pub opaque"])
   inside := shapes.split("opaque type Box = ").join("opaque type ^Box = ")
   try shows(try answer(method, "shapes.tw", inside, []), ["pub opaque type Box = .{ size: Int"], [])
-  .Ok({})
+  .Ok
 }
 
 fn test_rename() Void!String {
@@ -500,7 +500,7 @@ fn test_rename() Void!String {
   try assert.equal(try renamed_to("Case", "dep.tw", dep, [("main.tw", main)]), 5)
   field := dep.split("^").join("").split("b.size").join("b.^size")
   try assert.equal(try renamed_to("total", "dep.tw", field, [("main.tw", main)]), 3)
-  .Ok({})
+  .Ok
 }
 
 fn test_symbols_and_colors() Void!String {
@@ -515,7 +515,7 @@ fn test_symbols_and_colors() Void!String {
   // `Box` is at column 16 with 3 letters, as a type.
   colors := try answer("textDocument/semanticTokens/full", "dep.tw", dep, [])
   try shows(colors, ["[0,16,3,1,"], [])
-  .Ok({})
+  .Ok
 }
 
 fn test_imports_are_offered() Void!String {
@@ -541,7 +541,7 @@ fn test_imports_are_offered() Void!String {
   try assert.equal(try offered("${needs}x := Sign.Word(\"\")", "Sign"), [])
   try assert.equal(try offered("${needs}x := Box.{ size: 1 }", "Box"), [])
   try assert.equal(try offered("${needs}x := Case.{ size: 1 }", "Case"), [])
-  .Ok({})
+  .Ok
 }
 
 // ── After an edit ───────────────────────────────────────────────────
@@ -586,7 +586,7 @@ fn test_recheck() Void!String {
     try assert.equal(shown(state), [])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Modules that import each other are checked with what each has declared so far.
@@ -613,7 +613,7 @@ fn test_cycle() Void!String {
   try assert.equal(quick_fixes.messages(files("a.new().get()")), [])
   found := quick_fixes.messages(files("a.new().x")).map(fn(m) { m.split("\n")[0] })
   try assert.equal(found, ["`A` is opaque: only module `a` can use field `x`"])
-  .Ok({})
+  .Ok
 }
 
 // `Set` has no declaration in a source file.

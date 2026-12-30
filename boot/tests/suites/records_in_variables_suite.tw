@@ -304,7 +304,7 @@ fn test_vectors_in_place() Result<Void, String> {
     count := try shares_from_outside(body)
     try assert.ok(count == 0, "shared ${count} times: ${body}")
   }
-  .Ok({})
+  .Ok
 }
 
 // A record from outside is taken apart at the first use of a field, so that no way has to make one

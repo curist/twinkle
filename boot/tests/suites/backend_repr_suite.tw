@@ -137,7 +137,7 @@ fn assert_repr(mono: MonoType, expected: ReprKind) Result<Void, String> {
   }
 
   if repr_ok {
-    .Ok({})
+    .Ok
   } else {
     assert.fail("wrong repr for mono")
   }
@@ -217,7 +217,7 @@ fn assert_slot_repr(pf: PreparedFunc, lid_id: Int, expected: ReprKind) Result<Vo
       }
 
       if repr_ok {
-        .Ok({})
+        .Ok
       } else {
         assert.fail("L${lid_id}: wrong repr")
       }
@@ -251,7 +251,7 @@ fn assert_wasm_type(pf: PreparedFunc, lid_id: Int, expected: ValType) Result<Voi
       }
 
       if wt_ok {
-        .Ok({})
+        .Ok
       } else {
         assert.fail("L${lid_id}: wrong wasm_type")
       }
@@ -324,7 +324,7 @@ fn ref_named(vt: ValType) String? {
 fn assert_ref_named(vt: ValType, name: String, label: String) Result<Void, String> {
   case ref_named(vt) {
     .Some(n) => if n == name {
-      .Ok({})
+      .Ok
     } else {
       assert.fail("${label}: expected ref ${name}, got ${n}")
     },
@@ -393,7 +393,7 @@ pub fn suite() runner.Suite {
         pf := prepared_pf([mk_param(0, .Int)], body, Dict.new(), .Int)
         try assert_slot_repr(pf, 0, .I64)
         try assert_wasm_type(pf, 0, .I64)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -492,7 +492,7 @@ pub fn suite() runner.Suite {
         }
 
         if has_opaque_wrap {
-          .Ok({})
+          .Ok
         } else {
           assert.fail("no OpaqueAnyref slot found for wrap temp")
         }
@@ -533,7 +533,7 @@ pub fn suite() runner.Suite {
         // So L10 should get I64 repr (from AUnwrapAnyref target mono = Int)
         try assert_slot_repr(pf, 10, .I64)
         try assert_wasm_type(pf, 10, .I64)
-        .Ok({})
+        .Ok
       },
     )
     // A boxed MutVec handle slot lowers to the dedicated MutVecBoxed struct
@@ -569,7 +569,7 @@ pub fn suite() runner.Suite {
           "rt_types__MutVecI64",
           "MutVec(.I64) over Vector<Int>",
         )
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -127,7 +127,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols[0].name, "greet")
         try assert.equal(symbols[0].kind, 12) // Function
         try assert.equal(symbols[1].name, "add")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -144,7 +144,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols[0].children[0].name, "x")
         try assert.equal(symbols[0].children[0].kind, 8) // Field
         try assert.equal(symbols[0].children[1].name, "y")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -162,7 +162,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols[0].children[0].kind, 22) // EnumMember
         try assert.equal(symbols[0].children[1].name, "Rect")
         try assert.equal(symbols[0].children[2].name, "UnitSquare")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -175,7 +175,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols.len(), 1)
         try assert.equal(symbols[0].name, "read")
         try assert.equal(symbols[0].kind, 12) // Function
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -188,7 +188,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols.len(), 1)
         try assert.equal(symbols[0].name, "Canvas")
         try assert.equal(symbols[0].kind, 23) // Struct
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -202,7 +202,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols[0].kind, 2) // Module
         try assert.equal(symbols[1].kind, 2) // Module
         try assert.equal(symbols[2].name, "main")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -216,7 +216,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols[1].name, "Color")
         try assert.equal(symbols[2].name, "paint")
         try assert.equal(symbols[3].name, "Size")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -226,7 +226,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(symbol_request(1, "file:///other.tw"))
         symbols := try extract_symbols(step)
         try assert.equal(symbols.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -239,7 +239,7 @@ pub fn suite() runner.Suite {
         try assert.equal(symbols.len(), 1)
         try assert.equal(symbols[0].name, "Name")
         try assert.equal(symbols[0].kind, 26) // TypeParameter
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -270,7 +270,7 @@ pub fn suite() runner.Suite {
         try assert.equal(x_field.selection_range.start_line, 1)
         try assert.equal(x_field.selection_range.start_char, 16)
         try assert.equal(x_field.selection_range.end_char, 17)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -294,7 +294,7 @@ pub fn suite() runner.Suite {
         try assert.equal(foo.selection_range.start_line, 1)
         try assert.equal(foo.selection_range.start_char, 3)
         try assert.equal(foo.selection_range.end_char, 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -306,7 +306,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("documentSymbolProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
 }

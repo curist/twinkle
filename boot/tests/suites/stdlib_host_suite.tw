@@ -14,7 +14,7 @@ pub fn suite() runner.Suite {
 
         // At minimum, the runner script path is present
         try assert.is_true(args.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -23,7 +23,7 @@ pub fn suite() runner.Suite {
         cwd := proc.cwd()
         try assert.is_true(cwd.len() > 0)
         try assert.is_true(cwd.starts_with("/"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -31,7 +31,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := proc.env("TWINKLE_TEST_NONEXISTENT_VAR_XYZ_123")
         try assert.is_none(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -39,14 +39,14 @@ pub fn suite() runner.Suite {
       fn() {
         // The test main file must exist
         try assert.is_true(fs.exists("boot/tests/main.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "fs.exists returns false for missing path",
       fn() {
         try assert.is_false(fs.exists("__nonexistent_path_xyz__"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -59,7 +59,7 @@ pub fn suite() runner.Suite {
           .Ok(text) => {
             try assert.is_true(text.len() > 0)
             try assert.str_contains(text, "pub fn ok")
-            .Ok({})
+            .Ok
           },
           .Err(_) => assert.fail("unreachable"),
         }
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
               .None => return assert.fail("read_buffer returned invalid utf8"),
             }
             try assert.str_contains(text, "pub fn ok")
-            .Ok({})
+            .Ok
           },
           .Err(_) => assert.fail("unreachable"),
         }
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := fs.read_text("__nonexistent_file_xyz__")
         try assert.is_err(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -107,7 +107,7 @@ pub fn suite() runner.Suite {
             // Find our own suite file in the listing
             names := entries.map(fn(e: fs.DirEntry) { e.name })
             try assert.is_true(names.any(fn(n) { n == "stdlib_host_suite.tw" }))
-            .Ok({})
+            .Ok
           },
           .Err(_) => assert.fail("unreachable"),
         }
@@ -118,7 +118,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := fs.list_dir("__nonexistent_dir_xyz__")
         try assert.is_err(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -139,7 +139,7 @@ pub fn suite() runner.Suite {
         // A file is in the way of the directory.
         try assert.is_err(fs.mkdirp("boot/main.tw/dir"))
         try assert.is_err(fs.list_dir("boot/main.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(

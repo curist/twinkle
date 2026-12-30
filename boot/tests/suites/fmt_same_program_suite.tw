@@ -46,7 +46,7 @@ fn all_keep(sources: Vector<String>) fn() Result<Void, String> {
       try keeps_program(src)
     }
 
-    .Ok({})
+    .Ok
   }
 }
 
@@ -105,7 +105,7 @@ fn test_operators() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A line break inside an interpolation of a `\\\\` string is an error, except in a string in it.
@@ -163,7 +163,7 @@ fn test_multiline_interpolations() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The program exits with 0 if its strings have the text that they should have.
@@ -206,7 +206,7 @@ fn test_program_files() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {
@@ -374,7 +374,7 @@ pub fn suite() runner.Suite {
           try assert.ok(text.contains("{") and text.contains("// c"), text)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -453,7 +453,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

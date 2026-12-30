@@ -103,7 +103,7 @@ pub fn suite() runner.Suite {
         labels := try hint_labels(step)
         try assert.equal(labels.len(), 1)
         try assert.equal(labels[0], ": Vector<Int>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -114,7 +114,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 3))
         labels := try hint_labels(step)
         try assert.equal(labels.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 1))
         labels := try hint_labels(step)
         try assert.equal(labels.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -137,7 +137,7 @@ pub fn suite() runner.Suite {
         kinds := try hint_kinds(step)
         try assert.equal(kinds.len(), 1)
         try assert.equal(kinds[0], 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -151,7 +151,7 @@ pub fn suite() runner.Suite {
         // Should have type hint for x := add(1, 2) and param hints for a:, b:
         try assert.is_true(labels.contains("a: "))
         try assert.is_true(labels.contains("b: "))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -164,7 +164,7 @@ pub fn suite() runner.Suite {
 
         // Should NOT have a "name: " parameter hint since arg is already `name`
         try assert.is_true(!labels.contains("name: "))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -174,7 +174,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(inlay_hint_request(1, "file:///unknown.tw", 0, 1))
         labels := try hint_labels(step)
         try assert.equal(labels.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -185,7 +185,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 4))
         labels := try hint_labels(step)
         try assert.is_true(labels.contains(": Int"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -198,7 +198,7 @@ pub fn suite() runner.Suite {
 
         // Should have hint for xs, ys, and x
         try assert.is_true(labels.contains(": Int"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -211,7 +211,7 @@ pub fn suite() runner.Suite {
 
         // Should have a type hint for the closure param x
         try assert.is_true(labels.contains(": Int"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
         // Count how many ": Int" hints — should NOT have one for the annotated closure param
         count := labels.filter(fn(l) { l == ": Int" }).len()
         try assert.equal(count, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -235,7 +235,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(inlay_hint_request(1, "file:///a.tw", 0, 2))
         try assert.equal(try hint_labels(step), [])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -253,7 +253,7 @@ pub fn suite() runner.Suite {
         caps := try result.decode(json.field("capabilities", json.raw()))
         hint_cap := try caps.decode(json.field("inlayHintProvider", json.bool()))
         try assert.is_true(hint_cap)
-        .Ok({})
+        .Ok
       },
     )
 }

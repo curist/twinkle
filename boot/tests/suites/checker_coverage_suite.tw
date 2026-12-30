@@ -126,7 +126,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn add_one(x: Int) Int { x + 1 }\nfn wrap() fn(Int) Int { add_one }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { return }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -142,7 +142,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Vector<Int> { collect x, i in xs { x + i } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Int>) String {\nresult := \"\"\nfor k in d { result = k }\nresult\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -158,7 +158,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(s: String) Int {\ncount := 0\nfor b in s { count = count + 1 }\ncount\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -166,7 +166,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn add_one(x: Int) Int { x + 1 }\nfn wrap() fn(Int) Int { add_one }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -174,7 +174,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { return }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -208,7 +208,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn make() { 42 }\nfn use_it() Int { make() }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -216,7 +216,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{ x: Int }\nfn make() { Foo.{ x: 1 } }\nfn get() Int { make().x }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -224,7 +224,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn make() { 42 }\nx := make()\nfn use_it() Int { x }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -233,7 +233,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) String { cond { x > 0 => \"pos\" } }"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("default arm"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -241,7 +241,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int) { cond { x > 0 => { x } } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -249,7 +249,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int) String { cond { x > 0 => \"pos\", _ => \"other\" } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -258,7 +258,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) String { cond { x => \"pos\", _ => \"other\" } }"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("type mismatch"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -266,7 +266,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(pair: (Int, Int)) Int { case pair { (a, b) => 0 } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -275,7 +275,7 @@ pub fn suite() runner.Suite {
         src := "fn f(pair: (Int, Int)) Int { case pair { (0, y) => y } }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "non-exhaustive")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -284,7 +284,7 @@ pub fn suite() runner.Suite {
         src := "fn f(pair: (Int, Int)) Int { case pair { (a, b) => 0, _ => 1 } }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -299,7 +299,7 @@ pub fn suite() runner.Suite {
           try assert.str_contains(msgs[0], "match on")
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

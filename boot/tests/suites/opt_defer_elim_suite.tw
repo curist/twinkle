@@ -808,7 +808,7 @@ fn test_shared_closure_gets_a_copy_per_creator() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Test: the copies at several exits bind locals of their own ─────

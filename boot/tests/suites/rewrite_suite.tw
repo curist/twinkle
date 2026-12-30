@@ -40,7 +40,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b.start, 13)
         try assert.equal(b.end, 15)
         try assert.equal(b.replacement, ".map(")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -65,7 +65,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b.start, 13)
         try assert.equal(b.end, 14)
         try assert.equal(b.replacement, ".len()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         try assert.equal(rw.span().end, 17)
         try assert.equal(rw.message(), "`map` can use inherent-method call syntax")
         try assert.equal(rw.rule(), "inherent-calls")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -96,7 +96,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(rewrite.is_postfix_atomic(.IntLit(3)))
         try assert.is_true(rewrite.is_postfix_atomic(.StringLit("s")))
         try assert.is_true(rewrite.is_postfix_atomic(.BoolLit(true)))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -109,7 +109,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(
           rewrite.is_postfix_atomic(.If(a, .{ stmts: [], tail: .None, span: s(0, 0) }, .None)),
         )
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -213,7 +213,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn f() Int {\n  return 1\n  2\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "unreachable-code")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -221,7 +221,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f() Int {\n  x := 1\n  return x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -229,7 +229,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f() Int {\n  x := 1\n  x + 1\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -240,7 +240,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "unreachable-code")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -248,7 +248,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f() Int {\n  return 1\n  2\n  3\n}\n")
         try assert.equal(fs.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -259,7 +259,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "record-copy-helper")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -270,7 +270,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "record-copy-helper")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn bump(state: State) State {\n  .{ count: state.count + 1 }\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "record-copy-helper")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -287,7 +287,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn reset(state: State) State {\n  .{ count: 0 }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -295,7 +295,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(p: State) State {\n  .{ x: p.x, y: p.x.wrap() }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -309,7 +309,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn set(m: BlockMap, k: Int, v: Int) BlockMap {\n  m.inner = .set(k, v)\n  m\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -322,7 +322,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(p: State) State {\n  p.z = p.z + 1\n  p\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -335,7 +335,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(p: State) State {\n  p.x = p.x + 1\n  p.y = p.y + 1\n  p\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -343,7 +343,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rc_findings("fn f(p: State) State {\n  State.{ x: p.x + 1, y: p.y + 1 }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -354,7 +354,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -363,7 +363,7 @@ pub fn suite() runner.Suite {
         fs := rc_findings("fn f(p: State) State {\n  State.{ n: p.n\n    + 1 }\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -374,7 +374,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -382,7 +382,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn make(n: Int) State {\n  .{ initialized: n }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -393,7 +393,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "record-copy-helper")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -404,7 +404,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "direct-rebinding")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -418,7 +418,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f() Int {\n  i := 0\n  i = .inc()\n  i\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -435,7 +435,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[1]),
           "fn f(c: Counter) Counter {\n  c.up = c.up + 1\n  c.down = .dec()\n  c\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -448,7 +448,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(s: State) State {\n  s.inner.count = .dec()\n  s\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -456,7 +456,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Counter, b: Counter, xs: Vector<Int>, i: Int) Counter {\n  a.count = b.count + 1\n  a.count = a.count + 1 + i\n  xs[i] = xs[i] + 1\n  a\n}\n"
         try assert.equal(pid_findings(src).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -467,7 +467,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "direct-rebinding")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -477,7 +477,7 @@ pub fn suite() runner.Suite {
           "fn f(pf: PF) PF {\n  slots := pf.slots\n  slots[id] = info\n  other(slots)\n  pf.slots = slots\n  pf\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -488,7 +488,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "direct-rebinding")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -499,7 +499,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "direct-rebinding")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -509,7 +509,7 @@ pub fn suite() runner.Suite {
           "fn f(reg: Reg) Reg {\n  cur := reg\n  cur = cur.add(a)\n  cur = cur.merge(reg)\n  cur\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -519,7 +519,7 @@ pub fn suite() runner.Suite {
           "fn f(reg: Reg) Reg {\n  tmp := reg.by_name\n  tmp[k] = v\n  log(reg.by_name.len())\n  reg.by_name = tmp\n  reg\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -530,7 +530,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "direct-rebinding")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -540,7 +540,7 @@ pub fn suite() runner.Suite {
           "fn f(reg: Reg) Reg {\n  tmp := reg.by_name[key()]\n  tmp.value = v\n  reg.by_name[key()] = tmp\n  reg\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -550,7 +550,7 @@ pub fn suite() runner.Suite {
           "fn f(reg: Reg) Reg {\n  entry := reg.by_name[name].unwrap()\n  entry.canonical = c\n  reg.by_name[name] = entry\n  reg\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -560,7 +560,7 @@ pub fn suite() runner.Suite {
           "fn f(state: State) State {\n  tmp := state.config\n  if enabled {\n    tmp.debug = true\n  }\n  state.config = tmp\n  state\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -570,7 +570,7 @@ pub fn suite() runner.Suite {
           "fn f(state: State) State {\n  tmp := state.registry.by_name\n  tmp[k] = v\n  log(state.registry)\n  state.registry.by_name = tmp\n  state\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -579,7 +579,7 @@ pub fn suite() runner.Suite {
         fs := rr_findings("fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  consume(acc2)\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -594,7 +594,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("acc2"))
         try assert.is_true(fixed.contains("consume(acc)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -609,7 +609,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("foo"))
         try assert.is_true(fixed.contains("consume(bar)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -620,7 +620,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  items := gather()\n  sorted := sort(items)\n  consume(sorted)\n}\n"
         fs := rr_findings(src)
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -631,7 +631,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  arm := pick()\n  arm_body := lower(arm)\n  consume(arm_body)\n}\n"
         fs := rr_findings(src)
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -674,7 +674,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(fixed.contains("acc2"))
         try assert.is_true(fixed.contains("acc = step(acc)"))
         try assert.is_true(fixed.contains("consume(acc)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -684,7 +684,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -699,7 +699,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_true(fixed.contains("acc = step(acc)"))
         try assert.is_true(fixed.contains("consume(acc)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -710,7 +710,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -721,7 +721,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -734,7 +734,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -749,7 +749,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("state_next"))
         try assert.is_true(fixed.contains("combine(state, state)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -761,7 +761,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_true(fixed.contains("// keep me"))
         try assert.is_false(fixed.contains("acc2"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -771,7 +771,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  state := initial()\n  state_next := step(state)\n  combine(state_next, state_next)\n}\n",
         )
         try assert.equal(fs.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -781,7 +781,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  slots := initial()\n  new_slots := step(slots)\n  consume(new_slots)\n}\n",
         )
         try assert.equal(fs.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -794,7 +794,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -804,7 +804,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_with_initializer_types(src, MonoType.ErrorType, MonoType.ErrorType)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -815,7 +815,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_with_initializer_types(src, unresolved, unresolved)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -825,7 +825,7 @@ pub fn suite() runner.Suite {
         fs := try rr_findings_typed(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -833,7 +833,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rr_findings("fn f() Int {\n  acc := 0\n  acc2 := unrelated()\n  consume(acc2)\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -843,7 +843,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  consume(acc2)\n  consume(acc)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -851,7 +851,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rr_findings("fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  1\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -861,7 +861,7 @@ pub fn suite() runner.Suite {
           "fn f() fn() Int {\n  acc := 0\n  acc2 := step(acc)\n  callback := fn() { consume(acc2) }\n  callback\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -869,7 +869,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rr_findings("fn f() Box {\n  acc := 0\n  acc2 := step(acc)\n  .{ acc2 }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -879,7 +879,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  consume(acc2)\n  acc2 := replacement()\n  consume(acc2)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -889,7 +889,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  acc2 = step(acc2)\n  consume(acc2)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -903,7 +903,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(field_fs.len(), 0)
         try assert.equal(index_fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -913,7 +913,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := holder.value = acc\n  consume(acc2)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -923,7 +923,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  if ready { consume(acc2) }\n  1\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -933,7 +933,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  acc2 := step(acc)\n  other.value = 1\n  consume(acc2)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -941,7 +941,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rr_findings("fn f() Int {\n  acc := 0\n  result := step(acc)\n  consume(result)\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -954,7 +954,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  new_state := 1\n  state_next := 2\n  new_state_next := combine(new_state, state_next)\n  consume(new_state_next)\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -980,7 +980,7 @@ pub fn suite() runner.Suite {
                 }
               }
               try assert.equal(numbered.len(), 0)
-              .Ok({})
+              .Ok
             },
             _ => .Err("expected a parser-produced public let"),
           },
@@ -993,7 +993,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rr_findings("fn f(acc: Int) Int {\n  acc2 := step(acc)\n  consume(acc2)\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1003,7 +1003,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  acc := 0\n  if ready {\n    acc2 := step(acc)\n    consume(acc2)\n  }\n  acc\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1019,7 +1019,7 @@ pub fn suite() runner.Suite {
         fixed := report.apply_edits(src, fs[0].edits)
         try assert.is_false(fixed.contains("cur"))
         try assert.is_true(fixed.contains("acc = step(item, acc)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1032,7 +1032,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(fixed.contains("cur"))
         try assert.is_true(fixed.contains("acc = step(item, acc)"))
         try assert.is_true(fixed.contains("acc = adjust(acc)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1044,7 +1044,7 @@ pub fn suite() runner.Suite {
           "fn f(items: Vector<Int>) Int {\n  acc := 0\n  cur := acc\n  for item in items {\n    cur = if item > 0 { cur } else { cur }\n  }\n  cur\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1054,7 +1054,7 @@ pub fn suite() runner.Suite {
           "fn f(items: Vector<Int>) Int {\n  acc := 0\n  cur := acc\n  for item in select(items, cur) {\n    cur = step(item, cur)\n  }\n  cur\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1064,7 +1064,7 @@ pub fn suite() runner.Suite {
           "fn f(items: Vector<Int>) Int {\n  acc := 0\n  cur := acc\n  for item in items {\n    cur = combine(cur, acc)\n  }\n  cur\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1074,7 +1074,7 @@ pub fn suite() runner.Suite {
           "fn f(items: Vector<Int>) Int {\n  acc := 0\n  cur := acc\n  prepare()\n  for item in items {\n    cur = step(item, cur)\n  }\n  cur\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1084,7 +1084,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "constant-fn")
         try assert.str_contains(fs[0].message, "sym: String = \"channel_send\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1094,7 +1094,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "constant-fn")
         try assert.str_contains(fs[0].message, "pub answer: Int = 42")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1104,7 +1104,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "constant-fn")
         try assert.str_contains(fs[0].message, "flag := true")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1113,7 +1113,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn pi() Float {\n  3.14\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "constant-fn")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1123,7 +1123,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "constant-fn")
         try assert.str_contains(fs[0].message, "neg: Int = -1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1131,7 +1131,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn id(x: Int) Int {\n  1\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1139,7 +1139,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn z<T>() Int {\n  1\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1147,7 +1147,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn k() Int {\n  1 + 2\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1155,7 +1155,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn k() Int {\n  println(\"hi\")\n  1\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1164,7 +1164,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.a, b: c.b, d: c.c + 1 }\n  x\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1173,7 +1173,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.a, b: c.b }\n  x\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1181,7 +1181,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.a, b: g(), d: h() }\n  x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1189,7 +1189,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(p: Ctx, q: Ctx) Ctx {\n  x := Ctx.{ a: p.a, b: q.b }\n  x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1197,7 +1197,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.b, b: c.a }\n  x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1205,7 +1205,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.a }\n  x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1215,7 +1215,7 @@ pub fn suite() runner.Suite {
           "fn f(frame: Frame) Expr {\n  r := .{ kind: k, ty: frame.ty, span: frame.span }\n  r\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1225,7 +1225,7 @@ pub fn suite() runner.Suite {
           "fn f(src: CoreFn) AnfFn {\n  out := AnfFn.{ id: src.id, name: src.name }\n  out\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1233,7 +1233,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f() Ctx {\n  c := make()\n  x := Ctx.{ a: c.a, b: c.b }\n  x\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1242,7 +1242,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn f() Ctx {\n  c: Ctx = make()\n  x := Ctx.{ a: c.a, b: c.b }\n  x\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1252,7 +1252,7 @@ pub fn suite() runner.Suite {
           "fn f(lhs: Expr) Expr {\n  receiver := Expr.{ id: gen(), kind: lhs.kind, span: lhs.span }\n  use(receiver)\n  lhs\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1263,7 +1263,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1279,7 +1279,7 @@ pub fn suite() runner.Suite {
           "st = RwState.{ a: st.a, b: st.b, c: fresh() }",
         )
         try assert.equal(edit.replacement, "st.c = fresh()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1289,7 +1289,7 @@ pub fn suite() runner.Suite {
         fs := findings(src)
         try assert.equal(fs[0].edits.len(), 1)
         try assert.equal(fs[0].edits[0].replacement, "st.d = next()\n  st.e = fresh()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1298,7 +1298,7 @@ pub fn suite() runner.Suite {
         fs := findings("fn f(c: Ctx) Ctx {\n  x := Ctx.{ a: c.a, b: c.b, d: c.c + 1 }\n  x\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1310,7 +1310,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1322,7 +1322,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "inline-record-copy")
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1337,7 +1337,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(method_name: String) Int? {\n  case method_name {\n    \"len\" => .Some(1),\n    \"at\" => .Some(2),\n    _ => .None,\n  }\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1347,7 +1347,7 @@ pub fn suite() runner.Suite {
           "fn f(c: Int) Void {\n  cond {\n    c == 123 => println(\"one\"),\n    c == 91 => println(\"two\"),\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1361,7 +1361,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(kind: Kind) Int {\n  case kind {\n    .A => 1,\n    .B(2) => 2,\n    _ => 0,\n  }\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1375,7 +1375,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(tag: Tag, method_name: String) Int? {\n  case tag {\n    .Read => case method_name {\n      \"len\" => .Some(1),\n      _ => .None,\n    },\n    _ => .None,\n  }\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1390,7 +1390,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn f(n: Int) Int {\n  cond {\n    n < 0 => 0,\n    n == 0 => 1,\n    _ => 2,\n  }\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1398,7 +1398,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := pc_findings("fn f(b: Bool) Int {\n  if b {\n    1\n  } else {\n    2\n  }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1408,7 +1408,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Void {\n  if n < 0 {\n    print(\"neg\")\n  } else if n == 0 {\n    print(\"zero\")\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1418,7 +1418,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Int {\n  if n < 0 {\n    x := 0\n    x\n  } else if n == 0 {\n    1\n  } else {\n    2\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1428,7 +1428,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Void {\n  for true {\n    if n < 0 {\n      print(\"neg\")\n    } else if n == 0 {\n      print(\"zero\")\n    } else {\n      break\n    }\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1438,7 +1438,7 @@ pub fn suite() runner.Suite {
           "fn f(n: Int) Int {\n  cond {\n    n < 26 => 1,\n    n < 52 => 2,\n    _ => 3,\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1448,7 +1448,7 @@ pub fn suite() runner.Suite {
           "fn f(x: Int, y: Int) Int {\n  cond {\n    x == y => 1,\n    _ => 0,\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1458,7 +1458,7 @@ pub fn suite() runner.Suite {
           "fn f(x: Int, y: Int) Int {\n  cond {\n    x == 1 => 1,\n    y == 2 => 2,\n    _ => 0,\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1468,7 +1468,7 @@ pub fn suite() runner.Suite {
           "fn f() Int {\n  cond {\n    next() == 1 => 1,\n    next() == 2 => 2,\n    _ => 0,\n  }\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1476,7 +1476,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn f(x: Int) Int {\n  cond {\n    x != 1 => 1,\n    _ => 0,\n  }\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1491,7 +1491,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn demo(foo: String) Void {\n  println(foo)\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1502,7 +1502,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].rule, "redundant-print-stringify")
         try assert.equal(fs[0].edits[0].replacement, "x + 1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1516,7 +1516,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn demo(foo: String) Void {\n  print(foo)\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1530,7 +1530,7 @@ pub fn suite() runner.Suite {
           apply_first_edit(src, fs[0]),
           "fn demo(err: String) Int {\n  error(err)\n}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1538,7 +1538,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn demo(foo: String) Void {\n  println(\"foo=\${foo}\")\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1546,7 +1546,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := findings("fn demo(a: String, b: String) Void {\n  println(\"\${a}\${b}\")\n}\n")
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1556,7 +1556,7 @@ pub fn suite() runner.Suite {
           "fn consume(s: String) Void {}\nfn demo(foo: String) Void {\n  consume(foo.to_string())\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1566,7 +1566,7 @@ pub fn suite() runner.Suite {
           "fn demo(logger: Logger, foo: String) Void {\n  logger.println(foo.to_string())\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1576,7 +1576,7 @@ pub fn suite() runner.Suite {
           "fn demo(println: fn(String) Void, foo: String) Void {\n  println(foo.to_string())\n}\n",
         )
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1585,21 +1585,21 @@ pub fn suite() runner.Suite {
         fs := ml_findings("fn f() String {\n  \"a\\n\".concat(\"b\\n\").concat(\"c\\n\")\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.ok(fs[0].edits.len() == 1, "expected an auto-fix edit")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "prefer-multiline-string: single literal is not flagged",
       fn() {
         try assert.equal(ml_findings("fn f() String {\n  \"a\\nb\\n\"\n}\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "prefer-multiline-string: one concat link is below threshold",
       fn() {
         try assert.equal(ml_findings("fn f() String {\n  \"a\\n\".concat(\"b\\n\")\n}\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1609,7 +1609,7 @@ pub fn suite() runner.Suite {
           ml_findings("fn f() String {\n  \"a\".concat(\"b\").concat(\"c\")\n}\n").len(),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1623,7 +1623,7 @@ pub fn suite() runner.Suite {
           .concat(db)
           .concat("\\n\".concat(\"b\\n\").concat(\"c\\n\")\n}\n")
         try assert.equal(ml_findings(src).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1633,7 +1633,7 @@ pub fn suite() runner.Suite {
           ml_findings("fn f(x: String) String {\n  x.concat(\"b\\n\").concat(\"c\\n\")\n}\n").len(),
           0,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1651,7 +1651,7 @@ pub fn suite() runner.Suite {
         try assert.ok(fixed.contains("\\\\be\n"), "expected \\\\be line")
         try assert.ok(fixed.contains("\\\\ta!\n"), "expected \\\\ta! line")
         try assert.is_false(fixed.contains(".concat("))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1668,7 +1668,7 @@ pub fn suite() runner.Suite {
 
         // The rewrite resolves the finding.
         try assert.equal(cf_findings(fixed).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1677,7 +1677,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings("pub fn n() Int {\n  42\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1686,7 +1686,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings("x := n()\nfn n() Int {\n  42\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1695,7 +1695,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings("fn n() Int {\n  42\n}\nfn f() Int {\n  apply(n)\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1705,7 +1705,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings("fn n() Int {\n  42\n}\nfn f() P {\n  .{ n }\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1714,7 +1714,7 @@ pub fn suite() runner.Suite {
         fs := cf_findings("fn n() Int {\n  42\n}\nfn f() Int {\n  n(1)\n}\n")
         try assert.equal(fs.len(), 1)
         try assert.equal(fs[0].edits.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1727,7 +1727,7 @@ pub fn suite() runner.Suite {
         try assert.ok(fixed.contains("label: String = \"hi\""), "def -> String constant")
         try assert.ok(fixed.contains("label.concat(\"!\")"), "call site drops ()")
         try assert.equal(cf_findings(fixed).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1746,7 +1746,7 @@ pub fn suite() runner.Suite {
 
         // Fully converged: no findings remain.
         try assert.equal(findings(fixed).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1756,7 +1756,7 @@ pub fn suite() runner.Suite {
         fs := rp_findings(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(apply_first_edit(src, fs[0]), "c: Config = .{ a: 1, b: 2 }\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1764,21 +1764,21 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rp_findings("fn f() {\n  c: Config = Config.{ a: 1 }\n  print(1)\n}\n")
         try assert.equal(fs.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "redundant-record-prefix: inferred := binding does not fire",
       fn() {
         try assert.equal(rp_findings("d := Config.{ a: 1 }\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "redundant-record-prefix: an already-anonymous literal does not fire",
       fn() {
         try assert.equal(rp_findings("c: Config = .{ a: 1 }\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1788,7 +1788,7 @@ pub fn suite() runner.Suite {
         fs := rp_findings(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(apply_first_edit(src, fs[0]), "fn f() Config {\n  .{ a: 1 }\n}\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1796,7 +1796,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rp_findings("fn f() Config {\n  return Config.{ a: 1 }\n}\n")
         try assert.equal(fs.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1806,14 +1806,14 @@ pub fn suite() runner.Suite {
           "fn f() Config {\n  if c {\n    Config.{ a: 1 }\n  } else {\n    Config.{ a: 2 }\n  }\n}\n",
         )
         try assert.equal(fs.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "redundant-record-prefix: a tail with no declared return type does not fire",
       fn() {
         try assert.equal(rp_findings("fn f() {\n  Config.{ a: 1 }\n}\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1823,7 +1823,7 @@ pub fn suite() runner.Suite {
         fs := rp_findings(src)
         try assert.equal(fs.len(), 1)
         try assert.equal(apply_first_edit(src, fs[0]), "c: Wrap = .{ inner: .{ a: 1 } }\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1831,7 +1831,7 @@ pub fn suite() runner.Suite {
       fn() {
         fs := rp_findings("c: Wrap = Wrap.{ inner: Inner.{ a: 1 } }\n")
         try assert.equal(fs.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1840,7 +1840,7 @@ pub fn suite() runner.Suite {
         // Call args can be generic (type-variable) positions where a bare .{ } would
         // not typecheck, so v1 does not anchor them.
         try assert.equal(rp_findings("d := process(Config.{ a: 1 })\n").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1851,7 +1851,7 @@ pub fn suite() runner.Suite {
         // The NamedRecord name is the folded dotted path `mod.Config`, so the
         // `name.contains(".")` guard declines up front — no edit.
         try assert.equal(fs.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1859,7 +1859,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn outer() Config {\n  ys := xs.map(fn(x) {\n    if x > 0 { return Config.{ a: 1 } }\n    Config.{ a: 0 }\n  })\n  ys[0]\n}\n"
         try assert.equal(rp_findings(src).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1867,7 +1867,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Box<T> = .{ value: T }\nfn mk<T>() Box<T> { .{ value: Config.{ a: 1 } } }\n"
         try assert.equal(rp_findings(src).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1875,7 +1875,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn outer() Void {\n  f := fn(x) Config {\n    if x > 0 { return Config.{ a: 1 } }\n    Config.{ a: 0 }\n  }\n  g(f)\n}\n"
         try assert.equal(rp_findings(src).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1884,7 +1884,7 @@ pub fn suite() runner.Suite {
         case lint_rules.describe("redundant-rebinding") {
           .Some(info) => {
             try assert.is_true(info.brief.len() > 0)
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected a rationale for redundant-rebinding"),
         }
@@ -1896,7 +1896,7 @@ pub fn suite() runner.Suite {
         case lint_rules.describe("redundant-record-prefix") {
           .Some(info) => {
             try assert.is_true(info.brief.len() > 0)
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected a rationale for redundant-record-prefix"),
         }

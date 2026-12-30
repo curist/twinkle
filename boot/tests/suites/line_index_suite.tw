@@ -14,7 +14,7 @@ pub fn suite() runner.Suite {
           idx.position_to_byte_offset(.{ line, character: 0 }, .Utf8)
         }
         try assert.equal(starts, [.Some(0), .Some(4), .Some(8), .None])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -33,7 +33,7 @@ pub fn suite() runner.Suite {
         p3 := idx.byte_offset_to_position(7, .Utf16)
         try assert.equal(p3.line, 1)
         try assert.equal(p3.character, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -59,7 +59,7 @@ pub fn suite() runner.Suite {
         )
         try assert.is_none(idx.position_to_byte_offset(.{ line: 9, character: 0 }, .Utf16))
         try assert.is_none(idx.position_to_byte_offset(.{ line: 1, character: 99 }, .Utf16))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -78,7 +78,7 @@ pub fn suite() runner.Suite {
           try idx.position_to_byte_offset(.{ line: 0, character: 2 }, .Utf32).ok_or("missing"),
           5,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -90,7 +90,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start.character, 1)
         try assert.equal(r.end.line, 1)
         try assert.equal(r.end.character, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -105,7 +105,7 @@ pub fn suite() runner.Suite {
           1,
         )
         try assert.is_none(idx.position_to_byte_offset(.{ line: 0, character: 2 }, .Utf16))
-        .Ok({})
+        .Ok
       },
     )
 }

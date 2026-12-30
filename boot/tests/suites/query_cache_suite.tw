@@ -25,7 +25,7 @@ pub fn suite() runner.Suite {
         st := lookup.store.get_stats()
         try assert.equal(st.parse_hits, 1)
         try assert.equal(st.parse_misses, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -40,7 +40,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(lookup.value)
         st := lookup.store.get_stats()
         try assert.equal(st.parse_misses, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(store.module_hash(main))
         lookup := store.get_parsed(main, key)
         try assert.is_true(lookup.cache_hit)
-        .Ok({})
+        .Ok
       },
     )
 }

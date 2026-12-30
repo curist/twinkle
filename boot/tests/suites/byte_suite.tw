@@ -17,7 +17,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b / 2, 33)
         try assert.equal(b % 7, 3)
         try assert.equal(a + b + 2, 133)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -28,7 +28,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(a < b)
         try assert.is_false(a == b)
         try assert.is_true(a == a)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -41,7 +41,7 @@ pub fn suite() runner.Suite {
         try assert.equal(c + d, 364)
         try assert.equal(100 + c, 295)
         try assert.is_true(c > d)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -54,7 +54,7 @@ pub fn suite() runner.Suite {
         bytes: Vector<Byte> = [66, 67]
         try assert.equal(bytes[0].to_int(), 66)
         try assert.equal(bytes[1].to_int(), 67)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -77,7 +77,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(66 != a)
         try assert.is_false(66 == a)
         try assert.is_false(65 != a)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -89,7 +89,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(Byte.from_int(-1))
         try assert.is_none(Byte.from_int(256))
         try assert.is_none(Byte.from_int(4294967297))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -98,7 +98,7 @@ pub fn suite() runner.Suite {
         try assert_byte_to_string(42, "42")
         try assert_byte_to_string(0, "0")
         try assert_byte_to_string(255, "255")
-        .Ok({})
+        .Ok
       },
     )
 }

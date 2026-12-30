@@ -87,7 +87,7 @@ pub fn suite() runner.Suite {
 
         // Should find: declaration (line 1) + two uses (line 2)
         try assert.equal(highlights.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -104,7 +104,7 @@ pub fn suite() runner.Suite {
 
         // Should find: declaration (line 0) + call (line 1)
         try assert.equal(highlights.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
 
         // Should find: declaration + return type annotation + named record constructor
         try assert.ok(highlights.len() >= 2, "expected at least 2 highlights for Point")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(highlight_request(1, "file:///a.tw", 0, 13))
         highlights := try parse_highlights(step)
         try assert.equal(highlights.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -154,7 +154,7 @@ pub fn suite() runner.Suite {
 
         // First binding of "a": declaration (line 1) + RHS use in rebinding (line 2)
         try assert.equal(highlights.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -166,7 +166,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(highlight_request(1, "file:///unknown.tw", 0, 3))
         highlights := try parse_highlights(step)
         try assert.equal(highlights.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -185,7 +185,7 @@ pub fn suite() runner.Suite {
           try assert.equal(places, [(0, 0, 2), (1, 13, 2), (2, 0, 3)])
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

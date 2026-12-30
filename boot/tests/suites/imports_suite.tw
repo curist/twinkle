@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(import_count, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -87,7 +87,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
           .Ok(_) => assert.fail("expected error for missing module"),
           .Err(err) => {
             try assert.is_true(err.message.contains("Cannot resolve module"))
-            .Ok({})
+            .Ok
           },
         }
       },
@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -140,7 +140,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(import_count, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -182,7 +182,7 @@ pub fn suite() runner.Suite {
 
         // Should have at least some prelude modules (vector, string, etc.)
         try assert.is_true(prelude_count > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -203,7 +203,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(prelude_count, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(prelude_count, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -247,7 +247,7 @@ pub fn suite() runner.Suite {
           paths[dep.canonical_path] = true
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -262,7 +262,7 @@ pub fn suite() runner.Suite {
           try assert.equal(first.alias, "fs")
 
           case first.kind {
-            .Import => .Ok({}),
+            .Import => .Ok,
             .Prelude => assert.fail("first dependency should be Import, not Prelude"),
           }
         } else {
@@ -290,7 +290,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
 }

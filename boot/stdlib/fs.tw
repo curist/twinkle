@@ -37,7 +37,7 @@ fn error_of(failure: String) FsError {
 // An operation without a result gives "" when it went well.
 fn done(status: String) Void!FsError {
   if status == "" {
-    .Ok({})
+    .Ok
   } else {
     .Err(error_of(status))
   }

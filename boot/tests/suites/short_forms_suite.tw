@@ -50,7 +50,7 @@ fn assert_gives(body: String, value: String, expected: Int) Result<Void, String>
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // `code` gets the errors `expected`: the source text that each points at, and a part of its
@@ -73,7 +73,7 @@ fn assert_errors(code: String, expected: Vector<(String, String)>) Result<Void, 
   }
 
   if matches {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${expected}: ${code}")
   }
@@ -150,7 +150,7 @@ fn test_branches() Result<Void, String> {
     try assert_gives("s := ${value}", "code(s)", 3)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_operands_and_arguments() Result<Void, String> {
@@ -168,7 +168,7 @@ fn test_operands_and_arguments() Result<Void, String> {
     try assert_gives("ok := ${value}", "if ok { 5 } else { 6 }", 5)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The results of a function without a result annotation belong together, too.
@@ -204,7 +204,7 @@ fn test_results() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_parts_that_never_complete() Result<Void, String> {
@@ -263,7 +263,7 @@ fn test_unknown_type() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_wrong_parts() Result<Void, String> {
@@ -371,7 +371,7 @@ fn test_suggested_arms() Result<Void, String> {
     },
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The program ends with the exit code `expected`.
@@ -379,7 +379,7 @@ fn assert_exits(source: String, expected: Int) Result<Void, String> {
   got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
 
   if got == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}, not ${expected}: ${source}")
   }
@@ -398,7 +398,7 @@ fn assert_generic(functions: String) Result<Void, String> {
     try assert_exits("one := 1\n${uses}\n${functions}\n", 14)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_generic_results() Result<Void, String> {
@@ -487,7 +487,7 @@ fn test_statements_in_arms() Result<Void, String> {
     try assert_gives("b: Byte = 5\nys := []\nr := ${branch}", "r.unwrap_or(9).to_int()", 5)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Each level must not repeat the levels inside it.

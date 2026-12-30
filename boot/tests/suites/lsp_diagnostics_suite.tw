@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try json.decode(start, json.field("line", json.int())), 0)
         try assert.equal(try json.decode(start, json.field("character", json.int())), 1)
         try assert.equal(try json.decode(end, json.field("character", json.int())), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -98,7 +98,7 @@ pub fn suite() runner.Suite {
           try json.decode(edits[0], json.field("replacement", json.string())),
           "use foo.{A}\n",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -123,7 +123,7 @@ pub fn suite() runner.Suite {
         // data field should not be present — decoding it should fail
         case json.decode(item, json.field("data", json.raw())) {
           .Ok(_) => assert.fail("expected no data field"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -136,7 +136,7 @@ pub fn suite() runner.Suite {
         try assert.equal(items.len(), 0)
 
         case try json.decode(params, json.field("version", json.raw())) {
-          .Null => .Ok({}),
+          .Null => .Ok,
           _ => assert.fail("expected null version"),
         }
       },

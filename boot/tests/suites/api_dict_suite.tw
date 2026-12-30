@@ -31,7 +31,7 @@ pub fn suite() runner.Suite {
       fn() {
         d: Dict<String, Int> = Dict.new()
         try assert.equal(d.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -42,7 +42,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(empty.is_empty())
         try assert.is_false(full.is_empty())
         try assert.is_true(empty.is_empty())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -57,7 +57,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(v, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -65,7 +65,7 @@ pub fn suite() runner.Suite {
       fn() {
         d := make_dict()
         try assert.equal(d.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(v, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -89,7 +89,7 @@ pub fn suite() runner.Suite {
         d := make_dict()
         try assert.is_true(d.has("a"))
         try assert.is_false(d.has("z"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -97,7 +97,7 @@ pub fn suite() runner.Suite {
       fn() {
         d: Dict<String, Int> = Dict.new()
         try assert.is_none(d["missing"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -109,7 +109,7 @@ pub fn suite() runner.Suite {
         try assert.equal(d2.len(), 2)
         try assert.is_none(d2["a"])
         try assert.is_some(d2["b"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(ks.contains("a"))
         try assert.is_true(ks.contains("b"))
         try assert.is_true(ks.contains("c"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -130,7 +130,7 @@ pub fn suite() runner.Suite {
         d := make_dict()
         vs := d.values()
         try assert.equal(vs.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -145,7 +145,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(v, "one")
         try assert.equal(d.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -175,7 +175,7 @@ pub fn suite() runner.Suite {
           i = .inc()
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum.get(), 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -203,7 +203,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(count, 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -217,7 +217,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
       fn() {
         d := make_dict()
         try assert.is_none(d.get("z"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -238,7 +238,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -251,7 +251,7 @@ pub fn suite() runner.Suite {
           .None => "",
         }
         try assert.equal(val, "hello")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -262,7 +262,7 @@ pub fn suite() runner.Suite {
           "${k}=${v}"
         }
         try assert.equal(entries.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -281,7 +281,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ks[2], 2)
         try assert.equal(d.get(2), .Some(99))
         try assert.equal(d.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -299,7 +299,7 @@ pub fn suite() runner.Suite {
         try assert.equal(bks.len(), 1)
         try assert.equal(bks[0], 2)
         try assert.equal(a.get(1), .Some(1))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -326,7 +326,7 @@ pub fn suite() runner.Suite {
           try assert.equal(d.get(k), .Some(k))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -343,7 +343,7 @@ pub fn suite() runner.Suite {
         b = .remove(9)
         b[2] = 2
         try assert.is_true(a == b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -401,7 +401,7 @@ pub fn suite() runner.Suite {
         try assert.equal(published_keys[0], 0)
         try assert.equal(published_keys[1], 2)
         try assert.equal(published_keys[2], 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -419,7 +419,7 @@ pub fn suite() runner.Suite {
         counts = .upsert("b", bump)
         try assert.equal(counts.get("a"), .Some(2))
         try assert.equal(counts.get("b"), .Some(1))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -429,7 +429,7 @@ pub fn suite() runner.Suite {
         counts = .update("a", 1, fn(n: Int) Int { n + 1 })
         counts = .update("a", 1, fn(n: Int) Int { n + 1 })
         try assert.equal(counts.get("a"), .Some(2))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -443,7 +443,7 @@ pub fn suite() runner.Suite {
         try assert.equal(m.get("x"), .Some(1))
         try assert.equal(m.get("y"), .Some(99))
         try assert.equal(m.get("z"), .Some(3))
-        .Ok({})
+        .Ok
       },
     )
     .test(

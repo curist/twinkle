@@ -46,7 +46,7 @@ fn assert_covered(src: String, covered: Int, all: Int) Result<Void, String> {
   checked := count(wat, "call $rt_arr__read_tree_i64")
     + count(wat, "call $rt_arr__write_shared_i64")
   if always_copies() {
-    return .Ok({})
+    return .Ok
   }
   try assert.equal(checked, all)
   direct := count(wat, "array.get $rt_types__ArrayI64")

@@ -10,7 +10,7 @@ pub fn suite() runner.Suite {
       "validate_name accepts snake_case module names",
       fn() {
         try assert.is_ok(scaffold.validate_name("my_project2"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -20,7 +20,7 @@ pub fn suite() runner.Suite {
         try assert.is_err(scaffold.validate_name("my-project"))
         try assert.is_err(scaffold.validate_name("2fast"))
         try assert.is_err(scaffold.validate_name("cmd"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -37,7 +37,7 @@ pub fn suite() runner.Suite {
         try assert.equal(plan.files[2].path, "/tmp/demo/demo.tw")
         try assert.equal(plan.files[3].path, "/tmp/demo/cmd/demo.tw")
         try assert.equal(plan.files[4].path, "/tmp/demo/tests/main.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -50,7 +50,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(toml, "[lib]")
         try assert.str_contains(toml, "entry = \"demo.tw\"")
         try assert.str_contains(toml, "entries = [\"tests/main.tw\"]")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -64,7 +64,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(plan.files[4].content, "use @std.testing")
         try assert.str_contains(plan.files[4].content, "use @std.testing.assert")
         try assert.str_contains(plan.files[4].content, "testing.run_all([suite()])")
-        .Ok({})
+        .Ok
       },
     )
 }

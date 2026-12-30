@@ -11,28 +11,28 @@ pub fn suite() runner.Suite {
       fn() {
         j: json.Json = .Array([.Int(1), .Str("x"), .Null])
         try assert.equal(j.to_string(), j.stringify())
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify null",
       fn() {
         try assert.equal(json.stringify(.Null), "null")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify bool true",
       fn() {
         try assert.equal(json.stringify(.Bool(true)), "true")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify bool false",
       fn() {
         try assert.equal(json.stringify(.Bool(false)), "false")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -41,49 +41,49 @@ pub fn suite() runner.Suite {
         try assert.equal(json.stringify(.Int(42)), "42")
         try assert.equal(json.stringify(.Int(0)), "0")
         try assert.equal(json.stringify(.Int(-1)), "-1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify float",
       fn() {
         try assert.equal(json.stringify(.Float(3.14)), "3.14")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify plain string",
       fn() {
         try assert.equal(json.stringify(.Str("hello")), "\"hello\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify string with double quote escape",
       fn() {
         try assert.equal(json.stringify(.Str("a\"b")), "\"a\\\"b\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify string with backslash escape",
       fn() {
         try assert.equal(json.stringify(.Str("a\\b")), "\"a\\\\b\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify string with newline escape",
       fn() {
         try assert.equal(json.stringify(.Str("a\nb")), "\"a\\nb\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "stringify string with tab escape",
       fn() {
         try assert.equal(json.stringify(.Str("a\tb")), "\"a\\tb\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -104,7 +104,7 @@ pub fn suite() runner.Suite {
         try assert.equal(json.stringify(.Str("a${bs}b")), "\"a\\bb\"")
         try assert.equal(json.stringify(.Str("a${ff}b")), "\"a\\fb\"")
         try assert.equal(json.stringify(.Str("a${ctrl}b")), "\"a\\u0001b\"")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -112,7 +112,7 @@ pub fn suite() runner.Suite {
       fn() {
         arr: Vector<json.Json> = []
         try assert.equal(json.stringify(.Array(arr)), "[]")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -120,7 +120,7 @@ pub fn suite() runner.Suite {
       fn() {
         arr: Vector<json.Json> = [.Int(1), .Int(2), .Int(3)]
         try assert.equal(json.stringify(.Array(arr)), "[1,2,3]")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
         inner: Vector<json.Json> = [.Bool(true), .Null]
         outer: Vector<json.Json> = [.Array(inner), .Str("x")]
         try assert.equal(json.stringify(.Array(outer)), "[[true,null],\"x\"]")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -137,7 +137,7 @@ pub fn suite() runner.Suite {
       fn() {
         d: Dict<String, json.Json> = Dict.new()
         try assert.equal(json.stringify(.Object(d)), "{}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -146,7 +146,7 @@ pub fn suite() runner.Suite {
         d: Dict<String, json.Json> = Dict.new()
         d["x"] = .Int(1)
         try assert.equal(json.stringify(.Object(d)), "{\"x\":1}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -177,7 +177,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected string"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -199,7 +199,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected third array item to be null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -215,7 +215,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected string"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -223,7 +223,7 @@ pub fn suite() runner.Suite {
       fn() {
         name := try json.parse_decode("{\"name\":\"Ada\"}", json.field("name", json.string()))
         try assert.equal(name, "Ada")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -235,7 +235,7 @@ pub fn suite() runner.Suite {
         try assert.is_err(json.parse("true false"))
         try assert.is_err(json.parse("\"\\ud834\""))
         try assert.is_err(json.parse("\"\\udd1e\""))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
         try assert.equal(version, "2.0")
         id := try obj.decode(json.field("id", json.int()))
         try assert.equal(id, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -257,7 +257,7 @@ pub fn suite() runner.Suite {
         try assert.equal(values.len(), 2)
         try assert.equal(values[0], "a")
         try assert.equal(values[1], "b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -276,7 +276,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected Int variant"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -289,14 +289,14 @@ pub fn suite() runner.Suite {
           .Err(_) => "",
         }
         try assert.equal(s, "hi")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "decode string failure on non-string",
       fn() {
         try assert.is_err(json.decode(.Int(1), json.string()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -309,14 +309,14 @@ pub fn suite() runner.Suite {
           .Err(_) => -999,
         }
         try assert.equal(n, 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "decode int failure on non-int",
       fn() {
         try assert.is_err(json.decode(.Str("x"), json.int()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -329,7 +329,7 @@ pub fn suite() runner.Suite {
           .Err(_) => false,
         }
         try assert.is_true(b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -342,14 +342,14 @@ pub fn suite() runner.Suite {
           .Err(_) => true,
         }
         try assert.is_false(b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "decode bool failure on non-bool",
       fn() {
         try assert.is_err(json.decode(.Null, json.bool()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -362,7 +362,7 @@ pub fn suite() runner.Suite {
           .Err(_) => 0.0,
         }
         try assert.is_true(f > 1.0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -375,14 +375,14 @@ pub fn suite() runner.Suite {
           .Err(_) => 0.0,
         }
         try assert.is_true(f == 3.0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "decode float failure on string",
       fn() {
         try assert.is_err(json.decode(.Str("3.0"), json.float()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -395,7 +395,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -403,7 +403,7 @@ pub fn suite() runner.Suite {
       fn() {
         r: Result<Int, String> = json.decode(.Null, json.fail("oops"))
         try assert.err_eq(r, "oops")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -417,7 +417,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -425,7 +425,7 @@ pub fn suite() runner.Suite {
       fn() {
         d := json.map(fn(n: Int) { n * 2 }, json.int())
         try assert.is_err(json.decode(.Str("x"), d))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -439,7 +439,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -462,7 +462,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -479,7 +479,7 @@ pub fn suite() runner.Suite {
           json.int(),
         )
         try assert.is_err(json.decode(.Int(-1), d))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -494,7 +494,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -502,14 +502,14 @@ pub fn suite() runner.Suite {
       fn() {
         d: Dict<String, json.Json> = Dict.new()
         try assert.is_err(json.decode(.Object(d), json.field("x", json.int())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "field fails on non-object",
       fn() {
         try assert.is_err(json.decode(.Null, json.field("x", json.int())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -518,7 +518,7 @@ pub fn suite() runner.Suite {
         d: Dict<String, json.Json> = Dict.new()
         r := json.decode(.Object(d), json.field("mykey", json.int()))
         try assert.err_contains(r, "mykey")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -538,7 +538,7 @@ pub fn suite() runner.Suite {
           .None => "",
         }
         try assert.equal(s, "v")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -552,7 +552,7 @@ pub fn suite() runner.Suite {
           .Err(_) => .Some("x"),
         }
         try assert.is_none(opt)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -567,7 +567,7 @@ pub fn suite() runner.Suite {
           .Err(_) => .Some("x"),
         }
         try assert.is_none(opt)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -581,7 +581,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(n, 20)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -589,14 +589,14 @@ pub fn suite() runner.Suite {
       fn() {
         arr: Vector<json.Json> = [.Int(1)]
         try assert.is_err(json.decode(.Array(arr), json.index(5, json.int())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "index fails on non-array",
       fn() {
         try assert.is_err(json.decode(.Null, json.index(0, json.int())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -609,7 +609,7 @@ pub fn suite() runner.Suite {
           .Err(_) => .Some(-1),
         }
         try assert.is_none(opt)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -627,7 +627,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(n, 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -643,7 +643,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.len(), 3)
         try assert.equal(v[0], 1)
         try assert.equal(v[2], 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -657,7 +657,7 @@ pub fn suite() runner.Suite {
           .Err(_) => [],
         }
         try assert.equal(v.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -665,14 +665,14 @@ pub fn suite() runner.Suite {
       fn() {
         arr: Vector<json.Json> = [.Int(1), .Str("oops"), .Int(3)]
         try assert.is_err(json.decode(.Array(arr), json.int().list()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "list fails on non-array",
       fn() {
         try assert.is_err(json.decode(.Null, json.int().list()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -697,7 +697,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(va, 1)
         try assert.equal(vb, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -709,14 +709,14 @@ pub fn suite() runner.Suite {
         r := json.decode(.Object(d), json.int().dict())
         try assert.is_err(r)
         try assert.err_contains(r, "bad")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "dict fails on non-object",
       fn() {
         try assert.is_err(json.decode(.Null, json.int().dict()))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -740,7 +740,7 @@ pub fn suite() runner.Suite {
           .Err(_) => "",
         }
         try assert.equal(s2, "hi")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -748,7 +748,7 @@ pub fn suite() runner.Suite {
       fn() {
         d: Vector<json.Decoder<Int>> = [json.int()]
         try assert.is_err(json.decode(.Str("x"), json.one_of(d)))
-        .Ok({})
+        .Ok
       },
     )
 }

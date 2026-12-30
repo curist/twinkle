@@ -54,7 +54,7 @@ fn test_atom_literals() Result<Void, String> {
     _ => return .Err("expected ALitVoid"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── AnfExpr construction ────────────────────────────────────────────
@@ -126,7 +126,7 @@ fn test_expr_return_break_continue() Result<Void, String> {
     _ => return .Err("expected Continue"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── AnfOp construction ──────────────────────────────────────────────
@@ -141,7 +141,7 @@ fn test_op_call() Result<Void, String> {
       }
 
       try assert.equal(args.len(), 1)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected ACall"),
   }
@@ -162,7 +162,7 @@ fn test_op_binop() Result<Void, String> {
         _ => return .Err("expected Int kind"),
       }
 
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected ABinOp"),
   }
@@ -207,7 +207,7 @@ fn test_op_if() Result<Void, String> {
         _ => return .Err("expected Atom(2)"),
       }
 
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected AIf"),
   }
@@ -222,7 +222,7 @@ fn test_op_match() Result<Void, String> {
       try assert.equal(arms.len(), 1)
 
       case arms[0].pattern {
-        .Wildcard => .Ok({}),
+        .Wildcard => .Ok,
         _ => assert.fail("expected Wildcard"),
       }
     },
@@ -235,7 +235,7 @@ fn test_op_loop() Result<Void, String> {
 
   case op {
     .ALoop(body) => case body {
-      .Atom(.ALitVoid) => .Ok({}),
+      .Atom(.ALitVoid) => .Ok,
       _ => assert.fail("expected Atom(LitVoid)"),
     },
     _ => assert.fail("expected ALoop"),
@@ -333,7 +333,7 @@ fn test_op_index() Result<Void, String> {
       }
 
       case result_ty {
-        .Int => .Ok({}),
+        .Int => .Ok,
         _ => assert.fail("expected Int result_ty"),
       }
     },
@@ -371,7 +371,7 @@ fn test_op_defer() Result<Void, String> {
 
   case op {
     .ADefer(inner) => case inner {
-      .Atom(.ALitVoid) => .Ok({}),
+      .Atom(.ALitVoid) => .Ok,
       _ => assert.fail("expected Atom(LitVoid)"),
     },
     _ => assert.fail("expected ADefer"),
@@ -394,7 +394,7 @@ fn test_function_def() Result<Void, String> {
   try assert.equal(fdef.func_id.id, 41)
 
   case fdef.return_ty {
-    .Int => .Ok({}),
+    .Int => .Ok,
     _ => assert.fail("expected Int return_ty"),
   }
 }
@@ -451,7 +451,7 @@ fn test_op_kind() Result<Void, String> {
     _ => return .Err("expected Str"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_index_kind() Result<Void, String> {
@@ -474,7 +474,7 @@ fn test_index_kind() Result<Void, String> {
     _ => return .Err("expected Str"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ───────────────────────────────────────────────────────────

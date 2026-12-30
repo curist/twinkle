@@ -14,7 +14,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := loader.find_project_root(root)
         try assert.equal(result, root)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -24,21 +24,21 @@ pub fn suite() runner.Suite {
           loader.resolve_module_path("/project", ["math", "vector"]),
           "/project/math/vector.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_module_path single segment",
       fn() {
         try assert.equal(loader.resolve_module_path("/project", ["main"]), "/project/main.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_module_path empty segments",
       fn() {
         try assert.equal(loader.resolve_module_path("/project", []), "/project.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
           loader.resolve_relative_module_path("/project/lib/argparse/app.tw", ["helper"]),
           "/project/lib/argparse/helper.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -58,7 +58,7 @@ pub fn suite() runner.Suite {
           loader.resolve_relative_module_path("/project/src/main.tw", ["utils", "parse"]),
           "/project/src/utils/parse.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -68,35 +68,35 @@ pub fn suite() runner.Suite {
           loader.resolve_relative_module_path("file.tw", ["sibling"]),
           "./sibling.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_stdlib_root uses bundled core library root",
       fn() {
         try assert.equal(loader.resolve_stdlib_root(), "/__twinkle_core/stdlib")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_prelude_root uses bundled core library root",
       fn() {
         try assert.equal(loader.resolve_prelude_root(), "/__twinkle_core/prelude")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_stdlib_root points at embedded stdlib",
       fn() {
         try assert.str_ends_with(loader.resolve_stdlib_root(), "/stdlib")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_prelude_root points at embedded prelude",
       fn() {
         try assert.str_ends_with(loader.resolve_prelude_root(), "/prelude")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -106,14 +106,14 @@ pub fn suite() runner.Suite {
           loader.resolve_stdlib_module_path("/stdlib", ["std", "path"]),
           "/stdlib/path.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_stdlib_module_path without std prefix",
       fn() {
         try assert.equal(loader.resolve_stdlib_module_path("/stdlib", ["fs"]), "/stdlib/fs.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -123,21 +123,21 @@ pub fn suite() runner.Suite {
           loader.resolve_stdlib_module_path("/stdlib", ["std", "io", "buf"]),
           "/stdlib/io/buf.tw",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_stdlib_module_path std-only segment",
       fn() {
         try assert.equal(loader.resolve_stdlib_module_path("/stdlib", ["std"]), "/stdlib.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "resolve_stdlib_module_path empty segments",
       fn() {
         try assert.equal(loader.resolve_stdlib_module_path("/stdlib", []), "/stdlib.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -146,7 +146,7 @@ pub fn suite() runner.Suite {
         stdlib := loader.resolve_stdlib_root()
         result := loader.resolve_stdlib_module_path(stdlib, ["std", "path"])
         try assert.str_ends_with(result, "/stdlib/path.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
           try assert.str_ends_with(p, ".tw")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -178,7 +178,7 @@ pub fn suite() runner.Suite {
         try assert.vec_contains(names, "int.tw")
         try assert.vec_contains(names, "float.tw")
         try assert.vec_contains(names, "dict.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -193,7 +193,7 @@ pub fn suite() runner.Suite {
           i = .inc()
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -201,7 +201,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := loader.list_prelude_modules("/no/such/directory")
         try assert.vec_len(result, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -215,7 +215,7 @@ pub fn suite() runner.Suite {
         normalized := path.normalize(temp_dir)
         result := loader.find_project_root(temp_dir)
         try assert.equal(result, normalized)
-        .Ok({})
+        .Ok
       },
     )
 }

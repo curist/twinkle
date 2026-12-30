@@ -239,13 +239,13 @@ fn verify_copy_probe(typed_dest: Bool) Result<Void, String> {
 
   case verify_prepared_module_with_level(m, backend_context(vi.env), vi.builtins, .Full) {
     .Ok(_) => if typed_dest {
-      .Ok({})
+      .Ok
     } else {
       .Err("expected verify to reject the mismatch")
     },
     .Err(msg) => cond {
       typed_dest => .Err("expected verify to accept the matching typed copy, got: ${msg}"),
-      msg.contains("physical vector repr mismatch") => .Ok({}),
+      msg.contains("physical vector repr mismatch") => .Ok,
       _ => .Err("wrong rejection message: ${msg}"),
     },
   }

@@ -450,7 +450,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected function"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -584,7 +584,7 @@ pub fn suite() runner.Suite {
         body := try lower_fn_body("fn f() Float { 3.14 }")
 
         case body.kind {
-          .LitFloat(_) => .Ok({}),
+          .LitFloat(_) => .Ok,
           _ => .Err("expected LitFloat, got other kind"),
         }
       },
@@ -770,7 +770,7 @@ pub fn suite() runner.Suite {
         body := lr.module.functions[0].body
 
         case body.kind {
-          .RecordGet(_, fid) => .Ok({}),
+          .RecordGet(_, fid) => .Ok,
           _ => .Err("expected RecordGet"),
         }
       },
@@ -798,7 +798,7 @@ pub fn suite() runner.Suite {
         // Structure: Let(_, for_desugaring, rest)
         // for_desugaring = Let(arr, xs, Let(len, ..., Let(idx, 0, Loop(...))))
         try assert.ok(has_loop(body), "expected Loop node in for-in desugaring")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -881,7 +881,7 @@ pub fn suite() runner.Suite {
 
         // Should have hoisted a function
         try assert.ok(lr.module.functions.len() >= 2, "expected hoisted lambda function")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -895,7 +895,7 @@ pub fn suite() runner.Suite {
           lr.module.functions.len() >= 3,
           "expected at least 3 functions (f + 2 lambdas)",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -907,7 +907,7 @@ pub fn suite() runner.Suite {
         // f's body should contain a Match (try desugaring)
         body := lr.module.functions[1].body
         try assert.ok(has_match(body), "expected Match from try desugaring")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -917,7 +917,7 @@ pub fn suite() runner.Suite {
         lr := try lower_src_with_builtin_env(src)
         body := lr.module.functions[1].body
         try assert.ok(has_match(body), "expected Match from try desugaring")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -935,7 +935,7 @@ pub fn suite() runner.Suite {
         try assert.ok(none.tid.id == some.tid.id, "Option variants share a type id")
         try assert.ok(ok.tid.id == err.tid.id, "Result variants share a type id")
         try assert.ok(none.tid.id != ok.tid.id, "Option and Result are distinct types")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -953,7 +953,7 @@ pub fn suite() runner.Suite {
 
         // Should produce Call(string$concat, [...]) chain
         try assert.ok(has_call(body), "expected Call in string interpolation")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -978,7 +978,7 @@ pub fn suite() runner.Suite {
           has_func_id(body, reg.id("vector$builder_freeze").id),
           "expected builder_freeze in collect lowering",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1001,7 +1001,7 @@ pub fn suite() runner.Suite {
           has_func_id(body, reg.id("vector$builder_freeze").id),
           "expected builder_freeze in collect-while lowering",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1026,7 +1026,7 @@ pub fn suite() runner.Suite {
 
         // init_func_id should be set
         case lr.module.init_func_id {
-          .Some(_) => .Ok({}),
+          .Some(_) => .Ok,
           .None => .Err("expected init_func_id to be set"),
         }
       },
@@ -1040,7 +1040,7 @@ pub fn suite() runner.Suite {
         // f should reference x via GlobalLocal
         f_body := lr.module.functions[0].body
         try assert.ok(has_global_local(f_body), "expected GlobalLocal reference in f body")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1053,7 +1053,7 @@ pub fn suite() runner.Suite {
           has_global_local(body),
           "expected for-loop iterator to resolve values as GlobalLocal",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1067,7 +1067,7 @@ pub fn suite() runner.Suite {
           !has_make_closure_capture(f_body, 0),
           "module global add5 should remain a GlobalLocal, not a closure capture",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1076,7 +1076,7 @@ pub fn suite() runner.Suite {
         src := "a := 1\nb := 2\nc := 3\nc = 4\nf := fn() Int { a + b + c }\nif true { b = 5 }"
         init := try init_body(try lower_src_with_builtin_env(src))
         try assert.equal(closure_capture_count(init), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1103,7 +1103,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(!has_generic, "generic id should be dropped")
         try assert.ok(has_specialized, "specialized id should exist")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1127,7 +1127,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(!has_generic_fail, "generic fail should be dropped")
         try assert.ok(has_specialized_fail, "specialized fail should exist")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1164,7 +1164,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected f body"),
         }
         try assert.ok(has_func_id(body, sid), "expected f body to reference specialized fail")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1204,7 +1204,7 @@ pub fn suite() runner.Suite {
           )
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1220,7 +1220,7 @@ pub fn suite() runner.Suite {
 
         // keep is specialized three ways, but its closure only mentions A.
         try assert.equal(lambdas, ["__lambda__Bool", "__lambda__Int"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1242,7 +1242,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(!has_generic, "generic functions should be dropped after mono")
         try assert.ok(result.functions.len() >= 3, "expected at least 3 functions after mono")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1256,7 +1256,7 @@ pub fn suite() runner.Suite {
         case body.kind {
           .Let(_, assign_expr, _) => case assign_expr.kind {
             .Assign(_, update) => case update.kind {
-              .RecordUpdate(_, _, _) => .Ok({}),
+              .RecordUpdate(_, _, _) => .Ok,
               _ => .Err("expected RecordUpdate in assign value"),
             },
             _ => .Err("expected Assign"),
@@ -1276,7 +1276,7 @@ pub fn suite() runner.Suite {
         case body.kind {
           .Let(_, assign_expr, _) => case assign_expr.kind {
             .Assign(_, update) => case update.kind {
-              .Call(_, _) => .Ok({}),
+              .Call(_, _) => .Ok,
               _ => .Err("expected Call (VECTOR_SET_UNSAFE) in assign value"),
             },
             _ => .Err("expected Assign"),
@@ -1295,7 +1295,7 @@ pub fn suite() runner.Suite {
         case body.kind {
           .Let(_, assign_expr, _) => case assign_expr.kind {
             .Assign(_, update) => case update.kind {
-              .Call(_, _) => .Ok({}),
+              .Call(_, _) => .Ok,
               _ => .Err("expected Call (DICT_SET) in assign value"),
             },
             _ => .Err("expected Assign"),
@@ -1313,7 +1313,7 @@ pub fn suite() runner.Suite {
         try assert.ok(has_loop(body), "expected Loop in string for-in")
         reg := make_builtin_registry()
         try assert.ok(has_func_id(body, reg.id("string$len").id), "expected string$len call")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1377,7 +1377,7 @@ pub fn suite() runner.Suite {
         next := reg.id("iterator$next")
         try assert.ok(has_func_id(body, advance.id), "expected the loop to advance a state")
         try assert.ok(!has_func_id(body, next.id), "expected no item in the loop")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1416,7 +1416,7 @@ pub fn suite() runner.Suite {
             try assert.equal(arms.len(), 4)
 
             case arms[0].body.kind {
-              .Match(_, _) => .Ok({}),
+              .Match(_, _) => .Ok,
               _ => .Err("expected nested Match in unit-sum equality arm"),
             }
           },
@@ -1434,7 +1434,7 @@ pub fn suite() runner.Suite {
           "expected string$compare in func_table",
         )
         try assert.ok(has_func_id(body, compare_id.id), "expected string$compare reference")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1447,7 +1447,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         try assert.ok(has_func_id(body, reg.id("dict$entries").id), "expected dict$entries call")
         try assert.ok(!has_func_id(body, reg.id("dict$keys").id), "expected no vector of the keys")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1458,7 +1458,7 @@ pub fn suite() runner.Suite {
         body := lr.module.functions[0].body
         reg := make_builtin_registry()
         try assert.ok(has_func_id(body, reg.id("string$len").id), "expected string$len call")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1470,7 +1470,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         try assert.ok(has_func_id(body, reg.id("dict$entries").id), "expected dict$entries call")
         try assert.ok(!has_func_id(body, reg.id("dict$keys").id), "expected no vector of the keys")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1489,7 +1489,7 @@ pub fn suite() runner.Suite {
           .Record(f_tid, _) => case g_body.kind {
             .Record(g_tid, _) => {
               try assert.equal(g_tid.id, f_tid.id)
-              .Ok({})
+              .Ok
             },
             _ => .Err("expected Record in g"),
           },
@@ -1509,7 +1509,7 @@ pub fn suite() runner.Suite {
           !has_terminal_in_let_value(body),
           "terminal should not appear in Let value position",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1524,7 +1524,7 @@ pub fn suite() runner.Suite {
         case body.kind {
           .Match(_, arms) => {
             try assert.equal(arms.len(), 2)
-            .Ok({})
+            .Ok
           },
           _ => .Err("expected Match"),
         }
@@ -1578,7 +1578,7 @@ pub fn suite() runner.Suite {
           .Some(found) => {
             try assert.equal(found.module_path, "prelude/vector.tw")
             try assert.equal(found.func_name, "filter")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected imported origin for shared prelude filter FuncId"),
         }
@@ -1639,7 +1639,7 @@ pub fn suite() runner.Suite {
           .Err(msg) => {
             try assert.str_contains(msg, "unresolved imported FuncId=100")
             try assert.str_contains(msg, "test/main.tw")
-            .Ok({})
+            .Ok
           },
         }
       },
@@ -1704,7 +1704,7 @@ pub fn suite() runner.Suite {
           .Err(msg) => {
             try assert.str_contains(msg, "missing function 'missing'")
             try assert.str_contains(msg, "dep/math.tw")
-            .Ok({})
+            .Ok
           },
         }
       },
@@ -1746,7 +1746,7 @@ pub fn suite() runner.Suite {
         refs := dce.collect_func_refs(body, func_map, method_table)
         try assert.equal(refs.len(), 1)
         try assert.equal(refs[0], 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1771,7 +1771,7 @@ pub fn suite() runner.Suite {
         method_table["t10::to_string"] = core_ir.FuncId.{ id: 55 }
         refs := dce.collect_func_refs(body, func_map, method_table)
         try assert.equal(refs.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1787,7 +1787,7 @@ pub fn suite() runner.Suite {
           try assert.ok(func.name != "wrap", "generic wrap should be dropped")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1804,7 +1804,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("no call found in vec_set body"),
         }
         try assert.equal(tag, "Local")
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
       fn() {
         out := report.apply_edits("abcdef", [FixEdit.{ start: 1, end: 3, replacement: "X" }])
         try assert.equal(out, "aXdef")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -69,7 +69,7 @@ pub fn suite() runner.Suite {
         ]
         out := report.apply_edits("abcdef", edits)
         try assert.equal(out, "bcdZ")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -78,7 +78,7 @@ pub fn suite() runner.Suite {
         edits := [FixEdit.{ start: 3, end: 4, replacement: "x\ny" }]
         try assert.equal(report.apply_edits("a\r\nb\r\n", edits), "a\r\nx\r\ny\r\n")
         try assert.equal(report.apply_edits("a \nb\n", edits), "a \nx\ny\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -86,7 +86,7 @@ pub fn suite() runner.Suite {
       fn() {
         out := report.apply_edits("ac", [FixEdit.{ start: 1, end: 1, replacement: "b" }])
         try assert.equal(out, "abc")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -124,7 +124,7 @@ pub fn suite() runner.Suite {
         try assert.equal(selected.len(), 2)
         try assert.equal(selected[0].start, 0)
         try assert.equal(selected[1].start, 120)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected record-copy-helper edit")
         try assert.equal(selected.len(), 1)
         try assert.equal(selected[0].start, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -174,7 +174,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected redundant-record-prefix edit")
         try assert.equal(selected.len(), 1)
         try assert.equal(selected[0].start, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -199,7 +199,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected prefer-cond edit")
         try assert.equal(selected.len(), 1)
         try assert.equal(selected[0].start, 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -224,7 +224,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected prefer-inc-dec edit")
         try assert.equal(selected.len(), 1)
         try assert.equal(selected[0].replacement, ".inc()")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -252,7 +252,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected redundant-rebinding edits")
         try assert.equal(selected.len(), 2)
         try assert.equal(selected[0].start, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -287,7 +287,7 @@ pub fn suite() runner.Suite {
         // overlap drops it atomically, leaving only the first finding's edit.
         try assert.equal(selected.len(), 1)
         try assert.equal(selected[0].start, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -317,7 +317,7 @@ pub fn suite() runner.Suite {
         selected := try some["a.tw"].ok_or("expected loop-seed edits")
         try assert.equal(selected.len(), 4)
         try assert.equal(selected[0].replacement, "")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -330,7 +330,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics.len(), 2)
         try assert.equal(result.diagnostics[0].identity.path, "/tmp/shared.tw")
         try assert.equal(result.diagnostics[1].identity.path, "/tmp/other.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -342,7 +342,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(rendered, "parse:")
         try assert.str_contains(rendered, "expected expression")
         try assert.str_contains(rendered, "/tmp/bad.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -353,7 +353,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         rendered := common.format_analysis_diags(result.diagnostics)
         try assert.str_contains(rendered, "Cannot read")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -368,7 +368,7 @@ pub fn suite() runner.Suite {
 
         // delete `Vector.map(` prefix + replace `, ` with `.map(`
         try assert.equal(rewrite.fixes(hit.rewrite)[0].edits.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -377,7 +377,7 @@ pub fn suite() runner.Suite {
         result := analyze_src("xs := [1]\nys := Vector.map(xs, fn(n) { n })\n", false)
         try assert.is_true(result.ok)
         try assert.equal(result.rewrites.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -386,7 +386,7 @@ pub fn suite() runner.Suite {
         result := analyze_src("xs := [1]\nys := xs.map(fn(n) { n })\n", true)
         try assert.is_true(result.ok)
         try assert.equal(result.rewrites.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -403,7 +403,7 @@ pub fn suite() runner.Suite {
           }
         }
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -417,7 +417,7 @@ pub fn suite() runner.Suite {
         // The same for a method of the program is still reported.
         own := "type Box = .{ n: Int }\nfn update(b: Box) Int? { .Some(b.n) }\nBox.{ n: 1 }.update()\n"
         try assert.equal(analyze_src(own, true).lints.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -427,7 +427,7 @@ pub fn suite() runner.Suite {
         result := analyze_src(src, false)
         try assert.is_true(result.ok)
         try assert.equal(result.lints.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -438,7 +438,7 @@ pub fn suite() runner.Suite {
           info.brief,
           "the temporary only aliases a value; rebind the field/index path directly",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -446,7 +446,7 @@ pub fn suite() runner.Suite {
       fn() {
         case lint_rules.describe("no-such-rule") {
           .Some(_) => .Err("expected None"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -475,7 +475,7 @@ pub fn suite() runner.Suite {
             .None => return .Err("no description for rule: ${id}"),
           }
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -512,7 +512,7 @@ pub fn suite() runner.Suite {
 
         // default mode does not include the detailed block
         try assert.is_true(!out.contains("// Avoid"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -542,7 +542,7 @@ pub fn suite() runner.Suite {
         // Fixable rule carries the marker after its name; report-only does not.
         try assert.is_true(out.contains("record-copy-helper 🔧"))
         try assert.is_false(out.contains("unreachable-code 🔧"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -565,7 +565,7 @@ pub fn suite() runner.Suite {
 
         // detailed block is indented under the header
         try assert.is_true(explained.contains("\n      // Avoid"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -583,7 +583,7 @@ pub fn suite() runner.Suite {
         out := lint.render_report(findings, Dict.new(), true, false)
         try assert.is_true(out.contains("print/error sinks accept Stringify values directly"))
         try assert.is_true(out.contains("println(foo)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -602,7 +602,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(out.contains("use `case` for equality dispatch over one value"))
         try assert.is_true(out.contains("cond {"))
         try assert.is_true(out.contains("case method_name"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -611,7 +611,7 @@ pub fn suite() runner.Suite {
         src := "println(\"\${foo}\")\n"
         out := report.apply_edits(src, [FixEdit.{ start: 8, end: 16, replacement: "foo" }])
         try assert.equal(out, "println(foo)\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -632,7 +632,7 @@ pub fn suite() runner.Suite {
         // bold (\e[1m) wraps the rule id only when color is on
         try assert.is_true(!plain.contains("\e["))
         try assert.is_true(colored.contains("\e[1mdirect-rebinding\e[0m"))
-        .Ok({})
+        .Ok
       },
     )
 }

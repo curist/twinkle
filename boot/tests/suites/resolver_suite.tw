@@ -213,7 +213,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(env.has_type("Point"))
         try assert.equal(try get_field_type(env, "Point", "x"), "Int")
         try assert.equal(try get_field_type(env, "Point", "y"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -226,7 +226,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try get_field_type(env, "Foo", "c"), "Bool")
         try assert.equal(try get_field_type(env, "Foo", "d"), "String")
         try assert.equal(try get_field_type(env, "Foo", "e"), "Byte")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -236,7 +236,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Shape"))
         try assert.equal(try get_variant_count(env, "Shape"), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -290,7 +290,7 @@ pub fn suite() runner.Suite {
         src := "type Name = String"
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Name"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -300,7 +300,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Box"))
         try assert.equal(try get_field_type(env, "Box", "value"), "Var(T)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -312,7 +312,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(env.has_type("Line"))
         start_ty := try get_field_type(env, "Line", "start")
         try assert.equal(start_ty, "Named(0)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -323,7 +323,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try type_id_of(env, "A"), 0)
         try assert.equal(try type_id_of(env, "B"), 1)
         try assert.equal(try type_id_of(env, "C"), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -332,7 +332,7 @@ pub fn suite() runner.Suite {
         src := "type Nums = .{ items: Vector<Int> }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "Nums", "items"), "Vector<Int>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -341,7 +341,7 @@ pub fn suite() runner.Suite {
         src := "type Map = .{ data: Dict<String, Int> }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "Map", "data"), "Dict<String, Int>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -350,7 +350,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{ value: Int? }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "Foo", "value"), "Int?")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -359,7 +359,7 @@ pub fn suite() runner.Suite {
         src := "type Callback = .{ handler: fn(Int) Bool }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "Callback", "handler"), "fn(Int) Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -371,7 +371,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try get_param_type(env, "add", 0), "Int")
         try assert.equal(try get_param_type(env, "add", 1), "Int")
         try assert.equal(try get_return_type(env, "add"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -380,7 +380,7 @@ pub fn suite() runner.Suite {
         src := "fn greet(name: String) { name }"
         env := try resolve_ok(src)
         try assert.equal(try get_return_type(env, "greet"), "(none)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -389,7 +389,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn origin() Point { origin }"
         env := try resolve_ok(src)
         try assert.equal(try get_return_type(env, "origin"), "Named(0)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -399,7 +399,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.equal(try get_param_type(env, "identity", 0), "Var(T)")
         try assert.equal(try get_return_type(env, "identity"), "Var(T)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -408,7 +408,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{ x: Int }\ntype Foo = .{ y: Int }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "duplicate type")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -417,7 +417,7 @@ pub fn suite() runner.Suite {
         src := "fn foo(x: Int) Int { x }\nfn foo(y: Int) Int { y }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "duplicate function")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -442,7 +442,7 @@ pub fn suite() runner.Suite {
           try assert.equal(help(second), [])
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -450,7 +450,7 @@ pub fn suite() runner.Suite {
       fn() {
         r := resolve_src("fn foo(x: Int) Int { x }\nfn foo(y: Int) Int { y }")
         try assert.equal(r.env.functions.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -459,7 +459,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{ x: Nonexistent }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "undefined type")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -468,7 +468,7 @@ pub fn suite() runner.Suite {
         src := "fn foo(x: Nonexistent) Int { 0 }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "undefined type")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -479,7 +479,7 @@ pub fn suite() runner.Suite {
         try assert.equal(msgs.len(), 2)
         try assert.str_contains(msgs[0], "Bad1")
         try assert.str_contains(msgs[1], "Bad2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -490,7 +490,7 @@ pub fn suite() runner.Suite {
         try assert.equal(msgs.len(), 2)
         try assert.str_contains(msgs[0], "Bad1")
         try assert.str_contains(msgs[1], "Bad2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -501,7 +501,7 @@ pub fn suite() runner.Suite {
         try assert.equal(msgs.len(), 2)
         try assert.str_contains(msgs[0], "Bad1")
         try assert.str_contains(msgs[1], "Bad2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -510,7 +510,7 @@ pub fn suite() runner.Suite {
         src := "fn f<T: Eq<Int>>(a: T, b: T) Bool { a.eq(b) }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "`Eq` does not take type arguments")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -519,7 +519,7 @@ pub fn suite() runner.Suite {
         src := "fn f<T: Stringify<Int>>(a: T) String { a.to_string() }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "`Stringify` does not take type arguments")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -528,7 +528,7 @@ pub fn suite() runner.Suite {
         src := "fn first<C: IndexRead>(c: C) Int { c.len() }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "`IndexRead` expects 1 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -537,7 +537,7 @@ pub fn suite() runner.Suite {
         src := "fn it<C: IntoIterator>(c: C) Int { 0 }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "`IntoIterator` expects 1 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -546,7 +546,7 @@ pub fn suite() runner.Suite {
         src := "fn first<C: IndexRead<Int, String>>(c: C) Int { c.len() }"
         msgs := try resolve_errs(src)
         try assert.str_contains(msgs[0], "`IndexRead` expects 1 type argument(s), but got 2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -555,7 +555,7 @@ pub fn suite() runner.Suite {
         try resolve_ok("fn a<C: IndexRead<E>, E>(c: C) E { c.at(0) }")
         try resolve_ok("fn b<C: IndexRead<Int>>(c: C) Int { c.at(0) }")
         try resolve_ok("fn c<T: Eq>(a: T, b: T) Bool { a.eq(b) }")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -572,7 +572,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -596,7 +596,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found_circular)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -605,7 +605,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{ value: Result<Int, String> }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "Foo", "value"), "Result<Int, String>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -615,7 +615,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Either"))
         try assert.equal(try get_variant_count(env, "Either"), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -625,7 +625,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_function("add"))
         try assert.is_true(env.has_function("sub"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -642,7 +642,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -659,7 +659,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -677,7 +677,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -689,7 +689,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(env.has_type("Line"))
         start_ty := try get_field_type(env, "Line", "start")
         try assert.equal(start_ty, "Named(1)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -699,7 +699,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Name"))
         try assert.is_true(env.has_type("Alias"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -716,7 +716,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -733,7 +733,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -743,7 +743,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("A"))
         try assert.is_true(env.has_type("B"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -754,7 +754,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.equal(try get_param_type(env, "f", 0), "Var(Int)")
         try assert.equal(try get_return_type(env, "f"), "Var(Int)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -763,7 +763,7 @@ pub fn suite() runner.Suite {
         env := resolver.empty_env()
 
         case env.lookup_method("String", "len") {
-          .None => .Ok({}),
+          .None => .Ok,
           .Some(_) => .Err("expected None"),
         }
       },
@@ -778,7 +778,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("String", "len") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "string$len")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected Some"),
         }
@@ -818,7 +818,7 @@ pub fn suite() runner.Suite {
         case env.lookup_type_method(tid, "len") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "len")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected type-id method lookup to succeed"),
         }
@@ -833,7 +833,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("String", "len") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "string$len")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected Some"),
         }
@@ -848,7 +848,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("Vector", "append") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "vector$append")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected Some"),
         }
@@ -863,7 +863,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("Int", "to_string") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "int$to_string")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected Some"),
         }
@@ -878,7 +878,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("Dict", "keys") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "dict$keys")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected Some"),
         }
@@ -893,7 +893,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("Point", "to_string") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "to_string")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected to_string to be registered on Point"),
         }
@@ -907,7 +907,7 @@ pub fn suite() runner.Suite {
 
         case env.lookup_method("Point", "format") {
           .Some(_) => .Err("format should not be registered on Point"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -920,7 +920,7 @@ pub fn suite() runner.Suite {
         case env.lookup_method("Shape", "area") {
           .Some(fn_name) => {
             try assert.equal(fn_name, "area")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected area to be registered on Shape"),
         }
@@ -939,7 +939,7 @@ pub fn suite() runner.Suite {
         case r.env.lookup_function("foo") {
           .Some(sig) => {
             try assert.equal(sig.param_names.len(), sig.params.len())
-            .Ok({})
+            .Ok
           },
           .None => .Err("function foo should be registered"),
         }
@@ -950,7 +950,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type A = A?")
         try assert.str_contains(msgs[0], "circular")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -958,7 +958,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type A = Vector<A>")
         try assert.str_contains(msgs[0], "circular")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -966,14 +966,14 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type A = fn() A")
         try assert.str_contains(msgs[0], "circular")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "F6 non-circular wrapper is ok",
       fn() {
         env := try resolve_ok("type A = Vector<Int>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -981,7 +981,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type Foo<T, T> = .{ a: T }")
         try assert.str_contains(msgs[0], "duplicate type parameter")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -989,14 +989,14 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("fn bar<A, A>(x: A) A { x }")
         try assert.str_contains(msgs[0], "duplicate type parameter")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "F7 distinct type params ok",
       fn() {
         env := try resolve_ok("type Foo<A, B> = .{ a: A, b: B }")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1004,7 +1004,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Vector<Int, String> }")
         try assert.str_contains(msgs[0], "Vector expects 1 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1012,7 +1012,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Dict<Int> }")
         try assert.str_contains(msgs[0], "Dict expects 2 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1020,7 +1020,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Result<Int> }")
         try assert.str_contains(msgs[0], "Result expects 2 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1028,7 +1028,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Option<Int, String> }")
         try assert.str_contains(msgs[0], "Option expects 1 type argument")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1036,7 +1036,7 @@ pub fn suite() runner.Suite {
       fn() {
         msgs := try resolve_errs("fn foo(x) Int { 0 }")
         try assert.is_true(msgs.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1046,7 +1046,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("A"))
         try assert.is_true(env.has_type("B"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1063,7 +1063,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1105,7 +1105,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1137,7 +1137,7 @@ pub fn suite() runner.Suite {
           .Some(sig) => {
             try assert.equal(sig.params.len(), 1)
             try assert.equal(mono_to_string(sig.params[0]), "Int")
-            .Ok({})
+            .Ok
           },
           .None => .Err("user-defined map should exist"),
         }
@@ -1163,7 +1163,7 @@ pub fn suite() runner.Suite {
         src := "fn to_string(x: Float) String { \"\" }"
         r := resolve_src_with_env(src, env)
         try assert.equal(r.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1179,7 +1179,7 @@ pub fn suite() runner.Suite {
         case r.env.lookup_function("foo") {
           .Some(sig) => {
             try assert.equal(sig.param_names.len(), sig.params.len())
-            .Ok({})
+            .Ok
           },
           .None => .Err("function foo should be registered"),
         }
@@ -1209,7 +1209,7 @@ pub fn suite() runner.Suite {
               .None => "(none)",
             }
             try assert.equal(ret_str, "Void")
-            .Ok({})
+            .Ok
           },
           .None => .Err("function foo should be registered"),
         }
@@ -1240,7 +1240,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(env.has_type("Foo"))
         try assert.is_true(env.has_type("Bar"))
         try assert.equal(env.types.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1264,7 +1264,7 @@ pub fn suite() runner.Suite {
         )
 
         case env.lookup_type_def(tid) {
-          .Some(_) => .Ok({}),
+          .Some(_) => .Ok,
           .None => .Err("stored type entry should remain addressable by TypeId"),
         }
       },
@@ -1300,7 +1300,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(env.has_function("foo"))
         try assert.is_true(env.has_function("bar"))
         try assert.equal(env.functions.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1338,7 +1338,7 @@ pub fn suite() runner.Suite {
           .Some(sig) => {
             // Should find the second (shadowing) version
             try assert.equal(mono_to_string(sig.params[0]), "String")
-            .Ok({})
+            .Ok
           },
           .None => .Err("foo should exist"),
         }
@@ -1362,7 +1362,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1409,7 +1409,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("Pair not found"),
         }
         try assert.equal(pair_entry.arity, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1435,7 +1435,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1457,7 +1457,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found_dup)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1474,7 +1474,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1495,7 +1495,7 @@ pub fn suite() runner.Suite {
                 try assert.equal(mono_to_string(fields[0].ty), "Int")
                 try assert.equal(mono_to_string(fields[1].ty), "<error>")
                 try assert.equal(mono_to_string(fields[2].ty), "Bool")
-                .Ok({})
+                .Ok
               },
               _ => .Err("expected Record"),
             },
@@ -1522,7 +1522,7 @@ pub fn suite() runner.Suite {
 
                 // Rect should still have 2 fields
                 try assert.equal(variants[1].fields.len(), 2)
-                .Ok({})
+                .Ok
               },
               _ => .Err("expected Sum"),
             },
@@ -1541,7 +1541,7 @@ pub fn suite() runner.Suite {
         src := "type A = .{ x: Int }\ntype B<A> = .{ value: A }"
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "B", "value"), "Var(A)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1557,7 +1557,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1573,7 +1573,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1589,7 +1589,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1605,7 +1605,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1621,7 +1621,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1637,7 +1637,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1653,7 +1653,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1669,7 +1669,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1677,7 +1677,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Rec = .{ a: Int, b: Bool }\ntype Sum = { X, Y(Int) }\nfn f(a: Int, b: Bool) Int { 0 }"
         env := try resolve_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1699,7 +1699,7 @@ pub fn suite() runner.Suite {
             }
 
             try assert.equal(count, 1)
-            .Ok({})
+            .Ok
           },
           .None => .Err("String methods should exist"),
         }
@@ -1721,7 +1721,7 @@ pub fn suite() runner.Suite {
         }
         try assert.vec_contains(names, "Foo")
         try assert.vec_contains(names, "Baz")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1753,7 +1753,7 @@ pub fn suite() runner.Suite {
         try assert.equal(exports.visible_types.len(), 0)
         try assert.equal(exports.support_types.len(), 1)
         try assert.equal(exports.support_types[0].name, "dep.Support")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1819,7 +1819,7 @@ pub fn suite() runner.Suite {
         }
         try assert.vec_contains(names, "dep.Inner")
         try assert.vec_contains(names, "dep.Outer")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1870,7 +1870,7 @@ pub fn suite() runner.Suite {
         try assert.equal(exports.visible_types[0].name, "Wrapper")
         try assert.equal(exports.support_types.len(), 1)
         try assert.equal(exports.support_types[0].name, "dep.Support")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1883,7 +1883,7 @@ pub fn suite() runner.Suite {
         try assert.equal(exports.functions.len(), 1)
         try assert.equal(exports.functions[0].name, "add")
         try assert.equal(exports.functions[0].source_name, "add")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1905,7 +1905,7 @@ pub fn suite() runner.Suite {
             }
 
             try assert.is_true(found)
-            .Ok({})
+            .Ok
           },
           .None => .Err("Point should have methods"),
         }
@@ -1982,7 +1982,7 @@ pub fn suite() runner.Suite {
             }
 
             try assert.is_true(found)
-            .Ok({})
+            .Ok
           },
           .None => .Err("dep.Env should have support methods"),
         }
@@ -2006,7 +2006,7 @@ pub fn suite() runner.Suite {
 
         // But not bare "Foo"
         try assert.is_true(!env.has_type("Foo"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2052,7 +2052,7 @@ pub fn suite() runner.Suite {
           try env.find_type_name(mono_type.TypeId.{ id: 0 }).ok_or("support type missing"),
           "dep.Support",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2080,7 +2080,7 @@ pub fn suite() runner.Suite {
             }
 
             try assert.is_true(found)
-            .Ok({})
+            .Ok
           },
           .None => .Err("mymod should have method entries"),
         }
@@ -2113,7 +2113,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(!env.has_function("math.add"))
         try assert.is_true(!env.has_function("math.sub"))
         try assert.is_true(!env.has_function("$import$.math.add"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2140,7 +2140,7 @@ pub fn suite() runner.Suite {
           .lookup_type("diag.Diagnostic")
           .ok_or("missing aliased module type binding")
         try assert.equal(bare.id.id, aliased.id.id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2160,7 +2160,7 @@ pub fn suite() runner.Suite {
           .lookup_type("diag_b.Diagnostic")
           .ok_or("missing second aliased module type binding")
         try assert.equal(first.id.id, second.id.id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2185,7 +2185,7 @@ pub fn suite() runner.Suite {
         // Should be available as "calc", not "calculate"
         try assert.is_true(env.has_function("calc"))
         try assert.is_true(!env.has_function("calculate"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2228,7 +2228,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2271,7 +2271,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2286,7 +2286,7 @@ pub fn suite() runner.Suite {
 
         // Should be available as unqualified "helper"
         try assert.is_true(env.has_function("helper"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2317,7 +2317,7 @@ pub fn suite() runner.Suite {
         case env.lookup_function("len") {
           .Some(sig) => {
             try assert.equal(mono_to_string(sig.params[0]), "String")
-            .Ok({})
+            .Ok
           },
           .None => .Err("len should exist"),
         }
@@ -2340,7 +2340,7 @@ pub fn suite() runner.Suite {
         src2 := "type Canvas = .{ bg: gfx.Color }"
         r2 := env.resolve(parser.parse(src2, 0).value)
         try assert.equal(r2.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2358,7 +2358,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.equal(origin.module_path, "test/mymod.tw")
             try assert.equal(origin.func_name, "greet")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected function origin for mymod.greet"),
         }
@@ -2388,7 +2388,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.equal(origin.module_path, "test/math.tw")
             try assert.equal(origin.func_name, "add")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected function origin for math.add"),
         }
@@ -2414,7 +2414,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.equal(origin.module_path, prelude_vector)
             try assert.equal(origin.func_name, "filter")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected function origin for prelude filter"),
         }
@@ -2451,7 +2451,7 @@ pub fn suite() runner.Suite {
         // Origin should be cleared for the now-local function
         case env.lookup_function_origin("filter") {
           .Some(_) => .Err("expected stale origin to be cleared after local shadow"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -2489,7 +2489,7 @@ pub fn suite() runner.Suite {
 
         case env.lookup_function_origin("filter") {
           .Some(_) => .Err("expected removed function origin to be dropped by with_functions"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -2529,7 +2529,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.equal(origin.module_path, "test/a.tw")
             try assert.equal(origin.func_name, "foo")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected re-exported function to preserve original defining origin"),
         }
@@ -2571,7 +2571,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.equal(origin.module_path, "test/support.tw")
             try assert.equal(origin.func_name, "helper")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected support function to preserve canonical origin"),
         }
@@ -2591,7 +2591,7 @@ pub fn suite() runner.Suite {
           try get_param_type(env, "dom.set_text", 0),
           "ExternRef(${try type_id_of(env, "Element")})",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2599,7 +2599,7 @@ pub fn suite() runner.Suite {
       fn() {
         env := try resolve_ok("extern dom type Element\ntype MaybeElement = Element?")
         try assert.is_true(env.has_type("MaybeElement"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2614,7 +2614,7 @@ pub fn suite() runner.Suite {
         // The synthesized record type should be findable by display name
         try assert.equal(try get_field_type(env, "Foo.Bar", "x"), "Int")
         try assert.equal(try get_field_type(env, "Foo.Bar", "y"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2624,7 +2624,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         count := try get_variant_count(env, "Foo")
         try assert.equal(count, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2634,7 +2634,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.equal(try get_field_type(env, "A.X", "a"), "Int")
         try assert.equal(try get_field_type(env, "B.X", "b"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2645,7 +2645,7 @@ pub fn suite() runner.Suite {
 
         // "Bar" should NOT be a user-accessible type name
         try assert.is_true(!env.has_type("Bar"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2655,7 +2655,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
         try assert.is_true(env.has_type("Wrap"))
         try assert.equal(try get_field_type(env, "Wrap.Item", "value"), "Var(T)")
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -108,35 +108,35 @@ pub fn suite() runner.Suite {
       "record vector permute round-trips through boxed get/set/freeze",
       fn() {
         try assert.equal(run_records(), 21)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "string vector permute preserves every element",
       fn() {
         try assert.equal(run_strings(), 21)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "nested vector permute preserves inner vectors",
       fn() {
         try assert.equal(run_nested(), 21)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "closure vector permute preserves captured environments",
       fn() {
         try assert.equal(run_closures(), 21)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "all element kinds together reproduce the aggregate checksum",
       fn() {
         try assert.equal(run_records() + run_strings() + run_nested() + run_closures(), 84)
-        .Ok({})
+        .Ok
       },
     )
 }

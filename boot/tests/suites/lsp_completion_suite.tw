@@ -174,7 +174,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -204,7 +204,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'x' and 'y' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
           return .Err("expected Red, Green, Blue in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -238,7 +238,7 @@ pub fn suite() runner.Suite {
           return .Err("expected Green, Blue in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -253,7 +253,7 @@ pub fn suite() runner.Suite {
           return .Err("expected Some, None in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -272,7 +272,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'None' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -287,7 +287,7 @@ pub fn suite() runner.Suite {
           return .Err("expected keywords in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -302,7 +302,7 @@ pub fn suite() runner.Suite {
           return .Err("expected local 'x' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -317,7 +317,7 @@ pub fn suite() runner.Suite {
           return .Err("expected parameter 'name' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -332,7 +332,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'a', 'b', 'sum' in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -347,7 +347,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' in member completions for local, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -365,7 +365,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' in cross-line member completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -382,7 +382,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' with diverged IDs, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -401,7 +401,7 @@ pub fn suite() runner.Suite {
           return .Err("expected method-call receiver, not original checksum, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -420,7 +420,7 @@ pub fn suite() runner.Suite {
           return .Err("expected field receiver, not original wrapper, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -437,7 +437,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -452,7 +452,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'len' after diagnostics publish, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -467,7 +467,7 @@ pub fn suite() runner.Suite {
           return .Err("expected stdlib modules like 'path' and 'fs', got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -487,7 +487,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -502,7 +502,7 @@ pub fn suite() runner.Suite {
           return .Err("expected '@std' in import completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -519,7 +519,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'read_chunk' in stdin module completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -536,7 +536,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'eof' in top-level stdin completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -557,7 +557,7 @@ pub fn suite() runner.Suite {
           return .Err("expected member completions, not stdlib import completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -572,7 +572,7 @@ pub fn suite() runner.Suite {
           return .Err("expected stdin functions in completions inside fn body, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -587,7 +587,7 @@ pub fn suite() runner.Suite {
           return .Err("expected stdin functions in fn argument context, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -602,7 +602,7 @@ pub fn suite() runner.Suite {
           return .Err("expected path functions in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -623,7 +623,7 @@ pub fn suite() runner.Suite {
           return .Err("expected math functions alongside values, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -638,7 +638,7 @@ pub fn suite() runner.Suite {
           return .Err("expected path functions under alias 'p', got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -653,7 +653,7 @@ pub fn suite() runner.Suite {
           return .Err("expected stdin functions in if body, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -677,7 +677,7 @@ pub fn suite() runner.Suite {
           return .Err("expected 'read_chunk' with partial 'rea', got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -698,7 +698,7 @@ pub fn suite() runner.Suite {
           return .Err("should not contain path functions in stdin completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -713,7 +713,7 @@ pub fn suite() runner.Suite {
           return .Err("expected fs functions in completions, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -734,7 +734,7 @@ pub fn suite() runner.Suite {
           )
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -759,7 +759,7 @@ pub fn suite() runner.Suite {
           return .Err("did not expect 'len' (returns Int, not Vector), got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -780,7 +780,7 @@ pub fn suite() runner.Suite {
           return .Err("did not expect 'len', got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -797,7 +797,7 @@ pub fn suite() runner.Suite {
           return .Err("typed binding must not offer methods, got: ${labels}")
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -808,7 +808,7 @@ pub fn suite() runner.Suite {
         _ := try completion_labels(open_then_complete(valid, incomplete, 2, 11))
         _ = try completion_labels(open_then_complete(valid, "x := é.\n", 0, 7))
         _ = try completion_labels(open_then_complete(valid, "x := é\n", 0, 6))
-        .Ok({})
+        .Ok
       },
     )
 }
