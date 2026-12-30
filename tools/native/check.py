@@ -36,6 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
+# Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
+# near it, however busy the machine is, and reaching it is always an error.
+LIMIT = 300
 BUILDS = {
     'O0': ['-O0', IN_ORDER],
     'O2': ['-O2', IN_ORDER],

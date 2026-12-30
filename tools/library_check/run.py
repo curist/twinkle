@@ -19,12 +19,17 @@ sys.path.insert(0, HERE)
 import models
 import outside
 import regexps
-from values import HELPERS, TRAP, Trap, same
+from values import HELPERS, TRAP, Trap, same, text_literal
+
+sys.path.insert(1, f'{ROOT}/tools/native')
+from check import LIMIT, ended, limited, not_killed
 
 regexps.rules(models.F)
 NOT_FUNCTIONS = {'RegexError', 'CompileOptions', 'Match'}
 STRING_PARTS = {'Core (builtin)', 'Prelude (auto-imported, no import needed)', 'Unicode helpers (prelude)'}
 OUTSIDE = ('I/O.', '@std.fs.', '@std.io', '@std.net.', '@std.proc.', '@std.date.', '@std.time.')     # sections of outside.py
+# Few, since each has to compile the parts of the library that it uses. As many as `--jobs`, so that they run side by side.
+PROGRAMS = 4
 TYPES = {'queue': 'Queue', 'heap': 'Heap', 'buffer': 'Buffer'}
 
 
@@ -65,42 +70,48 @@ def cases_of(entry, r, count):
 
 
 def program(entries):
-    """One function for each entry, and a list of its cases. A case runs in a task, which survives a trap."""
-    uses = sorted({u for _, e, _ in entries for u in e.uses} | {'queue'})
+    """One function for each entry, and one that reads its cases. A case runs in a task, which survives a trap."""
+    uses = sorted({u for _, e, _ in entries for u in e.uses} | {'proc', 'queue'})
     head = [f'use @std.{u}' for u in uses] + [f'use @std.{u}.{{{TYPES[u]}}}' for u in uses if u in TYPES and u != 'buffer']
     body, calls = [], []
     for n, e, cases in entries:
         names = 'abcd'[:len(e.args)]
         params = ', '.join(f'{x}: {t.name}' for x, t in zip(names, e.args))
         body.append(f'fn f{n}({params}) String {{\n r := {e.code}\n {e.result.show("r")}\n}}')
-        if not e.args:
-            calls.append(f'guarded("{n} 0", fn() {{ f{n}() }})')
-            continue
-        one = len(e.args) == 1
-        row = e.args[0].name if one else '(' + ', '.join(t.name for t in e.args) + ')'
-        rows = ',\n  '.join((lambda s: s if one else f'({s})')(', '.join(t.literal(v) for t, v in zip(e.args, args))) for args, _ in cases)
-        pass_on = 'c' if one else ', '.join(f'c._{i}' for i in range(len(names)))
-        body.append(f'fn g{n}() {{\n rows: Vector<{row}> = [{rows}]\n for c, i in rows {{ guarded("{n} ${{i}}", fn() {{ f{n}({pass_on}) }}) }}\n}}')
-        calls.append(f'g{n}()')
+        data = text_literal(''.join(t.data(v) for args, _ in cases for t, v in zip(e.args, args)))
+        read = ''.join(f'  {x}: {t.name} = {t.read}\n' for x, t in zip(names, e.args))
+        body.append(f'fn g{n}() {{\n d := inputs({data})\n for i in 0..{len(cases)} {{\n{read}'
+                    f'  guarded("{n} ${{i}}", fn() {{ f{n}({", ".join(names)}) }})\n }}\n d.all_read()\n}}')
+        calls.append(f'from_first({n}, g{n})')
     return '\n'.join(head + [HELPERS] + body + calls) + '\n'
+
+
+def answers(command, entries):
+    """What a program prints for each case. One that ends early goes on after the function that ended it."""
+    got, rest = {}, entries
+    while rest:
+        p = subprocess.run(limited([*command, str(rest[0][0])], LIMIT), capture_output=True, text=True, errors='replace',
+                           stdin=subprocess.DEVNULL, timeout=20 * LIMIT, env={**os.environ, 'NO_COLOR': '1'})
+        not_killed(p.returncode)
+        got |= {(case[0], case[1]): case[2] for line in p.stdout.split('\n') if len(case := line.split(' ', 2)) == 3}
+        if p.returncode == 0:
+            break
+        *_, said = re.split(r'^(?=case \d+ \d+$)', p.stderr, flags=re.M)
+        at = re.match(r'case (\d+) (\d+)\n', said)
+        if not at:
+            raise SystemExit(f'a program ends with code {p.returncode} before its first case:\n{p.stderr.strip()[:3000]}')
+        if not ended(p.returncode):
+            raise SystemExit(f'{next(e.code for n, e, _ in rest if str(n) == at[1])}: no end after {LIMIT} s of processor time')
+        got[at[1], at[2]] = f'STOPPED {p.returncode} {said[at.end():].strip()[:600]}'
+        rest = [e for e in rest if e[0] > int(at[1])]
+    return got
 
 
 def run(compiler, entries, folder):
     path = f'{folder}/p{entries[0][0]}.tw'
     with open(path, 'w', encoding='utf-8') as f:
         f.write(program(entries))
-    p = subprocess.run([compiler, 'run', path], capture_output=True, text=True, errors='replace', timeout=300, env={**os.environ, 'NO_COLOR': '1'})
-    got = {}
-    for line in p.stdout.split('\n'):
-        parts = line.split(' ', 2)
-        if len(parts) == 3:
-            got[parts[0], parts[1]] = parts[2]
-    if p.returncode:
-        if len(entries) == 1:
-            return {(str(entries[0][0]), str(i)): 'STOPPED ' + (p.stderr or p.stdout).strip()[:600] for i in range(len(entries[0][2]))}
-        half = len(entries) // 2                                   # find the function that stops the program
-        return run(compiler, entries[:half], folder) | run(compiler, entries[half:], folder)
-    return got
+    return answers([compiler, 'run', path, '--'], entries)
 
 
 def main():
@@ -122,7 +133,7 @@ def main():
     keys = {e.key for e in models.ENTRIES}
     chosen = [(n, e) for n, e in enumerate(models.ENTRIES) if args.only in e.key]
     prepared = [(n, e, cases_of(e, random.Random(f'{seed} {n}'), args.cases)) for n, e in chosen]
-    groups = [prepared[i::max(len(prepared) // 40, 1)] for i in range(max(len(prepared) // 40, 1))] if prepared else []
+    groups = [g for g in (prepared[i::PROGRAMS] for i in range(PROGRAMS)) if g]
     compared, differing = collections.Counter(), collections.defaultdict(list)
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         for group, got in zip(groups, pool.map(lambda g: run(args.compiler, g, folder), groups)):

@@ -58,7 +58,7 @@ def make(r):
     return (c.pattern, c.flags, c.subject)
 
 
-Pattern = Type('(String, String, String)', lambda r, e: make(r), lambda v: '(' + ', '.join(map(text_literal, v)) + ')', None, None)
+Pattern = variant(Tup(Text, Text, Text), lambda r, e: make(r))
 Groups = Vec(Opt(Text))
 Found = Tup(Int, Int, Groups)
 RE = 'regexp.must_with(a._0, .{ ignore_case: a._1.contains("i"), multiline: a._1.contains("m"), dotall: a._1.contains("s") })'
@@ -99,15 +99,13 @@ def rules(F):
     F(p + 'replace', RE + '.replace(a._2, "<$0$$>")', [Pattern], Text, lambda c: replaced(c, list(every(c))[:1]), uses=uses)
     F(p + 'replace_all', RE + '.replace_all(a._2, "<$0$$>")', [Pattern], Text, lambda c: replaced(c, every(c)), uses=uses)
     F(p + 'regexp.must_with', RE + '.test("a")', [Pattern], Bool, lambda c: bool(compiled(*c[:2]).search('a')), uses=uses)
-    dates = Type('String', lambda r, e: f'{"x" * r.randint(0, 3)}{r.randint(0, 9999)}-{r.randint(1, 12):02}{r.choice(["", "-07"])} é',
-                 text_literal, None, None)
+    dates = variant(Text, lambda r, e: f'{"x" * r.randint(0, 3)}{r.randint(0, 9999)}-{r.randint(1, 12):02}{r.choice(["", "-07"])} é')
     DATE = r'(?<y>[0-9]+)-(?P<m>[0-9]{2})(?:-(?<d>[0-9]+))?'
     PY = re.compile(DATE.replace('?<', '?P<'), re.ASCII)
     lit = text_literal(DATE)
     F(p + 'regexp.must', f'regexp.must({lit}).test(a)', [dates], Bool, lambda s: bool(PY.search(s)), uses=uses)
     F(p + 'regexp.compile', f'regexp.compile({lit}).is_ok()', [], Bool, lambda: True, uses=uses)
-    bad = Type('String', lambda r, e: r.choice(['(', ')', '[a', '*', 'a**', '(?<A>x)', '(?<a>x)(?<a>y)', r'\1', '(?=a)', '(?<!a)', 'a{2,1}', '[z-a]', r'[a-\n]', 'a{99999999999999999999}', '\\']),
-               text_literal, None, None)
+    bad = variant(Text, lambda r, e: r.choice(['(', ')', '[a', '*', 'a**', '(?<A>x)', '(?<a>x)(?<a>y)', r'\1', '(?=a)', '(?<!a)', 'a{2,1}', '[z-a]', r'[a-\n]', 'a{99999999999999999999}', '\\']))
     F(p + 'regexp.compile', 'regexp.compile(a).is_ok()', [bad], Bool, lambda s: False, uses=uses)
     F(p + 'regexp.compile_with', RE.replace('must_with', 'compile_with') + '.is_ok()', [Pattern], Bool, lambda c: True, uses=uses)
     m = f'regexp.must({lit}).find(a).unwrap()'
