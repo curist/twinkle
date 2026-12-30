@@ -122,7 +122,7 @@ test("a trace shows the caller of a plain call, not of a returned one", () => {
 test("an error in a small helper that a loop calls names the line in the helper", () => {
   // The code of the helper is in the loop, so there is one frame for both, with the name of the function that the line is in. How it is
   // written, straight or with branches, makes no difference to what is shown. The record is there
-  // because one with branches only goes in place where that saves a record.
+  // because one with branches only goes in place where that saves a record, which a single field is not.
   const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
   try {
     const env = { ...process.env, RENDERER_WASM: buildRenderer(root), NO_COLOR: "1" };
@@ -134,9 +134,9 @@ test("an error in a small helper that a loop calls names the line in the helper"
     for (const [name, body] of Object.entries(bodies)) {
       const trapPath = join(root, `${name}.tw`);
       const source =
-        "type P = .{ n: Int }\n" +
+        "type P = .{ n: Int, m: Int }\n" +
         `fn helper(xs: Vector<Int>, p: P) Int {\n${body}}\n` +
-        "fn sum(xs: Vector<Int>) Int {\n  t := 0\n  for i in 0..9 { t = t + helper(xs, .{ n: i }) }\n  t\n}\n" +
+        "fn sum(xs: Vector<Int>) Int {\n  t := 0\n  for i in 0..9 { t = t + helper(xs, .{ n: i, m: i }) }\n  t\n}\n" +
         "println(sum([1, 2, 3]))\n";
       writeFileSync(trapPath, source);
       const { status, stderr } = spawnSync("node", [entry, "run", trapPath], { encoding: "utf8", env });
