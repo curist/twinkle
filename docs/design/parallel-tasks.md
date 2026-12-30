@@ -248,10 +248,12 @@ has such a stack too, since it makes objects.
 | Stacks | As today. Kept ones are behind the lock |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
 
-**Number of threads:** `TW_THREADS=N`, otherwise the number of processors that the process may use, and the limit of the container, as with memory. `TW_THREADS=1` takes turns in the same order as Wasm. A turn
-never ends by time then. So tests that compare output with Wasm stay as they are.
+**Number of threads:** always the number of processors that the process may use, and the limit of the container, as with memory. There is no flag and no variable for it, so there is one way in which programs run.
 
-**A seed for tests:** `TW_TASK_SEED=N` runs one thread, and switches tasks at random checks. It finds code that relies on running undisturbed, and does the same again with the same seed.
+**Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a turn
+never ends by time then. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
+
+**A seed for tests:** `-DTW_TASK_SEED` lets such a build read `TW_TASK_SEED=N`. It runs one thread, and switches tasks at random checks. It finds code that relies on running undisturbed, and does the same again with the same seed.
 It is useful before there is a second thread.
 
 ## Tasks and channels as objects
@@ -332,7 +334,7 @@ Text for section 13.6, in place of the sentence about `update`:
 | `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
 | `runtime/str.tw`, the comment about room behind a string | Says itself that it relies on one thread |
 | Module-level cells in `boot`, cells in the standard library | None found |
-| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. They stay right with `TW_THREADS=1`. They were found by a search for text on one line, so there can be more |
+| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. They have to use `update`, since they also run on all processors. They were found by a search for text on one line, so there can be more |
 
 The linter should report `c.set(… c.get() …)`, with `update` as the fix.
 
@@ -354,7 +356,7 @@ bind a task to it. Do not decide this now, but leave the loop on the main thread
 | --- | --- |
 | Frozen values | The walk of the experiment as `TW_TASK_CHECK=1`: nothing that a task gets has an owner |
 | Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The collector stops all threads, which it does not know either, so that part gets annotations |
-| Order | `TW_THREADS=1` against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
+| Order | A build for one thread against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
 | Random programs | Those of `tools/program_fuzz/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |
 | Collections | `TW_GC_EVERY` with several threads, so that all are stopped all the time |
 | Forms of shared values | Many readers and writers of one vector, dict and string, checked against a plain copy |
@@ -408,13 +410,13 @@ Made by the author on December 30, 2026:
    different collector and has cases that cannot be tested.
 2. **All cells of a program with tasks are atomic**, not only shared ones.
 3. **`update` on Wasm compares after the call too, and tries again.** Then a function that waits loses no update of another task there either.
-4. **One thread by default at first**, more with `TW_THREADS`. All processors when it has proven itself, together with the change of the specification.
+4. **Always all processors, without a flag.** So the scheduler comes into the main branch of the backend only when it is right, together with the change of the specification. (At first the decision was one thread by default, and it was changed the same day.)
 5. **Turns of 10 ms**, if others wait, so that long calculations do not starve them.
 
 Follow from these, and are done as recommended above:
 
 - Of the failures whose task is gone, only the one that was started first is kept.
-- The language server is made right before several threads become the default. It is our own program that would break.
+- The language server is made right in step 5, before there is a second thread. It is our own program that would break.
 
 ## What was read
 

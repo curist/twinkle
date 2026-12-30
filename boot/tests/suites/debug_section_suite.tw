@@ -5,30 +5,26 @@ use @std.testing as runner
 use commands.common.{format_compile_error}
 use compiler.module_compiler
 use lib.debug.section
-use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
+use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.module.loader
 
 fn sample() DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path: "main.tw" }, .{ file_id: 3, path: "util.tw" }]
+  origins: Vector<Origin> = [
+    .{ path: "main.tw", function: "" },
+    .{ path: "util.tw", function: "helper" },
+  ]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 5,
       body_start: 200,
       lines: [
-        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
-        .{ offset: 7, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
-        .{ offset: 19, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 7, origin: 0, line: 2, column: 1, width: 10 },
+        .{ offset: 19, origin: 1, line: 3, column: 1, width: 1 },
       ],
     },
-    .{
-      func_idx: 6,
-      body_start: 260,
-      lines: [
-        .{ offset: 0, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
-      ],
-    },
+    .{ body_start: 260, lines: [.{ offset: 0, origin: 1, line: 3, column: 1, width: 1 }] },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 pub fn suite() runner.Suite {
@@ -40,21 +36,17 @@ pub fn suite() runner.Suite {
         original := sample()
         decoded := try section.decode(original.encode()).ok_or("decode failed")
 
-        try assert.equal(decoded.files.len(), 2)
-        try assert.equal(decoded.files[1].path, "util.tw")
+        try assert.equal(decoded.origins.len(), 2)
+        try assert.is_true(decoded.origins == original.origins)
 
         try assert.equal(decoded.funcs.len(), 2)
         f0 := decoded.funcs[0]
-        try assert.equal(f0.func_idx, 5)
         try assert.equal(f0.body_start, 200)
         try assert.equal(f0.lines.len(), 3)
 
         // Delta-encoded offsets must round-trip to absolute.
-        try assert.equal(f0.lines[2].offset, 19)
-        try assert.equal(f0.lines[2].span.file_id, 3)
-        try assert.equal(f0.lines[2].span.end, 20)
-        try assert.equal(decoded.funcs[0].lines[1].start_line, 2)
-        try assert.equal(decoded.funcs[0].lines[1].start_col, 1)
+        try assert.is_true(f0.lines == original.funcs[0].lines)
+        try assert.equal(decoded.funcs[1].body_start, 260)
         .Ok
       },
     )
@@ -67,17 +59,17 @@ pub fn suite() runner.Suite {
         try assert.is_none(f.entry_at(-1))
 
         e0 := try f.entry_at(3).ok_or("no entry at 3")
-        try assert.equal(e0.span.start, 0)
+        try assert.equal(e0.line, 1)
 
         e1 := try f.entry_at(7).ok_or("no entry at 7")
-        try assert.equal(e1.span.start, 7)
+        try assert.equal(e1.line, 2)
 
         // Between entries falls back to the preceding one.
         e1b := try f.entry_at(18).ok_or("no entry at 18")
-        try assert.equal(e1b.span.start, 7)
+        try assert.equal(e1b.line, 2)
 
         e2 := try f.entry_at(100).ok_or("no entry at 100")
-        try assert.equal(e2.span.start, 19)
+        try assert.equal(e2.line, 3)
         .Ok
       },
     )
@@ -88,11 +80,11 @@ pub fn suite() runner.Suite {
 
         // PC 207 is in func 5 (body_start 200) at body_rel 7.
         e := try sec.lookup(207).ok_or("no lookup at 207")
-        try assert.equal(e.span.start, 7)
+        try assert.equal(e.line, 2)
 
         // PC 260 is the start of func 6.
         e2 := try sec.lookup(260).ok_or("no lookup at 260")
-        try assert.equal(e2.span.file_id, 3)
+        try assert.equal(e2.origin, 1)
 
         // Before any function body.
         try assert.is_none(sec.lookup(10))

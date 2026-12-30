@@ -96,47 +96,48 @@ test("compiler emits the twinkle.debug section with a versioned line program", a
     return s;
   };
 
-  // Version 4: the file table has only the id and a path, relative to the project
-  // or `@`-logical, with neither source text nor an absolute path. Entries of a
-  // line program are differences from the one before, and have line and column,
-  // so that the renderer needs no source to print a location.
-  assert.equal(u[p++], 4, "version byte");
-  const sleb = () => {
-    const n = uleb();
-    return n & 1 ? -((n + 1) / 2) : n / 2;
-  };
+  // Version 6: files are paths, relative to the project or `@`-logical, with neither
+  // source text nor an absolute path. Origins are files, or functions in them that
+  // the optimizer put in place of a call. Entries of a
+  // line program are steps from the one before (boot/lib/debug/steps.tw), and have
+  // line and column, so that the renderer needs no source to print a location.
+  assert.equal(u[p++], 6, "version byte");
   const fileCount = uleb();
   assert.ok(fileCount > 0, "file table carries the referenced files");
-  const fileIds = new Set();
   for (let i = 0; i < fileCount; i++) {
-    const id = uleb();
-    const path = readStr();
-    assert.ok(path.length > 0, "file entry carries a relative/logical path");
-    fileIds.add(id);
+    assert.ok(readStr().length > 0, "file entry carries a relative/logical path");
+  }
+  const originCount = uleb();
+  assert.ok(originCount >= fileCount, "each file has an origin");
+  for (let i = 0; i < originCount; i++) {
+    assert.ok(uleb() < fileCount, "an origin is in one of the files");
+    readStr(); // the function, or nothing
   }
 
   const funcCount = uleb();
   assert.ok(funcCount > 0, "at least one function has debug info");
 
   let sawLine = false;
+  let bodyStart = 0;
   for (let i = 0; i < funcCount; i++) {
-    uleb(); // func_idx
-    const bodyStart = uleb();
+    bodyStart += uleb();
     assert.ok(bodyStart > 0 && bodyStart < wasm.length, "plausible body_start");
     const lineCount = uleb();
-    let fileId = -1;
-    let start = 0;
+    let origin = -1;
     let line = 0;
     for (let j = 0; j < lineCount; j++) {
-      const changesFile = uleb() & 1; // above it the distance from the last offset
-      if (changesFile) fileId = uleb() - 1;
-      if (fileId < 0) continue; // no position from here on
-      start += sleb();
-      uleb(); // length of the span
-      line += sleb();
+      let lines = uleb() & 7; // above it the distance from the last offset
+      if (lines === 7) {
+        const change = uleb();
+        lines = change & 2 ? -((change >> 2) + 1) : change >> 2;
+        if (change & 1) origin = uleb() - 1;
+      }
+      line += lines;
+      if (origin < 0) continue; // no position from here on
       const column = uleb();
-      assert.ok(fileIds.has(fileId), "line-program file_id is present in the file table");
-      assert.ok(start >= 0 && line > 0 && column > 0, "absolute 1-based line/col");
+      const width = uleb();
+      assert.ok(origin < originCount, "the origin of an entry is in the table");
+      assert.ok(line > 0 && column > 0 && width > 0, "absolute 1-based line/col");
       sawLine = true;
     }
   }

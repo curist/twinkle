@@ -10,6 +10,7 @@ use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType}
 use compiler.opt.inline.{find_helpers, inline_helpers}
 use lib.source.span
+use lib.source.span.{Span}
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -341,6 +342,47 @@ fn copied_pattern(expr: AnfExpr) LocalId? {
   }
 }
 
+// Where the code of a helper with the name `name` is written after a function of the program got it.
+fn place_in_a_loop(name: String) Result<Span, String> {
+  p := LocalId.{ id: 0 }
+  result := LocalId.{ id: 1 }
+  helper := function(
+    1,
+    [.{ local: p, ty: .Int }],
+    .Let(result, .AInit(.ALocal(p)), span.new(1, 10, 12), .Atom(.ALocal(result))),
+  )
+  helper.name = name
+  helper.op_result_mono[result.id] = .Int
+
+  call := AnfExpr.Let(
+    result,
+    .ACall(.AGlobalFunc(FuncId.{ id: 1 }), [.ALocal(p)]),
+    span.new(2, 30, 34),
+    .Continue,
+  )
+  loop := LocalId.{ id: 2 }
+  caller := function(
+    2,
+    [.{ local: p, ty: .Int }],
+    .Let(loop, .ALoop(call), span.unknown(), .Atom(.ALocal(p))),
+  )
+  caller.name = "main::f"
+  caller.op_result_mono[loop.id] = .Void
+  caller.op_result_mono[result.id] = .Int
+
+  changed := try inline_helpers(caller, find_helpers([helper, caller])).ok_or("nothing is copied")
+  case changed.body {
+    // First the parameter gets its value, for the call.
+    .Let(_, .ALoop(.Let(_, _, _, .Let(_, _, sp, _))), _, _) => .Ok(sp),
+    _ => .Err("not what was expected"),
+  }
+}
+
+fn test_places() Result<Void, String> {
+  try assert.is_true(try place_in_a_loop("main::helper") == span.new(1, 10, 12))
+  assert.is_true(try place_in_a_loop("@std/view::at") == span.new(2, 30, 34))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("small helpers")
@@ -355,4 +397,5 @@ pub fn suite() runner.Suite {
     .test("vectors in place", test_vectors)
     .test("appending to a vector", test_appending)
     .test("variables of patterns", test_variables_of_patterns)
+    .test("code of the library has the place of the call", test_places)
 }

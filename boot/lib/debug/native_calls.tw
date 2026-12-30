@@ -3,18 +3,21 @@
 //!
 //! `compiler.codegen.c.call_table` writes a table for each file of assembly:
 //!
-//! - as numbers of 32 bits: the size of the table, the number of functions, and where the names start
-//! - for each function: its address and the place of its record, both seen from the start of the table
-//! - the records
-//! - the names, as keys of `native_positions` with 64 bits
+//! - as numbers of 32 bits: the size of the table, the number of functions, where the names start, and the
+//!   unit of distances between calls, in bytes
+//! - the address of each function, seen from the start of the table, with 32 bits
+//! - the records of the functions, in the same order
+//! - the names, as keys (`function_key`)
 //!
 //! A record has the size of the function, the offset from which on its frame is there, the inlined calls, and
 //! the places that a call returns to. Each inlined call has the call that it is a part of (0 for none, the first
-//! one is 1), the line there, and the name of the function. Each place has its distance from the one before, the
-//! inlined call that it is in, and the line. These numbers have variable lengths.
+//! one is 1), the line there, and the name of the function. Each place is a step from the one before
+//! (`steps`), and what changes there besides the line is the inlined call that it is in, at first the call 1. All these
+//! numbers have variable lengths.
 
-use lib.debug.native_positions.{read_number}
-use lib.debug.section
+use lib.debug.bytes.{read_number, read_uleb}
+use lib.debug.function_key.{key_size}
+use lib.debug.steps.{read_step}
 
 /// A table with the address where it is in the program.
 pub type CallTable = .{ address: Int, bytes: Vector<Byte> }
@@ -22,6 +25,7 @@ pub type CallTable = .{ address: Int, bytes: Vector<Byte> }
 /// A line of the C function with this key.
 pub type Place = .{ function: Int, line: Int }
 
+// `record` is where its record goes on behind the size.
 type Function = .{ start: Int, record: Int }
 
 fn signed(n: Int) Int {
@@ -30,30 +34,54 @@ fn signed(n: Int) Int {
 
 // The function that contains `address`.
 fn function_at(t: CallTable, address: Int) Function? {
+  count := read_number(t.bytes, 4, 4)
   from := address - t.address
-  best: Function? = .None
+  best := -1
   start := 0
-  for i in 0..read_number(t.bytes, 4, 4) {
-    at := signed(read_number(t.bytes, 12 + 8 * i, 4))
-    if at <= from and (best.is_none() or at > start) {
+  for i in 0..count {
+    at := signed(read_number(t.bytes, 16 + 4 * i, 4))
+    if at <= from and (best < 0 or at > start) {
       start = at
-      best = .Some(.{ start: at, record: read_number(t.bytes, 16 + 8 * i, 4) })
+      best = i
     }
   }
-  f := try best
-  size := section.read_uleb(t.bytes, f.record)
-  if from - f.start < size.value {
-    .Some(.{ start: f.start, record: size.pos })
+  if best < 0 {
+    return .None
+  }
+  record := 16 + 4 * count
+  for _ in 0..best {
+    record = t.end_of_record(record)
+  }
+  size := read_uleb(t.bytes, record)
+  if from - start < size.value {
+    .Some(.{ start, record: size.pos })
   } else {
     .None
   }
+}
+
+fn skip(t: CallTable, at: Int, numbers: Int) Int {
+  for _ in 0..numbers {
+    at = read_uleb(t.bytes, at).pos
+  }
+  at
+}
+
+fn end_of_record(t: CallTable, at: Int) Int {
+  inlined := read_uleb(t.bytes, t.skip(at, 2))
+  calls := read_uleb(t.bytes, t.skip(inlined.pos, 3 * inlined.value))
+  end := calls.pos
+  for _ in 0..calls.value {
+    end = read_step(t.bytes, end).pos
+  }
+  end
 }
 
 /// Whether the function at `address` has a frame of its own there, which it makes when it starts. Nothing
 /// if the function is not in the table.
 pub fn has_frame(t: CallTable, address: Int) Bool? {
   f := try t.function_at(address)
-  frame := section.read_uleb(t.bytes, f.record).value
+  frame := read_uleb(t.bytes, f.record).value
   .Some(frame > 0 and address - t.address - f.start >= frame)
 }
 
@@ -65,24 +93,21 @@ pub fn places(t: CallTable, address: Int) Vector<Place> {
     .Some(f) => f,
     .None => return [],
   }
-  bytes := t.bytes
-  inlined := section.read_uleb(bytes, section.read_uleb(bytes, f.record).pos)
-  calls := inlined.pos
-  for _ in 0..3 * inlined.value {
-    calls = section.read_uleb(bytes, calls).pos
-  }
-
-  returns := section.read_uleb(bytes, calls)
+  unit := read_number(t.bytes, 12, 4)
+  inlined := read_uleb(t.bytes, t.skip(f.record, 1))
+  returns := read_uleb(t.bytes, t.skip(inlined.pos, 3 * inlined.value))
   pos := returns.pos
   offset := f.start + t.address
+  call := 1
+  line := 0
   for _ in 0..returns.value {
-    distance := section.read_uleb(bytes, pos)
-    call := section.read_uleb(bytes, distance.pos)
-    line := section.read_uleb(bytes, call.pos)
-    pos = line.pos
-    offset = offset + distance.value
+    read := read_step(t.bytes, pos)
+    pos = read.pos
+    offset = offset + unit * read.step.distance
+    line = line + read.step.lines
+    call = read.step.changed.unwrap_or(call)
     if offset == address {
-      return t.outwards(inlined.pos, call.value, line.value)
+      return t.outwards(inlined.pos, call, line)
     }
   }
   []
@@ -92,14 +117,11 @@ fn outwards(t: CallTable, inlined: Int, call: Int, line: Int) Vector<Place> {
   names := read_number(t.bytes, 8, 4)
   found: Vector<Place> = []
   for call > 0 {
-    at := inlined
-    for _ in 0..3 * (call - 1) {
-      at = section.read_uleb(t.bytes, at).pos
-    }
-    outer := section.read_uleb(t.bytes, at)
-    outer_line := section.read_uleb(t.bytes, outer.pos)
-    name := section.read_uleb(t.bytes, outer_line.pos)
-    found = .append(.{ function: read_number(t.bytes, names + 8 * name.value, 8), line })
+    outer := read_uleb(t.bytes, t.skip(inlined, 3 * (call - 1)))
+    outer_line := read_uleb(t.bytes, outer.pos)
+    name := read_uleb(t.bytes, outer_line.pos)
+    function := read_number(t.bytes, names + key_size * name.value, key_size)
+    found = .append(.{ function, line })
     call = outer.value
     line = outer_line.value
   }

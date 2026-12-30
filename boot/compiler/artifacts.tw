@@ -4,6 +4,7 @@
 //! pipeline.tw and module_compiler.tw.
 
 use compiler.anf.{AnfModule}
+use compiler.ast.{Module}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{CoreModule}
 use compiler.query.analyze.{AnalysisDiag}
@@ -17,10 +18,10 @@ pub type DiagnosticsError = .{ diagnostics: Vector<AnalysisDiag>, env: ResolvedE
 pub type CompileError = { Diagnostics(DiagnosticsError), Internal(String) }
 
 // A source file referenced by the compiled program, carried with its full text
-// through the codegen pipeline (unlike `lib.debug.section.FileEntry`, which is
+// and its syntax tree through the codegen pipeline (unlike `lib.debug.section.Origin`, which is
 // source-less). Codegen precomputes line/col from this and drops the source
 // text before it reaches the emitted `twinkle.debug` section.
-pub type DebugFile = .{ file_id: Int, path: String, source: String }
+pub type DebugFile = .{ file_id: Int, path: String, source: String, tree: Module? }
 
 pub type PipelineArtifacts = .{
   env: ResolvedEnv,

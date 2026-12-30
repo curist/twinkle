@@ -53,6 +53,26 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
   `allocation_check.py` does for objects. More than a small margin fails, fewer asks for the new number. Find out first how much the counts differ between runs, and
   whether they can be read on Linux and in a container
 
+## A record with one field is its field
+
+`type Address = .{ at: Int }` keeps an address and a size apart, and nobody can tell at run time whether there is an
+object, since records cannot change and have no identity. So the compiler can always use the field itself: in variables,
+parameters, results, other records, vectors, `Option`s and closures. For Wasm as well. The language does not change.
+
+Today it depends on the place. Objects for 100,000 addresses, on 2026-12-30:
+
+| | `Int` | Record |
+|---|---|---|
+| Changed in a loop, or as a field of another record | 17 | 19 |
+| Through recursive calls | 17 | 100,018 |
+| In a vector | 34 | 151,898 |
+| In an `Option` as a result, for every second one | 17 | 50,018 |
+| Through a function value | 300,017 | 500,018 |
+
+- [ ] Do it for the type, once, before the passes that keep records in variables, and not as one more of them. Only then can
+  one rely on it: `boot/collector` may not make objects, and could have a type of its own for addresses.
+- Gate: the right column is the left one, for all of these. `==`, `compare`, text and traces stay the same.
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.

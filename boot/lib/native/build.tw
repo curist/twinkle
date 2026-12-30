@@ -9,14 +9,15 @@ use @std.path
 use @std.proc
 
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
-use lib.native.request.{Request, Written}
+use lib.native.request.{Request, Traces, Written}
 use lib.native.runtime
 use lib.native.store
 use lib.native.store.{Store}
 use lib.native.toolchain
 use lib.native.toolchain.{Toolchain}
 
-// It runs once, at the end of a program, so only its size matters.
+// It runs once, at the end of a program, so only its size matters. It gets no option of the program, so
+// all programs share its objects, which take more work than those of a small program.
 options_for_RENDERER := ["-Oz", "-DTW_RENDERER"]
 
 /// What a build has done.
@@ -103,8 +104,6 @@ fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: St
   common := store.key(
     [
       store.key(tools.words),
-      store.key(tools.options),
-      store.key(tools.options.map(content_behind)),
       store.key(tools.identity),
       tools.system,
       store.key(variables_of_COMPILERS.map(fn(name) { req.variable(name) })),
@@ -158,7 +157,7 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   }
   units := sources.map(fn(f) { b.unit(b.kind_of(f.text), f) })
   case req.traces {
-    .Some(traces) => units = .concat(traces.renderer().map(fn(f) { b.unit(.Renderer, f) })),
+    .Some(traces) => units = .concat(b.renderer_of(traces).map(fn(f) { b.unit(.Renderer, f) })),
     .None => {},
   }
   for file, i in by_hand {
@@ -176,6 +175,59 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   messages = .concat(try b.link(req, units))
 
   .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
+}
+
+// The C of the program that shows errors. It is another one only for another `twk`, so the store has it as well.
+fn renderer_of(b: Build, traces: Traces) Vector<Written> {
+  key := store.key(["renderer", traces.compiler])
+  file := b.in_folder("renderer.txt")
+  if b.kept.take(key, file) {
+    case fs.read_text(file).ok().and_then(files_in) {
+      .Some(files) => return files,
+      .None => {},
+    }
+  }
+  files := traces.renderer()
+
+  // Only for the next build, so it does not matter if there is no room.
+  if fs.write_text(file, as_one(files)).is_ok() {
+    _ := b.kept.put(key, file, b.folder)
+  }
+  files
+}
+
+// Each file comes with its name and its size in a line of their own.
+fn as_one(files: Vector<Written>) String {
+  files
+    .map(fn(f) {
+      "${f.name} ${f.text.len()}\n${f.text}"
+    })
+    .join("")
+}
+
+fn files_in(text: String) Vector<Written>? {
+  files: Vector<Written> = []
+  at := 0
+  for at < text.len() {
+    // No name is this long.
+    head := text.slice(at, text.len().min(at + 1000))
+    line := head.slice(0, try head.index_of("\n"))
+    words := line.split(" ")
+    if words.len() != 2 {
+      return .None
+    }
+    start := at + line.len() + 1
+    at = start + try Int.from_string(words[1])
+    if at < start or at > text.len() {
+      return .None
+    }
+    files = .append(.{ name: words[0], text: text.slice(start, at) })
+  }
+  if files.len() == 0 {
+    .None
+  } else {
+    .Some(files)
+  }
 }
 
 fn in_folder(b: Build, name: String) String {
@@ -219,31 +271,44 @@ fn kind_of(b: Build, text: String) Kind {
   }
 }
 
-// The options that only files of this kind get.
+// All options for files of this kind.
 fn options_for(b: Build, kind: Kind) Vector<String> {
   case kind {
-    .Plain => [],
-    .Renderer => options_for_RENDERER,
+    .Plain => b.tools.options,
+    .Renderer => b.tools.always.concat(options_for_RENDERER),
     // Clang says in the assembly which line each call comes from. What debuggers read only gets into the program
     // for one, and without the checksums of version 5, since there is no file for each function. Zig adds a -c to
-    // -S, and clang warns of that, and of options for C at the second step. Outlining makes functions of
+    // -S, and clang warns of that. Outlining makes functions of
     // instructions that are the same in several places, and calls in them come from everywhere. Apple's clang does it
     // below -O2.
-    .Traced => ["-mno-outline", "-Qunused-arguments"].concat(if b.debugger {
-      ["-gdwarf-4"]
-    } else {
-      ["-gline-tables-only", "-gno-column-info"]
-    }),
+    .Traced => b.tools.options
+      .concat(["-mno-outline", "-Qunused-arguments"])
+      .concat(if b.debugger {
+        ["-gdwarf-4"]
+      } else {
+        ["-gline-tables-only", "-gno-column-info"]
+      }),
   }
 }
 
-// All that happens to files of a kind.
+// The options for the assembly of files with tables. Clang does not know those for C there. With options for
+// debuggers it describes the lines of the assembly itself, if that says nothing about lines.
+fn options_for_assembly(b: Build) Vector<String> {
+  if b.debugger {
+    b.options_for(.Traced)
+  } else {
+    b.tools.options.append("-Qunused-arguments")
+  }
+}
+
+// All that happens to files of a kind. The options also say whether tables are for a program with a debugger.
 fn steps(b: Build, kind: Kind) String {
   tables := case kind {
     .Traced => b.tables,
     _ => "",
   }
-  store.key([kind.folder_of(), store.key(b.options_for(kind)), tables, "${b.debugger}"])
+  options := b.options_for(kind)
+  store.key([kind.folder_of(), store.key(options), store.key(options.map(content_behind)), tables])
 }
 
 // The name is a part of the key, because it can be in the object.
@@ -269,18 +334,29 @@ fn shown_name(u: Unit) String {
 // as `.i`, since zig takes no processor for such a file.
 fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
   name := "${folder_of(.Plain)}/by_hand_${number}_${path.basename(file)}"
-  done := try b.run_compiler(["-E", toolchain.absolute(file), "-o", name])
+  done := try b.run_compiler(b.tools.options, ["-E", toolchain.absolute(file), "-o", name])
   if done.exit_code != 0 {
     return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
   }
   hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
     "cannot read what the C compiler made of '${file}'"
   })
-  .Ok(.{ kind: .Plain, name, text: .None, size: 0, key: store.key([b.common, name, hash]) })
+  .Ok(
+    .{
+      kind: .Plain,
+      name,
+      text: .None,
+      size: 0,
+      key: store.key([b.common, b.steps(.Plain), name, hash]),
+    },
+  )
 }
 
-fn run_compiler(b: Build, words: Vector<String>) Result<proc.Finished, String> {
-  b.run(b.tools.words.concat(b.tools.options).concat(["-I."]).concat(words))
+fn run_compiler(b: Build, options: Vector<String>, words: Vector<String>) Result<
+  proc.Finished,
+  String,
+> {
+  b.run(b.tools.words.concat(options).concat(["-I."]).concat(words))
 }
 
 fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
@@ -351,12 +427,13 @@ fn make_object(b: Build, u: Unit) Result<String, String> {
   case u.kind {
     .Traced => {
       source = "${u.kind.folder_of()}/${path.stem(u.name)}.s"
-      messages = try b.compile(u, options.concat(["-S", u.name, "-o", source]))
+      messages = try b.compile(u, options, ["-S", u.name, "-o", source])
       try b.add_calls(u, source)
+      options = b.options_for_assembly()
     },
     _ => {},
   }
-  messages = .concat(try b.compile(u, options.concat(["-c", source, "-o", object])))
+  messages = .concat(try b.compile(u, options, ["-c", source, "-o", object]))
   try b.kept
     .put(u.key, b.in_folder(object), b.folder)
     .map_err(fn(_) {
@@ -365,8 +442,8 @@ fn make_object(b: Build, u: Unit) Result<String, String> {
   .Ok(messages)
 }
 
-fn compile(b: Build, u: Unit, words: Vector<String>) Result<String, String> {
-  done := try b.run_compiler(words)
+fn compile(b: Build, u: Unit, options: Vector<String>, words: Vector<String>) Result<String, String> {
+  done := try b.run_compiler(options, words)
   if done.exit_code == 0 {
     .Ok(done.stderr)
   } else {
@@ -401,7 +478,7 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
     .concat(["-o", out, "-lm"])
     .concat(req.link_options)
     .concat(names)
-  done := try b.run_compiler(words)
+  done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {
     return .Err("the program cannot be linked:\n${done.stderr}")
   }

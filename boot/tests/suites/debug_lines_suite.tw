@@ -1,0 +1,80 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.debug_lines
+use compiler.codegen.debug_lines.{RawLine, Sources}
+use compiler.parser
+use lib.debug.section.{LineEntry}
+use lib.source.span
+use lib.source.span.{Span}
+
+fn from(source: String) Sources {
+  debug_lines.sources([
+    .{ file_id: 2, path: "main.tw", source, tree: .Some(parser.parse(source, 2).value) },
+  ])
+}
+
+// Where `text` is in `source` for the first time.
+fn at(source: String, text: String) Span {
+  start := source.index_of(text).unwrap()
+  span.new(2, start, start + text.len())
+}
+
+fn test_positions() Result<Void, String> {
+  source := "x := \"äö\"[9]\ny := f(\n  1,\n)\n"
+  index := at(source, "\"äö\"[9]")
+  call := at(source, "f(\n  1,\n)")
+  lines: Vector<RawLine> = [
+    .{ offset: 1, span: index },
+    // The same again, and two at the same place, where the second one counts.
+    .{ offset: 4, span: index },
+    .{ offset: 6, span: at(source, "x") },
+    .{ offset: 6, span: call },
+    .{ offset: 9, span: span.unknown() },
+  ]
+  (_, entries) := from(source).line_entries("user__$main::$init", lines)
+  want: Vector<LineEntry> = [
+    .{ offset: 1, origin: 0, line: 1, column: 6, width: 7 },
+    // Up to the end of the line.
+    .{ offset: 6, origin: 0, line: 2, column: 6, width: 2 },
+    .{ offset: 9, origin: -1, line: 0, column: 0, width: 0 },
+  ]
+  assert.is_true(entries == want)
+}
+
+// The names that a trace shows for the places of `texts` in the code of the function `name`, empty for that name itself.
+fn names(source: String, name: String, texts: Vector<String>) Vector<String> {
+  lines := collect text, i in texts {
+    RawLine.{ offset: i, span: at(source, text) }
+  }
+  (with_origins, entries) := from(source).line_entries("user__$${name}", lines)
+  collect e in entries {
+    with_origins.origins[e.origin].function
+  }
+}
+
+fn test_functions() Result<Void, String> {
+  source := "fn pick(n: Int) Int { 1 / n }\n"
+    .concat("fn outer(n: Int) Int { [n].map(fn(m) { m + 7 }).len() + pick(n) }\n")
+    .concat("value := 5 * outer(3)\n")
+  places := ["1 / n", "m + 7", "pick(n) }", "5 * outer(3)"]
+
+  // Code that the optimizer put into another function keeps the name that it has in the source.
+  try assert.equal(names(source, "main::outer", places), ["pick", "<closure>", "", ""])
+  try assert.equal(names(source, "main::pick", places), ["", "<closure>", "outer", ""])
+  try assert.equal(names(source, "main::outer.fn1<Int>", places), ["pick", "", "outer", ""])
+  try assert.equal(names(source, "main::outer.fields<Int>", places), ["pick", "<closure>", "", ""])
+
+  // Made by the compiler.
+  try assert.equal(names(source, "eq<main::Point>", places), ["", "", "", ""])
+
+  // The function around a closure makes it.
+  assert.equal(names(source, "main::outer", ["fn(m)"]), [""])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("debug_lines")
+    .test("a position has the characters of its line, and is there once", test_positions)
+    .test("a place has the name of the function that it is in", test_functions)
+}

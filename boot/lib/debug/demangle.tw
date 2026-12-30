@@ -35,5 +35,6 @@ pub fn demangle_frame_name(raw: String) String {
 }
 
 fn is_unnamed(part: String) Bool {
-  part.strip_prefix("fn").and_then(Int.from_string).is_some()
+  // The other words behind a dot have no digits.
+  part.len() > 2 and part.starts_with("fn") and part.at(2).is_digit()
 }

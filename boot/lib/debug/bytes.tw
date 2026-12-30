@@ -1,0 +1,103 @@
+//! Numbers and texts as the bytes that `section`, `native_positions` and `native_calls` consist of.
+
+// ── Byte writing ────────────────────────────────────────────────────
+pub fn byte_of(n: Int) Byte {
+  case Byte.from_int(n & 0xff) {
+    .Some(b) => b,
+    .None => error("debug.section: byte out of range"),
+  }
+}
+
+// Unsigned LEB128. Inputs here are always non-negative (ids, offsets, lengths).
+pub fn push_uleb(buf: Vector<Byte>, n: Int) Vector<Byte> {
+  out := buf
+  v := n
+
+  for true {
+    low := v & 0x7f
+    v = v >> 7
+
+    if v == 0 {
+      out = .append(byte_of(low))
+      break
+    }
+
+    out = .append(byte_of(low | 0x80))
+  }
+
+  out
+}
+
+pub fn push_str(buf: Vector<Byte>, s: String) Vector<Byte> {
+  bytes := s.utf8_bytes()
+  out := push_uleb(buf, bytes.len())
+
+  for b in bytes {
+    out = .append(b)
+  }
+
+  out
+}
+
+// ── Byte reading (position threaded, no cursor state) ────────────────
+pub type UlebRead = .{ value: Int, pos: Int }
+
+pub fn read_uleb(bytes: Vector<Byte>, pos: Int) UlebRead {
+  result := 0
+  shift := 0
+  p := pos
+  n := bytes.len()
+
+  for p < n {
+    byte := bytes[p].to_int()
+    p = .inc()
+    result = result | (byte & 0x7f) << shift
+
+    if (byte & 0x80) == 0 {
+      return .{ value: result, pos: p }
+    }
+
+    shift = shift + 7
+  }
+
+  // Ran off the end without a terminating byte: signal failure with a position
+  // past the end, which callers detect as a corrupt/truncated section.
+  .{ value: 0, pos: n + 1 }
+}
+
+pub type StrRead = .{ value: String, pos: Int }
+
+pub fn read_str(bytes: Vector<Byte>, pos: Int) StrRead {
+  lr := read_uleb(bytes, pos)
+  len := lr.value
+  n := bytes.len()
+
+  // Refuse a length header that overruns the buffer rather than reading past the
+  // end (which would trap inside the renderer). Signal failure with pos past end.
+  if lr.pos > n or lr.pos + len > n {
+    return .{ value: "", pos: n + 1 }
+  }
+
+  slice: Vector<Byte> = []
+  i := 0
+
+  for i < len {
+    slice = .append(bytes[lr.pos + i])
+    i = .inc()
+  }
+
+  // Invalid UTF-8 in a corrupt section degrades to failure instead of trapping.
+  case String.from_utf8(slice) {
+    .Some(str) => .{ value: str, pos: lr.pos + len },
+    .None => .{ value: "", pos: n + 1 },
+  }
+}
+
+/// A number with `size` bytes, the lowest one first.
+pub fn read_number(bytes: Vector<Byte>, at: Int, size: Int) Int {
+  n := 0
+  for i in 0..size {
+    n = n | bytes[at + i].to_int() << 8 * i
+  }
+  n
+}

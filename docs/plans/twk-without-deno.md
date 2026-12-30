@@ -111,6 +111,4 @@ It becomes a thin caller of `twk`: it sets the runtime folder and the store of t
 
 1. `twk run` and `twk test` natively, as proposed in step 2?
 2. Is one store for the whole user right, or one in `target/` of each project?
-3. Making the C of the program that shows errors takes 1.4 billion instructions of the native `twk` on each build. A small program without traces takes 0.9 in total, and the compiler 65. The C could stay in the store, under a hash of the
-   compiler itself. Proposal: do that when small programs are built often, as with `twk run` in question 1.
-4. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?
+3. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?
