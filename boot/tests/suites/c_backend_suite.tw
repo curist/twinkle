@@ -759,12 +759,12 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
 
 // `eq` does not change with a new type. In C, all types are in one `switch` in the file for the whole program.
 fn test_records_are_compared_by_their_type() Result<Void, String> {
-  source := "type A = .{ x: Int }\ntype B = .{ x: Int, y: Int }\nfn same<T>(a: T, b: T) Bool { a == b }\n"
+  source := "type A = .{ x: Int, y: Int }\ntype B = .{ x: Int, y: Int, z: Int }\nfn same<T>(a: T, b: T) Bool { a == b }\n"
   one := try programs.compile_source(
-    "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]}\")\n",
+    "${source}a := A.{ x: 1, y: 1 }\nprintln(\"\${[a] == [A.{ x: 2, y: 2 }]}\")\n",
   )
   two := try programs.compile_source(
-    "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]} \${[B.{ x: 1, y: 2 }] == []}\")\n",
+    "${source}a := A.{ x: 1, y: 1 }\nprintln(\"\${[a] == [A.{ x: 2, y: 2 }]} \${[B.{ x: 1, y: 2, z: 3 }] == []}\")\n",
   )
   first := try c_of(programs.link(one))
   second := try c_of(programs.link(two))
