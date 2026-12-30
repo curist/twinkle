@@ -1,0 +1,72 @@
+# Calling C: proposal
+
+**Status: a proposal, nothing is built.** Decisions for the author are at the end. The reasons behind the wider design are in
+[A native backend through C](native-backend.md#calling-c).
+
+## What it looks like
+
+```text
+extern "c" sqlite3 from "sqlite3.h" {
+  type sqlite3 as Db
+  fn sqlite3_open(path: String, out db: Db?) Int as open
+  fn sqlite3_close(db: Db) Int as close
+  fn sqlite3_errmsg(db: Db) String as message
+  fn sqlite3_busy_timeout(db: Db, ms: CInt) Int as busy_timeout
+}
+
+(code, db) := sqlite3.open("notes.db")
+```
+
+`twinkle.toml` says what to link. Without this section a project cannot use C, so it is always visible:
+
+```toml
+[c]
+libraries = ["sqlite3"]
+files = ["native/helper.c"]
+```
+
+## Rules
+
+- **`as` gives the Twinkle name,** as in `use`. It is needed where the C name starts with an uppercase letter (`SDL_Init`), and saves writing `sqlite3.sqlite3_open`.
+- **`type sqlite3 as Db`** is a pointer to that C type, which Twinkle only hands around. `Db?` may be null. A null where `Db` is declared is an error at the call.
+- **`out`** marks a pointer that C writes a result to. It is no argument in Twinkle, but one more part of the result, behind that of the function.
+- **Numbers are `Int` and `Float`.** For results nothing else is needed: the generated code knows the C type and widens it. For parameters the size has to
+  be named when it is not 64 bits: `CInt`, `CUInt`, `CSize`, `CFloat` and a few more. They only exist in these declarations, and callers pass an `Int`. A value that does not fit stops the program with an error.
+- **`String` into C** is copied with a zero at the end, and lives until the call returns. A zero inside is an error.
+- **`String` from C** is copied. If C expects somebody to free it, it is declared as a pointer type, copied with a function of the library, and freed with `defer`.
+- **C never gets the address of an object.** Larger data goes through `Buffer`.
+- **Everything else** (macros with odd arguments, structs by value, callbacks) goes through a small C file of the project, until a later step.
+
+## Clang checks the declarations
+
+The generated C includes the real header. Tried with SQLite: clang refuses a misspelled function, too few arguments, the wrong pointer type, a pointer
+declared as `Int`, and a 64-bit number for an `int` or a `size_t`. We turn these into errors at the declaration in the Twinkle file. What it cannot know: who frees memory,
+whether a pointer can be null, and whether C keeps a pointer after the call.
+
+## Calls that take long
+
+No keyword. Each call of C says that its thread is outside, which has to be cheap: a store before and after it. If the call takes longer than a turn, the watcher lets another
+thread go on with the other tasks. Go does it like this. With one thread, a long call stops all tasks, as today.
+
+Whether it can be that cheap has to be measured. If not, the choice between a mark and a slower call comes back to the author.
+
+## Errors
+
+`errno` is kept per call and read with a function of the standard library directly after it. A form that gives a `Result` can come later, if wrappers repeat the same lines.
+
+## Order
+
+1. Numbers, pointers, strings, `as`, linking, errors from clang at the right place.
+2. `out`, `Buffer`, C files of the project.
+3. Long calls, together with several threads.
+4. Callbacks, structs, and bindings made from headers, when a program needs them.
+
+## Decisions
+
+| # | Question | Proposal | Otherwise |
+| --- | --- | --- | --- |
+| 1 | How is it declared? | A block `extern "c" name from "header.h"`, like the blocks for JavaScript | A keyword of its own |
+| 2 | Are C's number types visible? | Only for parameters, only in declarations | Also as types of values: more to learn and to convert |
+| 3 | Results through pointers | `out`, and a tuple comes back | `Buffer` by hand: nothing new, but tedious, and wrong offsets stay unnoticed |
+| 4 | Long calls | No keyword, the runtime takes care | A mark on the declaration, which people forget |
+| 5 | Permission | The section `[c]` in `twinkle.toml` | Always allowed |
