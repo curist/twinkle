@@ -37,6 +37,8 @@ pub enum ParseErrorKind {
     },
     /// Empty destructuring import list: `use foo.{}`
     EmptyImportList,
+    /// A block `extern "c"`. Only the compiler in `boot/` makes native programs.
+    ExternC,
     /// A statement keyword appeared where an expression is required.
     StatementInExpression {
         statement: &'static str,
@@ -687,6 +689,9 @@ impl Parser {
         // Save position to allow rewind for the function path
         let start_pos = self.pos;
         let start = self.expect(TokenKind::Extern)?;
+        if self.peek_is(TokenKind::StringLit) {
+            return Err(ParseError::new(ParseErrorKind::ExternC, start.span));
+        }
         let module_tok = self.expect(TokenKind::Ident)?;
         let module = module_tok.text.clone();
 
@@ -2821,6 +2826,16 @@ mod tests {
         let tokens = Lexer::lex(source, file_id).unwrap();
         let mut parser = Parser::new(tokens, file_id);
         parser.parse_stmt()
+    }
+
+    #[test]
+    fn test_extern_c_says_who_has_it() {
+        let source = "extern \"c\" lib from \"lib.h\" {\n  fn f()\n}";
+        let error = crate::syntax::parse_source(source, "test.tw").unwrap_err();
+        assert_eq!(
+            error.to_string().lines().next(),
+            Some("test.tw:1:1: stage0 has no `extern \"c\"`, only the compiler in boot/ does")
+        );
     }
 
     #[test]

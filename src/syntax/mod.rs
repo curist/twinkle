@@ -265,6 +265,12 @@ fn format_parse_error(registry: &FileRegistry, error: parser::ParseError) -> any
                     file_name, line, col, kind, name, expected
                 )
             }
+            parser::ParseErrorKind::ExternC => {
+                format!(
+                    "{}:{}:{}: stage0 has no `extern \"c\"`, only the compiler in boot/ does",
+                    file_name, line, col
+                )
+            }
             parser::ParseErrorKind::EmptyImportList => {
                 format!(
                     "{}:{}:{}: Import list cannot be empty",

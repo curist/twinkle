@@ -1,6 +1,6 @@
 # Calling C
 
-**Status: nothing is built.** `from` is settled. The other decisions at the end stand as proposed unless the author changes them. The reasons behind the wider design are in
+**Status:** steps 1 and 2 of the [order](#order) are built, see [the plan](../plans/calling-c.md). The rules for programs are in [the spec](../spec.md#functions-of-c). The reasons behind the wider design are in
 [A native backend through C](native-backend.md#calling-c).
 
 ## What it looks like
@@ -46,6 +46,19 @@ The generated C includes the real header. Tried with SQLite: clang refuses a mis
 declared as `Int`, and a 64-bit number for an `int` or a `size_t`. We turn these into errors at the declaration in the Twinkle file. What it cannot know: who frees memory,
 whether a pointer can be null, and whether C keeps a pointer after the call.
 
+It also does not know the types that a function like `printf` wants behind its named parameters.
+
+## How it works
+
+- **An adapter** in front of each function turns options, buffers and tuples into plain values, since their layout is the business of the compiler. After it, everything is numbers,
+  strings, and pointers.
+- **One generated C function** for each declaration does the rest (`codegen/c/c_calls.tw`). It checks all arguments, copies the strings, calls, copies strings that come back, frees the
+  copies, and then checks what came back. In this order nothing is lost when an error ends a task. A single line has the call, and later says that the thread is outside.
+- **A pointer** of C is in a small object of its own, because the collector could take a bare address for one of its objects.
+- **Errors of clang** come out at the right line because of `#line` in the generated C. The sizes of numbers are compared by passing variables of the declared
+  type, where clang refuses each implicit conversion that could lose something.
+- **Text** can be `const char *` or `const unsigned char *`, which libraries use without a difference in meaning. A function that writes to its parameter takes no `String`.
+
 ## Calls that take long
 
 No keyword. Each call of C says that its thread is outside, which has to be cheap: a store before and after it. If the call takes longer than a turn, the watcher lets another
@@ -59,8 +72,8 @@ Whether it can be that cheap has to be measured. If not, the choice between a ma
 
 ## Order
 
-1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place.
-2. `out`, `Buffer`, C files of the project.
+1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
+2. `out`, `Buffer`, C files of the project. **Built.**
 3. Long calls, together with several threads.
 4. Callbacks, structs, and bindings made from headers, when a program needs them.
 

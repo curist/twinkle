@@ -439,6 +439,70 @@ accept a possibly-absent handle, declare the boundary as `Option<ExternType>`
 (spelled `ExternType?`), which lowers to a nullable `externref` — `null`/`undefined`
 becomes `.None`.
 
+#### Functions of C
+
+A program that is compiled natively, through C, can call functions of C libraries. They are declared in a
+block that names the header:
+
+```tw
+extern "c" sqlite3 from "sqlite3.h" {
+  type Db from "sqlite3"
+  fn open(path: String, out db: Db?) Int from "sqlite3_open"
+  fn close(db: Db) Int from "sqlite3_close"
+  fn busy_timeout(db: Db, ms: CInt) Int from "sqlite3_busy_timeout"
+}
+
+(code, db) := sqlite3.open("notes.db")
+```
+
+`from "..."` gives the name in C of a function or a type. Without it, both names are the same. Calls,
+visibility and imports work as for the other extern blocks. There is no form without the block.
+
+**Types.** These and no others can be in a declaration:
+
+| Type | In C | Where |
+| --- | --- | --- |
+| `Int`, `Float`, `Bool` | `int64_t`, `double`, `bool` | Everywhere. As a result, `Int` is any whole number, `Float` any floating-point number, and `Bool` any number, true if it is not 0 |
+| `CInt8`, `CUInt8`, `CShort`, `CUShort`, `CInt`, `CUInt`, `CLong`, `CULong`, `CLongLong`, `CULongLong`, `CUInt64`, `CSize` | The type of that name | Parameters. Twinkle passes an `Int` |
+| `CFloat` | `float` | Parameters. Twinkle passes a `Float` |
+| `String`, `String?` | `const char *`, with a zero at the end | Everywhere. Always a copy: the one that C gets lives until the call returns |
+| A type of a block `extern "c"`, and its option | A pointer to the C type | Everywhere. The program can only hand it around |
+| `Buffer` of `@std.buffer` | The address of its memory | Parameters without `out` |
+| `Void`, `Never` | | Results |
+
+The names with `C` exist only in these declarations.
+
+**`out`** before the name of a parameter marks a pointer that C writes a result to. The parameter is no argument
+of the call, but one more result. If there are several, the call gives a tuple: the result of the function, if it has one, and
+then those with `out` in their order. A tuple has at most four parts.
+
+`from` and `out` are ordinary names everywhere else. Also in such a block, a function or a parameter can be
+called `out` or `from`.
+
+**Errors.** The program stops at the call, as with `error(..)`, if
+
+- a number does not fit into the declared type, or an unsigned result does not fit into `Int`,
+- a `String` for C has a zero byte inside,
+- C gives null where the type has no `?`,
+- text from C is not valid UTF-8.
+
+**Checks.** The C compiler compares each declaration that the program uses with the header, and an error names the line in the Twinkle file. It
+refuses a wrong name, a wrong number of parameters, a wrong pointer, and each number whose size or sign would change. It cannot know
+whether a pointer can be null, who frees memory, or whether C keeps a pointer after the call.
+
+**Permission.** A project says in the section `[c]` of its `twinkle.toml` that it uses C, and what is linked:
+
+```toml
+[c]
+libraries = ["sqlite3"]
+files = ["native/helper.c"]
+```
+
+Both keys are optional. `files` are C files of the project. Headers and files are found from the root of the project.
+
+A program that can reach such a function cannot be built for Wasm: `twk run`, `twk test` and `twk build` give an error at the
+declaration. `twk check` accepts it, and needs no C compiler.
+
 ### 7.3 Bindings
 
 ```tw fragment
