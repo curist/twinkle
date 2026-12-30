@@ -369,7 +369,7 @@ fn collect_global_monos_expr(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int,
 }
 
 pub fn lower_module(module: CoreModule) AnfModule {
-  found_monos := parts.runs(
+  global_monos := parts.gather(
     module.functions,
     fn(functions) {
       found: Dict<Int, MonoType> = Dict.new()
@@ -378,11 +378,8 @@ pub fn lower_module(module: CoreModule) AnfModule {
       }
       found
     },
+    fn(all, more) { all.merge(more) },
   )
-  global_monos: Dict<Int, MonoType> = found_monos.first().unwrap_or(Dict.new())
-  for i in 1..found_monos.len() {
-    global_monos = .merge(found_monos[i])
-  }
 
   rebound := rebound_globals(module)
 

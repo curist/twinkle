@@ -14,6 +14,7 @@ use compiler.backend.repr_policy.{ElemRepr, boxed_mutvec_family_of, candidate_ty
 use compiler.builtins
 use compiler.builtins.{BuiltinRegistry}
 use compiler.elem_family.{mutvec_families}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 
 // The mutvec op FuncIds keyed by the role they play in the seed, aggregated
@@ -244,7 +245,5 @@ pub fn assign_mutvec_reprs(funcs: Vector<PreparedFunc>, env: ResolvedEnv, builti
   PreparedFunc,
 > {
   ids := resolve_ids(builtins)
-  collect pf in funcs {
-    assign_in_func(pf, ids, env)
-  }
+  parts.map(funcs, fn(pf) { assign_in_func(pf, ids, env) })
 }

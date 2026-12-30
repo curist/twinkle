@@ -13,6 +13,7 @@ use compiler.backend.local_monos.{collect_pattern_monos, resolve_local_mono}
 use compiler.backend.prepared_ir.{CaptureParam}
 use compiler.core_ir.{CorePattern, LocalId, Param}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 
 pub type ClosureConversion = .{ anf: AnfModule, captures: Dict<Int, Vector<CaptureParam>> }
@@ -28,9 +29,7 @@ pub type ClosureConversion = .{ anf: AnfModule, captures: Dict<Int, Vector<Captu
 // of the type. So a capturing closure is processed only after a function that
 // creates it. The order of anf.functions says nothing about nesting.
 pub fn convert_closures(anf: AnfModule, env: ResolvedEnv) ClosureConversion {
-  sites := collect func in anf.functions {
-    closure_sites(func.body)
-  }
+  sites := parts.map(anf.functions, fn(func) { closure_sites(func.body) })
   capturing: Dict<Int, Bool> = Dict.new()
 
   for func_sites in sites {
@@ -144,10 +143,7 @@ fn record_captures(
 }
 
 fn rewrite_module(anf: AnfModule, captures: Dict<Int, Vector<CaptureParam>>) AnfModule {
-  functions := collect func in anf.functions {
-    rewrite_func(func, captures)
-  }
-  anf.functions = functions
+  anf.functions = parts.map(anf.functions, fn(func) { rewrite_func(func, captures) })
   anf
 }
 
@@ -301,13 +297,7 @@ fn capture_params_eq(a: Vector<CaptureParam>, b: Vector<CaptureParam>) Bool {
 }
 
 fn max_local_id_module(anf: AnfModule) Int {
-  max_id := -1
-
-  for func in anf.functions {
-    max_id = max_int(max_id, max_local_id_func(func))
-  }
-
-  max_id
+  parts.map(anf.functions, max_local_id_func).fold(-1, max_int)
 }
 
 fn max_local_id_func(func: AnfFunctionDef) Int {

@@ -22,17 +22,27 @@ runs_for_each_other_task := 8
 
 /// `f` of each of `things`, in their order.
 pub fn map<T, R>(things: Vector<T>, f: fn(T) R) Vector<R> {
-  results := runs(
+  gather(
     things,
     fn(run) {
       collect thing in run {
         f(thing)
       }
     },
+    fn(all, more) { all.concat(more) },
   )
-  all := results.first().unwrap_or([])
-  for i in 1..results.len() {
-    all = .concat(results[i])
+}
+
+/// What `find` gives for all of `things`, put together from what it gives for each run of them. So `join`, of what
+/// was found in things and in those after them, has to be what `find` gives for all these.
+pub fn gather<T, R>(things: Vector<T>, find: fn(Vector<T>) R, join: fn(R, R) R) R {
+  found := runs(things, find)
+  if found.len() == 0 {
+    return find([])
+  }
+  all := found[0]
+  for i in 1..found.len() {
+    all = join(all, found[i])
   }
   all
 }

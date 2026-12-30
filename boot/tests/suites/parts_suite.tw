@@ -96,6 +96,37 @@ fn test_finishes_backwards() Result<Void, String> {
   assert.equal(order.get(), [30, 20, 10])
 }
 
+// What each run found, put together as if one run had found it.
+fn test_gathers_in_order() Result<Void, String> {
+  first_seen := fn(run: Vector<Int>) {
+    collect n, _ in run.fold(Dict.new(), fn(seen: Dict<Int, Bool>, n) { seen.set(n % 10, true) }) {
+      n
+    }
+  }
+  joined := fn(a: Vector<Int>, b: Vector<Int>) {
+    a.concat(b.filter(fn(n) { !a.contains(n) }))
+  }
+  numbers := collect i in 3..200 {
+    i
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(
+      backwards(tasks, fn() { parts.gather(numbers, first_seen, joined) }),
+      [3, 4, 5, 6, 7, 8, 9, 0, 1, 2],
+    )
+    try assert.equal(
+      in_parts(
+        tasks,
+        fn() {
+          parts.gather([], first_seen, joined)
+        },
+      ),
+      [],
+    )
+  }
+  .Ok
+}
+
 // The first one in order, and not the one that is found first.
 fn test_first_fault() Result<Void, String> {
   numbers := collect i in 0..100 {
@@ -128,5 +159,6 @@ pub fn suite() runner.Suite {
     .test("one task makes one run", test_one_task_makes_one_run)
     .test("several tasks work at the same time", test_several_tasks_work)
     .test("the runs can finish backwards", test_finishes_backwards)
+    .test("what the runs found is put together in order", test_gathers_in_order)
     .test("the first fault is the one that is reported", test_first_fault)
 }

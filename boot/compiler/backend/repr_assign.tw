@@ -31,6 +31,7 @@ use compiler.codegen.wasm_layout.{
 }
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_by_pvec_name}
 use compiler.mono_type.{MonoType, is_fields}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 
 // ── Public entry ────────────────────────────────────────────────────
@@ -58,20 +59,22 @@ pub fn assign_repr_for_module(
     creators[builtins.id("vector$builder_new${f.suffix}").id] = true
     creators[builtins.id("vector$builder_from${f.suffix}").id] = true
   }
-  cache := ReprAssignCache.{
-    repr_cache: Dict.new(),
-    val_type_cache: Dict.new(),
-    layout_cache: Dict.new(),
-  }
-  out: Vector<PreparedFunc> = []
-
-  for pf in funcs {
-    result := assign_repr_for_func(pf, env, creators, cache)
-    out = .append(result.func)
-    cache = result.cache
-  }
-
-  out
+  parts.gather(
+    funcs,
+    fn(run) {
+      cache := ReprAssignCache.{
+        repr_cache: Dict.new(),
+        val_type_cache: Dict.new(),
+        layout_cache: Dict.new(),
+      }
+      collect pf in run {
+        result := assign_repr_for_func(pf, env, creators, cache)
+        cache = result.cache
+        result.func
+      }
+    },
+    fn(all, more) { all.concat(more) },
+  )
 }
 
 fn assign_repr_for_func(
