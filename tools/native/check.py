@@ -17,10 +17,9 @@ zig, and NATIVE_RUN a command that comes before each native program and runs it 
 folder know both, and JOBS, the most programs at a time. There is no `check` then, because zig has no
 sanitizer for addresses.
 
-A program that needs a host function without a version in C is counted, and not compared.
+A program that needs a host function without a version in C has failed, like any other that cannot be built.
 """
 import argparse
-import collections
 import os
 import platform
 import re
@@ -175,13 +174,12 @@ def every(path):
 
 
 def judge(path, args, folder):
-    """The reason why the program cannot run natively, or the differences."""
+    """What is wrong with the native programs."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
     p = subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
-        missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
-        return (missing or ['does not compile: ' + (p.stderr.strip().split('\n') or [''])[0][:200]]), []
+        return [f'does not compile\n{p.stderr.strip()[:3000]}']
     want = outcome([*WITH_FOLDER, args.twk, 'run', path, '--'])
     problems = []
     for build in args.builds:
@@ -199,7 +197,7 @@ def judge(path, args, folder):
                 if a != b:
                     problems.append(f'{build}{mode}: {difference(name, a, b)}')
         os.remove(exe)
-    return [], problems
+    return problems
 
 
 def main():
@@ -216,13 +214,9 @@ def main():
             files += sorted(os.path.join(d, f) for d, _, fs in os.walk(path) for f in fs if f.endswith('.tw'))
         else:
             files.append(path)
-    reasons, failed = collections.Counter(), 0
+    failed = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
-        for path, (missing, problems) in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
-            for reason in missing:
-                reasons[reason] += 1
-            if missing:
-                print(f'not run  {os.path.relpath(path, ROOT)}: {"; ".join(missing)}')
+        for path, problems in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
             if problems:
                 failed += 1
                 print(f'FAILED   {os.path.relpath(path, ROOT)}\n  ' + '\n  '.join(problems), flush=True)

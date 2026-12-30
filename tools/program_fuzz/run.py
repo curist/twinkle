@@ -21,6 +21,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
+sys.path.insert(1, f'{ROOT}/tools/native')
+from check import limited
+
 GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks', 'turns',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
               'options', 'iterators', 'patterns', 'records',
@@ -55,10 +58,8 @@ def write(program, folder):
 
 
 def outcome(compiler, path, limit):
-    # Processor time, so that it makes no difference what else is running. The other limit is for programs
-    # that wait for something, and far away.
-    limited = ['/bin/sh', '-c', f'ulimit -S -t {math.ceil(limit)}; exec "$0" "$@"', compiler, 'run', path]
-    p = subprocess.Popen(limited, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    # The other limit is for programs that wait for something, and far away.
+    p = subprocess.Popen(limited([compiler, 'run', path], math.ceil(limit)), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, errors='replace', start_new_session=True)
     try:
         out, err = p.communicate(timeout=20 * limit)
@@ -90,7 +91,8 @@ def formatting(compiler, folder, entry, limit, before):
     texts = lambda: {name: open(name).read() for name in glob.glob(f'{folder}/**/*.tw', recursive=True)}
 
     def run(*command):
-        p = subprocess.run([compiler, *command], capture_output=True, text=True, errors='replace', timeout=limit)
+        p = subprocess.run(limited([compiler, *command], math.ceil(limit)), capture_output=True, text=True, errors='replace',
+                           timeout=20 * limit)
         return p.stdout + p.stderr if p.returncode else None
 
     if said := run('fmt', *texts()):
