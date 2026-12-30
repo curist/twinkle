@@ -1,4 +1,4 @@
-//! Work that is divided between tasks gives what it gives when one task does all of it.
+//! Work that is divided between tasks gives what it gives when one task does all of it, in whatever order they have their turns.
 
 use @std.testing.assert
 use @std.testing as runner
@@ -57,45 +57,6 @@ fn test_one_task_makes_one_run() Result<Void, String> {
   )
 }
 
-// Without this, no other test here would show that anything is divided.
-fn test_several_tasks_work() Result<Void, String> {
-  waiting := Cell.new(0)
-  most := Cell.new(0)
-  in_parts(
-    3,
-    fn() {
-      parts.map(
-        squares(30),
-        fn(n) {
-          now := waiting.update(fn(w) { w + 1 })
-          most.update(fn(m) { m.max(now) })
-          Task.yield()
-          waiting.update(fn(w) { w - 1 })
-          n
-        },
-      )
-    },
-  )
-  assert.equal(most.get(), 3)
-}
-
-fn test_finishes_backwards() Result<Void, String> {
-  order: Cell<Vector<Int>> = Cell.new([])
-  backwards(
-    3,
-    fn() {
-      parts.runs(
-        [10, 20, 30],
-        fn(run) {
-          order.update(fn(o) { o.concat(run) })
-          0
-        },
-      )
-    },
-  )
-  assert.equal(order.get(), [30, 20, 10])
-}
-
 // What each run found, put together as if one run had found it.
 fn test_gathers_in_order() Result<Void, String> {
   first_seen := fn(run: Vector<Int>) {
@@ -151,7 +112,6 @@ fn test_first_fault() Result<Void, String> {
   assert.equal(nothing, .None)
 }
 
-/// Those that also hold if turns come in a random order.
 pub fn suite() runner.Suite {
   runner
     .suite("parts")
@@ -160,12 +120,4 @@ pub fn suite() runner.Suite {
     .test("one task makes one run", test_one_task_makes_one_run)
     .test("what the runs found is put together in order", test_gathers_in_order)
     .test("the first fault is the one that is reported", test_first_fault)
-}
-
-/// What the other tests rely on when turns come one after the other.
-pub fn suite_of_turns() runner.Suite {
-  runner
-    .suite("turns of parts")
-    .test("several tasks work at the same time", test_several_tasks_work)
-    .test("the runs can finish backwards", test_finishes_backwards)
 }

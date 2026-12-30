@@ -1,0 +1,54 @@
+//! What the other tests of parts rely on, if tasks have their turns one after the other: work is really divided, and the runs can finish in
+//! another order.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parts
+use tests.helpers.in_parts.{backwards, in_parts}
+
+// Without this, no other test would show that anything is divided.
+fn test_several_tasks_work() Result<Void, String> {
+  waiting := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    3,
+    fn() {
+      parts.map(
+        Vector.make(30, 0),
+        fn(n) {
+          now := waiting.update(fn(w) { w + 1 })
+          most.update(fn(m) { m.max(now) })
+          Task.yield()
+          waiting.update(fn(w) { w - 1 })
+          n
+        },
+      )
+    },
+  )
+  assert.equal(most.get(), 3)
+}
+
+fn test_finishes_backwards() Result<Void, String> {
+  order: Cell<Vector<Int>> = Cell.new([])
+  backwards(
+    3,
+    fn() {
+      parts.runs(
+        [10, 20, 30],
+        fn(run) {
+          order.update(fn(o) { o.concat(run) })
+          0
+        },
+      )
+    },
+  )
+  assert.equal(order.get(), [30, 20, 10])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("turns of parts")
+    .test("several tasks work at the same time", test_several_tasks_work)
+    .test("the runs can finish backwards", test_finishes_backwards)
+}

@@ -9,7 +9,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['parts', 'parts_output', 'debug_lines']
+SUITES = ['parts', 'parts_turns', 'parts_output', 'debug_lines']
 PARTS = 'compiler/parts.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 VARIABLES = 'compiler/opt/module_vars.tw'
@@ -33,6 +33,8 @@ MISTAKES = [
      'e.origin = number_of[e.origin]', 'e.origin = e.origin'),
     ('bodies are placed as in the first run', BYTES,
      'cf.body_start = start + cf.body_start', 'cf.body_start = pieces[0].bytes.len + cf.body_start'),
+    ('the last fault of a run is reported', 'compiler/codegen/stack_check.tw',
+     'parts.first(\n    funcs,', 'parts.first(\n    funcs.reverse(),'),
     ('locals are shared by one task', 'compiler/codegen/share_locals.tw',
      'parts.map(\n    m.funcs,', 'm.funcs.map('),
 ]

@@ -119,6 +119,29 @@ fn test_c() Result<Void, String> {
   same_in_parts(fn() { c(with_tasks) })
 }
 
+// Many functions have a fault, and the first one is reported.
+fn test_message() Result<Void, String> {
+  linked := programs.link(try programs.compile_source(try program()))
+  wrong := collect f, i in linked.funcs {
+    if i % 9 == 8 {
+      f.body = [.Drop]
+    }
+    f
+  }
+  fault := fn() {
+    case check_stack(linked.types, linked.imports, wrong) {
+      .Err(message) => message,
+      .Ok => "none",
+    }
+  }
+  want := "function ${wrong[8].name}:"
+  for tasks in [1, 2, 7] {
+    try assert.str_contains(in_parts(tasks, fault), want)
+    try assert.str_contains(backwards(tasks, fault), want)
+  }
+  .Ok
+}
+
 // ── What must not depend on an earlier function ────────────────────────
 
 // Records that contain each other, so that what one holds leads to the other and back. Nobody can make one.
@@ -409,6 +432,7 @@ pub fn suite() runner.Suite {
     .suite("output in parts")
     .test("Wasm", test_wasm)
     .test("C", test_c)
+    .test("messages", test_message)
     .test("records that contain each other", test_records_that_contain_each_other)
     .test("optimizing is divided", test_optimizing)
     .test("preparing is divided", test_preparing)
