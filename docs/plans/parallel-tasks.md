@@ -1,7 +1,7 @@
 # Tasks on several cores: steps
 
-**Status:** nothing built. The reasons are in [the design](../design/parallel-tasks.md), and its
-[open decisions](../design/parallel-tasks.md#decisions-for-the-author) come first.
+**Status:** step 1 is being built. The reasons are in [the design](../design/parallel-tasks.md), and the
+[decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
 
@@ -53,7 +53,7 @@ The first one to build, before traces.
 
 ## Step 5: what is shared
 
-- `Cell`: atomic, `update` with compare and swap. Room behind strings and vectors: compare and swap. Lazily made values: release.
+- `Cell`: atomic, `update` with compare and swap. On Wasm `update` compares after the call and tries again. Room behind strings and vectors: compare and swap. Lazily made values: release.
 - Module variables: take ownership away when stored, in programs with tasks. `retire` writes only if needed.
 - `TW_TASK_CHECK`: the walk from the design.
 - `lsp.tw`: one task owns the state. A lint rule for `c.set(… c.get() …)`.

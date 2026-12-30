@@ -386,15 +386,21 @@ Pieces were written by hand into the C code of those two loops only. The last co
 
 **Not measured:** collections with several threads, real programs on several cores, Linux and x86-64.
 
-## Decisions for the author
+## Decisions
 
-1. **Checks instead of a signal.** Programs with tasks pay for them in short recursive functions and in loops that are not counted. The other way costs nothing there, but needs a different collector and has cases that cannot be tested.
+Made by the author on December 30, 2026:
+
+1. **Checks, not a signal.** Programs with tasks pay for them in short recursive functions and in loops that are not counted. A signal costs nothing there, but needs a
+   different collector and has cases that cannot be tested.
 2. **All cells of a program with tasks are atomic**, not only shared ones.
-3. **`update` on Wasm:** leave it, or compare after the call as well, so that a function that waits loses nothing there either. I would do it, but it is not needed.
-4. **Default number of threads:** all processors, or only one until the step has proven itself. I suggest one at first and all when the specification changes.
-5. **Turns of 10 ms**, so that long calculations do not starve others. Without them there is no watcher thread, and a program with as many endless loops as threads stands still.
-6. **Failures of tasks that are gone:** delete all but the first at a collection, or keep them all as today.
-7. **The language server** before several threads become the default. It is our own program that would break.
+3. **`update` on Wasm compares after the call too, and tries again.** Then a function that waits loses no update of another task there either.
+4. **One thread by default at first**, more with `TW_THREADS`. All processors when it has proven itself, together with the change of the specification.
+5. **Turns of 10 ms**, if others wait, so that long calculations do not starve them.
+
+Follow from these, and are done as recommended above:
+
+- Of the failures whose task is gone, only the one that was started first is kept.
+- The language server is made right before several threads become the default. It is our own program that would break.
 
 ## What was read
 
