@@ -10,6 +10,8 @@ Generated code calls `tw_check()` in loops and in functions that call each other
 - **Generated code promises:** at a check, every reference that is still needed is on the stack or in a register, and no object is half made. It keeps
   nothing across the check that another task may change.
 - **The runtime may** give the turn to another task, or hold the thread until a collection is over. It returns on the same stack, maybe on another thread.
+- **No C code, generated or in the runtime, keeps an address in the state of a stack across a check.** `TW_STATE` and the free ranges in it belong to the stack and thread
+  before it, and a task may go on elsewhere. They are looked up again afterwards.
 - **Simple version:** counts, and gives up the turn as `TW_TASK_SEED` says.
 
 Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
@@ -24,7 +26,8 @@ Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
 
 - **While outside,** a thread touches no object. What the call reads or writes was copied, or is memory that is not on the heap.
 - **The collector** asks for all stacks through one function. It does not know what a task is.
-- **The scheduler** does not know how marking works.
+- **The scheduler** does not know how marking works. The free ranges for new objects belong to the thread, and it carries them from the stack that stops to the one that goes on.
+- **`errno` is read before `tw_outside_end`,** which may make system calls of its own.
 - **Simple version:** one thread, all six do nothing.
 
 Steps 6 and 7 meet here, and later blocking calls of C libraries.
@@ -33,6 +36,7 @@ Steps 6 and 7 meet here, and later blocking calls of C libraries.
 
 - When an error happens, only addresses are kept. Finding lines and printing come later, and never happen while an object is half made.
 - A stack is walked from a position that is handed over, never from "the current thread". So it works for a task that waits, for an overflow and in a callback.
+  After an overflow the handler runs on a stack of its own, where `TW_STATE` is not the one of the task: it starts from the context that was interrupted.
 - Frames of C libraries are skipped and do not end the walk.
 
 The branch for traces delivers the calls. Tasks and C libraries only use them.
@@ -51,7 +55,7 @@ The syntax is not decided. The author sees a proposal first.
 | --- | --- | --- |
 | Traces | `boot/lib/debug`, its own file in `tools/native` | `twinkle.c`, `c/module.tw` |
 | Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
-| Cells and shared things (step 5) | `boot/commands/lsp.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
+| Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
 | Scheduler (step 7) | `twinkle_tasks.c` | `twinkle.h` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
