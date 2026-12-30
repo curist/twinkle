@@ -164,9 +164,14 @@ if [ -n "$verbose" ]; then
   echo "compiled $(wc -l < "$temporary/missing" | tr -d ' ') of $(wc -l < "$temporary/keys" | tr -d ' ') files:" \
     $(cut -d ' ' -f 1 "$temporary/missing") >&2
 fi
-# In the order of their names, so that the program is the same whichever files were there.
+# In the order of the names of the files, so that a change moves nothing else in the program. Not under the names
+# from the store, since the linker of zig sorts by name, and those are hashes.
+mkdir "$objects/named"
 objects_in_order=()
-while read -r name key; do objects_in_order+=("$objects/$key"); done < "$temporary/keys"
+while read -r name key; do
+  ln "$objects/$key" "$objects/named/$name.o"
+  objects_in_order+=("$objects/named/$name.o")
+done < "$temporary/keys"
 link=("${clang[@]}" "${objects_in_order[@]}" -o "$out" -lm)
 if [ "$(uname -s)" != Darwin ] || [ -n "$target" ]; then
   "${link[@]}"

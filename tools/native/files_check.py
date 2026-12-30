@@ -112,6 +112,15 @@ def main():
             f.write('This is no C.\n')
         names, _, again = build('left_over', store)
         report('a file of an earlier build', f'compiles {names}' if names else '' if again == program else 'other bytes')
+        # Then all hashes are others, and the functions still have their places in the program.
+        texts = read_c(f'{folder}/c')
+        for file in texts:
+            with open(f'{folder}/c/{file}', 'a') as f:
+                f.write('// A comment.\n')
+        report('comments in all files', '' if build('comments', empty())[2] == program else 'another program')
+        for file, text in texts.items():
+            with open(f'{folder}/c/{file}', 'w') as f:
+                f.write(text)
         os.rename(f'{folder}/c/files.txt', f'{folder}/list')
         for name, make in [('no list', lambda: None), ('an empty list', lambda: open(f'{folder}/c/files.txt', 'w').close())]:
             make()

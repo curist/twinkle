@@ -996,7 +996,7 @@ Functions that no other file mentions are `static`. Constant strings have no cop
 
 **The store.** Each object file is under a hash of all that goes into it: text, headers, options, version of the compiler and system. It lies in `target/native-store`
 (`NATIVE_STORE`), and what was not used for the longest time goes when it is larger than `NATIVE_STORE_MB`. There is no other way to build: a first build is one that finds
-nothing. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. The program is the same, byte for
+nothing. The linker gets the objects under the names of their files. With the hashes as names, zig would put them in another order after each change. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. The program is the same, byte for
 byte, whether its files were there or not. `tools/native/files_check.py` tests all of this.
 
 **Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
